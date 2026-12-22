@@ -51,7 +51,7 @@ namespace {
 constexpr int RAYS_PER_FRAME = 320;
 #ifdef THREADS_ENABLED
 // More threads than this do not help (webgpu_tests/audio_rays).
-constexpr int MAX_TRACE_THREADS = 8;
+constexpr int REVERB_MAX_TRACE_THREADS = 8;
 #endif
 // What the synthesis and the spectra may take in a frame: samples of impulse response, and partitions of it.
 constexpr int SYNTH_FRAMES_PER_UPDATE = 16384;
@@ -507,7 +507,7 @@ void AudioReverbTracer::_begin_target() {
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 	// GodotPhysics3D loses hits under concurrent queries (webgpu_tests/audio_rays).
 	if (pool && !space_state->is_class("GodotPhysicsDirectSpaceState3D")) {
-		threads = CLAMP(pool->get_thread_count(), 1, MAX_TRACE_THREADS);
+		threads = CLAMP(pool->get_thread_count(), 1, REVERB_MAX_TRACE_THREADS);
 	}
 #endif
 	jobs.resize(threads);

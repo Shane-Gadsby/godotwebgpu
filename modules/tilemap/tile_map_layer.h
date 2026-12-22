@@ -367,6 +367,7 @@ public:
 		DIRTY_FLAGS_LAYER_PHYSICS_QUADRANT_SIZE,
 		DIRTY_FLAGS_LAYER_COLLISION_VISIBILITY_MODE,
 		DIRTY_FLAGS_LAYER_OCCLUSION_ENABLED,
+		DIRTY_FLAGS_LAYER_OCCLUSION_MERGE,
 		DIRTY_FLAGS_LAYER_NAVIGATION_ENABLED,
 		DIRTY_FLAGS_LAYER_NAVIGATION_MAP,
 		DIRTY_FLAGS_LAYER_NAVIGATION_VISIBILITY_MODE,
@@ -404,6 +405,7 @@ private:
 	DebugVisibilityMode collision_visibility_mode = DEBUG_VISIBILITY_MODE_DEFAULT;
 
 	bool occlusion_enabled = true;
+	bool occlusion_merge = false;
 
 	bool navigation_enabled = true;
 	RID navigation_map_override;
@@ -451,6 +453,17 @@ private:
 	HashMap<Vector2i, Ref<RenderingQuadrant>> rendering_quadrant_map;
 	bool _rendering_was_cleaned_up = true;
 	bool _occlusion_was_cleaned_up = true;
+
+	// Merged occluders (occlusion_merge): one set of unioned polygons per physics quadrant and occlusion layer, in place of one occluder per tile polygon.
+	struct MergedOccluderChunk {
+		LocalVector<RID> occluders;
+		LocalVector<Ref<OccluderPolygon2D>> polygons;
+	};
+	HashMap<Vector2i, MergedOccluderChunk> merged_occluder_chunks;
+	bool _occlusion_state_merged = false; // What the occluders currently built are (only meaningful while they are built).
+	void _rendering_occluders_clear_merged();
+	void _rendering_occluders_build_merged_chunk(const Vector2i &p_chunk, const LocalVector<CellData *> &p_cells);
+	void _rendering_occluders_update_merged(bool p_full);
 	void _rendering_update(bool p_force_cleanup);
 	void _rendering_notification(int p_what);
 	Color _highlight_color(const Color &p_modulate) const;
@@ -620,6 +633,9 @@ public:
 	bool is_x_draw_order_reversed() const;
 	virtual void set_z_index(int p_z_index) override;
 	virtual void set_light_mask(int p_light_mask) override;
+	virtual void set_gi_mode(GIMode p_mode) override;
+	virtual void set_gi_emission_energy(float p_energy) override;
+	virtual void set_gi_emit_color(bool p_enabled) override;
 	void set_rendering_quadrant_size(int p_size);
 	int get_rendering_quadrant_size() const;
 
@@ -634,6 +650,13 @@ public:
 
 	void set_occlusion_enabled(bool p_enabled);
 	bool is_occlusion_enabled() const;
+	void set_occlusion_merge(bool p_merge);
+	bool is_occlusion_merge() const;
+	int get_occluder_count() const;
+
+	// Union of closed polygons (non-zero fill rule). Outer outlines come out clockwise if p_clockwise is set and counter
+	// clockwise otherwise, holes the other way around, and collinear points are removed. Used by occlusion_merge.
+	static Vector<Vector<Vector2>> merge_occluder_polygons(const Vector<Vector<Vector2>> &p_polygons, bool p_clockwise);
 
 	void set_navigation_enabled(bool p_enabled);
 	bool is_navigation_enabled() const;

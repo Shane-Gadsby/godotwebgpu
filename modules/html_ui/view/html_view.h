@@ -44,6 +44,7 @@
 #include "html_animation.h" // Web Animations
 #include "html_binding.h" // binding
 #include "html_component.h" // components
+#include "html_console.h" // the console: what went wrong in an event handler
 #include "html_css.h" // CSS properties as Object properties
 #include "html_document.h"
 #include "html_element.h"
@@ -53,11 +54,13 @@
 #include "html_localization.h" // localisation
 #include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
+#include "html_view_devtools.h" // ListenerInfo, BindingInfo, PointerReport
 #include "html_view_find.h" // find in page
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_text_fx.h" // the typewriter and text effects
 #include "html_view_tooltip.h" // the title attribute's tooltip
+#include "html_view_touch_selection.h" // selecting page text by touch
 #include "html_view_transition.h" // view transitions
 #include "video_controls.h" // the control bar of <video controls>
 
@@ -71,8 +74,9 @@
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
 // events. See modules/html_ui/DESIGN.md.
 namespace HtmlUI {
+class ElementMotions;
 class Inspector;
-}
+} //namespace HtmlUI
 
 class HtmlView : public Control {
 	GDCLASS(HtmlView, Control);
@@ -172,8 +176,10 @@ private:
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
+	friend class HtmlUI::TouchSelection; // view/html_view_touch_selection.cpp
 	friend class HtmlUI::TextFx; // view/html_view_text_fx.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
+	friend class HtmlUI::ElementMotions; // view/html_motion.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
 	friend class HtmlAnimation; // view/html_animation.cpp
@@ -191,6 +197,9 @@ private:
 		Callable callable; // Invalid when the method was not found (warned once).
 		ObjectID object;
 		StringName method_name; // `_on_level(3)` -> `_on_level`
+		// `gm` in `gm.LoadScene(...)`, `%Menu`, `get_tree()`, `items`: the method is called on what this evaluates to, read again for
+		// every event (an autoload's node or the model can be replaced). Empty: the method is looked for on the usual targets.
+		String receiver;
 		Vector<Variant> literal_args; // ... and 3
 		// binding: an argument that is not a literal is an expression, read from the row and model when the event fires
 		// (`select(item.id)`, `remove($index)`). Parallel to literal_args; empty for a literal. A bare word that does not
@@ -198,7 +207,8 @@ private:
 		Vector<String> arg_expressions;
 		StringName attribute; // `on:click`, for messages
 		bool via_model = false; // the method was found on a model (no script of the view's had it): looked for again each time, as models are set later
-		mutable bool warned = false;
+		mutable bool warned = false; // The engine's own warning is printed once; the console says it every time.
+		bool target_freed = false; // The object the method was found on has been freed since (the console says so).
 	};
 
 	// ---- Properties ----
@@ -233,11 +243,16 @@ private:
 	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
 	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;
+	float drag_glide = 0.0f; // seconds
+	float drag_weight = 0.0f;
+	float drag_pull = 0.0f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
+	HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
 	HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
 	bool title_tooltips = true;
+	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
 	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
@@ -301,9 +316,20 @@ private:
 	uint64_t update_serial = 0; // Counts the updates that did work, so a profiler knows whether get_update_timings() is new.
 	bool animating = false;
 	uint64_t press_settled_version = UINT64_MAX; // Dom::get_version() when the last mouse press had done: see _mouse_button()
+	bool tap_mouse = false; // _mouse_button() is running for the press and release a tap stands for (Pointers::_tap_as_mouse): no scrollbar
 	double anim_time = 0.0;
+	String _animation_easing(HtmlUI::NodeId p_node, const StringName &p_name);
+	double animation_time_scale = 1.0; // the animations' clock runs this much faster than the frames (DevTools' Animations panel slows it)
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
+	// The size the view is about to get, while get_minimum_size() asks for the first measurement from inside set_size() (the Control still
+	// has its old size then): the page is styled for it, so a page that reads the viewport (vh, vw, @media) is styled once, not at 0 x 0 and
+	// again at the real size (task 575).
+	bool measure_size_given = false;
+	String localization_seen; // the signature the page was last translated under, while it has not entered a tree (empty: it was not)
+	bool first_enter_translation = false; // the view just entered a tree for the first time: its translation notification is not news
+	bool entered_tree_once = false; // (a view that was styled before it first entered a tree does not style again for entering it)
+	Size2 measure_size;
 	Size2 min_size_cache;
 	uint32_t min_size_derived = 0;
 	HtmlUI::MediaEnvironment last_env;
@@ -316,6 +342,7 @@ private:
 	// (the serial says when they moved), so an update that changed none of the inputs reuses the map (building it was 0.25 ms of
 	// every update, task 219).
 	struct EnvVarsCache {
+		uint64_t serial = 0; // counts the times `vars` was made
 		bool valid = false;
 		uint32_t system_serial = 0;
 		uint32_t overrides_serial = 0;
@@ -339,8 +366,26 @@ private:
 		bool active = false;
 		int index = -1;
 		HtmlUI::BoxId box = HtmlUI::INVALID_BOX;
+		// The container is chosen by the finger's first movement past the slop, as browsers do: one at its end in that direction
+		// hands the scroll to the one outside it, but a container at its right end still takes a finger moving it back left.
+		bool choose = false;
+		NodeRef node;
 		Vector2 velocity; // px per second
 		bool inertia = false;
+		// The finger's last positions and times (Pointers::now()): the fling takes the speed over the last FLING_WINDOW
+		// seconds, as browsers do, not the last drag event's, which on a phone is often near zero as the finger lifts.
+		static constexpr int SAMPLES = 8;
+		Vector2 sample_pos[SAMPLES];
+		double sample_time[SAMPLES] = {};
+		int sample_count = 0;
+		int sample_next = 0;
+		void add_sample(const Vector2 &p_pos, double p_time) {
+			sample_pos[sample_next] = p_pos;
+			sample_time[sample_next] = p_time;
+			sample_next = (sample_next + 1) % SAMPLES;
+			sample_count = MIN(sample_count + 1, SAMPLES);
+		}
+		Vector2 release_velocity(const Vector2 &p_pos, double p_time, const Vector2 &p_fallback) const;
 	} touch;
 
 	// ---- Elements handed to scripts ----
@@ -365,6 +410,7 @@ private:
 	void _drop_listeners(HtmlUI::NodeId p_node); // the node is gone: its listeners with it
 	bool _event_wanted(const StringName &p_type); // whether anything could see an event of this type: a listener, an on: attribute, a connection to html_event
 	HashMap<HtmlUI::NodeId, HashMap<StringName, OnHandler>> on_handlers;
+	HtmlUI::HtmlConsole console; // view/html_view_console.cpp
 
 	NodeRef hovered;
 	NodeRef focused;
@@ -388,6 +434,8 @@ private:
 	String pending_fragment; // a #fragment in the base path of the document being loaded: navigated to once it is laid out
 	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
+	uint32_t font_release_seen = HtmlUI::FontResolver::get_release_serial(); // see _tick_fonts()
+	bool _tick_fonts(double p_delta);
 	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
 	// Pictures decode off the main thread (paint/image_decode.h): the update that is not a forced one opens an asynchronous decode scope,
 	// collects the cache keys it found pending in image_waits, and _images_poll() (each frame) takes the arrivals of those keys.
@@ -523,6 +571,9 @@ private:
 		String key;
 		StringName action;
 		uint32_t signature = 0;
+		uint32_t inputs = 0; // everything the glyphs were made from (the environment, device, bindings, layout): same again, nothing to redo
+		bool described = false;
+		bool nothing_shown = false;
 		String written_label; // the aria-label this view wrote, to tell it from one the author set
 	};
 	HashMap<HtmlUI::NodeId, PromptState> prompt_states;
@@ -659,6 +710,7 @@ private:
 	void _tooling_free();
 	void _tooling_warn_css();
 	HashSet<String> warned_css; // the lint findings already reported to the debugger
+	bool css_warnings_quiet = false;
 	void _tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted);
 	void _tooling_tick(double p_delta);
 	void _sync_forced_state();
@@ -697,6 +749,8 @@ private:
 	Ref<CssStyleSheet> style_overrides_sheet;
 	bool style_variables_used = false; // The page spells out a custom property a theme or a runtime value can give.
 	bool style_variables_pending = false; // ... and was asked before the view was in a tree.
+	HashSet<String> variable_mentions; // the names the last sheet sync found, and the sources it made for them (task 534)
+	String variable_defaults_seen, variable_overrides_seen;
 	void _collect_variable_mentions(HashSet<String> &r_names) const;
 	void _make_style_variable_sources(const HashSet<String> &p_names, String &r_defaults, String &r_overrides) const;
 	void _on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme);
@@ -714,10 +768,13 @@ private:
 	void _on_theme_variant_changed(const String &p_variant);
 	void _on_root_font_scale_changed(float p_scale);
 	HtmlUI::MediaEnvironment _make_environment() const;
+	Size2 _layout_size() const;
 	String _document_path() const;
 
 	void _clear_interaction_state();
-	void _update(bool p_force);
+	void _update(bool p_force, bool p_measure_only = false);
+	void _update_once(bool p_force, bool p_measure_only = false);
+	void _measure_min_size_only();
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
 	// content-visibility: auto (view/html_view_content_visibility.cpp)
@@ -740,13 +797,13 @@ private:
 	HtmlUI::NodeId _node_at(const Vector2 &p_pos) const;
 	// One hit test for the several that ask about the same point while one pointer event is routed (the viewport's has_point() and
 	// _gui_find_control, the scrollbars, then the element under it). The last answer is kept while nothing it depends on has changed:
-	// the DOM version, the layout counters, the style stamp, the document scroll, and everything that moves content without any of
-	// them (a scroll, a frame, a queued update) calls _hit_changed().
+	// the DOM's content (:hover and :active, which a press sets, are not content), the layout counters, the style stamp, the document
+	// scroll, and everything that moves content without any of them (a scroll, a frame, an update) calls _hit_changed().
 	struct HitMemo {
 		bool filled = false;
 		Vector2 pos;
 		HtmlUI::BoxId box = HtmlUI::INVALID_BOX;
-		uint64_t dom_version = 0;
+		uint64_t content_version = 0;
 		uint32_t layouts = 0;
 		uint32_t stamp = 0;
 		Vector2 scroll;
@@ -760,9 +817,23 @@ private:
 	// Events (html_view_input.cpp)
 	Ref<HtmlEvent> _new_event(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable) const;
 	void _call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event);
+	// The console's half (view/html_view_console.cpp). A failure of a handler is an entry every time; the engine's own print stays as it was.
+	friend class HtmlUI::HtmlConsole;
+	bool _console_handler_failure(const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, HtmlUI::HtmlConsole::Level p_level, const String &p_reason, Object *p_target = nullptr, const StringName &p_method = StringName());
+	void _console_no_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
+	void _console_engine_error(const HtmlUI::HtmlConsole::Scope &p_scope, const HtmlUI::HtmlConsole::EngineError &p_error);
+	void _console_await_error(const HtmlUI::HtmlConsole::AwaitRecord &p_record, const HtmlUI::HtmlConsole::EngineError &p_error);
+	void _console_font_failures();
+	void _console_note_returned(const Variant &p_returned, const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method);
+	void _console_fill_event(HtmlUI::HtmlConsole::Entry &r_entry, const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
+	String _console_element_label(HtmlUI::NodeId p_node, uint32_t p_generation) const;
+	int _console_attribute_line(HtmlUI::NodeId p_node, const StringName &p_attribute) const;
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
+	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error);
+	Vector<Object *> _handler_fallback_bases();
 	void _invoke_node_listeners(HtmlUI::NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
+	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
 	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
 	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);
@@ -771,6 +842,7 @@ private:
 	void _mouse_motion(const Ref<InputEventMouseMotion> &p_event);
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
 	void _update_if_pending();
+	bool _is_settled(bool p_measure_only) const;
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
@@ -781,6 +853,9 @@ private:
 
 	// Focus
 	bool _is_focusable(HtmlUI::NodeId p_node) const;
+	bool _is_disabled_control(HtmlUI::NodeId p_node) const; // a form control that is disabled, itself or by its fieldset
+	HtmlUI::NodeId _disabled_control_at(HtmlUI::NodeId p_node) const; // the nearest one, p_node or an ancestor
+	bool _dispatch(const Ref<HtmlEvent> &p_event, HtmlUI::NodeId p_target, HtmlUI::NodeId p_stop); // p_stop and what is above it get nothing
 	int _tab_index(HtmlUI::NodeId p_node) const;
 	HtmlUI::NodeId _focusable_ancestor(HtmlUI::NodeId p_node) const;
 	void _collect_focusable(bool p_tab_order_only, LocalVector<HtmlUI::NodeId> &r_nodes) const;
@@ -833,6 +908,8 @@ protected:
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
 	virtual RID get_focused_accessibility_element() const override;
+	// texture_filter, resolved through the nodes above (CanvasItem): the painter's items sample with it (paint/canvas_painter.h set_texture_filter()).
+	virtual void _update_self_texture_filter(RSE::CanvasItemTextureFilter p_texture_filter) override;
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
@@ -904,6 +981,11 @@ public:
 	bool get_title_tooltips() const { return title_tooltips; }
 	void set_tooltip_delay(float p_seconds) { tooltip_delay = MAX(0.0f, p_seconds); }
 	float get_tooltip_delay() const { return tooltip_delay; }
+	void set_touch_text_selection(bool p_enabled);
+	bool get_touch_text_selection() const { return touch_text_selection; }
+	String get_selected_text();
+	void clear_selection();
+	void select_all_text();
 	void set_report_text_overflow(bool p_enabled);
 	bool get_report_text_overflow() const { return report_text_overflow; }
 	Array find_text_overflows() const;
@@ -969,6 +1051,19 @@ public:
 	int get_highlight_layer() const { return tooling.highlight_layer; }
 	Ref<HtmlElement> get_element_at(const Vector2 &p_point);
 	HtmlUI::NodeId get_node_at(const Vector2 &p_point) const; // The topmost element a click at this point would reach.
+	// For developer tools (view/html_view_devtools.cpp), C++ only: the handlers an element has, the data bindings on it with what each
+	// reads now, and why a click at the element (at p_point, or at the centre of its box) does or does not reach it.
+	Vector<HtmlUI::ListenerInfo> get_listener_infos(HtmlUI::NodeId p_node);
+	Vector<HtmlUI::BindingInfo> get_binding_infos(HtmlUI::NodeId p_node);
+	HtmlUI::PointerReport explain_pointer(HtmlUI::NodeId p_node, const Vector2 *p_point = nullptr);
+	HtmlUI::UpdateSample get_update_sample() const;
+	// The animations of the document now (get_animations() of the engine), without handles; keyframes only when asked.
+	Vector<HtmlUI::AnimationSnapshot> get_animation_snapshots(bool p_keyframes);
+	// play, pause, seek or change the rate of one animation as its handle would; the error text, empty when it worked.
+	String control_animation(HtmlUI::NodeId p_node, uint32_t p_uid, HtmlUI::AnimationCommand p_command, double p_value = 0.0);
+	// How fast the animations' clock runs against the frames (1: as written). Not a setting of the page: a tool's.
+	void set_animation_time_scale(double p_scale) { animation_time_scale = p_scale; }
+	double get_animation_time_scale() const { return animation_time_scale; }
 	// The element's margin, border, padding and content boxes (rects, view space as drawn) and the four edge widths of each, in a dictionary.
 	bool get_box_model(HtmlUI::NodeId p_node, Dictionary &r_model) const;
 	// Where the element's start tag is in its document: {file, line, column}.
@@ -1018,6 +1113,12 @@ public:
 	bool put_down();
 	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
 	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
+	void set_drag_glide(float p_seconds) { drag_glide = MAX(p_seconds, 0.0f); }
+	float get_drag_glide() const { return drag_glide; }
+	void set_drag_weight(float p_weight) { drag_weight = CLAMP(p_weight, 0.0f, 1.0f); }
+	float get_drag_weight() const { return drag_weight; }
+	void set_drag_pull(float p_pull) { drag_pull = CLAMP(p_pull, 0.0f, 1.0f); }
+	float get_drag_pull() const { return drag_pull; }
 	// Scopes, screens, actions, prompts and gamepad comfort (view/html_view_scopes.cpp; DESIGN.md "Screens and input").
 	void set_inert(bool p_inert);
 	bool is_inert() const { return view_inert; }
@@ -1188,6 +1289,8 @@ public:
 	ColorScheme get_color_scheme() const { return color_scheme; }
 	void set_reduced_motion(MotionPreference p_preference);
 	MotionPreference get_reduced_motion() const { return reduced_motion; }
+	const String &get_final_text(HtmlUI::NodeId p_text) const { return bindings.get_final_text(dom, p_text); }
+	bool is_reduced_motion_active() const { return _make_environment().prefers_reduced_motion; } // what the page sees, the system's answer included
 	void set_contrast(ContrastPreference p_preference);
 	ContrastPreference get_contrast() const { return contrast; }
 	void set_forced_colors(ForcedColors p_mode);
@@ -1243,7 +1346,15 @@ public:
 	uint32_t get_min_size_derived_count() const { return min_size_derived; } // measurements taken from the main layout instead of a second one (test seam)
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
+	// An edit on its way (DevTools sends a value with every key): what it makes wrong is not told, then or later.
+	void set_css_warnings_quiet(bool p_quiet) { css_warnings_quiet = p_quiet; }
+	const String &get_parsed_source() const { return html_source; } // The text the document was parsed from.
 	String get_base_path() const { return base_path; }
+	// The console (DESIGN.md, "The console"): what went wrong in this page, above all in its event handlers.
+	HtmlUI::HtmlConsole &get_console() { return console; }
+	const HtmlUI::HtmlConsole &get_console() const { return console; }
+	// Adds an entry about the page itself (a binding that cannot be read, a file that is missing). p_line is 1-based, 0 when not known.
+	void console_page_entry(HtmlUI::HtmlConsole::Level p_level, const String &p_text, const String &p_file = String(), int p_line = 0, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
 
 	// Test seams: stand in for what the display server answers about the IME and the virtual keyboard
 	// (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
@@ -1314,6 +1425,8 @@ public:
 		queue_update();
 	}
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
+	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
+	HtmlUI::TouchSelection &touch_selection_for_test() { return touch_selection; }
 	void process_frame_for_test(double p_delta) {
 		pointers.advance_test_clock(p_delta);
 		_frame(p_delta);

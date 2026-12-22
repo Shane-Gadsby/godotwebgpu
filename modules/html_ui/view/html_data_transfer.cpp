@@ -227,6 +227,15 @@ void HtmlDataTransfer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drag_image", "element", "offset"), &HtmlDataTransfer::set_drag_image, DEFVAL(Vector2()));
 	ClassDB::bind_method(D_METHOD("get_source"), &HtmlDataTransfer::get_source);
 
+	ClassDB::bind_method(D_METHOD("set_glide", "glide"), &HtmlDataTransfer::set_glide);
+	ClassDB::bind_method(D_METHOD("get_glide"), &HtmlDataTransfer::get_glide);
+	ClassDB::bind_method(D_METHOD("set_weight", "weight"), &HtmlDataTransfer::set_weight);
+	ClassDB::bind_method(D_METHOD("get_weight"), &HtmlDataTransfer::get_weight);
+	ClassDB::bind_method(D_METHOD("set_pull", "pull"), &HtmlDataTransfer::set_pull);
+	ClassDB::bind_method(D_METHOD("get_pull"), &HtmlDataTransfer::get_pull);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "glide", PROPERTY_HINT_RANGE, "-1,1,0.01,or_greater,suffix:s"), "set_glide", "get_glide");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "weight", PROPERTY_HINT_RANGE, "-1,1,0.01"), "set_weight", "get_weight");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "pull", PROPERTY_HINT_RANGE, "-1,1,0.01"), "set_pull", "get_pull");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "types"), "", "get_types");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "effect_allowed", PROPERTY_HINT_ENUM, "none,copy,copyLink,copyMove,link,linkMove,move,all,uninitialized"), "set_effect_allowed", "get_effect_allowed");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "drop_effect", PROPERTY_HINT_ENUM, "none,copy,link,move"), "set_drop_effect", "get_drop_effect");

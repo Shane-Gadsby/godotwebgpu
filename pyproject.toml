@@ -123,4 +123,5 @@ ignore-words-list = [
 	"thirdparty",
 	"vai",
 	"zar",
+	"zink", # Mesa's OpenGL-on-Vulkan driver, in the 2D lighting bench scripts
 ]

@@ -1420,6 +1420,20 @@ Patches:
 - `0005-lottie-merge-paths.patch` (this fork: Lottie merge paths (`mm`), which ThorVG skips as "not supported yet". The parser reads the
   mode, the builder collects the group's paths after the item as sub paths and hands them to `LottieAnimation::mergePaths()`'s function,
   which `modules/svg/lottie_renderer.cpp` implements with Clipper2.)
+- `0006-lottie-parser-stays-in-step-and-keeps-one-string.patch` (this fork: `getInterpolatorPoint()` skipped no unknown key, so an easing key
+  of a malformed file left its value unread, the parser fell out of step and read a second `nm` into a layer that had one, leaking the
+  first name. It skips now, and each name, version, font and glyph string frees the one it replaces. Glyphs read before a file turned out
+  malformed are freed too, and so is one that has no character code.)
+- `0007-lottie-precomp-children-checked.patch` (this fork: a precomp layer that has no asset keeps its own `shapes`, and
+  `LottieBuilder::updatePrecomp()` cast every child to a layer, reading past the end of a shape (heap-buffer-overflow) and updating a
+  shape as a layer. A child that is not a layer is skipped now; a precomp whose `refId` names an image or audio asset is no longer read as a
+  composition.)
+- `0008-lottie-garbled-font-names.patch` (this fork: a font or a text document whose name a malformed file leaves out is a null pointer that
+  `LottieBuilder::updateURLFont()`, `_attachFont()` and `LottieParser::postProcess()` passed to `strlen()` and `strcmp()` (a crash); a
+  missing name matches nothing now, and text with no font name uses the fallback font. A font with no name no longer leaves its data
+  unowned, a second `fPath` frees the first, and a text document's `f` and `t` keys free the string they replace.)
+- `0009-lottie-mask-end-value-freed.patch` (this fork: the old keyframe form's end value (`e`) is read into the slot after the last frame, and
+  when no frame follows (a file cut short, or one whose last keyframe has an `e`) nothing owned that path: `getPathSet()` frees it now.)
 
 `src/loaders/sfnt` (the TrueType reader, `tvgSfntLoader`, `tvgSfntReader`, `tvgTtfReader`, no OpenType) is copied from the upstream tag
 as well, for text layers in a font held in the file; `update-thorvg.sh` copies it and `modules/svg/SCsub` builds it with the `lottie` option.

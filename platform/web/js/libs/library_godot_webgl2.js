@@ -45,6 +45,35 @@ const GodotWebGL2 = {
 		}
 	},
 
+	// Presents the frame (Emscripten's blit of the offscreen framebuffer to the canvas, with explicit swap control).
+	// That blit asks the context whether the scissor test is on (`getParameter(SCISSOR_TEST)`), and Chrome answers
+	// with a round trip that waits for the GPU process to run every command queued so far: the main thread sits idle
+	// until the frame is drawn, instead of starting the next one. The renderer knows the answer, so it is passed in
+	// (0 off, 1 on, -1 unknown: ask, as before), and `getParameter` of that one parameter is answered from it while the
+	// blit runs.
+	godot_webgl2_commit_frame__sig: 'vi',
+	godot_webgl2_commit_frame__deps: ['$GL', 'emscripten_webgl_commit_frame'],
+	godot_webgl2_commit_frame: function (scissor_test) {
+		const context = GL.currentContext;
+		if (scissor_test < 0 || !context || !context.GLctx) {
+			_emscripten_webgl_commit_frame();
+			return;
+		}
+		const gl = /** @type {!Object} */ (context.GLctx);
+		const real_get_parameter = gl['getParameter'];
+		gl['getParameter'] = function (/** number */ pname) {
+			if (pname === 0xC11 /* GL_SCISSOR_TEST */) {
+				return scissor_test !== 0;
+			}
+			return real_get_parameter.call(this, pname);
+		};
+		try {
+			_emscripten_webgl_commit_frame();
+		} finally {
+			delete gl['getParameter'];
+		}
+	},
+
 	godot_webgl2_glFramebufferTextureMultiviewOVR__deps: ['emscripten_webgl_get_current_context'],
 	godot_webgl2_glFramebufferTextureMultiviewOVR__proxy: 'sync',
 	godot_webgl2_glFramebufferTextureMultiviewOVR__sig: 'viiiiii',

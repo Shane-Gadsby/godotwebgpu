@@ -103,6 +103,19 @@ String ViewLocalization::get_locale() const {
 	return ts->get_locale();
 }
 
+String ViewLocalization::get_signature() const {
+	String signature = get_locale() + "|" + (is_locale_right_to_left() ? "rtl" : "ltr");
+	if (view && TranslationServer::get_singleton()) {
+		const String domain_name = view->get_translation_domain();
+		Ref<TranslationDomain> domain = TranslationServer::get_singleton()->get_or_add_domain(domain_name);
+		signature += "|" + String(domain_name);
+		if (domain.is_valid()) {
+			signature += vformat("|%d|%d|%d|%s", domain->get_translations().size(), (int)domain->is_enabled(), (int)domain->is_pseudolocalization_enabled(), domain->get_locale_override());
+		}
+	}
+	return signature;
+}
+
 bool ViewLocalization::is_locale_right_to_left() const {
 	if (view) {
 		return view->is_layout_rtl();
@@ -581,8 +594,17 @@ NodeId ViewLocalization::_paragraph_root(const Dom &p_dom, NodeId p_text_node) c
 	return p != INVALID_NODE && p_dom.get(p).type == NODE_ELEMENT ? p : INVALID_NODE;
 }
 
+// Whether the view's domain has anything to translate with. Most projects have no translations, and then no text needs looking up.
+static bool _domain_translates(const HtmlView *p_view) {
+	const Ref<TranslationDomain> domain = TranslationServer::get_singleton()->get_or_add_domain(p_view->get_translation_domain());
+	return domain.is_valid() && domain->can_change_messages();
+}
+
 const ViewLocalization::Paragraph *ViewLocalization::_paragraph(const Dom &p_dom, NodeId p_root) {
 	static const StringName key_name("data-tr");
+	if (!_domain_translates(view)) {
+		return nullptr;
+	}
 	Paragraph &para = paragraphs[p_root];
 	if (para.version == p_dom.get_version() + 1 && para.generation == p_dom.get_localization_generation()) {
 		return &para;
@@ -681,11 +703,14 @@ bool ViewLocalization::localize_text(const Dom &p_dom, NodeId p_text_node, Strin
 	if (pn.tag == script_tag || pn.tag == style_tag || pn.tag == textarea_tag || pn.tag == template_tag) {
 		return false;
 	}
+	if (!_domain_translates(view) && !p_dom.has_attribute(parent, plural_name)) {
+		return false; // (a plural fills in its count even in the page's own language)
+	}
 	const Settings settings = _settings_of(p_dom, parent);
 	if (!settings.enabled) {
 		return false;
 	}
-	if ((p_dom.has_attribute(parent, bind_text) || p_dom.has_attribute(parent, StringName("bind:html")) || view->get_bindings().is_interpolated(p_text_node, StringName())) && !settings.explicit_yes) {
+	if ((p_dom.has_attribute(parent, bind_text) || p_dom.has_attribute(parent, SNAME("bind:html")) || view->get_bindings().is_interpolated(p_text_node, StringName())) && !settings.explicit_yes) {
 		return false; // binding: what a binding writes is not a message
 	}
 
@@ -825,7 +850,7 @@ void ViewLocalization::apply_root_attributes(Dom &p_dom) {
 	if (auto_lang) {
 		const String tag = locale_to_language_tag(get_locale());
 		if (!tag.is_empty()) {
-			p_dom.set_attribute(root, StringName("lang"), tag);
+			p_dom.set_attribute(root, SNAME("lang"), tag);
 		}
 	}
 	if (auto_direction) {

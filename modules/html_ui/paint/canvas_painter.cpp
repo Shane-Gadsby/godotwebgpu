@@ -31,6 +31,7 @@
 #include "canvas_painter.h"
 
 #include "../layout/layout_frame.h"
+#include "../style/css_values.h"
 #include "display_list_builder.h"
 #include "filter_effects.h"
 #include "paint_debug.h"
@@ -720,6 +721,9 @@ void fragment() {
 //@FULL_END
 //@SIMPLE_ONLY res = draw_box(b, aa);
 		COLOR = res * v_mod;
+	} else if (v_mod.a < 0.0) {
+		// An image drawn as a silhouette (a drop-shadow of an <img> without a canvas group): the picture's alpha, in the colour of the item.
+		COLOR = vec4(v_mod.rgb, textureLod(TEXTURE, UV, 0.0).a * -v_mod.a);
 	}
 }
 )";
@@ -854,6 +858,8 @@ vec4 draw_mask_image(ivec2 b, float aa, int k) {
 	if (tp.x < 0.0 || tp.y < 0.0 || tp.x > reg.z || tp.y > reg.w) {
 		return vec4(0.0);
 	}
+	// Half a texel inside the region, so that what is packed beside it in an atlas never counts.
+	tp = clamp(tp, min(vec2(0.5), reg.zw * 0.5), max(reg.zw - vec2(0.5), reg.zw * 0.5));
 	vec4 c = mask_texel(k, (reg.xy + tp) / mask_texture_size(k));
 	c.a *= clip;
 	return c;
@@ -1030,6 +1036,14 @@ static RID get_shared_mask_shader() {
 	return get_shared_shader_rid(PS_MASK);
 }
 
+bool CanvasPainter::is_full_shader_made() {
+	return shared_shaders[PS_FULL].is_valid();
+}
+
+bool CanvasPainter::is_simple_shader_made() {
+	return shared_shaders[PS_SIMPLE].is_valid();
+}
+
 void CanvasPainter::free_shared_shader() {
 	for (RID &shader : shared_shaders) {
 		if (shader.is_valid() && RenderingServer::get_singleton()) {
@@ -1046,7 +1060,22 @@ void CanvasPainter::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
 }
 
 bool CanvasPainter::is_available() const {
-	return RenderingServer::get_singleton() && get_shared_shader().is_valid();
+	// The shaders are made when the first run that needs one is drawn (_full_material(), _setup_run()): each is six canvas
+	// variants in the driver, a few MB of heap (task 526), and a page may never draw with the full one.
+	return RenderingServer::get_singleton() != nullptr;
+}
+
+// The material of the full painter shader, made with the first run or item that takes it.
+RID CanvasPainter::_full_material() {
+	if (!material.is_valid()) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		material = rs->material_create();
+		rs->material_set_shader(material, get_shared_shader());
+		if (ops_texture.is_valid()) {
+			rs->material_set_param(material, "ops", ops_texture);
+		}
+	}
+	return material;
 }
 
 void CanvasPainter::free_resources() {
@@ -1066,6 +1095,10 @@ void CanvasPainter::free_resources() {
 	if (simple_material.is_valid()) {
 		rs->free_rid(simple_material);
 	}
+	for (const KeyValue<uint64_t, PooledFilter> &kv : filter_pool) {
+		rs->free_rid(kv.value.material);
+	}
+	filter_pool.clear();
 	material = RID();
 	mask_material = RID();
 	simple_material = RID();
@@ -1126,7 +1159,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 		rs->free_rid(p_node->extra_item);
 		stats.freed++;
 	}
-	if (rs && p_node->material.is_valid()) {
+	if (p_node->filter_key != 0) {
+		_release_filter_material(p_node);
+	} else if (rs && p_node->material.is_valid()) {
 		rs->free_rid(p_node->material);
 	}
 	if (rs && p_node->extra_material.is_valid()) {
@@ -1149,6 +1184,10 @@ void CanvasPainter::_clear_tree() {
 	chunk_map_valid = false;
 	chunk_buckets.clear();
 	chunk_to_bucket.clear();
+	chunk_to_clip.clear();
+	chunk_clips.clear();
+	chunk_to_layer.clear();
+	chunk_layers.clear();
 	non_bucket_chunk_hash.clear();
 	last_list_ptr = nullptr;
 	last_list_serial = 0;
@@ -1158,7 +1197,41 @@ RID CanvasPainter::_new_item(RID p_parent) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	RID item = rs->canvas_item_create();
 	rs->canvas_item_set_parent(item, p_parent);
+	if (default_filter != 0) {
+		rs->canvas_item_set_default_texture_filter(item, (RSE::CanvasItemTextureFilter)default_filter);
+	}
 	return item;
+}
+
+void CanvasPainter::set_texture_filter(int p_filter) {
+	if (default_filter == p_filter) {
+		return;
+	}
+	default_filter = p_filter;
+	if (root) {
+		_apply_filter(root);
+	}
+}
+
+// Gives the items of a node and of everything below it the page's filter (a run of pixelated images keeps Nearest).
+void CanvasPainter::_apply_filter(Node *p_node) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RSE::CanvasItemTextureFilter filter = (RSE::CanvasItemTextureFilter)default_filter;
+	if (p_node->item.is_valid()) {
+		rs->canvas_item_set_default_texture_filter(p_node->item, p_node->nearest ? RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST : filter);
+	}
+	if (p_node->extra_item.is_valid()) {
+		rs->canvas_item_set_default_texture_filter(p_node->extra_item, filter);
+	}
+	if (p_node->anchor.is_valid()) {
+		rs->canvas_item_set_default_texture_filter(p_node->anchor, filter);
+	}
+	for (Node *child : p_node->children) {
+		_apply_filter(child);
+	}
+	for (Node *step : p_node->chain) {
+		_apply_filter(step);
+	}
 }
 
 RID CanvasPainter::_run() {
@@ -1171,7 +1244,7 @@ RID CanvasPainter::_run() {
 	}
 	if (!lv.run.is_valid()) {
 		lv.run = _new_item(lv.item);
-		RenderingServer::get_singleton()->canvas_item_set_material(lv.run, material);
+		RenderingServer::get_singleton()->canvas_item_set_material(lv.run, _full_material());
 	}
 	return lv.run;
 }
@@ -1204,11 +1277,10 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	rows_used_count = 0;
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	ops_texture = rs->texture_2d_create(img);
-	if (!material.is_valid()) {
-		material = rs->material_create();
-		rs->material_set_shader(material, get_shared_shader());
+	dirty_rows.clear();
+	if (material.is_valid()) {
+		rs->material_set_param(material, "ops", ops_texture);
 	}
-	rs->material_set_param(material, "ops", ops_texture);
 	if (mask_material.is_valid()) {
 		rs->material_set_param(mask_material, "ops", ops_texture);
 	}
@@ -1275,6 +1347,11 @@ float *CanvasPainter::_alloc_rows(int p_count, int &r_row) {
 	const int width = 64 * tex_pages;
 	const int page = r_row / tex_rows;
 	const int y = r_row % tex_rows;
+	if (!dirty_rows.is_empty() && dirty_rows[dirty_rows.size() - 1].x + dirty_rows[dirty_rows.size() - 1].y == y) {
+		dirty_rows[dirty_rows.size() - 1].y += p_count;
+	} else {
+		dirty_rows.push_back(Vector2i(y, p_count));
+	}
 	float *base = reinterpret_cast<float *>(ops_bytes.ptrw()) + (size_t)y * width + (size_t)page * 64;
 	// Rows are reused across replays: clear the ones handed out.
 	for (int r = 0; r < p_count; r++) {
@@ -1364,6 +1441,63 @@ static void put_shape(float *p_row, int p_slot, const RoundedRect &p_shape) {
 	put4(p_row, p_slot, c.x, c.y, hs.x, hs.y);
 	put4(p_row, p_slot + 1, p_shape.radii[0].x, p_shape.radii[0].y, p_shape.radii[1].x, p_shape.radii[1].y);
 	put4(p_row, p_slot + 2, p_shape.radii[2].x, p_shape.radii[2].y, p_shape.radii[3].x, p_shape.radii[3].y);
+}
+
+// The text decorations drawn on a text fragment: those of the elements around it, the outermost first, then its own element's. None on a
+// list marker.
+static void _text_decorations(const Box &p_box, const ComputedStyle *p_style, LocalVector<TextDecoration> &r_out) {
+	if (!p_style || p_box.pseudo == PSEUDO_ELEMENT_MARKER) {
+		return;
+	}
+	if (p_style->decorations_above.is_valid()) {
+		r_out = p_style->decorations_above->items;
+	}
+	if (p_style->text_decoration_line != 0) {
+		r_out.push_back(css_own_decoration(*p_style));
+	}
+}
+
+// What places a decoration line and gives it its thickness: the font's metrics at the decorating box's size, which is not the fragment's when
+// an inline element inside has a size of its own. (The shaped text's are those of the biggest text on its line.)
+struct DecorationMetrics {
+	float ascent = 0.0f;
+	float underline_position = 0.0f;
+	float underline_thickness = 0.0f;
+	DecorationMetrics(const RID &p_shaped, float p_size) {
+		const Glyph *glyphs = TS->shaped_text_get_glyphs(p_shaped);
+		const int64_t count = TS->shaped_text_get_glyph_count(p_shaped);
+		for (int64_t i = 0; i < count; i++) {
+			const RID font = glyphs[i].font_rid;
+			if (font.is_valid()) {
+				const int64_t size = MAX(1, (int64_t)Math::round(p_size));
+				ascent = (float)TS->font_get_ascent(font, size);
+				underline_position = (float)TS->font_get_underline_position(font, size);
+				underline_thickness = (float)TS->font_get_underline_thickness(font, size);
+				return;
+			}
+		}
+		ascent = (float)TS->shaped_text_get_ascent(p_shaped);
+		underline_position = (float)TS->shaped_text_get_underline_position(p_shaped);
+		underline_thickness = (float)TS->shaped_text_get_underline_thickness(p_shaped);
+	}
+};
+
+static uint64_t _hash_decorations(uint64_t p_hash, const Box &p_box, const ComputedStyle *p_style) {
+	if (!p_style || (p_style->text_decoration_line == 0 && p_style->decorations_above.is_null())) {
+		return hmix(p_hash, 0);
+	}
+	LocalVector<TextDecoration> decorations;
+	_text_decorations(p_box, p_style, decorations);
+	uint64_t h = hmix(p_hash, decorations.size());
+	for (const TextDecoration &d : decorations) {
+		h = hmix(h, d.line);
+		h = hbytes(h, &d.color, sizeof(Color));
+		h = hlength(h, d.thickness);
+		h = hlength(h, d.underline_offset);
+		h = hmix(h, d.underline_position);
+		h = hfloat(h, d.font_size);
+	}
+	return h;
 }
 
 void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
@@ -1921,10 +2055,16 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 	if (!p_op.texture.is_valid()) {
 		return;
 	}
-	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(_run(), p_op.shape.rect, p_op.texture, p_op.src_rect, p_op.color);
+	// A silhouette (the shadow of a filtered <img>, task 548) tells the shader by a negative alpha: it draws the texture's alpha in the
+	// colour's rgb and (the sign dropped) alpha, whatever colours the texture has. The item's own modulate is positive, so the sign stays.
+	Color color = p_op.color;
+	if (p_op.silhouette) {
+		color.a = -color.a;
+	}
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(_run(), p_op.shape.rect, p_op.texture, p_op.src_rect, color, false, p_op.clip_uv);
 	if (record_digest) {
 		cur_digest = hbytes(hmix(cur_digest, p_op.texture.get_id()), &p_op.shape.rect, sizeof(Rect2));
-		cur_digest = hbytes(hbytes(cur_digest, &p_op.src_rect, sizeof(Rect2)), &p_op.color, sizeof(Color));
+		cur_digest = hmix(hbytes(hbytes(cur_digest, &p_op.src_rect, sizeof(Rect2)), &color, sizeof(Color)), p_op.clip_uv ? 1 : 0);
 	}
 }
 
@@ -1995,12 +2135,7 @@ static PackedFloat32Array _filter_lod_variances() {
 
 // A filter's uniforms and the rect its draw covers: on the group's own item for a filter layer, on the node's second item for a
 // backdrop filter.
-void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
-	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!p_node->material.is_valid()) {
-		return;
-	}
-	const RID m = p_node->material;
+static void apply_filter_uniforms(RenderingServer *rs, const RID &m, const FilterSpec &p_spec) {
 	rs->material_set_param(m, "rect_size", p_spec.rect.size);
 	rs->material_set_param(m, "sigma", p_spec.sigma);
 	rs->material_set_param(m, "pre_count", p_spec.pre_count);
@@ -2039,9 +2174,74 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
 	rs->material_set_param(m, "clip_rad", Vector4(p_spec.clip_radii[0], p_spec.clip_radii[1], p_spec.clip_radii[2], p_spec.clip_radii[3]));
 	rs->material_set_param(m, "lod_var", _filter_lod_variances());
+}
+
+// A filter layer's material is the pool's: made with the first layer that needs these uniforms, kept while any layer holds it.
+void CanvasPainter::_acquire_filter_material(Node *p_node, const FilterSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const uint64_t key = html_ui_filter_material_key(p_spec) | 1ULL; // never 0, which says "no pooled material"
+	if (p_node->filter_key == key && p_node->material.is_valid()) {
+		return;
+	}
+	if (p_node->filter_key != 0) {
+		_release_filter_material(p_node);
+	}
+	HashMap<uint64_t, PooledFilter>::Iterator it = filter_pool.find(key);
+	if (it == filter_pool.end()) {
+		PooledFilter pooled;
+		pooled.material = rs->material_create();
+		rs->material_set_shader(pooled.material, get_filter_shader(false));
+		apply_filter_uniforms(rs, pooled.material, p_spec);
+		it = filter_pool.insert(key, pooled);
+	}
+	it->value.refs++;
+	p_node->material = it->value.material;
+	p_node->filter_key = key;
+	rs->canvas_item_set_material(p_node->item, p_node->material);
+}
+
+void CanvasPainter::_release_filter_material(Node *p_node) {
+	HashMap<uint64_t, PooledFilter>::Iterator it = filter_pool.find(p_node->filter_key);
+	if (it != filter_pool.end() && --it->value.refs <= 0) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		if (rs) {
+			rs->free_rid(it->value.material);
+		}
+		filter_pool.remove(it);
+	}
+	p_node->material = RID();
+	p_node->filter_key = 0;
+}
+
+void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (p_node->kind == Node::LAYER && !p_spec.backdrop && (p_node->filter_key != 0 || !p_node->material.is_valid())) {
+		// A filter layer's own group: its material is the pool's, changed for the one of its new uniforms when they change (the other
+		// layers keep theirs).
+		_acquire_filter_material(p_node, p_spec);
+	} else if (p_node->material.is_valid()) {
+		apply_filter_uniforms(rs, p_node->material, p_spec);
+	} else {
+		return;
+	}
 	const RID target = p_spec.backdrop ? p_node->extra_item : p_node->item;
 	rs->canvas_item_clear(target);
 	rs->canvas_item_add_rect(target, p_spec.rect, Color(1, 1, 1, 1));
+	if (!p_spec.backdrop) {
+		// A filter group without a blur reads the picture only at the pixel itself and at its drop-shadows' offsets (one tap each, a
+		// shadow of a shadow at the sum of both), so the engine can draw a row of them in one pass, as it does plain opacity groups
+		// (canvas group runs): the reach says how far past the group's content that is. A blur has a kernel of its own (and mip
+		// levels) and keeps its group to itself. One more pixel for the linear filter.
+		float total2 = p_spec.sigma * p_spec.sigma;
+		float dx = 0.0f;
+		float dy = 0.0f;
+		for (int i = 0; i < p_spec.shadow_count; i++) {
+			total2 += p_spec.shadow_params[i][2] * p_spec.shadow_params[i][2];
+			dx += Math::abs(p_spec.shadow_params[i][0]);
+			dy += Math::abs(p_spec.shadow_params[i][1]);
+		}
+		rs->canvas_item_set_canvas_group_sample_reach(p_node->item, total2 <= 0.0f && !p_spec.mipmaps ? MAX(dx, dy) + 1.0f : -1.0f);
+	}
 	p_node->material_hash = p_spec.hash;
 }
 
@@ -2226,7 +2426,7 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 		RID font = p_glyph.font_rid;
 		if (font != last_from) {
 			last_from = font;
-			last_to = FontResolver::msdf_twin_rid(font);
+			last_to = p_msdf ? FontResolver::msdf_twin_rid(font) : RID(); // (typewriter and effect text pass here too, with bitmap glyphs)
 		}
 		for (int j = 0; j < p_glyph.repeat; j++) {
 			// (a glyph outside the range still moves the pen)
@@ -2496,60 +2696,65 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 	if (is_turned) {
 		rs->canvas_item_add_set_transform(p_canvas, Transform2D());
 	}
-	if (p_style && p_style->text_decoration_line != 0 && p_frag.rect.size.y > 0.0f) {
+	if (p_style && (p_style->text_decoration_line != 0 || p_style->decorations_above.is_valid()) && p_frag.rect.size.y > 0.0f) {
 		// The decoration lines run down the line, on the sides the line calls under and over: the left for underline in vertical-rl and
 		// vertical-lr (the right in sideways-lr), the right for overline. For text on the central baseline the underline sits at the edge of
 		// the content area, where Chrome has it; for text on the alphabetic baseline, at the font's underline offset from the baseline.
-		float thickness = MAX(MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(p_frag.shaped)), Math::floor(0.1f * p_style->font_size)); // (Chrome's lines are a tenth of the font size)
-		if (p_style->text_decoration_thickness.kind == Length::FIXED && p_style->text_decoration_thickness.px > 0.0f) {
-			thickness = p_style->text_decoration_thickness.px;
-		}
-		const float under_sign = slr ? 1.0f : -1.0f; // towards the under side
-		const float ascent = (float)TS->shaped_text_get_ascent(p_frag.shaped);
-		const float underline_position = MAX((float)TS->shaped_text_get_underline_position(p_frag.shaped), 0.14f * p_style->font_size);
-		const float y = p_frag.rect.position.y + p_offset.y, h = p_frag.rect.size.y;
-		const Color color = p_offset == Vector2() ? p_style->text_decoration_color : p_color; // a text-shadow's decorations are in its colour
-		if (p_style->text_decoration_line & TEXT_DECORATION_UNDERLINE) {
-			// The side: the left of vertical text (the right in sideways-lr), unless text-underline-position says left or right.
-			bool on_right = slr;
-			if (p_frag.central) { // (Chrome keeps the line of sideways text on its under side whatever left and right say)
-				if (p_style->text_underline_position & TEXT_UNDERLINE_RIGHT) {
-					on_right = true;
-				} else if (p_style->text_underline_position & TEXT_UNDERLINE_LEFT) {
-					on_right = false;
-				}
+		LocalVector<TextDecoration> decorations;
+		_text_decorations(p_box, p_style, decorations);
+		for (const TextDecoration &deco : decorations) {
+			const DecorationMetrics metrics(p_frag.shaped, deco.font_size);
+			float thickness = MAX(MAX(1.0f, metrics.underline_thickness), Math::floor(0.1f * deco.font_size)); // (Chrome's lines are a tenth of the font size)
+			if (deco.thickness.kind == Length::FIXED && deco.thickness.px > 0.0f) {
+				thickness = deco.thickness.px;
 			}
-			const float offset = p_style->text_underline_offset.kind == Length::FIXED ? p_style->text_underline_offset.resolve(p_style->font_size) : 0.0f;
-			float x = 0.0f;
-			if (p_frag.central) {
-				// A thin line keeps inside the content area's edge; a thicker one is centred on it (Chrome).
-				if (thickness < 1.5f) {
-					x = on_right ? p_frag.rect.get_end().x - 0.5f - thickness : p_frag.rect.position.x + 0.5f;
+			const float under_sign = slr ? 1.0f : -1.0f; // towards the under side
+			const float ascent = metrics.ascent;
+			const float underline_position = MAX(metrics.underline_position, 0.14f * deco.font_size);
+			const float y = p_frag.rect.position.y + p_offset.y, h = p_frag.rect.size.y;
+			const Color color = p_offset == Vector2() ? deco.color : p_color; // a text-shadow's decorations are in its colour
+			if (deco.line & TEXT_DECORATION_UNDERLINE) {
+				// The side: the left of vertical text (the right in sideways-lr), unless text-underline-position says left or right.
+				bool on_right = slr;
+				if (p_frag.central) { // (Chrome keeps the line of sideways text on its under side whatever left and right say)
+					if (deco.underline_position & TEXT_UNDERLINE_RIGHT) {
+						on_right = true;
+					} else if (deco.underline_position & TEXT_UNDERLINE_LEFT) {
+						on_right = false;
+					}
+				}
+				const float offset = deco.underline_offset.kind == Length::FIXED ? deco.underline_offset.resolve(deco.font_size) : 0.0f;
+				float x = 0.0f;
+				if (p_frag.central) {
+					// A thin line keeps inside the content area's edge; a thicker one is centred on it (Chrome).
+					if (thickness < 1.5f) {
+						x = on_right ? p_frag.rect.get_end().x - 0.5f - thickness : p_frag.rect.position.x + 0.5f;
+					} else {
+						x = (on_right ? p_frag.rect.get_end().x : p_frag.rect.position.x) - thickness * 0.5f;
+					}
+					x += on_right ? offset : -offset;
 				} else {
-					x = (on_right ? p_frag.rect.get_end().x : p_frag.rect.position.x) - thickness * 0.5f;
+					const float sign = on_right ? 1.0f : -1.0f;
+					x = p_frag.alpha_baseline + sign * underline_position - thickness * 0.5f;
+					if (deco.underline_offset.kind == Length::FIXED) {
+						x = p_frag.alpha_baseline + (on_right ? offset : -offset - thickness);
+					}
 				}
-				x += on_right ? offset : -offset;
-			} else {
-				const float sign = on_right ? 1.0f : -1.0f;
-				x = p_frag.alpha_baseline + sign * underline_position - thickness * 0.5f;
-				if (p_style->text_underline_offset.kind == Length::FIXED) {
-					x = p_frag.alpha_baseline + (on_right ? offset : -offset - thickness);
+				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
+			}
+			if (deco.line & TEXT_DECORATION_OVERLINE) {
+				float x = 0.0f;
+				if (p_frag.central) {
+					x = slr ? p_frag.rect.position.x - 1.5f - thickness : p_frag.rect.get_end().x + 1.5f - thickness;
+				} else {
+					x = p_frag.alpha_baseline - under_sign * ascent - (slr ? 0.0f : thickness);
 				}
+				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 			}
-			rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
-		}
-		if (p_style->text_decoration_line & TEXT_DECORATION_OVERLINE) {
-			float x = 0.0f;
-			if (p_frag.central) {
-				x = slr ? p_frag.rect.position.x - 1.5f - thickness : p_frag.rect.get_end().x + 1.5f - thickness;
-			} else {
-				x = p_frag.alpha_baseline - under_sign * ascent - (slr ? 0.0f : thickness);
+			if (deco.line & TEXT_DECORATION_LINE_THROUGH) {
+				const float x = (p_frag.central ? p_frag.baseline : p_frag.alpha_baseline - under_sign * ascent * 0.32f) - thickness * 0.5f;
+				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 			}
-			rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
-		}
-		if (p_style->text_decoration_line & TEXT_DECORATION_LINE_THROUGH) {
-			const float x = (p_frag.central ? p_frag.baseline : p_frag.alpha_baseline - under_sign * ascent * 0.32f) - thickness * 0.5f;
-			rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 		}
 	}
 }
@@ -2709,6 +2914,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 }
 
 void CanvasPainter::_draw_text(const PaintOp &p_op) {
+	stats.texts++;
 	ERR_FAIL_UNSIGNED_INDEX(p_op.box, tree->boxes.size());
 	const Box &box = tree->boxes[p_op.box];
 	ERR_FAIL_INDEX(p_op.text_fragment, box.text_fragments.size());
@@ -2740,7 +2946,8 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
 		return;
 	}
-	const Vector2 origin(frag.rect.position.x + frag.inset, frag.baseline);
+	// A drop-shadow of a filtered text box (PaintOp::text_part 3, task 560) is the glyphs again, moved.
+	const Vector2 origin = Vector2(frag.rect.position.x + frag.inset, frag.baseline) + (p_op.text_part == 3 ? p_op.text_shift : Vector2());
 	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
 		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
 		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
@@ -2761,7 +2968,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			for (const Shadow &sh : style->text_shadow) {
 				cur_digest = hshadow(cur_digest, sh);
 			}
-			cur_digest = hmix(cur_digest, style->text_decoration_line);
+			cur_digest = _hash_decorations(cur_digest, box, style);
 		}
 	}
 	// Layout measures letter- and word-spacing itself (inline_layout.cpp keeps the TextServer's spacing at 0), so the glyphs
@@ -2819,7 +3026,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	// A translucent stroke is drawn on its own, in a group (PaintOp::text_part).
 	const bool do_stroke = p_op.text_part != 2;
 	const bool do_rest = p_op.text_part != 1;
-	if (style && do_rest) {
+	if (style && do_rest && p_op.text_part != 3) {
 		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
 		GlyphFxDraw shadow_fx;
 		if (fx_states) {
@@ -2909,18 +3116,12 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	if (scaled) {
 		rs_text->canvas_item_add_set_transform(run, Transform2D());
 	}
-	if (!do_rest) {
+	if (!do_rest || p_op.text_part == 3) {
 		return;
 	}
 	_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
-	if (style && style->text_decoration_line != 0 && frag.rect.size.x > 0.0f) {
+	if (style && (style->text_decoration_line != 0 || style->decorations_above.is_valid()) && frag.rect.size.x > 0.0f) {
 		RenderingServer *rs = RenderingServer::get_singleton();
-		float thickness = MAX(MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(frag.shaped)), Math::floor(0.1f * style->font_size)); // (Chrome's lines are a tenth of the font size)
-		if (style->text_decoration_thickness.kind == Length::FIXED && style->text_decoration_thickness.px > 0.0f) {
-			thickness = style->text_decoration_thickness.px;
-		}
-		const float ascent = (float)TS->shaped_text_get_ascent(frag.shaped);
-		const Color color = style->text_decoration_color;
 		// With glyphs not shown yet (a typewriter) the lines run under the shown ones only.
 		Vector<Vector2> spans; // x and width
 		if (fx_states && !fx_all_visible) {
@@ -2947,24 +3148,36 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		} else {
 			spans.push_back(Vector2(frag.rect.position.x, frag.rect.size.x));
 		}
-		for (const Vector2 &span : spans) {
-			const float x = span.x, w = span.y;
-			if (style->text_decoration_line & TEXT_DECORATION_UNDERLINE) {
-				float top = frag.baseline + (float)TS->shaped_text_get_underline_position(frag.shaped) - thickness * 0.5f;
-				if (style->text_underline_offset.kind == Length::FIXED || (style->text_underline_position & TEXT_UNDERLINE_UNDER)) {
-					// text-underline-offset is the distance of the line's top edge from the baseline (from the bottom of the em box with
-					// `under`); `under` alone puts the line below the descent.
-					const float under_base = (style->text_underline_position & TEXT_UNDERLINE_UNDER) ? Math::floor(0.2f * style->font_size + 0.9f) : 0.0f;
-					const float offset = style->text_underline_offset.kind == Length::FIXED ? style->text_underline_offset.resolve(style->font_size) : 0.0f;
-					top = frag.baseline + under_base + offset;
+		LocalVector<TextDecoration> decorations;
+		_text_decorations(box, style, decorations);
+		for (const TextDecoration &deco : decorations) {
+			const DecorationMetrics metrics(frag.shaped, deco.font_size);
+			float thickness = MAX(MAX(1.0f, metrics.underline_thickness), Math::floor(0.1f * deco.font_size)); // (Chrome's lines are a tenth of the font size)
+			if (deco.thickness.kind == Length::FIXED && deco.thickness.px > 0.0f) {
+				thickness = deco.thickness.px;
+			}
+			const float ascent = metrics.ascent;
+			const Color color = deco.color;
+			for (const Vector2 &span : spans) {
+				const float x = span.x, w = span.y;
+				if (deco.line & TEXT_DECORATION_UNDERLINE) {
+					float top = frag.baseline + metrics.underline_position - thickness * 0.5f;
+					if (deco.underline_offset.kind == Length::FIXED || (deco.underline_position & TEXT_UNDERLINE_UNDER)) {
+						// text-underline-offset is the distance of the line's top edge from the baseline (from the bottom of the em box with
+						// `under`); `under` alone puts the line below the descent.
+						const float under_base = (deco.underline_position & TEXT_UNDERLINE_UNDER) ? Math::floor(0.2f * deco.font_size + 0.9f) : 0.0f;
+						const float offset = deco.underline_offset.kind == Length::FIXED ? deco.underline_offset.resolve(deco.font_size) : 0.0f;
+						top = frag.baseline + under_base + offset;
+					}
+					// On a whole pixel, as in Chrome: the pieces of one line under text of several sizes then meet.
+					rs->canvas_item_add_rect(run, Rect2(x, Math::round(top), w, thickness), color);
 				}
-				rs->canvas_item_add_rect(run, Rect2(x, top, w, thickness), color);
-			}
-			if (style->text_decoration_line & TEXT_DECORATION_OVERLINE) {
-				rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent, w, thickness), color);
-			}
-			if (style->text_decoration_line & TEXT_DECORATION_LINE_THROUGH) {
-				rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent * 0.32f - thickness * 0.5f, w, thickness), color);
+				if (deco.line & TEXT_DECORATION_OVERLINE) {
+					rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent, w, thickness), color);
+				}
+				if (deco.line & TEXT_DECORATION_LINE_THROUGH) {
+					rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent * 0.32f - thickness * 0.5f, w, thickness), color);
+				}
 			}
 		}
 	}
@@ -3030,7 +3243,7 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
 			h = hbytes(h, &p_op.color, sizeof(Color));
 			h = hmix(h, p_op.texture.get_id());
-			h = hmix(h, p_op.nearest ? 1 : 0);
+			h = hmix(h, (p_op.nearest ? 1 : 0) | (p_op.clip_uv ? 2 : 0) | (p_op.silhouette ? 4 : 0));
 			break;
 		case PAINT_STYLEBOX:
 			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
@@ -3041,6 +3254,9 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 		case PAINT_TEXT: {
 			h = hbytes(h, &p_op.color, sizeof(Color));
 			h = hmix(h, p_op.text_msdf ? 1 : 0);
+			if (p_op.text_part == 3) {
+				h = hfloat(hfloat(hmix(h, 0x7E55AD03ULL), p_op.text_shift.x), p_op.text_shift.y);
+			}
 			if (p_op.fx_begin >= 0 && list && p_op.fx_count > 0 && p_op.fx_begin + p_op.fx_count <= _glyph_fx().size()) {
 				// What a typewriter or text effects made of each glyph: a run is recorded again only when one of them changed.
 				h = hmix(h, 0xF7C0DE00ULL + (uint64_t)p_op.fx_count);
@@ -3095,13 +3311,7 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 				for (const Shadow &sh : style->text_shadow) {
 					h = hshadow(h, sh);
 				}
-				h = hmix(h, style->text_decoration_line);
-				if (style->text_decoration_line != 0) {
-					h = hbytes(h, &style->text_decoration_color, sizeof(Color));
-					h = hlength(h, style->text_decoration_thickness);
-					h = hlength(h, style->text_underline_offset);
-					h = hmix(h, style->text_underline_position);
-				}
+				h = _hash_decorations(h, box, style);
 			}
 		} break;
 		case PAINT_PUSH_CLIP:
@@ -3257,6 +3467,14 @@ void CanvasPainter::_track_ops() {
 	int hot_total = 0;
 	uint32_t prev_hot = 0;
 	for (int i = 0; i < n; i++) {
+		if (using_chunk_ops && !old_unchanged.is_empty()) {
+			// Only ops outside buckets are cut by heat, and these stay in the one they are in.
+			const BoxId cid = chunk_ops[i].chunk->box;
+			const int32_t bid = cid < chunk_to_bucket.size() ? chunk_to_bucket[cid] : -1;
+			if (bid >= 0 && (uint32_t)bid < old_unchanged.size() && old_unchanged[bid]) {
+				continue;
+			}
+		}
 		_select_tables(i);
 		const PaintOp &op = _op_at(i);
 		switch (op.type) {
@@ -3422,6 +3640,16 @@ bool CanvasPainter::check_integrity(String &r_error) const {
 			return false;
 		}
 	}
+	if (chunk_map_valid && list) {
+		// A layer that moves in place (_patch_chunk_layer()) holds what its chunk says now.
+		for (const ChunkLayer &cl : chunk_layers) {
+			const DisplayChunk *c = cl.node && cl.chunk < list->chunks.size() ? list->chunks[cl.chunk] : nullptr;
+			if (c && !c->ops.is_empty() && c->ops[0].type == PAINT_PUSH_LAYER && cl.node->params != _layer_params(c->ops[0])) {
+				r_error = vformat("the layer of chunk %d holds the transform and opacity it had before", (int)cl.chunk);
+				return false;
+			}
+		}
+	}
 	return true;
 }
 
@@ -3517,6 +3745,18 @@ bool CanvasPainter::_box_interior(const PaintOp &p_op, Rect2 &r_interior) const 
 	return true;
 }
 
+// True when the interiors of the ops are too small, all together, to be drawn apart (LONE_INTERIOR_AREA).
+bool CanvasPainter::_draws_whole(const DisplayChunk *p_chunk, uint32_t p_begin, uint32_t p_end) const {
+	float area = 0.0f;
+	for (uint32_t i = p_begin; i < p_end; i++) {
+		Rect2 inner;
+		if (_box_interior(p_chunk->ops[i], inner)) {
+			area += inner.get_area();
+		}
+	}
+	return area < LONE_INTERIOR_AREA;
+}
+
 // The rectangle that holds everything an op draws, for deciding whether a later interior may be drawn before it. False when it cannot be
 // bounded cheaply (outlines, styleboxes, text with strokes, shadows or effects, vertical text). Ops that draw nothing give an empty rect.
 bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
@@ -3545,7 +3785,7 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 			if (frag.flow != FRAME_H || !style || !style->text_shadow.is_empty()) {
 				return false;
 			}
-			r_bounds = frag.rect.grow(2.0f); // a glyph can reach a little past its line box
+			r_bounds = frag.rect.grow(2.0f + MAX(Math::abs(p_op.text_shift.x), Math::abs(p_op.text_shift.y))); // a glyph can reach a little past its line box (and a shadow's copy is moved)
 			return true;
 		}
 		default:
@@ -3777,9 +4017,6 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		// filter: a canvas group whose own draw runs the filter shader over the picture of the element and what is inside it. The
 		// group's region is the layer's rect plus what the blur reaches past it, so the mip levels the taps read are made.
 		const FilterSpec &fs = _filters()[op.filter_index];
-		p_node->material = rs->material_create();
-		rs->material_set_shader(p_node->material, get_filter_shader(false));
-		rs->canvas_item_set_material(p_node->item, p_node->material);
 		float total2 = fs.sigma * fs.sigma;
 		for (int s = 0; s < fs.shadow_count; s++) {
 			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
@@ -4307,7 +4544,7 @@ void CanvasPainter::_setup_run(Node *p_node, const Spec &p_spec) {
 			want = simple_material;
 			stats.simple_runs++;
 		} else {
-			want = material;
+			want = _full_material();
 		}
 	}
 	if (p_node->run_material != want) {
@@ -4316,7 +4553,7 @@ void CanvasPainter::_setup_run(Node *p_node, const Spec &p_spec) {
 	}
 	const bool nearest = p_spec.nearest && !p_spec.fill;
 	if (p_node->nearest != nearest) {
-		rs->canvas_item_set_default_texture_filter(p_node->item, nearest ? RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST : RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT);
+		rs->canvas_item_set_default_texture_filter(p_node->item, nearest ? RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST : (RSE::CanvasItemTextureFilter)default_filter);
 		p_node->nearest = nearest;
 	}
 	p_node->rows = p_spec.rows;
@@ -4394,6 +4631,42 @@ bool CanvasPainter::_rewrite_rows(Node *p_node, const Spec &p_spec) {
 	stack.clear();
 	stats.rows_rewritten++;
 	return true;
+}
+
+// The bucket or the clip a spec was made for is drawn by this node.
+void CanvasPainter::_bind_node(Node *p_node, const Spec &p_spec) {
+	if (p_spec.bucket_id >= 0 && p_spec.bucket_id < (int)chunk_buckets.size()) {
+		ChunkBucket &b = chunk_buckets[p_spec.bucket_id];
+		b.parent = p_node->parent;
+		if (p_spec.is_bucket_interior) {
+			b.interior_node = p_node;
+		} else {
+			b.run_node = p_node;
+			b.valid = true;
+		}
+	}
+	if (p_spec.clip_id >= 0 && p_spec.clip_id < (int)chunk_clips.size()) {
+		chunk_clips[p_spec.clip_id].node = p_node;
+	}
+	if (p_spec.layer_id >= 0 && p_spec.layer_id < (int)chunk_layers.size()) {
+		chunk_layers[p_spec.layer_id].node = p_node;
+	}
+}
+
+// A group that is kept with everything in it is not reconciled, and the buckets in it are new ones all the same: without their nodes, the
+// next change inside the group could not be drawn in place and would go through the whole list.
+void CanvasPainter::_bind_kept(Node *p_node, int p_spec) {
+	int s = specs[p_spec].first_child;
+	for (Node *child : p_node->children) {
+		if (s < 0 || child->key != specs[s].key) {
+			return; // Not what the content hash promised: such a bucket stays unbound, which is only slower.
+		}
+		_bind_node(child, specs[s]);
+		if (specs[s].first_child >= 0) {
+			_bind_kept(child, s);
+		}
+		s = specs[s].next;
+	}
 }
 
 // Makes p_node's children the nodes of spec p_spec: nodes with the same key are kept, the rest are freed or recorded.
@@ -4542,6 +4815,9 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 				}
 			} else {
 				stats.kept++;
+				if (spec.first_child >= 0) {
+					_bind_kept(node, spec_of[k]);
+				}
 			}
 		} else if (spec.kind == Node::RUN && spare_next < spare.size()) {
 			node = _recycle_run(spare[spare_next++], spec);
@@ -4549,16 +4825,7 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 			node = _create_node(p_node, spec_of[k]);
 		}
 		node->parent = p_node;
-		if (spec.bucket_id >= 0 && spec.bucket_id < (int)chunk_buckets.size()) {
-			ChunkBucket &b = chunk_buckets[spec.bucket_id];
-			b.parent = p_node;
-			if (spec.is_bucket_interior) {
-				b.interior_node = node;
-			} else {
-				b.run_node = node;
-				b.valid = true;
-			}
-		}
+		_bind_node(node, spec);
 		if (node->index != (int)k) {
 			// Sibling canvas items are sorted by draw index (unstable otherwise): keep the list's order.
 			rs->canvas_item_set_draw_index(node->item, (int)k);
@@ -4691,7 +4958,7 @@ void CanvasPainter::_find_square_clips() {
 						const ComputedStyle *style = frag.style ? frag.style : box.style;
 						ok = frag.flow == FRAME_H && style && style->text_shadow.is_empty();
 						if (ok) {
-							add(frag.rect.grow(2.0f)); // a glyph can reach a little past its line box
+							add(frag.rect.grow(2.0f + MAX(Math::abs(op.text_shift.x), Math::abs(op.text_shift.y)))); // a glyph can reach a little past its line box
 						}
 					}
 				}
@@ -5037,7 +5304,7 @@ bool CanvasPainter::_chunk_wrapped_layer_is_bucketable(const DisplayChunk *p_c, 
 		return false;
 	}
 	active_tables = p_c->tables;
-	uint64_t wh = hmix(hmix(0x1A7E2001ULL, _hash_op(push)), _layer_params(push));
+	uint64_t wh = hmix(0x1A7E2001ULL, _hash_op(push)); // without its transform and opacity, which its item takes in place (_layer_params())
 	if (push.viewport_index >= 0 && push.viewport_index < _viewports().size()) {
 		wh = hmix(wh, _viewport_hash(_viewports()[push.viewport_index]));
 	} else if (push.filter_index >= 0 && push.filter_index < _filters().size()) {
@@ -5052,6 +5319,106 @@ bool CanvasPainter::_chunk_wrapped_layer_is_bucketable(const DisplayChunk *p_c, 
 	return true;
 }
 
+// The ops of a chunk and of the chunks inside it, in painting order.
+void CanvasPainter::_walk_chunk(const DisplayList &p_list, const DisplayChunk *p_chunk, LocalVector<ChunkOpRef> &r_ops) {
+	struct WalkFrame {
+		const DisplayChunk *chunk;
+		uint32_t item_idx;
+	};
+	LocalVector<WalkFrame> walk;
+	walk.push_back({ p_chunk, 0 });
+	while (!walk.is_empty()) {
+		WalkFrame &wf = walk[walk.size() - 1];
+		if (wf.item_idx >= wf.chunk->items.size()) {
+			walk.resize(walk.size() - 1);
+			continue;
+		}
+		const uint32_t cur_item_idx = wf.item_idx++;
+		const ChunkItem it = wf.chunk->items[cur_item_idx];
+		if (it.kind == ChunkItem::OPS) {
+			for (uint32_t k = it.begin; k < it.end; k++) {
+				r_ops.push_back({ wf.chunk, k, wf.chunk->box, cur_item_idx });
+			}
+		} else {
+			const BoxId cid = it.begin;
+			if (cid < p_list.chunks.size() && p_list.chunks[cid]) {
+				walk.push_back({ p_list.chunks[cid], 0 });
+			}
+		}
+	}
+}
+
+// How many ops a chunk draws before the clip it opens, or -1 when it is not [draws, PUSH_CLIP, children or draws, POP_CLIP] (struct ChunkClip).
+int CanvasPainter::_clip_chunk_lead(const DisplayChunk *p_c) {
+	if (!p_c || p_c->items.is_empty() || p_c->ops.size() < 2 || (int)p_c->ops.size() > 2 * BUCKET_MAX_OPS) {
+		return -1;
+	}
+	const uint32_t last = p_c->ops.size() - 1;
+	uint32_t lead = 0;
+	while (lead < last && p_c->ops[lead].type != PAINT_PUSH_CLIP) {
+		lead++;
+	}
+	const ChunkItem &first = p_c->items[0];
+	if (lead == last || p_c->ops[last].type != PAINT_POP_CLIP || first.kind != ChunkItem::OPS || first.begin != 0 || first.end < lead + 1) {
+		return -1;
+	}
+	if (last > lead + 1 && (p_c->items.size() != 1 || p_c->child_chunk_count > 0)) {
+		return -1; // draws of its own and child chunks inside the clip
+	}
+	return (int)lead;
+}
+
+// What has to stay for a clip to be changed in place: how the chunk's ops and children are laid out, and what the clip is besides its shape.
+uint64_t CanvasPainter::_clip_chunk_layout(const DisplayChunk *p_c, int p_lead) const {
+	const PaintOp &push = p_c->ops[p_lead];
+	uint64_t h = hmix(hmix(0xC11BC4A2ULL, (uint64_t)p_lead), (uint64_t)push.shape.is_rounded() | ((uint64_t)push.force_mask << 1) | ((uint64_t)(push.polygon_index >= 0) << 2));
+	for (uint32_t i = 0; i < p_c->items.size(); i++) {
+		const ChunkItem &it = p_c->items[i];
+		h = hmix(h, ((uint64_t)it.kind << 60) | ((uint64_t)it.begin << 30) | it.end);
+	}
+	return h;
+}
+
+// A bucket that was just fed, whose first op is chunk_ops[p_begin]: what a later grouping needs to take it over.
+void CanvasPainter::_note_bucket_drawn(ChunkBucket &r_bucket, int p_begin) {
+	int at = p_begin;
+	r_bucket.hoists.clear();
+	for (BucketSlice &s : r_bucket.slices) {
+		bool known = true;
+		for (uint32_t k = s.op_begin; k < s.op_end; k++, at++) {
+			const ChunkOpRef &ref = chunk_ops[at];
+			known = known && ref.chunk->ops[ref.op_index].paint_hash != 0; // (0: the hash takes in something the chunk does not hold)
+			if (r_bucket.has_interiors) {
+				r_bucket.hoists.push_back(hoisted[at]);
+			}
+		}
+		s.drawn = known ? chunk_ops[at - 1].chunk->version : 0;
+	}
+}
+
+// The bucket of the last replay that starts with the chunk whose ops begin at p_op, when all of it follows here as it was; or -1.
+int CanvasPainter::_old_bucket_at(int p_op, const DisplayChunk *p_c, int p_layers_open) const {
+	if (old_unchanged.is_empty() || p_c->box >= chunk_to_bucket.size()) {
+		return -1;
+	}
+	const int32_t bid = chunk_to_bucket[p_c->box];
+	if (bid < 0 || (uint32_t)bid >= old_unchanged.size() || !old_unchanged[bid]) {
+		return -1;
+	}
+	const ChunkBucket &b = old_buckets[bid];
+	if (b.layers_open != p_layers_open) {
+		return -1;
+	}
+	int at = p_op;
+	for (const BucketSlice &s : b.slices) {
+		if (at >= (int)chunk_ops.size() || chunk_ops[at].chunk->box != s.chunk || chunk_ops[at].op_index != 0 || chunk_ops[at].item_idx != s.item_idx || chunk_ops[at].chunk->ops.size() != s.op_end) {
+			return -1;
+		}
+		at += (int)s.op_end;
+	}
+	return bid;
+}
+
 void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayList &p_list) {
 	static const int RUN_MIN = 8;
 	static const int RUN_MAX = 128;
@@ -5063,36 +5430,33 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 	using_chunk_ops = true;
 	active_tables = nullptr;
 	chunk_ops.clear();
+	// What the buckets on the canvas show is still good where no chunk of a bucket changed: those are taken over as they are.
+	old_buckets.clear();
+	old_unchanged.clear();
+	buckets_reused = 0;
+	if (chunk_map_valid && buckets_scale == render_scale && buckets_small == small_buckets) {
+		SWAP(old_buckets, chunk_buckets);
+		old_unchanged.resize(old_buckets.size());
+		for (uint32_t k = 0; k < old_buckets.size(); k++) {
+			const ChunkBucket &b = old_buckets[k];
+			bool same = b.valid && b.run_node && b.part == ChunkBucket::PART_CHUNK && !b.wrapped_layer && !b.inside_rounded_clip && !b.has_prior_ink && (!b.has_interiors || b.interior_node);
+			for (uint32_t i = 0; same && i < b.slices.size(); i++) {
+				const BucketSlice &s = b.slices[i];
+				same = s.drawn != 0 && s.chunk < p_list.chunks.size() && p_list.chunks[s.chunk] && p_list.chunks[s.chunk]->version == s.drawn;
+			}
+			old_unchanged[k] = same ? 1 : 0;
+		}
+	}
+	buckets_scale = render_scale;
+	buckets_small = small_buckets;
 	chunk_buckets.clear();
+	chunk_clips.clear();
+	chunk_layers.clear();
 	if (p_list.total_ops > 0) {
 		chunk_ops.reserve(p_list.total_ops);
 	}
 	if (!p_list.chunks.is_empty() && p_list.chunks[0]) {
-		struct WalkFrame {
-			const DisplayChunk *chunk;
-			uint32_t item_idx;
-		};
-		LocalVector<WalkFrame> walk;
-		walk.push_back({ p_list.chunks[0], 0 });
-		while (!walk.is_empty()) {
-			WalkFrame &wf = walk[walk.size() - 1];
-			if (wf.item_idx >= wf.chunk->items.size()) {
-				walk.resize(walk.size() - 1);
-				continue;
-			}
-			const uint32_t cur_item_idx = wf.item_idx++;
-			const ChunkItem it = wf.chunk->items[cur_item_idx];
-			if (it.kind == ChunkItem::OPS) {
-				for (uint32_t k = it.begin; k < it.end; k++) {
-					chunk_ops.push_back({ wf.chunk, k, wf.chunk->box, cur_item_idx });
-				}
-			} else {
-				const BoxId cid = it.begin;
-				if (cid < p_list.chunks.size() && p_list.chunks[cid]) {
-					walk.push_back({ p_list.chunks[cid], 0 });
-				}
-			}
-		}
+		_walk_chunk(p_list, p_list.chunks[0], chunk_ops);
 	}
 
 	const int n = (int)chunk_ops.size();
@@ -5104,6 +5468,10 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		hoisted[i] = 0;
 	}
 
+	auto last_slice_whole = [&](const auto &p_frames) {
+		const ChunkBucket &cb = chunk_buckets[p_frames[p_frames.size() - 1].bucket_id];
+		return cb.slices[cb.slices.size() - 1].whole;
+	};
 	struct Frame {
 		int spec = 0;
 		int begin = -1;
@@ -5119,9 +5487,20 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		bool is_layer = false;
 		bool is_rounded_clip = false;
 		int bucket_id = -1;
+		int clip_id = -1;
 	};
 	int layers_open = 0;
 	int rounded_clips_open = 0;
+	LocalVector<Frame> frames;
+	// The clip a bucket inside one rounded clip answers to: the innermost frame's that opened it.
+	auto rounded_clip_id = [&]() {
+		for (int k = (int)frames.size() - 1; k > 0 && rounded_clips_open == 1; k--) {
+			if (frames[k].is_rounded_clip) {
+				return frames[k].clip_id;
+			}
+		}
+		return -1;
+	};
 	LocalVector<Rect2> run_ink;
 	bool run_unbounded = false;
 	bool run_hoists = false;
@@ -5131,7 +5510,6 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 	Spec root_spec;
 	root_spec.kind = Node::ROOT;
 	specs.push_back(root_spec);
-	LocalVector<Frame> frames;
 	frames.push_back(Frame());
 
 	auto flush_run = [&]() {
@@ -5180,6 +5558,9 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		run.bucket_id = f.bucket_id;
 		run.is_bucket_interior = false;
 		_add_spec(f.spec, run);
+		if (f.bucket_id >= 0 && chunk_buckets[f.bucket_id].part == ChunkBucket::PART_CHUNK && !chunk_buckets[f.bucket_id].wrapped_layer) {
+			_note_bucket_drawn(chunk_buckets[f.bucket_id], f.begin);
+		}
 		f.acc = hmix(f.acc, run.content);
 		f.begin = -1;
 		f.count = 0;
@@ -5212,7 +5593,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		parent.acc = hmix(parent.acc, group.content);
 	};
 
-	auto feed_draw_op = [&](int p_i, bool p_nearest, bool p_fill, bool p_simple, uint32_t p_hot_op, bool p_allow_mask_cut) {
+	auto feed_draw_op = [&](int p_i, bool p_nearest, bool p_fill, bool p_simple, uint32_t p_hot_op, bool p_allow_mask_cut, bool p_whole) {
 		_select_tables(p_i);
 		const PaintOp &op = _op_at(p_i);
 		const uint64_t h = _hash_op(op);
@@ -5228,7 +5609,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		f.count++;
 		uint64_t key_h = h;
 		Rect2 inner;
-		bool hoist = !p_fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
+		bool hoist = !p_whole && !p_fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
 		for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
 			hoist = !run_ink[k].intersects(inner);
 		}
@@ -5259,6 +5640,10 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		}
 	};
 
+	int pending_clip = -1; // the chunk_clips entry whose PUSH_CLIP is the next op
+	auto op_of_clip_body = [](const DisplayChunk *p_c, uint32_t p_op) {
+		return p_op > 0 && p_op + 1 < p_c->ops.size() && p_c->ops[p_op - 1].type == PAINT_PUSH_CLIP;
+	};
 	for (int i = 0; i < n;) {
 		const ChunkOpRef &ref = chunk_ops[i];
 		const DisplayChunk *c = ref.chunk;
@@ -5266,6 +5651,111 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		if (ref.op_index == 0 && c && _chunk_slice_is_bucketable(c, ref.item_idx, layers_open, c_nearest, c_fill, c_simple)) {
 			const int len = (int)c->ops.size();
 			Frame &f = frames[frames.size() - 1];
+			if (!cut_chunks.is_empty() && cut_chunks.has(c->box)) {
+				LocalVector<uint32_t> starts;
+				_cut_chunk(c, starts);
+				if (starts.size() > 1) {
+					const int first = (int)chunk_buckets.size();
+					for (uint32_t k = 0; k < starts.size(); k++) {
+						const uint32_t begin = starts[k];
+						const uint32_t end = k + 1 < starts.size() ? starts[k + 1] : (uint32_t)len;
+						flush_run();
+						close_span();
+						ChunkBucket cb;
+						cb.layers_open = layers_open;
+						cb.part = ChunkBucket::PART_PIECE;
+						cb.piece_first = first;
+						cb.pieces = (int)starts.size();
+						cb.piece_ops = (uint32_t)len;
+						cb.inside_rounded_clip = rounded_clips_open > 0;
+						cb.clip_id = rounded_clip_id();
+						cb.nearest = c_nearest;
+						cb.fill = c_fill;
+						cb.simple = c_simple;
+						cb.slices.push_back(BucketSlice(c->box, ref.item_idx, begin, end));
+						cb.slices[0].alone = true;
+						cb.slices[0].whole = _draws_whole(c, begin, end);
+						f.bucket_id = (int)chunk_buckets.size();
+						chunk_buckets.push_back(cb);
+						for (uint32_t o = begin; o < end; o++) {
+							feed_draw_op(i + (int)o, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
+						}
+					}
+					flush_run();
+					close_span();
+					i += len;
+					continue;
+				}
+			}
+			const int old = rounded_clips_open == 0 ? _old_bucket_at(i, c, layers_open) : -1;
+			if (old >= 0) {
+				// Taken over where a new grouping would start a bucket too, and end it at the same chunk, so the items stay those of a fresh replay.
+				ChunkBucket &ob = old_buckets[old];
+				const int max_chunks = small_buckets ? BUCKET_MAX_CHUNKS_SMALL : BUCKET_MAX_CHUNKS;
+				bool starts = f.count == 0 && span_comp < 0 && run_ink.is_empty() && !run_unbounded;
+				if (f.count > 0 && f.bucket_id >= 0) {
+					starts = f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)chunk_buckets[f.bucket_id].slices.size() >= max_chunks || f.count + len > BUCKET_MAX_OPS || !_bucket_takes(chunk_buckets[f.bucket_id], c->box);
+				}
+				int total = 0;
+				for (const BucketSlice &s : ob.slices) {
+					total += (int)(s.op_end - s.op_begin);
+				}
+				const int after = i + total;
+				for (uint32_t k = 0; starts && !lone_chunks.is_empty() && ob.slices.size() > 1 && k < ob.slices.size(); k++) {
+					starts = !lone_chunks.has(ob.slices[k].chunk);
+				}
+				if (starts && (int)ob.slices.size() < max_chunks && after < n && chunk_ops[after].op_index == 0) {
+					const DisplayChunk *nc = chunk_ops[after].chunk;
+					bool n_nearest = false, n_fill = false, n_simple = false;
+					starts = !(nc && total + (int)nc->ops.size() <= BUCKET_MAX_OPS && _chunk_slice_is_bucketable(nc, chunk_ops[after].item_idx, layers_open, n_nearest, n_fill, n_simple) && n_nearest == c_nearest && n_fill == c_fill && n_simple == c_simple && _bucket_takes(ob, nc->box));
+				}
+				if (starts) {
+					flush_run();
+					close_span();
+					const int bid = (int)chunk_buckets.size();
+					Spec run;
+					run.kind = Node::RUN;
+					if (ob.has_interiors) {
+						for (uint32_t k = 0; k < ob.hoists.size(); k++) {
+							hoisted[i + k] = ob.hoists[k];
+						}
+						Spec inner;
+						inner.kind = Node::RUN;
+						inner.fill = true;
+						inner.interiors = true;
+						inner.key = ob.interior_node->key;
+						inner.content = inner.key;
+						inner.op_begin = i;
+						inner.op_end = after;
+						inner.bucket_id = bid;
+						inner.is_bucket_interior = true;
+						_add_spec(f.spec, inner);
+					}
+					run.key = ob.run_node->key;
+					run.rows = ob.run_node->rows;
+					run.content = hmix(run.key, run.rows);
+					run.nearest = ob.nearest;
+					run.fill = ob.fill;
+					run.simple = ob.simple && !ob.fill;
+					run.op_begin = i;
+					run.op_end = after;
+					run.bucket_id = bid;
+					_add_spec(f.spec, run);
+					f.acc = hmix(f.acc, run.content);
+					if (ob.has_interiors) {
+						f.acc = hmix(f.acc, ob.interior_node->key);
+					}
+					ob.valid = false; // until _reconcile() has matched its nodes
+					ob.run_node = nullptr;
+					ob.interior_node = nullptr;
+					ob.parent = nullptr;
+					chunk_buckets.push_back(ob);
+					old_unchanged[old] = 0;
+					buckets_reused++;
+					i = after;
+					continue;
+				}
+			}
 			bool carried_prior_ink = false;
 			if (f.count > 0 && f.bucket_id < 0) {
 				if (layers_open == 0 && f.count < RUN_MIN && span_comp < 0 && f.nearest == c_nearest && f.fill == c_fill && f.simple == c_simple) {
@@ -5283,7 +5773,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 			}
 			if (f.bucket_id >= 0) {
 				const ChunkBucket &cb = chunk_buckets[f.bucket_id];
-				if (f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)cb.slices.size() >= BUCKET_MAX_CHUNKS || f.count + len > BUCKET_MAX_OPS) {
+				if (f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)cb.slices.size() >= (small_buckets ? BUCKET_MAX_CHUNKS_SMALL : BUCKET_MAX_CHUNKS) || f.count + len > BUCKET_MAX_OPS || !_bucket_takes(cb, c->box)) {
 					flush_run();
 					close_span();
 				}
@@ -5292,6 +5782,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				ChunkBucket cb;
 				cb.layers_open = layers_open;
 				cb.inside_rounded_clip = rounded_clips_open > 0;
+				cb.clip_id = rounded_clip_id();
 				cb.has_prior_ink = carried_prior_ink;
 				cb.nearest = c_nearest;
 				cb.fill = c_fill;
@@ -5299,9 +5790,19 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				f.bucket_id = (int)chunk_buckets.size();
 				chunk_buckets.push_back(cb);
 			}
-			chunk_buckets[f.bucket_id].slices.push_back({ c->box, ref.item_idx, 0, (uint32_t)len });
+			BucketSlice slice(c->box, ref.item_idx, 0, (uint32_t)len);
+			if (chunk_buckets[f.bucket_id].slices.is_empty() && !carried_prior_ink) {
+				slice.alone = lone_chunks.has(c->box) || i + len >= n || chunk_ops[i + len].op_index != 0;
+				if (!slice.alone) {
+					const DisplayChunk *nc = chunk_ops[i + len].chunk;
+					bool n_nearest = false, n_fill = false, n_simple = false;
+					slice.alone = lone_chunks.has(nc->box) || !_chunk_slice_is_bucketable(nc, chunk_ops[i + len].item_idx, layers_open, n_nearest, n_fill, n_simple);
+				}
+				slice.whole = slice.alone && _draws_whole(c, 0, (uint32_t)len);
+			}
+			chunk_buckets[f.bucket_id].slices.push_back(slice);
 			for (int k = 0; k < len; k++) {
-				feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false);
+				feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
 			}
 			i += len;
 			continue;
@@ -5319,17 +5820,86 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 			cb.wrapped_layer = true;
 			cb.wrapper_hash = wrapper_hash;
 			cb.inside_rounded_clip = rounded_clips_open > 0;
+			cb.clip_id = rounded_clip_id();
 			cb.nearest = c_nearest;
 			cb.fill = c_fill;
 			cb.simple = c_simple;
-			cb.slices.push_back({ c->box, 0, 1, c->ops.size() - 1 });
+			cb.slices.push_back(BucketSlice(c->box, 0, 1, c->ops.size() - 1));
+			cb.slices[0].alone = true;
+			cb.slices[0].whole = _draws_whole(c, 1, c->ops.size() - 1);
 			f.bucket_id = (int)chunk_buckets.size();
 			chunk_buckets.push_back(cb);
 			for (uint32_t k = 0; k < body_len; k++) {
-				feed_draw_op(i + (int)k, c_nearest, c_fill, c_simple, 0, false);
+				feed_draw_op(i + (int)k, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
 			}
 			i += (int)body_len;
 			continue;
+		}
+
+		// A clipping box: what it draws itself is a bucket of its own, and the clip that follows can change in place. Only outside rounded
+		// clips, whose own check (_find_square_clips()) reads what is inside them.
+		const int own_clip = frames[frames.size() - 1].clip_id;
+		if (own_clip >= 0 && c && chunk_clips[own_clip].chunk == c->box && op_of_clip_body(c, ref.op_index)) {
+			// What it draws inside its clip: a bucket too.
+			const uint32_t body_end = c->ops.size() - 1;
+			const int len = (int)(body_end - ref.op_index);
+			_ops_range_is_bucketable(c, ref.op_index, body_end, layers_open, c_nearest, c_fill, c_simple);
+			ChunkBucket cb;
+			cb.layers_open = layers_open;
+			cb.part = ChunkBucket::PART_BODY;
+			cb.inside_rounded_clip = rounded_clips_open > 0;
+			cb.clip_id = own_clip;
+			cb.nearest = c_nearest;
+			cb.fill = c_fill;
+			cb.simple = c_simple;
+			cb.slices.push_back(BucketSlice(c->box, 0, ref.op_index, body_end));
+			cb.slices[0].alone = true;
+			cb.slices[0].whole = _draws_whole(c, ref.op_index, body_end);
+			frames[frames.size() - 1].bucket_id = (int)chunk_buckets.size();
+			chunk_clips[own_clip].body_bucket = (int)chunk_buckets.size();
+			chunk_buckets.push_back(cb);
+			for (int k = 0; k < len; k++) {
+				feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
+			}
+			i += len;
+			continue;
+		}
+		if (ref.op_index == 0 && c && rounded_clips_open == 0 && pending_clip < 0) {
+			const int lead = _clip_chunk_lead(c);
+			const uint32_t body_begin = lead + 1, body_end = c->ops.size() - 1;
+			bool b_nearest = false, b_fill = false, b_simple = false;
+			if (lead >= 0 && (lead == 0 || _ops_range_is_bucketable(c, 0, lead, layers_open, c_nearest, c_fill, c_simple)) && (body_begin >= body_end || _ops_range_is_bucketable(c, body_begin, body_end, layers_open, b_nearest, b_fill, b_simple))) {
+				const PaintOp &push = c->ops[lead];
+				const bool rounded = push.shape.is_rounded();
+				if (_clip_is_scissor(push, square_clips[i + lead] != 0)) {
+					ChunkClip clip;
+					clip.chunk = c->box;
+					clip.rounded = rounded;
+					clip.layout = _clip_chunk_layout(c, lead);
+					if (lead > 0) {
+						flush_run();
+						close_span();
+						ChunkBucket cb;
+						cb.layers_open = layers_open;
+						cb.part = ChunkBucket::PART_LEAD;
+						cb.nearest = c_nearest;
+						cb.fill = c_fill;
+						cb.simple = c_simple;
+						cb.slices.push_back(BucketSlice(c->box, 0, 0, (uint32_t)lead));
+						cb.slices[0].alone = true;
+						cb.slices[0].whole = _draws_whole(c, 0, (uint32_t)lead);
+						frames[frames.size() - 1].bucket_id = (int)chunk_buckets.size();
+						chunk_buckets.push_back(cb);
+						for (int k = 0; k < lead; k++) {
+							feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
+						}
+					}
+					pending_clip = (int)chunk_clips.size();
+					chunk_clips.push_back(clip);
+					i += lead;
+					continue; // with the PUSH_CLIP, below
+				}
+			}
 		}
 
 		// Non-bucket op: close any open bucket first so buckets never mix with non-bucket ops.
@@ -5359,6 +5929,13 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				}
 				if (op.type == PAINT_PUSH_LAYER) {
 					group.params = _layer_params(op);
+					if (op.viewport_index < 0 && op.filter_index < 0 && op.mask_index < 0 && op.resource_index < 0 && chunk_ops[i].op_index == 0 && chunk_ops[i].chunk_id < p_list.chunks.size()) {
+						ChunkLayer cl;
+						cl.chunk = chunk_ops[i].chunk_id;
+						cl.keeps_pixels = _layer_keeps_pixels(op);
+						group.layer_id = (int)chunk_layers.size();
+						chunk_layers.push_back(cl);
+					}
 					if (op.viewport_index >= 0 && op.viewport_index < _viewports().size()) {
 						group.extra = _viewport_hash(_viewports()[op.viewport_index]);
 					} else if (op.filter_index >= 0 && op.filter_index < _filters().size()) {
@@ -5372,6 +5949,11 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				group.op_begin = i;
 				group.op_end = i + 1;
 				Frame nf;
+				if (pending_clip >= 0) {
+					group.clip_id = pending_clip;
+					nf.clip_id = pending_clip;
+					pending_clip = -1;
+				}
 				nf.spec = _add_spec(frames[frames.size() - 1].spec, group);
 				nf.is_layer = op.type == PAINT_PUSH_LAYER && !_layer_keeps_pixels(op);
 				nf.is_rounded_clip = op.type == PAINT_PUSH_CLIP && op.shape.is_rounded() && !op.force_mask && op.polygon_index < 0;
@@ -5425,7 +6007,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				if (f.count == 0 && run_ink.size() > SPAN_INK_MAX) {
 					close_span();
 				}
-				feed_draw_op(i, nearest, fill, simple, hot_op, true);
+				feed_draw_op(i, nearest, fill, simple, hot_op, true, false);
 			} break;
 		}
 		i++;
@@ -5437,6 +6019,8 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 	close_span();
 	Frame &top = frames[0];
 	specs[0].content = hmix(top.acc, 0x2007);
+	old_buckets.clear();
+	old_unchanged.clear();
 	active_tables = nullptr;
 }
 
@@ -5453,8 +6037,8 @@ void CanvasPainter::_invalidate_ancestors_and_viewports(Node *p_parent) {
 	}
 }
 
-uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c) const {
-	if (!p_c || !p_c->mounted || p_c->items.size() > 64) {
+uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c, bool p_layer_params) const {
+	if (!p_c || !p_c->mounted || p_c->items.size() > 1024) {
 		return 0;
 	}
 	const ChunkTables *saved_tables = active_tables;
@@ -5462,13 +6046,19 @@ uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c) const {
 	uint64_t h = hmix(hmix(0xB0C4E701ULL, p_c->ops.size()), ((uint64_t)p_c->items.size() << 32) | p_c->child_chunk_count);
 	for (uint32_t i = 0; i < p_c->items.size(); i++) {
 		const ChunkItem &it = p_c->items[i];
+		if (it.kind == ChunkItem::CHILD) {
+			h = hmix(h, (uint64_t)it.kind << 60); // Which child it is: DisplayList::structure_changed and swapped_chunks.
+			continue;
+		}
 		h = hmix(h, ((uint64_t)it.kind << 60) | ((uint64_t)it.begin << 30) | it.end);
 	}
 	for (uint32_t i = 0; i < p_c->ops.size(); i++) {
 		const PaintOp &op = p_c->ops[i];
 		h = hmix(h, _hash_op(op));
 		if (op.type == PAINT_PUSH_LAYER) {
-			h = hmix(h, _layer_params(op));
+			if (p_layer_params) {
+				h = hmix(h, _layer_params(op));
+			}
 			if (op.viewport_index >= 0 && op.viewport_index < _viewports().size()) {
 				h = hmix(h, _viewport_hash(_viewports()[op.viewport_index]));
 			} else if (op.filter_index >= 0 && op.filter_index < _filters().size()) {
@@ -5495,68 +6085,185 @@ uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c) const {
 void CanvasPainter::_rebuild_chunk_to_bucket(const DisplayList &p_list) {
 	const uint32_t box_count = p_list.chunks.size();
 	chunk_to_bucket.resize(box_count);
+	chunk_to_clip.resize(box_count);
 	non_bucket_chunk_hash.resize(box_count);
 	for (uint32_t i = 0; i < box_count; i++) {
 		chunk_to_bucket[i] = -1;
+		chunk_to_clip[i] = -1;
 		non_bucket_chunk_hash[i] = 0;
+	}
+	for (uint32_t k = 0; k < chunk_clips.size(); k++) {
+		const ChunkClip &clip = chunk_clips[k];
+		if (clip.node && clip.chunk < box_count) {
+			chunk_to_clip[clip.chunk] = (int32_t)k;
+		}
+	}
+	chunk_to_layer.resize(box_count);
+	for (uint32_t i = 0; i < box_count; i++) {
+		chunk_to_layer[i] = -1;
+	}
+	for (uint32_t k = 0; k < chunk_layers.size(); k++) {
+		ChunkLayer &cl = chunk_layers[k];
+		if (cl.node && cl.chunk < box_count && p_list.chunks[cl.chunk]) {
+			cl.shape = _hash_chunk_own_ops(p_list.chunks[cl.chunk], false);
+			chunk_to_layer[cl.chunk] = (int32_t)k;
+		}
 	}
 	for (uint32_t bid = 0; bid < chunk_buckets.size(); bid++) {
 		const ChunkBucket &b = chunk_buckets[bid];
 		if (!b.valid || !b.run_node) {
 			continue;
 		}
+		if (b.part == ChunkBucket::PART_BODY) {
+			continue; // found through the clip it is in (ChunkClip::body_bucket)
+		}
 		for (const BucketSlice &s : b.slices) {
 			if (s.chunk < box_count) {
-				chunk_to_bucket[s.chunk] = (int32_t)bid;
+				chunk_to_bucket[s.chunk] = b.part == ChunkBucket::PART_PIECE ? (int32_t)b.piece_first : (int32_t)bid;
 			}
 		}
 	}
 	for (uint32_t cid = 0; cid < box_count; cid++) {
-		if (chunk_to_bucket[cid] < 0 && p_list.chunks[cid]) {
+		if ((chunk_to_bucket[cid] < 0 || chunk_to_clip[cid] >= 0) && p_list.chunks[cid]) {
 			non_bucket_chunk_hash[cid] = _hash_chunk_own_ops(p_list.chunks[cid]);
 		}
 	}
 }
 
-bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list) {
+// The clip of a clipping box, or what is inside a rounded one, changed: gives the clip its new rectangle. False when it has to be made again:
+// the box is not laid out as it was, or a rounded clip now needs its mask (something inside reaches a corner).
+bool CanvasPainter::_update_chunk_clip(ChunkClip &r_clip, const DisplayList &p_list) {
+	const DisplayChunk *c = r_clip.chunk < p_list.chunks.size() ? p_list.chunks[r_clip.chunk] : nullptr;
+	const int lead = _clip_chunk_lead(c);
+	if (lead < 0 || !r_clip.node || _clip_chunk_layout(c, lead) != r_clip.layout) {
+		return false;
+	}
+	if (r_clip.rounded) {
+		chunk_ops.clear();
+		using_chunk_ops = true;
+		_walk_chunk(p_list, c, chunk_ops);
+		for (uint32_t i = lead + 1; i < chunk_ops.size(); i++) {
+			const PaintOp &op = chunk_ops[i].chunk->ops[chunk_ops[i].op_index];
+			if (op.type == PAINT_PUSH_CLIP && op.shape.is_rounded()) {
+				return false; // a rounded clip in this one has corners of its own
+			}
+		}
+		_find_square_clips();
+		if (!square_clips[lead]) {
+			return false;
+		}
+	}
+	active_tables = c->tables;
+	const PaintOp &push = c->ops[lead];
+	const uint64_t params = hbytes(0x5C155ULL, &push.shape.rect, sizeof(Rect2));
+	uint64_t key = hmix(_hash_op(push), (uint64_t)Node::CLIP);
+	if (r_clip.rounded) {
+		key = hmix(key, 0x5C1A5ULL);
+	}
+	if (key != r_clip.node->key) {
+		if (params != r_clip.node->params) {
+			_apply_clip(r_clip.node, push);
+			r_clip.node->params = params;
+		}
+		r_clip.node->key = key;
+		_invalidate_ancestors_and_viewports(r_clip.node);
+	}
+	return true;
+}
+
+bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_clip_checked) {
 	if (!r_bucket.valid || !r_bucket.run_node || r_bucket.has_prior_ink || (r_bucket.has_interiors && !r_bucket.interior_node)) {
 		return false;
 	}
 	chunk_ops.clear();
+	if (r_bucket.facts_scale != render_scale) {
+		r_bucket.facts_scale = render_scale;
+		for (BucketSlice &s : r_bucket.slices) {
+			s.version = 0;
+		}
+	}
 	bool has_draw = false;
 	bool nearest = false;
 	bool fill = false;
 	bool simple = false;
-	for (const BucketSlice &s : r_bucket.slices) {
+	bool text_still = false; // a chunk changed, and a text of it did not
+	using_chunk_ops = true;
+	for (BucketSlice &s : r_bucket.slices) {
 		if (s.chunk >= p_list.chunks.size() || !p_list.chunks[s.chunk]) {
 			return false;
 		}
 		const DisplayChunk *c = p_list.chunks[s.chunk];
-		bool cn = false, cf = false, cs = false;
-		uint32_t op_begin = 0;
-		uint32_t op_end = c->ops.size();
-		if (r_bucket.wrapped_layer) {
-			uint64_t wh = 0;
-			if (!_chunk_wrapped_layer_is_bucketable(c, r_bucket.layers_open, cn, cf, cs, wh) || wh != r_bucket.wrapper_hash) {
+		uint32_t op_begin = r_bucket.wrapped_layer ? 1 : 0;
+		uint32_t op_end = c->ops.size() - op_begin;
+		if (r_bucket.part == ChunkBucket::PART_PIECE) {
+			if (c->ops.size() != r_bucket.piece_ops || c->items.size() != c->child_chunk_count + 1 || s.item_idx >= c->items.size()) {
 				return false;
 			}
-			op_begin = 1;
-			op_end = c->ops.size() - 1;
-		} else {
-			if (!_chunk_slice_is_bucketable(c, s.item_idx, r_bucket.layers_open, cn, cf, cs)) {
+			const ChunkItem &it = c->items[s.item_idx];
+			if (it.kind != ChunkItem::OPS || it.begin != 0 || it.end != c->ops.size()) {
+				return false;
+			}
+			op_begin = s.op_begin;
+			op_end = s.op_end;
+		} else if (r_bucket.part != ChunkBucket::PART_CHUNK) {
+			const int lead = _clip_chunk_lead(c);
+			if (lead < 0) {
+				return false;
+			}
+			op_begin = r_bucket.part == ChunkBucket::PART_LEAD ? 0 : lead + 1;
+			op_end = r_bucket.part == ChunkBucket::PART_LEAD ? lead : c->ops.size() - 1;
+		}
+		const bool known = s.version != 0 && s.version == c->version && s.facts.size() == op_end - op_begin;
+		if (!known) {
+			s.version = 0;
+			if (r_bucket.part != ChunkBucket::PART_CHUNK) {
+				if (!_ops_range_is_bucketable(c, op_begin, op_end, r_bucket.layers_open, s.nearest, s.fill, s.simple)) {
+					return false;
+				}
+			} else if (r_bucket.wrapped_layer) {
+				uint64_t wh = 0;
+				if (!_chunk_wrapped_layer_is_bucketable(c, r_bucket.layers_open, s.nearest, s.fill, s.simple, wh) || wh != r_bucket.wrapper_hash) {
+					return false;
+				}
+			} else if (!_chunk_slice_is_bucketable(c, s.item_idx, r_bucket.layers_open, s.nearest, s.fill, s.simple)) {
 				return false;
 			}
 		}
 		if (!has_draw) {
-			nearest = cn;
-			fill = cf;
-			simple = cs;
+			nearest = s.nearest;
+			fill = s.fill;
+			simple = s.simple;
 			has_draw = true;
-		} else if (cn != nearest || cf != fill || cs != simple) {
+		} else if (s.nearest != nearest || s.fill != fill || s.simple != simple) {
 			return false;
 		}
 		for (uint32_t k = op_begin; k < op_end; k++) {
 			chunk_ops.push_back({ c, k, s.chunk, s.item_idx });
+		}
+		if (!known) {
+			if (s.alone && _draws_whole(c, op_begin, op_end) != s.whole) {
+				return false; // grew or shrank past what is worth drawing apart: grouped again
+			}
+			bool keep = true;
+			const bool had_facts = s.facts.size() == op_end - op_begin;
+			s.facts.resize(op_end - op_begin);
+			const int first = (int)chunk_ops.size() - (int)(op_end - op_begin);
+			for (uint32_t k = 0; k < op_end - op_begin; k++) {
+				_select_tables(first + (int)k);
+				const PaintOp &op = _op_at(first + (int)k);
+				OpFacts &f = s.facts[k];
+				const uint64_t hash_before = f.hash;
+				f = OpFacts();
+				f.hash = _hash_op(op);
+				text_still = text_still || (had_facts && op.type == PAINT_TEXT && f.hash == hash_before);
+				f.command = !fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW);
+				f.has_interior = !s.whole && !fill && r_bucket.layers_open == 0 && _box_interior(op, f.interior);
+				f.bounded = _ink_bounds(op, f.ink);
+				f.commands = f.command ? _hash_op_commands(op, f.hash, nullptr) : f.hash;
+				// A hash that takes in something besides the chunk (a StyleBox that changed under the page) is worked out every time.
+				keep = keep && op.paint_hash != 0;
+			}
+			s.version = keep ? c->version : 0;
 		}
 	}
 	if (!has_draw || (int)chunk_ops.size() > BUCKET_MAX_OPS) {
@@ -5567,50 +6274,50 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 		return false; // shader/batch kind changed: reconcile to keep bucket boundaries identical to a fresh replay
 	}
 	const int n = (int)chunk_ops.size();
-	using_chunk_ops = true;
 	hoisted.resize(n);
-	for (int i = 0; i < n; i++) {
-		hoisted[i] = 0;
-	}
 
 	LocalVector<Rect2> run_ink;
+	run_ink.reserve(n * 4);
 	bool run_unbounded = false;
 	bool run_hoists = false;
 	uint64_t run_hoist_key = 0;
 	uint64_t key = 0;
 	uint64_t rows_key = 0;
-	for (int i = 0; i < n; i++) {
-		_select_tables(i);
-		const PaintOp &op = _op_at(i);
-		const uint64_t h = _hash_op(op);
-		uint64_t key_h = h;
-		Rect2 inner;
-		bool hoist = !fill && r_bucket.layers_open == 0 && !run_unbounded && _box_interior(op, inner);
-		for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
-			hoist = !run_ink[k].intersects(inner);
-		}
-		Rect2 ink;
-		if (hoist) {
-			hoisted[i] = 1;
-			run_hoists = true;
-			key_h = hbytes(hbytes(hfloat(hmix(0x401C0DEULL, (uint64_t)op.type), render_scale), &inner, sizeof(Rect2)), &op.color, sizeof(Color));
-			run_hoist_key = hmix(run_hoist_key, key_h);
-			Rect2 strips[4];
-			const int ns = _ring_strips(snap_box_rect(op.shape.rect).grow(1.0f), inner, strips);
-			for (int k = 0; k < ns; k++) {
-				run_ink.push_back(strips[k]);
+	int at = 0;
+	for (const BucketSlice &s : r_bucket.slices) {
+		for (const OpFacts &f : s.facts) {
+			const int i = at++;
+			hoisted[i] = 0;
+			bool hoist = f.has_interior && !run_unbounded;
+			for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
+				hoist = !run_ink[k].intersects(f.interior);
 			}
-		} else if (!_ink_bounds(op, ink)) {
-			run_unbounded = true;
-		} else if (ink.size.x > 0.0f && ink.size.y > 0.0f) {
-			run_ink.push_back(ink);
+			uint64_t cmd_h = f.commands;
+			if (hoist) {
+				_select_tables(i);
+				const PaintOp &op = _op_at(i);
+				hoisted[i] = 1;
+				run_hoists = true;
+				cmd_h = hbytes(hbytes(hfloat(hmix(0x401C0DEULL, (uint64_t)op.type), render_scale), &f.interior, sizeof(Rect2)), &op.color, sizeof(Color));
+				run_hoist_key = hmix(run_hoist_key, cmd_h);
+				Rect2 strips[4];
+				const int ns = _ring_strips(snap_box_rect(op.shape.rect).grow(1.0f), f.interior, strips);
+				for (int k = 0; k < ns; k++) {
+					run_ink.push_back(strips[k]);
+				}
+				if (f.command) {
+					cmd_h = _hash_op_commands(op, f.hash, &f.interior);
+				}
+			} else if (!f.bounded) {
+				run_unbounded = true;
+			} else if (f.ink.size.x > 0.0f && f.ink.size.y > 0.0f) {
+				run_ink.push_back(f.ink);
+			}
+			if (f.command) {
+				rows_key = hmix(rows_key, f.hash);
+			}
+			key = hmix(key, cmd_h);
 		}
-		uint64_t cmd_h = key_h;
-		if (!fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW)) {
-			cmd_h = _hash_op_commands(op, h, hoist ? &inner : nullptr);
-			rows_key = hmix(rows_key, h);
-		}
-		key = hmix(key, cmd_h);
 	}
 	if (run_hoists != r_bucket.has_interiors) {
 		return false; // interior companion node must be added or removed via reconcile
@@ -5620,7 +6327,13 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	const uint64_t hoist_key = run_hoists ? hmix(0xA11D9ULL, run_hoist_key) : 0;
 
 	const bool run_cmds_same = (run_key == r_bucket.run_node->key);
-	if (r_bucket.inside_rounded_clip && !run_cmds_same) {
+	if (run_hoists) {
+		r_bucket.hoists.resize(n);
+		for (int i = 0; i < n; i++) {
+			r_bucket.hoists[i] = hoisted[i];
+		}
+	}
+	if (r_bucket.inside_rounded_clip && !run_cmds_same && !p_clip_checked) {
 		return false; // geometry changed inside a rounded clip: re-run _find_square_clips()
 	}
 
@@ -5636,6 +6349,21 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	run_spec.op_end = n;
 
 	bool changed = false;
+	if (r_bucket.wrapped_layer) {
+		// An element that fades or moves: the same layer with another opacity or transform.
+		const DisplayChunk *c = p_list.chunks[r_bucket.slices[0].chunk];
+		Node *layer = r_bucket.parent;
+		active_tables = c->tables;
+		const PaintOp &push = c->ops[0];
+		const uint64_t params = _layer_params(push);
+		if (layer->params != params) {
+			if (layer->kind != Node::LAYER) {
+				return false;
+			}
+			_apply_layer(layer, push);
+			changed = true;
+		}
+	}
 	if (run_hoists && hoist_key != r_bucket.interior_node->key) {
 		Spec inner_spec;
 		inner_spec.kind = Node::RUN;
@@ -5662,6 +6390,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 			stats.kept++;
 		}
 	} else {
+		_note_lone_change(r_bucket, p_list, text_still);
 		_recycle_run(r_bucket.run_node, run_spec);
 		if (alloc_failed) {
 			return false;
@@ -5674,7 +6403,146 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	if (changed) {
 		_invalidate_ancestors_and_viewports(r_bucket.parent);
 	}
+	for (BucketSlice &s : r_bucket.slices) {
+		s.drawn = s.version;
+	}
 	return true;
+}
+
+// Where the pieces of a chunk start: at each text (the lines of one text stay together), what is drawn before the first text with it. Texts
+// share a piece when there are more than PIECES_MAX.
+void CanvasPainter::_cut_chunk(const DisplayChunk *p_chunk, LocalVector<uint32_t> &r_starts) const {
+	LocalVector<uint32_t> texts;
+	BoxId last = INVALID_BOX;
+	for (uint32_t i = 0; i < p_chunk->ops.size(); i++) {
+		const PaintOp &op = p_chunk->ops[i];
+		if (op.type == PAINT_TEXT && op.box != last) {
+			texts.push_back(i);
+			last = op.box;
+		}
+	}
+	const uint32_t step = (texts.size() + PIECES_MAX - 1) / PIECES_MAX;
+	r_starts.push_back(0);
+	for (uint32_t i = MAX(step, 1u); i < texts.size(); i += step) {
+		r_starts.push_back(texts[i]);
+	}
+}
+
+// The bucket is about to be recorded again whole: was it for some of its slices only, with text standing still in another?
+void CanvasPainter::_note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_text_still) {
+	if (r_bucket.lone_changes >= LONE_CHANGES_MIN || r_bucket.part != ChunkBucket::PART_CHUNK || r_bucket.wrapped_layer) {
+		return;
+	}
+	if (r_bucket.slices.size() == 1) {
+		if (p_text_still && cut_chunks.size() < LONE_CHUNKS_MAX && ++r_bucket.lone_changes >= LONE_CHANGES_MIN) {
+			cut_chunks.insert(r_bucket.slices[0].chunk);
+			regroup_lone = true;
+		}
+		return;
+	}
+	if (lone_chunks.size() >= LONE_CHUNKS_MAX) {
+		return;
+	}
+	bool still_text = p_text_still;
+	for (const BucketSlice &s : r_bucket.slices) {
+		if (s.drawn == 0) {
+			return; // cannot be told
+		}
+		if (s.drawn == s.version && !still_text) {
+			for (const PaintOp &op : p_list.chunks[s.chunk]->ops) {
+				still_text = still_text || op.type == PAINT_TEXT;
+			}
+		}
+	}
+	if (!still_text || ++r_bucket.lone_changes < LONE_CHANGES_MIN) {
+		return;
+	}
+	for (const BucketSlice &s : r_bucket.slices) {
+		if (s.drawn != s.version) {
+			lone_chunks.insert(s.chunk);
+		}
+	}
+	regroup_lone = true;
+}
+
+// Notes what kind of change this list is. True when the buckets are worth making again in the other size.
+bool CanvasPainter::_choose_bucket_size(const DisplayList &p_list) {
+	structure_churn = p_list.structure_changed ? MIN(structure_churn + STRUCTURE_CHURN_MAX / 8, STRUCTURE_CHURN_MAX) : MAX(structure_churn - 1, 0);
+	const bool small = small_buckets ? structure_churn < STRUCTURE_CHURN_MAX / 2 : structure_churn == 0;
+	if (small == small_buckets) {
+		return false;
+	}
+	small_buckets = small;
+	return true;
+}
+
+// A chunk took another's place: its slice of the bucket is the new one's, which _update_chunk_bucket() then draws (or finds it does not fit).
+bool CanvasPainter::_swap_chunk(BoxId p_gone, BoxId p_came, const DisplayList &p_list) {
+	if (p_gone >= chunk_to_bucket.size() || p_came >= p_list.chunks.size() || !p_list.chunks[p_came] || chunk_to_bucket[p_gone] < 0 || chunk_to_clip[p_gone] >= 0 || (p_gone < chunk_to_layer.size() && chunk_to_layer[p_gone] >= 0)) {
+		return false;
+	}
+	const int32_t bid = chunk_to_bucket[p_gone];
+	ChunkBucket &b = chunk_buckets[bid];
+	if (b.part != ChunkBucket::PART_CHUNK) {
+		return false;
+	}
+	const DisplayChunk *c = p_list.chunks[p_came];
+	const uint32_t edge = b.wrapped_layer ? 1 : 0;
+	if (c->ops.size() <= edge * 2) {
+		return false;
+	}
+	for (BucketSlice &s : b.slices) {
+		if (s.chunk != p_gone) {
+			continue;
+		}
+		const bool alone = s.alone;
+		s = BucketSlice(p_came, 0, edge, (uint32_t)c->ops.size() - edge);
+		s.alone = alone;
+		s.whole = alone && _draws_whole(c, s.op_begin, s.op_end);
+		chunk_to_bucket[p_gone] = -1;
+		non_bucket_chunk_hash[p_gone] = 0;
+		chunk_to_bucket[p_came] = bid;
+		// What was learned of the place holds for what is in it now.
+		if (lone_chunks.erase(p_gone)) {
+			lone_chunks.insert(p_came);
+		}
+		return true;
+	}
+	return false;
+}
+
+// A chunk that is a plain layer (an element that moves, scales, rotates or fades) whose own ops changed only in the layer's transform and
+// opacity: the layer's item takes them in place. False when anything else about the chunk differs (the caller records the page again).
+bool CanvasPainter::_patch_chunk_layer(BoxId p_chunk, const DisplayList &p_list) {
+	const ChunkLayer &cl = chunk_layers[chunk_to_layer[p_chunk]];
+	const DisplayChunk *c = p_chunk < p_list.chunks.size() ? p_list.chunks[p_chunk] : nullptr;
+	if (!cl.node || cl.node->kind != Node::LAYER || !c || !c->mounted || c->ops.is_empty() || c->ops[0].type != PAINT_PUSH_LAYER) {
+		return false;
+	}
+	int layers = 0;
+	for (uint32_t i = 0; i < c->ops.size(); i++) {
+		layers += c->ops[i].type == PAINT_PUSH_LAYER ? 1 : 0;
+	}
+	const PaintOp &push = c->ops[0];
+	if (layers != 1 || push.viewport_index >= 0 || push.filter_index >= 0 || push.mask_index >= 0 || push.resource_index >= 0) {
+		return false;
+	}
+	if (_hash_chunk_own_ops(c, false) != cl.shape) {
+		return false; // something else changed
+	}
+	const ChunkTables *saved_tables = active_tables;
+	active_tables = c->tables;
+	const bool same_kind = _layer_keeps_pixels(push) == cl.keeps_pixels; // what is below it was recorded for a layer that keeps (or moves) its pixels
+	if (same_kind) {
+		const uint64_t params = _layer_params(push);
+		if (cl.node->params != params) {
+			_apply_layer(cl.node, push);
+			_invalidate_ancestors_and_viewports(cl.node);
+		}
+		non_bucket_chunk_hash[p_chunk] = _hash_chunk_own_ops(c);
+	}
+	active_tables = saved_tables;
+	return same_kind;
 }
 
 bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list) {
@@ -5682,24 +6550,78 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 	list = &p_list;
 	LocalVector<int32_t> dirty_buckets;
 	HashSet<int32_t> seen_buckets;
+	LocalVector<int32_t> dirty_clips; // few: searched
+	int layers_patched = 0;
+	if (p_list.chunks.size() > chunk_to_bucket.size()) {
+		// Boxes the tree got since the map was made.
+		const uint32_t had = chunk_to_bucket.size();
+		chunk_to_bucket.resize(p_list.chunks.size());
+		chunk_to_clip.resize(p_list.chunks.size());
+		chunk_to_layer.resize(p_list.chunks.size());
+		non_bucket_chunk_hash.resize(p_list.chunks.size());
+		for (uint32_t i = had; i < p_list.chunks.size(); i++) {
+			chunk_to_bucket[i] = -1;
+			chunk_to_clip[i] = -1;
+			chunk_to_layer[i] = -1;
+			non_bucket_chunk_hash[i] = 0;
+		}
+	}
+	for (const DisplayList::SwappedChunk &swap : p_list.swapped_chunks) {
+		if (!_swap_chunk(swap.gone, swap.came, p_list)) {
+			return false;
+		}
+	}
 	for (BoxId cid : p_list.changed_chunks) {
 		if (cid >= chunk_to_bucket.size()) {
 			return false;
 		}
 		const int32_t bid = chunk_to_bucket[cid];
+		const int32_t own_clip = chunk_to_clip[cid];
+		// A clipping box is in the list too when only something inside it changed: what it draws itself is left alone then.
+		uint64_t own_ops = 0;
+		if (own_clip >= 0) {
+			own_ops = cid < p_list.chunks.size() ? _hash_chunk_own_ops(p_list.chunks[cid]) : 0;
+			if (own_ops != 0 && own_ops == non_bucket_chunk_hash[cid] && !chunk_clips[own_clip].rounded) {
+				continue;
+			}
+		}
+		const int32_t clip_id = own_clip >= 0 ? own_clip : (bid >= 0 ? chunk_buckets[bid].clip_id : -1);
+		if (clip_id >= 0 && !dirty_clips.has(clip_id)) {
+			dirty_clips.push_back(clip_id);
+		}
+		if (own_clip >= 0) {
+			if (own_ops != 0 && own_ops == non_bucket_chunk_hash[cid]) {
+				continue;
+			}
+			non_bucket_chunk_hash[cid] = own_ops;
+			const int32_t body = chunk_clips[own_clip].body_bucket;
+			if (body >= 0 && !seen_buckets.has(body)) {
+				seen_buckets.insert(body);
+				dirty_buckets.push_back(body);
+			}
+			if (bid < 0) {
+				continue;
+			}
+		}
 		if (bid < 0) {
 			// A container chunk rebuilt only because a descendant changed (layout/sensitivity) may have identical own ops.
 			if (cid >= non_bucket_chunk_hash.size() || non_bucket_chunk_hash[cid] == 0 || cid >= p_list.chunks.size() || !p_list.chunks[cid]) {
 				return false;
 			}
 			if (_hash_chunk_own_ops(p_list.chunks[cid]) != non_bucket_chunk_hash[cid]) {
+				if (cid < chunk_to_layer.size() && chunk_to_layer[cid] >= 0 && _patch_chunk_layer(cid, p_list)) {
+					layers_patched++;
+					continue;
+				}
 				return false;
 			}
 			continue;
 		}
 		if (!seen_buckets.has(bid)) {
 			seen_buckets.insert(bid);
-			dirty_buckets.push_back(bid);
+			for (int k = 0; k < MAX(chunk_buckets[bid].pieces, 1); k++) {
+				dirty_buckets.push_back(bid + k);
+			}
 		}
 	}
 
@@ -5707,8 +6629,15 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 	rows_dirty = false;
 	alloc_failed = false;
 
+	for (int32_t clip_id : dirty_clips) {
+		if (!_update_chunk_clip(chunk_clips[clip_id], p_list)) {
+			active_tables = nullptr;
+			using_chunk_ops = false;
+			return false;
+		}
+	}
 	for (int32_t bid : dirty_buckets) {
-		if (!_update_chunk_bucket(chunk_buckets[bid], p_list)) {
+		if (!_update_chunk_bucket(chunk_buckets[bid], p_list, chunk_buckets[bid].clip_id >= 0)) {
 			active_tables = nullptr;
 			using_chunk_ops = false;
 			return false;
@@ -5719,9 +6648,10 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 	using_chunk_ops = false;
 	stack.clear();
 	stats.chunks_patched = (int)dirty_buckets.size();
-	stats.kept += (int)chunk_buckets.size() - (int)dirty_buckets.size();
+	stats.kept += (int)chunk_buckets.size() - (int)dirty_buckets.size() + layers_patched; // (a layer set in place keeps everything in it)
 	stats.chunk_fast_path = true;
-	stats.untouched = dirty_buckets.is_empty();
+	stats.layers_patched = layers_patched;
+	stats.untouched = dirty_buckets.is_empty() && dirty_clips.is_empty() && layers_patched == 0;
 	stats.rows = _count_rows_used();
 	if (rows_dirty) {
 		_upload();
@@ -5742,6 +6672,10 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	}
 	msdf_resolved.clear();
 
+	if (p_full || !root) {
+		lone_chunks.clear();
+		cut_chunks.clear();
+	}
 	const bool use_chunks = chunk_replay_enabled && p_list.chunks_valid && !track_repaints;
 	bool carry_rows_dirty = false;
 	if (use_chunks && !p_full && root && parent_item == p_parent && ops_texture.is_valid() && chunk_map_valid) {
@@ -5755,7 +6689,9 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			stats.chunk_fast_path = true;
 			return;
 		}
-		if (!p_list.structure_changed && _try_replay_changed_chunks(p_tree, p_list)) {
+		const bool regroup = _choose_bucket_size(p_list) || regroup_lone;
+		regroup_lone = false;
+		if (!regroup && !p_list.structure_changed && _try_replay_changed_chunks(p_tree, p_list)) {
 			last_list_ptr = &p_list;
 			last_list_serial = p_list.build_serial;
 			return;
@@ -5770,11 +6706,16 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		chunk_map_valid = false;
 		chunk_buckets.clear();
 		chunk_to_bucket.clear();
+		chunk_to_clip.clear();
+		chunk_clips.clear();
+		chunk_to_layer.clear();
+		chunk_layers.clear();
 		non_bucket_chunk_hash.clear();
 		_build_specs(p_tree, p_list);
 	}
 	stats = Stats();
 	stats.hot_cuts = hot_runs;
+	stats.buckets_reused = buckets_reused;
 	bool full = p_full || !root || parent_item != p_parent || !ops_texture.is_valid();
 	parent_item = p_parent;
 	rows_dirty = carry_rows_dirty;
@@ -5786,6 +6727,10 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 				chunk_map_valid = false;
 				chunk_buckets.clear();
 				chunk_to_bucket.clear();
+				chunk_to_clip.clear();
+				chunk_clips.clear();
+				chunk_to_layer.clear();
+				chunk_layers.clear();
 				non_bucket_chunk_hash.clear();
 			}
 			active_tables = nullptr;
@@ -5894,9 +6839,39 @@ void CanvasPainter::_upload() {
 	if (!ops_texture.is_valid()) {
 		return;
 	}
+	// Only the rows written since the last upload, unless they are most of the texture.
 	const int width = 64 * tex_pages;
-	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
-	RenderingServer::get_singleton()->texture_2d_update(ops_texture, img);
+	dirty_rows.sort();
+	Vector<Vector2i> spans;
+	int rows = 0;
+	for (const Vector2i &d : dirty_rows) {
+		const int last = spans.size() - 1;
+		if (last >= 0 && d.x <= spans[last].x + spans[last].y) {
+			const int grown = MAX(spans[last].y, d.x + d.y - spans[last].x);
+			rows += grown - spans[last].y;
+			spans.write[last].y = grown;
+		} else {
+			spans.push_back(d);
+			rows += d.y;
+		}
+	}
+	if (rows * 2 > tex_rows || rows == 0) {
+		Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
+		RenderingServer::get_singleton()->texture_2d_update(ops_texture, img);
+		stats.uploaded_rows = tex_rows;
+	} else {
+		const size_t row_bytes = (size_t)width * 4;
+		Vector<uint8_t> packed;
+		packed.resize(rows * row_bytes);
+		uint8_t *w = packed.ptrw();
+		for (const Vector2i &s : spans) {
+			memcpy(w, ops_bytes.ptr() + s.x * row_bytes, s.y * row_bytes);
+			w += s.y * row_bytes;
+		}
+		RenderingServer::get_singleton()->texture_2d_update_rows(ops_texture, packed, spans);
+		stats.uploaded_rows = rows;
+	}
+	dirty_rows.clear();
 	stats.uploaded = true;
 	rows_dirty = false;
 }

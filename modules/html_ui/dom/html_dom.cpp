@@ -91,6 +91,8 @@ void Dom::clear() {
 	// Every slot goes to the free list with a bumped generation, so a stale (index, generation) handle from before the
 	// clear can never match a node made after it.
 	free_list.clear();
+	released_styles.clear();
+	destroyed_elements.clear();
 	compat_mode = COMPAT_NO_QUIRKS;
 	const uint32_t count = nodes.size();
 	if (count == 0) {
@@ -107,6 +109,7 @@ void Dom::clear() {
 	}
 	nodes[0].type = NODE_DOCUMENT;
 	dirty_nodes.clear();
+	moved_nodes.clear();
 	_set_dirty(0, DIRTY_ALL_OWN, true);
 	id_index.clear();
 	id_index_dirty = true;
@@ -249,12 +252,12 @@ void Dom::_log_class_difference(NodeId p_node, const LocalVector<StringName> &p_
 	}
 }
 
-void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
+void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags, bool p_moved_only) {
 	if (!is_alive(p_node)) {
 		return;
 	}
 	// Whoever marks a node layout or paint dirty means the node itself (its ancestors only learn that something below changed).
-	_set_dirty(p_node, p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0), (p_flags & DIRTY_PAINT) != 0);
+	_set_dirty(p_node, p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0), (p_flags & DIRTY_PAINT) != 0, p_moved_only);
 
 	// What an ancestor learns: a descendant needs style (DIRTY_CHILD_STYLE), and the geometry or pixels under it changed.
 	uint8_t up = p_flags & (DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
@@ -328,10 +331,12 @@ void Dom::compact_dirty_nodes() {
 		if (n.type == NODE_FREE || !n.dirty) {
 			n.in_dirty_list = false;
 			n.dirty_paint_self = false;
+			n.paint_moved_only = false;
 			continue;
 		}
 		if (!(n.dirty & DIRTY_PAINT)) {
 			n.dirty_paint_self = false;
+			n.paint_moved_only = false;
 		}
 		dirty_nodes[kept++] = id;
 	}
@@ -384,7 +389,7 @@ NodeId Dom::get_head() const {
 		return INVALID_NODE;
 	}
 	for (NodeId c = nodes[html].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
-		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == StringName("head")) {
+		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == SNAME("head")) {
 			return c;
 		}
 	}
@@ -397,7 +402,7 @@ NodeId Dom::get_body() const {
 		return INVALID_NODE;
 	}
 	for (NodeId c = nodes[html].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
-		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == StringName("body")) {
+		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == SNAME("body")) {
 			return c;
 		}
 	}
@@ -444,7 +449,7 @@ NodeId Dom::create_element(const StringName &p_tag) {
 	if (nodes[id].tag == prompt_tag) {
 		input_prompt_seen = true;
 	}
-	if (nodes[id].tag == StringName("bdi")) {
+	if (nodes[id].tag == SNAME("bdi")) {
 		dir_auto_possible = true;
 	}
 	if (!text_control_seen) {
@@ -639,6 +644,12 @@ void Dom::destroy_subtree(NodeId p_node) {
 	for (uint32_t i = doomed.size(); i > 0; i--) {
 		const NodeId n = doomed[i - 1];
 		implicit_anchors.erase(n);
+		if (nodes[n].style_index >= 0) {
+			released_styles.push_back(nodes[n].style_index);
+		}
+		if (nodes[n].type == NODE_ELEMENT) {
+			destroyed_elements.push_back(n);
+		}
 		const uint32_t generation = nodes[n].generation + 1;
 		const bool listed = nodes[n].in_dirty_list;
 		nodes[n] = Node();
@@ -719,6 +730,16 @@ const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const 
 	return nullptr;
 }
 
+const String *Dom::get_attribute(NodeId p_node, const AttrName &p_name) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), nullptr);
+	for (const Attribute &a : nodes[p_node].attributes) {
+		if (a.name == p_name) {
+			return &a.value;
+		}
+	}
+	return nullptr;
+}
+
 bool Dom::has_attribute(NodeId p_node, const StringName &p_name) const {
 	return get_attribute(p_node, p_name) != nullptr;
 }
@@ -766,9 +787,9 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		_log_class_difference(p_node, old_classes, n.classes);
 	} else {
 		_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
-		if (name == StringName("dir") && p_value.strip_edges().to_lower() == "auto") {
+		if (name == SNAME("dir") && p_value.strip_edges().to_lower() == "auto") {
 			dir_auto_possible = true;
-		} else if (name == StringName("src")) {
+		} else if (name == SNAME("src")) {
 			_note_src(p_value);
 		} else {
 			_note_attribute_name(name);

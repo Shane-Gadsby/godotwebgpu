@@ -183,6 +183,8 @@ public:
 	 * @return The zero-based line number of the function or `-1` if not found.
 	 */
 	virtual int32_t find_function(const String &p_function, const String &p_code) const { return -1; }
+	// GDB: `find_function()` for one file, for languages whose files differ in grammar. The default ignores the path.
+	virtual int32_t find_function_for_path(const String &p_function, const String &p_code, const String &p_path) const { return find_function(p_function, p_code); }
 
 	/**
 	 * Called by the editor to reformat a section of code.

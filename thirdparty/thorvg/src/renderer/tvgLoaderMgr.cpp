@@ -360,6 +360,8 @@ tvg::Loader* LoaderMgr::loader(const char* name, const char* data, uint32_t size
     }
 
     TVGLOG("LOADER", "The font data \"%s\" could not be loaded.", name);
+    //data that is not a font: the loader took no ownership of it (one that did frees it with itself), and a caller that handed it over has no use for it
+    if (ops.owner == Ownership::Transfer && loader->owner == Ownership::Borrow) tvg::free((char*)data);
     delete (loader);
 #endif
     return nullptr;

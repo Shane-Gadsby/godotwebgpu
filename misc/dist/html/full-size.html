@@ -329,11 +329,6 @@ body {
 		<script src="$GODOT_URL"></script>
 		<script>
 const GODOT_CONFIG = $GODOT_CONFIG;
-// Force "Project" canvas sizing (a fixed buffer at the project's configured
-// resolution, in CSS pixels via canvas.style.width/height) instead of the
-// export preset's own canvasResizePolicy, so fitCanvasToViewport() below has
-// a stable, known aspect ratio to scale -- see that function for the rest.
-GODOT_CONFIG['canvasResizePolicy'] = 1;
 const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 // Per-stage loading screen text and visibility, from the export preset's
 // "Loading Screen" section: { <stage>: { text, showText, showSpinner } }. The
@@ -346,17 +341,27 @@ const GODOT_PROGRESS_BAR = $GODOT_PROGRESS_BAR;
 const GODOT_RENDERING_DRIVER = (GODOT_CONFIG['renderingDriver'] || '');
 const engine = new Engine(GODOT_CONFIG);
 
-// Scales #canvas up (or down) via a CSS transform to fill as much of the
+// With the preset's "Project" canvas resize policy (html/canvas_resize_policy = 1),
+// scales #canvas up (or down) via a CSS transform to fill as much of the
 // viewport as possible while preserving its aspect ratio, centered, without
 // ever cropping or distorting it -- like CSS `object-fit: contain`, but via
 // `transform: scale()` specifically so canvas.getBoundingClientRect() keeps
 // exactly matching what's visually on screen (see the #canvas CSS rule's
 // comment for why that distinction matters for mouse/touch input mapping).
 // Reads canvas.style.width/height (the engine's own inline style, set to a
-// fixed CSS-pixel size once canvasResizePolicy is forced to "Project" above)
+// fixed CSS-pixel size under the "Project" policy)
 // rather than getBoundingClientRect(), since that would otherwise read back
 // this function's own previous transform and compound on every call.
+// "Adaptive" (the default) and "None" are left alone: under Adaptive the engine
+// sizes the canvas's buffer to the page in device pixels, so the project's
+// stretch settings (canvas_items, integer scaling) see the real window and
+// nothing is resampled by the browser. Forcing "Project" here, as this shell
+// once did, drew every export at the project's base resolution and enlarged it
+// by a fractional CSS scale: blurry text, uneven pixel art.
 (function () {
+	if (GODOT_CONFIG['canvasResizePolicy'] !== 1) {
+		return;
+	}
 	const canvas = document.getElementById('canvas');
 	canvas.style.position = 'fixed';
 	canvas.style.left = '50%';
@@ -560,6 +565,12 @@ const engine = new Engine(GODOT_CONFIG);
 	}
 
 	function onStartupProgress(name) {
+		if (name.startsWith('ShaderWarmup:')) {
+			// "Compile shaders while loading" (WebGL 2 exports): the engine compiles the game's shader programs a few
+			// at a time before its first frame and reports "done/total".
+			showStage('compiling_shaders', ` (${name.slice('ShaderWarmup:'.length)})`);
+			return;
+		}
 		const index = phaseIndex.get(name);
 		if (index === undefined || phasesSeen.has(name)) {
 			return; // Unknown phase, or a repeat -- never move the bar backwards.

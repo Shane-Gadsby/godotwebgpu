@@ -27,6 +27,7 @@
 
 #define BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED uint(1 << 9)
 #define BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED uint(1 << 10)
+#define BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED uint(1 << 11)
 
 uniform highp sampler2D global_shader_parameters_texture; //texunit:-8
 
@@ -48,8 +49,10 @@ layout(std140) uniform CanvasData { //ubo:0
 
 	uint directional_light_count;
 	float tex_to_sdf;
-	uint pad1;
+	uint canvas_flags;
 	uint pad2;
+
+	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with USE_AMBIENT_OCCLUSION (board task 543).
 };
 
 #ifndef DISABLE_LIGHTING
@@ -57,6 +60,10 @@ layout(std140) uniform CanvasData { //ubo:0
 #define LIGHT_FLAGS_BLEND_MODE_ADD uint(0 << 16)
 #define LIGHT_FLAGS_BLEND_MODE_SUB uint(1 << 16)
 #define LIGHT_FLAGS_BLEND_MODE_MIX uint(2 << 16)
+#define LIGHT_FLAGS_BLEND_MODE_LIGHTEN uint(3 << 16)
+#define CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT uint(1 << 1)
+// The top 8 bits of lights[3] (the 15th light never uses its 4th byte): directional lights this item does not answer to.
+#define INSTANCE_LIGHTS_DIRECTIONAL_EXCLUDE_SHIFT 24u
 #define LIGHT_FLAGS_BLEND_MODE_MASK uint(3 << 16)
 #define LIGHT_FLAGS_HAS_SHADOW uint(1 << 20)
 #define LIGHT_FLAGS_FILTER_SHIFT 22
@@ -64,6 +71,7 @@ layout(std140) uniform CanvasData { //ubo:0
 #define LIGHT_FLAGS_SHADOW_NEAREST uint(0 << 22)
 #define LIGHT_FLAGS_SHADOW_PCF5 uint(1 << 22)
 #define LIGHT_FLAGS_SHADOW_PCF13 uint(2 << 22)
+#define LIGHT_FLAGS_SHADOW_CONTACT uint(3 << 22)
 
 struct Light {
 	mat2x4 texture_matrix; //light to texture coordinate matrix (transposed)

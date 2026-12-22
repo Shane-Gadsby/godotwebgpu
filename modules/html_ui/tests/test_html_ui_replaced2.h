@@ -317,6 +317,21 @@ TEST_CASE("[HtmlUI][Replaced2] env() works wherever var() does") {
 	CHECK(p.computed("a", "width") == "30px");
 }
 
+TEST_CASE("[HtmlUI][Replaced2] env() keeps its values when something else of the environment changes") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(300, 200));
+	view->set_color_scheme(HtmlView::COLOR_SCHEME_LIGHT);
+	view->load_html_string("<style>body{margin:0}#a{height:10px;width:calc(env(keyboard-inset-width, 7px) / 3)}@media (prefers-color-scheme:dark){#a{height:20px}}</style><div id='a'></div>");
+	view->update_now();
+	view->update_now();
+	CHECK(view->get_element_by_id("a")->get_bounding_rect().size == Size2(100, 10));
+	view->set_color_scheme(HtmlView::COLOR_SCHEME_DARK);
+	view->update_now();
+	CHECK(view->get_element_by_id("a")->get_bounding_rect().size == Size2(100, 20));
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Replaced2] HtmlView gives env() the safe area and its own variables") {
 	HtmlView *view = make_view("<style>#a { padding-top: env(safe-area-inset-top); padding-left: env(game-margin, 3px); padding-right: env(keyboard-inset-bottom, 9px) }</style><div id=a>x</div>");
 	Ref<HtmlElement> a = view->get_element_by_id("a");

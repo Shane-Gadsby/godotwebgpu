@@ -405,7 +405,7 @@ void GridLayout::resolve_alignment(GridItem &p_it) {
 	bool form_control = false;
 	if (b.node != INVALID_NODE && e.get_dom().is_alive(b.node) && e.get_dom().get(b.node).type == NODE_ELEMENT) {
 		const StringName &tag = e.get_dom().get(b.node).tag;
-		form_control = tag == StringName("input") || tag == StringName("button") || tag == StringName("select") || tag == StringName("textarea");
+		form_control = tag == SNAME("input") || tag == SNAME("button") || tag == SNAME("select") || tag == SNAME("textarea");
 	}
 	// Only a replaced element has a natural aspect ratio that keeps `normal` from stretching: Chrome stretches a plain box that
 	// merely sets aspect-ratio (and derives the other size from the stretched one).

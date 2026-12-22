@@ -122,6 +122,30 @@ private:
 	Vector2 ghost_origin; // the snapshot's top left in page space (the display list is in page space)
 	int ghost_ops = 0;
 
+	// How the picture moves, when the view or the drag asks for more than sitting under the pointer.
+	Vector2 ghost_at; // where the hand holds it now, in the canvas: behind canvas_pos with weight, towards the slot with pull
+	float ghost_tilt = 0.0f;
+	bool has_land_at = false; // the middle of the slot that took it, read before the drop handler changes the page
+	Vector2 land_at;
+	struct Glide {
+		GhostCopy *picture = nullptr;
+		DomRef source; // refused: it goes back to where this is now
+		bool back = false;
+		Vector2 from; // the picture's middle, in the canvas
+		Vector2 to;
+		float tilt = 0.0f;
+		double elapsed = 0.0;
+		double duration = 0.0;
+	};
+	LocalVector<Glide> glides;
+	float _feel(const HtmlView &p_view, float p_of_drag, float p_of_view) const;
+	Vector2 _slot_middle(HtmlView &p_view, NodeId p_node) const;
+	void _note_landing(HtmlView &p_view);
+	void _swing_ghost(HtmlView &p_view, double p_delta);
+	void _start_glide(HtmlView &p_view);
+	void _step_glides(HtmlView &p_view, double p_delta);
+	void _end_glide(HtmlView &p_view, uint32_t p_index);
+
 	// A drag that HtmlView3D carries from one panel to another panel or to a Control (task 252).
 	int external_result = -1; // how the drag ended, when the Viewport cannot say: 1 accepted somewhere, 0 refused, -1 the Viewport decides
 	bool routed = false; // a foreign session a router drives: where the pointer is does not end it, the router does
@@ -149,6 +173,7 @@ private:
 	static bool _kbd_score(const Rect2 &p_cur, const Rect2 &p_c, float &r_score);
 	static Rect2 _control_rect(HtmlView &p_view, Control *p_control);
 	void _collect_controls(HtmlView &p_view, ::Node *p_node, LocalVector<Control *> &r_out, int &r_budget);
+	void _leave_control();
 	void _kbd_enter_control(HtmlView &p_view, Control *p_control, const Vector2 &p_center);
 	Vector2 last_pushed; // the viewport position of the last mouse motion a touch drag made for the Viewport
 	void _push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what);
@@ -156,6 +181,7 @@ private:
 
 public:
 	static NodeId draggable_for(HtmlView &p_view, NodeId p_node); // the draggable element at or above p_node, or none
+	int get_glide_count() const { return glides.size(); }
 	bool is_active() const { return phase == PHASE_ACTIVE; }
 	bool is_pending() const { return phase == PHASE_PENDING; }
 	bool is_native() const { return native; }
@@ -200,6 +226,7 @@ public:
 	bool is_pointer_drag() const { return phase == PHASE_ACTIVE && !foreign && kind == KIND_MOUSE; }
 	bool hand_over(HtmlView &p_view); // as the pointer leaving the view does: dragleave, then the Viewport carries it. True once native.
 	void set_external_result(int p_result) { external_result = p_result; }
+	static Rect2 capture_element(HtmlView &p_view, NodeId p_node, bool p_drag_image, DisplayList &r_list);
 	GhostCopy *make_ghost_copy(HtmlView &p_view, Viewport *p_into) const; // null without a ghost; free it with memdelete
 	void set_ghost_visible(HtmlView &p_view, bool p_visible);
 	bool route_over(HtmlView &p_view, const Point2 &p_point, const Variant &p_data); // can_drop for a router: dragenter, dragover; true when it accepts
@@ -229,6 +256,7 @@ public:
 		bool long_press_done = false;
 		bool ignored = false; // put down while another touch was dragging: it takes no part in anything
 		bool primary = false;
+		bool mouse_emulated = false; // Godot made mouse events of this touch (the setting as it went down: a tap can change it)
 		Vector2 scroll_pending; // movement not yet used for scrolling (below the slop)
 		bool scroll_started = false;
 	};
@@ -280,6 +308,7 @@ private:
 	void _update_pinch(HtmlView &p_view);
 	void _long_press(HtmlView &p_view, Touch &p_touch);
 	void _touch_released_gestures(HtmlView &p_view, const Touch &p_touch, const Vector2 &p_pos);
+	void _tap_as_mouse(HtmlView &p_view, const Touch &p_touch);
 	Ref<HtmlEvent> _fire_gesture(HtmlView &p_view, const char *p_type, NodeId p_target, const Vector2 &p_pos, int p_touch_count, bool p_cancelable = true);
 
 public:

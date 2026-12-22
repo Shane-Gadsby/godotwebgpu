@@ -40,6 +40,8 @@
 
 #include "core/io/image.h"
 #include "core/object/class_db.h"
+#include "scene/2d/node_2d.h"
+#include "scene/animation/canvas_item_motion.h"
 #include "scene/gui/video_stream_player.h"
 #include "scene/main/viewport.h"
 
@@ -145,7 +147,7 @@ String HtmlElement::_class_string() const {
 	if (!view) {
 		return String();
 	}
-	const String *v = view->dom.get_attribute(node, StringName("class"));
+	const String *v = view->dom.get_attribute(node, SNAME("class"));
 	return v ? *v : String();
 }
 
@@ -153,9 +155,9 @@ void HtmlElement::_set_classes(const Vector<String> &p_classes) {
 	HtmlView *view = _view();
 	ERR_FAIL_NULL(view);
 	if (p_classes.is_empty()) {
-		view->dom.remove_attribute(node, StringName("class"));
+		view->dom.remove_attribute(node, SNAME("class"));
 	} else {
-		view->dom.set_attribute(node, StringName("class"), String(" ").join(p_classes));
+		view->dom.set_attribute(node, SNAME("class"), String(" ").join(p_classes));
 	}
 }
 
@@ -216,6 +218,9 @@ void HtmlElement::set_text_content(const String &p_text) {
 	if (!p_text.is_empty() && view->dom.is_alive(node)) {
 		const NodeId first = view->dom.public_first_child(node);
 		if (first != INVALID_NODE && view->dom.get(first).type == NODE_TEXT && view->dom.public_next_sibling(first) == INVALID_NODE) {
+			if (view->dom.get(first).text == p_text) {
+				return; // the same text: nothing to mark, and no update to queue
+			}
 			view->dom.set_text(first, p_text);
 			view->note_node_changed(node);
 			return;
@@ -371,8 +376,9 @@ String HtmlElement::get_selected_text() const {
 
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
-	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()), p_value); // a custom property name is case-sensitive
-	view->queue_update();
+	if (view->style_engine.set_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()), p_value)) { // a custom property name is case-sensitive
+		view->queue_update();
+	}
 }
 
 // A uniform of the element's -godot-material set from script. It wins over -godot-shader-params; a null value takes it back.
@@ -514,7 +520,7 @@ static NodeId subtree_first(const Dom &p_dom, NodeId p_root) {
 Ref<HtmlElement> HtmlElement::query_selector(const String &p_selectors) const {
 	ELEMENT_VIEW(Ref<HtmlElement>());
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
 		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
 			return _wrap(n);
@@ -527,7 +533,7 @@ TypedArray<HtmlElement> HtmlElement::query_selector_all(const String &p_selector
 	TypedArray<HtmlElement> result;
 	ELEMENT_VIEW(result);
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
 		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
 			result.push_back(_wrap(n));
@@ -539,7 +545,7 @@ TypedArray<HtmlElement> HtmlElement::query_selector_all(const String &p_selector
 bool HtmlElement::matches(const String &p_selector) const {
 	ELEMENT_VIEW(false);
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selector, list), false, vformat("'%s' is not a valid selector.", p_selector));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selector, list), false, vformat("'%s' is not a valid selector.", p_selector));
 	return css_selector_list_matches(list, view->dom, node, node);
 }
 
@@ -573,7 +579,7 @@ Variant HtmlElement::get_binding_variable(const String &p_name) const {
 Ref<HtmlElement> HtmlElement::closest(const String &p_selector) const {
 	ELEMENT_VIEW(Ref<HtmlElement>());
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selector, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selector));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selector, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selector));
 	for (NodeId n = node; n != INVALID_NODE && view->dom.get(n).type == NODE_ELEMENT; n = view->dom.get(n).parent) {
 		if (css_selector_list_matches(list, view->dom, n, node)) {
 			return _wrap(n);
@@ -676,13 +682,13 @@ void HtmlElement::update_canvas() {
 }
 
 // <video>, <lottie> and an <img> of a Lottie file share play(), pause(), the time and the duration.
-#define IS_LOTTIE_ELEMENT(m_view, m_node) (m_view->dom.get(m_node).tag == StringName("lottie") || m_view->media.is_lottie(m_node))
+#define IS_LOTTIE_ELEMENT(m_view, m_node) (m_view->dom.get(m_node).tag == SNAME("lottie") || m_view->media.is_lottie(m_node))
 #define TIMED_ELEMENT(m_ret) \
 	ELEMENT_VIEW(m_ret); \
-	ERR_FAIL_COND_V_MSG(view->dom.get(node).tag != StringName("video") && !IS_LOTTIE_ELEMENT(view, node), m_ret, "This HtmlElement is not a <video> or <lottie>.");
+	ERR_FAIL_COND_V_MSG(view->dom.get(node).tag != SNAME("video") && !IS_LOTTIE_ELEMENT(view, node), m_ret, "This HtmlElement is not a <video> or <lottie>.");
 #define TIMED_ELEMENT_VOID() \
 	ELEMENT_VIEW_VOID(); \
-	ERR_FAIL_COND_MSG(view->dom.get(node).tag != StringName("video") && !IS_LOTTIE_ELEMENT(view, node), "This HtmlElement is not a <video> or <lottie>.");
+	ERR_FAIL_COND_MSG(view->dom.get(node).tag != SNAME("video") && !IS_LOTTIE_ELEMENT(view, node), "This HtmlElement is not a <video> or <lottie>.");
 // What only a Lottie animation has; the page is brought up to date first, so a <lottie> just added has loaded its file.
 #define LOTTIE_ELEMENT(m_ret) \
 	ELEMENT_VIEW(m_ret); \
@@ -821,7 +827,7 @@ String HtmlElement::can_play_type(const String &p_type) const {
 
 double HtmlElement::get_playback_rate() const {
 	TIMED_ELEMENT(1.0);
-	if (view->dom.get(node).tag == StringName("video")) {
+	if (view->dom.get(node).tag == SNAME("video")) {
 		return view->media.video_get_rate(node);
 	}
 	LottiePlayer *lottie = view->media.get_lottie(node);
@@ -830,7 +836,7 @@ double HtmlElement::get_playback_rate() const {
 
 void HtmlElement::set_playback_rate(double p_rate) {
 	TIMED_ELEMENT_VOID();
-	if (view->dom.get(node).tag == StringName("video")) {
+	if (view->dom.get(node).tag == SNAME("video")) {
 		view->media.video_set_rate(node, p_rate);
 		return;
 	}
@@ -1148,9 +1154,9 @@ void HtmlElement::set_popover(const String &p_type) {
 	ELEMENT_VIEW_VOID();
 	const String t = p_type.strip_edges().to_lower();
 	if (t.is_empty() || t == "none") {
-		view->get_dom().remove_attribute(node, StringName("popover"));
+		view->get_dom().remove_attribute(node, SNAME("popover"));
 	} else {
-		view->get_dom().set_attribute(node, StringName("popover"), t);
+		view->get_dom().set_attribute(node, SNAME("popover"), t);
 	}
 	view->queue_update();
 }
@@ -1169,6 +1175,12 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_css"), &HtmlElement::get_css);
 	ClassDB::bind_method(D_METHOD("set_css", "css"), &HtmlElement::set_css);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "css", PROPERTY_HINT_RESOURCE_TYPE, "HtmlCss", PROPERTY_USAGE_NONE), "set_css", "get_css");
+	ClassDB::bind_method(D_METHOD("translate_to", "target", "options"), &HtmlElement::translate_to, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("play_effect", "effect", "options"), &HtmlElement::play_effect, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("burst", "look", "options"), &HtmlElement::burst, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("follow", "target", "options"), &HtmlElement::follow, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("stop_following"), &HtmlElement::stop_following);
+	ClassDB::bind_method(D_METHOD("is_following"), &HtmlElement::is_following);
 	ClassDB::bind_method(D_METHOD("animate", "keyframes", "options"), &HtmlElement::animate, DEFVAL(Variant()));
 	ClassDB::bind_method(D_METHOD("get_animations", "subtree"), &HtmlElement::get_animations, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);

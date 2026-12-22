@@ -1,0 +1,727 @@
+# HTML UI: agent guide
+
+For coding agents building or changing game UI with `modules/html_ui` (`HtmlView` and friends). It is complete enough to work from without
+the human docs. Every code block that names a `res://` file, every CSS list in section 5 and every API name in section 9 is run against the
+engine by `modules/html_ui/tests/agent_guide/run.sh`. Working on the module's own C++? Read `modules/html_ui/DESIGN.md` instead.
+
+When sources disagree, trust them in this order: the engine itself (section 2), `doc_classes/*.xml`, `style/properties.json`, this guide, the
+wiki and the other files in this folder. Parts of those human docs still describe the first release (they list `:has()`, filters, 3D
+transforms, popovers and handler arguments as missing; all of them work).
+
+## 1. The model in ten lines
+
+1. `HtmlView` is a `Control`. It parses HTML, runs the real CSS cascade and layout natively, and paints canvas items. No browser, no
+   JavaScript: behaviour is GDScript. `<script>` does not run.
+2. Write standard modern HTML and CSS as you would for current Chrome, minus the list in section 5. Layout is held to Chrome within 0.5 px.
+3. 1 CSS px is 1 px of the view. `vw`, `vh` and `@media` read the **view's** size, not the window's. `rem` is 16 px.
+4. `.html` loads as `HtmlDocument`, `.css` as `CssStyleSheet`; both hot reload. `<link href>` and `url()` are relative to the file that
+   names them, or `res://`.
+5. State flows one way: game data in `view.model`, shown by `bind:*` and `{{ }}`, announced with `notify_changed("path")`.
+6. Input flows back through `on:<event>="method(args)"`.
+7. Changes are lazy: any number of writes in a frame cost one style, layout and paint pass, and only over what changed.
+8. Reusable markup is a component: `res://components/<a-name>.html` plus an optional `.gd` of the same name.
+9. Several screens are an `HtmlScreenStack`, one `HtmlView` each.
+10. Anything wrong in the CSS is dropped, as in a browser, and is listed by `get_css_warnings()`. **Always look at it** (section 2).
+
+**Pick the right tool**
+
+| Need | Use | Not |
+| --- | --- | --- |
+| Show data that changes | `bind:*` and `{{ }}` with a model | finding elements and writing `text_content` |
+| A list | `<template bind:for bind:key>` | building rows with `create_element()` or `inner_html` |
+| Hover, press, focus looks; enter and leave | CSS states, `transition`, `@starting-style` | signals and Tweens |
+| Something flies to a place, hops, or stays on a world node | `translate_to()`, `play_effect()`, `follow()` | a script that moves it every frame |
+| A one-off scripted animation | `element.animate()`, or a Tween on `"css:opacity"` | writing `set_style()` in `_process()` |
+| Menu, tooltip, dropdown | `popover` with anchor positioning; `title` for a plain tooltip | `z-index` and hand-placed boxes |
+| Confirm box | `<dialog>` with `show_modal()` | an overlay `<div>` |
+| Menu, then settings, then back | `HtmlScreenStack` | `visible` on several views |
+| Buttons shown as key or pad glyphs | `<godot-input action="jump">` | images and device checks |
+| A Godot Control or 3D view in the page | `<godot-slot name="x">` and a child Control named `x` | positioning it by script |
+| A page in the 3D world | `HtmlView3D` | a SubViewport of your own |
+| Whole ready-made game screens | the UI kit: Project > Tools > Add UI Kit..., source `modules/html_ui/kits/game_ui` | starting from nothing |
+
+## 2. The loop: write, check, test, look
+
+Do not judge a page by reading it. Put this file in the project once and run it after every edit; it needs no window.
+
+```gdscript res://tools/html_check.gd
+extends SceneTree
+# godot --headless --no-header --path <project> --quit-after 2000 -s res://tools/html_check.gd -- res://ui/a.html [more] [--size=1280x720] [--outline]
+# Exit code 1 when a page has CSS the engine drops, text that does not fit, or an accessibility error.
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var sizes: Array[Vector2i] = []
+	var pages: PackedStringArray = []
+	var outline := false
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--size="):
+			var wh := arg.trim_prefix("--size=").split("x")
+			sizes.append(Vector2i(int(wh[0]), int(wh[1])))
+		elif arg == "--outline":
+			outline = true
+		else:
+			pages.append(arg)
+	if sizes.is_empty():
+		sizes = [Vector2i(1280, 720)]
+	var errors := 0
+	for page in pages:
+		for size in sizes:
+			var view := HtmlView.new()
+			view.content_minimum_size = false
+			view.bind_preview = true  # bindings read the page's own html-sample-model
+			view.size = size
+			view.document = load(page)
+			root.add_child(view)
+			view.update_now()
+			for w: Dictionary in view.get_css_warnings():
+				errors += 1
+				print("%s:%d:%d: %s: %s" % [w.file, w.line, w.column, w.kind, w.message])
+			for o: Dictionary in view.find_text_overflows():
+				if not o.ellipsis:
+					errors += 1
+					print("%s @%s: text does not fit by %s: '%s'" % [page, size, o.overflow, o.element.text_content.left(40)])
+			for a: Dictionary in view.audit_accessibility():
+				errors += int(a.severity == "error")
+				print("%s: a11y %s: %s: %s" % [page, a.severity, a.selector, a.message])
+			if outline:
+				print(HtmlUITester.create(view).get_outline(400))
+			view.free()
+	print("%d page(s), %d error(s)" % [pages.size(), errors])
+	quit(1 if errors else 0)
+```
+
+Then, in order of cost:
+
+- **Behaviour**: an `HtmlUITester` script (section 8), also headless. It owns the clock, so waiting for an animation takes no real time.
+- **Why does it look like this**: `view.get_matched_declarations(el)` (every rule, with `overridden`), `el.get_computed_style("width")`,
+  `el.get_bounding_rect()`, `view.dump_layout()`, `view.get_element_at_point(p)`.
+- **Pictures**: `HtmlUITester.capture()` needs a window: `xvfb-run -a godot --path <project> -s <script>` (no `--headless`).
+- **Format**: `godot --headless --html-format <paths>` formats `.html` and `.css`. `--html-language-server` is an LSP server on stdio.
+- **The dialect as data** (every Godot-only element, attribute, property and pseudo-class, plus the project's components):
+  `godot --headless --no-header --path <project> --html-ui-web-types -` prints JSON. Use it rather than guess a `-godot-*` name.
+
+Headless traps: the root window is 64x64, so set `root.size` or the view's `size` yourself. A script error in a `-s` script leaves the
+process running, so always pass `--quit-after`. New fonts, images and `class_name` scripts need one `--headless --import` first; `.html`
+and `.css` do not.
+
+## 3. A complete screen to copy
+
+Page: structure and bindings only. The `html-sample-model` block feeds the editor preview and `html_check.gd`; the game ignores it.
+
+```html res://ui/shop.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<link rel="stylesheet" href="shop.css">
+	<script type="application/json" id="html-sample-model">
+	{ "gold": 120, "selected": 1, "affordable": true, "items": [ { "id": 1, "name": "Lantern", "price": 40, "stock": 0.5, "rarity": "rare" } ] }
+	</script>
+</head>
+<body>
+	<main class="panel">
+		<header><h1>Shop</h1><b id="gold">{{ gold }} gold</b></header>
+		<ul class="grid">
+			<template bind:for="item in items" bind:key="item.id">
+				<li><button class="slot" bind:class="item.rarity" bind:class.selected="item.id == selected" on:click="select(item.id)">
+					<span class="name">{{ item.name }}</span>
+					<span class="price">{{ item.price }}</span>
+					<ui-bar bind:attr.value="item.stock"></ui-bar>
+				</button></li>
+			</template>
+		</ul>
+		<p bind:if="items.is_empty()">Sold out.</p>
+		<footer>
+			<button id="buy" bind:attr.disabled="not affordable" on:click="buy"><godot-input action="ui_accept"></godot-input> Buy</button>
+			<button id="leave" on:click="leave">Leave</button>
+		</footer>
+	</main>
+	<dialog id="sure" aria-label="Leave the shop?">
+		<p>Leave the shop?</p>
+		<button id="yes" on:click="leave_now">Leave</button>
+		<button autofocus on:click="stay">Stay</button>
+	</dialog>
+</body>
+</html>
+```
+
+```css res://ui/shop.css
+:root { --accent: #ffb02e; --line: #3a4358; color-scheme: dark; font: 16px/1.4 sans-serif; color: #eaf0ff; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; place-items: center; }
+button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: #1b2130; color: inherit; font: inherit; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, button:-godot-gamepad { outline: 3px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: 0.5; }
+.panel { width: 560px; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: #12161f; }
+header, footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+/* Fixed px sizes: a change inside a slot is laid out inside the slot alone. */
+.grid { display: grid; grid-template-columns: repeat(4, 128px); gap: 12px; padding: 0; list-style: none; }
+.slot { width: 128px; height: 112px; display: flex; flex-direction: column; justify-content: space-between; padding: 8px; transition: scale 0.12s; }
+.slot:active { scale: 0.97; }
+.slot.rare { border-color: #6aa8ff; }
+.slot.selected { background: #2a3350; }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: #12161f; color: inherit; transition: opacity 0.15s, display 0.15s allow-discrete, overlay 0.15s allow-discrete; }
+dialog:not([open]) { opacity: 0; }
+@starting-style { dialog[open] { opacity: 0; } }
+dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+```
+
+Script: change data, announce the narrowest path. No element lookups except to open the dialog.
+
+```gdscript res://ui/shop.gd
+extends HtmlView
+
+signal left_shop
+
+var gold := 120
+var selected := -1
+var affordable := false
+var items: Array[Dictionary] = [
+	{"id": 1, "name": "Lantern", "price": 40, "stock": 1.0, "rarity": "rare"},
+	{"id": 2, "name": "Rope", "price": 15, "stock": 0.5, "rarity": "common"},
+]
+
+
+func _init() -> void:
+	document = preload("res://ui/shop.html")
+	model = self
+
+
+func select(id: int) -> void:
+	selected = id
+	notify_changed("selected")
+	_update_affordable()
+
+
+func buy() -> void:
+	var i := _index(selected)
+	gold -= items[i].price
+	items[i].stock -= 0.5
+	notify_changed("gold")
+	if items[i].stock <= 0.0:
+		items.remove_at(i)
+		notify_changed("items")  # the list changed shape
+	else:
+		notify_changed("items[%d].stock" % i)  # one field of one row
+	_update_affordable()
+
+
+func leave() -> void:
+	get_element_by_id("sure").show_modal()
+
+
+func stay() -> void:
+	get_element_by_id("sure").close()
+
+
+func leave_now() -> void:
+	stay()
+	left_shop.emit()
+
+
+# A derived value is a plain property with its own path. A binding may call a method instead, but then it runs on every notify_changed().
+func _update_affordable() -> void:
+	var i := _index(selected)
+	affordable = i >= 0 and items[i].price <= gold
+	notify_changed("affordable")
+
+
+func _index(id: int) -> int:
+	return items.find_custom(func(item: Dictionary) -> bool: return item.id == id)
+```
+
+Component: the tag is the file name, which needs a hyphen. Inside its template, bindings and handlers use the component's script.
+
+```html res://components/ui-bar.html
+<style>
+	:host { display: block; height: 6px; border-radius: 3px; overflow: hidden; background: #0008; }
+	.fill { height: 100%; background: #62d26f; transform-origin: 0 0; transition: transform 0.2s; }
+</style>
+<div class="fill" bind:style.transform="scale_x()"></div>
+```
+
+```gdscript res://components/ui-bar.gd
+extends HtmlComponent
+# The base class already has `host` (the element): declaring it again is a parse error and the component loses its script.
+var value := 0.0
+
+
+func _ready(_host: HtmlElement) -> void:
+	value = float(host.get_attribute("value"))
+
+
+func _attribute_changed(name: String, _old: String, new: String) -> void:
+	if name == "value":
+		value = float(new)
+		host.notify_changed("")
+
+
+func scale_x() -> String:
+	return "scaleX(%f)" % value
+```
+
+In a scene, the node is `type="HtmlView"` with `document` set and full-rect anchors. From code: `add_child(view)` and
+`view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)`.
+
+## 4. The dialect
+
+### Handlers
+
+`on:<any event>="name"`, or a call: `on:click="select(item.id)"`, `on:click="remove_at($index)"`, `on:keydown="key($event.key)"`.
+
+- Arguments are expressions read when the event fires: literals, row variables, `$index`, `$item`, `$event`, model names.
+- The `HtmlEvent` is passed last if the method has a parameter left that can take it. `func select(id)` and `func select(id, event)` both work.
+- A bare method is looked for on: the component's script (inside its template), the view's script, the scene's owner, the nearest
+  `HtmlElement.model`, then `HtmlView.model`.
+- A receiver can be named: `on:click="gm.load_scene('menu')"` where `gm` is a model member, autoload or engine singleton;
+  `%UniqueNode.method()` also works.
+- A misspelt method only warns when the event first fires, so click every button in a test. The engine prints the warning once per
+  handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
+  the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
+  also printed once: remove listeners before freeing their object.
+- Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
+  setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game). In a game the
+  entries are titled `Game: hud.html (/root/Main/Hud)`, scripts and handlers run, it answers while paused or stopped at a breakpoint,
+  a style sheet rule edited there is also written to its file, and edits of elements, attributes, text and `element.style` live in the
+  game only. Besides the Elements, Styles and Console, its Accessibility pane and
+  "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
+  files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
+  The Elements panel's Event Listeners pane lists an element's `on:*` attributes (with the line of the page that writes them) and the
+  listeners a script added (with the script and line of the method). The Properties pane and, in the Console, `$0.listeners`, `$0.bindings` and `$0.pointer` (also on
+  `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
+  not reach it (what covers it, `pointer-events: none`, `inert`, `disabled`, an `overflow` that cuts it). The preview (not a game) does not run handlers
+  and binds the page's `html-sample-model`, so the values there are the sample's.
+  Its Animations panel lists the page's CSS animations and transitions (play, pause, seek and slow them down); dragging the ends of an
+  animation's bar writes `animation-duration` / `animation-delay` (or `transition-*`) into the style sheet that declares them, and the
+  Styles pane lists the element's `@keyframes` rules, whose keyframe keys and declarations can be edited there (a list of animations,
+  `animation: a 1s, b 2s`, is edited in the Styles pane, not by the bar).
+  Its Performance panel records the preview: for each update the time of the style, layout, display list and paint stages (what
+  `get_update_stats()` reports), whether the layout was partial and what was painted; the Performance monitor shows the counters
+  (layouts, style recalculations, nodes, time spent). "Show paint flashing" in the Rendering tab flashes the regions each update paints
+  again. Nothing is measured until a panel asks, so an open DevTools that is not recording costs the page nothing.
+  The toolbar's screencast button shows the page as a live picture of the view's own area (also inside a `CanvasLayer`, a `SubViewport`
+  or under a scale), and clicks, hover, the wheel and keys in it reach the page; the element picker works on it. It is read back
+  asynchronously and encoded on a worker thread, one frame at a time until the frontend acknowledges it, and nothing is sent or read
+  while the page is unchanged or no picture pane is open. A screenshot (`Page.captureScreenshot`) and the pane are refused with a
+  message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
+  breakpoint.
+- From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
+- A disabled button, input, select or textarea (or one in a disabled `fieldset`) gets no `mousedown`, `mouseup` or `click`, and nothing above
+  it does either: no check in the handler is needed. Pointer and hover events still come.
+
+Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and
+`cancel`/`close` events, plus `on:action.<input_action>`, `holdstart` `holdprogress` `holdcomplete` `holdcancel`, and the gestures `-godot-swipe`,
+`-godot-pinch`, `-godot-rotate`, `-godot-long-press`, `-godot-doubletap`. `contextmenu` covers right click, long press, the Menu key and pad Y.
+A tap is a `click` (with `mousedown`, `mouseup` and focus) as in a browser, whether or not the project emulates the mouse from touch
+(`input_devices/pointing/emulate_mouse_from_touch`); a finger that travels, scrolls, drags or pinches makes no click.
+
+Selecting text by touch is off. A phone browser selects the word under a long press and a page of text for a reader or a log wants that; set
+`touch_text_selection = true` on the view (default: the project setting `html_ui/gestures/touch_text_selection`). A long press on text then selects
+the word, with two drag handles (44 px targets) and a bar offering Copy and Select All; the finger that made the selection keeps extending it, the
+view scrolls when a handle is held near an edge, and a tap elsewhere ends it. The page gets `-godot-long-press` first (cancel it and nothing is
+selected), then no `contextmenu`, no click, `pointercancel`; a finger on a handle or the bar is never the page's. Text in fields, buttons, links,
+draggable elements and `user-select: none` is not selected (so a HUD or a menu keeps its long press: put `user-select: none` on game chrome,
+leave it off body text). Style the highlight with `::selection { background-color: ... }`. `get_selected_text()`, `clear_selection()` and
+`select_all_text()` are the script side. Cost: nothing while no text is selected; a selection walks the page's text when the page changes and measures the selected lines on each frame.
+
+### Bindings
+
+| Attribute | Effect |
+| --- | --- |
+| `{{ expr }}` in text or an attribute value | the value, as text (never markup) |
+| `bind:text`, `bind:html` | element content; `html` is sanitised (scripts, handlers and styles removed) |
+| `bind:attr.<name>` | attribute; false removes it (`bind:attr.disabled="gold < price"`) |
+| `bind:class.<name>`, `bind:class` | toggle one class; add a class list from a string |
+| `bind:style.<prop>[.<unit>]` | inline style: `bind:style.width.%="hp * 100.0 / max_hp"` |
+| `bind:move="200ms ease-out"`, `bind:leave="200ms"` beside `bind:for` | rows slide to their new place; a removed row stays that long with the class `leaving` (style its exit with it), out of the layout and dead to input. Entering is `@starting-style` |
+| `bind:roll="600ms ease-out"` beside `bind:text` or `{{ }}` | when one number in the text changes, it counts to the new value in its own format (`$1,300`); the first value shows at once |
+| `bind:show` | `display` only; the element and its bindings stay live |
+| `bind:if` | in or out of the page; state inside is kept, bindings are suspended. `get_element_by_id()` is null while out |
+| `bind:for="item in list"` or `"item, i in list"`, with `bind:key` | one copy per row, on the element or on a `<template>` around several. **Always give a key** |
+| `bind:value`, `bind:checked` | two-way with a form control, rows included (`bind:value="item.name"`) |
+
+- Expressions are Godot `Expression`s and may only read. Integer division is integer division: write `100.0 * a / b`.
+- Choose between two values with `a if x else b` or `x ? a : b`: `bind:text="'On' if music else 'Off'"`. Only the chosen side is evaluated, so `item.name if item else ''` is safe when `item` is null. `and` and `or` evaluate both sides.
+- The model can be an Object, Resource, Dictionary or Array. A `Resource` that calls `emit_changed()` needs no `notify_changed()`.
+- `notify_changed("items[3].count")` runs the bindings that read that path, anything under it or over it. `notify_changed("")` runs all.
+- Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
+- Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
+
+### Godot elements and CSS
+
+- `<godot-input action="x">`: glyph of the key or button on the device in use. An action bound to a physical key shows that key's name on the player's layout; a display server with no layout (the web, headless) shows the physical key's own name, and the prompt asks nothing there, so the console stays quiet. A prompt is redone only when what its glyphs came from changed (device, family, layout, bindings), not on every page change. `<lottie src>`; `<img>`, `<svg>`, `<video>`, `<audio>`, `<canvas>` and `<iframe src>` work.
+- `<godot-slot name="x">`: the child Control named `x` follows this box. It draws over the page whatever the `z-index` and is not clipped by
+  `border-radius`. A child Control that no slot names is hidden, with a warning.
+- Device and state: `:-godot-device(gamepad)` as an ancestor (`:-godot-device(touch) .hint`), `:-godot-gamepad` on the focused element,
+  `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
+- Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
+  browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do.
+- Focus: arrows and D-pad move spatially with no set-up. `-godot-focus-group: group up down` keeps the arrows inside except in the listed
+  directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
+- Hold to confirm: `-godot-hold-duration: 0.8s`, `on:holdcomplete`, and `var(--hold-progress)` from 0 to 1.
+- `text-decoration` also draws on the text of the elements inside, but not on floats, absolutely positioned boxes or inline-blocks. `text-decoration: none` on a child does not remove it.
+- Check boxes and radio buttons are drawn as Chrome draws them: the mark is a share of the box and grows with `width` and `height`, and a box that is not square gets a square of its shorter side, centred. A `<button>` whose height comes from `min-height` centres its text in it. `outline: none` and `outline: 0` draw no focus ring (an unstyled control keeps the default one).
+- Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
+- Big text: from `html_ui/text/msdf_min_size` (64 px) up, and for scaled text, glyphs come from MSDF atlases (`-godot-text-rendering: auto`); smaller text from hinted bitmaps. MSDF edges are only as good as the font module's field: a pixel level with the tangent of a very sharp serif tip used to read "inside" by rounding noise and drew specks around the letters (task 581, fixed in the text server; a Label with an MSDF font had them too), and past such a tip the extension of its edge drew a faint hairline across empty ground (through the bowl of an 'a', grey dots by its foot; task 589, fixed there too: a pixel whose true distance puts it well outside gets that distance). If a font still shows stray marks at big sizes, `-godot-text-rendering: bitmap` on that text is the fallback; there is no automatic one.
+- Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
+- Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
+- An image can be any texture resource: `<img src="res://icon.tres">`, `url(res://icon.tres)`. An AtlasTexture draws its region; for a packed sheet turn on its `filter_clip`, or neighbouring sprites can show at its edges.
+- Sound and rumble: `-godot-sound-hover` (and `-press`, `-focus`, `-open`, `-close`, `-change`) names a cue of an `HtmlSoundTheme`; `-godot-haptic: light`.
+- Theme: `var(--theme-Button-font_color)` reads the Godot theme; `Theme.stylesheet` goes the other way.
+- Translation is on by default: static page text is a message. `translate="no"` opts out, `data-tr="KEY"` names the key, `bind:text` is not translated.
+
+## 5. CSS: what works and what does not
+
+Assume a property works if current Chrome has it. These are the ones worth knowing about, because an agent tends to avoid them or to
+reach for them.
+
+Works, so use it:
+
+<!-- check:supported -->
+`display: grid`, `grid-template-rows: subgrid`, `grid-template-rows: masonry`, `columns: 2`, `position: sticky`, `aspect-ratio: 1`, `inset: 0`, `width: 100dvh`,
+`anchor-name: --a`, `position-area: top`, `position-try-fallbacks: flip-block`, `backdrop-filter: blur(4px)`, `filter: blur(2px)`, `mix-blend-mode: multiply`,
+`clip-path: circle(40px)`, `mask-image: linear-gradient(red, blue)`, `perspective: 100px`, `animation-timeline: scroll()`, `view-transition-name: a`,
+`transition-behavior: allow-discrete`, `color: oklch(0.7 0.1 200)`, `color: light-dark(red, blue)`, `color: color-mix(in oklab, red, blue)`,
+`text-wrap: balance`, `line-clamp: 2`, `scroll-snap-type: x mandatory`, `content-visibility: auto`, `contain-intrinsic-size: auto 40px`,
+`image-rendering: pixelated`, `user-select: none`, `writing-mode: vertical-rl`, `scrollbar-width: thin`, `padding: env(safe-area-inset-top)`,
+`translate: 4px`, `scale: 1.1`, `rotate: 4deg`, `-godot-focus-group: group up down`, `-godot-focus-wrap: wrap`, `-godot-hold-duration: 0.8s`,
+`-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf`, `-godot-haptic: light`
+
+Also: `:has()`, `:is()`, `:where()`, nesting, `@layer`, `@scope`, `@container`, `@property`, `@starting-style`, `@supports`, `@font-face`, `calc()` and `clamp()`.
+
+Does not, and is dropped with a warning:
+
+<!-- check:unsupported -->
+`zoom: 2`, `all: unset`, `will-change: transform`, `interpolate-size: allow-keywords`, `width: calc-size(auto, size)`, `field-sizing: content`, `text-box-trim: both`,
+`corner-shape: squircle`, `shape-outside: circle(50%)`, `initial-letter: 2`, `height: stretch`, `width: if(style(--a: 1): 1px; else: 2px)`,
+`width: sibling-index()`, `width: random(1px, 2px)`
+
+Instead: scale with `transform`; reset properties by name; pass an index as a custom property; give a panel that opens a fixed height to
+animate to. HTML's `command` and `commandfor` do nothing either: use `popovertarget`, or `on:click` with `show_modal()`.
+
+Cascade order, weakest first: the engine's defaults, `HtmlView.stylesheets`, the page's `<link>` and `<style>`, `add_stylesheet_string()`. So
+shared sheets in `stylesheets` lose to the page at equal specificity.
+
+## 6. Performance: the rules that matter
+
+Measured on a 1,000-cell grid by `modules/html_ui/tests/edit_costs.gd` (desktop, headless, CPU time of the whole update). Read the ratios,
+not the numbers.
+
+| Change | Fixed px cell | Content-sized cell |
+| --- | --- | --- |
+| Text of one cell | 0.03 ms | 0.8 ms |
+| Class that changes only paint (colour, background) | 0.025 ms | 0.025 ms |
+| `transform` or `scale` of one cell that already has one | 0.055 ms | 0.055 ms |
+| Class that adds or removes a `transform` | 0.46 ms | 0.47 ms |
+| Width of one cell | 1.3 ms | 2.0 ms |
+| Text of all 1,000 cells | 10 ms | 13 ms |
+| Writing the value that is already there | 0.003 ms | 0.003 ms |
+| Padding of ten cells, reading each back as it is written | 19 ms | |
+| Padding of ten cells, all written, then all read | 3 ms | |
+| Text of one cell while a popover, dialog or tooltip is open, or an anchored box shows | 0.05 to 0.09 ms | |
+
+1. **Give whatever changes at runtime a definite px width and height** (slots, bars, counters, panels). It is the largest single win: 25 times
+   here. Percentages and `auto` do not count.
+2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass. When nothing is pending they run none, so reading a
+   rectangle every frame (a marker that follows an element) costs the read and no update; before, each read forced a full one on an idle view,
+   359 updates in 360 frames on Tuckr's inventory bar.
+3. Animate `transform` and `opacity`, never `width`, `top` or `margin`. An element whose transform alone changes in a frame (a transition, a
+   script animation, `set_style("transform", ...)`) is moved in place: its recorded layer takes the new matrix, and neither the display list nor
+   the painter records it again. That holds for a leaf element in one plain layer (an `img`, a box with a background, a border radius), with no
+   other change on it that frame, and so is an `img` whose `filter` is a chain of blur-free `drop-shadow()`s (an outline), while it only
+   translates (a scale or a rotation turns the shadows into a filter group, which is recorded); an element with content in it, any other
+   filter, a mask, `opacity` below 1, or a picture drawn at the scale of its layer (an svg) is recorded as before. `get_update_stats().chunks_patched`
+   counts the elements moved this way in the last update. A bar is `scaleX()`, a slide is `translate`. Where a class toggles a
+   transform, give the resting state one too (`scale: 1`): going from `none` to a value redraws more, and lays out when an absolute or fixed
+   box is inside.
+   The exception is a bar's fill that a script sets with `set_style("width", ...)` alone: it lays nothing out when the fill is a block (not a flex
+   or grid item, not floated) in a parent whose own width does not come from its content, and holds nothing, or one left-aligned line with
+   `white-space: nowrap`. With a transition on `width` it is laid out as before.
+   The scroll range of the page or panel follows a transform set by a class or a script at once, and an animated one when it ends.
+4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
+5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
+   either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
+   with `set_style()` has a style of its own.
+6. An open popover, tooltip (`title` included) or dialog, or an anchored box, costs nothing extra while the edits elsewhere are inside boxes with
+   a definite size (rule 1). An edit that is not, or one inside the popover or its anchor, is a full layout: 7 ms for 1,000 cells, 35 ms for 4,000.
+7. Long lists: fixed-height rows with `content-visibility: auto` and `contain-intrinsic-size`.
+8. Keep handles in variables rather than query each frame; change things on a signal, not in `_process()`.
+9. `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, 3D transforms and group `opacity` cost extra GPU passes. A few, not one per row.
+   A row of elements with a `filter` that has no blur (colour functions, `drop-shadow()` at blur 0: a 1 px icon outline) draws in about one
+   pass, even with other elements between them in paint order (an icon, its count over it, the next icon...) and when their pictures overlap
+   (the count over its icon): the engine draws an overlapping picture in a free place of its offscreen buffer, so an outline on every icon
+   and count of a bar is cheap (Tuckr's café went from 5 render passes to 3). Elements with the same `filter` and the same size also draw their group in one call, not one each
+   (Tuckr's inventory bar went from 68 to 38 draw calls), so give the icons of a row one filter value and one size. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask` and 3D keep a pass each.
+   A `filter` or group `opacity` whose picture has no free place in the buffer (one big element over most of the screen, a page under lights) also keeps its own.
+   An `<img>` whose `filter` is only `drop-shadow()`s with no blur (the 1 px or 2 px icon outline: four shadows) needs no group at all: it draws as
+   the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
+   batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or
+   fade of its own, under no scale or rotation, whose shadows after the first are opaque; anything else (a blur, any colour function but the one below, an `opacity` on the image)
+   keeps the group. A `brightness(0)` (exactly 0, and first in the chain: `filter: brightness(0) drop-shadow(...) ...`, a locked icon with an outline) is the one colour function it takes: the picture is drawn as a black silhouette of itself, under no group, and the shadows are taken from that (the cookbook's 14 locked icons). At whole pixel offsets the picture is the group's to rounding; at fractions of a pixel the outline's edge pixels differ a little. The same holds for text: a block whose only content is plain text (one or more text runs of an opaque colour, no
+   inline children, `text-shadow`, underline, `-webkit-text-stroke` or ellipsis) and whose `filter` is such a chain of blur-free drop-shadows (a count with an outline)
+   draws its text again in each shadow's colour, moved, under the text, with no group (Tuckr's inventory counts: the café went from 17 groups and 2 draw lists to none and 1).
+   The same limits apply (no blur, no fade, no background or border of the element, no `overflow` clip, no scale or rotation), and an element with a
+   `<b>` inside its text keeps the group. `GODOT_HTML_UI_IMG_SHADOW=0` in the environment turns the shortcut off for both (the pixel tests compare with it), `=img` for text only.
+10. `display: none` costs nearly nothing, so keep hidden panels in the page.
+11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,
+    unicode-range and font object, in the same order) keeps every font the other views resolved. A two-element page made 100 times costs
+    0.2 ms a view (7.5 ms before, from the font lookups every view then repeated), and leaves no fonts behind in the long-lived views. A view
+    whose rules differ from the last one registered still starts the font tables over, so pages that share a theme file share the cheap case.
+    A style sheet that is a file (a `<link>` or a `stylesheets` entry) is likewise checked and expanded once for the whole process, not once
+    per view: a second view takes the first one's expansion of each rule (`<style>` text and `add_stylesheet_string()` are per view, so a
+    theme in a `.css` file is the cheap case here too). Views that link the same files, in the same order, share more than that: the first
+    one indexes the rules (the lookup tables, the sharing leaves and the invalidation sets), and every later one reads that index instead of
+    making its own. It is kept per set of sheets and their revision, so a sheet that is edited or hot reloaded is indexed again and a view
+    is never served the old text. A page with a `<style>` element, an `add_stylesheet_string()` sheet, a sheet with a media query,
+    `@layer`, `@scope`, `@container` or `@counter-style`, or an `@import` that has a condition, keeps an index of its own, as before. A view that is resized, or that enters a tree at another size, keeps its rule index
+    unless a media query in its sheets reads the size: a `vh` or `vw` in a value only restyles. On Tuckr's two-element ghost the style stage of
+    its first update went from 138 to 113 us (median of four interleaved runs).
+12. A view that is hidden (`visible = false` on it or an ancestor) costs nothing per change: while it is not shown it flushes no bindings and
+    runs no style, layout or paint, so a closed cookbook or inventory can stay in the tree and keep its `notify_changed()` calls. The first
+    frame after it is shown catches up. `update_now()` still brings it up to date while hidden, so call it before reading a hidden view's
+    elements (`get_element_by_id()`, `query_selector()`, `get_bounding_rect()` see the page as of its last update). A 32-row bound list
+    cost 0.35 ms of CPU per change while hidden (9,240 binding evaluations over 1,500 changes) and now none (66). Pages that hide a panel
+    with CSS (`display: none`) are not this case: the view is shown, so a change to the model still flushes their bindings, rows included.
+13. A page's first update costs what no later one does: the style sheets are parsed, the fonts opened, the painter's shaders compiled. Tuckr's
+    menu on the web was 106 ms (median of five, a shared PC) and is 89 now. Most of it was the first line of text measuring each font:
+    it copied the theme's default font (opening a WOFF2 twice) and loaded the outlines of `x` and `H` and the advance of `0` for every
+    font size. Now a font is measured once, its glyph measurements (`ex`, `cap` and `ch` units, `vertical-align: middle`) are taken when a
+    style uses one, and a copy of a font nothing has drawn with opens no face. On a build without worker threads (a web export without thread
+    support) the first layout of a view also waits for its `@font-face` files, which load on the main thread there anyway, so a page is laid
+    out once in its own font instead of in the fallback first. Where there are threads the first frame still goes on without a face, and the
+    text that wants it is laid out again when it arrives. What is left of that first update on the web (about 60 ms for Tuckr's menu, from
+    about 85) is mostly code running for the first time: the browser compiles each WebAssembly function whole on its first call, about
+    3.5 ms per 100 KB, so a function that is big pays for all of it however little of it runs. The web templates are linked with
+    `--one-caller-inline-max-function-size=500` (`platform/web/detect.py`), because Binaryen used to fold every function with one caller
+    into it: `HtmlView::_update_once` was 100 KB of wasm, the property switch behind every declaration 93 KB. That is worth about 20 ms of
+    the first update (layout 26 to 16 ms, style 22 to 16). The web release template also compiles the module with `-Oz` instead of `-Os`
+    (`html_ui_size_opt`, on by default): a fifth less code (3.5 to 2.6 MB of wasm, so 1.8 to 1.5 MB of the download) and about 6 ms less compile
+    in that first update, with no change to the steady frame cost. The user-agent style sheet's parse and index (about 18 ms once per process) is
+    read back from a build-time snapshot instead (about 5 ms). What is left is the painter's shaders (`painter_simple` for plain boxes and text; `painter_full` is made by the first run with a shadow, a gradient or a dashed
+    border, see rule 14). A baked web export (`shader_baker/enabled`)
+    skips their parse and GLSL generation: the pack holds the compile's results (`res://.godot/shader_compile_cache.bin`, found by the
+    shader's text and the shader toolchain id, so a template whose compiler differs from the editor's compiles as before), which took
+    the shaders from about 14 ms to 7 ms on Tuckr's menu (what is left is creating the WebGPU shader: the WGSL text scans and
+    `createBindGroupLayout`). An unbaked export, a template older than its editor and the desktop still compile the text.
+
+14. Memory (task 526, native Vulkan, Tuckr's café with ten views, then the bench's flying ghosts and twelve customers: live heap 262 MB
+    against 220 MB for the same game as Controls; 238 MB now). The process pays once for each painter shader: six canvas variants of a long
+    fragment program in the driver, about 11 MB of heap for `painter_full`, about 2 MB each for `painter_simple` and the filter shader. Each
+    is made by the first run that needs it, so a page of plain boxes and text never pays for `painter_full`, and the first frame with a
+    shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). A view costs about 60 KB for its
+    style engine and what its boxes and text shaped to; shaped paragraphs nobody shows any more are kept for the
+    next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
+    used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
+
+Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why.
+If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
+overruns; `is_update_suspended()` tells you.
+
+## 7. Recipes
+
+**Screens.** The stack handles focus memory, inert layers below and back (Escape, pad B, Android back). The stack itself takes no mouse input
+(`mouse_filter` is Ignore), only its screens do, so a full-rect stack with no screens on it never blocks the game under it (set nothing on it), and a popped
+screen takes no mouse while it fades out. A key that closes the last screen is released as usual: the next press of it is seen.
+
+```gdscript res://ui/screens_demo.gd
+extends Control
+
+const Shop := preload("res://ui/shop.gd")
+
+var stack := HtmlScreenStack.new()
+
+
+func _ready() -> void:
+	add_child(stack)
+	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stack.screen_popped.connect(func(_screen: HtmlView, result: Variant) -> void: print("closed with ", result))
+	stack.back_requested.connect(func(_screen: HtmlView) -> void: print("back on the first screen"))
+	stack.push(Shop.new())  # an HtmlView, HtmlDocument, path of a page or component tag
+
+
+func open_shop() -> void:
+	var shop := Shop.new()
+	shop.left_shop.connect(stack.pop.bind("left"))
+	stack.push(shop)  # {"hide_below": true} for a full-screen menu, {"blocks_input": false} for an overlay
+```
+
+Animate them in CSS: `html { transition: opacity 0.2s } html.-godot-screen-entering, html.-godot-screen-leaving { opacity: 0 }`.
+
+**Tooltip or menu at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
+`#m { position-anchor: --m; position-area: bottom; position-try-fallbacks: flip-block; margin: 0 }`. From script: `el.show_popover(source)`.
+
+**Scripted animation.** Times are milliseconds; `await` the signal.
+`await el.animate([{"opacity": 0}, {"opacity": 1}], {"duration": 200, "fill": "forwards"}).finished`, or
+`create_tween().tween_property(el, "css:opacity", 0.0, 0.2)` (seconds, as any Tween).
+
+**Drag and drop.** The HTML API with Variant payloads. A target accepts only by calling `prevent_default()` in `dragover`.
+
+```gdscript res://ui/drag_demo.gd
+extends HtmlView
+
+var dropped: Variant
+
+
+func _init() -> void:
+	load_html_string("""<!DOCTYPE html><style>.b { width: 90px; height: 90px } .b:-godot-drop-target { outline: 2px solid lime }</style>
+		<div id="from" class="b" draggable="true" on:dragstart="start">item</div>
+		<div id="to" class="b" on:dragover="over" on:drop="drop">slot</div>""")
+
+
+func start(event: HtmlEvent) -> void:
+	event.data_transfer.set_data("item", {"id": 7})
+
+
+func over(event: HtmlEvent) -> void:
+	if event.data_transfer.has_data("item"):
+		event.prevent_default()
+
+
+func drop(event: HtmlEvent) -> void:
+	dropped = event.data_transfer.get_data("item")
+```
+
+To drop onto something in the 2D world, put a `DropZone2D` node there with a `shape`, set `accept_check` to
+`func(data): return data is HtmlDataTransfer and data.has_data("item")` and connect `dropped(data, position)`. Its `highlight` node shows
+by itself while something that fits is dragged. It follows the camera, works by gamepad and blocks no clicks: no Control needed.
+
+How the picture feels, all off by default: `view.drag_glide = 0.15` (glides back when refused, into the slot when taken), `view.drag_weight = 0.5`
+(trails the pointer and leans), `view.drag_pull = 0.5` (leans to a slot that would take it). For one drag: `event.data_transfer.glide`, `weight`, `pull`.
+
+**Settings menu.** Do not write volumes, full screen or saving yourself: the `PlayerSettings` singleton applies, saves and loads them. Bind
+to the setting's name with `_` for `/`; nothing needs `notify_changed()`:
+
+```html
+<input type="range" min="0" max="1" step="0.01" bind:value="PlayerSettings.audio_music">
+<input type="checkbox" bind:checked="PlayerSettings.video_fullscreen">
+```
+
+Ready-made: `audio/<bus>` (0 to 1, the bus name in snake_case), `video/window_mode`, `video/fullscreen`, `video/vsync`, `video/camera_shake` (0 to 1), `language`. The game's own:
+`PlayerSettings.add("gameplay/shake", 1.0)` at start, then `PlayerSettings.get_value("gameplay/shake")`. Only what the player changed is saved.
+
+**Flying things, effects, name tags.** One call each; never write a `_process()` for them:
+
+```gdscript
+coin.translate_to(counter, {"clone": true, "arc": 60}) # to an element of any view, a Control, a Node2D, a Node3D or a position
+counter.play_effect("bounce") # also pop, shake, pulse, flash
+counter.burst("sparkle") # also confetti, puff, coins, or a PackedScene of particles
+tag.follow(player, {"offset": Vector2(0, -40)}) # position: absolute; left: 0; top: 0 in the CSS
+```
+
+All but `follow()` are on every `Node2D` and `Control` too. The first two return a handle: `await coin.translate_to(...).finished`. Times are in **seconds** here
+(or `"500ms"`), unlike `animate()`. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
+and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
+
+**Game feel outside the page.** Also one call each: `FloatingText.pop("+$5", element_or_node)`, `get_tree().transition_to_scene(path, {"effect": "circle"})`
+and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_signal}], {"id": "first_day"})` (first-time help with the rest dark).
+
+**HUD over the game.** Leave `html` and `body` transparent: `mouse_passthrough_empty` lets clicks through wherever there is no element.
+Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
+
+**View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
+grows to what it needs at that size, not at 0 x 0.
+
+**Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading.
+
+**Player text.** Use `{{ }}`, `bind:text` or `text_content`. Never join it into `inner_html` or `load_html_string()`.
+
+## 8. Testing
+
+```gdscript res://tests/test_shop.gd
+extends SceneTree
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	root.size = Vector2i(1280, 720)
+	var shop: HtmlView = load("res://ui/shop.gd").new()
+	root.add_child(shop)
+	shop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var ui := HtmlUITester.create(shop)
+	ui.settle()
+	ui.assert_exists(".slot", 2)
+	ui.assert_exists("#buy:disabled")
+	ui.click(".slot")
+	ui.assert_exists(".slot.selected", 1)
+	ui.click("#buy")
+	ui.assert_shown_text("#gold", "80 gold")
+	ui.click("#buy")
+	ui.assert_shown_text("#gold", "40 gold")
+	ui.assert_exists(".slot", 1)
+	var left := [false]
+	shop.left_shop.connect(func() -> void: left[0] = true)
+	ui.click("#leave")
+	ui.assert_visible("#sure")
+	ui.press_key(KEY_ESCAPE)  # a modal dialog closes itself
+	ui.settle()
+	ui.assert_visible("#sure", false)
+	ui.click("#leave")
+	ui.click("#yes")
+	if not left[0]:
+		printerr("left_shop was not emitted")
+	quit(0 if ui.get_failure_count() == 0 and left[0] else 1)
+```
+
+- Every call returns true or false, records failures and steps frames itself. `click()` fails if something covers the target, which is a find.
+- The tester owns the clock: time moves by `step()`, `advance(seconds)`, `settle()`, `wait_for(condition, timeout)`.
+- A selector that matches nothing prints an outline of the page. `get_outline()` is the cheapest way to see what is on it.
+- `HtmlUITester.from_html(html, size, base_path)` tests a fragment with no scene. `compare_golden()` needs a window and project fonts.
+
+## 9. API index
+
+Signatures and details: `modules/html_ui/doc_classes/<Class>.xml`. `get_x()` and `set_x()` pairs are properties too. JavaScript spellings do not
+exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class()` and `css.x`.
+
+<!-- check:api -->
+- `HtmlView` content: `document` `stylesheets` `load_html_string` `add_stylesheet_string` `clear_stylesheet_strings` `register_component` `register_component_source` `rescan_components` `register_property` `set_env_variable`
+- `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` `scroll_to` `scroll_to_fragment` `find_text`
+- `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
+- `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
+- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `painted`
+- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `update_budget_ms` `inert`
+- `HtmlElement` content: `text_content` `inner_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
+- `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
+- `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `typewriter_skip` `typewriter_advance`
+- `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`
+- `HtmlEvent`: `type` `target` `current_target` `related_target` `position` `button` `key` `code` `keycode` `shift_key` `ctrl_key` `delta` `data_transfer` `action` `progress` `direction` `prevent_default` `stop_propagation` `create`
+- `HtmlAnimation`: `finished` `play` `pause` `reverse` `finish` `cancel` `commit_styles` `playback_rate` `play_state`
+- `HtmlScreenStack`: `push` `pop` `replace` `back` `clear` `get_top` `get_depth` `stylesheets` `transition_timeout` `allow_pop_root` `screen_pushed` `screen_popped` `screen_removed` `back_requested`
+- `HtmlUITester`: `create` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
+- `HtmlView3D`: `document` `size` `resolution` `shape` `redraw_mode` `get_view` `request_redraw` `mouse_input`
+- `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
+
+Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examples: `modules/html_ui/examples/` (`data_binding`, `inventory_rows`,
+`context_menu`, `drag_drop`, `pause_menu` with tests, `theme_stylesheet`, `theme_variants`).
+
+## 10. Traps
+
+| Symptom | Cause |
+| --- | --- |
+| A style has no effect | It was dropped: `get_css_warnings()`. Not listed? Another rule wins: `get_matched_declarations()` |
+| Data changed, page did not | No `notify_changed()`, or the wrong path |
+| Typed text or focus lost when a list updates | `bind:for` without `bind:key` |
+| A component shows but does nothing | Its script failed to load (often a second `var host`); see the warning |
+| A component has no size | Custom tags are `display: inline`: set `:host { display: block }` |
+| An element is null | `bind:if` took it out, or the page has not loaded. Check `is_valid()` on a handle kept over an `await` |
+| Percent height does nothing | The parent has no definite height: `html, body { height: 100% }` |
+| Pad A and B work in the page but not in your own code | Godot's `ui_accept` and `ui_cancel` have no pad button by default; the page handles A and B itself. Add them to the InputMap |
+| A rounded clip turns square | It is inside a `filter`, material or `mask`; canvas groups do not nest |
+| Text missing on the web | Web exports have no system fonts: ship one with `@font-face` |
+| Text blurry when scaled | `-godot-text-rendering: msdf` |
+| Big text is a staircase in a pixel art project | The project default filter is Nearest and MSDF glyphs follow it: set `texture_filter = TEXTURE_FILTER_LINEAR` on the view |
+| A bar or number is always 0 | Integer division in the binding |
+
+## 11. Keeping this file true
+
+Any change to `modules/html_ui` that a page or script author could notice (an API, attribute, CSS property or value, a default, an input or
+focus rule, a performance rule, a trap) updates this file in the same commit, next to the class docs and the wiki. Then run
+`modules/html_ui/tests/agent_guide/run.sh` (headless, seconds). It fails when a snippet breaks, a name is gone, a "works" item stops
+working, or a "does not" item starts to. Prefer replacing a line to adding one: this guide is read whole, so it stays short.

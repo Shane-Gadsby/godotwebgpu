@@ -285,12 +285,12 @@ TEST_CASE("[HtmlUI][Container] a size change that flips a condition restyles onl
 	Ref<HtmlElement> w1 = view->get_element_by_id("w1");
 	const uint64_t c0 = engine.get_restyled_element_count();
 
-	// 300px -> 500px flips (min-width: 400px). The class change restyles the wrapper and, since its width changed, its
-	// first child (2); the flip then restyles the wrapper's 4 descendants (the card, two columns and the row). The other
-	// wrapper and its 4 descendants are not touched: 6 in all.
+	// 300px -> 500px flips (min-width: 400px). The class change restyles the wrapper (1: its width is not inherited, so its
+	// first child follows only when something it inherits changed); the flip then restyles the wrapper's 4 descendants (the
+	// card, two columns and the row). The other wrapper and its 4 descendants are not touched: 5 in all.
 	w1->add_class("wide");
 	view->update_now();
-	CHECK(engine.get_restyled_element_count() - c0 == 2 + 4);
+	CHECK(engine.get_restyled_element_count() - c0 == 1 + 4);
 	CHECK(rect_of(view, "w1").size.x == 500.0f);
 	// The first card is a row now, the second still a column.
 	Ref<HtmlElement> card1 = w1->get_first_child();
@@ -302,15 +302,14 @@ TEST_CASE("[HtmlUI][Container] a size change that flips a condition restyles onl
 	w1->remove_class("wide");
 	w1->add_class("mid");
 	view->update_now();
-	CHECK(engine.get_restyled_element_count() - c1 == 2 + 4);
+	CHECK(engine.get_restyled_element_count() - c1 == 1 + 4);
 	CHECK(card1->get_computed_style("flex-direction") == "column");
 
-	// 350px -> 300px: the size changed but no condition changed its answer: the wrapper and its first child restyle (as
-	// for any class change that alters its width), not the rest of the subtree.
+	// 350px -> 300px: the size changed but no condition changed its answer: the wrapper restyles, not the subtree.
 	const uint64_t c2 = engine.get_restyled_element_count();
 	w1->remove_class("mid");
 	view->update_now();
-	CHECK(engine.get_restyled_element_count() - c2 == 2);
+	CHECK(engine.get_restyled_element_count() - c2 == 1);
 	CHECK(rect_of(view, "w1").size.x == 300.0f);
 
 	// A change that leaves the size alone: the wrapper restyles, the subtree does not.
@@ -320,11 +319,11 @@ TEST_CASE("[HtmlUI][Container] a size change that flips a condition restyles onl
 	CHECK(engine.get_restyled_element_count() - c3 == 1);
 
 	// Height is not queried by this condition and the container is inline-size only: a taller wrapper restyles no more
-	// than any class change that alters its height does.
+	// than any class change does.
 	const uint64_t c4 = engine.get_restyled_element_count();
 	w1->add_class("tall");
 	view->update_now();
-	CHECK(engine.get_restyled_element_count() - c4 == 2);
+	CHECK(engine.get_restyled_element_count() - c4 == 1);
 	memdelete(view);
 }
 
@@ -343,9 +342,8 @@ TEST_CASE("[HtmlUI][Container] a container query unit restyles the subtree on ev
 	CHECK(rect_of(view, "k1").size.x == 35.0f);
 	CHECK(rect_of(view, "k2").size.x == 35.0f);
 	CHECK(rect_of(view, "k3").size.x == 30.0f); // the other container did not change
-	// w1 and its first two children (a class change that alters its width), then all three descendants (.k, the div, the
-	// inner .k) because a cq unit is in use. The other wrapper is not touched.
-	CHECK(engine.get_restyled_element_count() - c0 == 3 + 3);
+	// w1, then all three descendants (.k, the div, the inner .k) because a cq unit is in use. The other wrapper is not touched.
+	CHECK(engine.get_restyled_element_count() - c0 == 1 + 3);
 	memdelete(view);
 }
 

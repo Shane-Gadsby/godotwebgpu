@@ -125,11 +125,11 @@ void AnimationPlayerEditor::_notification(int p_what) {
 					if (player->has_animation(animname)) {
 						Ref<Animation> anim = player->get_animation(animname);
 						if (anim.is_valid()) {
-							frame->set_max((double)anim->get_length());
+							frame->set_max((double)anim->get_length() * _get_frame_scale());
 						}
 					}
 				}
-				frame->set_value(player->get_current_animation_position());
+				frame->set_value(player->get_current_animation_position() * _get_frame_scale());
 				track_editor->set_anim_pos(player->get_current_animation_position());
 			} else {
 				if (!player->is_valid()) {
@@ -137,7 +137,7 @@ void AnimationPlayerEditor::_notification(int p_what) {
 					frame->set_value(0);
 				} else if (last_active) {
 					// Need the last frame after it stopped.
-					frame->set_value(player->get_current_animation_position());
+					frame->set_value(player->get_current_animation_position() * _get_frame_scale());
 					track_editor->set_anim_pos(player->get_current_animation_position());
 				}
 				stop->set_button_icon(stop_icon);
@@ -315,7 +315,7 @@ void AnimationPlayerEditor::go_to_nearest_keyframe(bool p_backward) {
 	}
 
 	player->seek_internal(nearest_key_time, true, true, true);
-	frame->set_value(nearest_key_time);
+	frame->set_value(nearest_key_time * _get_frame_scale());
 	track_editor->set_anim_pos(nearest_key_time);
 }
 
@@ -484,7 +484,7 @@ void AnimationPlayerEditor::_animation_selected(int p_which) {
 				track_editor->set_root(root);
 			}
 		}
-		frame->set_max((double)anim->get_length());
+		frame->set_max((double)anim->get_length() * _get_frame_scale());
 		autoplay->set_pressed(current == player->get_autoplay());
 		player->stop();
 	} else {
@@ -1561,8 +1561,33 @@ void AnimationPlayerEditor::_current_animation_changed(const StringName &p_name)
 	}
 }
 
+// The position box shows seconds, or milliseconds when the timeline does.
+double AnimationPlayerEditor::_get_frame_scale() const {
+	return track_editor && track_editor->is_using_msec() ? 1000.0 : 1.0;
+}
+
+void AnimationPlayerEditor::_time_unit_changed() {
+	const double scale_to = _get_frame_scale();
+	if (scale_to == frame_scale) {
+		return;
+	}
+	const double seconds = frame->get_value() / frame_scale;
+	const double max_seconds = frame->get_max() / frame_scale;
+	frame_scale = scale_to;
+
+	const bool was_updating = updating;
+	updating = true;
+	frame->set_block_signals(true); // The position itself stays where it is.
+	frame->set_step(0.0001 * scale_to);
+	frame->set_max(max_seconds * scale_to);
+	frame->set_value(seconds * scale_to);
+	frame->set_block_signals(false);
+	updating = was_updating;
+	frame->set_tooltip_text(scale_to > 1.0 ? TTRC("Animation position (in milliseconds).") : TTRC("Animation position (in seconds)."));
+}
+
 void AnimationPlayerEditor::_animation_key_editor_anim_len_changed(float p_len) {
-	frame->set_max(p_len);
+	frame->set_max(p_len * _get_frame_scale());
 }
 
 void AnimationPlayerEditor::_animation_key_editor_seek(float p_pos, bool p_timeline_only, bool p_update_position_only) {
@@ -1577,9 +1602,9 @@ void AnimationPlayerEditor::_animation_key_editor_seek(float p_pos, bool p_timel
 	}
 
 	updating = true;
-	frame->set_value(track_editor->is_snap_timeline_enabled() ? Math::snapped(p_pos, _get_editor_step()) : p_pos);
+	frame->set_value((track_editor->is_snap_timeline_enabled() ? Math::snapped(p_pos, _get_editor_step()) : p_pos) * _get_frame_scale());
 	updating = false;
-	_seek_value_changed(p_pos, p_timeline_only);
+	_seek_value_changed(p_pos * _get_frame_scale(), p_timeline_only);
 }
 
 void AnimationPlayerEditor::_animation_update_key_frame() {
@@ -2287,6 +2312,7 @@ AnimationPlayerEditor::AnimationPlayerEditor(AnimationPlayerEditorPlugin *p_plug
 	main_vbox_container->add_child(track_editor);
 	track_editor->set_v_size_flags(SIZE_EXPAND_FILL);
 	track_editor->connect(SNAME("timeline_changed"), callable_mp(this, &AnimationPlayerEditor::_animation_key_editor_seek));
+	track_editor->connect(SNAME("time_unit_changed"), callable_mp(this, &AnimationPlayerEditor::_time_unit_changed));
 	track_editor->connect(SNAME("animation_len_changed"), callable_mp(this, &AnimationPlayerEditor::_animation_key_editor_anim_len_changed));
 
 	_update_player();
@@ -2513,7 +2539,7 @@ void EditorInspectorPluginAnimationTrackKeyEdit::parse_begin(Object *p_object) {
 	AnimationTrackKeyEdit *atk = Object::cast_to<AnimationTrackKeyEdit>(p_object);
 	ERR_FAIL_NULL(atk);
 
-	atk_editor = memnew(AnimationTrackKeyEditEditor(atk->animation, atk->track, atk->key_ofs, atk->use_fps));
+	atk_editor = memnew(AnimationTrackKeyEditEditor(atk->animation, atk->track, atk->key_ofs, atk->use_fps, atk->use_msec));
 	add_custom_control(atk_editor);
 }
 
@@ -2534,7 +2560,7 @@ void EditorInspectorPluginAnimationMarkerKeyEdit::parse_begin(Object *p_object) 
 	AnimationMarkerKeyEdit *amk = Object::cast_to<AnimationMarkerKeyEdit>(p_object);
 	ERR_FAIL_NULL(amk);
 
-	amk_editor = memnew(AnimationMarkerKeyEditEditor(amk->animation, amk->marker_name, amk->use_fps));
+	amk_editor = memnew(AnimationMarkerKeyEditEditor(amk->animation, amk->marker_name, amk->use_fps, amk->use_msec));
 	add_custom_control(amk_editor);
 }
 

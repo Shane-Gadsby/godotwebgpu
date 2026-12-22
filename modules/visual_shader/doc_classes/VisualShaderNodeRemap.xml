@@ -10,6 +10,7 @@
 	</tutorials>
 	<members>
 		<member name="op_type" type="int" setter="set_op_type" getter="get_op_type" enum="VisualShaderNodeRemap.OpType" default="0">
+			A type of operands and returned value.
 		</member>
 	</members>
 	<constants>

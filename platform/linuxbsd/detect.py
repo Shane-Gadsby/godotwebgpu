@@ -578,10 +578,20 @@ def configure(env: "SConsEnvironment"):
             sys.exit(255)
         else:
             # -isystem: NVIDIA's headers are not ours to make warning-free under werror.
-            env.Append(CCFLAGS=["-isystem", os.path.join(dlss_sdk, "include")])
+            # Relative when the SDK is inside the tree: this is on every compile's command line, and an absolute path
+            # there keeps a moved or second checkout from reusing any object.
+            dlss_include = os.path.abspath(os.path.join(dlss_sdk, "include"))
+            project_root = env.Dir("#").abspath
+            if dlss_include.startswith(project_root + os.sep):
+                dlss_include = os.path.relpath(dlss_include, project_root)
+            env.Append(CCFLAGS=["-isystem", dlss_include])
             env.Append(CPPDEFINES=["DLSS_ENABLED"])
             env.Append(LIBPATH=[os.path.join(dlss_sdk, "lib")])
-            env.Append(LIBS=["nvsdk_ngx", "dl", "stdc++"])
+            # NGX's static library needs libstdc++. With use_static_cpp, -static-libstdc++ (below) already links it
+            # statically; naming "stdc++" here too would link the shared library instead, and a GDExtension built
+            # with its own libstdc++ (opened with RTLD_DEEPBIND) then gets a second copy of its type ids:
+            # MediaPipe's first std::regex aborts with std::bad_cast.
+            env.Append(LIBS=["nvsdk_ngx", "dl"] + ([] if env["use_static_cpp"] else ["stdc++"]))
 
     if env["vulkan"]:
         env.Append(CPPDEFINES=["VULKAN_ENABLED"])

@@ -43,6 +43,10 @@ Error Expression::_get_token(Token &r_token) {
 				r_token.type = TK_EOF;
 				return OK;
 			}
+			case '?': {
+				r_token.type = TK_QUESTION_MARK;
+				return OK;
+			}
 			case '{': {
 				r_token.type = TK_CURLY_BRACKET_OPEN;
 				return OK;
@@ -439,7 +443,9 @@ Error Expression::_get_token(Token &r_token) {
 						cchar = GET_CHAR();
 					}
 
-					str_ofs--; //go back one
+					if (cchar != 0) {
+						str_ofs--; // Go back one. At the end of the text nothing was read.
+					}
 
 					if (id == "in") {
 						r_token.type = TK_OP_IN;
@@ -472,6 +478,12 @@ Error Expression::_get_token(Token &r_token) {
 						r_token.type = TK_OP_AND;
 					} else if (id == "self") {
 						r_token.type = TK_SELF;
+					} else if (id == "if") {
+						r_token.type = TK_IF;
+						r_token.value = id;
+					} else if (id == "else") {
+						r_token.type = TK_ELSE;
+						r_token.value = id;
 					} else {
 						{
 							const Variant::Type type = Variant::get_type_by_name(id);
@@ -551,6 +563,9 @@ const char *Expression::token_name[TK_MAX] = {
 	"OP BIT XOR",
 	"OP BIT INVERT",
 	"OP INPUT",
+	"IF",
+	"ELSE",
+	"QUESTION MARK",
 	"EOF",
 	"ERROR"
 };
@@ -887,7 +902,7 @@ Expression::ENode *Expression::_parse_expression() {
 				case TK_PERIOD: {
 					//named indexing or function call
 					_get_token(tk);
-					if (tk.type != TK_IDENTIFIER && tk.type != TK_BUILTIN_FUNC) {
+					if (tk.type != TK_IDENTIFIER && tk.type != TK_BUILTIN_FUNC && tk.type != TK_IF && tk.type != TK_ELSE) {
 						_set_error("Expected identifier after '.'");
 						return nullptr;
 					}
@@ -1203,7 +1218,45 @@ Expression::ENode *Expression::_parse_expression() {
 		}
 	}
 
-	return expression_nodes[0].node;
+	return _parse_conditional(expression_nodes[0].node);
+}
+
+Expression::ENode *Expression::_parse_conditional(ENode *p_first) {
+	const int cofs = str_ofs;
+	Token tk;
+	_get_token(tk);
+	if (error_set) {
+		return nullptr;
+	}
+	if (tk.type != TK_IF && tk.type != TK_QUESTION_MARK) {
+		str_ofs = cofs; // Not a conditional: whoever called reads this token.
+		return p_first;
+	}
+
+	// The last part is parsed as a whole expression, so `a if x else b if y else c` groups to the right, as in GDScript.
+	const bool is_if = tk.type == TK_IF;
+	ENode *second = _parse_expression();
+	if (!second) {
+		return nullptr;
+	}
+	_get_token(tk);
+	if (error_set) {
+		return nullptr;
+	}
+	if (tk.type != (is_if ? TK_ELSE : TK_COLON)) {
+		_set_error(is_if ? "Expected 'else' after the condition of 'if'." : "Expected ':' after the first value of '?'.");
+		return nullptr;
+	}
+	ENode *third = _parse_expression();
+	if (!third) {
+		return nullptr;
+	}
+
+	ConditionalNode *conditional = alloc_node<ConditionalNode>();
+	conditional->condition = is_if ? second : p_first;
+	conditional->true_value = is_if ? p_first : second;
+	conditional->false_value = third;
+	return conditional;
 }
 
 bool Expression::_compile_expression() {
@@ -1281,6 +1334,15 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 				return true;
 			}
 
+		} break;
+		case Expression::ENode::TYPE_CONDITIONAL: {
+			const Expression::ConditionalNode *conditional = static_cast<const Expression::ConditionalNode *>(p_node);
+
+			Variant condition;
+			if (_execute(p_inputs, p_instance, conditional->condition, condition, p_const_calls_only, r_error_str)) {
+				return true;
+			}
+			return _execute(p_inputs, p_instance, condition.booleanize() ? conditional->true_value : conditional->false_value, r_ret, p_const_calls_only, r_error_str);
 		} break;
 		case Expression::ENode::TYPE_INDEX: {
 			const Expression::IndexNode *index = static_cast<const Expression::IndexNode *>(p_node);

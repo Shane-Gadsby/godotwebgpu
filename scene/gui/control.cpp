@@ -31,6 +31,8 @@
 #include "control.h"
 #include "control.compat.inc"
 
+#include "scene/gui/control_pending_size.h"
+
 STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 
 #include "core/config/engine.h"
@@ -42,6 +44,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/string/string_builder.h"
+#include "scene/2d/node_2d.h"
 #include "scene/gui/container.h"
 #include "scene/gui/scroll_container.h"
 #include "scene/main/canvas_layer.h"
@@ -574,6 +577,9 @@ void Control::_get_property_list(List<PropertyInfo> *p_list) const {
 }
 
 void Control::_validate_property(PropertyInfo &p_property) const {
+	if (data.layout_aspect == LAYOUT_ASPECT_STRETCH && (p_property.name == "layout_aspect_ratio" || p_property.name == "layout_aspect_alignment")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
 	// Update theme type variation options.
 	if (Engine::get_singleton()->is_editor_hint() && p_property.name == "theme_type_variation") {
 		List<StringName> names;
@@ -654,8 +660,8 @@ void Control::_validate_property(PropertyInfo &p_property) const {
 		}
 	} else if (Object::cast_to<Container>(parent_control)) {
 		// If the parent is a container, display only container-related properties.
-		if (p_property.name.begins_with("anchor_") || is_anchor_offset_property_name || p_property.name.begins_with("grow_") || p_property.name == "anchors_preset") {
-			p_property.usage ^= PROPERTY_USAGE_DEFAULT;
+		if (p_property.name.begins_with("anchor_") || is_anchor_offset_property_name || p_property.name.begins_with("grow_") || p_property.name == "anchors_preset" || p_property.name.begins_with("layout_aspect")) {
+			p_property.usage &= ~PROPERTY_USAGE_DEFAULT;
 		} else if (p_property.name == "position" || p_property.name == "rotation" || p_property.name == "scale" || p_property.name == "size" || p_property.name == "pivot_offset" || p_property.name == "pivot_offset_ratio") {
 			p_property.usage = PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_READ_ONLY;
 		} else if (Engine::get_singleton()->is_editor_hint() && p_property.name == "layout_mode") {
@@ -798,23 +804,6 @@ Control *Control::get_root_parent_control() const {
 	return const_cast<Control *>(root);
 }
 
-Rect2 Control::_get_viewport_anchorable_rect() const {
-	Rect2 viewport_rect;
-#ifdef TOOLS_ENABLED
-	Node *edited_scene_root = get_tree()->get_edited_scene_root();
-	Node *scene_root_parent = edited_scene_root ? edited_scene_root->get_parent() : nullptr;
-
-	if (scene_root_parent && get_viewport() == scene_root_parent->get_viewport()) {
-		viewport_rect.size = Size2(GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_width"), GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_height"));
-	} else {
-		viewport_rect = get_viewport()->get_visible_rect();
-	}
-#else
-	viewport_rect = get_viewport()->get_visible_rect();
-#endif // TOOLS_ENABLED
-	return viewport_rect;
-}
-
 Rect2 Control::get_parent_anchorable_rect() const {
 	ERR_READ_THREAD_GUARD_V(Rect2());
 	if (!is_inside_tree()) {
@@ -823,6 +812,11 @@ Rect2 Control::get_parent_anchorable_rect() const {
 
 	Rect2 parent_rect;
 	if (data.parent_canvas_item) {
+		if (data.parent_canvas_item->is_layout_fitting_children() && data.anchor[SIDE_LEFT] == 0 && data.anchor[SIDE_TOP] == 0 && data.anchor[SIDE_RIGHT] == 0 && data.anchor[SIDE_BOTTOM] == 0) {
+			// The parent's size is measured from this Control, so it is placed from the parent's origin, as under a Node2D
+			// without a size. Its anchors could not use that size anyway.
+			return Rect2();
+		}
 		parent_rect = data.parent_canvas_item->get_anchorable_rect();
 		if (data.follows_viewport_size) {
 			// A parent without a size (a Node2D): stretched anchors take the viewport's size on that axis, from the parent's origin.
@@ -861,6 +855,11 @@ Transform2D Control::_get_internal_transform() const {
 }
 
 void Control::_update_canvas_item_transform() {
+	_notify_layout_parent(); // Rotated or scaled, it covers another part of a parent that fits its children.
+	_update_drawn_transform();
+}
+
+void Control::_update_drawn_transform() {
 	Transform2D xform = _get_internal_transform();
 	xform[2] += get_position();
 
@@ -873,7 +872,7 @@ void Control::_update_canvas_item_transform() {
 		xform *= get_offset_transform();
 	}
 
-	RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), xform);
+	RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), _with_visual_effects(xform));
 }
 
 Transform2D Control::get_transform() const {
@@ -924,6 +923,7 @@ void Control::set_anchor(Side p_side, real_t p_anchor, bool p_keep_offset, bool 
 	if (is_inside_tree()) {
 		_size_changed();
 	}
+	_notify_layout_parent(); // Anchored or not, it is measured by a parent that fits its children, or fills it.
 
 	queue_redraw();
 }
@@ -1026,6 +1026,51 @@ Control::GrowDirection Control::get_v_grow_direction() const {
 	return data.v_grow;
 }
 
+void Control::set_layout_aspect(LayoutAspect p_aspect) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_aspect, LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH + 1);
+	if (data.layout_aspect == p_aspect) {
+		return;
+	}
+	data.layout_aspect = p_aspect;
+	_size_changed();
+	notify_property_list_changed();
+}
+
+CanvasItem::LayoutAspect Control::get_layout_aspect() const {
+	ERR_READ_THREAD_GUARD_V(LAYOUT_ASPECT_STRETCH);
+	return data.layout_aspect;
+}
+
+void Control::set_layout_aspect_ratio(real_t p_ratio) {
+	ERR_MAIN_THREAD_GUARD;
+	p_ratio = MAX((real_t)0.0, p_ratio);
+	if (data.layout_aspect_ratio == p_ratio) {
+		return;
+	}
+	data.layout_aspect_ratio = p_ratio;
+	_size_changed();
+}
+
+real_t Control::get_layout_aspect_ratio() const {
+	ERR_READ_THREAD_GUARD_V(0);
+	return data.layout_aspect_ratio;
+}
+
+void Control::set_layout_aspect_alignment(const Vector2 &p_alignment) {
+	ERR_MAIN_THREAD_GUARD;
+	if (data.layout_aspect_alignment == p_alignment) {
+		return;
+	}
+	data.layout_aspect_alignment = p_alignment;
+	_size_changed();
+}
+
+Vector2 Control::get_layout_aspect_alignment() const {
+	ERR_READ_THREAD_GUARD_V(Vector2());
+	return data.layout_aspect_alignment;
+}
+
 void Control::_compute_layout_rect(Rect2 p_rect, bool p_keep_offsets) {
 	Rect2 parent_rect = get_parent_anchorable_rect();
 
@@ -1057,6 +1102,10 @@ void Control::_compute_layout_rect(Rect2 p_rect, bool p_keep_offsets) {
 	if (is_layout_rtl()) {
 		x = parent_rect.size.x + (parent_rect.position.x * 2) - x - p_rect.size.x;
 	}
+
+	// From the parent's coordinates to the anchors' frame, as in _size_changed().
+	x -= parent_rect.position.x;
+	y -= parent_rect.position.y;
 
 	if (p_keep_offsets) {
 		data.anchor[0] = (x - data.offset[0]) / parent_rect.size.x;
@@ -1643,8 +1692,45 @@ void Control::_set_size(const Size2 &p_size) {
 	set_size(p_size);
 }
 
+// What ControlPendingSize::get() answers (main thread only: set_size() and the layout of anchors check the guard).
+static const Control *pending_size_control = nullptr;
+static Size2 pending_size_value;
+
+namespace {
+struct PendingSizeScope {
+	const Control *previous_control;
+	Size2 previous_value;
+	bool active = true;
+	PendingSizeScope(const Control *p_control, const Size2 &p_size) {
+		previous_control = pending_size_control;
+		previous_value = pending_size_value;
+		pending_size_control = p_control;
+		pending_size_value = p_size;
+	}
+	void release() {
+		if (active) {
+			active = false;
+			pending_size_control = previous_control;
+			pending_size_value = previous_value;
+		}
+	}
+	~PendingSizeScope() {
+		release();
+	}
+};
+} // namespace
+
+bool ControlPendingSize::get(const Control *p_control, Size2 &r_size) {
+	if (pending_size_control != p_control || !p_control) {
+		return false;
+	}
+	r_size = pending_size_value;
+	return true;
+}
+
 void Control::set_size(const Size2 &p_size, bool p_keep_offsets) {
 	ERR_MAIN_THREAD_GUARD;
+	PendingSizeScope pending_size_scope(this, p_size); // what get_minimum_size() may be asked below
 	ERR_FAIL_COND(!std::isfinite(p_size.x) || !std::isfinite(p_size.y));
 	Size2 new_size = p_size;
 	Size2 min = get_combined_minimum_size();
@@ -1656,6 +1742,7 @@ void Control::set_size(const Size2 &p_size, bool p_keep_offsets) {
 	}
 
 	Size2 max = get_combined_maximum_size();
+	pending_size_scope.release();
 	if (max.x >= 0 && new_size.x > max.x) {
 		new_size.x = max.x;
 	}
@@ -1722,6 +1809,25 @@ Rect2 Control::get_screen_rect() const {
 Rect2 Control::get_anchorable_rect() const {
 	ERR_READ_THREAD_GUARD_V(Rect2());
 	return Rect2(Point2(), get_size());
+}
+
+Point2 Control::get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin) const {
+	ERR_READ_THREAD_GUARD_V(Point2());
+	ERR_FAIL_COND_V_MSG(!is_inside_tree(), get_position(), "The node must be inside the scene tree to be aligned.");
+	ERR_FAIL_COND_V_MSG(Object::cast_to<Container>(get_parent()), get_position(), "A child of a Container is placed by the Container and can't be aligned.");
+	Vector2 offset;
+	if (!_get_layout_align_offset(Rect2(Point2(), get_size()), p_horizontal, p_vertical, p_margin, offset)) {
+		return get_position();
+	}
+	return get_position() + offset;
+}
+
+void Control::align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(!is_inside_tree(), "The node must be inside the scene tree to be aligned.");
+	ERR_FAIL_COND_MSG(Object::cast_to<Container>(get_parent()), "A child of a Container is placed by the Container and can't be aligned.");
+	// The anchors stay as they are and the offsets change, so a Control anchored to its parent keeps following it.
+	set_position(get_aligned_position(p_horizontal, p_vertical, p_margin));
 }
 
 void Control::set_scale(const Vector2 &p_scale) {
@@ -2305,16 +2411,34 @@ void Control::_size_changed() {
 
 	real_t edge_pos[4];
 
+	// Anchors are measured from the parent rectangle's position, which is not the origin for a Node2D parent whose box has an
+	// origin, or whose content (a centered sprite, a polygon) does not start at the origin. A Control parent's is always zero.
 	for (int i = 0; i < 4; i++) {
 		real_t area = parent_rect.size[i & 1];
-		edge_pos[i] = data.offset[i] + (data.anchor[i] * area);
+		edge_pos[i] = data.offset[i] + (data.anchor[i] * area) + parent_rect.position[i & 1];
 	}
 
 	Point2 new_pos_cache = Point2(edge_pos[0], edge_pos[1]);
 	Size2 new_size_cache = Point2(edge_pos[2], edge_pos[3]) - new_pos_cache;
 
+	PendingSizeScope pending_size_scope(this, new_size_cache); // what get_minimum_size() may be asked below
+	// Keeping an aspect ratio: the anchors and offsets give the area, the Control gets the part of it the ratio allows. A
+	// Container places its children itself.
+	if (data.layout_aspect != LAYOUT_ASPECT_STRETCH && !Object::cast_to<Container>(get_parent())) {
+		real_t ratio = data.layout_aspect_ratio;
+		if (ratio <= 0) {
+			// The minimum size's ratio: a TextureRect's texture, a Label's text, or the custom minimum size.
+			const Size2 natural = get_combined_minimum_size();
+			ratio = natural.y > 0 ? natural.x / natural.y : 0;
+		}
+		const Rect2 fitted = _fit_layout_aspect(Rect2(new_pos_cache, new_size_cache), ratio, data.layout_aspect, data.layout_aspect_alignment);
+		new_pos_cache = fitted.position;
+		new_size_cache = fitted.size;
+	}
+
 	Size2 maximum_size = get_combined_maximum_size();
 	Size2 minimum_size = get_combined_minimum_size();
+	pending_size_scope.release();
 
 	if (minimum_size.width > new_size_cache.width) {
 		if (data.h_grow == GROW_DIRECTION_BEGIN) {
@@ -3226,6 +3350,9 @@ Control *Control::find_next_valid_focus() const {
 		Node *n = get_node_or_null(data.focus_next);
 		ERR_FAIL_NULL_V_MSG(n, nullptr, "Next focus node path is invalid: '" + String(data.focus_next) + "'.");
 		Control *c = Object::cast_to<Control>(n);
+		if (!c && Object::cast_to<Node2D>(n)) {
+			return nullptr; // The viewport moves the focus to a Node2D (Viewport::_focus_explicit_target()).
+		}
 		ERR_FAIL_NULL_V_MSG(c, nullptr, "Next focus node is not a control: '" + n->get_name() + "'.");
 		if (c->_is_focusable()) {
 			return c;
@@ -3333,6 +3460,9 @@ Control *Control::find_prev_valid_focus() const {
 		Node *n = get_node_or_null(data.focus_prev);
 		ERR_FAIL_NULL_V_MSG(n, nullptr, "Previous focus node path is invalid: '" + String(data.focus_prev) + "'.");
 		Control *c = Object::cast_to<Control>(n);
+		if (!c && Object::cast_to<Node2D>(n)) {
+			return nullptr; // The viewport moves the focus to a Node2D (Viewport::_focus_explicit_target()).
+		}
 		ERR_FAIL_NULL_V_MSG(c, nullptr, "Previous focus node is not a control: '" + n->get_name() + "'.");
 		if (c->_is_focusable()) {
 			return c;
@@ -3457,6 +3587,9 @@ Control *Control::_get_focus_neighbor(Side p_side, int p_count) {
 		Node *n = get_node_or_null(data.focus_neighbor[p_side]);
 		ERR_FAIL_NULL_V_MSG(n, nullptr, "Neighbor focus node path is invalid: '" + String(data.focus_neighbor[p_side]) + "'.");
 		Control *c = Object::cast_to<Control>(n);
+		if (!c && Object::cast_to<Node2D>(n)) {
+			return nullptr; // The viewport moves the focus to a Node2D (Viewport::_focus_explicit_target()).
+		}
 		ERR_FAIL_NULL_V_MSG(c, nullptr, "Neighbor focus node is not a control: '" + n->get_name() + "'.");
 		if (c->_is_focusable()) {
 			return c;
@@ -5180,6 +5313,8 @@ void Control::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_custom_maximum_size"), &Control::get_custom_maximum_size);
 	ClassDB::bind_method(D_METHOD("get_custom_minimum_size"), &Control::get_custom_minimum_size);
 	ClassDB::bind_method(D_METHOD("get_parent_area_size"), &Control::get_parent_area_size);
+	ClassDB::bind_method(D_METHOD("get_aligned_position", "horizontal", "vertical", "margin"), &Control::get_aligned_position, DEFVAL(Vector2()));
+	ClassDB::bind_method(D_METHOD("align_in_parent", "horizontal", "vertical", "margin"), &Control::align_in_parent, DEFVAL(Vector2()));
 	ClassDB::bind_method(D_METHOD("get_global_position"), &Control::get_global_position);
 	ClassDB::bind_method(D_METHOD("get_screen_position"), &Control::get_screen_position);
 	ClassDB::bind_method(D_METHOD("get_rect"), &Control::get_rect);
@@ -5288,6 +5423,12 @@ void Control::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_v_grow_direction", "direction"), &Control::set_v_grow_direction);
 	ClassDB::bind_method(D_METHOD("get_v_grow_direction"), &Control::get_v_grow_direction);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect", "aspect"), &Control::set_layout_aspect);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect"), &Control::get_layout_aspect);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect_ratio", "ratio"), &Control::set_layout_aspect_ratio);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect_ratio"), &Control::get_layout_aspect_ratio);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect_alignment", "alignment"), &Control::set_layout_aspect_alignment);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect_alignment"), &Control::get_layout_aspect_alignment);
 
 	ClassDB::bind_method(D_METHOD("set_tooltip_auto_translate_mode", "mode"), &Control::set_tooltip_auto_translate_mode);
 	ClassDB::bind_method(D_METHOD("get_tooltip_auto_translate_mode"), &Control::get_tooltip_auto_translate_mode);
@@ -5413,6 +5554,9 @@ void Control::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anchors_preset", PROPERTY_HINT_ENUM, anchors_presets_options, PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_INTERNAL), "_set_anchors_layout_preset", "_get_anchors_layout_preset");
 	ADD_PROPERTY_DEFAULT("anchors_preset", -1);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "layout_aspect", PROPERTY_HINT_ENUM, "Stretch,Fit,Cover,Width Controls Height,Height Controls Width"), "set_layout_aspect", "get_layout_aspect");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_aspect_ratio", PROPERTY_HINT_RANGE, "0,10,0.001,or_greater"), "set_layout_aspect_ratio", "get_layout_aspect_ratio");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_aspect_alignment", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_layout_aspect_alignment", "get_layout_aspect_alignment");
 
 	ADD_SUBGROUP_INDENT("Anchor Points", "anchor_", 1);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "anchor_left", PROPERTY_HINT_RANGE, "0,1,0.001,or_less,or_greater"), "_set_anchor", "get_anchor", SIDE_LEFT);
@@ -5469,12 +5613,12 @@ void Control::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "tooltip_auto_translate_mode", PROPERTY_HINT_ENUM, "Inherit,Always,Disabled"), "set_tooltip_auto_translate_mode", "get_tooltip_auto_translate_mode");
 
 	ADD_GROUP("Focus", "focus_");
-	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "focus_neighbor_left", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control"), "set_focus_neighbor", "get_focus_neighbor", SIDE_LEFT);
-	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "focus_neighbor_top", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control"), "set_focus_neighbor", "get_focus_neighbor", SIDE_TOP);
-	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "focus_neighbor_right", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control"), "set_focus_neighbor", "get_focus_neighbor", SIDE_RIGHT);
-	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "focus_neighbor_bottom", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control"), "set_focus_neighbor", "get_focus_neighbor", SIDE_BOTTOM);
-	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "focus_next", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control"), "set_focus_next", "get_focus_next");
-	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "focus_previous", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control"), "set_focus_previous", "get_focus_previous");
+	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "focus_neighbor_left", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control,Node2D"), "set_focus_neighbor", "get_focus_neighbor", SIDE_LEFT);
+	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "focus_neighbor_top", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control,Node2D"), "set_focus_neighbor", "get_focus_neighbor", SIDE_TOP);
+	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "focus_neighbor_right", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control,Node2D"), "set_focus_neighbor", "get_focus_neighbor", SIDE_RIGHT);
+	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "focus_neighbor_bottom", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control,Node2D"), "set_focus_neighbor", "get_focus_neighbor", SIDE_BOTTOM);
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "focus_next", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control,Node2D"), "set_focus_next", "get_focus_next");
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "focus_previous", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Control,Node2D"), "set_focus_previous", "get_focus_previous");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "focus_mode", PROPERTY_HINT_ENUM, "None,Click,All,Accessibility"), "set_focus_mode", "get_focus_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "focus_behavior_recursive", PROPERTY_HINT_ENUM, "Inherited,Disabled,Enabled"), "set_focus_behavior_recursive", "get_focus_behavior_recursive");
 

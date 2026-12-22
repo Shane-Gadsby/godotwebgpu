@@ -1,0 +1,16 @@
+; The project of run.sh: a page changed for many frames against the same page made in its last state.
+
+config_version=5
+
+[application]
+
+config/name="html_ui live pixels"
+
+[display]
+
+window/size/viewport_width=800
+window/size/viewport_height=480
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

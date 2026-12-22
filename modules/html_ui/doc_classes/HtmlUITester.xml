@@ -73,7 +73,7 @@
 			<param index="1" name="expected" type="String" />
 			<param index="2" name="contains" type="bool" default="false" />
 			<description>
-				Whether the text the page shows for [param target] (see [method get_shown_text]) is [param expected] (or contains it). [method assert_text] compares the text in the document, which a translation does not change; this one compares what a player reads, so it is the one to use for localisation tests.
+				Whether the text the page shows for [param target] (see [method get_shown_text]) is [param expected] (or contains it). [method assert_text] compares the text in the document, which a translation does not change; this one compares what a player reads, so it is the one to use for localization tests.
 			</description>
 		</method>
 		<method name="assert_style">
@@ -140,7 +140,7 @@
 			<param index="0" name="target" type="Variant" />
 			<param index="1" name="button" type="int" default="1" />
 			<description>
-				Scrolls [param target] into view and clicks its centre: [code]mousemove[/code], press, a frame, release, a frame. [param button] is 1 (left), 2 (right) or 3 (middle). Fails like [method hover]. With [method set_strict_hit_test] off, the click goes to whatever is on top.
+				Scrolls [param target] into view and clicks its center: [code]mousemove[/code], press, a frame, release, a frame. [param button] is 1 (left), 2 (right) or 3 (middle). Fails like [method hover]. With [method set_strict_hit_test] off, the click goes to whatever is on top.
 			</description>
 		</method>
 		<method name="compare_golden">
@@ -197,7 +197,7 @@
 			<param index="1" name="to" type="Variant" />
 			<param index="2" name="steps" type="int" default="8" />
 			<description>
-				Drags from the centre of [param from] to the centre of [param to] (selectors or elements): press, [param steps] moves with a frame each, release. The drag and drop events happen as for a player, including the drag threshold.
+				Drags from the center of [param from] to the center of [param to] (selectors or elements): press, [param steps] moves with a frame each, release. The drag and drop events happen as for a player, including the drag threshold.
 			</description>
 		</method>
 		<method name="drag_by">
@@ -297,7 +297,7 @@
 			<return type="Rect2" />
 			<param index="0" name="target" type="Variant" />
 			<description>
-				The border box of [param target] (a selector or an [HtmlElement]) in the view's coordinates, scroll applied, where it is drawn: the box of its corners with every transform and perspective applied (what [code]getBoundingClientRect()[/code] reports). [method click] and [method hover] aim at the centre of the part of this box inside the view.
+				The border box of [param target] (a selector or an [HtmlElement]) in the view's coordinates, scroll applied, where it is drawn: the box of its corners with every transform and perspective applied (what [code]getBoundingClientRect()[/code] reports). [method click] and [method hover] aim at the center of the part of this box inside the view.
 			</description>
 		</method>
 		<method name="get_shown_text">
@@ -335,7 +335,7 @@
 			<return type="bool" />
 			<param index="0" name="target" type="Variant" />
 			<description>
-				Moves the mouse to the centre of [param target] (a selector or an [HtmlElement]) and runs a frame, so [code]:hover[/code] and [code]mouseover[/code] happen. [code]false[/code], with the reason in [method get_last_error], when there is no such element, it has no box, or something else covers its centre.
+				Moves the mouse to the center of [param target] (a selector or an [HtmlElement]) and runs a frame, so [code]:hover[/code] and [code]mouseover[/code] happen. [code]false[/code], with the reason in [method get_last_error], when there is no such element, it has no box, or something else covers its center.
 			</description>
 		</method>
 		<method name="is_deterministic" qualifiers="const">
@@ -408,7 +408,7 @@
 			<return type="void" />
 			<param index="0" name="threshold" type="float" />
 			<description>
-				How far a colour channel may be off (0 to 1) before the pixel counts as different. The default is 2/255, which the same engine on another GPU stays inside.
+				How far a color channel may be off (0 to 1) before the pixel counts as different. The default is 2/255, which the same engine on another GPU stays inside.
 			</description>
 		</method>
 		<method name="set_deterministic">

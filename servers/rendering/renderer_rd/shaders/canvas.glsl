@@ -398,6 +398,8 @@ float texture_shadow(vec4 p) {
 	return mix(step(tap.y, depth), step(tap.x, depth), fx);
 }
 
+#include "canvas_shadow_contact_inc.glsl"
+
 #GLOBALS
 
 #ifdef LIGHT_CODE_USED
@@ -508,6 +510,8 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 		vec2 unit_p = floor(shadow_uv.xy / canvas_data.shadow_pixel_size) * canvas_data.shadow_pixel_size;
 		float depth_sample = texture(sampler2D(shadow_atlas_texture, shadow_sampler), unit_p.xy).r;
 		shadow = step(depth_sample, shadow_uv.z);
+	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_CONTACT) {
+		shadow = contact_shadow(light_base, shadow_uv);
 	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_PCF5) {
 		vec4 shadow_pixel_size = vec4(light_array.data[light_base].shadow_pixel_size, 0.0, 0.0, 0.0);
 		shadow = 0.0;
@@ -559,7 +563,83 @@ void light_blend_compute(uint light_base, vec4 light_color, inout vec3 color) {
 		case LIGHT_FLAGS_BLEND_MODE_MIX: {
 			color.rgb = mix(color.rgb, light_color.rgb, light_color.a);
 		} break;
+		case LIGHT_FLAGS_BLEND_MODE_LIGHTEN: {
+			color.rgb = max(color.rgb, light_color.rgb * light_color.a);
+		} break;
 	}
+}
+
+// With rendering/2d/lighting/order_independent_blend the lights are blended in an order that does not depend on how
+// they are listed: Add and Subtract at once (they commute), Lighten as the largest of its lights applied after them,
+// and Mix as the weighted average of its lights applied last (the same as a single Mix light). Without it, one light
+// after the other in list order, as before.
+void light_blend_accumulate(uint light_base, vec4 light_color, inout vec3 color, inout vec3 lighten_acc, inout vec4 mix_acc) {
+	if (!bool(canvas_data.flags & CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT)) {
+		light_blend_compute(light_base, light_color, color);
+		return;
+	}
+	uint blend_mode = light_array.data[light_base].flags & LIGHT_FLAGS_BLEND_MASK;
+
+	switch (blend_mode) {
+		case LIGHT_FLAGS_BLEND_MODE_ADD: {
+			color.rgb += light_color.rgb * light_color.a;
+		} break;
+		case LIGHT_FLAGS_BLEND_MODE_SUB: {
+			color.rgb -= light_color.rgb * light_color.a;
+		} break;
+		case LIGHT_FLAGS_BLEND_MODE_MIX: {
+			mix_acc += vec4(light_color.rgb * light_color.a, light_color.a);
+		} break;
+		case LIGHT_FLAGS_BLEND_MODE_LIGHTEN: {
+			lighten_acc = max(lighten_acc, light_color.rgb * light_color.a);
+		} break;
+	}
+}
+
+void light_blend_resolve(inout vec3 color, vec3 lighten_acc, vec4 mix_acc) {
+	if (!bool(canvas_data.flags & CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT)) {
+		return;
+	}
+	color.rgb = max(color.rgb, lighten_acc);
+	if (mix_acc.a > 0.0) {
+		color.rgb = mix(color.rgb, mix_acc.rgb / mix_acc.a, min(mix_acc.a, 1.0));
+	}
+}
+
+// LightingEnvironment2D's ambient occlusion (board task 543): how much of the ambient term (CanvasModulate) is left at a
+// screen position, from the distance to the nearest occluder polygon in the canvas SDF. Occluders the SDF knows are the
+// LightOccluder2Ds with sdf_collision; inside one nothing is occluded (the wall itself is not darkened). At distance d
+// outside: mix(1, pow(smoothstep(0, radius, d), power), intensity).
+float ambient_occlusion_factor(vec2 p_screen_pos) {
+	float d = texture_sdf(screen_uv_to_sdf(p_screen_pos * canvas_data.screen_pixel_size));
+	if (d < 0.0) {
+		return 1.0;
+	}
+	float t = smoothstep(0.0, max(canvas_data.ambient_occlusion.x, 0.0001), d);
+	return mix(1.0, pow(t, canvas_data.ambient_occlusion.z), canvas_data.ambient_occlusion.y);
+}
+
+// The indirect light from the 2D global illumination at a screen position (board task 545, phase 9): cascade 0 holds four direction
+// bins per probe, one per quarter turn (bin j looks along the angle (j + 0.5) / 4 of a turn, as canvas_gi_cascade.glsl writes it), in
+// four tiles of the texture, and hardware bilinear between the probes of one tile. Without a normal the bins average, which is the
+// mean radiance arriving from every direction. With one each bin is weighed by the normal against a light direction at 45 degrees
+// of height (the same as the direct lights' height of 1 over a bin's unit direction), scaled so that a flat normal gives the average.
+vec3 gi_irradiance(vec2 p_screen_pos, vec3 p_normal, bool p_normal_used) {
+	vec2 gi_size = vec2(textureSize(sampler2D(gi_texture, SAMPLER_LINEAR_CLAMP), 0));
+	vec2 probes = gi_size * 0.5;
+	vec2 pp = clamp(p_screen_pos * (canvas_data.gi_params.y * 0.5), vec2(0.5), probes - 0.5);
+	vec3 sum = vec3(0.0);
+	for (int j = 0; j < 4; j++) {
+		vec2 tile = vec2(float(j & 1), float(j >> 1));
+		vec3 bin = textureLod(sampler2D(gi_texture, SAMPLER_LINEAR_CLAMP), (tile * probes + pp) / gi_size, 0.0).rgb;
+		float w = 0.25;
+		if (p_normal_used) {
+			vec2 sign_xy = vec2((j == 1 || j == 2) ? -0.5 : 0.5, j >= 2 ? -0.5 : 0.5);
+			w = max(dot(p_normal, vec3(sign_xy, 0.70710678)), 0.0) * 0.35355339;
+		}
+		sum += bin * w;
+	}
+	return sum;
 }
 
 float msdf_median(float r, float g, float b) {
@@ -639,7 +719,8 @@ void main() {
 	}
 
 	uint light_count = read_draw_data_flags & 15u; //max 15 lights
-	bool using_light = ((light_count + canvas_data.directional_light_count) > 0) && sc_use_lighting();
+	bool tiled_item = sc_use_tiled_lights() && bool(read_draw_data_flags & INSTANCE_FLAGS_TILED);
+	bool using_light = ((light_count + canvas_data.directional_light_count) > 0 || tiled_item) && sc_use_lighting();
 
 	vec3 normal;
 
@@ -649,7 +730,10 @@ void main() {
 	bool normal_used = false;
 #endif
 
-	if (normal_used || (using_light && bool(params.batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
+	// An item that takes global illumination reads its normal map too (the GI bins are weighed by it), lit or not.
+	bool gi_item = sc_use_gi() && bool(read_draw_data_flags & INSTANCE_FLAGS_GI);
+
+	if (normal_used || ((using_light || gi_item) && bool(params.batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
 		normal.xy = texture(sampler2D(normal_texture, texture_sampler), uv).xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
 
 #if !defined(USE_ATTRIBUTES) && !defined(USE_PRIMITIVE)
@@ -681,8 +765,19 @@ void main() {
 		specular_shininess = vec4(1.0);
 	}
 
+	// Emission (board task 542): added to the lit color after lighting, ignoring CanvasModulate. A CanvasTexture's emission map is
+	// the default; a shader's fragment() may read and write EMISSION. Nothing is sampled for an item without a map.
+	vec3 emission = vec3(0.0);
+	if (bool(params.batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
+		emission = texture(sampler2D(emission_texture, texture_sampler), uv).rgb * params.emission_energy;
+	}
+
 #if defined(SCREEN_UV_USED)
-	vec2 screen_uv = gl_FragCoord.xy * canvas_data.screen_pixel_size;
+	// A canvas group run may draw a group away from where it stands in the back buffer. The engine then puts the offset in the
+	// instance's light indices (two signed 16 bit pixel offsets, which are free when no light is drawn), so SCREEN_UV is where the
+	// group's picture is: the owner reads it from there, and the children see the position they would have had.
+	uint group_shift = read_draw_data_lights.x;
+	vec2 screen_uv = (gl_FragCoord.xy + vec2(float(int(group_shift << 16u) >> 16), float(int(group_shift) >> 16))) * canvas_data.screen_pixel_size;
 #else
 	vec2 screen_uv = vec2(0.0);
 #endif
@@ -718,13 +813,24 @@ void main() {
 	float light_only_alpha = 0.0;
 #elif !defined(MODE_UNSHADED)
 	color *= canvas_data.canvas_modulation;
+	if (sc_use_ambient_occlusion()) {
+		color.rgb *= ambient_occlusion_factor(vertex);
+	}
 #endif
 
 #if !defined(MODE_UNSHADED)
 	if (sc_use_lighting()) {
+		vec3 lighten_acc = vec3(-65504.0);
+		vec4 mix_acc = vec4(0.0);
+
 		// Directional Lights
 
+		uint directional_exclude = read_draw_data_lights.w >> INSTANCE_LIGHTS_DIRECTIONAL_EXCLUDE_SHIFT;
+
 		for (uint i = 0; i < canvas_data.directional_light_count; i++) {
+			if (bool(directional_exclude & (1u << i))) {
+				continue;
+			}
 			uint light_base = i;
 
 			vec2 direction = light_array.data[light_base].position;
@@ -757,7 +863,7 @@ void main() {
 				);
 			}
 
-			light_blend_compute(light_base, light_color, color.rgb);
+			light_blend_accumulate(light_base, light_color, color.rgb, lighten_acc, mix_acc);
 #ifdef MODE_LIGHT_ONLY
 			light_only_alpha += light_color.a;
 #endif
@@ -765,16 +871,50 @@ void main() {
 
 		// Positional Lights
 
-		for (uint i = 0; i < MAX_LIGHTS_PER_ITEM; i++) {
-			if (i >= light_count) {
+		// Tiled lights: the lights of this pixel's 16 pixel tile, kept when the item's light mask and z allow it.
+		uint tile_base = 0u;
+		uint loop_count = light_count;
+		uint item_light_mask = 0u;
+		int item_z = 0;
+		bool item_checks = false;
+		if (tiled_item) {
+			// Without the specialization every light takes every item of this render, so the checks below cannot fail (see build_tile_lists()).
+			item_checks = sc_use_tiled_item_checks();
+			uint tiles_x = tiled_lights.data[0];
+			uint tiles_y = tiled_lights.data[1];
+			float inv_tile_size = uintBitsToFloat(tiled_lights.data[2]);
+			uvec2 tile = uvec2(clamp(ivec2(vertex * inv_tile_size), ivec2(0), ivec2(int(tiles_x) - 1, int(tiles_y) - 1)));
+			tile_base = uint(TILED_TILES_BASE) + (tile.y * tiles_x + tile.x) * uint(TILED_TILE_STRIDE);
+			loop_count = min(tiled_lights.data[tile_base], uint(TILED_MAX_LIGHTS_PER_TILE));
+			item_light_mask = read_draw_data_lights.y;
+			item_z = int(read_draw_data_lights.z);
+		}
+
+		for (uint i = 0; i < (sc_use_tiled_lights() ? uint(TILED_MAX_LIGHTS_PER_TILE) : uint(MAX_LIGHTS_PER_ITEM)); i++) {
+			if (i >= loop_count) {
 				break;
 			}
-			uint light_base = bitfieldExtract(read_draw_data_lights[i >> 2], (int(i) & 0x3) * 8, 8);
+			uint light_base;
+			bool light_shadow_masked;
+			bool light_item_ok = true;
+			if (tiled_item) {
+				light_base = bitfieldExtract(tiled_lights.data[tile_base + 1u + (i >> 2)], (int(i) & 0x3) * 8, 8);
+				light_shadow_masked = true;
+				if (item_checks) {
+					uint light_info = uint(TILED_LIGHT_INFO_BASE) + light_base * 4u;
+					// The checks are used below, with the light's own data, so the loads of both go out together.
+					light_item_ok = (item_light_mask & tiled_lights.data[light_info]) != 0u && item_z >= int(tiled_lights.data[light_info + 2u]) && item_z <= int(tiled_lights.data[light_info + 3u]);
+					light_shadow_masked = (item_light_mask & tiled_lights.data[light_info + 1u]) != 0u;
+				}
+			} else {
+				light_base = bitfieldExtract(read_draw_data_lights[i >> 2], (int(i) & 0x3) * 8, 8);
+				light_shadow_masked = bool(read_draw_data_flags & (INSTANCE_FLAGS_SHADOW_MASKED << i));
+			}
 
 			vec2 tex_uv = (vec4(vertex, 0.0, 1.0) * mat4(light_array.data[light_base].texture_matrix[0], light_array.data[light_base].texture_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 			vec2 tex_uv_atlas = tex_uv * light_array.data[light_base].atlas_rect.zw + light_array.data[light_base].atlas_rect.xy;
 
-			if (any(lessThan(tex_uv, vec2(0.0, 0.0))) || any(greaterThanEqual(tex_uv, vec2(1.0, 1.0)))) {
+			if (!light_item_ok || any(lessThan(tex_uv, vec2(0.0, 0.0))) || any(greaterThanEqual(tex_uv, vec2(1.0, 1.0)))) {
 				//if outside the light texture, light color is zero
 				continue;
 			}
@@ -804,7 +944,7 @@ void main() {
 			}
 #endif
 
-			if (bool(light_array.data[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && bool(read_draw_data_flags & (INSTANCE_FLAGS_SHADOW_MASKED << i))) {
+			if (bool(light_array.data[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && light_shadow_masked) {
 				vec2 shadow_pos = (vec4(shadow_vertex, 0.0, 1.0) * mat4(light_array.data[light_base].shadow_matrix[0], light_array.data[light_base].shadow_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 
 				vec2 pos_norm = normalize(shadow_pos);
@@ -844,16 +984,57 @@ void main() {
 				);
 			}
 
-			light_blend_compute(light_base, light_color, color.rgb);
+			light_blend_accumulate(light_base, light_color, color.rgb, lighten_acc, mix_acc);
 #ifdef MODE_LIGHT_ONLY
 			light_only_alpha += light_color.a;
 #endif
 		}
+
+		light_blend_resolve(color.rgb, lighten_acc, mix_acc);
 	}
 #endif
 
+	if (gi_item) {
+		// Indirect light from the 2D global illumination, added like a light: the item's color times what arrives (canvas_data.gi_params.x is
+		// LightingEnvironment2D's gi_bounce_strength). Nothing of the item's own emission or an unshaded item is touched.
+#if !defined(MODE_UNSHADED) && !defined(MODE_LIGHT_ONLY)
+		color.rgb += base_color.rgb * gi_irradiance(vertex, normal, normal_used) * canvas_data.gi_params.x;
+#endif
+	}
+
+	if (sc_use_gi_capture()) {
+		// The 2D global illumination capture (board task 545): rgb is the premultiplied radiance the item sends back, a how much of
+		// the light behind it the item blocks. The instance's light count bits hold the item's gi_mode (no light is drawn here):
+		// bit 0 emits its EMISSION, bit 1 blocks by its alpha and sends back a little of its color (canvas_data.ambient_occlusion.w,
+		// rendering/2d/gi/occluder_bounce). The blend is premultiplied, so an emitter (a = 0) adds and an occluder covers.
+		uint gi_mode = read_draw_data_flags & 3u;
+		vec3 gi_radiance = vec3(0.0);
+		float gi_opacity = 0.0;
+		if ((gi_mode & 1u) != 0u) {
+			// An emitter that does not block (a = 0) is seen by a ray as a thin glowing medium: it adds its emission at every sample
+			// inside it, about one per GI pixel, so its light is the emission per pixel of path. Per viewport pixel of path (times
+			// the pixels per GI pixel) the light does not depend on the GI resolution. One that blocks too (both) is a surface: its
+			// emission is the radiance of the surface.
+			float gi_medium = (gi_mode & 2u) != 0u ? 1.0 : canvas_data.ambient_occlusion.x;
+			// Bit 2 adds the item's own color (a glowing sprite), and lights.y (here) the energy that scales both.
+			vec3 gi_emit = emission;
+			if ((read_draw_data_flags & INSTANCE_FLAGS_GI_EMIT_COLOR) != 0u) {
+				gi_emit += color.rgb;
+			}
+			gi_radiance += gi_emit * uintBitsToFloat(read_draw_data_lights.y) * (color.a * gi_medium);
+		}
+		if ((gi_mode & 2u) != 0u) {
+			gi_opacity = color.a;
+			gi_radiance += color.rgb * (color.a * canvas_data.ambient_occlusion.w);
+		}
+		frag_color = vec4(gi_radiance, gi_opacity);
+		return;
+	}
+
 #ifdef MODE_LIGHT_ONLY
 	color.a *= light_only_alpha;
+#else
+	color.rgb += emission;
 #endif
 
 	frag_color = color;

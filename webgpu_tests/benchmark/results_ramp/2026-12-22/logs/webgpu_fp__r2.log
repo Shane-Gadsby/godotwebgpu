@@ -1,0 +1,148 @@
+[BENCHMARK] leg=webgpu_fp run=2 date=2026-12-22T02:45:34+10:00 git=4a388120b7a
+Failed to load resource: the server responded with a status of 404 (Not Found)
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=draws max_s=180 adapter=Unknown_WebGPU_Device
+[BENCHMARK] browser_env browser=chrome uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=nvidia/lovelace/ webgl_renderer=ANGLE_(NVIDIA_Corporation,_NVIDIA_GeForce_RTX_4080_SUPER/PCIe/SSE2,_OpenGL_4.5.0)
+[RAMP] ramp=draws step=0 phase=grow n=256 ms=6.122 p50=1.455 fps=163.34 frames=329 cpu_ms=-1.000 proc_ms=0.795 draw_calls=257 mem_mb=138
+[RAMP] ramp=draws step=1 phase=grow n=512 ms=6.204 p50=1.870 fps=161.18 frames=324 cpu_ms=-1.000 proc_ms=0.975 draw_calls=513 mem_mb=138
+[RAMP] ramp=draws step=2 phase=grow n=1024 ms=6.062 p50=6.065 fps=164.96 frames=330 cpu_ms=-1.000 proc_ms=1.780 draw_calls=1025 mem_mb=138
+[RAMP] ramp=draws step=3 phase=grow n=2048 ms=6.855 p50=3.010 fps=145.89 frames=292 cpu_ms=-1.000 proc_ms=2.110 draw_calls=2049 mem_mb=166
+[RAMP] ramp=draws step=4 phase=grow n=4096 ms=7.718 p50=4.960 fps=129.57 frames=260 cpu_ms=-1.000 proc_ms=5.120 draw_calls=4097 mem_mb=199
+[RAMP] ramp=draws step=5 phase=grow n=8192 ms=7.929 p50=7.735 fps=126.12 frames=253 cpu_ms=-1.000 proc_ms=9.460 draw_calls=8193 mem_mb=238
+[RAMP] ramp=draws step=6 phase=grow n=16384 ms=16.720 p50=16.555 fps=59.81 frames=120 cpu_ms=-1.000 proc_ms=17.855 draw_calls=16385 mem_mb=412
+[RAMP] ramp=draws step=7 phase=grow n=32768 ms=35.014 p50=34.685 fps=28.56 frames=58 cpu_ms=-1.000 proc_ms=33.510 draw_calls=32769 mem_mb=591
+[RAMP] ramp=draws step=8 phase=grow n=58491 ms=66.668 p50=66.210 fps=15.00 frames=30 cpu_ms=-1.000 proc_ms=53.885 draw_calls=58492 mem_mb=993
+[RAMP] ramp=draws step=8 phase=grow_confirm n=58491 ms=65.898 p50=66.105 fps=15.18 frames=31 cpu_ms=-1.000 proc_ms=53.615 draw_calls=58492 mem_mb=993
+[RAMP] ramp=draws step=9 phase=bisect n=43779 ms=48.103 p50=48.130 fps=20.79 frames=42 cpu_ms=-1.000 proc_ms=40.170 draw_calls=43780 mem_mb=993
+[RAMP] ramp=draws step=10 phase=bisect n=50603 ms=54.951 p50=54.985 fps=18.20 frames=37 cpu_ms=-1.000 proc_ms=43.535 draw_calls=50604 mem_mb=993
+[RAMP] ramp=draws step=10 phase=bisect_confirm n=50603 ms=54.578 p50=54.700 fps=18.32 frames=37 cpu_ms=-1.000 proc_ms=47.660 draw_calls=50604 mem_mb=993
+[RAMP] ramp=draws step=11 phase=bisect n=47067 ms=51.673 p50=51.330 fps=19.35 frames=39 cpu_ms=-1.000 proc_ms=40.485 draw_calls=47068 mem_mb=993
+[RAMP] ramp=draws step=11 phase=bisect_confirm n=47067 ms=51.576 p50=51.625 fps=19.39 frames=39 cpu_ms=-1.000 proc_ms=45.995 draw_calls=47068 mem_mb=993
+[RAMP] ramp=draws step=12 phase=bisect n=45393 ms=50.004 p50=49.930 fps=20.00 frames=41 cpu_ms=-1.000 proc_ms=42.505 draw_calls=45394 mem_mb=993
+[RAMP] ramp=draws step=12 phase=bisect_confirm n=45393 ms=49.692 p50=49.910 fps=20.12 frames=41 cpu_ms=-1.000 proc_ms=40.630 draw_calls=45394 mem_mb=993
+[BENCHMARK] ramp=draws target_fps=20.0 n=45666.6 status=converged n_good=45393 n_bad=47067 ms_good=49.692 ms_bad=51.576 fps_at_n=20.12 frame_ms=49.692 frame_ms_p50=49.910 cpu_ms=-1.000 proc_ms=40.630 draw_calls=45394 primitives=544802 mem_mb=993 mem_budget_mb=1400 steps=13 elapsed_s=59.1
+[BENCHMARK] ramp_draws_n=45666.6
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] draws: done in 67 s
+[BENCHMARK] ================================================
+Failed to load resource: the server responded with a status of 404 (Not Found)
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=nodes max_s=180 adapter=Unknown_WebGPU_Device
+[BENCHMARK] browser_env browser=chrome uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=nvidia/lovelace/ webgl_renderer=ANGLE_(NVIDIA_Corporation,_NVIDIA_GeForce_RTX_4080_SUPER/PCIe/SSE2,_OpenGL_4.5.0)
+[RAMP] ramp=nodes step=0 phase=grow n=256 ms=6.101 p50=1.550 fps=163.92 frames=329 cpu_ms=-1.000 proc_ms=1.215 draw_calls=257 mem_mb=138
+[RAMP] ramp=nodes step=1 phase=grow n=512 ms=6.368 p50=1.860 fps=157.04 frames=315 cpu_ms=-1.000 proc_ms=1.395 draw_calls=513 mem_mb=138
+[RAMP] ramp=nodes step=2 phase=grow n=1024 ms=6.062 p50=6.065 fps=164.95 frames=330 cpu_ms=-1.000 proc_ms=2.230 draw_calls=1025 mem_mb=138
+[RAMP] ramp=nodes step=3 phase=grow n=2048 ms=6.541 p50=6.790 fps=152.89 frames=307 cpu_ms=-1.000 proc_ms=3.815 draw_calls=2049 mem_mb=166
+[RAMP] ramp=nodes step=4 phase=grow n=4096 ms=6.046 p50=5.985 fps=165.41 frames=331 cpu_ms=-1.000 proc_ms=9.230 draw_calls=4097 mem_mb=199
+[RAMP] ramp=nodes step=5 phase=grow n=8192 ms=10.329 p50=10.180 fps=96.82 frames=194 cpu_ms=-1.000 proc_ms=10.870 draw_calls=8193 mem_mb=238
+[RAMP] ramp=nodes step=6 phase=grow n=16384 ms=25.502 p50=25.455 fps=39.21 frames=79 cpu_ms=-1.000 proc_ms=26.365 draw_calls=16385 mem_mb=412
+[RAMP] ramp=nodes step=7 phase=grow n=32768 ms=50.898 p50=50.855 fps=19.65 frames=40 cpu_ms=-1.000 proc_ms=51.530 draw_calls=32769 mem_mb=591
+[RAMP] ramp=nodes step=7 phase=grow_confirm n=32768 ms=50.718 p50=50.705 fps=19.72 frames=40 cpu_ms=-1.000 proc_ms=50.970 draw_calls=32769 mem_mb=591
+[RAMP] ramp=nodes step=8 phase=bisect n=23170 ms=35.099 p50=35.000 fps=28.49 frames=57 cpu_ms=-1.000 proc_ms=36.890 draw_calls=23171 mem_mb=591
+[RAMP] ramp=nodes step=9 phase=bisect n=27554 ms=40.910 p50=40.920 fps=24.44 frames=49 cpu_ms=-1.000 proc_ms=41.470 draw_calls=27555 mem_mb=591
+[RAMP] ramp=nodes step=10 phase=bisect n=30048 ms=45.213 p50=45.195 fps=22.12 frames=45 cpu_ms=-1.000 proc_ms=45.480 draw_calls=30049 mem_mb=591
+[RAMP] ramp=nodes step=11 phase=bisect n=31379 ms=47.642 p50=47.560 fps=20.99 frames=42 cpu_ms=-1.000 proc_ms=48.045 draw_calls=31380 mem_mb=591
+[RAMP] ramp=nodes step=12 phase=bisect n=32066 ms=48.680 p50=48.645 fps=20.54 frames=42 cpu_ms=-1.000 proc_ms=49.155 draw_calls=32067 mem_mb=591
+[BENCHMARK] ramp=nodes target_fps=20.0 n=32522.3 status=converged n_good=32066 n_bad=32768 ms_good=48.680 ms_bad=50.718 fps_at_n=20.54 frame_ms=48.680 frame_ms_p50=48.645 cpu_ms=-1.000 proc_ms=49.155 draw_calls=32067 primitives=384878 mem_mb=591 mem_budget_mb=1400 steps=13 elapsed_s=45.7
+[BENCHMARK] ramp_nodes_n=32522.3
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] nodes: done in 53 s
+[BENCHMARK] ================================================
+Failed to load resource: the server responded with a status of 404 (Not Found)
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=fill max_s=180 adapter=Unknown_WebGPU_Device
+[BENCHMARK] browser_env browser=chrome uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=nvidia/lovelace/ webgl_renderer=ANGLE_(NVIDIA_Corporation,_NVIDIA_GeForce_RTX_4080_SUPER/PCIe/SSE2,_OpenGL_4.5.0)
+[RAMP] ramp=fill step=0 phase=grow n=4 ms=6.024 p50=4.390 fps=165.99 frames=332 cpu_ms=-1.000 proc_ms=0.920 draw_calls=5 mem_mb=138
+[RAMP] ramp=fill step=1 phase=grow n=8 ms=5.985 p50=4.300 fps=167.08 frames=335 cpu_ms=-1.000 proc_ms=0.820 draw_calls=9 mem_mb=138
+[RAMP] ramp=fill step=2 phase=grow n=16 ms=6.029 p50=4.395 fps=165.88 frames=332 cpu_ms=-1.000 proc_ms=0.420 draw_calls=17 mem_mb=138
+[RAMP] ramp=fill step=3 phase=grow n=32 ms=6.044 p50=4.360 fps=165.45 frames=332 cpu_ms=-1.000 proc_ms=0.920 draw_calls=33 mem_mb=138
+[RAMP] ramp=fill step=4 phase=grow n=64 ms=6.026 p50=5.390 fps=165.94 frames=333 cpu_ms=-1.000 proc_ms=0.480 draw_calls=65 mem_mb=138
+[RAMP] ramp=fill step=5 phase=grow n=128 ms=8.880 p50=8.795 fps=112.61 frames=226 cpu_ms=-1.000 proc_ms=0.600 draw_calls=129 mem_mb=138
+[RAMP] ramp=fill step=6 phase=grow n=256 ms=17.480 p50=17.425 fps=57.21 frames=115 cpu_ms=-1.000 proc_ms=0.775 draw_calls=257 mem_mb=138
+[RAMP] ramp=fill step=7 phase=grow n=512 ms=34.880 p50=34.695 fps=28.67 frames=58 cpu_ms=-1.000 proc_ms=1.115 draw_calls=513 mem_mb=138
+[RAMP] ramp=fill step=8 phase=grow n=918 ms=62.265 p50=62.530 fps=16.06 frames=33 cpu_ms=-1.000 proc_ms=1.060 draw_calls=919 mem_mb=138
+[RAMP] ramp=fill step=8 phase=grow_confirm n=918 ms=62.277 p50=62.270 fps=16.06 frames=33 cpu_ms=-1.000 proc_ms=1.135 draw_calls=919 mem_mb=138
+[RAMP] ramp=fill step=9 phase=bisect n=686 ms=46.674 p50=46.605 fps=21.43 frames=43 cpu_ms=-1.000 proc_ms=1.130 draw_calls=687 mem_mb=138
+[RAMP] ramp=fill step=10 phase=bisect n=794 ms=54.010 p50=54.090 fps=18.51 frames=38 cpu_ms=-1.000 proc_ms=1.170 draw_calls=795 mem_mb=138
+[RAMP] ramp=fill step=10 phase=bisect_confirm n=794 ms=53.991 p50=54.090 fps=18.52 frames=38 cpu_ms=-1.000 proc_ms=1.340 draw_calls=795 mem_mb=138
+[RAMP] ramp=fill step=11 phase=bisect n=738 ms=50.245 p50=50.605 fps=19.90 frames=40 cpu_ms=-1.000 proc_ms=0.725 draw_calls=739 mem_mb=138
+[RAMP] ramp=fill step=11 phase=bisect_confirm n=738 ms=50.314 p50=50.285 fps=19.88 frames=40 cpu_ms=-1.000 proc_ms=1.115 draw_calls=739 mem_mb=138
+[RAMP] ramp=fill step=12 phase=bisect n=712 ms=48.549 p50=48.645 fps=20.60 frames=42 cpu_ms=-1.000 proc_ms=0.880 draw_calls=713 mem_mb=138
+[BENCHMARK] ramp=fill target_fps=20.0 n=734.2 status=converged n_good=712 n_bad=738 ms_good=48.549 ms_bad=50.245 fps_at_n=20.60 frame_ms=48.549 frame_ms_p50=48.645 cpu_ms=-1.000 proc_ms=0.880 draw_calls=713 primitives=1498 mem_mb=138 mem_budget_mb=1400 steps=13 elapsed_s=52.9
+[BENCHMARK] ramp_fill_n=734.2
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] fill: done in 60 s
+[BENCHMARK] ================================================
+Failed to load resource: the server responded with a status of 404 (Not Found)
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=lit max_s=180 adapter=Unknown_WebGPU_Device
+[BENCHMARK] browser_env browser=chrome uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=nvidia/lovelace/ webgl_renderer=ANGLE_(NVIDIA_Corporation,_NVIDIA_GeForce_RTX_4080_SUPER/PCIe/SSE2,_OpenGL_4.5.0)
+[RAMP] ramp=lit step=0 phase=grow n=16 ms=6.062 p50=6.060 fps=164.96 frames=330 cpu_ms=-1.000 proc_ms=0.710 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=1 phase=grow n=32 ms=6.062 p50=6.065 fps=164.96 frames=330 cpu_ms=-1.000 proc_ms=0.550 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=2 phase=grow n=64 ms=6.065 p50=6.060 fps=164.89 frames=330 cpu_ms=-1.000 proc_ms=0.710 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=3 phase=grow n=128 ms=6.138 p50=4.555 fps=162.91 frames=326 cpu_ms=-1.000 proc_ms=0.790 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=4 phase=grow n=256 ms=6.214 p50=4.520 fps=160.92 frames=323 cpu_ms=-1.000 proc_ms=0.820 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=5 phase=grow n=512 ms=6.323 p50=4.560 fps=158.15 frames=317 cpu_ms=-1.000 proc_ms=1.995 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=6 phase=grow n=1024 ms=6.515 p50=4.610 fps=153.49 frames=309 cpu_ms=-1.000 proc_ms=1.705 draw_calls=25 mem_mb=166
+[RAMP] ramp=lit step=7 phase=grow n=2048 ms=6.062 p50=6.060 fps=164.95 frames=330 cpu_ms=-1.000 proc_ms=2.250 draw_calls=25 mem_mb=199
+[RAMP] ramp=lit step=8 phase=grow n=4096 ms=8.238 p50=8.170 fps=121.39 frames=243 cpu_ms=-1.000 proc_ms=4.690 draw_calls=25 mem_mb=238
+[RAMP] ramp=lit step=9 phase=grow n=8192 ms=15.928 p50=15.885 fps=62.78 frames=126 cpu_ms=-1.000 proc_ms=7.965 draw_calls=25 mem_mb=344
+[RAMP] ramp=lit step=10 phase=grow n=16384 ms=31.050 p50=30.925 fps=32.21 frames=65 cpu_ms=-1.000 proc_ms=10.345 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=11 phase=grow n=32768 ms=61.349 p50=61.345 fps=16.30 frames=33 cpu_ms=-1.000 proc_ms=18.920 draw_calls=25 mem_mb=954
+[RAMP] ramp=lit step=11 phase=grow_confirm n=32768 ms=61.301 p50=61.400 fps=16.31 frames=33 cpu_ms=-1.000 proc_ms=17.800 draw_calls=25 mem_mb=954
+[RAMP] ramp=lit step=12 phase=bisect n=23170 ms=43.680 p50=43.795 fps=22.89 frames=46 cpu_ms=-1.000 proc_ms=13.830 draw_calls=25 mem_mb=954
+[RAMP] ramp=lit step=13 phase=bisect n=27554 ms=51.800 p50=51.700 fps=19.30 frames=39 cpu_ms=-1.000 proc_ms=16.545 draw_calls=25 mem_mb=954
+[RAMP] ramp=lit step=13 phase=bisect_confirm n=27554 ms=51.773 p50=51.780 fps=19.31 frames=39 cpu_ms=-1.000 proc_ms=15.105 draw_calls=25 mem_mb=954
+[RAMP] ramp=lit step=14 phase=bisect n=25267 ms=47.532 p50=47.585 fps=21.04 frames=43 cpu_ms=-1.000 proc_ms=13.005 draw_calls=25 mem_mb=954
+[RAMP] ramp=lit step=15 phase=bisect n=26386 ms=49.629 p50=49.550 fps=20.15 frames=41 cpu_ms=-1.000 proc_ms=15.395 draw_calls=25 mem_mb=954
+[RAMP] ramp=lit step=16 phase=bisect n=26964 ms=50.723 p50=50.710 fps=19.71 frames=40 cpu_ms=-1.000 proc_ms=18.890 draw_calls=25 mem_mb=954
+[RAMP] ramp=lit step=16 phase=bisect_confirm n=26964 ms=50.657 p50=50.615 fps=19.74 frames=40 cpu_ms=-1.000 proc_ms=14.285 draw_calls=25 mem_mb=954
+[BENCHMARK] ramp=lit target_fps=20.0 n=26594.5 status=converged n_good=26386 n_bad=26964 ms_good=49.629 ms_bad=50.657 fps_at_n=20.15 frame_ms=49.629 frame_ms_p50=49.550 cpu_ms=-1.000 proc_ms=15.395 draw_calls=25 primitives=814469468 mem_mb=954 mem_budget_mb=1400 steps=17 elapsed_s=65.2
+[BENCHMARK] ramp_lit_n=26594.5
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] lit: done in 74 s
+[BENCHMARK] ================================================
+Failed to load resource: the server responded with a status of 404 (Not Found)
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=particles max_s=180 adapter=Unknown_WebGPU_Device
+[BENCHMARK] browser_env browser=chrome uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=nvidia/lovelace/ webgl_renderer=ANGLE_(NVIDIA_Corporation,_NVIDIA_GeForce_RTX_4080_SUPER/PCIe/SSE2,_OpenGL_4.5.0)
+[RAMP] ramp=particles step=0 phase=grow n=4 ms=6.062 p50=6.065 fps=164.97 frames=330 cpu_ms=-1.000 proc_ms=0.515 draw_calls=5 mem_mb=138
+[RAMP] ramp=particles step=1 phase=grow n=8 ms=6.062 p50=6.060 fps=164.95 frames=330 cpu_ms=-1.000 proc_ms=0.540 draw_calls=9 mem_mb=138
+[RAMP] ramp=particles step=2 phase=grow n=16 ms=6.062 p50=6.060 fps=164.95 frames=330 cpu_ms=-1.000 proc_ms=0.700 draw_calls=17 mem_mb=138
+[RAMP] ramp=particles step=3 phase=grow n=32 ms=6.231 p50=4.955 fps=160.49 frames=321 cpu_ms=-1.000 proc_ms=1.045 draw_calls=33 mem_mb=138
+[RAMP] ramp=particles step=4 phase=grow n=64 ms=6.062 p50=6.060 fps=164.95 frames=330 cpu_ms=-1.000 proc_ms=1.355 draw_calls=65 mem_mb=138
+[RAMP] ramp=particles step=5 phase=grow n=128 ms=6.713 p50=4.355 fps=148.97 frames=299 cpu_ms=-1.000 proc_ms=1.790 draw_calls=129 mem_mb=138
+[RAMP] ramp=particles step=6 phase=grow n=256 ms=6.065 p50=5.930 fps=164.89 frames=330 cpu_ms=-1.000 proc_ms=4.290 draw_calls=257 mem_mb=138
+[RAMP] ramp=particles step=7 phase=grow n=512 ms=10.065 p50=9.285 fps=99.36 frames=200 cpu_ms=-1.000 proc_ms=8.420 draw_calls=513 mem_mb=166
+[RAMP] ramp=particles step=8 phase=grow n=1024 ms=20.550 p50=22.245 fps=48.66 frames=98 cpu_ms=-1.000 proc_ms=28.645 draw_calls=1025 mem_mb=199
+[RAMP] ramp=particles step=9 phase=grow n=2048 ms=43.513 p50=52.565 fps=22.98 frames=46 cpu_ms=-1.000 proc_ms=34.100 draw_calls=2049 mem_mb=238
+[RAMP] ramp=particles step=10 phase=grow n=2942 ms=55.467 p50=56.930 fps=18.03 frames=37 cpu_ms=-1.000 proc_ms=56.320 draw_calls=2943 mem_mb=286
+[RAMP] ramp=particles step=10 phase=grow_confirm n=2942 ms=60.010 p50=59.205 fps=16.66 frames=34 cpu_ms=-1.000 proc_ms=95.400 draw_calls=2943 mem_mb=286
+[RAMP] ramp=particles step=11 phase=bisect n=2455 ms=54.115 p50=54.020 fps=18.48 frames=37 cpu_ms=-1.000 proc_ms=51.035 draw_calls=2456 mem_mb=286
+[RAMP] ramp=particles step=11 phase=bisect_confirm n=2455 ms=54.178 p50=52.370 fps=18.46 frames=37 cpu_ms=-1.000 proc_ms=49.245 draw_calls=2456 mem_mb=286
+[RAMP] ramp=particles step=12 phase=bisect n=2242 ms=51.005 p50=51.405 fps=19.61 frames=40 cpu_ms=-1.000 proc_ms=47.915 draw_calls=2243 mem_mb=286
+[RAMP] ramp=particles step=12 phase=bisect_confirm n=2242 ms=50.048 p50=51.430 fps=19.98 frames=40 cpu_ms=-1.000 proc_ms=45.880 draw_calls=2243 mem_mb=286
+[RAMP] ramp=particles step=13 phase=bisect n=2143 ms=51.324 p50=52.780 fps=19.48 frames=39 cpu_ms=-1.000 proc_ms=83.135 draw_calls=2144 mem_mb=286
+[RAMP] ramp=particles step=13 phase=bisect_confirm n=2143 ms=48.148 p50=52.175 fps=20.77 frames=42 cpu_ms=-1.000 proc_ms=43.975 draw_calls=2144 mem_mb=286
+[RAMP] ramp=particles step=14 phase=bisect n=2192 ms=48.871 p50=54.740 fps=20.46 frames=42 cpu_ms=-1.000 proc_ms=45.130 draw_calls=2193 mem_mb=286
+[BENCHMARK] ramp=particles target_fps=20.0 n=2240.0 status=converged n_good=2192 n_bad=2242 ms_good=48.871 ms_bad=50.048 fps_at_n=20.46 frame_ms=48.871 frame_ms_p50=54.740 cpu_ms=-1.000 proc_ms=45.130 draw_calls=2193 primitives=8978522 mem_mb=286 mem_budget_mb=1400 steps=15 elapsed_s=64.3
+[BENCHMARK] ramp_particles_n=2240.0
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] particles: done in 72 s
+[BENCHMARK] ================================================
+[BENCHMARK] RAMP_ALL_DONE

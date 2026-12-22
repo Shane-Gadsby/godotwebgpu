@@ -42,6 +42,7 @@
 		<method name="get_accessors" qualifiers="const">
 			<return type="GLTFAccessor[]" />
 			<description>
+				Returns an array of all [GLTFAccessor]s in the glTF file. They describe how the data in the buffer views is to be read.
 			</description>
 		</method>
 		<method name="get_additional_data" qualifiers="const">
@@ -75,6 +76,7 @@
 		<method name="get_buffer_views" qualifiers="const">
 			<return type="GLTFBufferView[]" />
 			<description>
+				Returns an array of all [GLTFBufferView]s in the glTF file. These are the buffer views that the [member GLTFAccessor.buffer_view] index refers to.
 			</description>
 		</method>
 		<method name="get_cameras" qualifiers="const">
@@ -104,6 +106,7 @@
 		<method name="get_materials" qualifiers="const">
 			<return type="Material[]" />
 			<description>
+				Returns an array of all [Material]s in the glTF file.
 			</description>
 		</method>
 		<method name="get_meshes" qualifiers="const">
@@ -155,6 +158,7 @@
 		<method name="get_textures" qualifiers="const">
 			<return type="GLTFTexture[]" />
 			<description>
+				Returns an array of all [GLTFTexture]s in the glTF file.
 			</description>
 		</method>
 		<method name="get_unique_animation_names" qualifiers="const">
@@ -173,6 +177,7 @@
 			<return type="void" />
 			<param index="0" name="accessors" type="GLTFAccessor[]" />
 			<description>
+				Sets the [GLTFAccessor]s in the state. See [method get_accessors].
 			</description>
 		</method>
 		<method name="set_additional_data">
@@ -195,6 +200,7 @@
 			<return type="void" />
 			<param index="0" name="buffer_views" type="GLTFBufferView[]" />
 			<description>
+				Sets the [GLTFBufferView]s in the state. See [method get_buffer_views].
 			</description>
 		</method>
 		<method name="set_cameras">
@@ -229,6 +235,7 @@
 			<return type="void" />
 			<param index="0" name="materials" type="Material[]" />
 			<description>
+				Sets the [Material]s in the state. See [method get_materials].
 			</description>
 		</method>
 		<method name="set_meshes">
@@ -270,6 +277,7 @@
 			<return type="void" />
 			<param index="0" name="textures" type="GLTFTexture[]" />
 			<description>
+				Sets the [GLTFTexture]s in the state. See [method get_textures].
 			</description>
 		</method>
 		<method name="set_unique_animation_names">
@@ -295,11 +303,13 @@
 			The folder path associated with this glTF data. This is used to find other files the glTF file references, like images or binary buffers. This will be set during import when appending from a file, and will be set during export when writing to a file.
 		</member>
 		<member name="buffers" type="PackedByteArray[]" setter="set_buffers" getter="get_buffers" default="[]">
+			The raw data of the buffers in the glTF file. These are the buffers that the [member GLTFBufferView.buffer] index refers to.
 		</member>
 		<member name="copyright" type="String" setter="set_copyright" getter="get_copyright" default="&quot;&quot;">
 			The copyright string in the asset header of the glTF file. This is set during import if present and export if non-empty. See the glTF asset header documentation for more information.
 		</member>
 		<member name="create_animations" type="bool" setter="set_create_animations" getter="get_create_animations" default="true">
+			If [code]true[/code], an [AnimationPlayer] with the animations of the file is added to the generated scene.
 		</member>
 		<member name="filename" type="String" setter="set_filename" getter="get_filename" default="&quot;&quot;">
 			The file name associated with this glTF data. If it ends with [code].gltf[/code], this is text-based glTF, otherwise this is binary GLB. This will be set during import when appending from a file, and will be set during export when writing to a file. If writing to a buffer, this will be an empty string.
@@ -318,8 +328,10 @@
 			The original raw JSON document corresponding to this GLTFState.
 		</member>
 		<member name="major_version" type="int" setter="set_major_version" getter="get_major_version" default="0">
+			The major version of the glTF format that the file uses. For example, this is [code]2[/code] for glTF 2.0.
 		</member>
 		<member name="minor_version" type="int" setter="set_minor_version" getter="get_minor_version" default="0">
+			The minor version of the glTF format that the file uses. For example, this is [code]0[/code] for glTF 2.0.
 		</member>
 		<member name="root_nodes" type="PackedInt32Array" setter="set_root_nodes" getter="get_root_nodes" default="PackedInt32Array()">
 			The root nodes of the glTF file. Typically, a glTF file will only have one scene, and therefore one root node. However, a glTF file may have multiple scenes and therefore multiple root nodes, which will be generated as siblings of each other and as children of the root node of the generated Godot scene.
@@ -328,6 +340,7 @@
 			The name of the scene. When importing, if not specified, this will be the file name. When exporting, if specified, the scene name will be saved to the glTF file.
 		</member>
 		<member name="use_named_skin_binds" type="bool" setter="set_use_named_skin_binds" getter="get_use_named_skin_binds" default="false">
+			If [code]true[/code], the generated [Skin] resources refer to the bones by name instead of by index. This makes it possible to use the skin with another skeleton that has bones with the same names.
 		</member>
 	</members>
 	<constants>

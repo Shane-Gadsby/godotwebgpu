@@ -1,0 +1,22 @@
+# MetaHuman importer
+
+`modules/metahuman/` imports a MetaHuman export: `head.dna` imports the whole character.
+- **Rig:** OpenRigLogic (`thirdparty/openriglogic`, MIT) evaluates the face and the body correctives in
+  `MetaHumanRig`, a `SkeletonModifier3D`.
+- **Clothing:** the FBX is rebound to the DNA skeleton.
+- **Grooms:** the Alembic grooms become strands, a baked shell, and a guide simulation (`MetaHumanHairSimulator`).
+
+`webgpu_notes/TASKS.md` §2.33 has the formats, the measured numbers and why each choice was made. Test with
+`webgpu_tests/metahuman/run.sh <export.zip> [--shots] [--export]`; no export ships in the repo.
+
+Rules that cost time:
+- Match DNA meshes to materials by mesh name: the manifest's per-mesh list is wrong past LOD 2 (§3 trap 48).
+- DNA is Y-up centimetres; grooms are (x, z, y) centimetres.
+- Hair shaders branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (traps 50, 51).
+- Strand shaders clamp `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9 (NaN on NVIDIA,
+  which the bokeh DOF used to spread into a black hexagon, trap 70). The importer's strand variants replace
+  `HAIR_STRANDS_ALPHA_LINE`; change the line and the constant together.
+- The shaders are baked into the imported scene, and `head.dna` never changes, so an importer or shader fix reaches an
+  existing project only after a Reimport (trap 71).
+- The skin's pore normal tiles in UV space, and body UVs are 3.4x coarser than the face's: scale the tiling from the
+  mesh (`metahuman/materials/skin_detail_size`), never with a constant (§2.33). Normal maps sample blue as 0 (trap 72).

@@ -62,7 +62,11 @@ struct MediaEnvironment {
 	// What env() reads, as CSS text keyed by lower-case name (`safe-area-inset-top` -> `12px`). The view fills the standard
 	// ones from the DisplayServer; a name that is not here makes env() use its fallback.
 	HashMap<StringName, String> env_vars;
+	uint64_t env_vars_serial = 0; // Not 0: the same number is the same env_vars (of one view), and they need no comparing.
 	bool same_env_vars(const MediaEnvironment &p_other) const {
+		if (env_vars_serial != 0 && env_vars_serial == p_other.env_vars_serial) {
+			return true;
+		}
 		if (env_vars.size() != p_other.env_vars.size()) {
 			return false;
 		}
@@ -230,6 +234,22 @@ public:
 	// Transitions and animations: advance to p_time (seconds since the view started). Marks the animated nodes dirty and
 	// writes animated values into r_result. Returns true while anything is still running.
 	bool animate(Dom &p_dom, StyleResult &r_result, double p_time);
+	// What animate() has done since the last reset, for tests and tools: elements ticked in place (only their animated fields written and
+	// compared) and on the whole-style path (the style copied, rebuilt and compared whole), and how many whole styles were built, copied and
+	// compared on the way. Counts only.
+	struct AnimationTickStats {
+		uint64_t ticks_in_place = 0;
+		uint64_t ticks_whole_style = 0;
+		uint64_t style_constructions = 0; // A ComputedStyle default-constructed.
+		uint64_t style_copies = 0; // A whole ComputedStyle assigned from another.
+		uint64_t style_diffs = 0; // css_diff_styles() calls.
+		uint64_t property_writes = 0; // Single longhands saved and reset in place.
+		uint64_t property_diffs = 0; // Single longhands compared in place.
+	};
+	AnimationTickStats get_animation_tick_stats() const;
+	void reset_animation_tick_stats();
+	// Off, every element takes the whole-style path (the behaviour before animating in place existed); tests compare the two.
+	void set_animate_in_place(bool p_enabled);
 	// Whether any element has a transition or animation in progress. A restyle whose displayed values do not change yet (a transition that
 	// has only just started) reports no change, so the view asks this to know it must keep ticking.
 	bool has_active_animations() const;
@@ -279,8 +299,30 @@ public:
 
 	// Frees the user-agent sheets every engine shares (the module's teardown).
 	static void release_shared_sheets();
+	// Drops what is kept about a sheet's rules (see add_style_rule()): the sheet is going away.
+	static void forget_sheet_expansions(const CssStyleSheetData *p_sheet);
+	static uint64_t get_shared_expansion_hits_for_test(); // rules whose expansion a view took from another's (tests)
+	uint32_t get_index_build_count_for_test() const; // how many times this engine built its rule index (tests)
+	// The index of the style sheets a page links, which every view of the same sheets reads (Impl::SharedIndex; tests): how many views
+	// took one another made, how many were made, this engine's (null: its own), and a switch that makes it register its sheets itself.
+	static uint64_t get_shared_index_hits_for_test();
+	static uint64_t get_shared_index_builds_for_test();
+	static uint32_t get_shared_index_count_for_test(); // the indexes the cache holds
+	const void *get_shared_index_for_test();
+	void set_author_index_shared_for_test(bool p_shared);
 	// The built-in sheet (or the quirks sheet) the engines share; tests read it.
 	static const CssStyleSheetData *get_user_agent_sheet_for_test(bool p_quirks);
+	// The user-agent snapshot (style/ua_snapshot.h; tests): whether the shared sheets and indexes came out of the embedded bytes,
+	// those bytes (empty when the build left them out as stale), the stamp they must carry, the text of a sheet, a snapshot made from
+	// a parse of the sheets now, and the shared index of a flag (a StyleEngine::Impl::UaIndex). A switch makes sheets made from here
+	// on be parsed; release_shared_sheets() first.
+	static bool user_agent_snapshot_loaded_for_test();
+	static Vector<uint8_t> get_user_agent_snapshot_for_test();
+	static Vector<uint8_t> get_user_agent_snapshot_stamp_for_test();
+	static String get_user_agent_source_for_test(bool p_quirks);
+	static Vector<uint8_t> build_user_agent_snapshot_for_test();
+	static const void *get_shared_user_agent_index_for_test(bool p_quirks);
+	static void set_user_agent_snapshot_disabled_for_test(bool p_disabled);
 	// The user-agent sheet is indexed once per process and flag (quirks or not) and every view reads that index beside its own, which
 	// holds the author's rules only. Tests: the index this view reads (null when the user-agent sheet is off or not shared, and the
 	// same pointer for every view that reads the same one), how many rules the view's own index holds, and a switch that makes this
@@ -290,7 +332,10 @@ public:
 	void set_user_agent_index_shared_for_test(bool p_shared);
 
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
-	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
+	// Returns false when nothing changed (the value is the one already written, a value that does not parse, or one taken back that was never set): nothing is marked.
+	bool set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
+	// The style attribute of a control's part that is one number (`flex-grow:0.25`), as that number is written.
+	void set_inline_number(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_number);
 	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;
 
 	// Computed value serialised as getComputedStyle() would (for the parity harness and the editor).
@@ -328,6 +373,22 @@ public:
 	};
 	void set_style_sharing_enabled(bool p_enabled);
 	bool is_style_sharing_enabled() const;
+	// Pooled styles (DESIGN.md "Pooled styles"; never changes a result): elements the sharing above finds equal are on one slot of the
+	// result's pool. Off, every element has a slot of its own and the sharing table keeps a copy per style, as before. The tests compare.
+	void set_style_pooling_enabled(bool p_enabled);
+	bool is_style_pooling_enabled() const;
+	// Counting, not timing (task 400 part B): the ComputedStyle instances this engine and `p_result` hold now. `result_slots` are the
+	// ones in the result's slot table, `table_copies` the copies the style sharing table keeps of a style to hand out, `animation_bases`
+	// the copies an animated element keeps of its cascade result. Each is sizeof(ComputedStyle) bytes.
+	struct StyleCounts {
+		int64_t result_slots = 0;
+		int64_t table_copies = 0;
+		int64_t animation_bases = 0;
+		int64_t styled_nodes = 0; // elements whose Node::style_index names a style
+		int64_t unique_styles = 0; // distinct style instances elements point at
+		int64_t total() const { return result_slots + table_copies + animation_bases; }
+	};
+	StyleCounts count_styles(const Dom &p_dom, const StyleResult &p_result) const;
 	// Whether anything styled so far was computed from the viewport's height (a vh unit, a media query on the height); once true it stays true.
 	bool is_viewport_height_dependent() const;
 	SharingStats get_sharing_stats() const;
@@ -360,6 +421,7 @@ public:
 	// How many element styles update() computed (or took from the share cache) since the engine was made: for tests that
 	// check an invalidation restyled only what it should.
 	uint64_t get_restyled_element_count() const;
+	uint64_t get_patched_element_count() const; // of them, the ones whose inline values were written into their style without a cascade
 	bool get_container_size(NodeId p_node, Vector2 &r_size) const; // False: not a container, or no size reported yet.
 
 	// Keyframes by name, for the animation code and the editor.

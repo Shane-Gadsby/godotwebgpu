@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="PacketPeerExtension" inherits="PacketPeer" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
+		Provides virtual methods that can be overridden to create custom [PacketPeer] implementations.
 	</brief_description>
 	<description>
+		This class extends [PacketPeer] by providing additional virtual methods that can be overridden. When these methods are overridden, they will be called instead of the internal methods of [PacketPeer].
+		Intended for use with GDExtension to create custom implementations of [PacketPeer].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -10,11 +13,13 @@
 		<method name="_get_available_packet_count" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Overridable version of [method PacketPeer.get_available_packet_count].
 			</description>
 		</method>
 		<method name="_get_max_packet_size" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Should return the maximum size of a packet, in bytes, that can be sent with [method _put_packet].
 			</description>
 		</method>
 		<method name="_get_packet" qualifiers="virtual">
@@ -22,6 +27,7 @@
 			<param index="0" name="r_buffer" type="const uint8_t **" />
 			<param index="1" name="r_buffer_size" type="int32_t*" />
 			<description>
+				Overridable version of [method PacketPeer.get_packet].
 			</description>
 		</method>
 		<method name="_put_packet" qualifiers="virtual">
@@ -29,6 +35,7 @@
 			<param index="0" name="buffer" type="const uint8_t*" />
 			<param index="1" name="buffer_size" type="int" />
 			<description>
+				Overridable version of [method PacketPeer.put_packet].
 			</description>
 		</method>
 	</methods>

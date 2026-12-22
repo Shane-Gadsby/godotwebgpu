@@ -277,7 +277,7 @@ Error GDScriptAnalyzer::check_native_member_name_conflict(const StringName &p_me
 		return ERR_PARSE_ERROR;
 	}
 
-	if (class_exists(p_member_name)) {
+	if (class_exists(p_member_name) && !ClassDB::is_class_project_overridable(p_member_name)) { // A class the fork added yields to the project's own names.
 		push_error(vformat(R"(The member "%s" shadows a native class.)", p_member_name), p_member_node);
 		return ERR_PARSE_ERROR;
 	}
@@ -399,7 +399,7 @@ Error GDScriptAnalyzer::resolve_class_inheritance(GDScriptParser::ClassNode *p_c
 		StringName class_name = p_class->identifier->name;
 		if (GDScriptParser::get_builtin_type(class_name) < Variant::VARIANT_MAX) {
 			push_error(vformat(R"(Class "%s" hides a built-in type.)", class_name), p_class->identifier);
-		} else if (class_exists(class_name)) {
+		} else if (class_exists(class_name) && !ClassDB::is_class_project_overridable(class_name)) { // A class the fork added yields to the project's own names.
 			push_error(vformat(R"(Class "%s" hides a native class.)", class_name), p_class->identifier);
 		} else if (ScriptServer::is_global_class(class_name) && (!GDScript::is_canonically_equal_paths(ScriptServer::get_global_class_path(class_name), parser->script_path) || p_class != parser->head)) {
 			push_error(vformat(R"(Class "%s" hides a global script class.)", class_name), p_class->identifier);
@@ -527,7 +527,7 @@ Error GDScriptAnalyzer::resolve_class_inheritance(GDScriptParser::ClassNode *p_c
 #endif // DEBUG_ENABLED
 
 				base = info_parser->get_parser()->head->self_type;
-			} else if (class_exists(name)) {
+			} else if (native_class_visible(name)) {
 				if (Engine::get_singleton()->has_singleton(name)) {
 					push_error(vformat(R"(Cannot inherit native class "%s" because it is an engine singleton.)", name), id);
 					return ERR_PARSE_ERROR;
@@ -811,7 +811,7 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_datatype(GDScriptParser::Type
 					result.set_container_element_type(1, value_type);
 				}
 			}
-		} else if (class_exists(first)) {
+		} else if (native_class_visible(first)) {
 			// Native engine classes.
 			result.kind = GDScriptParser::DataType::NATIVE;
 			result.builtin_type = Variant::OBJECT;
@@ -4637,7 +4637,7 @@ void GDScriptAnalyzer::reduce_identifier(GDScriptParser::IdentifierNode *p_ident
 		}
 	}
 
-	if (class_exists(name)) {
+	if (native_class_visible(name)) {
 		p_identifier->source = GDScriptParser::IdentifierNode::NATIVE_CLASS;
 		p_identifier->type_constraint = make_native_meta_type(name);
 		return;
@@ -4811,6 +4811,7 @@ void GDScriptAnalyzer::reduce_preload(GDScriptParser::PreloadNode *p_preload) {
 			p_preload->resolved_path = parser->script_path.get_base_dir().path_join(p_preload->resolved_path);
 		}
 		p_preload->resolved_path = p_preload->resolved_path.simplify_path();
+		parser->preloaded_paths.insert(p_preload->resolved_path);
 		if (!ResourceLoader::exists(p_preload->resolved_path)) {
 			Ref<FileAccess> file_check = FileAccess::create(FileAccess::ACCESS_RESOURCES);
 
@@ -5918,7 +5919,8 @@ GDScriptParser::DataType GDScriptAnalyzer::type_from_property(const PropertyInfo
 	result.builtin_type = p_property.type;
 	if (p_property.type == Variant::OBJECT) {
 		const StringName &class_name = p_property.class_name.is_empty() ? Object::get_class_static() : p_property.class_name;
-		if (ScriptServer::is_global_class(class_name)) {
+		// A property or method of an engine class names the engine's class even where the project's own global class hides it from scripts.
+		if (ScriptServer::is_global_class(class_name) && !(ClassDB::is_class_project_overridable(class_name) && class_exists(class_name))) {
 			result = type_from_metatype(make_global_class_meta_type(class_name, p_source));
 		} else if (class_exists(class_name)) {
 			result.kind = GDScriptParser::DataType::NATIVE;
@@ -6202,7 +6204,7 @@ void GDScriptAnalyzer::is_shadowing(GDScriptParser::IdentifierNode *p_identifier
 		if (Variant::has_utility_function(name)) {
 			parser->push_warning(p_identifier, GDScriptWarning::SHADOWED_GLOBAL_IDENTIFIER, p_context, name, "built-in function");
 			return;
-		} else if (class_exists(name)) {
+		} else if (native_class_visible(name)) {
 			parser->push_warning(p_identifier, GDScriptWarning::SHADOWED_GLOBAL_IDENTIFIER, p_context, name, "native class");
 			return;
 		} else if (ScriptServer::is_global_class(name)) {
@@ -6688,6 +6690,10 @@ void GDScriptAnalyzer::resolve_pending_lambda_bodies() {
 
 bool GDScriptAnalyzer::class_exists(const StringName &p_class) {
 	return ClassDB::class_exists(p_class) && ClassDB::is_class_exposed(p_class);
+}
+
+bool GDScriptAnalyzer::native_class_visible(const StringName &p_class) {
+	return class_exists(p_class) && !ScriptServer::is_native_class_hidden(p_class);
 }
 
 Error GDScriptAnalyzer::resolve_inheritance() {

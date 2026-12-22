@@ -106,6 +106,7 @@ struct IncPage {
 	bool relaid_out = false;
 	int incremental_count = 0;
 	int update_count = 0;
+	int moved_scrolls = 0; // boxes whose scroll range followed a transform
 	double t_style = 0; // microseconds of the last update()
 	double t_layout = 0;
 	double t_inline = 0; // microseconds the frame spent in set_inline_property (set by the benchmark frames)
@@ -138,6 +139,7 @@ struct IncPage {
 	void update(bool p_full = false) {
 		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 		engine.update(dom, result, p_full);
+		tree.sync_styles(dom, result); // (HtmlView::_update does too: the boxes of an element whose style moved to another slot)
 		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
 		uint8_t flags = 0;
 		for (uint32_t i = 0; i < dom.size(); i++) {
@@ -156,7 +158,13 @@ struct IncPage {
 			incremental_count += layout_was_incremental ? 1 : 0;
 			tree.boxes[0].scroll_offset = doc_scroll;
 			layout.apply_sticky_offsets(dom, result, tree);
+		} else if (!dom.get_moved_nodes().is_empty()) {
+			LocalVector<BoxId> scrolls;
+			(void)layout.refresh_moved_overflow(dom, result, viewport, tree, scrolls);
+			layout.apply_sticky_offsets(dom, result, tree);
+			moved_scrolls += scrolls.size();
 		}
+		dom.clear_moved_nodes();
 		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
 		t_style = double(t1 - t0);
 		t_layout = double(t2 - t1);
@@ -605,8 +613,8 @@ static int soak_factor() {
 	return v.is_empty() ? 1 : MAX(1, v.to_int());
 }
 
-static RandomStats run_random(const char *p_name, const String &p_html, uint32_t p_seed, int p_edits, bool p_risky) {
-	IncPage page(p_html, "");
+static RandomStats run_random(const char *p_name, const String &p_html, uint32_t p_seed, int p_edits, bool p_risky, const char *p_css = "") {
+	IncPage page(p_html, p_css);
 	RandomPCG rng(p_seed);
 	int laid_out = 0;
 	const int edits = p_edits * soak_factor();
@@ -963,6 +971,140 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a fixed-size grid item is laid out alone"
 	run_random("fixed-size grid items", slot_grid_html("width:48px;height:48px", 24), 777, 120, false);
 }
 
+// Tuckr's inventory bar (task 563): a count in the corner of its slot is `position: absolute; right: 0; bottom: -1px` with the left
+// and the width auto, a width from its content. Its text changing is nobody's business but its own: the flex row and the grid around
+// it are not laid out again.
+static String corner_count_html(int p_slots) {
+	String rows[2];
+	for (int r = 0; r < 2; r++) {
+		for (int i = 0; i < p_slots; i++) {
+			rows[r] += vformat("<div class='cs'><div class='ci'></div><span class='cc' id='c%d'>%d</span></div>", r * p_slots + i, i);
+		}
+	}
+	return "<div id='bar' style='box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) 3px minmax(0,1fr);width:600px;height:69px;margin:11px auto 0;padding:11px 11px 0'>"
+		   "<div class='cr'>" +
+			rows[0] + "</div><div style='margin:4px 0 8px;background:#444'></div><div class='cr'>" + rows[1] + "</div></div><p id='after'>after the bar</p>";
+}
+
+static const char *CORNER_CSS = ".cr { display: flex; align-items: center; padding: 0 8px; } .cs { position: relative; flex: 0 1 40px; min-width: 0; height: 40px; } .ci { position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; } .cc { position: absolute; right: 0; bottom: -1px; font-size: 18px; line-height: 1; }";
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a count in the corner of a slot is laid out alone, whatever width its text takes") {
+	IncPage page(corner_count_html(6), CORNER_CSS);
+	CHECK(page.diff_from_scratch().is_empty());
+	const char *texts[] = { "7", "1234", "", "99", "100000", "5" };
+	const uint32_t regions = page.tree.positioned_regions;
+	const uint32_t fulls = page.tree.incremental_layouts;
+	for (int i = 0; i < 12; i++) {
+		Fixture::Edit e = { i % 2 ? "c2" : "c9", "t", texts[i % 6] };
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after text %d: %s", i, diff));
+	}
+	CHECK_MESSAGE(page.tree.incremental_layouts - fulls == 12, "every edit takes the incremental path");
+	CHECK_MESSAGE(page.tree.positioned_regions - regions >= 11, vformat("only %d of 12 edits laid the count out alone", (int)(page.tree.positioned_regions - regions)));
+	// What the count is given in its own style still gives what a full layout gives: a width, a margin, a left edge, a wide font.
+	const char *styles[] = { "width: 30px", "margin-right: 7px", "left: 2px; right: auto", "font-size: 40px", "right: 5px; bottom: 3px", "padding: 2px 5px; border: 1px solid", "" };
+	for (int i = 0; i < 7; i++) {
+		Fixture::Edit e = { "c3", "s", styles[i] };
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after style %d: %s", i, diff));
+	}
+	// A slot that is moved (the row is told another padding) takes its count with it.
+	apply_edit(page, Fixture::Edit{ "bar", "s", "box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) 3px minmax(0,1fr);width:600px;height:69px;margin:11px auto 0;padding:11px 31px 0" });
+	CHECK(page.diff_from_scratch().is_empty());
+	apply_edit(page, Fixture::Edit{ "c5", "t", "123456789" });
+	CHECK(page.diff_from_scratch().is_empty());
+	run_random("counts in the corner of slots", corner_count_html(6), 563, 150, false, CORNER_CSS);
+	run_random("counts in the corner of slots, risky edits", corner_count_html(4), 5630, 100, true, CORNER_CSS);
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] the item that fills a fixed-size row is laid out alone, as a slider's track") {
+	const char *CSS = ".in { display: flex; width: 300px; height: 24px; align-items: center } .tr { display: flex; flex: 1 1 auto; min-width: 0; height: 8px; margin: 0 1px; border: 1px solid #333 }"
+					  " .p { flex: 1 1 0%; min-width: 0; height: 100% } .th { flex: none; width: 16px; height: 16px; margin: -5px -2px 0 -1px }";
+	struct Case {
+		const char *what;
+		const char *in; // the container's style
+		const char *track; // its item's
+		const char *after; // what follows the item in the container
+		bool alone;
+	} cases[] = {
+		{ "fills", "", "", "", true },
+		{ "in a fixed-size grid item", "grid-area: 1 / 1", "", "", true },
+		{ "a container as wide as its content", "width:max-content", "", "", false },
+		{ "a container as high as its content", "height:auto", "", "", false },
+		{ "a minimum that reads the content", "", "min-width:auto", "", false },
+		{ "a maximum", "", "max-width:max-content", "", false },
+		{ "as high as its content", "", "height:auto", "", false },
+		{ "does not grow", "", "flex-grow:0", "", false },
+		{ "grows by a part", "", "flex-grow:0.5", "", false },
+		{ "does not shrink", "", "flex-shrink:0", "", false },
+		{ "a second item", "", "", "<i>second</i>", false },
+		{ "a column", "flex-direction:column", "", "", false },
+	};
+	for (const Case &c : cases) {
+		const bool grid = String(c.in).contains("grid-area");
+		const String html = vformat("<div id=\"top\" style=\"%s\"><p id=\"above\">above</p><div class=\"in\" id=\"in\" style=\"%s\"><div class=\"tr\" id=\"tr\" style=\"%s\"><div class=\"p\" id=\"a\">a</div><div class=\"th\"></div><div class=\"p\" id=\"b\">b</div></div>%s</div></div>", grid ? "display:grid" : "", c.in, c.track, c.after);
+		IncPage page(html, CSS);
+		CHECK(page.diff_from_scratch().is_empty());
+		const BoxId track = page.tree.node_to_box.find(page.id("tr"))->value;
+		const char *styles[] = { "flex-grow:0.2", "flex-grow:0.9", "flex-grow:0", "flex-grow:0.5;width:700px;flex-basis:auto" };
+		for (int i = 0; i < 8; i++) {
+			Fixture::Edit e = { i % 2 ? "a" : "b", "s", styles[(i * 3 + i / 4) % 4] };
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, edit %d: %s", c.what, i, diff));
+			const bool alone = page.tree.last_layout_regional && page.tree.last_regions.size() == 1 && page.tree.last_regions[0] == track;
+			CHECK_MESSAGE(alone == c.alone, vformat("%s, edit %d", c.what, i));
+		}
+		for (const char *text : { "1234567890 1234567890 1234567890 1234567890 1234567890", "x" }) {
+			Fixture::Edit e = { "a", "t", text };
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, text: %s", c.what, diff));
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] the box of an empty element is made new in place when its style changes") {
+	const char *CSS = ".w { width: 300px } .f { height: 10px; background: #333; border: 1px solid #000 } .pb::before { content: 'x' } .pa::after { content: ''; display: block; height: 7px }";
+	struct Case {
+		const char *what;
+		const char *owner;
+		const char *element; // has id="e"
+		bool renewed;
+	} cases[] = {
+		{ "a bar's fill", "", "<div class=\"f\" id=\"e\"></div>", true },
+		{ "a flex item", "display:flex", "<div class=\"f\" id=\"e\"></div>", true },
+		{ "a grid item", "display:grid", "<div class=\"f\" id=\"e\"></div>", true },
+		{ "a relative box", "", "<div class=\"f\" id=\"e\" style=\"position:relative;top:2px\"></div>", true },
+		{ "text inside", "", "<div class=\"f\" id=\"e\">t</div>", false },
+		{ "a child", "", "<div class=\"f\" id=\"e\"><p></p></div>", false },
+		{ "white space inside", "", "<div class=\"f\" id=\"e\"> </div>", false },
+		{ "::before", "", "<div class=\"f pb\" id=\"e\"></div>", false },
+		{ "::after", "", "<div class=\"f pa\" id=\"e\"></div>", false },
+		{ "a button", "", "<button class=\"f\" id=\"e\" style=\"display:block\"></button>", false },
+		{ "a picture", "", "<img class=\"f\" id=\"e\" style=\"display:block\">", false },
+		{ "a field", "", "<input class=\"f\" id=\"e\" style=\"display:block\">", false },
+	};
+	// What each edit sets; the ones from `first_other` on make another kind of box, which is never made new in place.
+	const char *styles[] = { "width:10%", "width:70%", "margin:5px 3px;width:40px", "flex-grow:2;min-width:20px", "overflow:hidden;height:30px", "height:4px", "display:flex;width:50px", "display:none", "width:33px", "position:absolute;width:20px;left:9px", "width:21px", "float:right;width:30px", "width:22px" };
+	for (const Case &c : cases) {
+		IncPage page(vformat("<p>above</p><div class=\"w\" style=\"%s\"><p>one</p>%s<p>two</p></div><p>below</p>", c.owner, c.element), CSS);
+		CHECK(page.diff_from_scratch().is_empty());
+		for (int i = 0; i < (int)std::size(styles); i++) {
+			const uint32_t before = page.tree.renewed_boxes;
+			Fixture::Edit e = { "e", "s", styles[i] };
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, %s: %s", c.what, styles[i], diff));
+			if (i < 6) {
+				CHECK_MESSAGE((page.tree.renewed_boxes - before == 1) == c.renewed, vformat("%s, %s", c.what, styles[i]));
+			}
+		}
+	}
+}
+
 TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region, and the layout stays right") {
 	// No fixed size: the item's size is the content's, so a change inside it moves the grid (never confined).
 	IncPage page(slot_grid_html("", 24), SLOT_CSS);
@@ -995,6 +1137,155 @@ static String tooltip_grid_html(const char *p_cell_css, int p_cells) {
 
 static const char *TIP_CSS = ".cell { width: 60px; height: 40px; padding: 6px; border: 1px solid #333; } .tip { display: none; position: absolute; margin: -14px 0 0 50px; padding: 4px; width: 120px; border: 1px solid #fa0; }"
 							 " .tip b { display: block; } .tip span { display: block; font-size: 12px; } .shown { display: block; }";
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a transform that comes or goes lays nothing out, unless it contains a positioned box") {
+	IncPage page(slot_grid_html("width:48px;height:48px", 24) + "<div id='box'><div id='in' style='position:absolute;top:5px;left:5px'>in</div></div>", String(SLOT_CSS) + ".up { transform: translateY(400px); } .blur { filter: blur(2px); }");
+	const uint32_t regions = page.tree.region_layouts;
+	uint32_t patches = page.tree.transform_patches;
+	const char *classes[] = { "slot up", "slot", "slot blur", "slot" };
+	for (int i = 0; i < 4; i++) {
+		apply_edit(page, Fixture::Edit{ "s21", "c", classes[i] });
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after class '%s': %s", classes[i], diff));
+		CHECK(page.tree.transform_patches - patches == 1);
+		patches = page.tree.transform_patches;
+	}
+	CHECK(page.tree.region_layouts == regions);
+	// With an absolute box inside, it is placed by the one that has the transform now.
+	for (const char *cls : { "up", "", "blur", "" }) {
+		apply_edit(page, Fixture::Edit{ "box", "c", cls });
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("with a positioned box inside, after class '%s': %s", cls, diff));
+	}
+	CHECK(page.tree.transform_patches == patches);
+	// Together with another change of the same element.
+	apply_edit(page, Fixture::Edit{ "s21", "s", "width:30px;height:48px;transform:scale(2)" });
+	CHECK(page.diff_from_scratch().is_empty());
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] the scroll range follows a change from one transform to another, with no layout") {
+	// A box at the bottom of the page, one in a scroller, one inside two boxes that do not move, and a sticky box beside them.
+	IncPage page("<div style='position:sticky;top:0;height:20px'>top</div><div id='port' style='overflow:auto;width:200px;height:100px'><div id='in' style='width:50px;height:50px;transform:translateX(0)'>in</div></div>"
+				 "<div><div id='wrap'><div id='low' style='width:80px;height:900px;transform:translateY(0)'>low</div></div></div>",
+			"");
+	const uint32_t layouts = page.tree.incremental_layouts + page.tree.full_layouts;
+	struct Case {
+		const char *id, *style;
+	};
+	const Case cases[] = {
+		{ "low", "width:80px;height:900px;transform:translateY(400px)" },
+		{ "low", "width:80px;height:900px;transform:translateY(40px) scale(1.5)" },
+		{ "in", "width:50px;height:50px;transform:translateX(500px)" },
+		{ "in", "width:50px;height:50px;transform:translateX(10px)" },
+		{ "in", "width:50px;height:50px;transform:translateX(10px);transform-origin:0 200px;rotate:45deg" },
+		{ "low", "width:80px;height:900px;transform:translateY(0)" },
+	};
+	for (const Case &c : cases) {
+		const Vector2 document_size = page.tree.document_scroll_size;
+		const int scrolls = page.moved_scrolls;
+		apply_edit(page, Fixture::Edit{ c.id, "s", c.style });
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("#%s with '%s': %s", c.id, c.style, diff));
+		CHECK(page.moved_scrolls > scrolls);
+		CHECK((page.tree.document_scroll_size != document_size) == (String(c.id) == "low"));
+	}
+	CHECK(page.tree.incremental_layouts + page.tree.full_layouts == layouts);
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] the scroll range follows an animated transform when the animation ends") {
+	IncPage page("<div id='low' style='width:80px;height:900px;transform:translateY(0)'>low</div>", "#low { transition: transform 1s linear; }");
+	const float before = page.tree.document_scroll_size.y;
+	page.engine.animate(page.dom, page.result, 0.0);
+	apply_edit(page, Fixture::Edit{ "low", "s", "width:80px;height:900px;transform:translateY(400px)" });
+	for (double t : { 0.25, 0.5, 0.75 }) {
+		page.engine.animate(page.dom, page.result, t);
+		page.update();
+		CHECK(page.tree.document_scroll_size.y == before);
+	}
+	page.engine.animate(page.dom, page.result, 1.5);
+	page.update();
+	CHECK(page.tree.document_scroll_size.y > before + 350.0f);
+	CHECK(page.diff_from_scratch().is_empty());
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] with a popover open or an anchored box on the page, a slot is still laid out alone") {
+	const String grid = slot_grid_html("width:48px;height:48px", 24);
+	struct Case {
+		const char *name;
+		const char *extra; // after the grid
+		bool in_top_layer; // #pop
+		const char *implicit; // the anchor of #pop
+	};
+	const Case cases[] = {
+		{ "an open popover", "<div id='pop' style='position:fixed;left:30px;top:30px;width:100px'>popover <b id='inpop'>1</b></div>", true, nullptr },
+		{ "a tooltip on a slot", "<div id='pop' style='position:fixed;position-area:bottom;'>tip <b id='inpop'>1</b></div>", true, "s9" },
+		{ "a box at a named anchor", "<div id='pop' style='position:absolute;position-anchor:--a;position-area:right'>here <b id='inpop'>1</b></div>", false, nullptr },
+	};
+	for (const Case &c : cases) {
+		IncPage page(grid + c.extra, SLOT_CSS);
+		apply_edit(page, Fixture::Edit{ "s3", "s", "width:48px;height:48px;anchor-name:--a" });
+		if (c.in_top_layer) {
+			page.dom.top_layer_add(page.id("pop"));
+		}
+		if (c.implicit) {
+			page.dom.set_implicit_anchor(page.id("pop"), page.id(c.implicit));
+		}
+		page.update(true);
+		REQUIRE_MESSAGE(page.diff_from_scratch().is_empty(), c.name);
+		const uint32_t before = page.tree.region_layouts;
+		const char *texts[] = { "7", "1234567890 a long count that wraps and overflows the slot", "", "99" };
+		for (int i = 0; i < 12; i++) {
+			apply_edit(page, Fixture::Edit{ i % 2 ? "n8" : "n14", "t", texts[i % 4] });
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, after text %d: %s", c.name, i, diff));
+		}
+		CHECK_MESSAGE(page.tree.region_layouts - before >= 11, vformat("%s: only %d of 12 edits were laid out as a region of their own", c.name, (int)(page.tree.region_layouts - before)));
+		// What does reach it: its own content, its anchor, a new anchor of the same name, and the page's flow above the anchor.
+		const Fixture::Edit reaching[] = {
+			{ "inpop", "t", "a much longer text than before" },
+			{ "s9", "s", "width:48px;height:20px;margin-left:10px" },
+			{ "s3", "s", "width:48px;height:30px;anchor-name:--a" },
+			{ "n3", "t", "in the anchor" },
+			{ "n17", "s", "anchor-name:--a" },
+			{ "n17", "s", "" },
+			{ "grid", "s", "display:grid;grid-template-columns:repeat(6,60px);margin:40px" },
+			{ "pop", "s", "display:none" },
+			{ "n8", "t", "x" },
+		};
+		for (const Fixture::Edit &e : reaching) {
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, after an edit of %s: %s", c.name, e.id, diff));
+		}
+		if (c.in_top_layer) {
+			page.dom.top_layer_remove(page.id("pop"));
+			apply_edit(page, Fixture::Edit{ "n8", "t", "closed" });
+			CHECK(page.diff_from_scratch().is_empty());
+		}
+		RandomPCG rng(99);
+		for (int i = 0; i < 80 * soak_factor(); i++) {
+			const String what = random_edit(page, rng, false);
+			page.update();
+			const String diff = page.diff_from_scratch();
+			REQUIRE_MESSAGE(diff.is_empty(), vformat("%s, random edit %d (%s): %s", c.name, i, what, diff));
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] an anchored box inside a slot follows an edit of the slot") {
+	const String tip = "<div id='pop' style='position:absolute;position-anchor:--n;position-area:bottom right;width:30px'>tip</div></div>";
+	for (const char *slot_css : { "width:48px;height:48px;position:relative", "width:48px;height:48px" }) {
+		String html = slot_grid_html(slot_css, 12);
+		html = html.replace("<span class='ct' id='n8'>9</span></div>", "<span class='ct' id='n8' style='anchor-name:--n'>9</span>" + tip);
+		REQUIRE(html.contains("id='pop'"));
+		IncPage page(html, SLOT_CSS);
+		for (const char *text : { "1234567890", "7", "a long count that wraps", "" }) {
+			apply_edit(page, Fixture::Edit{ "n8", "t", text });
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), slot_css, ", ", text, ": ", diff);
+		}
+	}
+}
 
 TEST_CASE("[HtmlUI][Perf][Incremental] a tooltip shown inside a fixed-size grid item is laid out with the item alone") {
 	IncPage page(tooltip_grid_html("", 24), TIP_CSS);
@@ -1326,8 +1617,15 @@ struct BoxPaintSnap {
 	bool top_layer = false;
 	uint64_t frags_hash = 0;
 
+	// An element whose style moved to another slot of the style pool (task 400 part B) has another address, with a style that may
+	// differ in what only paints: layout damage is about what layout reads. (The slot the snapshot saw is parked, not freed, until
+	// the frame ends.)
+	static bool same_style(const ComputedStyle *p_a, const ComputedStyle *p_b) {
+		return p_a == p_b || (p_a && p_b && (css_diff_styles(*p_a, *p_b) & STYLE_DIFF_LAYOUT) == 0);
+	}
+
 	bool operator==(const BoxPaintSnap &p_o) const {
-		return live == p_o.live && node == p_o.node && type == p_o.type && parent == p_o.parent && first_child == p_o.first_child && next_sibling == p_o.next_sibling && style == p_o.style && border_rect == p_o.border_rect && border.top == p_o.border.top && border.right == p_o.border.right && border.bottom == p_o.border.bottom && border.left == p_o.border.left && padding.top == p_o.padding.top && padding.right == p_o.padding.right && padding.bottom == p_o.padding.bottom && padding.left == p_o.padding.left && scrollbar.top == p_o.scrollbar.top && scrollbar.right == p_o.scrollbar.right && scrollbar.bottom == p_o.scrollbar.bottom && scrollbar.left == p_o.scrollbar.left && scroll_size == p_o.scroll_size && scroll_min == p_o.scroll_min && sticky_shift == p_o.sticky_shift && contents_skipped == p_o.contents_skipped && position_hidden == p_o.position_hidden && top_layer == p_o.top_layer && frags_hash == p_o.frags_hash;
+		return live == p_o.live && node == p_o.node && type == p_o.type && parent == p_o.parent && first_child == p_o.first_child && next_sibling == p_o.next_sibling && same_style(style, p_o.style) && border_rect == p_o.border_rect && border.top == p_o.border.top && border.right == p_o.border.right && border.bottom == p_o.border.bottom && border.left == p_o.border.left && padding.top == p_o.padding.top && padding.right == p_o.padding.right && padding.bottom == p_o.padding.bottom && padding.left == p_o.padding.left && scrollbar.top == p_o.scrollbar.top && scrollbar.right == p_o.scrollbar.right && scrollbar.bottom == p_o.scrollbar.bottom && scrollbar.left == p_o.scrollbar.left && scroll_size == p_o.scroll_size && scroll_min == p_o.scroll_min && sticky_shift == p_o.sticky_shift && contents_skipped == p_o.contents_skipped && position_hidden == p_o.position_hidden && top_layer == p_o.top_layer && frags_hash == p_o.frags_hash;
 	}
 };
 
@@ -1501,6 +1799,23 @@ static String verify_damage_covers_changes(const LayoutTree &p_tree, const Local
 		}
 	}
 	return String();
+}
+
+TEST_CASE("[HtmlUI][Perf][Damage] an anchored box that follows a scroll is drawn again") {
+	IncPage page("<div id='sc' style='width:200px;height:100px;overflow:auto'><div style='height:60px'></div><div id='a' style='width:50px;height:20px;anchor-name:--a'></div><div style='height:400px'></div></div>"
+				 "<div id='pop' style='position:absolute;position-anchor:--a;position-area:right'>here <b>1</b></div>",
+			"");
+	const BoxId scroller = page.tree.node_to_box[page.id("sc")];
+	const BoxId pop = page.tree.node_to_box[page.id("pop")];
+	const Vector2 before_at = page.tree.boxes[pop].border_rect.position;
+	const LocalVector<BoxPaintSnap> before = snapshot_boxes(page.tree);
+	page.tree.damage.clear();
+	page.tree.boxes[scroller].scroll_offset = Vector2(0, 35);
+	page.layout.apply_sticky_offsets(page.dom, page.result, page.tree);
+	CHECK(page.tree.boxes[pop].border_rect.position != before_at);
+	CHECK_FALSE(page.tree.damage.full);
+	const String err = verify_damage_covers_changes(page.tree, before, page.tree.document_scroll_size, page.tree.boxes[0].scroll_min);
+	CHECK_MESSAGE(err.is_empty(), err);
 }
 
 TEST_CASE("[HtmlUI][Perf][Damage] layout damage covers every mutated box and stays small on local edits") {

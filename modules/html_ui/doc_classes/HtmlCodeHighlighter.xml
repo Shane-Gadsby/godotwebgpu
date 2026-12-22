@@ -4,6 +4,7 @@
 		The syntax highlighter of .html, .htm and .css files in the script editor and the HTML UI screen's Source view.
 	</brief_description>
 	<description>
+		Colors [code].html[/code], [code].htm[/code], and [code].css[/code] text with the colors of the [code]text_editor/theme/highlighting/html/*[/code] editor settings. It is registered with the script editor and is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>

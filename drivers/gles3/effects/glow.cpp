@@ -166,7 +166,7 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 	glDisable(GL_BLEND);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	glUseProgram(0);
+	ShaderGLES3::use_program(0);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }

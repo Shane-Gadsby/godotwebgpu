@@ -1322,18 +1322,10 @@ bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit
 	if (t.boxes.size() < 2) {
 		return false;
 	}
-	LocalVector<BoxId> candidates;
-	const BoxId under = p_view._hit_box(p_point);
-	for (BoxId b = under; b != INVALID_BOX && b < t.boxes.size() && b != 0; b = t.boxes[b].parent) {
-		if (t.boxes[b].style && t.boxes[b].style->is_scroll_container()) {
-			candidates.push_back(b);
-		}
-	}
-	candidates.push_back(0);
-	for (BoxId id : candidates) {
+	const auto test = [&](BoxId id) {
 		ViewScrollbars::Geometry g;
 		if (!p_view.scrollbar_support.geometry(id, g)) {
-			continue;
+			return false;
 		}
 		const Vector2 local = id == 0 ? p_point : p_point + p_view._scroll_of_ancestors(id);
 		for (int i = 0; i < 2; i++) {
@@ -1375,8 +1367,15 @@ bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit
 			r_hit.part = PART_BAR;
 			return true;
 		}
+		return false;
+	};
+	// The scroll containers around the point, the innermost first, then the document.
+	for (BoxId b = p_view._hit_box(p_point); b != INVALID_BOX && b < t.boxes.size() && b != 0; b = t.boxes[b].parent) {
+		if (t.boxes[b].style && t.boxes[b].style->is_scroll_container() && test(b)) {
+			return true;
+		}
 	}
-	return false;
+	return test(0);
 }
 
 void ScrollController::_set_hover(HtmlView &p_view, const BarHit &p_hit) {
@@ -1605,7 +1604,7 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 	}
 	for (NodeId scope = p_from; scope != INVALID_NODE && dom.is_alive(scope) && dom.get(scope).type == NODE_ELEMENT; scope = dom.get(scope).parent) {
 		const ComputedStyle *ss = view->_style_of(scope);
-		if (!ss || ss->timeline_scope.is_empty() || !(ss->timeline_scope.has(p_name) || ss->timeline_scope.has(StringName("all")))) {
+		if (!ss || ss->timeline_scope.is_empty() || !(ss->timeline_scope.has(p_name) || ss->timeline_scope.has(SNAME("all")))) {
 			continue;
 		}
 		for (NodeId d = dom.next_in_tree_order(scope, scope); d != INVALID_NODE && !UpdateBudget::exceeded(); d = dom.next_in_tree_order(d, scope)) {

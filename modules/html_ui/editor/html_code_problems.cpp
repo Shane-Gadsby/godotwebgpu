@@ -798,14 +798,23 @@ void HtmlCodeProblems::_update_gutter() {
 			worst.write[line] = e.problem.severity;
 		}
 	}
+	Ref<Texture2D> textures[4];
+	for (int i = 0; i < 4; i++) {
+		textures[i] = edit->get_theme_icon(StringName(icons[i]), EditorStringName(EditorIcons));
+	}
+	// This runs after every check, so while someone types: only the lines that show something else than they did are touched.
 	bool any = false;
 	for (int l = 0; l < worst.size(); l++) {
+		const Ref<Texture2D> icon = worst[l] >= 0 ? textures[worst[l]] : Ref<Texture2D>();
+		any = any || worst[l] >= 0;
+		if (edit->get_line_gutter_icon(l, gutter) != icon) {
+			edit->set_line_gutter_icon(l, gutter, icon);
+		}
 		if (worst[l] >= 0) {
-			any = true;
-			edit->set_line_gutter_icon(l, gutter, edit->get_theme_icon(StringName(icons[worst[l]]), EditorStringName(EditorIcons)));
-			edit->set_line_gutter_item_color(l, gutter, worst[l] == SEVERITY_ERROR || worst[l] == SEVERITY_WARNING ? Color(1, 1, 1) : Color(1, 1, 1, 0.6));
-		} else {
-			edit->set_line_gutter_icon(l, gutter, Ref<Texture2D>());
+			const Color color = worst[l] == SEVERITY_ERROR || worst[l] == SEVERITY_WARNING ? Color(1, 1, 1) : Color(1, 1, 1, 0.6);
+			if (edit->get_line_gutter_item_color(l, gutter) != color) {
+				edit->set_line_gutter_item_color(l, gutter, color);
+			}
 		}
 	}
 	edit->set_gutter_draw(gutter, any);

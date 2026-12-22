@@ -421,6 +421,7 @@
 /modules/tilemap/doc_classes/                 @godotengine/2d-nodes @godotengine/documentation
 /modules/tilemap/editor/                      @godotengine/2d-nodes @godotengine/editor
 /modules/tilemap/editor/**/SCsub              @godotengine/2d-nodes @godotengine/editor @godotengine/buildsystem
+/modules/tilemap/tests/                       @godotengine/2d-nodes @godotengine/tests
 /modules/zip/                                 @godotengine/core
 /modules/zip/**/*.py                          @godotengine/core @godotengine/buildsystem
 /modules/zip/**/SCsub                         @godotengine/core @godotengine/buildsystem
@@ -583,3 +584,5 @@
 # Braced GDScript (.gdb, this fork's own addition)
 
 /docs/braced_gdscript/                        @Shane-Gadsby
+/docs/agents/                                 @Shane-Gadsby
+/docs/agents/tests/                           @Shane-Gadsby @godotengine/tests @godotengine/buildsystem

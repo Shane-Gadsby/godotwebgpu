@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/config/project_settings.h"
+#include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
 #include "tests/test_macros.h"
@@ -453,6 +454,71 @@ TEST_CASE("[HtmlUI][Gestures] a long press on a draggable element picks it up, a
 	CHECK(view->is_dragging()); // the first finger's drag goes on
 	view->gui_input(touch(0, Vector2(100, 100), false));
 	CHECK_FALSE(view->is_dragging());
+	memdelete(view);
+}
+
+struct TapEmulation {
+	bool old;
+	TapEmulation(bool p_value) {
+		old = Input::get_singleton()->is_emulating_mouse_from_touch();
+		Input::get_singleton()->set_emulate_mouse_from_touch(p_value);
+	}
+	~TapEmulation() { Input::get_singleton()->set_emulate_mouse_from_touch(old); }
+};
+
+TEST_CASE("[SceneTree][HtmlUI][Gestures] a tap clicks without emulate_mouse_from_touch, once, and a moved or second finger does not") {
+	Seen seen;
+	HtmlView *view = make_view("<style>body{margin:0} #t{width:200px;height:100px}</style><button id='t'>t</button>", seen);
+	for (const char *type : { "mousedown", "mouseup", "click" }) {
+		view->get_element_by_id("t")->add_event_listener(type, callable_mp(&seen, &Seen::on).bind(String("t")));
+	}
+	auto tap = [&](const Vector2 &p_from, const Vector2 &p_to) {
+		view->gui_input(touch(0, p_from, true));
+		view->process_frame_for_test(0.05);
+		if (p_to != p_from) {
+			view->gui_input(touch_drag(0, p_to, p_to - p_from));
+		}
+		view->gui_input(touch(0, p_to, false));
+		view->process_frame_for_test(0.5); // no double tap between the cases
+	};
+	{
+		TapEmulation off(false);
+		tap(Vector2(50, 50), Vector2(50, 50));
+		CHECK(seen.joined() == "mousedown@t,mouseup@t,click@t");
+		CHECK(view->get_focused_element().is_valid());
+		CHECK(view->get_focused_element()->get_id() == "t");
+		seen.clear();
+		tap(Vector2(50, 50), Vector2(53, 52)); // within the touch slop
+		CHECK(seen.joined() == "mousedown@t,mouseup@t,click@t");
+		seen.clear();
+		tap(Vector2(50, 50), Vector2(120, 50)); // a swipe across it
+		CHECK(seen.joined() == "-godot-swipe@t");
+		// Two fingers are a pinch, not a tap.
+		view->gui_input(touch(0, Vector2(40, 50), true));
+		view->gui_input(touch(1, Vector2(90, 50), true));
+		view->gui_input(touch(1, Vector2(90, 50), false));
+		view->gui_input(touch(0, Vector2(40, 50), false));
+		CHECK(seen.joined().find("click") == -1);
+		seen.clear();
+		// Held into a long press: the long press, not a click.
+		view->gui_input(touch(0, Vector2(50, 50), true));
+		view->process_frame_for_test(0.8);
+		view->gui_input(touch(0, Vector2(50, 50), false));
+		CHECK(seen.joined().find("click") == -1);
+		view->process_frame_for_test(0.5);
+		seen.clear();
+	}
+	{
+		// Godot makes the mouse events itself then: the touch alone makes none, so there is no second click.
+		TapEmulation on(true);
+		tap(Vector2(50, 50), Vector2(50, 50));
+		CHECK(seen.joined() == "");
+		// A tap that turns the emulation off (the kit's toggle: Godot's mouse click comes before the finger lifts) clicks once.
+		view->gui_input(touch(0, Vector2(50, 50), true));
+		Input::get_singleton()->set_emulate_mouse_from_touch(false);
+		view->gui_input(touch(0, Vector2(50, 50), false));
+		CHECK(seen.joined() == "");
+	}
 	memdelete(view);
 }
 

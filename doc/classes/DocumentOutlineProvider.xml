@@ -4,6 +4,7 @@
 		What a text editor shows in the script editor's outline panel when its document has a structure (the HTML UI module's .html and .css files). Editor only, internal.
 	</brief_description>
 	<description>
+		A child node of a text editor that tells the script editor's outline panel what rows to show for the document, in place of the list of functions of a script. The panel asks it for the rows, follows the caret of the editor, and goes to the place of a row when it is picked. It exists so that the script editor does not need to know about the module that provides a structure, such as the HTML UI module for [code].html[/code] and [code].css[/code] files. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>

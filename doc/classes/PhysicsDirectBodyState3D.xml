@@ -252,6 +252,7 @@
 			The body's linear velocity in units per second.
 		</member>
 		<member name="principal_inertia_axes" type="Basis" setter="" getter="get_principal_inertia_axes">
+			The orientation of the body's principal axes of inertia, in global coordinates. These are the axes around which the body can rotate without wobbling.
 		</member>
 		<member name="sleeping" type="bool" setter="set_sleep_state" getter="is_sleeping">
 			If [code]true[/code], this body is currently sleeping (not active).

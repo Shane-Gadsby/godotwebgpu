@@ -56,6 +56,8 @@ jobs:
           - name: Template (target=template_release)
             cache-name: linux-template
             target: template_release
+            # Every release template is built with LTO (production=yes), as upstream's are.
+            scons-flags: production=yes
             bin: ./bin/godot.linuxbsd.template_release.x86_64
             artifact: true
 
@@ -93,7 +95,7 @@ jobs:
           - name: Template w/ Mono, release (target=template_release)
             cache-name: linux-template-mono
             target: template_release
-            scons-flags: module_mono_enabled=yes
+            scons-flags: module_mono_enabled=yes production=yes
             bin: ./bin/godot.linuxbsd.template_release.x86_64.mono
             artifact: true
 
@@ -108,6 +110,7 @@ jobs:
             cache-name: linux-template-minimal
             target: template_release
             scons-flags: >-
+              production=yes
               modules_enabled_by_default=no
               module_text_server_fb_enabled=no
               disable_3d=yes

@@ -98,12 +98,15 @@ struct PaintOp {
 	Rect2 src_rect; // PAINT_IMAGE: the texture region in px. PAINT_GRADIENT: the gradient box (one tile), view space.
 	uint8_t repeat_flags = 0; // PAINT_GRADIENT: bit 0 repeats the tile in x, bit 1 in y. Added by the view package.
 	int resource_index = -1; // PAINT_STYLEBOX: into DisplayList::styleboxes. PAINT_PUSH_LAYER: into DisplayList::materials, or -1 for a plain layer.
+	bool clip_uv = false; // PAINT_IMAGE: no sample is taken outside src_rect (an AtlasTexture's filter_clip)
 	bool nearest = false; // PAINT_IMAGE: sample with nearest filtering (image-rendering: pixelated | crisp-edges)
+	bool silhouette = false; // PAINT_IMAGE: draw the picture's alpha in `color` (rgb and alpha), the picture's own colours left out: one drop-shadow of an <img> (task 548)
 	int text_fragment = -1; // PAINT_TEXT: index into the box's text_fragments
 	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
 	Color stroke_color; // PAINT_TEXT
 	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
-	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke
+	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke; 3 only the glyphs, in `color`, moved by text_shift: one drop-shadow of a filtered text box (task 560)
+	Vector2 text_shift; // PAINT_TEXT with text_part 3: where the glyphs are moved to
 	int glyph_from = 0; // PAINT_TEXT with text_part 1: only the glyphs from this index of the shaped text (the stroke group of one glyph, or of a run of glyphs whose strokes do not touch)
 	int glyph_to = -1; // PAINT_TEXT with text_part 1: up to (not including) this glyph; -1 to the end, the ellipsis too
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
@@ -473,6 +476,12 @@ struct DisplayList {
 	bool chunks_valid = false;
 	bool structure_changed = false; // chunk hierarchy or order changed on the last build
 	LocalVector<BoxId> changed_chunks; // chunks rebuilt on the last build
+	// Childless chunks that took the place of another in the same parent on the last build, one after the other: not a change of structure.
+	struct SwappedChunk {
+		BoxId gone = INVALID_BOX;
+		BoxId came = INVALID_BOX;
+	};
+	LocalVector<SwappedChunk> swapped_chunks;
 	uint64_t next_chunk_version = 1;
 	uint64_t build_serial = 0; // incremented on every build_display_list() so CanvasPainter can skip unchanged lists in O(1)
 	uint32_t total_ops = 0;
@@ -527,6 +536,7 @@ struct DisplayList {
 		chunks_valid = false;
 		structure_changed = false;
 		changed_chunks.clear();
+		swapped_chunks.clear();
 		total_ops = 0;
 		chunks_total = 0;
 		chunks_using_time = 0;

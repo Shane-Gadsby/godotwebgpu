@@ -33,6 +33,7 @@
 #include "form_controls.h"
 
 #include "../layout/layout_frame.h"
+#include "../layout/paragraph_cache.h"
 #include "../paint/display_list_builder.h"
 #include "html_view.h"
 
@@ -53,10 +54,10 @@ namespace HtmlUI {
 namespace {
 
 bool is_list_box_select(const Dom &p_dom, NodeId p_select) {
-	if (p_dom.has_attribute(p_select, StringName("multiple"))) {
+	if (p_dom.has_attribute(p_select, SNAME("multiple"))) {
 		return true;
 	}
-	const String *s = p_dom.get_attribute(p_select, StringName("size"));
+	const String *s = p_dom.get_attribute(p_select, SNAME("size"));
 	return s && s->strip_edges().is_valid_int() && s->strip_edges().to_int() > 1;
 }
 
@@ -67,11 +68,11 @@ const Color SELECTION_DEFAULT_DARK = Color(11.0f / 255.0f, 63.0f / 255.0f, 169.0
 const float CARET_BLINK_HALF_PERIOD = 0.53f;
 
 struct Names {
-	StringName input{ "input" }, textarea{ "textarea" }, select{ "select" }, option{ "option" }, optgroup{ "optgroup" }, progress{ "progress" }, meter{ "meter" };
-	StringName button{ "button" }, form{ "form" }, label{ "label" };
-	StringName type{ "type" }, value{ "value" }, checked{ "checked" }, name{ "name" }, disabled{ "disabled" }, readonly{ "readonly" };
-	StringName min{ "min" }, max{ "max" }, step{ "step" }, maxlength{ "maxlength" }, placeholder{ "placeholder" }, selected{ "selected" };
-	StringName for_attr{ "for" }, wrap{ "wrap" }, label_attr{ "label" }, low{ "low" }, high{ "high" }, optimum{ "optimum" }, form_attr{ "form" };
+	AttrName input{ "input" }, textarea{ "textarea" }, select{ "select" }, option{ "option" }, optgroup{ "optgroup" }, progress{ "progress" }, meter{ "meter" };
+	AttrName button{ "button" }, form{ "form" }, label{ "label" };
+	AttrName type{ "type" }, value{ "value" }, checked{ "checked" }, name{ "name" }, disabled{ "disabled" }, readonly{ "readonly" };
+	AttrName min{ "min" }, max{ "max" }, step{ "step" }, maxlength{ "maxlength" }, placeholder{ "placeholder" }, selected{ "selected" };
+	AttrName for_attr{ "for" }, wrap{ "wrap" }, label_attr{ "label" }, low{ "low" }, high{ "high" }, optimum{ "optimum" }, form_attr{ "form" };
 };
 const Names &names() {
 	static Names n;
@@ -181,30 +182,6 @@ void pop_clip_op(Vector<PaintOp> &r_ops) {
 	r_ops.push_back(op);
 }
 
-// The OS clipboard through the DisplayServer; where the platform has none (headless), a process-wide stand-in so copy and
-// paste still work between fields.
-String &fallback_clipboard() {
-	static String text;
-	return text;
-}
-
-void clipboard_write(const String &p_text) {
-	DisplayServer *ds = DisplayServer::get_singleton();
-	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_CLIPBOARD)) {
-		ds->clipboard_set(p_text);
-	} else {
-		fallback_clipboard() = p_text;
-	}
-}
-
-String clipboard_read() {
-	DisplayServer *ds = DisplayServer::get_singleton();
-	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_CLIPBOARD)) {
-		return ds->clipboard_get();
-	}
-	return fallback_clipboard();
-}
-
 bool is_disabled(const Dom &p_dom, NodeId p_node) {
 	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, names().disabled);
 }
@@ -289,6 +266,30 @@ NodeId first_text_child(const Dom &p_dom, NodeId p_node, bool &r_only) {
 
 } // namespace
 
+// The OS clipboard through the DisplayServer; where the platform has none (headless), a process-wide stand-in so copy and
+// paste still work between fields.
+static String &fallback_clipboard() {
+	static String text;
+	return text;
+}
+
+void clipboard_write(const String &p_text) {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_CLIPBOARD)) {
+		ds->clipboard_set(p_text);
+	} else {
+		fallback_clipboard() = p_text;
+	}
+}
+
+String clipboard_read() {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_CLIPBOARD)) {
+		return ds->clipboard_get();
+	}
+	return fallback_clipboard();
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Classification
 
@@ -357,7 +358,7 @@ bool FormControls::is_labelable(const Dom &p_dom, NodeId p_node) {
 	if (tag == n.input) {
 		return attr_of(p_dom, p_node, n.type).strip_edges().to_lower() != "hidden";
 	}
-	return tag == n.button || tag == n.meter || tag == n.progress || tag == n.select || tag == n.textarea || tag == StringName("output");
+	return tag == n.button || tag == n.meter || tag == n.progress || tag == n.select || tag == n.textarea || tag == SNAME("output");
 }
 
 NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
@@ -533,9 +534,16 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 			const RangeParams p = range_params(dom, p_node);
 			const String s = p_value.strip_edges();
 			const double v = s.is_valid_float() ? s.to_float() : p.min + (p.max - p.min) / 2.0;
-			write_attr_quiet(p_view, dom, p_node, names().value, format_number(range_snap(p, v)));
-			_sync_range(p_view, p_node);
-			_touch(p_view, p_node);
+			const String nv = format_number(range_snap(p, v));
+			const String *have = dom.get_attribute(p_node, names().value);
+			if (have && *have == nv) {
+				break; // the value it has: no thumb to move, nothing to repaint or validate
+			}
+			write_attr_quiet(p_view, dom, p_node, names().value, nv);
+			parts_wanted = true; // The next update places the thumb. No value of a range is invalid.
+			dom.mark_dirty(p_node, DIRTY_PAINT);
+			p_view.queue_update();
+			p_view.a11y.mark_dirty();
 		} break;
 		case KIND_SELECT: {
 			LocalVector<NodeId> options;
@@ -1194,8 +1202,8 @@ void FormControls::_sync_range(HtmlView &p_view, NodeId p_node) {
 	const double mx = MAX(mn, number_attr(p_view.dom, p_node, names().max, 100.0));
 	const double v = range_value(p_view.dom, p_node);
 	const double t = mx > mn ? CLAMP((v - mn) / (mx - mn), 0.0, 1.0) : 0.0;
-	_set_part_style(p_view, ids[1], vformat("flex-grow:%s", String::num(t, 6)));
-	_set_part_style(p_view, ids[3], vformat("flex-grow:%s", String::num(1.0 - t, 6)));
+	_set_part_number(p_view, ids[1], "flex-grow", t);
+	_set_part_number(p_view, ids[3], "flex-grow", 1.0 - t);
 }
 
 // Along which way a slider's track runs: the track is the control's line, so in a vertical control it runs down the page, or up it in
@@ -1400,7 +1408,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 		return false;
 	}
 	// The resize corner of a textarea or a scrollable box: the drag starts on the part's host.
-	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == StringName("-godot-pe-resizer") && dom.get(p_node).parent != INVALID_NODE) {
+	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == SNAME("-godot-pe-resizer") && dom.get(p_node).parent != INVALID_NODE) {
 		return _start_resize(p_view, dom.get(p_node).parent, p_event->get_position());
 	}
 	// The control under the pointer (or the nearest ancestor that is one).
@@ -1420,17 +1428,17 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 		return false;
 	}
 	const Vector2 pos = p_event->get_position() + p_view._scroll_of_ancestors(it->value);
-	if (kind == KIND_TEXTAREA && p_hit != INVALID_NODE && dom.get(p_hit).internal && dom.get(p_hit).tag == StringName("-godot-pe-resizer")) {
+	if (kind == KIND_TEXTAREA && p_hit != INVALID_NODE && dom.get(p_hit).internal && dom.get(p_hit).tag == SNAME("-godot-pe-resizer")) {
 		return _start_resize(p_view, node, p_event->get_position());
 	}
 	switch_skip_click = INVALID_NODE;
-	if (kind == KIND_CHECKBOX && dom.has_attribute(node, StringName("switch"))) {
+	if (kind == KIND_CHECKBOX && dom.has_attribute(node, SNAME("switch"))) {
 		_switch_press(p_view, node, p_event->get_position());
 		return false; // the press still focuses, activates and clicks as a checkbox's does
 	}
 	if (kind == KIND_TEXT && p_hit != INVALID_NODE && dom.get(p_hit).internal) {
 		const StringName &pt = dom.get(p_hit).tag;
-		if (pt == StringName("-godot-pe-inner-spin-button")) {
+		if (pt == SNAME("-godot-pe-inner-spin-button")) {
 			return _spin_press(p_view, node, p_hit, pos);
 		}
 		const NodeId row = _dl_row_of(dom, p_hit);
@@ -1438,7 +1446,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 			_dl_choose(p_view, node, row);
 			return true;
 		}
-		if (pt == StringName("-godot-pe-calendar-picker-indicator")) {
+		if (pt == SNAME("-godot-pe-calendar-picker-indicator")) {
 			// The arrow of a field with suggestions: the list, all of it unless something typed narrows it; a second press closes it.
 			p_view.focus_node(node, true);
 			if (popup_node == node) {
@@ -1448,7 +1456,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 			}
 			return true;
 		}
-		if (pt == StringName("-godot-pe-search-cancel-button")) {
+		if (pt == SNAME("-godot-pe-search-cancel-button")) {
 			// The click clears the field (Blink's SearchFieldCancelButtonElement): on release, over the button, and the field keeps the focus.
 			p_view.focus_node(node, true);
 			cancel_node = node;
@@ -1473,7 +1481,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 			}
 			if (dom.get(p_hit).internal) {
 				for (NodeId o = p_hit; o != INVALID_NODE && o != node; o = dom.get(o).parent) {
-					if (dom.get(o).tag == StringName("-godot-pe-picker")) {
+					if (dom.get(o).tag == SNAME("-godot-pe-picker")) {
 						return true; // The picker's own padding or scroll bar.
 					}
 				}
@@ -2082,7 +2090,7 @@ int FormControls::_spin_half(HtmlView &p_view, NodeId p_part, const Vector2 &p_p
 void FormControls::hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
 	Dom &dom = p_view.dom;
 	NodeId part = INVALID_NODE;
-	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == StringName("-godot-pe-inner-spin-button")) {
+	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == SNAME("-godot-pe-inner-spin-button")) {
 		part = p_node;
 	}
 	static const StringName half_attr("data-godot-half");
@@ -2378,7 +2386,7 @@ void FormControls::_apply_ellipsis(Box &p_box, State &p_state, const ComputedSty
 	while (p_box.text_fragments.size() > p_state.lines.size()) {
 		const int last = p_box.text_fragments.size() - 1;
 		if (p_box.text_fragments[last].shaped.is_valid()) {
-			ts->free_rid(p_box.text_fragments.write[last].shaped);
+			HtmlUI::paragraph_cache_release(p_box.text_fragments[last].shaped);
 		}
 		p_box.text_fragments.remove_at(last);
 	}
@@ -2527,7 +2535,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 				continue;
 			}
 			const StringName &t = p_dom.get(c).tag;
-			if (t != StringName("-godot-pe-inner-spin-button") && t != StringName("-godot-pe-search-cancel-button") && t != StringName("-godot-pe-calendar-picker-indicator")) {
+			if (t != SNAME("-godot-pe-inner-spin-button") && t != SNAME("-godot-pe-search-cancel-button") && t != SNAME("-godot-pe-calendar-picker-indicator")) {
 				continue;
 			}
 			HashMap<NodeId, BoxId>::ConstIterator pit = p_tree.node_to_box.find(c);
@@ -2590,7 +2598,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		if (mine) {
 			for (int i = 0; i < box.text_fragments.size(); i++) {
 				if (box.text_fragments[i].shaped.is_valid()) {
-					ts->free_rid(box.text_fragments.write[i].shaped);
+					HtmlUI::paragraph_cache_release(box.text_fragments[i].shaped);
 				}
 			}
 			ts->free_rid(box.paragraph);
@@ -2716,12 +2724,12 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		if (ellipsize) {
 			st.scroll_x = 0.0f; // a field that lost the focus shows its start again
 		}
-		float caret_x = 0.0f;
-		if (editable && !st.lines.is_empty() && st.lines[0].rid.is_valid()) {
-			caret_x = (float)ts->shaped_text_get_carets(st.lines[0].rid, CLAMP(caret_disp, 0, st.shown.length())).l_caret.position.x;
-		}
 		const float max_scroll = MAX(0.0f, st.text_width + 1.0f - cw);
 		if (editable && focused && (st.want_scroll || geometry_changed)) {
+			float caret_x = 0.0f;
+			if (!st.lines.is_empty() && st.lines[0].rid.is_valid()) {
+				caret_x = (float)ts->shaped_text_get_carets(st.lines[0].rid, CLAMP(caret_disp, 0, st.shown.length())).l_caret.position.x;
+			}
 			if (caret_x < st.scroll_x) {
 				st.scroll_x = caret_x;
 			}

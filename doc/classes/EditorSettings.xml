@@ -651,7 +651,7 @@
 			Controls whether [AnimationPlayer] will apply snapping to nearest integer FPS when snapping is in Seconds mode. The option is remembered locally for a scene and this option only determines the default value when scene doesn't have local state yet.
 		</member>
 		<member name="editors/animation/default_fps_mode" type="int" setter="" getter="">
-			Default step mode for [AnimationPlayer] (seconds or FPS). The option is remembered locally for a scene and this option only determines the default value when scene doesn't have local state yet.
+			Default unit of the [AnimationPlayer] timeline (seconds, FPS or milliseconds). Animations always store seconds; the unit only changes what the editor shows and what you type. The option is remembered locally for a scene and this option only determines the default value when scene doesn't have local state yet.
 		</member>
 		<member name="editors/animation/insert_at_current_time" type="bool" setter="" getter="">
 			If [code]true[/code], animation keys and markers are inserted at the current time in the animation.
@@ -688,12 +688,16 @@
 			The multiplier color for the VU meter gradient where audio is not reaching.
 		</member>
 		<member name="editors/bone_mapper/handle_colors/error" type="Color" setter="" getter="">
+			The color of the bones that are set incorrectly in the bone mapper. This is the case when the bone does not exist in the skeleton, when it is used more than once, or when its position in the hierarchy does not match the skeleton profile.
 		</member>
 		<member name="editors/bone_mapper/handle_colors/missing" type="Color" setter="" getter="">
+			The color of the bones that are required by the skeleton profile, but that are not set in the bone mapper.
 		</member>
 		<member name="editors/bone_mapper/handle_colors/set" type="Color" setter="" getter="">
+			The color of the bones that are correctly set in the bone mapper.
 		</member>
 		<member name="editors/bone_mapper/handle_colors/unset" type="Color" setter="" getter="">
+			The color of the bones that are not set in the bone mapper, and that are not required by the skeleton profile.
 		</member>
 		<member name="editors/grid_map/pick_distance" type="float" setter="" getter="">
 			The maximum distance at which tiles can be placed on a GridMap, relative to the camera position (in 3D units).
@@ -1344,6 +1348,14 @@
 		<member name="network/debug/remote_port" type="int" setter="" getter="">
 			The port to listen to when starting the remote debugger. Godot will try to use port numbers above the configured number if the configured number is already taken by another application.
 		</member>
+		<member name="network/html_ui_devtools/enable" type="bool" setter="" getter="">
+			If [code]true[/code], the editor listens on [code]127.0.0.1[/code] for [url=https://chromedevtools.github.io/devtools-protocol/]Chrome DevTools Protocol[/url] clients, so Chrome's DevTools can show the page open on the [b]UI[/b] main screen: its Elements tree, with the selected element, the highlight and the pick tool shared with the screen. Open [code]chrome://inspect[/code], choose [b]Configure...[/b], add [code]localhost:[member network/html_ui_devtools/port][/code], and inspect the page. The default is [code]false[/code]: nothing listens, and nothing is polled.
+			The pages of a project run from the editor are in the same list while it runs, one entry for each [HtmlView], titled with the page's file and the view's node path. There the game's own scripts and handlers run. A change to a rule of a style sheet is applied in the game and written to its file. A change to an element, an attribute, a text or [code]element.style[/code] is made in the game only. An exported project cannot be inspected.
+			Only this PC can connect, and only requests whose [code]Host[/code] header names [code]127.0.0.1[/code] or [code]localhost[/code] are answered, and a WebSocket from a web page other than DevTools is refused, so a website you visit cannot reach it. It is still a way to read the page and the selection of the editor: turn it on while you use it.
+		</member>
+		<member name="network/html_ui_devtools/port" type="int" setter="" getter="">
+			The port the [member network/html_ui_devtools/enable] listener uses. If it is taken, the listener does not start and the editor prints a warning.
+		</member>
 		<member name="network/http_proxy/host" type="String" setter="" getter="">
 			The host to use to contact the HTTP and HTTPS proxy in the editor (for the asset store and export template downloads). See also [member network/http_proxy/port].
 			[b]Note:[/b] Godot currently doesn't automatically use system proxy settings, so you have to enter them manually here if needed.
@@ -1550,7 +1562,7 @@
 			The most blank lines left between two things in CSS. More are removed.
 		</member>
 		<member name="text_editor/behavior/formatting/css_hex_color_case" type="int" setter="" getter="">
-			The case [b]Reformat Code[/b] gives hex colours in CSS: [b]Keep[/b] leaves each as written (Rider's default), [b]Lower Case[/b] or [b]Upper Case[/b] rewrites them. Only a value that is a colour changes; ids, urls and strings never do.
+			The case [b]Reformat Code[/b] gives hex colors in CSS: [b]Keep[/b] leaves each as written (Rider's default), [b]Lower Case[/b] or [b]Upper Case[/b] rewrites them. Only a value that is a color changes; ids, urls and strings never do.
 		</member>
 		<member name="text_editor/behavior/formatting/gdscript_blank_lines_before_members_max" type="int" setter="" getter="">
 			The most blank lines left before a function or class in a script file (Rider's [i]Maximum blank lines around top level classes and functions[/i]). More are removed. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
@@ -1876,16 +1888,22 @@
 			The GDScript syntax highlighter text color for [StringName] literals (e.g. [code]&amp;"example"[/code]).
 		</member>
 		<member name="text_editor/theme/highlighting/html/binding_color" type="Color" setter="" getter="">
+			The color of binding and event handler names in [code].html[/code] files, the [code]bind:[/code] and [code]on:[/code] attributes, and of the delimiters of expressions.
 		</member>
 		<member name="text_editor/theme/highlighting/html/class_color" type="Color" setter="" getter="">
+			The color of class names in [code].html[/code] files (the values of [code]class[/code] attributes) and of class selectors in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/html/custom_property_color" type="Color" setter="" getter="">
+			The color of CSS custom properties ([code]--name[/code]) and of their names inside [code]var()[/code] in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/html/id_color" type="Color" setter="" getter="">
+			The color of ID selectors ([code]#name[/code]) in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/html/property_color" type="Color" setter="" getter="">
+			The color of attribute names in [code].html[/code] files, and of CSS property names and attribute selectors in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/html/pseudo_color" type="Color" setter="" getter="">
+			The color of pseudo-classes and pseudo-elements, such as [code]:hover[/code] and [code]::before[/code], in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/keyword_color" type="Color" setter="" getter="">
 			The script editor's non-control flow keyword color (used for keywords like [code]var[/code], [code]func[/code], [code]extends[/code], ...).

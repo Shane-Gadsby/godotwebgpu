@@ -11,7 +11,8 @@ What it holds:
   felt.
 - A toggle for `emulate_mouse_from_touch`, and the names of the connected pads at the top (it follows plug and unplug).
 - Inside the checks: a pinchable panel, a "Hold me" element (long press lifts it), a plain paragraph (the page allows text
-  selection there), a carousel and a scrolling list that show the measured finger distance, time and scroll speed of every swipe,
+  selection there, which a long press does not do while the option is off), a paragraph with a toggle for `HtmlView.touch_text_selection`
+  (long press, handles, the Copy bar), a carousel and a scrolling list that show the measured finger distance, time and scroll speed of every swipe,
   and 1-5 ratings for swipe feel and tap feel.
 - Pad drags: focus a card with the D-pad, A picks up, the D-pad or the left stick moves between the slots (held, it repeats), A
   puts down, B cancels.

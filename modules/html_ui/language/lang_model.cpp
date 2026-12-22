@@ -30,6 +30,9 @@
 
 #include "lang_model.h"
 
+#include "lang_expression.h"
+
+#include "core/config/engine.h"
 #include "core/object/class_db.h"
 #include "core/object/method_info.h"
 #include "core/templates/hash_set.h"
@@ -143,7 +146,8 @@ ClassRef find_class(const LangModelContext &p_context, const String &p_name) {
 			if (!info.class_name.is_empty() && info.class_name == name) {
 				return class_of_script(doc);
 			}
-			if (p_name.begins_with("res://") && doc->get_path() == p_name) {
+			// A script by its path (an autoload's): `res://` in the editor; the language server keys files by their path on disk.
+			if (p_name.begins_with("res://") && (doc->get_path() == p_name || doc->get_path().ends_with("/" + p_name.substr(6)))) {
 				return class_of_script(doc);
 			}
 			for (const LangScriptClass &inner : info.classes) {
@@ -523,6 +527,18 @@ LangModelType LangModel::resolve(const LangModelContext &p_context, const String
 				type = type_from_item(item);
 				found = true;
 				break;
+			}
+		}
+		if (!found && !root_called) {
+			// An autoload (its script, by path) or an engine singleton (its class): what handlers and bindings may also start with.
+			const String autoload = LangExpression::get_autoload_path(root);
+			if (!autoload.is_empty()) {
+				type.name = autoload;
+				found = true;
+			} else if (LangExpression::is_global_name(root)) {
+				const Object *singleton = Engine::get_singleton()->has_singleton(StringName(root)) ? Engine::get_singleton()->get_singleton_object(StringName(root)) : nullptr;
+				type.name = singleton ? String(singleton->get_class()) : root;
+				found = true;
 			}
 		}
 		if (!found) {

@@ -548,6 +548,57 @@ under `navigator.gpu` deleted, a null `requestAdapter()`, a rejecting `requestDe
 bundled Chromium) and `?godot_renderer=webgl|webgpu`. `OUT=<scratch folder> run.sh [--skip-export] [--only ids]`, about 10
 minutes with the shader bake. The unit side is `bin/godot.linuxbsd.editor.x86_64 --test --test-case="*WebExport*"`.
 
+### 18. Web mouse buttons (the editor and the nothreads release template; Chrome on Xvfb)
+
+```bash
+webgpu_tests/web_mouse_buttons/run.sh
+```
+
+Swallows chosen `mouseup` events in the page, as Vivaldi does with back, forward and its mouse gestures, and fails if the
+project still sees the button held. Ordinary clicks, chords and touches must get one release each, when they end.
+
+### 20. HtmlPointer3D with OpenXR (the native editor; Vulkan on Xvfb; Monado built once)
+
+```bash
+webgpu_tests/html_pointer_3d_xr/build_monado.sh        # once: Monado into /mnt/109313D2109313D2/applications/monado (about 20 s)
+webgpu_tests/html_pointer_3d_xr/run.sh                 # about 30 s
+webgpu_tests/html_pointer_3d_xr/run.sh --mutants       # the same run with a wire cut: each must fail in its own check
+```
+
+`HtmlPointer3D` on `XRController3D` nodes and on a hand-tracking pinch, with no headset. Monado (the open source OpenXR runtime)
+runs inside the Godot process, with its `remote` driver for the devices and the null compositor; the project plays the person
+through the driver's TCP socket: it aims the controllers at a button, a scrolling list and a text field, pulls the trigger, pushes the
+thumbstick, then closes a simulated hand into a pinch. Checks read back the page (clicks, scroll offset, focus). The runtime is
+chosen per process with `XR_RUNTIME_JSON` (`MONADO=<install folder>` to use another), never registered as the system's. The
+mutants (`MUTATE=button|scroll|pinch`) break one action name or the pinch and have to fail. Details and the packet layout:
+`webgpu_notes/TASKS.md` 4.151.
+
+### 19. WebGL 2 performance (`gl_perf/`: the editor, a WebGL 2 template, and real-GPU Chrome on Xvfb)
+
+```bash
+# A WebGL 2 template with names for the profilers: scons platform=web target=template_release webgpu=no opengl3=yes threads=no linkflags="--profiling-funcs"
+webgpu_tests/gl_perf/export.sh <webgl template zip> <out dir> [editor]        # the load-ramp project, WebGL 2 export in <out>/site
+xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_perf/ab.mjs --dirs base=<site>,new=<site> --scene "ramps=draws&fixed_n=4000" --rounds 5
+xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_perf/gl_profile.mjs --dir <site> --scene "ramps=lit&fixed_n=200"   # GL calls, bytes, redundant state per frame
+xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_perf/cpu_profile.mjs --dir <site> --scene "ramps=nodes&fixed_n=4000"  # main thread by function
+xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_perf/trace.mjs --dir <site> --scene "ramps=draws&fixed_n=4000"        # Chrome trace: where the GPU process and the renderer wait
+xvfb-run -a -s "-screen 0 1280x720x24" webgpu_tests/gl_perf/parity.sh <template A zip> <template B zip> <work dir> [editor]       # identical pictures?
+```
+
+What `ramp.gd`'s `?ramps=<ramp>&fixed_n=<N>` does: N units of one ramp, drawn for as long as the page is open, so a profiler sees
+one steady frame. `ab.mjs` runs each export in turn, several rounds, in a fresh Chrome, and prints the median and spread of the
+frame time and the CPU the browser's GPU process and renderer spent per frame. Two things decide whether these numbers mean
+anything. **The window is small** (320x180; `GL_PERF_WINDOW` or `--size` changes it): under Xvfb every presented frame is copied
+to the X server, about 22 ms for a 1280x720 window whatever the page draws, which is all a full-size window then measures
+(trap 126). The canvas is still 1280x720, because the page sizes it. **WebGL is on the card** (`--use-angle=vulkan`, set by the
+launch helper's `webglOnGpu`): a headed Chrome on Xvfb otherwise gives WebGL 2 on llvmpipe, which is what a `ramp_browser.mjs` leg
+without it measures. The floor of an empty scene is about 3.9 ms here (Emscripten's blit, Chrome's present); read a difference
+against that. `parity.sh` exports `parity_project/` (one still frame with sun, omni and spot shadows, sky, fog, glow, reflection
+probe, MultiMesh, clipped and shader-drawn 2D, a viewport texture and a back buffer copy) and the static ramp scenes from two
+templates and compares the screenshots pixel for pixel; it fails when a change moves a pixel. Natively the same project saves its frame
+with `bin/godot.linuxbsd.editor.x86_64 --rendering-driver opengl3 --path webgpu_tests/gl_perf/parity_project -- --shot=<file.png>`.
+`--skip <methods>` (frame.mjs, ab.mjs) turns WebGL calls into no-ops to see which one a frame time hangs on.
+
 ## Launching a browser (`lib/launch.mjs`)
 
 Every script that starts Chrome or Firefox gets it from `webgpu_tests/lib/launch.mjs`, never from its own

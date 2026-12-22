@@ -11,6 +11,8 @@ USE_NINEPATCH = false
 USE_PRIMITIVE = false
 USE_ATTRIBUTES = false
 USE_INSTANCING = false
+USE_AMBIENT_OCCLUSION = false
+USE_CONTACT_SHADOWS = false
 
 #[vertex]
 
@@ -337,11 +339,13 @@ uniform sampler2D color_buffer; //texunit:-4
 uniform sampler2D sdf_texture; //texunit:-5
 uniform sampler2D normal_texture; //texunit:-6
 uniform sampler2D specular_texture; //texunit:-7
+uniform sampler2D emission_texture; //texunit:-9
 
 uniform sampler2D color_texture; //texunit:0
 
 uniform mediump uint batch_flags;
 uniform highp uint specular_shininess_in;
+uniform highp float emission_energy_in;
 
 layout(location = 0) out vec4 frag_color;
 
@@ -454,6 +458,10 @@ vec3 light_normal_compute(vec3 light_vec, vec3 normal, vec3 base_color, vec3 lig
 #define SHADOW_TEST(m_uv) { highp float sd = SHADOW_DEPTH(m_uv); shadow += step(sd, shadow_uv.z / shadow_uv.w); }
 /* clang-format on */
 
+#ifdef USE_CONTACT_SHADOWS
+#include "canvas_shadow_contact_inc.glsl"
+#endif
+
 //float distance = length(shadow_pos);
 vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 #ifdef LIGHT_CODE_USED
@@ -466,6 +474,10 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 
 	if (shadow_mode == LIGHT_FLAGS_SHADOW_NEAREST) {
 		SHADOW_TEST(shadow_uv.xy);
+#ifdef USE_CONTACT_SHADOWS
+	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_CONTACT) {
+		shadow = contact_shadow(light_base, shadow_uv.xyz / shadow_uv.w);
+#endif
 	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_PCF5) {
 		vec2 shadow_pixel_size = vec2(light_array[light_base].shadow_pixel_size, 0.0);
 		SHADOW_TEST(shadow_uv.xy - shadow_pixel_size * 2.0);
@@ -511,6 +523,40 @@ void light_blend_compute(uint light_base, vec4 light_color, inout vec3 color) {
 		color.rgb -= light_color.rgb * light_color.a;
 	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_MIX) {
 		color.rgb = mix(color.rgb, light_color.rgb, light_color.a);
+	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_LIGHTEN) {
+		color.rgb = max(color.rgb, light_color.rgb * light_color.a);
+	}
+}
+
+// With rendering/2d/lighting/order_independent_blend the lights are blended in an order that does not depend on how
+// they are listed: Add and Subtract at once (they commute), Lighten as the largest of its lights applied after them,
+// and Mix as the weighted average of its lights applied last (the same as a single Mix light). Without it, one light
+// after the other in list order, as before. (Same as the Forward+ canvas.glsl.)
+void light_blend_accumulate(uint light_base, vec4 light_color, inout vec3 color, inout vec3 lighten_acc, inout vec4 mix_acc) {
+	if ((canvas_flags & CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT) == 0u) {
+		light_blend_compute(light_base, light_color, color);
+		return;
+	}
+	uint blend_mode = light_array[light_base].flags & LIGHT_FLAGS_BLEND_MASK;
+
+	if (blend_mode == LIGHT_FLAGS_BLEND_MODE_ADD) {
+		color.rgb += light_color.rgb * light_color.a;
+	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_SUB) {
+		color.rgb -= light_color.rgb * light_color.a;
+	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_MIX) {
+		mix_acc += vec4(light_color.rgb * light_color.a, light_color.a);
+	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_LIGHTEN) {
+		lighten_acc = max(lighten_acc, light_color.rgb * light_color.a);
+	}
+}
+
+void light_blend_resolve(inout vec3 color, vec3 lighten_acc, vec4 mix_acc) {
+	if ((canvas_flags & CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT) == 0u) {
+		return;
+	}
+	color.rgb = max(color.rgb, lighten_acc);
+	if (mix_acc.a > 0.0) {
+		color.rgb = mix(color.rgb, mix_acc.rgb / mix_acc.a, min(mix_acc.a, 1.0));
 	}
 }
 
@@ -557,6 +603,20 @@ float map_ninepatch_axis(float pixel, float draw_size, float tex_pixel_size, flo
 	}
 }
 
+#endif
+
+#ifdef USE_AMBIENT_OCCLUSION
+// LightingEnvironment2D's ambient occlusion (board task 543), as in the Forward+ canvas shader: how much of the ambient
+// term (CanvasModulate) is left at a screen position, from the distance to the nearest occluder in the canvas SDF. Inside
+// an occluder nothing is occluded. At distance d outside: mix(1, pow(smoothstep(0, radius, d), power), intensity).
+float ambient_occlusion_factor(vec2 p_screen_pos) {
+	float d = texture_sdf(screen_uv_to_sdf(p_screen_pos * screen_pixel_size));
+	if (d < 0.0) {
+		return 1.0;
+	}
+	float t = smoothstep(0.0, max(ambient_occlusion.x, 0.0001), d);
+	return mix(1.0, pow(t, ambient_occlusion.z), ambient_occlusion.y);
+}
 #endif
 
 float msdf_median(float r, float g, float b) {
@@ -675,6 +735,12 @@ void main() {
 		specular_shininess = vec4(1.0);
 	}
 
+	// Emission (board task 542): see servers/rendering/renderer_rd/shaders/canvas.glsl.
+	vec3 emission = vec3(0.0);
+	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
+		emission = texture(emission_texture, uv).rgb * emission_energy_in;
+	}
+
 #if defined(SCREEN_UV_USED)
 	vec2 screen_uv = gl_FragCoord.xy * screen_pixel_size;
 #else
@@ -714,13 +780,24 @@ void main() {
 	float light_only_alpha = 0.0;
 #elif !defined(MODE_UNSHADED)
 	color *= canvas_modulation;
+#ifdef USE_AMBIENT_OCCLUSION
+	color.rgb *= ambient_occlusion_factor(vertex);
+#endif
 #endif
 
 #if !defined(DISABLE_LIGHTING) && !defined(MODE_UNSHADED)
 
+	vec3 lighten_acc = vec3(-65504.0);
+	vec4 mix_acc = vec4(0.0);
+
 	// Directional Lights
 
+	uint directional_exclude = read_draw_data_lights[3] >> INSTANCE_LIGHTS_DIRECTIONAL_EXCLUDE_SHIFT;
+
 	for (uint i = 0u; i < directional_light_count; i++) {
+		if ((directional_exclude & (1u << i)) != 0u) {
+			continue;
+		}
 		uint light_base = i;
 
 		vec2 direction = light_array[light_base].position;
@@ -753,7 +830,7 @@ void main() {
 			);
 		}
 
-		light_blend_compute(light_base, light_color, color.rgb);
+		light_blend_accumulate(light_base, light_color, color.rgb, lighten_acc, mix_acc);
 #ifdef MODE_LIGHT_ONLY
 		light_only_alpha += light_color.a;
 #endif
@@ -855,15 +932,19 @@ void main() {
 			);
 		}
 
-		light_blend_compute(light_base, light_color, color.rgb);
+		light_blend_accumulate(light_base, light_color, color.rgb, lighten_acc, mix_acc);
 #ifdef MODE_LIGHT_ONLY
 		light_only_alpha += light_color.a;
 #endif
 	}
+
+	light_blend_resolve(color.rgb, lighten_acc, mix_acc);
 #endif
 
 #ifdef MODE_LIGHT_ONLY
 	color.a *= light_only_alpha;
+#else
+	color.rgb += emission;
 #endif
 
 	frag_color = color;

@@ -1,0 +1,6 @@
+config_version=5
+[application]
+run/main_scene="res://a.tscn"
+[display]
+window/size/viewport_width=500
+window/size/viewport_height=300

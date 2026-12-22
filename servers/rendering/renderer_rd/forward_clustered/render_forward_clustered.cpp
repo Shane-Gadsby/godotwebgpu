@@ -6597,6 +6597,27 @@ void RenderForwardClustered::enable_features(BitField<FeatureBits> p_feature_bit
 	if (p_feature_bits.has_flag(FEATURE_VRS_BIT)) {
 		gi.enable_vrs_shader_group();
 	}
+
+	// The shader baker is the only caller, and it bakes what is loaded: the shaders that wait for their first use load now.
+	_enable_on_demand_shaders();
+	if (atmosphere != nullptr) {
+		atmosphere->enable_on_demand_shaders();
+	}
+	if (clouds != nullptr) {
+		clouds->enable_on_demand_shaders();
+	}
+	if (ss_effects != nullptr) {
+		ss_effects->enable_on_demand_shaders();
+	}
+	if (virtual_geometry != nullptr) {
+		virtual_geometry->enable_on_demand_shaders();
+	}
+	if (gpu_driven != nullptr) {
+		gpu_driven->enable_on_demand_shaders();
+	}
+	if (particle_lights != nullptr) {
+		particle_lights->enable_on_demand_shaders();
+	}
 }
 
 String RenderForwardClustered::get_name() const {

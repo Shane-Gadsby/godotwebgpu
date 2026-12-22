@@ -174,33 +174,48 @@ void Clouds::RenderBuffersClouds::ensure(uint32_t p_quality, const Size2i &p_tra
 Clouds::Clouds() {
 	singleton = this;
 
+	// Both shaders stay off until an Environment draws clouds (_ensure_passes()), so a game that never does holds none of their modules.
 	Vector<ShaderRD::VariantDefine> modes;
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_NOISE_WEATHER\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_NOISE_SHAPE\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_NOISE_DETAIL\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_TRACE\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_RESOLVE\n", true));
-	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_SHADOW\n", true));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_NOISE_WEATHER\n", false));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_NOISE_SHAPE\n", false));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_NOISE_DETAIL\n", false));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_TRACE\n", false));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_RESOLVE\n", false));
+	modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_SHADOW\n", false));
 	shader.initialize(modes);
 	// Only ever created where device_supported() is true; the baker leaves the groups out for a web target whose project does not use clouds.
 	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS);
-	shader.enable_group(0);
 	shader_version = shader.version_create();
-	for (int i = 0; i < MODE_MAX; i++) {
-		pipelines[i] = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, i));
-	}
+	// Sets the versions up with their group off, which enable_group() needs to find them in.
+	shader.version_get_shader(shader_version, MODE_NOISE_WEATHER);
 
 	Vector<ShaderRD::VariantDefine> compose_modes;
-	compose_modes.push_back(ShaderRD::VariantDefine(0, "", true));
+	compose_modes.push_back(ShaderRD::VariantDefine(0, "", false));
 	compose_shader.initialize(compose_modes);
 	compose_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS);
-	compose_shader.enable_group(0);
 	compose_shader_version = compose_shader.version_create();
+	compose_shader.version_get_shader(compose_shader_version, 0);
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	linear_clamp_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	linear_repeat_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
 	nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+}
+
+void Clouds::_ensure_passes() {
+	if (passes_ready) {
+		return;
+	}
+	passes_ready = true;
+	shader.enable_group(0);
+	compose_shader.enable_group(0);
+	for (int i = 0; i < MODE_MAX; i++) {
+		pipelines[i] = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, i));
+	}
+}
+
+void Clouds::enable_on_demand_shaders() {
+	_ensure_passes();
 }
 
 Clouds::~Clouds() {
@@ -316,6 +331,7 @@ void Clouds::prepare(RenderDataRD *p_render_data, float p_time) {
 	}
 	const Size2i frame_size = rb->get_internal_size();
 	const Size2i trace_size(MAX(16, int(Math::ceil(frame_size.x * level.scale))), MAX(16, int(Math::ceil(frame_size.y * level.scale))));
+	_ensure_passes();
 	if (data.is_null()) {
 		data.instantiate();
 		rb->set_custom_data(RB_SCOPE_CLOUDS, data);

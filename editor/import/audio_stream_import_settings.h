@@ -49,6 +49,7 @@ class AudioStreamImportSettingsDialog : public ConfirmationDialog {
 	SpinBox *bar_beats_edit = nullptr;
 	CheckBox *loop = nullptr;
 	SpinBox *loop_offset = nullptr;
+	SpinBox *loop_end = nullptr;
 	ColorRect *color_rect = nullptr;
 	Ref<AudioStream> stream;
 	AudioStreamPlayer *_player = nullptr;

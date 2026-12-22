@@ -4,6 +4,7 @@
 		Configuration for properties to synchronize with a [MultiplayerSynchronizer].
 	</brief_description>
 	<description>
+		Holds the list of the properties that a [MultiplayerSynchronizer] synchronizes, and when each of them is sent: when the node is spawned, on every synchronization, or only when the value changes. It is usually edited in the [b]Replication[/b] panel of the editor, with the [MultiplayerSynchronizer] selected, and can also be created from code.
 	</description>
 	<tutorials>
 	</tutorials>

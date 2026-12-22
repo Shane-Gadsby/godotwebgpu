@@ -125,7 +125,7 @@ custom_template/release="$TEMPLATE"
 variant/extensions_support=false
 variant/thread_support=false
 html/export_icon=false
-html/canvas_resize_policy=2
+html/canvas_resize_policy=1
 PRESET
     # Baking needs a windowed editor (--headless skips the export-time shader baker).
     VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a "$EDITOR" --rendering-driver vulkan --path "$PROJECT" --export-release "WebGPU" "$OUT/index.html" >"$WORK/export.log" 2>&1 || true

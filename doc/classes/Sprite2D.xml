@@ -10,6 +10,23 @@
 		<link title="Instancing Demo">https://store.godotengine.org/asset/godot-foundation/instancing-demo/</link>
 	</tutorials>
 	<methods>
+		<method name="create_light_occluder_from_alpha" qualifiers="const">
+			<return type="LightOccluder2D[]" />
+			<param index="0" name="epsilon" type="float" default="2.0" />
+			<param index="1" name="grow" type="int" default="2" />
+			<param index="2" name="shrink" type="int" default="0" />
+			<description>
+				Traces the outline of the opaque pixels of the frame this sprite shows and returns one new [LightOccluder2D] for each separate shape. It is the runtime counterpart of the [b]Sprite2D &gt; Create LightOccluder2D Sibling[/b] editor action and traces the same outlines.
+				The occluders' polygons are in this sprite's local space, with [member offset], [member centered], [member flip_h] and [member flip_v] applied, and the nodes are not in the scene tree: add them as children of the sprite to have them follow it.
+				[codeblock]
+				for occluder in sprite.create_light_occluder_from_alpha():
+				    sprite.add_child(occluder)
+				[/codeblock]
+				[param epsilon] is the simplification of the outline in pixels, higher values give fewer points. [param grow] and [param shrink] move the traced edge outwards or inwards by that many pixels before simplifying. The outline is expanded by [param epsilon] and kept inside the frame.
+				Returns an empty array when the texture is missing, has no opaque pixels or its pixels cannot be read.
+				[b]Note:[/b] This reads the texture's [Image], which is a read back from the GPU for an [ImageTexture] or [CompressedTexture2D]. On the web, a read back does not arrive synchronously, so build the outlines from an [Image] you still have, or in the editor, and save them in the scene instead.
+			</description>
+		</method>
 		<method name="get_rect" qualifiers="const">
 			<return type="Rect2" />
 			<description>
@@ -71,6 +88,9 @@
 		<member name="offset" type="Vector2" setter="set_offset" getter="get_offset" default="Vector2(0, 0)">
 			The texture's drawing offset.
 			[b]Note:[/b] When you increase [member offset].y in Sprite2D, the sprite moves downward on screen (i.e., +Y is down).
+		</member>
+		<member name="pointer_pixel_perfect" type="bool" setter="set_pointer_pixel_perfect" getter="is_pointer_pixel_perfect" default="false">
+			If [code]true[/code], pointer input (see [member Node2D.pointer_filter]) hits this sprite only where its texture is opaque, rather than anywhere in its rectangle. Flipping is taken into account. The pixels are read on the CPU, so a texture that keeps no image data, such as a [ViewportTexture], is never hit.
 		</member>
 		<member name="region_enabled" type="bool" setter="set_region_enabled" getter="is_region_enabled" default="false">
 			If [code]true[/code], texture is cut from a larger atlas texture. See [member region_rect].

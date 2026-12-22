@@ -252,6 +252,15 @@ def configure(env: "SConsEnvironment"):
         # Retain function names for backtraces at the cost of file size.
         env.Append(LINKFLAGS=["--profiling-funcs"])
 
+    # Binaryen's inliner folds every function that has one caller into it, however big, and an orchestrator such as
+    # HtmlView::_update_once grew to 100 KB of wasm that way. The browser compiles a WebAssembly function whole on its
+    # first call (about 3.5 ms per 100 KB), so one that holds the code of everything it calls pays for all of it, used or
+    # not: with this limit the first HtmlView update of Tuckr's menu takes about 30% less time (board task 521).
+    # The number is in Binaryen's own size units (expressions): 500 keeps small one-caller functions inlined and the
+    # steady layout and style cost where it was (300 saved a little more, but cost about 6% on a cold page of the perf_wasm
+    # game scene, 1000 saved less). The code grows by 0.03%.
+    env.Append(LINKFLAGS=["-sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=500"])
+
     if env.editor_build and env["initial_memory"] < 64:
         print_info("Forcing `initial_memory=64` as it is required for the web editor.")
         env["initial_memory"] = 64

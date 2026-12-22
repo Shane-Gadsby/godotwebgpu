@@ -1,0 +1,48 @@
+[gd_scene format=3]
+
+[sub_resource type="PlaceholderTexture2D" id="PlaceholderTexture2D_1"]
+size = Vector2(100, 100)
+
+[node name="Main" type="Node2D"]
+
+[node name="Dark" type="CanvasModulate" parent="."]
+color = Color(0.1, 0.1, 0.14, 1)
+
+[node name="Wall" type="ColorRect" parent="."]
+offset_right = 1000.0
+offset_bottom = 640.0
+color = Color(0.9, 0.85, 0.8, 1)
+
+[node name="Radial" type="PointLight2D" parent="."]
+position = Vector2(200, 150)
+shape = 1
+radius = 100.0
+inner_radius = 30.0
+
+[node name="Spot" type="PointLight2D" parent="."]
+position = Vector2(450, 150)
+shape = 2
+radius = 120.0
+cone_angle = 60.0
+cone_inner_angle = 20.0
+
+[node name="Rect" type="PointLight2D" parent="."]
+position = Vector2(200, 400)
+shape = 3
+size = Vector2(120, 60)
+falloff_distance = 20.0
+
+[node name="Line" type="PointLight2D" parent="."]
+position = Vector2(550, 400)
+shape = 4
+length = 200.0
+width = 40.0
+
+[node name="Textured" type="PointLight2D" parent="."]
+position = Vector2(780, 150)
+texture = SubResource("PlaceholderTexture2D_1")
+
+[node name="Polygon" type="PointLight2D" parent="."]
+position = Vector2(380, 290)
+shape = 5
+falloff_distance = 20.0

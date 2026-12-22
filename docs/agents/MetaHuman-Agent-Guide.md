@@ -1,0 +1,206 @@
+# MetaHuman importer: agent guide
+
+For an AI coding agent that imports an Epic MetaHuman export into a Godot WebGPU project, drives its face and body, or tunes its hair.
+
+- **Scope:** the importer (`modules/metahuman/`), its import options and its four runtime classes. How to light or render the
+  character is in the rendering guide. The licence of the character is Epic's, not ours: tell the user to read it before they ship one.
+- **Last checked against:** commit `283b19100ab` (editor build `661bade8a`), 2026-12-22. No MetaHuman export ships in the repo, so the
+  checker proves the class API, the option names and the examples that need no export; the importer's output itself is
+  checked only by `webgpu_tests/metahuman/run.sh <export.zip>` against a real export.
+- **Human docs:** wiki [MetaHuman Importer](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-MetaHuman-Importer);
+  docs site <https://apps.gakkle.com/godot-docs/> ("Importing MetaHumans"); `webgpu_notes/TASKS.md` section 2.33 holds the
+  formats, the measured numbers and why each choice was made.
+- **Tests in the repo:** `webgpu_tests/metahuman/run.sh <export.zip> [--shots] [--export]` (`verify.gd`, `nan_check.gd`).
+
+## Rules
+
+1. **Import `head.dna` for the whole character, `body.dna` for the body alone.** The importer is a scene importer
+   (`EditorSceneFormatImporterMetaHuman`): put the export folder in `res://` and Godot imports the `.dna` file into a
+   `PackedScene`. `load("res://ava/head.dna")` returns it; you instance it like any scene.
+2. **Keep the export's folder structure.** The importer reads `CharacterAssemblyManifest.json` (clothing, textures, which skin
+   triangles the clothing hides), `Clothing/*.fbx`, `Grooms/*.abc` and the textures from beside the DNA file. Without the manifest
+   the rigs and meshes import with untextured materials.
+3. **Animate the main joints as usual, and the face through controls.** The importer adds one `Skeleton3D` and a `MetaHumanRig`
+   (a `SkeletonModifier3D`) that runs after animation and before skinning. The body rig adds the corrective joints for you. The
+   face is driven by `rig.set_control("CTRL_expressions.jawOpen", 0.5)` or by animation tracks on `expressions/...` and
+   `face_board/...` properties.
+4. **A fix to the importer or its shaders reaches an existing project only after Reimport.** The shaders and materials are baked
+   into the imported scene, and `head.dna` never changes. Select `head.dna` in the FileSystem dock and press **Reimport**
+   (headless: `godot --headless --path <project> --import` after the file changed or the editor is newer).
+5. **Only Alembic files in the Ogawa format are read** (not HDF5), and the importer has been tested with a single MetaHuman.
+   Do not promise another export imports.
+6. **Match DNA meshes to materials by mesh name** if you touch the importer. The manifest's per-mesh list is wrong from LOD 3 down.
+7. **Units and axes:** DNA is Y-up in centimetres, grooms are `(x, z, y)` in centimetres. The importer converts; scripts that
+   read raw DNA data must too.
+
+## Working with the imported scene
+
+```gdscript check
+extends Node3D
+
+var rig: MetaHumanRig
+var hair: Array[MetaHumanHairSimulator] = []
+
+
+func _ready() -> void:
+	var scene: PackedScene = load("res://ava/head.dna")
+	var character: Node3D = scene.instantiate()
+	add_child(character)
+	rig = character.find_children("*", "MetaHumanRig", true, false)[0]
+	for node in character.find_children("*", "MetaHumanHairSimulator", true, false):
+		hair.append(node as MetaHumanHairSimulator)
+
+
+func smile_and_open(amount: float) -> void:
+	# Raw expression controls drive the face by default (control_mode = CONTROL_MODE_EXPRESSIONS).
+	rig.set_control("CTRL_expressions.jawOpen", amount)
+	print(rig.get_control("CTRL_expressions.jawOpen"), " of ", rig.get_control_names().size(), " controls")
+
+
+func use_face_board() -> void:
+	rig.control_mode = MetaHumanRig.CONTROL_MODE_FACE_BOARD
+	rig.reset_controls()
+
+
+func after_teleport() -> void:
+	for simulator in hair:
+		simulator.reset()
+```
+
+The rig and the hair classes also work on a skeleton you build yourself. This script runs headless and needs no export:
+
+```gdscript res://run/metahuman_api.gd
+extends SceneTree
+
+var failures := 0
+
+
+func check(ok: bool, what: String) -> void:
+	print(("ok   " if ok else "FAIL ") + what)
+	if not ok:
+		failures += 1
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func run() -> void:
+	var skeleton := Skeleton3D.new()
+	skeleton.add_bone("root")
+	skeleton.add_bone("head")
+	skeleton.set_bone_parent(1, 0)
+	root.add_child(skeleton)
+
+	# The rig is a SkeletonModifier3D: it must be a child of the Skeleton3D it poses.
+	var rig := MetaHumanRig.new()
+	skeleton.add_child(rig)
+	check(rig is SkeletonModifier3D, "MetaHumanRig is a SkeletonModifier3D")
+	check(rig.control_mode == MetaHumanRig.CONTROL_MODE_EXPRESSIONS, "the default control mode is the raw expressions")
+	check(rig.body_lod == -1 and rig.face_lod == -1, "LOD -1 means: pick by camera distance")
+	check(rig.get_current_face_lod() == -1, "no LOD is evaluated before the first frame with a DNA")
+	var dna := MetaHumanDNA.new()
+	check(not dna.is_valid() and dna.get_joint_count() == 0, "an empty MetaHumanDNA is not valid")
+
+	# A groom's guide curves: 4 points per guide, rest shape in skeleton space, the root skinned to bone 1.
+	var simulation := MetaHumanHairSimulation.new()
+	simulation.point_count = 4
+	simulation.rest_points = PackedVector3Array([Vector3(0, 1, 0), Vector3(0, 0.9, 0), Vector3(0, 0.8, 0), Vector3(0, 0.7, 0)])
+	simulation.root_bones = PackedInt32Array([1, 0, 0, 0])
+	simulation.root_weights = PackedFloat32Array([1, 0, 0, 0])
+	check(simulation.get_guide_count() == 1, "four rest points of a four-point guide make one guide")
+	var hair := MetaHumanHairSimulator.new()
+	hair.simulation = simulation
+	skeleton.add_child(hair)
+	for i in 30:
+		await process_frame
+	check(hair.simulating and hair.get_max_offset() < 0.001, "idle hair keeps exactly its groomed shape")
+	check(hair.substeps == 2 and hair.iterations == 3 and is_equal_approx(hair.damping, 0.1), "solver defaults: 2 substeps, 3 iterations, damping 0.1")
+	check(hair.gravity == Vector3(0, -9.8, 0) and hair.wind == Vector3.ZERO, "gravity is world space, wind is an extra acceleration")
+	hair.reset()
+	quit(1 if failures else 0)
+```
+
+## Import options
+
+Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` and press **Reimport**.
+
+| Option | Type, range | Default | Effect |
+|---|---|---|---|
+| `metahuman/include_body` | bool | `true` | Body with the head |
+| `metahuman/include_clothing` | bool | `true` | Imports `Clothing/*.fbx` and binds it to the DNA skeleton |
+| `metahuman/hide_skin_under_clothing` | bool | `true` | Removes the skin triangles the manifest says are hidden |
+| `metahuman/lods/face_lod_count` | int 1-8 | `8` | Head LODs, switched by visibility ranges |
+| `metahuman/lods/body_lod_count` | int 1-4 | `4` | Body LODs |
+| `metahuman/lods/distance_scale` | float 0.1-10 | `1.0` | Scales the LOD switch distances |
+| `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material |
+| `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
+| `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close, cross-faded to a baked opaque shell; Shell is the shell alone |
+| `metahuman/hair/scalp_strand_fraction` | float 0.02-1 | `0.2` | Fraction of scalp strands kept |
+| `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Points per scalp strand |
+| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `3.0` | Distance beyond which the shell replaces strands |
+| `metahuman/hair/scalp_strand_coverage` | Solid, Hashed (needs TAA) | Solid | How strand coverage is drawn |
+| `metahuman/hair/dynamic` | bool | `true` | Adds a `MetaHumanHairSimulator` for the scalp hair |
+| `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |
+| `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
+| `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
+| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom |
+| `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash and fuzz strands kept |
+| `metahuman/hair/shell_voxel_size_mm` | float 1-10 | `3.0` | Voxel size of the hair shell |
+| `metahuman/hair/shell_triangles` | int 500-100000 | `8000` | Triangles the shell is simplified to |
+| `metahuman/textures/configure_import` | bool | `true` | First use only: VRAM compressed, size limited, normal maps flagged and converted from DirectX. Your later changes are kept. |
+| `metahuman/textures/max_size` | No Limit, 512 to 8192 | `2048` | The size limit `configure_import` applies |
+
+A separate option on an **FBX** (for clothing you instance yourself under the character's `Skeleton3D`): `metahuman/bind_to_dna`,
+a path to the character's `head.dna`, empty by default. The import then matches every skin bind to the DNA bones: equal names
+match, names differing only in case are renamed to the DNA's spelling (`Root` becomes `root`), a bind with no bone and no
+weights is dropped, and one with weighted vertices is kept with a warning (those vertices follow the first bone). Attach the
+mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A clothing mesh copied into a scene before the
+reimport keeps its old `Skin`: copy it again.
+
+<!-- check:source -->
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size`
+`modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
+
+## The runtime classes
+
+| Class | Purpose and key API |
+|---|---|
+| `MetaHumanRig` (`SkeletonModifier3D`) | Evaluates both rigs with RigLogic after animation. `body_dna`, `face_dna` (`MetaHumanDNA`), `control_mode` (`CONTROL_MODE_EXPRESSIONS` = 0 raw `expressions/*`, `CONTROL_MODE_FACE_BOARD` = 1 `face_board/*`), `set_control(name, value)` (expressions 0 to 1), `get_control(name)`, `get_control_names()`, `reset_controls()`, `body_lod` / `face_lod` (-1 = by camera distance, else fixed), `body_lod_distances`, `face_lod_distances`, `get_current_body_lod()`, `get_current_face_lod()`. Face controls are also properties (`expressions/CTRL_expressions.*`, `face_board/*`) that animation tracks can key. Names of driver inputs such as `head.qx` are not in `get_control_names()`: the rig reads them from the skeleton. |
+| `MetaHumanDNA` (`Resource`) | The rig data without geometry. `data` (bytes from `strip_geometry()`), `is_valid()`, `get_joint_count()`, `get_joint_name(i)`, `get_lod_count()`, `get_gui_control_names()`, `get_raw_control_names()`, `get_animated_map_names()` (wrinkle map channels), static `strip_geometry(full_dna)`. RigLogic compiles on first use and every rig using the resource shares it. |
+| `MetaHumanHairSimulator` (`SkeletonModifier3D`) | Position-based guide simulation at a fixed 60 x `substeps` steps per second. `simulation`, `hair_meshes` (NodePaths of `MeshInstance3D`), `simulating` (false holds the rest shape and follows the head rigidly), `gravity` (0, -9.8, 0), `wind`, `damping` 0.1, `root_stiffness` 0.6, `tip_stiffness` 0.02, `substeps` 2, `iterations` 3, `reset()` (after teleporting), `get_max_offset()`, `get_mean_offset()` in metres. Each hair mesh gets its own material copy, so several characters move independently. |
+| `MetaHumanHairSimulation` (`Resource`) | The guides: `point_count` 16, `rest_points` (guide `g`, point `p` at `g * point_count + p`; point 0 is the root), `root_bones` (four per guide), `root_weights`, `collider_bones`, `collider_offsets`, `collider_radii`, `get_guide_count()`. The importer builds it. |
+
+<!-- check:api -->
+`MetaHumanRig` `body_dna` `face_dna` `control_mode` `body_lod` `face_lod` `body_lod_distances` `face_lod_distances` `set_control` `get_control` `get_control_names` `reset_controls` `get_current_body_lod` `get_current_face_lod` `CONTROL_MODE_EXPRESSIONS` `CONTROL_MODE_FACE_BOARD`
+`MetaHumanDNA` `data` `is_valid` `get_joint_count` `get_joint_name` `get_lod_count` `get_gui_control_names` `get_raw_control_names` `get_animated_map_names` `strip_geometry`
+`MetaHumanHairSimulator` `simulation` `hair_meshes` `simulating` `gravity` `wind` `damping` `root_stiffness` `tip_stiffness` `substeps` `iterations` `reset` `get_max_offset` `get_mean_offset`
+`MetaHumanHairSimulation` `point_count` `rest_points` `root_bones` `root_weights` `collider_bones` `collider_offsets` `collider_radii` `get_guide_count`
+`SkeletonModifier3D`
+`EditorSceneFormatImporterMetaHuman`
+
+## Costs
+
+- One character at the highest LOD with an animated face, arms and head and dynamic hair renders in about 1.5 ms a frame on an
+  RTX 4080 SUPER in a WebGPU export. Nothing is measured on weaker hardware.
+- The hair simulation costs that of its guides (about 20 000 particles for a MetaHuman), however dense the strands are drawn.
+  Lower `metahuman/hair/guide_points` or turn off `metahuman/hair/dynamic` to save it.
+- `metahuman/lods/face_lod_count` and `body_lod_count` of 8 and 4 import every LOD; fewer shrinks the scene.
+- Textures come in at 2048 pixels, VRAM compressed, on first use.
+
+## What does not work, and traps
+
+- **Not done:** wrinkle maps (the export has the textures but not the region masks), so the pore detail also covers the lips;
+  clothing normal maps lose their z (the cloth shader reads blue, which Godot's normal map compression sets to 0, so clothing
+  detail does not render as authored); no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
+- **Hashed strand coverage needs TAA.** Solid is the default.
+- **Hair shaders** branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp
+  `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the
+  bokeh DOF, a black hexagon over the face. If you change the strand line (`HAIR_STRANDS_ALPHA_LINE`), change the constant with it.
+- **A software adapter** (swiftshader, lavapipe) runs Forward Mobile, not Forward+; judge looks on a real GPU.
+- **Reimport after every engine update** that touched the importer or its shaders (rule 4).
+- **Skin pores** tile in UV space and body UVs are 3.4 times coarser than the face's: scale from the mesh
+  (`metahuman/materials/skin_detail_size`), never with a constant.
+- **Web:** textures and shaders are large; export with the shader baking path (see the web guide) and test a real export with
+  `webgpu_tests/metahuman/run.sh <export.zip> --export`.
+- Read `modules/metahuman/CLAUDE.md` before changing the module.

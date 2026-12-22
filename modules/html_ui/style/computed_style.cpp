@@ -87,10 +87,191 @@ float ComputedStyle::computed_line_height() const {
 		case LineHeight::NUMBER:
 			return line_height.value * font_size;
 		default: {
-			FontMetrics m = css_get_font_metrics(*this);
+			FontMetrics m = css_get_font_metrics(*this, 0);
 			return m.ascent + m.descent + m.line_gap;
 		}
 	}
+}
+
+// ---- The style pool ----
+
+int32_t StylePool::_take_id() {
+	if (!free_ids.is_empty()) {
+		const int32_t id = free_ids[free_ids.size() - 1];
+		free_ids.resize(free_ids.size() - 1);
+		return id;
+	}
+	entries.push_back(Entry());
+	return (int32_t)entries.size() - 1;
+}
+
+int32_t StylePool::add(const ComputedStyle &p_style) {
+	const int32_t id = _take_id();
+	Entry &e = entries[id];
+	e = Entry();
+	e.style = memnew(ComputedStyle(p_style));
+	e.refs = 1;
+	return id;
+}
+
+int32_t StylePool::add(ComputedStyle &&p_style) {
+	const int32_t id = _take_id();
+	Entry &e = entries[id];
+	e = Entry();
+	e.style = memnew(ComputedStyle(std::move(p_style)));
+	e.refs = 1;
+	return id;
+}
+
+int32_t StylePool::add_donor(const ComputedStyle &p_style, uint64_t p_key) {
+	const int32_t id = add(p_style);
+	entries[id].refs = 0;
+	entries[id].donor = true;
+	entries[id].share_key = p_key;
+	return id;
+}
+
+void StylePool::make_donor(int32_t p_slot, uint64_t p_key) {
+	ERR_FAIL_COND(!has_slot(p_slot));
+	entries[p_slot].donor = true;
+	entries[p_slot].share_key = p_key;
+}
+
+void StylePool::drop_donor(int32_t p_slot) {
+	if (!has_slot(p_slot) || !entries[p_slot].donor) {
+		return;
+	}
+	Entry &e = entries[p_slot];
+	e.donor = false;
+	e.share_key = 0;
+	if (e.refs == 0 && !e.parked) {
+		e.parked = true;
+		parked_ids.push_back(p_slot);
+	}
+}
+
+int32_t StylePool::orphan_count() const {
+	int32_t n = 0;
+	for (const Entry &e : entries) {
+		n += (e.style && e.donor && e.refs == 0) ? 1 : 0;
+	}
+	return n;
+}
+
+void StylePool::retain(int32_t p_slot) {
+	ERR_FAIL_COND(!has_slot(p_slot) || entries[p_slot].parked);
+	entries[p_slot].refs++;
+}
+
+void StylePool::release(int32_t p_slot) {
+	ERR_FAIL_COND(!has_slot(p_slot));
+	Entry &e = entries[p_slot];
+	ERR_FAIL_COND(e.refs == 0);
+	e.refs--;
+	if (e.refs == 0 && !e.donor && !e.parked) {
+		e.parked = true;
+		parked_ids.push_back(p_slot);
+	}
+}
+
+ComputedStyle &StylePool::write(int32_t p_slot) {
+	Entry &e = entries[p_slot];
+	DEV_ASSERT(e.refs <= 1 && !e.donor);
+	return *e.style;
+}
+
+void StylePool::end_frame() {
+	for (const int32_t id : parked_ids) {
+		Entry &e = entries[id];
+		if (e.parked && e.refs == 0 && !e.donor) {
+			memdelete(e.style);
+			e = Entry();
+			free_ids.push_back(id);
+		}
+	}
+	parked_ids.clear();
+}
+
+void StylePool::clear() {
+	for (Entry &e : entries) {
+		if (e.style) {
+			memdelete(e.style);
+		}
+	}
+	entries.clear();
+	free_ids.clear();
+	parked_ids.clear();
+	epoch_value++;
+}
+
+// ---- Writes and moves ----
+
+static void _log_move(StyleResult &p_result, NodeId p_node, const ComputedStyle *p_from) {
+	if (p_result.moves.size() >= 65536) {
+		// Nobody has taken the log for a long time: drop it, and a consumer behind it starts over.
+		p_result.moves_base += p_result.moves.size();
+		p_result.moves.clear();
+	}
+	StyleMove m;
+	m.node = p_node;
+	m.from = p_from;
+	p_result.moves.push_back(m);
+}
+
+void StyleResult::move_to_slot(Dom &p_dom, NodeId p_node, int32_t p_slot) {
+	Node &n = p_dom.get_mut(p_node);
+	const int32_t old = n.style_index;
+	if (old == p_slot) {
+		return;
+	}
+	n.style_index = p_slot;
+	if (old >= 0 && styles.has_slot(old)) {
+		_log_move(*this, p_node, &styles[old]);
+		styles.release(old);
+	}
+}
+
+void StyleResult::drop_style(Dom &p_dom, NodeId p_node) {
+	Node &n = p_dom.get_mut(p_node);
+	const int32_t old = n.style_index;
+	n.style_index = -1;
+	if (old >= 0 && styles.has_slot(old)) {
+		styles.release(old);
+	}
+}
+
+ComputedStyle *StyleResult::writable(Dom &p_dom, NodeId p_node) {
+	if (!p_dom.is_alive(p_node)) {
+		return nullptr;
+	}
+	const int32_t slot = p_dom.get(p_node).style_index;
+	if (!styles.has_slot(slot)) {
+		return nullptr;
+	}
+	if (styles.refs(slot) <= 1 && !styles.is_donor(slot)) {
+		return &styles.write(slot);
+	}
+	// Shared, or handed out by the sharing table: the element takes a copy of its own (with what the engine keeps per slot), the others
+	// keep the slot as it is.
+	const StylePool::Entry old = styles.entry(slot);
+	const int32_t copy = styles.add(*old.style);
+	styles.klass(copy) = old.klass;
+	styles.keyword(copy) = old.keyword;
+	styles.uses_customs(copy) = old.uses_customs;
+	move_to_slot(p_dom, p_node, copy);
+	return &styles.write(copy);
+}
+
+void StyleResult::clear_styles() {
+	styles.clear();
+	moves_base += moves.size();
+	moves.clear();
+}
+
+void StyleResult::end_frame() {
+	styles.end_frame();
+	moves_base += moves.size();
+	moves.clear();
 }
 
 const ComputedStyle *StyleResult::get(const Dom &p_dom, NodeId p_node) const {
@@ -98,7 +279,7 @@ const ComputedStyle *StyleResult::get(const Dom &p_dom, NodeId p_node) const {
 	while (id != INVALID_NODE && p_dom.is_alive(id)) {
 		const Node &n = p_dom.get(id);
 		if (n.type == NODE_ELEMENT) {
-			return n.style_index >= 0 && n.style_index < styles.size() ? &styles[n.style_index] : nullptr;
+			return styles.get_or_null(n.style_index);
 		}
 		id = n.parent;
 	}
@@ -126,7 +307,7 @@ const ComputedStyle *StyleResult::get_pseudo(NodeId p_element, PseudoElement p_w
 		return nullptr;
 	}
 	int32_t s = pseudo_styles[*idx].style_index;
-	return s >= 0 && s < styles.size() ? &styles[s] : nullptr;
+	return styles.get_or_null(s);
 }
 
 void css_font_variant_features(const FontVariant &p_variant, Dictionary &r_features) {

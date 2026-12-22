@@ -23,6 +23,7 @@
 			<param index="8" name="r_closest_unsafe" type="float*" />
 			<param index="9" name="r_info" type="PhysicsServer3DExtensionShapeRestInfo*" />
 			<description>
+				Overridable version of [method PhysicsDirectSpaceState3D.cast_motion].
 			</description>
 		</method>
 		<method name="_collide_shape" qualifiers="virtual required">
@@ -38,6 +39,7 @@
 			<param index="8" name="max_results" type="int" />
 			<param index="9" name="r_result_count" type="int32_t*" />
 			<description>
+				Overridable version of [method PhysicsDirectSpaceState3D.collide_shape].
 			</description>
 		</method>
 		<method name="_get_closest_point_to_object_volume" qualifiers="virtual required const">
@@ -45,6 +47,8 @@
 			<param index="0" name="object" type="RID" />
 			<param index="1" name="point" type="Vector3" />
 			<description>
+				Should return the point of the given [param object]'s shapes that is closest to [param point], in global coordinates. [param object] is the [RID] of an area or a body.
+				Overridable version of [PhysicsDirectSpaceState3D]'s internal [code]get_closest_point_to_object_volume[/code] method. Used by [AudioStreamPlayer3D] to position the reverb of an [Area3D].
 			</description>
 		</method>
 		<method name="_intersect_point" qualifiers="virtual required">
@@ -56,6 +60,7 @@
 			<param index="4" name="r_results" type="PhysicsServer3DExtensionShapeResult*" />
 			<param index="5" name="max_results" type="int" />
 			<description>
+				Overridable version of [method PhysicsDirectSpaceState3D.intersect_point].
 			</description>
 		</method>
 		<method name="_intersect_ray" qualifiers="virtual required">
@@ -70,6 +75,7 @@
 			<param index="7" name="pick_ray" type="bool" />
 			<param index="8" name="r_result" type="PhysicsServer3DExtensionRayResult*" />
 			<description>
+				Overridable version of [method PhysicsDirectSpaceState3D.intersect_ray].
 			</description>
 		</method>
 		<method name="_intersect_shape" qualifiers="virtual required">
@@ -84,6 +90,7 @@
 			<param index="7" name="r_result_count" type="PhysicsServer3DExtensionShapeResult*" />
 			<param index="8" name="max_results" type="int" />
 			<description>
+				Overridable version of [method PhysicsDirectSpaceState3D.intersect_shape].
 			</description>
 		</method>
 		<method name="_rest_info" qualifiers="virtual required">
@@ -97,12 +104,14 @@
 			<param index="6" name="collide_with_areas" type="bool" />
 			<param index="7" name="r_rest_info" type="PhysicsServer3DExtensionShapeRestInfo*" />
 			<description>
+				Overridable version of [method PhysicsDirectSpaceState3D.get_rest_info]. Should return [code]true[/code] and fill in [param r_rest_info] if the shape intersects anything, or return [code]false[/code] otherwise.
 			</description>
 		</method>
 		<method name="is_body_excluded_from_query" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="body" type="RID" />
 			<description>
+				Returns [code]true[/code] if the given [param body] is excluded from the space query being processed, through the [code]exclude[/code] property of its parameters. Can only be used inside the overridden query methods, such as [method _intersect_ray]; outside of a query, always returns [code]false[/code].
 			</description>
 		</method>
 	</methods>

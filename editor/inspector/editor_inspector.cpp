@@ -55,6 +55,7 @@
 #include "editor/settings/editor_feature_profile.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/2d/node_2d.h"
 #include "scene/gui/margin_container.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/spin_box.h"
@@ -6004,6 +6005,9 @@ void EditorInspector::_edit_set(const String &p_name, const Variant &p_value, bo
 		if (valid) {
 			if (Object::cast_to<Control>(object) && (p_name == "anchors_preset" || p_name == "layout_mode")) {
 				undo_redo->add_undo_method(object, "_edit_set_state", Object::cast_to<Control>(object)->_edit_get_state());
+			} else if (Object::cast_to<Node2D>(object) && (p_name == "layout_anchors_preset" || p_name == "layout_mode")) {
+				// A preset changes the mode, the anchors, the offsets and the size together.
+				undo_redo->add_undo_method(object, "_edit_set_state", Object::cast_to<Node2D>(object)->_edit_get_state());
 			} else {
 				undo_redo->add_undo_property(object, p_name, value);
 			}

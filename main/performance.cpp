@@ -144,6 +144,7 @@ void Performance::_bind_methods() {
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 	BIND_ENUM_CONSTANT(RENDER_STREAMING_TEXTURE_MEM_USED);
 #endif
+	BIND_ENUM_CONSTANT(RENDER_CANVAS_LIGHTS_DROPPED_IN_FRAME);
 	BIND_ENUM_CONSTANT(MONITOR_MAX);
 
 	BIND_ENUM_CONSTANT(MONITOR_TYPE_QUANTITY);
@@ -242,6 +243,7 @@ String Performance::get_monitor_name(Monitor p_monitor) const {
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 		PNAME("video/streaming_texture_mem_used"),
 #endif
+		PNAME("raster/canvas_lights_dropped"),
 	};
 	static_assert(std_size(names) == MONITOR_MAX);
 
@@ -472,6 +474,8 @@ double Performance::get_monitor(Monitor p_monitor) const {
 			return texture_streaming ? texture_streaming->get_memory_budget_bytes_used() : 0;
 		}
 #endif // MODULE_TEXTURE_STREAMING_ENABLED
+		case RENDER_CANVAS_LIGHTS_DROPPED_IN_FRAME:
+			return RS::get_singleton()->get_rendering_info(RSE::RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME);
 		default: {
 		}
 	}
@@ -547,6 +551,7 @@ Performance::MonitorType Performance::get_monitor_type(Monitor p_monitor) const 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 		MONITOR_TYPE_MEMORY,
 #endif // MODULE_TEXTURE_STREAMING_ENABLED
+		MONITOR_TYPE_QUANTITY,
 	};
 	static_assert((sizeof(types) / sizeof(MonitorType)) == MONITOR_MAX);
 

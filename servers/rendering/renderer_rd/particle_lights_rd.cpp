@@ -42,14 +42,28 @@ bool ParticleLightsRD::device_supported() {
 }
 
 ParticleLightsRD::ParticleLightsRD() {
+	// The shader stays off until a frame has an emitter with lights (_ensure_shader()), so a game with none holds no module of it.
 	Vector<ShaderRD::VariantDefine> modes;
-	modes.push_back(ShaderRD::VariantDefine(0, "", true));
+	modes.push_back(ShaderRD::VariantDefine(0, "", false));
 	shader.initialize(modes);
 	// A bake for a target with no compute shaders would leave the group out; none exists today.
 	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS);
-	shader.enable_group(0);
 	shader_version = shader.version_create();
+	// Sets the version up with its group off, which enable_group() needs to find it in.
+	shader.version_get_shader(shader_version, 0);
+}
+
+void ParticleLightsRD::_ensure_shader() {
+	if (shader_ready) {
+		return;
+	}
+	shader_ready = true;
+	shader.enable_group(0);
 	pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 0));
+}
+
+void ParticleLightsRD::enable_on_demand_shaders() {
+	_ensure_shader();
 }
 
 ParticleLightsRD::~ParticleLightsRD() {
@@ -67,6 +81,8 @@ uint32_t ParticleLightsRD::add_to_cluster(ClusterBuilderRD *p_builder, RID p_omn
 	if (emitters.is_empty()) {
 		return 0;
 	}
+
+	_ensure_shader();
 
 	uint32_t budget = particles_storage->particle_lights_get_max_lights();
 	uint32_t made = 0;

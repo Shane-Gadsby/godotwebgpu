@@ -71,7 +71,7 @@
 #     but free, and it is what makes a dev_build=yes editor (1.1 GB of DWARF)
 #     link in seconds rather than a minute.
 #   - ccache is ON by default (symlink masquerade so it also covers em++; see
-#     setup_ccache), making the second compile of any translation unit a hit
+#     misc/scripts/ccache_env.sh), making the second compile of any translation unit a hit
 #     after a branch switch, a reverted experiment, or a re-run because one
 #     template failed to link. --no-ccache opts out.
 #     SCons records the resolved compiler path as an implicit dependency of
@@ -82,6 +82,12 @@
 #     unchanged. Opting out, and back in, is therefore free. Only the first run
 #     after ccache became the default pays the one-time recompile.
 #     To throw the cache away rather than bypass it, run `ccache -C`.
+#   - every RELEASE template, native and web, is built with link-time optimisation (production=yes: LTO, no debug
+#     symbols, static libstdc++), as upstream's own release templates are (board task 529: the Linux template is
+#     15% smaller, a game uses 10 MB less memory and its frames cost a few percent less CPU; a web template grows
+#     about 3% and runs the same). Debug templates and the editor are not. LTO costs build time, so a
+#     release template's first build is slower than a plain one and an incremental relink takes minutes, not seconds;
+#     --no-lto opts out while iterating. Objects built with and without it are different ccache entries.
 #   - --skip-native-templates and --web-targets/--web-threads/--web-dlink narrow
 #     what gets built while iterating. The full matrix is still the default; a
 #     narrowed run leaves builds/ a mix of this run's templates and an older
@@ -94,7 +100,7 @@
 # Env overrides:
 #   EMSDK_DIR=path       Emscripten SDK location (default: ~/emsdk)
 #   EMSDK_VERSION=x.y.z  Emscripten version to install/activate (default: 6.0.12)
-#   CCACHE_MAXSIZE=size  ccache budget for the 11 variants (default: 50G)
+#   CCACHE_MAXSIZE=size  ccache budget (default: ccache's own config, or 30G without one)
 #   LINKER=name          Native linker (default: auto -> mold, lld, or system)
 #   USE_CCACHE=no        Same as --no-ccache (default: yes)
 #   GDB_RIDER_DIR=path   Rider plugin repo (default: ../godot-gdb-rider)
@@ -120,9 +126,6 @@
 #                        auto, which is yes on this PC -- the parent of APP_DIR's
 #                        default exists -- for a run into the main builds/, and
 #                        no elsewhere or with BUILDS_DIR set)
-#   GODOT_OVERLAYS=list  Overlay repos to link in, colon-separated (default:
-#                        ../godotwebgpu-switch beside the main checkout, when it
-#                        exists). See "Overlays" below.
 
 set -euo pipefail
 
@@ -156,6 +159,7 @@ SKIP_EDITOR_PLUGINS=0
 PLUGINS_ONLY=0
 GDSCRIPT_BRACES="yes"
 WEB_RAYCAST="yes"
+RELEASE_LTO="yes"
 USE_DLSS="auto"
 USE_CCACHE="${USE_CCACHE:-yes}"
 LINKER="${LINKER:-auto}"
@@ -165,8 +169,6 @@ EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 SCONS_VERSION="4.10.1"
 GDB_RIDER_DIR="${GDB_RIDER_DIR:-$MAIN_ROOT/../godot-gdb-rider}"
 GDB_VSCODE_DIR="${GDB_VSCODE_DIR:-$MAIN_ROOT/../godot-gdb-vscode}"
-USE_OVERLAYS=1
-GODOT_OVERLAYS="${GODOT_OVERLAYS-$MAIN_ROOT/../godotwebgpu-switch}"
 # Installs outside this tree. Overridable so a test run from a second worktree
 # does not replace the editor and templates the user exports with.
 EDITORS_DIR="${EDITORS_DIR:-/mnt/109313D2109313D2/godot-editors/editors}"
@@ -208,9 +210,12 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             (Embree: occlusion culling), module_raycast_enabled=no,
                             as upstream (GH-70621). On by default (TASKS.md 2.45);
                             --web-raycast is accepted and does nothing.
+  --no-lto                  Build the release templates (native and web) without
+                            link-time optimisation. They are built with it
+                            (production=yes) by default, as upstream's are: native
+                            templates get smaller and use less memory, web ones
+                            grow about 3%, and the link is much slower.
   --skip-editor-plugins     Don't build the Rider plugin or the VS Code .vsix.
-  --no-overlays             Build the plain fork: unlink any overlay repo
-                            (GODOT_OVERLAYS) instead of linking it in.
   --no-template-link        Don't point the editor's export templates folder at
                             builds/<version>/templates (LINK_EDITOR_TEMPLATES).
   --plugins-only            Build ONLY the Rider plugin and the VS Code .vsix
@@ -279,12 +284,12 @@ while [[ $# -gt 0 ]]; do
 			WEB_RAYCAST="no"
 			shift
 			;;
-		--skip-editor-plugins)
-			SKIP_EDITOR_PLUGINS=1
+		--no-lto)
+			RELEASE_LTO="no"
 			shift
 			;;
-		--no-overlays)
-			USE_OVERLAYS=0
+		--skip-editor-plugins)
+			SKIP_EDITOR_PLUGINS=1
 			shift
 			;;
 		--no-template-link)
@@ -573,7 +578,7 @@ VERSION="$(get_version)"
 OUT_DIR="${BUILDS_DIR:-$MAIN_ROOT/builds}/$VERSION"
 
 # Packages $OUT_DIR/templates/, where every platform's templates go (web,
-# Linux, Windows, macOS, overlays; a builds/ dir shared with build.sh's
+# Linux, Windows, macOS; a builds/ dir shared with build.sh's
 # cross-builds collects theirs there too), into a single .tpz -- the format
 # Godot's Export Template Manager (editor/export/export_template_manager.cpp's
 # _tpz_file_selected) expects: a zip containing one "templates/" directory
@@ -739,27 +744,6 @@ if [[ "$PLUGINS_ONLY" -eq 1 ]]; then
 	exit 0
 fi
 
-# --- Overlays ----------------------------------------------------------------
-
-# An overlay is a separate local repo that adds folders to this tree: its overlay.sh links them in at the same paths
-# (listed in this repo's .git/info/exclude, so git never sees them), and builds its own export templates after the
-# Linux ones. The fork builds and works the same without one. Linked before the first SCons run, so the editor
-# picks up what an overlay adds (a platform and its exporter, say); --no-overlays unlinks them for a plain build.
-OVERLAY_DIRS=()
-IFS=':' read -r -a overlay_candidates <<< "$GODOT_OVERLAYS"
-for overlay in "${overlay_candidates[@]}"; do
-	[[ -n "$overlay" && -x "$overlay/overlay.sh" ]] || continue
-	overlay="$(cd "$overlay" && pwd)"
-	if [[ "$USE_OVERLAYS" -eq 1 ]]; then
-		"$overlay/overlay.sh" link "$REPO_ROOT" || die "Linking the overlay $overlay failed (see above), or pass --no-overlays."
-		OVERLAY_DIRS+=("$overlay")
-		ok "Overlay linked in: $("$overlay/overlay.sh" name) ($overlay)"
-	else
-		"$overlay/overlay.sh" unlink "$REPO_ROOT"
-		warn "Overlay left out (--no-overlays): $overlay"
-	fi
-done
-
 # --- Build accelerators + matrix validation ---------------------------------
 
 # Validate the matrix filters before anything expensive runs, so a typo'd
@@ -801,58 +785,34 @@ done
 # and a ccache symlink there resolves it to /usr/bin, breaking the web build.
 # C++ (~2,400 objects/variant) and linking both go through em++, which is safe
 # to shadow -- ccache passes a link command (no -c) straight through.
-CCACHE_ACTIVE=0
-CCACHE_MASQ_DIR=""
-setup_ccache() {
-	local ccache_bin
-	ccache_bin="$(command -v ccache)" || return 1
-	CCACHE_MASQ_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/godotwebgpu-ccache-bin"
-	mkdir -p "$CCACHE_MASQ_DIR" || return 1
-	local name
-	for name in cc c++ gcc g++ clang clang++ em++; do
-		ln -sf "$ccache_bin" "$CCACHE_MASQ_DIR/$name" || return 1
-	done
-	# Exported rather than written into the user's ccache.conf: 11 variants of a
-	# ~3,000-object build is roughly 2.5 GiB of objects per generation, and the
-	# 5 GiB default evicts most of one run before the next one starts.
-	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-50G}"
-	# Kept inside the checkout so the objects live on the project drive, not in
-	# ~/.cache on the system disk.
-	export CCACHE_DIR="${CCACHE_DIR:-$MAIN_ROOT/.ccache}"
-	CCACHE_ACTIVE=1
-	return 0
-}
-
-# Has to be re-applied after sourcing emsdk_env.sh, which puts the Emscripten
-# toolchain dir at the front of PATH and would otherwise win for em++.
+# misc/scripts/ccache_env.sh does that, for this script and every other one; C files
+# are cached through Emscripten's own compiler wrapper setting. The cache's folder,
+# size and options are ccache's own config (`ccache -p`), shared by all worktrees.
 use_ccache_path() {
-	[[ "$CCACHE_ACTIVE" -eq 1 ]] || return 0
-	export PATH="$CCACHE_MASQ_DIR:$PATH"
+	# shellcheck source=misc/scripts/ccache_env.sh
+	source "$REPO_ROOT/misc/scripts/ccache_env.sh"
 }
 
-if ! command -v ccache > /dev/null 2>&1; then
-	if [[ "$USE_CCACHE" == "yes" ]]; then
-		warn "ccache is not installed (apt install ccache, or run without --skip-install) -- building without it."
-	fi
-elif setup_ccache; then
-	# The masquerade goes on PATH whether or not the cache is in use, so the
-	# compiler path SCons signs every object with does not depend on this flag.
-	use_ccache_path
-	if [[ "$USE_CCACHE" == "yes" ]]; then
-		ok "ccache: $(ccache --version | head -1) (max ${CCACHE_MAXSIZE}, via $CCACHE_MASQ_DIR)"
-	else
-		export CCACHE_DISABLE=1
-		ok "ccache: bypassed for this run (--no-ccache); compiler path unchanged, so no recompile. Use 'ccache -C' to clear the cache."
-	fi
+use_ccache_path
+if [[ "$GODOT_CCACHE_ACTIVE" -eq 0 ]]; then
+	[[ "$USE_CCACHE" == "yes" ]] && warn "ccache is not installed (apt install ccache, or run without --skip-install) -- building without it."
+elif [[ "$USE_CCACHE" == "yes" ]]; then
+	ok "ccache: $(ccache --version | head -1) in $(ccache -k cache_dir) (max $(ccache -k max_size))"
 else
-	warn "Could not set up the ccache symlink directory -- building without it."
+	ok "ccache: bypassed for this run (--no-ccache); compiler path unchanged, so no recompile. Use 'ccache -C' to clear the cache."
 fi
 
 # Linker for the three native builds. Nothing here changes what is produced;
 # mold/lld just link the editor's ~3,400 objects in a fraction of ld.bfd's time
 # (measured: ~6s -> ~2s with debug_symbols=no; the gap is a minute or more for a
 # dev_build editor). Web builds are unaffected (wasm-ld).
+# Release templates only (production=yes: LTO, no debug symbols, static libstdc++): see the header. On web it turns on
+# ThinLTO (platform/web/detect.py), on Linux GCC's full LTO. Both web families, dlink or not, take it: upstream's own
+# release templates are production builds in every variant.
+RELEASE_LTO_ARGS=()
+[[ "$RELEASE_LTO" == "yes" ]] && RELEASE_LTO_ARGS=(production=yes)
 NATIVE_LINKER_ARGS=()
+NATIVE_CCACHE_ARGS=("$GODOT_CCACHE_SCONS_ARG")
 if [[ "$LINKER" == "auto" ]]; then
 	if command -v mold > /dev/null 2>&1; then
 		LINKER="mold"
@@ -902,7 +862,7 @@ if [[ "$USE_DLSS" != "no" && -f bin/build_deps/dlss/version ]]; then
 	DLSS_ARG="dlss=yes"
 fi
 scons platform=linuxbsd target=editor accesskit="$ACCESSKIT_ENABLED" webgpu=yes gdscript_braces="$GDSCRIPT_BRACES" "$DLSS_ARG" \
-	"${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
+	"${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 # The binary this invocation produces, by Godot's own naming
 # (godot.<platform>.<target>.<arch>). Copying `bin/godot.linuxbsd.editor*`
@@ -1088,7 +1048,9 @@ build_web_template() {
 	fi
 
 	step "Building web/${renderer} export template ($debug_label, dlink=$dlink, threads=$threads)..."
-	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" \
+	local lto_args=()
+	[[ "$target" == "template_release" ]] && lto_args=("${RELEASE_LTO_ARGS[@]}")
+	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" "${lto_args[@]}" \
 		threads="$threads" gdscript_braces="$GDSCRIPT_BRACES" module_raycast_enabled="$WEB_RAYCAST" -j"$JOBS"
 
 	local scons_zip="bin/godot.web.${target}.wasm32"
@@ -1151,11 +1113,11 @@ fi
 if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	step "Building Linux export template (debug)..."
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_debug accesskit="$ACCESSKIT_ENABLED" \
-		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
+		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
-	step "Building Linux export template (release)..."
+	step "Building Linux export template (release${RELEASE_LTO_ARGS:+, LTO})..."
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" \
-		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
+		gdscript_braces="$GDSCRIPT_BRACES" "${RELEASE_LTO_ARGS[@]}" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 	dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
@@ -1171,15 +1133,6 @@ if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 else
 	warn "Skipping the Linux export templates (--skip-native-templates)."
 fi
-
-# Each overlay's own templates, into the export templates folder beside the others (so the editor finds them and
-# the .tpz carries them), with the same gdscript_braces as the editor so it never exports scripts they cannot load.
-for overlay in "${OVERLAY_DIRS[@]}"; do
-	step "Building $("$overlay/overlay.sh" name) export templates (overlay)..."
-	"$overlay/overlay.sh" build "$REPO_ROOT" "$OUT_DIR/templates" "$JOBS" gdscript_braces="$GDSCRIPT_BRACES" \
-		|| die "The overlay $overlay failed to build its templates (see above), or pass --no-overlays."
-	ok "$("$overlay/overlay.sh" name) templates -> $OUT_DIR/templates"
-done
 
 if [[ "$SKIP_WEB" -eq 0 ]]; then
 	# The rest of the web template matrix: GDExtension/dlink support x thread
@@ -1287,7 +1240,7 @@ print_timings
 
 # How much of this run came out of the cache -- the number to look at before
 # wondering why a re-run still took an hour.
-if [[ "$CCACHE_ACTIVE" -eq 1 ]]; then
+if [[ "$GODOT_CCACHE_ACTIVE" -eq 1 ]]; then
 	ccache_stats="$(ccache --show-stats 2> /dev/null | grep -iE 'hit|miss|size' | head -4 | sed 's/^/  /')"
 	if [[ -n "$ccache_stats" ]]; then
 		echo -e "\n${BOLD}==> ccache${NC}"

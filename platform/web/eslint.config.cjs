@@ -27,6 +27,7 @@ const emscriptenGlobals = {
 	'UTF8Decoder': true,
 	'WebGPU': true,
 	'_emscripten_webgl_get_current_context': true,
+	'_emscripten_webgl_commit_frame': true,
 	'_free': true,
 	'_malloc': true,
 	'autoAddDeps': true,

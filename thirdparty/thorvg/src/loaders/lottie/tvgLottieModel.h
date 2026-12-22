@@ -436,6 +436,11 @@ struct LottieFont
 #ifdef THORVG_LOTTIE_EXTERNAL_ASSETS
             Text::load(b64src);
 #endif
+        } else if (!name || (size == 0 && b64src)) {
+            //a font with no name or no data (a garbled file) cannot be registered, so the loader never takes its data
+            tvg::free(b64src);
+            b64src = nullptr;
+            size = 0;
         } else TextImpl::load(name, b64src, size, mime, Ownership::Transfer);
     }
 };

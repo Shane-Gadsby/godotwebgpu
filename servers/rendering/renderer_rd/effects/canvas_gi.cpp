@@ -1,0 +1,290 @@
+/**************************************************************************/
+/*  canvas_gi.cpp                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "canvas_gi.h"
+
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+
+using namespace RendererRD;
+
+CanvasGI::CanvasGI() {
+	// The shaders are made at startup, so the export-time shader bake sees them; the pipelines wait for the first use, so a project
+	// with GI off pays no pipeline creation (and the web no compile).
+	{
+		Vector<String> modes;
+		modes.push_back("");
+		jfa_shader.initialize(modes);
+		jfa_shader_version = jfa_shader.version_create();
+	}
+	{
+		Vector<String> modes;
+		modes.push_back("");
+		cascade_shader.initialize(modes);
+		cascade_shader_version = cascade_shader.version_create();
+	}
+}
+
+CanvasGI::~CanvasGI() {
+	for (KeyValue<RID, Targets> &kv : targets) {
+		_free_targets(kv.value);
+	}
+	targets.clear();
+	jfa_shader.version_free(jfa_shader_version);
+	cascade_shader.version_free(cascade_shader_version);
+}
+
+void CanvasGI::_ensure_pipelines() {
+	if (jfa_pipeline.is_null()) {
+		jfa_pipeline = RD::get_singleton()->compute_pipeline_create(jfa_shader.version_get_shader(jfa_shader_version, 0));
+	}
+	if (cascade_pipeline.is_null()) {
+		cascade_pipeline = RD::get_singleton()->compute_pipeline_create(cascade_shader.version_get_shader(cascade_shader_version, 0));
+	}
+}
+
+RID CanvasGI::_create_texture(const Size2i &p_size) const {
+	RD::TextureFormat tf;
+	tf.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+	tf.width = p_size.x;
+	tf.height = p_size.y;
+	tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+	return RD::get_singleton()->texture_create(tf, RD::TextureView());
+}
+
+void CanvasGI::_free_targets(Targets &r_targets) {
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	if (r_targets.capture_render_target.is_valid()) {
+		texture_storage->render_target_free(r_targets.capture_render_target);
+		r_targets.capture_render_target = RID();
+	}
+	for (int i = 0; i < 2; i++) {
+		if (r_targets.jfa[i].is_valid()) {
+			RD::get_singleton()->free_rid(r_targets.jfa[i]);
+			r_targets.jfa[i] = RID();
+		}
+		if (r_targets.cascades[i].is_valid()) {
+			RD::get_singleton()->free_rid(r_targets.cascades[i]);
+			r_targets.cascades[i] = RID();
+		}
+	}
+}
+
+bool CanvasGI::prepare(RID p_render_target, const Size2i &p_viewport_size, const CanvasGI2D::Settings &p_settings, Capture &r_capture) {
+	ERR_FAIL_COND_V(p_viewport_size.x <= 0 || p_viewport_size.y <= 0, false);
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+
+	const CanvasGI2D::Layout layout = CanvasGI2D::compute_layout(p_viewport_size, p_settings);
+	// A texture past what the device can bind is the one thing that makes this fail: a viewport far larger than any display.
+	ERR_FAIL_COND_V(layout.size.x > 16384 || layout.size.y > 16384, false);
+
+	Targets &t = targets[p_render_target];
+	const bool same = t.capture_render_target.is_valid() && t.layout.size == layout.size && t.layout.content == layout.content && t.layout.cascades == layout.cascades;
+	if (!same) {
+		_free_targets(t);
+		t.capture_render_target = texture_storage->render_target_create();
+		texture_storage->render_target_set_use_hdr(t.capture_render_target, true);
+		texture_storage->render_target_set_transparent(t.capture_render_target, true);
+		texture_storage->render_target_set_size(t.capture_render_target, layout.size.x, layout.size.y, 1);
+		for (int i = 0; i < 2; i++) {
+			t.jfa[i] = _create_texture(layout.size);
+			t.cascades[i] = _create_texture(layout.size);
+		}
+		ERR_FAIL_COND_V(t.jfa[0].is_null() || t.jfa[1].is_null() || t.cascades[0].is_null() || t.cascades[1].is_null(), false);
+		RD::get_singleton()->set_resource_name(t.jfa[0], "Canvas GI jump flood 0");
+		RD::get_singleton()->set_resource_name(t.jfa[1], "Canvas GI jump flood 1");
+		RD::get_singleton()->set_resource_name(t.cascades[0], "Canvas GI cascades 0");
+		RD::get_singleton()->set_resource_name(t.cascades[1], "Canvas GI cascades 1");
+	}
+	t.layout = layout;
+	t.settings = p_settings;
+	t.ran = false;
+	t.passes = 0;
+
+	// The capture starts empty every frame: nothing sends light and nothing blocks it.
+	texture_storage->render_target_request_clear(t.capture_render_target, Color(0, 0, 0, 0));
+
+	r_capture.render_target = t.capture_render_target;
+	r_capture.scale = 1.0f / float(p_settings.divisor());
+	return true;
+}
+
+void CanvasGI::trace(RID p_render_target, uint64_t p_frame) {
+	Targets *t = targets.getptr(p_render_target);
+	ERR_FAIL_NULL(t);
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+
+	// No item was drawn into the capture (all of them off screen, say): the target still holds last frame's picture, clear it.
+	if (texture_storage->render_target_is_clear_requested(t->capture_render_target)) {
+		texture_storage->render_target_do_clear_request(t->capture_render_target);
+	}
+	RID capture = texture_storage->render_target_get_rd_texture(t->capture_render_target);
+	ERR_FAIL_COND(capture.is_null());
+
+	_ensure_pipelines();
+
+	RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID jfa_rid = jfa_shader.version_get_shader(jfa_shader_version, 0);
+	RID cascade_rid = cascade_shader.version_get_shader(cascade_shader_version, 0);
+
+	PushConstant pc;
+	memset(&pc, 0, sizeof(PushConstant));
+	pc.size[0] = t->layout.size.x;
+	pc.size[1] = t->layout.size.y;
+	pc.content[0] = t->layout.content.x;
+	pc.content[1] = t->layout.content.y;
+	pc.num_cascades = t->layout.cascades;
+	pc.l0 = float(CanvasGI2D::INTERVAL_LENGTH_0);
+	pc.steps = t->settings.trace_iterations();
+	pc.bilinear_fix = t->settings.bilinear_fix() ? 1 : 0;
+
+	RD::get_singleton()->draw_command_begin_label("Canvas GI");
+	RD::ComputeListID cl = RD::get_singleton()->compute_list_begin();
+	uint32_t passes = 0;
+
+	// Jump flood: seed from the capture into jfa[0], then each jump reads one and writes the other.
+	RID field = t->jfa[0];
+	{
+		pc.mode = 0;
+		RD::Uniform u_src(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear, capture }));
+		RD::Uniform u_dst(RD::UNIFORM_TYPE_IMAGE, 1, Vector<RID>({ t->jfa[0] }));
+		RD::get_singleton()->compute_list_bind_compute_pipeline(cl, jfa_pipeline);
+		RD::get_singleton()->compute_list_bind_uniform_set(cl, uniform_set_cache->get_cache(jfa_rid, 0, u_src, u_dst), 0);
+		RD::get_singleton()->compute_list_set_push_constant(cl, &pc, sizeof(PushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(cl, t->layout.size.x, t->layout.size.y, 1);
+		RD::get_singleton()->compute_list_add_barrier(cl);
+		passes++;
+	}
+	for (int k = 0; k < t->layout.jumps.size(); k++) {
+		pc.mode = 1;
+		pc.cascade = t->layout.jumps[k];
+		RID from = t->jfa[k % 2];
+		RID to = t->jfa[(k + 1) % 2];
+		RD::Uniform u_src(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear, from }));
+		RD::Uniform u_dst(RD::UNIFORM_TYPE_IMAGE, 1, Vector<RID>({ to }));
+		RD::get_singleton()->compute_list_bind_uniform_set(cl, uniform_set_cache->get_cache(jfa_rid, 0, u_src, u_dst), 0);
+		RD::get_singleton()->compute_list_set_push_constant(cl, &pc, sizeof(PushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(cl, t->layout.size.x, t->layout.size.y, 1);
+		RD::get_singleton()->compute_list_add_barrier(cl);
+		field = to;
+		passes++;
+	}
+
+	// Cascades, top down: cascade c writes cascades[c % 2] and reads the one above it in the other, so cascade 0 ends in cascades[0].
+	RD::get_singleton()->compute_list_bind_compute_pipeline(cl, cascade_pipeline);
+	for (int c = t->layout.cascades - 1; c >= 0; c--) {
+		pc.cascade = c;
+		RD::Uniform u_cap(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear, capture }));
+		RD::Uniform u_up(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ linear, t->cascades[(c + 1) % 2] }));
+		RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 2, Vector<RID>({ t->cascades[c % 2] }));
+		RD::Uniform u_jfa(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ linear, field }));
+		RD::get_singleton()->compute_list_bind_uniform_set(cl, uniform_set_cache->get_cache(cascade_rid, 0, u_cap, u_up, u_out, u_jfa), 0);
+		RD::get_singleton()->compute_list_set_push_constant(cl, &pc, sizeof(PushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(cl, t->layout.size.x, t->layout.size.y, 1);
+		if (c > 0) {
+			RD::get_singleton()->compute_list_add_barrier(cl);
+		}
+		passes++;
+	}
+	RD::get_singleton()->compute_list_end();
+	RD::get_singleton()->draw_command_end_label();
+
+	t->ran = true;
+	t->passes = passes;
+	t->frame = p_frame;
+}
+
+void CanvasGI::mark_empty(RID p_render_target, uint64_t p_frame) {
+	Targets *t = targets.getptr(p_render_target);
+	if (t && t->frame != p_frame) {
+		t->ran = false;
+		t->passes = 0;
+	}
+}
+
+void CanvasGI::release(RID p_render_target) {
+	Targets *t = targets.getptr(p_render_target);
+	if (t) {
+		_free_targets(*t);
+		targets.erase(p_render_target);
+	}
+}
+
+RID CanvasGI::get_texture(RID p_render_target) const {
+	const Targets *t = targets.getptr(p_render_target);
+	if (!t || !t->ran) {
+		return RID();
+	}
+	return t->cascades[0];
+}
+
+int CanvasGI::get_divisor(RID p_render_target) const {
+	const Targets *t = targets.getptr(p_render_target);
+	return t ? t->settings.divisor() : 1;
+}
+
+void CanvasGI::free_stale() {
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	LocalVector<RID> stale;
+	for (const KeyValue<RID, Targets> &kv : targets) {
+		if (!texture_storage->owns_render_target(kv.key)) {
+			stale.push_back(kv.key);
+		}
+	}
+	for (const RID &rid : stale) {
+		release(rid);
+	}
+}
+
+Dictionary CanvasGI::get_info(RID p_render_target) const {
+	Dictionary info;
+	const Targets *t = targets.getptr(p_render_target);
+	if (!t) {
+		return info;
+	}
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	info["ran"] = t->ran;
+	info["texture"] = t->ran ? t->cascades[0] : RID();
+	info["jump_flood_texture"] = t->ran ? t->jfa[t->layout.jumps.size() % 2] : RID();
+	info["capture_texture"] = texture_storage->render_target_get_rd_texture(t->capture_render_target);
+	info["size"] = Vector2i(t->layout.size);
+	info["content"] = Vector2i(t->layout.content);
+	info["cascades"] = t->layout.cascades;
+	info["resolution_divisor"] = t->settings.divisor();
+	info["trace_iterations"] = t->settings.trace_iterations();
+	info["bilinear_fix"] = t->settings.bilinear_fix();
+	info["interval_length"] = int(CanvasGI2D::INTERVAL_LENGTH_0);
+	info["passes"] = int(t->passes);
+	return info;
+}

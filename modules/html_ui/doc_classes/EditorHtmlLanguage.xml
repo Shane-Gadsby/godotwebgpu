@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="EditorHtmlLanguage" inherits="Object" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The editor's HTML and CSS language service: the project index of names that completion, navigation and the colour swatches read. Editor only, internal.
+		The HTML and CSS language service of the editor: the project index of names that completion, navigation, and the color swatches read.
 	</brief_description>
 	<description>
+		Reads every [code].html[/code], [code].htm[/code], [code].css[/code], [code].gd[/code] and [code].gdb[/code] file the FileSystem dock knows on a worker thread and keeps the result as an index of the project's classes, IDs, custom properties, and similar names. It is used internally by the editor's HTML and CSS features, and is not meant to be used from scripts.
 	</description>
 	<tutorials>
 	</tutorials>
 	<signals>
 		<signal name="index_changed">
 			<description>
+				Emitted when the index changes: after a project scan finishes, and when the text of an open, unsaved code editor buffer is put into the index.
 			</description>
 		</signal>
 	</signals>

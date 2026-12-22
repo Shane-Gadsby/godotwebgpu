@@ -53,6 +53,7 @@
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
 #include "scene/gui/color_rect.h"
+#include "scene/gui/control_pending_size.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "scene/theme/theme_db.h"
@@ -76,6 +77,7 @@ HtmlView::HtmlView() {
 		text_rendering = (TextRendering)CLAMP((int)GLOBAL_GET("html_ui/text/rendering"), 0, 2);
 		msdf_min_size = MAX(1.0f, (float)GLOBAL_GET("html_ui/text/msdf_min_size"));
 		async_image_decode = (bool)GLOBAL_GET("html_ui/images/async_decode") && !Engine::get_singleton()->is_editor_hint();
+		touch_text_selection = (bool)GLOBAL_GET("html_ui/gestures/touch_text_selection");
 	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
@@ -121,6 +123,7 @@ HtmlView::~HtmlView() {
 	view_transitions.clear(*this);
 	_tooling_exit_tree();
 	_tooling_free();
+	touch_selection.free_overlay();
 	_clear_overflow_overlay();
 	drag_drop.clear(*this);
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
@@ -451,11 +454,12 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	cv_signature = 0;
 	display_list.clear();
 	scrolled_boxes.clear();
-	style_result.styles.clear();
+	style_result.clear_styles();
 	style_result.pseudo_styles.clear();
 	dom.clear();
 	listeners.clear();
 	listener_counts.clear();
+	HtmlConsole::detach_handlers(get_instance_id());
 	on_handlers.clear();
 	handles.clear();
 	scroll_positions.clear();
@@ -484,6 +488,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 		Vector<String> errors;
 		const Error err = html_parse_document(p_html, dom, &errors);
 		if (err != OK) {
+			console_page_entry(HtmlConsole::LEVEL_ERROR, vformat("could not parse the document (error %d).", (int)err), base_path);
 			ERR_PRINT(vformat("HtmlView: could not parse the document (error %d).", (int)err));
 		}
 		for (const String &e : errors) {
@@ -519,9 +524,17 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 // ---------------------------------------------------------------------------------------------------------------------
 // The pipeline
 
+// The size the page is laid out and styled for: the Control's size on a grid of 1/1024 px. A control that moves (translate_to() sets its
+// position, and Control derives the size from the offsets again) changes its size by 1e-5 px a frame from float rounding, and that is
+// not a resize: it restyled (100vh), laid out and painted the whole page every frame of a flight (task 534).
+Size2 HtmlView::_layout_size() const {
+	const Size2 s = measure_size_given ? measure_size : get_size();
+	return Size2(Math::round(s.x * 1024.0f) / 1024.0f, Math::round(s.y * 1024.0f) / 1024.0f);
+}
+
 HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	MediaEnvironment env;
-	env.viewport_size = get_size();
+	env.viewport_size = _layout_size();
 	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
 	env.input_gamepad = gamepad_connected;
 	const SystemEnvironment::Global &sys = SystemEnvironment::get_global();
@@ -553,8 +566,7 @@ static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
 }
 
 void HtmlView::queue_update() {
-	update_queued = true;
-	_hit_changed();
+	update_queued = true; // (what is under the pointer is where the last update left it until the next one: the hit memo stays)
 }
 
 void HtmlView::note_node_changed(NodeId p_node) {
@@ -579,6 +591,23 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 // The text that uses one of these families (lower case) is measured and drawn again: its elements are marked for layout and paint,
 // and nothing else is (the rest of the page keeps its boxes).
+bool HtmlView::_tick_fonts(double p_delta) {
+	Vector<String> families;
+	// Another view's block period hid this one's text too: what was drawn meanwhile is drawn again.
+	if (font_release_seen != FontResolver::get_release_serial()) {
+		FontResolver::get_families_released_since(font_release_seen, families);
+	}
+	// A face arrived, or a block period ended: the text set in it is measured and drawn again.
+	const bool arrived = font_display.tick(p_delta, &families);
+	font_release_seen = FontResolver::get_release_serial();
+	_console_font_failures();
+	if (!arrived && families.is_empty()) {
+		return false;
+	}
+	_fonts_arrived(families);
+	return true;
+}
+
 void HtmlView::_fonts_arrived(const Vector<String> &p_families) {
 	if (p_families.is_empty() || !dom.is_alive(dom.get_document())) {
 		layout_forced = true;
@@ -617,9 +646,7 @@ void HtmlView::update_now() {
 	// A synchronous update is for a caller that wants the page as it will look: the fonts on their way are waited for.
 	if (font_display.is_loading()) {
 		font_display.wait_all();
-		Vector<String> families;
-		if (font_display.tick(0.0, &families)) {
-			_fonts_arrived(families);
+		if (_tick_fonts(0.0)) {
 			_update(true);
 		}
 	}
@@ -630,7 +657,7 @@ void HtmlView::update_now() {
 // What input needs before it hit-tests: the layout of whatever changed since the last frame. update_now() forces a pass even when
 // nothing did (about 20 ms on a page of 5,000 rows, task 199), so a wheel notch asks only for a pass that is pending.
 void HtmlView::_update_if_pending() {
-	if (laid_out_size != get_size()) {
+	if (laid_out_size != _layout_size()) {
 		update_now();
 		return;
 	}
@@ -691,9 +718,11 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		if (p_clear) {
 			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 			n.dirty_paint_self = false;
+			n.paint_moved_only = false;
 		}
 	}
 	if (p_clear) {
+		dom.clear_moved_nodes();
 		dom.compact_dirty_nodes();
 	}
 	r_flags = flags;
@@ -707,7 +736,29 @@ void HtmlView::_layout_main(const Size2 &p_size) {
 	}
 }
 
-void HtmlView::_update(bool p_force) {
+void HtmlView::_update(bool p_force, bool p_measure_only) {
+	_update_once(p_force, p_measure_only);
+	if (p_measure_only) {
+		return;
+	}
+	if (unlikely(!updating && bindings.after_layout(*this))) {
+		// Rows that changed place are seen where they were first: never drawn where they are going.
+		animating = true;
+		anim_dirty = false;
+		style_engine.animate(dom, style_result, anim_time);
+		queue_update();
+		_update_once(p_force);
+	}
+}
+
+// Whether a forced update (update_now()) has nothing to do: it was asked for with nothing pending, and nothing it alone would pick up is
+// waiting (pictures, fonts, an update that gave up, the size, an animation a script changed). A script that reads a rectangle or a
+// computed style every frame (a marker that follows an element) asks for one each time; it is the same page, so it costs nothing.
+bool HtmlView::_is_settled(bool p_measure_only) const {
+	return !p_measure_only && update_serial != 0 && !update_suspended && !anim_dirty && image_waits.is_empty() && !font_display.is_loading() && laid_out_size == _layout_size();
+}
+
+void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	if (updating) {
 		return;
 	}
@@ -715,8 +766,11 @@ void HtmlView::_update(bool p_force) {
 	if (_update_blocked(p_force)) {
 		return; // The last update ran over its time budget and nothing has changed since (view/html_view_limits.cpp).
 	}
+	if (!entered_tree_once) {
+		localization_seen = localization.get_signature();
+	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
-	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && scrolled_boxes.is_empty() && !style_full) {
+	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && scrolled_boxes.is_empty() && !style_full && (!p_force || _is_settled(p_measure_only))) {
 		return;
 	}
 	updating = true;
@@ -746,8 +800,9 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	// 1. Environment: media and container queries read it.
-	const MediaEnvironment env = _make_environment();
+	MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
+		env.env_vars = env_vars_cache.vars;
 		const bool first = !env_valid;
 		const bool size_changed = env.viewport_size != last_env.viewport_size;
 		const float old_dpr = last_env.device_pixel_ratio;
@@ -796,11 +851,21 @@ void HtmlView::_update(bool p_force) {
 			fonts_dirty = false;
 			_register_font_faces();
 			layout_forced = true;
-			if (p_force && font_display.is_loading()) {
+			// The view's first layout waits for the faces too where that is free (no worker threads: the loads ran on this thread inside
+			// _register_font_faces() already; not a delayed load that a test or the debug setting asks for), where a layout in the
+			// fallback font measures and shapes the page for nothing, then does it again when the face arrives (task 514: 25 ms of
+			// Tuckr's menu on the web).
+			const bool first_layout = laid_out_size.x < 0.0f;
+			if ((p_force || (first_layout && font_display.get_load_delay() <= 0.0f && FontDisplay::first_layout_waits())) && font_display.is_loading()) {
 				// A synchronous update waits for the faces here, before the first layout, so the text is shaped once in its own
 				// font, not once in the fallback and again when the face arrives (a page with web fonts used to shape twice).
 				font_display.wait_all();
 				font_display.tick(0.0, nullptr);
+				_console_font_failures();
+				if (first_layout) {
+					// The block periods this ended hid nothing of this view: it has not been laid out yet, so there is no text to draw again.
+					font_release_seen = FontResolver::get_release_serial();
+				}
 			}
 		}
 	}
@@ -810,13 +875,38 @@ void HtmlView::_update(bool p_force) {
 		_suspend_update("style");
 		return;
 	}
+	if (p_measure_only) {
+		// What a Control asked of a page that has not been laid out (get_minimum_size()) is the content's size: sheets, fonts and styles
+		// are what that needs, and they stay, so the update of the frame does not make them again. The layout and the paint wait for
+		// that update, which knows the size the view is given and whether it is in the tree at all (task 534).
+		_measure_min_size_only();
+		UpdateBudget::end();
+		updating = false;
+		update_queued = true;
+		return;
+	}
 
 	// 4. Layout, if style or the tree marked it dirty.
+	layout_tree.sync_styles(dom, style_result); // the boxes of the elements whose style moved to another slot: what reads them from here on sees the new one
 	uint8_t flags = 0;
 	_scan_and_clear_dirty(flags, false);
-	const Size2 size = get_size();
+	const Size2 size = _layout_size();
 	bool laid_out = false;
 	const NodeId root = _root_element();
+	if (root != INVALID_NODE && !layout_forced && !(flags & DIRTY_LAYOUT) && laid_out_size == size && !dom.get_moved_nodes().is_empty()) {
+		// Only transforms changed: nothing is laid out, but the page and the boxes that scroll may reach somewhere else now.
+		LocalVector<BoxId> scrolls;
+		if (layout_engine.refresh_moved_overflow(dom, style_result, size, layout_tree, scrolls)) {
+			layout_tree.retained = false; // a scrollbar comes or goes, and takes or gives room
+			flags |= DIRTY_LAYOUT;
+		} else if (!scrolls.is_empty() || layout_tree.has_sticky) {
+			_apply_scroll_offsets();
+			for (const BoxId b : scrolls) {
+				_mark_scrolled_box(b); // its scrollbar
+			}
+			timelines_dirty = timelines_dirty || !scrolls.is_empty();
+		}
+	}
 	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
 		if (layout_forced) {
 			layout_tree.retained = false; // Fonts, sheets or the like changed: no partial layout may reuse the tree.
@@ -957,6 +1047,7 @@ void HtmlView::_update(bool p_force) {
 			}
 			ctx.find = &find.highlights;
 		}
+		ctx.selection = touch_selection.get_highlights(*this); // the text selected by touch
 		ctx.cull_cache = &cull_cache;
 		if (repaint_all || paint_forced) {
 			paint_cache.invalidate(); // fonts, sheets, a viewport or something else the keys cannot see: nothing of the last list is taken
@@ -969,6 +1060,7 @@ void HtmlView::_update(bool p_force) {
 		if (_alive(focused)) {
 			ctx.focus_key = ((uint64_t)focused.id + 1) | ((uint64_t)(dom.get(focused.id).state & (STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_FOCUS_WITHIN)) << 32);
 		}
+		layout_tree.sync_styles(dom, style_result); // (a paint with no layout before it: the boxes of an element whose style moved)
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();
@@ -997,7 +1089,9 @@ void HtmlView::_update(bool p_force) {
 	update_timings.style = t_style_done - t_sheets_done;
 	update_timings.layout = t_layout_done - t_style_done;
 	update_timings.display_list = t_list_done - t_layout_done;
-	update_timings.paint = t_paint_done - t_list_done;
+	// A stage that did not run took no time: a frame with no paint reports 0, not the microsecond tick that happened to fall between two
+	// clock reads (get_ticks_usec() is whole microseconds, so a few nanoseconds apart can read 1 us apart, task 569).
+	update_timings.paint = painted ? t_paint_done - t_list_done : 0;
 	UpdateBudget::end();
 	update_serial++;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
@@ -1006,6 +1100,9 @@ void HtmlView::_update(bool p_force) {
 		_update_min_size(true);
 	}
 	_scan_and_clear_dirty(flags, true);
+	layout_tree.sync_styles(dom, style_result); // every tree that holds style pointers has seen the moves before they are dropped
+	measure_tree.sync_styles(dom, style_result);
+	style_result.end_frame(); // the layout and paint have used the styles that moved: what was let go of this frame can be freed
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
@@ -1067,6 +1164,28 @@ bool HtmlView::_sync_container_sizes() {
 	return restyle;
 }
 
+void HtmlView::set_touch_text_selection(bool p_enabled) {
+	if (touch_text_selection == p_enabled) {
+		return;
+	}
+	touch_text_selection = p_enabled;
+	if (!p_enabled) {
+		touch_selection.clear(*this);
+	}
+}
+
+String HtmlView::get_selected_text() {
+	return touch_selection.get_text(*this);
+}
+
+void HtmlView::clear_selection() {
+	touch_selection.clear(*this);
+}
+
+void HtmlView::select_all_text() {
+	touch_selection.select_all(*this);
+}
+
 void HtmlView::set_title_tooltips(bool p_enabled) {
 	title_tooltips = p_enabled;
 	if (!p_enabled) {
@@ -1080,10 +1199,7 @@ void HtmlView::_frame(double p_delta) {
 	ui_sound.clock += p_delta;
 	ui_sound.wall_usec = OS::get_singleton()->get_ticks_usec();
 	tooltips.tick(*this, p_delta);
-	Vector<String> font_families;
-	if (font_display.tick(p_delta, &font_families)) {
-		_fonts_arrived(font_families); // a face arrived, or a block period ended: the text set in it is measured and drawn again
-	}
+	_tick_fonts(p_delta);
 	_images_poll(false);
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.
@@ -1095,12 +1211,18 @@ void HtmlView::_frame(double p_delta) {
 			touch.velocity = Vector2();
 		}
 	}
+	// A view in the tree that is not shown draws nothing: it keeps its clocks, but flushes no bindings and runs no style, layout or
+	// paint until it is shown again (NOTIFICATION_VISIBILITY_CHANGED queues the update that catches up), and update_now() still
+	// brings it up to date when a script asks (task 506). A view outside the tree is advanced by its caller, hidden or not.
+	const bool hidden = is_inside_tree() && !is_visible_in_tree();
 	if (animating) {
-		anim_time += p_delta;
-		animating = style_engine.animate(dom, style_result, anim_time);
-		queue_update();
+		anim_time += p_delta * animation_time_scale;
+		if (!hidden) {
+			animating = style_engine.animate(dom, style_result, anim_time);
+			queue_update();
+		}
 		timelines_dirty = false;
-	} else if (timelines_dirty) {
+	} else if (timelines_dirty && !hidden) {
 		timelines_dirty = false;
 		if (style_engine.has_timeline_animations()) {
 			style_engine.animate(dom, style_result, anim_time); // the scroll positions moved: scroll-driven animations follow
@@ -1112,6 +1234,7 @@ void HtmlView::_frame(double p_delta) {
 	forms.tick(*this, p_delta); // forms: caret blink
 	video_controls.tick(*this, p_delta); // <video controls>: time, timeline, auto-hide
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
+	touch_selection.tick(*this, p_delta); // the handles, the bar, scrolling while a handle is dragged near an edge
 	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
 	if (HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale()) {
 		queue_update(); // another view saw the player switch device, or an action a prompt shows was remapped
@@ -1121,8 +1244,12 @@ void HtmlView::_frame(double p_delta) {
 	_tick_scroll_comfort(p_delta);
 	scroller.tick(*this, p_delta);
 	_tick_virtual_cursor(p_delta);
-	bindings.tick(*this); // binding: poll mode compares every binding
-	_update(false);
+	bindings.step_lists(*this, p_delta); // binding: rows on their way (bind:move, bind:leave)
+	bindings.step_rolls(*this, p_delta); // binding: numbers on their way (bind:roll)
+	if (!hidden) {
+		bindings.tick(*this); // binding: poll mode compares every binding
+		_update(false);
+	}
 	text_fx.flush_events(*this);
 	view_transitions.tick(*this);
 	_tooling_tick(p_delta);
@@ -1241,7 +1368,7 @@ void HtmlView::_position_slots() {
 		if (node.type != NODE_ELEMENT || node.tag != tag_slot()) {
 			continue;
 		}
-		const String *name = dom.get_attribute(n, StringName("name"));
+		const String *name = dom.get_attribute(n, SNAME("name"));
 		if (!name || name->is_empty()) {
 			continue;
 		}
@@ -1293,6 +1420,7 @@ void HtmlView::_position_slots() {
 		}
 		if (!warned_children.has(c->get_instance_id())) {
 			warned_children.insert(c->get_instance_id());
+			console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("child Control '%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())));
 			WARN_PRINT(vformat("HtmlView: child Control '%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())));
 		}
 	}
@@ -1323,7 +1451,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		// there: the view's own tree must not be the one measured, or its boxes stay turned (an input in a vertical div 158 x 21 instead of 21 x 158).
 		measure_engine.base_path = _document_path();
 		measure_tree.incremental_enabled = true;
-		measure_engine.layout(dom, style_result, get_size(), measure_tree);
+		measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
 		min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
 		measure_tree.retained = false;
 	} else {
@@ -1337,7 +1465,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 	// page whose styles read the height has no content height of its own to give: its height is the view's.
 	if (!style_engine.is_viewport_height_dependent()) {
 		// (In quirks mode the root element and the body fill the viewport, block_layout.cpp: the same answer.)
-		bool derive = !dom.is_quirks_mode() && p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
+		bool derive = !dom.is_quirks_mode() && p_main_layout_current && laid_out_size == Size2(min_w, _layout_size().y);
 		for (uint32_t i = 0; derive && i < layout_tree.boxes.size(); i++) {
 			// (The scratch engine has no scrollbars to make room for: a layout with bars is not the one it would make.)
 			const HtmlUI::EdgeSizes &bars = layout_tree.boxes[i].scrollbar;
@@ -1348,7 +1476,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 			// gives that tree), unless its content reaches the view's bottom edge, where a height that follows the view's (a percentage
 			// of it) cannot be told from one that does not: those are measured in the scratch layout below.
 			min_h = content_height_of(layout_tree);
-			derive = min_h < get_size().y - 0.5f;
+			derive = min_h < _layout_size().y - 0.5f;
 		}
 		if (derive) {
 			// The scratch tree falls behind the document, so it is laid out in full the next time.
@@ -1367,6 +1495,27 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		min_size_cache = s;
 		update_minimum_size();
 	}
+}
+
+// The minimum size of a page that has no layout of its own yet, from the scratch engine and tree alone: the width the content needs,
+// and the height it has at that width. (_update_min_size() answers the same from the main layout when there is one.)
+void HtmlView::_measure_min_size_only() {
+	if (!dom.is_alive(dom.get_document()) || _root_element() == INVALID_NODE) {
+		return;
+	}
+	measure_engine.base_path = _document_path();
+	measure_tree.retained = false;
+	measure_tree.incremental_enabled = true;
+	measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
+	const float min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
+	float min_h = 0.0f;
+	if (!style_engine.is_viewport_height_dependent()) {
+		measure_tree.retained = false;
+		measure_engine.layout(dom, style_result, Vector2(min_w, 0.0f), measure_tree);
+		min_h = measure_tree.root() != INVALID_BOX ? content_height_of(measure_tree) : 0.0f;
+	}
+	measure_tree.retained = false; // it has not seen the dirty bits the main layout will: the next measurement is a full one
+	min_size_cache = Size2(Math::ceil(min_w), Math::ceil(min_h));
 }
 
 void HtmlView::set_text_rendering(TextRendering p_mode) {
@@ -1407,7 +1556,12 @@ Size2 HtmlView::get_minimum_size() const {
 	if (!min_size_requested) {
 		self->min_size_requested = true;
 		if (layout_tree.root() == INVALID_BOX && dom.get_document_element() != INVALID_NODE) {
-			self->_update(true);
+			// Asked from inside set_size(): measured at the size the view is given, not the 0 x 0 it has until set_size() is through.
+			Size2 given;
+			self->measure_size_given = get_size() == Size2() && ControlPendingSize::get(this, given) && given != Size2();
+			self->measure_size = given;
+			self->_update(true, true);
+			self->measure_size_given = false;
 		}
 		if (layout_tree.root() != INVALID_BOX) {
 			self->_update_min_size();
@@ -1511,6 +1665,11 @@ void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 	queue_update();
 }
 
+void HtmlView::_update_self_texture_filter(RSE::CanvasItemTextureFilter p_texture_filter) {
+	CanvasItem::_update_self_texture_filter(p_texture_filter);
+	painter.set_texture_filter((int)p_texture_filter);
+}
+
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
@@ -1539,11 +1698,27 @@ void HtmlView::_notification(int p_what) {
 			}
 			// The variant or the root font scale may have changed while the view was out of the tree.
 			queue_update();
-			if (style_variables_pending || style_variables_used) {
-				// What the themes say may have changed while the view was out of the tree, or was not in one when it was asked.
-				sheets_dirty = true;
+			if (theme_variables_pending) {
+				sheets_dirty = true; // the --theme-* values are the ones of the theme it is styled by in the tree: they are asked for now
+			} else if ((style_variables_pending || style_variables_used) && !sheets_dirty) {
+				// What the themes say may have changed while the view was out of the tree, or was not in one when it was asked: a page
+				// that spells out a custom property out of its own sheets is made again only when the themes' answer is not the one it
+				// has (a view made while the game runs asks for nothing more of its sheets than it did, task 534).
+				String defaults, overrides;
+				_make_style_variable_sources(variable_mentions, defaults, overrides);
+				if (defaults != variable_defaults_seen || overrides != variable_overrides_seen) {
+					sheets_dirty = true;
+				}
 			}
-			style_full = true;
+			// A view that was styled before it first entered a tree (the minimum size set_size() asks for, update_now()) is styled again in
+			// full only if what the tree gives it differs: the environment (the window's scale, the colour scheme and the text scale are
+			// compared by the next update, and restyle when they moved), the theme's variables (sheets_dirty, above) and the variant (the
+			// data-theme attribute) are each noticed on their own. It used to restyle every element a second time for it (task 575).
+			if (entered_tree_once || !env_valid) {
+				style_full = true;
+			}
+			first_enter_translation = !entered_tree_once;
+			entered_tree_once = true;
 			paint_forced = true;
 			queue_update();
 			_refresh_accessibility_settings();
@@ -1552,6 +1727,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
+			touch_selection.exit_tree(*this);
 			_tooling_exit_tree();
 			if (ThemeDB *db = ThemeDB::get_singleton()) {
 				if (db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
@@ -1614,12 +1790,14 @@ void HtmlView::_notification(int p_what) {
 			media.poll();
 			// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
 			// view sees the serial move when an answer did.
-			SystemEnvironment::tick();
+			SystemEnvironment::tick(Engine::get_singleton()->get_process_frames());
 			if (system_env_serial != SystemEnvironment::get_serial() && env_valid) {
 				queue_update();
 			}
 			if (!manual_clock) {
-				_frame(get_process_delta_time());
+				// A hit-stop freezes the game, not its UI.
+				const double hit_stop = Engine::get_singleton()->get_hit_stop_time_scale();
+				_frame(likely(hit_stop == 1.0) ? get_process_delta_time() : Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale());
 			}
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
@@ -1637,6 +1815,13 @@ void HtmlView::_notification(int p_what) {
 			forms.ime_update(*this); // forms
 		} break;
 		case NOTIFICATION_TRANSLATION_CHANGED: {
+			// Entering a tree for the first time sends it too. A page that was translated before (the minimum size set_size() asks for)
+			// under the same locale, domain, translations and direction has nothing to ask again (task 575).
+			const bool first_enter = first_enter_translation;
+			first_enter_translation = false;
+			if (first_enter && !localization_seen.is_empty() && localization.get_signature() == localization_seen) {
+				break;
+			}
 			retranslate(); // localisation: the locale, the translations or the auto translate mode changed
 		} break;
 		case NOTIFICATION_LAYOUT_DIRECTION_CHANGED: {
@@ -1791,7 +1976,7 @@ Ref<HtmlElement> HtmlView::get_element_by_id(const String &p_id) {
 
 Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
 			return get_element_handle(n);
@@ -1803,7 +1988,7 @@ Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
 TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
 	TypedArray<HtmlElement> result;
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
 			result.push_back(get_element_handle(n));
@@ -2017,14 +2202,14 @@ BoxId HtmlView::_hit_box(const Vector2 &p_pos) const {
 	const uint32_t stamp = style_engine.get_computed_stamp();
 	const Vector2 scroll = layout_tree.boxes.is_empty() ? Vector2() : layout_tree.boxes[0].scroll_position();
 	HitMemo &m = hit_memo;
-	if (m.filled && m.pos == p_pos && m.dom_version == dom.get_version() && m.layouts == layouts && m.stamp == stamp && m.scroll == scroll) {
+	if (m.filled && m.pos == p_pos && m.content_version == dom.get_content_version() && m.layouts == layouts && m.stamp == stamp && m.scroll == scroll) {
 		return m.box;
 	}
 	const BoxId b = layout_tree.hit_test(p_pos, stamp);
 	m.filled = true;
 	m.pos = p_pos;
 	m.box = b;
-	m.dom_version = dom.get_version();
+	m.content_version = dom.get_content_version();
 	m.layouts = layouts;
 	m.stamp = stamp;
 	m.scroll = scroll;
@@ -2155,7 +2340,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		}
 		if (!m.sheet && m.origin == ORIGIN_INLINE && m.declaration_index >= 0) {
 			// The style attribute: the engine keeps no sheet for it, so read the declaration from the attribute's text.
-			const String *style_text = dom.get_attribute(p_element->node, StringName("style"));
+			const String *style_text = dom.get_attribute(p_element->node, SNAME("style"));
 			if (style_text) {
 				Vector<CssDeclaration> decls;
 				css_parse_declaration_list(*style_text, decls);
@@ -2260,7 +2445,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 			result.push_back(d);
 		}
 	}
-	if (const String *style_text = dom.get_attribute(p_element->node, StringName("style"))) {
+	if (const String *style_text = dom.get_attribute(p_element->node, SNAME("style"))) {
 		Vector<CssDeclaration> decls;
 		css_parse_declaration_list(*style_text, decls);
 		for (int i = 0; i < decls.size(); i++) {
@@ -2346,7 +2531,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 
 // Whether the element has a style attribute with something in it (a comment included).
 bool HtmlView::_has_style_text(NodeId p_node) const {
-	const String *style_text = dom.get_attribute(p_node, StringName("style"));
+	const String *style_text = dom.get_attribute(p_node, SNAME("style"));
 	return style_text && !style_text->strip_edges().is_empty();
 }
 
@@ -2407,23 +2592,23 @@ void HtmlView::_register_font_faces() {
 			}
 		}
 		for (const CssDeclaration &decl : rule->declarations) {
-			if (decl.name == StringName("unicode-range")) {
+			if (decl.name == SNAME("unicode-range")) {
 				// The tokenizer reads `U+0-7F` as an ident, a number and a dimension and loses the text on the way: take it from the
 				// source.
 				String text = owner && decl.value_span.is_valid() ? owner->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin) : css_serialize_tokens(decl.value);
 				text = text.replace(" ", "");
 				ranges.clear();
 				bad_range = !FontResolver::parse_unicode_range(text, ranges);
-			} else if (decl.name == StringName("font-display")) {
+			} else if (decl.name == SNAME("font-display")) {
 				display = FontDisplay::parse(decl.value); // the periods run when the font takes time to arrive (view/html_font_display.h)
-			} else if (decl.name == StringName("font-family")) {
+			} else if (decl.name == SNAME("font-family")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
 						family = t.value;
 						break;
 					}
 				}
-			} else if (decl.name == StringName("src")) {
+			} else if (decl.name == SNAME("src")) {
 				for (int i = 0; i < decl.value.size() && url.is_empty(); i++) {
 					const CssToken &t = decl.value[i];
 					if (t.type == CSS_TOKEN_URL) {
@@ -2437,7 +2622,7 @@ void HtmlView::_register_font_faces() {
 						}
 					}
 				}
-			} else if (decl.name == StringName("font-weight")) {
+			} else if (decl.name == SNAME("font-weight")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_NUMBER) {
 						weight = (int)t.number;
@@ -2445,7 +2630,7 @@ void HtmlView::_register_font_faces() {
 						weight = 700;
 					}
 				}
-			} else if (decl.name == StringName("font-style")) {
+			} else if (decl.name == SNAME("font-style")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_IDENT && (t.value == "italic" || t.value == "oblique")) {
 						fstyle = t.value == "italic" ? FONT_STYLE_ITALIC : FONT_STYLE_OBLIQUE;
@@ -2467,13 +2652,18 @@ void HtmlView::_register_font_faces() {
 		if (!path.contains("://") && !path.begins_with("/") && !base.is_empty()) {
 			path = base.get_base_dir().path_join(path).simplify_path();
 		}
+		const Dictionary place = owner ? _locate(owner, rule->span.begin) : Dictionary();
+		const String sheet_file = place.get("file", String());
+		const int sheet_line = place.get("line", 0);
 		if (!gate.allows_path(path)) {
-			gate.warn_once("path:" + path, vformat("HtmlView: @font-face '%s': '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", family, path));
+			const String text = vformat("@font-face '%s': '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", family, path);
+			gate.warn_once("path:" + path, "HtmlView: " + text);
+			console_page_entry(HtmlConsole::LEVEL_WARNING, text, sheet_file, sheet_line);
 			continue;
 		}
 		// The file loads off the main thread (view/html_font_display.h): through the resource loader when it knows the file (an exported
 		// project holds the imported .fontdata, not the source .woff2/.ttf), else by reading it on a worker.
-		font_display.add(family, weight, fstyle, path, ranges, display);
+		font_display.add(family, weight, fstyle, path, ranges, display, sheet_file, sheet_line);
 	}
 }
 
@@ -2673,6 +2863,12 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "seconds"), &HtmlView::set_tooltip_delay);
 	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "get_title_tooltips");
+	ClassDB::bind_method(D_METHOD("set_touch_text_selection", "enabled"), &HtmlView::set_touch_text_selection);
+	ClassDB::bind_method(D_METHOD("get_touch_text_selection"), &HtmlView::get_touch_text_selection);
+	ClassDB::bind_method(D_METHOD("get_selected_text"), &HtmlView::get_selected_text);
+	ClassDB::bind_method(D_METHOD("clear_selection"), &HtmlView::clear_selection);
+	ClassDB::bind_method(D_METHOD("select_all_text"), &HtmlView::select_all_text);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "touch_text_selection"), "set_touch_text_selection", "get_touch_text_selection");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5,0.05,or_greater,suffix:s"), "set_tooltip_delay", "get_tooltip_delay");
 	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
@@ -2753,6 +2949,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drag_ghost_opacity", "opacity"), &HtmlView::set_drag_ghost_opacity);
 	ClassDB::bind_method(D_METHOD("get_drag_ghost_opacity"), &HtmlView::get_drag_ghost_opacity);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
+	ClassDB::bind_method(D_METHOD("set_drag_glide", "seconds"), &HtmlView::set_drag_glide);
+	ClassDB::bind_method(D_METHOD("get_drag_glide"), &HtmlView::get_drag_glide);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_glide", PROPERTY_HINT_RANGE, "0,1,0.01,or_greater,suffix:s"), "set_drag_glide", "get_drag_glide");
+	ClassDB::bind_method(D_METHOD("set_drag_weight", "weight"), &HtmlView::set_drag_weight);
+	ClassDB::bind_method(D_METHOD("get_drag_weight"), &HtmlView::get_drag_weight);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_weight", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_weight", "get_drag_weight");
+	ClassDB::bind_method(D_METHOD("set_drag_pull", "pull"), &HtmlView::set_drag_pull);
+	ClassDB::bind_method(D_METHOD("get_drag_pull"), &HtmlView::get_drag_pull);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_pull", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_pull", "get_drag_pull");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
 	ClassDB::bind_method(D_METHOD("set_scrollbar_style", "style"), &HtmlView::set_scrollbar_style);

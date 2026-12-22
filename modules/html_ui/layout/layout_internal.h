@@ -99,21 +99,37 @@ struct FontMetricsPx {
 	float ascent = 0.0f;
 	float descent = 0.0f;
 	float ascent_exact = 0.0f; // before rounding
-	float x_height = 0.0f;
-	float cap_height = 0.0f;
-	float zero_advance = 0.0f;
 	float line_gap = 0.0f; // the font's hhea line gap at this size, rounded: what `line-height: normal` adds to the rounded ascent and descent
 	int size = 16; // The integer size handed to the TextServer.
 	Ref<Font> font;
 };
 
+// One word of ASCII letters and digits, or a number (1,234.5, 12:34, 50/100, 75%): no language breaks a line inside one, so the
+// TextServer does not have to look for opportunities. No text with a space is one: the space's mark is used for its width.
+bool is_single_plain_word(const String &p_text);
+// Such words, each with at most one of . , : ! ? after it, with single spaces between them (Wave 12, Find 3/12 herbs): a line breaks after
+// each space and nowhere else, in any language.
+bool is_plain_words(const String &p_text);
+
 // Measures the font a style resolves to (cached per family/weight/style/size). Shared by layout and the style engine's
 // font metrics provider (ex, ch, cap, lh and line-height: normal).
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
+// The measurements that load a glyph at the measuring size (task 514), made when a style asks: ex, cap and ch units and
+// vertical-align: middle, not with every font's first line of text.
+float measure_x_height(const ComputedStyle &p_style);
+float measure_cap_height(const ComputedStyle &p_style);
+float measure_zero_advance(const ComputedStyle &p_style);
 void clear_font_metrics_cache();
 // Blink's em height of a face (SimpleFontData::NormalizedTypoAscentAndDescent): the share of the em above the baseline, from the font's OS/2
 // typographic ascender and descender (the hhea ones without), for a text server font RID of p_font or its fallbacks. False when unknown.
 bool font_em_split(const Ref<Font> &p_font, RID p_font_rid, float &r_ascent_fraction);
+
+// How far the em boxes of the faces a run of text was shaped with reach above and below its baseline (Blink's ruby_utils.cc ComputeEmHeight()), in the
+// frame's terms: `up` is the side the glyphs' tops point to unless p_flipped.
+struct EmExtent {
+	float up = 0.0f;
+	float down = 0.0f;
+};
 
 // The em-unit numbers Blink sizes a text control from: the OS/2 xAvgCharWidth and the head table's xMax - xMin. False when the
 // font's file cannot be read (the caller estimates). layout/font_control_metrics.cpp.
@@ -232,6 +248,9 @@ public:
 
 	// ---- box_tree.cpp ----
 	void build();
+	// A text node's new text, when its line is the only one of its formatting context, holds nothing else and measures the same (a score, a
+	// timer: most fonts' digits are all as wide): the glyphs are swapped in the line and no box moves. False: lay it out.
+	bool patch_text(BoxId p_text);
 	void rebuild_children(BoxId p_box); // Perf package: rebuilds the boxes below one element's box (incremental layout).
 	// Perf package (board task 208): a child of an element's box rebuilt without its siblings. plan_child_rebuild() says whether
 	// that gives the box tree a full rebuild of the owner would give (the child is a plain in-flow block-level box before and
@@ -249,6 +268,7 @@ public:
 	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone = nullptr);
 	ChildRebuild plan_children_gone(BoxId p_owner, const LocalVector<BoxId> &p_gone, int &r_index);
 	void find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone);
+	bool renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box);
 	BoxId rebuild_child(BoxId p_owner, NodeId p_child);
 	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);
 	void set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children);
@@ -267,7 +287,7 @@ public:
 	void finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	// finish_page() after a layout that laid out only the regions p_tops (boxes that nothing outside them reads, in a page of one flow): the
 	// overflow of the boxes inside them is settled again, then the boxes above them, up to where one's does not change.
-	void finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical);
+	void finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical, const LocalVector<BoxId> *p_transformed = nullptr);
 	void settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	void layout_root(const Vector2 &p_viewport); // layout_everything() without the box tree build: the layout from the ICB down
 	// The layout cache. cache_lookup() says whether the subtree below p_box is still what laying it out with these inputs would
@@ -337,11 +357,15 @@ public:
 
 	// ---- positioned_layout.cpp ----
 	void layout_positioned(BoxId p_cb);
-	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
+	// p_from_recorded_static: the box is laid out alone, so the static position is the one its last layout recorded (Box::abspos_static).
+	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect, bool p_from_recorded_static = false);
 	Rect2 positioned_cb_rect(BoxId p_cb); // the padding box of the containing block of the boxes in positioned_children[p_cb]
 
 	// ---- ruby_layout.cpp ----
 	BlockMargins layout_ruby_column(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	// Puts a ruby column's base and annotation at the distance p_gap between their baselines (the line's level, p_gap < 0: the column's own) and
+	// returns how much taller the column is than at its own level, above and below.
+	void layout_ruby_level(BoxId p_box, float p_gap, float &r_top_extra, float &r_bottom_extra);
 
 	// ---- layout_frame.cpp (writing modes) ----
 	// Gives every box its frame, and the style it is seen with from the frame of the layout that places it (Box::style; the physical
@@ -367,6 +391,9 @@ public:
 	BoxId anchor_scope_of(BoxId p_box, const StringName &p_name);
 	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
 };
+
+// The em extent of text shaped with p_faces in p_style (ruby_layout.cpp); p_central: upright vertical text.
+EmExtent ruby_run_em(FlowCtx &p_ctx, const ComputedStyle &p_style, const HashSet<RID> &p_faces, bool p_central, bool p_flipped);
 
 // While it lives, a box whose contents are skipped has no children: the layout algorithms run over an empty box, which is all that
 // skipping needs (they all start from first_child). Records the box's state (Box::contents_skipped) for paint, hit testing and geometry.

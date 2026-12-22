@@ -49,6 +49,7 @@ class Material;
 class MultiplayerAPI;
 class Node;
 class PackedScene;
+class SceneTransition;
 class Tween;
 class Viewport;
 class Window;
@@ -235,6 +236,12 @@ private:
 	void node_removed(Node *p_node);
 	void node_renamed(Node *p_node);
 	void process_timers(double p_delta, bool p_physics_frame);
+	struct HitStop {
+		double left = 0; // real seconds
+		double time_scale = 0;
+	};
+	LocalVector<HitStop> hit_stops;
+	void _process_hit_stops(double p_real_delta);
 	void process_tweens(double p_delta, bool p_physics_frame);
 
 	SceneTreeGroup *add_to_group(const StringName &p_group, Node *p_node);
@@ -367,6 +374,10 @@ public:
 	_FORCE_INLINE_ double get_physics_process_time() const { return physics_process_time; }
 	_FORCE_INLINE_ double get_process_time() const { return process_time; }
 
+	Ref<SceneTransition> transition_to_scene(const Variant &p_scene, const Dictionary &p_options = Dictionary());
+	void hit_stop(double p_duration = 0.08, double p_time_scale = 0.05);
+	void process_hit_stops_for_test(double p_real_delta) { _process_hit_stops(p_real_delta); }
+	bool is_hit_stopped() const { return !hit_stops.is_empty(); }
 	void set_pause(bool p_enabled);
 	bool is_paused() const;
 	void set_suspend(bool p_enabled);

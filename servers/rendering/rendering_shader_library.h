@@ -44,7 +44,8 @@ public:
 		FEATURE_FP32_BIT = 1U << 4U,
 	};
 
-	// Used by the shader baker to globally enable features on all the shaders that will be exported.
+	// Used by the shader baker to globally enable features on all the shaders that will be exported. It calls this before it
+	// lists the shaders, so a library also loads here the shaders that otherwise wait for their first use.
 	virtual void enable_features(BitField<FeatureBits> p_feature_bits) = 0;
 
 	// Used by the shader baker to reference by name the library.

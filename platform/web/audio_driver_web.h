@@ -132,6 +132,7 @@ public:
 	virtual void start_sample_playback(const Ref<AudioSamplePlayback> &p_playback, bool p_paused = false) override;
 	virtual void stop_sample_playback(const Ref<AudioSamplePlayback> &p_playback) override;
 	virtual void set_sample_playback_pause(const Ref<AudioSamplePlayback> &p_playback, bool p_paused) override;
+	virtual void set_sample_playback_looping(const Ref<AudioSamplePlayback> &p_playback, bool p_looping) override;
 	virtual bool is_sample_playback_active(const Ref<AudioSamplePlayback> &p_playback) override;
 	virtual double get_sample_playback_position(const Ref<AudioSamplePlayback> &p_playback) override;
 	virtual void update_sample_playback_pitch_scale(const Ref<AudioSamplePlayback> &p_playback, float p_pitch_scale = 0.0f) override;

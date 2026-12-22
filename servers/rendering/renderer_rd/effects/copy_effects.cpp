@@ -102,6 +102,8 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 		copy_modes.push_back("\n#define MODE_OCTMAP_ARRAY_TO_PANORAMA\n");
 		copy_modes.push_back("\n#define MODE_SIMPLE_COPY\n#define DST_IMAGE_RG16F\n");
 		copy_modes.push_back("\n#define MODE_SIMPLE_COPY_DEPTH\n#define SOURCE_IS_DEPTH_FORMAT\n");
+		copy_modes.push_back("\n#define MODE_MIPMAP\n#define DST_IMAGE_8BIT\n");
+		copy_modes.push_back("\n#define MODE_MIPMAP\n#define DST_IMAGE_RGBA32F\n");
 
 		copy.shader.initialize(copy_modes);
 		memset(&copy.push_constant, 0, sizeof(CopyPushConstant));
@@ -1028,7 +1030,18 @@ void CopyEffects::make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const
 	RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_source_rd_texture }));
 	RD::Uniform u_dest_texture(RD::UNIFORM_TYPE_IMAGE, 0, p_dest_texture);
 
+	// The level's own format: WebGPU refuses a storage image bound in another format than the shader declares.
 	CopyMode mode = COPY_MODE_MIPMAP;
+	switch (RD::get_singleton()->texture_get_format(p_dest_texture).format) {
+		case RD::DATA_FORMAT_R8G8B8A8_UNORM:
+			mode = COPY_MODE_MIPMAP_8BIT;
+			break;
+		case RD::DATA_FORMAT_R32G32B32A32_SFLOAT:
+			mode = COPY_MODE_MIPMAP_RGBA32F;
+			break;
+		default:
+			break;
+	}
 	RID shader = copy.shader.version_get_shader(copy.shader_version, mode);
 	ERR_FAIL_COND(shader.is_null());
 

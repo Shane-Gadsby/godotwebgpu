@@ -53,6 +53,12 @@ int AudioStreamPlaybackOggVorbis::_mix_internal(AudioFrame *p_buffer, int p_fram
 		beat_length_frames = vorbis_stream->get_beat_count() * vorbis_data->get_sampling_rate() * 60 / vorbis_stream->get_bpm();
 	}
 
+	// loop_end wins over the length in beats. A playback already past it plays the ending and finishes.
+	const int64_t loop_end_frame = use_loop ? vorbis_stream->get_loop_end_frame(vorbis_data->get_sampling_rate()) : 0;
+	if (loop_end_frame > 0) {
+		beat_length_frames = -1;
+	}
+
 	while (todo > 0 && active) {
 		AudioFrame *buffer = p_buffer;
 		buffer += p_frames - todo;
@@ -60,6 +66,10 @@ int AudioStreamPlaybackOggVorbis::_mix_internal(AudioFrame *p_buffer, int p_fram
 		int to_mix = todo;
 		if (beat_length_frames >= 0 && (beat_length_frames - (int)frames_mixed) < to_mix) {
 			to_mix = MAX(0, beat_length_frames - (int)frames_mixed);
+		}
+		const bool before_loop_end = (int64_t)frames_mixed < loop_end_frame;
+		if (before_loop_end) {
+			to_mix = MIN((int64_t)to_mix, loop_end_frame - (int64_t)frames_mixed);
 		}
 
 		int mixed = _mix_frames_vorbis(buffer, to_mix);
@@ -70,9 +80,34 @@ int AudioStreamPlaybackOggVorbis::_mix_internal(AudioFrame *p_buffer, int p_fram
 		if (loop_fade_remaining < FADE_SIZE) {
 			int to_fade = loop_fade_remaining + MIN(FADE_SIZE - loop_fade_remaining, mixed);
 			for (int i = loop_fade_remaining; i < to_fade; i++) {
-				buffer[i - loop_fade_remaining] += loop_fade[i] * (float(FADE_SIZE - i) / float(FADE_SIZE));
+				const float fade = float(FADE_SIZE - i) / float(FADE_SIZE);
+				if (loop_crossfade) {
+					buffer[i - loop_fade_remaining] *= 1.0f - fade;
+				}
+				buffer[i - loop_fade_remaining] += loop_fade[i] * fade;
 			}
 			loop_fade_remaining = to_fade;
+		}
+
+		if (before_loop_end && (int64_t)frames_mixed >= loop_end_frame) {
+			// What follows the loop's end fades into its start, so the join does not click.
+			int faded_mix = 0;
+			while (faded_mix < FADE_SIZE && (have_packets_left || have_samples_left)) {
+				const int fade_mixed = _mix_frames_vorbis(loop_fade + faded_mix, FADE_SIZE - faded_mix);
+				if (fade_mixed < 0) {
+					break;
+				}
+				faded_mix += fade_mixed;
+			}
+			for (int i = faded_mix; i < FADE_SIZE; i++) {
+				loop_fade[i] = AudioFrame(0, 0);
+			}
+			loop_fade_remaining = 0;
+			loop_crossfade = true;
+
+			seek(vorbis_stream->loop_offset);
+			loops++;
+			continue;
 		}
 
 		if (beat_length_frames >= 0) {
@@ -115,6 +150,7 @@ int AudioStreamPlaybackOggVorbis::_mix_internal(AudioFrame *p_buffer, int p_fram
 						loop_fade[i] = AudioFrame(0, 0);
 					}
 					loop_fade_remaining = 0;
+					loop_crossfade = false;
 				}
 
 				seek(vorbis_stream->loop_offset);
@@ -127,7 +163,7 @@ int AudioStreamPlaybackOggVorbis::_mix_internal(AudioFrame *p_buffer, int p_fram
 		if (!have_packets_left && !have_samples_left) {
 			// Actual end of file!
 			bool is_not_empty = mixed > 0 || vorbis_stream->get_length() > 0;
-			if (use_loop && is_not_empty) {
+			if (use_loop && loop_end_frame == 0 && is_not_empty) {
 				//loop
 
 				seek(vorbis_stream->loop_offset);
@@ -267,6 +303,9 @@ void AudioStreamPlaybackOggVorbis::set_parameter(const StringName &p_name, const
 		} else {
 			looping_override = true;
 			looping = p_value;
+		}
+		if (_is_sample && sample_playback.is_valid()) {
+			AudioServer::get_singleton()->set_sample_playback_looping(sample_playback, looping_override ? looping : vorbis_stream->has_loop());
 		}
 	}
 }
@@ -515,6 +554,23 @@ double AudioStreamOggVorbis::get_loop_offset() const {
 	return loop_offset;
 }
 
+void AudioStreamOggVorbis::set_loop_end(double p_seconds) {
+	ERR_FAIL_COND(p_seconds < 0);
+	loop_end = p_seconds;
+	emit_changed();
+}
+
+double AudioStreamOggVorbis::get_loop_end() const {
+	return loop_end;
+}
+
+int64_t AudioStreamOggVorbis::get_loop_end_frame(double p_rate) const {
+	if (loop_end <= 0 || loop_end <= loop_offset || loop_end >= get_length()) {
+		return 0;
+	}
+	return Math::round(loop_end * p_rate);
+}
+
 double AudioStreamOggVorbis::get_length() const {
 	ERR_FAIL_COND_V(packet_sequence.is_null(), 0);
 	return packet_sequence->get_length();
@@ -574,7 +630,10 @@ Ref<AudioSample> AudioStreamOggVorbis::generate_sample() const {
 	sample->loop_mode = loop ? AudioSample::LoopMode::LOOP_FORWARD : AudioSample::LoopMode::LOOP_DISABLED;
 	sample->sample_rate = mix_rate;
 	sample->loop_begin = Math::round(loop_offset * mix_rate);
-	sample->loop_end = 0;
+	sample->loop_end = get_loop_end_frame(mix_rate);
+	if (sample->loop_end > 0) {
+		sample->loop_fade = Math::round(double(AudioStreamPlaybackOggVorbis::FADE_SIZE) * mix_rate / packet_sequence->get_sampling_rate());
+	}
 	return sample;
 }
 
@@ -717,6 +776,9 @@ void AudioStreamOggVorbis::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_loop_offset", "seconds"), &AudioStreamOggVorbis::set_loop_offset);
 	ClassDB::bind_method(D_METHOD("get_loop_offset"), &AudioStreamOggVorbis::get_loop_offset);
 
+	ClassDB::bind_method(D_METHOD("set_loop_end", "seconds"), &AudioStreamOggVorbis::set_loop_end);
+	ClassDB::bind_method(D_METHOD("get_loop_end"), &AudioStreamOggVorbis::get_loop_end);
+
 	ClassDB::bind_method(D_METHOD("set_bpm", "bpm"), &AudioStreamOggVorbis::set_bpm);
 	ClassDB::bind_method(D_METHOD("get_bpm"), &AudioStreamOggVorbis::get_bpm);
 
@@ -736,4 +798,5 @@ void AudioStreamOggVorbis::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "tags", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_tags", "get_tags");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "loop"), "set_loop", "has_loop");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "loop_offset"), "set_loop_offset", "get_loop_offset");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "loop_end", PROPERTY_HINT_RANGE, "0,600,0.001,or_greater,suffix:s"), "set_loop_end", "get_loop_end");
 }

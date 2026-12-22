@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/random_pcg.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/paint/display_list.h"
@@ -712,6 +713,7 @@ static void check_painter_equiv(HtmlView *p_view, const String &p_label, bool p_
 	CanvasPainter fresh;
 	fresh.set_record_digest(true);
 	fresh.set_hot_cuts(false);
+	fresh.match_buckets(p_view->get_painter());
 	RID fresh_item = RenderingServer::get_singleton()->canvas_item_create();
 	fresh.replay(p_view->get_layout_tree(), p_view->get_display_list_raw(), fresh_item);
 	CHECK_MESSAGE(fresh.check_integrity(error), p_label, " (fresh integrity): ", error);
@@ -721,6 +723,81 @@ static void check_painter_equiv(HtmlView *p_view, const String &p_label, bool p_
 	CHECK_MESSAGE(p_view->get_painter().get_recorded_digest() == fresh.get_recorded_digest(), p_label, ": incremental chunk painter digest differs from fresh chunk replay");
 	fresh.clear();
 	RenderingServer::get_singleton()->free_rid(fresh_item);
+}
+
+// A positioned box with a z-index is painted by a chunk above the box it is in (that one makes no stacking context), and moves with it.
+TEST_CASE("[HtmlUI][Paint][Chunks] with a tooltip at an anchor, an edit elsewhere redraws that and the tooltip only") {
+	String html = "<style>body{margin:0;font:12px sans-serif}#g{display:grid;grid-template-columns:repeat(10,36px);gap:4px}.cell{width:36px;height:28px;background:#334}"
+				  ".wide{width:20px;margin-left:9px}#k25{anchor-name:--a}#tip{position:absolute;position-anchor:--a;position-area:bottom;background:#fe8;border:1px solid #000;padding:2px}"
+				  "#s{height:40px;overflow:auto}#t{height:300px}</style><div id='g'>";
+	for (int i = 0; i < 60; i++) {
+		html += vformat("<div class='cell' id='k%d'><span id='l%d'>%d</span></div>", i, i, i);
+	}
+	html += "</div><div id='tip'>tip <b id='in'>1</b></div><div id='s'><div id='t'>scrolls</div></div>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(440, 320));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(440, 320));
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "initial");
+	for (int step = 0; step < 4; step++) {
+		for (HtmlView *v : { inc, fresh }) {
+			v->get_element_by_id("l7")->set_text_content(itos(step + 3));
+			v->update_now();
+		}
+		CHECK_FALSE(pc.full_rebuild);
+		CHECK_MESSAGE(pc.chunks_rebuilt <= 6, "rebuilt=", pc.chunks_rebuilt);
+		check_equiv(inc, fresh, vformat("text elsewhere, step %d", step));
+	}
+	// What moves or changes the tooltip: its text, its anchor, a hover transform, the page above it, a scroll.
+	const char *what[] = { "its text", "its anchor moves", "a transform on its anchor", "back", "the row above grows", "a scroll" };
+	for (int step = 0; step < 6; step++) {
+		for (HtmlView *v : { inc, fresh }) {
+			switch (step) {
+				case 0:
+					v->get_element_by_id("in")->set_text_content("a longer text");
+					break;
+				case 1:
+					v->get_element_by_id("k25")->add_class("wide");
+					break;
+				case 2:
+					v->get_element_by_id("k25")->set_style("transform", "scale(1.2)");
+					break;
+				case 3:
+					v->get_element_by_id("k25")->set_style("transform", "");
+					break;
+				case 4:
+					v->get_element_by_id("k3")->set_style("height", "60px");
+					break;
+				case 5:
+					v->get_element_by_id("s")->scroll_to(Vector2(0, 30));
+					break;
+			}
+			v->update_now();
+		}
+		check_equiv(inc, fresh, what[step]);
+	}
+	memdelete(inc);
+	memdelete(fresh);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a popup painted above its box moves with the box") {
+	const String html = "<style>body{margin:0;font:12px sans-serif}#g{display:flex;gap:2px}.c{position:relative;width:36px;height:24px;background:#234}.off{display:none}"
+						".tip{position:absolute;left:10px;top:20px;width:90px;height:30px;z-index:5;background:#112}.in{position:absolute;left:4px;top:4px;width:9px;height:9px;background:#fa0}"
+						".sub{position:absolute;left:50px;top:20px;width:20px;height:20px;background:#0af}</style>"
+						"<div id='g'><div class='c' id='a'>a</div><div class='c' id='b'>b<div class='tip'>tip<div class='in'></div></div></div>"
+						"<div class='c' id='d'>d<div class='sub'>s<div class='tip'>deep</div></div></div></div>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(400, 200));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(400, 200));
+	check_equiv(inc, fresh, "initial");
+	for (int step = 0; step < 4; step++) {
+		for (HtmlView *v : { inc, fresh }) {
+			v->get_element_by_id("a")->toggle_class("off");
+			v->update_now();
+		}
+		CHECK_FALSE(inc->get_paint_cache().full_rebuild);
+		check_equiv(inc, fresh, vformat("the box before it goes or comes back, step %d", step));
+	}
+	memdelete(inc);
+	memdelete(fresh);
 }
 
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] 500-slot inventory uses chunk fast path, never flattens and matches fresh replay") {
@@ -880,6 +957,253 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] 500-slot inventory uses chunk fast path
 	}
 }
 
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] boxes that come and go leave the buckets of the others as they are") {
+	String html = "<style>body{margin:0;font:12px sans-serif}#g{display:flex;flex-wrap:wrap;gap:2px;width:640px}"
+				  ".c{position:relative;width:36px;height:24px;background:#2b3243;border:1px solid #456;border-radius:4px}.c.flat{border:none;border-radius:0}.c.dim{opacity:.5}"
+				  ".tip{position:absolute;left:10px;top:20px;width:90px;height:30px;z-index:5;background:#101520;border:1px solid #fa0;border-radius:5px}.off{display:none}</style><div id='g'>";
+	for (int i = 0; i < 120; i++) {
+		html += vformat("<div class='c%s' id='c%d'><span id='t%d'>%d</span>%s</div>", i % 7 == 3 ? " flat" : "", i, i, i, i % 10 == 0 ? vformat("<div class='tip off' id='p%d'>tip <b>%d</b></div>", i / 10, i) : String());
+	}
+	html += "</div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(660, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "popups initial");
+
+	// One popup opens: nearly every bucket is taken over.
+	view->get_element_by_id("p3")->remove_class("off");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().get_stats().buckets_reused > 8, "reused: ", view->get_painter().get_stats().buckets_reused);
+	check_painter_equiv(view, "popup opened");
+
+	RandomPCG rng(406);
+	int reused = 0;
+	for (int step = 0; step < 500; step++) {
+		String log = itos(step);
+		const int writes = 1 + rng.rand() % 3;
+		for (int i = 0; i < writes; i++) {
+			const String cell = vformat("c%d", rng.rand() % 120), text = vformat("t%d", rng.rand() % 120), tip = vformat("p%d", rng.rand() % 12);
+			switch (rng.rand() % 10) {
+				case 0:
+				case 1:
+				case 2:
+					view->get_element_by_id(tip)->toggle_class("off");
+					log += " toggle " + tip;
+					break;
+				case 3:
+					view->get_element_by_id(cell)->toggle_class("off");
+					log += " hide " + cell;
+					break;
+				case 4:
+					view->get_element_by_id(cell)->toggle_class("dim");
+					log += " dim " + cell;
+					break;
+				case 5:
+					view->get_element_by_id(cell)->toggle_class("flat");
+					log += " flat " + cell;
+					break;
+				case 6:
+					view->get_element_by_id(cell)->set_style("background-color", rng.rand() % 2 ? "#853" : "#2b3243");
+					log += " color " + cell;
+					break;
+				case 7:
+					view->get_element_by_id(tip)->set_style("left", vformat("%dpx", rng.rand() % 60));
+					log += " move " + tip;
+					break;
+				default:
+					view->get_element_by_id(text)->set_text_content(itos(rng.rand() % 1000));
+					log += " text " + text;
+					break;
+			}
+		}
+		view->update_now();
+		reused += view->get_painter().get_stats().buckets_reused;
+		check_painter_equiv(view, log);
+	}
+	CHECK_MESSAGE(reused > 1000, "reused in all: ", reused);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a clipping box that changes size is changed in place") {
+	const String html =
+			"<style>body{margin:0;font:13px sans-serif}.bar{position:absolute;left:20px;width:420px;height:28px;background:#151a24;border:1px solid #333c52;border-radius:4px}"
+			".fill{height:100%;border-radius:3px;white-space:nowrap;overflow:hidden;padding-left:11px;background:#d03a3a}"
+			"#plain{border-radius:0}#deep .fill{display:flex}#bare{background:none}#outer{position:absolute;top:220px;left:20px;width:300px;height:60px;border-radius:12px;overflow:hidden}"
+			"#outer .bar{left:30px;top:14px;width:200px}</style>"
+			"<div class='bar' style='top:10px'><div class='fill' id='hp' style='width:100%'><span id='hpt'>HP 100</span></div></div>"
+			"<div class='bar' style='top:50px'><div class='fill' id='plain' style='width:80%'><span id='plaint'>MP 80</span></div></div>"
+			"<div class='bar' style='top:90px' id='deep'><div class='fill' id='fl' style='width:70%'><b id='b1'>a</b><b id='b2'>b</b></div></div>"
+			"<div class='bar' style='top:130px'><div class='fill' id='bare' style='width:60%'><span id='baret'>x</span></div></div>"
+			"<div class='bar' style='top:170px'><div class='fill' id='empty' style='width:50%'></div></div>"
+			"<div id='outer'><div class='bar'><div class='fill' id='in' style='width:40%'><span id='int'>in</span></div></div></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(480, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "bars initial");
+
+	auto in_place = [&](const String &p_label) {
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK_MESSAGE(st.chunk_fast_path, p_label);
+		CHECK_MESSAGE(st.freed == 0, p_label, " freed=", st.freed); // (the runs of the bar are recorded again in the items they have)
+		check_painter_equiv(view, p_label);
+	};
+	for (const char *id : { "hp", "plain", "fl", "bare", "empty" }) {
+		view->get_element_by_id(id)->set_style("width", "47%");
+		view->update_now();
+		in_place(String(id) + " width");
+	}
+	view->get_element_by_id("hpt")->set_text_content("HP 47");
+	view->get_element_by_id("hp")->set_style("width", "48%");
+	view->update_now();
+	in_place("hp width and text");
+	view->get_element_by_id("hp")->set_style("background-color", "#3a6fd0");
+	view->update_now();
+	in_place("hp color");
+	// So narrow that the text reaches the corners on the right: the clip needs its mask, and loses it again.
+	view->get_element_by_id("hp")->set_style("width", "18px");
+	view->update_now();
+	CHECK_FALSE(view->get_painter().get_stats().chunk_fast_path);
+	check_painter_equiv(view, "hp corner");
+	view->get_element_by_id("hp")->set_style("width", "60%");
+	view->update_now();
+	check_painter_equiv(view, "hp out of the corner");
+
+	const char *ids[] = { "hp", "plain", "fl", "bare", "empty", "in" };
+	const char *texts[] = { "hpt", "plaint", "b1", "b2", "baret", "int" };
+	const char *styles[][2] = { { "width", "100%" }, { "width", "52%" }, { "width", "9px" }, { "width", "0" }, { "width", "31.4%" }, { "border-radius", "0" }, { "border-radius", "9px" }, { "border-radius", "3px" },
+		{ "overflow", "visible" }, { "overflow", "hidden" }, { "background-color", "#357" }, { "background-color", "transparent" }, { "opacity", "0.5" }, { "opacity", "1" }, { "padding-left", "0" }, { "padding-left", "11px" },
+		{ "outline", "2px solid red" }, { "outline", "none" }, { "display", "none" }, { "display", "block" }, { "height", "60%" }, { "height", "100%" } };
+	const char *words[] = { "HP 3", "a longer label that runs out of the bar it is in and on", "", "7" };
+	RandomPCG rng(203);
+	int fast = 0;
+	for (int step = 0; step < 400; step++) {
+		String log = itos(step);
+		const int writes = 1 + rng.rand() % 3;
+		for (int i = 0; i < writes; i++) {
+			if (rng.rand() % 3 == 0) {
+				const char *id = texts[rng.rand() % std_size(texts)];
+				const char *word = words[rng.rand() % std_size(words)];
+				view->get_element_by_id(id)->set_text_content(word);
+				log += vformat(" %s=%s", id, word);
+			} else {
+				const char *id = ids[rng.rand() % std_size(ids)];
+				const char *const *st = styles[rng.rand() % (rng.rand() % 2 ? 5 : std_size(styles))];
+				view->get_element_by_id(id)->set_style(st[0], st[1]);
+				log += vformat(" %s.%s=%s", id, st[0], st[1]);
+			}
+		}
+		view->update_now();
+		fast += view->get_painter().get_stats().chunk_fast_path ? 1 : 0;
+		check_painter_equiv(view, log);
+	}
+	CHECK_MESSAGE(fast > 60, "in place: ", fast);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a box that fades is drawn in place, also after the whole list was walked for something else") {
+	String html = "<style>body{margin:0;font:13px sans-serif}#g{display:grid;grid-template-columns:repeat(6,60px);gap:4px}"
+				  ".c{display:grid;width:60px;height:40px;background:#2b3243;border:2px solid #445;border-radius:6px}.f{opacity:.4}</style><div id='g'>";
+	for (int i = 0; i < 18; i++) {
+		html += vformat("<div class='c%s' id='c%d'><span id='t%d'>%d</span></div>", i % 3 == 0 ? " f" : "", i, i, i);
+	}
+	html += "</div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(480, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+
+	auto in_place = [&](const String &p_label) {
+		view->update_now();
+		CHECK_MESSAGE(view->get_painter().get_stats().chunk_fast_path, p_label);
+		check_painter_equiv(view, p_label);
+	};
+	// A box goes: the whole list is walked, and the faded boxes are kept as they are.
+	view->get_element_by_id("c17")->remove();
+	view->update_now();
+	REQUIRE_FALSE(view->get_painter().get_stats().chunk_fast_path);
+	check_painter_equiv(view, "one box less");
+	view->get_element_by_id("t3")->set_text_content("77");
+	in_place("text in a faded box");
+	view->get_element_by_id("c6")->set_style("background-color", "#853");
+	in_place("color of a faded box");
+	// Another opacity or place is the same layer with other numbers.
+	for (const char *opacity : { "0.5", "0.62", "0.01" }) {
+		view->get_element_by_id("c9")->set_style("opacity", opacity);
+		in_place(String("opacity ") + opacity);
+	}
+	view->get_element_by_id("c9")->set_style("transform", "translateX(7px)");
+	view->update_now();
+	check_painter_equiv(view, "transform added");
+	for (const char *transform : { "translateX(9px)", "translate(3px,4px) scale(.8)", "rotate(20deg)" }) {
+		view->get_element_by_id("c9")->set_style("transform", transform);
+		in_place(transform);
+	}
+	view->get_element_by_id("c9")->set_style("opacity", "1");
+	view->get_element_by_id("c9")->set_style("transform", "none");
+	view->update_now();
+	check_painter_equiv(view, "plain again");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a box that shows where another was hidden takes its place") {
+	String html = "<style>body{margin:0;font:13px sans-serif}#g{display:grid;grid-template-columns:repeat(8,50px);gap:4px}.c{width:50px;height:30px;background:#2b3243;border-radius:4px}"
+				  ".tip{display:none;position:absolute;z-index:5;background:#000;border:1px solid #fb0;border-radius:4px;padding:4px}.on{background:#3a4560}.on .tip{display:block}"
+				  ".soft{opacity:.7}.deep b{position:relative;z-index:1}</style><div id='g'>";
+	for (int i = 0; i < 40; i++) {
+		html += vformat("<div class='c' id='c%d'>%d<div class='tip%s' id='p%d'>Item <b>%d</b></div></div>", i, i, i % 10 == 7 ? " soft" : (i % 10 == 8 ? " deep" : ""), i, i * 3);
+	}
+	html += "</div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(480, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->get_element_by_id("c0")->add_class("on");
+	view->update_now();
+
+	int fast = 0;
+	for (int i = 1; i < 40; i++) {
+		view->get_element_by_id(vformat("c%d", i - 1))->remove_class("on");
+		view->get_element_by_id(vformat("c%d", i))->add_class("on");
+		view->update_now();
+		fast += view->get_painter().get_stats().chunk_fast_path ? 1 : 0;
+		check_painter_equiv(view, vformat("tip %d", i));
+	}
+	CHECK_MESSAGE(fast >= 18, "in place: ", fast); // Not where the kind of the tip changes, nor while the size of the buckets settles.
+
+	// Whatever comes and goes together, the picture is that of a page drawn from nothing.
+	RandomPCG rng(406);
+	for (int step = 0; step < 300; step++) {
+		String log = itos(step);
+		const int writes = 1 + rng.rand() % 3;
+		for (int i = 0; i < writes; i++) {
+			const String id = vformat("c%d", rng.rand() % 40);
+			const bool on = rng.rand() % 2;
+			if (on) {
+				view->get_element_by_id(id)->add_class("on");
+			} else {
+				view->get_element_by_id(id)->remove_class("on");
+			}
+			log += vformat(" %s=%d", id, int(on));
+		}
+		view->update_now();
+		check_painter_equiv(view, log);
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] rounded clip corner transition inside chunked container re-evaluates square_clips") {
 	const String html =
 			"<style>body{margin:0}"
@@ -1030,6 +1354,483 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] 3D viewport, tooltips, content-visibili
 
 		memdelete(view);
 	}
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a slider that keeps moving gets canvas items of its own: the label beside it is not recorded again") {
+	const String rows = "<div style='display:grid;grid-template-columns:150px 300px;row-gap:10px'><span>Master volume</span><input type=range id=a value=50><span>Music volume</span><input type=range id=b value=50><span>Third</span><input type=range id=c value=50></div>";
+	HtmlView *view = make_chunk_view(rows, true);
+	String error;
+	int texts_early = 0, texts_late = 0, created_late = 0;
+	for (int i = 0; i < 40; i++) {
+		view->get_element_by_id("a")->set_value(itos(10 + i * 2));
+		view->get_element_by_id("b")->set_value(itos(90 - i * 2));
+		view->update_now();
+		const CanvasPainter::Stats &s = view->get_painter().get_stats();
+		(i < 8 ? texts_early : texts_late) += i < 8 || i >= 20 ? s.texts : 0;
+		created_late += i >= 20 ? s.created : 0;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	}
+	CHECK(texts_early > 0); // the labels do share items with the sliders at first
+	CHECK(texts_late == 0);
+	CHECK(created_late > 0); // the sliders are drawn
+	// A label that changes is still drawn, and the page is what a view that never moved anything shows.
+	view->get_element_by_id("c")->set_value("70");
+	view->update_now();
+	CHECK(view->get_painter().check_integrity(error));
+	view->get_painter().replay(view->get_layout_tree(), view->get_display_list(), view->get_canvas_item(), true);
+	CHECK(view->get_painter().get_stats().texts == 3);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a panel whose lines change one at a time draws only the line that changed") {
+	String html = "<div style='position:absolute;left:10px;top:10px;width:300px;height:220px;background:#223;border-radius:8px'><h3>QUESTS</h3>";
+	for (int i = 0; i < 6; i++) {
+		html += vformat("<p id=q%d style='margin:0;height:20px'>Quest %d</p>", i, i);
+	}
+	html += "</div><div style='position:absolute;left:330px;top:10px;width:300px;height:220px'><p id=other>still</p><p>also still</p></div>";
+	HtmlView *view = make_chunk_view(html, true);
+	String error;
+	int first = 0;
+	for (int i = 0; i < 60; i++) {
+		view->get_element_by_id(vformat("q%d", i % 6))->set_text_content(vformat("Quest %d at %d", i % 6, i));
+		view->update_now();
+		const CanvasPainter::Stats &s = view->get_painter().get_stats();
+		if (i == 0) {
+			first = s.texts;
+		} else if (i >= 30) {
+			CHECK_MESSAGE(s.texts == 1, "frame ", i, ": ", s.texts);
+		}
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	}
+	CHECK(first >= 7); // the whole panel, at first
+	// The panel changes otherwise: a line goes to two, one goes away, the background changes, and the page is as a fresh one.
+	const uint32_t texts = 9;
+	view->get_element_by_id("q2")->set_text_content("a line so long that it does not fit the panel and takes two of them");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	view->get_element_by_id("q2")->set_text_content("short");
+	view->get_element_by_id("q4")->set_style("display", "none");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	view->get_element_by_id("q4")->set_style("display", "block");
+	view->get_element_by_id("q3")->set_style("background", "red");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	view->get_painter().replay(view->get_layout_tree(), view->get_display_list(), view->get_canvas_item(), true);
+	CHECK(view->get_painter().get_stats().texts == (int)texts);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a small box alone in its item is drawn in one piece, a large one as an interior and a ring") {
+	HtmlView *view = make_chunk_view("<div id=b style='position:absolute;left:10px;top:10px;width:40px;height:40px;background:#223;border:1px solid red;border-radius:6px'>1</div>", true);
+	String error;
+	auto interiors = [&]() {
+		view->update_now();
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		CanvasPainter &painter = view->get_painter();
+		painter.replay(view->get_layout_tree(), view->get_display_list(), view->get_canvas_item(), true);
+		return painter.get_stats().interior_runs;
+	};
+	CHECK(interiors() == 0);
+	view->get_element_by_id("b")->set_style("width", "300px");
+	CHECK(interiors() == 0);
+	view->get_element_by_id("b")->set_style("height", "200px");
+	CHECK(interiors() == 1);
+	view->get_element_by_id("b")->set_style("height", "20px");
+	CHECK(interiors() == 0);
+	memdelete(view);
+}
+
+// Task 413: a grid track that grows moves every cell after it, and each cell is a box the layout marks. Up to a fifth of the boxes of a
+// page, the display list rebuilds the chunks of the marked ones (the rest stay); it used to take the whole page again past 256 boxes.
+static String cell_grid_html(int p_cells) {
+	String html = "<style>body{margin:0}#grid{display:grid;grid-template-columns:repeat(25,auto);gap:2px;justify-content:start}"
+				  ".c{width:44px;height:20px;background:#333}</style><div id=grid>";
+	for (int i = 0; i < p_cells; i++) {
+		html += vformat("<div class=c id=s%d><span>%d</span></div>", i, i);
+	}
+	return html + "</div>";
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a grid track that grows rebuilds the chunks that moved, not the page") {
+	const String html = cell_grid_html(1000);
+	HtmlView *inc = make_chunk_view(html, true, Size2(1280, 1000));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(1280, 1000));
+	const PaintCache &pc = inc->get_paint_cache();
+	// Column 15 of 25: 9 columns in 40 rows move, 360 boxes, more than the 256 a layout used to be allowed to mark.
+	for (const char *w : { "50px", "41px", "48px" }) {
+		inc->get_element_by_id("s390")->set_style("width", w);
+		fresh->get_element_by_id("s390")->set_style("width", w);
+		inc->update_now();
+		fresh->update_now();
+		CHECK_FALSE(inc->get_layout_tree().damage.full);
+		CHECK_MESSAGE(!pc.full_rebuild, "width ", w);
+		CHECK_MESSAGE(pc.chunks_kept >= 500, "kept=", pc.chunks_kept, " rebuilt=", pc.chunks_rebuilt);
+		CHECK_MESSAGE(pc.chunks_rebuilt <= 450, "rebuilt=", pc.chunks_rebuilt);
+		check_equiv(inc, fresh, vformat("column grew to %s", w));
+	}
+	// Column 0: nearly every cell moves, which the whole page rebuilds cheaper than cell by cell.
+	inc->get_element_by_id("s500")->set_style("width", "52px");
+	fresh->get_element_by_id("s500")->set_style("width", "52px");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "first column grew");
+	memdelete(inc);
+	memdelete(fresh);
+}
+
+// The cells a track moved keep the ink they had (it is kept relative to the box), and the layout does not walk them again.
+TEST_CASE("[HtmlUI][Layout] a cached subtree that only moved keeps its ink and is not walked again") {
+	HtmlView *view = make_chunk_view(cell_grid_html(1000), true, Size2(1280, 1000));
+	const LayoutTree &tree = view->get_layout_tree();
+	const int boxes = tree.boxes.size();
+	view->get_element_by_id("s390")->set_style("width", "50px");
+	view->update_now();
+	// The cells of the column are laid out again (40, and what is in them); the 360 that moved are not.
+	CHECK_MESSAGE(tree.overflow_boxes < boxes / 3, "walked ", tree.overflow_boxes, " of ", boxes);
+	// The pointer finds a cell where it moved to, through the ink its parent kept.
+	const Rect2 moved = view->get_element_by_id("s399")->get_bounding_rect();
+	CHECK(moved.position.x > 15 * 46);
+	Ref<HtmlElement> hit = view->get_element_at_point(Vector2(moved.position.x + moved.size.x - 2.0f, moved.get_center().y)); // (past the number in it)
+	REQUIRE(hit.is_valid());
+	CHECK(hit->get_id() == "s399");
+	hit = view->get_element_at_point(Vector2(moved.position.x - 1.0f - 20.0f, moved.get_center().y));
+	REQUIRE(hit.is_valid());
+	CHECK(hit->get_id() != "s399");
+	memdelete(view);
+}
+
+// An element that moves, scales or fades (a transition, an effect) changes nothing but its layer's transform and opacity: the painter sets them
+// on the layer's canvas item and looks at nothing else (task 568: an inventory icon that bounces cost a replay of the whole page a frame).
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] an element whose transform or opacity alone changes is moved in place, with no page replay") {
+	const String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGNkYGD4z0ACYCJFMX00sGARY0Tjo/hxEPqBkWHoxwMAiWwDF2pfmbUAAAAASUVORK5CYII=";
+	String html = "<style>body{margin:0;font:12px sans-serif}#bar{display:flex;gap:4px;padding:4px}.it{position:relative;width:56px;height:56px;background:#223}"
+				  ".ic{position:absolute;left:6px;top:6px;width:35px;height:35px;image-rendering:pixelated;border-radius:4px}#i6{filter:drop-shadow(1px 0 #000)}"
+				  ".n{position:absolute;right:0;bottom:0;color:#fff}</style><div id='bar'>";
+	for (int i = 0; i < 8; i++) {
+		html += vformat("<div class='it'><img class='ic' id='i%d' src='%s'><span class='n' id='n%d'>%d</span></div>", i, png, i, i);
+	}
+	html += "<div class='it' id='mv' style='background:#334;border-radius:6px;overflow:hidden'><div style='width:20px;height:20px;background:#f40'></div><div style='margin:3px;width:10px;height:10px;background:#0f4'></div></div></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(640, 200));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "initial");
+	// 1. A transform that comes, then moves: the layer is new once, then only its transform changes.
+	int patched = 0;
+	for (int step = 0; step < 6; step++) {
+		view->get_element_by_id("i3")->set_style("transform", vformat("translate(%dpx, %dpx) scale(%s)", step * 2, -step, String::num(1.0 + step * 0.05)));
+		view->update_now();
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		if (step >= 2) {
+			CHECK_MESSAGE(st.layers_patched == 1, "step ", step, " layers_patched=", st.layers_patched);
+			CHECK_MESSAGE(st.created == 0, "step ", step, " created=", st.created);
+			CHECK_MESSAGE(!st.full, "step ", step);
+			CHECK_FALSE(st.untouched);
+		}
+		patched += st.layers_patched;
+		check_painter_equiv(view, vformat("transform step %d", step));
+	}
+	CHECK(patched >= 4);
+	// 2. Two at once, and an opacity beside the transform.
+	for (int step = 0; step < 4; step++) {
+		view->get_element_by_id("i3")->set_style("transform", vformat("rotate(%ddeg)", (step + 1) * 7));
+		view->get_element_by_id("i5")->set_style("transform", vformat("translate(%d.5px, 0px)", step));
+		view->update_now();
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		if (step > 0) {
+			CHECK_MESSAGE(st.layers_patched == 2, "two step ", step, " layers_patched=", st.layers_patched);
+			CHECK(st.created == 0);
+		}
+		check_painter_equiv(view, vformat("two moving, step %d", step));
+	}
+	// 3. A change beside the transform's (the text of the same element's neighbour) is not only a layer: the page is replayed, and the result is the same.
+	view->get_element_by_id("i3")->set_style("transform", "rotate(40deg)");
+	view->get_element_by_id("n3")->set_text_content("99");
+	view->update_now();
+	check_painter_equiv(view, "a transform and a text");
+	// 4. A change of the transform alone again afterwards still goes in place (what the replay left is bound again).
+	view->get_element_by_id("i3")->set_style("transform", "rotate(44deg)");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().layers_patched == 1);
+	check_painter_equiv(view, "after the replay");
+	// 5. A layer that keeps its pixels (a whole-pixel move) and one that does not draw what is in it differently (plain rectangles, or not): the
+	// step from one to the other is not an in-place one, and every step is what a fresh replay gives.
+	const char *moves[] = { "translate(2px, 1px)", "translate(3px, 1px)", "translate(3.5px, 1px)", "translate(4.5px, 1px)", "rotate(3deg)", "translate(5px, 2px)", "translate(6px, 2px)" };
+	for (int step = 0; step < 7; step++) {
+		view->get_element_by_id("mv")->set_style("transform", moves[step]);
+		view->update_now();
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		if (step == 1 || step == 3 || step == 4 || step == 6) {
+			CHECK_MESSAGE(st.layers_patched == 1, "move step ", step, " layers_patched=", st.layers_patched, " created=", st.created, " chunks_patched=", st.chunks_patched, " full=", st.full, " fast=", st.chunk_fast_path);
+		}
+		if (step == 2 || step == 5) {
+			CHECK_MESSAGE(st.layers_patched == 0, "move step ", step, " layers_patched=", st.layers_patched);
+		}
+		check_painter_equiv(view, vformat("move step %d", step));
+	}
+	// 6. The layer's own paint changing beside its transform is not only a layer: it is drawn again.
+	view->get_element_by_id("mv")->set_style("transform", "translate(7px, 2px)");
+	view->get_element_by_id("mv")->set_style("background", "#f00");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().layers_patched == 0);
+	check_painter_equiv(view, "a transform and a background");
+	// 7. The transform going away takes the layer with it.
+	view->get_element_by_id("i3")->set_style("transform", "none");
+	view->update_now();
+	check_painter_equiv(view, "transform gone");
+	memdelete(view);
+}
+
+// The display list side of the same (task 577): an element whose transform alone changed is not recorded again, op 0 of its chunk takes the new
+// matrix. Every step is compared with a from-scratch build; what must not be patched (something else changed beside it, a layer that comes or
+// goes, a picture drawn at the scale of its layer, an element with content) is recorded and still equals one.
+TEST_CASE("[HtmlUI][Paint][Chunks] a chunk whose transform alone changed is patched in place and equals a fresh build") {
+	const String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGNkYGD4z0ACYCJFMX00sGARY0Tjo/hxEPqBkWHoxwMAiWwDF2pfmbUAAAAASUVORK5CYII=";
+	const String svg = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><circle cx='5' cy='5' r='4' fill='red'/></svg>";
+	String html = "<style>body{margin:0;font:12px sans-serif}#bar{display:flex;gap:4px;padding:4px}.it{position:relative;width:56px;height:56px;background:#223}"
+				  ".ic{position:absolute;left:6px;top:6px;width:35px;height:35px;border-radius:4px}#sv{position:absolute;left:30px;top:0;width:20px;height:20px}"
+				  "#i6{transition:transform 1s linear}#i7{transition:transform 1s linear}#i0{transition:transform 1s linear,background-color 1s linear}"
+				  "#i1{object-fit:none;transition:transform 1s linear,object-position 1s linear}"
+				  ".n{position:absolute;right:0;bottom:0;color:#fff}</style><div id='bar'>";
+	for (int i = 0; i < 8; i++) {
+		html += vformat("<div class='it'><img class='ic' id='i%d' src='%s'><span class='n' id='n%d'>%d</span></div>", i, png, i, i);
+	}
+	html += vformat("<div class='it'><img id='sv' src=\"%s\"></div>", svg);
+	html += "<div class='it' id='mv' style='background:#334;border-radius:6px;overflow:hidden'><div style='width:20px;height:20px;background:#f40'></div></div></div>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(700, 200));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(700, 200));
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "initial");
+	auto step = [&](const String &p_label, const std::function<void(HtmlView *)> &p_edit) {
+		p_edit(inc);
+		p_edit(fresh);
+		inc->update_now();
+		fresh->update_now();
+		check_equiv(inc, fresh, p_label);
+	};
+	auto set = [](const char *p_id, const char *p_prop, const String &p_value) {
+		return [=](HtmlView *v) { v->get_element_by_id(p_id)->set_style(p_prop, p_value); };
+	};
+	// 1. The layer comes with the first transform (a record), then only moves (patches): translate, scale and rotate.
+	step("first transform", set("i3", "transform", "translate(2px, -1px) scale(1.05)"));
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK(pc.chunks_patched == 0);
+	int patched = 0;
+	for (int i = 0; i < 8; i++) {
+		step(vformat("move %d", i), set("i3", "transform", vformat("translate(%d.5px, %dpx) rotate(%ddeg) scale(%s)", i, -i, i * 5, String::num(1.05 + i * 0.02))));
+		CHECK_FALSE(pc.full_rebuild);
+		CHECK_MESSAGE(pc.chunks_patched == 1, "move ", i, ": patched ", pc.chunks_patched, " rebuilt ", pc.chunks_rebuilt);
+		CHECK(pc.chunks_rebuilt == 0);
+		patched += pc.chunks_patched;
+	}
+	CHECK(patched == 8);
+	// 2. Two at once, and the same value again (nothing moved: nothing to do).
+	step("two moving", [&](HtmlView *v) {
+		v->get_element_by_id("i3")->set_style("transform", "rotate(30deg)");
+		v->get_element_by_id("i5")->set_style("transform", "translate(3px, 3px)");
+	});
+	step("two moving again", [&](HtmlView *v) {
+		v->get_element_by_id("i3")->set_style("transform", "rotate(31deg)");
+		v->get_element_by_id("i5")->set_style("transform", "translate(4px, 3px)");
+	});
+	CHECK(pc.chunks_patched == 2);
+	CHECK(pc.chunks_rebuilt == 0);
+	// 3. Something else on the element in the same frame is not a move: recorded, and the colour shows.
+	step("a transform and a border", [&](HtmlView *v) {
+		v->get_element_by_id("i3")->set_style("transform", "rotate(35deg)");
+		v->get_element_by_id("i3")->set_style("border", "3px solid #f00");
+	});
+	CHECK(pc.chunks_patched == 0);
+	CHECK(pc.chunks_rebuilt >= 1);
+	step("a border and a transform", [&](HtmlView *v) {
+		v->get_element_by_id("i5")->set_style("outline", "2px solid #0f0");
+		v->get_element_by_id("i5")->set_style("transform", "rotate(36deg)");
+	});
+	CHECK(pc.chunks_patched == 0);
+	// 4. A move beside a change elsewhere (a neighbour's text): the mover is still patched, the neighbour recorded.
+	step("a move and a neighbour's text", [&](HtmlView *v) {
+		v->get_element_by_id("i3")->set_style("transform", "rotate(37deg)");
+		v->get_element_by_id("n1")->set_text_content("42");
+	});
+	CHECK(pc.chunks_patched == 1);
+	// 5. The transform going back to the identity takes the layer with it; one that comes again is a record.
+	step("identity", set("i3", "transform", "translate(0px, 0px)"));
+	CHECK(pc.chunks_patched == 0);
+	step("again", set("i3", "transform", "translate(3px, 0px)"));
+	step("again moving", set("i3", "transform", "translate(4px, 0px)"));
+	CHECK(pc.chunks_patched == 1);
+	// 6. An element at another opacity is not a plain layer.
+	step("opacity", set("i4", "opacity", "0.5"));
+	step("opacity and a transform", set("i4", "transform", "translate(1px, 1px)"));
+	step("opacity moving", set("i4", "transform", "translate(2px, 1px)"));
+	CHECK(pc.chunks_patched == 0);
+	// 7. A picture drawn at the scale of its layer (an svg) is drawn again when the scale changes class, and not when it keeps it.
+	step("svg first", set("sv", "transform", "translate(1px, 0px)"));
+	step("svg moving", set("sv", "transform", "translate(2px, 0px)"));
+	step("svg scaled up", set("sv", "transform", "translate(2px, 0px) scale(3)"));
+	step("svg scaled up more", set("sv", "transform", "translate(2px, 0px) scale(3.1)"));
+	step("svg scaled down", set("sv", "transform", "translate(2px, 0px) scale(0.3)"));
+	// 8. An element with content in it (children, a clip) is recorded, as before.
+	step("content first", set("mv", "transform", "translate(1px, 0px)"));
+	step("content moving", set("mv", "transform", "translate(2px, 1px) rotate(3deg)"));
+	CHECK(pc.chunks_patched == 0);
+	// 8b. A script writing a transform and another property in one frame is not a move (the inline patch path).
+	step("inline first", set("i2", "transform", "translate(1px, 1px) scale(1.05)"));
+	step("inline transform and opacity", [&](HtmlView *v) {
+		v->get_element_by_id("i2")->set_style("transform", "translate(2px, 1px) scale(1.05)");
+		v->get_element_by_id("i2")->set_style("opacity", "0.7");
+	});
+	CHECK(pc.chunks_patched == 0);
+	step("inline transform back", set("i2", "transform", "translate(2px, 2px) scale(1.05)"));
+	step("inline transform and colour", [&](HtmlView *v) {
+		v->get_element_by_id("i2")->set_style("transform", "translate(3px, 2px) scale(1.05)");
+		v->get_element_by_id("i2")->set_style("border-top-left-radius", "12px");
+	});
+	CHECK(pc.chunks_patched == 0);
+	step("inline transform alone, transition none", [&](HtmlView *v) {
+		v->get_element_by_id("i6")->set_style("transition", "none");
+		v->get_element_by_id("i6")->set_style("transform", "translate(1px, 1px) scale(1.05)");
+	});
+	step("inline transform and left", [&](HtmlView *v) {
+		v->get_element_by_id("i6")->set_style("transform", "translate(2px, 1px) scale(1.05)");
+		v->get_element_by_id("i6")->set_style("left", "9px");
+	});
+	CHECK(pc.chunks_patched == 0);
+	// 8c. A transition of the transform alone moves the layer each frame; one that changes something else beside it does not.
+	auto frame = [&](const String &p_label, double p_delta) {
+		inc->process_frame_for_test(p_delta);
+		fresh->process_frame_for_test(p_delta);
+		check_equiv(inc, fresh, p_label);
+	};
+	auto run = [&](const char *p_label, int p_frames) {
+		int patched_frames = 0;
+		for (int i = 0; i < p_frames; i++) {
+			frame(vformat("%s, frame %d", p_label, i), 0.1);
+			patched_frames += pc.chunks_patched;
+		}
+		return patched_frames;
+	};
+	step("transition set up", set("i7", "transform", "translate(0px, 0px) scale(1.05)"));
+	frame("transition settled", 1.2);
+	step("transition start", set("i7", "transform", "translate(30px, 0px) scale(1.05)"));
+	const int moving = run("a transform transition", 6);
+	CHECK_MESSAGE(moving >= 4, "patched in ", moving, " frames of a transform transition");
+	// A paint change in the frame a transform tick comes in is not a move: that frame is recorded, the ones after it are moves again.
+	inc->get_element_by_id("i7")->set_style("background-color", "#0a0");
+	fresh->get_element_by_id("i7")->set_style("background-color", "#0a0");
+	frame("a colour and a transform tick", 0.1);
+	CHECK(pc.chunks_patched == 0);
+	CHECK(run("a transform transition after the colour", 3) >= 2);
+	step("two transitions set up", [&](HtmlView *v) {
+		v->get_element_by_id("i0")->set_style("transform", "translate(0px, 0px) scale(1.05)");
+		v->get_element_by_id("i1")->set_style("transform", "translate(0px, 0px) scale(1.05)");
+	});
+	frame("two transitions settled", 1.2);
+	step("a transform and a colour start", [&](HtmlView *v) {
+		v->get_element_by_id("i0")->set_style("transform", "translate(20px, 0px) scale(1.05)");
+		v->get_element_by_id("i0")->set_style("background-color", "#f00");
+	});
+	const int coloured = run("a transform and a colour transition", 6);
+	CHECK_MESSAGE(coloured == 0, "patched in ", coloured, " frames of a transform and a colour transition");
+	step("a transform and an object-position start", [&](HtmlView *v) {
+		v->get_element_by_id("i1")->set_style("transform", "translate(20px, 0px) scale(1.05)");
+		v->get_element_by_id("i1")->set_style("object-position", "100% 100%");
+	});
+	const int positioned = run("a transform and an object-position transition", 6);
+	CHECK_MESSAGE(positioned == 0, "patched in ", positioned, " frames of a transform and an object-position transition");
+	// 9. A page that does not paint any moves (a view that updates with nothing dirty) patches nothing and records nothing.
+	step("transform gone", set("i3", "transform", "none"));
+	inc->update_now();
+	CHECK(pc.chunks_patched == 0);
+	memdelete(inc);
+	memdelete(fresh);
+}
+
+// Task 591: the inventory icons of Tuckr are `<img>`s with `filter: drop-shadow(...)` x4 (an outline), which the builder draws as shifted
+// silhouettes of the picture in one plain layer (task 548), so a bounce (a translation) of one is a transform-only change of such a chunk. The
+// first version of the patch refused any element with a `filter`, and never fired in the game. The plan of silhouettes holds only under a pure
+// translation: a scale or a rotation of the element changes it (a canvas group), and that is a record. Every step equals a fresh build.
+TEST_CASE("[HtmlUI][Paint][Chunks] an img with drop-shadows is patched in place while it only translates, and equals a fresh build") {
+	const String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGNkYGD4z0ACYCJFMX00sGARY0Tjo/hxEPqBkWHoxwMAiWwDF2pfmbUAAAAASUVORK5CYII=";
+	const String outline = "drop-shadow(1px 0 #123) drop-shadow(-1px 0 #123) drop-shadow(0 1px #123) drop-shadow(0 -1px #123)";
+	String html = "<style>body{margin:0}#bar{display:flex;gap:4px;padding:4px}.it{position:relative;width:56px;height:56px;background:#223}"
+				  ".ic{position:absolute;left:6.6px;top:6.6px;width:35px;height:35px;filter:" +
+			outline + "}#bl{filter:blur(2px)}</style><div id='bar'>";
+	for (int i = 0; i < 3; i++) {
+		html += vformat("<div class='it'><img class='ic' id='i%d' src='%s'></div>", i, png);
+	}
+	html += vformat("<div class='it'><img class='ic' id='bl' src='%s'></div></div>", png);
+	// The picture has to be there for the first update: the shadows are drawn as silhouettes of a picture that loaded.
+	auto make = [&](bool p_cache) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_async_image_decode(false);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(400, 100));
+		view->get_paint_cache_mut().enabled = p_cache;
+		view->load_html_string(html);
+		view->update_now();
+		return view;
+	};
+	HtmlView *inc = make(true);
+	HtmlView *fresh = make(false);
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "initial");
+	int silhouettes = 0;
+	for (const PaintOp &op : inc->get_display_list().ops) {
+		silhouettes += (op.type == PAINT_IMAGE && op.silhouette) ? 1 : 0;
+	}
+	REQUIRE_MESSAGE(silhouettes == 45, "the three icons draw their shadows as silhouettes (", silhouettes, ")");
+	auto step = [&](const String &p_label, const std::function<void(HtmlView *)> &p_edit) {
+		p_edit(inc);
+		p_edit(fresh);
+		inc->update_now();
+		fresh->update_now();
+		check_equiv(inc, fresh, p_label);
+	};
+	auto set = [](const char *p_id, const char *p_prop, const String &p_value) {
+		return [=](HtmlView *v) { v->get_element_by_id(p_id)->set_style(p_prop, p_value); };
+	};
+	// A bounce: the layer comes with the first offset (a record), then moves (patches), and goes with the last (a record).
+	step("first offset", set("i1", "transform", "translate(0px, -2px)"));
+	CHECK(pc.chunks_patched == 0);
+	for (int i = 0; i < 6; i++) {
+		step(vformat("bounce %d", i), set("i1", "transform", vformat("translate(0px, %spx)", String::num(-3.0 - i * 1.7))));
+		CHECK_MESSAGE(pc.chunks_patched == 1, "bounce ", i, ": patched ", pc.chunks_patched, " rebuilt ", pc.chunks_rebuilt);
+		CHECK(pc.chunks_rebuilt == 0);
+	}
+	step("two bouncing", [&](HtmlView *v) {
+		v->get_element_by_id("i1")->set_style("transform", "translate(0px, -4px)");
+		v->get_element_by_id("i2")->set_style("transform", "translate(0px, -1px)");
+	});
+	step("two bouncing again", [&](HtmlView *v) {
+		v->get_element_by_id("i1")->set_style("transform", "translate(0px, -5px)");
+		v->get_element_by_id("i2")->set_style("transform", "translate(0px, -2px)");
+	});
+	CHECK(pc.chunks_patched == 2);
+	step("end", set("i1", "transform", "translate(0px, 0px)"));
+	CHECK(pc.chunks_patched == 0);
+	// A scale changes the plan (the silhouettes become a canvas group), and a rotation too: recorded, never patched; the step back is one as well.
+	step("scale first", set("i0", "transform", "translate(1px, 0px)"));
+	step("scale", set("i0", "transform", "translate(1px, 0px) scale(1.2)"));
+	CHECK(pc.chunks_patched == 0);
+	step("scale again", set("i0", "transform", "translate(1px, 0px) scale(1.3)"));
+	CHECK(pc.chunks_patched == 0);
+	step("back to a translation", set("i0", "transform", "translate(2px, 0px)"));
+	CHECK(pc.chunks_patched == 0);
+	step("translating again", set("i0", "transform", "translate(3px, 0px)"));
+	CHECK(pc.chunks_patched == 1);
+	step("rotate", set("i0", "transform", "rotate(10deg)"));
+	CHECK(pc.chunks_patched == 0);
+	// A filter that is a group (a blur) is a layer of its own: recorded.
+	step("blur first", set("bl", "transform", "translate(1px, 0px)"));
+	step("blur moving", set("bl", "transform", "translate(2px, 0px)"));
+	CHECK(pc.chunks_patched == 0);
+	memdelete(inc);
+	memdelete(fresh);
 }
 
 } // namespace TestHtmlUIPaintChunks

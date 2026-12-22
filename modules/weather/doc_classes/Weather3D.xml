@@ -6,7 +6,7 @@
 	<description>
 		[Weather3D] puts a whole kind of weather into a scene. Give it a [WeatherPreset], or move between presets with [method transition_to].
 		[b]Rain.[/b] The rain is one draw of streak quads that the GPU places as a pure function of the drop's index, the time and the camera, so the rain volume is always centered on the camera. A camera doing 250 m/s has no gap in front of it and no drops that pop, and the streaks lengthen with the camera's speed. It works with any renderer.
-		[b]Wet surfaces.[/b] The node drives [method RenderingServer.weather_set_parameter]. Every lit material darkens and gets smoother, with no per-material edits, and flat ground collects puddles that reflect through the screen-space or ray traced reflections and show ripples under rain. Only the Forward+ renderer on a native Vulkan driver has them; see [method RenderingServer.is_weather_supported]. Where it is not supported the rain and the lens still draw and the surfaces stay dry.
+		[b]Wet surfaces.[/b] The node drives [method RenderingServer.weather_set_parameter]. Every lit material darkens and gets smoother, with no per-material edits, and flat ground collects puddles that reflect through the screen-space or ray traced reflections and show ripples under rain. Only the Forward+ renderer has them, on every native driver and, on the web, in an export of a project that uses the weather; see [method RenderingServer.is_weather_supported]. Where it is not supported the rain and the lens still draw and the surfaces stay dry.
 		[b]The lens.[/b] Drops that grow, sit and run on the camera lens, streaked by the camera's speed.
 		The node also publishes [code]weather_wind[/code], [code]weather_rain[/code] and [code]weather_wetness[/code] as global shader parameters, for the game's own shaders. Add a [VehicleSpray3D] to each wheel of a fast vehicle for spray.
 		[codeblock]
@@ -154,7 +154,7 @@
 			The size of the box of rain around the camera, in meters. A drop fades out at the faces of the box.
 		</member>
 		<member name="surface_quality" type="int" setter="set_surface_quality" getter="get_surface_quality" default="1">
-			How much the wet surfaces spend: [constant RenderingServer.WEATHER_QUALITY_LOW] darkens and smooths every surface, Medium adds puddles, High adds ripples and the [member puddle_mask]. [code]-1[/code] uses [member ProjectSettings.rendering/environment/weather/quality].
+			How much the wet surfaces spend: [constant RenderingServer.WEATHER_QUALITY_LOW] darkens and smooths every surface, Medium adds puddles, High adds ripples and the [member puddle_mask]. While the weather and its wet surfaces are on, the node's value replaces [member ProjectSettings.rendering/environment/weather/quality]; values outside 0 to 2 are clamped.
 		</member>
 		<member name="surface_wetness_enabled" type="bool" setter="set_surface_wetness_enabled" getter="is_surface_wetness_enabled" default="true">
 			If [code]true[/code], this node makes the surfaces wet.

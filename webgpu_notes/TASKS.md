@@ -301,7 +301,9 @@ Measured in a container with no GPU (headless Chromium, swiftshader): a scratch 
   `TypeError: resolved is not a function` (§2.19: diagnosed, not fixed). Workaround:
   `rm -f bin/obj/modules/register_module_types.gen.<platform>.<target>.*.o bin/obj/modules/libmodules.<...>.a`.
   Check with `grep -ac initialize_betsy_module bin/godot.side.web.*.wasm` (want 0).
-- **An export made with `--headless` silently skips the shader baker** (15 MB pck instead of 135 MB).
+- **An export made with `--headless` skips the shader baker** (15 MB pck instead of 135 MB; 5 s to the first frame
+  instead of 1.6 s on Tuckr, task 511). Since task 511 the Web export warns about it in the export log and the console
+  (`shader_baker/enabled is on, but this editor has no RenderingDevice renderer`), but still exits 0.
   Use `xvfb-run --rendering-driver vulkan` (lavapipe is enough, no GPU needed).
 - **A stale `.godot` in a demo project kills its export** with `ERROR: Parameter "singleton" is null.
   at: is_cmdline_mode (editor_node.cpp:6622)` + `Aborted`, which reads like an engine crash.
@@ -8362,6 +8364,14 @@ D1 to D5 (native C++, no Rust; fork-only; no GDScript parser changes) are in DES
   (task 396) was within 0.004 ms on every screen: none. Still to do: time 397 on an idle PC (it targets inventory's 0.73 ms gap
   and list_cv's 7.7 ms display list), 400 part B (pooled immutable styles), one profiling pass. Design notes for every wave are
   in `modules/html_ui/DESIGN.md`; the state, costs and ranked leads are the board doc `handover203`.
+- **Layout leftovers against Chrome 159 (board task 394), 2026-12-21:** annotations of one ruby line now share one level (the gap
+  is the largest base reach plus the largest annotation reach of the line, per side); a balanced multicol grows its columns when
+  one cannot hold the orphans or widows lines Blink asks of it; a pre-wrap space that hangs after an atomic is a text rectangle of
+  its own, and `break-spaces` breaks between an atomic and the space after it; `flip-start` with flip-block or flip-inline is one
+  transform (Blink's canonical order), which moved `pos_anchor_try_start_combo` out of `known_failing` (the folder is gone);
+  vertical-lr sup and sub (`vert_valign`) and `ruby_mixed_line` need no tolerance now. Still open: seven of 324 two-paragraph
+  three-column widows combinations, a ruby annotation reaching into the previous line's spare space, and the stray cut at the
+  end of a last child that ends at its box's bottom edge. Latin `text-orientation: upright` in fields already matched.
 
 **The plan's gates (Phase 0):**
 
@@ -8412,6 +8422,224 @@ web export.
 9. **Presentational attributes** (`bgcolor`, `align`, `valign`, `border` on tables, and the like).
 10. Not planned for the first release: filters and `backdrop-filter`, 3D transforms, `:has()`, `@layer`, scroll snapping,
     vertical writing modes (the support page lists them).
+
+### 2.93 2D lighting: the gaps in Godot's 2D lights and a design to fill them `PHASES 0, 1 AND 3 BUILT 2026-12-22` *(user request; board task 537, workers 538 (this entry), 539 (phase 4, §4.152), 541 (phase 3))*
+
+The design is `webgpu_site/LIGHTING_2D_DESIGN.md` (gaps, phases 0 to 7, the owner's four decisions). Phases 0 and 1 are in; the
+rest are open.
+
+**Phase 0, the safety net (`webgpu_tests/lighting_2d/`, board task 538):**
+
+- 21 runs of one fixture project (point lights, shadows, normal maps, the blend modes in two creation orders, a directional light, more
+  lights than an item can draw, Lighten), each captured with `get_image_awaitable()` and compared pixel for pixel with
+  `refs/<renderer>/`. The references of every run of an *existing* scene were rendered by an engine **without** this work (the main tree's
+  editor at 4a388120b), so a pass proves old scenes still render the same: Forward+, Mobile and Compatibility are bit-identical (max
+  difference 0; Compatibility `shadows` differs from Forward+ by up to 107, so the references are per renderer). `run_native.sh` runs
+  the three natively under Xvfb (~1 min), `run_web.sh` exports the fixture and runs it in real-GPU Chrome against the Forward+ references
+  (max difference 0 on the 4080 with a template built from this tree).
+- Each check proves it can fail: `MUTATE=1` corrupts one thing per check (a reference, creation order, the cap, the directional mask,
+  Lighten, the stats, the single Mix light) and passes only if the check named for it fails; and the unchanged engine through the same
+  checker fails 12 (native Forward+) and 12 (web): every new-feature reference and relation, the dropped count and the warning.
+- **Dropped lights are visible:** `RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME` (12), the per-viewport
+  `VIEWPORT_RENDER_INFO_LIGHTS_DROPPED_IN_FRAME` and the Performance monitor `RENDER_CANVAS_LIGHTS_DROPPED_IN_FRAME`
+  (`raster/canvas_lights_dropped`) count the lights an item could not draw plus lights past the render's 256; one `WARN_PRINT` each for
+  the two cases, naming the item's rect. (On the web `WARN_PRINT` is `console.warn`, which `run_web.mjs` checks arrives once.)
+
+**Phase 1, one code path for the RD (Forward+, Mobile, web) and GLES3 (Compatibility) canvas renderers**
+(`servers/rendering/canvas_lighting_2d.{h,cpp}`: the selection, the settings and the counts; both `canvas.glsl` carry the blend):
+
+- **Light selection** (`rendering/2d/lighting/light_selection`): an item that more than 15 lights reach keeps the 15 with the highest
+  `|energy| * max(color) * max(overlap area, 1) / (distance to the item's rect + 1)`; ties go to the earlier light, the kept lights stay in list
+  order. **The default is Importance**, not List Order: an item with 15 lights or fewer is untouched, so only a scene that already dropped
+  lights changes, and it now drops the weakest. A project that needs the old pick sets List Order. (A reading of the design's "default is
+  today's behaviour": flagged to the lead.)
+- **Order independent blend** (`rendering/2d/lighting/order_independent_blend`, off): Add and Subtract apply inline (they commute),
+  Lighten accumulates a per-channel `max`, Mix accumulates `vec4(rgb * a, a)` and resolves as `mix(color, sum_rgb / sum_a, min(sum_a, 1))`
+  after the loops. A single Mix light listed last equals the legacy result. The flag is a bit of the canvas state buffer
+  (`CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT`; in GLES3 the old `pad1` is now `flags`).
+- **`Light2D.BLEND_MODE_LIGHTEN`** (value 3 of the blend mask): `max(color, light.rgb * light.a)` inline, or accumulated under the setting.
+- **DirectionalLight2D honours `range_item_cull_mask`** (`rendering/2d/lighting/directional_lights_use_item_mask`, off; godot#48757):
+  the exclusion is the top byte of `InstanceData.lights[3]` (the 15th light's fourth byte is unused), stored **inverted** so a zeroed
+  instance keeps today's behaviour; at most 8 directional lights are checked.
+- Settings are project-wide, not per-light properties, so existing scenes and the unmodified shader paths stay as they are. The three
+  settings are read each frame, so a test can change them at run time.
+- Unit tests `[CanvasLighting2D]` (8 cases, 106 assertions) cover the selection, the caps, the shadow mask, the directional bits and the
+  counts. `converter_smoke` (326 modules, 0 invalid) and `bake_key` (reference refreshed: `canvas.glsl` is in the toolchain) pass.
+
+**Cost** (`webgpu_tests/lighting_2d/bench/run_media.sh`, GTX 1080 media server, base against new, interleaved):
+
+Median of 3 interleaved repetitions per row, 360 frames each, 1920x1080 under Xvfb on a GTX 1080 (load 0.6 before, idle GPU; 510 sprites,
+`gpu_med` is the viewport's measured GPU time, `cpu_med` its CPU time, both in ms). "base" is the main tree's editor (4a388120b), "new"
+this tree's with the settings at their defaults except where the row says otherwise. **Forward+'s GPU times jump between two
+values 0.2 to 1.3 ms apart from run to run (the timestamp quantisation of this card), so read Compatibility's column for the GPU cost
+and Forward+'s for the CPU cost; a Forward+ GPU difference under about 0.3 ms is noise.**
+
+| Row | Compat GPU base / new | Compat CPU base / new | Forward+ GPU base / new | Forward+ CPU base / new |
+|---|---|---|---|---|
+| 0 lights | 7.20 / 7.16 | 0.72 / 0.71 | 0.08 / 0.08 | 0.12 / 0.13 |
+| 8 lights | 10.34 / 10.29 | 1.18 / 1.21 | 0.15 / 0.17 | 0.15 / 0.16 |
+| 15 lights, normal maps | 15.37 / 14.34 | 2.57 / 1.57 (3 reps 1.48 to 2.60 base) | 0.53 / 0.28 | 0.19 / 0.18 |
+| 15 lights, normal maps, order independent blend on | 14.37 / 14.36 | 1.45 / 1.45 | 0.53 / 0.28 | 0.21 / 0.18 |
+| 15 shadow lights, 60 occluders | 23.68 / 23.53 | 9.08 / 9.13 | 0.70 / 0.40 | 0.25 / 0.24 |
+| 40 shadow lights, normal maps, 60 occluders | 48.37 / 47.97 | 17.72 / 17.71 | 1.30 / 1.43 | 0.42 / 0.41 |
+| 40 lights over every sprite (over the cap), **List Order** | 93.55 / 95.03 (+1.6 %) | 0.79 / 0.86 | 2.34 / 2.57 | 0.20 / 0.25 |
+| the same, **Importance** (the new default) | 93.78 / 98.82 (+5.4 %) | 0.80 / 1.62 | 3.59 / 4.18 | 0.21 / 0.98 |
+
+What it says: with no item over the cap the new code costs nothing measurable, in the shader (the extra branches are on a flag the
+whole canvas shares) or on the CPU, and the order independent blend adds nothing on 15 Add lights. The cost is the selection itself on
+an item that more than 15 lights reach: List Order +0.05 ms of CPU a frame for 510 items and 40 lights each, Importance +0.8 ms
+(it scores every candidate and keeps the top 15), which is 0.8 ms of CPU on a worst case where every light reaches every item.
+Importance's 5 % of extra Compatibility GPU time is not explained by the code (both draw 15 lights an item); it probably comes from the lights it picks lighting more pixels, which was not checked. The worst case is the wasteful one to ship: a game that
+keeps a light over a whole tile map quadrant should split the quadrant, which the dropped-lights count now shows. Forward+ GPU rows
+within the noise of this card are not claimed as differences either way.
+
+**Phase 6, the lighting environment, ambient occlusion and volumetric beams (board task 543, `PHASE 6 BUILT 2026-12-22`):**
+
+- **`LightingEnvironment2D`** (`scene/2d/lighting_environment_2d.*`, a `Node`, like `WorldEnvironment`, with an icon and the groups "Ambient
+  Occlusion" and "Volumetric"). One environment is active per viewport: the first in tree order of the group
+  `_lighting_environment_2d_<viewport id>`; a second one, or one with both effects off, gets a configuration warning. It pushes its settings with
+  `RenderingServer.viewport_set_canvas_lighting(viewport, Dictionary)` (keys `ambient_occlusion_enabled/_radius/_intensity/_power`,
+  `volumetric_enabled`; unknown keys are ignored so phases 7 to 11 add keys, not API). The renderer holds them as
+  `CanvasLightingEnvironment2D` (`servers/rendering/canvas_lighting_environment_2d.*`). **Deviation from the brief:** the settings are
+  properties of the node, not a `LightingEnvironment2D` resource inside it (a node and a resource cannot share a ClassDB name, and the
+  design's API sketch (6.7) has node properties); a resource can still be added later behind the same dictionary.
+- **SDF ambient occlusion:** the ambient term (the `CanvasModulate` multiply) is scaled by `d < 0 ? 1 : mix(1, pow(smoothstep(0, radius, d), power),
+  intensity)`, `d` read from the canvas SDF at the fragment's screen position (`vertex` is already in screen pixels, so no `gl_FragCoord`
+  and canvas groups still work); inside an occluder the factor is 1. Lights are added after it, so they punch through. Enabling it forces
+  `sdf_active` for that viewport (no one frame delay). RD: specialisation constant bit 3 of `sc_packed_0` (`use_ambient_occlusion`) plus
+  a `vec4` appended to the `CanvasData` UBO, so with AO off the shader has no AO code (the ubershader reads the push constant); GLES3:
+  the `USE_AMBIENT_OCCLUSION` specialisation. Six canvas fragment variants now bind the SDF texture and sampler, which is why
+  `interface_reference.json` and `scan_reference.txt` were regenerated (numbering of the facts shifts) and `bake_key`'s reference refreshed.
+- **Volumetric beams:** a `PointLight2D` with `volumetric_intensity` > 0 owns a child canvas item (`scene/2d/light_beam_2d.*`: one shared
+  shader, one material and rect item per light) sized to the light's texture rect; `RenderingServer.canvas_item_set_light_beam(item, light)`
+  makes the item lit by that light only (masks and z range ignored, always its shadow, no directional light), and the shader adds
+  `light_color * intensity * dust` (blend add). `RendererCanvasCull::_cull_canvas_item` skips beam items unless the viewport's
+  environment has `volumetric_enabled`, so beams cost nothing without it. The dust is a scrolling texture (`volumetric_dust_texture`,
+  `_strength`, `_scale` px per repeat, `_speed` px/s) shared by every beam of the viewport. The beam draws at the light's z index and
+  tree position. `volumetric_intensity` is on `PointLight2D` only (a directional light has no area; the design sketched it on `Light2D`).
+- **Compatibility** runs all of it (SDF and shadows exist there), so nothing warns and does nothing; the checks give the same numbers.
+- **Checks** (`webgpu_tests/lighting_2d`, 16 new runs, 11 with references on each renderer; `check.py` 94 checks per renderer, native on
+  Forward+, Mobile and Compatibility and web in real-GPU Chrome): the AO profile against its formula (worst error 0.099 on all three; the
+  field is a quarter size, so the diagonal is the worst place, tolerance 0.12) and at camera zoom 2 (radius in canvas units); AO extent;
+  an environment with nothing enabled differs from none by 0; lights punch through (the light's own contribution differs by up to 1 with
+  AO on); the first environment wins and a freed first hands over to the second; a SubViewport has its own environment; the beam against
+  the light's own falloff (1.9 of 255 worst); the beam stopped by a wall (41 at the light's left, 0 behind the wall); beams with
+  `volumetric_enabled` off or no environment differ from no beams by 0; the dust. Every old run still matches its reference bit for bit.
+  Fifteen mutations (`MUTATE=1`, the eight new ones are `ao`, `punch`, `nearest`, `subviewport`, `beam`, `shadow`, `dust`, `beam_off`)
+  are each caught by the check named for them. Unit tests `[LightingEnvironment2D]` (`tests/scene/test_lighting_environment_2d.cpp`, 5
+  cases: the settings dictionary, the beam's light selection and directional exclusion, which environment is active and the warnings,
+  clamps). `converter_smoke` (326 modules, 0 invalid, after regenerating the two references) and `bake_key` (reference refreshed) pass.
+  **A trap:** an AO'd viewport's own items include a `SubViewportContainer`, so the container's picture is darkened by the *outer*
+  viewport's AO: keep it clear of occluders (the fixture does).
+- **Cost** (GTX 1080 media server, 1920x1080 under Xvfb, 15 shadow-casting lights of a 512 px footprint, 60 occluders, 510 sprites, interleaved,
+  `webgpu_tests/lighting_2d/bench/run_media_env.sh` and `run_media_web.sh`):
+
+| Row (15 shadow lights, 60 occluders) | Forward+ GPU ms | Compatibility GPU ms | Compatibility CPU ms |
+|---|---|---|---|
+| engine without phase 6 | 0.67 to 1.09 | 41.0 | 9.2 |
+| no environment node | 0.70 | 40.9 | 9.1 |
+| environment, both effects off | 0.55 | 41.0 | 9.1 |
+| environment off, lights with a volumetric intensity (beams culled) | 0.81 | 41.3 | 9.4 |
+| ambient occlusion | 1.63 | 115.5 | 80.8 |
+| beams | 0.88 | 70.2 | 9.1 |
+| beams with dust | 0.89 | 74.3 | 9.6 |
+| both | 2.28 | 144.9 | 80.9 |
+
+Medians of 2 interleaved repetitions (a third was cut to hand the server to the build queue), 360 frames each; the base editor is the main tree's before
+phase 6 and ran the first three rows. Forward+'s GPU time on this card jumps between values 0.3 ms apart, so a Forward+ difference under that is
+noise and the "off" rows are not measurably different from the engine without the node in either renderer (Compatibility, where the timer is steady:
+41.0 against 41.0, 41.0, 41.3). **What it says:** off is free. AO on Forward+ costs about 1.0 ms at 1080p (the SDF render plus one SDF read per
+item fragment) and beams 0.2 to 0.3 ms for 15 lights of a 512 px footprint; on Compatibility the same scene is far more expensive (AO +74 ms,
+of which 72 ms CPU: the SDF pass is probably what is slow there (the engine's existing GLES3 SDF cost; not checked separately from the AO read); lower `rendering/2d/sdf/scale`
+for it; beams +29 ms, 15 shadow-filtered lights drawn as 512 px quads on a Compatibility fill rate that already needs 41 ms for the lights).
+Compatibility is therefore a "works, mind the cost" tier for these two effects. **The web cost is not measured yet**: the export and
+`bench/run_media_web.sh` are ready, and the media server was handed to the build queue first; run `EXPORT=<export> bench/run_media_web.sh`.
+
+**Open:** phases 2 and 3 (light shapes, soft shadows, emission) and 5 to 7 of the design; a Lighten and a mask property per light if the
+
+**Phase 6 follow-up (board task 562, 2026-12-22):** the Compatibility cost rows above were measured on llvmpipe (§3 trap 159), not a GPU; on the card (zink) AO and beams are within noise.
+
+**Real GPU numbers.** Mesa's OpenGL-on-Vulkan layer runs Compatibility on the card under Xvfb:
+`LIBGL_KOPPER_DRI2=1 MESA_LOADER_DRIVER_OVERRIDE=zink` (`glxinfo -B` prints `zink Vulkan 1.4 (NVIDIA GeForce RTX 4080 SUPER)`).
+`bench/run_media_env.sh`, `run_media.sh` and `run_filters_media.sh` take `GL=zink` for it. 15 shadow lights, 60 occluders, 1080p, CHI
+(RTX 4080 SUPER, busy with other workers), GPU ms from the viewport timer, GPU ms:
+
+| Row | Forward+ before / after | Compat on zink before / after | Compat on llvmpipe before / after |
+|---|---|---|---|
+| no environment | 0.12, 0.29 / 0.09 | 8.2, 3.3 / 1.7 | 49, 37 / 14.8 |
+| ambient occlusion | 0.32, 0.32 / 0.31 | 2.4, 3.2 / 1.8 | 58, 109 / 36 |
+| beams | 0.23, 1.56 / 0.14 | 5.5, 2.8 / 1.7 | 74, 35 / 25 |
+| both | 0.75, 0.36 / 0.36 | 2.0, 3.2 / 2.3 | not run |
+
+"Before" is two interleaved rounds (each row's two medians of 360 frames), "after" one round with the engine after the beam alpha fix
+(which changes only shaped-light beams, so the rows are an A/A: the spread between rounds, up to 3x on llvmpipe, is CHI's load, not the
+change). On a real GPU Compatibility's AO and beams are inside the noise (a few ms, the same as with no environment); the +74 ms is llvmpipe's. The
+llvmpipe rows swing 2x between rounds because CHI's CPUs are busy. Nothing in the engine was changed for it. Anyone judging Compatibility
+cost must use `GL=zink` (or a real display); an Xvfb Compatibility number is a CPU number. The zink path has about 50 ms of CPU a frame
+in every row (Xvfb present), so only its GPU column is meaningful.
+
+**A beam on a shaped PointLight2D** had a bug: the beam shader's light function returned alpha 1, and a shape keeps its falloff in the light texture's alpha, so every shaped light's beam was a flat disc of full intensity (the check measured 0.05 to 0.18 correlation with the light before the fix). `LightBeam2D` now returns `LIGHT_COLOR.a`; a beam still ignores the light's energy (only `volumetric_intensity` scales it: a question for the user). The check covers the shape: `check.py` "beam covers the shape: radial / spot / rect / line / polygon" (beam
+present on >= 97% of the pixels the light lights past 20, almost nowhere else, correlation with the light >= 0.97); `MUTATE=1`
+kind `beam_shape` cuts the beams at the light's origin and is caught by all five.
+
+**Phase 3, contact-hardening soft shadows (board task 541)** (`SHADOW_FILTER_CONTACT`; `canvas_shadow_contact_inc.glsl` in the RD shaders
+and a port in the GLES3 ones; `CanvasLighting2D::pack_contact_shadow_params()`):
+
+- **What it draws.** `Light2D.shadow_filter = SHADOW_FILTER_CONTACT` with `shadow_source_size` (the light's radius in the light's own
+  units, default 0 = a hard shadow) and `shadow_softness_max` (default 64). The penumbra on each side of a shadow's edge is
+  `source * (d_receiver - d_blocker) / d_blocker`, `d` the distance along the axis of the shadow map's sector (the atlas row holds exactly
+  that distance), capped at `min(softness_max, 4 * source)`. In a box-projected sector the angle coordinate is lateral / axis distance,
+  so a lateral width `w` is `0.125 * w / d_receiver` in atlas u: the whole thing is a blocker search and a filter in u, no extra pass.
+- **How.** The filter is a continuous function of the pixel: no noise, no seams (the first version was not, see the traps).
+  7 search positions (14 texels) across the widest penumbra, the middle one at the receiver, each weighed by a tent and by the
+  bilinear weight of its two texels, give a soft maximum of the blockers' depths (`sum w r^17 / sum w r^16`, `r` the blocker's share of
+  the receiver's distance: close to the nearest-to-receiver blocker, but continuous); nothing blocked returns lit, everything blocked
+  returns shadow. The window of half width W is then cut into 8 intervals and the shadow test (bilinear: a ramp one texel wide at an
+  edge) integrated over each: an interval with an edge in it (or the end of its ramp) is integrated as that ramp, its centre placed
+  from the end values or, for a plateau against a plateau, by 4 bisection steps, so the area follows the edge continuously. A window
+  with one edge gets its exact coverage however wide it is. Every position is a lateral offset of the receiver, so a tap past the 45
+  degree edge of a sector is looked up in the next sector's frame (turned a quarter: `contact_locate()`), with its blocker depth turned
+  back: the penumbra crosses the diagonals as a real one does. About 16 gathers in the penumbra (7 where the search ends it), against
+  PCF13's 13 everywhere. The half width is never under 2 texels (what PCF5 blurs). Compatibility has no `textureGather`: every read of 2 texels is
+  2 reads, a bilinear test is 2 reads.
+- **No new uniform slot.** The Light struct is unchanged: for a CONTACT light `shadow_pixel_size` (the PCF kernel spacing, unused by this
+  filter) carries `packHalf2x16(source, softness_max)` as bits. A DirectionalLight2D has no distance to its source (one orthographic
+  strip), so the contact filter draws PCF13 there. `canvas_light_set_shadow_source()` is the server call.
+- **Traps found** (each had a number on it, then a fix). **The user's first look found the first version speckled and glitched**:
+  it jittered 7 taps per pixel with interleaved gradient noise (a 14 % grain at 1x, which H.264 turns into worse), took a hard maximum of
+  10 texels for the blocker (a step in W wherever a texel entered the window), and clamped taps inside the receiver's sector (a seam on
+  every diagonal: the penumbra on the two sides of it had different widths). The checks below measure each (the old filter: 0.135 mean
+  second difference down the penumbra against 0.002, a step of 0.246 per half pixel across the seam against 0.06). Then: a stepped
+  ramp with a period of one interval came from integrating an interval as a trapezoid when the one texel ramp sits at its end (an
+  emulator of the filter on a CPU shows it; the ramp model removes it). `r^16` on a far plane read is infinite and `0 * inf` is NaN:
+  clamp `r`. A soft "is a blocker" ramp wider than a unit lets the blockers right at the contact weigh too little and the penumbra
+  there too wide (12 % light a pixel behind a face), and a ramp that starts a unit in front of the receiver disagrees with the shadow test
+  itself: pixels on an occluder's face flip between lit and dark per row (single pixel specks along every wall in the user's video, which
+  the stills at 1x did not show: look at a 4x crop of a face). The indicator is `clamp((d_receiver - d_blocker) * 4, 0, 1)` and the
+  filter never narrows under 2 texels. The three columns next to the test wedge's face, seen edge-on, still alias (20 % light in rows
+  of the shadow map that a face crosses at a grazing angle, as every filter does) and are outside the leak check.
+- **Checks** (`webgpu_tests/lighting_2d`, 14 new runs `contact_*`): the geometry fixture (a light, a wedge whose tip is the only edge, flat
+  white floor, so a pixel is the lit fraction) measures the penumbra from an aligned multi-column profile (`3 * integral of p(1-p)` is the
+  half width of a ramp) against the formula at 7 distances (0.17 to 4.7 of the blocker's distance), for 4 sizes and a capped light: within
+  the larger of `0.5 + d/256` px (a texel of the atlas) and 8 % (measured 0 to 0.2 px off, 1.0 px at the foot, which is texel limited);
+  the middle of the penumbra within 1 row of the geometric edge; no lit pixel deep in the umbra and no dark one in the open; the penumbra
+  widens at every column and is sharp next to the occluder; a size 0 light is hard (0.93 px); the PCF13 control follows a fixed share of the
+  distance to the *light*, not to the occluder; a 16 px post (no light behind it, its shadow's edge width against the formula); a
+  directional light draws what PCF13 draws. All of it passes on Forward+, Mobile and Compatibility, which agree within a few levels of
+  grain (Mobile is bit-identical to Forward+), plus pixel references of every run. **The older filters are untouched:** every pre-phase-3
+  reference (None, PCF5, PCF13 in `shadows`, the directional runs and the rest) still passes with max difference 0. `MUTATE=1` proves eight
+  more checks can fail (a formula 1.5 times off, a fixed width kernel standing in for the picture, a lit patch in the umbra, a gap behind
+  the post, a directional light that draws something else, noise added to the penumbra, the penumbra in 6 levels, a jump across the
+  seam) on Forward+ and Compatibility, and the first, jittered version of the shader fails the smooth, continuous and seam checks.
+- **Web:** `run_web.sh` (real-GPU Chrome, template and editor built from this tree) passes all 35 images and every geometry check; the
+  web render of the contact runs is bit-identical to native Forward+ (max difference 0). `converter_smoke` 326 modules 0 invalid;
+  `bake_key` refreshed (canvas.glsl is in the toolchain).
+- **Not done:** `shadow_pixel_snap` (the design's nearest-neighbour shading option) and the area light default for `shadow_source_size`
+  (RECT and LINE lights set it from their extent: it needs phase 2's shapes merged first, task 540). Thin occluders narrower than the
+  search taps' spacing (a quarter of `4 * source`, at the receiver's distance) can still be stepped over, as in every PCSS.
+
+**Open:** phase 3's `shadow_pixel_snap` and the area light default for `shadow_source_size`, emission and phases 5 to 7 of the design; a Lighten and a mask property per light if the
+owner wants them (they are project-wide now); the web export of the importance pick is covered by the web tier only at 24 lights.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -9761,7 +9989,10 @@ and never mix the two; and compare against the same scene with only the one swit
      reformatted, 52 no longer parsed, and some spellings (`! a`, `a< b`, `a%b`) are its quirks, not a style. The engine's `rider`
      preset matches Rider's layout, never its output blindly: `webgpu_tests/gdscript_rider_format/run.sh` compares with the recorded
      output and keeps the deliberate differences in its `known/` list; re-record with `record.sh`, and read every new difference
-     before adding it there. Also: with `rider` (the default) keeping blank-line runs, a property test must not mangle blank lines
+     before adding it there. `rider/RECORDED_WITH.txt` names the Rider build and the hash of its GDScript plugin jar; `run.sh` prints a note when the
+     installed Rider differs (task 320: Rider 2026.3.1, build 263.8311.205, re-recorded identical; `a< b` no longer happens, and `! a`, `~ a`
+     and `a %b` are Rider ignoring its own settings or lexing `%b` as a node path, so they stay known differences; the nested-call wrap was
+     matched). Also: with `rider` (the default) keeping blank-line runs, a property test must not mangle blank lines
      it is not meant to normalise (`tests/braced_gdscript/perturb.py`'s `keep` mode).
 
 142. **Concurrent `--test` runs share their files** (2026-12-13, task 334). Several worktrees run the unit tests at once, and `TestUtils::get_temp_path()` used to be one `<cache>/godot_test` folder that every run erased at start; `user://` was one shared `[unnamed project]` folder the logger tests wiped. So `[HtmlUI][Cascade]` `@import` tests failed ("Cannot remove non-existent file", false CHECK failures) in full runs and passed alone. Each test process now gets `godot_test/<pid>` and a `godot_test_<pid>` app name (its own `user://`), removed at exit; folders of dead pids are pruned at the next start (task 334). A new test needing a fixed file name gets it through `get_temp_path()` or `user://`, never a hand-built path under the cache folder, and never sets `application/config/name` to a constant. Exit code 139 at the end of a `--test` run was a separate teardown crash, fixed by task 337 (trap 145).
@@ -9801,6 +10032,83 @@ initialiser, so both shaders stopped compiling while the build, the 3,678 unit t
 shipped on main: a shader error only prints. Before a mechanical edit, leave out lines inside `R"(...)"`. The tests
 `[BakeShaders] every code shader compiles` and `[HeightmapTerrain3D] The shader compiles` now catch it for those two modules; a new
 shader written as C++ text should get the same check (through a `Shader` resource when it uses `#define`).
+
+152. **The default web shell decides the canvas size, not the project's stretch settings** (2026-12-18, task 421). From
+  September (a5d49b2ceca) to December 2026 `misc/dist/html/full-size.html` forced `canvasResizePolicy = 1` (Project) and scaled the
+  fixed canvas with a fractional CSS transform, whatever the preset said. Every export was drawn at the project's base size and
+  enlarged by the browser, so `stretch/mode`, `aspect` and `scale_mode=integer` changed nothing visible: soft text, uneven pixel
+  art. A web "it looks blurry" report: read `canvas.width` against `innerWidth * devicePixelRatio` first. Test fixtures that said
+  `canvas_resize_policy=2` had in fact run as Project, so they now say 1, keeping their measured sizes.
+153. **A benchmark on a shared box dies in its queue, and `pb` breaks under an isolated XDG** (2026-12-22, task 533). `pb lock --wait`
+  gives up after 30 minutes unless `--timeout` says otherwise, so a script that waits for the shared `media-gpu` lock and then runs
+  must pass `--timeout 240m`; four workers queued for it for hours. `pb` also reads its config from `XDG_CONFIG_HOME` and the
+  project from the working directory, so a test harness that isolates XDG (as it should) loses `pb` ("no server for this project"):
+  call it through a wrapper that runs it from the repo with the real `HOME` config. A script rewritten while a bash is still
+  reading it runs garbage from the middle of the old text: write a new file name for each version.
+
+154. **Video memory the texture and buffer counters do not show is upload staging, and it never shrinks** (2026-12-22, task 536). The
+Tuckr cafe held 5 MB more `RENDER_VIDEO_MEM_USED` than its Control port while `RENDER_TEXTURE_MEM_USED` and `RENDER_BUFFER_MEM_USED`
+differed by only the 4.8 MB back buffer: `video - texture - buffer` was 10.0 against 5.25 MB. The difference was the upload staging
+buffer's blocks (256 KB each, 2 grown to 22 in one frame, never freed): a text server that uploads a glyph atlas inline on every new
+glyph took blocks of its own for each of 66 uploads in that frame. When the three counters disagree, list the textures and buffers (a
+temporary dump of `texture_owner` and the buffer owners from `RenderingDevice::_begin_frame()`) and print the staging block count
+before suspecting a texture; `webgpu_tests/text_atlas_staging/run.sh` reads that difference. VmRSS did not move with it (the blocks
+are driver memory, not the process heap), so an RSS comparison alone would not have shown it.
+
+155. **An element drawn as several overlapping draws must tell `scan_opacity()`** (2026-12-22, task 548). A faded parent (`opacity: .8`) paints its
+children with the opacity on each item unless it finds descendants whose pictures overlap, which makes it a group. A filtered element
+counted as "nesting", not "overlapping", because its filter group faded as one picture; once the `<img>` outline became draws under the
+image, each draw was faded separately and the outline showed through the picture (mean difference 6.2 against 0.5). Anything that
+replaces a group with overlapping draws has to set `res.overlap` there. The pixel fixture has the case (`img_shadow` cell 21).
+
+156. **`set_size()` on a new `HtmlView` ran a full update outside the tree, and the first frame did it all again** (2026-12-22, task 534).
+  `Control::set_size()` asks `get_combined_minimum_size()`, and `HtmlView::get_minimum_size()` made a forced `_update(true)` the first
+  time (sheets, fonts, style, layout, paint) at 0x0 and out of the tree; `NOTIFICATION_ENTER_TREE` then set `sheets_dirty`,
+  `style_full` and `paint_forced`, so the first frame redid all of it: AGY's probe of Tuckr's flying ghost counted about three updates
+  per new view, ~1 ms of the main thread in the frame that made it. The first call now runs only sheets, fonts and style and measures
+  the content in the scratch layout (`_measure_min_size_only()`; no layout, display list or paint, no `update_serial`), leaving the
+  layout and paint to the update of the frame; the enter-tree sheet collection happens only when the style variables' sources
+  differ from the ones the sheets were made with (`--theme-*` pages still always do). A page that sets a size, a model and a
+  binding in `_init()` is one update at its first frame (`tests/test_html_ui_new_view.h`, the `[NewView]` cases; the hidden ones
+  time the creation and a count changing in an inventory bar). A forced `update_now()` of a view that is already laid out and
+  clean costs 3-5 us. **Second half, found by the flying-ghost frames (task 534): a control that `translate_to()` moves has its size
+  derived from its offsets again and changes by 1e-5 px a frame, and the exact size comparison in the environment and layout
+  restyled (`height: 100vh`), laid out and painted the whole page every frame of a flight: ~55 us a ghost-frame, 0.4 ms with eight in
+  the air. The page is now laid out and styled for the size on a 1/1024 px grid (`HtmlView::_layout_size()`); eight flying ghosts went
+  from ~430-720 us to ~150 us a frame in the `[NewView]` flight case. Any "a frame costs a full update for no visible reason" report:
+  print what `env_equal()` differs on before blaming the page.** A forced `update_now()` of a view that is already laid out and
+  clean costs 3-5 us; do not read a per-frame cost off a test where the font is not shared (`FontDisplay::add` shares a face through
+  `ResourceCache`; a fixture that loads a fresh font per view measures the font, ~10 ms).
+157. **`memdelete(nullptr)` crashes** (2026-12-22, task 556). Godot's `memdelete` runs the destructor without a null check: a failed read that leaves a pointer null and a cleanup that deletes it segfaults, far from the cause (the damaged-bytes test showed it twice). Guard it.
+158. **A loop that rebuilds state after a failed read** (2026-12-22, task 556). A reader that fails part way leaves default-constructed elements; a loop afterwards that dereferences them (`fp_leaf_key(*leaf.simple)`) crashes. Stop on `ok` before any post-pass.
+159. **Compatibility under Xvfb is software rendering** (2026-12-22, task 562). `xvfb-run` has no GLX for the card, so Mesa serves OpenGL from **llvmpipe**
+(`glxinfo -B` under `xvfb-run` prints `llvmpipe (LLVM 20.1.2, 256 bits)` on CHI and on the media server). Every Compatibility time the
+bench scripts ever printed (`bench/run_media*.sh`, 538, 541, 543: "Compatibility +74 ms for ambient occlusion, +29 ms for beams") is a CPU
+rasterising, not a GPU. The signature is CPU time that rises with GPU time (9 -> 81 ms CPU with 41 -> 115 ms GPU), because llvmpipe draws on
+the calling thread's worker pool and a draw that samples a texture just rendered waits for it. Task 562 profiled it (SIGPROF sampler,
+wall-clock, main thread): in the AO run 96.8% of the main thread is inside `libgallium` (llvmpipe), 54% of it under
+`TextureStorage::render_target_sdf_process` (the jump flood: about ten full-size passes, each waiting for the last) and 22% in the
+blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO read are under 1%.
+160. **The ~50 ms WebGL boot stall is the first status read of a program, and moving the read is the whole fix** (2026-12-22, task 565). `getShaderParameter`/link status after a begin-all compile blocks until that program is done; beginning every variant and reading only at first bind (§4.166) took the reads before `_ready` from 53 ms to 0 with the browser compiling in parallel. `KHR_parallel_shader_compile` is not needed for that.
+161. **A pixel fixture with text must name a font from `tests/pixel/fonts/` in an `@font-face`** (2026-12-22, task 561). A generic family is two different fonts on this machine and the failure looks like a painter bug. `filter_group_run` still renders the fixture five ways (same pictures, same pass counts: it does not read the font).
+162. **`get_update_timings()["paint"]` was 1 us on frames that painted nothing, so a test that sums display_list + paint to ask "did this frame rebuild the page" flaked** (2026-12-22, task 569). `HtmlView::_update_once()` read `paint = t_paint_done - t_list_done` even when the display list block did not run; `t_list_done` is then `t_layout_done`, and the two reads are a few nanoseconds apart. `get_ticks_usec()` is whole microseconds, so when the clock ticked between them the frame reported 1 us. Around a quarter of runs of the case "a size that changes by float rounding is not a resize" ([HtmlUI][NewView], task 534) hit it (8 of 30 on a loaded PC); a temporary counter showed the display list serial staying at 1 the whole time, so nothing was rebuilt. The engine fix: `paint` is 0 unless the paint stage ran (`painted`). A timing of "stage X took n us" is only a count of work when a stage that did not run reports 0. The case is unchanged and still strict: with `_layout_size()`'s 1/1024 px grid replaced by `return get_size()` it fails 20 of 20 runs (200 to 250 us rebuilt); with the grid back, 0 of 200 fail with 24 busy loops on top of an already loaded PC.
+163. **The GTX 1080 changes speed under a light load** (2026-12-22, tasks 547, 550). It drops from 1657 to about 1200 MHz in some runs and not in others, which moved GPU times by up to 18% and the median frame by about 5%. Differences of that size measured by hand on the media server before 2026-12-22 midday are not proven. The queue holds the clock (`helpers/gpu-steady.py`) and says NOT STEADY when it moved.
+164. **Chrome leaves its systemd scope through the session message bus** (2026-12-22, tasks 547, 550), so its work is counted as somebody else's and killing the scope misses it. Start it with `DBUS_SESSION_BUS_ADDRESS=disabled:`.
+165. **One scene is a noisy number** (2026-12-22, tasks 547, 550). The same build against itself varied by 4% over 12 pairs for one Tuckr scene, and by about 1% over 8 pairs for the geometric mean of nine.
+166. **A refraction offset made of the view-space normal shifts flat water** (2026-12-22, task 566). Flat water's view-space normal is not zero (it is world up seen from the camera), so `suv + nv.xy * k` moves the whole refracted picture and reads past the screen edge. Offset by the difference from the undisturbed normal. Also: `OS.has_environment()` is true for every name in a web export, so test `get_environment(...) != ""` (§4.172).
+167. **A style pass that is "one update" can be two full restyles** (2026-12-22, task 572). `paint_stats["updates"]` counts pipeline runs that reached the painter; the first call of a new view runs the style stage alone at 0 x 0, and a page with a viewport unit restyles it all again at the real size. To count style passes use `get_restyled_element_count()` (or a probe in the restyle loop): in the hidden test every element of the ghost is restyled twice per view. (§4.173, task 575.) **Update (task 575, §4.176):** Four things restyled a new view's elements a second time, three of them nothing to do with the viewport: the first pass at 0 x 0, `env()` variables made from the Control's old size, `style_full` on `NOTIFICATION_ENTER_TREE`, and `retranslate()` on the translation notification that follows every enter. Count with `get_restyled_element_count()` after `set_size()` and after the first frame, on a page that reads nothing of the viewport too (4.174).
+168. **"A bar that repaints every frame" is usually an animation, not a stuck dirty flag** (2026-12-22, task 568). Find who animates first: a backtrace on `Dom::mark_dirty(DIRTY_PAINT)` named a script `play_effect("bounce")` on each ghost landing, 24 overlapping bounces. The waste was in the painter giving up on a transform-only change (§4.174).
+169. **A sampler swapped on the web must keep its address modes** (2026-12-22, task 574). Anything that replaces a sampler to satisfy a binding type (NonFiltering, Comparison, the dummies in `uniform_set_create` and the rebind paths) must copy the original's address modes and LOD clamps. A fixed clamp-to-edge dummy turned `SAMPLER_NEAREST_REPEAT` (every NEAREST + repeat material texture) into clamp on the web, and nothing failed: it looked like "the water refracts weakly" until a screenshot showed stripes (§4.175). The scan that marks a binding NonFiltering is per binding, and the clustered scene shaders share that one sampler between a depth read and every NEAREST texture.
+170. **This tree's web template is the dlink one** (2026-12-22, task 546). The web template of this tree is built with `dlink_enabled=yes`, so it is `godot.web.template_release.wasm32.nothreads.dlink.zip`: pass `TEMPLATE=` to bake_key and `TEMPLATE_ZIP=` to run_web.sh. And the bake needs an editor built with `webgpu=yes`, or the export "baked no shader pack".
+171. **A display server method the base class answers with an error cannot be probed by calling it** (2026-12-22, task 582). a display server method that the base class answers with `ERR_FAIL_*` cannot be probed by calling it. Ask a sibling that answers quietly (`keyboard_get_layout_count()`), or the web console fills. Not run: a web export check in headed Chrome (the web template build was judged more than 20 turns). Docs: class XML and the wiki's HtmlInputGlyphs page say a physical key keeps its own name where there is no layout; the docs site needs `./godot-webgpu-site.sh all` once this is merged. (§4.177)
+172. A change to `style/ua_stylesheet.css` (or the quirks sheet, `properties.json`) needs `tests/ua_snapshot/regenerate.sh` and a rebuild, or `[UaSnapshot]` fails with "stale". `ua_snapshot.bin` is binary: on a merge conflict, regenerate it, never pick a side.
+173. **An HtmlView takes the mouse only where it has content** (2026-12-22, task 583). An `HtmlView` takes the mouse only where it has content (`mouse_passthrough_empty`), so probe `gui_find_control` at a point on a button, not on an empty part of the page.
+174. **A canvas item's texture_filter is not inherited from its parent item in the renderer** (2026-12-22, task 580). A canvas item's `texture_filter` is not inherited from its parent item in the renderer: only the node layer (CanvasItem) pushes the filter down. Items made with the RenderingServer directly (painter, shader pictures) need it set by hand.
+175. **A new binding in the canvas base set collides with the samplers.** `SAMPLERS_BINDING_FIRST_INDEX` was 10 and `samplers_inc.glsl` takes 12 bindings from there, so a texture at binding 10 gives "uniform 'gi_texture' trying to reuse location" for every canvas variant and the canvas draws nothing at all (the shader fails to compile). The harness picture was an empty gray, which phase 8's hash checks could not tell from a real picture: a pixel check needs a pixel that must differ (the `consume_*` runs read the receivers' pixels, and `consume lit` fails on an empty picture). (2026-12-22, task 545)
+176. **A diff that says `STYLE_DIFF_PAINT | STYLE_DIFF_MOVED` is not "only the transform moved"** (2026-12-22, task 577): MOVED is OR-ed in beside the PAINT of whatever else changed in the same diff, so an outline written with a transform gave exactly that value. Use `css_diff_styles(..., &paint_other)` (or the per-property diffs of the animation tick) before treating a node as moved only. And a Control that was asked for its minimum size once stays `min_size_requested` for good: a "nothing to do" condition must not read it (task 576).
+177. **A probe that reads `get_update_timings()` must start from the current `update_serial`** (2026-12-22, task 591): the timings are those of the last update that did work, so a window that starts with `wserial = -1` counts one update and reads the stale numbers of an update that was before it. And **a new fast path needs a test whose page is the game's**: 577's test used an `img` without the `filter: drop-shadow` x4 that every Tuckr icon has, and the patch refused every real element for a style check the test never met. Count the new path in the game (`get_update_stats().chunks_patched`) before calling it done.
+178. **an `overrides=` member in class XML keeps no description.** `godot --doctool` rewrites it self-closed, so text written there (`HtmlScreenStack.mouse_filter` had some) is lost at the next doctool run. Put the text in the class description. The docs worker also found that `--doctool` strips `default="..."` from some fork members (cause not looked into) (`DropZone2D.accept_check`, `Walk2D.speed`, `Buoyancy3D.pressure_*`); the XML keeps them, and a doctool run over the tree would drop them, so review its diff before committing it. (2026-12-22, task 593)
+179. **doctool undoes hand-written class XML** `godot --doctool` takes a member's `default=` from a fresh instance's property list, and only for properties with the storage or editor usage. It drops the default when (a) the class is abstract (`GDREGISTER_ABSTRACT_CLASS`, e.g. Walk2D.speed), (b) the property is `PROPERTY_USAGE_NONE` (DropZone2D.accept_check), or (c) `_validate_property()` hides it in the default state (Buoyancy3D's hull properties while `mode` is Volume). The fix is `ADD_PROPERTY_DEFAULT("name", value)` in `_bind_methods` (it wins over the instance and works for abstract classes), never the XML. Doctool also rewrites members in ClassDB bind order (a constant or member written out of order moves), escapes `>` in text as `&gt;`, and writes `overrides=` members self-closed (a description there is lost; put it in the class description). `webgpu_tests/doc_xml/run.sh` runs doctool into a scratch copy of every tracked class XML and fails on any difference (~5 s, `MUTATE=1` proves it can fail). Run it after any class XML or property change; CI's own "Check for class reference updates" step only covers upstream's matrix. (2026-12-22, task 596)
 
 ## 4. Archive: completed work
 
@@ -13205,6 +13513,1659 @@ Still true, not fixed: `auto_exposure_min_sensitivity` is 0 by default, so there
 residue that auto exposure sees as nothing but is not exactly zero (a lens flare or glare tail, a mesh's own tiny emission)
 is amplified the same way. The sky's dither also ignores a physical camera's exposure normalisation (§3 trap 139).
 
+### 4.135 Node2D has a width, a height and one-shot alignment (December 2026) *(board task 420)*
+
+Every `Node2D` has `layout_width`, `layout_height`, `layout_size`, `layout_origin`, `get_layout_rect()`,
+`align_in_parent()` and `get_aligned_position()`; the 2D editor has an align button beside the Control ones
+(`editor/scene/2d/node_2d_layout_editor_plugin.*`). Aligning sets the position once: there are no anchors to keep up to date, on
+purpose.
+
+- **The `layout_` prefix is needed.** GDScript refuses a script variable named like a native property, so a `size` or `width` on
+  Node2D would break existing projects, and `Line2D.width` and `Light2D.height` already exist. The inspector group hides it.
+- **What the size is** comes from the virtual `_get_layout_content()`: `SCALED` (the node draws something; setting the size sets
+  `scale`), `FIXED` (read-only: collision shapes, notifiers, back buffer copies) or `NONE` (a box of its own, stored as
+  `layout_box_size` before the scale). A new Node2D class that draws something must override it, or it gets a box.
+- `Sprite2D::get_rect()` is a 1x1 stand-in without a texture, so the override checks the texture first: otherwise setting a width
+  before the texture set a scale of the width itself.
+- Nothing new is stored in a scene unless a box is used.
+- Tests: the `[Node2D]` unit tests and `tests/node_2d_layout/run.sh` (real clicks and a handle drag). Clicks pushed into a native
+  popup window never hover its buttons, so they do nothing: set `gui_embed_subwindows` on the root window and push to that.
+- **Node2D anchors** (December 2026, user request: "full rect and similar responsive viewport sizings for Node2D"): `layout_mode`
+  (`LAYOUT_MODE_POSITION` default, `LAYOUT_MODE_ANCHORS`), `layout_anchor_*`/`layout_offset_*` and
+  `set_layout_anchors_and_offsets_preset(Control.LayoutPreset, margin)` with Control's sixteen presets, plus an anchor button in the
+  2D toolbar (`AnchorPresetPicker`) and an editor-only `layout_anchors_preset` in the inspector. This supersedes "no anchors, on
+  purpose" above: alignment is still one-shot, anchors follow. Design points:
+  - The rectangle is align's (`CanvasItem::_get_layout_target_rect()`, shared): the closest ancestor with a size, else the viewport,
+    mapped into the parent's coordinates. The node's own rectangle is its layout rect with scale, without rotation/skew (as a Control's).
+  - Following: every ancestor CanvasItem's `item_rect_changed` (one without a size can get a box), the viewport's `size_changed`,
+    and `NOTIFICATION_TRANSFORM_CHANGED` (deferred, so a moving ancestor is followed at the next flush). Applying is idempotent and
+    guarded by `layout_anchors_applying`.
+  - Sizing goes through the content type: NONE resizes the box, SCALED sets the scale (a sprite keeps filling when its texture
+    changes), FIXED keeps its size at the top left. Moving or resizing an anchored node stores offsets (`_update_transform()`,
+    `set_transform()`, `set_layout_box_size()`); content and origin changes re-apply.
+  - Sprite2D, AnimatedSprite2D, Light2D and BackBufferCopy content setters called `item_rect_changed()` directly, so anchored content
+    missed texture swaps: they now call `_layout_content_changed()`, as the 422 rule already said they should.
+  - Undo: `_edit_get_state()` carries the mode, anchors and offsets, `_edit_set_state()` restores them without applying, and the
+    inspector undoes `layout_anchors_preset`/`layout_mode` through it (as for Control's `anchors_preset`).
+  - Tests: `[Node2D] Anchors` and `Anchors to the viewport` unit tests (a mutation that skips the connections fails 11 checks), and
+    `tests/node_2d_layout/run.sh` (toolbar Full Rect over the 800x600 viewport, inspector preset, both undone).
+- **Aspect ratio on anchors** (Node2D and Control, December 2026, user request: "a full rect style option that is aspect ratio
+  respecting"): `layout_aspect` (`CanvasItem.LayoutAspect`: Stretch default, Fit, Cover, Width/Height Controls), `layout_aspect_ratio`
+  (0 = auto) and `layout_aspect_alignment` on both classes, plus an Aspect option in both toolbar anchor popups
+  (`ControlEditorToolbar::add_layout_aspect_option()`). One helper, `CanvasItem::_fit_layout_aspect()`. The anchors and offsets keep
+  describing the area and the node is fitted inside it, so Stretch restores the old layout and undo needs no extra state. Auto ratio:
+  a Node2D's content before scale (uniform scale) or its box as placed (stable, since fitting keeps it); a Control's combined minimum
+  size (a TextureRect's texture), stretching when that has no area. Control applies it in `_size_changed()` before the min/max size
+  clamps, and not under a Container. Moving or resizing a fitted node stores its own rect as the area, as a Control's offsets do. Tests:
+  `[Control] Keeping an aspect ratio`, the aspect subcases of `[Node2D] Anchors to the viewport` (disabling the fit fails 28 checks),
+  and `tests/node_2d_layout/run.sh` (Fit from the popup, undo; 43 checks).
+- **Controls under a Node2D get what a Control parent gives** (board task 422): `Node2D::get_anchorable_rect()` is now
+  `get_layout_rect()` for every Node2D, content included, so anchors, presets, offsets, grow directions and the editor's anchor
+  handles use it. Following needs nothing new (a Control already listens to its parent's `item_rect_changed`), but every content
+  setter must call `Node2D::_layout_content_changed()` rather than `queue_redraw()`, or the children keep the old rectangle. The
+  `LayoutAlign` enum moved to `CanvasItem` (`Node2D.LAYOUT_ALIGN_*` still resolves), the ancestor walk is
+  `CanvasItem::_get_layout_align_offset()`, and `Control` has `align_in_parent()`/`get_aligned_position()` (refused inside a
+  Container; anchors kept, offsets moved). Differs from upstream: a stretched Control under a Polygon2D, Line2D, mesh, collision
+  shape or notifier filled the viewport there and fills the content here. Size flags stay Container-only, as under a Control.
+  `Control::_size_changed()` and `_compute_layout_rect()` now add the parent rectangle's position, which upstream ignored (only
+  the RTL branch and the editor's anchor handles used it): a Control parent's is always zero, so only Node2D parents with an
+  origin or offset content (a centered Sprite2D) change, and the runtime now agrees with the handles the editor draws.
+
+### 4.136 The web shell follows the preset's canvas resize policy again (December 2026) *(board task 421)*
+
+The default shell's forced Project sizing (§3 trap 152) is gone: Adaptive, the preset default, sizes the canvas buffer to the page in
+device pixels, and the CSS fit-to-window now runs only for Project. Found on a 480x270 pixel-art jam game: in real-GPU Chrome at
+2560x1300, the shipped shell gave a 1280x772 canvas stretched 1.68x; with the fix, a 2560x1300 canvas, exact 4x pixels
+(`canvas_items` + `integer`) and HtmlView text at full resolution. The 35 test fixtures that asked for Adaptive were pinned to Project,
+their effective setting all along. Docs: class XML, the docs site's web export page and differences page, the wiki's Web Platform page.
+
+### 4.137 Pointer input on any Node2D, in one hit order with the GUI (December 2026) *(board task 425)*
+
+`Node2D.pointer_filter` (`Control.MouseFilter`, **Ignore** by default), `pointer_cursor_shape`, the `pointer_input`,
+`pointer_entered` and `pointer_exited` signals, `_pointer_input()`, `_pointer_has_point()`, `pointer_has_point()` and
+`is_pointer_hovered()`. The hit area is `get_layout_rect()` (4.135). Docs: the manual's "Pointer input on 2D nodes", the wiki's
+Engine Additions page of the same name. Tests: `--test --test-case="*Pointer input*"` (shown to fail with the draw-order
+comparison removed).
+
+- **Not inside Control's dispatch.** `gui.mouse_focus`, tooltips, drag and drop and focus are all `Control *`; making them
+  `CanvasItem *` touches much of the editor. Instead `Viewport::_pointer2d_resolve()` finds the topmost Node2D target and the
+  Control `gui_find_control()` returns, and `Viewport::canvas_item_draws_above()` (canvas layer, effective z, tree order,
+  `show_behind_parent`, y-sort) picks one. It is used in `_update_mouse_over()` (hover: exits go before the Control's enter,
+  enters after its exit) and in `push_input()` just before `_gui_input_event()`: when a Node2D takes the event the GUI does not
+  see it at all, even with **Pass**, matching Control's rule that Pass goes to parents, never to what is underneath.
+- **Zero cost when unused:** only nodes with a filter other than Ignore are in `Viewport::pointer2d.targets`; both paths return
+  at once when it and the capture map are empty. Each event otherwise tests every target (no spatial index yet).
+- **Named `pointer_*`** because `CollisionObject2D` (a Node2D) has `mouse_entered`, `mouse_exited` and `input_event` already,
+  and a signal name may not repeat down the class chain.
+- **Capture:** a press (not a wheel) captures the pointer (-1 the mouse, else the touch index) until release; a release
+  handled in `_input()` still clears it. A Control holding `gui.mouse_focus` or a drag keeps the mouse from Node2Ds.
+- **Known gap:** the GUI's own order among Controls ignores `z_index` (`Control::CComparator`), so a Control inside a Node2D
+  with a higher z can lose to a Control later in the tree, and then the Node2D may win over both.
+- Left for later: alpha (pixel) hit tests for sprites, gamepad focus on Node2D, tooltips and drag and drop, a spatial index.
+
+### 4.138 A Node2D can take its size from its children (December 2026)
+
+`Node2D.layout_fit_children`: a box node's `_get_layout_box()` becomes the bounds of its visible, sized children placed by
+their position (Node2D in Position mode, Controls with all anchors 0). Docs: the manual's "Size and alignment of 2D nodes" and
+the wiki page of the same name. Tests: `--test-case="*layout_fit_children*"` (fails 10 checks without the Control rule below).
+
+- **No feedback loops.** Anchored children are left out and fill the result. A top-left Control under a fitting parent is
+  placed from the parent's origin (`Control::get_parent_anchorable_rect()` returns an empty rect), because the usual
+  "anchors start at the box's corner" would move it by every measure and drift.
+- **Change tracking** goes through `CanvasItem::_layout_child_changed()` on the parent item, called from
+  `item_rect_changed()`, `set_visible()`, `Node2D::_update_transform()`, `Control::_update_canvas_item_transform()`,
+  `Control::set_anchor()`, `Node2D::set_layout_mode()` and `NOTIFICATION_CHILD_ORDER_CHANGED`. The size is measured lazily
+  when asked for (dirty flag, marked up through fitting ancestors at once); anchored children and Control children hear of
+  a change from one deferred `_layout_fit_update()` per node, which calls `_layout_content_changed()` only when the box
+  really changed.
+
+**Pixel perfect (19 December 2026).** `layout_fit_pixel_perfect`, shown below `layout_fit_children`, measures what can be seen
+instead of rectangles. Each texture part keeps a convex outline of its opaque pixels (`Node2D::_get_texture_outline()`, shared
+by all nodes, atlases resolved to their base sheet), and the outline's points are transformed, so rotated children fit tightly.
+A sheet is read back once, not once per frame. Pixels that are not there yet (web readback) give the rectangle and a new
+measure each frame, for up to 120 frames. In both modes a child without a size now counts with what is inside it; before, sprites
+under a plain Node2D were left out. The headless renderer ignores texture updates, so the unit tests use a texture class
+of their own for pixels that change.
+
+### 4.139 Node2D pointer input, the follow-ups: tooltips, drag and drop, focus, opaque pixels, a spatial index (December 2026)
+
+The follow-ups 4.137 left. Docs: the manual's "Pointer input on 2D nodes", the wiki page of the same name, the differences
+page. Tests: `--test-case="*drag and drop*"` and `--test-case="*spatial index*"`; each feature was broken on purpose once and
+its checks failed.
+
+- **Tooltips**: `pointer_tooltip_text` / `_get_pointer_tooltip()`. The popup code is `Viewport::_gui_popup_tooltip()`, shared
+  with Controls; `pointer2d.tooltip_node` marks a Node2D's tooltip (the GUI's `tooltip_control` is then null). Both kinds read
+  `gui/timers/tooltip_delay_sec` when the timer starts rather than once per viewport: the timer ignores time scale, so it runs
+  on `Engine::get_process_step()`, which unit tests never advance, and the test sets the delay to 0.
+- **Drag and drop**: `_get_drag_data()`, `_can_drop_data()`, `_drop_data()`, `set_drag_preview()` on Node2D, through the GUI's
+  own drag state (`gui.dragging`, `drag_data`, `NOTIFICATION_DRAG_BEGIN/END`), so drags cross between Node2D and Control.
+  The drop happens before `_gui_end_drag()` sends DRAG_END, so `is_drag_successful()` is right in DRAG_END handlers.
+- **Focus**: `input_focus_mode` (None, Click, All; a separate name so scripts' `focus_mode` and `has_focus()` keep working),
+  `grab_input_focus()` and friends, `focused_input`. One focus per window: `_gui_control_grab_focus()` releases a Node2D's and
+  the other way round. Navigation is among Node2Ds only (nearest in the direction, cross distance counted double).
+- **Opaque pixels**: `Sprite2D/AnimatedSprite2D.pointer_pixel_perfect` override `_pointer_has_point_default()`.
+- **Spatial index**: from 64 targets, a `DynamicBVH` per canvas in canvas coordinates (a camera or canvas layer moving costs
+  nothing). `CanvasItem::_pointer_bounds_changed()` fires from `_notify_transform()` (where the global transform is
+  invalidated: if it is already invalid, the earlier invalidation already reported it) and `item_rect_changed()`; a moved
+  target leaves its tree and is tested directly until 3 input events (`pointer2d.event_serial`, counted in `push_input`)
+  pass without a change, so all-moving scenes cost what the plain scan did. Script hit shapes never go in a tree
+  (`_pointer_hits_within_layout_rect()`; a script attached later is caught through `script_changed`). Targets are kept in
+  slots (`Node2D::pointer_target_slot`) so adding and removing are O(1); before, freeing 10,000 targets was quadratic.
+  Measured headless on the optimised editor, per pointer event (a hover resolve and a dispatch), before -> after: still
+  targets 100: 3.2 -> 1.0 us, 1,000: 27 -> 2.5 us, 10,000: 213 -> 18 us; every target moved before every event 286 -> 339 us at
+  10,000 (+5% to move them, from the hook). A busy machine (load 15), two interleaved rounds.
+
+### 4.140 Clicks follow z_index among Controls; focus moves between Node2Ds and Controls (December 2026)
+
+The two items 4.139 left on purpose. Docs: the manual's "Pointer input on 2D nodes", "Keyboard/Controller Navigation and
+Focus", the migration page ("Clicks on Controls and z_index") and the differences page; the wiki's pointer input page. Tests:
+`--test-case="*Clicks follow z_index*,*Focus moves between*"`; each part was broken on purpose once and its checks failed.
+
+- **Clicks by z_index**: `gui/common/input_follows_z_index`, off by default so a project from official Godot keeps the tree
+  order (a decorative `ColorRect`/`Panel` with a `z_index` stops clicks by default and would start eating them), written as
+  on into new projects (`EditorNode::get_initial_settings()`, like `auto_focus_strategy`), and always on in the editor's own
+  UI. `Viewport::_gui_find_control_by_z()`: the roots are walked as before, but a walk skips the canvas items listed as
+  raised, which are then searched as subtrees of their own; the topmost hit wins by `canvas_item_draws_above()`. Within one
+  walk z cannot change, so a walk still stops at its first hit. Raised means a z_index of its own (or not relative) inside a
+  tree of Controls, so a Node2D between Controls counts (the Controls under it are not roots: `NOTIFICATION_ENTER_CANVAS`
+  climbs past it), while a game's z-indexed sprites stay off the list. `CanvasItem::_update_gui_z_raised()` keeps it, from
+  enter/exit canvas and the two z setters. A raised item is reachable only through its ancestors' clipping and visibility.
+- **Focus across both kinds**: `Viewport::_focus_*`. From a Node2D: the nearest focusable Node2D or Control on the same
+  canvas (`get_canvas()`), or the next in tree order, wrapping. From a Control: the GUI's own pick stands unless a focusable
+  Node2D on that canvas is nearer (same score as 4.139) or comes first; nothing changes while a viewport has no focusable
+  Node2D. When the GUI finds nothing, or answers with the Control itself (what `find_next_valid_focus()` returns for a
+  Control alone under a plain Node), the shared search's Control is taken. Neighbor paths cross anywhere:
+  `Node2D.input_focus_neighbor_*`, `input_focus_next/previous`, and Control's `focus_neighbor_*` now accept a Node2D
+  (Control's own finders return null for one instead of erroring, so `find_valid_focus_neighbor()` stays Control-only).
+  Node2D to Node2D navigation is now limited to one canvas as well.
+- **Cost**: none measurable. Headless on the optimised dev_mode editor, 2,000 Buttons in a GridContainer, 20,000 mouse
+  motions pushed per row, three interleaved rounds: tree order 2.14-2.40 us/event, by z_index 2.15-2.18, by z_index with 20
+  raised Buttons 2.15-2.20 (load 3). The werror build passes, and the windowed editor tests that click through the editor's
+  own UI (`tests/node_2d_layout`, `tests/scene_tree_toggle_drag`) pass with the editor always following z_index.
+
+### 4.141 The editor lost .gdb class names after saves outside it (board task 424, December 2026)
+
+Seen in the jam game: `Could not find type "Food"` and `global_script_class_cache.cfg` saved as `list=[]` after a save in
+Rider. Three faults in `EditorFileSystem`, repeated by `tests/editor_class_cache/run.sh` (a headless editor with a checking
+plugin, ~15 s; before the fix 4 of its 6 checks failed, and turning off the modification time rule alone fails its two):
+
+- **Startup (ours, `// GDB`)**: `_first_scan_process_scripts()` took a file as a script only when its extension was a
+  language's `get_extension()` (`gd`), so `.gdb` class names were missing from the first scan, `_remove_invalid_global_class_names()`
+  dropped them and saved the empty list, and plugins, autoloads and scenes opened at startup compiled without them until the
+  full scan re-queued them. It now asks `ResourceLoader::get_recognized_extensions_for_type("Script")`.
+- **Second-resolution modification times (upstream)**: a file or folder that changed again in the second a scan looked at it
+  kept its time, so no later scan looked again. Rider's default safe write (temp file, original renamed away, temp renamed
+  in) with Godot's focus-in scan at the moment Rider saves on losing focus: a scan in the gap dropped the file, and the
+  rename-in left the folder's time unchanged, so the file and its class stayed gone for the session. `_settled_modified_time()`
+  records a time not yet in the past as 0, so the next scan looks again (git's "racy" entries).
+- **Unloaded scripts (upstream)**: a rescan re-read only resources already loaded, so a class_name changed outside the editor
+  in a script nothing had loaded never reached the global list. Changed scripts are now re-read too.
+
+Left: a scan that lands inside a safe write's gap still sees no file, so a script saved before the next scan reports the
+class missing once; the class comes back at the next scan (focus in).
+
+### 4.142 Audio one-shots: play_audio_one_shot() on 2D, Control and 3D nodes (December 2026)
+
+`CanvasItem.play_audio_one_shot(stream, bus = &"Master", position = null, settings = null)` and the same on `Node3D` make an
+`AudioStreamPlayer2D`/`3D`, play the clip and free the player on `finished`; they return the player. `AudioOneShotSettings`
+(a Resource, so it can be saved and exported) holds volume, pitch, `random_volume_offset_db`, `random_pitch`
+(AudioStreamRandomizer's octave rule), `from_position`, `follow`, `playback_type` and the distance options, each with the
+player's default (`max_distance` 0 keeps 2D's 2000 px). Docs: the manual's "Audio streams" ("Playing a sound once"), the
+differences page, the wiki's "Audio One-Shots". Tests: `--test-case="*AudioOneShot*"` (each part broken once; the
+`[SceneTree]` setup makes no AudioServer, so the test starts a dummy one).
+
+- On CanvasItem rather than Node2D so a Control (a button's click) has it too. Its default position is where the item is
+  drawn, mapped back through the viewport's canvas transform, so a HUD in a CanvasLayer pans where it shows on screen.
+- The player goes under the caller's viewport (it outlives the caller), or under the caller with `follow`. It copies a
+  process mode set between the caller and the viewport, so a pause menu's sounds play while paused.
+- A parent that is readying its children refuses `add_child()`; `Node::is_setting_up_children()` (C++ only) lets
+  `AudioOneShotSettings::start_one_shot()` defer both the add and the play to the end of the frame then.
+- The name was checked against the user's projects: GDScript's `NATIVE_METHOD_OVERRIDE` is an error by default, so a script
+  with its own `play_audio_one_shot()` would stop compiling; Dialogic defines `play_sound`, hence the longer name.
+
+### 4.143 One ccache for every build (December 2026)
+
+Builds were split over two caches that shared nothing. SCons hands native compilers only `PATH`, so the `CCACHE_DIR`
+that `build-linux.sh` exported reached web builds (`.ccache`) and never native ones (`~/.cache/ccache`), and with
+`CCACHE_DIR` set ccache also skips `~/.config/ccache/ccache.conf`, so web builds had no `base_dir`. `--no-ccache` did
+nothing for native builds, for the same reason.
+
+- **The config file decides, nothing sets `CCACHE_DIR`.** On this PC: `/mnt/109313D2109313D2/temp/ccache` (the same
+  folder as `/tmp/ccache`; systemd-tmpfiles drops entries unused for 30 days), 30 GB, compression level 9 (19% smaller
+  than level 1 on 700 sampled entries), `base_dir` on `godot-editors`, `hash_dir = false` so debug builds hit across worktrees.
+- **`misc/scripts/ccache_env.sh`** puts the masquerade first on `PATH`. `build-linux.sh`, `build.sh`, `local_ci.sh` and
+  `wgsl_cli/build.sh` source it; source it for a scons run by hand, and again after `emsdk_env.sh`.
+- **Web C files are cached** (about 520 a variant never were): the helper sets `EM_COMPILER_WRAPPER`, which emcc puts in
+  front of its clang, for `.c` files only, since `em++` is already cached as a whole.
+- **The DLSS include path is relative** (`platform/linuxbsd/detect.py`). It is on every editor compile, and as an absolute
+  path it made every object stale in a tree at another path.
+
+Checked with the same 60 files in two fresh worktrees: the second one hit 60 of 60 for the editor, dev editor and web
+release template, and the WGSL tool went from 53 s to 1 s. Not cached: `build.sh`'s macOS cross-builds (osxcross calls its
+pinned clang through a folder of its own ahead on `PATH`).
+
+### 4.144 Compressed texture uploads: the right staging size, and arrays on the web (December 2026) *(board task 167)*
+
+Upstream PR #126335 (merged there 2026-12-18), ported by hand, because the fork's upload code differs. A compressed level's
+staging area was its row of blocks times its height in pixels, so 2 to 4 times too much was reserved in
+`_texture_initialize()`, `texture_update()` and `texture_get_data_async()`. Creating a 5.3 MiB BC3 texture on an RTX 4080
+SUPER (Vulkan) took 29.3 MiB of device memory before and 9.3 MiB after; a 2.7 MiB BC1 one 8.7 and 4.7 MiB.
+
+The fork's own `_texture_initialize_layered()` had the same sum, and there it was a visible bug. WebGPU is told the number of
+block rows in a layer, while the layers were packed further apart than that, so in a web export **every layer but the first
+of a compressed `Texture2DArray` without mipmaps was black or garbage**. With mipmaps the array takes the other path and was
+right, as was native.
+
+`webgpu_tests/compressed_upload/run.sh` (native Vulkan and Chrome, about 40 s) checks the bytes, the memory and the arrays,
+and fails on the build before. Found on the way and not fixed: reading a compressed texture back fails on the web (task 502).
+
+### 4.145 Reading back compressed and mipmapped textures (December 2026) *(board task 502)*
+
+- **Compressed textures could not be read back on the web.** `command_copy_texture_to_buffer()` took its row size from
+  `wgpu_format_pixel_size()`, which is 0 for a compressed format, so Chrome refused the copy ("bytesPerRow (0)").
+- **The synchronous `texture_get_data()` on the web returned the first mipmap only**, and of a 3D texture the first slice;
+  every other backend returns them all. It now copies every mipmap and slice, in blocks where the format has them.
+- **`texture_get_data_async()` lost the thinnest mipmaps on every backend** when a texture is not square: a 70x9 texture's
+  fifth mipmap is 4x1, and the height came out as 9 >> 4 = 0. The fault is upstream's.
+
+`webgpu_tests/async_readback` (`mipmaps_*`) reads BC1, BC3, BC7, ETC2, ASTC, RGBA8 and 3D textures both ways; formats the
+adapter lacks are named and skipped.
+
+### 4.146 Small items before the 1.7 release (December 2026) *(board tasks 464, 418, 495)*
+
+- **Milliseconds in the animation timeline** (464): a third unit beside Seconds and FPS for the ruler, length, step, playhead box, key and
+  marker times and the tooltips. Animations still store seconds. `fps_mode` in a scene's saved editor state stays a bool and `msec_mode` is new
+  beside it, so official Godot opens the same state in Seconds. Test: `tests/animation_timeline/run.sh`.
+- **Auto exposure on Mobile** (418): upstream's Mobile tonemapper has none, yet the scene was metered every frame, the post process left its
+  subpass and the editor redrew without end. `RendererSceneRenderRD::_needs_auto_exposure()` now decides: where the buffers cannot be storage,
+  only the Scene Luminance debug view asks for it.
+- **The scroll range follows a transform** (495): `modules/html_ui/DESIGN.md`, "The scroll range after a transform".
+- **A sound with `loop_end` stopped the game in Firefox** (172): the web sample driver parked `stop()` at 1e9 seconds, and Firefox throws a
+  RangeError from 2^23 on, inside `play()`. It is 8e6 now. `web_audio/run_e2e.mjs --browser firefox` hung on it without a word; `--console`
+  prints page errors as they come.
+- **Two HTML UI tests that failed by chance** (437): paint runs are cut where a hash that holds the font's RID says so, so the item count of
+  a changed text depends on the tests before it; and one finished problems check set the gutter icon of every line again while someone typed.
+- **Four chunks in a small paint bucket, not two** (474): the tooltips screen draws 678 times instead of 753, the inventory 1,120 instead of
+  1,237, the transitions 99 instead of 106. One changed text or colour costs the same or a little less (44 us against 48). What is left of
+  the tooltips' difference from Controls (604) is the price of recording little when something changes.
+- **One cell resized in a 4,000 cell grid** (413) costs 7.1 ms (was 11.6, minimum of four interleaved `edit_costs.gd` runs; 1.3 ms against
+  1.7 at 1,000 cells), a `GridContainer` 3.0. Two causes found by sampling the layout stage: `compute_overflow()` walked every box of the page
+  after each layout (a third of it), and a layout that marked more than 256 boxes (every cell a track change moves) made the display list take
+  the whole page again. The inks are relative to the box now, so a subtree the cache kept is not walked, and the damage limit is a fifth of the
+  boxes (`modules/html_ui/DESIGN.md`, "Inks relative to the box"). A cell in the middle column of 4,000 went from 9.5 to 6.1 ms, the last
+  column from 5.5 to 3.5. What is left is each moved cell recorded again by the painter (text is drawn again, coordinates are absolute in
+  ops, hashes and rows), the grid's own pass over every item (`collect_items`, `contribution`, 10 to 20 %), and an edit of an off-screen
+  cell, whose display list stage (50 to 110 us) rebuilds the parent's chunk and merges all of its children's extents again.
+- **HtmlView3D panels seen from afar were blank on the web** (237, 172): `DrawableTexture2D`'s mip chain is made by copy.glsl's
+  `MODE_MIPMAP`, which declared an `rgba16f` storage image, and a panel's texture is RGBA8. Vulkan let it pass; WebGPU refused the bind
+  group, so every level past the first stayed empty. `make_mipmap()` now picks a variant by the level's format (RGBA8, RGBA16F, RGBA32F).
+  `webgpu_tests/html_view_3d/run.sh` is the check: panels near, far, curved and lit, one behind the camera, a click through the window's
+  input, natively and in real-GPU Chrome; console errors fail it.
+- **HtmlView3D panels were washed out on the web** (237, the user's look): a material samples a `DrawableTexture2D` with `source_color`
+  through its sRGB view, and the driver made any sRGB view of a storage texture with the linear format instead, since an sRGB format
+  cannot be a storage binding. So the page's sRGB bytes were read as linear: #3a86ff came out as #86c1ff, 76 off in a channel. A view
+  now has its own usage (`WGPUTextureViewDescriptor.usage`): an sRGB view of a storage texture leaves out the storage usage
+  (`_get_view_usage()`), and such a texture lists its sRGB view format. The same was true of every storage texture sampled as sRGB.
+  `html_view_3d/run.sh` checks two of the page's colours on screen, natively and in the browser, within 24 (7 off now).
+- **Two touch faults found on the Razr with `emulate_mouse_from_touch` off** (252, the device checks): a tap clicked nothing, because a
+  page's `click` came only from Godot's emulated mouse (now `Pointers::_tap_as_mouse()` makes the press and release a browser would);
+  and a card dragged out of the page onto a Control fell short of it on a stretched window, because `DragDrop::_push_mouse()` pushed
+  Viewport coordinates as screen ones, so the stretch was undone twice (now pushed as local). Unit tests for both; neither shows on a
+  desktop window without stretch, which is all the tests had.
+- **The clang sanitizer editor's four failures** (409, CI run 49644885675): two paint tests laid out 1,600 boxes in over a second, so the
+  view's update budget left them empty (they now run without one); the problems tests' `settle()` gave the analysis 1.2 s (now up to 30 s
+  by the clock); the malloc counting test cannot see ASan's malloc (skipped under ASan). Leaks: fontconfig's caches and one Lottie layer
+  name in thorvg were suppressed in `misc/error_suppressions/lsan.txt`; the Lottie one is explained and fixed below (board task 503). The
+  GCC sanitizer job's `MAX_TRACE_THREADS` clash was already fixed on webgpu-4.8.
+- **ThorVG Lottie parser leak and precomp overflow** (board tasks 503, 512). `getInterpolatorPoint()` skipped no unknown key, so a
+  garbled easing key (`"x"` read as `"#"`) left its value unread, the parser fell out of step and read a layer's `nm` twice, leaking the
+  first name: patch 0006 skips the key, frees each string it replaces (layer, composition, font, marker and glyph names) and frees glyphs
+  read before a file turned out malformed. `LottieBuilder::updatePrecomp()` cast every child of a precomp layer to a layer, but a precomp
+  with no asset keeps its own `shapes`: a read past the end of a shape, and a shape updated as a layer (type confusion): patch 0007 skips
+  a child that is not a layer. Both, with the samples `bad_easing.json` and `bad_precomp_shapes.json`, are tests in
+  `test_html_ui_lottie.h`, and `modules/html_ui/tests/lottie/asan/run.sh` builds the loader under ASan/LSan without scons and fails on
+  either file with the patch reverted (`THORVG=<copy>`); `SWEEP=1` cuts and breaks `loader.json` at every byte. The lsan suppression is
+  gone. A glyph with no character code was leaked too (`parseChars()`; `bad_glyph_code.json`). Board task 517 fixed what the sweep then
+  found: a font or text document with a garbled name is a null that `updateURLFont()`, `_attachFont()` and `postProcess()` passed to
+  `strlen()`/`strcmp()` (a crash; patch 0008, `bad_text_font.json`, `bad_font_name.json`, which also leaked the font data), and an end
+  value (`e`) read ahead of a mask keyframe that no frame follows leaked its path (patch 0009, `bad_mask_path.json`). `SWEEP=1` now
+  sweeps every `.json` sample in four parallel shards, with a stride (about `SWEEP_CASES`=30000 cases) for the big ones, and all of them
+  are clean: every byte of the ones under 2 KB, `starfish.json` every 10th byte, `dalek.json` every 33rd, `adrock.json` every 47th. The
+  sweep also found a font data URI that is no font leaking its data (`bad_font_data.json`, `LoaderMgr::loader()`). The `.lottie`
+  samples are zips and are not swept.
+
+### 4.147 Three HtmlView CPU costs found in Tuckr, and the leak behind one (December 2026) *(board tasks 505, 506, 507, 509)*
+
+Found by profiling the game's café: a food "ghost" (a two-element page, made every 100 ms) cost 10 to 15 ms of main thread, a closed
+cookbook cost about 2 ms of every money change, and the inventory bar kept about 1 MB per ghost.
+
+- **505 and 509: a view with the page's `@font-face` rules threw every other view's resolved fonts away.** `FontResolver::clear_font_faces()`
+  emptied the font caches, the twin RIDs, the system font lookups (fontconfig) and the metrics cache whenever a face had ever been
+  registered, and each view calls it before registering its own rules. It now sets the registered list aside (by font instance id) and
+  puts the clear off: a registration that repeats the next entry costs nothing, and a different one, or the first read with entries
+  left over, does the clear. A two-element page made 100 times beside a long-lived view: 7.5 ms a view before, 0.18 ms after (headless,
+  medians, load average 14 from other builds). 509 was the same fault seen as memory: the long-lived view's next layout made new font
+  objects and kept the old ones, 4 objects a ghost in the test (240 over 60 views, none after), which is the 1 MB a ghost in the game.
+  Tests: `[HtmlUI][FontFaces]`.
+- **506: a hidden view still flushed bindings and laid out at every change.** `_frame()` now skips `bindings.tick()` and `_update(false)` for
+  a view that is in the tree and not `is_visible_in_tree()`; the first visible frame catches up and `update_now()` always works. A
+  32-row bound list changed 1,500 times while hidden: 9,240 binding evaluations before, 66 after, CPU 0.9 s against 0.3 s for the run.
+  Tests: `[HtmlUI][Binding][SceneTree]` (task 506).
+- **507: `bind:if` on a `bind:for` row's root rebuilt the row at every flush while it was false.** The hidden root is out of the tree, so
+  `_apply_for()` found the row "dead"; `ViewBindings::_placed()` now stands the comment placeholder in for it. 32 rows, half hidden: 1,952
+  rows created and 1,920 removed over 120 changes before, 32 and 0 after; 0.30 ms a change before, 0.01 after. Test: `[HtmlUI][Binding]` (task 507).
+- Not measured on the game itself (Tuckr's own frame times and RSS): the lead or the investigation session reruns `tuckr-bench` with a template built from this branch.
+- **Filtered icons draw in one pass, not one each** (508, found in Tuckr): a `filter` was a canvas group with the filter shader as its own
+  material, which never joined a canvas group run, so Tuckr's 1 px icon outline (four zero-blur `drop-shadow()`s on every inventory icon) cost
+  a back buffer clear and two passes per icon, 80% of that UI's GPU time. `CanvasPainter::_apply_filter()` now tells the engine how far a
+  blur-free filter reads past its group (`canvas_item_set_canvas_group_sample_reach()`, unbound), and the run planner takes such groups in; a
+  hoisting step (`_hoist_canvas_group_run()`) moves groups together past the items between them when their pictures meet none of those (an
+  inventory bar is icon, count over it, icon, count). Pictures are the same pixel for pixel. `tests/filter_group_run/run.sh` (three
+  modes, `MUTATE=1`, `GODOT_NO_CANVAS_GROUP_HOIST=1` prove it can fail). Café GPU 0.80 -> 0.32 ms (PC busy, noisy), draws 90 -> 68,
+  cookbook open 1.41 -> 0.56 ms; DESIGN.md "Filter groups in runs" has the set-up.
+
+### 4.148 Nintendo Switch work dropped (December 2026) *(board tasks 513, 103)*
+
+The user dropped the Nintendo Switch work on 2026-12-21: out of scope, and no build may include it. It had lived outside this tree
+in a private overlay repo that `build-linux.sh` linked in and built templates from; that mechanism (`GODOT_OVERLAYS`,
+`--no-overlays`, the link, build and unlink steps) is gone, as nothing else used it, along with the overlay paragraph in
+`CLAUDE.md`. The links, the Switch build products under `bin/` and `gen/` and the installed Switch templates were removed from the
+main checkout. Nothing of the port was ever committed here, so there is no engine code to take out.
+
+### 4.149 Where the web template's extra size comes from, and what was cut (December 2026) *(board task 510)*
+
+The fork's WebGL 2 template (`web_webgl_nothreads_release.zip`) is 12.14 MB of wasm gzipped against official 4.8's 9.55 MB (38.9 and
+32.0 MB raw). Measured by building the same template with one module switched off at a time (`module_<name>_enabled=no`, ccache warm, a
+relink and a few recompiles each, so a run is about a minute), release, `threads=no dlink_enabled=no`, raycast and braced GDScript on as
+the build scripts have them, `gzip -9` of the `.wasm`:
+
+| build | wasm raw | gzipped | against the fork's default |
+|---|---|---|---|
+| fork, as shipped | 38.91 MB | 12.14 MB | |
+| `module_html_ui_enabled=no` (HtmlView, lexbor, Lottie) | 34.17 MB | 10.45 MB | -1.70 MB |
+| `module_raycast_enabled=no` (Embree, occlusion culling) | 37.83 MB | 11.88 MB | -0.26 MB |
+| `module_box3d_physics_enabled=no` | 38.33 MB | 11.89 MB | -0.25 MB |
+| `module_metahuman_enabled=no` (with OpenRigLogic) | 37.89 MB | 11.92 MB | -0.22 MB |
+| `module_terrain_enabled=no` | 38.87 MB | 12.13 MB | -0.02 MB |
+| `gdscript_braces=no` | 38.90 MB | 12.14 MB | -0.005 MB |
+| `module_jolt_physics_enabled=no` (official ships it too) | 37.53 MB | 11.75 MB | -0.40 MB |
+| html_ui, raycast, Box3D, MetaHuman and terrain all off | 31.44 MB | 9.73 MB | -2.41 MB |
+| official 4.8 | 32.01 MB | 9.55 MB | -2.59 MB |
+
+So the whole 2.6 MB is the five fork-only modules (they add up to 2.45 MB alone), and the fork's own changes to core, scene, servers and the
+GLES3 driver cost about 0.18 MB gzipped (the HRTF table, 211 KB raw, is the largest single item) while the raw size ends up 0.6 MB
+smaller. Nothing else is hiding in the WebGL 2 template, and no module there is editor-only or unable to run on the web. The object-level
+breakdown (a link map, `-Wl,-Map=`; the release link strips names, so a function-level view needs the map, not the wasm) puts html_ui at
+5.4 MB of the 49.7 MB of code and data before the linker's and Binaryen's shrinking, Embree 1.5, OpenRigLogic 1.2, Box3D 0.8 and 0.2 for its
+module, lexbor 0.2 (its HTML entity table alone is 236 KB), terrain 0.06. Link-time optimisation is not the difference: `lto=thin` made the
+template larger (40.0 MB raw, 12.57 MB gzipped), so LTO is not what makes the official template smaller.
+
+**WebGPU template** (`webgpu=yes opengl3=no`): 48.65 MB raw, 15.62 MB gzipped. On top of the WebGL 2 contents it carries the Forward+
+and Mobile renderers (about 5 MB of objects), SPIRV-Tools 1.5 and SPIRV-Cross WGSL 1.1 (the runtime converter), the WebGPU driver 0.4 and
+the precompiled WGSL table. **The table is not waste**: removing it (an empty `_wgsl_precompiled`) saves 2.39 MB raw and 0.42 MB
+gzipped, but an export baked the usual way then translates 17 shaders at start (container creation 101 ms with the table, 338 ms
+without), and an unbaked (`--headless`) export 337 instead of 210 (2.6 s against 3.7 s in container creation).
+
+**Cut: FSR 3 in the web template.** FSR 3 cannot run on the web (`has_os_feature("fsr3")` is false there: 32 bit image atomics), a viewport
+asking for it is already moved to FSR 2, yet the SDK (`thirdparty/amd-fsr3`), its 19 passes' GLSL and the backend (`fsr3.cpp`, 1,650
+lines) were compiled into every WebGPU template: 0.78 MB of objects. A web build now compiles `fsr3/fsr3_web_stub.cpp` (the same
+interface; every `create_context()` returns null, which `RenderForwardClustered` already treats as "set up failed, use FSR 2") and leaves
+the SDK out: 48,648,118 to 47,901,574 bytes raw, 15,618,248 to 14,983,471 gzipped (-0.64 MB). Native builds compile what they did
+(`scons platform=linuxbsd ... -n` lists `fsr3.cpp` and the SDK). Checked in real-GPU Chrome on a baked Forward+ export with
+`scaling_3d_mode = FSR3`: `is_fsr3_supported()` false, one "falling back to FSR 2" warning, a frame drawn.
+
+**Start-up.** On this machine (load average 12 to 20 from other builds, so read it as a range) the fixture's time to the first autoload,
+interleaved rounds, median of 16, cold profile, gzip served from loopback, real GPU, Chrome: official 1,139 ms, fork 1,207, fork
+without the five modules 1,189 (WebGL 2); WebGPU 1,925 before the FSR 3 cut and 1,817 after. Splitting the load (10 rounds, instantiate
+timed in the page): fetching, compiling and instantiating the wasm took 173 ms official, 183 fork, 159 without the five modules; the page up to
+the wasm request and the engine start after it are the same for all three (473 and 496 ms). So the size costs about 10 ms of
+compile on loopback; the 100 to 160 ms seen in Tuckr is not the template's size (a real connection pays the 2.6 MB download instead:
+about 0.2 s at 100 Mbit). Look at the game's own start-up next (board task 511).
+
+**Left for the user to decide** (each is a trade-off, none was changed):
+- A web template without html_ui for games that do not use `HtmlView`: -1.70 MB gzipped (-14%), by building
+  `module_html_ui_enabled=no`; it needs a second template pair and an export option to choose it.
+- One 3D physics engine: Jolt is 0.40 MB gzipped and Box3D is the default; dropping Jolt breaks a project that selects it.
+- MetaHuman (0.22 MB) and terrain (0.02 MB) are in every web template for the few projects that use them.
+- The runtime GLSL compiler (glslang 1.2 MB of objects) and SPIR-V converter (2.5 MB) in the WebGPU template serve shaders written in
+  the game; a project that bakes everything does not need them.
+- Brotli instead of gzip on the host shrinks every figure above by about a fifth (quality 9: official 7.70 MB, fork 9.99 MB); the
+  templates cannot choose that, the host does.
+
+### 4.150 Geometry2D.is_point_in_polygon no longer flips when its ray passes through a corner (December 2026) *(board task 530)*
+
+Reported on r/godot: a 400-corner polygon gave wrong answers for points far from any edge. `Geometry2D::is_point_in_polygon` cast a
+ray from the point to one fixed far point and counted `segment_intersects_segment` hits, so a ray through a corner counted that
+corner twice (both edges) or not at all, flipping the parity. Reproduction: a 400-point circle of radius 20, 1,000,000 random points
+in [-30,30]^2 (seed 1), skipping 18 < r < 22: 9 wrong before, 0 after. It now uses the half-open crossing test (an edge counts when
+exactly one end is above the point's y and the point is left of the crossing), which gives every corner to exactly one edge, with
+no far point and no per-edge intersection. A point on an edge still counts as inside: a cheap bounding box test per edge, then a
+closest-point check with `is_equal_approx`, as the old intersection check did. Test: `[Geometry2D] Point in polygon with a ray
+through a corner` (`tests/core/math/test_geometry_2d.cpp`), proven to fail on the old code. Callers (CollisionPolygon2D, Polygon2D,
+NavigationPolygon, ConvexPolygonShape2D, CapsuleShape2D, LightOccluder2D, editor click selection, Wayland, `core_bind`) get the
+fix with no change.
+
+### 4.151 HtmlPointer3D against a simulated OpenXR runtime (December 2026) *(board task 237)*
+
+`HtmlPointer3D`'s class doc said it had not been tried on a headset. It is now tried against Monado's simulated devices (still not a
+real headset): `webgpu_tests/html_pointer_3d_xr/run.sh`. Nothing in the pointer needed fixing.
+
+- **The runtime**: Monado v25.1.0, built by `webgpu_tests/html_pointer_3d_xr/build_monado.sh` into
+  `/mnt/109313D2109313D2/applications/monado/` (`src/`, `build/`, `deps/` for Eigen, `install/`), about 20 s, no root and nothing
+  outside that folder. It is **not** registered as the system's OpenXR runtime: `run.sh` sets `XR_RUNTIME_JSON` for the one Godot
+  process. It is the in-process runtime (`XRT_FEATURE_SERVICE=OFF`, `libopenxr_monado.so` loaded by the app, no `monado-service`),
+  with the null compositor (`XRT_COMPOSITOR_NULL=1`) and `P_OVERRIDE_ACTIVE_CONFIG=remote`. Godot renders on Vulkan (the real card)
+  in a window under Xvfb; the session reaches FOCUSED within seconds.
+- **Driving fake devices**: Monado's `remote` driver listens on a TCP port (default 4242, set per run with
+  `$XDG_CONFIG_HOME/monado/config_v0.json`: `{"remote":{"version":0,"port":N,"view_count":2}}`) when the OpenXR instance is created.
+  One client sends a 376 byte struct (`r_remote_data`, `src/xrt/drivers/remote/r_interface.h`): head, then left and right controller
+  pose, velocities, finger curls, trigger/squeeze/thumbstick/trackpad values and every button, plus `active` and
+  `hand_tracking_active`. The runtime holds the last packet. `project/xr_remote.gd` is that client in GDScript (it patches the packet
+  the hub sends at connect, offsets checked with gcc against the header). The device reports as a Valve Index controller (so the
+  action map binds `/interaction_profiles/valve/index_controller`, written by `make_action_map.gd`) and, with
+  `hand_tracking_active`, as an `XR_EXT_hand_tracking` hand simulated from five finger curls: index 0.8 with thumb 0.7 puts the tips
+  14 mm apart, an open hand 121 mm.
+- **What it checks** (19, PASS/FAIL lines): the session focuses and both controllers track; the aim pose is the pose sent; the ray
+  lands on the button within 6 page pixels; `trigger_click` reaches `XRController3D.is_button_pressed()` and clicks the button; the
+  thumbstick on the `primary` action scrolls a list down and back up (the stick pulled back, `y = -1`, scrolls down); a click on a text
+  field focuses it; then, with the controllers' pointers off, the hand's ray (wrist through the middle knuckle) lands on the button,
+  an open hand is no pinch, a pinch (thumb and index tips under 25 mm, released over 45 mm) clicks it. A pinch has no input of its
+  own: `pinch_ray.gd` is the recipe and the docs describe it.
+- **Each check can fail**: `MUTATE=button` points the right pointer at an action that does not exist, `scroll` the left one's
+  scroll action, `pinch` never calls `set_pressed()`; `run.sh --mutants` passes only when each fails in its own check (and the run is
+  green without). A script error in a `SceneTree` script run with `-s` does not quit Godot: always `timeout` it.
+- **Not covered**: a real headset's controller profiles and tracking quality, `XR_EXT_hand_interaction`'s own pinch pose (this fakes
+  the pinch from joint positions, which is what Godot's `XRHandTracker` gives every runtime), and a pinch scrolling (nothing wires one).
+
+### 4.152 2D lighting phase 4: tile map occluders merged, occluders from a sprite's alpha (December 2026) *(board task 539, design `webgpu_site/LIGHTING_2D_DESIGN.md` §6.2)*
+
+- **`TileMapLayer.occlusion_merge`** (off by default, `modules/tilemap/tile_map_layer.cpp`): per physics quadrant (`physics_quadrant_size`)
+  and occlusion layer, the tiles' closed occluder polygons that share a cull mode (and, when culled, a winding) are unioned with
+  Clipper2 (`NonZero`, collinear points removed; `Geometry2D::merge_polygons` only takes two polygons) into one `OccluderPolygon2D`
+  and `LightOccluder2D` each, a hole being its own outline wound the other way. Open polygons and polygons under 3 points keep one
+  occluder each. Edits rebuild the quadrants of the dirty cells only; switching the property, the tile set or the quadrant size
+  rebuilds all. `get_occluder_count()` says how many occluders the layer holds. Flipped and transposed tiles go through
+  `TileData::get_occluder_polygon()` as before, which makes their copy with the default `closed`/`cull_mode` (an old quirk, so the
+  merged and unmerged paths agree). The seam at a quadrant border remains (a bigger `physics_quadrant_size` merges over more). The
+  legacy `TileMap` node does not expose the property. No renderer or shader change.
+- **`Sprite2D.create_light_occluder_from_alpha(epsilon = 2.0, grow = 2, shrink = 0)`** returns new `LightOccluder2D` nodes in the
+  sprite's local space. The editor's trace (`expand()`, BitMap) moved into `Sprite2D::trace_alpha_outlines()` and the editor calls
+  it, so the action and the method cannot drift. Fixed on the way: the outline was clipped against the frame's place in the
+  texture instead of its own size, so a frame or region away from the origin printed "out.size() == 0" and stayed unexpanded.
+  It reads the image back, so it is empty on a web texture whose pixels have not arrived. `from_collision_shape()` of the design is
+  not done.
+- **Checks**: `[TileMapLayer][Occlusion]` (`modules/tilemap/tests/`, merged area and "every merged edge lies on the cell set's boundary"
+  on 40 random grids, rings, L shapes, quadrant edits, toggling) and `[Sprite2D] create_light_occluder_from_alpha`
+  (`tests/scene/test_sprite_2d_occluder.cpp`); mutants (no union, wrong winding, no incremental rebuild, no flip, the old clip rect)
+  each fail one. `webgpu_tests/lighting_2d_occluders/run.sh` renders a wall, a pillar, an L and a ring (light in the hole) three ways
+  and three cull modes on Vulkan under Xvfb: merged equals hand-made union outlines pixel for pixel (also after the layer moves),
+  unmerged differs only inside the blocks (the seams, 8375 and 1344 pixels with culling on, 0 without), and with `BASELINE=<editor
+  without the feature>` the merge-off renders are byte identical (6/6). A mutant that flips the winding fails all four culled arms.
+  Full unit suite: 3930 cases pass.
+- **Cost** (`bench.sh`, 160 x 160 cells, 6 PCF5 point lights with shadows over a 1920 x 1080 viewport in a quarter size Xvfb window,
+  RTX 4080 SUPER on CHI, medians of 5 interleaved rounds; the media server's `media-gpu` queue was hours long, so no GTX 1080
+  numbers yet: rerun `bench.sh` there): cave 11161 -> 262 occluders, frame CPU 2.66 -> 0.24 ms, GPU 0.67 ->
+  0.21 ms; city blocks 7224 -> 399, CPU 2.73 -> 0.42 ms, GPU 0.47 -> 0.27 ms. Building 22 -> 24 ms (cave) and 22 -> 28 ms (city);
+  one edit 0.12 -> 0.37 ms and 0.12 -> 0.45 ms (a whole quadrant is rebuilt).
+### 4.153 HTML UI against its Control port: fewer passes for filter groups, parsed selectors, money text (December 2026) *(board task 533, branch `htmlui-perf`)*
+
+Tuckr's HtmlView build against the same game on Controls. What was found and changed, measured natively on lavapipe (counts and
+profiles) because the timing runs queue for the shared GPU box:
+
+- **Passes.** The cafe screen (33 filtered groups: the food outline is four chained zero-blur drop-shadows per icon) drew 3 draw
+  lists and 1 compute dispatch a frame, the cookbook the same; the port draws 1. A canvas group run now draws its children first and
+  the back buffer is cleared by the loadOp of that pass, with the items that were waiting joining the screen pass
+  (`RendererCanvasRenderRD`, `group_prepass`, `group_pass_clear`): 2 draw lists, 0 compute. `GODOT_NO_CANVAS_GROUP_PREPASS=1` and
+  `GODOT_NO_CANVAS_GROUP_PASSCLEAR=1` turn each off; `modules/html_ui/tests/filter_group_run/run.sh` has a `nopre` shot and checks
+  the counters (it fails with the switches exported, which proves the check can fail). All 269 pixel fixtures are identical
+  with and without. What is left is the second list (the run's own children pass) and the per-group composite with the 16-tap
+  filter shader; the port has no groups at all.
+- **`query_selector`, `query_selector_all`, `matches`** parse the selector once (`css_parse_selector_list_cached`, 256 entries): a game
+  that asks every frame spent 16 us a frame on it (7 us parsing), which is 2% of the port's whole main thread.
+- **`$1043`** is a plain word for the line breaker (`$` and a digit stay together), so a money counter that changes each frame no
+  longer runs ICU's break analysis in `FlowCtx::patch_text` (22 of 34 samples of `shape`). The paragraph cache tests compare it with
+  the TextServer on random strings with `$` in the alphabet.
+- Main thread per frame on an idle cafe (SIGPROF sampler, lavapipe, same engine): HtmlView 1144 us against the port 784 us. The
+  excess is driver submit and present (+180 to +300 us, the passes), canvas culling and planning (+60) and HtmlView calls (+50).
+  `_hoist_canvas_group_run` alone is 45 us a frame on the cookbook screen and is the next target.
+- A direct-draw path for a filtered image (as the port's `icon_stroke` shader does) is §4.155 (board task 548).
+### 4.154 HtmlView memory against the Control port: what is left, and the staging blocks that were not HtmlUI's (December 2026) *(board task 536)*
+
+Row 4 of the HTML UI performance hand-over, measured natively (release templates, Vulkan Forward+, 1200x720 in a 200x120 window under
+Xvfb, CHI under load 15 to 50, so only the interleaved ratios count; memory itself does not move with load). Tuckr (`code` at 1944ce7)
+against its Control port on the same engine, `probe_memory2.gd` (menu, cafe, cookbook after six page turns), medians of 5 rounds with a
+warm pipeline cache copy, then the whole bench, 2 rounds. The media server could not be used: `media-gpu` was held for hours by
+other benches.
+
+| Cookbook open (native) | HtmlView before | HtmlView now | Port |
+| --- | --- | --- | --- |
+| VmRSS | 670 MB | 670 MB | 664 MB |
+| RssAnon / RssFile | 251 / 313 | 250 / 313 | 250 / 308 |
+| `RENDER_TEXTURE_MEM_USED` | 41.3 MB | 41.3 MB | 36.3 MB |
+| `RENDER_VIDEO_MEM_USED` | 73.2 MB | 68.9 MB | 63.4 MB |
+| End of the bench, VmRSS (2 rounds) | 671, 679 | 678, 682 | 687, 665 (666, 665 on the new template) |
+
+- **The texture gap (5.0 MB) is one texture.** A temporary dump of `RenderingDevice`'s textures at the cookbook mark, fork against port,
+  differs by one 1200x720 RGBA8 texture with 10 mipmaps, 4.81 MB: the render target's canvas-group back buffer (`Render Target Back
+  Buffer`). The painter's filter and opacity groups need it, the port draws no groups and never makes one. It goes when the café draws
+  without canvas groups (board task 533, the passes row), and not before. Making the mip chain lazy (1.3 MB of it) was tried and
+  dropped: Tuckr's blur filters ask for the chain at once, so it saved nothing there.
+- **The video gap beyond the texture (4.8 MB of the 9.8) was the upload staging buffer, and it was the text server's.** The upload
+  blocks went from 2 to 22 (256 KB each) in the first cafe frame, a burst of 66 glyph-atlas uploads (the Control port: 6 over the whole
+  run), because on native Vulkan each new glyph re-uploaded its whole atlas on the spot. `TextServerAdvanced` and `TextServerFallback`
+  now defer the upload to one per atlas per frame, as the WebGPU build did since task 14, on every backend except under a separate
+  render thread and from worker threads (inline, as before). `d25e8a26463`. Video memory 73.2 to 68.9 MB (5 blocks left). Text is pixel
+  identical (a scene of 48 labels with new glyphs over several frames, before and after: the two screenshots compare equal), `[HtmlUI]`
+  2297/2297, `[TextServer]`, `[Font]`, `[Label]` 429/429, `live_pixels` PASS. `webgpu_tests/text_atlas_staging/run.sh` adds sixty labels
+  of different sizes in one frame: 46 MB of staging growth before, 1.5 MB now (limit 5). It does not move RSS (driver memory), so the
+  win is video memory and about 17 MB of upload copies for the café's first frame.
+- **The process heap is about level.** RssAnon is within 1 MB at the menu, cafe and cookbook (the earlier 745 against 686 MB and the
+  heap gap of 42 MB went with task 526). Heap in use (mallinfo, sampled by `mprof.c`) is still about 11 MB above the port's at the
+  cookbook mark, but the port's profile also carries a 14 MB driver allocation (an mmapped block, outside mallinfo's in-use figure) that HtmlView's run does not, and the gap is the
+  features' own data: the shared UA stylesheet parsed once (1.2 MB), layout boxes of ten views (2 MB, a box is about 1 KB), the
+  painter's simple and filter shader variants (2.3 MB), the system fallback font a `sans-serif` family loads (1.2 MB), style structures
+  (about 2 MB). RssFile is 5 MB higher (the module's code). Nothing here was changed: each is one to two MB, and none is a leak (120
+  ghosts: heap flat, `views_freed` returns 8 MB).
+- **Web (WebGL 2, the shipped renderer).** `RENDER_TEXTURE_MEM_USED` 52.5 against 48.2 MB at the cookbook (the same back buffer); the
+  wasm memory is 95.8 MB in both and does not grow during the run (the initial size covers it), JS heap equal (26.5 MB). Staging
+  blocks do not exist on WebGL, and the web text servers already deferred. `HtmlView.get_malloc_memory_usage()` reads 0 on the web, so
+  the web heap in use cannot be read this way; the allocator's high-water mark is not exported.
+- Tools: scratch `w536/tools` (`mprof.c` the sampling malloc profiler from task 526, `texagg.py` per-shape texture diff, `bt.py`
+  and `stk.py` stack lookup against an unstripped relink), the texture dump patch (`texdump.patch`: a SIGUSR1 handler in
+  `RenderingDevice::_begin_frame()` printing every texture, buffer, transfer worker and staging block; not committed).
+
+### 4.155 2D lighting phase 2: `PointLight2D.shape` (December 2026) *(board task 540, design `webgpu_site/LIGHTING_2D_DESIGN.md` §6.2)*
+
+- **What**: `PointLight2D.shape` (`SHAPE_TEXTURE` default, `RADIAL`, `SPOT`, `RECT`, `LINE`) with `radius`, `inner_radius`, `cone_angle`,
+  `cone_inner_angle`, `size`, `corner_radius`, `falloff_distance`, `length`, `width`, a `falloff` `Curve` and `texture_size` (the
+  names follow the design's table; the lead's brief said Circle/Cone/Rectangle). The node draws the light texture itself and gives it
+  to the unchanged server path (`scene/2d/light_2d.*`, generator in `scene/2d/light_2d_shape_texture.*`): no renderer, shader or
+  server change, so it works the same on Forward+, Mobile, Compatibility and WebGPU, and costs one atlas tap like any textured light.
+  `SHAPE_TEXTURE` runs the old code paths only (`texture`, `texture_scale`, `offset` call the server as before). `POLYGON` (the stretch
+  goal) is not built. The 2D editor has handles (`editor/scene/2d/light_2d_editor_plugin.*`): radius, inner radius, cone edge, inner
+  cone, rectangle width, height, both, fade distance, line length, width; one undo action per drag, right click cancels.
+- **Texture**: `LA8`, white with the shape in alpha (what Add, Sub and Mix all need: Add multiplies by alpha, Mix blends by it, the
+  shadow colour is faded by it; an `L8` ramp in rgb would make Mix paint black). The generator works in texel units: a spec (kind,
+  texels, origin, parameters in texels, the falloff curve sampled 257 times as 16 bit) is the cache key, so lights of equal specs share
+  one `ImageTexture` (counted, freed with the last user) and a radial or spot spec holds no radius (radii past the cap with the same
+  inner/outer ratio share). A cone is cropped to its bounding box and shifts the light's texture offset by the difference (shadows
+  still start at the node, as for any offset). Made on `NOTIFICATION_ENTER_TREE` and once per frame after a change (deferred and
+  coalesced, so six property sets make one texture and a handle drag one per frame); a radius change of a radial light makes none.
+  The server's light texture is replaced before the old one is released (the other order printed "Parameter t is null" from the decal
+  atlas: found by the pixel run, not by the unit tests).
+- **Texture size and the decal atlas** (a measurement that changed the design): the renderer copies every light texture into one atlas
+  whose width is `nearest_power_of_2(width / 32 + 1) * 32` (border `1 << mipmaps`, mipmaps 5, minimum 256), so a 256 texel texture
+  makes a 512 wide atlas. `texture_size` Low/Medium/High is therefore 128, 224 and 480 texels, not 128, 256, 512: a medium radial
+  light added 1120 KiB of renderer texture memory at 256 texels and 80 KiB at 224. Long thin shapes get at least 8 texels across, up
+  to 8 x the cap (at most 4096) along.
+- **Numbers** (editor build, RTX 4080 SUPER host, measured by `[Light2D][Benchmark]` and `webgpu_tests/lighting_2d_shapes/run.sh`,
+  not on the media server: generation time and memory do not need a GPU queue): a radial texture takes 0.2 ms at Low, 0.4 at
+  Medium, 1.4 at High (512 square: 2.3 ms in the unit benchmark), spot, rect and line 0.1 to 0.9 ms; `LA8` sizes at the caps, radial
+  32, 98 and 450 KiB, rect 20, 62, 282 KiB, line 6.5, 20, 90 KiB; 100 radial lights of 100 radii added no texture memory.
+- **Checks**: `tests/scene/test_light_2d_shapes.cpp` (`[Light2D]`: radial, curve, cone angle and softness, rect extents, corner area,
+  capsule against formulas within 1 to 2 steps of 255; sizing; sharing, regeneration and freeing; one texture for a row of setters;
+  the default shape leaves existing lights alone). `webgpu_tests/lighting_2d_shapes/run.sh` (window under Xvfb, Vulkan Forward+,
+  `MOBILE=1`, `COMPAT=1`): every shape's footprint against a formula written in the test, rotated cone and line, offset, texture
+  sizes agreeing, a shadow, sharing, memory, 21 checks, all pass on all three; `identical` renders an old textured scene (Mix, Sub, shadow,
+  offset, scale, height) with `BASELINE=<editor from the unchanged tree>` and compares every pixel: identical on Vulkan and OpenGL.
+  `tests/light_2d_gizmos/run.sh` (editor under Xvfb, real pushed drags of every handle, undo, redo, cancel, no handles on a textured
+  light; `VIDEO=` records them). Mutants each fail their check: default falloff linear (unit 1, pixel 2), cone uses the full angle
+  (4 and 2), rect fade on one side (2 and 1), no texture sharing (21), line 10% short (3), gizmo drag without its undo (several),
+  old light's offset not applied (the identical check: found a bug in the first version of the check, Pillow's `getbbox()` on RGBA
+  looks at alpha only). The gizmo test caught that the radius handle did not record the inner radius it clamps. Full unit suite:
+  3943 cases pass. The web (WebGPU) run of the pixel fixture is done: §4.161 (all 17 pictures equal native).
+### 4.156 HtmlView on the web against the same game as Controls: first update, download, start-up (December 2026) *(board task 535, rows 3 and 5 of 533)*
+
+Tuckr twice (HtmlView in `code`, Controls in `code-stock`, "the port"), baked web exports of both on the same fork template, headed
+Chrome 159 on the media server (i7-6700K, GTX 1080, Xvfb), 12 interleaved rounds, medians; every number is for that machine, read the
+ratios. `Bench._ready` is the game's `_ready`; the frames after it are timed in the page (`requestAnimationFrame` callback, GL and WebGPU
+calls wrapped to see what a slow frame waits on). Production (LTO) templates, `webgl=no/opengl3=yes` and `webgpu=yes`, no threads.
+
+| | WebGL 2: HtmlView | port | WebGPU: HtmlView | port |
+|---|---|---|---|---|
+| page start to `Bench._ready` | 1,445 ms | 1,534 | 1,819 | 1,883 |
+| main thread in the first 12 frames after it | 160 ms | 73 | 149 | 74 |
+| longest of those frames | 94 ms | 60 | 89 | 60 |
+| download, gzip -9, whole export | 14.39 MB | 14.40 (same template) | 22.72 | 22.41 |
+| the same template without html_ui, with the port | | 12.86 | | 20.87 |
+| official 4.8 template, with the port | | 11.45 | | |
+
+- **Start-up.** HtmlView's game reaches `_ready` before the port, not after (the port builds its themes and Controls first). The module
+  itself costs a page 37 ms in WebGL 2 and 21 ms in WebGPU: the same port on the template with html_ui against the one without, paired
+  rounds, medians, range -27 to +80. In a compile trace it is about 4 ms of lazy compile (182 functions, mostly the `_bind_methods` of the
+  html_ui classes) and the rest the bigger wasm. There is no start-up gap to close.
+- **First update (row 3).** After `_ready` the HtmlView game spends 160 ms of main thread against the port's 73 in the next 12 frames
+  (+87 ms WebGL, +75 WebGPU); page start to a settled menu is +30 ms (WebGL) to +70 (WebGPU) once the port's later `_ready` is counted.
+  The frame that holds the menus' first update is 94 ms against the port's longest 60. What it is made of, from a CPU profile with function
+  names kept (`KEEP_NAMES`, below) and V8's own trace (`--js-flags=--trace-wasm-compilation-times`, the log read through
+  `DEBUG=pw:browser`): about 60 ms of the 120 ms are V8's **lazy WebAssembly compile**, which is linear in the function body (44 us per
+  KB, 1,700 functions, 1.4 MB compiled; html_ui is 0.9 MB of it, 38 ms, the text server, harfbuzz and fonts 20 ms), and with every
+  function compiled ahead (`--no-wasm-lazy-compilation`) `_update_once` is 28 to 35 ms, 16 to 21 of it the **user-agent style sheet**'s parse
+  and index (`build_ua_index`, once per process: board task 556). One canvas shader program compiles at the first draw (8 to 17 ms; the
+  port's are in the boot batch). The font load (11 ms) is the port's too, it only happens in an earlier frame there.
+- **Download (row 5).** html_ui is 3.9 MB of WebAssembly (1.54 MB gzipped) of the 39.1 MB WebGL 2 template and in WebGPU too; the rest of
+  the fork against official 4.8 is the other fork-only modules (4.149). A WebGPU export carries 0.3 MB more than the port's for the shaders
+  html_ui bakes (`index.shaders.pck`).
+
+**Done.** The web release template compiles html_ui with `-Oz` instead of `-Os` (`html_ui_size_opt`, default yes, web release only):
+html_ui's code 3.5 to 2.6 MB (1.08 MB of wasm, 0.25 MB gzipped: 14% of the module's download), 1.8 to 1.5 MB gzipped. In the V8 trace of
+a names-kept non-LTO build the first update compiles 880 to 710 KB of html_ui and 6 ms less; in the LTO templates end to end the first 12 frames
+read 160.9 and 160.4 ms, the longest frame 96.7 and 93.9 ms (WebGPU 155.5 to 148.9, 91.8 to 89.0): inside the noise of 12 rounds, so the
+first update is not claimed to be faster. Steady frame cost (Tuckr's bench phases, `rAF` callback, 5 interleaved rounds) is the same
+within noise (cafe 1.71 and 2.04 ms, book 1.94 and 2.13, book_pages 8.28 and 8.33, flying 4.15 and 4.34; before and after). Pictures:
+menu, cafe and book screenshots of the exports are byte-identical before and after.
+
+**Tried and dropped.** Splitting `layout_incremental`, `Builder::try_incremental_build` and `_sync_prompts` into a guard and a `_NO_INLINE_` body
+(they bail on a first update, but are not first calls: a frame updates several views, and the first one already has two passes, so they
+compile anyway; html_ui bodies compiled went 705 to 699 KB). `-Oz` for the whole engine (detect.py's comment: 100 KB). Other Binaryen inline limits against the shipped 500, same non-LTO names build, 3 traces each: 300 compiles 684 to 691 KB of html_ui in 30.8 to 31.3 ms and a 109 to 114 ms update frame, 0 compiles 646 to 661 KB in 29.6 to 30.3 ms and a 117 to 121 ms frame, 500 (with -Oz) 694 to 699 KB, 32 to 34.5 ms, 109 to 129: nothing to choose (the wasm without inlining is 0.36 MB larger gzipped).
+
+**How to measure it again.** Export both projects (scratch copies, never the user's) from an editor of the same tree, run each export
+in Chrome from the harness (`pb proc browser-gpu --files <dir>` writes it; the argument is a folder), under Xvfb, interleaved. The scripts
+are in the board task 535 note's folder. For a function-level profile link a non-LTO template with names kept: temporary
+`if not os.environ.get("KEEP_NAMES")` around `-Wl,-s` in the SConstruct plus `linkflags="--profiling-funcs"` (`debug_symbols=yes`
+would do it but recompiles everything with `-g`); `Profiler.start` from the `__boot` hook and a tree print from the node named
+`HtmlView::_update_once` gives the table above. The V8 trace line is `Compiled function ...#N using Liftoff, took T us and B bytes`,
+N is the function index, so the wasm's name section gives each one a name.
+
+### 4.157 Canvas group runs: the plan and the hoist kept from frame to frame (December 2026) *(board task 549, subtask of 172)*
+
+`_plan_canvas_group_run()` and `_hoist_canvas_group_run()` (task 533's group runs) ran for every run of every frame: 17.6 + 26.0 us on
+the cookbook screen and 13.1 + 4.7 us on the cafe (SIGPROF sampler on CHI, lavapipe, `RendererCanvasRenderRD::_plan_canvas_group_run`
+and `_hoist_canvas_group_run`, inclusive, per frame). `_plan_canvas_group_run_cached()` (`servers/rendering/renderer_rd/canvas_group_run_cache.cpp`)
+now keeps what they found, per first item of a run (32 plans, least recently used out), and reuses it while the list is the same.
+
+- **The key** is everything the two functions read, nothing else. For each item of the list from the run's first item to the last one
+  either looked at (counted as they go: `group_plan_visited`, `group_hoist_visited`; the three calls of a plan, the hoist and the
+  plan again are combined), a `GroupRunKey`: the item itself (so its place in the list), its group owner, `global_rect_cache`,
+  `final_transform`'s two columns, `material`, its `material_owner` and that one's material, what the material's shader says
+  (valid, uses the screen, a distance field, time: `_canvas_group_run_item_ok()` asks the same), the flags `copy_back_buffer`,
+  `skeleton`, `vp_render`, `repeat_source`, `repeat_source_item` and whether it has a canvas group, and the group's `mode`,
+  `sample_reach`, `clear_margin` and `blur_mipmaps`. The first item of a group is followed by its owner's key when the owner is not
+  among the items kept (the plan reads the owner before it gets there). After the last item, the item that follows it (or the end).
+  Not in it: the commands, z (the list is in z order), clip (`_render_batch_items()` reads the live items), modulate. Outside the
+  list: the back buffer size, whether groups may be drawn elsewhere in it (no lights) and the hoisting flag, which belong to the plan,
+  and the frame's `group_hoist_budget`: a plan that spent more than the budget left is not reused, and one made when the budget had
+  run out is never kept (the budget gates decided it). A reused plan spends what it spent.
+- **What is kept** is the hoist's new order of the items it moved (put back by relinking `next`, the rest of the list as it stands),
+  `group_run_children`, `group_run_screen` and their shifts, the last item, the clear rectangle, and the counts. Items are compared
+  by pointer and field, never dereferenced from the plan: only items the live list has are touched.
+- **Tests**: `modules/html_ui/tests/group_run_cache/run.sh` (about 10 s; HtmlView page in `tests/pixel/group_run_cache/`, plain groups
+  through the RenderingServer in `rs.gd`) changes one input at a time and checks from the verbose log (`N plans reused, M plans
+  made, K us planning`) that the first frame after it made a plan and the next three none, that a page left alone (and a box
+  only recoloured) reused, that the pictures equal a run with `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1`, and that a run with
+  `GODOT_CANVAS_GROUP_RUN_CACHE_VERIFY=1` (which plans every frame as well and prints `ERROR: Canvas group run cache: a reused plan
+  differs` when the two disagree) is silent. `MUTATE=all` leaves each field out of the key (`GODOT_CANVAS_GROUP_RUN_CACHE_SKIP=<field,...>`)
+  and passes when the steps meant for it fail: rect (an icon or a box moved, a child moved), item (two boxes of the same rectangle
+  changing z: only the order differs), group (blur, clip only), material (another material of the same shader), shader (the code
+  of the material's shader now uses the screen), flags (a copy of the back buffer). Run by hand, each was caught. **Not isolated**:
+  `transform` (every HTML step that turns an icon also changes its items), `owner` and `material_owner`/`owner_material` (another
+  field always carries the same change: the owner's own key, its material); they are in the key because the plan reads them, and the
+  verify runs below are what covers them. With every field left out, the run reports stale plans and errors, as expected.
+- **Checked**: filter_group_run (and `MUTATE=1`), live_pixels on Vulkan and OpenGL (also with the verify switch), the 269 pixel
+  fixtures with the verify switch (no report) and with the cache off (identical pictures), the `[HtmlUI]` unit tests (2299 cases),
+  `webgpu_tests/lighting_2d/run_native.sh` (all three renderers).
+- **Numbers** (CHI under load from other workers, lavapipe, `Canvas group runs` log line's own timer around the call, 300 frames of
+  the cookbook screen and of the cafe, 4 runs each, A/B in one binary with `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1`): a reused plan costs
+  6-8 us (the key compare of about 70 items), a new one 29-35 us. Mean per frame: cookbook 38.3 us without the cache and 26.6 with,
+  cafe 27.1 and 14.8. Against the code as it stood (sampler, before and after): cookbook 43.6 us to 26.6, cafe 17.8 to 14.8 (the
+  sampler's resolution is a few us). The page is not static: one item bobs 1 px every few frames on the cookbook screen (and one
+  every ~20 frames on the cafe), which is a real change of the hoist's input, so 60-65% of the frames in these runs reused (95% on
+  the cafe in a quicker run: it depends on the frame rate against the animation). Reuse needs a page that stays the same; the rest
+  is board task 559 (resume the plan from the first changed item: each decision depends only on the items before it).
+- **The other half of the cost** was memory: the hoist and the plan made their lists (`segments`, `skipped`, `owns`, `reaches`,
+  `rects`, ...) as locals, so every call of every frame allocated them: 43 of the 100 samples of `_hoist_canvas_group_run` were
+  `realloc`. They are members now (cleared, not freed). This also speeds a page that never reuses a plan.
+- **Switches** (all read once): `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1` plans every frame as before; `GODOT_CANVAS_GROUP_RUN_CACHE_VERIFY=1`;
+  `GODOT_CANVAS_GROUP_RUN_CACHE_SKIP=item,owner,material_owner,material,owner_material,rect,transform,flags,shader,group` (tests only).
+### 4.158 A filtered `<img>` with blur-free drop-shadows draws with no canvas group (December 2026) *(board task 548, branch `w548`)*
+
+Tuckr's food outline is `filter: drop-shadow(1px 0) drop-shadow(-1px 0) drop-shadow(0 1px) drop-shadow(0 -1px)` on an `<img>`: a canvas
+group per icon, composited with the 16-tap filter shader. Now (`plan_img_shadows()` in `display_list_builder.cpp`) a plain `<img>`
+whose filter is only zero-blur drop-shadows draws as silhouettes of its picture, one per layer, under the picture:
+- **The layers.** Drop-shadow() is Chrome's chain: shadow k is cast by C(k-1) (the picture with the first k-1 shadows) and C(k) is C(k-1)
+  over it, so shadow k is C(k-1) moved by offset k in colour k: 2^n - 1 draws for n shadows (15 and the picture for Tuckr's four). A
+  silhouette is a `PaintOp` image with `silhouette` set; the painter sends it as a negative alpha in the quad's colour and the painter
+  shader (`v_mod.a < 0`) draws the texture's alpha in that colour. No new run, material or canvas item: the draws batch with the images around.
+- **When.** A loaded raster `<img>` with no border, background, box-shadow, outline, rounded box, mask, blend, isolation or fade, only
+  drop-shadows with blur 0, at most four, every shadow after the first opaque (a union of layers is not scaled by an alpha), and a layer
+  transform that is a translation (under a scale or rotation it measured further from Chrome than the group: 1.99 against 1.19 mean
+  at scale 1.4). Everything else keeps its group. `scan_opacity()` counts such an `<img>` as overlapping, so a faded parent of it is one group.
+- **Pixels.** `tests/img_shadow_run/run.sh` (24 icons, pixel fixture `img_shadow`, and `img_shadow_keep` for what must stay a group) renders
+  the shortcut against `GODOT_HTML_UI_IMG_SHADOW=0`: on whole pixel offsets at most 4 levels and no pixel over 8 differ (rounding); at
+  fractions (0.5, 1.5, 1.3/0.7, 2.25/1.75 px) the outline's edge pixels differ, up to 102 levels over 55 to 129 pixels, and both are as far
+  from Chrome (`tests/pixel/compare.py`: mean 2.71 against 2.72 at 0.5 px, 1.67 against 1.68 at 1.3/0.7). `=force` takes the shortcut on
+  a blur, a fade and a translucent later shadow, which the check sees (109, 80 and 15 levels); `FORCE=1` and `MUTATE=1` make it fail.
+  `tests/filter_group_run` exports `=0` since its icons are such images.
+- **Measured** (media server, GTX 1080, one export in three modes, 5 interleaved rounds, medians, `media-gpu` lock): GPU time of the
+  cafe 0.31 ms (groups) to 0.26 ms (shortcut), the port 0.18; the cookbook 0.45 to 0.36, the port 0.25; the flying phase 0.35 to 0.27
+  (port 0.24). Main thread (the bench's schedstat): cafe 1.08 to 1.02 ms (port 0.91), cookbook 1.31 to 1.21 (1.05). The SIGPROF sampler on
+  CHI (load 20 to 30) saw no difference outside its noise. Draw calls rise (cafe 39 to 59, port 56) since each icon is 16 quads.
+  Canvas groups: cafe 33 to 17, cookbook 61 to 31; draw lists stay 2 (port 1), because the 17 left are the text counts with the same
+  outline (`.inventory-count`, a `filter` on a `<span>`): board task 560.
+- Not done: a translucent later shadow or a blur, which keep the group. (The text counts are §4.162.)
+### 4.159 One ccache folder per project, a pool of six worktrees, shared baseline builds (December 2026) *(board task 552, parent 547)*
+
+The development-loop evaluation found a worker's first build in a fresh worktree averaging 223 s against 69 s for later ones
+(19.4 of 60 build hours), and ccache full at 30 GB. Three things, none of them live until the user's switch (§4.143 stays true
+until then):
+
+- **`misc/scripts/worktree_pool.sh`**: `take <task>` locks a free slot of `wt-1`..`wt-6`, creates it on first use, switches it to
+  `w<task>` (a new branch from `webgpu-4.8`, or the existing one) and prints its path; `give` frees it (refuses a dirty tree,
+  detaches HEAD where it is, keeps the branch). Nothing ever cleans the tree, so objects, `.sconsign5.dblite` and `bin/` stay and
+  SCons rebuilds only what the branch changed. `take --seed <built tree>` copies the ignored build files of a built tree into
+  a slot that has none; a seeded copy at another path showed 0 targets to build in `scons -n` (editor, `gen/` and all).
+  `baseline publish` copies the editor, `wgsl_convert_cli` and the templates of a clean tree into
+  `/mnt/109313D2109313D2/temp/artefacts/<commit>/` and keeps the newest five; `baseline path` prints the newest.
+- **`misc/scripts/ccache_per_project/`**: a 800 KB static `ccache` front end (`ccache_project.c`) that picks
+  `CCACHE_DIR=/mnt/slow-storage-2/ccaches/<project>` from the git common directory (so worktrees share), sets `CCACHE_BASEDIR`
+  to the folder holding the main tree, makes the folder with its own `ccache.conf` on first use (`_defaults.conf`, 10 GB;
+  godotwebgpu 100 GB) and execs `/usr/bin/ccache` with the same argv. It sits in the masquerade folder and on `PATH` as
+  `ccache`, so SCons builds, Emscripten's C wrapper and other projects (ESPHome calls `ccache` from `PATH`) all get it, with no
+  environment variable that SCons would drop. A build that already sets `CCACHE_DIR` or `CCACHE_CONFIGPATH` keeps its own.
+  Outside git: `<root>/default`. Cost: 0.23 ms a compile (median over 3,000 runs, 1.57 against 1.80 ms for `ccache --version`).
+  `switch.sh on|off|sync|status|trim` installs it under `/mnt/109313D2109313D2/applications/ccache-per-project/`.
+- **Measured, 3,688-step editor rebuild (`accesskit=yes webgpu=yes dlss=yes`, objects deleted, 99.9% hits, `-j6`, load 13-38 on
+  24 threads from other workers):** the SSD cache 40 s and 65 s; the same cache copied to the spinning drive 217 s with its
+  page cache dropped, 188 s straight after, 181 s dropped again. A warm hit is 4 ms on either drive; a cold one on the
+  spinning drive averaged 367 ms (p90 1.35 s) while that drive was also serving another job's writes. So the spinning drive is
+  3 to 4.5 times slower for a full warm rebuild and the user decides. `--hot-tier <dir>` is the middle road, tested on 60
+  files: the working cache stays on the SSD and the spinning drive holds ccache's secondary storage (stores go to both, a
+  primary miss found there is copied up, one more hit is then local). ccache never cleans a secondary, so `switch.sh trim`
+  deletes entries not hit for N days.
+- **The switch costs one rebuild per existing tree.** SCons records the compiler file it finds on `PATH`, and the wrapper is
+  another file than `/usr/bin/ccache`: after retargeting the masquerade links `scons -n` wants all 3,689 targets again, all
+  hits. Seed standing worktrees from a tree built after the switch. Copying the 28 GB cache to the spinning drive took 624 s.
+
+### 4.160 The user-agent style sheet read back from a build-time snapshot (December 2026) *(board task 556, subtask of 172)*
+
+The first `HtmlView` update on the web built the shared user-agent index (`StyleEngine::Impl::build_ua_index()`): parse the 85 KB
+sheet, expand and register its ~420 rules, once per process. Measured by the engine's own timers in a Tuckr WebGL 2 export (nothreads
+release template, i7-6700K shared at a load of 40, Chrome 159, four interleaved loads each): the whole index took 17.8 to 40 ms
+(median 19) parsed and 4.6 to 6.2 ms (median 4.7) read from the snapshot. Natively (editor with tests, release): 5.0 to 5.5 ms
+standard mode and 2.0 to 2.4 ms for quirks mode (which registers the standard sheet again, then the quirks sheet), against 1.3 ms and
+0.33 ms. The picture of the menu is the same pixel for pixel in all four loads.
+
+What was tried and why: a per-tag lazy registration (the idea on the board) would leave the sharing leaves, the invalidation sets and
+the flags (`has_ancestor_deps`, `important_props`, ...) depending on which tags have been styled, and they feed the first element's
+fingerprints; a generated table made by Python cannot run the CSS parser and the shorthand expansion. So the engine writes the
+result of its own parse and registration (`UaSnapshot`, `style/ua_snapshot.cpp`) and reads it back.
+
+- `style/ua_snapshot.bin` (committed; 164 KB, 58.7 KB gzipped, the string table 14 KB of it) holds the parsed standard and quirks
+  sheets and both `UaIndex`es. Every structure has one function that reads and writes it (`Ar<W>`), so the two directions cannot
+  differ. Pointers into a sheet (`IndexedSelector::selector`, `FpLeaf::simple`) are written as their place in a fixed walk over the
+  sheets' selectors; `fp_leaf_index` keys, which hold an address, are made again. The quirks index shares its first sets, selectors and
+  state sets with the standard one (they register the same rules in the same order), which took the file from 342 KB to 164 KB;
+  longhand expansions that equal their source declaration's tokens are not written again, and token spans are written as the gap from
+  the token before.
+- `css_properties_gen.py` writes `ua_snapshot.gen.h` with the SHA-256 of `ua_stylesheet.css`, `ua_media.css` and `properties.json` (the
+  stamp the engine writes into a snapshot, always current) and the bytes only when the file carries that stamp; otherwise it warns on the
+  build output and embeds nothing, and the engine parses the sheet as before. The file also records `CSS_PROP_COUNT`,
+  `PSEUDO_ELEMENT_COUNT` and `FP_MAX_LEAVES`; a snapshot made with other values is not read.
+- Regenerate with `modules/html_ui/tests/ua_snapshot/regenerate.sh` (the `[Write]` unit test, which parses the sheets itself and never
+  reads the embedded bytes, so a stale editor can make the new file), then rebuild. Needed after a change to the sheets, the quirks text
+  in `ua_sheet_source()`, `properties.json`, or the parser or indexing code.
+- `[HtmlUI][UaSnapshot]` (6 cases): the embedded bytes equal a fresh snapshot (fails when stale, and when the parser or the indexing
+  changed what they make); the sheets and indexes read back equal a fresh parse rule by rule, by a comparison written apart from the
+  format (selectors, specificity, order, expanded declarations, buckets, leaves, invalidation sets; seven subcases change one field and
+  must be told apart); damaged and cut-off bytes are refused without a crash; a page is styled and its matched rules listed the same in
+  both modes from the snapshot and from the parse (the switch is `set_user_agent_snapshot_disabled_for_test()`).
+- Proven to fail: a one-character change in `ua_stylesheet.css` makes the build warn and `[UaSnapshot]` fail (the engine parses, the
+  other five pass); dropping `seq` from the serializer makes the read-back case report `set 0 ... seq256` and fail.
+- The remaining ~4.7 ms (web) is decoding 164 KB into ~12000 small allocations (sheet 0.5 ms, index 0.4 ms natively), the
+  85 KB `source` string every `CssStyleSheetData` carries (0.16 ms natively, up to 1.5 ms on the web; the inspector reads it), and
+  the first call of each template instantiation of the reader.
+- Cost in the web template: 164 KB of data in the wasm, about 59 KB more download.
+
+### 4.161 2D lighting phase 2 leftovers: the polygon light, the web run of the shapes fixture, one runner (December 2026) *(board task 558, after 540)*
+- **`PointLight2D.SHAPE_POLYGON`**: `polygon` (a `PackedVector2Array`, default a hexagon of radius 64) lit fully inside and faded over
+  `falloff_distance` outside it by the `falloff` curve, as a rectangle is. The node draws the texture as for the other shapes (kind
+  `KIND_POLYGON` in `scene/2d/light_2d_shape_texture.*`): no shader, server or renderer change. The texel work is a signed distance to the
+  outline (nearest edge, even-odd inside test, so a crossing outline has holes and a concave one is fine), a texel wide antialiased edge when
+  `falloff_distance` is 0. The spec holds the outline in texels from the texture's corner (snapped to 1/64 texel) and no origin, so a moved
+  copy of a polygon shares the texture; the node's own shift is in the layout. Fewer than three points make a 1x1 clear texture and a
+  configuration warning. Cost is O(texels x edges): a 12 point outline takes 1.4 ms at the Low cap, 5.6 ms at 256 and 25 ms at 512 (the
+  benchmark case in `test_light_2d_shapes.cpp`); Medium (224) is about 4 ms, once per change. Shadows still start at the node.
+- **Gizmo** (`editor/scene/2d/light_2d_editor_plugin.*`): a handle on each point (drag), a small one in the middle of each edge (the first
+  movement adds a point there and the drag goes on with it), right click on a point removes it (three stay), the fade outline is drawn with
+  `Geometry2D::offset_polygon`. One undo action each, right click cancels a drag, also one that was adding a point.
+- **Web run of the shapes fixture** (`webgpu_tests/lighting_2d_shapes/run_web.sh`, `run_web.mjs`): exports the fixture, runs every case in
+  real-GPU Chrome, and compares each screenshot with the same case run natively on Forward+ in the same call, within lighting_2d's web
+  tolerance (mean <= 0.5, max <= 8). The fixture's own formula checks run on the web too. Result on the RTX 4080 SUPER: all 34 formula checks pass on WebGPU, and all 17 screenshots equal the native Forward+ ones to the last bit (mean 0.000, max 0); the comparison can fail (a web radial against a native linear radial: mean 4.1, max 72). The run also showed that the 540 shapes (LA8 textures, which the web expands to RGBA8) draw correctly there. What cost time: a
+  synchronous `get_viewport().get_texture().get_image()` on the web dies with `RuntimeError: null function` (a release template names
+  nothing); the fixture now reads with `get_image_awaitable()` as lighting_2d's does. Also fixed: a script error stopped a case without
+  failing `lighting_2d_shapes/run.sh`, and a gizmo plugin that failed to parse passed `tests/light_2d_gizmos/run.sh`; both now fail.
+- **One runner** (`webgpu_tests/lighting_2d/run_all.sh`): the unit tests, the gizmo test, the shared fixture on three renderers, the shapes on
+  three renderers and the occluders, with `--web` also both web runs; the two CPU parts (unit, gizmos) run beside the GPU parts, which run one
+  after the other. `PARTS=`, `SERIAL=1`, `MUTATE=1`, `--list`. Each part is still runnable on its own.
+- **Checks and proof they can fail**: unit (`[Light2D]`): an L shaped outline against a formula made from two rectangles (so it does not read
+  the outline), the hole of a pentagram, fewer than three points, a moved copy sharing a spec, the node sharing and warning. Mutants: fade
+  halved fails the L (unit and pixel), shift zeroed fails the L, the footprint and the rect extents in the node test, odd-even replaced by
+  "any crossing" fails the pentagram hole. Pixel (`lighting_2d_shapes`): the L against the formula pixel by pixel, footprint, rotation,
+  offset, a hard triangle's area (14,000 pixels), sharing, editing a point, an empty polygon; the fade and shift mutants fail five checks.
+  Gizmo: a point, a new point, a new point on the closing edge (each with undo and redo), a right click removing, three points staying,
+  cancel while adding; the mutants "no insertion" and "remove below three" fail three checks.
+
+### 4.162 Filtered text with blur-free drop-shadows draws as shifted text, no canvas group (December 2026) *(board task 560, branch `w560`)*
+
+Tuckr's count outline (`.inventory-count`, `filter: drop-shadow(2px 0) x4` on a `<span>`) was the 17 canvas groups left in the café
+after §4.158 (31 in the cookbook). `plan_img_shadows()` now takes a second kind of box, a block container whose children are all plain
+text runs, and gives it the same layers (shadow k is C(k-1) moved by offset k, 2^n - 1 of them, bottom first):
+- **How it is drawn.** `walk_inline()` runs once for each layer with `text_shadow_on` set, so `emit_text()` emits each fragment as a
+  `PAINT_TEXT` with `text_part = 3` (new), `color` = the layer's colour and `text_shift` = its offset (new `PaintOp` field); then once more
+  for the text itself. All the copies of all the lines come before the first line's text, as the group's picture has it. The painter
+  (`_draw_text`) draws part 3 as the glyphs alone at `origin + text_shift`: no text-shadow, stroke, ellipsis, emphasis or decoration. The
+  op's hash and digest include the shift; the two places that work out a text op's bounds for the group-run planner grow the fragment rect by it.
+- **When** (`plain_text_content()`, on top of the `<img>` rules): every child a `BOX_TEXT` with a visible, opaque colour, no
+  `text-shadow`, decoration, emphasis, `-webkit-text-stroke` or first-line style; every fragment horizontal, not clamped, no ellipsis; no
+  `overflow` clip or multicol; no find, selection or text effect on the page. Inline children (a `<b>`), a background, a border, a
+  fade, a blur, a translucent later shadow, a scale or rotation keep the group. `scan_opacity()` counts it as overlapping (trap 155).
+- **Pixels.** `tests/text_shadow_run/run.sh` (fixtures `text_shadow`: 18 text boxes and 6 parents, `text_shadow_keep`): on whole pixel
+  offsets the picture is the group's within 3 levels; at fractions (0.5, 1.5, 1.3/0.7, 2.25/1.75) the edge pixels differ (up to 176
+  levels, 285 pixels) and the shortcut is nearer to Chrome (mean 8.68 against 11.24, 8.27 against 10.13, 2.43 against 4.37, 3.96
+  against 4.59); a glyph that reaches below its line box (a `y` or `g` at `line-height: 1`) has its descender shadow cut by the group
+  and not by the shortcut (8 to 19 pixels, 198 levels; Chrome-nearer on the `y` cell, 4.00 against 4.54, a little further on the `g` one, 4.36 against 4.06). `=force` (blur, fade, translucent
+  later shadow, translucent text) differs in 15 to 173 levels, so the keep check can fail; `FORCE=1` and `MUTATE=1` make the run fail.
+  `GODOT_HTML_UI_IMG_SHADOW=img` leaves text its group (what 548 shipped), `=0` both. Tuckr's café at 1x and 2x is within 1 level of the
+  groups' picture over 72,800 pixels.
+- **Counts** (native Vulkan Forward+, list counter patch, 3 frames each): café 33 groups and 2 draw lists with every filter a group, 17 and 2
+  with the `<img>` shortcut alone, **0 groups and 1 draw list** now (the port: 1). Cookbook 61, 31 and **14** groups, still 2 draw lists:
+  the 14 are `.locked .ingredient-icon { filter: brightness(0) var(--food-stroke) }` (a black silhouette with the outline), see below.
+  Draw calls: café 38 (groups), 59, 57 (the port 56). The 4080 at a quarter window, medians of 15 samples interleaved by round: café GPU
+  136, 121, 104 us; cookbook 118, 154, 141 us (noisy; another job shared the card).
+- Not done: a `brightness(0)` (or `brightness(0) ... drop-shadow`) before the shadows on an `<img>`: the picture itself is then a black
+  silhouette, and the locked cookbook icons are 14 groups for it. Media-server GPU A/B of the three modes: pending the `media-gpu` lock.
+
+### 4.163 Canvas group runs: a plan whose list changed resumes from the first item that differs (December 2026) *(board task 559, subtask of 172)*
+
+Task 549 kept the plan and the hoist of a canvas group run from frame to frame, but all or nothing: one item that moved (the cookbook
+screen has one that bobs 1 px every few frames, the cafe one every ~20) made the whole plan again, 22 us on the cookbook. Both
+functions go through the list in order and each decision depends only on the items before it, the budget spent and the numbers counted,
+so they now keep their state where nothing later has been read and go on from there (`canvas_group_run_cache.cpp`,
+`renderer_canvas_render_rd.cpp`).
+
+- **Passes.** `_plan_canvas_group_run()` and `_hoist_canvas_group_run()` write into a `GroupPlanPass` / `GroupHoistPass` that is part of the
+  `GroupRunPlan` (it replaces the scratch lists of 4.157): the lists as found, and a checkpoint for each place where nothing later has
+  been read (plan: the start of an item with no group open; hoist: the start of a segment, a group or a single item). A checkpoint holds
+  the sizes of the lists, the counters, the last item, the clear rectangle, the item before it (`prev`, so the pass goes on from
+  `prev->next` in the live list) and the budget the pass had spent. `_plan_canvas_group_run_output()` and
+  `_hoist_canvas_group_run_apply()` turn a pass into what the main loop uses (the open group taken off, the children in the order drawn;
+  the hoist's new order of the items it moved) every time, from the segments.
+- **Resuming.** `_group_run_keys_match()` now returns the position of the first item whose key differs (`UINT32_MAX`: all match, the
+  whole plan is reused as before). The plan and the hoist resume at the last checkpoint at or before it. The plan after the hoist looks at
+  the list the hoist made: the hoist keeps where each item of the list given stands in it (`hoist_perm`), and that plan resumes at the
+  last checkpoint before the first place where the new list is not the old one or holds an item at or after the first change. The keys
+  of the items before the earliest checkpoint are kept (those items and their groups are whole, so their owners are among the items kept).
+- **Budget.** The frame's `group_hoist_budget` only decides anything by being used up, so a checkpoint is usable when the budget has
+  something left at it (`budget - used > 0`); otherwise that pass goes on from the first item. A pass starts with what the passes before
+  it left, so the three add up exactly as a new plan's do (`budget_used` equal, checked).
+- **Traps found.** `r_resumed || pass()` skips the pass (a short circuit): it cost an hour as "the second plan differs". The mutation
+  switch must not break the plan the verification compares with (that one is made from the first item: the mutation applies only to a plan
+  that is resumed). A pass left without a group open has no meaningful `children_mark`/`screen_mark` (a pass that resumed has 0, a new one
+  has the last group's): they are stored as 0 then. And the 549 test page had stopped being a run after task 548: its icons are
+  `<img>`s with blur-free drop-shadows, which draw with no group now. `run.sh` sets `GODOT_HTML_UI_IMG_SHADOW=0` (as `filter_group_run`
+  does); without it the test passed or failed on a page with no runs and said nothing.
+- **Tests.** `modules/html_ui/tests/group_run_cache/run.sh` (about 2 minutes now): new steps move the first, a middle and the last icon
+  (and resize the last), the first frame after each of the last two must say a plan was *resumed* (the log's `N of them resumed`), and the
+  verification run (`GODOT_CANVAS_GROUP_RUN_CACHE_VERIFY=1`) makes a plan from the first item every frame as well and compares it with the
+  reused or resumed one in everything the plan keeps: its lists, every pass's lists and checkpoints, the hoist, the keys and the budget
+  used (`ERROR: Canvas group run cache: a resumed plan differs from a new one (<what>)`). `MUTATE_RESUME=all run.sh` breaks the resume on
+  purpose (`GODOT_CANVAS_GROUP_RUN_CACHE_RESUME_MUTATE=late,budget,first,hoist,second`: one checkpoint too far on; the budget of the part
+  kept forgotten; each pass resuming at its last checkpoint whatever changed) and passes when each is reported by the steps meant for it.
+  `MUTATE=all` (549's fields) still catches each field. `hoist` is caught by "move an icon" and "move a box" only: the hoist stops at the
+  clipped box, so the middle and last icons are past what it reads. On the cookbook and cafe screens, 3600 and 1800 frames (a 30 s run of each)
+  with the verification on gave no report, and `late` gave 3800 reports in 3300 frames.
+- **Numbers** (CHI, lavapipe, load average 22-25 on 24 threads from other workers, so the absolute microseconds are inflated; the log
+  line's own timer around `_plan_canvas_group_run_cached()` per `canvas_render_items()` call that had a group run; 3 interleaved rounds of 15 s
+  per screen, the same tree built before and after, 4700-6100 calls per screen and binary):
+
+  | screen | | frames with a plan made | plan time of those: median / p95 / mean | all calls: p95 / mean | plans reused whole |
+  |---|---|---|---|---|---|
+  | cookbook | before | 29.5% | 22 / 33 / 22.6 us | 25 / 10.0 us | 70.5% |
+  | cookbook | after | 30.1% (all of them resumed) | 10 / 15 / 10.5 us | 12 / 6.7 us | 69.9% |
+  | cafe | before | 28.1% | 12 / 19 / 13.0 us | 16 / 5.7 us | 71.9% |
+  | cafe | after | 25.4% (all of them resumed) | 6 / 9 / 5.9 us | 7 / 3.4 us | 74.6% |
+
+  The frames that reuse the whole plan cost what they did (about 2-5 us). What a resumed frame still costs is the key compare of the
+  items up to the change, the keys from the checkpoint on, the output of the pass and the hoist's order (about 70 items). The reuse
+  rate by frames is the same by nature (the same frames change); the work reused is what moved: nearly every frame with a change is now
+  a resumed plan, in which the passes redo from the changed item, which is the last group of the 71 in the cookbook.
+
+### 4.164 An absolutely positioned count is laid out alone, whatever its width (December 2026) *(board task 563, subtask of 172)*
+
+Task 563: a one-number change in the inventory bar lays out the whole bar.
+
+Cause. `.inventory-count` is `position: absolute; right: 0; bottom: -1px` with the left and the width auto. In an incremental layout the region
+root of a change is climbed to from the owner of the dirty node (the span), and an absolutely positioned box may be a region on its own
+(`positioned_stands_alone()`). It was refused for `left: auto` with a width from the content, because the used width is limited by the
+room right of the static position (`avail = cb_w - static_x - right`), and by then `border_rect.position` holds the final place, not the static
+one (the layout ends with `move_box()`, which also moves a flex or grid container's `static_area`). So the climb went on to `.inventory-bar`
+(a fixed-size grid), which was laid out in full: 24 items, two flex rows, the grid, with the display list of everything the damage marks.
+Unit case: layout 56 us, display list 42 us. In Tuckr, whenever the count's text changes width (patch_text() only takes a text as wide as the
+last), layout 300-500 us and display list 250-350 us.
+
+Fix. `layout_one_positioned()` records the static position and the containing block's padding box position it read (`Box::abspos_static`,
+`abspos_static_cb`), and the layout of such a box alone (`layout_incremental()` step 4) passes `p_from_recorded_static`, so it is placed from
+there, moved with its containing block. A box a flex or grid container gave a `static_area` is still not a region of its own (its area moves
+with it). A region root with auto margins (`.inventory-bar { margin: 11px auto 0 }`) also lost them in `layout_box()` (`resolve_edges()` takes
+auto for 0) when it was laid out alone: the region path keeps the margins the flow gave it.
+
+Numbers (CHI, loaded, the unit case `[NewView][.] one count changes in an inventory bar`, interleaved, update = style + layout + display list + paint):
+before 252-271 us (style 0, layout 70-77, display list 92-98, paint 26-27), after 24-31 us (layout 5-6, display list 2-3, paint 12-14). On an
+unloaded run it was 155 us before and 20 us after. In a scratch copy of Tuckr (400 counts changing, `bar.update_now()`, headless): mean update
+436 us before, 88 us after (layout 183 to 42, display list 182 to 16, paint 67 to 26); the width-changing updates 410-2220 us before, 60-150 us after; blocks laid out
+over the run 19562 before, 410 after.
+
+Tests. `[HtmlUI][Perf][Incremental] a count in the corner of a slot is laid out alone, whatever width its text takes` (parity with a full layout
+after text edits and own-style edits, the grid's margin auto after a re-layout, and `positioned_regions` counts that every text edit was a
+region of its own). It fails without the `positioned_stands_alone()` change (0 of 12 edits laid out alone) and without the margin restore
+(`box 3: edges differ`).
+
+Found on the way. In the Tuckr probe (headless) the inventory bar view builds a display list and replays it every frame while ghosts are flying (it stops when the last has landed) (no
+restyle, no layout, display list 20-90 us and paint 30-100 us a frame): something keeps it paint-dirty. Not the count; its own board task.
+
+### 4.165 The rule index of a page's sheets is shared between views (December 2026) *(board task 564, subtask of 172)*
+
+Task 564. Before, every `HtmlView` registered the rules of its linked sheets into its own rule index each time its index was built, and (on top of the shared UA index from 556) copied the UA sharing leaves and invalidation sets into its own tables: on Tuckr's flying ghost `rebuild_index` was 3.8 % of making and first-framing a view (`register_sheet` 1.8 %, `adopt_ua_index` 1.9 %).
+
+Now `StyleEngine::Impl::SharedIndex` (style/style_engine_impl.h, style_engine.cpp) holds what a build left behind for a set of sheets, and every view that links the same sheets reads it:
+- The key is the list of entries (sheet data pointer, revision, source path, origin) plus quirks mode, `ua_enabled` and the shared UA index. A sheet that is parsed again gets a new revision from `sheet_revision_counter`, so it never matches the old index. `StyleEngine::forget_sheet_expansions()` (called from `~CssStyleSheet`) drops every cached index that names the sheet, and a lookup drops entries whose sheet moved to another revision. A view holds its index by reference count, so an index the cache let go of stays alive for the views still reading it; `release_shared_sheets()` empties the cache before the UA indexes go.
+- What the view reads is the `IndexTables` (author `RuleIndex`, sharing leaves, invalidation sets, state sets, `:has()` entries). They live in `Impl::ix` while a view builds them and are read through `Impl::tix()` afterwards: `tix()` is the shared tables when the view has a `shared_index`, its own otherwise. Build-time code writes `ix.`, run-time code reads `tix().`. A new reader of one of these tables must use `tix()`: reading `ix` of a view that shares gives an empty table and no error.
+- The small things registering leaves in the view's own members (flags, `next_seq`, keyframes, `@position-try`, font faces, `@property` registrations) are copied from the shared index (`adopt_cached_index()`); `script_registered` is merged after, per view.
+- Only a set of sheets whose index depends on nothing of the view is published (`publish_index()`, `author_index_cacheable()`): every entry is a file sheet (path, revision), not in a layer, with no `@import` condition; no `@media`, `@layer`, `@scope`, `@container`, `@counter-style` or view transition rule; no viewport read beyond value checks. Anything else registers its own sheets as before. A page with a `<style>` element, `add_stylesheet_string()`, or a sheet generated per view (the theme-variable sheet and style-variable overrides sheet `_sync_theme_variables()` adds, which have no path) is therefore not shared: see the open point below.
+- Tests: `[SharedSheets]` (shared views read one index, a changed sheet is not served stale, a dead sheet leaves the cache, a style from the shared index equals one from the view's own after a list of edits) and `[NewView]` "a second view of the page reads the index of the first". `StyleEngine::set_author_index_shared_for_test(false)` makes a view register its own sheets. The old `[SharedSheets]` expansion test sets it, since a second view that takes the whole index expands nothing.
+- Measured (cost of making a view, 10 interleaved runs each on a busy CHI, made+added plus first frame): median 568 us before, 533 us after (-6 %), min 551 to 514. In the profile `rebuild_index` is below 0.5 % and `StyleEngine::update` fell from 36.2 % to 33.6 % of the samples.
+
+Open: the rest of the style cost of a new ghost is `compute_style` (14 %) and `collect_matches` (6 %), per element. A second view of the same page recomputes styles that its sibling view just computed. Sharing computed styles across views that read one `SharedIndex` (key: index identity, the element's fingerprint, the parent style) is the next step; the shared index is the precondition.
+
+### 4.166 WebGL 2 start-up: shader compiles begun at init, read at first bind (December 2026) *(board task 565, from 557)*
+
+Task 565 (from 557's measurement): on WebGL 2 `rendering_server->init()` bound the copy, feed, post and scene shaders only to make their versions
+compile. `ShaderGLES3::_initialize_version()` began every variant and then read the status of every one (`getShaderParameter` x2 and
+`getProgramParameter` per program), so the main thread sat in the first read until the browser had compiled the class: 38 shader and 38 program reads,
+about 50 ms (47 to 56) before `Bench._ready`, and nothing else could run in the stretch.
+
+What changed (web builds only, `WEB_ENABLED`; every other platform keeps the old begin-then-read path):
+- `_initialize_version()` begins every variant of a version and inserts the programs with `Specialization::pending = true`. Nothing is read.
+- `_version_bind_shader()` (and `_version_get_uniform()` / `_version_get_uniform_shadowed()`, so a uniform lookup before the first bind is safe) call
+  `_compile_finish()` on a pending program: the status read, the error log and the uniform locations, once, at the first bind. A program that failed
+  gives the same console error as before at its first use and `bind` returns false (`WARN_PRINT_ONCE`), so every consumer of `variants[]` sees a linked
+  program or an error. Nothing outside `shader_gles3.{h,cpp}` and `shader_warmup_gles3.cpp` reads `variants[]`; the warm-up only inserts finished programs.
+- `ShaderGLES3::version_initialize(rid, variant, spec)` replaces the four start-up binds (copy, feed, post, scene `MODE_COLOR`): on the web it
+  begins the compiles, elsewhere it is the same `version_bind_shader()` as before. `version_begin_compile(rid)` (web only, a no-op elsewhere) is used
+  for the canvas shader's default version, which every 2D game draws with, so the browser compiles it during boot too.
+- `KHR_parallel_shader_compile` (`COMPLETION_STATUS_KHR`) is not needed for this: beginning all variants before reading any is what lets the browser
+  compile in parallel, and a program that is bound has to be waited for anyway. It stays what the warm-up (task 382) uses it for.
+
+Measured (Tuckr menu, baked export, no-threads release template built from this tree, WebGL 2, real-GPU Chrome under xvfb-run, interleaved rounds, the
+PC at a load of 10 to 50 from other workers so the ranges are wide: medians, (min-max)), `webgpu_tests/html_web_first_update/webrun.mjs` + `summarize.py`:
+| 20 rounds, final template | before | after |
+|---|---|---|
+| status-read wait before `_ready` | 53 ms (50-112) | 0 |
+| status-read wait in all (first 150 frames) | 70 ms (64-153) | 18 ms (16-35) |
+| engine start-up (first long frame to `_ready`) | 586 ms (545-1021) | 521 ms (473-758) |
+| page start to `_ready` | 1441 ms (1340-3202) | 1349 ms (1231-1587) |
+| first 12 frames after `_ready`, summed cost | 97 ms | 98 ms |
+Earlier batches of the same two builds: engine start-up 530 to 469 (24 rounds), 697 to 628 (30 rounds, PC at load 50), 1124 to 1034 (8 rounds); `_ready`
+1302 to 1259 (24 rounds), 1610 to 1541 (30 rounds). The gain is the main-thread wait: 50 to 65 ms of the engine's start-up, 4 to 11 percent.
+Time to the first frame (the loader's first `requestAnimationFrame`) and the first 12 frames after `_ready` do not move: the 18 ms of reads that are
+left are the programs the first frames bind (about 8, 1.5 to 6 ms each) and they were never part of the boot stall. The GPU process still compiles the
+same programs, the main thread just no longer sits idle waiting for the ones the page never binds (post, glow, copy variants: 30 of 38 reads gone).
+
+Tried and dropped: reading only `LINK_STATUS` when it succeeds (skipping the two `COMPILE_STATUS` reads): reads in all 16 ms against 17 ms, no gain, the
+cost is waiting for the compile, not the number of round trips. Beginning the canvas default version at init (after2 against after): 17 against 21 ms of
+reads, init 480 against 489, inside the noise; kept because it is free and a 2D game binds it in its first frame.
+
+Native: `drivers/gles3` objects of the linuxbsd editor compile with no new warnings; the native path is unchanged code (`pending` is never set), the
+editor itself was not linked or run in this task.
+
+Tests: `webgpu_tests/gl_perf/parity.sh <base template> <this template> <dir> <editor>` (WebGL 2 pixel parity of a template change): parity, ramp_draws, ramp_lit,
+ramp_fill all 0 differing pixels; Tuckr's menu screenshot identical. New: `webgpu_tests/gl_perf/deferred_compile.sh <webgl template> <dir> [editor] --max-boot-reads 10` exports `gl_perf/deferred_compile/` (a default canvas rect,
+two canvas shaders, a spatial shader on a quad, and one canvas shader the page's init script corrupts at the GL level through `shaderSource`), loads it in
+real-GPU Chrome and checks the five pixels, that the corrupted shader's error reached the console at its first draw and left a hole, no page errors, and
+the status reads before the main scene's `_ready`. Can fail, shown both ways: the base template gives 76 reads (60 ms) before `_ready` and fails the
+`--max-boot-reads 10` line; a template with the first-bind read removed (`if (false && spec && spec->pending)`) draws nothing and reports no error, and fails
+six lines. This tree's template: all ok, 0 reads before `_ready`.
+
+### 4.167 Pixel fixture filter_shift: a named font, not a generic family (December 2026) *(board task 561, subtask of 172)*
+
+Task 561: pixel fixture `filter_shift` was 1.121% off Chrome against the 1% default (mean 0.73, worst channel 221). It was never in
+tolerance: task 528 added it (d497a7d181f) to count render passes in `filter_group_run`, with no tolerance file, and nobody ran the pixel
+harness on it. Neither Chrome (159.0.8154.112 now) nor the painter moved: the Chrome shots are made fresh on every run (`results/` is
+git-ignored, no committed reference), and the same number came out on an editor built at 4a388120b7a.
+
+Cause: the fixture's counts used `font:bold 13px sans-serif`. Chrome maps the generic family to Arimo Bold (fontconfig) and HtmlView draws
+its own default, so the digits differ in shape (the "1" has a foot in HtmlView and none in Chrome), and the 2 px outline of the text
+drop-shadow multiplies every glyph pixel into about 12 off pixels. A crop of the first count shows it. It was not a position error: a plain
+and a filtered text of the same font put the bottoms of the glyphs on the same row (tested with two scratch fixtures, 0.10% and 0.15% off).
+
+Fix (fixture and tolerance only, no engine change): the counts use Inter Bold from `fonts/` through an `@font-face` (as
+`button_text_centred` does), which took the fixture to 0.918%, and `tolerances/filter_shift.json` carries the harness's `blur` of 0.8 px
+for glyph edges (0.569% off, mean 0.43; limits 0.7% and 0.6). What is left is the rotated heart (Chrome smooths a rotated
+`image-rendering:pixelated` image's edge, HtmlView keeps it sharp) and the glyph edges. The test can fail: Chrome's picture with its top row
+of icons moved 2 px gives 3.7% off, the whole picture moved 1 px gives 11.1%.
+
+### 4.168 HtmlView's first web update: a warm-up in idle time, measured and dropped (December 2026) *(board task 557, from 535)*
+
+**Dropped by the user's choice (2026-12-22): the code was not merged; branch `w557` (93b6b3082bd) keeps it. The findings and the measuring tools (`webgpu_tests/html_web_first_update/compile_kb.py`, `profrun.mjs`'s BOOTED line) are kept. The boot-stall half became task 565 (§4.166).**
+
+Task 557: hiding the lazy WebAssembly compile of html_ui's first update. Measured on CHI (real 4080 in Chrome 159 under Xvfb, load average 13 to 20, so
+timings have wide spreads; the byte counts do not), Tuckr's menu, WebGL 2 and WebGPU, baked, no-threads LTO templates from this tree.
+
+What the first update compiles: `--trace-wasm-compilation-times` (the `Compiled function` lines, `bodysize` summed, `webgpu_tests/html_web_first_update/`)
+gives 1.2 to 1.4 MB of function bodies in the one frame that runs the first HtmlView update (1.7 MB in the window after `Bench._ready`),
+56 to 70 ms of frame on WebGL, 62 to 84 ms on WebGPU.
+
+What the idea needs: a stretch where the main thread waits and html_ui can run. There is none that costs nothing:
+- The 56 ms boot stall on WebGL (`getShaderParameter` on the programs of `_initialize_version()`: 6.8, 1.5, 3, 0.8, 0.6, 25.9, 1.7 ... ms) is inside
+  `rendering_server->init()`, which is before `initialize_modules(SCENE)` (main.cpp: RS init 3733, scene modules 3958). `HtmlView`, `FontFile` and the
+  primary text server do not exist yet, so html_ui code cannot run there. After the scene is up, the only blocking waits before the game's first update are
+  the small ones at the first draw of a program (5 to 11 ms), and the engine's start-up frames run back to back (no gap).
+- WebGPU has no blocking wait at boot at all (shader modules and pipelines are lazy and asynchronous). It has gaps between the frames after `_ready`
+  (25 to 70 ms), which an idle callback can use.
+- An idle callback that fires between the engine's own start-up frames delays the first picture: with the warm-up queued at module start the time to
+  `Bench._ready` rose by 214 ms on WebGL (1323 to 1537 ms, median of five) for 12 ms off the first 12 frames.
+
+What was built (opt-in, `html_ui/web/warm_up` default Never): `core/os/idle_work.{h,cpp}` (a queue of tasks that do one small step per call),
+`ShaderGLES3::_run_idle_work_while_compiling()` (runs steps between `_compile_begin()` and the first read, while `COMPLETION_STATUS_KHR` says some
+program is still compiling; renders nothing), `godot_js_os_idle_request()` (a `requestIdleCallback()`, started from the third frame), and
+`modules/html_ui/view/html_view_warmup.cpp` (three pages: text, flex and boxes, grid, table and float; each run by a detached `HtmlView` that does not
+draw (`set_prewarm_only()`), then one that draws, between frames only). The export plugin writes `res://.godot/html_ui_warm_up` when the project uses
+the module (setting 0, Automatic).
+
+Result (setting Always, three traces each): the one frame that runs the first update compiles 0.3 to 0.56 MB instead of 1.2 to 1.4 MB and takes
+22 to 31 ms instead of 56 to 70 ms (WebGL) and 62 to 84 ms (WebGPU). But the warm-up is more work than the compile it saves: the pages cost about
+90 ms when run before anything else (a GDScript `HtmlView` made and updated in `_ready`: 92 ms, the first update after it 23 ms), 45 ms of it the
+pages' own style, layout and text work. Eight interleaved rounds, first 12 frames after `_ready` (median, range): WebGL base 140 (104 to 311), warm-up
+at start 99 (56 to 303), warm-up from the third frame 111 (93 to 195); WebGPU base 117 (93 to 202), at start 105 (71 to 214), from the third frame 108
+(94 to 292). The time to `_ready` (median): WebGL 2007, 1764, 1499 ms (ranges up to 7 s on the loaded PC), WebGPU 1617, 1682, 1649 ms. In short: no
+clear win on the first twelve frames, and a loss where the warm-up lands before the first picture. It stays off.
+
+What would work (not built): move the compile off the main thread. V8's compiled code for a module is shared across isolates (a `WebAssembly.Module`
+posted to a Worker: a function the worker's instance compiled by calling it is not compiled again on the main thread; checked with
+`--trace-wasm-compilation-times`, the same NativeModule address, one compile line) so a Worker that instantiates the engine's module and runs
+a headless html_ui warm-up while the pck downloads would remove the compile from the main thread for nothing. The cost is a headless engine boot
+in a Worker (the web display server and the JS libraries assume a window), a few hundred ms of CPU on another core. Compilation hints
+(`compilationHints` custom section, eager strategy) are not honoured by Chrome 159 without `--experimental-wasm-compilation-hints` and
+`--no-wasm-lazy-compilation`, which a page cannot set (checked: with the flags every function compiles at start; without, none is eager).
+A deferred first read of the boot shaders (begin at `rendering_server->init()`, read at first bind) would take the 47 ms of boot stalls off the time to
+`_ready` on WebGL (they overlap the engine's own CPU work), and is where a warm-up that must run before the first frame would be paid for.
+
+### 4.169 Shared rule index with per-view theme sheets: not needed by Tuckr, measured (December 2026) *(board task 570, after 564)*
+
+Task 570 asked whether Tuckr's real pages hit the not-shared path of 564 (a view with a per-view sheet that has no path: the theme-variable sheet and the style-variable overrides of `HtmlView::_sync_theme_variables()`), and whether computed styles can be shared across views that read one `SharedIndex`.
+
+**Counted** (a scratch copy of the game, the bench driver through menu, café, book, flying food and walkers, a temporary stderr line at the end of `rebuild_index()`, since removed): 74 index builds, **74 ended on a shared index, 0 on a private one**. Eight sets of sheets were built once, 65 views took one: ghost 51 (`theme.css` + `ghost.css`), exclamation 15, speech bubble 4 (one with `training.css` on top), and one each for menu, cookbook, cookbook button, inventory bar, money counter. Tuckr spells out no `--theme-*` name and sets no Theme style variable, so `_sync_theme_variables()` makes no sheet for it (the sheets exist only when `defaults`/`overrides` or the `--theme-` source is non-empty). `[NewView]` "a second view of the page reads the index of the first" already holds that for a page with `var(--palette-N)`.
+
+So nothing is gained for Tuckr by indexing the file sheets once and putting the per-view sheets on top, and that was not built. For a game that does use `--theme-*` or Theme style variables the most it would win is 564's own figure: `rebuild_index` plus `adopt_ua_index` 3.8 % of making and first-framing a ghost (about 25 us of about 650). What it would need: the view's own `ix` kept as a second `IndexTables` read after `tix()` by every reader (collect_matches already reads the UA index and the author index; the invalidation sets, sharing leaves, state sets and `:has()` entries would need a union), and the theme-variable sheet is a UA-origin sheet ordered first, the overrides an author sheet ordered last, so `seq` numbers shift. Not worth it until a real page needs it.
+
+**Cross-view computed styles, not built.** Profile of "cost of making a view during play" (CHI, unstripped relink, 3974 samples): `make_ghost` 60.5 %, `StyleEngine::update` 34.5 %, `compute_style` 14.5 %, `collect_matches` 6.6 % (together 21 % of the whole, about 90 to 140 us of about 650 us made+added+first frame; the test reads 447 us made+added (422 to 556) and 203 us first frame, 5 runs). That 21 % is the ceiling. Why it will not reach it:
+- A ghost has about nine elements (`html`, `head`, `meta`, `title`, two `link`, `body`, the `.ghost` div, one `img` or `span`). The one that matters, `.ghost`, has an `animation`: it is not `adoptable()` and it cannot take a donor's slot, and the `img` and `span` carry `filter: var(--food-stroke)`.
+- The donors live in the per-view `StylePool` (slots, `epoch`, the per-view `next_style_class` that `share_key` and `element_key` are built from). A cross-view donor would be a copy of a `ComputedStyle` under a global class id and a lock (views are made on any thread that makes nodes), and a copy of a large style is the same order as `compute_style` of a plain element.
+- The key would need the index identity, the element fingerprint, the parent class (global), the root font size, the viewport and the font scale; any `@container`/`cq` unit, `lang`, inline style or animation turns it off, as within a view.
+It needs a prototype to know if it is positive at all; it is a board task, not something to do blind.
+
+### 4.170 A leading brightness(0) on a filtered <img> draws as a black silhouette, no canvas group (December 2026) *(board task 567, after 548)*
+
+**567: a leading `brightness(0)` on a filtered `<img>` draws as a black silhouette, no canvas group (HTML UI).** Tuckr's cookbook draws its
+locked ingredients with `filter: brightness(0) var(--food-stroke)`, a black silhouette with the four outline drop-shadows. After 548 (an
+`<img>`) and 560 (text) those 14 icons were the last canvas groups on the cookbook. `plan_img_shadows()` now accepts a leading
+`brightness(0)`, exactly 0, on an `<img>` (not text), and tells the caller (`r_black`) that the picture is itself a silhouette: the layers
+are planned from the shadows after it as before (shadow k is the previous picture moved, in its own colour), and `emit_fitted_image()` draws the
+picture last as a black silhouette (`img_shadow_black`, `PaintOp::silhouette` with colour (0,0,0,1)) instead of as itself. A brightness that
+is not exactly 0, not first (it would blacken the shadows too), another colour function, a blur, or more than four shadows after the
+brightness keeps the group. `brightness(0)` alone is one black silhouette.
+
+Counts (scratch copy of Tuckr, native Vulkan under Xvfb, a build with the draw list counter of task 533): the cookbook went from 14 canvas
+groups in 1 run and 2 draw lists to none and 1; the café has none of these and stays at 0 groups and 1 draw list. GPU time: the first table
+was timed by hand on CHI's RTX 4080 SUPER (200x120 window, stretch mode viewport, 3 rounds interleaved, load 13 to 38 from other workers), so
+treat it as indicative only; the proper A/B is bq job 16 on the GTX 1080 (variants: all groups, 548 only, before, after; metrics
+`book_gpu_us` and `cafe_gpu_us`), still queued when this was written: `bq wait 16` has its lines.
+
+| | cafe before | cafe after | cookbook before | cookbook after |
+|---|---|---|---|---|
+| canvas groups | 0 | 0 | 14 | 0 |
+| canvas group runs | 0 | 0 | 1 | 0 |
+| draw lists | 1 | 1 | 2 | 1 |
+| render draw calls | 57 | 57 | 151 | 146 |
+| GPU us (median) | 45.5 | 45.4 | 71.1 | 54.1 |
+| render CPU us (median) | 64 | 54 | 116 | 107 |
+
+The cookbook's GPU time is down by a quarter, the cafe has no brightness(0) and does not move.
+
+Tests: `[HtmlUI][ImgShadow]` (a leading brightness(0) is 16 silhouettes, the picture last in opaque black, alone 1, with one shadow 2; six new
+filters that keep the group), `tests/img_shadow_run` (new fixture `img_shadow_black`, 12 icons, groups 1 against 12 and each icon within the
+bounds of the group path; `img_shadow_keep` has four more cells for the brightnesses that keep the group), the pixel harness against Chrome
+(`tolerances/img_shadow_black.json`: 0.13 per cent of pixels off, mean 0.16). Proof the checks can fail: `FORCE=1` and `MUTATE=1` fail; the picture
+left unblackened fails all the black icons by 214 levels (and the unit test); a brightness limit of `< 0.5` instead of `== 0` fails the keep check
+(and the unit test); a tolerance of 0.05 per cent fails the pixel check.
+
+### 4.171 The development process and the build queue (December 2026) *(board tasks 547, 550, 555)*
+
+the process (board doc `dev-loop-process`) is in force since 2026-12-22. Timing runs go through the build queue `bq` (`/mnt/109313D2109313D2/applications/build-queue`, source `/mnt/109313D2109313D2/projects/build-queue`), on CHI and the media server. `baseline publish` now files binaries under the commit the editor was built from, not HEAD. Traps 163 to 165.
+
+### 4.172 Water: refraction no longer shifts flat water (December 2026) *(board task 566)*
+
+Task 566, WaterSurface3D refraction. `modules/water/water_shaders.cpp` set the refracted UV with `suv + nv.xy * ...`, where
+`nv` is the view space normal. For flat water `nv` is not zero: it is the view space image of world up, (0, 1) with a level
+camera and tilting further as the camera pitches. So the whole refracted picture shifted, and near the bottom of the screen
+it read past the screen edge (a stretched band). Measured on a random-texture seabed, `refraction_strength` 0 against 0.2,
+mean difference per channel: flat water, unfixed shader 0.085 (low camera, pitch -12), 0.021 (high, -50), 0.040 (level);
+fixed 0.00000 in all three. The offset is now `(nv.xy - nv_flat.xy)` with `nv_flat` the view space normal of undisturbed
+water, times a `smoothstep(0, 0.12, distance to the nearest screen edge)` fade, and the result is clamped to
+[0.001, 0.999]. Waves keep their bend (native Vulkan: mean difference 0.052, 0.123, 0.025 for low, high, level).
+The refraction under the surface (seen from below) is a different branch and was not touched.
+
+Test: `webgpu_tests/water_refraction/run.sh` (native Vulkan Forward+ in a window, under xvfb-run, about a minute; CATALOGUE.md
+has it). It fails on the unfixed shader (all three flat cases, run with the main tree's old editor binary), passes on the new
+one. `web.sh <template.zip>` is the same scene in a web export on the real GPU in headed Chrome (the module is in the web
+template: `can_build` needs only `rendering_device`). Web, real RTX card, headed Chrome under Xvfb, template built from this tree:
+6 of 6 pass (flat water mean difference at most 0.00001). With the main tree's older template, flat_high and flat_level fail
+(0.0065 and 0.0227). Open: this scene's waves bend the seabed about ten times less on the web than natively (mean 0.0043
+against 0.052 for the low camera, same sea, same wave_time, `is_simulation_active()` true), so the web floor for the waves
+check is 0.001, not 0.01. Not looked into; it may be a native/web difference in the water shader inputs worth its own task.
+Trap: `OS.has_environment()` is true for every name in a web export (and `get_environment` is empty), so a test that reads
+tuning from the environment must test `get_environment(...) != ""` instead.
+
+No converter_smoke or bake_key run: the water shader is a module ShaderMaterial compiled at run time, not an engine variant
+of the shader bake, so nothing in the SPIR-V to WGSL pipeline or the toolchain file list changed.
+
+Docs: class XML `refraction_strength` and the docs site (`water.rst`, `class_watersurface3d.rst`, one local commit in
+../godotwebgpu-docs, not pushed). The generated class page still wants `./godot-webgpu-site.sh all` once this class XML is
+merged. The wiki has nothing on refraction.
+
+*Closed by §4.175 (task 574):* the weak web waves were a web driver sampler bug (NEAREST + repeat textures clamped), not the water; the web waves floor is back to 0.01.
+
+### 4.173 Cross-view computed styles: measured, not built (December 2026) *(board task 572, after 570; follow-up 575)*
+
+**572: share computed styles across views that read one `SharedIndex`: measured, a no-go (HTML UI).** 570 left a ceiling of 21 % of making
+a view (profile) and said a prototype was needed to know if it is positive. This is the measurement; nothing in `style/` was changed.
+
+**How.** A temporary probe (not committed; the patch is `webgpu_tests/html_style_probe/probe572.patch`, 240 lines in
+`StyleEngine::update()`'s restyle loop and `html_view.cpp`) timed every element's whole style step by tag (fingerprint, `collect_matches`,
+`compute_style`, pool, diff, animation set-up) and kept a process-wide table keyed like the proposal: shared index identity, element
+fingerprint, parent style (a global class id mapped from the per-view class), root font size, parent font keyword and the `lang`
+attribute. A hit is an element whose key an earlier *view* produced. A second mode (`PROBE_HACK=1`, unsafe on purpose) really took a copy
+of the first view's `ComputedStyle` on a hit and skipped `collect_matches` and `compute_style`, to see what the whole step gains. CHI,
+optimized editor (`target=editor tests=yes`, e8ded010f4a), machine loaded (load 7 to 20), so the whole-view times move by 10 to 15 % between
+runs; the probe's own per-view figures are steadier.
+
+**The ghost of the hidden test "cost of making a view during play"** (300 views, 8 alive): made+added 355 us and first frame 165 us when
+quiet (400 to 460 and 185 on a loaded PC), so about 520 to 600 us a view. The style step of one view is **184 us**, because every ghost is
+styled **twice from scratch** (see the finding below). Per view, both passes together:
+
+| element | step | of which `collect_matches` + `compute_style` | can another view's copy replace it |
+|---|---|---|---|
+| `html` | 2 x 31 us | 2 x 19.7 us (42 palette variables, 16 us of it) | only with a root key (it has `lang`, so the in-view rules never share it) |
+| `head`, `body` | 2 x 7 and 2 x 8.7 us | 2 x 3.5 and 2 x 3.4 us | yes |
+| `.ghost` div | 2 x 30 us | 2 x 7.3 us | no: it animates, it takes no donor |
+| `img` or `span` | 2 x 11 us | 2 x 6.1 us | yes |
+| total | 184 us | 84 us | |
+
+So the most that skipping `collect_matches` + `compute_style` can give is 84 us (14 % of a view), and 15 of it is the animating `.ghost`.
+What is left is 26 us for `head`, `body` and the picture (4.6 % of a view) without the root, and 39 us for `html` (6.9 %). Against that: a
+`ComputedStyle` is **6160 bytes**, a copy plus free of one measured 340 to 380 ns hot (a sixth of `head`'s compute, 2.2 us), and a view
+would pay about eight lookups and copies, 4 to 6 us. The net without the root is about **20 us, 3.5 % of a view: under the 5 % line**.
+
+The unsafe hack agrees: the probe's style step per view went 185 us to 127 to 153 us with the root (-32 to -58 us, about 5 to 10 % of the
+view) and to 155 to 181 us without it (-4 to -30 us, noisy).
+
+**Real Tuckr** (a scratch copy of the game under Xvfb with the benchmark driver, 119 views): `html`, `head`, `body` and the first `div` of
+a view hit 97 to 99 % across views, and an `img` or `span` 42 to 57 %, but the 90 `div`s, 115 `span`s and 108 `img`s a view has on average
+(the cookbook and inventory are big) already take a donor inside the view 99 % of the time and cost 0.1 us of cascade each, so for them there is
+nothing to gain. What is left is again `head` and `body` (about 10 us a view) and the root: `html` costs 72 us a restyle there (18 us
+`collect_matches`, 27 us `compute_style`, 27 us the rest), 45 us of cascade and compute a view, about 7 % of a 650 us ghost.
+
+**Why it is a no-go.**
+- Everything that can be shared safely, with the key the proposal names, is `head`, `body` and the picture: 3.5 % of a ghost net.
+- The part with size is the root (7 %), and its key needs more than the proposal: the environment (text scale, `prefers-color-scheme`,
+  viewport size and `@media` results, forced colors, env variables), `lang`, `dir`, the document's quirks mode. A missing input there is a
+  wrong style in another view, not a slower one.
+- A copy per view loses what a donor of the pool gives inside a view: an adopted slot shares one `ComputedStyle` between elements with no copy,
+  no `css_diff_styles` and no write. The hack made the 93 `div`s of a big view cost 14 us each instead of 1.8 us. A real version has to put
+  the global donor into the view's `StylePool` as an adoptable donor (a global class id for `share_key` and `element_key`, an immutable
+  refcounted style the pool does not own, a lock): that is the cost 570 named, and it only buys the 3.5 %.
+- The animating `.ghost` element, the one that matters most per ghost, cannot take part (30 us of the 31 us it costs stays).
+
+Not built. If the root is ever worth it, the way is a cache for the root element alone, per `SharedIndex`, keyed by the environment
+(`MediaEnvironment`, text scale, preferences), the `lang` and the fingerprint, holding the root's `ComputedStyle` and its resolved
+custom-property map (one `CustomPropertyMap` the views share by reference, the 42-variable resolve being 16 of the 20 us). It is 4 to 7 % of
+a ghost, and it is a separate task.
+
+**Finding that is bigger than this idea: a ghost is styled twice from scratch (board task, under 172).** `PROBE_BT` showed it: the first
+call (the minimum size `set_size()` asks for, task 534's `_measure_min_size_only()`: sheets, fonts, style) runs a full style pass at a viewport
+of 0 x 0 with 24 DOM nodes; then the first frame sees the viewport change to 100 x 45, and because `ghost.css` has `height: 100vh` the engine is
+`viewport_dependent`, so `set_environment()` returns true and the whole tree is restyled again from scratch (`style_full`, every slot unstyled,
+the donors gone with the epoch). Per ghost that second pass is about 92 us of the 184 us style step, 15 % of a view. Only `.ghost`
+(`height: 100vh`) read the viewport; `html`, `head`, `body` and the picture did not. Either restyle only the elements whose style read the
+viewport on a size change (needs a per-element flag set where `css_viewport_read_count()` moves), or give the view its size before the first
+style pass. The first needs the same care as every restyle shortcut: the element's children inherit what it computed.
+
+**To reproduce.** `git apply webgpu_tests/html_style_probe/probe572.patch` on e8ded010f4a, build the editor, then
+`XDG_CONFIG_HOME=<tmp> XDG_DATA_HOME=<tmp> XDG_CACHE_HOME=<tmp> editor --headless --test --test-case="*cost of making a view*"`: the last
+stderr lines are `PROBE572 ...` (set `PROBE_HACK=1` for the copy mode, `PROBE_NOROOT=1` to leave `html` out, `PROBE_BT=1` for the update and
+environment trace). For Tuckr, the same binary on a scratch copy of the game with the benchmark driver under `xvfb-run`.
+
+### 4.174 A transform or opacity change on a plain layer chunk is patched in place (inventory bar bounces) (December 2026) *(board task 568; follow-ups 576, 577)*
+
+Task 568: the inventory bar of Tuckr ran a display list and a paint on nearly every frame while ghosts flew. Nothing in the bar was
+stuck dirty. Each ghost's landing calls `item.query_selector(".inventory-icon").play_effect("bounce")`, a Web animation of the icon's
+transform that runs about a second, so the bar has an animating element for about a second after each landing (three rounds of
+eight ghosts: 24 bounces, up to eight at once). The ghost views themselves do not touch the bar. After the last bounce the bar is
+idle (0 updates with a display list in 90 frames). Found by marking: a backtrace on `Dom::mark_dirty(DIRTY_PAINT)` named
+`StyleEngine::animate` -> `anim_update_element` (a script animation on an `img`), not the images, the env or the pointer.
+
+What was wasted: a transform-only change of an element whose chunk is a plain layer plus its own clip (an `img` with `border-radius`, a
+rounded box with `overflow: hidden`, anything whose own ops are `PUSH_LAYER ... PUSH_CLIP ... POP_CLIP ... POP_LAYER`) is not in a
+bucket, so `CanvasPainter::_try_replay_changed_chunks()` saw its own-ops hash change and gave up (`bid < 0` branch): the whole page's specs
+were built and reconciled again (about 100 us for the 53 canvas items of the bar) to set one canvas item transform.
+Fix: `ChunkLayer` (canvas_painter.h) binds the layer `Node` of such a chunk (Spec::layer_id, bound in `_bind_node()`), and
+`_patch_chunk_layer()` sets the new transform and opacity on it in place when the chunk differs from what was recorded only in
+`_layer_params()` (the own-ops hash is taken without them, `_hash_chunk_own_ops(c, false)`), and `_layer_keeps_pixels()` is unchanged (it
+decides whether what is below is drawn as plain rectangles). Plain layers only: filter, mask, material and viewport layers still
+replay. `Stats::layers_patched` counts them; `check_integrity()` checks a patched layer holds its chunk's parameters.
+What is left: the display list side still records the whole layer chunk every frame (about 28 us a frame on the bar for one or more
+bounces), because the builder emits the chunk again when its transform changes. A transform-only patch of op 0 in
+`try_incremental_build()` would remove it (display_list_builder.cpp: left alone, 567 is in it).
+The bar is not idle while an effect plays, and should not be: this is the cost of the effect, now ~12 us of paint instead of ~100 us per frame.
+
+Measured (headless editor, CHI loaded, per frame over the 360 frames of three rounds of eight ghosts, `probe_fly.gd`): paint 31.6 -> 11.3 us,
+display list 26.4 -> 29.6 us (noise), total 58.9 -> 41.9 us; worst frame 813 -> 325 us. One bounce alone, 60 frames: paint 5806 -> 720 us in total.
+Test: `[HtmlUI][Paint][ChunkPainter] an element whose transform or opacity alone changes is moved in place, with no page replay`.
+Also seen, not fixed: an idle bar updates every frame (update_serial changes on 359 of 360 frames with nothing to paint, layout timing 1 us);
+something keeps `update_queued` or `animating` set. Cost is only the binding flush and the stage checks.
+
+**Follow-ups (tasks 577, 576).** **Follow-ups of 568 (December 2026, board tasks 577 and 576).**
+
+*577: the display list no longer records a layer chunk again for a transform alone.* A node whose transform, or what it is worked out
+from, is the only change of a frame is marked `Node::paint_moved_only` (`Dom::mark_paint_moved()`; set by the animation tick in
+`anim_update_in_place()` and `anim_update_element()` and by the inline-style patch of `transform` in `StyleEngine::update()`). Any other
+paint write on the node in that frame clears it (`Dom::_set_dirty()`), and so does a diff that has a paint change that is not the transform's:
+`css_diff_styles()` takes an optional `r_paint_other`, because `STYLE_DIFF_PAINT | STYLE_DIFF_MOVED` alone does not say that, the MOVED bit
+being OR-ed with the PAINT of any other property in the same diff (found by the first version of the test: an outline written beside a transform
+came out as "moved only"). `try_incremental_build()` collects those nodes and, once everything that marks a chunk has run, sets the new
+matrix into op 0 of the node's chunk (`moved_chunk_patchable()`, `PaintCache::chunks_patched`) instead of recording the chunk. It does so only
+when: the box is a leaf; the chunk is one plain layer (op 0 `PUSH_LAYER`, opacity 1, no group, no filter, mask, viewport or material) whose other
+ops are box, image and clip ops; the chunk has no child chunk, outline, shader, stylebox, time or pointer use; the new matrix is a 2D affine
+that is not the identity (a layer that comes or goes is a record); the raster-scale bucket of the layer (`raster_factor_of(env.layer_transform *
+matrix)`, which svg and gradient pictures are drawn at) is the same; no ancestor chunk is `sensitive_to_desc_geometry`; and culling is off. The
+reasons are the places the builder reads the layer's matrix or the visible rectangle for an op inside it (text, svg raster, the filter shortcut, a
+path clip, shader-image tiles, content-visibility: auto); anything else is recorded as before and equals a fresh build.
+Test: `[HtmlUI][Paint][Chunks] a chunk whose transform alone changed is patched in place and equals a fresh build` (every step compared with
+a fresh view; inline writes, transitions, a colour or an object-position beside the transform, an svg scaled across its raster bucket).
+Mutants it kills: a wrong matrix written, the "any other write ends it" rule left out (a colour written in the frame of a transform tick), the
+raster-bucket check left out, the in-place animation path and the whole-style one counting a colour or an object-position beside the transform
+as a move. Two guards are covered by others and have no mutant of their own: a patched chunk that is also in `dirty_self` is skipped where the
+patches are applied as well as where they are chosen, and `opacity` beside a transform is caught by the `opacity != 1` check as well as by
+the inline path's own flag.
+
+*576: an idle view updated every frame because a script read a rectangle every frame.* Not a stuck `update_queued` or `animating`: both are
+false on every one of those frames (a temporary counter in `_update_once()`). `update_now()` is `_update(true)`, which skipped none of the
+stages' work, and `HtmlElement::get_bounding_rect()` and the other geometry and computed-style reads call it. Tuckr's `training.gdb`
+`_process()` calls `moveMarker()` -> `markerSpot()` -> `topOf()` -> `element.get_bounding_rect()` on an item of the inventory bar every frame
+while the tutorial runs, so the bar did a full forced pass on 359 of 360 frames (nothing to paint: layout 1 us, display list 0, paint 0).
+(Found with `ScriptServer::capture_script_backtraces()` printed from `_update_once()` when a forced update arrived with nothing pending.)
+Fix: `HtmlView::_is_settled()`: a forced update with nothing pending (the same conditions an unforced one has) and nothing only it would
+pick up (no picture in `image_waits`, no font loading, the update not suspended, no `anim_dirty`, the size the layout was made for, and at
+least one update done) returns early. A first version also asked for `!min_size_requested` and did nothing in the game, because a Control
+that has been asked for its minimum size keeps that flag for good: the second test, with `get_combined_minimum_size()` called, covers that.
+Tests: `[HtmlUI][View][Idle] a settled view runs no update, on its frames or when a script reads its layout` and `... that reports its
+content's minimum size ...`; both fail with `_is_settled()` returning false, and the second with `!min_size_requested` added.
+`html_view.cpp` is touched in two places for these tasks (`_scan_and_clear_dirty()` clears the new flag; `_is_settled()` and its use in
+`_update_once()`), plus the declaration in `html_view.h`.
+
+Measured (probe of 568 on Tuckr's scratch project, headless editor, 360 frames of three rounds of eight ghosts, `MODE=fly` for 577 and
+`MODE=idle` for 576). Local, rough, CHI loaded: updates of the idle bar in 360 frames 359 -> 1; process time of the idle game 335 -> 269 us a
+frame; display list of the flying bar 19.5 and 18.7 -> 17.6 us a frame. The queue's numbers are bq jobs 53 (577) and 55 (576); the lead
+puts their lines here unchanged.
+
+**Follow-ups of 577 and 576 (task 591).** **Follow-ups of 577 and 576 (December 2026, board task 591).**
+
+*577's patch fired in a unit test and never in the game.* Counted in the game with `get_update_stats().chunks_patched` (new key, the display
+list's `PaintCache::chunks_patched` of the last update): 0 while the inventory icons bounced. `paint_moved_only` was set (59 of 59 bounce
+frames of one icon were candidates); `moved_chunk_patchable()` refused each one at its first style check, `!st->filter.is_empty()`. Tuckr's
+`.inventory-icon` is an `<img>` with `filter: var(--food-stroke)`, four blur-free `drop-shadow()`s, which the builder draws as fifteen
+shifted silhouettes of the picture under the picture, in one plain layer, with no filter layer (task 548). The test's images had no filter.
+The chunk is `PUSH_LAYER, 15 x IMAGE(silhouette), IMAGE, [clip ops], POP_LAYER`, nothing the patch cannot move.
+Fix: an element with a `filter` is patchable when its chunk holds a silhouette image (proof that the filter came out as no layer) and the new
+matrix, with the chunk's `env.layer_transform`, is a pure translation (scale 1, no rotation or skew), which is the same test
+`plan_img_shadows()` makes: under a scale or a rotation the plan is a canvas group, and that is recorded as before. Any other filter has a
+filter op in its chunk and is refused by the op check as it was. Tuckr's bounce is `translate()` only (`CanvasItemMotion` "bounce").
+Test: `[HtmlUI][Paint][Chunks] an img with drop-shadows is patched in place while it only translates, and equals a fresh build` (the
+icons are loaded in the first update, `set_async_image_decode(false)`, or no silhouettes are made and the test patches nothing for a
+reason that has nothing to do with the patch; it asserts the 45 silhouettes first). Mutants killed: the old `filter` refusal back (fails the
+patched count: the bounces are recorded), the translation check left out (a rotated and a blurred icon differ from a fresh build).
+bq on the GTX 1080 (jobs 60, 61, probe `fly` and `idle` in a Tuckr scratch copy): display list 46.014 -> 13.186 us a frame (-71.4%), bar 71.481 -> 38.697 us
+(-45.6%), paint and process time unchanged; one forced update of the idle bar 1.3116 -> 0.06 us (-95.6%), idle updates in 360 frames 359 -> 0,
+bar 1.1306 -> 0 us.
+In the game (headless, local, one icon bouncing, 100 frames): `chunks_patched` 0 -> 57, display list time in the 59 updates 2082 -> 232 us.
+
+*576: the "worse" bar time is the probe, not the view.* `update_serial` counts updates that did work, and `get_update_timings()` keeps the
+timings of the last of them. The probe took the first sample of its window with `wserial = -1`, so it always counted one "update", and read
+the timings of the last real update before the window (layout 337, display list 186, paint 100 us: 623 here, 1350 us on the GTX 1080)
+as if it were in it. Before 576 every frame's forced update did run and zeroed the timings, so the stale numbers were never there to read.
+Nothing in the view got dearer: the process time did not move, and one forced `update_now()` of a settled view costs 0.69 us before and 0.03 us
+now (5000 calls, local). The probe now starts its window at the view's current `update_serial`: 0 updates in 360 frames, bar 0 us.
+No engine change for 576. Also `get_update_stats()` has `chunks_patched`.
+
+### 4.175 Web: NEAREST textures repeated nowhere (December 2026) *(board task 574)*
+
+Task 574, "waves refract about ten times less on the web". Not the water at all: the ocean textures (displacement and
+slope/foam, all four cascades, read back with `RenderingDevice.texture_get_data_async` on both) were bit for bit equal on
+native Vulkan and in a web export, and so were the CPU heights. The seabed of `webgpu_tests/water_refraction/` was
+the difference: a `StandardMaterial3D` with `texture_filter = NEAREST` (no mipmaps) and a 3.125 times uv scale, that is
+`SAMPLER_NEAREST_REPEAT`, **did not repeat on the web**. The first tile showed once and its edge pixels streaked across the
+rest (a screenshot of the web run shows horizontal stripes where native shows checks), so there was almost no seabed
+detail for the waves to bend: mean refraction difference 0.0043 / 0.026 / 0.0019 (low, high, level camera) against native
+0.052 / 0.123 / 0.025.
+
+Cause, `drivers/webgpu` `uniform_set_create`: the scene shaders read the cluster's shadow depth through
+`SAMPLER_NEAREST_REPEAT` (`shadow_clipmap_depth_texture`, `scene_forward_clustered.glsl`), so the converter's text scan marks
+that binding NonFiltering, and the driver swapped in `dummy_nonfiltering_sampler` unconditionally. The dummy is
+**clamp-to-edge**, so every NEAREST + repeat texture lost its repeat (the other eleven samplers are unaffected: none is shared
+with a depth read, or only through linear, which stays point-sampled as before). Fix:
+`RenderingDeviceDriverWebGPU::_nonfiltering_sampler_for()`: a sampler that is already non-filtering goes in as it is, a
+filtering one gets a nearest twin with its own address modes and LOD clamps (`sampler_infos`, made on first use, released
+with the sampler). Used at the three substitution sites (single sampler, sampler-with-texture, expanded binding arrays).
+
+Measured on the real GPU, headed Chrome, template from this tree: `water_refraction/web.sh` waves mean 0.054 / 0.133 /
+0.028 (native with the same shader: 0.052 / 0.123 / 0.025), and the web floor of the waves check is the native 0.01 now.
+New tier `webgpu_tests/sampler_repeat/` (`run.sh` native, `web.sh <template.zip>` web): a random 16x16 texture at uv scale 4
+on a full-screen quad for each of the four texture filters; a pixel and the one a tile away must match. Web with the old
+template: `nearest` fails (0.31 of probed pixels differ), the other three pass; with the new one all four pass (0.0000);
+native passes all four. `web.sh` of both tiers takes `IMG_DIR` as a relative path now (it used to land in the Playwright
+folder, which is why "IMG_DIR writes no files": the files were in `webgpu_tests/scene_smoketest/`).
+
+No converter_smoke or bake_key: the change is in the driver's bind group creation, not in the SPIR-V to WGSL pipeline or the
+toolchain file list.
+
+### 4.176 A new view is styled once, not twice from scratch (December 2026) *(board task 575, after 572)*
+
+Task 572 found that every element of a ghost is restyled twice before its first frame, and put it down to the viewport (`height: 100vh`
+makes the engine `viewport_dependent`, the size goes from 0 x 0 to 100 x 45, `style_full`). That was one of four causes. A page that reads
+nothing of the viewport was styled twice as well. Measured with `get_restyled_element_count()` after `set_size()` and after the first frame:
+
+| What styled the elements a second time | Where | Fix |
+|---|---|---|
+| The minimum size is asked for inside `set_size()`, before the Control has the new size, so the first pass ran at 0 x 0 | `Control::set_size()` calls `get_combined_minimum_size()` first | `ControlPendingSize::get()` (`scene/gui/control_pending_size.h`, a header of its own so that nothing rebuilds) tells `HtmlView::get_minimum_size()` the size being set; `_layout_size()` answers it while the measure runs |
+| `env()` variables (`keyboard-inset-top` and `-width`, `titlebar-area-width`) were made from `get_size()`, so the map differed from the first frame's even at the same size, and a viewport dependent page restyled for it | `html_view_env.cpp` | made from `_layout_size()` |
+| `NOTIFICATION_ENTER_TREE` set `style_full` unconditionally | `html_view.cpp` | only for a view that has been in a tree before, or has not been styled (`entered_tree_once`): what a tree gives a style (the environment, the theme's variables, the `data-theme` variant) is noticed by the next update on its own |
+| `NOTIFICATION_TRANSLATION_CHANGED`, which `Node` sends after every enter, ran `retranslate()`: `style_full`, `layout_forced`, `paint_forced`, a reset of the minimum size and every binding asked again | `html_view.cpp` | the first one after the first enter does nothing when `ViewLocalization::get_signature()` (locale, direction, domain, number of translations, enabled, pseudolocalisation) is what the page was last updated under |
+
+The restyle counts of the test page (8 elements): 16 before, 8 now (one pass).
+
+**Numbers** (CHI, loaded, the hidden test "cost of making a view during play", five runs interleaved with the editor of 87608d1b7c): first
+frame 173 to 183 us before, 103 to 119 us after (about 70 us, 40 %); made and added unchanged at 370 to 410 us; so about 13 % of making and
+first-framing a ghost. Frames with eight animating ghosts unchanged (7.3 to 8.5 us).
+
+**What an author can notice.** A page that reads the view's size is measured for the minimum size at the size given to `set_size()`, not at
+0 x 0. A page with `width: 100vw` used to answer 0 and grow to its width after the first frame; it answers its width at once. The styles after
+the first frame, and every later resize, are the same (tests below compare with the old route, a view asked for its minimum size at 0 x 0 first).
+
+**Not done.** Restyling only the elements that read the viewport on a later resize (way (b) of the task): the style sharing donors and the
+fingerprint tables would hold the old values, so it needs a per-style-class flag and a purge of donors; it would only help a real window
+resize of a page with one `vh` element. The Tuckr benchmark on a scratch copy was not run; the unit test rows are the numbers.
+
+**Tests** (`test_html_ui_new_view.h`): a viewport page styled once, same as a page that reads nothing (count after `set_size()` equals the
+count after the first frame, with a 0 x 0 control that doubles it); computed styles, boxes, display list and absolute values (`vh`, `vw`,
+`vmax` in `calc()`) equal for the new route and the old one at the first frame and at three resizes; content wider than the size given.
+Each mutant failed the test (see below): no hint, unconditional `style_full` on enter, retranslate on first enter, env vars from `get_size()`,
+and a resize that keeps the old environment.
+
+### 4.177 Input prompts: no errors on a display server without a keyboard layout, and no lookups on every DOM change (December 2026) *(board task 582)*
+
+Task 582: `<godot-input>` on a physical-key action filled the web console with "Not supported by this display server" (285 in 20 s).
+Two causes, both fixed:
+- `resolved_key()` in `view/html_input_glyphs.cpp` called `DisplayServer::keyboard_get_keycode_from_physical()` on every server.
+  The base `DisplayServer` logs an error for it on every call, and the web, headless and Android servers do not override it. There is no
+  feature flag for keyboard layouts, so the glyphs ask `keyboard_get_layout_count() > 0` instead (the base answers 0, X11, Windows,
+  macOS and Wayland count at least one when they have a keyboard), remember a "yes" per display server, and use the physical key as it
+  is when the answer is no. Native behaviour is the same lookup as before.
+- `HtmlView::_sync_prompts()` ran whenever the DOM version moved, so a HUD that changed the page each frame had every prompt asked for its
+  glyphs again each frame (each prompt twice: `describe_bindings` takes the token twice). A prompt now keeps `PromptState::inputs`, a hash of
+  everything its glyphs were made from (environment, keyboard layout index, device, family, `bindings`, the action and its bindings'
+  signature), and is left alone when it has not changed. A layout change is part of the hash, so a prompt is redone once per layout change.
+Test: `[HtmlUI][Prompts][SceneTree]` "a display server with no keyboard layout names a physical key as it is...". Without both fixes it
+fails 6 checks (169 errors, 164 lookups for 40 frames of a two-prompt page); with them 0 errors and no lookups after the first build.
+`HtmlInputGlyphs::physical_key_lookups()` is the counter; `keyboard_layout()` is -1 where there is no layout.
+
+### 4.178 Button text centred under min-height; check box and radio marks scale with the box (December 2026) *(board tasks 578, 579, from Dark Escape)*
+
+**578, a button's text sat at the top when min-height gave it its height.** `block_layout.cpp` centres a `<button>`'s content in its
+content box (Chrome's anonymous button inner block), but only when the box had a specified height (`!height_auto`). A height that came
+from `min-height` (an auto height raised by the clamp) left free room and no centring: a flex item that is not stretched
+(`align-items: center`, `align-self`, `flex-start`), a block or an inline-block button all showed the text at the top. A stretched item
+has a forced height, which is why it worked. The condition is gone; free room is what decides. `<input type=button>` was never affected
+(its text is painted centred by the form code). Fixture `form_button_min_height_center` (parity) and pixel `button_min_height_text`.
+
+**579, the tick of a bigger checkbox stayed 13px.** `ua_stylesheet.css` gave `::checkmark` and its tick bars fixed pixels from the 13px
+design. Now the mark covers the border box (`calc(100% + 2px)`, 13px minimum so an auto sized box is as before) and every part of it is
+a percentage of that box (the tick bars 15% / 55.385% / 35.615% and 24.154% / 39.538% / 68.692% of it, 15.385% thick; the dash
+19.231% / 42.308% / 61.538%; the radio dot is a `::before` of the mark, 20% in and 60% across, so its hover, active and disabled
+colours moved to `::checkmark::before`). Chrome also paints a native check box or radio in a square of its shorter side, centred in the
+border box, whatever size it is given (a 30x16 box shows a 16px square). `layout/native_check.h` (`is_native_check_box`) names those
+elements: `block_layout.cpp` lays the mark out in that square and centres it, and `display_list_builder.cpp` draws the frame in it.
+Pixel fixture `form_check_sized` (checked checkboxes and radios of 13, 20, 40, 30x16 and 16x30, a disabled one, unchecked frames) against
+Chrome with a region tolerance; unit tests in `test_html_ui_formparts.h` (geometry of the mark, the tick, the dot, and the
+indeterminate dash, which no page can set yet: the test sets `STATE_INDETERMINATE` on the node).
+
+Not done: a checkbox with `box-sizing: content-box` is 2px bigger than Chrome's (the UA's 1px transparent border is part of its box; Chrome's
+native box has none). An author border and padding on a native checkbox shift the mark from the box (Chrome ignores them). An
+indeterminate checkbox cannot be made by a page here (the `indeterminate` IDL property is not exposed).
+
+### 4.179 HtmlScreenStack input and the focus ring (December 2026) *(board tasks 583 to 586, from Ocean Trail)*
+
+Four HTML UI bugs found while converting Ocean Trail (jam 81), fixed on branch w583 (commits 54d1ca9ed53 and 0888f24b7ce).
+
+- **583, an empty `HtmlScreenStack` blocked the mouse.** The stack kept the Control default `MOUSE_FILTER_STOP`, so a full-rect stack with no screens
+  took every click under it. `HtmlScreenStack()` now sets `MOUSE_FILTER_IGNORE`; the screens are children and keep their own filter. The class XML
+  has a `mouse_filter` override (default 2) and the agent guide's "Screens" recipe says to set nothing.
+- **584, a leaving screen took the mouse.** After `pop()` or `replace()` the screen stays on top until its leave transition ends (up to
+  `transition_timeout`); it was inert (keys) but still `STOP` for the mouse. `_begin_leave()` sets its filter to `MOUSE_FILTER_IGNORE`. The view is freed
+  afterwards, so nothing restores it.
+- **585, a key that closed the last screen lost the next press.** `input()` returned at once with no screens, so the release was never recorded,
+  `actions_down` kept the action held and the next real press was dropped as a repeat (`now && was`, not an echo). With no screens (or a stack that is
+  not visible) `input()` now records a release for an action it holds and returns; presses are not recorded there, so a screen pushed by a press does not
+  hear a release it never saw a press for.
+- **586, `outline: none` did not remove the focus ring.** `emit_outline()` painted a white and a blue ring (`PAINT_FOCUS_RING`) for any
+  `:focus-visible` box whose outline style was none. The UA sheet has had its own `:focus-visible { outline: 2px solid ... }` since the Chrome-parity ring,
+  so the only boxes that reached the fallback were those whose page said none. The fallback is deleted (the `else if` branch and the unused `Box` local):
+  an unstyled control shows the UA ring as before, `outline: none` and `outline: 0` draw nothing, as in a browser.
+
+Tests, each shown to fail with its source reverted (rebuilt, 10 assertions failed in 4 test cases):
+`[HtmlUI][Screens][SceneTree]` three tests in `test_html_ui_screens.h` (stack mouse filter and `Viewport::gui_find_control`, a leaving screen, three rounds of
+open and close by Escape), and `[HtmlUI][Paint]` "outline: none and outline: 0 draw no focus ring" in `test_html_ui_paint.h` (four rules, one unstyled).
+
+Left over: - `PAINT_FOCUS_RING` (`paint/display_list.h`, and its cases in `paint/canvas_painter.cpp`) is no longer emitted. Left in place to keep the 577 and 580 workers' files conflict-free; remove it when they have merged. - The comment on `select:-godot-native-base:open` in `style/ua_stylesheet.css` still says `outline-style: none` would bring the engine's own ring back. Editing it makes `style/ua_snapshot.bin` stale (the `[UaSnapshot]` test), so it needs `tests/ua_snapshot/regenerate.sh`; not done to keep the diff small. - The game's workarounds can go: `mouse_filter = 2` on the stack in `scenes/game.tscn`, the `pointer-events: none` on `html.-godot-screen-leaving` in `css/menu.css`, the two `menus.route_action(..., false)` calls in `show_screen()` of `scripts/game.gd`, and its `outline: 1px solid transparent` where it wanted none (it can write `outline: none`). - 577 touches `paint/display_list_builder.cpp` too: this branch changes only `emit_outline()` (about 20 lines removed, one comment and one unused local). - Wiki local commit be8abed (`HTML-CSS-UI-Class-HtmlScreenStack.md`, `HTML-CSS-UI-CSS-Support.md`); not pushed. Docs site local commit c7f1127a (`screens_and_dialogs.rst`, `gamepad_and_focus.rst`, not pushed; its tree had other uncommitted files, not mine); the class XML is committed, so run `./godot-webgpu-site.sh all` once at merge. - Full runs on this branch: `*[HtmlUI]*` all pass (the one failure seen was my own comment edit staling the UA snapshot, reverted), parity 672/672, agent_guide ok, live_pixels PASS on Vulkan and OpenGL. Look 586-outline-none-now-removes-the-focus-ring is posted.
+
+### 4.180 HtmlView texture filter, MSDF sign correction, typing text glyphs (December 2026) *(board tasks 580, 581, 587, from Dark Escape and Ocean Trail; hairlines fixed by 589)*
+
+**580, the texture filter.** The canvas renderer takes a canvas item's filter from the item or from the viewport, never from the parent
+item, so the painter's items (all made through `CanvasPainter::_new_item`) always sampled with the project default, whatever the
+`HtmlView`'s own or inherited `texture_filter` was. With a Nearest project default every MSDF glyph (64 px and up) was a staircase.
+Now `HtmlView::_update_self_texture_filter()` hands the resolved filter to `CanvasPainter::set_texture_filter()`; every item the painter
+makes carries it and the existing ones are updated when it changes. Only `image-rendering: pixelated` runs stay Nearest. Decision on
+text: it follows the filter like everything else. Evidence: a `Label` with an MSDF font under a Nearest default is the same staircase
+(a Label with a bitmap font is not, its glyphs sit on whole pixels), so the engine's own rule is "text follows the filter", and a pixel art
+project that wants smooth big text sets Linear on the view. Test: `tests/pixel/texture_filter_run.sh` (Vulkan window on Xvfb; with
+the old build the control check "linear differs from nearest" fails, with 0 differing pixels).
+
+**581, specks around MSDF glyphs.** A `Label` with an MSDF import of Megrath (dark-escape/fonts/megrath.otf) shows the same specks, so it
+is the text server's generator, not the page. Cause: Megrath's CFF outlines have a cubic whose first handle sits on its start point,
+at a very sharp serif tip (a line meets the cubic a few degrees apart). Pixels level with the tangent of the tip's edge have a
+distance whose sign is picked by rounding noise between the two edges, so isolated pixels far outside the glyph read "inside" in
+two or three channels (and in alpha). msdfErrorCorrection cannot remove them (it replaces channels by their median, which is the
+wrong value; modes 0 to 3, the distance check and the edge coloring angle made no difference to the count). Fix, `rasterize_msdf` in
+`modules/text_server_adv/text_server_adv.cpp`: `msdfgen::distanceSignCorrection(image, shape, projection)` (scanline fill of the shape)
+before the error correction. Glyphs of Inter and Alegreya Sans are byte identical before and after. Auto does not fall back to bitmap: it
+is not needed. Not fixed: faint hairlines along the extension of a tip's edge (the 'a' of Megrath) remain in MSDF and are not in bitmap;
+they are partial coverage, not specks, and error correction does not touch them. Fixture: `tests/fonts/TestSpikes.otf` (made by
+`make_test_spikes.py`, CC0, a constructed font whose glyphs A to D have that tip and E is the control); the test
+`[HtmlUI][TextServer][MsdfSpecks]` reads the atlas back and counts inside pixels outside each glyph's largest blob (37 before, 0
+after), and takes Megrath from `HTML_UI_MSDF_FONT` (SKIPs without it). The font module's tests (`[TextServer]`) were run too.
+
+**587, typing text drew MSDF glyphs.** `_draw_glyphs()` looked up the MSDF twin of a font without checking `p_msdf`, and text with a
+typewriter or a glyph effect passes through it whether or not it is MSDF text, so it used the twin once anything had made one (a
+button with `scale: 0.96`). Fixed with the same `p_msdf ?` as `_draw_vertical_text()`. The stray lines in the report were the 581
+hairlines and specks of MSDF glyphs; with 587 fixed typing text never draws them, and with 581 fixed MSDF text has no specks.
+Test: `tests/pixel/typewriter_msdf_check.gd` (270 differing pixels before, 0 after).
+
+**Hairlines fixed (task 589).** **589, hairlines along a sharp tip's edge.** 581 left faint partial coverage on empty ground in Megrath's MSDF glyphs: a diagonal streak
+through the bowl of the 'a' and grey dots right of its foot (Chrome and a bitmap render show none). Cause, read from the atlas of the
+'a' at 48 px, range 16 (`dump.gd`-style: render the glyph with the text server, `font_get_texture_image`, read the channels): the
+streak is a line of texels with R near 0, B near 1 and G about 0.47 (median about 1 texel outside), while the alpha channel (the true
+distance, `MultiAndTrueDistanceSelector`) says 3 to 16 texels outside. That is msdfgen's pseudo-distance: past a tip an edge's distance is
+taken to its tangent line, which keeps one channel (so the median) within a texel of zero all along the extension of the edge. A normal
+corner has its two edges' extensions far apart; at a very sharp tip they nearly coincide and the ray runs for tens of texels. It is not the
+degenerate first handle as such (the 581 guess): it is any sharp tip. msdfErrorCorrection cannot remove it, it only ever replaces a pixel's
+channels with their median, which is the wrong value here. At the shader's ramp (`px_size = 0.5 * range * scale`, so a ramp of 4/scale
+texels) a median 0.3 to 1 texel outside shows as 10 to 40 % grey at 104 px. Fix, `rasterize_msdf` after the error correction: a pixel whose
+median is within `MSDF_RAY_ZONE` (2 texels) of the edge, whose true distance is more than `MSDF_RAY_MIN_OUTSIDE` (1 texel) outside and
+more than `MSDF_RAY_ALLOWANCE` (0.75 texel) beyond the median gets all three channels set to the true distance plus the allowance (so a
+sharp corner keeps its sharpness within three quarters of a texel). Kept to the outside: the same test inside only hits a handful of
+pixels at thin crossings (Inter's M, N, W), which are real. Numbers over the 106 printable glyphs of each font: Megrath 1601 pixels
+changed (visible ray pixels at 104 px: 187 before, 0 after; at 4x: 85 before, 0 after), Inter Regular 41, Inter Bold 36, Alegreya Sans
+14, JetBrains Mono 42. The atlases of Inter and Alegreya are therefore not byte identical: every changed pixel is on the empty fringe
+of an acute vertex (X, K, k, x, Q, Y, quotes), 1 to 3 texels outside, and moves 0.1 to 1 texel further out, so it only removes a
+faint (under 15 %) grey. Settings tried: allowance 1.5 or 2 keep Inter at 6 and 0 pixels changed but leave 38 and 55 visible ray
+pixels in Megrath at 104 px; the median zone and the distance-check mode of msdfErrorCorrection did nothing for it (581 found the same).
+Fixture: `tests/fonts/TestSpikes.otf` gets F and G (the 581 tip with a bar off to its left, so the bitmap is wide enough for the ray);
+test `[HtmlUI][TextServer][MsdfSpecks]` "the extension of a very sharp serif's edge draws no hairline across empty ground" counts, per
+glyph, atlas pixels the median draws with coverage over 10 % at twice the source size that the alpha channel puts over 1.5 texels
+outside (A to G: 1, 5, 2, 0, 4, 6, 1 before, 0 after), and a twin takes Megrath from `HTML_UI_MSDF_FONT` (SKIPs without it; 13 of its 21
+glyphs have 1 to 16 such pixels before, 46 in all, 0 after). Proof: with the allowance set to 1e9 both fail with those counts.
+
+### 4.181 Benchmarks re-run through the build queue after the media-gpu hold (December 2026) *(board task 573)*
+
+Task 573 ran the timing runs that the media-gpu hold had left, through `bq` (GTX 1080, media server, clocks held by the queue). Each job is one machine,
+one baseline; ratios only. Lines are bq's own. Inputs came from `/tmp/.../scratchpad/w573` (editors built from each commit with
+`scons platform=linuxbsd target=editor accesskit=no webgpu=yes dlss=no linker=mold`; bench rows from `webgpu_tests/lighting_2d/bench`, via a
+wrapper that imports into a private copy and runs one row per process, so `run_*_media.sh` rows became bq variants).
+NEW = f0fec9f3c8f. BASE for 542 = 249cab0de5c, for 543 = 266d473dbb3, for 534 = 7878f338ea9 (first parents of the w542, w543, w534 merges).
+Compatibility ran through zink (`LIBGL_KOPPER_DRI2=1 MESA_LOADER_DRIVER_OVERRIDE=zink`), i.e. on the card, not llvmpipe (trap 159).
+
+**541, shadow filters (baseline PCF13, `gpu_ms` decides, 5 pairs each, 0 discarded):**
+
+    1 light, Forward+ (job 36):  pcf13 0.3 ms -> none 0.23 ms  -23.3% BETTER; -> pcf5 0.25 ms  -16.7% BETTER; -> contact 0.54 ms  +76.5% (95%: +61.4% to +93.1%) WORSE
+    8 lights, Forward+ (job 35): pcf13 1.84 ms -> none 1.25 ms  -32.1% BETTER; -> pcf5 1.48 ms  -19.6% BETTER; -> contact 4.23 ms  +129.9% WORSE
+    15 lights, Forward+ (job 33): pcf13 3.18 ms -> none 2.13 ms  -33.0% BETTER; -> pcf5 2.53 ms  -20.4% BETTER; -> contact 7.61 ms  +139.3% WORSE
+    15 lights, Compatibility via zink (job 34): pcf13 3.86 ms -> none 3.37 ms -12.9% (95%: -14.8% to -10.9%) BETTER; -> pcf5 3.63 ms -6.1% BETTER; -> contact 8.32 ms +115.9% (95%: +110.1% to +121.8%) WORSE
+
+frame_ms (information) at 15 lights Forward+: contact +13.7% WORSE, none and pcf5 UNCLEAR. cpu_ms: no change. Several of these jobs print
+"card NOT STEADY, 1657 to 1936 MHz" (the card ran above 1657, not below), so read the small rows with care; the contact result is far outside that.
+Not run: Compatibility at 1 and 8 lights (queue time).
+
+OTHER ITEMS: see the bq lines below, appended as they finished (jobs 26, 28, 29 for 542; 31, 32 for 543; 44 for 534; 39 for 560).
+
+Later results (same queue, GTX 1080, clocks steadied, 5 pairs unless said):
+- 542 Compatibility (job 29, zink, 15 pairs): emission costs nothing (gpu 2.74 ms, every row unclear or no difference; cpu and frame no difference).
+- 543 Forward+ (job 31): off +1.7% (no difference that matters); AO 0.58 -> 1.64 ms, beams 0.97 ms, both 2.02 ms (+248%, frame +9%).
+- 543 Compatibility (job 32, zink): off +3.7% to +3.8% (WORSE: task 590); AO +16.6%, beams +21.2%, both +14.0%.
+- 560 (job 39): text outline GPU, all groups 0.378 ms -> 548 only 0.308 ms (-18.4%) -> with 560 0.242 ms (-36.0%); cafe -40.5%, cookbook -31.3%.
+- 534 (job 44): flying ghosts main 1617.8 us before 534 -> 1310.5 us now (-18.0%), p99 4262 -> 2642 us; the Control port is 997.4 us (the fork is still 31% slower there, task 533).
+- 546 (jobs 45-49) and 567 (job 16): on their tasks and in their entries.
+
+### 4.182 Compatibility: contact-hardening shadow code compiled out when no light uses it (December 2026) *(board task 590, after 541)*
+
+### 4.18x Compatibility: the contact-hardening shadow code compiles only when a light uses it (December 2026) *(board task 590)*
+
+Task 573 measured the Compatibility renderer (GTX 1080, zink, 15 shadowed lights, no LightingEnvironment2D) at +3.8% GPU against the build
+before 543 (2.67 -> 2.78 ms). Nothing of 543 runs when the environment is off (the AO code is a shader specialization, `USE_AMBIENT_OCCLUSION`,
+and the extra 16 byte state UBO row is a copy); 542's emission is no cost (job 29, 249cab0de5c against f0fec9f3c8f). What was left from the
+range was 541: `canvas_shadow_contact_inc.glsl` (a 7 tap blocker search and an 8 interval penumbra integration with bisection) was
+`#include`d into every Compatibility canvas shader, behind a runtime branch on the light's filter flag. The branch is never taken with PCF5, but the
+inlined code raises the shader's register use and instruction count for every fragment of every lit item.
+
+Fix: `USE_CONTACT_SHADOWS`, a specialization of the GLES3 canvas shader. `canvas_render_items()` sets `state.using_contact_shadows` when a point light of
+the frame has `CANVAS_LIGHT_FILTER_CONTACT` (directional lights fall back to PCF13, so they never need it), `_render_items()` adds the bit to
+`base_specialization`, and `canvas.glsl` includes the contact code and the `LIGHT_FLAGS_SHADOW_CONTACT` branch only under it. Pictures are unchanged (all of
+`run_all.sh` native, shapes and occluders pass on Forward+, Mobile and Compatibility, including every `contact_*` row on Compatibility).
+The first frame that has a contact light compiles one more specialization of the canvas shader (as it already does for the AO one).
+
+bq job 57 (media, GTX 1080, Compatibility via zink, row 15 lights with shadows, clocks steadied; base = 266d473dbb3, new = f0fec9f3c8f, fixed = this commit), lines unchanged:
+
+    job 57 done: 590 compat off cost, base/new/fixed (zink)  [media, NVIDIA GeForce GTX 1080]
+    * gpu_ms: base_none 2.66 ms -> new_none 2.8 ms  +5.1% (95%: +3.8% to +6.4%)  WORSE
+    * gpu_ms: base_none 2.66 ms -> fixed_none 2.68 ms  +0.6% (95%: -1.4% to +2.6%)  UNCLEAR
+    * gpu_ms: base_none 2.66 ms -> fixed_off 2.7 ms  +1.7% (95%: -0.4% to +3.9%)  UNCLEAR
+      cpu_ms: base_none 28.67 ms -> new_none 28.46 ms  -0.6% (95%: -1.4% to +0.2%)  NO DIFFERENCE THAT MATTERS
+      cpu_ms: base_none 28.67 ms -> fixed_none 28.5 ms  -0.4% (95%: -1.2% to +0.3%)  NO DIFFERENCE THAT MATTERS
+      cpu_ms: base_none 28.67 ms -> fixed_off 28.55 ms  -0.2% (95%: -0.9% to +0.6%)  NO DIFFERENCE THAT MATTERS
+      frame_ms: base_none 30.06 ms -> new_none 30.28 ms  +0.8% (95%: +0.1% to +1.6%)  NO DIFFERENCE THAT MATTERS
+      frame_ms: base_none 30.06 ms -> fixed_none 29.97 ms  -0.3% (95%: -0.9% to +0.4%)  NO DIFFERENCE THAT MATTERS
+      frame_ms: base_none 30.06 ms -> fixed_off 30 ms  -0.1% (95%: -0.8% to +0.6%)  NO DIFFERENCE THAT MATTERS
+    15 pairs, 0 discarded, stopped because reached 15 pairs; other work 0.16246 cores, card 1657 MHz, max 53 C, clocks steadied
+    (* decides; the other rows are for information)
+    files: /mnt/slow-storage-2/build-queues/storage/jobs/57 (log.txt, result.json, out/)
+
+The two earlier results this reading rests on: job 32 (new +3.8% to +3.7%, AO, beams) and job 29 (542 emission costs nothing). Reading: the cost was the always-compiled contact code; with it compiled out the off and unused cases are within noise of the build before 543 (+0.6% and +1.7%, both UNCLEAR with 0 inside the interval).
+
+### 4.183 Documentation sweep after the 2D lighting, HTML UI and web fixes of 2026-12-22 (December 2026) *(board task 593)*
+
+Task 593 went through every user-visible change of §4.160 to §4.182, §2.93 phases 3 to 11 and the commits since 2026-12-15, and checked
+that each one is in the class XML, the documentation site, the wiki and the HTML UI agent guide. Most were already there (each worker had
+written its own docs). What was missing, now added:
+
+- **Docs site** (`godotwebgpu-docs`, four local commits): HTML UI manual (big text follows the view's `texture_filter`, the bitmap fallback
+  for stray marks, typing text glyphs, physical-key prompts on a display server with no layout, check box and radio marks that scale with the
+  box, touch taps and flings and scroll hand-off); HTML UI performance rules (filtered text and `brightness(0)` pictures need no pass,
+  `GODOT_HTML_UI_IMG_SHADOW`, transform and opacity patched in place, one rule index for views that link the same sheet files, a settled
+  `update_now()` runs nothing); the 2D lights page (Compatibility reads the shadow map without `textureGather` and compiles the contact
+  filter only when a light uses it, which replaces a wrong sentence about coarser grain); shader baking (shaders of unused features load on
+  first use, task 529); a "Fixes" section of the differences page (web mouse buttons, nearest repeat, MSDF, readback, Lottie).
+  Also fixed: the EMISSION rows of the canvas item shader table (`canvas_item_shader.rst`) were a malformed table and broke `sphinx-build`
+  with an ERROR since 87223c2e.
+- **Wiki** (two local commits): Notable Fixes rows for the same fixes plus the Vivaldi mouse buttons, X11 first press and compressed texture
+  staging; Shader Baking section; HTML UI performance tips, forms, touch and styling.
+- **Class XML**: `HtmlView.update_now` (does nothing when settled), `HtmlView.text_rendering` (texture filter, typing text), `HtmlScreenStack`
+  class description (mouse input, a leaving screen).
+- **Agent guide**: physical key prompts, prompt rebuilds, check box and radio marks, button text under `min-height`, `outline: none`.
+
+### 4.184 Agent guides for the fork's rendering and web areas (December 2026) *(board task 594)*
+
+**What.** Four guides for coding agents that build games with the fork, modelled on `modules/html_ui/docs/HTML-UI-Agent-Guide.md` (rules, a complete example, the API, limits, costs, traps), in `docs/agents/`:
+
+- `Web-Export-Agent-Guide.md`: web export presets and every option with its default, template names, the baked shader pack, thread and dlink variants and the serving headers, the readback rule, what differs on the web, the native-only feature list, testing on a real GPU.
+- `2D-Lighting-Agent-Guide.md`: PointLight2D shapes, contact-hardening shadows, emission, `LightingEnvironment2D`, the 15-light limit and tiled lights, 2D global illumination with the settings, costs by resolution, phone behaviour and limits.
+- `Water-Terrain-Weather-Agent-Guide.md`: `WaterSurface3D` and what floats and swims in it, `HeightmapTerrain3D`, `Weather3D`, the atmosphere (`AtmospherePreset`, `AtmosphereTimeOfDay`), the `.cube` LUT importer, `Spotlight`.
+- `Rendering-Differences-Agent-Guide.md`: Forward+ on the web, which of ray tracing, DLSS, FSR 3, virtual geometry, GPU-driven culling and spatial audio is built and where, changed defaults, performance guidance.
+
+**The checker.** `docs/agents/tests/check_rendering_guides.sh [editor binary]` (a few seconds, headless). `extract.py` reads the guides; `check_guides.gd` runs in the editor. It (1) runs every ` ```gdscript check ` block as a node script for three frames and then its `check()`, (2) checks every `Class.member`, class in an "API index" section and project setting named in backticks against `ClassDB` and `ProjectSettings`, (3) compares every default in a ` ```defaults ` block with a fresh instance (or the setting), and every web export option in an ` ```exportdefaults ` block and in backticks with `platform/web/export/export_plugin.cpp`, and (4) fails on `SCRIPT ERROR`, `Parse Error` or an `ERROR:` line. `GUIDES=<dir>` checks another copy. Proved able to fail: a misspelt member, setting, class, export option and a wrong default each fail, and a misspelt property inside a code block fails the run.
+
+**Keep it true.** A change to a name or default these guides state is caught by the checker. A new user-visible rendering or web feature updates its guide in the same piece of work, like the HTML UI guide.
+
+**Found wrong in the human docs while writing.**
+- `Weather3D.surface_quality`: the class reference says `-1` uses `rendering/environment/weather/quality`, and the docs site page `weather_and_wet_surfaces.rst` says the default is `-1`. The setter clamps to 0..2 (`weather_3d.cpp`), so `-1` becomes Low, and the default is 1 (Medium). The class XML header says `default="1"`, so only its sentence and the rst are wrong. Either make `-1` real or fix both texts.
+- `webgpu_site/LIGHTING_2D_DESIGN.md` still opens "investigated and designed, not started"; phases 0 to 6, tiled lights and 2D GI are built (§2.93).
+- `doc/classes/OS.xml` does not say that `has_environment()` is always true on the web (only a §3 trap does), and the docs site export page does not either.
+- The docs site `about/differences_from_official_godot.rst` does not say that `Sprite2D.create_light_occluder_from_alpha()` reads the texture back and so is empty at first on the web (the 2D lighting page does).
+
+The lead fixed two errors the worker found: `Weather3D.surface_quality` has no `-1` (the setter clamps to 0..2, default Medium), in the class XML and the weather manual page; the 2D lighting design doc's status line said "not started".
+
+### 4.185 A doctool run over the tree changes no class XML, and a check keeps it so (December 2026) *(board task 596, after 593)*
+
+Found and fixed (board task 596): Walk2D.speed, DropZone2D.accept_check, Buoyancy3D hull properties (11) lost their defaults;
+CanvasItem GI_MODE constants and PointLight2D.width were out of order; `>` unescaped in Sprite2D, HtmlBreadcrumbBar,
+HtmlBreadcrumbs, ThemeVariantPreview; OggPacketSequencePlayback description had a missing newline. No documented default changed,
+so no manual or wiki page needed an update.
+
+The check is `webgpu_tests/doc_xml/run.sh`; trap 179.
+
+### 4.186 Agent guides for the fork's engine additions, and the guide index (December 2026) *(board task 595, with 594)*
+
+Board task 595. Five guides for AI coding agents under `docs/agents/`, written like `modules/html_ui/docs/HTML-UI-Agent-Guide.md` (rules, a complete example, API, what does not work, costs, traps):
+`Box3D-Agent-Guide.md`, `Braced-GDScript-Agent-Guide.md`, `MetaHuman-Agent-Guide.md`, `Engine-Additions-Agent-Guide.md` (CanvasItemMotion, Walk2D, FloatingText, SceneTransition, Spotlight, PlayerSettings, audio one-shots, DropZone2D, Node2D size, pointer input and focus, spatial audio and acoustics, SectionStreamer, NamedColorSource, sun and moon) and `Editor-Changes-Agent-Guide.md`.
+
+`docs/agents/tests/check_engine_guides.sh [editor]` (15 s, headless) extracts each guide's code blocks and lists: a fence `gdscript res://run/x.gd` (or `gdb res://run/x.gdb`) is run with `-s` and must exit 0 with no SCRIPT ERROR (Box3D scripts must also print `Box3D Physics ... initialized`); a fence `gdscript check` or `gdb check` must load and `reload()`; `<!-- check:api -->` lines (`Class` `member` ...) are looked up in ClassDB (methods, virtuals, properties, signals, constants); `<!-- check:settings -->` lines (`setting` = `default`) are compared with `ProjectSettings`; `<!-- check:source -->` lines (`path` `text` ...) are grepped in the repo. `--self-test` (about 1.6 minutes) breaks a copy of every guide three ways (a misspelt member, a wrong default, a misspelt call in a code block) and requires each to be rejected. Add a guide by adding its file name to `default_guides` in the script.
+
+Findings while writing them (measured with the editor build 661bade8a):
+- `ClassDB.instantiate("SceneTransition")` errors ("cannot be instantiated"): `SceneTransition`, `Spotlight`, `FloatingText`, `Walk2D` and `CanvasItemMotion` are handles or static helpers, so the wiki's "the engine's one is still `ClassDB.instantiate(...)`" holds only for the instantiable classes (`PlayerSettings` via `Engine.get_singleton`, `DropZone2D`, `SectionStreamer`, `NamedColorSource`, `AtmosphereTimeOfDay`, `AtmospherePreset`, `AcousticSurface3D`, `AudioOneShotSettings`). A project that declares its own `FloatingText` or `Spotlight` has no way left to `pop()` or `start()` the engine's.
+- Box3D triangle meshes on a moving body are not "collides with nothing": a ball rested on an `AnimatableBody3D` trimesh; a dynamic trimesh box dropped from 3 m onto a box floor rested on it, while the same body starting 0.5 m above the floor fell for ever. Unreliable, still to be avoided.
+- `-s res://x.gdb` runs a braced script directly.
+- Default formatter preset is `rider`: a braced file formatted with no `.editorconfig` comes out tab-indented.
+
+Lead at merge: both workers wrote `docs/agents/tests/check_guides.gd` and `extract.py`; the engine ones are now `check_engine_guides.gd` and `extract_engine.py`, and the rendering extractor reads only its own four guides (it had started running the engine guides' examples). Fixed the docs the worker flagged: the five class pages, the wiki and the migration page now say how a hidden engine class is reached (`ClassDB.class_call_static` for static-only classes, the returned objects for `SceneTransition` and `Walk2D`); the wiki's Box3D moving-trimesh line says unreliable, not "collides with nothing". Index `docs/agents/README.md`, a row in the root CLAUDE.md table, CODEOWNERS `/docs/agents/`.
+
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
@@ -13244,3 +15205,307 @@ git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it wa
 real project), `webgpu_tests/forward_plus/README.md` (the add-a-feature rule), `misc/emsdk_patches/`
 (the toolchain patches and how to add a third), `thirdparty/README.md` (the vendored SPIRV-Cross and amd-fsr2 patches), and
 `webgpu_site/{ARCHITECTURE_AND_DESIGN,TECHNICAL_REFERENCE,PERFORMANCE_AND_OPTIMIZATION,CORRECTNESS_AND_COMPATIBILITY,FAQ}.md`.
+
+**A beam can follow its light's energy (board task 571, 2026-12-22):** `PointLight2D.volumetric_use_energy` (bool, default `false`, in the Volumetric
+group next to `volumetric_intensity`). Off, a beam is scaled by `volumetric_intensity` alone, as before (the user's answer on 537: optional, so old scenes
+do not change). On, the beam is also multiplied by the light's `energy`. It is done in the beam shader (`scene/2d/light_beam_2d.cpp`): a `use_energy`
+uniform and the canvas item light function's own `LIGHT_ENERGY` built-in (the renderer's per-light energy, read every frame, RD and GLES3), so the beam
+follows a change of energy live with no node-side hook. `LightBeam2D::set_use_energy()` is called from `PointLight2D::_update_beam()`. The class XML
+of `volumetric_intensity` used to say the beam carried the light's energy: it does not (only the colour and texture alpha); fixed.
+Checks (`webgpu_tests/lighting_2d`, five new runs `beam_en_*`, three new references per renderer): two lights at energy 0.5 and 1.5, beams at 0.2:
+"beam ignores energy" (toggle off: the beam equals 255 * 0.2 * falloff at both energies, worst error 0.5 to 0.6 of 255) and "beam follows energy" (on: the
+same times the energy, worst 0.5 to 0.8, and the energy 1.5 beam 2.92 times the 0.5 one); the energy changed after the lights rendered, and the toggle set
+after they rendered, both match the static "on" reference bit for bit (SAME_AS). Mutations `beam_energy` (the toggle does nothing) and `beam_energy_leak`
+(the beam follows the energy whatever the toggle says) are caught on all three renderers. Unit test: `[LightingEnvironment2D] A PointLight2D's beam
+follows its energy only when volumetric_use_energy is on` (default, beam made before and after, class default); caught with the
+`set_use_energy()` call removed. All older references match on Forward+, Mobile and Compatibility (660 PASS, 3 ALL PASSED).
+Docs: class XML, manual `2d_lights_and_shadows.rst` and `differences_from_official_godot.rst` (docs repo commit ec111778), wiki
+`Engine-Additions-2D-Lighting-Environment.md` (wiki commit 2614399), all local.
+
+**Phase 5, emission (board task 542, design `webgpu_site/LIGHTING_2D_DESIGN.md` §6.3).**
+
+- **`EMISSION` in canvas item shaders** (`fragment()`, `inout vec3`) and `EMISSION_TEXTURE` (the CanvasTexture's emission map, a `const sampler2D`
+  like `NORMAL_TEXTURE`). The value is added to the final colour **after** lighting (and after `light_blend_resolve`), so `CanvasModulate`
+  and lights do not change it, and it goes through the item's alpha when blended (a transparent texel does not glow). It starts as
+  `emission_texture * emission_energy` when the item's CanvasTexture has a map and as `vec3(0)` otherwise. It is not added in `render_mode
+  light_only`. `render_mode unshaded` still gets it (nothing to light, the add is harmless). With `blend_premul_alpha` the author
+  multiplies by alpha, as for `COLOR`. `VisualShader` canvas item fragment output has an **Emission** port (appended last of that
+  group, so saved shaders keep their port ids).
+- **`CanvasTexture.emission_texture` and `emission_energy`** (default none and 1.0, clamped at 0; an "Emission" group in the inspector,
+  after Specular). Server side: `CANVAS_TEXTURE_CHANNEL_EMISSION` (value 3) for `canvas_texture_set_channel()` and the new
+  `canvas_texture_set_emission_energy()` (a new method instead of a new parameter on `canvas_texture_set_shading_parameters`, so no
+  compatibility binding is needed). `TileSetAtlasSource`'s padded copy carries the emission map and energy too.
+- **RD (Forward+, Mobile, web)**: the map is binding 5 of the batch texture set (set 3; sampler stays 4). `CanvasTextureInfo` gained
+  `emission`, `emission_energy` and `use_emission`; the cache now also checks the emission RID; the default is `DEFAULT_RD_TEXTURE_BLACK`.
+  Batch flag `BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED` is bit 11 (set when the CanvasTexture has a map), the energy rides the push constant
+  in the old `pad0` (now `float emission_energy`), so the push constant block is the same size. The sample is behind that flag, so an item
+  without a map pays one uniform branch and no tap. The batch texture set is rebuilt like the normal and specular ones when the map
+  changes (the invalidation callback already covers every channel).
+- **Compatibility**: texture unit `max_texture_image_units - 9` (the global shader parameters take -8), uniform `emission_energy_in`
+  set per batch next to `specular_shininess_in`, the same flag bit in `batch_flags`, default black texture.
+- **Not done**: GI capture reads emission later (§6.5, not built); no `emission` for `Light2D`; no HDR-2D pixel check in the fixture (the look
+  stills show glow); nothing for `MeshInstance2D`/particles beyond what any canvas item gets.
+- **Checks** (`webgpu_tests/lighting_2d`, runs `emission_dark(_off)` and `emission_lit(_off)`, `scene_emission()` in `project/main.gd`,
+  `emission_checks()` in `check.py`): eight 64 x 64 swatches (map with the right half black, the same map at energy 0.5, a shader's constant
+  `EMISSION`, a shader that halves the map's default and adds blue, a map under diffuse alpha 0.5, `EMISSION_TEXTURE` read in a shader,
+  and a control before and one after the emissive ones). Each run's picture minus the picture of the same scene without emission must
+  equal the formula (emission times alpha, within 0.012) inside a swatch and be at most 1 anywhere else, in the dark (no ambient, no
+  light) and under ambient 0.3 and a light. It passes on Forward+, Mobile and Compatibility, and all 540 older checks still pass, so
+  items without emission are pixel-identical. Mutants `emission_energy`, `_texel`, `_shader`, `_tex`, `_alpha`, `_leak`, `_lit` each
+  fail one check (`MUTATE=1 run_native.sh`). Unit: `[CanvasTexture] Emission` in `tests/scene/test_canvas_texture_emission.cpp`.
+- **Cost**: not measured (media-gpu was on hold). `webgpu_tests/lighting_2d/bench/run_emission_media.sh` is ready: 510 sprites under 15
+  lights, `emit_none` / `emit_map` / `emit_shader`, base engine against new, Forward+ and Compatibility. By construction an item without a
+  map adds one flag test; an item with one adds one texture tap.
+- **Conflict note**: `renderer_canvas_render_rd.cpp` (batch texture set, `_prepare_batch_texture_info`), both `canvas.glsl`, both
+  `canvas_uniforms_inc.glsl` and `texture_storage.*` of both renderers: small hunks, tagged "board task 542". The push constant rename
+  `pad0 -> emission_energy` and the bit 11 batch flag may clash with other phases that want a spare field or bit.
+
+**Phase 7, GI probe (board task 544, branch w544).** `webgpu_tests/lighting_2d_gi_probe/`: a Godot project of RenderingDevice compute shaders
+(capture stand-in, jump flood, cascades top down in the direction-first layout, output, plus a brute force reference), so the same code
+runs on native Vulkan Forward+ and in the web export (WebGPU). `run_native.sh`, `run_web.sh` (real-GPU Chrome under Xvfb, headless set
+explicitly through `lib/launch.mjs`), `run_phone.mjs` (adb recipe), `run_bench_media.sh` (body of a bq job for the GTX 1080),
+`summarize.py`. GPU times come from `RenderingDevice.capture_timestamp` around each pass, median over 30 to 40 frames per visit, 5
+interleaved rounds over 23 configurations. Results are kept in `results/`. Quality is checked against a brute force reference
+(1024 rays at half a pixel, 60 x 34 points): `bias` is the mean of the cascades over the mean of the reference, `nrmse` the root mean
+square error over the reference mean, `leak` the signed excess in the shadow of a 2 px thin wall.
+
+**Measured (RTX 4080 SUPER, ms per frame, medians of 5 rounds; native Vulkan / Chrome 159 WebGPU; the pipeline is capture stand-in,
+cascades and a 1080p output pass; sphere tracing adds a jump flood that is counted in the total):**
+
+| configuration | native | web | bias | nrmse | thin wall leak |
+|---|---|---|---|---|---|
+| half (960 x 540), 5 cascades, 8 fixed steps (the design) | 0.31 | 0.33 | 0.58 | 0.60 | -0.33 (dark) |
+| half, 5 cascades, 16 fixed steps | 0.52 | 0.53 | 0.74 | 0.43 | -0.23 |
+| half, 5 cascades, 32 fixed steps | 1.04 | 0.97 | 0.92 | 0.29 | -0.10 |
+| half, 5 cascades, one pixel steps (reference quality) | 2.77 | 2.50 | 1.01 | 0.11 | +0.01 |
+| **half, 5 cascades, sphere tracing on a jump flood field** | **0.35** (0.10 of it the flood) | **0.40** | **0.99** | **0.18** | **-0.006** |
+| half, 5 cascades, sphere tracing, bilinear fix | 0.65 | 0.70 | 0.99 | 0.18 | -0.014 |
+| quarter (480 x 270), 4 cascades, sphere tracing | 0.115 | 0.159 | 0.98 | 0.22 | +0.007 |
+| quarter, 4 cascades, sphere tracing, bilinear fix | 0.173 | 0.224 | 0.99 | 0.20 | +0.005 |
+| quarter, 4 cascades, 8 fixed steps (the design) | 0.112 | 0.128 | 0.63 | 0.58 | -0.18 |
+| full (1920 x 1080), 6 cascades, sphere tracing | 1.45 | 1.62 | 0.98 | 0.08 | -0.008 |
+| full, 6 cascades, sphere tracing, bilinear fix | 3.43 | 3.59 | 0.98 | 0.07 | -0.009 |
+
+Native and web agree to about 10 % once the card is held at its clocks, and every quality number is identical on both (the same
+shaders reach the same answers through the SPIR-V to WGSL path). **The web needs the card held up**: with a capped frame rate the
+4080 idles between frames and the same work reads 2.7 ms instead of 0.31 (half, 5 cascades, 8 steps), a 9x error; the probe's `burn`
+argument appends untimed work to every frame and `run_web.sh` runs are meant to use it (`--burn 3`). Chrome rounds WebGPU timestamps
+to 100 us unless `--enable-webgpu-developer-features` is on (`launchChrome({ devFeatures: true })`), or the pipeline is repeated in
+one frame (`--reps N`). Results arrive some frames late, in wall time, so a web run has to keep ticking for two seconds before it
+reads them (the probe does).
+
+**The finding that changes the design: the 8 fixed march steps per interval do not work.** An interval of cascade c is 2 * 4^c pixels
+long, so at c = 3 the 8 steps are 21 px apart and a 16 px emitter or a 2 px wall is stepped over. With the design's setting the
+light is 40 % short (bias 0.58) with a wrong falloff (log-log slope -1.80 against -1.04 for the reference; 1/r is -1) and the shadow
+of the thin wall is too dark. 32 steps are still 8 % short at 3x the cost. Sphere tracing on a jump flood field of the capture
+(non-empty texels seed it; step by the distance; sample the capture within 1.5 px) gets the quality of one pixel steps (nrmse 0.18
+against 0.11, slope -1.00) at the cost of the cheap setting plus the flood: 10 passes at half resolution is 0.10 ms, 11 at 1080p
+0.38 to 0.49 ms. The design's reason for not using a distance field ("it holds occluder polygons only") does not apply to a field built
+from the capture target. The bilinear fix doubles the cost for almost no gain on this fixture (nrmse 0.179 to 0.180, the 99th percentile overshoot
+0.28 to 0.13): keep it for the High tier only, or drop it.
+
+**Fit against the budget (§7: GI 0.6 to 1.5 ms on a GTX 1080 class card, under 0.5 ms on the 4080, 2 to 3 ms at quarter resolution
+on the phone):** on the 4080 half resolution with sphere tracing is 0.35 ms native and 0.40 ms in Chrome, inside 0.5 ms, with 1080p at
+6 cascades 1.5 to 1.6 ms. The probe does not include the engine's capture (a canvas redraw of the marked items at GI resolution, the
+stand-in here costs 0.01 ms and is not representative) or the consume step (in the item shaders instead of a 1080p pass, 0.02 ms here).
+The GTX 1080 (bq job 41) is **not measured yet** (queued behind other jobs when this was written; the job and `run_bench_media.sh` are ready).
+
+**The phone (Razr 60, Mali-G615, Chrome 159, WebGPU, reps 4, 5 rounds, 2026-12-22, `results/razr60_mali_g615_chrome_webgpu.json`) does not fit.** ms per frame:
+quarter C3 fixed steps 5.0; quarter C4 fixed 8 steps 6.7, 16 steps 9.1, sphere tracing **10.2** (flood included), sphere tracing with the
+bilinear fix 15.9, C4 bilinear fix with fixed steps 12.7; quarter C5 fixed 7.4; half C5 fixed 40.6 and sphere tracing 44.0. The design's
+target was 2 to 3 ms at quarter resolution and C4; the cheapest configuration that is right (sphere tracing) is 3 to 5 times over it, about 60 %
+of a 60 fps frame. The phone is about 90 times slower than the 4080 on this work, as the ray probe said (100x). Quality numbers are the same as on
+the desktop (bias 0.98, nrmse 0.24 at quarter C4 with sphere tracing). These are compute passes, not the fragment passes the engine would use, and nothing else
+ran in the frame. An eighth resolution (240 x 135, 3 cascades) is the only phone setting that could land near 2 to 3 ms (an extrapolation, not measured).
+
+**Recommendation for the gate: GO WITH LIMITS.** Build phases 8 to 10 on desktop and WebGPU desktop, with these changes to the
+design: (1) sphere tracing on a jump flood field of the capture target, not fixed steps (two more `RGBA16F` targets, 7 instead of 5
+for GI; +0.1 ms at half resolution); (2) the bilinear fix High tier only; (3) half resolution, 5 cascades is the default (0.35 ms),
+quarter resolution is the Low tier; (4) GI is off by default on mobile adapters and the phone is NO-GO at quarter resolution (10 ms measured against a 2 to 3 ms target): a phone
+setting is only an opt-in, at an eighth resolution, to be measured when phase 8 exists; the GTX 1080 number (pending) decides the desktop default below it; (5) keep the probe as the regression test of the phase 8
+cascade shaders (the reference check catches a missed emitter and a leak).
+
+**Caveats.** Compute passes, not fragment passes: the engine passes are fragment passes, which a phone's tile renderer treats
+differently (no measurement of that yet). The scene is small and early-outs on its walls and emitters; the empty scene is the worst
+case for fixed steps (0.33 against 0.31) and the best for sphere tracing (0.22). One reference fixture; pixel art softness at half
+resolution is visible in the pictures (`results/*.png`) and is the open question of §11. The mean of the four cascade 0 bins is
+what is compared, not the normal weighted irradiance. Two smoke runs on 2026-12-22 ran without the gpu lock before the pb session
+name was set (a few seconds each, before any number was kept).
+
+**Phase 11, tiled lights (`rendering/2d/lighting/tiled_lights`, off by default; board task 546):** a pixel can be lit by more than the
+15 lights an item draws.
+
+- **How:** each canvas render the engine cuts the render target into 16 px tiles (doubling the tile size past 65 536 tiles, so the
+  buffer stays under 4.5 MiB) and builds one list per tile of the positional lights that touch it (`CanvasLighting2D::build_tile_lists()`,
+  `servers/rendering/canvas_lighting_2d.cpp`; a convex quad scan per tile row, so a screen-sized light costs its tile count, not a
+  corner test per tile). A tile holds 64 lights; past that the least important (`energy` x largest colour channel x area) leaves that
+  tile, and the stat counts those (light, tile) pairs. The lists, a 256-light table (item mask, shadow mask, z min, z max) and the grid
+  header are one storage buffer, set 0 binding 8 (`tiled_lights` in `canvas_uniforms_inc.glsl`), grown by doubling on demand (a new
+  buffer frees the cached base uniform sets, which `_create_base_uniform_set()` already rebuilds). Specialization bit 4
+  (`sc_use_tiled_lights()`) selects the shader path; the instance flag `INSTANCE_FLAGS_TILED` (bit 29) marks an item that reads its
+  tile: `lights.y` carries its light mask and `lights.z` its z (the per-item checks move into the shader), and the item has no list
+  and no 15 limit. Volumetric beams (`beam_light`) keep the old path. The grid is in the shader's `vertex` space (render target pixels),
+  so it needs no screen offset.
+- **Off is bit-identical:** the whole fixture's existing references pass unchanged on Forward+, Mobile and Compatibility, and with the
+  setting ON a scene whose items have 15 lights or fewer renders the same pixels (nine `tiled_*` runs, including shadows, normal
+  maps, blend modes, directional masks, ambient occlusion and beams): the tile list keeps list order.
+- **Compatibility:** warns once ("tiled_lights is on, but the Compatibility renderer ...") and keeps the per-item limit.
+- **Tests** (`webgpu_tests/lighting_2d`): `dense_*` (40 lights over one item, checked against ambient + the sum of the lights' textures:
+  max error 0.6 of 255 with it on, 74 with it off, which still drops 25), `overflow_*` (70 lights on one spot, the weakest 6 leave
+  each tile; the stat is a multiple of 6), `masks_*` (light masks, z ranges and shadow masks per item), `tiled_*` (same picture as off).
+  Mutants `tiled_off tiled_drop tiled_nodrop tiled_cap tiled_scene tiled_mask tiled_z tiled_stats` (and `tiled_compat` on Compatibility).
+  `bench/run_tiled_media.sh` is the cost bench (one `bq` job per row, off against on).
+- **Interface:** the canvas fragment variants gain a storage buffer binding (WGSL `@group(0) @binding(16)`): converter_smoke's interface
+  and text-scan references and the bake key reference are refreshed.
+
+**Phase 8 built (board task 545, commit on w545): the GI passes, nothing consumes them yet.** `RendererRD::CanvasGI`
+(`servers/rendering/renderer_rd/effects/canvas_gi.*`, shaders `canvas_gi_jfa.glsl`, `canvas_gi_cascade.glsl`) runs per viewport,
+only when `rendering/2d/gi/enabled` or the viewport's `LightingEnvironment2D` `gi_enabled` is on, and only for a viewport that has
+items with a `gi_mode` (`RenderingServer.canvas_item_set_gi_mode`: None, Emitter, Occluder, Both). The passes, in one compute list:
+the capture (below), a jump flood seed pass and one pass per jump (half the longest side, down to 1), then the cascades top down
+(ping-pong between two RGBA16F targets, cascade 0 last; direction-first layout, 2 << c tiles per axis). Each interval sphere-traces
+the flood field (at most 24 iterations, 12 at Low; the bilinear fix is High only). Half resolution with 5 cascades is 15 passes.
+`RenderingServer.viewport_get_canvas_gi_info()` returns what ran (the textures, sizes, pass count); phase 9 reads cascade 0.
+
+How the capture is drawn: not a second shader. `_gi_update` (`renderer_canvas_render_rd_gi.cpp`) relinks the items with a gi_mode and
+calls `canvas_render_items` once more into an HDR transparent render target (the padded GI size) with `gi_capture_pass` set. The
+`use_gi_capture` specialisation constant (bit 4 of `sc_packed_0`) makes `canvas.glsl` write premultiplied radiance in rgb and
+opacity in alpha (the pipeline gets a premultiplied blend), the item's gi_mode travels in the low two bits of the instance flags
+(the light count bits are unused then), and the occluder bounce (`rendering/2d/gi/occluder_bounce`, default 0.1) and the viewport
+pixels per GI pixel travel in `canvas_data.ambient_occlusion` (x, w). Traps found building it:
+
+- The capture's screen transform has to be the viewport's size mapped on the small target (`gi_capture_scale`), not a scaled item
+  transform: scaling the canvas transform too left the capture empty (items drawn at a quarter of their place) and cost an hour.
+- An emitter that does not block (alpha 0) is a thin glowing medium, not a surface: a ray adds its emission at every sample inside
+  it, so its light per pixel of path is the emission, and per viewport pixel the resolution must not change it
+  (emission times viewport pixels per GI pixel). A surface (mode Both) is the share of directions it covers, asin(r/d)/pi.
+- Jump flood seeds are stored as (x/64, x mod 64, y/64, y mod 64) in RGBA16F: a half float holds integers exactly only to 2048.
+- Items inside canvas groups, clip owners, `copy_back_buffer`, viewport textures and beams are left out of the capture (a canvas
+  group needs its own render pass); a viewport with several canvases feeds the passes from the last canvas rendered.
+- GI off costs one `GLOBAL_GET_CACHED` and a map lookup per canvas render and is bit-identical (the off run's picture hash equals
+  the unmarked scene's). Compatibility warns once and does nothing.
+- **The native editor needs `webgpu=yes`** to bake shaders for a web export (`ShaderBakerExportPluginPlatformWebGPU` is only built
+  then): an editor built with plain `scons platform=linuxbsd target=editor` exports without a `.shaders.pck`, and
+  `webgpu_tests/bake_key/run.sh` fails with "the export baked no shader pack". `build-linux.sh` passes it.
+
+Tests: `webgpu_tests/lighting_2d_gi/run.sh` (36 checks on Forward+ and Mobile, 8 on Compatibility, 16 mutants each proven to fail
+a check), `run_web.sh` (same checks in real-GPU Chrome, and the web probes against the native run), part `gi` and `web_gi` of
+`lighting_2d/run_all.sh`. Cost: `webgpu_tests/lighting_2d_gi/bench_job.json` through bq (see the board note of 545 for the lines).
+
+**Phase 9 built (board task 545, branch w545): GI consumption.** Canvas items now add the indirect light of the GI passes.
+
+- **Shader.** `canvas.glsl` has `gi_irradiance()` and a block after the direct lights (`color.rgb += base_color.rgb * gi_irradiance(...) * canvas_data.gi_params.x`),
+  behind specialisation bit 6 (`sc_use_gi()`, `ShaderSpecialization::use_gi`) and the per-item `INSTANCE_FLAGS_GI` (bit 30 of the instance flags). Cascade 0 is
+  `gi_texture` (set 0, binding 10; `SAMPLERS_BINDING_FIRST_INDEX` moved from 10 to 11). Without a normal the four direction bins average; with one each bin is weighed
+  by `max(dot(n, normalize(vec3(bin_direction, 1))), 0) * 0.3536` (a flat normal gives the average). An item that takes GI reads its normal map even with no light on it.
+  Unshaded and light-only items take none. `canvas_data` has a new last member `gi_params` (strength, GI pixels per viewport pixel).
+- **Binding.** With GI on, the base uniform set comes from `UniformSetCacheRD` (the texture belongs to the viewport, so a set kept on the render target would go stale when
+  it is resized or GI toggles); with it off the set on the render target is used as before and binds a black texture. GI off or nothing marked: no spec bit, no flag, no
+  cost, bit-identical (the `consume_off` run's picture equals the unmarked scene's; `lighting_2d` native refs unchanged).
+- **Who takes it.** An item whose `light_mask` meets `LightingEnvironment2D.gi_item_mask` (default 1, like a light's item cull mask). `gi_bounce_strength` (default 1) scales it.
+- **Who gives.** `CanvasItem.gi_mode` (None, Emitter, Occluder, Both), `gi_emission_energy` (1), `gi_emit_color` (true: an emitter also sends out its own color, so a plain
+  sprite glows). RS: `canvas_item_set_gi_emission(item, energy, emit_color)`. In the capture the instance flags carry mode (bits 0-1), emit color (bit 2) and `lights[1]` the energy.
+- **API.** CanvasItem: `gi_mode`, `gi_emission_energy`, `gi_emit_color`. LightingEnvironment2D: `gi_enabled` (was RS-dictionary only), `gi_bounce_strength`, `gi_item_mask`.
+  Project setting `rendering/2d/gi/allow_on_mobile` (false): GI does nothing on a phone (`mobile` feature, `web_android`, `web_ios`) unless it is on; the setting stays
+  off everywhere by default. Compatibility still warns once and does nothing.
+- **Leak fixed.** `CanvasGI::free_stale()` frees the targets of a render target that no longer exists; it runs at the start of any canvas render while some viewport has GI
+  targets (a walk over the few viewports with GI). Test: the `leak` and `leak_kept` runs (texture memory comes back when the SubViewport is freed, and not when it is kept).
+- **Multiple canvases: not needed, documented.** One canvas feeds the passes (the last with marked items); the items of every canvas rendered after it take the light.
+  Capturing several canvases would need one capture per canvas or one merged list, and the games the design is for (one world canvas plus HUD layers) do not need it.
+- **Not done:** `Light2D.gi_contribute` (a light that bounces without an item): it needs an item that draws in the capture only; use an Emitter sprite under the light for now.
+
+Tests: `webgpu_tests/lighting_2d_gi/` gained the `consume_*` runs (receiver boxes read from the picture and the bins the shader fetches, from cascade 0): the shader
+formula, the single emitter's physics, strength (half, zero), the item mask, a wall, z order of an emitting and an occluding box, normal maps toward and away, and GI
+off against the unmarked scene; the `leak` runs; mutants `c_*` for each (`MUTATE=1`). Web (real-GPU Chrome): the same checks except the texture-memory leak run (the web has no texture memory figure), and the lit pixels web against native (0.0 of 255 apart).
+Bench: `bench_job.json` has a `half_nocons` variant (passes without any item taking the light) next to `half` (passes and consumption).
+
+**Phase 10 built (board task 545, branch w545): GI validation, cost and docs.**
+
+Cost, build queue, GTX 1080 (media server, clocks steadied, 5 pairs, 0 discarded), job 52, `webgpu_tests/lighting_2d_gi/bench_job.json`, 1280 x 720, 12 emitters and
+40 occluders, 5 cascades, `gpu_ms` decides. Lines are bq's own:
+
+    off 0.017 ms -> half 0.759 ms  +4364.7% WORSE
+    off 0.017 ms -> quarter 0.226 ms  +1229.4% WORSE
+    off 0.017 ms -> full 3.787 ms  +22178.8% WORSE
+    off 0.017 ms -> half_high 1.468 ms  +8535.3% WORSE
+    off 0.017 ms -> half_nocons 0.756 ms  +4347.1% WORSE   (passes run, no item takes the light: the consume step is 0.003 ms, not separable)
+    frame_ms (information): half +4.5% UNCLEAR, quarter +1.6% UNCLEAR, full +29.7% WORSE, half_high +10.3% WORSE
+
+Job 51 (passes only, before phase 9) said the same: half 0.758, quarter 0.225, full 3.792, half_high 1.468. The GTX 1080 is about 4x the RTX 4080 SUPER's probe
+cost by pixel count (0.76 ms at 720p against 0.35 ms at 1080p, 0.16 ms scaled). Half at 720p is 4.6 % of a 60 fps frame, inside the §7 budget; Full is not.
+
+Web in real-GPU Chrome: `bench_web_job.json` (bq job 56, machine chi, the bench exported by `export_bench_web.sh`, run by `run_bench_web.mjs` with
+`--enable-webgpu-developer-features` so the timestamps are not rounded; the viewport's measured GPU time only arrives for about a third of the frames on
+the web, so the metric is the mean of the frames that have one, `gpu_nz_mean_ms`). Job 56 was still queued when this was written (CHI busy); its lines are not here. An unqueued smoke run of the same page (not a measurement, CHI was
+loaded): off 0.010 ms, half 0.224 ms in Chrome on the RTX 4080 SUPER at 720p, which agrees with the probe's 0.40 ms at 1080p scaled by pixels (0.18 ms).
+The probe's own Chrome rows: quarter (4 cascades) 0.16 ms, half 0.40, half with the bilinear fix 0.70, full (6 cascades) 1.62.
+
+Phone, Razr 60 (Mali-G615, Chrome WebGPU, 1280 x 720, medium, `mobile=1`, mean viewport GPU ms over 300 frames): **eighth 4.67 ms, quarter 7.56 ms (low 7.55), half 20.9 ms**. The `off` page never finished on the phone in two tries (not explained: the tab loads, no BENCH line), so no difference lines. Eighth is 28 % of a 16.7 ms frame: opt-in only. `webgpu_tests/lighting_2d_gi/run_bench_phone.mjs`
+ran the bench page on it over adb (variants off, eighth, quarter, quarter_low, half, each with `mobile=1`, since the phone's Chrome has the `web_android` feature and GI is
+off there otherwise). The probe had 10.2 ms at quarter and 4 cascades (4 cascades; the engine uses 5).
+
+Tier matrix, checked against the code (`canvas_gi_2d.cpp`, `renderer_canvas_render_rd_gi.cpp`, `rasterizer_canvas_gles3.cpp`): `rendering/2d/gi/enabled` is false on EVERY tier
+(the design said "off on mobile"; it is off everywhere); desktop Forward+/Mobile and WebGPU desktop run when on, at Half, 5 cascades, Medium; the `mobile`, `web_android` and
+`web_ios` features gate it on `rendering/2d/gi/allow_on_mobile` (also for `LightingEnvironment2D.gi_enabled`); Compatibility warns once and does nothing. There is no per-tier
+default resolution (the design said quarter on phones, 4 cascades on Low): resolution, cascades and quality are independent settings.
+
+Found while writing the authoring guide: a `TileMapLayer` drew its tiles through canvas items of its quadrants, which took no `gi_mode`, so a tile map set to Occluder blocked
+no light. `CanvasItem::set_gi_mode`, `set_gi_emission_energy` and `set_gi_emit_color` are virtual now and `TileMapLayer` copies them to its quadrant items (as it does `light_mask`).
+New check `consume_wall_tiles` (and `consume_wall_tiles_none`, mutant `c_tiles`) in `webgpu_tests/lighting_2d_gi`: 58/58 on Forward+ and Mobile, 9/9 Compatibility, and on the
+phase 9 editor the check fails (100 % of the light reached the receivers behind the tile wall). Run natively only: the web template was not rebuilt for it. Tilemap unit tests pass.
+
+Docs: the manual has its own page, `tutorials/2d/2d_global_illumination.rst` (docs repo commit 3c208055; when to use it, a first scene, modes, tuning, cost table, platform table,
+limits), the old section in `2d_lights_and_shadows.rst` is short and points to it; the wiki page `Engine-Additions-2D-Lighting.md` has the platform and cost tables (wiki commit 809fde5);
+the design doc has §6.5 "as built" with the matrix, the measured cost, §7, §8 and §13 updated.
+
+Not done: `Light2D.gi_contribute` (needs a capture-only item in `canvas.glsl`, which task 588 is changing; the workaround, an Emitter sprite under the light, is in the manual);
+`LightOccluder2D` as a GI occluder (still open, documented); the phone `off` baseline (page never finished); job 56 if it is still queued.
+
+Proposed `webgpu_tests/CATALOGUE.md` line: `lighting_2d_gi` also covers a `TileMapLayer`'s `gi_mode` (`consume_wall_tiles`); `run_bench_web.mjs`/`bench_web_job.json` (queue job, Chrome) and `run_bench_phone.mjs` (Razr 60) time the passes in the engine.
+
+**Tiled lights overhead cut (board task 588).** **Tiled lights cost, board task 588 (commit `f3237204b1` on w588).** With `rendering/2d/lighting/tiled_lights` on, 15 lights over 510
+sprites cost 1.82 ms of GPU time against 1.14 ms off (GTX 1080, bq). The extra 0.68 ms was almost all (0.54 ms) the per-light item
+check in canvas.glsl: for each light of the pixel's tile the shader read the light's 16 byte record (item mask, shadow mask, z min,
+z max) from the tile buffer and compared it with the item's light mask and z. Those loads and the code around them cost more than
+the lighting itself. Nothing else was the cause (measured, same job, same machine):
+
+| Variant (15 lights, scale 6, no shadows) | gpu_med |
+|---|---|
+| off (reference) | 1.14 ms |
+| on, before | 1.82 ms |
+| on, item checks removed (diagnostic, wrong with masks) | 1.28 ms |
+| on, loop bound 15 instead of 64 (diagnostic) | 1.81 ms (no change) |
+| on, checks moved after the light's own loads (so both go out together) | 1.83 ms (no change) |
+| on, the tile word read once per four lights | 1.89 ms (worse) |
+| on, flag read from a header word at run time (a uniform branch) | 1.41 ms |
+| on, flag as a specialization bit (kept) | 1.28 ms |
+
+**The cut.** `build_tile_lists()` now gets a `TileItemRange` (the AND of the render's items' light masks, and their lowest and
+highest z; `RendererCanvasRenderRD::_update_tiled_lights()` takes it from the item list). When every light's item mask and shadow
+mask share a bit with that AND and its z range holds the items' z range, no light can refuse any item, so `TileLists::item_checks`
+is false. That sets specialization bit 7, `sc_use_tiled_item_checks()` (`use_tiled_item_checks` in `ShaderSpecialization`), off, and
+the shader compiles neither the info loads nor the mask and z tests (a shorter loop, so a smaller one: a run-time branch over the
+same code was 0.13 ms slower). A scene with light masks or z ranges that can refuse an item turns the bit on and runs the old checks.
+The pixels do not change. A render whose items' masks or z change turns the bit with it, which makes one more canvas pipeline (the
+uber shader covers the compile).
+
+**After, GPU ms, same bq jobs (base on, off, new on):**
+
+| Row | base on | off | new on |
+|---|---|---|---|
+| 15 lights, scale 6 | 1.82 | 1.14 | 1.28 (-29.7%) |
+| 15 lights, 15 shadows, 60 occluders | 3.31 | 2.53 | 2.73 (-17.5%) |
+| 40 lights, scale 6 | 4.55 | 1.89 | 3.11 (-31.6%) |
+| 64 lights, scale 6 | 7.01 | 1.92 | 4.70 (-33.0%) |
+| 40 lights, scale 2 | 1.02 | 0.62 | 0.72 (-29.4%) |
+
+Off draws 15 lights an item at 40 and 64, so the on rows there also pay for lights off drops. What is left at 15 lights (+12%
+over off) is the tile lookup and the extra read of each light's tile word; hoisting the word was worse. Scenes that use light masks,
+z ranges or shadow masks that refuse items keep the old cost (the check reads a separate 16 byte record per light): putting that record
+into the `Light` struct's padding, or packing it into one word, is the next step, with a bench row that has masks.
+
+**Checks.** `lighting_2d/run_native.sh` with MUTATE=1 (all of Forward+, Mobile, Compatibility: every `tiled_*`, `dense_*`, `overflow_*`,
+`masks_*` run and the eight tiled mutants) passed; `run_web.sh` (real-GPU Chrome, this tree's dlink template) 0 failures;
+`lighting_2d_gi/run.sh` 9 of 9; converter_smoke SMOKE OK (326 modules, interface references unchanged); bake_key reference refreshed
+(the toolchain hash changed) and passing. The masks check can fail through the new flag: an editor with `item_checks` forced false
+fails `masks_tiled` (the red light tints sprite A, the blue light tints sprite C) and passes with the commit.

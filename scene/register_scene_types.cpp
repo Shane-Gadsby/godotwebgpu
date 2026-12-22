@@ -44,7 +44,11 @@
 #include "scene/animation/animation_node_state_machine.h"
 #include "scene/animation/animation_player.h"
 #include "scene/animation/animation_tree.h"
+#include "scene/animation/canvas_item_motion.h"
+#include "scene/animation/floating_text.h"
+#include "scene/animation/particle_burst.h"
 #include "scene/animation/tween.h"
+#include "scene/audio/audio_one_shot_settings.h"
 #include "scene/audio/audio_stream_player.h"
 #include "scene/debugger/scene_debugger.h"
 #include "scene/gui/aspect_ratio_container.h"
@@ -89,6 +93,7 @@
 #include "scene/gui/slider.h"
 #include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
+#include "scene/gui/spotlight.h"
 #include "scene/gui/subviewport_container.h"
 #include "scene/gui/tab_bar.h"
 #include "scene/gui/tab_container.h"
@@ -105,7 +110,9 @@
 #include "scene/main/instance_placeholder.h"
 #include "scene/main/missing_node.h"
 #include "scene/main/multiplayer_api.h"
+#include "scene/main/player_settings.h"
 #include "scene/main/resource_preloader.h"
+#include "scene/main/scene_transition.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/section_streamer.h"
 #include "scene/main/shader_globals_override.h"
@@ -191,9 +198,12 @@
 #include "scene/2d/canvas_group.h"
 #include "scene/2d/canvas_modulate.h"
 #include "scene/2d/cpu_particles_2d.h"
+#include "scene/2d/drop_zone_2d.h"
 #include "scene/2d/gpu_particles_2d.h"
 #include "scene/2d/light_2d.h"
+#include "scene/2d/light_beam_2d.h"
 #include "scene/2d/light_occluder_2d.h"
+#include "scene/2d/lighting_environment_2d.h"
 #include "scene/2d/line_2d.h"
 #include "scene/2d/marker_2d.h"
 #include "scene/2d/mesh_instance_2d.h"
@@ -205,6 +215,7 @@
 #include "scene/2d/skeleton_2d.h"
 #include "scene/2d/sprite_2d.h"
 #include "scene/2d/visible_on_screen_notifier_2d.h"
+#include "scene/2d/walk_2d.h"
 #include "scene/resources/2d/polygon_path_finder.h"
 #include "scene/resources/2d/skeleton/skeleton_modification_2d.h"
 #include "scene/resources/2d/skeleton/skeleton_modification_2d_ccdik.h"
@@ -480,6 +491,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(HTTPRequest);
 	GDREGISTER_CLASS(Timer);
 	GDREGISTER_CLASS(SectionStreamer);
+	ClassDB::set_class_project_overridable(SNAME("SectionStreamer")); // Yields to a project's own name.
 	GDREGISTER_CLASS(CanvasLayer);
 	GDREGISTER_CLASS(ResourcePreloader);
 	GDREGISTER_CLASS(Window);
@@ -566,6 +578,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(OptionButton);
 	GDREGISTER_CLASS(SpinBox);
 	GDREGISTER_CLASS(NamedColorSource);
+	ClassDB::set_class_project_overridable(SNAME("NamedColorSource")); // Yields to a project's own name.
 	GDREGISTER_CLASS(ColorPicker);
 	GDREGISTER_CLASS(ColorPickerButton);
 	GDREGISTER_CLASS(RichTextLabel);
@@ -602,6 +615,16 @@ void register_scene_types() {
 
 	/* REGISTER ANIMATION */
 	GDREGISTER_CLASS(Tween);
+	GDREGISTER_ABSTRACT_CLASS(CanvasItemMotion);
+	ClassDB::set_class_project_overridable(SNAME("CanvasItemMotion")); // Yields to a project's own name.
+	GDREGISTER_ABSTRACT_CLASS(Walk2D);
+	ClassDB::set_class_project_overridable(SNAME("Walk2D")); // Yields to a project's own name.
+	GDREGISTER_ABSTRACT_CLASS(FloatingText);
+	ClassDB::set_class_project_overridable(SNAME("FloatingText")); // Yields to a project's own name.
+	GDREGISTER_ABSTRACT_CLASS(SceneTransition);
+	ClassDB::set_class_project_overridable(SNAME("SceneTransition")); // Yields to a project's own name.
+	GDREGISTER_ABSTRACT_CLASS(Spotlight);
+	ClassDB::set_class_project_overridable(SNAME("Spotlight")); // Yields to a project's own name.
 	GDREGISTER_ABSTRACT_CLASS(Tweener);
 	GDREGISTER_CLASS(PropertyTweener);
 	GDREGISTER_CLASS(IntervalTweener);
@@ -677,6 +700,7 @@ void register_scene_types() {
 	GDREGISTER_ABSTRACT_CLASS(Light3D);
 	GDREGISTER_CLASS(DirectionalLight3D);
 	GDREGISTER_CLASS(AtmosphereTimeOfDay);
+	ClassDB::set_class_project_overridable(SNAME("AtmosphereTimeOfDay")); // Yields to a project's own name.
 	GDREGISTER_CLASS(OmniLight3D);
 	GDREGISTER_CLASS(SpotLight3D);
 	GDREGISTER_CLASS(AreaLight3D);
@@ -848,6 +872,8 @@ void register_scene_types() {
 	GDREGISTER_CLASS(Area2D);
 	GDREGISTER_CLASS(CollisionShape2D);
 	GDREGISTER_CLASS(CollisionPolygon2D);
+	GDREGISTER_CLASS(DropZone2D);
+	ClassDB::set_class_project_overridable(SNAME("DropZone2D")); // Yields to a project's own name.
 	GDREGISTER_CLASS(RayCast2D);
 	GDREGISTER_CLASS(ShapeCast2D);
 #endif // PHYSICS_2D_DISABLED
@@ -863,6 +889,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(OccluderPolygon2D);
 	GDREGISTER_CLASS(BackBufferCopy);
 	GDREGISTER_CLASS(CanvasModulate);
+	GDREGISTER_CLASS(LightingEnvironment2D);
 
 	OS::get_singleton()->yield(); // may take time to init
 
@@ -919,6 +946,7 @@ void register_scene_types() {
 #ifndef _3D_DISABLED
 	GDREGISTER_CLASS(AudioStreamPlayer3D);
 	GDREGISTER_CLASS(AcousticSurface3D);
+	ClassDB::set_class_project_overridable(SNAME("AcousticSurface3D")); // Yields to a project's own name.
 #ifndef PHYSICS_3D_DISABLED
 	AudioOcclusionTracer::create();
 	AudioReverbTracer::create();
@@ -972,6 +1000,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(Compositor);
 	GDREGISTER_CLASS(Environment);
 	GDREGISTER_CLASS(AtmospherePreset);
+	ClassDB::set_class_project_overridable(SNAME("AtmospherePreset")); // Yields to a project's own name.
 	GDREGISTER_VIRTUAL_CLASS(CameraAttributes);
 	GDREGISTER_CLASS(CameraAttributesPhysical);
 	GDREGISTER_CLASS(CameraAttributesPractical);
@@ -1060,6 +1089,8 @@ void register_scene_types() {
 	GDREGISTER_CLASS(AudioStreamPlayback);
 	GDREGISTER_VIRTUAL_CLASS(AudioStreamPlaybackResampled);
 	GDREGISTER_CLASS(AudioStreamPlayer);
+	GDREGISTER_CLASS(AudioOneShotSettings);
+	ClassDB::set_class_project_overridable(SNAME("AudioOneShotSettings")); // Yields to a project's own name.
 	GDREGISTER_CLASS(AudioStreamWAV);
 	GDREGISTER_CLASS(AudioStreamMicrophone);
 	GDREGISTER_CLASS(AudioStreamPolyphonic);
@@ -1372,8 +1403,18 @@ void unregister_scene_types() {
 	OS::get_singleton()->benchmark_begin_measure("Scene", "Unregister Types");
 
 	ColorPicker::clear_global_named_color_sources();
+	CanvasItemMotion::finalize();
+	Walk2D::finalize();
+	FloatingText::finalize();
+	ParticleBurst::finalize();
+	SceneTransition::finalize();
+	Spotlight::finalize();
+#ifndef _2D_DISABLED
+	LightBeam2D::cleanup();
+#endif // _2D_DISABLED
 
 	SceneDebugger::deinitialize();
+	Node2D::clear_texture_outlines();
 
 #if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
 	AudioReverbTracer::destroy();
@@ -1448,6 +1489,10 @@ void register_scene_singletons() {
 	GDREGISTER_CLASS(ThemeDB);
 
 	Engine::get_singleton()->add_singleton(Engine::Singleton("ThemeDB", ThemeDB::get_singleton()));
+
+	GDREGISTER_CLASS(PlayerSettings);
+	ClassDB::set_class_project_overridable(SNAME("PlayerSettings")); // Yields to a project's own name.
+	Engine::get_singleton()->add_singleton(Engine::Singleton("PlayerSettings", PlayerSettings::get_singleton()));
 
 	OS::get_singleton()->benchmark_end_measure("Scene", "Register Singletons");
 }

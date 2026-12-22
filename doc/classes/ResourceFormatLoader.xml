@@ -15,12 +15,14 @@
 			<return type="bool" />
 			<param index="0" name="path" type="String" />
 			<description>
+				Should return [code]true[/code] if a resource exists at the given [param path]. If not overridden, checks whether there is a file at that path.
 			</description>
 		</method>
 		<method name="_get_classes_used" qualifiers="virtual const">
 			<return type="PackedStringArray" />
 			<param index="0" name="path" type="String" />
 			<description>
+				Should return the names of the classes used by the resource at the given [param path]. This is used to find out which classes a project needs when creating an engine compilation configuration. If not overridden, the result of [method _get_resource_type] is used.
 			</description>
 		</method>
 		<method name="_get_dependencies" qualifiers="virtual const">

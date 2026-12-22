@@ -61,6 +61,11 @@ bool VisibleOnScreenNotifier2D::_edit_use_rect() const {
 }
 #endif // DEBUG_ENABLED
 
+Node2D::LayoutContent VisibleOnScreenNotifier2D::_get_layout_content(Rect2 &r_rect) const {
+	r_rect = rect;
+	return LAYOUT_CONTENT_FIXED;
+}
+
 void VisibleOnScreenNotifier2D::_visibility_enter() {
 	if (!is_inside_tree() || Engine::get_singleton()->is_editor_hint()) {
 		return;
@@ -85,7 +90,7 @@ void VisibleOnScreenNotifier2D::set_rect(const Rect2 &p_rect) {
 	if (is_inside_tree()) {
 		RS::get_singleton()->canvas_item_set_visibility_notifier(get_canvas_item(), true, rect, callable_mp(this, &VisibleOnScreenNotifier2D::_visibility_enter), callable_mp(this, &VisibleOnScreenNotifier2D::_visibility_exit));
 	}
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Rect2 VisibleOnScreenNotifier2D::get_rect() const {

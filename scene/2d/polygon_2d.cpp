@@ -46,6 +46,25 @@ Callable Polygon2D::_navmesh_source_geometry_parsing_callback;
 RID Polygon2D::_navmesh_source_geometry_parser;
 #endif // NAVIGATION_2D_DISABLED
 
+Node2D::LayoutContent Polygon2D::_get_layout_content(Rect2 &r_rect) const {
+	if (!polygon.is_empty()) {
+		r_rect = Rect2(polygon[0], Size2());
+		for (const Vector2 &point : polygon) {
+			r_rect.expand_to(point);
+		}
+		r_rect.position += offset;
+	}
+	return LAYOUT_CONTENT_SCALED;
+}
+
+bool Polygon2D::_get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const {
+	r_points = polygon;
+	for (Point2 &point : r_points) {
+		point += offset;
+	}
+	return true;
+}
+
 #ifdef DEBUG_ENABLED
 Dictionary Polygon2D::_edit_get_state() const {
 	Dictionary state = Node2D::_edit_get_state();
@@ -438,7 +457,7 @@ void Polygon2D::_notification(int p_what) {
 void Polygon2D::set_polygon(const Vector<Vector2> &p_polygon) {
 	polygon = p_polygon;
 	rect_cache_dirty = true;
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Vector<Vector2> Polygon2D::get_polygon() const {
@@ -555,7 +574,7 @@ real_t Polygon2D::get_invert_border() const {
 void Polygon2D::set_offset(const Vector2 &p_offset) {
 	offset = p_offset;
 	rect_cache_dirty = true;
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Vector2 Polygon2D::get_offset() const {

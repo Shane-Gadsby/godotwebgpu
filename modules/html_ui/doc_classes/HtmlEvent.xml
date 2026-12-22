@@ -43,8 +43,10 @@
 			For [code skip-lint]action[/code], [code]actionup[/code] and [code]hold*[/code] events: the [InputMap] action. [code skip-lint]action[/code] fires when the action is pressed (with [member repeat] set for auto-repeat), [code]actionup[/code] when it is released; both bubble, and [code skip-lint]action[/code] is cancelable.
 		</member>
 		<member name="alt_key" type="bool" setter="" getter="get_alt_key" default="false">
+			If [code]true[/code], [kbd]Alt[/kbd] was held when the event happened. Set for keyboard and pointer events.
 		</member>
 		<member name="bubbles" type="bool" setter="" getter="get_bubbles" default="false">
+			If [code]true[/code], the event goes on to the parent elements after the target, up to the document. Events made with [method create] bubble only if asked to.
 		</member>
 		<member name="button" type="int" setter="" getter="get_button" default="0">
 			0 left, 1 middle, 2 right.
@@ -53,11 +55,13 @@
 			Bit mask of held buttons: 1 left, 2 right, 4 middle.
 		</member>
 		<member name="cancelable" type="bool" setter="" getter="get_cancelable" default="false">
+			If [code]true[/code], [method prevent_default] can cancel the default action of the event.
 		</member>
 		<member name="code" type="String" setter="" getter="get_code" default="&quot;&quot;">
 			The DOM [code skip-lint]code[/code] value.
 		</member>
 		<member name="ctrl_key" type="bool" setter="" getter="get_ctrl_key" default="false">
+			If [code]true[/code], [kbd]Ctrl[/kbd] was held when the event happened. Set for keyboard and pointer events.
 		</member>
 		<member name="current_target" type="HtmlElement" setter="" getter="get_current_target">
 			The element whose listener is running.
@@ -66,6 +70,7 @@
 			The data of the drag, on every drag and drop event.
 		</member>
 		<member name="default_prevented" type="bool" setter="" getter="get_default_prevented" default="false">
+			If [code]true[/code], [method prevent_default] was called on a cancelable event, so its default action is skipped.
 		</member>
 		<member name="delta" type="Vector2" setter="" getter="get_delta" default="Vector2(0, 0)">
 			Wheel scroll in pixels.
@@ -74,7 +79,7 @@
 			Click count.
 		</member>
 		<member name="direction" type="String" setter="" getter="get_direction" default="&quot;&quot;" experimental="">
-			[code]-godot-swipe[/code]: [code]"left"[/code], [code]"right"[/code], [code]"up"[/code] or [code]"down"[/code], the axis the finger travelled most along. [member delta] is the whole movement.
+			[code]-godot-swipe[/code]: [code]"left"[/code], [code]"right"[/code], [code]"up"[/code] or [code]"down"[/code], the axis the finger traveled most along. [member delta] is the whole movement.
 		</member>
 		<member name="event_phase" type="int" setter="" getter="get_event_phase" default="0">
 			1 capture, 2 at target, 3 bubble.
@@ -98,6 +103,7 @@
 			For the [code]statemachinecustom[/code] (a [code]FireCustomEvent[/code] action), [code]statemachineerror[/code] and [code]statemachineinternal[/code] events of a [code]&lt;lottie&gt;[/code]: the text. An [code]OpenUrl[/code] action the machine's policy allows is opened ([method HtmlElement.state_machine_set_open_url_policy]); one whose address is not [code]http[/code], [code]https[/code] or [code]mailto[/code] is reported as [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code], and the page decides what to do with it.
 		</member>
 		<member name="meta_key" type="bool" setter="" getter="get_meta_key" default="false">
+			If [code]true[/code], the meta key ([kbd]Cmd[/kbd] on macOS, the Windows key on Windows) was held when the event happened. Set for keyboard and pointer events.
 		</member>
 		<member name="new_state" type="String" setter="" getter="get_new_state" default="&quot;&quot;">
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover is becoming (or has become). For the [code]statemachinetransition[/code] and [code]statemachinestateenter[/code] events of a [code]&lt;lottie&gt;[/code]: the state entered.
@@ -130,6 +136,7 @@
 			The other element of a mouseover, mouseout, mouseenter, mouseleave, focus or blur.
 		</member>
 		<member name="repeat" type="bool" setter="" getter="get_repeat" default="false">
+			If [code]true[/code], the key event comes from a held key that repeats, and not from the first press.
 		</member>
 		<member name="return_value" type="String" setter="" getter="get_return_value" default="&quot;&quot;">
 			For [code]close[/code] events of a [code]&lt;dialog&gt;[/code]: its return value.
@@ -147,6 +154,7 @@
 			[code]-godot-pinch[/code]: the factor of this step alone, so zoom can be multiplied by it.
 		</member>
 		<member name="shift_key" type="bool" setter="" getter="get_shift_key" default="false">
+			If [code]true[/code], [kbd]Shift[/kbd] was held when the event happened. Set for keyboard and pointer events.
 		</member>
 		<member name="snap_target_block" type="HtmlElement" setter="" getter="get_snap_target_block" experimental="">
 			[code]scrollsnapchange[/code] and [code]scrollsnapchanging[/code]: the element the scroll container is (or would be) snapped to on the block (vertical) axis, or [code]null[/code].
@@ -178,12 +186,16 @@
 	</members>
 	<constants>
 		<constant name="PHASE_NONE" value="0" enum="Phase">
+			The event is not being dispatched.
 		</constant>
 		<constant name="PHASE_CAPTURING" value="1" enum="Phase">
+			The event is going down from the document to the target, so listeners added with [code]capture[/code] set to [code]true[/code] on the ancestors of the target are called.
 		</constant>
 		<constant name="PHASE_AT_TARGET" value="2" enum="Phase">
+			The event is at its target, the element it was dispatched on.
 		</constant>
 		<constant name="PHASE_BUBBLING" value="3" enum="Phase">
+			The event is going back up from the target to the document, so ordinary listeners of the ancestors are called. Only events with [member bubbles] set to [code]true[/code] do this.
 		</constant>
 	</constants>
 </class>

@@ -7,6 +7,9 @@ import methods
 
 Import("env")
 
+env.add_source_files(env.servers_sources, "canvas_gi_2d.cpp")
+env.add_source_files(env.servers_sources, "canvas_lighting_2d.cpp")
+env.add_source_files(env.servers_sources, "canvas_lighting_environment_2d.cpp")
 env.add_source_files(env.servers_sources, "instance_uniforms.cpp")
 env.add_source_files(env.servers_sources, "renderer_canvas_cull.cpp")
 env.add_source_files(env.servers_sources, "renderer_canvas_render.cpp")
@@ -24,6 +27,7 @@ env.add_source_files(env.servers_sources, "rendering_server_default.cpp")
 env.add_source_files(env.servers_sources, "rendering_server_globals.cpp")
 env.add_source_files(env.servers_sources, "rendering_streaming_budget.cpp")
 env.add_source_files(env.servers_sources, "rendering_low_latency.cpp")
+env.add_source_files(env.servers_sources, "shader_compile_cache.cpp")
 env.add_source_files(env.servers_sources, "shader_compiler.cpp")
 env.add_source_files(env.servers_sources, "shadow_clipmap.cpp")
 env.add_source_files(env.servers_sources, "shader_expression.cpp")

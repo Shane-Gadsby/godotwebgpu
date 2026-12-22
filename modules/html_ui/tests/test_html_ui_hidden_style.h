@@ -186,7 +186,12 @@ TEST_CASE("[HtmlUI][HiddenStyle] hidden subtree stores no styles, clears on hide
 	// Show #tip: all descendants and pseudos get styled, and #cq registers as a query container.
 	view->get_element_by_id("tip")->remove_class("hidden");
 	view->update_now();
-	CHECK(sr.styles.size() > 2 * N);
+	// (Elements with equal styles share one slot, so count the elements that have a style, not the slots.)
+	int styled_elements = 0;
+	for (uint32_t i = 0; i < dom.size(); i++) {
+		styled_elements += (dom.is_alive(i) && dom.get(i).style_index >= 0) ? 1 : 0;
+	}
+	CHECK(styled_elements > 2 * N);
 	CHECK(dom.get(cq_node).style_index >= 0);
 	CHECK(dom.get(h0_node).style_index >= 0);
 	CHECK(dom.get(s199_node).style_index >= 0);

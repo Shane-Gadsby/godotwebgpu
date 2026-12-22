@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "native_check.h"
 
 // Block formatting context: CSS 2 sections 10.3.3 (block width), 10.6.3 (block height), 8.3.1 (margin collapsing),
 // and replaced elements (10.3.2 / 10.6.2) plus aspect-ratio (CSS Sizing 4).
@@ -99,7 +100,7 @@ float FlowCtx::child_x_for(BoxId p_child, float p_content_left, float p_content_
 // border instead of in the flow.
 static BoxId rendered_legend(FlowCtx &p_ctx, BoxId p_fieldset) {
 	const Box &fs = p_ctx.b(p_fieldset);
-	if (fs.node == INVALID_NODE || fs.pseudo != PSEUDO_ELEMENT_NONE || !p_ctx.dom.is_alive(fs.node) || fs.type != BOX_BLOCK_CONTAINER || p_ctx.dom.get(fs.node).tag != StringName("fieldset")) {
+	if (fs.node == INVALID_NODE || fs.pseudo != PSEUDO_ELEMENT_NONE || !p_ctx.dom.is_alive(fs.node) || fs.type != BOX_BLOCK_CONTAINER || p_ctx.dom.get(fs.node).tag != SNAME("fieldset")) {
 		return INVALID_BOX;
 	}
 	for (BoxId c = fs.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
@@ -107,7 +108,7 @@ static BoxId rendered_legend(FlowCtx &p_ctx, BoxId p_fieldset) {
 		if (p_ctx.is_outside_marker(c)) {
 			continue;
 		}
-		if (cb.node != INVALID_NODE && cb.pseudo == PSEUDO_ELEMENT_NONE && p_ctx.dom.is_alive(cb.node) && p_ctx.dom.get(cb.node).tag == StringName("legend") && cb.type == BOX_BLOCK_CONTAINER && !p_ctx.is_out_of_flow(c)) {
+		if (cb.node != INVALID_NODE && cb.pseudo == PSEUDO_ELEMENT_NONE && p_ctx.dom.is_alive(cb.node) && p_ctx.dom.get(cb.node).tag == SNAME("legend") && cb.type == BOX_BLOCK_CONTAINER && !p_ctx.is_out_of_flow(c)) {
 			return c;
 		}
 		return INVALID_BOX;
@@ -456,6 +457,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			return kept;
 		}
 	}
+	tree.blocks_laid_out++;
 	{
 		Box &bx = b(p_box);
 		bx.lazy_origin = false;
@@ -620,7 +622,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	if (height_auto && dom.is_quirks_mode() && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && s.position == POSITION_STATIC && s.float_side == 0 && dom.is_alive(bx.node)) {
 		if (bx.parent == 0 && bx.node == dom.get_document_element()) {
 			quirk_fill = tree.viewport_height - bx.margin.top - bx.margin.bottom;
-		} else if (bx.parent != INVALID_BOX && dom.get(bx.node).tag == StringName("body") && b(bx.parent).node == dom.get_document_element()) {
+		} else if (bx.parent != INVALID_BOX && dom.get(bx.node).tag == SNAME("body") && b(bx.parent).node == dom.get_document_element()) {
 			const Box &root = b(bx.parent);
 			quirk_fill = tree.viewport_height - root.margin.top - root.margin.bottom - root.border.top - root.border.bottom - root.padding.top - root.padding.bottom - bx.margin.top - bx.margin.bottom;
 		}
@@ -673,7 +675,20 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		}
 		empty = content_h == 0.0f;
 	} else if (bx.first_child != INVALID_BOX) {
-		content_h = layout_block_children(p_box, content_left, content_top, content_w, child_cb_h, top_adjoin, bottom_adjoin, inner, empty);
+		// A native check box or radio paints its mark in a square of its shorter side, centred in the box (native_check.h).
+		float kid_w = content_w;
+		float kid_h = child_cb_h;
+		Vector2 square_shift;
+		if (!height_auto && child_cb_h >= 0.0f && content_w != child_cb_h && bx.pseudo == PSEUDO_ELEMENT_NONE && is_native_check_box(dom, bx.node, s)) {
+			kid_w = kid_h = MIN(content_w, child_cb_h);
+			square_shift = Vector2(snap_lu((content_w - kid_w) / 2.0f), snap_lu((child_cb_h - kid_h) / 2.0f));
+		}
+		content_h = layout_block_children(p_box, content_left, content_top, kid_w, kid_h, top_adjoin, bottom_adjoin, inner, empty);
+		if (square_shift != Vector2()) {
+			for (BoxId c = b(p_box).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+				shift_subtree(c, square_shift, false);
+			}
+		}
 	}
 
 	if (float_scope.own && !float_scope.ctx.floats.is_empty()) {
@@ -713,8 +728,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	}
 	bx.border_rect.size.y = snap_lu(border_h);
 
-	// ---- A <button>'s content is centred vertically in its content box (Chrome's anonymous button inner block).
-	if (!height_auto && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && dom.is_alive(bx.node) && dom.get(bx.node).type == NODE_ELEMENT && dom.get(bx.node).tag == StringName("button")) {
+	// ---- A <button>'s content is centred vertically in its content box (Chrome's anonymous button inner block). An auto height
+	// that min-height raised leaves room too, so this does not ask for a specified height.
+	if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && dom.is_alive(bx.node) && dom.get(bx.node).type == NODE_ELEMENT && dom.get(bx.node).tag == SNAME("button")) {
 		float free_h = bx.border_rect.size.y - bp_h - content_h;
 		if (free_h > 0.0f && !empty) {
 			Vector2 d(0.0f, snap_lu(free_h / 2.0f));
@@ -864,15 +880,15 @@ void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, f
 	// bottom margin edge (NAN).
 	if (bx.node != INVALID_NODE && dom.is_alive(bx.node)) {
 		const StringName &tag = dom.get(bx.node).tag;
-		bool field = tag == StringName("select");
-		if (tag == StringName("input")) {
-			const String *type = dom.get_attribute(bx.node, StringName("type"));
+		bool field = tag == SNAME("select");
+		if (tag == SNAME("input")) {
+			const String *type = dom.get_attribute(bx.node, SNAME("type"));
 			String t = type ? type->to_lower() : String();
 			field = !(t == "checkbox" || t == "radio" || t == "range" || t == "color" || t == "image");
 		}
-		if (tag == StringName("input") && !field) {
+		if (tag == SNAME("input") && !field) {
 			// Checkbox and radio: the baseline is the bottom border edge (LayoutTheme::BaselinePosition).
-			const String *type = dom.get_attribute(bx.node, StringName("type"));
+			const String *type = dom.get_attribute(bx.node, SNAME("type"));
 			String t = type ? type->to_lower() : String();
 			if (t == "checkbox" || t == "radio") {
 				bx.first_baseline = bx.border_rect.size.y;
@@ -883,7 +899,7 @@ void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, f
 			FontMetricsPx fm = font_metrics(s);
 			float content_h = bx.border_rect.size.y - bp_h;
 			float top = bx.border.top + bx.padding.top;
-			bx.first_baseline = top + (content_h - (fm.ascent + fm.descent)) / 2.0f + (tag == StringName("select") ? fm.ascent_exact : fm.ascent); // a select uses the unrounded ascent; may be negative: the text overflows, still centred
+			bx.first_baseline = top + (content_h - (fm.ascent + fm.descent)) / 2.0f + (tag == SNAME("select") ? fm.ascent_exact : fm.ascent); // a select uses the unrounded ascent; may be negative: the text overflows, still centred
 			bx.last_baseline = bx.first_baseline;
 		}
 	}

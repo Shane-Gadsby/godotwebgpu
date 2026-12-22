@@ -160,10 +160,18 @@ struct FontMetrics {
 	float zero_advance = 0.0f; // advance of "0" ('ch')
 	float ideograph_advance = 0.0f; // 'ic'
 };
-typedef bool (*FontMetricsProvider)(const ComputedStyle &p_style, FontMetrics &r_metrics);
+// The fields of FontMetrics that cost a glyph measurement: a provider fills them only when asked (ascent, descent, line_gap and
+// ideograph_advance are always filled).
+enum FontMetricField : uint32_t {
+	FONT_METRIC_X_HEIGHT = 1,
+	FONT_METRIC_CAP_HEIGHT = 2,
+	FONT_METRIC_ZERO_ADVANCE = 4,
+	FONT_METRIC_ALL = 7,
+};
+typedef bool (*FontMetricsProvider)(const ComputedStyle &p_style, FontMetrics &r_metrics, uint32_t p_fields);
 // The layout package registers the real font lookup; without one, proportional estimates of a typical serif font are used.
 void css_set_font_metrics_provider(FontMetricsProvider p_provider);
-FontMetrics css_get_font_metrics(const ComputedStyle &p_style);
+FontMetrics css_get_font_metrics(const ComputedStyle &p_style, uint32_t p_fields = FONT_METRIC_ALL);
 
 // ---- Calc ----
 
@@ -526,6 +534,8 @@ float *css_float_field(CssProp p_prop, ComputedStyle &p_style);
 Color *css_color_field(CssProp p_prop, ComputedStyle &p_style);
 const ComputedStyle &css_initial_style();
 void css_style_inherit_from(const ComputedStyle &p_parent, ComputedStyle &r_style); // Copies the inherited longhands.
+TextDecoration css_own_decoration(const ComputedStyle &p_style); // what the element's own text-decoration draws
+void css_settle_decorations(ComputedStyle &r_style, bool p_marker); // After display, position and float are known: which of the decorations above reach it.
 // Post-cascade fix-ups: border/outline widths (0 for none, snapped), blockification, overflow combinations.
 void css_style_finalize(ComputedStyle &r_style, const ComputedStyle *p_parent, bool p_is_root);
 // Applies the font-size keyword (0..7, from StyleContext::font_size_keyword) for the style's family: monospace is 13px at medium.
@@ -540,9 +550,26 @@ const uint16_t *css_property_apply_order(int &r_count);
 enum StyleDiff : uint8_t {
 	STYLE_DIFF_LAYOUT = 1,
 	STYLE_DIFF_PAINT = 2,
+	STYLE_DIFF_CONTAINING = 8, // Only whether the element is the containing block of absolute and fixed descendants: layout, if it has any.
+	STYLE_DIFF_MOVED = 16, // The transform, or what it is worked out with: no layout, but the scroll range around the element may change. Comes with STYLE_DIFF_PAINT.
 	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
 };
-uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b);
+uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b, bool *r_paint_other = nullptr);
+// Whether a value written for p_prop only changes that one field of a computed style: a plain number, px or percentage, or a list of
+// transform functions of them, for a property that is not inherited and that nothing else of the style is computed from.
+bool css_is_patchable(CssProp p_prop, const CssToken *p_tokens, int p_count);
+// Writes such a value into p_ctx's style and says in r_diff what css_diff_styles() would. False, with the style as it was, when it cannot.
+bool css_patch_property(CssProp p_prop, const CssToken *p_tokens, int p_count, StyleContext &p_ctx, uint8_t &r_diff);
+// Animating in place (style_animation.cpp, StyleEngine::animate()): the longhands whose animated value lives in one field that no
+// other longhand shares, and whose change css_diff_styles() reports through that field alone: colours, lengths and numbers with a
+// plain field, border radii, the transform family, filters and shadows. An element whose animations touch only these takes its
+// frame by writing those fields into its style, with no copy or diff of the whole style.
+bool css_property_animates_in_place(CssProp p_prop);
+// What css_diff_styles() reports for the one longhand p_prop (STYLE_DIFF_* bits), read from p_a and p_b's field for it only. Not the
+// "makes a containing block" part of the diff, which looks at several fields: ask css_property_may_make_containing_block().
+uint8_t css_diff_animated_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
+// Whether a change of this longhand can change ComputedStyle::makes_containing_block() (the diff then adds STYLE_DIFF_CONTAINING).
+bool css_property_may_make_containing_block(CssProp p_prop);
 bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
 
 // ---- Serialisation (getComputedStyle) ----

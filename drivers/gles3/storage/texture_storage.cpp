@@ -433,6 +433,9 @@ void TextureStorage::canvas_texture_set_channel(RID p_canvas_texture, RSE::Canva
 		case RSE::CANVAS_TEXTURE_CHANNEL_SPECULAR: {
 			ct->specular = p_texture;
 		} break;
+		case RSE::CANVAS_TEXTURE_CHANNEL_EMISSION: {
+			ct->emission_map = p_texture;
+		} break;
 	}
 }
 
@@ -444,6 +447,13 @@ void TextureStorage::canvas_texture_set_shading_parameters(RID p_canvas_texture,
 	ct->specular_color.g = p_specular_color.g;
 	ct->specular_color.b = p_specular_color.b;
 	ct->specular_color.a = p_shininess;
+}
+
+void TextureStorage::canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy) {
+	CanvasTexture *ct = canvas_texture_owner.get_or_null(p_canvas_texture);
+	ERR_FAIL_NULL(ct);
+
+	ct->emission_energy = p_energy;
 }
 
 void TextureStorage::canvas_texture_set_texture_filter(RID p_canvas_texture, RSE::CanvasItemTextureFilter p_filter) {
@@ -1311,6 +1321,31 @@ void TextureStorage::texture_2d_update(RID p_texture, const Ref<Image> &p_image,
 	ERR_FAIL_NULL(tex);
 	GLES3::Utilities::get_singleton()->texture_resize_data(tex->tex_id, tex->total_data_size);
 
+#ifdef TOOLS_ENABLED
+	tex->image_cache_2d.unref();
+#endif
+}
+
+void TextureStorage::texture_2d_update_rows(RID p_texture, const Vector<uint8_t> &p_data, const Vector<Vector2i> &p_spans) {
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL(tex);
+	ERR_FAIL_COND(tex->is_render_target || tex->type != Texture::TYPE_2D || tex->target != GL_TEXTURE_2D || tex->format != Image::FORMAT_RGBA8 || tex->real_format != Image::FORMAT_RGBA8 || tex->mipmaps > 1);
+	const int64_t row_bytes = (int64_t)tex->alloc_width * 4;
+	int64_t total_rows = 0;
+	for (const Vector2i &span : p_spans) {
+		ERR_FAIL_COND(span.x < 0 || span.y <= 0 || span.x + span.y > tex->alloc_height);
+		total_rows += span.y;
+	}
+	ERR_FAIL_COND(p_data.size() != total_rows * row_bytes);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	const uint8_t *read_ptr = p_data.ptr();
+	for (const Vector2i &span : p_spans) {
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, span.x, tex->alloc_width, span.y, GL_RGBA, GL_UNSIGNED_BYTE, read_ptr);
+		read_ptr += span.y * row_bytes;
+	}
+	glBindTexture(GL_TEXTURE_2D, 0);
 #ifdef TOOLS_ENABLED
 	tex->image_cache_2d.unref();
 #endif

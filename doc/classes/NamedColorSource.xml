@@ -28,6 +28,8 @@
 		        ],
 		    }]
 		[/codeblock]
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]NamedColorSource[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
 	</description>
 	<tutorials>
 	</tutorials>

@@ -1,0 +1,9 @@
+config_version=5
+
+[application]
+
+config/name="Script tab reload"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/check/plugin.cfg")

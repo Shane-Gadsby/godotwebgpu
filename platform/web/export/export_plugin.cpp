@@ -52,6 +52,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_server_enums.h"
 
 #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
@@ -744,6 +745,14 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	// them. A group the game turns on anyway compiles from source at that point.
 	// See webgpu_notes/TASKS.md §2.27.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "shader_baker/variant_pruning", PROPERTY_HINT_ENUM, "Disabled,Automatic"), 1));
+
+	// WebGL 2 cannot take precompiled shaders, so nothing can be baked; the browser compiles each program the first time
+	// something is drawn with it. With this on, the export lists the programs the game uses and the build compiles them
+	// before its first frame (drivers/gles3/shader_warmup_gles3.h, webgpu_notes/TASKS.md, board task 382). Off by
+	// default: loading takes longer and every compiled program stays in the GPU's memory.
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/compile_shaders_while_loading"), false));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/record_scenes"), true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::ARRAY, "shader_warmup/extra_lists", PROPERTY_HINT_ARRAY_TYPE, itos(Variant::STRING) + "/" + itos(PROPERTY_HINT_GLOBAL_FILE) + ":*.glshaders"), Array()));
 }
 
 bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const {
@@ -753,6 +762,17 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
 	}
 	if (p_option == "custom_template/webgl_debug" || p_option == "custom_template/webgl_release") {
 		return advanced_options_enabled && WebRenderer::get_plan(p_preset->get("variant/renderer")).has_fallback;
+	}
+
+	// Only a WebGL 2 build compiles programs ahead; its recording and extra lists matter only when it is on.
+	if (p_option.begins_with("shader_warmup/")) {
+		if (!WebRenderer::get_plan(p_preset->get("variant/renderer")).webgl_build) {
+			return false;
+		}
+		if (p_option != "shader_warmup/compile_shaders_while_loading") {
+			return p_preset->get("shader_warmup/compile_shaders_while_loading").operator bool();
+		}
+		return true;
 	}
 
 	// A WebGL 2 export has no WebGPU shaders to bake, and no WebGPU-only startup.
@@ -1220,7 +1240,7 @@ enum WebNativeOnlyFeature {
 	WEB_COMPAT_SCREEN_EFFECTS, // SSR, SSAO, SSIL.
 	WEB_COMPAT_FOG, // Volumetric fog, FogVolume.
 	WEB_COMPAT_COMPUTE, // RenderingDevice (compute shaders in scripts).
-	WEB_COMPAT_QUALITY, // TAA, FSR 2 and other temporal or compute upscalers, occlusion culling.
+	WEB_COMPAT_QUALITY, // TAA, FSR 1 and FSR 2.
 	WEB_SCAN_MAX,
 };
 
@@ -1409,7 +1429,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 	// Compatibility's own gaps, from the project settings.
 	if (plan.webgl_build) {
 		check_setting(WEB_COMPAT_QUALITY, "rendering/anti_aliasing/quality/use_taa");
-		check_setting(WEB_COMPAT_QUALITY, "rendering/occlusion_culling/use_occlusion_culling");
 		if (scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2) {
 			found[WEB_COMPAT_QUALITY].push_back("project setting \"rendering/scaling_3d/mode\"");
 		}
@@ -1454,7 +1473,7 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				message = TTR("Low latency mode (used in %s) paces frames against the display, which a browser does for the page itself. On the web it does nothing.");
 				break;
 			case WEB_NATIVE_ONLY_ASYNC_COMPUTE:
-				message = TTR("Async compute (used in %s) needs a second GPU queue, and WebGPU has one. On the web it does nothing.");
+				message = TTR("Async compute (used in %s) needs a second GPU queue, and WebGPU has only one. On the web it does nothing.");
 				break;
 			case WEB_NATIVE_ONLY_STREAMING_PACING:
 				message = TTR("Streaming upload pacing (used in %s) holds loader threads back to the per-frame upload budget, and this export has no thread support, so it loads on the main thread. The upload budget is not applied; turn on \"variant/thread_support\" to apply it.");
@@ -1475,7 +1494,7 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				message = TTR("RenderingDevice compute shaders (used in %s) do not exist in the Compatibility renderer. In a WebGL 2 export the script gets no RenderingDevice.");
 				break;
 			case WEB_COMPAT_QUALITY:
-				message = TTR("TAA, FSR 1 and 2 upscaling and occlusion culling (used in %s) are features of Forward+ and Mobile. In a WebGL 2 export the viewport renders without them (FSR upscaling falls back to bilinear).");
+				message = TTR("TAA and FSR 1 and 2 upscaling (used in %s) are features of Forward+. In a WebGL 2 export the viewport renders without them (FSR upscaling falls back to bilinear).");
 				break;
 			case WEB_SCAN_MAX:
 				break;
@@ -1614,6 +1633,16 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 				DirAccess::remove_absolute(base_path + suffix);
 			}
 		}
+	}
+
+	// WebGPU fork: the shader baker needs the editor's own RenderingDevice renderer (ShaderBakerExportPlugin::_is_active()).
+	// An export from `--headless` has none, so nothing is baked and nothing fails: the pck is small, there is no
+	// shaders.pck, and the game translates every shader on the player's machine at load (about 5 s against 1.6 s on the
+	// Tuckr fixture, board task 511). Say so in the export log, where a command-line export prints it too. A warning,
+	// not an error: a headless CI export that does not want baking must still work (turn shader_baker/enabled off to
+	// silence it).
+	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled")) && (RendererSceneRenderRD::get_singleton() == nullptr || RendererRD::MaterialStorage::get_singleton() == nullptr)) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), TTR("shader_baker/enabled is on, but this editor has no RenderingDevice renderer (it was started with --headless, or runs Compatibility), so NO shaders are baked: there will be no .shaders.pck, and the exported game translates every shader at load, a start-up several seconds slower. Export from a window, or under xvfb-run with --rendering-driver vulkan (a software Vulkan device such as lavapipe is enough). To export without baking on purpose, turn \"shader_baker/enabled\" off."));
 	}
 
 	// WebGPU fork: the same check as has_valid_export_configuration(), in the export log too, which is all a

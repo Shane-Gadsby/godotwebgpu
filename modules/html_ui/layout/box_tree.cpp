@@ -31,6 +31,7 @@
 #include "../paint/display_list_builder.h"
 #include "../paint/image_decode.h"
 #include "../paint/svg_raster.h"
+#include "../style/css_values.h"
 #include "image_source.h"
 #include "layout_internal.h"
 #include "media_provider.h"
@@ -118,9 +119,9 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "lottie", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
-	for (int i = 0; tags[i]; i++) {
-		if (p_tag == StringName(tags[i])) {
+	static const StringName tags[] = { "img", "svg", "canvas", "video", "lottie", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea" };
+	for (const StringName &tag : tags) {
+		if (p_tag == tag) {
 			return true;
 		}
 	}
@@ -134,8 +135,8 @@ bool is_replaced_element(const Dom &p_dom, NodeId p_node) {
 	if (!is_replaced_tag(tag)) {
 		return false;
 	}
-	if (tag == StringName("input")) {
-		const String *t = p_dom.get_attribute(p_node, StringName("type"));
+	if (tag == SNAME("input")) {
+		const String *t = p_dom.get_attribute(p_node, SNAME("type"));
 		const String type = t ? t->strip_edges().to_lower() : String();
 		return !(type == "checkbox" || type == "radio" || type == "range" || type == "color" || type == "file" || type == "date" || type == "time" || type == "datetime-local" || type == "month" || type == "week");
 	}
@@ -179,74 +180,23 @@ bool is_collapsible_whitespace_only(const String &p_text) {
 } // namespace
 
 ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Display p_display) {
+	// CSS 2 section 9.2.1.1: anonymous boxes inherit, and get initial values for the rest. Were anything else of the parent here, it would be
+	// drawn twice: on the parent and on this box in it.
 	ComputedStyle *a = memnew(ComputedStyle);
 	if (p_parent) {
-		*a = *p_parent;
+		css_style_inherit_from(*p_parent, *a);
 	}
-	// Reset everything that is not inherited (CSS 2 section 9.2.1.1: anonymous boxes inherit, and get initial values for
-	// the rest).
-	ComputedStyle initial;
 	a->display = p_display;
-	a->position = POSITION_STATIC;
-	a->box_sizing = initial.box_sizing;
-	for (int i = 0; i < 4; i++) {
-		a->inset[i] = initial.inset[i];
-		a->margin[i] = initial.margin[i];
-		a->padding[i] = initial.padding[i];
-		a->border_width[i] = 0;
-		a->border_style[i] = BORDER_NONE;
-		a->border_radius[i] = initial.border_radius[i];
-	}
-	a->width = initial.width;
-	a->height = initial.height;
-	a->min_width = initial.min_width;
-	a->min_height = initial.min_height;
-	a->max_width = initial.max_width;
-	a->max_height = initial.max_height;
-	a->aspect_ratio = 0.0f;
-	a->outline_width = 0.0f;
-	a->outline_style = BORDER_NONE;
-	a->overflow_x = OVERFLOW_VISIBLE;
-	a->overflow_y = OVERFLOW_VISIBLE;
-	a->z_index = 0;
-	a->z_index_auto = true;
-	a->opacity = 1.0f;
-	a->float_side = 0;
-	a->clear = 0;
-	a->text_decoration_line = 0;
-	a->text_overflow = TEXT_OVERFLOW_CLIP;
-	a->container_type = CONTAINER_NORMAL;
-	a->content_visibility = CONTENT_VISIBILITY_VISIBLE;
-	a->contain = 0;
-	a->container_names.clear();
-	a->vertical_align = VerticalAlign();
-	a->background_color = Color(0, 0, 0, 0);
-	a->background_layers.clear();
-	a->box_shadow.clear();
-	a->transform.clear();
-	a->translate_property = TranslateProperty();
-	a->rotate_property = RotateProperty();
-	a->scale_property = ScaleProperty();
-	a->perspective = 0.0f;
-	a->transform_style_preserve_3d = false;
-	a->backface_hidden = false;
-	a->transitions.clear();
-	a->animations.clear();
-	a->content_none = true;
-	a->content_text = String();
-	a->flex_direction = initial.flex_direction;
-	a->flex_wrap = initial.flex_wrap;
-	a->flex_grow = 0.0f;
-	a->flex_shrink = 1.0f;
-	a->flex_basis = initial.flex_basis;
-	a->order = 0;
-	a->align_self = initial.align_self;
-	a->justify_self = initial.justify_self;
+	css_settle_decorations(*a, false);
 	tree.anonymous_styles.push_back(a);
 	return a;
 }
 
 namespace {
+
+bool box_establishes_bfc(const ComputedStyle &p_style, Display p_display, bool p_parent_flex_or_grid) {
+	return p_parent_flex_or_grid || is_table_display(p_display) || p_style.float_side != 0 || p_display == DISPLAY_FLOW_ROOT || p_display == DISPLAY_INLINE_BLOCK || p_display == DISPLAY_FLEX || p_display == DISPLAY_INLINE_FLEX || p_display == DISPLAY_GRID || p_display == DISPLAY_INLINE_GRID || p_style.position == POSITION_ABSOLUTE || p_style.position == POSITION_FIXED || p_style.overflow_x == OVERFLOW_HIDDEN || p_style.overflow_x == OVERFLOW_SCROLL || p_style.overflow_x == OVERFLOW_AUTO || p_style.overflow_y == OVERFLOW_HIDDEN || p_style.overflow_y == OVERFLOW_SCROLL || p_style.overflow_y == OVERFLOW_AUTO || p_style.contained_axes() != 0 || (p_style.used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || p_style.is_multicol();
+}
 
 BoxId add_box(FlowCtx &p_ctx, BoxType p_type, NodeId p_node, const ComputedStyle *p_style, PseudoElement p_pseudo, bool p_anonymous) {
 	Box nb;
@@ -361,14 +311,14 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	float aw = -1, ah = -1;
 	// An <img>'s width and height attributes are presentational hints (style/presentational_hints.cpp: width, height and
 	// aspect-ratio), so an author rule can override them; the other replaced elements read them here.
-	const bool is_img = tag == StringName("img");
+	const bool is_img = tag == SNAME("img");
 	bool has_aw = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "width"), aw);
 	bool has_ah = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "height"), ah);
 
 	float intrinsic_baseline = NAN; // a broken image button sits on its alt text's baseline
 	Vector2 media_size; // what a canvas or video content says of its size
 	bool no_ratio = false; // an object with a size and no intrinsic ratio: one side given leaves the other at its default
-	if (tag == StringName("img")) {
+	if (tag == SNAME("img")) {
 		Vector2 natural(-1, -1);
 		const ImageSource chosen = select_image_source(dom, p_node, p_ctx.eng.media_env);
 		const String &src = chosen.url;
@@ -415,10 +365,10 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		}
 		if (natural.x < 0 && !svg_image) {
 			// A broken image: nothing for an empty alt, else the icon (with alt text it is not a replaced box at all).
-			const bool icon = !dom.has_attribute(p_node, StringName("alt")) && !src.is_empty();
+			const bool icon = !dom.has_attribute(p_node, SNAME("alt")) && !src.is_empty();
 			size = icon ? Vector2(16, 16) : Vector2(0, 0);
 		}
-	} else if (tag == StringName("svg")) {
+	} else if (tag == SNAME("svg")) {
 		float vb[4] = { 0, 0, 0, 0 };
 		String vbs = attr_or_empty(dom, p_node, "viewbox");
 		Vector<String> parts = vbs.replace(",", " ").split(" ", false);
@@ -444,7 +394,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			size = Vector2(300, 150);
 		}
 		no_ratio = ratio <= 0.0f; // an <svg> has a ratio from its view box or from both sides, else none (CSS Images 3 section 5.3)
-	} else if (tag == StringName("input")) {
+	} else if (tag == SNAME("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
 		float line = MAX(fm.ascent + fm.descent + fm.line_gap, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
 		p_ctx.b(p_box).field_line = line;
@@ -486,7 +436,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			size = Vector2(50, 27);
 		} else if (type == "button" || type == "submit" || type == "reset") {
 			String label = attr_or_empty(dom, p_node, "value");
-			if (label.is_empty() && !dom.has_attribute(p_node, StringName("value"))) { // value="" is an empty label, not the default one
+			if (label.is_empty() && !dom.has_attribute(p_node, SNAME("value"))) { // value="" is an empty label, not the default one
 				label = type == "submit" ? "Submit" : (type == "reset" ? "Reset" : "");
 			}
 			float w = fm.font.is_valid() ? fm.font->get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 1000).x * s.font_size / 1000.0f : 0.0f; // unhinted advances are linear in the size
@@ -520,7 +470,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			}
 			size = Vector2(Math::ceil(chars * avg + widest - avg), line);
 		}
-	} else if (tag == StringName("textarea")) {
+	} else if (tag == SNAME("textarea")) {
 		float cols = 20, rows = 2, v = 0;
 		if (parse_px_attr(attr_or_empty(dom, p_node, "cols"), v) && v > 0) {
 			cols = v;
@@ -534,10 +484,10 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * font_control_char_width(avg_em, s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
 		// A row is the line height the textarea has: its own when set, else the font's normal one (LayoutTextControlMultiLine).
 		size = Vector2(cols_w + 15.0f, rows * (s.line_height.kind == LineHeight::NORMAL ? fm.ascent + fm.descent + fm.line_gap : s.computed_line_height()));
-	} else if (tag == StringName("select")) {
+	} else if (tag == SNAME("select")) {
 		float w = 0;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("option")) {
+			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("option")) {
 				String t = dom.get_text_content(c).strip_edges();
 				if (fm.font.is_valid()) {
 					w = MAX(w, fm.font->get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x);
@@ -545,23 +495,23 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			}
 		}
 		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent + fm.line_gap);
-	} else if (tag == StringName("godot-vt-old") || tag == StringName("godot-vt-new")) {
+	} else if (tag == SNAME("godot-vt-old") || tag == SNAME("godot-vt-new")) {
 		// The snapshot of a view transition: as big as the element it shows was, which sets the ratio its group keeps.
 		float w = 0.0f, h = 0.0f;
 		parse_px_attr(attr_or_empty(dom, p_node, "data-vt-w"), w);
 		parse_px_attr(attr_or_empty(dom, p_node, "data-vt-h"), h);
 		size = Vector2(w, h);
 		ratio = h > 0.0f ? w / h : 0.0f;
-	} else if (tag == StringName("progress")) {
+	} else if (tag == SNAME("progress")) {
 		size = Vector2(10 * s.font_size, s.font_size);
-	} else if (tag == StringName("meter")) {
+	} else if (tag == SNAME("meter")) {
 		size = Vector2(5 * s.font_size, s.font_size);
 	} else {
 		// canvas, video, iframe, embed, object, godot-slot: width/height attributes or the 300x150 default (CSS 2 10.3.2).
 		size = Vector2(has_aw ? aw : 300, has_ah ? ah : 150);
 		// A canvas with no width and height takes its texture's size, a video the frame's (or its poster's before the first).
 		media_size = Vector2();
-		if (tag == StringName("video") && p_ctx.eng.media && p_ctx.eng.media->media_shows_poster(p_node)) {
+		if (tag == SNAME("video") && p_ctx.eng.media && p_ctx.eng.media->media_shows_poster(p_node)) {
 			const String poster = attr_or_empty(dom, p_node, "poster");
 			if (!poster.is_empty() && svg_is_svg_path(poster)) {
 				if (const SvgFile *file = svg_load_file(poster, p_ctx.eng.base_path, p_ctx.eng.gate)) {
@@ -575,7 +525,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 					media_size = Vector2(tex->get_width(), tex->get_height());
 				}
 			}
-		} else if ((tag == StringName("canvas") || tag == StringName("video") || tag == StringName("lottie")) && p_ctx.eng.media) {
+		} else if ((tag == SNAME("canvas") || tag == SNAME("video") || tag == SNAME("lottie")) && p_ctx.eng.media) {
 			p_ctx.eng.media->get_media_size(p_node, media_size);
 		}
 		if (media_size.x > 0.0f && media_size.y > 0.0f) {
@@ -588,7 +538,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			}
 		}
 		// A canvas has the ratio of its size; a frame, and a video before it knows its frame size, have none.
-		no_ratio = tag == StringName("iframe") || (tag == StringName("video") && !(media_size.x > 0.0f && media_size.y > 0.0f));
+		no_ratio = tag == SNAME("iframe") || (tag == SNAME("video") && !(media_size.x > 0.0f && media_size.y > 0.0f));
 		if (size.y > 0 && !no_ratio) {
 			ratio = size.x / size.y;
 		}
@@ -596,7 +546,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	Box &bx = p_ctx.b(p_box);
 	// The sizes above are logical: the inline size is along the control's text. The layout turns an intrinsic size in the page's axes
 	// into the frame's (transpose_intrinsics()), so a control that runs down the page gives it as its physical one.
-	const bool own_axes_logical = tag == StringName("input") || tag == StringName("textarea") || tag == StringName("select") || tag == StringName("progress") || tag == StringName("meter");
+	const bool own_axes_logical = tag == SNAME("input") || tag == SNAME("textarea") || tag == SNAME("select") || tag == SNAME("progress") || tag == SNAME("meter");
 	if (own_axes_logical && frame_vertical(frame_of_writing_mode(s.writing_mode))) {
 		SWAP(size.x, size.y);
 		if (ratio > 0.0f) {
@@ -608,7 +558,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	bx.intrinsic_ratio = ratio;
 	// Form controls have an intrinsic size but no intrinsic ratio in Chrome: an <input> with a width and no height keeps its
 	// own height.
-	const bool form_control = tag == StringName("input") || tag == StringName("textarea") || tag == StringName("select") || tag == StringName("progress") || tag == StringName("meter");
+	const bool form_control = tag == SNAME("input") || tag == SNAME("textarea") || tag == SNAME("select") || tag == SNAME("progress") || tag == SNAME("meter");
 	if (form_control || no_ratio) {
 		bx.intrinsic_ratio = 0.0f;
 	} else if (ratio == 0.0f && size.x >= 0 && size.y > 0) {
@@ -619,7 +569,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 // ---- Counters (css_counters.h) ----
 
 bool is_list_container(const StringName &p_tag) {
-	return p_tag == StringName("ol") || p_tag == StringName("ul") || p_tag == StringName("menu") || p_tag == StringName("dir");
+	return p_tag == SNAME("ol") || p_tag == SNAME("ul") || p_tag == SNAME("menu") || p_tag == SNAME("dir");
 }
 
 bool is_numeric_list_style(uint8_t p_type) {
@@ -647,7 +597,7 @@ int list_item_step(const Dom &p_dom, NodeId p_parent) {
 	while (owner != INVALID_NODE && p_dom.get(owner).type == NODE_ELEMENT && !is_list_container(p_dom.get(owner).tag)) {
 		owner = p_dom.get(owner).parent;
 	}
-	if (owner != INVALID_NODE && p_dom.get(owner).type == NODE_ELEMENT && p_dom.get(owner).tag == StringName("ol") && p_dom.has_attribute(owner, StringName("reversed"))) {
+	if (owner != INVALID_NODE && p_dom.get(owner).type == NODE_ELEMENT && p_dom.get(owner).tag == SNAME("ol") && p_dom.has_attribute(owner, SNAME("reversed"))) {
 		return -1;
 	}
 	return 1;
@@ -678,12 +628,12 @@ int count_list_items(FlowCtx &p_ctx, NodeId p_parent) {
 // What a list resets list-item to: the value before the first item. <ol start> and <ol reversed> (HTML 15.3.2) count here.
 int list_reset_value(FlowCtx &p_ctx, NodeId p_list) {
 	const Dom &dom = p_ctx.dom;
-	if (dom.get(p_list).tag != StringName("ol")) {
+	if (dom.get(p_list).tag != SNAME("ol")) {
 		return 0;
 	}
 	const int step = list_item_step(dom, p_list);
 	int start = 1;
-	const String *sv = dom.get_attribute(p_list, StringName("start"));
+	const String *sv = dom.get_attribute(p_list, SNAME("start"));
 	if (sv && sv->is_valid_int()) {
 		start = sv->to_int();
 	} else if (step < 0) {
@@ -716,7 +666,7 @@ struct ReversedScan {
 	bool done = false;
 
 	bool resets(NodeId p_node, const ComputedStyle &p_style) const {
-		return counter_ops_name(p_style.counter_reset, name) || (name == StringName("list-item") && is_list_container(ctx.dom.get(p_node).tag));
+		return counter_ops_name(p_style.counter_reset, name) || (name == SNAME("list-item") && is_list_container(ctx.dom.get(p_node).tag));
 	}
 
 	// One element's, or pseudo-element's, effect: its increment (the implicit list-item one included) and its counter-set.
@@ -729,7 +679,7 @@ struct ReversedScan {
 				has_increment = true;
 			}
 		}
-		if (!has_increment && p_is_element && p_style.display == DISPLAY_LIST_ITEM && name == StringName("list-item")) {
+		if (!has_increment && p_is_element && p_style.display == DISPLAY_LIST_ITEM && name == SNAME("list-item")) {
 			increment = -1; // The implicit increment of a reversed list-item counter.
 		}
 		const int negated = -increment;
@@ -744,8 +694,8 @@ struct ReversedScan {
 				set_value = op.value;
 			}
 		}
-		if (!sets && p_is_element && p_style.display == DISPLAY_LIST_ITEM && name == StringName("list-item") && ctx.dom.get(p_node).tag == StringName("li")) {
-			const String *v = ctx.dom.get_attribute(p_node, StringName("value"));
+		if (!sets && p_is_element && p_style.display == DISPLAY_LIST_ITEM && name == SNAME("list-item") && ctx.dom.get(p_node).tag == SNAME("li")) {
+			const String *v = ctx.dom.get_attribute(p_node, SNAME("value"));
 			if (v && v->is_valid_int()) {
 				sets = true;
 				set_value = v->to_int();
@@ -857,8 +807,8 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 	for (const CounterOp &op : p_style.counter_set) {
 		p_ctx.counters.set(op.name, op.value, p_creator_parent);
 	}
-	if (is_item && dom.get(p_node).tag == StringName("li") && !counter_ops_name(p_style.counter_set, list_item)) {
-		const String *v = dom.get_attribute(p_node, StringName("value"));
+	if (is_item && dom.get(p_node).tag == SNAME("li") && !counter_ops_name(p_style.counter_set, list_item)) {
+		const String *v = dom.get_attribute(p_node, SNAME("value"));
 		if (v && v->is_valid_int()) {
 			p_ctx.counters.set(list_item, v->to_int(), p_creator_parent);
 		}
@@ -895,12 +845,12 @@ void counters_seed_list_item(FlowCtx &p_ctx, NodeId p_li) {
 			continue;
 		}
 		value += step;
-		const String *v = dom.get_attribute(c, StringName("value"));
-		if (v && v->is_valid_int() && dom.get(c).tag == StringName("li")) {
+		const String *v = dom.get_attribute(c, SNAME("value"));
+		if (v && v->is_valid_int() && dom.get(c).tag == SNAME("li")) {
 			value = v->to_int();
 		}
 	}
-	p_ctx.counters.reset(StringName("list-item"), value, dom.get(parent).parent);
+	p_ctx.counters.reset(SNAME("list-item"), value, dom.get(parent).parent);
 }
 
 // The quotation marks `quotes: auto` gives a language: open and close at depth 0, then at depth 1 and deeper (what Chrome 159 draws, measured;
@@ -969,7 +919,7 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 	// The language `quotes: auto` follows is the one in force where the quote stands: for a <q>, that of its parent (Chrome 159 ignores a
 	// <q>'s own lang for its marks: <q lang="fr"> in an English paragraph keeps the English ones), for anything else its own.
 	StringName quote_lang = p_style.lang;
-	if (p_creator_parent != INVALID_NODE && p_ctx.dom.is_alive(p_creator_parent) && p_ctx.dom.get(p_creator_parent).tag == StringName("q")) {
+	if (p_creator_parent != INVALID_NODE && p_ctx.dom.is_alive(p_creator_parent) && p_ctx.dom.get(p_creator_parent).tag == SNAME("q")) {
 		const NodeId up = p_ctx.dom.get(p_creator_parent).parent;
 		if (up != INVALID_NODE) {
 			if (const ComputedStyle *ps = p_ctx.styles.get(p_ctx.dom, up)) {
@@ -1060,7 +1010,7 @@ String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_styl
 	}
 	const String name = css_counter_style_ref_name(type, p_style.list_style_ref);
 	// A symbol marker shows the same bullet for every item, so it does not touch the list-item counter.
-	const int value = is_symbol_list_style(type) ? 0 : p_ctx.counters.value(StringName("list-item"), p_ctx.dom.get(p_li).parent);
+	const int value = is_symbol_list_style(type) ? 0 : p_ctx.counters.value(SNAME("list-item"), p_ctx.dom.get(p_li).parent);
 	if (r_speech) {
 		*r_speech = counter_styles_of(p_ctx).spoken_text(name, value);
 	}
@@ -1449,7 +1399,7 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 		// The resize corner of a scrollable box (view/form_parts.cpp) is a fixed box beside it, not inside what scrolls.
 		const Dom &dom = p_ctx.dom;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-resizer")) {
+			if (dom.get(c).internal && dom.get(c).tag == SNAME("-godot-pe-resizer")) {
 				const ComputedStyle *cs = p_ctx.styles.get(dom, c);
 				if (cs && cs->display != DISPLAY_NONE) {
 					build_element_box(p_ctx, split_tail_of(p_ctx, p_parent), c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
@@ -1492,7 +1442,7 @@ float datetime_edit_extent(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p
 		}
 		const float pad = frame_vertical(frame_of_writing_mode(p_style.writing_mode)) ? cs->padding[0].px + cs->padding[2].px : cs->padding[1].px + cs->padding[3].px; // along the line
 		float w = width_of(text);
-		const String *candidates = dom.get_attribute(c, StringName("data-godot-widest"));
+		const String *candidates = dom.get_attribute(c, SNAME("data-godot-widest"));
 		if (candidates) {
 			for (const String &cand : candidates->split("|")) {
 				w = MAX(w, width_of(cand));
@@ -1512,7 +1462,7 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	const Dom &dom = p_ctx.dom;
 	const StringName &tag = dom.get(p_node).tag;
 	bool replaced = is_replaced_element(dom, p_node);
-	if (replaced && tag == StringName("input") && attr_or_empty(dom, p_node, "type").to_lower() == "hidden") {
+	if (replaced && tag == SNAME("input") && attr_or_empty(dom, p_node, "type").to_lower() == "hidden") {
 		return INVALID_BOX;
 	}
 	// `content: <image>` on an element that is not already a replaced one: it is replaced by the image (what it has inside is not shown).
@@ -1520,8 +1470,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	replaced = replaced || content_image;
 	// A broken <img> with alt text is not a replaced element: it shows the broken image icon and the text (Chrome).
 	String alt_text;
-	if (replaced && tag == StringName("img") && img_is_broken(p_ctx, p_node)) {
-		alt_text = dom.get_display_attribute(p_node, StringName("alt"));
+	if (replaced && tag == SNAME("img") && img_is_broken(p_ctx, p_node)) {
+		alt_text = dom.get_display_attribute(p_node, SNAME("alt"));
 		if (!alt_text.strip_edges().is_empty()) {
 			replaced = false;
 			if (p_display != DISPLAY_INLINE) {
@@ -1539,9 +1489,9 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	}
 	// A list box's rows scroll in its list part, which takes the select's overflow (Chrome's select is the scroller itself, so the author's
 	// overflow decides its bars): the select's own box is not a scroll container.
-	if (tag == StringName("select") && !dom.get(p_node).internal && (p_style->overflow_x != OVERFLOW_VISIBLE || p_style->overflow_y != OVERFLOW_VISIBLE)) {
-		const String *size_attr = dom.get_attribute(p_node, StringName("size"));
-		if (dom.has_attribute(p_node, StringName("multiple")) || (size_attr && size_attr->strip_edges().is_valid_int() && size_attr->strip_edges().to_int() > 1)) {
+	if (tag == SNAME("select") && !dom.get(p_node).internal && (p_style->overflow_x != OVERFLOW_VISIBLE || p_style->overflow_y != OVERFLOW_VISIBLE)) {
+		const String *size_attr = dom.get_attribute(p_node, SNAME("size"));
+		if (dom.has_attribute(p_node, SNAME("multiple")) || (size_attr && size_attr->strip_edges().is_valid_int() && size_attr->strip_edges().to_int() > 1)) {
 			ComputedStyle *plain = memnew(ComputedStyle);
 			*plain = *p_style;
 			plain->overflow_x = OVERFLOW_VISIBLE;
@@ -1591,11 +1541,11 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0 || (p_style->used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || p_style->is_multicol();
+		bx.establishes_bfc = p_is_root || box_establishes_bfc(*p_style, d, p_parent_flex_or_grid);
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	p_ctx.b(id).top_layer = (dom.get(p_node).state & STATE_TOP_LAYER) != 0;
-	if (tag == StringName("input") && !replaced) {
+	if (tag == SNAME("input") && !replaced) {
 		const String input_type = attr_or_empty(dom, p_node, "type").to_lower();
 		p_ctx.b(id).border_edge_baseline = input_type == "checkbox" || input_type == "radio" || input_type == "range";
 	}
@@ -1624,12 +1574,12 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 			}
 			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
 			if (cs && cs->display != DISPLAY_NONE) {
-				if (tag == StringName("input") && cs->position == POSITION_ABSOLUTE) {
+				if (tag == SNAME("input") && cs->position == POSITION_ABSOLUTE) {
 					// The number spin button, the search cancel button: positioned against the field's content box, so boxes of the
 					// field itself (it is their containing block), laid out and moved with it.
 					p_ctx.b(id).field_parts = true;
 					build_element_box(p_ctx, id, c, cs, effective_display(*cs, false, false), false, false);
-				} else if (tag == StringName("video")) {
+				} else if (tag == SNAME("video")) {
 					// The control bar: the video's own children, laid out over its picture against its box (a positioned containing block).
 					build_element_box(p_ctx, id, c, cs, effective_display(*cs, false, false), false, false);
 				} else {
@@ -1639,12 +1589,12 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		}
 		return id;
 	}
-	if (tag == StringName("br")) {
+	if (tag == SNAME("br")) {
 		p_ctx.b(id).type = BOX_LINE_BREAK;
 		p_ctx.b(id).inline_level = true;
 		return id;
 	}
-	if (tag == StringName("wbr")) {
+	if (tag == SNAME("wbr")) {
 		p_ctx.b(id).type = BOX_TEXT;
 		p_ctx.b(id).inline_level = true;
 		p_ctx.b(id).text = String::chr(0x200B);
@@ -1655,7 +1605,7 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	if (d == DISPLAY_LIST_ITEM) {
 		build_list_marker(p_ctx, id, p_node, p_style);
 	}
-	if (tag == StringName("-godot-pe-datetime-edit") && dom.get(p_node).internal) {
+	if (tag == SNAME("-godot-pe-datetime-edit") && dom.get(p_node).internal) {
 		const float extent = datetime_edit_extent(p_ctx, p_node, *p_style);
 		if (extent > 0.0f) {
 			ComputedStyle *sized = memnew(ComputedStyle);
@@ -1708,44 +1658,44 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 		CHILDREN_PUBLIC,
 		CHILDREN_INTERNAL } mode = CHILDREN_ALL;
 	NodeId select_button = INVALID_NODE; // base-select: the author's <button> is the select's face
-	if (dom.get(p_element).tag == StringName("select")) {
+	if (dom.get(p_element).tag == SNAME("select")) {
 		mode = CHILDREN_INTERNAL;
 		const ComputedStyle *sel_style = p_ctx.styles.get(dom, p_element);
 		if (sel_style && sel_style->appearance == 2) {
 			for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-				if (!dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("button")) {
+				if (!dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("button")) {
 					select_button = c;
 					break;
 				}
 			}
 		}
-	} else if (dom.get(p_element).internal && dom.get(p_element).parent != INVALID_NODE && dom.get(dom.get(p_element).parent).tag == StringName("select") && (dom.get(p_element).tag == StringName("-godot-pe-picker") || dom.get(p_element).tag == StringName("-godot-pe-select-list"))) {
+	} else if (dom.get(p_element).internal && dom.get(p_element).parent != INVALID_NODE && dom.get(dom.get(p_element).parent).tag == SNAME("select") && (dom.get(p_element).tag == SNAME("-godot-pe-picker") || dom.get(p_element).tag == SNAME("-godot-pe-select-list"))) {
 		mode = CHILDREN_PUBLIC;
 		p_element = dom.get(p_element).parent; // The picker (or the list of a list box) holds the options of its select.
 	}
 	// A closed <details> shows its first <summary> and nothing else (HTML 15.4.3).
 	NodeId only_child = INVALID_NODE;
 	bool closed_details = false;
-	if (dom.get(p_element).tag == StringName("details") && !dom.has_attribute(p_element, StringName("open"))) {
+	if (dom.get(p_element).tag == SNAME("details") && !dom.has_attribute(p_element, SNAME("open"))) {
 		closed_details = true;
 		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("summary")) {
+			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("summary")) {
 				only_child = c;
 				break;
 			}
 		}
 	}
 	// A <details> with no <summary> shows the one its shadow tree supplies: a disclosure marker and "Details" (Chrome 159, one line high).
-	if (dom.get(p_element).tag == StringName("details") && !dom.get(p_element).internal) {
+	if (dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
 		bool has_summary = false;
 		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE && !has_summary; c = dom.get(c).next_sibling) {
-			has_summary = dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("summary");
+			has_summary = dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("summary");
 		}
 		const ComputedStyle *details_style = p_ctx.styles.get(dom, p_element);
 		if (!has_summary && details_style) {
 			BoxId parent = split_tail_of(p_ctx, p_parent_in);
 			ComputedStyle *item_style = p_ctx.make_anonymous_style(details_style, DISPLAY_LIST_ITEM);
-			item_style->list_style_type = dom.has_attribute(p_element, StringName("open")) ? 14 : 13;
+			item_style->list_style_type = dom.has_attribute(p_element, SNAME("open")) ? 14 : 13;
 			item_style->list_style_position = 1;
 			BoxId item = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, p_ctx.make_anonymous_style(details_style, DISPLAY_BLOCK), PSEUDO_ELEMENT_NONE, true);
 			p_ctx.b(item).establishes_bfc = false;
@@ -1781,13 +1731,13 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 			continue;
 		}
 		const Node &cn = dom.get(c);
-		if (select_button != INVALID_NODE && cn.internal && cn.tag == StringName("-godot-pe-select-text")) {
+		if (select_button != INVALID_NODE && cn.internal && cn.tag == SNAME("-godot-pe-select-text")) {
 			continue; // the author's button is the face
 		}
-		if (cn.internal && cn.tag == StringName("-godot-pe-resizer")) {
+		if (cn.internal && cn.tag == SNAME("-godot-pe-resizer")) {
 			continue; // built beside the box (build_element_box)
 		}
-		if (mode == CHILDREN_PUBLIC && cn.type == NODE_ELEMENT && !cn.internal && cn.tag == StringName("button") && dom.get(p_element).tag == StringName("select")) {
+		if (mode == CHILDREN_PUBLIC && cn.type == NODE_ELEMENT && !cn.internal && cn.tag == SNAME("button") && dom.get(p_element).tag == SNAME("select")) {
 			continue; // the face of a customizable select, not one of its options
 		}
 		if ((mode == CHILDREN_PUBLIC && cn.internal) || (mode == CHILDREN_INTERNAL && !cn.internal && c != select_button)) {
@@ -2416,7 +2366,9 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 static void build_top_layer(FlowCtx &p_ctx, BoxId p_icb) {
 	LayoutTree &tree = p_ctx.tree;
 	tree.top_layer.clear();
+	tree.top_layer_nodes.clear();
 	for (NodeId n : p_ctx.dom.get_top_layer()) {
+		tree.top_layer_nodes.push_back(n);
 		const HashMap<NodeId, BoxId>::Iterator it = tree.node_to_box.find(n);
 		if (!it) {
 			continue;
@@ -2648,7 +2600,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	} else if ((d == DISPLAY_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_GRID || d == DISPLAY_FLOW_ROOT || d == DISPLAY_LIST_ITEM) && cs->position != POSITION_STICKY && cs->float_side == 0 && !cs->uses_anchor_positioning() && cs->writing_mode == WRITING_MODE_HORIZONTAL_TB && !is_replaced_element(dom, p_child) && (dom.get(p_child).state & STATE_TOP_LAYER) == 0) {
 		new_box = true;
 		const StringName &tag = dom.get(p_child).tag;
-		if (tag == StringName("br") || tag == StringName("wbr") || tag == StringName("select") || tag == StringName("details") || tag == StringName("summary")) {
+		if (tag == SNAME("br") || tag == SNAME("wbr") || tag == SNAME("select") || tag == SNAME("details") || tag == SNAME("summary")) {
 			return CHILD_REBUILD_NO;
 		}
 		if (!cs->counter_reset.is_empty() || !cs->counter_increment.is_empty() || !cs->counter_set.is_empty() || !cs->content_items.is_empty()) {
@@ -2833,6 +2785,39 @@ void FlowCtx::get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out) {
 
 void FlowCtx::set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children) {
 	relink_children(*this, p_owner, p_children);
+}
+
+// The rebuild of a child (one plan_child_rebuild() said is CHILD_REBUILD_REPLACE) whose element is empty, the fill of a bar or the spacer
+// of a slider: there is nothing in its box but what its style says, so the box it has is made new where it is. False when that is not
+// so, and nothing was touched.
+bool FlowCtx::renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box) {
+	const Node &n = dom.get(p_child);
+	const Box &old = b(p_box);
+	if (n.first_child != INVALID_NODE || (n.state & STATE_TOP_LAYER) || old.type != BOX_BLOCK_CONTAINER || old.first_child != INVALID_BOX || old.contains_float || old.containing_block != INVALID_BOX || old.ruby != 0 || !old.lines.is_empty() || old.paragraph.is_valid() || !old.text_fragments.is_empty() || old.split_primary != INVALID_BOX || old.split_tail != INVALID_BOX) {
+		return false;
+	}
+	if (!tree.split_groups.is_empty() || !tree.mc_undo.is_empty() || !tree.mc_plan.is_empty() || !tree.mc_planned.is_empty() || !tree.mc_nested.is_empty() || tree.dropped_children.has(p_box)) {
+		return false;
+	}
+	const ComputedStyle *cs = styles.get(dom, p_child);
+	const bool parent_flex_or_grid = b(p_owner).type == BOX_FLEX || b(p_owner).type == BOX_GRID;
+	if (!cs || effective_display(*cs, parent_flex_or_grid, false) != DISPLAY_BLOCK || cs->position == POSITION_ABSOLUTE || cs->position == POSITION_FIXED || styles.get_pseudo(p_child, PSEUDO_ELEMENT_BEFORE) || styles.get_pseudo(p_child, PSEUDO_ELEMENT_AFTER)) {
+		return false;
+	}
+	// The elements whose box is made from more than their style.
+	if (is_replaced_element(dom, p_child) || (!n.internal && n.tag != SNAME("div") && n.tag != SNAME("span") && n.tag != SNAME("i") && n.tag != SNAME("b")) || n.tag == SNAME("-godot-pe-datetime-edit")) {
+		return false;
+	}
+	Box fresh; // what add_box() and build_element_box_inner() make
+	fresh.type = BOX_BLOCK_CONTAINER;
+	fresh.node = p_child;
+	fresh.style = cs;
+	fresh.establishes_bfc = box_establishes_bfc(*cs, DISPLAY_BLOCK, parent_flex_or_grid);
+	fresh.parent = p_owner;
+	fresh.next_sibling = old.next_sibling;
+	b(p_box) = std::move(fresh);
+	tree.positioned_children.erase(p_box);
+	return true;
 }
 
 // The box of one child element, built the way build_children() builds it. It is left out of the owner's list (the caller puts it

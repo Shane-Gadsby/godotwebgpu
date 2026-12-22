@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlBreadcrumbs" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		Keeps the breadcrumb trail of a code editor and places its [HtmlBreadcrumbBar]. Editor only, internal.
+		Keeps the breadcrumb trail of a code editor and places its [HtmlBreadcrumbBar].
 	</brief_description>
 	<description>
+		Follows the caret of an [code].html[/code] or [code].css[/code] text and builds the trail of elements or rules that contain it from the outline of the analyzed document. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -11,22 +12,26 @@
 		<method name="get_bar" qualifiers="const">
 			<return type="HtmlBreadcrumbBar" />
 			<description>
+				Returns the [HtmlBreadcrumbBar] this node keeps, or [code]null[/code] if the bar no longer exists.
 			</description>
 		</method>
 		<method name="get_trail_size" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of items in the current trail.
 			</description>
 		</method>
 		<method name="get_trail_text" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the trail as one string, with the items joined by [code]&gt;[/code] with a space on each side. Each item is shortened to at most 28 characters. Returns an empty string if there is no trail.
 			</description>
 		</method>
 		<method name="select_crumb">
 			<return type="void" />
 			<param index="0" name="trail_index" type="int" />
 			<description>
+				Selects the element or rule of the trail item at [param trail_index] in the code editor, with the caret at its start. Does nothing if [param trail_index] is out of range, or if the document is out of date.
 			</description>
 		</method>
 	</methods>

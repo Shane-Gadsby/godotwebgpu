@@ -83,6 +83,8 @@ struct State {
 	HashMap<String, Vector<FaceEntry>> faces; // lower-case family -> faces
 	HashSet<String> ranged_families; // the families with a unicode-range face
 	HashMap<String, int> blocked_families; // font-display: families in their block period (lower case -> views waiting)
+	HashMap<String, uint32_t> released_families; // family -> release_serial when its last block period ended
+	uint32_t release_serial = 0;
 	HashMap<String, Ref<Font>> cache;
 	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
 	HashMap<String, bool> system_family_exists;
@@ -100,12 +102,62 @@ struct State {
 		Ref<Font> owner;
 	};
 	HashMap<uint64_t, TwinRid> twin_rids;
+	// Task 505: the faces a view registers one by one after clear_font_faces(), in the order it registered them, so the next
+	// clear_font_faces() can tell that the same view (or another page with the same @font-face rules) registers the same list again.
+	struct Registration {
+		String family; // lower case
+		int weight = 400;
+		FontStyle style = FONT_STYLE_NORMAL;
+		ObjectID font; // by id, so a list that is set aside does not keep a face alive that nothing else holds
+		Vector<Vector2i> ranges;
+		bool operator==(const Registration &p_other) const {
+			return family == p_other.family && weight == p_other.weight && style == p_other.style && font == p_other.font && ranges == p_other.ranges;
+		}
+	};
+	Vector<Registration> registered;
+	// The list the last clear_font_faces() set aside instead of throwing away what was resolved from it. While `holding`, each
+	// register_font_face() call that repeats the next entry of it costs nothing; the first that differs, or the first read of the
+	// resolver with entries left over, makes the clear that was put off (end_holding()).
+	Vector<Registration> held;
+	int held_pos = 0;
+	bool holding = false;
 };
 
 // Never destroyed: Ref<Font> members must not be released after the engine's own teardown. clear_font_faces(true) empties it.
-State &state() {
+State &state_raw() {
 	static State *s = memnew(State);
 	return *s;
+}
+
+void drop_resolved(State &s) {
+	s.cache.clear();
+	s.fast_cache.clear();
+	s.twin_rids.clear();
+	s.system_family_exists.clear();
+	clear_font_metrics_cache();
+}
+
+// Ends a put-off clear_font_faces(): faces that were not registered again are gone, so what was resolved with them goes too.
+void end_holding(State &s) {
+	if (!s.holding) {
+		return;
+	}
+	const bool all_again = s.held_pos >= s.held.size();
+	s.holding = false;
+	s.held.clear();
+	s.held_pos = 0;
+	if (!all_again) {
+		drop_resolved(s);
+	}
+}
+
+// What every reader of the resolver goes through: the faces are settled first.
+State &state() {
+	State &s = state_raw();
+	if (s.holding) {
+		end_holding(s);
+	}
+	return s;
 }
 
 bool is_generic_family(const String &p_lower) {
@@ -315,50 +367,99 @@ Ref<Font> adapt_face(const FaceEntry &p_face, int p_weight, FontStyle p_style, f
 
 void FontResolver::register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges) {
 	ERR_FAIL_COND(p_font.is_null());
-	State &s = state();
+	State &s = state_raw();
 	FaceEntry e;
 	e.weight = p_weight;
 	e.style = p_style;
 	e.font = p_font;
 	e.ranges = p_ranges;
+	const String lower = p_family.strip_edges().to_lower();
+	// The same face again, in the place it had before the clear_font_faces() that put its clear off: nothing a view resolved with it
+	// changes, so the font tables and everything resolved from them stay (a view with the page's @font-face rules does this each time
+	// it is made: task 505).
+	State::Registration reg;
+	reg.family = lower;
+	reg.weight = p_weight;
+	reg.style = p_style;
+	reg.font = p_font->get_instance_id();
+	reg.ranges = p_ranges;
+	bool again = false;
+	if (s.holding) {
+		again = s.held_pos < s.held.size() && s.held[s.held_pos] == reg;
+		if (again) {
+			s.held_pos++;
+		} else {
+			end_holding(s); // a different list: what was set aside is gone
+		}
+	}
 	if (!p_ranges.is_empty()) {
-		s.ranged_families.insert(p_family.strip_edges().to_lower());
+		s.ranged_families.insert(lower);
 	}
 	Ref<FontFile> ff = p_font;
-	if (ff.is_valid()) {
+	if (ff.is_valid() && !again) {
 		ff->set_hinting(TextServer::HINTING_NONE);
 		ff->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 		ff->set_bitmap_scale_by_ppem(true); // the page's own face, so like the hinting above it is set in place: see emoji_sized()
 	}
-	s.faces[p_family.strip_edges().to_lower()].push_back(e);
-	s.cache.clear();
-	s.fast_cache.clear();
-	clear_font_metrics_cache();
+	s.faces[lower].push_back(e);
+	s.registered.push_back(reg);
+	if (!again) {
+		s.cache.clear();
+		s.fast_cache.clear();
+		clear_font_metrics_cache();
+	}
 }
 
 void FontResolver::block_family(const String &p_family, bool p_blocked) {
-	State &s = state();
+	State &s = state_raw();
 	const String key = p_family.strip_edges().to_lower();
 	int &count = s.blocked_families[key];
 	count = MAX(0, count + (p_blocked ? 1 : -1));
 	if (count == 0) {
 		s.blocked_families.erase(key);
+		if (!p_blocked) {
+			s.released_families[key] = ++s.release_serial;
+		}
+	}
+}
+
+uint32_t FontResolver::get_release_serial() {
+	return state_raw().release_serial;
+}
+
+void FontResolver::get_families_released_since(uint32_t p_serial, Vector<String> &r_families) {
+	for (const KeyValue<String, uint32_t> &kv : state_raw().released_families) {
+		if (kv.value > p_serial) {
+			r_families.push_back(kv.key);
+		}
 	}
 }
 
 bool FontResolver::is_first_family_blocked(const ComputedStyle &p_style) {
-	State &s = state();
+	State &s = state_raw();
 	return !s.blocked_families.is_empty() && !p_style.font_family.is_empty() && s.blocked_families.has(String(p_style.font_family[0]).strip_edges().to_lower());
 }
 
 void FontResolver::clear_font_faces(bool p_release_twins) {
-	State &s = state();
+	State &s = state_raw();
+	end_holding(s); // a clear the one before put off is settled first
 	// With no face registered there is nothing the resolved chains, the font metrics and the system font lookups could have been made
 	// from: every view's first update comes here, and starting those over for each (the fontconfig lookups and measuring a glyph of each
 	// font) was most of the first layout of a page that loads no @font-face. register_font_face() clears them when a face is added.
 	// A table that has grown large is started over all the same.
 	const bool had_faces = !s.faces.is_empty() || !s.ranged_families.is_empty();
-	const bool keep_resolved = !had_faces && !p_release_twins && s.cache.size() <= 1024 && s.system_family_exists.size() <= 1024;
+	const bool small = !p_release_twins && s.cache.size() <= 1024 && s.system_family_exists.size() <= 1024;
+	// With faces registered, the views that make their page's @font-face rules register them again (a new view of the same page, the
+	// same rules in each of Tuckr's pages): the clear is put off until a read or a registration that differs shows that the list
+	// changed, and a list that came back the same costs nothing (task 505, measured at 10-15 ms a new view before).
+	const bool hold = had_faces && small && !s.registered.is_empty();
+	const bool keep_resolved = (!had_faces && small) || hold;
+	if (hold) {
+		s.held = s.registered;
+		s.held_pos = 0;
+		s.holding = true;
+	}
+	s.registered.clear();
 	s.faces.clear();
 	s.ranged_families.clear();
 	if (!keep_resolved) {
@@ -406,6 +507,38 @@ void FontResolver::clear_font_faces(bool p_release_twins) {
 	}
 }
 
+// A copy of a FontFile for html_ui's own use (the emoji-sized, MSDF and no-system-fallback twins). Resource::duplicate() reads every stored
+// property, and the text server answers a font's name, style, weight and stretch only after opening a face of it, and sets them and the
+// OpenType feature overrides the same way: on a font nothing has drawn with yet that is two face openings (one on the source, one on the
+// copy) at an unused size, and the theme's default font is a WOFF2 that each opening decompresses again, some 30 ms of a page's first
+// layout on the web (task 514). A font with no size cache has never had a face opened, so none of those was ever set on it, and the copy
+// reads them from its own face just as the source would: they are left out. A font that has been drawn with copies as before.
+static Ref<FontFile> duplicate_font_file(const Ref<FontFile> &p_font) {
+	for (int i = 0; i < p_font->get_cache_count(); i++) {
+		if (!p_font->get_size_cache_list(i).is_empty()) {
+			return p_font->duplicate();
+		}
+	}
+	static const char *const face_properties[] = { "font_name", "style_name", "font_style", "font_weight", "font_stretch", "opentype_feature_overrides" };
+	Ref<FontFile> copy;
+	copy.instantiate();
+	List<PropertyInfo> properties;
+	p_font->get_property_list(&properties);
+	for (const PropertyInfo &property : properties) {
+		if (!(property.usage & PROPERTY_USAGE_STORAGE) || property.name == "script") {
+			continue;
+		}
+		bool is_face_property = false;
+		for (const char *name : face_properties) {
+			is_face_property = is_face_property || property.name == name;
+		}
+		if (!is_face_property) {
+			copy->set(property.name, p_font->get(property.name));
+		}
+	}
+	return copy;
+}
+
 // Colour bitmap emoji (CBDT, sbix) at Chrome's size. Godot scales a strike by its bitmap's width (136 px for Noto Color Emoji, so the
 // emoji is 1 em wide and about 0.79 of Chrome's height) where Chrome scales it by the strike's ppem (109: 1.25 em wide). The text
 // server's per-font `bitmap_scale_by_ppem` does the latter, and its system fallback font takes the setting of the font it falls back
@@ -425,7 +558,7 @@ static Ref<Font> emoji_sized(const Ref<Font> &p_font) {
 		if (ff->get_bitmap_scale_by_ppem()) {
 			return p_font;
 		}
-		Ref<FontFile> c = ff->duplicate();
+		Ref<FontFile> c = duplicate_font_file(ff);
 		if (c.is_valid()) {
 			c->set_bitmap_scale_by_ppem(true);
 			copy = c;
@@ -460,7 +593,7 @@ static Ref<Font> msdf_twin(const Ref<Font> &p_font) {
 	}
 	Ref<Font> twin;
 	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
-		Ref<FontFile> copy = ff->duplicate();
+		Ref<FontFile> copy = duplicate_font_file(ff);
 		if (copy.is_valid()) {
 			copy->set_multichannel_signed_distance_field(true);
 			copy->set_msdf_pixel_range(FontResolver::MSDF_PIXEL_RANGE);
@@ -712,6 +845,7 @@ void FontResolver::release_all() {
 	State &s = state();
 	s.private_copies.clear();
 	s.blocked_families.clear();
+	s.released_families.clear();
 	FallbackFonts &f = fallback_state();
 	f.general.clear();
 	f.by_language.clear();
@@ -783,7 +917,7 @@ Ref<Font> without_system_fallback(const Ref<Font> &p_font, bool p_copy) {
 		if (const Ref<Font> *known = s.private_copies.getptr(ff->get_instance_id())) {
 			return *known;
 		}
-		Ref<FontFile> copy = ff->duplicate();
+		Ref<FontFile> copy = duplicate_font_file(ff);
 		copy->set_allow_system_fallback(false);
 		s.private_copies[ff->get_instance_id()] = copy;
 		return copy;
@@ -850,7 +984,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 		fast_key = ((fast_key ^ (uint64_t)p_style.font_family[i].hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 29);
 	}
 	if (p_style.lang != StringName()) {
-		fast_key = ((fast_key ^ (uint64_t)normalise_language(p_style.lang).hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 31); // the language picks the fallback faces
+		fast_key = ((fast_key ^ (uint64_t)p_style.lang.hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 31); // the language picks the fallback faces (another spelling of it finds the same font below)
 	}
 	if (const Ref<Font> *fast = s.fast_cache.getptr(fast_key)) {
 		return *fast;
@@ -1039,6 +1173,30 @@ Ref<Font> FontResolver::resolve_for_char(const ComputedStyle &p_style, char32_t 
 	return bitmap;
 }
 
+bool FontResolver::is_face_font(RID p_font_rid) {
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (!ts || !p_font_rid.is_valid()) {
+		return false;
+	}
+	const String name = ts->font_get_name(p_font_rid);
+	const String style_name = ts->font_get_style_name(p_font_rid);
+	for (const KeyValue<String, Vector<FaceEntry>> &kv : state().faces) {
+		for (const FaceEntry &f : kv.value) {
+			if (f.font.is_null()) {
+				continue;
+			}
+			const TypedArray<RID> rids = f.font->get_rids();
+			for (int i = 0; i < rids.size(); i++) {
+				const RID rid = rids[i];
+				if (rid == p_font_rid || (ts->font_get_name(rid) == name && ts->font_get_style_name(rid) == style_name)) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
 uint64_t FontResolver::unicode_range_key(const ComputedStyle &p_style) {
 	State &s = state();
 	if (s.ranged_families.is_empty()) {
@@ -1209,6 +1367,24 @@ HashMap<ObjectID, VerticalEm> &line_gap_cache() {
 	return *c;
 }
 
+// What measure_font_metrics() reads from the text server at the measuring size, once per font: the same at every font size.
+struct MeasuredAtS {
+	Ref<Font> font; // (held: the cache key is its address)
+	bool has_rids = false;
+	double ts_ascent = 0.0, ts_descent = 0.0; // the primary face's, as the text server reports them (has_rids)
+	float font_ascent = 0.0f, font_descent = 0.0f; // Font::get_ascent() and the rest of the height (no RID)
+	VerticalEm vertical;
+	// The glyph measurements load outlines or rasterise a glyph at the measuring size, which is most of a font's first measuring: they are
+	// taken when a style asks (ex, cap, ch, vertical-align: middle), not with the first line of text.
+	mutable bool have_x_top = false, have_cap_top = false, have_zero_width = false;
+	mutable float x_top = 0.0f, cap_top = 0.0f, zero_width = 0.0f;
+};
+
+HashMap<uint64_t, MeasuredAtS> &measured_cache() {
+	static HashMap<uint64_t, MeasuredAtS> *c = memnew((HashMap<uint64_t, MeasuredAtS>));
+	return *c;
+}
+
 // The face a style's primary font draws from: through a FontVariation or a SystemFont to its FontFile.
 Ref<FontFile> primary_font_file(const Ref<Font> &p_font) {
 	Ref<Font> f = p_font;
@@ -1364,11 +1540,58 @@ float glyph_top(const Ref<Font> &p_font, char32_t p_char, int p_size) {
 	return top;
 }
 
+// Fills measured_cache() for a font.
+const MeasuredAtS &measured_at_s(const Ref<Font> &p_font, int p_size) {
+	const uint64_t key = (uint64_t)(uintptr_t)p_font.ptr();
+	if (const MeasuredAtS *known = measured_cache().getptr(key)) {
+		return *known;
+	}
+	MeasuredAtS at;
+	at.font = p_font;
+	TypedArray<RID> rids = p_font->get_rids();
+	if (!rids.is_empty()) {
+		at.has_rids = true;
+		TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+		at.ts_ascent = ts->font_get_ascent(rids[0], p_size);
+		at.ts_descent = ts->font_get_descent(rids[0], p_size);
+		at.vertical = font_vertical_em(p_font, (int)ts->font_get_face_index(rids[0]));
+	} else {
+		at.font_ascent = p_font->get_ascent(p_size);
+		at.font_descent = p_font->get_height(p_size) - p_font->get_ascent(p_size);
+	}
+	return measured_cache().insert(key, at)->value;
+}
+
+float measured_x_top(const MeasuredAtS &p_at, int p_size) {
+	if (!p_at.have_x_top) {
+		p_at.x_top = glyph_top(p_at.font, 'x', p_size);
+		p_at.have_x_top = true;
+	}
+	return p_at.x_top;
+}
+
+float measured_cap_top(const MeasuredAtS &p_at, int p_size) {
+	if (!p_at.have_cap_top) {
+		p_at.cap_top = glyph_top(p_at.font, 'H', p_size);
+		p_at.have_cap_top = true;
+	}
+	return p_at.cap_top;
+}
+
+float measured_zero_width(const MeasuredAtS &p_at, int p_size) {
+	if (!p_at.have_zero_width) {
+		p_at.zero_width = p_at.font->get_char_size('0', p_size).x;
+		p_at.have_zero_width = true;
+	}
+	return p_at.zero_width;
+}
+
 } // namespace
 
 void clear_font_metrics_cache() {
 	clear_font_control_metrics_cache();
 	metrics_cache().clear();
+	measured_cache().clear();
 	line_gap_cache().clear();
 	// The faces by RID stay for live fonts: shaped text kept across the clear still names them.
 	prune_freed_font_ids();
@@ -1411,9 +1634,6 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 		m.ascent = Math::round(fs * 0.9f);
 		m.ascent_exact = fs * 0.9f;
 		m.descent = Math::round(fs * 0.2f);
-		m.x_height = fs * 0.5f;
-		m.cap_height = fs * 0.7f;
-		m.zero_advance = fs * 0.5f;
 		return m;
 	}
 	uint64_t key = (uint64_t)(uintptr_t)m.font.ptr() * 1000003ull + (uint64_t)(int64_t)Math::round(fs * 64.0f);
@@ -1423,22 +1643,23 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	}
 	const int S = 1000; // Unhinted metrics are linear in the size: measure big, scale to the fractional size.
 	const float k = fs / (float)S;
+	// What the text server says at S is the same for every size of this font, and asking costs a glyph outline load per letter, so it
+	// is asked once per font (task 514); only the scaling below depends on the size.
+	const MeasuredAtS &at = measured_at_s(m.font, S);
 	// The primary face only: Font::get_ascent() takes the maximum over the fallback faces too, which Chrome does not
 	// (a fallback only lengthens a line when one of its glyphs is used).
 	float a = 0.0f, d = 0.0f;
-	TypedArray<RID> rids = m.font->get_rids();
-	if (!rids.is_empty()) {
-		TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
-		a = ts->font_get_ascent(rids[0], S) * k;
-		d = ts->font_get_descent(rids[0], S) * k;
+	if (at.has_rids) {
+		a = at.ts_ascent * k;
+		d = at.ts_descent * k;
 	} else {
-		a = m.font->get_ascent(S) * k;
-		d = (m.font->get_height(S) - m.font->get_ascent(S)) * k;
+		a = at.font_ascent * k;
+		d = at.font_descent * k;
 	}
 	// The text server's ascent and descent are whole units at the 1000 px measuring size, which puts a descent of 3.4976 px at 3.509 and
 	// rounds it up (Inter at 14.5 px: Chrome's line is 17 px, not 18). The font's own hhea numbers give the exact values, as Skia reads
 	// them, when they agree with the text server's to a unit (they do not for a font the server reads other numbers from).
-	const VerticalEm vertical = !rids.is_empty() ? font_vertical_em(m.font, (int)TextServerManager::get_singleton()->get_primary_interface()->font_get_face_index(rids[0])) : VerticalEm();
+	const VerticalEm &vertical = at.vertical;
 	if (vertical.valid && vertical.ascent + vertical.descent > 0.0f && Math::abs(vertical.ascent * S - a / k) < 1.0f && Math::abs(vertical.descent * S - d / k) < 1.0f) {
 		a = vertical.ascent * fs;
 		d = vertical.descent * fs;
@@ -1452,19 +1673,46 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	m.descent = rd;
 	// Skia's leading is the font's line gap at this size; Blink rounds it too, and `line-height: normal` is the three rounded sums.
 	m.line_gap = vertical.valid ? Math::round(vertical.line_gap * fs) : 0.0f;
-	m.x_height = glyph_top(m.font, 'x', S) * k;
-	m.cap_height = glyph_top(m.font, 'H', S) * k;
-	m.zero_advance = m.font->get_char_size('0', S).x * k * (fs > 0.0f ? Math::floor(fs * 64.0f) / 64.0f / fs : 1.0f); // Skia sizes in 26.6 fixed point: 13.333 px is 13.328 px, so `34ch` of a 0.6 em font is 271.9, not 272.04
-	if (m.x_height <= 0.0f) {
-		m.x_height = fs * 0.5f;
-	}
 	metrics_cache()[key] = m;
 	return m;
 }
 
+// The measurements that need a glyph: of the font the style resolves to, scaled from the measuring size like the rest.
+float measure_x_height(const ComputedStyle &p_style) {
+	const float fs = p_style.font_size;
+	const Ref<Font> font = FontResolver::resolve(p_style);
+	if (font.is_null()) {
+		return fs * 0.5f;
+	}
+	const int S = 1000;
+	const float x_height = measured_x_top(measured_at_s(font, S), S) * (fs / (float)S);
+	return x_height <= 0.0f ? fs * 0.5f : x_height;
+}
+
+float measure_cap_height(const ComputedStyle &p_style) {
+	const float fs = p_style.font_size;
+	const Ref<Font> font = FontResolver::resolve(p_style);
+	if (font.is_null()) {
+		return fs * 0.7f;
+	}
+	const int S = 1000;
+	return measured_cap_top(measured_at_s(font, S), S) * (fs / (float)S);
+}
+
+float measure_zero_advance(const ComputedStyle &p_style) {
+	const float fs = p_style.font_size;
+	const Ref<Font> font = FontResolver::resolve(p_style);
+	if (font.is_null()) {
+		return fs * 0.5f;
+	}
+	const int S = 1000;
+	const float k = fs / (float)S;
+	return measured_zero_width(measured_at_s(font, S), S) * k * (fs > 0.0f ? Math::floor(fs * 64.0f) / 64.0f / fs : 1.0f); // Skia sizes in 26.6 fixed point: 13.333 px is 13.328 px, so `34ch` of a 0.6 em font is 271.9, not 272.04
+}
+
 namespace {
 
-bool style_font_metrics_provider(const ComputedStyle &p_style, FontMetrics &r_metrics) {
+bool style_font_metrics_provider(const ComputedStyle &p_style, FontMetrics &r_metrics, uint32_t p_fields) {
 	FontMetricsPx m = measure_font_metrics(p_style);
 	if (m.font.is_null()) {
 		return false;
@@ -1472,9 +1720,15 @@ bool style_font_metrics_provider(const ComputedStyle &p_style, FontMetrics &r_me
 	r_metrics.ascent = m.ascent;
 	r_metrics.descent = m.descent;
 	r_metrics.line_gap = m.line_gap; // Chrome's normal line height is the rounded ascent + descent + lineGap.
-	r_metrics.x_height = m.x_height;
-	r_metrics.cap_height = m.cap_height;
-	r_metrics.zero_advance = m.zero_advance;
+	if (p_fields & FONT_METRIC_X_HEIGHT) {
+		r_metrics.x_height = measure_x_height(p_style);
+	}
+	if (p_fields & FONT_METRIC_CAP_HEIGHT) {
+		r_metrics.cap_height = measure_cap_height(p_style);
+	}
+	if (p_fields & FONT_METRIC_ZERO_ADVANCE) {
+		r_metrics.zero_advance = measure_zero_advance(p_style);
+	}
 	r_metrics.ideograph_advance = p_style.font_size;
 	return true;
 }

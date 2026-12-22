@@ -43,7 +43,9 @@
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_default.h"
+#include "servers/rendering/shader_compile_cache.h"
 
 void RendererCanvasRenderRD::_update_transform_2d_to_mat4(const Transform2D &p_transform, float *p_mat4) {
 	p_mat4[0] = p_transform.columns[0][0];
@@ -378,6 +380,29 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 	return (p_indices - subtractor[p_primitive]) / divisor[p_primitive];
 }
 
+void RendererCanvasRenderRD::_update_tiled_lights(Light *p_light_list, const Item *p_item_list, const Size2i &p_target_size) {
+	CanvasLighting2D::TileItemRange item_range;
+	for (const Item *item = p_item_list; item; item = item->next) {
+		item_range.add(item);
+	}
+	CanvasLighting2D::build_tile_lists(p_light_list, p_target_size, item_range, state.tiled_lists);
+	const uint32_t words = state.tiled_lists.words.size();
+	if (words > state.tiled_lights_buffer_words) {
+		// Replacing the buffer frees the uniform sets that hold it: they are made again where they are used.
+		uint32_t capacity = state.tiled_lights_buffer_words;
+		while (capacity < words) {
+			capacity *= 2;
+		}
+		RD::get_singleton()->free_rid(state.tiled_lights_buffer);
+		state.tiled_lights_buffer = RD::get_singleton()->storage_buffer_create(capacity * sizeof(uint32_t));
+		state.tiled_lights_buffer_words = capacity;
+	}
+	RD::get_singleton()->buffer_update(state.tiled_lights_buffer, 0, words * sizeof(uint32_t), state.tiled_lists.words.ptr());
+	if (state.tiled_lists.dropped > 0) {
+		lighting_2d.note_tile_overflow(state.tiled_lists.dropped);
+	}
+}
+
 RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, bool p_backbuffer) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
@@ -455,12 +480,35 @@ RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, boo
 	{
 		RD::Uniform u;
 		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.binding = 8;
+		u.append_id(state.tiled_lights_buffer);
+		uniforms.push_back(u);
+	}
+
+	{
+		RD::Uniform u;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
 		u.binding = 9;
 		u.append_id(RendererRD::MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer());
 		uniforms.push_back(u);
 	}
 
+	{
+		// The 2D GI texture (cascade 0): the real one while the viewport's passes ran, a black one otherwise.
+		RD::Uniform u;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		u.binding = 10;
+		u.append_id(lighting_gi_texture.is_valid() ? lighting_gi_texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
+		uniforms.push_back(u);
+	}
+
 	material_storage->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
+
+	if (lighting_gi_texture.is_valid()) {
+		// The texture is the viewport's own and can change (its size, or GI toggled), so this set is not kept on the render target (which
+		// would keep a set of a freed texture, or one of the black texture): the cache makes one per distinct texture and frees it with it.
+		return UniformSetCacheRD::get_singleton()->get_cache_vec(shader.default_version_rd_shader, BASE_UNIFORM_SET, uniforms);
+	}
 
 	RID uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shader.default_version_rd_shader, BASE_UNIFORM_SET);
 	if (p_backbuffer) {
@@ -508,86 +556,526 @@ RID RendererCanvasRenderRD::_get_pipeline_specialization_or_ubershader(CanvasSha
 	return RID();
 }
 
-int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear) {
+// Every pixel the rectangle touches.
+static Rect2i _canvas_group_run_whole(const Rect2 &p_rect) {
+	const float limit = 1e8f; // a huge rectangle (a background past the screen) must not overflow
+	const Vector2i begin = Vector2i(CLAMP(Math::floor(p_rect.position.x), -limit, limit), CLAMP(Math::floor(p_rect.position.y), -limit, limit));
+	const Vector2i end = Vector2i(CLAMP(Math::ceil(p_rect.position.x + p_rect.size.x), -limit, limit), CLAMP(Math::ceil(p_rect.position.y + p_rect.size.y), -limit, limit));
+	return Rect2i(begin, end - begin);
+}
+
+// Whether an item may be drawn in a canvas group run at all. Anything that reads or copies the back buffer, needs the engine's
+// per-item bookkeeping, or is drawn elsewhere may not.
+bool RendererCanvasRenderRD::_canvas_group_run_item_ok(Item *p_item) {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
-	r_children.clear();
-	r_screen.clear();
-	r_last = nullptr;
-	LocalVector<Rect2i> rects;
-	Item *owner = nullptr;
-	uint32_t children_mark = 0;
-	uint32_t screen_mark = 0;
-	Item *last_good = nullptr;
-	int groups = 0;
-	const uint32_t limit = MAX_RENDER_ITEMS - 2;
-	bool open = false; // a group has begun and its owner is not reached yet
-	for (Item *c = p_first; c; c = c->next) {
-		// Anything that reads or copies the back buffer, needs the engine's per-item bookkeeping, or is drawn elsewhere ends the run.
-		if (c->copy_back_buffer || c->skeleton.is_valid() || c->vp_render || c->repeat_source || c->repeat_source_item) {
-			break;
+	if (p_item->copy_back_buffer || p_item->skeleton.is_valid() || p_item->vp_render || p_item->repeat_source || p_item->repeat_source_item) {
+		return false;
+	}
+	const RID material = p_item->material_owner == nullptr ? p_item->material : p_item->material_owner->material;
+	if (material.is_valid()) {
+		// The owner of a group of a known sample reach (a filter of the HTML UI) reads the group's picture through its own material:
+		// that is the group's own back buffer, not a copy of the screen, and it stays within the reach.
+		const bool reach_owner = p_item->canvas_group != nullptr && p_item->canvas_group->sample_reach >= 0.0f && p_item->canvas_group->mode == RSE::CANVAS_GROUP_MODE_TRANSPARENT && !p_item->canvas_group->blur_mipmaps && p_item->material_owner == nullptr;
+		CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
+		if (md && md->shader_data->is_valid() && ((md->shader_data->uses_screen_texture && !reach_owner) || md->shader_data->uses_sdf || md->shader_data->uses_time)) {
+			return false;
 		}
-		const RID material = c->material_owner == nullptr ? c->material : c->material_owner->material;
-		if (material.is_valid()) {
-			CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
-			if (md && md->shader_data->is_valid() && (md->shader_data->uses_screen_texture || md->shader_data->uses_sdf || md->shader_data->uses_time)) {
+	}
+	return true;
+}
+
+// Whether the group of this owner may be drawn in a run, and the rectangles it takes. Whole pixels, as the single group's clear; a
+// neighbour's picture is never read from this group's strip. A group with a material of its own (a filter) also reads past what it
+// draws, up to its sample reach (scaled to global units, and by the diagonal when it is turned): that strip must be cleared, and it
+// must not meet another group's picture, but it may lie over another group's own strip of reading, which holds nothing but zeros.
+// So a group has the rectangle of its picture (r_own) and the one it reads (r_reach), and it is apart from the groups before it
+// when each one's reach misses the other's picture.
+bool RendererCanvasRenderRD::_canvas_group_run_rects(Item *p_owner, Rect2i &r_own, Rect2i &r_reach) {
+	if (p_owner->canvas_group == nullptr || p_owner->canvas_group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT || (p_owner->material.is_valid() && p_owner->canvas_group->sample_reach < 0.0f) || p_owner->material_owner != nullptr || p_owner->canvas_group->blur_mipmaps || p_owner->global_rect_cache.size.x <= 0 || p_owner->global_rect_cache.size.y <= 0) {
+		return false;
+	}
+	r_own = Rect2i(p_owner->global_rect_cache).grow(1);
+	r_reach = r_own;
+	if (p_owner->canvas_group->sample_reach >= 0.0f) {
+		const Transform2D &xf = p_owner->final_transform;
+		float scale = MAX(xf.columns[0].length(), xf.columns[1].length());
+		if (Math::abs(xf.columns[0].y) > 1e-4f * scale || Math::abs(xf.columns[1].x) > 1e-4f * scale) {
+			scale *= Math::SQRT2;
+		}
+		const Rect2 picture = Rect2(p_owner->global_rect_cache).grow(-p_owner->canvas_group->clear_margin);
+		r_own = _canvas_group_run_whole(picture).grow(1);
+		r_reach = _canvas_group_run_whole(picture.grow(p_owner->canvas_group->sample_reach * scale)).grow(1);
+	}
+	return true;
+}
+
+// Whether a group at its own place clashes with the pictures a run has planned so far: neither may meet what the other draws or reads.
+static bool _canvas_group_run_clashes(const Rect2i &p_own, const Rect2i &p_reach, const LocalVector<Rect2i> &p_rects, const LocalVector<Rect2i> &p_owns) {
+	for (uint32_t k = 0; k < p_rects.size(); k++) {
+		if (p_reach.grow(1).intersects(p_owns[k]) || p_own.grow(1).intersects(p_rects[k])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// A group that clashes where it stands may be drawn elsewhere in the back buffer (task 528): its children are moved by whole pixels
+// when they are drawn there (and their clip rectangles with them), and its owner reads the picture from there
+// (the shift in InstanceData::lights), so the group and the pictures before it do not meet. The search puts the group just past one of
+// the four sides of a picture it clashes with; a place that lies inside the back buffer and clashes with nothing is taken, the nearest
+// of those found; one that clashes with another picture is tried again past that one (the places are few: at most 24 are looked at, and
+// the rectangle tests count against the frame's budget of the hoisting).
+static bool _canvas_group_run_find_shift(const Rect2i &p_own, const Rect2i &p_reach, const LocalVector<Rect2i> &p_rects, const LocalVector<Rect2i> &p_owns, const Size2i &p_size, int &r_budget, Vector2i &r_shift) {
+	const Rect2i bounds(Point2i(), p_size);
+	bool found = false;
+	if (r_budget <= 0) {
+		return false; // a page of very many groups: the frame has had its share of rectangle tests
+	}
+	int best = 0;
+	// Not far: the run clears the union of what its groups read, so a place far off costs a clear of everything between.
+	const int max_cost = 4 * (p_reach.size.x + p_reach.size.y) + 128;
+	LocalVector<Vector2i> queue;
+	LocalVector<uint32_t> expanded; // the pictures whose sides are already in the queue
+	auto expand = [&](uint32_t p_k) {
+		if (expanded.has(p_k)) {
+			return;
+		}
+		expanded.push_back(p_k);
+		const Rect2i a = p_owns[p_k]; // what the group's reach must miss
+		const Rect2i b = p_rects[p_k]; // what the group's picture must miss
+		// The group's rectangles, grown by one, must lie past a side of the earlier ones.
+		queue.push_back(Vector2i(0, MAX(a.get_end().y - (p_reach.position.y - 1), b.get_end().y - (p_own.position.y - 1))));
+		queue.push_back(Vector2i(0, MIN(a.position.y - (p_reach.get_end().y + 1), b.position.y - (p_own.get_end().y + 1))));
+		queue.push_back(Vector2i(MAX(a.get_end().x - (p_reach.position.x - 1), b.get_end().x - (p_own.position.x - 1)), 0));
+		queue.push_back(Vector2i(MIN(a.position.x - (p_reach.get_end().x + 1), b.position.x - (p_own.get_end().x + 1)), 0));
+	};
+	for (uint32_t k = 0; k < p_rects.size(); k++) {
+		if (p_reach.grow(1).intersects(p_owns[k]) || p_own.grow(1).intersects(p_rects[k])) {
+			expand(k);
+		}
+	}
+	for (uint32_t q = 0; q < queue.size() && q < 24; q++) {
+		const Vector2i shift = queue[q];
+		const int cost = Math::abs(shift.x) + Math::abs(shift.y);
+		if (cost == 0 || cost > max_cost || (found && cost >= best)) {
+			continue;
+		}
+		const Rect2i reach = Rect2i(p_reach.position + shift, p_reach.size);
+		if (!bounds.encloses(reach)) {
+			continue;
+		}
+		const Rect2i own = Rect2i(p_own.position + shift, p_own.size);
+		r_budget -= int(p_rects.size()) + 1;
+		int clash = -1;
+		for (uint32_t k = 0; k < p_rects.size(); k++) {
+			if (reach.grow(1).intersects(p_owns[k]) || own.grow(1).intersects(p_rects[k])) {
+				clash = int(k);
 				break;
 			}
 		}
-		if (r_children.size() >= limit || r_screen.size() >= limit) {
+		if (clash >= 0) {
+			expand(uint32_t(clash));
+			continue;
+		}
+		found = true;
+		best = cost;
+		r_shift = shift;
+	}
+	return found;
+}
+
+// The plan of the run that begins at p_first, from the checkpoint p_checkpoint of the pass (0: from the first item) with the budget the
+// pass had at its start. Nothing is decided by an item that comes later, so from a checkpoint it goes on exactly as it did from the first
+// item. r_pass keeps what it found as it was before the end is dealt with (_plan_canvas_group_run_output()). Returns where it began.
+uint32_t RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, GroupPlanPass &r_pass, uint32_t p_checkpoint, int p_start_budget, const Size2i &p_backbuffer_size) {
+	// (the lists of the planning live in the pass: allocating them for every group of a page every frame cost more than the planning)
+	LocalVector<Rect2i> &rects = r_pass.rects; // what each group of the run clears and reads
+	LocalVector<Rect2i> &owns = r_pass.owns; // what each draws
+	Item *c = p_first;
+	Item *prev = nullptr;
+	uint32_t pos = 0;
+	Item *last_good = nullptr;
+	int groups = 0;
+	int shifted = 0;
+	Rect2i clear;
+	if (p_checkpoint == 0 || p_checkpoint >= r_pass.checkpoints.size()) {
+		r_pass.children.clear();
+		r_pass.screen.clear();
+		r_pass.children_shift.clear();
+		r_pass.screen_shift.clear();
+		rects.clear();
+		owns.clear();
+		r_pass.checkpoints.clear();
+		group_hoist_budget = p_start_budget;
+	} else {
+		const GroupPlanCheckpoint cp = r_pass.checkpoints[p_checkpoint];
+		r_pass.children.resize(cp.children);
+		r_pass.children_shift.resize(cp.children);
+		r_pass.screen.resize(cp.screen);
+		r_pass.screen_shift.resize(cp.screen);
+		rects.resize(cp.rects);
+		owns.resize(cp.rects);
+		r_pass.checkpoints.resize(p_checkpoint);
+		prev = cp.prev;
+		pos = cp.pos;
+		c = prev->next;
+		groups = cp.groups;
+		shifted = cp.shifted;
+		last_good = cp.last_good;
+		clear = cp.clear;
+		group_hoist_budget = p_start_budget - cp.used;
+	}
+	const uint32_t began = pos;
+	Item *owner = nullptr;
+	uint32_t children_mark = 0;
+	uint32_t screen_mark = 0;
+	Vector2i shift; // of the open group
+	const uint32_t limit = MAX_RENDER_ITEMS - 2;
+	bool open = false; // a group has begun and its owner is not reached yet
+	r_pass.visited = pos;
+	for (; c; prev = c, pos++, c = c->next) {
+		if (!open) {
+			// Nothing of the items from here on has been read: the pass can be taken up again from here.
+			GroupPlanCheckpoint cp;
+			cp.pos = pos;
+			cp.prev = prev;
+			cp.children = r_pass.children.size();
+			cp.screen = r_pass.screen.size();
+			cp.rects = rects.size();
+			cp.groups = groups;
+			cp.shifted = shifted;
+			cp.last_good = last_good;
+			cp.clear = clear;
+			cp.used = p_start_budget - group_hoist_budget;
+			r_pass.checkpoints.push_back(cp);
+		}
+		r_pass.visited = pos + 1; // the cache of the plan (canvas_group_run_cache.cpp) must key everything looked at
+		if (!_canvas_group_run_item_ok(c)) {
+			break;
+		}
+		if (r_pass.children.size() >= limit || r_pass.screen.size() >= limit) {
 			break;
 		}
 		if (!open) {
 			Item *o = c->canvas_group_owner;
 			if (o != nullptr) {
-				if (o->canvas_group == nullptr || o->canvas_group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT || o->material.is_valid() || o->material_owner != nullptr || o->canvas_group->blur_mipmaps || o->global_rect_cache.size.x <= 0 || o->global_rect_cache.size.y <= 0) {
+				Rect2i own;
+				Rect2i reach;
+				if (!_canvas_group_run_rects(o, own, reach)) {
 					break;
 				}
-				// Whole pixels, as the single group's clear; a neighbour's picture is never read from this group's strip.
-				const Rect2i rect = Rect2i(o->global_rect_cache).grow(1);
-				const Rect2i apart = rect.grow(1);
-				bool overlaps = false;
-				for (const Rect2i &r : rects) {
-					if (apart.intersects(r)) {
-						overlaps = true;
+				shift = Vector2i();
+				if (_canvas_group_run_clashes(own, reach, rects, owns)) {
+					// Drawn elsewhere in the back buffer (its children are moved there and clipped there).
+					if (!group_run_shift_ok || p_backbuffer_size.x <= 0 || p_backbuffer_size.y <= 0 || !_canvas_group_run_find_shift(own, reach, rects, owns, p_backbuffer_size, group_hoist_budget, shift)) {
 						break;
 					}
-				}
-				if (overlaps) {
-					break;
+					own = Rect2i(own.position + shift, own.size);
+					reach = Rect2i(reach.position + shift, reach.size);
 				}
 				owner = o;
 				open = true;
-				children_mark = r_children.size();
-				screen_mark = r_screen.size();
-				rects.push_back(rect);
+				children_mark = r_pass.children.size();
+				screen_mark = r_pass.screen.size();
+				rects.push_back(reach);
+				owns.push_back(own);
 			} else if (c->canvas_group != nullptr) {
 				break; // an owner outside its group: the main loop skips it
 			} else {
-				r_screen.push_back(c);
+				r_pass.screen.push_back(c);
+				r_pass.screen_shift.push_back(Vector2i());
 				last_good = c;
 				continue;
 			}
 		}
 		if (c == owner) {
-			r_screen.push_back(c);
+			r_pass.screen.push_back(c);
+			r_pass.screen_shift.push_back(shift);
 			last_good = c;
 			groups++;
-			r_clear = groups == 1 ? rects[rects.size() - 1] : r_clear.merge(rects[rects.size() - 1]);
+			shifted += shift != Vector2i() ? 1 : 0;
+			clear = groups == 1 ? rects[rects.size() - 1] : clear.merge(rects[rects.size() - 1]);
 			owner = nullptr;
 			open = false;
 		} else {
 			if ((c->canvas_group_owner != nullptr && c->canvas_group_owner != owner) || c->canvas_group != nullptr) {
 				break; // a group inside the open one (the open group's own children have it as their owner): the main loop handles this group on its own
 			}
-			r_children.push_back(c);
+			r_pass.children.push_back(c);
+			r_pass.children_shift.push_back(shift);
 		}
 	}
-	if (open) {
-		r_children.resize(children_mark);
-		r_screen.resize(screen_mark);
+	r_pass.groups = groups;
+	r_pass.shifted = shifted;
+	r_pass.last_good = last_good;
+	r_pass.clear = clear;
+	r_pass.open = open;
+	r_pass.children_mark = open ? children_mark : 0; // (meaningless without an open group, and not what a pass resumed has)
+	r_pass.screen_mark = open ? screen_mark : 0;
+	r_pass.used = p_start_budget - group_hoist_budget;
+	return began;
+}
+
+// What the pass found, as the main loop takes it: the group left open taken off, and the children in the order they are drawn in.
+void RendererCanvasRenderRD::_plan_canvas_group_run_output(const GroupPlanPass &p_pass, GroupRunPlan &r_plan) {
+	LocalVector<Item *> &children = r_plan.children;
+	LocalVector<Item *> &screen = r_plan.screen;
+	children = p_pass.children;
+	screen = p_pass.screen;
+	r_plan.children_shift = p_pass.children_shift;
+	r_plan.screen_shift = p_pass.screen_shift;
+	if (p_pass.open) {
+		children.resize(p_pass.children_mark);
+		screen.resize(p_pass.screen_mark);
+		r_plan.children_shift.resize(p_pass.children_mark);
+		r_plan.screen_shift.resize(p_pass.screen_mark);
 	}
-	r_last = last_good;
-	return r_last ? groups : 0;
+	if (p_pass.shifted > 0) {
+		// The pictures of a run do not meet, so the order the children are drawn in only matters inside a group. A batch has one
+		// clip rectangle, which moves with the children (group_shift): draw those with the same shift together, in the order they
+		// had, or the batches break at every group of the bar.
+		LocalVector<Item *> &ordered = group_plan_ordered;
+		LocalVector<Vector2i> &ordered_shift = group_plan_ordered_shift;
+		LocalVector<Vector2i> &kinds = group_plan_kinds;
+		ordered.clear();
+		ordered_shift.clear();
+		kinds.clear();
+		for (uint32_t i = 0; i < r_plan.children_shift.size() && kinds.size() <= 8; i++) {
+			if (!kinds.has(r_plan.children_shift[i])) {
+				kinds.push_back(r_plan.children_shift[i]);
+			}
+		}
+		if (kinds.size() > 1 && kinds.size() <= 8) {
+			for (const Vector2i &kind : kinds) {
+				for (uint32_t i = 0; i < children.size(); i++) {
+					if (r_plan.children_shift[i] == kind) {
+						ordered.push_back(children[i]);
+						ordered_shift.push_back(kind);
+					}
+				}
+			}
+			children = ordered;
+			r_plan.children_shift = ordered_shift;
+		}
+	}
+	r_plan.last = p_pass.last_good;
+	r_plan.clear = p_pass.clear;
+	r_plan.shifted = p_pass.shifted;
+	r_plan.groups = p_pass.last_good ? p_pass.groups : 0;
+}
+
+// Groups of a known sample reach (the filters of the HTML UI) that are drawn one after the other with other items between them (an
+// icon, its count, the next icon, its count, with the counts over the icons) cannot form a run where they stand. When a later group could as well be drawn before the items in between
+// (its picture meets none of them: the order of things that do not overlap makes no difference to the picture), the items are
+// moved behind it in the list, so the groups come together and _plan_canvas_group_run() finds them. p_first begins a group and
+// p_planned is how many groups a run from there has already; true when the list was changed to make a longer one.
+// The groups of a run, found from the checkpoint p_checkpoint of the pass (0: from the first item) with the budget the pass had at its
+// start; every segment looked at is decided by the ones before it and the budget. What it found stays in r_pass, and
+// _hoist_canvas_group_run_apply() changes the list. Returns where it began.
+uint32_t RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, GroupHoistPass &r_pass, uint32_t p_checkpoint, int p_start_budget) {
+	typedef GroupHoistSegment Segment;
+	const int max_steps = 192; // items looked at, from p_first
+	const uint32_t max_skipped = 48;
+	LocalVector<Segment> &segments = r_pass.segments;
+	LocalVector<Rect2i> &skipped = r_pass.skipped; // what the segments left behind draw
+	LocalVector<Rect2i> &owns = r_pass.owns; // of the groups taken: what they draw, and what they clear and read
+	LocalVector<Rect2i> &reaches = r_pass.reaches;
+	int steps = 0;
+	int taken_count = 0;
+	int last_taken = -1;
+	int first_skipped = -1;
+	Item *c = p_first;
+	Item *prev = nullptr;
+	uint32_t position = 0; // of c in the list
+	uint32_t visited = 0; // how far into the list it looked, for the cache of the plan (canvas_group_run_cache.cpp)
+	if (p_checkpoint == 0 || p_checkpoint >= r_pass.checkpoints.size()) {
+		segments.clear();
+		skipped.clear();
+		owns.clear();
+		reaches.clear();
+		r_pass.checkpoints.clear();
+		group_hoist_budget = p_start_budget;
+	} else {
+		const GroupHoistCheckpoint cp = r_pass.checkpoints[p_checkpoint];
+		segments.resize(cp.segments);
+		skipped.resize(cp.skipped);
+		owns.resize(cp.owns);
+		reaches.resize(cp.owns);
+		r_pass.checkpoints.resize(p_checkpoint);
+		prev = cp.prev;
+		position = cp.pos;
+		c = prev->next;
+		steps = cp.steps;
+		taken_count = cp.taken_count;
+		last_taken = cp.last_taken;
+		first_skipped = cp.first_skipped;
+		visited = cp.visited;
+		group_hoist_budget = p_start_budget - cp.used;
+	}
+	const uint32_t began = position;
+	bool rejected = false;
+	while (true) {
+		// Nothing of the items from here on has been read: the pass can be taken up again from here.
+		GroupHoistCheckpoint cp;
+		cp.pos = position;
+		cp.prev = prev;
+		cp.segments = segments.size();
+		cp.skipped = skipped.size();
+		cp.owns = owns.size();
+		cp.steps = steps;
+		cp.taken_count = taken_count;
+		cp.last_taken = last_taken;
+		cp.first_skipped = first_skipped;
+		cp.visited = visited;
+		cp.used = p_start_budget - group_hoist_budget;
+		r_pass.checkpoints.push_back(cp);
+		if (!(c && steps < max_steps && skipped.size() < max_skipped && group_hoist_budget > 0)) {
+			break;
+		}
+		group_hoist_budget--;
+		visited = MAX(visited, position + 1);
+		uint32_t segment_items = 1;
+		Segment seg;
+		seg.first = c;
+		seg.last = c;
+		seg.taken = false;
+		Rect2i rect;
+		Rect2i own;
+		Rect2i reach;
+		bool group = false;
+		bool joinable = false;
+		if (c->canvas_group_owner != nullptr) {
+			// A group: its children and then its owner. One with a group inside it, or an item that cannot be in a run, ends the search.
+			Item *o = c->canvas_group_owner;
+			Item *k = c;
+			bool whole = true;
+			uint32_t at = 0;
+			while (true) {
+				steps++;
+				visited = MAX(visited, position + at + 1);
+				if (!_canvas_group_run_item_ok(k) || (k != c && k->canvas_group_owner != nullptr) || (k != o && k->canvas_group != nullptr)) {
+					whole = false;
+					break;
+				}
+				if (k == o) {
+					segment_items = at + 1;
+					break;
+				}
+				k = k->next;
+				at++;
+				if (k == nullptr || steps > max_steps) {
+					whole = false;
+					break;
+				}
+			}
+			if (!whole) {
+				break;
+			}
+			seg.last = o;
+			group = true;
+			if (o->canvas_group != nullptr && o->material.is_valid() && o->canvas_group->sample_reach < 0.0f) {
+				break; // a group with a material of its own that may draw anywhere: leave it where it is, and what comes after it
+			}
+			// Only the groups of a known reach are moved: what a canvas item draws beyond its rectangle is not known to the engine,
+			// and these (the filters of the HTML UI) are the ones that draw inside it.
+			joinable = o->canvas_group != nullptr && o->canvas_group->sample_reach >= 0.0f && _canvas_group_run_rects(o, own, reach);
+			// What a group put on the target is inside its picture (its children and the owner's own rectangle), not the margin round it.
+			rect = _canvas_group_run_whole(o->canvas_group != nullptr ? Rect2(o->global_rect_cache).grow(-o->canvas_group->clear_margin) : o->global_rect_cache).grow(1);
+		} else if (c->canvas_group != nullptr || !_canvas_group_run_item_ok(c)) {
+			break;
+		} else {
+			steps++;
+			rect = _canvas_group_run_whole(c->global_rect_cache).grow(1);
+		}
+		if (segments.is_empty() && !joinable) {
+			rejected = true; // the first group must be one that can be in a run
+			break;
+		}
+		if (group && joinable) {
+			bool fits = true;
+			// It must be apart from the groups taken (as in a run) and from what lies between them and it, which it would now be drawn under.
+			group_hoist_budget -= int(owns.size() + skipped.size()) + 1;
+			for (uint32_t k = 0; k < owns.size() && fits; k++) {
+				fits = !reach.grow(1).intersects(owns[k]) && !own.grow(1).intersects(reaches[k]);
+			}
+			for (uint32_t k = 0; k < skipped.size() && fits; k++) {
+				fits = !own.intersects(skipped[k]);
+			}
+			if (fits) {
+				seg.taken = true;
+				owns.push_back(own);
+				reaches.push_back(reach);
+				taken_count++;
+				last_taken = int(segments.size());
+			}
+		}
+		if (!seg.taken) {
+			skipped.push_back(rect);
+			if (first_skipped < 0) {
+				first_skipped = int(segments.size());
+			}
+		}
+		seg.position = position;
+		seg.count = segment_items;
+		segments.push_back(seg);
+		prev = seg.last;
+		c = seg.last->next;
+		position += segment_items;
+	}
+	r_pass.taken_count = taken_count;
+	r_pass.last_taken = last_taken;
+	r_pass.first_skipped = first_skipped;
+	r_pass.rejected = rejected;
+	r_pass.visited = visited;
+	r_pass.used = p_start_budget - group_hoist_budget;
+	return began;
+}
+
+// The groups taken first, then what was left behind up to the last of them, then the rest of the list as it was: changes the list when
+// that is a run longer than the p_planned groups the list already has. Keeps what it moved in the plan, in the order the items stood
+// and the order they were put in.
+bool RendererCanvasRenderRD::_hoist_canvas_group_run_apply(Item *p_first, GroupRunPlan &r_plan, int p_planned) {
+	const GroupHoistPass &pass = r_plan.hoist;
+	r_plan.hoist_before.clear();
+	r_plan.hoist_after.clear();
+	r_plan.hoist_perm.clear();
+	r_plan.hoist_rest = nullptr;
+	if (pass.rejected || pass.taken_count < 2 || pass.taken_count <= p_planned || pass.first_skipped < 0 || pass.first_skipped > pass.last_taken) {
+		return false; // no run, or the groups are together already
+	}
+	const GroupHoistSegment &last = pass.segments[pass.last_taken];
+	r_plan.hoist_rest = last.last->next;
+	Item *k = p_first;
+	for (uint32_t i = 0; i < last.position + last.count; i++, k = k->next) {
+		r_plan.hoist_before.push_back(k);
+	}
+	for (int pass_taken = 1; pass_taken >= 0; pass_taken--) {
+		for (int i = 0; i <= pass.last_taken; i++) {
+			if (pass.segments[i].taken == (pass_taken == 1)) {
+				for (uint32_t j = 0; j < pass.segments[i].count; j++) {
+					r_plan.hoist_perm.push_back(pass.segments[i].position + j);
+					r_plan.hoist_after.push_back(r_plan.hoist_before[pass.segments[i].position + j]);
+				}
+			}
+		}
+	}
+	for (uint32_t i = 0; i + 1 < r_plan.hoist_after.size(); i++) {
+		r_plan.hoist_after[i]->next = r_plan.hoist_after[i + 1];
+	}
+	r_plan.hoist_after[r_plan.hoist_after.size() - 1]->next = r_plan.hoist_rest;
+	return true;
+}
+
+// Where the item at this place of items[] is drawn in the back buffer, away from where it stands (the next _render_batch_items() uses it).
+void RendererCanvasRenderRD::_set_item_shift(uint32_t p_index, const Vector2i &p_shift) {
+	if (p_shift == Vector2i()) {
+		return; // the entries are zero unless set
+	}
+	if (items_shift.size() <= p_index) {
+		items_shift.resize(p_index + 1);
+	}
+	items_shift[p_index] = p_shift;
+	items_shifted = true;
 }
 
 void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info) {
@@ -598,11 +1086,27 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	r_sdf_used = false;
 	int item_count = 0;
 
+	// 2D global illumination (board task 545): draws the items with a gi_mode into the GI target and traces it, before anything of
+	// this canvas is drawn. Nothing happens, and nothing is read but one setting, when no viewport asks for it.
+	if (!gi_capture_pass) {
+		_gi_update(p_to_render_target, p_item_list, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel);
+	}
+
 	//setup canvas state uniforms if needed
 
 	Transform2D canvas_transform_inverse = p_canvas_transform.affine_inverse();
 
 	//setup directional lights if exist
+
+	lighting_2d.begin();
+	lighting_ambient_occlusion = get_lighting_environment().ambient_occlusion && !gi_capture_pass;
+	// The items add the GI light when the viewport's passes ran for this frame (an empty frame and GI off leave nothing to add).
+	lighting_gi_texture = RID();
+	if (!gi_capture_pass && canvas_gi && canvas_gi->has_targets()) {
+		lighting_gi_texture = canvas_gi->get_texture(p_to_render_target);
+		lighting_gi_item_mask = get_lighting_environment().gi_item_mask;
+		lighting_gi_scale = 1.0f / float(canvas_gi->get_divisor(p_to_render_target));
+	}
 
 	uint32_t light_count = 0;
 	uint32_t directional_light_count = 0;
@@ -613,6 +1117,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		while (l) {
 			if (index == MAX_LIGHTS_PER_RENDER) {
 				l->render_index_cache = -1;
+				lighting_2d.note_render_limit(1);
 				l = l->next_ptr;
 				continue;
 			}
@@ -651,7 +1156,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			}
 
 			state.light_uniforms[index].flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
-			state.light_uniforms[index].flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
+			state.light_uniforms[index].flags |= CanvasLighting2D::effective_shadow_filter(l, true) << LIGHT_FLAGS_FILTER_SHIFT;
 			if (clight->shadow.enabled) {
 				state.light_uniforms[index].flags |= LIGHT_FLAGS_HAS_SHADOW;
 			}
@@ -665,6 +1170,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		light_count = index;
 		directional_light_count = light_count;
 		using_directional_lights = directional_light_count > 0;
+		lighting_2d.set_directional_lights(p_directional_light_list);
 	}
 
 	//setup lights if exist
@@ -676,6 +1182,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		while (l) {
 			if (index == MAX_LIGHTS_PER_RENDER) {
 				l->render_index_cache = -1;
+				lighting_2d.note_render_limit(1);
 				l = l->next_ptr;
 				continue;
 			}
@@ -712,6 +1219,9 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 			if (state.shadow_fb.is_valid()) {
 				state.light_uniforms[index].shadow_pixel_size = (1.0 / state.shadow_texture_size) * (1.0 + l->shadow_smooth);
+				if (l->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT) {
+					state.light_uniforms[index].shadow_pixel_size = CanvasLighting2D::pack_contact_shadow_params(l);
+				}
 				state.light_uniforms[index].shadow_z_far_inv = 1.0 / clight->shadow.z_far;
 				state.light_uniforms[index].shadow_y_ofs = clight->shadow.y_offset;
 			} else {
@@ -753,6 +1263,14 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		RD::get_singleton()->buffer_update(state.lights_storage_buffer, 0, sizeof(LightUniform) * light_count, &state.light_uniforms[0]);
 	}
 
+	// Tiled lights (task 546): one list of lights per screen tile, for the items of this render to read in place of their own.
+	lighting_tiled_lights = false;
+	if (lighting_2d.settings.tiled_lights && light_count > directional_light_count) {
+		_update_tiled_lights(p_light_list, p_item_list, texture_storage->render_target_get_size(p_to_render_target));
+		lighting_tiled_lights = true;
+		lighting_tiled_item_checks = state.tiled_lists.item_checks;
+	}
+
 	bool use_linear_colors = texture_storage->render_target_is_using_hdr(p_to_render_target);
 
 	{
@@ -760,6 +1278,10 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		State::Buffer state_buffer;
 
 		Size2i ssize = texture_storage->render_target_get_size(p_to_render_target);
+		if (gi_capture_pass) {
+			// The GI capture draws the viewport's pixels into a smaller target: the screen transform maps the whole viewport onto it.
+			ssize = Size2i(Math::round(ssize.width / gi_capture_scale), Math::round(ssize.height / gi_capture_scale));
+		}
 
 		Transform3D screen_transform;
 		screen_transform.translate_local(-(ssize.width / 2.0f), -(ssize.height / 2.0f), 0.0f);
@@ -812,6 +1334,22 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		state_buffer.shadow_pixel_size = 1.0f / (float)(state.shadow_texture_size);
 
 		state_buffer.flags = use_linear_colors ? CANVAS_FLAGS_CONVERT_ATTRIBUTES_TO_LINEAR : 0;
+		if (lighting_2d.settings.order_independent_blend) {
+			state_buffer.flags |= CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT;
+		}
+
+		const CanvasLightingEnvironment2D &canvas_environment = get_lighting_environment();
+		state_buffer.ambient_occlusion[0] = canvas_environment.ambient_occlusion_radius;
+		state_buffer.ambient_occlusion[1] = canvas_environment.ambient_occlusion_intensity;
+		state_buffer.ambient_occlusion[2] = canvas_environment.ambient_occlusion_power;
+		state_buffer.ambient_occlusion[3] = gi_capture_pass ? gi_capture_bounce : 0.0f; // the GI capture's occluder bounce
+		state_buffer.gi_params[0] = canvas_environment.gi_bounce_strength;
+		state_buffer.gi_params[1] = lighting_gi_scale;
+		state_buffer.gi_params[2] = 0.0f;
+		state_buffer.gi_params[3] = 0.0f;
+		if (gi_capture_pass) {
+			state_buffer.ambient_occlusion[0] = 1.0f / gi_capture_scale; // viewport pixels per GI pixel (the emitter's radiance, see canvas.glsl)
+		}
 
 		RD::get_singleton()->buffer_update(state.canvas_state_buffer, 0, sizeof(State::Buffer), &state_buffer);
 	}
@@ -840,6 +1378,27 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	bool backbuffer_cleared = false;
 	// GODOT_NO_CANVAS_GROUP_RUNS=1 draws every group on its own again (A/B measurements, bisecting).
 	static const bool group_runs = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_RUNS").is_empty();
+	// GODOT_NO_CANVAS_GROUP_HOIST=1 only draws groups that are next to each other in a run, as before task 508.
+	static const bool group_hoists = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_HOIST").is_empty();
+	// GODOT_NO_CANVAS_GROUP_PREPASS=1 draws the items before a run first again, then the run's children (task 533: A/B).
+	static const bool group_prepass = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_PREPASS").is_empty();
+	// GODOT_NO_CANVAS_GROUP_PASSCLEAR=1 clears the back buffer in a compute pass of its own before a run's children again (task 533: A/B).
+	static const bool group_pass_clear = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_PASSCLEAR").is_empty();
+	// GODOT_NO_CANVAS_GROUP_SHIFT=1 never draws a group elsewhere in the back buffer (task 528: A/B, read for every frame so a test can switch it).
+	// Groups drawn elsewhere need the screen position of every item to be the target's, so lights keep it off.
+	group_run_shift_ok = p_light_list == nullptr && p_directional_light_list == nullptr && OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_SHIFT").is_empty();
+	const Size2i backbuffer_size = group_run_shift_ok ? texture_storage->render_target_get_size(p_to_render_target) : Size2i();
+	group_hoist_budget = 40000;
+	int runs_drawn = 0; // for the verbose log: runs, the groups in them, and the groups drawn alone
+	int run_groups_drawn = 0;
+	int run_groups_shifted = 0;
+	int groups_alone = 0;
+	int runs_first = 0; // runs whose children were drawn before the items waiting on the target
+	int runs_cleared = 0; // runs whose children's pass cleared the back buffer itself
+	group_run_plans_reused = 0;
+	group_run_plans_made = 0;
+	group_run_plans_resumed = 0;
+	group_run_plan_usec = 0;
 
 	RenderTarget to_render_target;
 	to_render_target.render_target = p_to_render_target;
@@ -851,21 +1410,65 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			// target in one pass, instead of three passes each (a page of opacity groups, HTML UI, task 388).
 			Item *run_last = nullptr;
 			Rect2i run_clear;
-			const int run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear);
+			int run_shifted = 0;
+			// Groups drawn elsewhere in the back buffer share the passes, but their owners are drawn in the order of the list: an
+			// icon, its count, the next icon, its count draw one batch each, since the filters differ. Hoisted first, the icons
+			// come together and the counts after them, as batches, and the counts are the ones drawn elsewhere. A page that has
+			// not changed since the last frame is planned and hoisted as it was then (canvas_group_run_cache.cpp, task 549).
+			const uint64_t plan_begin = OS::get_singleton()->get_ticks_usec();
+			const int run_groups = _plan_canvas_group_run_cached(ci, group_hoists, run_last, run_clear, backbuffer_size, run_shifted);
+			group_run_plan_usec += OS::get_singleton()->get_ticks_usec() - plan_begin;
 			if (run_groups >= 2) {
-				_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
+				runs_drawn++;
+				run_groups_drawn += run_groups;
+				run_groups_shifted += run_shifted;
+				// The children's pass writes the back buffer only, and nothing pending reads it, so it runs before the items waiting on the
+				// target: those, the run's pictures and what follows then share one pass on the target instead of two (task 533). Not when
+				// the back buffer was copied for a screen texture, or an item waiting is a group's picture, which reads it.
+				bool pending_first = group_prepass && item_count > 0 && !material_screen_texture_cached && !update_skeletons;
+				for (int i = 0; pending_first && i < item_count; i++) {
+					pending_first = items[i]->canvas_group == nullptr;
+				}
+				int pending_count = 0;
+				if (pending_first) {
+					runs_first++;
+					pending_count = item_count;
+					group_run_pending.resize(pending_count);
+					memcpy(group_run_pending.ptr(), items, sizeof(Item *) * pending_count);
+				} else {
+					_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
+				}
 				item_count = 0;
-				texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
+				// The children's pass clears the back buffer as it begins, not a compute pass of its own beforehand. Everything of the back
+				// buffer goes, so not when an earlier copy of the screen is still to be read from it.
+				const bool clear_in_pass = group_pass_clear && !material_screen_texture_cached;
+				runs_cleared += clear_in_pass ? 1 : 0;
+				if (!clear_in_pass) {
+					texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
+				}
 				for (uint32_t i = 0; i < group_run_children.size(); i++) {
 					Item *c = group_run_children[i];
 					c->canvas_group_owner = nullptr; // must be cleared
 					c->use_canvas_group = false;
 					items[i] = c;
+					_set_item_shift(i, group_run_children_shift[i]);
 				}
+				batch_clear_back_buffer = clear_in_pass;
 				_render_batch_items(to_render_target, group_run_children.size(), canvas_transform_inverse, p_light_list, r_sdf_used, true, r_render_info);
-				for (Item *s : group_run_screen) {
+				if (batch_clear_back_buffer) {
+					// Nothing was drawn, so nothing cleared the buffer.
+					batch_clear_back_buffer = false;
+					texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
+				}
+				if (pending_count > 0) {
+					memcpy(items, group_run_pending.ptr(), sizeof(Item *) * pending_count);
+					item_count = pending_count;
+				}
+				for (uint32_t i = 0; i < group_run_screen.size(); i++) {
+					Item *s = group_run_screen[i];
 					s->canvas_group_owner = nullptr;
 					s->use_canvas_group = s->canvas_group != nullptr; // only the owners of the run's groups are in the list
+					_set_item_shift(item_count, group_run_screen_shift[i]);
 					items[item_count++] = s;
 				}
 				if (!run_last->next || item_count >= MAX_RENDER_ITEMS - 2) {
@@ -929,6 +1532,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 		if (ci->canvas_group_owner != nullptr) {
 			if (canvas_group_owner == nullptr) {
+				groups_alone++;
 				// Canvas group begins here, render until before this item
 				if (update_skeletons) {
 					mesh_storage->update_mesh_instances();
@@ -1039,6 +1643,12 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	if (time_used) {
 		RenderingServerDefault::redraw_request();
 	}
+
+	if (groups_alone + run_groups_drawn > 0 && OS::get_singleton()->is_stdout_verbose()) {
+		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer, %d runs drawn before the items waiting, %d runs cleared in their pass, %d plans reused, %d plans made, %d of them resumed, %d us planning", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted, runs_first, runs_cleared, group_run_plans_reused, group_run_plans_made, group_run_plans_resumed, (int)group_run_plan_usec));
+	}
+
+	lighting_2d.end(r_render_info);
 
 	texture_info_map.clear();
 
@@ -1629,7 +2239,10 @@ void RendererCanvasRenderRD::CanvasShaderData::_create_pipeline(PipelineKey p_pi
 	RD::PipelineColorBlendState blend_state;
 	RD::PipelineColorBlendState::Attachment attachment;
 	uint32_t dynamic_state_flags = 0;
-	if (p_pipeline_key.lcd_blend) {
+	if (p_pipeline_key.shader_specialization.use_gi_capture) {
+		// The GI capture holds premultiplied radiance and opacity: emitters (alpha 0) add, occluders cover (board task 545).
+		attachment = RendererRD::MaterialStorage::ShaderData::blend_mode_to_blend_attachment(RendererRD::MaterialStorage::ShaderData::BLEND_MODE_PREMULTIPLIED_ALPHA);
+	} else if (p_pipeline_key.lcd_blend) {
 		attachment.enable_blend = true;
 		attachment.alpha_blend_op = RD::BLEND_OP_ADD;
 		attachment.color_blend_op = RD::BLEND_OP_ADD;
@@ -1705,13 +2318,40 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	RendererCanvasRenderRD *canvas_singleton = static_cast<RendererCanvasRenderRD *>(RendererCanvasRender::singleton);
 	MutexLock lock(canvas_singleton->shader.mutex);
 
-	Error err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
-	if (err != OK) {
-		if (version.is_valid()) {
-			canvas_singleton->shader.canvas_shader.version_free(version);
-			version = RID();
+	// A baked export has the compile's results for the shaders made for its bake (shader_compile_cache.h): a shader found there
+	// skips the parse and the GLSL generation.
+	bool compiled_before = false;
+	PackedByteArray cached;
+	if (ShaderCompileCache::find(code, cached)) {
+		Dictionary extra;
+		compiled_before = ShaderCompileCache::decode(cached, gen_code, uniforms, extra);
+		if (compiled_before) {
+			blend_mode = extra.get("blend_mode", BLEND_MODE_MIX);
+			uses_sdf = extra.get("uses_sdf", false);
+			uses_time = extra.get("uses_time", false);
+		} else {
+			uniforms.clear();
+			gen_code = ShaderCompiler::GeneratedCode();
 		}
-		ERR_FAIL_MSG("Shader compilation failed.");
+	}
+
+	if (!compiled_before) {
+		Error err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
+		if (err != OK) {
+			if (version.is_valid()) {
+				canvas_singleton->shader.canvas_shader.version_free(version);
+				version = RID();
+			}
+			ERR_FAIL_MSG("Shader compilation failed.");
+		}
+
+		if (ShaderCompileCache::is_recording() && ShaderCompileCache::is_cacheable(code, gen_code, uniforms)) {
+			Dictionary extra;
+			extra["blend_mode"] = blend_mode;
+			extra["uses_sdf"] = uses_sdf;
+			extra["uses_time"] = uses_time;
+			ShaderCompileCache::record(code, ShaderCompileCache::encode(gen_code, uniforms, extra));
+		}
 	}
 
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
@@ -1855,6 +2495,10 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
+	// The 2D global illumination passes (board task 545): the shaders are created here so the export-time bake sees them; nothing runs
+	// until a viewport asks for GI.
+	canvas_gi = memnew(RendererRD::CanvasGI);
+
 	{ //create default samplers
 
 		default_samplers.default_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR;
@@ -1862,7 +2506,7 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 	}
 
 	// preallocate slots for uniform set 3
-	state.batch_texture_uniforms.resize(4);
+	state.batch_texture_uniforms.resize(5);
 
 	{ //shader variants
 
@@ -1920,6 +2564,8 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 		actions.renames["NORMAL_TEXTURE"] = "normal_texture";
 		actions.renames["SPECULAR_SHININESS_TEXTURE"] = "specular_texture";
 		actions.renames["SPECULAR_SHININESS"] = "specular_shininess";
+		actions.renames["EMISSION"] = "emission";
+		actions.renames["EMISSION_TEXTURE"] = "emission_texture";
 		actions.renames["SCREEN_UV"] = "screen_uv";
 		actions.renames["REGION_RECT"] = "region_rect";
 		actions.renames["SCREEN_PIXEL_SIZE"] = "canvas_data.screen_pixel_size";
@@ -1962,6 +2608,7 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 		actions.custom_samplers["TEXTURE"] = "texture_sampler";
 		actions.custom_samplers["NORMAL_TEXTURE"] = "texture_sampler";
 		actions.custom_samplers["SPECULAR_SHININESS_TEXTURE"] = "texture_sampler";
+		actions.custom_samplers["EMISSION_TEXTURE"] = "texture_sampler";
 		actions.base_texture_binding_index = 1;
 		actions.texture_layout_set = MATERIAL_UNIFORM_SET;
 		actions.base_uniform_string = "material.";
@@ -2053,6 +2700,9 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 
 		state.canvas_state_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(State::Buffer));
 		state.lights_storage_buffer = RD::get_singleton()->storage_buffer_create(sizeof(LightUniform) * MAX_LIGHTS_PER_RENDER);
+		// Room for the header and the light table; grown when tiled lights are on (_update_tiled_lights()).
+		state.tiled_lights_buffer_words = CanvasLighting2D::TILED_TILES_BASE + CanvasLighting2D::TILED_TILE_STRIDE;
+		state.tiled_lights_buffer = RD::get_singleton()->storage_buffer_create(state.tiled_lights_buffer_words * sizeof(uint32_t));
 
 		RD::SamplerState shadow_sampler_state;
 		shadow_sampler_state.mag_filter = RD::SAMPLER_FILTER_NEAREST;
@@ -2182,6 +2832,7 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 	default_texture_info.diffuse = info.diffuse;
 	default_texture_info.normal = info.normal;
 	default_texture_info.specular = info.specular;
+	default_texture_info.emission = info.emission;
 	default_texture_info.sampler = info.sampler;
 
 	state.shadow_texture_size = GLOBAL_GET("rendering/2d/shadow_atlas/size");
@@ -2329,6 +2980,21 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 				current_clip = ci->final_clip_owner;
 			}
 
+			// A group of a run drawn elsewhere in the back buffer: its children are moved, and the shader of each (the owner's above
+			// all) is told, so SCREEN_UV is where the picture is. The clip rectangles of the children go with them (a batch has
+			// one); the owner is drawn on the target, where its clip stands.
+			Vector2i shift;
+			record_group_shift = 0;
+			if (items_shifted && uint32_t(i) < items_shift.size()) {
+				shift = items_shift[i];
+				record_group_shift = uint32_t(uint16_t(int16_t(shift.x))) | (uint32_t(uint16_t(int16_t(shift.y))) << 16);
+			}
+			const uint32_t packed_clip_shift = (ci->use_canvas_group || ci->final_clip_owner == nullptr) ? 0 : record_group_shift;
+			if (packed_clip_shift != current_batch->clip_shift) {
+				current_batch = _new_batch(batch_broken);
+				current_batch->clip_shift = packed_clip_shift;
+			}
+
 			RID material = ci->material_owner == nullptr ? ci->material : ci->material_owner->material;
 
 			if (ci->use_canvas_group) {
@@ -2359,6 +3025,9 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 
 			if (ci->repeat_source_item == nullptr || ci->repeat_size == Vector2()) {
 				Transform2D base_transform = p_canvas_transform_inverse * ci->final_transform;
+				if (shift != Vector2i() && !ci->use_canvas_group) {
+					base_transform.columns[2] += p_canvas_transform_inverse.basis_xform(Vector2(shift));
+				}
 				_record_item_commands(ci, p_to_render_target, base_transform, current_clip, p_lights, batch_broken, r_sdf_used, current_batch);
 			} else {
 				Point2 start_pos = ci->repeat_size * -(ci->repeat_times / 2);
@@ -2377,6 +3046,14 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 				}
 			}
 		}
+	}
+
+	if (items_shifted) {
+		// The shifts were for these items only.
+		for (uint32_t i = 0; i < items_shift.size(); i++) {
+			items_shift[i] = Vector2i();
+		}
+		items_shifted = false;
 	}
 
 	if (state.canvas_instance_batches.is_empty()) {
@@ -2420,11 +3097,17 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 		fb_uniform_set = texture_storage->render_target_get_framebuffer_uniform_set(p_to_render_target.render_target);
 	}
 
-	if (fb_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(fb_uniform_set)) {
+	if (lighting_gi_texture.is_valid() || fb_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(fb_uniform_set)) {
 		fb_uniform_set = _create_base_uniform_set(p_to_render_target.render_target, p_to_backbuffer);
 	}
 
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(framebuffer);
+
+	if (p_to_backbuffer && batch_clear_back_buffer) {
+		batch_clear_back_buffer = false;
+		clear = true;
+		clear_color = Color(0, 0, 0, 0);
+	}
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_color, 1.0f, 0, Rect2(), RDD::BreadcrumbMarker::UI_PASS);
 
@@ -2432,6 +3115,7 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, state.default_transforms_uniform_set, TRANSFORMS_UNIFORM_SET);
 
 	Item *current_clip = nullptr;
+	uint32_t current_clip_shift = 0;
 	state.current_batch_uniform_set = RID();
 
 	for (uint32_t i = 0; i <= state.current_batch_index; i++) {
@@ -2442,10 +3126,17 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 		}
 
 		//setup clip
-		if (current_clip != current_batch->clip) {
+		if (current_clip != current_batch->clip || (current_clip && current_clip_shift != current_batch->clip_shift)) {
 			current_clip = current_batch->clip;
+			current_clip_shift = current_batch->clip_shift;
 			if (current_clip) {
-				RD::get_singleton()->draw_list_enable_scissor(draw_list, current_clip->final_clip_rect);
+				Rect2 clip_rect = current_clip->final_clip_rect;
+				if (current_clip_shift != 0) {
+					// Drawn elsewhere in the back buffer (a canvas group run): the rectangle moves with the items, within the buffer.
+					clip_rect.position += Vector2(int16_t(current_clip_shift & 0xFFFF), int16_t(current_clip_shift >> 16));
+					clip_rect = clip_rect.intersection(Rect2(Point2(), Size2(texture_storage->render_target_get_size(p_to_render_target.render_target))));
+				}
+				RD::get_singleton()->draw_list_enable_scissor(draw_list, clip_rect);
 			} else {
 				RD::get_singleton()->draw_list_disable_scissor(draw_list);
 			}
@@ -2507,6 +3198,7 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 	Color base_color = p_item->final_modulate;
 	bool use_linear_colors = p_render_target.use_linear_colors;
 	template_instance.instance_uniforms_ofs = static_cast<uint32_t>(p_item->instance_allocated_shader_uniforms_offset);
+	template_instance.lights[0] = record_group_shift; // see _render_batch_items(): no lights are drawn when it is not 0
 
 	bool reclip = false;
 
@@ -2515,30 +3207,44 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 	uint16_t light_count = 0;
 	uint16_t shadow_mask = 0;
 
-	{
-		Light *light = p_lights;
-
-		while (light) {
+	if (lighting_tiled_lights && !p_item->beam_light) {
+		// Tiled lights (task 546): the shader takes the item's lights from the screen tile lists and checks its light mask and z
+		// itself, so the item carries those and no list. It is lit when any light reaches it.
+		template_instance.lights[1] = uint32_t(p_item->light_mask);
+		template_instance.lights[2] = uint32_t(p_item->z_final);
+		template_instance.lights[3] |= lighting_2d.directional_exclude_bits(p_item);
+		template_instance.flags |= CanvasLighting2D::INSTANCE_FLAG_TILED;
+		for (const Light *light = p_lights; light; light = light->next_ptr) {
 			if (light->render_index_cache >= 0 && p_item->light_mask & light->item_mask && p_item->z_final >= light->z_min && p_item->z_final <= light->z_max && p_item->global_rect_cache.intersects(light->rect_cache)) {
-				uint32_t light_index = light->render_index_cache;
-				// TODO: consider making lights a per-batch property and then baking light operations in the shader for better performance.
-				template_instance.lights[light_count >> 2] |= light_index << ((light_count & 3) * 8);
-
-				if (p_item->light_mask & light->item_shadow_mask) {
-					shadow_mask |= 1 << light_count;
-				}
-
-				light_count++;
-
-				if (light_count == MAX_LIGHTS_PER_ITEM - 1) {
-					break;
-				}
+				light_count = 1; // only to say the item is lit: the shader ignores this count when it is tiled
+				break;
 			}
-			light = light->next_ptr;
 		}
+	} else {
+		// The lights this item answers to: the first 15 that reach it, or the 15 that matter most when more do (task 538).
+		uint8_t light_index[CanvasLighting2D::MAX_ITEM_LIGHTS];
+		uint32_t candidates = 0;
+		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, lighting_2d.settings.light_selection, MAX_LIGHTS_PER_ITEM - 1, light_index, shadow_mask, candidates);
+		if (candidates > light_count) {
+			lighting_2d.note_dropped(p_item, candidates, light_count);
+		}
+		for (uint32_t i = 0; i < light_count; i++) {
+			template_instance.lights[i >> 2] |= uint32_t(light_index[i]) << ((i & 3) * 8);
+		}
+		// TODO: consider making lights a per-batch property and then baking light operations in the shader for better performance.
 
+		template_instance.lights[3] |= lighting_2d.directional_exclude_bits(p_item);
 		template_instance.flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		template_instance.flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
+		if (gi_capture_pass) {
+			// No light is drawn in the capture, so the light count's bits say what the item does in GI (the shader reads them), and
+			// lights[1] is its emission energy.
+			template_instance.flags |= uint32_t(p_item->gi_mode) & 3u;
+			template_instance.flags |= p_item->gi_emit_color ? (1u << 2) : 0u;
+			memcpy(&template_instance.lights[1], &p_item->gi_emission_energy, sizeof(uint32_t));
+		} else if (lighting_gi_texture.is_valid() && (p_item->light_mask & lighting_gi_item_mask)) {
+			template_instance.flags |= 1u << 30; // INSTANCE_FLAGS_GI
+		}
 	}
 
 	bool use_lighting = (light_count > 0 || using_directional_lights);
@@ -3169,6 +3875,7 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 			uniform_ptrw[1] = RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_batch->tex_info->normal);
 			uniform_ptrw[2] = RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_batch->tex_info->specular);
 			uniform_ptrw[3] = RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, p_batch->tex_info->sampler);
+			uniform_ptrw[4] = RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_batch->tex_info->emission);
 
 			RID rid = RD::get_singleton()->uniform_set_create(state.batch_texture_uniforms, shader.default_version_rd_shader, BATCH_UNIFORM_SET);
 			ERR_FAIL_COND_MSG(rid.is_null(), "Failed to create uniform set for batch.");
@@ -3205,6 +3912,11 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 	pipeline_key.shader_specialization.use_lighting = p_batch->use_lighting;
 	pipeline_key.shader_specialization.use_msdf = p_batch->use_msdf;
 	pipeline_key.shader_specialization.use_lcd = p_batch->use_lcd;
+	pipeline_key.shader_specialization.use_ambient_occlusion = lighting_ambient_occlusion;
+	pipeline_key.shader_specialization.use_tiled_lights = lighting_tiled_lights;
+	pipeline_key.shader_specialization.use_tiled_item_checks = lighting_tiled_lights && lighting_tiled_item_checks;
+	pipeline_key.shader_specialization.use_gi_capture = gi_capture_pass;
+	pipeline_key.shader_specialization.use_gi = lighting_gi_texture.is_valid();
 	pipeline_key.lcd_blend = p_batch->has_blend;
 
 	switch (p_batch->command_type) {
@@ -3484,6 +4196,8 @@ void RendererCanvasRenderRD::_prepare_batch_texture_info(RID p_texture, TextureS
 	p_info->diffuse = info.diffuse;
 	p_info->normal = info.normal;
 	p_info->specular = info.specular;
+	p_info->emission = info.emission;
+	p_info->emission_energy = info.emission_energy;
 	p_info->sampler = info.sampler;
 
 	// cache values to be copied to instance data
@@ -3493,6 +4207,10 @@ void RendererCanvasRenderRD::_prepare_batch_texture_info(RID p_texture, TextureS
 
 	if (info.use_normal) {
 		p_info->flags |= BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED;
+	}
+
+	if (info.use_emission) {
+		p_info->flags |= BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
 	}
 
 	uint8_t a = uint8_t(CLAMP(info.specular_color.a * 255.0, 0.0, 255.0));
@@ -3507,6 +4225,11 @@ void RendererCanvasRenderRD::_prepare_batch_texture_info(RID p_texture, TextureS
 RendererCanvasRenderRD::~RendererCanvasRenderRD() {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+
+	if (canvas_gi) {
+		memdelete(canvas_gi);
+		canvas_gi = nullptr;
+	}
 
 	//canvas state
 
@@ -3523,6 +4246,7 @@ RendererCanvasRenderRD::~RendererCanvasRenderRD() {
 
 		memdelete_arr(state.light_uniforms);
 		RD::get_singleton()->free_rid(state.lights_storage_buffer);
+		RD::get_singleton()->free_rid(state.tiled_lights_buffer);
 	}
 
 	//shadow rendering

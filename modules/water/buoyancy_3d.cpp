@@ -866,6 +866,19 @@ void Buoyancy3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "slam_strength", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_slam_strength", "get_slam_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "slam_time", PROPERTY_HINT_RANGE, "0.005,2,0.005,or_greater,suffix:s"), "set_slam_time", "get_slam_time");
 
+	// Hidden in the default (Volume) mode by _validate_property(), so the class reference cannot read these from an instance.
+	ADD_PROPERTY_DEFAULT("viscous_drag", 1.0f);
+	ADD_PROPERTY_DEFAULT("pressure_drag_linear", 0.1f);
+	ADD_PROPERTY_DEFAULT("pressure_drag_quadratic", 0.6f);
+	ADD_PROPERTY_DEFAULT("suction_drag_linear", 0.05f);
+	ADD_PROPERTY_DEFAULT("suction_drag_quadratic", 0.15f);
+	ADD_PROPERTY_DEFAULT("pressure_falloff", 0.5f);
+	ADD_PROPERTY_DEFAULT("suction_falloff", 0.5f);
+	ADD_PROPERTY_DEFAULT("reference_speed", 5.0f);
+	ADD_PROPERTY_DEFAULT("reference_length", 0.0f);
+	ADD_PROPERTY_DEFAULT("slam_strength", 0.5f);
+	ADD_PROPERTY_DEFAULT("slam_time", 0.1f);
+
 	ADD_GROUP("Volume", "");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "volume_size", PROPERTY_HINT_NONE, "suffix:m"), "set_volume_size", "get_volume_size");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3I, "volume_resolution"), "set_volume_resolution", "get_volume_resolution");

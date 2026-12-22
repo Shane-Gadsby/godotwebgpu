@@ -186,6 +186,10 @@ public:
 	// buffer and the directional shadow atlas, so it runs once the shadows are drawn and the lights uploaded.
 	void dispatch_shafts(RenderDataRD *p_render_data, uint32_t p_directional_light_count);
 
+	// Loads the shaders and makes the pipelines now, which otherwise wait for the first Environment that uses the atmosphere.
+	// The shader baker calls it so that a bake holds them.
+	void enable_on_demand_shaders();
+
 private:
 	enum Mode {
 		// Sky half (shader group GROUP_SKY).
@@ -210,6 +214,9 @@ private:
 	RID shader_version;
 	RID pipelines[MODE_MAX];
 	bool aerial_supported = false; // device_supported() when the passes were made: no aerial pipeline exists otherwise.
+	bool passes_ready = false; // The shader groups are on and the pipelines made.
+
+	void _ensure_passes();
 
 	RID linear_sampler;
 	RID point_sampler;

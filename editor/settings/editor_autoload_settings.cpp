@@ -88,7 +88,7 @@ bool EditorAutoloadSettings::_autoload_name_is_valid(const String &p_name, Strin
 		return false;
 	}
 
-	if (ClassDB::class_exists(p_name)) {
+	if (ClassDB::class_exists(p_name) && !ClassDB::is_class_project_overridable(p_name)) { // A class the fork added yields to the project's own names.
 		if (r_error) {
 			*r_error = TTR("Must not collide with an existing engine class name.");
 		}

@@ -77,6 +77,11 @@ void Pointers::_long_press(HtmlView &p_view, Touch &p_touch) {
 	if (p_view.drag_drop.touch_hold(p_view, copy.index)) {
 		return;
 	}
+	// On a touch screen a long press on text selects the word under the finger (HtmlView.touch_text_selection): it is the long press's
+	// answer, so the context menu is not asked for as well.
+	if (p_view.touch_selection.begin_from_long_press(p_view, copy.start, copy.index)) {
+		return;
+	}
 	if (!p_view.dom.is_alive(target)) {
 		return;
 	}
@@ -84,6 +89,35 @@ void Pointers::_long_press(HtmlView &p_view, Touch &p_touch) {
 	menu->buttons = 1;
 	menu->button = 2;
 	p_view.dispatch_event(menu, target);
+}
+
+// A browser follows a tap with the mouse events it stands for: mousedown, mouseup and click, with focus and a form control's press.
+// Godot makes those itself when it emulates the mouse from touch; without it a tap would click nothing, so the view makes them here
+// (emulated, so they fire no pointer events of their own). One finger that did not travel, scroll, drag, pinch or turn into a long press.
+// A scrollbar takes the finger itself (or, under touch-action: none, does not): the tap's mouse events skip it, as a browser's do.
+void Pointers::_tap_as_mouse(HtmlView &p_view, const Touch &p_touch) {
+	if (p_touch.mouse_emulated) {
+		return; // Godot's own mouse events clicked already, and may have turned the emulation off (a toggle): no second click
+	}
+	if (!p_touch.primary || p_touch.moved || p_touch.long_press_done || touches.size() > 1 || pinch_started) {
+		return;
+	}
+	if ((p_touch.pos - p_touch.start).length() > interaction_setting("html_ui/gestures/touch_slop", 8.0f)) {
+		return;
+	}
+	for (const bool pressed : { true, false }) {
+		Ref<InputEventMouseButton> mb;
+		mb.instantiate();
+		mb->set_device(InputEvent::DEVICE_ID_EMULATION);
+		mb->set_button_index(MouseButton::LEFT);
+		mb->set_button_mask(pressed ? MouseButtonMask::LEFT : MouseButtonMask::NONE);
+		mb->set_pressed(pressed);
+		mb->set_position(p_touch.pos);
+		mb->set_global_position(p_touch.pos);
+		p_view.tap_mouse = true;
+		p_view._mouse_button(mb);
+		p_view.tap_mouse = false;
+	}
 }
 
 void Pointers::_touch_released_gestures(HtmlView &p_view, const Touch &p_touch, const Vector2 &p_pos) {

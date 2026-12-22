@@ -554,6 +554,38 @@ TEST_CASE("[Modules][GDScript] Script editor hooks for braced GDScript") {
 				"}\n");
 	}
 
+	SUBCASE("A signal's callback is found and written in the file's own form") {
+		const String code =
+				"extends Node\n"
+				"\n"
+				"// It's a comment.\n"
+				"class Inner {\n"
+				"\tfunc _on_pressed() {\n"
+				"\t}\n"
+				"}\n"
+				"\n"
+				"func _ready() -> void {\n"
+				"\tvar d = { \"a\": 1 }\n"
+				"}\n"
+				"\n"
+				"func _on_timeout() -> void {\n"
+				"\tpass\n"
+				"}\n";
+		CHECK(language->find_function_for_path("_ready", code, "res://a.gdb") == 9);
+		CHECK(language->find_function_for_path("_on_timeout", code, "res://a.gdb") == 13);
+		CHECK(language->find_function_for_path("_on_pressed", code, "res://a.gdb") == -1); // Not top level.
+		CHECK(language->find_function_for_path("_ready", "func _ready():\n\tpass\n", "res://a.gd") == 1);
+
+		// What GDScriptLanguage::make_function() writes (it reads the editor settings, which tests do not have).
+		const String func = "func _on_button_pressed() -> void:\n\tpass # Replace with function body.\n";
+		const String braced = language->adapt_template_for_path(func, "res://a.gdb");
+		CHECK(braced.begins_with("func _on_button_pressed()"));
+		CHECK(braced.contains("{"));
+		CHECK(braced.strip_edges().ends_with("}"));
+		CHECK(language->adapt_template_for_path(func, "res://a.gd") == func);
+		CHECK(language->find_function_for_path("_on_button_pressed", code + "\n" + braced, "res://a.gdb") == 17);
+	}
+
 	SUBCASE("Path strings follow a conversion") {
 		HashMap<String, String> renames;
 		renames["res://scripts/a.gd"] = "res://scripts/a.gdb";
@@ -933,9 +965,34 @@ TEST_CASE("[Modules][GDScript] Formatter: the rider preset lays code out as Ride
 	}
 }
 
+TEST_CASE("[Modules][GDScript] Formatter: the rider preset wraps a call that is the only argument of another call") {
+	// Rider puts the inner call on its own line (Rider 2026.3.1, `webgpu_tests/gdscript_rider_format` rules/wrap_nested.gd), then
+	// fills it. A member call (`a.g(...)`) is not moved, and a call with an argument before it is broken at the comma instead.
+	const String source =
+			"func f():\n"
+			"\tvar a = outer_function(inner_function(second_argument_value, third_argument_value, fourth_argument_value, fifth_argument_value, sixth_argument_value_that_is_long))\n"
+			"\tvar b = outer_function(inner_function(single_argument_that_is_very_long_indeed_and_more_and_more_and_more_and_more_long_ident))\n"
+			"\tvar c = outer_function(short_arg, inner_function(second_argument_value, third_argument_value, fourth_argument_value, fifth_argument_value, sixth_argument_value_that_is_long))\n"
+			"\tvar d = object.method_name(other.inner_function(second_argument_value, third_argument_value, fourth_argument_value, fifth_argument_value, sixth_argument_value_that_is_long))\n";
+	const String expected =
+			"func f():\n"
+			"\tvar a = outer_function(\n"
+			"\t\t\tinner_function(second_argument_value, third_argument_value, fourth_argument_value, fifth_argument_value,\n"
+			"\t\t\t\t\tsixth_argument_value_that_is_long))\n"
+			"\tvar b = outer_function(\n"
+			"\t\t\tinner_function(single_argument_that_is_very_long_indeed_and_more_and_more_and_more_and_more_long_ident))\n"
+			"\tvar c = outer_function(short_arg,\n"
+			"\t\t\tinner_function(second_argument_value, third_argument_value, fourth_argument_value, fifth_argument_value,\n"
+			"\t\t\t\t\tsixth_argument_value_that_is_long))\n"
+			"\tvar d = object.method_name(other.inner_function(second_argument_value, third_argument_value, fourth_argument_value,\n"
+			"\t\t\tfifth_argument_value, sixth_argument_value_that_is_long))\n";
+	CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+}
+
 TEST_CASE("[Modules][GDScript] Formatter: the rider preset keeps what Rider's own output gets wrong") {
-	// Rider writes `! a`, `a< b`, `a%b`, ` ;` and `~ a`, drops the indentation of an inner class's first `enum` or `const` (which
-	// no longer parses) and splits `a ??= 1`. None of that is copied.
+	// Rider (2026.3.1) writes `! a` and `~ a` (against its own "around unary operators" setting), `a %b` (it reads `%b` as a
+	// node path), ` ;`, drops the indentation of an inner class's first `enum` or `const` (which no longer parses) and
+	// splits `a ??= 1`. None of that is copied.
 	const String source =
 			"func f(a, b):\n"
 			"\tvar x = !a\n"

@@ -141,6 +141,12 @@
 				Returns [code]true[/code] if the given position is inside the camera's frustum (the green part of the linked diagram). [url=https://raw.githubusercontent.com/godotengine/godot-docs/master/img/camera3d_position_frustum.png]See this diagram[/url] for an overview of position query methods.
 			</description>
 		</method>
+		<method name="is_shaking" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether a [method shake] has not died away yet.
+			</description>
+		</method>
 		<method name="make_current">
 			<return type="void" />
 			<description>
@@ -214,6 +220,22 @@
 			<param index="2" name="z_far" type="float" />
 			<description>
 				Sets the camera projection to perspective mode (see [constant PROJECTION_PERSPECTIVE]), by specifying a [param fov] (field of view) angle in degrees, and the [param z_near] and [param z_far] clip planes in world space units.
+			</description>
+		</method>
+		<method name="shake">
+			<return type="void" />
+			<param index="0" name="strength" type="float" default="1.0" />
+			<param index="1" name="duration" type="float" default="0.4" />
+			<description>
+				Gives the camera a knock that dies away over [param duration] seconds. [param strength] is how far it tilts, in degrees. For the sway of a camera held by hand, see [member shake_enabled].
+				Several knocks at once add up, to at most twice the strongest. No property of the camera changes.
+				The player can turn shaking down or off with the setting [code]video/camera_shake[/code] of [PlayerSettings]. If they have not, and asked the system for less motion, the camera does not shake.
+			</description>
+		</method>
+		<method name="stop_shake">
+			<return type="void" />
+			<description>
+				Ends every [method shake] at once.
 			</description>
 		</method>
 		<method name="unproject_position" qualifiers="const">

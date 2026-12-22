@@ -47,6 +47,7 @@
 		}
 		[/csharp]
 		[/codeblocks]
+		An expression can choose between two values with [code]a if condition else b[/code], or with [code]condition ? a : b[/code], which means the same. Only the chosen value is evaluated, so [code]item.name if item else "Empty"[/code] is safe when [code]item[/code] is [code]null[/code].
 	</description>
 	<tutorials>
 		<link title="Evaluating Expressions">$DOCS_URL/tutorials/scripting/evaluating_expressions.html</link>

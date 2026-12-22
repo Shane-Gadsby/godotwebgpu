@@ -1,0 +1,6 @@
+GDTEST_OK
+~~ WARNING at line 2: (SHADOWED_GLOBAL_IDENTIFIER) The constant "Spotlight" has the same name as a native class.
+~~ WARNING at line 7: (SHADOWED_GLOBAL_IDENTIFIER) The variable "Walk2D" has the same name as a native class.
+preloaded
+inner
+member

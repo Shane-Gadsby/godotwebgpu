@@ -30,10 +30,17 @@
 
 #pragma once
 
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/error/error_macros.h"
+#include "core/io/dir_access.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/main/player_settings.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/html_ui/tests/test_html_ui_timing.h"
@@ -183,6 +190,184 @@ TEST_CASE("[HtmlUI][Binding] text, attribute, class and style bindings read the 
 	memdelete(view);
 }
 
+TEST_CASE("[SceneTree][HtmlUI][Binding] PlayerSettings: bound both ways by name, and followed without notify_changed()") {
+	ScriptingOn scripting;
+	PlayerSettings *settings = PlayerSettings::get_singleton();
+	const String path = TestUtils::get_temp_path("html_player_settings.cfg");
+	settings->set_path(path);
+	settings->add("test/amount", 0.5);
+	settings->add("test/on", false);
+	const Variant model = make_object("extends RefCounted\n");
+	HtmlView *view = make_view(R"(<input id="r" type="range" min="0" max="1" step="0.01" bind:value="PlayerSettings.test_amount">
+		<input id="c" type="checkbox" bind:checked="PlayerSettings.test_on"><p id="t" bind:text="'on' if PlayerSettings.test_on else 'off'"></p>)",
+			model);
+	CHECK(view->get_element_by_id("r")->get_value() == "0.5");
+	CHECK(text_of(view, "t") == "off");
+	settings->set_value("test/amount", 0.25);
+	settings->set_value("test/on", true);
+	view->update_now();
+	CHECK(view->get_element_by_id("r")->get_value() == "0.25");
+	CHECK(view->get_element_by_id("c")->matches(":checked"));
+	CHECK(text_of(view, "t") == "on");
+	view->get_element_by_id("c")->click();
+	view->update_now();
+	CHECK(settings->get_value("test/on") == Variant(false));
+	CHECK(text_of(view, "t") == "off");
+	memdelete(view);
+	settings->reset_all();
+	settings->finish();
+	DirAccess::remove_absolute(path);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:move and bind:leave: rows slide to their place, and a removed one is seen leaving") {
+	ScriptingOn scripting;
+	const Variant model = make_object("extends RefCounted\nvar items = ['a', 'b', 'c', 'd']\n");
+	Object *m = model.get_validated_object();
+	HtmlView *view = make_view(R"(<style>body{margin:0} p{margin:0;height:20px}</style><div id="top"></div><p bind:for="item in items" bind:key="item" bind:move="1s linear" bind:leave="500ms" bind:attr.id="item" bind:text="item"></p><div id="end">end</div>)", model);
+	view->set_reduced_motion(HtmlView::MOTION_NO_PREFERENCE);
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0);
+	const auto y = [&](const char *p_id) { return view->get_element_by_id(p_id)->get_transformed_bounding_rect().position.y; };
+	const auto set = [&](const Array &p_items) {
+		m->set("items", p_items);
+		view->notify_changed("items");
+		view->update_now();
+	};
+	CHECK(y("d") == doctest::Approx(60));
+	Array order = { "d", "a", "b", "c" };
+	set(order);
+	CHECK(y("d") == doctest::Approx(60)); // Seen where it was, in the very first frame.
+	CHECK(y("a") == doctest::Approx(0));
+	CHECK(view->get_element_by_id("d")->get_bounding_rect().position.y == doctest::Approx(0)); // Its place is already the new one.
+	view->process_frame_for_test(0.5);
+	CHECK(Math::abs(y("d") - 30) < 1);
+	CHECK(Math::abs(y("a") - 10) < 1);
+
+	SUBCASE("Sorted again halfway, it goes on from where it is") {
+		Array back = { "a", "b", "c", "d" };
+		const real_t d = y("d"), a = y("a");
+		set(back);
+		CHECK(Math::abs(y("d") - d) < 1);
+		CHECK(Math::abs(y("a") - a) < 1);
+		view->process_frame_for_test(1.1);
+		view->process_frame_for_test(0);
+		CHECK(y("d") == doctest::Approx(60));
+		CHECK(y("a") == doctest::Approx(0));
+	}
+	SUBCASE("Leaving") {
+		view->process_frame_for_test(1);
+		view->process_frame_for_test(0);
+		Array fewer = { "d", "b", "c" };
+		Ref<HtmlElement> gone = view->get_element_by_id("a");
+		set(fewer);
+		REQUIRE(gone->is_valid());
+		CHECK(gone->has_class("leaving"));
+		CHECK(gone->has_attribute("inert"));
+		CHECK(gone->get_transformed_bounding_rect().is_equal_approx(Rect2(0, 20, 400, 20)));
+		CHECK(view->get_element_by_id("end")->get_bounding_rect().position.y == doctest::Approx(60)); // It takes no room.
+		CHECK(y("b") == doctest::Approx(40));
+		view->process_frame_for_test(0.3);
+		CHECK(gone->is_valid());
+		CHECK(y("b") < 35);
+		view->process_frame_for_test(0.3);
+		CHECK_FALSE(gone->is_valid());
+		set(Array());
+		view->process_frame_for_test(0.6);
+		view->process_frame_for_test(0);
+		CHECK(view->query_selector_all("p").is_empty());
+	}
+	SUBCASE("With reduced motion everything is in its place at once") {
+		view->process_frame_for_test(1);
+		view->set_reduced_motion(HtmlView::MOTION_REDUCE);
+		Array fewer = { "c", "d" };
+		set(fewer);
+		CHECK(y("c") == doctest::Approx(0));
+		CHECK(view->query_selector_all("p").size() == 2);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:roll: a number counts to its new value, in its own format") {
+	ScriptingOn scripting;
+	const Variant model = make_object(String::utf8("extends RefCounted\nvar a = '$900'\nvar b = 10\nvar c = '1:30'\nvar d = '1.234,50 €'\nvar e = '٥'\n"));
+	Object *m = model.get_validated_object();
+	HtmlView *view = make_view(R"(<p id="a" bind:text="a" bind:roll="1s linear"></p><p id="b" bind:roll="1000ms linear">Score {{ b }} of 100</p><p id="c" bind:text="c" bind:roll="1s linear"></p><p id="d" bind:text="d" bind:roll="1s linear"></p><p id="e" bind:text="e" bind:roll="1s linear"></p>)", model);
+	view->set_reduced_motion(HtmlView::MOTION_NO_PREFERENCE);
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0);
+	CHECK(text_of(view, "a") == "$900"); // At once, not from 0.
+	CHECK(text_of(view, "b") == "Score 10 of 100");
+	const auto set = [&](const char *p_name, const Variant &p_value) {
+		m->set(p_name, p_value);
+		view->notify_changed(p_name);
+		view->update_now();
+	};
+	set("a", "$1,300");
+	set("b", 20);
+	set("c", "2:30");
+	set("d", String::utf8("1.334,50 €"));
+	set("e", String::utf8("١٥"));
+	view->process_frame_for_test(0.5);
+	CHECK(text_of(view, "a") == "$1,100");
+	CHECK(text_of(view, "b") == "Score 15 of 100");
+	CHECK(text_of(view, "d") == String::utf8("1.284,50 €"));
+	CHECK(text_of(view, "e") == String::utf8("١٠"));
+	// Halfway it is sent elsewhere, and goes on from what is shown.
+	set("b", 5);
+	CHECK(text_of(view, "b") == "Score 15 of 100");
+	view->process_frame_for_test(0.5);
+	CHECK(text_of(view, "b") == "Score 10 of 100");
+	CHECK(text_of(view, "a") == "$1,300");
+	CHECK(text_of(view, "c") == "2:30");
+	view->process_frame_for_test(0.6);
+	CHECK(text_of(view, "b") == "Score 5 of 100");
+	set("a", "$-200");
+	view->process_frame_for_test(0.2);
+	CHECK(text_of(view, "a") == "$1,000");
+	view->process_frame_for_test(0.8);
+	CHECK(text_of(view, "a") == "$-200");
+	set("a", "sold out"); // Another text altogether is not counted to.
+	CHECK(text_of(view, "a") == "sold out");
+	view->set_reduced_motion(HtmlView::MOTION_REDUCE);
+	set("b", 90);
+	CHECK(text_of(view, "b") == "Score 90 of 100");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] a conditional picks a value, and both sides and the condition are dependencies") {
+	ScriptingOn scripting;
+	const Variant model = make_object(R"(
+extends RefCounted
+var on = false
+var yes = "On"
+var no = "Off"
+var item = null
+)");
+	Object *m = model.get_validated_object();
+	HtmlView *view = make_view(R"(<p id="a" bind:text="yes if on else no"></p><p id="b" bind:text="on ? yes : no"></p><p id="c">{{ on ? 'x' : 'y' }}</p><p id="d" bind:text="item.name if item else 'empty'"></p>)", model);
+	CHECK(text_of(view, "a") == "Off");
+	CHECK(text_of(view, "b") == "Off");
+	CHECK(text_of(view, "c") == "y");
+	CHECK(text_of(view, "d") == "empty"); // `item.name` is not read while item is null.
+	m->set("no", "No");
+	view->notify_changed("no");
+	view->update_now();
+	CHECK(text_of(view, "a") == "No");
+	CHECK(text_of(view, "b") == "No");
+	m->set("on", true);
+	view->notify_changed("on");
+	view->update_now();
+	CHECK(text_of(view, "a") == "On");
+	CHECK(text_of(view, "b") == "On");
+	CHECK(text_of(view, "c") == "x");
+	m->set("yes", "Yes");
+	view->notify_changed("yes");
+	view->update_now();
+	CHECK(text_of(view, "a") == "Yes");
+	CHECK(text_of(view, "b") == "Yes");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding] bind:show toggles display and restores an inline display; bind:if removes and restores the element") {
 	Dictionary model = dict({ { "on", true } });
 	HtmlView *view = make_view(
@@ -288,6 +473,156 @@ TEST_CASE("[HtmlUI][Binding] keyed lists: insert creates only the new row, reord
 	CHECK(row_texts(view) == Vector<String>({ "Potion", "Bow", "Shield" }));
 	CHECK(stat(view, "rows_removed") == 1);
 	CHECK(stat(view, "rows_created") == 4);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] a bind:if on the root of a bind:for row keeps its row while hidden: nothing is rebuilt when nothing changed (task 507)") {
+	for (const bool keyed : { false, true }) {
+		Array items;
+		for (int i = 0; i < 4; i++) {
+			items.push_back(dict({ { "id", i }, { "name", String("n") + itos(i) }, { "hide", i % 2 == 1 } }));
+		}
+		Dictionary model = dict({ { "items", items } });
+		const String key = keyed ? " bind:key='item.id'" : "";
+		HtmlView *view = make_view("<body><ul id='l'><template bind:for='item in items'" + key + "><li class='row' bind:if='not item.hide' bind:text='item.name'></li></template><li id='tail'>end</li></ul></body>", model);
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n2" }));
+		CHECK(stat(view, "rows_created") == 4);
+		TypedArray<HtmlElement> shown = view->query_selector_all(".row");
+		Ref<HtmlElement> n0 = shown[0], n2 = shown[1];
+
+		// Nothing changed: the same rows, none made or removed (the hidden ones used to be made again at every flush).
+		for (int i = 0; i < 3; i++) {
+			view->notify_changed("items");
+			view->update_now();
+		}
+		CHECK(stat(view, "rows_created") == 4);
+		CHECK(stat(view, "rows_removed") == 0);
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n2" }));
+		shown = view->query_selector_all(".row");
+		CHECK(Ref<HtmlElement>(shown[0])->is_same(n0));
+		CHECK(Ref<HtmlElement>(shown[1])->is_same(n2));
+
+		// A row that is hidden is shown by its condition changing, in its place among the others, and the other way round.
+		items[1] = dict({ { "id", 1 }, { "name", "n1" }, { "hide", false } });
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n1", "n2" }));
+		items[0] = dict({ { "id", 0 }, { "name", "n0" }, { "hide", true } });
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n1", "n2" }));
+		CHECK(stat(view, "rows_removed") == 0);
+
+		// Reordering keeps the hidden rows' places: the rows that show come out in the new order, before the tail.
+		Array reversed;
+		for (int i = items.size() - 1; i >= 0; i--) {
+			reversed.push_back(items[i]);
+		}
+		model["items"] = reversed;
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n2", "n1" }));
+		Ref<HtmlElement> tail = view->get_element_by_id("tail");
+		REQUIRE(tail.is_valid());
+		CHECK(view->query_selector("#l")->get_children().size() == 4); // the template, two rows and the tail: no placeholder shows as an element
+		if (keyed) {
+			CHECK(stat(view, "rows_created") == 4);
+		}
+
+		// Removing a hidden row and a shown one.
+		reversed.remove_at(3); // n0 (hidden)
+		reversed.remove_at(0); // n3 (hidden)
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n2", "n1" }));
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Binding] new rows with a hidden bind:if inside do not make the next layout a full one (task 525)") {
+	// A page turn: every key is new, so every row is made, and the elements their bind:if hides are out of the tree with their dirty bits
+	// set. Those used to send the layout to the whole page; it must stay incremental, and place everything as a fresh view does.
+	auto items_of = [](int p_from) {
+		Array items;
+		for (int i = p_from; i < p_from + 3; i++) {
+			items.push_back(dict({ { "id", i }, { "name", String("n") + itos(i) }, { "show", i % 2 == 0 } }));
+		}
+		return items;
+	};
+	const String html = "<body style='margin:0'><div id='box' style='width:300px'><ul id='l' style='margin:0;padding:0'><template bind:for='item in items' bind:key='item.id'><li class='row' style='height:20px'><span class='mark' bind:if='item.show'>x</span><b bind:text='item.name'></b></li></template></ul><p id='tail'>end</p></div></body>";
+	Dictionary model = dict({ { "items", items_of(0) } });
+	HtmlView *view = make_view(html, model);
+	REQUIRE(view->query_selector_all(".row").size() == 3);
+	const uint32_t full = view->get_layout_tree().full_layouts;
+	const uint32_t incremental = view->get_layout_tree().incremental_layouts;
+	for (int turn = 1; turn <= 3; turn++) {
+		model["items"] = items_of(turn * 10);
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "xn" + itos(turn * 10), "n" + itos(turn * 10 + 1), "xn" + itos(turn * 10 + 2) }));
+	}
+	CHECK(stat(view, "rows_created") == 12);
+	CHECK(view->get_layout_tree().full_layouts == full);
+	CHECK(view->get_layout_tree().incremental_layouts == incremental + 3);
+
+	// The same boxes as a view that was made with these rows.
+	Dictionary fresh_model = dict({ { "items", items_of(30) } });
+	HtmlView *fresh = make_view(html, fresh_model);
+	for (const String &sel : Vector<String>({ ".row", ".mark", "#tail", "#box" })) {
+		TypedArray<HtmlElement> a = view->query_selector_all(sel), b = fresh->query_selector_all(sel);
+		REQUIRE(a.size() == b.size());
+		for (int i = 0; i < a.size(); i++) {
+			CHECK(Ref<HtmlElement>(a[i])->get_bounding_rect() == Ref<HtmlElement>(b[i])->get_bounding_rect());
+		}
+	}
+	memdelete(fresh);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding][SceneTree] a view in the tree that is hidden flushes no bindings and runs no update until it is shown or asked (task 506)") {
+	Array items;
+	items.push_back(item(1, "A"));
+	items.push_back(item(2, "B"));
+	Dictionary model = dict({ { "n", 1 }, { "items", items } });
+	HtmlView *view = make_view("<body><p id='n' bind:text='n'></p><ul><template bind:for='item in items' bind:key='item.id'><li class='row' bind:text='item.name'></li></template></ul></body>", model);
+	view->set_manual_clock(true);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "1");
+	const int64_t evaluations = stat(view, "evaluations");
+	const int64_t rows = stat(view, "rows_created");
+	const int64_t updates = view->get_paint_stats()["updates"];
+
+	// Hidden: model changes only mark. Nothing is evaluated, built, laid out or painted, however many frames pass.
+	view->hide();
+	for (int i = 0; i < 4; i++) {
+		model["n"] = 2 + i;
+		items.push_back(item(10 + i, "C"));
+		view->notify_changed("n");
+		view->notify_changed("items");
+		view->process_frame_for_test(0.016);
+	}
+	CHECK(stat(view, "evaluations") == evaluations);
+	CHECK(stat(view, "rows_created") == rows);
+	CHECK((int64_t)view->get_paint_stats()["updates"] == updates);
+	CHECK(text_of(view, "n") == "1");
+
+	// A script that asks gets the current page, still hidden.
+	view->update_now();
+	CHECK(text_of(view, "n") == "5");
+	CHECK(row_texts(view).size() == 6);
+
+	// Shown: the next frame catches up with what changed since.
+	model["n"] = 9;
+	view->notify_changed("n");
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "5");
+	view->show();
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "9");
+	CHECK((int64_t)view->get_paint_stats()["updates"] > updates);
+
+	SceneTree::get_singleton()->get_root()->remove_child(view);
 	memdelete(view);
 }
 
@@ -1552,6 +1887,125 @@ TEST_CASE("[HtmlUI][Binding] a handler the view's script lacks is found on the m
 	CHECK(counter.last.contains("no such method"));
 	memdelete(view);
 	script.unref();
+}
+
+// An autoload for the receiver tests: a scripted node under /root, registered in Project Settings like a real one, removed again.
+struct TestAutoload {
+	::Node *node = nullptr;
+	Ref<GDScript> script;
+	TestAutoload(const String &p_name, const String &p_source) {
+		script.instantiate();
+		script->set_source_code(p_source);
+		REQUIRE(script->reload() == OK);
+		node = memnew(::Node);
+		node->set_name(p_name);
+		node->set_script(script);
+		SceneTree::get_singleton()->get_root()->add_child(node);
+		ProjectSettings::AutoloadInfo info;
+		info.name = p_name;
+		info.path = "res://" + p_name + ".gd";
+		info.is_singleton = true;
+		ProjectSettings::get_singleton()->add_autoload(info);
+	}
+	~TestAutoload() {
+		ProjectSettings::get_singleton()->remove_autoload(node->get_name());
+		SceneTree::get_singleton()->get_root()->remove_child(node);
+		memdelete(node);
+	}
+};
+
+TEST_CASE("[HtmlUI][Binding][SceneTree] a handler calls a method on an autoload, an engine singleton, a unique node, the tree or a value") {
+	ScriptingOn scripting;
+	TestAutoload gm("TestGm",
+			"extends Node\n"
+			"var calls = []\n"
+			"var scenes = {'game': 'G'}\n"
+			"func load_scene(s, fade: float = 1.0):\n\tcalls.append([s, fade])\n"
+			"func untyped_optional(s, e = null):\n\tcalls.append([s, e is HtmlEvent])\n"
+			"func with_event(s, e):\n\tcalls.append([s, e.type])\n");
+	Ref<GDScript> script = make_view_script("var seen = []\nvar items = [1, 2]\nfunc note(v):\n\tseen.append(v)\n");
+	HtmlView *view = memnew(HtmlView);
+	view->set_script(script);
+	view->set_size(Size2(400, 300));
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	::Node *child = memnew(::Node);
+	child->set_name("Child");
+	view->add_child(child);
+	child->set_owner(view);
+	child->set_unique_name_in_owner(true);
+	view->load_html_string(
+			"<body><b id='a' on:click='TestGm.load_scene(TestGm.scenes.game)'>x</b>"
+			"<b id='f' on:click=\"TestGm.load_scene('menu', 0.5)\">x</b>"
+			"<b id='e' on:click=\"TestGm.with_event('w')\">x</b>"
+			"<b id='o' on:click=\"TestGm.untyped_optional('o')\">x</b>"
+			"<b id='n' on:click=\"note(TestGm.scenes['game'])\">x</b>"
+			"<b id='t' on:click='items.clear()'>x</b>"
+			"<b id='u' on:click=\"%Child.set_meta('hit', 3)\">x</b>"
+			"<b id='g' on:click=\"get_tree().root.set_meta('html_tree_hit', 1)\">x</b>"
+			"<b id='s' on:click=\"Engine.set_meta('html_engine_hit', 2)\">x</b>"
+			"<b id='m' on:click='TestGm.nope()'>x</b>"
+			"<b id='z' on:click='Nobody.go()'>x</b>"
+			"<i id='bt' bind:text='TestGm.scenes.game'></i></body>");
+	view->update_now();
+	Object *g = gm.node;
+	view->get_element_by_id("a")->click();
+	view->get_element_by_id("f")->click();
+	view->get_element_by_id("e")->click();
+	view->get_element_by_id("o")->click();
+	// A typed float left to its default does not get the event; an untyped parameter does, as it always has.
+	CHECK(Array(g->get("calls")) == Array({ Array({ "G", 1.0 }), Array({ "menu", 0.5 }), Array({ "w", "click" }), Array({ "o", true }) }));
+	view->get_element_by_id("n")->click();
+	CHECK(Array(view->get("seen")) == Array({ "G" }));
+	view->get_element_by_id("t")->click(); // a member of the view's script, a built-in method
+	CHECK(Array(view->get("items")).is_empty());
+	view->get_element_by_id("u")->click();
+	CHECK(int(child->get_meta("hit", 0)) == 3);
+	Window *root = SceneTree::get_singleton()->get_root();
+	view->get_element_by_id("g")->click();
+	CHECK(int(root->get_meta("html_tree_hit", 0)) == 1);
+	root->remove_meta("html_tree_hit");
+	view->get_element_by_id("s")->click();
+	Object *engine = Engine::get_singleton()->get_singleton_object("Engine"); // the script-facing Engine
+	CHECK(int(engine->get_meta("html_engine_hit", 0)) == 2);
+	engine->remove_meta("html_engine_hit");
+	{
+		MessageCounter counter;
+		view->get_element_by_id("m")->click(); // no such method: told once, nothing called
+		view->get_element_by_id("m")->click();
+		view->get_element_by_id("z")->click(); // no such target
+		CHECK(counter.warnings == 2);
+	}
+	CHECK(Array(g->get("calls")).size() == 4);
+	// A binding reads an autoload by name, with no model at all.
+	CHECK(text_of(view, "bt") == "G");
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding][SceneTree] a model member wins over an autoload of the same name; an autoload not running is no error in a binding") {
+	ScriptingOn scripting;
+	{
+		TestAutoload gm("TestGm", "extends Node\nvar label = 'autoload'\n");
+		HtmlView *view = make_view("<body><i id='b' bind:text='TestGm'></i></body>", dict({ { "TestGm", "model" } }));
+		CHECK(text_of(view, "b") == "model");
+		memdelete(view);
+		HtmlView *plain = make_view("<body><i id='a' bind:text='TestGm.label'></i></body>");
+		CHECK(text_of(plain, "a") == "autoload");
+		memdelete(plain);
+	}
+	// Registered but not in the tree (the editor's preview): nothing to show, no warning.
+	ProjectSettings::AutoloadInfo info;
+	info.name = "TestGhost";
+	info.path = "res://ghost.gd";
+	info.is_singleton = true;
+	ProjectSettings::get_singleton()->add_autoload(info);
+	MessageCounter counter;
+	HtmlView *view = make_view("<body><i id='a' bind:text='TestGhost.label'></i></body>");
+	CHECK(text_of(view, "a") == "");
+	CHECK(counter.warnings == 0);
+	memdelete(view);
+	ProjectSettings::get_singleton()->remove_autoload("TestGhost");
 }
 
 TEST_CASE("[HtmlUI][Binding] a handler argument may call methods that change the model; a binding still may not") {

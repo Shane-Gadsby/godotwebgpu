@@ -33,6 +33,8 @@
 #include "css_counter_style.h"
 #include "css_values.h"
 
+#include "core/templates/safe_refcount.h"
+
 // Private state of StyleEngine (style_engine.cpp, style_animation.cpp). Not a contract header.
 
 namespace HtmlUI {
@@ -331,9 +333,27 @@ struct ElementAnim {
 	bool custom_restyle = false; // The next style change is only the animated custom properties moving: no transition starts from it.
 	Vector<RunningTransition> transitions;
 	Vector<RunningAnimation> animations;
+	// The longhands the last anim_apply_overlay() may have written (every property of a live animation or transition, applying or
+	// not), and whether all of them animate in place (css_property_animates_in_place(), no script animation, no custom property). The
+	// element's style holds the overlay of the base outside this list, so the next tick may rewrite just these fields.
+	LocalVector<uint16_t> applied_props;
+	bool applied_in_place = false;
+	bool moved = false; // a tick changed the transform since the scroll range around the element was last settled (when the animation ends)
 };
 
 struct StyleEngine::Impl {
+	Impl() = default;
+	Impl(const Impl &) = delete;
+	Impl &operator=(const Impl &) = delete;
+	~Impl() {
+		drop_shared_index();
+		if (rollback_cascade_ptr) {
+			memdelete(rollback_cascade_ptr);
+		}
+		if (starting_cascade_ptr) {
+			memdelete(starting_cascade_ptr);
+		}
+	}
 	bool ua_enabled = true;
 	Vector<StyleSheetEntry> sheets;
 	MediaEnvironment env;
@@ -389,13 +409,17 @@ struct StyleEngine::Impl {
 		}
 	};
 	bool index_valid = false;
-	RuleIndex rules; // this view's own: the author sheets (and the user-agent sheets when they are not shared)
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
 	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
 	// Something this engine styled (or indexed) was computed from the size of the viewport or from env(): a vw or vh unit, a media query on the
 	// width, the height, the aspect ratio or the orientation (css_viewport_read_count()). Once true it stays true; while false, a resize restyles nothing.
 	bool viewport_dependent = false;
+	// ... and the index itself (a media query, not a value that only gets checked): a resize then builds it again. While false, a
+	// resize that restyles keeps the index.
+	bool index_viewport_dependent = false;
+	uint32_t index_builds = 0; // (tests)
+	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
 	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
@@ -416,7 +440,20 @@ struct StyleEngine::Impl {
 	bool scoped_match(const Dom &p_dom, NodeId p_node, const Selector &p_selector, const DeclSet &p_set, uint32_t &r_distance) const;
 	HashSet<uint64_t> styled_once; // (generation << 32 | id) of the elements that were styled before: only the first style starts from @starting-style.
 	bool has_attr_function = false; // attr() in a declaration of an element (not pseudo-element) rule: its computed style reads the element's attributes.
-	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
+	bool important_props[CSS_PROP_COUNT] = {}; // longhands a style rule declares `!important` somewhere: an inline value may not be what wins
+	bool important_logical = false; // and a logical one, which stands for several
+	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit, other than the ones below: a child reads its parent's computed value.
+	// ... on one of the few the user-agent sheet uses it on (table cells' vertical-align, a select's text-overflow, overflow, scrollbar-width):
+	// a child recomputes only when its parent's value of one of them changed (inherit_props_differ()), not whenever its parent's style did.
+	uint8_t inherit_known = 0;
+	enum : uint8_t {
+		INHERIT_VERTICAL_ALIGN = 1,
+		INHERIT_TEXT_OVERFLOW = 2,
+		INHERIT_OVERFLOW = 4,
+		INHERIT_SCROLLBAR_WIDTH = 8,
+		INHERIT_SCROLLBAR_COLOR = 16,
+	};
+	bool inherit_props_differ(const ComputedStyle &p_old, const ComputedStyle &p_new) const;
 
 	// Container queries. Rules inside @container carry their conditions (DeclSet::container_conds); a condition is evaluated
 	// against the size layout reported for the element's nearest ancestor query container (set_container_size()), so style
@@ -434,6 +471,7 @@ struct StyleEngine::Impl {
 	// shown, not a style change, so the next update() starts no transitions.
 	bool initial_container_restyle = false;
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
 	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
 	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
@@ -450,11 +488,8 @@ struct StyleEngine::Impl {
 		INV_DESCENDANTS = 1,
 		INV_SIBLINGS = 2,
 	};
-	HashMap<StringName, uint8_t> inv_class;
-	HashMap<StringName, uint8_t> inv_id;
 	uint8_t inv_class_union = 0; // every flag of inv_class (and of inv_id), for a document that matches names without regard to case
 	uint8_t inv_id_union = 0;
-	HashMap<StringName, uint8_t> inv_attr;
 	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
 	uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
 	// A state pseudo-class (:hover, :focus...) on a compound that is not a selector's subject (`.slot:hover .tooltip`),
@@ -469,7 +504,6 @@ struct StyleEngine::Impl {
 		StringName key_name;
 		Selector compound; // The compound without its state pseudo-classes, as a selector of its own.
 	};
-	LocalVector<StateInvalidationSet> state_sets;
 	void register_invalidation(const Selector &p_selector);
 	// :has(): a change inside an element (a class, id, attribute or state change, an insertion or a removal) can change what an
 	// ancestor, or an earlier sibling of it or of an ancestor, matches. Each :has() in a selector is an entry: its relative
@@ -497,7 +531,6 @@ struct StyleEngine::Impl {
 		StringName key_name;
 		LocalVector<HasRelative> relatives;
 	};
-	LocalVector<HasEntry> has_entries;
 	bool has_has_selectors = false;
 	void register_has_selector(const Selector &p_selector, uint8_t p_outer_flags);
 	void apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry);
@@ -523,30 +556,39 @@ struct StyleEngine::Impl {
 		String source;
 		DeclSet set;
 		Vector<CssDeclaration> declarations;
+		LocalVector<uint16_t> won; // longhands the attribute won in the element's last cascade, where an `!important` rule could have beaten it
+		LocalVector<uint16_t> patched; // longhands written since the last update that go into the style without a cascade (Node::style_inline_only)
 	};
 	HashMap<NodeId, InlineEntry> inline_cache;
+	static bool write_number_in_place(InlineEntry &r_entry, const String &p_attribute, const StringName &p_property, const String &p_value, bool &r_changed);
+	void begin_inline_write(const Dom &p_dom, NodeId p_node, bool &r_only);
+	void end_inline_write(Dom &p_dom, NodeId p_node, bool p_only, const CssDeclaration &p_decl);
+	bool patched_width_only = false; // whether the last patch_inline() that worked wrote `width` alone
+	bool patched_moved_only = false; // whether it wrote `transform` alone (Dom::mark_paint_moved())
+	bool patch_inline(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, StyleResult &r_result, uint8_t &r_diff);
 	// Presentational hints, interned by their declaration text so elements with the same attributes share one set (and
 	// so a style-sharing hit). Emptied with the rule index: winners point into it.
 	HashMap<String, DeclSet> hint_cache;
 
-	// Per computed style slot: font-size keyword (0..7, 8 none), for the monospace rule.
-	Vector<uint8_t> font_keyword;
-
 	// Style sharing (perf): elements whose cascade picked the same declarations and whose parents have the same computed
 	// style get the same computed style, so it is computed once. A style's class id names what it was computed from (the
-	// winning declarations and the parent's class id); styles that were not computed from a shareable cascade (inline
-	// style, animation, the root) get an id of their own. Per computed style slot, parallel to the slot array.
+	// winning declarations and the parent's class id); styles that were not computed from a shareable cascade (a
+	// `style` attribute a script writes to, animation, the root) get an id of their own. The class, the font-size keyword and whether the cascade read custom
+	// properties are kept per slot of the pool (StylePool::Entry), where the donor is: an element that finds an entry takes that slot.
 	struct SharedStyle {
-		ComputedStyle style;
-		uint8_t keyword = 3;
-		uint32_t class_id = 0;
-		bool uses_customs = false;
+		int32_t slot = -1; // a donor of the result's pool (StylePool::is_donor_for(slot, key))
+		uint64_t epoch = 0; // of that pool
 	};
 	HashMap<uint64_t, SharedStyle> shared_styles;
-	Vector<uint32_t> style_class;
-	Vector<uint8_t> style_uses_customs; // The cascade had var() or custom property declarations: custom property changes above recompute it.
+	// Keys of styles with a `style` attribute in them that one element had: the second one with the same key is made the donor. Most
+	// such styles are of one element only (a `left` written per item), and a donor would keep a style nobody else asks for.
+	HashSet<uint64_t> inline_share_seen;
+	// The table was emptied outside update(): its donors are let go of at the next update() (when the pool is still of that epoch).
+	LocalVector<SharedStyle> pending_donor_drops;
+	bool pooling_enabled = true; // false: every element has a slot of its own (the tests compare)
+	void forget_shared_styles(); // empties the table; its donors are let go of at the next update()
 	uint32_t next_style_class = 1;
-	uint64_t cascade_signature(const CascadeResult &p_cascade) const;
+	uint64_t cascade_signature(const CascadeResult &p_cascade, uint64_t p_inline_hash) const;
 	bool has_any_pseudo_rules() const {
 		for (int i = 0; i < PSEUDO_ELEMENT_SCROLLBAR; i++) { // the scrollbar parts are styled on demand, not by the update
 			if (has_pseudo_rules[i]) {
@@ -587,14 +629,7 @@ struct StyleEngine::Impl {
 	};
 	bool sharing_enabled = true;
 	bool fp_ok = true; // false: more leaves than fit; element sharing is off, the cascade-signature sharing still works.
-	HashSet<StringName> fp_classes;
-	HashSet<StringName> fp_ids;
 	uint32_t fp_state_mask = 0;
-	LocalVector<FpLeaf> fp_leaves;
-	HashMap<String, int> fp_leaf_index; // Deduplicates leaves while indexing.
-	HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
-	LocalVector<int> fp_leaves_any; // Not attribute selectors.
-	HashMap<StringName, LocalVector<int>> fp_leaves_by_attribute; // Attribute selectors by attribute name: absent, they are all false.
 	FpNode fp_tmp;
 	LocalVector<FpNode> fp_nodes; // Index 0: the document.
 	HashMap<uint64_t, uint32_t> fp_head;
@@ -623,6 +658,12 @@ struct StyleEngine::Impl {
 
 	// Animation.
 	HashMap<NodeId, ElementAnim> anims;
+	// Drops what is kept for elements that were destroyed. Before anything is looked up for an element that may have taken an old one's id.
+	void forget_destroyed(Dom &p_dom);
+	bool animate_in_place = true; // StyleEngine::set_animate_in_place()
+	StyleEngine::AnimationTickStats anim_stats;
+	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place()).
+	LocalVector<uint16_t> anim_props; // Scratch of anim_update_in_place().
 	int32_t max_animations = 0; // Elements animating at once (dom/html_limits.h); 0: no limit.
 	bool warned_animations = false;
 	Vector<StyleEvent> events;
@@ -631,10 +672,24 @@ struct StyleEngine::Impl {
 
 	// Scratch.
 	CascadeResult cascade;
-	CascadeResult rollback_cascade; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
+	// Two more cascades, 17 KB each (the winners of every longhand, twice), that a page seldom needs: made with the first `revert-layer` or
+	// @starting-style element, not with every view (task 526).
+	CascadeResult *rollback_cascade_ptr = nullptr; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
+	CascadeResult &rollback_cascade() {
+		if (!rollback_cascade_ptr) {
+			rollback_cascade_ptr = memnew(CascadeResult);
+		}
+		return *rollback_cascade_ptr;
+	}
 	int revert_cap_prop = -1; // while it is collected: the property, and the layer key from which declarations are left out
 	uint32_t revert_cap_key = 0;
-	CascadeResult starting_cascade; // The cascade with @starting-style rules, for the style an element is first shown with.
+	CascadeResult *starting_cascade_ptr = nullptr; // The cascade with @starting-style rules, for the style an element is first shown with.
+	CascadeResult &starting_cascade() {
+		if (!starting_cascade_ptr) {
+			starting_cascade_ptr = memnew(CascadeResult);
+		}
+		return *starting_cascade_ptr;
+	}
 	AncestorFilter filter;
 
 	// ---- index (style_engine.cpp) ----
@@ -649,7 +704,10 @@ struct StyleEngine::Impl {
 		bool has_ancestor_deps = false;
 		bool has_structural_from_end = false;
 		bool has_structural_nonsubject = false;
+		bool important_props[CSS_PROP_COUNT] = {};
+		bool important_logical = false;
 		bool has_inherit_keyword = false;
+		uint8_t inherit_known = 0;
 		bool has_attr_function = false;
 		bool has_starting_rules = false;
 		bool has_cq_units = false;
@@ -676,6 +734,95 @@ struct StyleEngine::Impl {
 		LocalVector<HasEntry> has_entries;
 		bool has_has_selectors = false;
 	};
+	// The tables a view reads to find the rules that match an element, to decide whether two elements can share a style and to know what a
+	// change restyles: the author's rule index and the sharing leaves and invalidation sets of every sheet (the user-agent sheet's too).
+	// A view's own while it builds them, and for good when its sheets cannot be shared; otherwise the shared ones (SharedIndex) are read
+	// and these stay empty. Everything that runs after the index is built reads them through tix().
+	struct IndexTables {
+		RuleIndex rules; // the author's sheets (and the user-agent sheets when they are not shared)
+		HashSet<StringName> fp_classes;
+		HashSet<StringName> fp_ids;
+		LocalVector<FpLeaf> fp_leaves;
+		HashMap<String, int> fp_leaf_index; // Deduplicates leaves while indexing.
+		HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
+		LocalVector<int> fp_leaves_any; // Not attribute selectors.
+		HashMap<StringName, LocalVector<int>> fp_leaves_by_attribute; // Attribute selectors by attribute name: absent, they are all false.
+		HashMap<StringName, uint8_t> inv_class;
+		HashMap<StringName, uint8_t> inv_id;
+		HashMap<StringName, uint8_t> inv_attr;
+		LocalVector<StateInvalidationSet> state_sets;
+		LocalVector<HasEntry> has_entries;
+		void clear() {
+			rules.clear();
+			fp_classes.clear();
+			fp_ids.clear();
+			fp_leaves.clear();
+			fp_leaf_index.clear();
+			fp_leaves_by_tag.clear();
+			fp_leaves_any.clear();
+			fp_leaves_by_attribute.clear();
+			inv_class.clear();
+			inv_id.clear();
+			inv_attr.clear();
+			state_sets.clear();
+			has_entries.clear();
+		}
+	};
+	IndexTables ix;
+
+	// The index of a set of style sheets that are files, made once and read by every view that links the same ones (keyed by the sheets,
+	// their revision, their path, their origin and the mode the index was made for), so a second view of a page takes it instead of
+	// registering the same rules again. Immutable once published; views hold it by reference count, the cache holds one too. Made only
+	// when nothing in it depends on the view or its environment: no @media, @import condition or @layer, @scope, @container,
+	// @counter-style or view transition rule, and no rule that reads the viewport, as for the user-agent index (UaIndex). A sheet that
+	// changes gets a new revision, so its index is made again, and a sheet that goes takes its indexes out of the cache with it.
+	struct SharedIndex {
+		struct KeySheet {
+			const CssStyleSheetData *sheet = nullptr;
+			uint64_t revision = 0;
+			String path;
+			CascadeOrigin origin = ORIGIN_AUTHOR;
+		};
+		SafeNumeric<uint32_t> refs;
+		LocalVector<KeySheet> key;
+		bool quirks = false;
+		bool ua_enabled = true;
+		const UaIndex *ua = nullptr;
+		IndexTables tables; // the user-agent tables (when the user-agent index is shared) with the author's added, as a view that built them has them
+		bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
+		bool has_ancestor_deps = false;
+		bool has_structural_from_end = false;
+		bool has_structural_nonsubject = false;
+		bool important_props[CSS_PROP_COUNT] = {};
+		bool important_logical = false;
+		bool has_inherit_keyword = false;
+		uint8_t inherit_known = 0;
+		bool has_attr_function = false;
+		bool has_starting_rules = false;
+		bool has_cq_units = false;
+		bool custom_cq = false;
+		uint32_t next_seq = 0;
+		bool fp_ok = true;
+		uint32_t fp_state_mask = 0;
+		uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
+		uint8_t inv_class_union = 0, inv_id_union = 0;
+		uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
+		bool has_has_selectors = false;
+		HashMap<StringName, const CssRule *> keyframes;
+		HashMap<StringName, const CssRule *> position_try;
+		Vector<const CssRule *> font_faces;
+		HashMap<StringName, RegisteredProperty> registered; // the @property rules, without the ones script registered
+	};
+	SharedIndex *shared_index = nullptr; // held (one reference) while this view reads it
+	bool share_author_index = true; // Tests: false makes every view register its own sheets, as before they were shared.
+	bool index_saw_media = false; // The sheets walked had an @media rule (what the index holds depends on the environment).
+	const IndexTables &tix() const { return shared_index ? shared_index->tables : ix; }
+	static void release_shared_index(SharedIndex *p_index);
+	bool author_index_cacheable() const;
+	bool adopt_cached_index();
+	void publish_index();
+	void drop_shared_index();
+
 	// The shared index of this view (null: the user-agent sheet is off, or it is registered into `index` like an author sheet).
 	const UaIndex *ua_index = nullptr;
 	// Tests: false registers the user-agent sheet into this view's own index, as every view did before the index was shared.
@@ -686,6 +833,11 @@ struct StyleEngine::Impl {
 	bool building_ua_index = false;
 	static const UaIndex *shared_ua_index(bool p_quirks);
 	static UaIndex *build_ua_index(bool p_quirks);
+	// The index of the sheets given, made by registering them (the sheet of quirks mode is null for the standard index).
+	static UaIndex *build_ua_index_of(bool p_quirks, const CssStyleSheetData *p_sheet, const CssStyleSheetData *p_quirks_sheet);
+	// What fp_add_leaf() keys a leaf by, and the simple selector of the `:link` leaf quirks mode adds (ua_snapshot.cpp makes both again).
+	static String fp_leaf_key(const SimpleSelector &p_simple, const FpLeaf &p_leaf);
+	static const SimpleSelector &quirk_link_simple();
 	void adopt_ua_index(const UaIndex &p_index);
 
 	void ensure_index();
@@ -702,6 +854,8 @@ struct StyleEngine::Impl {
 	};
 	// Checks a registration (an @property rule's descriptors, or the arguments of registerProperty) and builds it.
 	RegistrationError make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out);
+	bool load_shared_expansion(const CssStyleSheetData *p_sheet, int p_rule, LocalVector<ExpandedDecl> &r_out);
+	void store_shared_expansion(const CssStyleSheetData *p_sheet, int p_rule, const LocalVector<ExpandedDecl> &p_decls, uint32_t p_seq_start, bool p_has_cq_units, bool p_custom_cq);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
 	// p_validated: the caller has run css_declaration_is_valid() on it, so a longhand is not applied to a scratch style again.
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated = false);
@@ -719,7 +873,14 @@ struct StyleEngine::Impl {
 
 	// ---- animation (style_animation.cpp) ----
 	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
-	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	// p_in_place: r_out already holds the displayed style with the animated longhands reset to the base's (anim_update_in_place()).
+	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out, bool p_in_place = false);
+	// The longhands the animations and transitions of p_anim write into a style, appended to r_props without repeats. False when one of
+	// them cannot be written in place (a script animation, a custom property, a longhand that css_property_animates_in_place() refuses).
+	bool anim_collect_props(const ElementAnim &p_anim, LocalVector<uint16_t> &r_props) const;
+	// One tick of an element whose animations all animate in place: only the animated fields of its style are written and compared.
+	// False, with nothing done, when the element has to take the whole-style path.
+	bool anim_update_in_place(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, int32_t p_slot);
 	void anim_build_keyframe(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
 	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite);
 	// Script animations (style_script_animation.cpp).
@@ -740,6 +901,7 @@ struct StyleEngine::Impl {
 	void clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, NodeId p_root, bool p_only_styled_or_dirty, LocalVector<NodeId> *r_deferred_anim_erase = nullptr);
 	void anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
 	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, LocalVector<NodeId> *r_deferred_anim_erase = nullptr);
+	void anim_settle_moved(Dom &p_dom, NodeId p_node, ElementAnim &ea, bool p_running);
 };
 
 } // namespace HtmlUI

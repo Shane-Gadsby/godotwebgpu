@@ -1,3 +1,5 @@
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder instead: it is checked against the engine, and parts of this page are older.
+
 What HTML and CSS an `HtmlView` understands, what it does not yet, and the extensions made for games.
 
 The rule is: where something is supported it follows the CSS specification and Chrome's behaviour, and layout is checked

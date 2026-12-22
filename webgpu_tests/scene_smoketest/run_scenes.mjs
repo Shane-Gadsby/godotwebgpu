@@ -259,7 +259,7 @@ function exportScene(scene, editorBin, templateZip) {
             'html/export_icon=true',
             'html/custom_html_shell=""',
             'html/head_include=""',
-            'html/canvas_resize_policy=2',
+            'html/canvas_resize_policy=1',
             'html/focus_canvas_on_start=true',
             'html/experimental_virtual_keyboard=false',
             'progressive_web_app/enabled=false',

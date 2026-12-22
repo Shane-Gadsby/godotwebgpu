@@ -390,6 +390,59 @@ func _compressed_samples() -> void:
 		stream.set("loop", false)
 		_check_finish("%s_finish" % kind, await _finish_time(stream), length)
 		_check_decoded_seeks(kind, stream)
+		_check_decoded_loop_end(kind, stream)
+		await _leave_loop(kind, stream)
+
+
+# loop_end: 0.1 s to 0.3005 s loops and the rest is an ending. The loop is not a whole number of the tone's periods, so
+# decoding from the wrong place shows, and the join clicks unless it is faded.
+func _check_decoded_loop_end(kind: String, stream: AudioStream) -> void:
+	var rate := AudioServer.get_mix_rate()
+	var straight := _decode(stream, 0.0, stream.get_length())
+	stream.set("loop_end", 0.3005)
+	_check("%s_loop_end_off" % kind, _matches(_decode(stream, 0.25, 0.2), straight, roundi(0.25 * rate), "%s_loop_end_off" % kind))
+	stream.set("loop", true)
+	var looped := _decode(stream, 0.0, 0.65)
+	var second := looped.slice(roundi(0.32 * rate), roundi(0.49 * rate))
+	_check("%s_loop_end_pass_2" % kind, _matches(second, straight, roundi(0.1195 * rate), "%s_loop_end_pass_2" % kind))
+	var third := looped.slice(roundi(0.52 * rate), roundi(0.64 * rate))
+	_check("%s_loop_end_pass_3" % kind, _matches(third, straight, roundi(0.119 * rate), "%s_loop_end_pass_3" % kind))
+	_check("%s_loop_end_ending" % kind, _matches(_decode(stream, 0.35, 0.1), straight, roundi(0.35 * rate), "%s_loop_end_ending" % kind))
+	var own := _roughness(straight, roundi(0.25 * rate), roundi(0.29 * rate))
+	var join := _roughness(looped, roundi(0.295 * rate), roundi(0.31 * rate))
+	# The control: the same join cut hard. A linear fade has a corner at each end, worth about the tone's own curvature.
+	var cut := straight.slice(0, roundi(0.3005 * rate))
+	cut.append_array(straight.slice(roundi(0.1 * rate), roundi(0.12 * rate)))
+	var hard := _roughness(cut, roundi(0.295 * rate), roundi(0.31 * rate))
+	_log("%s_loop_end_join" % kind, snappedf(join / own, 0.01))
+	_log("%s_loop_end_join_hard" % kind, snappedf(hard / own, 0.01))
+	_check("%s_loop_end_no_click" % kind, hard > own * 20.0 and join < own * 3.0)
+	stream.set("loop", false)
+
+
+# The largest jump of the slope in a stretch: a click stands far above what the tone itself has.
+func _roughness(frames: PackedVector2Array, from: int, to: int) -> float:
+	var most := 0.0
+	for i in range(from, to):
+		most = maxf(most, absf(frames[i + 1].x - 2.0 * frames[i].x + frames[i - 1].x))
+	return most
+
+
+# Turning the player's looping parameter off plays on into the ending and finishes; until then it stays in the loop.
+func _leave_loop(kind: String, stream: AudioStream) -> void:
+	stream.set("loop", true)
+	var p := _player(stream)
+	p.play()
+	await _wait(0.8)
+	_check("%s_loop_end_stays" % kind, p.playing and p.get_playback_position() < 0.33)
+	p.set("parameters/looping", false)
+	var left := Time.get_ticks_msec()
+	while p.playing and Time.get_ticks_msec() < left + 3000:
+		await get_tree().process_frame
+	_check("%s_loop_end_leaves" % kind, not p.playing and Time.get_ticks_msec() - left > 150)
+	p.queue_free()
+	stream.set("loop", false)
+	stream.set("loop_end", 0.0)
 
 
 # What a seek decodes, not just where it says it is: get_playback_position() counts frames from the seek target, so a
@@ -1139,6 +1192,9 @@ func _ready() -> void:
 	_check("audio_clock_running", await _wait_for_audio_clock())
 	if failures.is_empty():
 		_bus_layout()
+	if "--only-compressed" in OS.get_cmdline_user_args():
+		await _compressed_samples() # For work on these alone; a full native run takes minutes.
+	elif failures.is_empty():
 		await _sample_playback()
 		await _compressed_samples()
 		await _bus_edits()

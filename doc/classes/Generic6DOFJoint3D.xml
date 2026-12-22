@@ -26,36 +26,42 @@
 			<return type="bool" />
 			<param index="0" name="flag" type="int" enum="Generic6DOFJoint3D.Flag" />
 			<description>
+				Returns the value of the given [param flag] for the X axis.
 			</description>
 		</method>
 		<method name="get_flag_y" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="flag" type="int" enum="Generic6DOFJoint3D.Flag" />
 			<description>
+				Returns the value of the given [param flag] for the Y axis.
 			</description>
 		</method>
 		<method name="get_flag_z" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="flag" type="int" enum="Generic6DOFJoint3D.Flag" />
 			<description>
+				Returns the value of the given [param flag] for the Z axis.
 			</description>
 		</method>
 		<method name="get_param_x" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="param" type="int" enum="Generic6DOFJoint3D.Param" />
 			<description>
+				Returns the value of the given [param param] for the X axis.
 			</description>
 		</method>
 		<method name="get_param_y" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="param" type="int" enum="Generic6DOFJoint3D.Param" />
 			<description>
+				Returns the value of the given [param param] for the Y axis.
 			</description>
 		</method>
 		<method name="get_param_z" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="param" type="int" enum="Generic6DOFJoint3D.Param" />
 			<description>
+				Returns the value of the given [param param] for the Z axis.
 			</description>
 		</method>
 		<method name="has_target_rotation" qualifiers="const">
@@ -77,6 +83,7 @@
 			<param index="0" name="flag" type="int" enum="Generic6DOFJoint3D.Flag" />
 			<param index="1" name="value" type="bool" />
 			<description>
+				Sets the given [param flag] for the X axis to [param value].
 			</description>
 		</method>
 		<method name="set_flag_y">
@@ -84,6 +91,7 @@
 			<param index="0" name="flag" type="int" enum="Generic6DOFJoint3D.Flag" />
 			<param index="1" name="value" type="bool" />
 			<description>
+				Sets the given [param flag] for the Y axis to [param value].
 			</description>
 		</method>
 		<method name="set_flag_z">
@@ -91,6 +99,7 @@
 			<param index="0" name="flag" type="int" enum="Generic6DOFJoint3D.Flag" />
 			<param index="1" name="value" type="bool" />
 			<description>
+				Sets the given [param flag] for the Z axis to [param value].
 			</description>
 		</method>
 		<method name="set_param_x">
@@ -98,6 +107,7 @@
 			<param index="0" name="param" type="int" enum="Generic6DOFJoint3D.Param" />
 			<param index="1" name="value" type="float" />
 			<description>
+				Sets the given [param param] for the X axis to [param value].
 			</description>
 		</method>
 		<method name="set_param_y">
@@ -105,6 +115,7 @@
 			<param index="0" name="param" type="int" enum="Generic6DOFJoint3D.Param" />
 			<param index="1" name="value" type="float" />
 			<description>
+				Sets the given [param param] for the Y axis to [param value].
 			</description>
 		</method>
 		<method name="set_param_z">
@@ -112,6 +123,7 @@
 			<param index="0" name="param" type="int" enum="Generic6DOFJoint3D.Param" />
 			<param index="1" name="value" type="float" />
 			<description>
+				Sets the given [param param] for the Z axis to [param value].
 			</description>
 		</method>
 	</methods>
@@ -229,28 +241,52 @@
 			Target speed for the motor at the Z axis.
 		</member>
 		<member name="angular_spring_x/damping" type="float" setter="set_param_x" getter="get_param_x" default="0.0">
+			The damping of the angular spring around the joint's X axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_x/enabled" type="bool" setter="set_flag_x" getter="get_flag_x" default="false">
+			If [code]true[/code], enables an angular spring around the joint's X axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_x/equilibrium_point" type="float" setter="set_param_x" getter="get_param_x" default="0.0">
+			The rotation, in radians, at which the angular spring around the joint's X axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_x/stiffness" type="float" setter="set_param_x" getter="get_param_x" default="0.0">
+			The stiffness of the angular spring around the joint's X axis. The higher the stiffness, the stronger the torque pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_y/damping" type="float" setter="set_param_y" getter="get_param_y" default="0.0">
+			The damping of the angular spring around the joint's Y axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_y/enabled" type="bool" setter="set_flag_y" getter="get_flag_y" default="false">
+			If [code]true[/code], enables an angular spring around the joint's Y axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_y/equilibrium_point" type="float" setter="set_param_y" getter="get_param_y" default="0.0">
+			The rotation, in radians, at which the angular spring around the joint's Y axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_y/stiffness" type="float" setter="set_param_y" getter="get_param_y" default="0.0">
+			The stiffness of the angular spring around the joint's Y axis. The higher the stiffness, the stronger the torque pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_z/damping" type="float" setter="set_param_z" getter="get_param_z" default="0.0">
+			The damping of the angular spring around the joint's Z axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_z/enabled" type="bool" setter="set_flag_z" getter="get_flag_z" default="false">
+			If [code]true[/code], enables an angular spring around the joint's Z axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_z/equilibrium_point" type="float" setter="set_param_z" getter="get_param_z" default="0.0">
+			The rotation, in radians, at which the angular spring around the joint's Z axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="angular_spring_z/stiffness" type="float" setter="set_param_z" getter="get_param_z" default="0.0">
+			The stiffness of the angular spring around the joint's Z axis. The higher the stiffness, the stronger the torque pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_drive_x/force_limit" type="float" setter="set_param_x" getter="get_param_x" default="3.4028235e+38">
 			The maximum force the joint can apply along the X linear axis. Used by both the spring drive and the linear motor; supersedes [member linear_motor_x/force_limit] when explicitly set.
@@ -346,28 +382,52 @@
 			The speed that the linear motor will attempt to reach on the Z axis.
 		</member>
 		<member name="linear_spring_x/damping" type="float" setter="set_param_x" getter="get_param_x" default="0.01">
+			The damping of the linear spring along the joint's X axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_x/enabled" type="bool" setter="set_flag_x" getter="get_flag_x" default="false">
+			If [code]true[/code], enables a linear spring along the joint's X axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_x/equilibrium_point" type="float" setter="set_param_x" getter="get_param_x" default="0.0">
+			The offset at which the linear spring along the joint's X axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_x/stiffness" type="float" setter="set_param_x" getter="get_param_x" default="0.01">
+			The stiffness of the linear spring along the joint's X axis. The higher the stiffness, the stronger the force pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_y/damping" type="float" setter="set_param_y" getter="get_param_y" default="0.01">
+			The damping of the linear spring along the joint's Y axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_y/enabled" type="bool" setter="set_flag_y" getter="get_flag_y" default="false">
+			If [code]true[/code], enables a linear spring along the joint's Y axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_y/equilibrium_point" type="float" setter="set_param_y" getter="get_param_y" default="0.0">
+			The offset at which the linear spring along the joint's Y axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_y/stiffness" type="float" setter="set_param_y" getter="get_param_y" default="0.01">
+			The stiffness of the linear spring along the joint's Y axis. The higher the stiffness, the stronger the force pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_z/damping" type="float" setter="set_param_z" getter="get_param_z" default="0.01">
+			The damping of the linear spring along the joint's Z axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_z/enabled" type="bool" setter="set_flag_z" getter="get_flag_z" default="false">
+			If [code]true[/code], enables a linear spring along the joint's Z axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_z/equilibrium_point" type="float" setter="set_param_z" getter="get_param_z" default="0.0">
+			The offset at which the linear spring along the joint's Z axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 		<member name="linear_spring_z/stiffness" type="float" setter="set_param_z" getter="get_param_z" default="0.01">
+			The stiffness of the linear spring along the joint's Z axis. The higher the stiffness, the stronger the force pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</member>
 	</members>
 	<constants>
@@ -393,10 +453,16 @@
 			The maximum force the linear motor will apply while trying to reach the velocity target.
 		</constant>
 		<constant name="PARAM_LINEAR_SPRING_STIFFNESS" value="7" enum="Param">
+			The stiffness of the linear spring along an axis. The higher the stiffness, the stronger the force pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="PARAM_LINEAR_SPRING_DAMPING" value="8" enum="Param">
+			The damping of the linear spring along an axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="PARAM_LINEAR_SPRING_EQUILIBRIUM_POINT" value="9" enum="Param">
+			The offset at which the linear spring along an axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="PARAM_ANGULAR_LOWER_LIMIT" value="10" enum="Param">
 			The minimum rotation in negative direction to break loose and rotate around the axes.
@@ -426,10 +492,16 @@
 			Maximum acceleration for the motor at the axes.
 		</constant>
 		<constant name="PARAM_ANGULAR_SPRING_STIFFNESS" value="19" enum="Param">
+			The stiffness of the angular spring around an axis. The higher the stiffness, the stronger the torque pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="PARAM_ANGULAR_SPRING_DAMPING" value="20" enum="Param">
+			The damping of the angular spring around an axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="PARAM_ANGULAR_SPRING_EQUILIBRIUM_POINT" value="21" enum="Param">
+			The rotation, in radians, at which the angular spring around an axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="PARAM_LINEAR_DRIVE_FORCE_LIMIT" value="22" enum="Param">
 			The maximum force the joint can apply along this linear axis.
@@ -451,8 +523,12 @@
 			If enabled, rotational motion is possible within the given limits.
 		</constant>
 		<constant name="FLAG_ENABLE_LINEAR_SPRING" value="3" enum="Flag">
+			If [code]true[/code], enables a linear spring along an axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="FLAG_ENABLE_ANGULAR_SPRING" value="2" enum="Flag">
+			If [code]true[/code], enables an angular spring around an axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="FLAG_ENABLE_ANGULAR_MOTOR" value="4" enum="Flag">
 			If enabled, there is a rotational or angular motor across these axes.

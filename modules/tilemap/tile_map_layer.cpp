@@ -45,6 +45,8 @@
 #include "scene/resources/world_2d.h"
 #include "servers/rendering/rendering_server.h"
 
+#include <thirdparty/clipper2/include/clipper2/clipper.h>
+
 #ifndef PHYSICS_2D_DISABLED
 #include "servers/physics_2d/physics_server_2d.h"
 #endif // PHYSICS_3D_DISABLED
@@ -358,6 +360,8 @@ void TileMapLayer::_rendering_update(bool p_force_cleanup) {
 						rs->canvas_item_set_transform(ci, xform);
 
 						rs->canvas_item_set_light_mask(ci, get_light_mask());
+						rs->canvas_item_set_gi_mode(ci, RSE::CanvasItemGIMode(get_gi_mode()));
+						rs->canvas_item_set_gi_emission(ci, get_gi_emission_energy(), is_gi_emit_color());
 						rs->canvas_item_set_z_as_relative_to_parent(ci, true);
 						rs->canvas_item_set_z_index(ci, tile_z_index);
 						rs->canvas_item_set_self_modulate(ci, layer_modulate);
@@ -449,6 +453,8 @@ void TileMapLayer::_rendering_update(bool p_force_cleanup) {
 				Ref<RenderingQuadrant> &rendering_quadrant = kv.value;
 				for (const RID &ci : rendering_quadrant->canvas_items) {
 					rs->canvas_item_set_light_mask(ci, get_light_mask());
+					rs->canvas_item_set_gi_mode(ci, RSE::CanvasItemGIMode(get_gi_mode()));
+					rs->canvas_item_set_gi_emission(ci, get_gi_emission_energy(), is_gi_emit_color());
 					rs->canvas_item_set_default_texture_filter(ci, RSE::CanvasItemTextureFilter(get_texture_filter_in_tree()));
 					rs->canvas_item_set_default_texture_repeat(ci, RSE::CanvasItemTextureRepeat(get_texture_repeat_in_tree()));
 					rs->canvas_item_set_self_modulate(ci, layer_modulate);
@@ -472,8 +478,23 @@ void TileMapLayer::_rendering_update(bool p_force_cleanup) {
 		for (KeyValue<Vector2i, CellData> &kv : tile_map_layer_data) {
 			_rendering_occluders_clear_cell(kv.value);
 		}
+		_rendering_occluders_clear_merged();
+	} else if (occlusion_merge) {
+		// One merged occluder set per quadrant, in place of one occluder per tile polygon.
+		bool full = _occlusion_was_cleaned_up || !_occlusion_state_merged || dirty.flags[DIRTY_FLAGS_TILE_SET] || dirty.flags[DIRTY_FLAGS_LAYER_OCCLUSION_MERGE] || dirty.flags[DIRTY_FLAGS_LAYER_PHYSICS_QUADRANT_SIZE];
+		if (!_occlusion_was_cleaned_up && !_occlusion_state_merged) {
+			// Switching from per tile occluders.
+			for (KeyValue<Vector2i, CellData> &kv : tile_map_layer_data) {
+				_rendering_occluders_clear_cell(kv.value);
+			}
+		}
+		_rendering_occluders_update_merged(full);
 	} else {
-		if (_occlusion_was_cleaned_up || dirty.flags[DIRTY_FLAGS_TILE_SET]) {
+		if (!_occlusion_was_cleaned_up && _occlusion_state_merged) {
+			// Switching from merged occluders.
+			_rendering_occluders_clear_merged();
+		}
+		if (_occlusion_was_cleaned_up || _occlusion_state_merged || dirty.flags[DIRTY_FLAGS_TILE_SET]) {
 			// Update all cells.
 			for (KeyValue<Vector2i, CellData> &kv : tile_map_layer_data) {
 				_rendering_occluders_update_cell(kv.value);
@@ -489,6 +510,7 @@ void TileMapLayer::_rendering_update(bool p_force_cleanup) {
 	// -----------
 	// Mark the occlusion state as up to date.
 	_occlusion_was_cleaned_up = cleanup_occlusion;
+	_occlusion_state_merged = occlusion_merge;
 }
 
 void TileMapLayer::_rendering_notification(int p_what) {
@@ -507,6 +529,12 @@ void TileMapLayer::_rendering_notification(int p_what) {
 						rs->canvas_light_occluder_attach_to_canvas(rid, get_canvas());
 						rs->canvas_light_occluder_set_transform(rid, tilemap_xform * xform);
 					}
+				}
+			}
+			for (const KeyValue<Vector2i, MergedOccluderChunk> &kv : merged_occluder_chunks) {
+				for (const RID &rid : kv.value.occluders) {
+					rs->canvas_light_occluder_attach_to_canvas(rid, get_canvas());
+					rs->canvas_light_occluder_set_transform(rid, tilemap_xform);
 				}
 			}
 		}
@@ -703,6 +731,258 @@ void TileMapLayer::_rendering_occluders_update_cell(CellData &r_cell_data) {
 
 	// If we did not return earlier, clear the cell.
 	_rendering_occluders_clear_cell(r_cell_data);
+}
+
+Vector<Vector<Vector2>> TileMapLayer::merge_occluder_polygons(const Vector<Vector<Vector2>> &p_polygons, bool p_clockwise) {
+	using namespace Clipper2Lib;
+
+	// The same fixed point precision as Geometry2D's boolean operations (Based on CMP_EPSILON).
+	constexpr int clipper_precision = 5;
+
+	PathsD subject;
+	subject.reserve(p_polygons.size());
+	for (const Vector<Vector2> &polygon : p_polygons) {
+		if (polygon.size() < 3) {
+			continue;
+		}
+		PathD path(polygon.size());
+		for (int i = 0; i < polygon.size(); i++) {
+			path[i] = PointD(polygon[i].x, polygon[i].y);
+		}
+		// The non-zero fill rule needs every input to wind the same way.
+		if (!IsPositive(path)) {
+			std::reverse(path.begin(), path.end());
+		}
+		subject.push_back(std::move(path));
+	}
+
+	Vector<Vector<Vector2>> result;
+	if (subject.empty()) {
+		return result;
+	}
+
+	ClipperD clipper(clipper_precision);
+	clipper.PreserveCollinear(false); // Remove redundant vertices.
+	clipper.AddSubject(subject);
+	PathsD solution;
+	clipper.Execute(ClipType::Union, FillRule::NonZero, solution);
+
+	for (const PathD &path : solution) {
+		if (path.size() < 3) {
+			continue;
+		}
+		// Outer outlines wind positively, holes negatively.
+		const bool is_outer = IsPositive(path);
+		Vector<Vector2> points;
+		points.resize(path.size());
+		for (size_t i = 0; i < path.size(); i++) {
+			points.set(i, Vector2(path[i].x, path[i].y));
+		}
+		if (Geometry2D::is_polygon_clockwise(points) != (is_outer == p_clockwise)) {
+			points.reverse();
+		}
+		result.push_back(points);
+	}
+	return result;
+}
+
+void TileMapLayer::_rendering_occluders_clear_merged() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (const KeyValue<Vector2i, MergedOccluderChunk> &kv : merged_occluder_chunks) {
+		for (const RID &rid : kv.value.occluders) {
+			rs->free_rid(rid);
+		}
+	}
+	merged_occluder_chunks.clear();
+}
+
+void TileMapLayer::_rendering_occluders_build_merged_chunk(const Vector2i &p_chunk, const LocalVector<CellData *> &p_cells) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+
+	// Free the previous occluders of the chunk.
+	HashMap<Vector2i, MergedOccluderChunk>::Iterator existing = merged_occluder_chunks.find(p_chunk);
+	if (existing) {
+		for (const RID &rid : existing->value.occluders) {
+			rs->free_rid(rid);
+		}
+		merged_occluder_chunks.remove(existing);
+	}
+
+	if (p_cells.is_empty() || tile_set.is_null()) {
+		return;
+	}
+
+	// What can be merged: closed polygons that share an occlusion layer, a cull mode and a winding. Everything else
+	// (open polylines, polygons of less than 3 points) keeps one occluder per polygon.
+	struct Group {
+		Vector<Vector<Vector2>> polygons;
+		OccluderPolygon2D::CullMode cull_mode = OccluderPolygon2D::CULL_DISABLED;
+		bool clockwise = false;
+	};
+	struct Loose {
+		Vector<Vector2> polygon;
+		bool closed = true;
+		OccluderPolygon2D::CullMode cull_mode = OccluderPolygon2D::CULL_DISABLED;
+	};
+
+	const int layers_count = tile_set->get_occlusion_layers_count();
+	LocalVector<LocalVector<Group>> groups; // [occlusion layer][cull mode * 2 + clockwise]
+	LocalVector<LocalVector<Loose>> loose;
+	groups.resize(layers_count);
+	loose.resize(layers_count);
+	for (int l = 0; l < layers_count; l++) {
+		groups[l].resize(6);
+		for (int g = 0; g < 6; g++) {
+			groups[l][g].cull_mode = OccluderPolygon2D::CullMode(g / 2);
+			groups[l][g].clockwise = bool(g % 2);
+		}
+	}
+
+	for (const CellData *cell_data : p_cells) {
+		if (!tile_set->has_source(cell_data->cell.source_id)) {
+			continue;
+		}
+		TileSetSource *source = *tile_set->get_source(cell_data->cell.source_id);
+		if (!source->has_tile(cell_data->cell.get_atlas_coords()) || !source->has_alternative_tile(cell_data->cell.get_atlas_coords(), cell_data->cell.alternative_tile)) {
+			continue;
+		}
+		TileSetAtlasSource *atlas_source = Object::cast_to<TileSetAtlasSource>(source);
+		if (!atlas_source) {
+			continue;
+		}
+		const TileData *tile_data = cell_data->runtime_tile_data_cache ? cell_data->runtime_tile_data_cache : atlas_source->get_tile_data(cell_data->cell.get_atlas_coords(), cell_data->cell.alternative_tile);
+		if (!tile_data) {
+			continue;
+		}
+
+		const bool flip_h = (cell_data->cell.alternative_tile & TileSetAtlasSource::TRANSFORM_FLIP_H);
+		const bool flip_v = (cell_data->cell.alternative_tile & TileSetAtlasSource::TRANSFORM_FLIP_V);
+		const bool transpose = (cell_data->cell.alternative_tile & TileSetAtlasSource::TRANSFORM_TRANSPOSE);
+		const Vector2 origin = tile_set->map_to_local(cell_data->coords);
+
+		for (int l = 0; l < layers_count; l++) {
+			const int polygons_count = tile_data->get_occluder_polygons_count(l);
+			for (int i = 0; i < polygons_count; i++) {
+				Ref<OccluderPolygon2D> occluder_polygon = tile_data->get_occluder_polygon(l, i, flip_h, flip_v, transpose);
+				if (occluder_polygon.is_null()) {
+					continue;
+				}
+				Vector<Vector2> points = occluder_polygon->get_polygon();
+				if (points.is_empty()) {
+					continue;
+				}
+				Vector2 *w = points.ptrw();
+				for (int k = 0; k < points.size(); k++) {
+					w[k] += origin;
+				}
+				if (occluder_polygon->is_closed() && points.size() >= 3) {
+					const OccluderPolygon2D::CullMode cull_mode = occluder_polygon->get_cull_mode();
+					// Without culling the winding does not matter.
+					const bool clockwise = cull_mode != OccluderPolygon2D::CULL_DISABLED && Geometry2D::is_polygon_clockwise(points);
+					groups[l][int(cull_mode) * 2 + int(clockwise)].polygons.push_back(points);
+				} else {
+					Loose entry;
+					entry.polygon = points;
+					entry.closed = occluder_polygon->is_closed();
+					entry.cull_mode = occluder_polygon->get_cull_mode();
+					loose[l].push_back(entry);
+				}
+			}
+		}
+	}
+
+	MergedOccluderChunk chunk;
+	const Transform2D xform = get_global_transform();
+	const bool needs_set_not_interpolated = SceneTree::is_fti_enabled() && !is_physics_interpolated();
+	for (int l = 0; l < layers_count; l++) {
+		auto add_occluder = [&](const Vector<Vector2> &p_points, bool p_closed, OccluderPolygon2D::CullMode p_cull_mode) {
+			Ref<OccluderPolygon2D> polygon;
+			polygon.instantiate();
+			polygon->set_polygon(p_points);
+			polygon->set_closed(p_closed);
+			polygon->set_cull_mode(p_cull_mode);
+
+			RID occluder = rs->canvas_light_occluder_create();
+			if (needs_set_not_interpolated) {
+				rs->canvas_light_occluder_set_interpolated(occluder, false);
+			}
+			rs->canvas_light_occluder_set_transform(occluder, xform);
+			rs->canvas_light_occluder_set_polygon(occluder, polygon->get_rid());
+			rs->canvas_light_occluder_attach_to_canvas(occluder, get_canvas());
+			rs->canvas_light_occluder_set_light_mask(occluder, tile_set->get_occlusion_layer_light_mask(l));
+			rs->canvas_light_occluder_set_as_sdf_collision(occluder, tile_set->get_occlusion_layer_sdf_collision(l));
+			chunk.polygons.push_back(polygon);
+			chunk.occluders.push_back(occluder);
+		};
+
+		for (const Group &group : groups[l]) {
+			if (group.polygons.is_empty()) {
+				continue;
+			}
+			for (const Vector<Vector2> &merged : merge_occluder_polygons(group.polygons, group.clockwise)) {
+				add_occluder(merged, true, group.cull_mode);
+			}
+		}
+		for (const Loose &entry : loose[l]) {
+			add_occluder(entry.polygon, entry.closed, entry.cull_mode);
+		}
+	}
+
+	if (!chunk.occluders.is_empty()) {
+		merged_occluder_chunks.insert(p_chunk, chunk);
+	}
+}
+
+void TileMapLayer::_rendering_occluders_update_merged(bool p_full) {
+	if (tile_set.is_null()) {
+		_rendering_occluders_clear_merged();
+		return;
+	}
+
+	// The chunks to rebuild: all of them, or the ones that hold a dirty cell.
+	HashSet<Vector2i> chunks;
+	if (p_full) {
+		_rendering_occluders_clear_merged();
+		for (const KeyValue<Vector2i, CellData> &kv : tile_map_layer_data) {
+			chunks.insert(_coords_to_quadrant_coords(kv.key, physics_quadrant_size));
+		}
+	} else {
+		for (const CellData &cell_data : dirty.cell_list) {
+			chunks.insert(_coords_to_quadrant_coords(cell_data.coords, physics_quadrant_size));
+		}
+	}
+	if (chunks.is_empty()) {
+		return;
+	}
+
+	// Sort the cells into their chunks, walking the chunk's area when that is cheaper than walking every cell.
+	const int64_t area = int64_t(physics_quadrant_size) * physics_quadrant_size;
+	const bool walk_areas = !p_full && area * int64_t(chunks.size()) < int64_t(tile_map_layer_data.size());
+	HashMap<Vector2i, LocalVector<CellData *>> cells_by_chunk;
+	if (walk_areas) {
+		for (const Vector2i &chunk : chunks) {
+			LocalVector<CellData *> &cells = cells_by_chunk[chunk];
+			for (int y = 0; y < physics_quadrant_size; y++) {
+				for (int x = 0; x < physics_quadrant_size; x++) {
+					HashMap<Vector2i, CellData>::Iterator E = tile_map_layer_data.find(chunk * physics_quadrant_size + Vector2i(x, y));
+					if (E) {
+						cells.push_back(&E->value);
+					}
+				}
+			}
+		}
+	} else {
+		for (KeyValue<Vector2i, CellData> &kv : tile_map_layer_data) {
+			const Vector2i chunk = _coords_to_quadrant_coords(kv.key, physics_quadrant_size);
+			if (chunks.has(chunk)) {
+				cells_by_chunk[chunk].push_back(&kv.value);
+			}
+		}
+	}
+
+	for (const Vector2i &chunk : chunks) {
+		_rendering_occluders_build_merged_chunk(chunk, cells_by_chunk[chunk]);
+	}
 }
 
 #ifdef DEBUG_ENABLED
@@ -2244,6 +2524,9 @@ void TileMapLayer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_occlusion_enabled", "enabled"), &TileMapLayer::set_occlusion_enabled);
 	ClassDB::bind_method(D_METHOD("is_occlusion_enabled"), &TileMapLayer::is_occlusion_enabled);
+	ClassDB::bind_method(D_METHOD("set_occlusion_merge", "merge"), &TileMapLayer::set_occlusion_merge);
+	ClassDB::bind_method(D_METHOD("is_occlusion_merge"), &TileMapLayer::is_occlusion_merge);
+	ClassDB::bind_method(D_METHOD("get_occluder_count"), &TileMapLayer::get_occluder_count);
 
 #ifndef NAVIGATION_2D_DISABLED
 	ClassDB::bind_method(D_METHOD("set_navigation_enabled", "enabled"), &TileMapLayer::set_navigation_enabled);
@@ -2264,6 +2547,7 @@ void TileMapLayer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "tile_set", PROPERTY_HINT_RESOURCE_TYPE, TileSet::get_class_static()), "set_tile_set", "get_tile_set");
 	ADD_GROUP("Rendering", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "occlusion_enabled"), "set_occlusion_enabled", "is_occlusion_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "occlusion_merge"), "set_occlusion_merge", "is_occlusion_merge");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "y_sort_origin"), "set_y_sort_origin", "get_y_sort_origin");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "x_draw_order_reversed"), "set_x_draw_order_reversed", "is_x_draw_order_reversed");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "rendering_quadrant_size"), "set_rendering_quadrant_size", "get_rendering_quadrant_size");
@@ -3358,6 +3642,34 @@ void TileMapLayer::set_light_mask(int p_light_mask) {
 	emit_signal(CoreStringName(changed));
 }
 
+// The tiles are drawn by canvas items of the layer's quadrants, so the 2D global illumination settings go to them too (task 545).
+void TileMapLayer::set_gi_mode(GIMode p_mode) {
+	if (get_gi_mode() == p_mode) {
+		return;
+	}
+	CanvasItem::set_gi_mode(p_mode);
+	dirty.flags[DIRTY_FLAGS_LAYER_LIGHT_MASK] = true;
+	_queue_internal_update();
+}
+
+void TileMapLayer::set_gi_emission_energy(float p_energy) {
+	if (get_gi_emission_energy() == MAX(0.0f, p_energy)) {
+		return;
+	}
+	CanvasItem::set_gi_emission_energy(p_energy);
+	dirty.flags[DIRTY_FLAGS_LAYER_LIGHT_MASK] = true;
+	_queue_internal_update();
+}
+
+void TileMapLayer::set_gi_emit_color(bool p_enabled) {
+	if (is_gi_emit_color() == p_enabled) {
+		return;
+	}
+	CanvasItem::set_gi_emit_color(p_enabled);
+	dirty.flags[DIRTY_FLAGS_LAYER_LIGHT_MASK] = true;
+	_queue_internal_update();
+}
+
 void TileMapLayer::set_rendering_quadrant_size(int p_size) {
 	if (rendering_quadrant_size == p_size) {
 		return;
@@ -3443,6 +3755,37 @@ void TileMapLayer::set_occlusion_enabled(bool p_enabled) {
 
 bool TileMapLayer::is_occlusion_enabled() const {
 	return occlusion_enabled;
+}
+
+void TileMapLayer::set_occlusion_merge(bool p_merge) {
+	if (occlusion_merge == p_merge) {
+		return;
+	}
+	occlusion_merge = p_merge;
+	dirty.flags[DIRTY_FLAGS_LAYER_OCCLUSION_MERGE] = true;
+	_queue_internal_update();
+	emit_signal(CoreStringName(changed));
+}
+
+bool TileMapLayer::is_occlusion_merge() const {
+	return occlusion_merge;
+}
+
+int TileMapLayer::get_occluder_count() const {
+	int count = 0;
+	for (const KeyValue<Vector2i, CellData> &kv : tile_map_layer_data) {
+		for (const LocalVector<RID> &polygons : kv.value.occluders) {
+			for (const RID &rid : polygons) {
+				if (rid.is_valid()) {
+					count++;
+				}
+			}
+		}
+	}
+	for (const KeyValue<Vector2i, MergedOccluderChunk> &kv : merged_occluder_chunks) {
+		count += kv.value.occluders.size();
+	}
+	return count;
 }
 
 #ifndef NAVIGATION_2D_DISABLED

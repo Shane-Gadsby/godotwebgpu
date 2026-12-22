@@ -141,7 +141,7 @@ func _run() -> void:
 		else:
 			img.convert(Image.FORMAT_RGBA8)
 			img.save_png("%s/%s.png" % [out_dir, n])
-			print("  %s: %dx%d" % [n, img.get_width(), img.get_height()])
+			print("  %s: %dx%d draws=%d" % [n, img.get_width(), img.get_height(), int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
 		root.remove_child(view)
 		view.free()
 	print("shot: %d fixtures, %d failed -> %s" % [names.size(), failed, out_dir])

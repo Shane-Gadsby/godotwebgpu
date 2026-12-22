@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="GLTFDocumentExtensionConvertImporterMesh" inherits="GLTFDocumentExtension" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Converts the importer meshes of a generated glTF scene to regular meshes.
 	</brief_description>
 	<description>
+		Replaces each [ImporterMeshInstance3D] of the generated scene with a [MeshInstance3D], and each [ImporterMesh] with an [ArrayMesh]. This is needed when loading glTF files at runtime, as importer meshes are not displayed. In the editor, the scene importer does this instead.
 	</description>
 	<tutorials>
 		<link title="Runtime file loading and saving">$DOCS_URL/tutorials/io/runtime_file_loading_and_saving.html</link>

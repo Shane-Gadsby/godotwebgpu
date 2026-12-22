@@ -265,8 +265,8 @@ void VideoControls::_remove(HtmlView &p_view, NodeId p_video, State &r_state) {
 
 void VideoControls::sync_parts(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
-	if (dom.get_version() == parts_version) {
-		return;
+	if (dom.get_version() == parts_version || (!dom.has_seen_media_or_slot() && states.is_empty())) {
+		return; // (no <video> was ever created: most pages, and this runs on every change)
 	}
 	LocalVector<NodeId> videos;
 	for (NodeId i = 1; i < dom.size(); i++) {
@@ -358,7 +358,7 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 	// The overflow menu: what is in it, what its entries say, and which of them is checked. One signature of all of it, so a frame in
 	// which nothing changed writes nothing.
 	const bool download = _download_allowed(dom, p_video);
-	const bool pip = p_view.is_picture_in_picture_enabled() && !dom.has_attribute(p_video, StringName("disablepictureinpicture"));
+	const bool pip = p_view.is_picture_in_picture_enabled() && !dom.has_attribute(p_video, SNAME("disablepictureinpicture"));
 	const double rate = p_view.media.video_get_rate(p_video);
 	int checked = -1;
 	for (int i = 0; i < SPEED_COUNT; i++) {
@@ -686,7 +686,7 @@ void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state
 // Chrome shows Download unless controlslist has nodownload. A game has nowhere to save to unless it says so, so here it is the other
 // way round: the entry is there when controlslist names `download` (and not `nodownload`), and it only signals (`-godot-download`).
 bool VideoControls::_download_allowed(const Dom &p_dom, NodeId p_video) const {
-	const String *list = p_dom.get_attribute(p_video, StringName("controlslist"));
+	const String *list = p_dom.get_attribute(p_video, SNAME("controlslist"));
 	if (!list) {
 		return false;
 	}

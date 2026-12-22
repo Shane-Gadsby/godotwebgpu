@@ -87,7 +87,7 @@ void scan_sheet(const CssStyleSheetData &sheet, int p_base, const LineTable &p_l
 		if (rule.type == CSS_RULE_PROPERTY) {
 			// `@property --name { initial-value: ... }`: the variable's default, listed with the rule's own selector.
 			for (const CssDeclaration &decl : rule.declarations) {
-				if (decl.name != StringName("initial-value") || !String(rule.name).begins_with("--") || rule.name.length() <= 2) {
+				if (decl.name != SNAME("initial-value") || !String(rule.name).begins_with("--") || rule.name.length() <= 2) {
 					continue;
 				}
 				StylesheetVariable v;
@@ -255,7 +255,7 @@ StylesheetFileScan StylesheetVariables::scan_text(const String &p_text, const St
 			continue;
 		}
 		const Node &n = dom.get(i);
-		if (n.type != NODE_ELEMENT || n.tag != StringName("style")) {
+		if (n.type != NODE_ELEMENT || n.tag != SNAME("style")) {
 			continue;
 		}
 		// A <style> holds one text node: raw text, so its source is what the CSS parser reads.

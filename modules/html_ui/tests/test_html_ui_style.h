@@ -938,4 +938,29 @@ TEST_CASE("[HtmlUI][Style] serialisation helpers") {
 	CHECK(value_of("transition-timing-function", "cubic-bezier(0.1, 0.7, 1, 0.1)") == "cubic-bezier(0.1, 0.7, 1, 0.1)");
 }
 
+TEST_CASE("[HtmlUI][Style] text-decoration reaches the elements inside, as Chrome has it") {
+	Page p("<div id=a><span id=in><b id=deep style='font-size:40px'>x</b></span><p id=p>x</p><i id=ib>x</i><i id=fl>x</i><i id=abs><b id=abs_in>x</b></i><em id=own>x</em></div>"
+		   "<div id=flex><span id=item>x</span></div><div id=none><span id=none_in>x</span></div>",
+			"#a, #flex { text-decoration: underline #f00; font-size: 20px } #p { font-size: 10px } #ib { display: inline-block } #fl { float: left }"
+			"#abs { position: absolute } #own { text-decoration: line-through #00f } #none { text-decoration: none }");
+	const auto above = [&](const char *p_id) -> int {
+		const Ref<TextDecorationList> &list = p.style(p_id).decorations_above;
+		return list.is_valid() ? (int)list->items.size() : 0;
+	};
+	CHECK(above("a") == 0); // its own is not from above
+	REQUIRE(above("in") == 1);
+	REQUIRE(above("deep") == 1);
+	CHECK(p.style("deep").decorations_above->items[0].color == Color(1, 0, 0));
+	CHECK(p.style("deep").decorations_above->items[0].font_size == 20.0f); // an inline shares the line of the box that has the decoration
+	REQUIRE(above("p") == 1);
+	CHECK(p.style("p").decorations_above->items[0].font_size == 10.0f); // a block draws it at its own size
+	CHECK(above("ib") == 0);
+	CHECK(above("fl") == 0);
+	CHECK(above("abs") == 0);
+	CHECK(above("abs_in") == 0);
+	CHECK(above("own") == 1); // and its own beside it
+	CHECK(above("item") == 1);
+	CHECK(above("none_in") == 0);
+}
+
 } // namespace TestHtmlUIStyle

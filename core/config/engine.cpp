@@ -43,7 +43,7 @@
 #endif // RD_ENABLED
 
 void Engine::_update_time_scale() {
-	_time_scale = _user_time_scale * _game_time_scale;
+	_time_scale = _user_time_scale * _game_time_scale * _hit_stop_time_scale;
 	user_ips = MAX(1, ips * _user_time_scale);
 	max_user_physics_steps_per_frame = MAX(max_physics_steps_per_frame, max_physics_steps_per_frame * _user_time_scale);
 }
@@ -144,6 +144,11 @@ double Engine::get_time_scale() const {
 
 void Engine::set_user_time_scale(double p_scale) {
 	_user_time_scale = p_scale;
+	_update_time_scale();
+}
+
+void Engine::set_hit_stop_time_scale(double p_scale) {
+	_hit_stop_time_scale = p_scale;
 	_update_time_scale();
 }
 

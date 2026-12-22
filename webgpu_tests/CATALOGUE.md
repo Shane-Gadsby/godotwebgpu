@@ -1,0 +1,354 @@
+# Test catalogue
+
+One entry per tier: what it checks, how to run it, how long it takes. Search it for the folder or feature you changed
+(`grep -n -i "<word>" webgpu_tests/CATALOGUE.md`); there is no need to read it through. The testing rule is in the root
+`CLAUDE.md`, and the long explanations are in `webgpu_tests/README.md`. A new tier adds its entry here.
+
+everything is merged: one `werror` build, the full suites and the full benchmarks, then rerun only what failed. Put this
+in every worker brief from the start.
+
+See `webgpu_tests/README.md` for full detail. In order of speed/cost:
+
+```bash
+# Shader corpus: fastest, no engine build needed, just wgsl_convert_cli:
+cd webgpu_tests/shader_corpus && ./compile_fixtures.sh && node run_tests.mjs
+
+# Driver unit tests (JS, standalone):
+cd webgpu_tests/driver_unit_tests && node run_tests.mjs
+
+# SPIR-V preprocessing pass tests (run_pipeline()'s passes, standalone):
+cd webgpu_tests/preprocessing_tests && node run_tests.mjs
+
+# Every engine variant through the converter: interfaces and the driver's WGSL text-scan facts against the stored
+# references, WGSL compiled in Chrome (BROWSER=firefox node validate_wgsl.mjs <dirs> asks naga instead). Also in
+# local_ci.sh --quick (which accepts any real adapter). Run directly off the 4080, its adapter check refuses unless
+# WGSL_VALIDATE_ADAPTER=any (or <vendor>/<arch>); the fallback adapter is never accepted:
+webgpu_tests/converter_smoke/run.sh <scratch_dir>
+webgpu_tests/wgsl_text_scan/run_tests.sh <smoke run dir>      # the text scans alone; VALIDATE=1 compiles the rewritten text
+
+# Resource lifecycle / screenshot comparison (standalone, need Playwright):
+cd webgpu_tests/resource_lifecycle && node run_tests.mjs
+cd webgpu_tests/screenshot_comparison && node screenshot_tests.mjs
+
+# Web audio parity: the Sample-playback driver rendered offline against native AudioServer behavior (no build),
+# then native vs web end to end (needs the editor + web templates):
+cd webgpu_tests/web_audio && node run_tests.mjs && ./export.sh && node run_e2e.mjs
+
+# Every readback form (sync, async, awaitable; textures, buffers, mesh arrays) natively and on the web, plus the
+# debug-only "no data yet" warnings (export.sh debug|release first for the web half):
+webgpu_tests/async_readback/run_native.sh && cd webgpu_tests/async_readback && node run_web.mjs --browser chrome
+
+# The Web export's renderer option (WebGPU, WebGL 2, fallback) end to end: exports a fixture in each mode from this tree's
+# editor and templates and runs them in real-GPU Chrome on Xvfb (WebGPU unavailable via navigator.gpu deleted, a null adapter,
+# a failing device, a software adapter, forced either way); --browser firefox too; the doctest is --test-case="*WebExport*"
+# (TASKS.md 4.133, ~10 min with the shader bake):
+OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--only <scenario ids>]
+
+# Editor drag-and-drop onto every list (arrays, dictionaries, property arrays, Project Settings lists, bus effects):
+# real drags in a windowed editor under Xvfb (headless gives the editor a 2x2 viewport), see tests/editor_drop/README.md:
+tests/editor_drop/run.sh
+
+# GDScript formatter's rider preset (the default) against Rider's own recorded Reformat Code output, 180 files plus a list of
+# known differences (MUTATE=1 proves it fails; record.sh re-records through the Rider plugin's test sandbox, TASKS.md trap 141):
+webgpu_tests/gdscript_rider_format/run.sh
+
+# `godot --doctool` over the tree's class XML (doc/classes, modules/*/doc_classes, platform/*/doc_classes) in a scratch copy must
+# change nothing: no lost default="...", no overrides= text, doctool's member order and escaping (board task 596; the fix for a
+# lost default is ADD_PROPERTY_DEFAULT). Prints each differing file; MUTATE=1 proves it fails; ~5 s with the editor built:
+webgpu_tests/doc_xml/run.sh
+
+# The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
+# lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
+webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
+
+# The HTML UI main screen's live preview and picking both ways in a windowed editor under Xvfb (clicks, caret, typing into the
+# source and a style sheet, the layout with the Styles pane open; SHOTS=/VIDEO= for looks):
+tests/html_ui_live_preview/run.sh
+
+# More of the UI main screen in a windowed editor under Xvfb, each on a scratch copy (OUT=<folder> screenshots, VIDEO=<file> a clip):
+# go to declaration, find usages and rename by keys and clicks; the status bar's problem counts and list; the Styles and
+# Computed panes; the visual page designer by real mouse drags (group resize, arrow keys, Alt-copy); inspector rows linked to
+# style sheet variables; stylesheet colours in the colour picker and the Styles pane:
+tests/html_name_navigation/run.sh && tests/html_error_list/run.sh && tests/html_pane_looks/run.sh && tests/html_ui_designer/run.sh
+tests/stylesheet_links/run.sh && tests/stylesheet_colors/run.sh
+
+# The HTML and CSS formatter (Reformat Code, --html-format) against Rider's own recorded output, by group of settings and line
+# ranges (record.sh re-records through the Rider plugin ../godot-html-rider):
+webgpu_tests/html_rider_format/run.sh
+
+# A page a script changes every frame looks like the same page made in its last state, pixel for pixel, on Vulkan Forward+ and OpenGL
+# (windowed under Xvfb, ~1 min; after any change to html_ui's painter, incremental layout or inline styles):
+modules/html_ui/tests/live_pixels/run.sh
+
+# Filtered elements drawn in canvas group runs (hoisted past the items between them) give the same pixels as one group each,
+# in fewer passes (Vulkan under Xvfb; MUTATE=1 proves the picture check, GODOT_NO_CANVAS_GROUP_HOIST=1 the pass count):
+modules/html_ui/tests/filter_group_run/run.sh
+
+# The plan and hoist of those runs are kept from frame to frame, and a plan whose list changed resumes from the first item that differs
+# (task 559): one input of the page changed at a time (an item moved, a filter off, a z, a material, a shader, a copy of the back buffer...)
+# must make a new plan on the next frame and none after it, with the same pictures as the cache off; moving the first, a middle and the last
+# icon must make a resumed plan, and the verification run (a plan from the first item every frame, compared in everything kept) must stay
+# silent. MUTATE=all leaves each key field out and MUTATE_RESUME=all breaks the resume, and the test checks each is caught (~2 min each run;
+# TASKS.md 4.157 and 4.163):
+modules/html_ui/tests/group_run_cache/run.sh
+
+# An <img> filtered only by blur-free drop-shadows draws as shifted silhouettes with no canvas group, within bounds of the group
+# path, and filters that must keep their group do (FORCE=1 / MUTATE=1 must fail; Vulkan under Xvfb, ~20 s; TASKS.md 4.158):
+# (Also an <img> whose filter starts with brightness(0): img_shadow_black draws the same as its group; task 567, TASKS.md 4.170.)
+modules/html_ui/tests/img_shadow_run/run.sh
+
+# Text in a block filtered only by blur-free drop-shadows draws as shifted copies of the text with no canvas group: pictures against the group
+# path and Chrome, filters that must keep their group do, [HtmlUI][TextShadow] holds the display list (FORCE=1 / MUTATE=1 must fail; Vulkan
+# under Xvfb, ~30 s; TASKS.md 4.162). GODOT_HTML_UI_IMG_SHADOW=img keeps only the <img> shortcut, =0 neither:
+modules/html_ui/tests/text_shadow_run/run.sh
+
+# HtmlView3D natively and in real-GPU Chrome: panels near and far (the mip chain), curved and lit, one behind the camera that
+# must not draw, a click through the window's input; console errors fail it (~1 min; SHOTS=<dir>, BROWSER=firefox):
+webgpu_tests/html_view_3d/run.sh
+
+# HtmlPointer3D with OpenXR actions and a hand-tracking pinch against Monado's simulated devices, no headset (build_monado.sh once into
+# applications/monado; Vulkan under Xvfb, ~30 s; --mutants cuts each wire and expects the check to fail; TASKS.md 4.151):
+webgpu_tests/html_pointer_3d_xr/run.sh
+
+# Node2D width, height, the align button and anchor presets (TASKS.md 4.135): real clicks and a handle drag in a windowed editor under Xvfb
+# (SHOTS=<dir> screenshots, ~20 s); the rules are in the [Node2D] unit tests:
+tests/node_2d_layout/run.sh
+
+# Scene dock: a click on an unlocked row's empty lock slot locks it, and dragging a visibility, lock or group icon over
+# other rows gives them all the new state in one undo action (windowed editor under Xvfb, ~20 s; SHOTS=<dir>):
+tests/scene_tree_toggle_drag/run.sh
+
+# Editor default folders (editor/default_folders/*): drives the create/save dialogs and their check boxes under Xvfb:
+tests/default_folders/run.sh
+
+# The editor's global class list against saves outside it (.gdb class names at startup, a save caught half done by a scan,
+# a safe write's rename gap, a class renamed in an unloaded script); headless, ~15 s (TASKS.md 4.141):
+tests/editor_class_cache/run.sh
+
+
+# 2D lighting (webgpu_site/LIGHTING_2D_DESIGN.md, TASKS.md 2.93, board task 538): 21 runs of point lights, shadows, normal maps, blend modes,
+# a directional light, more lights than an item can draw and the Lighten blend, compared pixel for pixel with refs/<renderer> (made by an engine
+# without the 2D lighting work for every run of an existing scene, so they prove old scenes render the same), with each other and with the lights-
+# dropped count; natively on Forward+, Mobile and Compatibility under Xvfb (~1 min; MUTATE=1 proves each check can fail; RECORD=1 re-records), then
+# as a web export in real-GPU Chrome against the Forward+ references (~2 min). bench/ is the cost bench (run it on the media server, TASKS.md 2.93):
+webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgpu_tests/lighting_2d/run_web.sh
+# (These also cover LightingEnvironment2D: SDF ambient occlusion against its formula, volumetric beams and their shadows, one
+# environment per viewport; MUTATE=1 has 15 kinds. Its cost benches for the media server are bench/run_media_env.sh and
+# bench/run_media_web.sh; TASKS.md 2.93 phase 6.)
+# (Also a beam on each PointLight2D shape against the light's own contribution, mutation beam_shape (task 562). For a Compatibility cost use
+# GL=zink with bench/run_media*.sh: a Compatibility timing under Xvfb is otherwise llvmpipe, software, not a GPU (TASKS.md trap 159).)
+# (And emission, task 542: emission_* runs, 8 swatches of EMISSION and CanvasTexture emission against a formula, 7 mutants; cost bench
+# bench/run_emission_media.sh.)
+# (And a beam against its light's energy, volumetric_use_energy off and on, beam_en_* runs, mutations beam_energy and beam_energy_leak; task 571.)
+# (And the contact-hardening soft shadows, SHADOW_FILTER_CONTACT (task 541): 14 contact_* runs measure the penumbra against its formula and
+# check it is smooth, continuous across the shadow map's sector seam, with no leak at contact; 8 of the MUTATE=1 kinds are contact ones.)
+
+# 2D lighting phase 4: TileMapLayer.occlusion_merge draws the union's outline with no seams, and merging off is pixel identical to a
+# build without it (BASELINE=<binary>; Vulkan under Xvfb, ~1 min; TASKS.md 4.152). Phase 2: every PointLight2D.shape footprint against
+# its formula on Forward+, Mobile (MOBILE=1) and OpenGL (COMPAT=1), `identical` against BASELINE; the shape gizmos by real drags with
+# undo, redo and cancel (TASKS.md 4.155):
+webgpu_tests/lighting_2d_occluders/run.sh && webgpu_tests/lighting_2d_shapes/run.sh && tests/light_2d_gizmos/run.sh
+
+# All 2D lighting checks in one command (board task 558): the [Light2D] and [Occluder] unit tests, the editor handles, the shared fixture and the
+# shapes on Forward+, Mobile and Compatibility, the occluders, and with --web both in real-GPU Chrome (~1 min natively, ~2 more with --web;
+# PARTS="unit shapes", SERIAL=1, MUTATE=1, --list; web needs an editor and a nothreads template built with webgpu=yes; TASKS.md 4.161).
+# The shapes fixture alone on the web against a native run: webgpu_tests/lighting_2d_shapes/run_web.sh
+webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
+
+# The user-agent sheet's build-time snapshot (task 556, TASKS.md 4.160): the embedded file is current, it reads back equal to a fresh parse rule
+# by rule, damaged bytes are refused, a page styles the same from either. Run after any change to ua_stylesheet.css, ua_media.css,
+# properties.json, the quirks text, the CSS parser or style indexing; make the file again with modules/html_ui/tests/ua_snapshot/regenerate.sh:
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*UaSnapshot*"
+
+# A new HtmlView settles after one update, keeps its size and rects, and a size that moves by float rounding is not a resize (task 534,
+# TASKS.md trap 156; hidden [.] cases time creation, an inventory count change and a flight of 8 ghosts):
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[NewView]*"
+
+# HtmlView's first update in a baked web export in real-GPU Chrome, against the Control port: compile trace, CPU profile, rounds
+# (README.md there; TASKS.md 4.156):
+webgpu_tests/html_web_first_update/
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*CanvasLighting2D*"
+
+# Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
+# without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
+# bench.sh is the frame time A/B (quarter size window, trap 126):
+webgpu_tests/atmosphere_phase2/run.sh bin/godot.linuxbsd.editor.x86_64
+
+# FSR 3 frame generation (webgpu_notes/TASKS.md 2.87, board task 142), native Vulkan Forward+ on the real GPU, inside a private headless
+# GNOME Shell (Xvfb cannot present a swap chain): the generated frames against a 120 Hz truth run and the repeat control, 2x
+# presenting, the evenness of the presented intervals; `selftest` proves the checks can fail, `bench` is the interleaved A/B
+# (GODOT_FSR3_FG_PACING=legacy, GODOT_FSR3_FG_ASYNC=1). Hold the GPU lock; about 5 minutes:
+webgpu_tests/fsr3_frame_generation/run.sh bin/godot.linuxbsd.editor.x86_64 check
+
+# Auto exposure must not amplify the ProceduralSky's debanding noise into a grey hatched field (webgpu_notes/TASKS.md 4.134, board
+# task 226): native Forward+ windowed under Xvfb, black sky + bright moon + glow/lens flare/starburst, a dim sky, controls (~25 s):
+webgpu_tests/auto_exposure_sky_noise/run.sh bin/godot.linuxbsd.editor.x86_64
+
+# Input.set_custom_mouse_cursor with every kind of texture on the web (an ImageTexture, an imported texture's image, an AtlasTexture, a
+# VRAM-compressed import, a shape set twice or cleared before the read-back arrives): exports a fixture, loads it in real-GPU Chrome
+# under Xvfb and checks each shape's cursor pixels and hotspot and that the console has no error (~40 s, board task 515):
+webgpu_tests/web_custom_cursor/run.sh
+
+# Shader-bake isolation: an interactive Web export from a windowed editor (Xvfb, Vulkan) with FSR 2 + TAA in its 3D
+# viewport; fails on a "Mismatch uniform type" in the editor's log or an FSR 2 pass baked in the editor's flavor (~1 min):
+webgpu_tests/bake_isolation/run.sh
+
+# Shader bake key: bakes the Forward+ fixture and fails if a baked-shader cache key holds other bytes than in
+# reference.txt, i.e. servers/rendering/shader_toolchain.py misses an input; exit 3 after a toolchain change means
+# refresh it (WRITE_REFERENCE=1) in that commit (~1 min, editor built from this tree):
+webgpu_tests/bake_key/run.sh
+
+# NaN containment: one NaN pixel through every bokeh DOF mode, glow, SSR and auto exposure, natively on Forward+ and
+# Mobile (needs a display or xvfb-run; ONLY=dof,glow,ssr,exposure narrows it); the matrix's *_nan arms are the web side:
+webgpu_tests/dof_nan/run.sh
+
+# The project manager's update check against this fork's GitHub releases (an engine unit test: needs an editor
+# built with tests=yes, which dev_mode=yes implies):
+bin/godot.linuxbsd.editor.dev.x86_64 --test --test-case="*EngineUpdateLabel*"
+
+# WebRTC web/native parity (needs the editor + a web template exported first; RTC_VARIANTS=threads_dlink is the only
+# tier that boots threads + GDExtension, so run it after an Emscripten bump; GitHub CI does not):
+cd webgpu_tests/webrtc_parity && ./export.sh && node run_tests.mjs
+
+# WebRTC under real bandwidth pressure (netem in an unprivileged namespace, no root):
+cd webgpu_tests/webrtc_congestion && ./export.sh && ./sweep.sh
+
+# Forward+ feature matrix, 103 arms (needs a real GPU and a fresh ./export.sh); --parity also compares every
+# frame against a native Vulkan render of the fixture -- the check that catches a feature rendering wrongly
+# (--feature a,b runs a subset; occlusion_culling needs a template with the raycast module, the web default):
+cd webgpu_tests/forward_plus && ./export.sh && WEBGPU_REAL_GPU=1 node run_forward_plus.mjs --parity
+
+# Per-frame WebGPU call/byte budgets on the scene smoketest exports (needs a fresh export first, see TASKS.md §3):
+cd webgpu_tests/perf_guard && node run_perf_guard.mjs
+# No opt-in feature's pipeline runs in a default-settings scene (real GPU, §4.109):
+WEBGPU_REAL_GPU=1 node off_passes.mjs
+# Where a CPU-bound export spends its frame (api_profile.mjs: calls/ms per GPU method; cpu_steady.mjs: wasm CPU by function):
+node api_profile.mjs --dir <export> --uncapped
+# Whether it is GPU-bound instead, and which pass costs what on the GPU (uncapped "100% busy" includes waiting on the GPU):
+node gpu_time.mjs --dir <export> --uncapped [--passes]
+# JS-glue cost per function (ms/frame) on a tab YOU already have open in a Chrome started with --remote-debugging-port=9222
+# (no hosting or launching; written for the Web Audio AudioParam writes, --fn takes any names; usage in its header):
+node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume,_syncPlaybackRate
+
+# The contact shadow project setting runs no pre-pass until a shadowed sun allows contact shadows (native Vulkan Forward+,
+# windowed under Xvfb, ~30 s, TASKS.md 4.126):
+webgpu_tests/contact_shadow_cost/run.sh
+
+# ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
+# Vulkan Forward+ windowed under Xvfb, needs the dev_build editor (~30 s, TASKS.md 4.131):
+webgpu_tests/shader_rd_group_failure/run.sh
+
+# RenderingServer tick()/pre_draw() reach the render thread under the Separate model (an interpolated MultiMesh uploads
+# no buffer off it), native Vulkan windowed under Xvfb (~15 s, TASKS.md 4.131):
+webgpu_tests/render_thread_tick/run.sh
+
+# Glyph atlas uploads are batched once per frame, so adding many glyphs in one frame does not grow the upload staging blocks
+# (sixty labels in one frame; windowed Vulkan under Xvfb on a real GPU, board task 536):
+webgpu_tests/text_atlas_staging/run.sh
+
+# Threaded loads with sub-threads load each sub-resource once (headless, ~20 s, TASKS.md 4.125):
+webgpu_tests/resource_subthreads/run.sh
+
+# VRAM-compressed textures (2D, normal, HDR, array, cubemap, 3D) still load from a Web preset that exports no VRAM format
+# (TextureFormatExportPlugin): exports run on lavapipe under Xvfb, no GPU, ~30 s (TASKS.md 4.132):
+webgpu_tests/texture_compression_fallback/run.sh
+
+# Compressed texture uploads: bytes and staging memory natively, arrays in real-GPU Chrome against native (~40 s, TASKS.md 4.144):
+webgpu_tests/compressed_upload/run.sh
+
+# VideoStreamPlayer.preserve_pitch end to end (the WSOLA time-stretch keeps pitch at other speeds; headless, ~30 s):
+webgpu_tests/video_preserve_pitch/run.sh bin/godot.linuxbsd.editor.x86_64
+
+# Box3D two-sided trimeshes (backface_collision) and rays starting inside convex shapes against Jolt and
+# GodotPhysics3D, headless (needs the editor):
+webgpu_tests/box3d_backface/run.sh
+
+# HeightmapTerrain3D (modules/terrain, TASKS.md 2.82) on native Vulkan Forward+: unit tests, collision against get_height_at()
+# on all three physics engines, ring cracks and LOD pops at speed; `bench`, `shots` and `video` as the second argument:
+webgpu_tests/terrain/run.sh bin/godot.linuxbsd.editor.dev.x86_64
+
+# WaterSurface3D refraction (task 566): flat water must show the seabed unshifted and without an edge band from a low, a
+# high and a level camera, waves must still bend it; native Vulkan Forward+ in a window (~1 minute), then the same in a
+# web export on the real GPU (web.sh <template.zip>, hold the gpu lock). Fails on a binary from before the fix:
+webgpu_tests/water_refraction/run.sh
+webgpu_tests/water_refraction/web.sh bin/godot.web.template_release.wasm32.nothreads.zip
+
+# Physics ray cost for spatial audio, natively and in nothreads/threads web exports on all three engines, threaded and
+# not (npm install once; ~5 min; AUDIO_RAYS_THREADS=<n> for the scaling sweep). The source of SPATIAL_AUDIO_DESIGN.md §2:
+webgpu_tests/audio_rays/run.sh
+
+# Load-ramp benchmark -- the source of README.md's performance table: each ramp adds content until 20 fps, on native
+# Vulkan/Compatibility, stock WebGL 4.7.2, WebGPU Mobile/Forward+ and Firefox (~63 min, needs an idle real GPU), then
+# regenerate the table between README.md's perf-table markers (never hand-edit it):
+cd webgpu_tests/benchmark && ./run_ramp.sh && python3 readme_perf_table.py results_ramp/<date> --write
+
+# Full local CI (rebuilds engine + runs everything, mirrors CI):
+./webgpu_tests/local_ci.sh                 # rebuild + re-export + full suite
+./webgpu_tests/local_ci.sh --quick          # shader corpus + scene smoketest only, no rebuild
+./webgpu_tests/local_ci.sh --no-safari      # skip Safari (no AppleScript needed)
+./webgpu_tests/local_ci.sh --no-export      # rebuild but keep the existing exports
+./webgpu_tests/local_ci.sh --no-dlink       # skip the dlink templates
+./webgpu_tests/local_ci.sh --dev-mode       # build with dev_mode=yes (werror), as CI does
+./webgpu_tests/local_ci.sh --on-desktop     # open the test browsers on your display (default on Linux: its own Xvfb)
+./webgpu_tests/local_ci.sh --no-real-gpu    # skip the real-GPU tiers (on by default when Vulkan lists a GPU)
+```
+
+`local_ci.sh` builds the editor, the two dlink web templates (the nothreads one a compile check only; the threaded one is what WebRTC's `threads_dlink` variant loads) and the **non-dlink nothreads** one, which with the editor is the pair the scene smoketest exports with. It re-exports every scene from them before testing, so a green run reflects the working tree. It sources `$EMSDK_ENV` (default `~/emsdk/emsdk_env.sh`) itself when `emcc` is not on `PATH`.
+
+**CI builds with `dev_mode=yes`, which implies `warnings=extra werror=yes`; none of the commands above do.** A warning that is fatal in CI is invisible locally: this is how an unused-variable error kept 🧪 WebGPU Tests red for two days while every local tier was green. Run `./webgpu_tests/local_ci.sh --dev-mode` before assuming a local green means CI will agree. Three more breaks only `main`'s 🔗 GHA catches (`webgpu_notes/TASKS.md` §3 trap 112): a new enum on a builtin Variant type such as `Color` breaks godot-cpp (bind an `int` and plain constants instead); `near`/`far` are macros on Windows; and a call into code behind `#ifndef _3D_DISABLED` must be guarded too, or the minimal template fails to link. After engine API or `scene/` changes, build `platform=windows use_mingw=yes target=template_release d3d12=no` and the minimal template (`linux_builds.yml`'s flags) before a PR to `main`.
+
+Main's 📊 Static checks run `prek` over **every file the merge brings**, notes, result JSON and helper scripts under `webgpu_notes/` included, and when they fail no build runs. Before a PR to `main`, run `pre-commit run --from-ref origin/main --to-ref HEAD` with the fixes staged (pre-commit stashes unstaged changes and checks the committed text), `webgpu_notes/TASKS.md` §3 trap 75. A new folder under `tests/` must also be added to the tests unit in `scu_builders.py`, or CI's `scu_build=yes` GCC sanitiser editor fails to link it an hour into the run (trap 74).
+
+On GitHub, `🔗 GHA` (`runner.yml`) builds everything on a push to `main` and drafts a release. The Linux sanitiser editors (ASan/UBSan/TSan, `linux_builds.yml`'s `sanitizers-linux` job) run in the same workflow, but the release does not wait for them, since they ship nothing; the release does ship a Linux `precision=double` editor (`-linux-double.zip`) alongside the three standard editors. To build only an editor, run `🐧 Linux editor`, `🍎 macOS editor`, `🏁 Windows editor` or `🖥️ All editors` (`.github/workflows/editor_*.yml`) from the Actions tab; each uploads the editor zipped by `.github/actions/package-editor`, exactly as a release ships it. Editors must be zipped on the runner that built them: `actions/upload-artifact` drops Unix permissions, which is how every Linux and macOS release up to v1.5 shipped an editor that could not start (§3 trap 41). Keep the manual workflows' flags in step with the release editor jobs in `*_builds.yml`.
+
+On Linux, `local_ci.sh` re-runs itself under `xvfb-run` so the headed test browsers never take focus or cover the desktop. Headed Chrome keeps the real GPU there and its canvas composites; Firefox gets the real adapter and runs (smoketest, WebRTC), but cannot composite a WebGPU canvas on Xvfb, so its three pixel checks (fog, font, screenshot comparison) report SKIP: run them with `--on-desktop`. Headless Chrome gets no WebGPU adapter at all since Chrome 156.0.8078.79. Run other window-opening tiers the same way: `xvfb-run -a -s "-screen 0 1920x1080x24" <command>`.
+
+Every Playwright launch in these tiers must set `headless` explicitly (`headless: isCI`, or `false` for real-GPU runs): Playwright defaults to headless, where Chrome gets only the swiftshader fallback adapter and loses the WebGPU device at the first canvas present. A failure that comes and goes with startup time, which is how `webrtc_parity` bisected to an innocent commit (`webgpu_notes/TASKS.md` §3 trap 43).
+
+SPIR-V dump validation and the smoke/scene-smoketest tiers need a full editor + web template build first (see `webgpu_tests/README.md` for exact commands and `GODOT_DUMP_SPIRV` env var usage). `webgpu_tests/shader_corpus/expected_failures.json` is the baseline of known/accepted conversion failures (Vulkan-only shader variants never used by the WebGPU runtime, each with its reason): CI only fails on failures *not* in that baseline.
+
+With Tint gone there is no second converter to compare against, so the interface checks compare with **stored references** made from Tint's output when SPIRV-Cross replaced it: `webgpu_tests/spirv_cross_eval/interface_reference.json` (bindings, kinds and override ids of every engine variant, 311 on 2026-10-28, read by `compare_interface.py`) and `webgpu_tests/wgsl_text_scan/scan_reference.txt` (the driver's WGSL text-scan facts, read by `wgsl_text_scan/run_tests.sh`). `webgpu_tests/converter_smoke/run.sh` runs both (`webgpu_notes/work/smoke.sh` forwards to it). They are the only check, short of rendering, that bind-group layouts and pipeline constants still line up. A reference module missing from the candidate fails. After a deliberate interface change, regenerate them (`compare_interface.py --write`, `WRITE_REFERENCE=1 run_tests.sh <run>`) and say why in the commit. Every offline tier that drives the converter takes `WGSL_CONVERT_CLI=<path>` (default `bin/wgsl_convert_cli`).
+
+# WebGL 2 deferred shader compile (compiles begun at start-up, read at first bind; task 565, TASKS.md 4.166): five shader paths still draw, a
+# shader that fails at the GL level still reports its error at first draw, no status reads before _ready; real-GPU Chrome, hidden display,
+# under the gpu lock (~1 min). webgpu_tests/gl_perf/parity.sh <base> <new> for pixel parity of two WebGL templates.
+webgpu_tests/gl_perf/deferred_compile.sh <webgl template zip> <work dir> [editor] --max-boot-reads 10
+
+# The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
+# equal to a private index:
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
+
+# 2D GI radiance-cascade probe and cost gate (task 544, TASKS.md 2.93 phase 7): RenderingDevice compute on native Vulkan, the web export
+# and the phone, checked against a brute-force reference; timing through bq:
+webgpu_tests/lighting_2d_gi_probe/run_native.sh  # also run_web.sh --burn 3, run_phone.mjs, run_bench_media.sh
+
+# [HtmlUI][Paint][ChunkPainter] "an element whose transform or opacity alone changes ...": a transform or opacity change on a plain layer
+# chunk is set in place (Stats::layers_patched), equal to a fresh replay (task 568, TASKS.md 4.174).
+
+# A repeating texture repeats for every texture filter, native and web (task 574, TASKS.md 4.175):
+webgpu_tests/sampler_repeat/run.sh   # and web.sh <template.zip>
+# lighting_2d also covers tiled lights (task 546): dense_*, overflow_*, masks_* and tiled_* runs, eight tiled_* mutants (tiled_compat
+# replaces four on Compatibility).
+
+# 2D GI passes (task 545, TASKS.md 2.93 phase 8): capture, jump flood and radiance cascades read back from the GPU and checked against the
+# formulas (one emitter falls off by geometry, a thin wall blocks, the bilinear fix, GI off identical, Compatibility warns once), 16 mutants;
+# Forward+, Mobile and Compatibility natively, run_web.sh in real-GPU Chrome. Under the gpu lock (~1 min a renderer, ~3 min the web run); also
+# part gi and web_gi of lighting_2d/run_all.sh. The cost goes through bq (bench_job.json beside it):
+webgpu_tests/lighting_2d_gi/run.sh [editor binary]  # MUTATE=1, RENDERERS="forward_plus mobile compatibility"; run_web.sh
+
+# lighting_2d_gi: GI passes plus consumption (consume_* runs read lit pixels against the shader formula and the physics; leak run native only),
+# MUTATE=1 (task 545 phase 9):
+webgpu_tests/lighting_2d_gi/run.sh   # and run_web.sh
+# HtmlView texture filter (task 580) and typing text glyphs (task 587):
+modules/html_ui/tests/pixel/texture_filter_run.sh
+# MSDF specks: [HtmlUI][TextServer][MsdfSpecks] with tests/fonts/TestSpikes.otf; HTML_UI_MSDF_FONT=<font> adds a real-font case (task 581).
+
+# [HtmlUI][Paint][Chunks] "a chunk whose transform alone changed is patched in place ..." (task 577) and [HtmlUI][View][Idle] "a settled view runs no
+# update ..." (task 576): TASKS.md 4.174 follow-ups.
+
+# lighting_2d_gi also covers a TileMapLayer's gi_mode (consume_wall_tiles, mutant c_tiles). Timing: run_bench_web.mjs with bench_web_job.json
+# (queue job, Chrome) and run_bench_phone.mjs (Razr 60) time the GI passes in the engine (task 545 phase 10).
+
+# Agent guides (docs/agents/, tasks 594 and 595): check_rendering_guides.sh and check_engine_guides.sh run every runnable example
+# headless and check every API name and default against the engine, in seconds (GUIDES=<dir> or --self-test prove they can fail).
+# doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.

@@ -451,6 +451,25 @@ const GodotInput = {
 	$GodotInput: {
 		inputKeyCallback: null,
 		setInputKeyData: null,
+		mouseButtonCallback: null,
+		heldMouseButtons: 0, // The buttons whose press was sent and whose release was not, as MouseEvent.buttons has them.
+
+		mouseButtonBit: function (button) {
+			return [1, 4, 2, 8, 16][button] ?? 0; // MouseEvent.button counts the middle button before the right one, buttons does not.
+		},
+
+		// Some browsers never send the release of a button (Vivaldi's back and forward, and its mouse gestures), but the next event has the
+		// right `buttons`. Sends the releases that are missing, before that event is sent. `keep` is the bit of the event's own button.
+		releaseLostMouseButtons: function (evt, pos, modifiers, keep) {
+			const lost = GodotInput.heldMouseButtons & ~evt.buttons & ~keep;
+			for (let button = 0; button < 5; button++) {
+				const bit = GodotInput.mouseButtonBit(button);
+				if (lost & bit) {
+					GodotInput.heldMouseButtons &= ~bit;
+					GodotInput.mouseButtonCallback(0, button, pos[0], pos[1], modifiers);
+				}
+			}
+		},
 
 		getModifiers: function (evt) {
 			return (evt.shiftKey + 0) + ((evt.altKey + 0) << 1) + ((evt.ctrlKey + 0) << 2) + ((evt.metaKey + 0) << 3);
@@ -497,6 +516,11 @@ const GodotInput = {
 			const rel_pos_x = evt.movementX * rw;
 			const rel_pos_y = evt.movementY * rh;
 			const modifiers = GodotInput.getModifiers(evt);
+			// A move that has a button is another button going down or up beside a held one: its own mouse event follows. A touch has its own
+			// `buttons`.
+			if (GodotInput.heldMouseButtons && evt.button === -1 && evt.pointerType !== 'touch') {
+				GodotInput.releaseLostMouseButtons(evt, pos, modifiers, 0);
+			}
 			func(pos[0], pos[1], rel_pos_x, rel_pos_y, modifiers, evt.pressure);
 		}
 		GodotEventListeners.add(window, 'pointermove', move_cb, false);
@@ -519,6 +543,8 @@ const GodotInput = {
 	godot_js_input_mouse_button_cb: function (callback) {
 		const func = GodotRuntime.get_func(callback);
 		const canvas = GodotConfig.canvas;
+		GodotInput.mouseButtonCallback = func;
+		GodotInput.heldMouseButtons = 0;
 		function button_cb(p_pressed, evt) {
 			const rect = canvas.getBoundingClientRect();
 			const pos = GodotInput.computePosition(evt, rect);
@@ -527,6 +553,18 @@ const GodotInput = {
 			// NOTE: The iframe container may not have focus yet, so focus even when already active.
 			if (p_pressed) {
 				GodotConfig.canvas.focus();
+			}
+			const bit = GodotInput.mouseButtonBit(evt.button);
+			if (GodotInput.heldMouseButtons) {
+				GodotInput.releaseLostMouseButtons(evt, pos, modifiers, bit);
+				if (p_pressed && (GodotInput.heldMouseButtons & bit)) {
+					func(0, evt.button, pos[0], pos[1], modifiers); // Pressed again: its release was lost.
+				}
+			}
+			if (p_pressed) {
+				GodotInput.heldMouseButtons |= bit & evt.buttons;
+			} else {
+				GodotInput.heldMouseButtons &= ~bit;
 			}
 			if (func(p_pressed, evt.button, pos[0], pos[1], modifiers)) {
 				evt.preventDefault();

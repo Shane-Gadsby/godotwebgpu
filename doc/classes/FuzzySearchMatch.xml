@@ -4,6 +4,7 @@
 		Result returned by [FuzzySearch] containing match information.
 	</brief_description>
 	<description>
+		Represents one string that matches the query of a [FuzzySearch]. It contains the matched string, its score, and the parts of the string that were matched, which can be used to highlight them. See [method FuzzySearch.search] and [method FuzzySearch.search_all].
 	</description>
 	<tutorials>
 	</tutorials>

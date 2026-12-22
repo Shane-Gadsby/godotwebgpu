@@ -287,6 +287,80 @@ TEST_CASE("[HtmlUI][Input][HitMemo] the element under the pointer follows the pa
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Input][HitMemo] whatever a script, the pointer and the frames do, the kept answer is what a hit test of the page says") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(300, 200));
+	String html = "<style>body{margin:0} .c{position:absolute;width:60px;height:50px;transition:transform 0.1s} .c:active{transform:translateX(15px)} .c:hover{color:red} #s{position:absolute;left:200px;top:0;width:80px;height:100px;overflow:auto} .r{height:30px}</style>";
+	for (int i = 0; i < 12; i++) {
+		html += vformat("<div class='c' id='c%d' style='left:%dpx;top:%dpx'>%d</div>", i, (i % 4) * 25, (i / 4) * 20, i);
+	}
+	html += "<div id='s'>";
+	for (int i = 0; i < 9; i++) {
+		html += vformat("<div class='r' id='r%d'>row</div>", i);
+	}
+	view->load_html_string(html + "</div>");
+	view->update_now();
+	RandomPCG rng(5);
+	const Vector2 points[] = { Vector2(20, 20), Vector2(70, 60), Vector2(110, 100), Vector2(230, 40), Vector2(290, 190) };
+	int same = 0, changed = 0;
+	NodeId last = INVALID_NODE;
+	for (int k = 0; k < 3000; k++) {
+		const int at_index = rng.rand() % 5;
+		const Vector2 at = points[(rng.rand() % 4) ? 0 : at_index];
+		Ref<HtmlElement> c = view->get_element_by_id(vformat("c%d", rng.rand() % 12));
+		switch (rng.rand() % 9) {
+			case 0:
+				c->set_style("left", vformat("%dpx", rng.rand() % 50));
+				break;
+			case 1:
+				c->set_style("transform", vformat("translate(%dpx,%dpx)", rng.rand() % 30, rng.rand() % 12));
+				break;
+			case 2:
+				c->set_style("pointer-events", (rng.rand() % 4) ? "auto" : "none");
+				break;
+			case 3:
+				c->set_style("z-index", itos(rng.rand() % 4));
+				break;
+			case 4:
+			case 5: {
+				Ref<InputEventMouseButton> e;
+				e.instantiate();
+				e->set_position(at);
+				e->set_global_position(at);
+				e->set_button_index((k % 5) ? MouseButton::LEFT : MouseButton::WHEEL_DOWN);
+				e->set_pressed(true);
+				view->gui_input(e);
+				e = e->duplicate();
+				e->set_pressed(false);
+				view->gui_input(e);
+			} break;
+			case 6:
+				view->process_frame_for_test(0.03);
+				break;
+			case 7:
+				view->update_now();
+				break;
+			default:
+				break;
+		}
+		for (int asked = 0; asked < 2; asked++) {
+			const BoxId kept = view->hit_box_for_test(at);
+			const BoxId fresh = view->get_layout_tree().hit_test(at, view->get_style_engine().get_computed_stamp());
+			CHECK_MESSAGE(kept == fresh, "step ", k, ": ", (int)kept, " is kept, the page says ", (int)fresh);
+			if (kept != fresh) {
+				memdelete(view);
+				return;
+			}
+		}
+		const NodeId node = view->get_node_at(points[0]);
+		(node == last ? same : changed)++;
+		last = node;
+	}
+	CHECK_MESSAGE(changed > 30, "what is under the point changed ", changed, " times");
+	CHECK(same > 30);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Dom][MediaSeen] a page with no slot or media element is not walked for them") {
 	HtmlView *view = memnew(HtmlView);
 	view->set_size(Size2(400, 300));

@@ -37,6 +37,7 @@
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/scene/canvas_item_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
+#include "scene/2d/drop_zone_2d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/2d/capsule_shape_2d.h"
@@ -58,16 +59,25 @@ void CollisionShape2DEditor::_node_removed(Node *p_node) {
 	}
 }
 
+Ref<Shape2D> CollisionShape2DEditor::_get_node_shape() const {
+	const DropZone2D *drop_zone = Object::cast_to<DropZone2D>(node);
+	if (drop_zone) {
+		return drop_zone->get_shape();
+	}
+	const CollisionShape2D *collision_shape = Object::cast_to<CollisionShape2D>(node);
+	return collision_shape ? collision_shape->get_shape() : Ref<Shape2D>();
+}
+
 Variant CollisionShape2DEditor::get_handle_value(int idx) const {
 	switch (shape_type) {
 		case CAPSULE_SHAPE: {
-			Ref<CapsuleShape2D> capsule = node->get_shape();
+			Ref<CapsuleShape2D> capsule = _get_node_shape();
 			return Vector2(capsule->get_radius(), capsule->get_height());
 
 		} break;
 
 		case CIRCLE_SHAPE: {
-			Ref<CircleShape2D> circle = node->get_shape();
+			Ref<CircleShape2D> circle = _get_node_shape();
 
 			if (idx == 0) {
 				return circle->get_radius();
@@ -76,21 +86,21 @@ Variant CollisionShape2DEditor::get_handle_value(int idx) const {
 		} break;
 
 		case CONCAVE_POLYGON_SHAPE: {
-			Ref<ConcavePolygonShape2D> shape = node->get_shape();
+			Ref<ConcavePolygonShape2D> shape = _get_node_shape();
 			const Vector<Vector2> &segments = shape->get_segments();
 			return segments[idx];
 
 		} break;
 
 		case CONVEX_POLYGON_SHAPE: {
-			Ref<ConvexPolygonShape2D> shape = node->get_shape();
+			Ref<ConvexPolygonShape2D> shape = _get_node_shape();
 			const Vector<Vector2> &points = shape->get_points();
 			return points[idx];
 
 		} break;
 
 		case WORLD_BOUNDARY_SHAPE: {
-			Ref<WorldBoundaryShape2D> world_boundary = node->get_shape();
+			Ref<WorldBoundaryShape2D> world_boundary = _get_node_shape();
 
 			if (idx == 0) {
 				return world_boundary->get_distance();
@@ -101,7 +111,7 @@ Variant CollisionShape2DEditor::get_handle_value(int idx) const {
 		} break;
 
 		case SEPARATION_RAY_SHAPE: {
-			Ref<SeparationRayShape2D> ray = node->get_shape();
+			Ref<SeparationRayShape2D> ray = _get_node_shape();
 
 			if (idx == 0) {
 				return ray->get_length();
@@ -110,7 +120,7 @@ Variant CollisionShape2DEditor::get_handle_value(int idx) const {
 		} break;
 
 		case RECTANGLE_SHAPE: {
-			Ref<RectangleShape2D> rect = node->get_shape();
+			Ref<RectangleShape2D> rect = _get_node_shape();
 
 			if (idx < 8) {
 				return rect->get_size().abs();
@@ -119,7 +129,7 @@ Variant CollisionShape2DEditor::get_handle_value(int idx) const {
 		} break;
 
 		case SEGMENT_SHAPE: {
-			Ref<SegmentShape2D> seg = node->get_shape();
+			Ref<SegmentShape2D> seg = _get_node_shape();
 
 			if (idx == 0) {
 				return seg->get_a();
@@ -137,7 +147,7 @@ void CollisionShape2DEditor::set_handle(int idx, Point2 &p_point) {
 	switch (shape_type) {
 		case CAPSULE_SHAPE: {
 			if (idx < 2) {
-				Ref<CapsuleShape2D> capsule = node->get_shape();
+				Ref<CapsuleShape2D> capsule = _get_node_shape();
 
 				real_t parameter = Math::abs(p_point[idx]);
 
@@ -151,12 +161,12 @@ void CollisionShape2DEditor::set_handle(int idx, Point2 &p_point) {
 		} break;
 
 		case CIRCLE_SHAPE: {
-			Ref<CircleShape2D> circle = node->get_shape();
+			Ref<CircleShape2D> circle = _get_node_shape();
 			circle->set_radius(p_point.length());
 		} break;
 
 		case CONCAVE_POLYGON_SHAPE: {
-			Ref<ConcavePolygonShape2D> concave_shape = node->get_shape();
+			Ref<ConcavePolygonShape2D> concave_shape = _get_node_shape();
 
 			Vector<Vector2> segments = concave_shape->get_segments();
 
@@ -168,7 +178,7 @@ void CollisionShape2DEditor::set_handle(int idx, Point2 &p_point) {
 		} break;
 
 		case CONVEX_POLYGON_SHAPE: {
-			Ref<ConvexPolygonShape2D> convex_shape = node->get_shape();
+			Ref<ConvexPolygonShape2D> convex_shape = _get_node_shape();
 
 			Vector<Vector2> points = convex_shape->get_points();
 
@@ -181,7 +191,7 @@ void CollisionShape2DEditor::set_handle(int idx, Point2 &p_point) {
 
 		case WORLD_BOUNDARY_SHAPE: {
 			if (idx < 2) {
-				Ref<WorldBoundaryShape2D> world_boundary = node->get_shape();
+				Ref<WorldBoundaryShape2D> world_boundary = _get_node_shape();
 
 				if (idx == 0) {
 					Vector2 normal = world_boundary->get_normal();
@@ -194,14 +204,14 @@ void CollisionShape2DEditor::set_handle(int idx, Point2 &p_point) {
 		} break;
 
 		case SEPARATION_RAY_SHAPE: {
-			Ref<SeparationRayShape2D> ray = node->get_shape();
+			Ref<SeparationRayShape2D> ray = _get_node_shape();
 
 			ray->set_length(Math::abs(p_point.y));
 		} break;
 
 		case RECTANGLE_SHAPE: {
 			if (idx < 8) {
-				Ref<RectangleShape2D> rect = node->get_shape();
+				Ref<RectangleShape2D> rect = _get_node_shape();
 				Vector2 size = (Point2)original;
 
 				if (RECT_HANDLES[idx].x != 0) {
@@ -226,7 +236,7 @@ void CollisionShape2DEditor::set_handle(int idx, Point2 &p_point) {
 
 		case SEGMENT_SHAPE: {
 			if (edit_handle < 2) {
-				Ref<SegmentShape2D> seg = node->get_shape();
+				Ref<SegmentShape2D> seg = _get_node_shape();
 
 				if (idx == 0) {
 					seg->set_a(p_point);
@@ -244,7 +254,7 @@ void CollisionShape2DEditor::commit_handle(int idx, Variant &p_org) {
 
 	switch (shape_type) {
 		case CAPSULE_SHAPE: {
-			Ref<CapsuleShape2D> capsule = node->get_shape();
+			Ref<CapsuleShape2D> capsule = _get_node_shape();
 
 			Vector2 values = p_org;
 
@@ -259,7 +269,7 @@ void CollisionShape2DEditor::commit_handle(int idx, Variant &p_org) {
 		} break;
 
 		case CIRCLE_SHAPE: {
-			Ref<CircleShape2D> circle = node->get_shape();
+			Ref<CircleShape2D> circle = _get_node_shape();
 
 			undo_redo->add_do_method(circle.ptr(), "set_radius", circle->get_radius());
 			undo_redo->add_undo_method(circle.ptr(), "set_radius", p_org);
@@ -267,7 +277,7 @@ void CollisionShape2DEditor::commit_handle(int idx, Variant &p_org) {
 		} break;
 
 		case CONCAVE_POLYGON_SHAPE: {
-			Ref<ConcavePolygonShape2D> concave_shape = node->get_shape();
+			Ref<ConcavePolygonShape2D> concave_shape = _get_node_shape();
 
 			Vector2 values = p_org;
 
@@ -282,7 +292,7 @@ void CollisionShape2DEditor::commit_handle(int idx, Variant &p_org) {
 		} break;
 
 		case CONVEX_POLYGON_SHAPE: {
-			Ref<ConvexPolygonShape2D> convex_shape = node->get_shape();
+			Ref<ConvexPolygonShape2D> convex_shape = _get_node_shape();
 
 			Vector2 values = p_org;
 
@@ -297,7 +307,7 @@ void CollisionShape2DEditor::commit_handle(int idx, Variant &p_org) {
 		} break;
 
 		case WORLD_BOUNDARY_SHAPE: {
-			Ref<WorldBoundaryShape2D> world_boundary = node->get_shape();
+			Ref<WorldBoundaryShape2D> world_boundary = _get_node_shape();
 
 			if (idx == 0) {
 				undo_redo->add_do_method(world_boundary.ptr(), "set_distance", world_boundary->get_distance());
@@ -310,7 +320,7 @@ void CollisionShape2DEditor::commit_handle(int idx, Variant &p_org) {
 		} break;
 
 		case SEPARATION_RAY_SHAPE: {
-			Ref<SeparationRayShape2D> ray = node->get_shape();
+			Ref<SeparationRayShape2D> ray = _get_node_shape();
 
 			undo_redo->add_do_method(ray.ptr(), "set_length", ray->get_length());
 			undo_redo->add_undo_method(ray.ptr(), "set_length", p_org);
@@ -318,7 +328,7 @@ void CollisionShape2DEditor::commit_handle(int idx, Variant &p_org) {
 		} break;
 
 		case RECTANGLE_SHAPE: {
-			Ref<RectangleShape2D> rect = node->get_shape();
+			Ref<RectangleShape2D> rect = _get_node_shape();
 
 			undo_redo->add_do_method(rect.ptr(), "set_size", rect->get_size());
 			undo_redo->add_do_method(node, "set_global_transform", node->get_global_transform());
@@ -328,7 +338,7 @@ void CollisionShape2DEditor::commit_handle(int idx, Variant &p_org) {
 		} break;
 
 		case SEGMENT_SHAPE: {
-			Ref<SegmentShape2D> seg = node->get_shape();
+			Ref<SegmentShape2D> seg = _get_node_shape();
 			if (idx == 0) {
 				undo_redo->add_do_method(seg.ptr(), "set_a", seg->get_a());
 				undo_redo->add_undo_method(seg.ptr(), "set_a", p_org);
@@ -565,7 +575,7 @@ void CollisionShape2DEditor::_shape_changed() {
 		return;
 	}
 
-	current_shape = node->get_shape();
+	current_shape = _get_node_shape();
 
 	if (current_shape.is_valid() && !EditorNode::get_singleton()->is_resource_read_only(current_shape)) {
 		current_shape->connect_changed(callable_mp(canvas_item_editor, &CanvasItemEditor::update_viewport));
@@ -728,7 +738,7 @@ void CollisionShape2DEditor::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_PROCESS: {
-			if (node && node->get_shape() != current_shape) {
+			if (node && _get_node_shape() != current_shape) {
 				_shape_changed();
 			}
 		} break;
@@ -757,7 +767,7 @@ void CollisionShape2DEditor::edit(Node *p_node) {
 	}
 
 	if (p_node) {
-		node = Object::cast_to<CollisionShape2D>(p_node);
+		node = Object::cast_to<Node2D>(p_node);
 		set_process(true);
 	} else {
 		if (pressed) {
@@ -777,7 +787,7 @@ void CollisionShape2DEditorPlugin::edit(Object *p_obj) {
 }
 
 bool CollisionShape2DEditorPlugin::handles(Object *p_obj) const {
-	return p_obj->is_class("CollisionShape2D");
+	return p_obj->is_class("CollisionShape2D") || p_obj->is_class("DropZone2D");
 }
 
 void CollisionShape2DEditorPlugin::make_visible(bool visible) {

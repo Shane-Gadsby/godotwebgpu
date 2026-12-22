@@ -31,6 +31,7 @@
 #include "html_ui_editor_plugin.h"
 
 #include "../style/css_lint.h"
+#include "cdp/html_ui_cdp.h"
 #include "css_source_patcher.h"
 #include "designer_patch.h"
 #include "editor_html_language.h"
@@ -66,6 +67,7 @@
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_toaster.h"
+#include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
@@ -136,7 +138,7 @@ void HtmlUIOverlay::_notification(int p_what) {
 		return;
 	}
 	float px = 1.0 / zoom;
-	auto draw_box = [&](const Box &p_box, const String &p_label, float p_alpha, bool p_selected) {
+	auto draw_box = [&](const Box &p_box, const String &p_label, float p_alpha, bool p_selected, const HoverStyle *p_style = nullptr) {
 		Rect2 margin, border, padding, content;
 		_box_rects(p_box, margin, border, padding, content);
 		Color c_margin = BOX_MARGIN, c_border = BOX_BORDER, c_padding = BOX_PADDING, c_content = BOX_CONTENT;
@@ -144,6 +146,15 @@ void HtmlUIOverlay::_notification(int p_what) {
 		c_border.a *= p_alpha;
 		c_padding.a *= p_alpha;
 		c_content.a *= p_alpha;
+		if (p_style) {
+			// A client's own colours (DevTools' highlightConfig), as it gave them.
+			Color *layer_colors[4] = { &c_margin, &c_border, &c_padding, &c_content };
+			for (int i = 0; i < 4; i++) {
+				if (p_style->has_colors[i]) {
+					*layer_colors[i] = p_style->colors[i];
+				}
+			}
+		}
 		if (p_selected && highlight_layer >= 0) {
 			// The layer the box model's pointer is on at full strength, the rest nearly gone.
 			Color *layer_colors[4] = { &c_margin, &c_border, &c_padding, &c_content };
@@ -192,7 +203,7 @@ void HtmlUIOverlay::_notification(int p_what) {
 		}
 	}
 	if (has_hover) {
-		draw_box(hover_box, hover_label, 0.8f, false);
+		draw_box(hover_box, hover_style.show_info ? hover_label : String(), 0.8f, false, &hover_style);
 	}
 	if (has_selection) {
 		draw_box(selection, label, 1.0f, true);
@@ -223,7 +234,13 @@ void HtmlUIOverlay::clear_matches() {
 void HtmlUIOverlay::set_hover_box(const Box &p_box, const String &p_label) {
 	hover_box = p_box;
 	hover_label = p_label;
+	hover_style = HoverStyle();
 	has_hover = true;
+	queue_redraw();
+}
+
+void HtmlUIOverlay::set_hover_style(const HoverStyle &p_style) {
+	hover_style = p_style;
 	queue_redraw();
 }
 
@@ -699,8 +716,12 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
 	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
+	ClassDB::bind_method(D_METHOD("test_style_edit", "op", "selector", "property", "value"), &HtmlUIEditor::test_style_edit);
+	ClassDB::bind_method(D_METHOD("test_describe_styles"), &HtmlUIEditor::test_describe_styles);
 	ClassDB::bind_method(D_METHOD("get_designer_state"), &HtmlUIEditor::get_designer_state);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
+	ClassDB::bind_method(D_METHOD("test_layout_toggle", "node", "on"), &HtmlUIEditor::test_layout_toggle);
+	ClassDB::bind_method(D_METHOD("test_refresh_layout"), &HtmlUIEditor::test_refresh_layout);
 }
 
 HtmlUIEditor::HtmlUIEditor() {
@@ -708,6 +729,7 @@ HtmlUIEditor::HtmlUIEditor() {
 	set_icon_name("Control");
 	set_available_layouts(EditorDock::DOCK_LAYOUT_MAIN_SCREEN | EditorDock::DOCK_LAYOUT_FLOATING);
 	set_default_slot(EditorDock::DOCK_SLOT_MAIN_SCREEN);
+	cdp = memnew(HtmlUICdp(this));
 	_build_ui();
 }
 
@@ -1076,6 +1098,10 @@ void HtmlUIEditor::_build_ui() {
 void HtmlUIEditor::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_PREDELETE: {
+			if (cdp) {
+				memdelete(cdp);
+				cdp = nullptr;
+			}
 			if (designer) {
 				memdelete(designer);
 				designer = nullptr;
@@ -1089,7 +1115,22 @@ void HtmlUIEditor::_notification(int p_what) {
 			if (EditorFileSystem::get_singleton()) {
 				EditorFileSystem::get_singleton()->connect("resources_reload", callable_mp(this, &HtmlUIEditor::_file_changed_on_disk));
 			}
+			// A script's set_setting() does not send NOTIFICATION_EDITOR_SETTINGS_CHANGED (only the settings dialog does): the signal is on every change.
+			if (EditorSettings::get_singleton()) {
+				EditorSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlUIEditor::_devtools_settings_changed));
+			}
+			cdp->settings_changed();
 		} break;
+		case NOTIFICATION_PROCESS: {
+			// Only while the DevTools listener is on: the setting off means no process at all.
+			cdp->poll();
+		} break;
+	}
+}
+
+void HtmlUIEditor::_devtools_settings_changed() {
+	if (cdp) {
+		cdp->settings_changed();
 	}
 }
 
@@ -1644,6 +1685,7 @@ void HtmlUIEditor::_reload_preview() {
 	}
 	if (path.is_empty()) {
 		view->call("load_html_string", String(), String());
+		cdp->document_reloaded();
 		return;
 	}
 	// Mark every element with its index in the source tree, so the preview and the DOM tree can find each other.
@@ -1675,6 +1717,7 @@ void HtmlUIEditor::_reload_preview() {
 	tools->document_reloaded();
 	designer->document_reloaded();
 	_refresh_changes();
+	cdp->document_reloaded();
 }
 
 void HtmlUIEditor::_update_stage_size() {
@@ -1703,6 +1746,29 @@ void HtmlUIEditor::_apply_zoom() {
 	holder->set_custom_minimum_size(size * zoom);
 	overlay->set_zoom(zoom);
 	layout_overlay->set_zoom(zoom);
+}
+
+void HtmlUIEditor::_set_emulated_size(bool p_on, int p_width, int p_height) {
+	if (p_on == size_emulated && !p_on) {
+		return;
+	}
+	if (p_on && !size_emulated) {
+		saved_width = (int)width_spin->get_value();
+		saved_height = (int)height_spin->get_value();
+		saved_device = device_option->get_selected();
+	}
+	size_emulated = p_on;
+	updating_ui = true;
+	width_spin->set_value(p_on ? p_width : saved_width);
+	height_spin->set_value(p_on ? p_height : saved_height);
+	device_option->select(p_on ? DEVICE_COUNT - 1 : saved_device);
+	updating_ui = false;
+	// The boxes and the menu show the size and cannot change it while a client has it.
+	width_spin->set_editable(!p_on);
+	height_spin->set_editable(!p_on);
+	device_option->set_disabled(p_on);
+	_update_stage_size();
+	_refresh_overlay();
 }
 
 void HtmlUIEditor::_device_selected(int p_index) {
@@ -1878,6 +1944,7 @@ void HtmlUIEditor::_dom_tree_gui_input(const Ref<InputEvent> &p_event) {
 
 void HtmlUIEditor::_pick_toggled(bool p_on) {
 	pick_active = p_on;
+	cdp->pick_toggled(p_on);
 	set_process_input(p_on);
 	if (view) {
 		view->set_default_cursor_shape(p_on ? Control::CURSOR_CROSS : Control::CURSOR_ARROW);
@@ -1956,6 +2023,7 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
 			_reveal_rule();
 		}
 	}
+	cdp->selection_changed();
 }
 
 void HtmlUIEditor::_set_selection(const Vector<int> &p_nodes, int p_primary, bool p_reveal) {
@@ -2125,6 +2193,25 @@ void HtmlUIEditor::_style_op(const Dictionary &p_edit) {
 	const String saved = vformat(TTR("Saved to %s:%d"), r.file.get_file(), last_style_from);
 	styles_pane->set_status(saved);
 	_show_status(saved);
+}
+
+bool HtmlUIEditor::test_style_edit(const String &p_op, const String &p_selector, const String &p_property, const String &p_value) {
+	if (p_op == "set_value") {
+		return styles_pane->test_set_value(p_selector, p_property, p_value);
+	} else if (p_op == "set_name") {
+		return styles_pane->test_set_name(p_selector, p_property, p_value);
+	} else if (p_op == "toggle") {
+		return styles_pane->test_toggle(p_selector, p_property);
+	} else if (p_op == "remove") {
+		return styles_pane->test_remove(p_selector, p_property);
+	} else if (p_op == "add") {
+		return styles_pane->test_add(p_selector, p_property, p_value);
+	}
+	return false;
+}
+
+PackedStringArray HtmlUIEditor::test_describe_styles() const {
+	return styles_pane->describe_rows();
 }
 
 void HtmlUIEditor::_source_requested(const String &p_file, int p_line) {

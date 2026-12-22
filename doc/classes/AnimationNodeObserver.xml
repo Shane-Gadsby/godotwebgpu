@@ -4,6 +4,8 @@
 		Base class for observer types which relay [AnimationNode] events for a particular [AnimationTree] node.
 	</brief_description>
 	<description>
+		Animation nodes are resources that can be shared between several [AnimationTree]s, so they cannot emit signals for one specific tree. Observers solve this: each [AnimationTree] holds its own observer for a node, as the [code]observer[/code] parameter of that node, and the observer emits the signals.
+		Use one of the classes that inherit from this class: [AnimationNodeObserverBlendSpace], [AnimationNodeObserverOneShot], or [AnimationNodeObserverTransition].
 	</description>
 	<tutorials>
 	</tutorials>

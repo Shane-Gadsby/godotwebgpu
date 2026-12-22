@@ -172,10 +172,10 @@
 			Ignore [code]KHR_materials_transmission[/code]. The material keeps the opacity of its base color.
 		</constant>
 		<constant name="TRANSMISSION_MODE_ALPHA" value="1" enum="TransmissionMode">
-			Approximate transmission with transparency: the base color alpha becomes [code]1 - transmissionFactor * (1 - alpha)[/code] and the material uses alpha blending, with its roughness kept. Good for glass canopies and windows. The transmission texture is ignored.
+			Approximate transmission with transparency: the base color alpha is multiplied by [code]1 - transmissionFactor[/code] and the material uses alpha blending. Unless the base color texture has an alpha channel, the material uses a premultiplied alpha blend mode, with the albedo multiplied by the alpha, so that reflections keep their full strength and glass at full transmission does not vanish. Good for glass canopies and windows. The transmission texture is ignored.
 		</constant>
 		<constant name="TRANSMISSION_MODE_REFRACTION" value="2" enum="TransmissionMode">
-			Approximate transmission with [member BaseMaterial3D.refraction_enabled], using the same opacity as [constant TRANSMISSION_MODE_ALPHA]. The transmission texture is ignored.
+			Approximate transmission with [member BaseMaterial3D.refraction_enabled], with the base color alpha multiplied by [code]1 - transmissionFactor[/code], which Godot's refraction uses as its amount. The blend mode is not changed. The transmission texture is ignored.
 		</constant>
 		<constant name="IMPORT_FLAG_GENERATE_TANGENT_ARRAYS" value="8" enum="ImportFlags" is_bitfield="true">
 			If [code]true[/code], generate vertex tangents using [url=http://www.mikktspace.com/]Mikktspace[/url] if the input meshes don't have tangent data. When possible, it's recommended to let the 3D modeling software generate tangents on export instead of relying on this option. Tangents are required for correct display of normal and height maps, along with any material/shader features that require tangents.

@@ -34,7 +34,8 @@ jobs:
             cache-name: macos-template
             target: template_release
             debug-target: template_debug
-            scons-flags: debug_symbols=no
+            # LTO on the release template only: production=yes leaves it off on macOS, so lto=thin asks for it.
+            scons-flags: debug_symbols=no production=yes lto=thin
 
     steps:
       - name: Checkout

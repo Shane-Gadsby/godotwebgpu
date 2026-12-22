@@ -133,6 +133,9 @@ public:
 	virtual RID texture_create_from_native_handle(RSE::TextureType p_type, Image::Format p_format, uint64_t p_native_handle, int p_width, int p_height, int p_depth, int p_layers = 1, RSE::TextureLayeredType p_layered_type = RSE::TEXTURE_LAYERED_2D_ARRAY) = 0;
 
 	virtual void texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer = 0) = 0;
+	// Replaces rows of an RGBA8 2D texture without mipmaps and leaves the others: p_spans is (first row, row count) each, and p_data the rows of
+	// every span one after the other, tightly packed.
+	virtual void texture_2d_update_rows(RID p_texture, const Vector<uint8_t> &p_data, const Vector<Vector2i> &p_spans) = 0;
 	virtual void texture_3d_update(RID p_texture, const Vector<Ref<Image>> &p_data) = 0;
 	virtual void texture_external_update(RID p_texture, int p_width, int p_height, uint64_t p_external_buffer = 0) = 0;
 	virtual void texture_proxy_update(RID p_texture, RID p_proxy_to) = 0;
@@ -670,6 +673,8 @@ public:
 	virtual void viewport_set_canvas_stacking(RID p_viewport, RID p_canvas, int p_layer, int p_sublayer) = 0;
 
 	virtual void viewport_set_sdf_oversize_and_scale(RID p_viewport, RSE::ViewportSDFOversize p_oversize, RSE::ViewportSDFScale p_scale) = 0;
+	virtual void viewport_set_canvas_lighting(RID p_viewport, const Dictionary &p_settings) = 0;
+	virtual Dictionary viewport_get_canvas_gi_info(RID p_viewport) = 0;
 
 	virtual void viewport_set_positional_shadow_atlas_size(RID p_viewport, int p_size, bool p_16_bits = true) = 0;
 	virtual void viewport_set_positional_shadow_atlas_quadrant_subdivision(RID p_viewport, int p_quadrant, int p_subdiv) = 0;
@@ -952,6 +957,7 @@ public:
 	virtual RID canvas_texture_create() = 0;
 	virtual void canvas_texture_set_channel(RID p_canvas_texture, RSE::CanvasTextureChannel p_channel, RID p_texture) = 0;
 	virtual void canvas_texture_set_shading_parameters(RID p_canvas_texture, const Color &p_base_color, float p_shininess) = 0;
+	virtual void canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy) = 0;
 
 	// Takes effect only for new draw commands.
 	virtual void canvas_texture_set_texture_filter(RID p_canvas_texture, RSE::CanvasItemTextureFilter p_filter) = 0;
@@ -967,6 +973,9 @@ public:
 
 	virtual void canvas_item_set_visible(RID p_item, bool p_visible) = 0;
 	virtual void canvas_item_set_light_mask(RID p_item, int p_mask) = 0;
+	virtual void canvas_item_set_light_beam(RID p_item, RID p_light) = 0;
+	virtual void canvas_item_set_gi_mode(RID p_item, RSE::CanvasItemGIMode p_mode) = 0;
+	virtual void canvas_item_set_gi_emission(RID p_item, float p_energy, bool p_emit_color) = 0;
 
 	virtual void canvas_item_set_update_when_visible(RID p_item, bool p_update) = 0;
 
@@ -1024,6 +1033,11 @@ public:
 	virtual void canvas_item_set_visibility_notifier(RID p_item, bool p_enable, const Rect2 &p_area, const Callable &p_enter_callbable, const Callable &p_exit_callable) = 0;
 
 	virtual void canvas_item_set_canvas_group_mode(RID p_item, RSE::CanvasGroupMode p_mode, float p_clear_margin = 5.0, bool p_fit_empty = false, float p_fit_margin = 0.0, bool p_blur_mipmaps = false) = 0;
+	// Not bound to scripts. Promises that the group's own material reads the group's picture (screen texture) no further than
+	// p_reach (the owner's local units) past what the group draws (its children and the owner's own rectangle), and nothing of
+	// what the material draws outside that: a row of such groups then draws in one pass, as plain groups do. Negative: it can read
+	// anywhere, the default. Call it after canvas_item_set_canvas_group_mode(), which resets it.
+	virtual void canvas_item_set_canvas_group_sample_reach(RID p_item, float p_reach) = 0;
 
 	virtual void canvas_item_set_debug_redraw(bool p_enabled) = 0;
 	virtual bool canvas_item_get_debug_redraw() const = 0;
@@ -1061,6 +1075,7 @@ public:
 	virtual void canvas_light_set_shadow_filter(RID p_light, RSE::CanvasLightShadowFilter p_filter) = 0;
 	virtual void canvas_light_set_shadow_color(RID p_light, const Color &p_color) = 0;
 	virtual void canvas_light_set_shadow_smooth(RID p_light, float p_smooth) = 0;
+	virtual void canvas_light_set_shadow_source(RID p_light, float p_size, float p_softness_max) = 0;
 
 	virtual void canvas_light_set_interpolated(RID p_light, bool p_interpolated) = 0;
 	virtual void canvas_light_reset_physics_interpolation(RID p_light) = 0;
@@ -1448,6 +1463,7 @@ VARIANT_ENUM_CAST_EXT(RSE::NinePatchAxisMode, RenderingServer::NinePatchAxisMode
 VARIANT_ENUM_CAST_EXT(RSE::CanvasItemTextureFilter, RenderingServer::CanvasItemTextureFilter);
 VARIANT_ENUM_CAST_EXT(RSE::CanvasItemTextureRepeat, RenderingServer::CanvasItemTextureRepeat);
 VARIANT_ENUM_CAST_EXT(RSE::CanvasGroupMode, RenderingServer::CanvasGroupMode);
+VARIANT_ENUM_CAST_EXT(RSE::CanvasItemGIMode, RenderingServer::CanvasItemGIMode);
 VARIANT_ENUM_CAST_EXT(RSE::CanvasLightMode, RenderingServer::CanvasLightMode);
 VARIANT_ENUM_CAST_EXT(RSE::CanvasLightBlendMode, RenderingServer::CanvasLightBlendMode);
 VARIANT_ENUM_CAST_EXT(RSE::CanvasLightShadowFilter, RenderingServer::CanvasLightShadowFilter);

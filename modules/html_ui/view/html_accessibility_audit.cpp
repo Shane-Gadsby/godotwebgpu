@@ -171,7 +171,7 @@ Array Accessibility::audit() {
 			report("image-alt", "error", n.node, "Image has no alt attribute. Use alt=\"\" for a decorative image and a description otherwise.");
 			continue;
 		}
-		if ((role == "img" || (tag == "input" && role == "button" && n.aria_role == StringName("button") && dom.get_attribute(n.node, StringName("type")) && dom.get_attribute(n.node, StringName("type"))->to_lower() == "image")) && n.name.is_empty()) {
+		if ((role == "img" || (tag == "input" && role == "button" && n.aria_role == SNAME("button") && dom.get_attribute(n.node, SNAME("type")) && dom.get_attribute(n.node, SNAME("type"))->to_lower() == "image")) && n.name.is_empty()) {
 			report("image-alt", "error", n.node, "Image has no accessible name.");
 			continue;
 		}
@@ -348,7 +348,7 @@ Array Accessibility::audit() {
 		bool inactive = false;
 		float opacity = 1.0f;
 		for (NodeId a = e; is_element(a); a = dom.get(a).parent) {
-			if (dom.get(a).state & STATE_DISABLED || has_attr(a, "disabled") || (dom.get_attribute(a, StringName("aria-disabled")) && dom.get_attribute(a, StringName("aria-disabled"))->to_lower() == "true")) {
+			if (dom.get(a).state & STATE_DISABLED || has_attr(a, "disabled") || (dom.get_attribute(a, SNAME("aria-disabled")) && dom.get_attribute(a, SNAME("aria-disabled"))->to_lower() == "true")) {
 				inactive = true;
 			}
 			const ComputedStyle *as = view->get_style_result().get(dom, a);

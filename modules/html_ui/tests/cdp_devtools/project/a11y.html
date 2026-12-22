@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<title>Accessibility</title>
+<link rel="stylesheet" href="a11y.css">
+<style>
+	@font-face { font-family: "Inter Test"; src: url("fonts/Inter_Regular.woff2"); }
+	.brand { font-family: "Inter Test", sans-serif; }
+	.badge { background: url(img/dot.png); width: 8px; height: 8px; }
+</style>
+</head>
+<body>
+	<h1 id="title" class="brand">Shop</h1>
+	<button id="buy" aria-label="Buy now">Buy</button>
+	<button id="off" disabled>Unavailable</button>
+	<label for="qty">Quantity</label>
+	<input id="qty" type="number" min="1" max="9" value="2">
+	<img id="logo" src="img/dot.png" alt="Logo">
+	<img id="missing" src="img/gone.png" alt="">
+	<input id="agree" type="checkbox" checked aria-describedby="note">
+	<p id="note">Terms apply</p>
+	<div id="plain"><span id="hidden" aria-hidden="true">secret</span></div>
+	<ul id="list"><li>One</li><li>Two</li></ul>
+	<div id="gone" style="display:none">not shown</div>
+	<div class="badge" id="badge"></div>
+</body>
+</html>

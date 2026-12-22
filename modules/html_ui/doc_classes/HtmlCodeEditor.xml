@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlCodeEditor" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The HTML and CSS language support of one code editor: it holds the analysed document the other helpers read. Editor only, internal.
+		The HTML and CSS language support of one code editor: it holds the analyzed document the other helpers read.
 	</brief_description>
 	<description>
+		Analyzes the text of an [code].html[/code] or [code].css[/code] file as it is typed and gives the code editor fold regions, bracket and tag matching, comment toggling, and smart typing rules. Helpers such as [HtmlCodeColors], [HtmlCodeProblems], and [HtmlCodeNavigation] read its document and listen for [signal document_changed]. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -11,22 +12,26 @@
 		<method name="get_match_info" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
+				Returns what the caret is next to, as a [Dictionary] with the keys [code]kind[/code] ([code]"none"[/code], [code]"bracket"[/code], [code]"tag"[/code], or [code]"quote"[/code]), [code]from[/code] and [code]to[/code] (a [Vector2i] each with the begin and end offsets in the text; [code]to[/code] is [code](-1, -1)[/code] if there is no partner), and [code]matched[/code] ([code]true[/code] if there is a partner).
 			</description>
 		</method>
 		<method name="jump_to_match">
 			<return type="void" />
 			<description>
+				Moves the caret to the bracket, quote, or tag that matches the one next to it. Does nothing if there is no match.
 			</description>
 		</method>
 		<method name="toggle_comment">
 			<return type="void" />
 			<description>
+				Comments or uncomments the selected lines, or the line of the caret. Does nothing if the editor is read-only.
 			</description>
 		</method>
 	</methods>
 	<signals>
 		<signal name="document_changed">
 			<description>
+				Emitted when the analyzed document was replaced after the text changed.
 			</description>
 		</signal>
 	</signals>

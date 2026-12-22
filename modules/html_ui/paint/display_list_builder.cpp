@@ -34,6 +34,7 @@
 #include "../layout/image_source.h"
 #include "../layout/layout_frame.h"
 #include "../layout/media_provider.h"
+#include "../layout/native_check.h"
 #include "../layout/text_range_rects.h"
 #include "../layout/transform_context.h"
 #include "../view/form_controls.h"
@@ -51,6 +52,7 @@
 #include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
+#include "core/os/os.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "scene/resources/atlas_texture.h"
@@ -522,6 +524,7 @@ ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture) {
 		if (first) {
 			r.region = reg;
 			r.offset = atlas->get_margin().position;
+			r.clip_region = atlas->has_filter_clip();
 			first = false;
 		} else {
 			r.region.position += reg.position;
@@ -778,7 +781,7 @@ class Builder {
 			ctx.cull_cache->valid = false;
 			ctx.cull_cache->reused = false;
 		}
-		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find) {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find || ctx.selection) {
 			return;
 		}
 		// A page that is no more than the margin taller or wider than the window and has nothing in it that scrolls has no box far from the
@@ -992,7 +995,9 @@ class Builder {
 	HashSet<BoxId> dirty_subtree;
 	HashSet<BoxId> dirty_self;
 	HashSet<BoxId> follow_up_dirty_self;
+	LocalVector<BoxId> created_chunks; // by this build
 	uint32_t stats_chunks_rebuilt = 0;
+	uint32_t stats_chunks_patched = 0;
 	uint32_t stats_chunks_kept = 0;
 	uint32_t stats_ops_rebuilt = 0;
 	uint32_t stats_copied_ops = 0;
@@ -1231,7 +1236,13 @@ class Builder {
 		op.texture = p_img.rid;
 		op.src_rect = Rect2(p_img.region.position + (vis.position - painted.position), vis.size);
 		op.color = Color(1, 1, 1, 1);
+		if (img_silhouette_on) {
+			op.color = img_silhouette_color;
+			op.silhouette = true;
+		}
 		op.nearest = p_nearest;
+		// Only a piece that reaches the region's edge can show what is beside it in the atlas.
+		op.clip_uv = p_img.clip_region && !painted.grow(-0.5f).encloses(vis);
 		emit(op);
 	}
 
@@ -1917,6 +1928,7 @@ class Builder {
 
 	// ---- One box's own painting: shadows, background, borders, replaced content, outline (deferred) ----
 
+	Box native_square_box; // the square a native check box or radio is drawn in (emit_own)
 	void emit_own(BoxId p_id) {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
@@ -1934,7 +1946,17 @@ class Builder {
 		} node_scope(bg_node, b.node);
 		// A block cut over columns paints each piece with its own edges (box-decoration-break: slice): the block-start edge on the
 		// first, the block-end edge on the last.
-		auto paint_piece = [&](const Box &fb, bool piece_first, bool piece_last, bool whole) {
+		auto paint_piece = [&](const Box &fb_laid_out, bool piece_first, bool piece_last, bool whole) {
+			// A native check box or radio is drawn as a square of its shorter side, centred in its box (native_check.h).
+			const Box *frame_box = &fb_laid_out;
+			if (dom && b.pseudo == PSEUDO_ELEMENT_NONE && fb_laid_out.border_rect.size.x != fb_laid_out.border_rect.size.y && is_native_check_box(*dom, b.node, *st)) {
+				const Vector2 sz = fb_laid_out.border_rect.size;
+				const float side = MIN(sz.x, sz.y);
+				native_square_box = fb_laid_out;
+				native_square_box.border_rect = Rect2(fb_laid_out.border_rect.position + (sz - Vector2(side, side)) / 2.0f, Vector2(side, side));
+				frame_box = &native_square_box;
+			}
+			const Box &fb = *frame_box;
 			RoundedRect border = make_border_shape(fb, *st);
 			// box-decoration-break: clone: every piece is a box of its own, with all its edges and its corners rounded.
 			const bool clone_edges = st->box_decoration_break == 1;
@@ -1947,10 +1969,10 @@ class Builder {
 			// A fieldset's rendered legend (HTML Rendering 15.5.12): the border starts at the middle of the legend and is broken where it is.
 			bool legend_gap = false;
 			Rect2 legend_rect;
-			if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && dom->get(b.node).tag == StringName("fieldset") && piece_first) {
+			if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && dom->get(b.node).tag == SNAME("fieldset") && piece_first) {
 				for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
 					const Box &cb = box(c);
-					if (cb.node != INVALID_NODE && !cb.anonymous && dom->get(cb.node).type == NODE_ELEMENT && dom->get(cb.node).tag == StringName("legend")) {
+					if (cb.node != INVALID_NODE && !cb.anonymous && dom->get(cb.node).type == NODE_ELEMENT && dom->get(cb.node).tag == SNAME("legend")) {
 						legend_rect = cb.border_rect;
 						const float dy = (legend_rect.size.y - fb.border.top) * 0.5f;
 						if (dy > 0.0f && cb.style && cb.style->position != POSITION_ABSOLUTE && cb.style->position != POSITION_FIXED && cb.style->float_side == 0) {
@@ -2155,10 +2177,10 @@ class Builder {
 		emit_outline(p_id, b, *st);
 	}
 
-	// The outline of a box, or the default focus ring of one that has the keyboard focus and no outline of its own, with the geometry of
-	// p_geometry (the box itself, or one line's fragment of an inline box).
+	// The outline of a box, with the geometry of p_geometry (the box itself, or one line's fragment of an inline box). The default focus ring is
+	// the user agent sheet's `:focus-visible` outline, so `outline: none` (or 0) on a page removes it, as in a browser: nothing is painted here for
+	// a box with no outline.
 	void emit_outline(BoxId p_id, const Box &p_geometry, const ComputedStyle &p_style) {
-		const Box &b = box(p_id);
 		const ComputedStyle *st = &p_style;
 		if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {
 			const RoundedRect border = make_border_shape(p_geometry, *st);
@@ -2172,25 +2194,6 @@ class Builder {
 				op.border_styles[i] = st->outline_style == BORDER_HIDDEN ? BORDER_SOLID : st->outline_style;
 			}
 			outline_ops.push_back(op);
-		} else if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && (dom->get(b.node).state & STATE_FOCUS_VISIBLE) && !b.anonymous && b.pseudo == PSEUDO_ELEMENT_NONE) {
-			// The default focus ring: a white line inside a blue one, readable on any background.
-			const RoundedRect border = make_border_shape(p_geometry, *st);
-			const struct {
-				float grow, width;
-				Color color;
-			} rings[2] = { { 1.0f, 1.0f, Color(1, 1, 1, 1) }, { 3.0f, 2.0f, Color(0.07f, 0.46f, 0.98f, 1.0f) } };
-			for (const auto &ring : rings) {
-				PaintOp op;
-				op.type = PAINT_FOCUS_RING;
-				op.box = p_id;
-				op.shape = grow_shape(border, ring.grow);
-				for (int i = 0; i < 4; i++) {
-					op.border_widths[i] = ring.width;
-					op.border_colors[i] = ring.color;
-					op.border_styles[i] = BORDER_SOLID;
-				}
-				outline_ops.push_back(op);
-			}
 		}
 	}
 
@@ -2200,7 +2203,10 @@ class Builder {
 	// makes it larger on the screen than its box): rasterising at the box's size would blur it, so it is rasterised at the size it
 	// is drawn at. Rounded up to half octaves, so an animated scale does not rasterise it again on every frame.
 	float layer_raster_factor() const {
-		const float s = MAX(layer_transform.columns[0].length(), layer_transform.columns[1].length());
+		return raster_factor_of(layer_transform);
+	}
+	static float raster_factor_of(const Transform2D &p_transform) {
+		const float s = MAX(p_transform.columns[0].length(), p_transform.columns[1].length());
 		if (s <= 0.0f || (s > 0.99f && s < 1.01f)) {
 			return 1.0f;
 		}
@@ -2330,14 +2336,211 @@ class Builder {
 		Vector2 ds, dp;
 		fit_object(p_style, c, p_natural, ds, dp);
 		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
-		if (overflows || p_content.is_rounded()) {
+		// A replaced element's picture is put on whole pixels, as Blink does with its snapped destination rectangle.
+		const Rect2 dest = snap_box_rect(Rect2(dp, ds));
+		const bool clipped = overflows || p_content.is_rounded();
+		if (p_id == img_shadow_box) {
+			// The drop-shadows of the element (plan_img_shadows()), bottom one first, each a silhouette of the picture moved by its offset
+			// (and clipped by the clip moved with it), then the picture itself.
+			for (const ImgShadowLayer &layer : img_shadows) {
+				RoundedRect moved = p_content;
+				moved.rect.position += layer.shift;
+				if (clipped) {
+					push_clip(moved, p_id);
+				}
+				img_silhouette_on = true;
+				img_silhouette_color = layer.color;
+				emit_image(p_img, Rect2(dest.position + layer.shift, dest.size), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+				img_silhouette_on = false;
+				if (clipped) {
+					emit_simple(PAINT_POP_CLIP);
+				}
+			}
+		}
+		if (clipped) {
 			push_clip(p_content, p_id);
 		}
-		// A replaced element's picture is put on whole pixels, as Blink does with its snapped destination rectangle.
-		emit_image(p_img, snap_box_rect(Rect2(dp, ds)), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
-		if (overflows || p_content.is_rounded()) {
+		if (p_id == img_shadow_box && img_shadow_black) {
+			img_silhouette_on = true;
+			img_silhouette_color = Color(0, 0, 0, 1);
+		}
+		emit_image(p_img, dest, Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+		img_silhouette_on = false;
+		if (clipped) {
 			emit_simple(PAINT_POP_CLIP);
 		}
+	}
+
+	// ---- A filtered <img> without a canvas group (task 548) ----
+	// A `filter` that is a chain of drop-shadows with no blur (Tuckr's one-pixel outline round an icon, four of them) is a canvas group
+	// drawn through the filter shader, 16 taps of the group's picture per pixel. The same picture is the image drawn again in the shadow's
+	// colour, moved, under the image itself: no group, and the draws are one batch with the image's own. Drop-shadow() is Chrome's chain:
+	// a shadow is cast by everything before it, so with C(k) the picture with the first k shadows, shadow k is C(k-1) moved by its
+	// offset, in its colour, and C(k) is C(k-1) over it. A shadow's alpha is its colour's alpha times that of C(k-1), which the draws
+	// reproduce only when the colour is opaque (a union of layers is not scaled by an alpha); a shadow after the first with a
+	// translucent colour keeps the group. The result is the group's, up to the places the picture is sampled at: both take the picture
+	// at the offset (the group's picture is read bilinearly at fractional device pixels, an image draw is resampled there), and so they
+	// agree on whole device pixels and differ in the edge pixels at fractions.
+	struct ImgShadowLayer {
+		Vector2 shift;
+		Color color; // the shadow's rgb, and the alpha of this layer
+	};
+	Vector<ImgShadowLayer> img_shadows; // the layers of the box img_shadow_box, the bottom one first
+	BoxId img_shadow_box = INVALID_BOX;
+	bool img_silhouette_on = false; // emit_image() makes a silhouette of img_silhouette_color
+	Color img_silhouette_color;
+	bool img_shadow_black = false; // the picture of img_shadow_box is itself a black silhouette: its filter starts with brightness(0) (task 567)
+	// The same for a text box (task 560): while walk_inline() runs for it once per layer, emit_text() draws the text shifted, in the colour.
+	bool text_shadow_on = false;
+	Vector2 text_shadow_shift;
+	Color text_shadow_color;
+
+	// GODOT_HTML_UI_IMG_SHADOW (an <img> and, since task 560, text): `0` keeps every filter a group (what the pixel tests compare against), `img` leaves text boxes their group (the <img> shortcut only, as before task 560), `force` takes the shortcut on elements
+	// that must keep their group too (a blur, a fade, a translucent later shadow), which is how a test proves it can fail.
+	static int img_shadow_mode() {
+		static int mode = -1;
+		if (mode < 0) {
+			const String v = OS::get_singleton()->get_environment("GODOT_HTML_UI_IMG_SHADOW");
+			mode = v == "0" ? 0 : (v == "force" ? 2 : (v == "img" ? 3 : 1));
+		}
+		return mode;
+	}
+
+	// A block container that holds nothing but text a plain fill draws: every child a text run of a visible, opaque colour, no
+	// text-shadow, decoration, emphasis, stroke, ellipsis, clamped line, first-line style or per-glyph effect (what the shifted copies of
+	// the text would have to repeat), no overflow clip, and no find or selection highlight on the page (task 560).
+	bool plain_text_content(BoxId p_id, const Box &p_box, const ComputedStyle &p_style) {
+		if (ctx.text_fx || ctx.find || ctx.selection || clips(p_id) || p_style.is_multicol() || p_box.first_child == INVALID_BOX) {
+			return false;
+		}
+		bool any = false;
+		for (BoxId c = p_box.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			const Box &cb = box(c);
+			const ComputedStyle *cs = cb.style;
+			if (cb.type != BOX_TEXT || !cs || cb.marker_shape != 0 || cb.pseudo != PSEUDO_ELEMENT_NONE) {
+				return false;
+			}
+			if (cs->visibility != VISIBILITY_VISIBLE || (cs->fill_color().a < 1.0f && img_shadow_mode() != 2) || !cs->text_shadow.is_empty() || cs->text_decoration_line != 0 || cs->decorations_above.is_valid() || cs->text_stroke_width > 0.0f || cs->text_emphasis_shape != 0 || !cs->text_emphasis_string.is_empty() || FontResolver::is_first_family_blocked(*cs)) {
+				return false;
+			}
+			for (const TextFragment &f : cb.text_fragments) {
+				if (f.flow != FRAME_H || f.ellipsis || f.clamped || f.style || !f.shaped.is_valid()) {
+					return false;
+				}
+				any = true;
+			}
+		}
+		return any;
+	}
+
+	// Whether p_id's filter can be drawn as shifted silhouettes; fills r_layers (bottom first) when it can. The element must be a plain
+	// <img> with a raster image that loaded, and nothing else may filter, group or paint it: no blur, fade, mask, clip, blend, border,
+	// background, box-shadow or outline.
+	// Also text (task 560): a block container whose only content is plain text, filtered the same way, draws its text again in each
+	// layer (r_text is set then, and the layers go to walk_inline() rather than to the picture).
+	bool plan_img_shadows(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, Vector<ImgShadowLayer> &r_layers, const Transform2D &p_xf, bool *r_text = nullptr, bool *r_black = nullptr) {
+		const int mode = img_shadow_mode();
+		if (r_text) {
+			*r_text = false;
+		}
+		if (r_black) {
+			*r_black = false;
+		}
+		// Only where the picture is moved by a translation: under a scale or a rotation the group's picture is read back at fractions of a
+		// device pixel in the layer's own space, and the shortcut resamples the texture across the shifts, measurably further from Chrome.
+		const Transform2D t = layer_transform * p_xf;
+		if (mode == 0 || p_style.filter.is_empty() || !Math::is_equal_approx(t.columns[0].x, 1.0f, 0.0001f) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, 1.0f, 0.0001f)) {
+			return false;
+		}
+		const bool text_box = p_box.type == BOX_BLOCK_CONTAINER;
+		// A leading brightness(0), exactly, turns the picture into a black silhouette of itself before the shadows are taken from it (an <img>
+		// only, task 567); any other colour function, or one later in the chain, keeps the group.
+		const bool black = !text_box && p_style.filter[0].kind == FilterFunction::BRIGHTNESS && p_style.filter[0].amount == 0.0f;
+		const int first = black ? 1 : 0;
+		if (p_style.filter.size() - first > FilterSpec::MAX_SHADOWS) {
+			return false;
+		}
+		for (int k = first; k < p_style.filter.size(); k++) {
+			const FilterFunction &f = p_style.filter[k];
+			if (f.kind != FilterFunction::DROP_SHADOW || (f.amount > 0.0f && mode != 2)) {
+				return false;
+			}
+		}
+		if (text_box && mode == 3) {
+			return false;
+		}
+		if ((p_box.type != BOX_REPLACED && !text_box) || p_box.anonymous || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.content_image || p_box.block_fragments.size() >= 2 || p_box.contents_skipped || p_id == root_box) {
+			return false;
+		}
+		if (!dom || p_box.node == INVALID_NODE || !dom->is_alive(p_box.node) || (!text_box && dom->get(p_box.node).tag != SNAME("img"))) {
+			return false;
+		}
+		const ComputedStyle &st = p_style;
+		if ((st.opacity < 1.0f && mode != 2) || st.has_mask() || st.clip_path.kind != ClipPath::NONE || !st.godot_material.is_empty() || st.mix_blend_mode != BLEND_NORMAL || st.isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]) || !st.backdrop_filter.is_empty() || !st.box_reflect.none) {
+			return false;
+		}
+		if (st.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || !st.box_shadow.is_empty() || st.background_color.a > 0.0f || !st.background_layers.is_empty() || st.edge_color.a > 0.0f || !st.generated_image_url.is_empty() || st.generated_gradient.image_kind != BackgroundLayer::IMAGE_NONE) {
+			return false;
+		}
+		if (p_box.border.top > 0.0f || p_box.border.right > 0.0f || p_box.border.bottom > 0.0f || p_box.border.left > 0.0f || st.border_image_source.image_kind != BackgroundLayer::IMAGE_NONE || (st.outline_style != BORDER_NONE && st.outline_width > 0.0f)) {
+			return false;
+		}
+		if (make_border_shape(p_box, st).is_rounded()) { // (an <img>'s own overflow clips nothing but what it contains)
+			return false;
+		}
+		if (text_box) {
+			if (!plain_text_content(p_id, p_box, st)) {
+				return false;
+			}
+			if (r_text) {
+				*r_text = true;
+			}
+		} else {
+			// The picture: a raster image that loaded (an SVG, a Lottie or a failed load takes other paths).
+			const String src = select_image_source(*dom, p_box.node, ctx.media_env).url;
+			if (src.is_empty() || svg_is_svg_path(src) || media_is_lottie_path(src)) {
+				return false;
+			}
+			ImageState image_state = IMAGE_FAILED;
+			if (!html_ui_resolve_image(html_ui_load_image(src, ctx.base_path, ctx.gate, &image_state, true)).is_valid()) {
+				return false;
+			}
+		}
+		// The layers: C(0) is the picture, shadow k is C(k-1) moved by offset k.
+		struct Layer {
+			Vector2 shift;
+			float weight;
+		};
+		Vector<Layer> picture; // C(k-1)
+		picture.push_back({ Vector2(), 1.0f });
+		Vector<Vector<Layer>> shadows;
+		for (int k = first; k < p_style.filter.size(); k++) {
+			const FilterFunction &f = p_style.filter[k];
+			if (k > first && f.color.a < 1.0f && mode != 2) {
+				return false;
+			}
+			Vector<Layer> shadow;
+			for (const Layer &l : picture) {
+				shadow.push_back({ l.shift + Vector2(f.offset_x, f.offset_y), l.weight * f.color.a });
+			}
+			for (const Layer &l : shadow) {
+				picture.push_back(l);
+			}
+			shadows.push_back(shadow);
+		}
+		r_layers.clear();
+		for (int k = shadows.size() - 1; k >= 0; k--) {
+			const Color &c = p_style.filter[first + k].color;
+			for (const Layer &l : shadows[k]) {
+				if (l.weight > 0.0f) {
+					r_layers.push_back({ l.shift, Color(c.r, c.g, c.b, l.weight) });
+				}
+			}
+		}
+		if (r_black) {
+			*r_black = black;
+		}
+		return true;
 	}
 
 	// The broken image icon (a small picture with a crack across it), 16 by 16 from p_at.
@@ -2443,9 +2646,9 @@ class Builder {
 		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), lottie_tag = StringName("lottie"), iframe_tag = StringName("iframe");
 		if (node.tag == slot_tag || node.tag == iframe_tag) {
 			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
-		} else if (node.tag == img_tag || (node.tag == input_tag && dom->get_attribute(b.node, StringName("type")) && dom->get_attribute(b.node, StringName("type"))->strip_edges().to_lower() == "image")) {
+		} else if (node.tag == img_tag || (node.tag == input_tag && dom->get_attribute(b.node, SNAME("type")) && dom->get_attribute(b.node, SNAME("type"))->strip_edges().to_lower() == "image")) {
 			const String chosen_src = select_image_source(*dom, b.node, ctx.media_env).url;
-			const String *src = !chosen_src.is_empty() || dom->has_attribute(b.node, StringName("src")) ? &chosen_src : nullptr;
+			const String *src = !chosen_src.is_empty() || dom->has_attribute(b.node, SNAME("src")) ? &chosen_src : nullptr;
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
 			}
@@ -2465,7 +2668,7 @@ class Builder {
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate, &image_state, true));
 			if (img.is_valid()) {
 				emit_fitted_image(p_id, p_style, p_content, img, img.size);
-			} else if (image_state != IMAGE_PENDING && !dom->has_attribute(b.node, StringName("alt")) && !src->is_empty()) {
+			} else if (image_state != IMAGE_PENDING && !dom->has_attribute(b.node, SNAME("alt")) && !src->is_empty()) {
 				emit_broken_image_icon(c.position); // no alt text to show: the icon alone
 			}
 		} else if (node.tag == lottie_tag) {
@@ -2488,7 +2691,7 @@ class Builder {
 			}
 			ResolvedImage img;
 			if (node.tag == video_tag && ctx.media->media_shows_poster(b.node)) {
-				const String *poster = dom->get_attribute(b.node, StringName("poster"));
+				const String *poster = dom->get_attribute(b.node, SNAME("poster"));
 				if (poster && svg_is_svg_path(*poster)) {
 					if (const SvgFile *file = svg_load_file(*poster, ctx.base_path, ctx.gate)) {
 						emit_svg_image(p_id, p_style, p_content, *file);
@@ -2512,7 +2715,7 @@ class Builder {
 			Vector2 natural = b.intrinsic_size.x > 0.0f && b.intrinsic_size.y > 0.0f ? b.intrinsic_size : img.size;
 			emit_fitted_image(p_id, p_style, p_content, img, natural);
 		} else if (node.tag == input_tag) {
-			const String *type = dom->get_attribute(b.node, StringName("type"));
+			const String *type = dom->get_attribute(b.node, SNAME("type"));
 			if (!type || (*type != "checkbox" && *type != "radio")) {
 				return;
 			}
@@ -2603,6 +2806,31 @@ class Builder {
 			}
 			return;
 		}
+		// Selected text (by touch): the ranges get their background first, behind the glyphs, the text colour unchanged.
+		if (ctx.selection) {
+			if (const Vector<FindRange> *ranges = ctx.selection->boxes.getptr(p_id)) {
+				Color color = SELECTION_COLOR;
+				if (ctx.styles && dom && b.node != INVALID_NODE && dom->is_alive(b.node)) {
+					if (const ComputedStyle *sel = ctx.styles->get_pseudo(dom->get(b.node).parent, PSEUDO_ELEMENT_SELECTION)) {
+						if (sel->background_color.a > 0.0f) {
+							color = sel->background_color;
+						}
+					}
+				}
+				for (const FindRange &fr : *ranges) {
+					Vector<Rect2> rects;
+					html_ui_text_range_rects(b, fr.start, fr.end, rects);
+					for (const Rect2 &r : rects) {
+						PaintOp bg;
+						bg.type = PAINT_BOX;
+						bg.box = p_id;
+						bg.shape.rect = r;
+						bg.color = color;
+						emit(bg);
+					}
+				}
+			}
+		}
 		// Find in page: the ranges of this text a match covers get their background first, behind every fragment's glyphs (the text colour
 		// stays: Chrome draws the match in black on yellow, orange for the current one).
 		if (ctx.find) {
@@ -2656,6 +2884,13 @@ class Builder {
 				}
 			}
 			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);
+			if (text_shadow_on) {
+				op.color = text_shadow_color; // a drop-shadow's copy of the glyphs (plan_img_shadows(), task 560)
+				op.text_part = 3;
+				op.text_shift = text_shadow_shift;
+				emit(op);
+				continue;
+			}
 			if (op.stroke_width > 0.0f && op.stroke_color.a < 0.999f && real_depth == 0 && b.text_fragments[i].flow == FRAME_H) {
 				// A translucent stroke is drawn opaque into a canvas group that fades it once: the stroke is one shape in Chrome (the
 				// wedges of its miter joins and the places its outline overlaps itself must not blend twice). The engine's groups do not
@@ -3490,7 +3725,10 @@ class Builder {
 						res.nesting = true;
 						res.overlap = true;
 					}
-					if (!st->filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
+					Vector<ImgShadowLayer> shadow_layers;
+					if (!st->filter.is_empty() && plan_img_shadows(id, bx, *st, shadow_layers, Transform2D())) {
+						res.overlap = true; // an <img> drawn as its shadows and itself: they overlap, so a fade over it is one group's (task 548)
+					} else if (!st->filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
 						res.nesting = true;
 					} else if (st->opacity < 1.0f && p_depth < 4 && scan_opacity(id, p_depth + 1).overlap) {
 						res.nesting = true;
@@ -4789,6 +5027,63 @@ class Builder {
 		}
 	}
 
+	// The child chunks of a chunk that was made again, against the ones it had: unmounts what went, and says what kind of change it was. One
+	// childless chunk in the place of another (a tooltip that shows at the next item) is a swap, which the painter draws in place; anything else
+	// is a change of structure.
+	void note_child_chunks(const DisplayChunk *p_chunk, BoxId p_id, const LocalVector<BoxId> &p_before) {
+		if (p_before.is_empty()) {
+			out.structure_changed = out.structure_changed || p_chunk->child_chunk_count > 0;
+			return;
+		}
+		BoxId gone = INVALID_BOX;
+		BoxId came = INVALID_BOX;
+		int differing = p_chunk->child_chunk_count == p_before.size() ? 0 : 2;
+		uint32_t ci = 0;
+		if (differing == 0) {
+			for (const ChunkItem &it : p_chunk->items) {
+				if (it.kind != ChunkItem::CHILD) {
+					continue;
+				}
+				if (it.begin != p_before[ci]) {
+					gone = p_before[ci];
+					came = it.begin;
+					if (++differing > 1) {
+						break;
+					}
+				}
+				ci++;
+			}
+		}
+		const bool swap = differing == 1 && is_childless_chunk(gone) && !out.chunks[gone]->mounted && out.chunks[gone]->parent_chunk == p_id && is_childless_chunk(came) && created_chunks.has(came);
+		if (swap) {
+			out.swapped_chunks.push_back({ gone, came });
+		} else if (differing > 0) {
+			out.structure_changed = true;
+		}
+		for (BoxId cid : p_before) {
+			if (cid < out.chunks.size() && out.chunks[cid] && !out.chunks[cid]->mounted && out.chunks[cid]->parent_chunk == p_id) {
+				unmount_chunk_subtree(cid);
+				out.structure_changed = out.structure_changed || !swap;
+			}
+		}
+	}
+
+	bool is_childless_chunk(BoxId p_id) const {
+		return p_id < out.chunks.size() && out.chunks[p_id] && out.chunks[p_id]->child_chunk_count == 0;
+	}
+
+	// A chunk that is new and took no other's place changed the structure, whoever made it.
+	void check_created_chunks() {
+		for (uint32_t i = 0; i < created_chunks.size() && !out.structure_changed; i++) {
+			bool swapped = false;
+			for (const DisplayList::SwappedChunk &s : out.swapped_chunks) {
+				swapped = swapped || s.came == created_chunks[i];
+			}
+			out.structure_changed = !swapped;
+		}
+		created_chunks.clear();
+	}
+
 	static void propagate_child_flags_to_parent(const DisplayChunk *p_child, DisplayChunk *p_parent) {
 		if (p_child->had_backdrop_desc) {
 			p_parent->had_backdrop_desc = true;
@@ -4819,7 +5114,7 @@ class Builder {
 		} else {
 			ch = memnew(DisplayChunk);
 			out.chunks[p_id] = ch;
-			out.structure_changed = true;
+			created_chunks.push_back(p_id);
 		}
 		ch->box = p_id;
 		ch->parent_chunk = p_parent_chunk;
@@ -4868,31 +5163,7 @@ class Builder {
 		cur_chunk = saved_chunk;
 		cur_op_cursor = saved_cursor;
 
-		if (!prev_children.is_empty()) {
-			bool child_order_same = (ch->child_chunk_count == prev_children.size());
-			uint32_t ci = 0;
-			if (child_order_same) {
-				for (const ChunkItem &it : ch->items) {
-					if (it.kind == ChunkItem::CHILD) {
-						if (it.begin != prev_children[ci++]) {
-							child_order_same = false;
-							break;
-						}
-					}
-				}
-			}
-			if (!child_order_same) {
-				out.structure_changed = true;
-			}
-			for (BoxId cid : prev_children) {
-				if (cid < out.chunks.size() && out.chunks[cid] && !out.chunks[cid]->mounted && out.chunks[cid]->parent_chunk == p_id) {
-					unmount_chunk_subtree(cid);
-					out.structure_changed = true;
-				}
-			}
-		} else if (ch->child_chunk_count > 0) {
-			out.structure_changed = true;
-		}
+		note_child_chunks(ch, p_id, prev_children);
 
 		const uint64_t ver = out.next_chunk_version++;
 		ch->version = ver;
@@ -5074,7 +5345,12 @@ class Builder {
 		const bool plain_box = st && !projected && p_id != root_box && b.type != BOX_TEXT && !b.anonymous;
 		const bool path_group = has_path_clip && (path_clip.kind == ResolvedClip::POLYGON || path_clip.shape.is_rounded());
 		const bool no_blend = plain_box && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]);
-		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || !st->filter.is_empty() || !st->godot_material.is_empty());
+		// A chain of blur-free drop-shadows on an <img> is drawn as shifted silhouettes of the picture, with no canvas group (task 548).
+		Vector<ImgShadowLayer> shadow_plan;
+		bool shadow_text = false;
+		bool shadow_black = false;
+		const bool img_shadow = plain_box && !wants_mask && !has_path_clip && !st->filter.is_empty() && plan_img_shadows(p_id, b, *st, shadow_plan, has_xf2d ? xf2d : Transform2D(), &shadow_text, &shadow_black);
+		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || (!st->filter.is_empty() && !img_shadow) || !st->godot_material.is_empty());
 		const bool eff0 = real_depth == 0 || wrap;
 		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
 		Vector<ViewportStage> chain_stages;
@@ -5088,7 +5364,7 @@ class Builder {
 			own_clip = inset_shape(make_border_shape(b, *st), b.border);
 		}
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
-		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty()) ? add_filter(p_id, *st, &own_clip) : -1;
+		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty() && !img_shadow) ? add_filter(p_id, *st, &own_clip) : -1;
 		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && wants_mask && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr, clip_ref ? &st->clip_path.url : nullptr) : -1;
 		const bool mask_folds_clip = has_path_clip && mask_index >= 0;
 		int outer_mask = -1;
@@ -5275,7 +5551,15 @@ class Builder {
 		} else if (has_path_clip) {
 			path_clip_group = push_path_clip(path_clip, p_id);
 		}
+		if (img_shadow && !shadow_text) {
+			img_shadows = shadow_plan;
+			img_shadow_box = p_id;
+			img_shadow_black = shadow_black;
+		}
 		emit_own(p_id);
+		img_shadow_box = INVALID_BOX;
+		img_shadow_black = false;
+		img_shadows.clear();
 		const int own_outline_end = outline_ops.size(); // the box's own outline is the first of the list
 
 		Lists lists;
@@ -5336,6 +5620,16 @@ class Builder {
 				emit_collapsed_borders(p_id);
 			}
 			emit_first_line_decor(p_id);
+			if (img_shadow && shadow_text) {
+				// The drop-shadows of a text box: its text again in each layer's colour, moved, bottom layer first, then the text.
+				text_shadow_on = true;
+				for (const ImgShadowLayer &shadow_layer : shadow_plan) {
+					text_shadow_shift = shadow_layer.shift;
+					text_shadow_color = shadow_layer.color;
+					walk_inline(p_id);
+				}
+				text_shadow_on = false;
+			}
 			walk_inline(p_id);
 			if (own_outlines) {
 				// What is inside the box is clipped by its clips, as Blink clips it; the box's own outline is not (it is emitted below, outside).
@@ -5486,7 +5780,7 @@ class Builder {
 	}
 
 	bool cull_should_run() const {
-		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find) {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find || ctx.selection) {
 			return false;
 		}
 		const float view_w = tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x;
@@ -5744,31 +6038,7 @@ class Builder {
 		cur_chunk = nullptr;
 		cur_op_cursor = 0;
 
-		if (!prev_children.is_empty()) {
-			bool child_order_same = (ch->child_chunk_count == prev_children.size());
-			uint32_t ci = 0;
-			if (child_order_same) {
-				for (const ChunkItem &it : ch->items) {
-					if (it.kind == ChunkItem::CHILD) {
-						if (it.begin != prev_children[ci++]) {
-							child_order_same = false;
-							break;
-						}
-					}
-				}
-			}
-			if (!child_order_same) {
-				out.structure_changed = true;
-			}
-			for (BoxId cid : prev_children) {
-				if (cid < out.chunks.size() && out.chunks[cid] && !out.chunks[cid]->mounted && out.chunks[cid]->parent_chunk == 0) {
-					unmount_chunk_subtree(cid);
-					out.structure_changed = true;
-				}
-			}
-		} else if (ch->child_chunk_count > 0) {
-			out.structure_changed = true;
-		}
+		note_child_chunks(ch, 0, prev_children);
 
 		const uint64_t ver = out.next_chunk_version++;
 		ch->version = ver;
@@ -5948,6 +6218,101 @@ class Builder {
 		}
 	}
 
+	// An element whose transform alone changed (Node::paint_moved_only) and whose chunk is a leaf box in one plain layer: the new matrix goes into
+	// op 0 and nothing else of the chunk is recorded again (task 577). The box is built as it was, so every op but that one is what a new record
+	// would give, with these cases left to the record: ops that read the layer's matrix (text, an svg or a gradient raster, a filter, a path clip),
+	// the visible rectangle (tiles of a shader image, content-visibility: auto, culling), a 3D context, and a layer that comes or goes.
+	// Returns false, with nothing changed, when it does not hold.
+	bool moved_chunk_patchable(BoxId p_id, Transform2D &r_xform) const {
+		if (p_id == INVALID_BOX || p_id == 0 || p_id == root_box || p_id >= out.chunks.size() || p_id >= tree.boxes.size()) {
+			return false;
+		}
+		const DisplayChunk *ch = out.chunks[p_id];
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		if (!ch || !st || !ch->mounted || ch->box != p_id || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.first_child != INVALID_BOX || b.position_hidden) {
+			return false;
+		}
+		if (ch->child_chunk_count != 0 || ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
+			return false;
+		}
+		if (st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->opacity != 1.0f || !st->backdrop_filter.is_empty() || !st->has_transform()) {
+			return false;
+		}
+		if (ch->ops.size() < 2 || ch->ops[0].type != PAINT_PUSH_LAYER || ch->ops[ch->ops.size() - 1].type != PAINT_POP_LAYER) {
+			return false;
+		}
+		int layers = 0;
+		bool silhouettes = false;
+		for (uint32_t i = 0; i < ch->ops.size(); i++) {
+			const PaintOp &op = ch->ops[i];
+			switch (op.type) {
+				case PAINT_PUSH_LAYER:
+					layers++;
+					break;
+				case PAINT_IMAGE:
+					silhouettes = silhouettes || op.silhouette;
+					break;
+				case PAINT_POP_LAYER:
+				case PAINT_POP_CLIP:
+				case PAINT_BOX:
+					break;
+				case PAINT_PUSH_CLIP:
+					if (op.force_mask || op.polygon_index >= 0) {
+						return false;
+					}
+					break;
+				default:
+					return false;
+			}
+			if (op.filter_index >= 0 || op.mask_index >= 0 || op.viewport_index >= 0) {
+				return false;
+			}
+		}
+		const PaintOp &push = ch->ops[0];
+		if (layers != 1 || push.opacity != 1.0f || push.group_opacity || push.resource_index >= 0) {
+			return false;
+		}
+		if (transform_is_participant(tree, p_id) || transform_is_context_root(tree, p_id) || parent_has_perspective(p_id)) {
+			return false;
+		}
+		bool has_xf = false;
+		const Matrix4 xf = transform_box_matrix(tree, p_id, &has_xf);
+		if (!has_xf || (st->backface_hidden && transform_plane_is_backface(xf)) || !xf.is_affine_2d()) {
+			return false;
+		}
+		const Transform2D xf2d = xf.to_transform_2d();
+		if (xf2d == Transform2D()) {
+			return false; // the layer goes
+		}
+		if (!st->filter.is_empty()) {
+			// A `filter` that came out as no layer of its own is a chain of drop-shadows of an <img>, drawn as shifted silhouettes of its picture
+			// (plan_img_shadows(), task 548). That plan holds only under a pure translation, so the new matrix must be one as well; any other
+			// filter in a layer is not in this chunk (an op with a filter, mask, viewport or material is refused above).
+			const Transform2D t = ch->env.layer_transform * xf2d;
+			if (!silhouettes || !Math::is_equal_approx(t.columns[0].x, 1.0f, 0.0001f) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, 1.0f, 0.0001f)) {
+				return false;
+			}
+		}
+		if (raster_factor_of(ch->env.layer_transform * push.transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
+			return false; // what is drawn at the scale of its layers is drawn at another
+		}
+		for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				return false;
+			}
+			if (out.chunks[a]->sensitive_to_desc_geometry) {
+				return false;
+			}
+			if (a == 0) {
+				break;
+			}
+			a = out.chunks[a]->parent_chunk;
+		}
+		r_xform = xf2d;
+		return true;
+	}
+
 	bool try_incremental_build() {
 		if (!out.chunks_valid || out.chunks.is_empty() || !out.chunks[0]) {
 			return false;
@@ -5958,7 +6323,7 @@ class Builder {
 		if (tree.damage.full || pc->epoch != cache_epoch) {
 			return false;
 		}
-		if (ctx.find || ctx.text_fx || (ctx.font_size_animating && !ctx.font_size_animating->is_empty())) {
+		if (ctx.find || ctx.selection || ctx.text_fx || (ctx.font_size_animating && !ctx.font_size_animating->is_empty())) {
 			return false;
 		}
 		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer()) {
@@ -6119,6 +6484,9 @@ class Builder {
 			}
 		};
 
+		// A node whose transform alone changed (Dom::mark_paint_moved()) may need no record of its chunk at all (moved_chunk_patchable()).
+		const bool allow_moved_patch = !want_cull && !pc->test_ignore_dirty;
+		LocalVector<BoxId> moved_candidates;
 		if (!pc->test_ignore_dirty) {
 			static const StringName svg_tag = StringName("svg");
 			static const StringName select_tag = StringName("select");
@@ -6132,6 +6500,10 @@ class Builder {
 					continue;
 				}
 				const BoxId primary = box_of(nid);
+				if (allow_moved_patch && n.paint_moved_only && primary != INVALID_BOX && primary != root_box && box(primary).parent != root_box && box(primary).first_child == INVALID_BOX && !out.extra_node_chunks.getptr(nid)) {
+					moved_candidates.push_back(primary); // decided below, once everything that marks a chunk has
+					continue;
+				}
 				if (primary != INVALID_BOX) {
 					mark_paint_box(primary);
 					for (BoxId c = box(primary).first_child; c != INVALID_BOX && box(c).node == nid; c = box(c).next_sibling) {
@@ -6190,6 +6562,20 @@ class Builder {
 						}
 					}
 				}
+			}
+		}
+
+		struct MovedPatch {
+			BoxId box;
+			Transform2D xform;
+		};
+		LocalVector<MovedPatch> moved_patches;
+		for (BoxId cb : moved_candidates) {
+			Transform2D xf;
+			if (!dirty_self.has(cb) && !dirty_subtree.has(cb) && moved_chunk_patchable(cb, xf)) {
+				moved_patches.push_back({ cb, xf });
+			} else {
+				mark_paint_box(cb);
 			}
 		}
 
@@ -6312,7 +6698,8 @@ class Builder {
 			for (BoxId c : dirty_subtree) {
 				sub_list.push_back(c);
 			}
-			for (BoxId c : sub_list) {
+			for (uint32_t si = 0; si < sub_list.size(); si++) { // (grows as it goes)
+				const BoxId c = sub_list[si];
 				if (c >= out.chunks.size() || !out.chunks[c]) {
 					continue;
 				}
@@ -6329,6 +6716,29 @@ class Builder {
 						const BoxId esc = enclosing_sc_or_clip_chunk(c);
 						if (esc != INVALID_BOX) {
 							dirty_self.insert(esc);
+						}
+						// What is inside this box and painted by a chunk above it moved with it, and is not reached from its chunk.
+						LocalVector<BoxId> st;
+						st.push_back(c);
+						while (!st.is_empty()) {
+							const BoxId id = st[st.size() - 1];
+							st.resize(st.size() - 1);
+							if (id != c && id < out.chunks.size() && out.chunks[id] && out.chunks[id]->mounted) {
+								BoxId a = out.chunks[id]->parent_chunk;
+								while (a != INVALID_BOX && a != c) {
+									a = box(a).parent;
+								}
+								if (a != c) {
+									if (!dirty_subtree.has(id)) {
+										dirty_subtree.insert(id);
+										sub_list.push_back(id);
+									}
+									continue;
+								}
+							}
+							for (BoxId k = box(id).first_child; k != INVALID_BOX; k = box(k).next_sibling) {
+								st.push_back(k);
+							}
 						}
 					}
 				}
@@ -6411,11 +6821,28 @@ class Builder {
 		incremental_abort = false;
 		out.structure_changed = false;
 		out.changed_chunks.clear();
+		out.swapped_chunks.clear();
+		created_chunks.clear();
 		propagated_bg_box = out.prev_propagated_bg_box;
 		stats_chunks_rebuilt = 0;
+		stats_chunks_patched = 0;
 		stats_chunks_kept = 0;
 		stats_ops_rebuilt = 0;
 		stats_copied_ops = 0;
+
+		for (const MovedPatch &mp : moved_patches) {
+			DisplayChunk *ch = out.chunks[mp.box];
+			if (dirty_self.has(mp.box) || dirty_subtree.has(mp.box) || ch->ops[0].transform == mp.xform) {
+				continue; // a record below does it, or it did not move
+			}
+			ch->ops[0].transform = mp.xform;
+			const uint64_t ver = out.next_chunk_version++;
+			ch->version = ver;
+			ch->subtree_version = ver;
+			out.changed_chunks.push_back(mp.box);
+			bubble_ops_and_version(ch->parent_chunk, 0, ver);
+			stats_chunks_patched++;
+		}
 
 		LocalVector<WorkItem> work;
 		collect_sorted(work);
@@ -6452,6 +6879,7 @@ class Builder {
 		if (incremental_abort) {
 			return false;
 		}
+		check_created_chunks();
 		if (UpdateBudget::exceeded()) {
 			out.clear();
 			pc->invalidate();
@@ -6472,6 +6900,7 @@ class Builder {
 		pc->prev_pointer = ctx.pointer;
 		pc->chunks_total = out.chunks_total;
 		pc->chunks_rebuilt = stats_chunks_rebuilt;
+		pc->chunks_patched = stats_chunks_patched;
 		pc->chunks_kept = out.chunks_total > stats_chunks_rebuilt ? out.chunks_total - stats_chunks_rebuilt : 0;
 		pc->ops_rebuilt = stats_ops_rebuilt;
 		pc->recorded = out.chunks_total;
@@ -6525,6 +6954,8 @@ class Builder {
 		}
 		out.structure_changed = true;
 		out.changed_chunks.clear();
+		out.swapped_chunks.clear();
+		created_chunks.clear();
 		out.prev_root_box = root_box;
 		out.prev_cull_on = cull_on;
 		out.prev_had_blend = (ctx.styles && ctx.styles->may_have_blend) || !isolate_needed.is_empty();
@@ -6556,6 +6987,7 @@ class Builder {
 			pc->prev_pointer = ctx.pointer;
 			pc->chunks_total = out.chunks_total;
 			pc->chunks_rebuilt = stats_chunks_rebuilt;
+			pc->chunks_patched = 0;
 			pc->chunks_kept = 0;
 			pc->ops_rebuilt = out.total_ops;
 			pc->recorded = out.chunks_total;
@@ -6621,6 +7053,7 @@ DisplayList &DisplayList::operator=(const DisplayList &p_other) {
 	chunks_valid = p_other.chunks_valid;
 	structure_changed = p_other.structure_changed;
 	changed_chunks = p_other.changed_chunks;
+	swapped_chunks = p_other.swapped_chunks;
 	next_chunk_version = p_other.next_chunk_version;
 	build_serial = p_other.build_serial;
 	total_ops = p_other.total_ops;
@@ -6673,6 +7106,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	chunks_valid = p_other.chunks_valid;
 	structure_changed = p_other.structure_changed;
 	changed_chunks = std::move(p_other.changed_chunks);
+	swapped_chunks = std::move(p_other.swapped_chunks);
 	next_chunk_version = p_other.next_chunk_version;
 	build_serial = p_other.build_serial;
 	total_ops = p_other.total_ops;

@@ -177,6 +177,8 @@ public:
 	static bool check_type_compatibility(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source, bool p_allow_implicit_conversion = false, const GDScriptParser::Node *p_source_node = nullptr);
 	static GDScriptParser::DataType type_from_metatype(const GDScriptParser::DataType &p_meta_type);
 	static bool class_exists(const StringName &p_class);
+	// What a name in a script means: the engine's class, unless the project's own global class or autoload of that name hides it.
+	static bool native_class_visible(const StringName &p_class);
 
 	GDScriptAnalyzer(GDScriptParser *p_parser);
 };

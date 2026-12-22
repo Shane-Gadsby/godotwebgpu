@@ -5329,6 +5329,16 @@ void DisplayServerX11::process_events() {
 				if (ime_window_event || (event.xfocus.detail == NotifyInferior)) {
 					break;
 				}
+				if (event.xfocus.detail == NotifyPointer) {
+					// With no window manager the window under the pointer has the keyboard until a click gives it the focus for real (see
+					// ButtonPress). X sends that as this FocusOut and a FocusIn: nothing is lost, and the press in progress must not be dropped.
+					::Window focus_window = None;
+					int focus_revert = 0;
+					XGetInputFocus(x11_display, &focus_window, &focus_revert);
+					if (focus_window == wd.x11_window) {
+						break;
+					}
+				}
 				if (wd.ime_active) {
 					MutexLock mutex_lock(events_mutex);
 					XUnsetICFocus(wd.xic);

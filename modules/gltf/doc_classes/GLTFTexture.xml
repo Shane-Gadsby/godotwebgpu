@@ -4,6 +4,7 @@
 		GLTFTexture represents a texture in a glTF file.
 	</brief_description>
 	<description>
+		Combines an image with a sampler, as described by an item of the [code]"textures"[/code] array in a glTF file. See [method GLTFState.get_textures].
 	</description>
 	<tutorials>
 		<link title="Runtime file loading and saving">$DOCS_URL/tutorials/io/runtime_file_loading_and_saving.html</link>

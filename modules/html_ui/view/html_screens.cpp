@@ -242,6 +242,7 @@ HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_opt
 void HtmlScreenStack::_begin_leave(Screen p_screen, const Variant &p_result) {
 	_fire(p_screen.view, "screen-leave");
 	p_screen.view->set_inert(true);
+	p_screen.view->set_mouse_filter(MOUSE_FILTER_IGNORE); // it is on top until its transition ends, and must not eat the clicks meant for what is under it
 	_set_state(p_screen, STATE_LEAVING);
 	p_screen.view->update_now();
 	p_screen.frames = 0;
@@ -428,14 +429,29 @@ bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_
 }
 
 void HtmlScreenStack::input(const Ref<InputEvent> &p_event) {
-	if (screens.is_empty() || p_event.is_null() || !is_visible_in_tree()) {
+	if (p_event.is_null()) {
+		return;
+	}
+	InputMap *map = InputMap::get_singleton();
+	const bool relevant = p_event->is_class("InputEventKey") || p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion") || p_event->is_class("InputEventMouseButton") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventAction");
+	if (screens.is_empty() || !is_visible_in_tree()) {
+		// Nothing to route to, but a key that closed the last screen is released now: remember that, or the action stays "held" and the next
+		// real press is taken for a repeat and lost.
+		if (map && relevant && !actions_down.is_empty()) {
+			Vector<StringName> held;
+			HtmlInputDevice::actions_for_event(p_event, held);
+			for (const StringName &name : held) {
+				const bool down = p_event->is_action(name) ? p_event->is_action_pressed(name, true) : p_event->is_pressed();
+				if (!down && actions_down.has(name)) {
+					actions_down[name] = false;
+				}
+			}
+		}
 		return;
 	}
 	for (const Screen &s : screens) {
 		s.view->note_input_event(p_event);
 	}
-	InputMap *map = InputMap::get_singleton();
-	const bool relevant = p_event->is_class("InputEventKey") || p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion") || p_event->is_class("InputEventMouseButton") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventAction");
 	if (!map || !relevant) {
 		return;
 	}

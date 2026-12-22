@@ -317,7 +317,65 @@ const uint16_t *css_property_apply_order(int &r_count) {
 	return table.order;
 }
 
+TextDecoration css_own_decoration(const ComputedStyle &p_style) {
+	TextDecoration d;
+	d.line = p_style.text_decoration_line;
+	d.color = p_style.text_decoration_color;
+	d.thickness = p_style.text_decoration_thickness;
+	d.underline_offset = p_style.text_underline_offset;
+	d.underline_position = p_style.text_underline_position;
+	d.font_size = p_style.font_size;
+	return d;
+}
+
+void css_settle_decorations(ComputedStyle &s, bool p_marker) {
+	if (s.decorations_above.is_null()) {
+		return;
+	}
+	switch (s.display) {
+		case DISPLAY_INLINE_BLOCK:
+		case DISPLAY_INLINE_FLEX:
+		case DISPLAY_INLINE_GRID:
+		case DISPLAY_INLINE_TABLE:
+			p_marker = true;
+			break;
+		default:
+			break;
+	}
+	if (p_marker || s.float_side != 0 || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED) {
+		s.decorations_above.unref(); // list markers, atomic inlines and what is out of flow are not decorated
+		return;
+	}
+	if (s.display == DISPLAY_INLINE || s.display == DISPLAY_CONTENTS || s.display == DISPLAY_RUBY || s.display == DISPLAY_RUBY_BASE) {
+		return; // on the line of the box that decorates it
+	}
+	// A block draws the line at its own size.
+	bool same = true;
+	for (const TextDecoration &d : s.decorations_above->items) {
+		same = same && d.font_size == s.font_size;
+	}
+	if (!same) {
+		Ref<TextDecorationList> own;
+		own.instantiate();
+		own->items = s.decorations_above->items;
+		for (TextDecoration &d : own->items) {
+			d.font_size = s.font_size;
+		}
+		s.decorations_above = own;
+	}
+}
+
 void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
+	s.decorations_above = p.decorations_above;
+	if (p.text_decoration_line != 0) {
+		Ref<TextDecorationList> all;
+		all.instantiate();
+		if (p.decorations_above.is_valid()) {
+			all->items = p.decorations_above->items;
+		}
+		all->items.push_back(css_own_decoration(p));
+		s.decorations_above = all;
+	}
 	s.color = p.color;
 	s.font_family = p.font_family;
 	s.font_size = p.font_size;
@@ -986,7 +1044,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 	auto trans = [&](auto setter) {
 		if (to.transitions.is_empty()) {
 			to.transitions.resize(1);
-			to.transitions.write[0].property = StringName("all");
+			to.transitions.write[0].property = SNAME("all");
 		}
 		TransitionDef def;
 		for (int i = 0; i < to.transitions.size(); i++) {
@@ -1495,7 +1553,7 @@ void ensure_layers(ComputedStyle &s) {
 void ensure_transitions(ComputedStyle &s) {
 	if (s.transitions.is_empty()) {
 		s.transitions.resize(1);
-		s.transitions.write[0].property = StringName("all");
+		s.transitions.write[0].property = SNAME("all");
 	}
 }
 void ensure_animations(ComputedStyle &s) {
@@ -1930,64 +1988,14 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 
 namespace {
 
-bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
-	p = css_logical_to_physical(p, ctx.rtl, ctx.wm);
-	ComputedStyle &s = *ctx.style;
-	TokenReader r(p_tokens, p_count);
+// The property switch is cut into runs of properties, one function each, because V8 compiles a WebAssembly function on its first call: as one
+// 93 KB function it cost 3.5 ms at the first style update of a page, as groups only the ones whose properties the page sets are compiled (task 521).
+// A group returns 1 (applied), 0 (the value is not valid for it) or -1 (not one of its properties). The dispatcher below names each group's
+// properties; a property it leaves out is still found by css_apply_longhand_search(), only slower and with every group compiled, so a new
+// `case` goes into any group function and its label into the dispatcher in the impl.
+
+_NO_INLINE_ int css_apply_longhand_group0(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 	int v = 0;
-
-	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
-		const int handled = css_apply_masking_longhand(p, r, ctx, s);
-		if (handled >= 0) {
-			return handled == 1;
-		}
-	}
-	if (p >= CSS_PROP_OFFSET_PATH && p <= CSS_PROP_OFFSET_POSITION) {
-		const int handled = css_apply_motion_longhand(p, r, ctx, s);
-		if (handled >= 0) {
-			return handled == 1;
-		}
-	}
-	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
-		return css_parse_length_percentage(r, ctx, s.inset[p - CSS_PROP_TOP], LP_AUTO) && r.at_end();
-	}
-	if (p >= CSS_PROP_MARGIN_TOP && p <= CSS_PROP_MARGIN_LEFT) {
-		return css_parse_length_percentage(r, ctx, s.margin[p - CSS_PROP_MARGIN_TOP], LP_AUTO) && r.at_end();
-	}
-	if (p >= CSS_PROP_PADDING_TOP && p <= CSS_PROP_PADDING_LEFT) {
-		return css_parse_length_percentage(r, ctx, s.padding[p - CSS_PROP_PADDING_TOP], LP_NON_NEGATIVE) && r.at_end();
-	}
-	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
-		return parse_border_width(r, ctx, s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH]) && r.at_end();
-	}
-	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
-		return css_parse_length(r, ctx, s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]) && r.at_end();
-	}
-	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
-		return css_parse_length_percentage(r, ctx, s.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP], LP_AUTO | LP_NON_NEGATIVE) && r.at_end();
-	}
-	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
-		if (!kw_only(r, kw_border_style, v)) {
-			return false;
-		}
-		s.border_style[p - CSS_PROP_BORDER_TOP_STYLE] = (BorderStyle)v;
-		return true;
-	}
-	if (p >= CSS_PROP_BORDER_TOP_COLOR && p <= CSS_PROP_BORDER_LEFT_COLOR) {
-		return css_parse_color(r, ctx, s.border_color[p - CSS_PROP_BORDER_TOP_COLOR]) && r.at_end();
-	}
-	if (p >= CSS_PROP_BORDER_TOP_LEFT_RADIUS && p <= CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS) {
-		BorderRadius &br = s.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS];
-		if (!css_parse_length_percentage(r, ctx, br.horizontal, LP_NON_NEGATIVE)) {
-			return false;
-		}
-		br.vertical = br.horizontal;
-		if (!r.at_end() && !css_parse_length_percentage(r, ctx, br.vertical, LP_NON_NEGATIVE)) {
-			return false;
-		}
-		return r.at_end();
-	}
-
 	switch (p) {
 		case CSS_PROP_DISPLAY:
 			return parse_display(r, s);
@@ -2060,6 +2068,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return css_parse_color(r, ctx, s.outline_color) && r.at_end();
 		case CSS_PROP_OUTLINE_OFFSET:
 			return css_parse_length(r, ctx, s.outline_offset) && r.at_end();
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group1(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_COLUMN_COUNT: {
 			if (r.accept_ident("auto")) {
 				s.column_count = 0;
@@ -2134,6 +2150,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.break_after = (uint8_t)v;
 			return true;
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group2(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s, const CssToken *p_tokens, int p_count) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_BREAK_INSIDE:
 			if (!kw_only(r, kw_break_inside, v)) {
 				return false;
@@ -2206,6 +2230,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		}
 
 		// ---- Text and fonts ----
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group3(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_COLOR:
 			return css_parse_color(r, ctx, s.color) && r.at_end();
 		case CSS_PROP_FONT_FAMILY:
@@ -2283,6 +2315,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.font_style = (FontStyle)v;
 			return r.at_end();
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group4(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_FONT_STRETCH: {
 			static const CssKeyword kws[] = { { "ultra-condensed", 50 }, { "extra-condensed", 62 }, { "condensed", 75 }, { "semi-condensed", 87 }, { "normal", 100 }, { "semi-expanded", 112 }, { "expanded", 125 }, { "extra-expanded", 150 }, { "ultra-expanded", 200 } };
 			if (read_kw(r, kws, v)) {
@@ -2355,6 +2395,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return r.at_end();
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group5(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s, const CssToken *p_tokens, int p_count) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_TEXT_ALIGN:
 			if (r.accept_ident("-internal-center")) {
 				// What Chrome gives <th>: centred, unless the parent says how to align (a row with `align`), which is kept.
@@ -2425,6 +2473,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.text_wrap_mode = (TextWrapMode)v;
 			return true;
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group6(CssProp p, TokenReader &r, [[maybe_unused]] const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_UNICODE_BIDI:
 			if (!kw_only(r, kw_unicode_bidi, v)) {
 				return false;
@@ -2517,6 +2573,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.text_emphasis_shape = shape >= 0 ? (uint8_t)shape : (s.writing_mode == WRITING_MODE_HORIZONTAL_TB ? 1 : 5);
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group7(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_TEXT_EMPHASIS_COLOR:
 			if (r.accept_ident("currentcolor")) {
 				s.text_emphasis_color_auto = true;
@@ -2588,6 +2652,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return false;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group8(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s, const CssToken *p_tokens, int p_count) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_TAB_SIZE: {
 			double d = 0.0;
 			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 0) {
@@ -2659,6 +2731,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.table_layout_fixed = v == 1;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group9(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_BORDER_SPACING: {
 			Length h, vv;
 			if (!css_parse_length_percentage(r, ctx, h, LP_NON_NEGATIVE) || h.kind != Length::FIXED || h.has_percent()) {
@@ -2749,6 +2829,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.touch_action = (uint8_t)bits;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group10(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_USER_SELECT:
 			if (!kw_only(r, kw_user_select, v)) {
 				return false;
@@ -2833,6 +2921,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.text_underline_position = bits;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group11(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_TEXT_OVERFLOW:
 			if (!kw_only(r, kw_text_overflow, v)) {
 				return false;
@@ -2929,6 +3025,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group12(CssProp p, TokenReader &r, [[maybe_unused]] const StyleContext &ctx, ComputedStyle &s) {
+	switch (p) {
 		case CSS_PROP_BACKGROUND_REPEAT: {
 			struct Rp {
 				uint8_t x = 0, y = 0;
@@ -3010,6 +3113,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group13(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_BACKGROUND_BLEND_MODE: {
 			Vector<int> items;
 			if (!parse_list(r, items, [&](TokenReader &part, int &out) { return read_kw(part, kw_blend_mode, out); })) {
@@ -3084,6 +3195,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.translate_property = t;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group14(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	switch (p) {
 		case CSS_PROP_ROTATE: {
 			s.rotate_property = RotateProperty();
 			if (r.accept_ident("none")) {
@@ -3158,6 +3276,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.scale_property = sc;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group15(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_PERSPECTIVE: {
 			if (r.accept_ident("none")) {
 				s.perspective = 0.0f;
@@ -3238,6 +3364,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.border_image_repeat_y = (uint8_t)b;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group16(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_FORCED_COLOR_ADJUST:
 			if (!kw_only(r, kw_forced_color_adjust, v)) {
 				return false;
@@ -3320,6 +3454,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			(p == CSS_PROP_FILL_OPACITY ? s.fill_opacity : s.stroke_opacity) = (float)CLAMP(a, 0.0, 1.0);
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group17(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_STROKE_LINECAP:
 			if (!kw_only(r, kw_stroke_linecap, v)) {
 				return false;
@@ -3395,6 +3537,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.stroke_dasharray = dashes;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group18(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_IMAGE_RENDERING:
 			if (!kw_only(r, kw_image_rendering, v)) {
 				return false;
@@ -3486,6 +3636,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.quotes = pairs;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group19(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_HYPHENATE_LIMIT_CHARS: {
 			// [ auto | <integer> ]{1,3}: the shortest word, the letters kept before the hyphen, after it
 			int values[3] = { 0, 0, 0 };
@@ -3559,6 +3717,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				return r.at_end();
 			}
 			return css_parse_length_percentage(r, ctx, s.flex_basis, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE) && r.at_end();
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group20(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	switch (p) {
 		case CSS_PROP_ORDER: {
 			int i = 0;
 			if (!css_parse_integer(r, ctx, i) || !r.at_end()) {
@@ -3640,6 +3805,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.grid_auto_flow = (column ? GRID_AUTO_FLOW_COLUMN : GRID_AUTO_FLOW_ROW) | (dense ? GRID_AUTO_FLOW_DENSE : 0);
 			return got;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group21(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	switch (p) {
 		case CSS_PROP_GRID_ROW_START:
 			return css_parse_grid_line(r, ctx, s.grid_row_start) && r.at_end();
 		case CSS_PROP_GRID_ROW_END:
@@ -3658,7 +3830,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				}
 				s.transitions.clear();
 				ensure_transitions(s);
-				s.transitions.write[0].property = StringName("none");
+				s.transitions.write[0].property = SNAME("none");
 				return true;
 			}
 			if (!parse_list(r, names, [&](TokenReader &part, StringName &n) {
@@ -3726,6 +3898,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group22(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	switch (p) {
 		case CSS_PROP_TRANSITION_BEHAVIOR: {
 			Vector<bool> items;
 			if (!parse_list(r, items, [&](TokenReader &part, bool &b) {
@@ -3819,6 +3998,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group23(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_CONTENT:
 			return parse_content(r, ctx, s);
 		case CSS_PROP_COUNTER_RESET:
@@ -3897,6 +4084,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.container_anchored = anchored;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group24(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP__GODOT_EDGE_COLOR:
 			return css_parse_color(r, ctx, s.edge_color) && r.at_end();
 		case CSS_PROP_COLOR_SCHEME: {
@@ -3995,6 +4190,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return have_time;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group25(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	switch (p) {
 		case CSS_PROP__GODOT_TYPEWRITER_PAUSES: {
 			// none | [ <string> <time> ]#: after any of the characters of the string, the reveal waits that long.
 			s.typewriter_pauses.clear();
@@ -4074,6 +4276,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.sound_pitch_max = (float)MAX(a, b);
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group26(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_SCROLL_BEHAVIOR:
 			if (!kw_only(r, kw_scroll_behavior, v)) {
 				return false;
@@ -4146,6 +4356,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.scrollbar_track_color = track;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_SCROLLBAR_GUTTER: {
 			if (r.accept_ident("auto")) {
 				if (!r.at_end()) {
@@ -4225,7 +4443,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				if (!r.at_end()) {
 					return false;
 				}
-				names.push_back(StringName("all"));
+				names.push_back(SNAME("all"));
 				s.timeline_scope = names;
 				return true;
 			}
@@ -4243,6 +4461,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.timeline_scope = names;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group28(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	switch (p) {
 		case CSS_PROP_ANIMATION_TIMELINE: {
 			Vector<TimelineRef> items;
 			if (!parse_list(r, items, [&](TokenReader &part, TimelineRef &t) { return parse_timeline_ref(part, ctx, t); })) {
@@ -4322,6 +4547,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.container_names = names;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group29(CssProp p, TokenReader &r, [[maybe_unused]] const StyleContext &ctx, ComputedStyle &s) {
+	switch (p) {
 		case CSS_PROP_ANCHOR_NAME: {
 			// none | <dashed-ident>#
 			Vector<StringName> names;
@@ -4403,6 +4635,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.position_anchor_auto = false;
 			return true;
 		}
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group30(CssProp p, TokenReader &r, [[maybe_unused]] const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_POSITION_AREA: {
 			if (r.accept_ident("none")) {
 				s.position_area = PositionArea();
@@ -4475,6 +4715,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.appearance = (uint8_t)v;
 			return true;
+		default:
+			return -1;
+	}
+}
+
+_NO_INLINE_ int css_apply_longhand_group31(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
+	int v = 0;
+	switch (p) {
 		case CSS_PROP_RESIZE:
 			if (!kw_only(r, kw_resize, v)) {
 				return false;
@@ -4495,8 +4743,493 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return true;
 		}
 		default:
-			return false;
+			return -1;
 	}
+}
+
+_NO_INLINE_ int css_apply_longhand_search(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s, const CssToken *p_tokens, int p_count) {
+	int handled = -1;
+	if (handled < 0) {
+		handled = css_apply_longhand_group0(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group1(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group2(p, r, ctx, s, p_tokens, p_count);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group3(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group4(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group5(p, r, ctx, s, p_tokens, p_count);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group6(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group7(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group8(p, r, ctx, s, p_tokens, p_count);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group9(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group10(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group11(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group12(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group13(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group14(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group15(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group16(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group17(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group18(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group19(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group20(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group21(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group22(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group23(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group24(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group25(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group26(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group27(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group28(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group29(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group30(p, r, ctx, s);
+	}
+	if (handled < 0) {
+		handled = css_apply_longhand_group31(p, r, ctx, s);
+	}
+	return handled;
+}
+
+bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
+	p = css_logical_to_physical(p, ctx.rtl, ctx.wm);
+	ComputedStyle &s = *ctx.style;
+	TokenReader r(p_tokens, p_count);
+	int v = 0;
+
+	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
+		const int handled = css_apply_masking_longhand(p, r, ctx, s);
+		if (handled >= 0) {
+			return handled == 1;
+		}
+	}
+	if (p >= CSS_PROP_OFFSET_PATH && p <= CSS_PROP_OFFSET_POSITION) {
+		const int handled = css_apply_motion_longhand(p, r, ctx, s);
+		if (handled >= 0) {
+			return handled == 1;
+		}
+	}
+	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
+		return css_parse_length_percentage(r, ctx, s.inset[p - CSS_PROP_TOP], LP_AUTO) && r.at_end();
+	}
+	if (p >= CSS_PROP_MARGIN_TOP && p <= CSS_PROP_MARGIN_LEFT) {
+		return css_parse_length_percentage(r, ctx, s.margin[p - CSS_PROP_MARGIN_TOP], LP_AUTO) && r.at_end();
+	}
+	if (p >= CSS_PROP_PADDING_TOP && p <= CSS_PROP_PADDING_LEFT) {
+		return css_parse_length_percentage(r, ctx, s.padding[p - CSS_PROP_PADDING_TOP], LP_NON_NEGATIVE) && r.at_end();
+	}
+	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
+		return parse_border_width(r, ctx, s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH]) && r.at_end();
+	}
+	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
+		return css_parse_length(r, ctx, s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]) && r.at_end();
+	}
+	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
+		return css_parse_length_percentage(r, ctx, s.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP], LP_AUTO | LP_NON_NEGATIVE) && r.at_end();
+	}
+	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
+		if (!kw_only(r, kw_border_style, v)) {
+			return false;
+		}
+		s.border_style[p - CSS_PROP_BORDER_TOP_STYLE] = (BorderStyle)v;
+		return true;
+	}
+	if (p >= CSS_PROP_BORDER_TOP_COLOR && p <= CSS_PROP_BORDER_LEFT_COLOR) {
+		return css_parse_color(r, ctx, s.border_color[p - CSS_PROP_BORDER_TOP_COLOR]) && r.at_end();
+	}
+	if (p >= CSS_PROP_BORDER_TOP_LEFT_RADIUS && p <= CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS) {
+		BorderRadius &br = s.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS];
+		if (!css_parse_length_percentage(r, ctx, br.horizontal, LP_NON_NEGATIVE)) {
+			return false;
+		}
+		br.vertical = br.horizontal;
+		if (!r.at_end() && !css_parse_length_percentage(r, ctx, br.vertical, LP_NON_NEGATIVE)) {
+			return false;
+		}
+		return r.at_end();
+	}
+
+	int handled;
+	switch (p) {
+		case CSS_PROP_DISPLAY:
+		case CSS_PROP_POSITION:
+		case CSS_PROP_BOX_SIZING:
+		case CSS_PROP_WIDTH:
+		case CSS_PROP_HEIGHT:
+		case CSS_PROP_MIN_WIDTH:
+		case CSS_PROP_MIN_HEIGHT:
+		case CSS_PROP_MAX_WIDTH:
+		case CSS_PROP_MAX_HEIGHT:
+		case CSS_PROP_ASPECT_RATIO:
+		case CSS_PROP_OUTLINE_WIDTH:
+		case CSS_PROP_OUTLINE_STYLE:
+		case CSS_PROP_OUTLINE_COLOR:
+		case CSS_PROP_OUTLINE_OFFSET:
+			handled = css_apply_longhand_group0(p, r, ctx, s);
+			break;
+		case CSS_PROP_COLUMN_COUNT:
+		case CSS_PROP_COLUMN_WIDTH:
+		case CSS_PROP_GRID_LANES_DIRECTION:
+		case CSS_PROP_FLOW_TOLERANCE:
+		case CSS_PROP_COLUMN_HEIGHT:
+		case CSS_PROP_COLUMN_WRAP:
+		case CSS_PROP_COLUMN_RULE_BREAK:
+		case CSS_PROP_COLUMN_FILL:
+		case CSS_PROP_COLUMN_SPAN:
+		case CSS_PROP_COLUMN_RULE_WIDTH:
+		case CSS_PROP_COLUMN_RULE_STYLE:
+		case CSS_PROP_COLUMN_RULE_COLOR:
+		case CSS_PROP_BREAK_BEFORE:
+		case CSS_PROP_BREAK_AFTER:
+			handled = css_apply_longhand_group1(p, r, ctx, s);
+			break;
+		case CSS_PROP_BREAK_INSIDE:
+		case CSS_PROP_ORPHANS:
+		case CSS_PROP_WIDOWS:
+		case CSS_PROP_OVERFLOW_X:
+		case CSS_PROP_OVERFLOW_Y:
+		case CSS_PROP_Z_INDEX:
+		case CSS_PROP_VISIBILITY:
+		case CSS_PROP_OPACITY:
+		case CSS_PROP_FLOAT:
+		case CSS_PROP_CLEAR:
+			handled = css_apply_longhand_group2(p, r, ctx, s, p_tokens, p_count);
+			break;
+		case CSS_PROP_COLOR:
+		case CSS_PROP_FONT_FAMILY:
+		case CSS_PROP_FONT_SIZE:
+		case CSS_PROP_FONT_WEIGHT:
+		case CSS_PROP_FONT_STYLE:
+			handled = css_apply_longhand_group3(p, r, ctx, s);
+			break;
+		case CSS_PROP_FONT_STRETCH:
+		case CSS_PROP_LINE_HEIGHT:
+		case CSS_PROP_LETTER_SPACING:
+		case CSS_PROP_WORD_SPACING:
+		case CSS_PROP_TEXT_INDENT:
+			handled = css_apply_longhand_group4(p, r, ctx, s);
+			break;
+		case CSS_PROP_TEXT_ALIGN:
+		case CSS_PROP_TEXT_ALIGN_LAST:
+		case CSS_PROP_TEXT_TRANSFORM:
+		case CSS_PROP_WHITE_SPACE_COLLAPSE:
+		case CSS_PROP_TEXT_WRAP_MODE:
+			handled = css_apply_longhand_group5(p, r, ctx, s, p_tokens, p_count);
+			break;
+		case CSS_PROP_UNICODE_BIDI:
+		case CSS_PROP_WORD_BREAK:
+		case CSS_PROP_LINE_BREAK:
+		case CSS_PROP_OVERFLOW_WRAP:
+		case CSS_PROP_DIRECTION:
+		case CSS_PROP_WRITING_MODE:
+		case CSS_PROP_TEXT_ORIENTATION:
+		case CSS_PROP_RUBY_POSITION:
+		case CSS_PROP_TEXT_EMPHASIS_STYLE:
+			handled = css_apply_longhand_group6(p, r, ctx, s);
+			break;
+		case CSS_PROP_TEXT_EMPHASIS_COLOR:
+		case CSS_PROP_TEXT_EMPHASIS_POSITION:
+		case CSS_PROP_RUBY_ALIGN:
+		case CSS_PROP_RUBY_OVERHANG:
+		case CSS_PROP_TEXT_COMBINE_UPRIGHT:
+			handled = css_apply_longhand_group7(p, r, ctx, s);
+			break;
+		case CSS_PROP_TAB_SIZE:
+		case CSS_PROP_FONT_FEATURE_SETTINGS:
+		case CSS_PROP_FONT_KERNING:
+		case CSS_PROP_LIST_STYLE_TYPE:
+		case CSS_PROP_LIST_STYLE_POSITION:
+		case CSS_PROP_LIST_STYLE_IMAGE:
+		case CSS_PROP_BORDER_COLLAPSE:
+		case CSS_PROP_CAPTION_SIDE:
+		case CSS_PROP_TABLE_LAYOUT:
+			handled = css_apply_longhand_group8(p, r, ctx, s, p_tokens, p_count);
+			break;
+		case CSS_PROP_BORDER_SPACING:
+		case CSS_PROP_CURSOR:
+		case CSS_PROP_POINTER_EVENTS:
+		case CSS_PROP_TOUCH_ACTION:
+			handled = css_apply_longhand_group9(p, r, ctx, s);
+			break;
+		case CSS_PROP_USER_SELECT:
+		case CSS_PROP__GODOT_TEXT_RENDERING:
+		case CSS_PROP_TEXT_SHADOW:
+		case CSS_PROP_TEXT_DECORATION_LINE:
+		case CSS_PROP_TEXT_DECORATION_COLOR:
+		case CSS_PROP_TEXT_DECORATION_STYLE:
+		case CSS_PROP_TEXT_DECORATION_THICKNESS:
+		case CSS_PROP_TEXT_UNDERLINE_OFFSET:
+		case CSS_PROP_TEXT_UNDERLINE_POSITION:
+			handled = css_apply_longhand_group10(p, r, ctx, s);
+			break;
+		case CSS_PROP_TEXT_OVERFLOW:
+		case CSS_PROP_VERTICAL_ALIGN:
+		case CSS_PROP_BACKGROUND_COLOR:
+		case CSS_PROP_BACKGROUND_IMAGE:
+		case CSS_PROP_BACKGROUND_POSITION_X:
+		case CSS_PROP_BACKGROUND_POSITION_Y:
+		case CSS_PROP_BACKGROUND_SIZE:
+			handled = css_apply_longhand_group11(p, r, ctx, s);
+			break;
+		case CSS_PROP_BACKGROUND_REPEAT:
+		case CSS_PROP_BACKGROUND_ORIGIN:
+		case CSS_PROP_BACKGROUND_CLIP:
+		case CSS_PROP_BACKGROUND_ATTACHMENT:
+			handled = css_apply_longhand_group12(p, r, ctx, s);
+			break;
+		case CSS_PROP_BACKGROUND_BLEND_MODE:
+		case CSS_PROP_BOX_SHADOW:
+		case CSS_PROP_TRANSFORM:
+		case CSS_PROP_FILTER:
+		case CSS_PROP_BACKDROP_FILTER:
+		case CSS_PROP_MIX_BLEND_MODE:
+		case CSS_PROP_ISOLATION:
+		case CSS_PROP_TRANSFORM_ORIGIN:
+		case CSS_PROP_TRANSLATE:
+			handled = css_apply_longhand_group13(p, r, ctx, s);
+			break;
+		case CSS_PROP_ROTATE:
+		case CSS_PROP_SCALE:
+			handled = css_apply_longhand_group14(p, r, ctx, s);
+			break;
+		case CSS_PROP_PERSPECTIVE:
+		case CSS_PROP_PERSPECTIVE_ORIGIN:
+		case CSS_PROP_TRANSFORM_STYLE:
+		case CSS_PROP_BACKFACE_VISIBILITY:
+		case CSS_PROP_OBJECT_FIT:
+		case CSS_PROP_OBJECT_POSITION:
+		case CSS_PROP_BORDER_IMAGE_SOURCE:
+		case CSS_PROP_BORDER_IMAGE_SLICE:
+		case CSS_PROP_BORDER_IMAGE_WIDTH:
+		case CSS_PROP_BORDER_IMAGE_OUTSET:
+		case CSS_PROP_BORDER_IMAGE_REPEAT:
+			handled = css_apply_longhand_group15(p, r, ctx, s);
+			break;
+		case CSS_PROP_FORCED_COLOR_ADJUST:
+		case CSS_PROP_FILL:
+		case CSS_PROP_STROKE:
+		case CSS_PROP_STROKE_WIDTH:
+		case CSS_PROP_FILL_OPACITY:
+		case CSS_PROP_STROKE_OPACITY:
+			handled = css_apply_longhand_group16(p, r, ctx, s);
+			break;
+		case CSS_PROP_STROKE_LINECAP:
+		case CSS_PROP_STROKE_LINEJOIN:
+		case CSS_PROP_FILL_RULE:
+		case CSS_PROP_CLIP_RULE:
+		case CSS_PROP_STROKE_MITERLIMIT:
+		case CSS_PROP_STROKE_DASHOFFSET:
+		case CSS_PROP_STROKE_DASHARRAY:
+			handled = css_apply_longhand_group17(p, r, ctx, s);
+			break;
+		case CSS_PROP_IMAGE_RENDERING:
+		case CSS_PROP__GODOT_STYLEBOX:
+		case CSS_PROP__GODOT_MATERIAL:
+		case CSS_PROP__GODOT_SHADER_PARAMS:
+		case CSS_PROP__GODOT_MATERIAL_MARGIN:
+		case CSS_PROP_FONT_VARIATION_SETTINGS:
+		case CSS_PROP_FONT_VARIANT_CAPS:
+		case CSS_PROP_FONT_VARIANT_POSITION:
+		case CSS_PROP_FONT_VARIANT_LIGATURES:
+		case CSS_PROP_FONT_VARIANT_NUMERIC:
+		case CSS_PROP_FONT_VARIANT_EAST_ASIAN:
+		case CSS_PROP_TEXT_WRAP_STYLE:
+		case CSS_PROP_BOX_DECORATION_BREAK:
+		case CSS_PROP_HYPHENS:
+		case CSS_PROP_HYPHENATE_CHARACTER:
+		case CSS_PROP_QUOTES:
+			handled = css_apply_longhand_group18(p, r, ctx, s);
+			break;
+		case CSS_PROP_HYPHENATE_LIMIT_CHARS:
+		case CSS_PROP__WEBKIT_LINE_CLAMP:
+		case CSS_PROP__WEBKIT_BOX_ORIENT:
+		case CSS_PROP_FLEX_DIRECTION:
+		case CSS_PROP_FLEX_WRAP:
+		case CSS_PROP_FLEX_GROW:
+		case CSS_PROP_FLEX_SHRINK:
+		case CSS_PROP_FLEX_BASIS:
+			handled = css_apply_longhand_group19(p, r, ctx, s);
+			break;
+		case CSS_PROP_ORDER:
+		case CSS_PROP_JUSTIFY_CONTENT:
+		case CSS_PROP_ALIGN_CONTENT:
+		case CSS_PROP_ALIGN_ITEMS:
+		case CSS_PROP_ALIGN_SELF:
+		case CSS_PROP_JUSTIFY_ITEMS:
+		case CSS_PROP_JUSTIFY_SELF:
+		case CSS_PROP_ROW_GAP:
+		case CSS_PROP_COLUMN_GAP:
+		case CSS_PROP_GRID_TEMPLATE_COLUMNS:
+		case CSS_PROP_GRID_TEMPLATE_ROWS:
+		case CSS_PROP_GRID_TEMPLATE_AREAS:
+		case CSS_PROP_GRID_AUTO_COLUMNS:
+		case CSS_PROP_GRID_AUTO_ROWS:
+		case CSS_PROP_GRID_AUTO_FLOW:
+			handled = css_apply_longhand_group20(p, r, ctx, s);
+			break;
+		case CSS_PROP_GRID_ROW_START:
+		case CSS_PROP_GRID_ROW_END:
+		case CSS_PROP_GRID_COLUMN_START:
+		case CSS_PROP_GRID_COLUMN_END:
+		case CSS_PROP_TRANSITION_PROPERTY:
+		case CSS_PROP_TRANSITION_DURATION:
+		case CSS_PROP_TRANSITION_DELAY:
+		case CSS_PROP_ANIMATION_DURATION:
+		case CSS_PROP_ANIMATION_DELAY:
+		case CSS_PROP_TRANSITION_TIMING_FUNCTION:
+		case CSS_PROP_ANIMATION_TIMING_FUNCTION:
+			handled = css_apply_longhand_group21(p, r, ctx, s);
+			break;
+		case CSS_PROP_TRANSITION_BEHAVIOR:
+		case CSS_PROP_ANIMATION_NAME:
+		case CSS_PROP_ANIMATION_ITERATION_COUNT:
+		case CSS_PROP_ANIMATION_DIRECTION:
+		case CSS_PROP_ANIMATION_FILL_MODE:
+		case CSS_PROP_ANIMATION_PLAY_STATE:
+			handled = css_apply_longhand_group22(p, r, ctx, s);
+			break;
+		case CSS_PROP_CONTENT:
+		case CSS_PROP_COUNTER_RESET:
+		case CSS_PROP_COUNTER_INCREMENT:
+		case CSS_PROP_COUNTER_SET:
+		case CSS_PROP_CONTENT_VISIBILITY:
+		case CSS_PROP_CONTAIN:
+		case CSS_PROP_CONTAIN_INTRINSIC_WIDTH:
+		case CSS_PROP_CONTAIN_INTRINSIC_HEIGHT:
+		case CSS_PROP_CONTAINER_TYPE:
+			handled = css_apply_longhand_group23(p, r, ctx, s);
+			break;
+		case CSS_PROP__GODOT_EDGE_COLOR:
+		case CSS_PROP_COLOR_SCHEME:
+		case CSS_PROP__GODOT_FOCUS_WRAP:
+		case CSS_PROP__GODOT_HAPTIC:
+		case CSS_PROP__GODOT_SOUND_HOVER:
+		case CSS_PROP__GODOT_SOUND_PRESS:
+		case CSS_PROP__GODOT_SOUND_FOCUS:
+		case CSS_PROP__GODOT_SOUND_OPEN:
+		case CSS_PROP__GODOT_SOUND_CLOSE:
+		case CSS_PROP__GODOT_SOUND_CHANGE:
+		case CSS_PROP__GODOT_SOUND_DRAG:
+		case CSS_PROP__GODOT_SOUND_DROP:
+		case CSS_PROP__GODOT_SOUND_ERROR:
+		case CSS_PROP__GODOT_SOUND_TYPE:
+		case CSS_PROP__GODOT_TEXT_EFFECT:
+		case CSS_PROP__GODOT_TYPEWRITER:
+			handled = css_apply_longhand_group24(p, r, ctx, s);
+			break;
+		case CSS_PROP__GODOT_TYPEWRITER_PAUSES:
+		case CSS_PROP__GODOT_TYPEWRITER_SPEED:
+		case CSS_PROP__GODOT_SOUND_VOLUME:
+		case CSS_PROP__GODOT_SOUND_PITCH:
+			handled = css_apply_longhand_group25(p, r, ctx, s);
+			break;
+		case CSS_PROP_SCROLL_BEHAVIOR:
+		case CSS_PROP_SCROLL_SNAP_TYPE:
+		case CSS_PROP_SCROLL_SNAP_ALIGN:
+		case CSS_PROP_SCROLL_SNAP_STOP:
+		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
+		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
+		case CSS_PROP_SCROLLBAR_WIDTH:
+		case CSS_PROP_SCROLLBAR_COLOR:
+			handled = css_apply_longhand_group26(p, r, ctx, s);
+			break;
+		case CSS_PROP_SCROLLBAR_GUTTER:
+		case CSS_PROP_SCROLL_TIMELINE_NAME:
+		case CSS_PROP_VIEW_TIMELINE_NAME:
+		case CSS_PROP_SCROLL_TIMELINE_AXIS:
+		case CSS_PROP_VIEW_TIMELINE_AXIS:
+		case CSS_PROP_VIEW_TIMELINE_INSET:
+		case CSS_PROP_TIMELINE_SCOPE:
+			handled = css_apply_longhand_group27(p, r, ctx, s);
+			break;
+		case CSS_PROP_ANIMATION_TIMELINE:
+		case CSS_PROP_ANIMATION_RANGE_START:
+		case CSS_PROP_ANIMATION_RANGE_END:
+		case CSS_PROP__GODOT_HOLD_DURATION:
+		case CSS_PROP__GODOT_FOCUS_GROUP:
+		case CSS_PROP_CONTAINER_NAME:
+			handled = css_apply_longhand_group28(p, r, ctx, s);
+			break;
+		case CSS_PROP_ANCHOR_NAME:
+		case CSS_PROP_ANCHOR_SCOPE:
+		case CSS_PROP_POSITION_ANCHOR:
+			handled = css_apply_longhand_group29(p, r, ctx, s);
+			break;
+		case CSS_PROP_POSITION_AREA:
+		case CSS_PROP_POSITION_TRY_FALLBACKS:
+		case CSS_PROP_POSITION_TRY_ORDER:
+		case CSS_PROP_POSITION_VISIBILITY:
+		case CSS_PROP_VIEW_TRANSITION_NAME:
+		case CSS_PROP_APPEARANCE:
+			handled = css_apply_longhand_group30(p, r, ctx, s);
+			break;
+		case CSS_PROP_RESIZE:
+		case CSS_PROP_ACCENT_COLOR:
+		case CSS_PROP_CARET_COLOR:
+			handled = css_apply_longhand_group31(p, r, ctx, s);
+			break;
+		default:
+			handled = css_apply_longhand_search(p, r, ctx, s, p_tokens, p_count);
+			break;
+	}
+	return handled == 1;
 }
 
 } // namespace
@@ -4591,7 +5324,7 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	}
 	// `transition-property: none` and `animation-name: none` entries do not exist computed.
 	for (int i = s.transitions.size() - 1; i >= 0; i--) {
-		if (s.transitions[i].property == StringName("none")) {
+		if (s.transitions[i].property == SNAME("none")) {
 			s.transitions.remove_at(i);
 		}
 	}
@@ -4630,6 +5363,20 @@ template <typename T>
 bool eq(const Vector<T> &a, const Vector<T> &b);
 bool eq(const Ref<TextFxProgram> &a, const Ref<TextFxProgram> &b) {
 	return a.is_valid() == b.is_valid() && (a.is_null() || a->source == b->source);
+}
+bool eq(const Ref<TextDecorationList> &a, const Ref<TextDecorationList> &b) {
+	if (a == b) {
+		return true;
+	}
+	if (a.is_null() || b.is_null() || a->items.size() != b->items.size()) {
+		return false;
+	}
+	for (uint32_t i = 0; i < a->items.size(); i++) {
+		if (!(a->items[i] == b->items[i])) {
+			return false;
+		}
+	}
+	return true;
 }
 bool eq(const Shadow &a, const Shadow &b) {
 	return a.color == b.color && a.offset_x == b.offset_x && a.offset_y == b.offset_y && a.blur == b.blur && a.spread == b.spread && a.inset == b.inset && a.current_color == b.current_color;
@@ -4853,10 +5600,12 @@ static bool shader_custom_properties_differ(const Ref<CustomPropertyMap> &a, con
 	return in_a != in_b;
 }
 
-uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
+uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_paint_other) {
 	uint8_t d = 0;
+	bool other = false; // a paint change that is not the transform's
 	if (shader_custom_properties_differ(a.custom_properties, b.custom_properties)) {
 		d |= STYLE_DIFF_PAINT;
+		other = true;
 	}
 #define LAYOUT(f) \
 	if (!eq(a.f, b.f)) { \
@@ -4865,6 +5614,11 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 #define PAINT(f) \
 	if (!eq(a.f, b.f)) { \
 		d |= STYLE_DIFF_PAINT; \
+		other = true; \
+	}
+#define MOVED(f) \
+	if (!eq(a.f, b.f)) { \
+		d |= STYLE_DIFF_PAINT | STYLE_DIFF_MOVED; \
 	}
 #define OTHER(f) \
 	if (!eq(a.f, b.f)) { \
@@ -4904,6 +5658,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(visibility)
 	PAINT(opacity)
 	LAYOUT(float_side)
+	LAYOUT(display_was_inline) // where the flow would have put an out-of-flow box
 	LAYOUT(clear)
 	PAINT(color)
 	LAYOUT(font_family)
@@ -4988,6 +5743,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(typewriter_pauses)
 	PAINT(typewriter_speed)
 	PAINT(text_decoration_line)
+	PAINT(decorations_above)
 	PAINT(text_decoration_color)
 	PAINT(text_decoration_style)
 	PAINT(text_decoration_thickness)
@@ -5006,26 +5762,30 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	// at paint time and by hit testing), so it stays paint-only. perspective, will-change and contain do the same job in browsers
 	// but are not properties here.
 	if (a.makes_containing_block() != b.makes_containing_block()) {
-		d |= STYLE_DIFF_LAYOUT;
+		d |= STYLE_DIFF_CONTAINING;
 	}
-	PAINT(transform)
+	MOVED(transform)
 	PAINT(filter)
 	PAINT(backdrop_filter)
 	PAINT(mix_blend_mode)
 	PAINT(isolation_isolate)
-	if (css_masking_styles_differ(a, b) || css_motion_styles_differ(a, b)) {
+	if (css_masking_styles_differ(a, b)) {
 		d |= STYLE_DIFF_PAINT;
+		other = true;
 	}
-	PAINT(transform_origin[0])
-	PAINT(transform_origin[1])
-	PAINT(transform_origin_z)
-	PAINT(translate_property)
-	PAINT(rotate_property)
-	PAINT(scale_property)
-	PAINT(perspective)
-	PAINT(perspective_origin[0])
-	PAINT(perspective_origin[1])
-	PAINT(transform_style_preserve_3d)
+	if (css_motion_styles_differ(a, b)) {
+		d |= STYLE_DIFF_PAINT | STYLE_DIFF_MOVED;
+	}
+	MOVED(transform_origin[0])
+	MOVED(transform_origin[1])
+	MOVED(transform_origin_z)
+	MOVED(translate_property)
+	MOVED(rotate_property)
+	MOVED(scale_property)
+	MOVED(perspective)
+	MOVED(perspective_origin[0])
+	MOVED(perspective_origin[1])
+	MOVED(transform_style_preserve_3d)
 	PAINT(backface_hidden)
 	PAINT(object_fit)
 	LAYOUT(content_visibility)
@@ -5156,13 +5916,290 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(timeline_scope)
 	OTHER(custom_properties)
 #undef LAYOUT
+#undef MOVED
 #undef PAINT
 #undef OTHER
+	if (r_paint_other && other) {
+		*r_paint_other = true;
+	}
 	return d;
+}
+
+// ---- Animating in place ----
+
+namespace {
+
+enum InPlaceKind : uint8_t {
+	IN_PLACE_NO,
+	IN_PLACE_COLOR,
+	IN_PLACE_LENGTH,
+	IN_PLACE_FLOAT,
+	IN_PLACE_RADIUS,
+	IN_PLACE_TRANSFORM,
+	IN_PLACE_TRANSLATE,
+	IN_PLACE_ROTATE,
+	IN_PLACE_SCALE,
+	IN_PLACE_FILTER,
+	IN_PLACE_BACKDROP_FILTER,
+	IN_PLACE_BOX_SHADOW,
+	IN_PLACE_TEXT_SHADOW,
+};
+
+struct InPlaceEntry {
+	uint8_t kind = IN_PLACE_NO;
+	uint8_t diff = 0; // What css_diff_styles() says of a change to the field.
+};
+
+// One entry per longhand, built once by asking css_diff_styles() itself what a change of each field is, so that the two cannot
+// drift apart. A field the diff does not look at (diff 0) is left out: its change is not "no change" for the animation code to guess.
+const InPlaceEntry *in_place_table() {
+	static InPlaceEntry table[CSS_PROP_LONGHAND_COUNT];
+	static bool built = false;
+	if (built) {
+		return table;
+	}
+	ComputedStyle *a = memnew(ComputedStyle);
+	ComputedStyle *b = memnew(ComputedStyle);
+	for (int i = 0; i < CSS_PROP_LONGHAND_COUNT; i++) {
+		const CssProp p = (CssProp)i;
+		InPlaceEntry &e = table[i];
+		const uint8_t anim = css_property_table[p].anim;
+		uint8_t kind = IN_PLACE_NO;
+		// The longhands css_interpolate_property() gives a branch of its own before its plain field (they write more than one field, or
+		// change a second value with it), and the font size, which other styles are computed from, stay on the whole-style path.
+		const bool special = p == CSS_PROP_LINE_HEIGHT || p == CSS_PROP_VERTICAL_ALIGN || p == CSS_PROP_TRANSFORM_ORIGIN || p == CSS_PROP_PERSPECTIVE_ORIGIN || p == CSS_PROP_PERSPECTIVE || p == CSS_PROP_OBJECT_POSITION || p == CSS_PROP_TAB_SIZE || p == CSS_PROP_ASPECT_RATIO || p == CSS_PROP_FONT_SIZE;
+		if (p == CSS_PROP_TRANSFORM) {
+			kind = IN_PLACE_TRANSFORM;
+		} else if (p == CSS_PROP_TRANSLATE) {
+			kind = IN_PLACE_TRANSLATE;
+		} else if (p == CSS_PROP_ROTATE) {
+			kind = IN_PLACE_ROTATE;
+		} else if (p == CSS_PROP_SCALE) {
+			kind = IN_PLACE_SCALE;
+		} else if (p == CSS_PROP_FILTER) {
+			kind = IN_PLACE_FILTER;
+		} else if (p == CSS_PROP_BACKDROP_FILTER) {
+			kind = IN_PLACE_BACKDROP_FILTER;
+		} else if (p == CSS_PROP_BOX_SHADOW) {
+			kind = IN_PLACE_BOX_SHADOW;
+		} else if (p == CSS_PROP_TEXT_SHADOW) {
+			kind = IN_PLACE_TEXT_SHADOW;
+		} else if (anim == CSS_ANIM_RADIUS) {
+			kind = IN_PLACE_RADIUS;
+		} else if (!special && anim == CSS_ANIM_COLOR && css_color_field(p, *a)) {
+			kind = IN_PLACE_COLOR;
+		} else if (!special && (anim == CSS_ANIM_LENGTH || anim == CSS_ANIM_NUMBER) && css_length_field(p, *a)) {
+			kind = IN_PLACE_LENGTH;
+		} else if (!special && (anim == CSS_ANIM_LENGTH || anim == CSS_ANIM_NUMBER) && css_float_field(p, *a)) {
+			kind = IN_PLACE_FLOAT;
+		}
+		if (kind == IN_PLACE_NO) {
+			continue;
+		}
+		*a = ComputedStyle();
+		*b = ComputedStyle();
+		switch (kind) {
+			case IN_PLACE_COLOR:
+				*css_color_field(p, *a) = Color(0, 0, 0, 1);
+				*css_color_field(p, *b) = Color(1, 1, 1, 1);
+				break;
+			case IN_PLACE_LENGTH:
+				*css_length_field(p, *a) = Length::make_px(1);
+				*css_length_field(p, *b) = Length::make_px(2);
+				break;
+			case IN_PLACE_FLOAT:
+				*css_float_field(p, *a) = 1.0f;
+				*css_float_field(p, *b) = 2.0f;
+				break;
+			case IN_PLACE_RADIUS:
+				a->border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS].horizontal = Length::make_px(1);
+				b->border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS].horizontal = Length::make_px(2);
+				break;
+			default:
+				// The explicit ones are all paint-only (the containing block half is the caller's): checked against the diff by the tests.
+				break;
+		}
+		if (kind >= IN_PLACE_TRANSFORM) {
+			e.diff = STYLE_DIFF_PAINT | (kind >= IN_PLACE_TRANSFORM && kind <= IN_PLACE_SCALE ? STYLE_DIFF_MOVED : 0);
+		} else {
+			e.diff = css_diff_styles(*a, *b);
+		}
+		if (e.diff != 0) {
+			e.kind = kind;
+		}
+	}
+	memdelete(a);
+	memdelete(b);
+	built = true;
+	return table;
+}
+
+} // namespace
+
+bool css_property_animates_in_place(CssProp p) {
+	return p < CSS_PROP_LONGHAND_COUNT && in_place_table()[p].kind != IN_PLACE_NO;
+}
+
+bool css_property_may_make_containing_block(CssProp p) {
+	return p == CSS_PROP_TRANSFORM || p == CSS_PROP_TRANSLATE || p == CSS_PROP_ROTATE || p == CSS_PROP_SCALE || p == CSS_PROP_FILTER || p == CSS_PROP_BACKDROP_FILTER;
+}
+
+uint8_t css_diff_animated_property(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
+	const InPlaceEntry &e = in_place_table()[p];
+	bool same = true;
+	switch (e.kind) {
+		case IN_PLACE_COLOR: {
+			ComputedStyle &ma = const_cast<ComputedStyle &>(a);
+			ComputedStyle &mb = const_cast<ComputedStyle &>(b);
+			same = eq(*css_color_field(p, ma), *css_color_field(p, mb));
+		} break;
+		case IN_PLACE_LENGTH: {
+			ComputedStyle &ma = const_cast<ComputedStyle &>(a);
+			ComputedStyle &mb = const_cast<ComputedStyle &>(b);
+			same = eq(*css_length_field(p, ma), *css_length_field(p, mb));
+		} break;
+		case IN_PLACE_FLOAT: {
+			ComputedStyle &ma = const_cast<ComputedStyle &>(a);
+			ComputedStyle &mb = const_cast<ComputedStyle &>(b);
+			same = eq(*css_float_field(p, ma), *css_float_field(p, mb));
+		} break;
+		case IN_PLACE_RADIUS:
+			same = eq(a.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS], b.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS]);
+			break;
+		case IN_PLACE_TRANSFORM:
+			same = eq(a.transform, b.transform);
+			break;
+		case IN_PLACE_TRANSLATE:
+			same = eq(a.translate_property, b.translate_property);
+			break;
+		case IN_PLACE_ROTATE:
+			same = eq(a.rotate_property, b.rotate_property);
+			break;
+		case IN_PLACE_SCALE:
+			same = eq(a.scale_property, b.scale_property);
+			break;
+		case IN_PLACE_FILTER:
+			same = eq(a.filter, b.filter);
+			break;
+		case IN_PLACE_BACKDROP_FILTER:
+			same = eq(a.backdrop_filter, b.backdrop_filter);
+			break;
+		case IN_PLACE_BOX_SHADOW:
+			same = eq(a.box_shadow, b.box_shadow);
+			break;
+		case IN_PLACE_TEXT_SHADOW:
+			same = eq(a.text_shadow, b.text_shadow);
+			break;
+		default:
+			ERR_FAIL_V_MSG(STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT, "css_diff_animated_property() on a longhand that does not animate in place.");
+	}
+	return same ? 0 : e.diff;
 }
 
 bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &a, const ComputedStyle &b) {
 	return css_serialize_property(p_prop, a) == css_serialize_property(p_prop, b);
+}
+
+// ---- One property written into a style ----
+
+bool css_is_patchable(CssProp p_prop, const CssToken *p_tokens, int p_count) {
+	if (p_count == 0) {
+		return false;
+	}
+	const bool transform = p_prop == CSS_PROP_TRANSFORM;
+	switch (p_prop) {
+		case CSS_PROP_WIDTH:
+		case CSS_PROP_HEIGHT:
+		case CSS_PROP_MIN_WIDTH:
+		case CSS_PROP_MIN_HEIGHT:
+		case CSS_PROP_MAX_WIDTH:
+		case CSS_PROP_MAX_HEIGHT:
+		case CSS_PROP_TOP:
+		case CSS_PROP_RIGHT:
+		case CSS_PROP_BOTTOM:
+		case CSS_PROP_LEFT:
+		case CSS_PROP_MARGIN_TOP:
+		case CSS_PROP_MARGIN_RIGHT:
+		case CSS_PROP_MARGIN_BOTTOM:
+		case CSS_PROP_MARGIN_LEFT:
+		case CSS_PROP_PADDING_TOP:
+		case CSS_PROP_PADDING_RIGHT:
+		case CSS_PROP_PADDING_BOTTOM:
+		case CSS_PROP_PADDING_LEFT:
+		case CSS_PROP_FLEX_GROW:
+		case CSS_PROP_OPACITY:
+			if (p_count != 1) {
+				return false;
+			}
+			break;
+		case CSS_PROP_TRANSFORM:
+			break;
+		default:
+			return false;
+	}
+	for (int i = 0; i < p_count; i++) {
+		const CssToken &t = p_tokens[i];
+		switch (t.type) {
+			case CSS_TOKEN_NUMBER:
+			case CSS_TOKEN_PERCENTAGE:
+				break;
+			case CSS_TOKEN_DIMENSION:
+				if (t.value != "px" && !(transform && t.value == "deg")) {
+					return false; // (every other unit reads the font, the view or a container)
+				}
+				break;
+			case CSS_TOKEN_FUNCTION:
+				if (!transform || !(t.value.begins_with("translate") || t.value.begins_with("scale") || t.value.begins_with("rotate") || t.value.begins_with("skew") || t.value.begins_with("matrix"))) {
+					return false;
+				}
+				break;
+			case CSS_TOKEN_WHITESPACE:
+			case CSS_TOKEN_COMMA:
+			case CSS_TOKEN_CLOSE_PAREN:
+				if (!transform) {
+					return false;
+				}
+				break;
+			default:
+				return false;
+		}
+	}
+	return true;
+}
+
+bool css_patch_property(CssProp p_prop, const CssToken *p_tokens, int p_count, StyleContext &p_ctx, uint8_t &r_diff) {
+	ComputedStyle &s = *p_ctx.style;
+	if (p_prop == CSS_PROP_TRANSFORM) {
+		if (s.transform.is_empty()) {
+			return false; // a transform that comes or goes makes or unmakes a containing block
+		}
+		const Vector<TransformFunction> old = s.transform;
+		if (!css_apply_longhand(p_prop, p_tokens, p_count, p_ctx) || s.transform.is_empty()) {
+			s.transform = old;
+			return false;
+		}
+		r_diff |= eq(old, s.transform) ? 0 : (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED);
+		return true;
+	}
+	if (Length *length = css_length_field(p_prop, s)) {
+		const Length old = *length;
+		if (!css_apply_longhand(p_prop, p_tokens, p_count, p_ctx)) {
+			*length = old;
+			return false;
+		}
+		r_diff |= eq(old, *length) ? 0 : STYLE_DIFF_LAYOUT;
+		return true;
+	}
+	if (float *number = css_float_field(p_prop, s)) {
+		const float old = *number;
+		if (!css_apply_longhand(p_prop, p_tokens, p_count, p_ctx)) {
+			*number = old;
+			return false;
+		}
+		r_diff |= eq(old, *number) ? 0 : (p_prop == CSS_PROP_OPACITY ? STYLE_DIFF_PAINT : STYLE_DIFF_LAYOUT);
+		return true;
+	}
+	return false;
 }
 
 } // namespace HtmlUI

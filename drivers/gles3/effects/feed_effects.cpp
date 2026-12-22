@@ -48,7 +48,7 @@ FeedEffects::FeedEffects() {
 
 	feed.shader.initialize();
 	feed.shader_version = feed.shader.version_create();
-	feed.shader.version_bind_shader(feed.shader_version, FeedShaderGLES3::MODE_DEFAULT);
+	feed.shader.version_initialize(feed.shader_version, FeedShaderGLES3::MODE_DEFAULT);
 
 	{ // Screen Triangle.
 		glGenBuffers(1, &screen_triangle);

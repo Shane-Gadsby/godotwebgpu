@@ -205,6 +205,7 @@ class ProjectExportDialog : public ConfirmationDialog {
 	LineEdit *seed_input = nullptr;
 
 	OptionButton *script_mode = nullptr;
+	CheckBox *script_errors_fail_export = nullptr;
 
 	void _open_export_template_manager();
 
@@ -232,6 +233,7 @@ class ProjectExportDialog : public ConfirmationDialog {
 	bool _validate_script_encryption_key(const String &p_key);
 
 	void _script_export_mode_changed(EditorExportPreset::ScriptExportMode p_mode);
+	void _script_errors_fail_export_toggled(bool p_pressed);
 
 	void _open_key_help_link();
 

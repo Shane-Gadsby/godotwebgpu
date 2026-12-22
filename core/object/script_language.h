@@ -93,6 +93,9 @@ public:
 	static void remove_global_class(const StringName &p_class);
 	static void remove_global_class_by_path(const String &p_path);
 	static bool is_global_class(const StringName &p_class);
+	// Whether the project's own global script class or autoload singleton named `p_class` hides the engine class of that name, which only
+	// a class marked with `ClassDB::set_class_project_overridable()` allows. Warns once for each name.
+	static bool is_native_class_hidden(const StringName &p_class);
 	static StringName get_global_class_language(const StringName &p_class);
 	static String get_global_class_path(const String &p_class);
 	static StringName get_global_class_base(const String &p_class);

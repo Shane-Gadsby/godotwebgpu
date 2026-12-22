@@ -60,6 +60,7 @@ public:
 		int ysort_index;
 		int ysort_parent_abs_z_index; // Absolute Z index of parent. Only populated and used when y-sorting.
 		uint32_t visibility_layer = 0xffffffff;
+		RID beam_light_rid; // canvas_item_set_light_beam()
 
 		Vector<Item *> child_items;
 
@@ -241,6 +242,9 @@ public:
 
 	void canvas_item_set_visible(RID p_item, bool p_visible);
 	void canvas_item_set_light_mask(RID p_item, int p_mask);
+	void canvas_item_set_light_beam(RID p_item, RID p_light);
+	void canvas_item_set_gi_mode(RID p_item, RSE::CanvasItemGIMode p_mode);
+	void canvas_item_set_gi_emission(RID p_item, float p_energy, bool p_emit_color);
 
 	void canvas_item_set_visibility_layer(RID p_item, uint32_t p_layer);
 	uint32_t canvas_item_get_visibility_layer(RID p_item);
@@ -301,6 +305,7 @@ public:
 	void canvas_item_set_visibility_notifier(RID p_item, bool p_enable, const Rect2 &p_area, const Callable &p_enter_callable, const Callable &p_exit_callable);
 
 	void canvas_item_set_canvas_group_mode(RID p_item, RSE::CanvasGroupMode p_mode, float p_clear_margin = 5.0, bool p_fit_empty = false, float p_fit_margin = 0.0, bool p_blur_mipmaps = false);
+	void canvas_item_set_canvas_group_sample_reach(RID p_item, float p_reach);
 
 	void canvas_item_set_debug_redraw(bool p_enabled);
 	bool canvas_item_get_debug_redraw() const;
@@ -336,6 +341,7 @@ public:
 	void canvas_light_set_shadow_filter(RID p_light, RSE::CanvasLightShadowFilter p_filter);
 	void canvas_light_set_shadow_color(RID p_light, const Color &p_color);
 	void canvas_light_set_shadow_smooth(RID p_light, float p_smooth);
+	void canvas_light_set_shadow_source(RID p_light, float p_size, float p_softness_max);
 
 	void canvas_light_set_interpolated(RID p_light, bool p_interpolated);
 	void canvas_light_reset_physics_interpolation(RID p_light);
@@ -369,6 +375,7 @@ public:
 
 	void canvas_texture_set_channel(RID p_canvas_texture, RSE::CanvasTextureChannel p_channel, RID p_texture);
 	void canvas_texture_set_shading_parameters(RID p_canvas_texture, const Color &p_base_color, float p_shininess);
+	void canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy);
 
 	void canvas_texture_set_texture_filter(RID p_item, RSE::CanvasItemTextureFilter p_filter);
 	void canvas_texture_set_texture_repeat(RID p_item, RSE::CanvasItemTextureRepeat p_repeat);

@@ -1,31 +1,44 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="ImporterMeshInstance3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
+		A node that stands in for a [MeshInstance3D] while a 3D scene is being imported.
 	</brief_description>
 	<description>
+		Displays nothing by itself, and holds an [ImporterMesh] while a 3D scene is being imported. Once the import is finished, each ImporterMeshInstance3D is replaced with a [MeshInstance3D] that has the same properties. This makes it possible for import scripts and plugins to change the meshes before the final [ArrayMesh] resources are created.
+		To do the same with scenes generated at runtime by [GLTFDocument], see [GLTFDocumentExtensionConvertImporterMesh].
 	</description>
 	<tutorials>
 	</tutorials>
 	<members>
 		<member name="cast_shadow" type="int" setter="set_cast_shadows_setting" getter="get_cast_shadows_setting" enum="GeometryInstance3D.ShadowCastingSetting" default="1">
+			The mode used to cast shadows from the mesh. See [member GeometryInstance3D.cast_shadow].
 		</member>
 		<member name="layer_mask" type="int" setter="set_layer_mask" getter="get_layer_mask" default="1">
+			The render layers the mesh is drawn on. See [member VisualInstance3D.layers].
 		</member>
 		<member name="mesh" type="ImporterMesh" setter="set_mesh" getter="get_mesh">
+			The mesh to import.
 		</member>
 		<member name="skeleton_path" type="NodePath" setter="set_skeleton_path" getter="get_skeleton_path" default="NodePath(&quot;&quot;)">
+			The path to the [Skeleton3D] that deforms the mesh. See [member MeshInstance3D.skeleton].
 		</member>
 		<member name="skin" type="Skin" setter="set_skin" getter="get_skin">
+			The [Skin] used to bind the mesh to the skeleton. See [member MeshInstance3D.skin].
 		</member>
 		<member name="visibility_range_begin" type="float" setter="set_visibility_range_begin" getter="get_visibility_range_begin" default="0.0">
+			The distance from which the mesh is visible. See [member GeometryInstance3D.visibility_range_begin].
 		</member>
 		<member name="visibility_range_begin_margin" type="float" setter="set_visibility_range_begin_margin" getter="get_visibility_range_begin_margin" default="0.0">
+			The margin for the [member visibility_range_begin] threshold. See [member GeometryInstance3D.visibility_range_begin_margin].
 		</member>
 		<member name="visibility_range_end" type="float" setter="set_visibility_range_end" getter="get_visibility_range_end" default="0.0">
+			The distance from which the mesh is hidden. See [member GeometryInstance3D.visibility_range_end].
 		</member>
 		<member name="visibility_range_end_margin" type="float" setter="set_visibility_range_end_margin" getter="get_visibility_range_end_margin" default="0.0">
+			The margin for the [member visibility_range_end] threshold. See [member GeometryInstance3D.visibility_range_end_margin].
 		</member>
 		<member name="visibility_range_fade_mode" type="int" setter="set_visibility_range_fade_mode" getter="get_visibility_range_fade_mode" enum="GeometryInstance3D.VisibilityRangeFadeMode" default="0">
+			Controls how the mesh fades when approaching the limits of its visibility range. See [member GeometryInstance3D.visibility_range_fade_mode].
 		</member>
 	</members>
 </class>

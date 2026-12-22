@@ -37,6 +37,8 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/variant/typed_array.h"
+#include "servers/rendering/canvas_gi_2d.h"
+#include "servers/rendering/canvas_lighting_2d.h"
 #ifdef RD_ENABLED
 #include "servers/rendering/renderer_rd/environment/weather.h"
 #endif
@@ -3053,6 +3055,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_set_global_canvas_transform", "viewport", "transform"), &RenderingServer::viewport_set_global_canvas_transform);
 
 	ClassDB::bind_method(D_METHOD("viewport_set_sdf_oversize_and_scale", "viewport", "oversize", "scale"), &RenderingServer::viewport_set_sdf_oversize_and_scale);
+	ClassDB::bind_method(D_METHOD("viewport_set_canvas_lighting", "viewport", "settings"), &RenderingServer::viewport_set_canvas_lighting);
+	ClassDB::bind_method(D_METHOD("viewport_get_canvas_gi_info", "viewport"), &RenderingServer::viewport_get_canvas_gi_info);
 
 	ClassDB::bind_method(D_METHOD("viewport_set_positional_shadow_atlas_size", "viewport", "size", "use_16_bits"), &RenderingServer::viewport_set_positional_shadow_atlas_size, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("viewport_set_positional_shadow_atlas_quadrant_subdivision", "viewport", "quadrant", "subdivision"), &RenderingServer::viewport_set_positional_shadow_atlas_quadrant_subdivision);
@@ -3233,6 +3237,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RENDER_INFO_LIGHTS_DROPPED_IN_FRAME);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RENDER_INFO_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE);
@@ -3680,6 +3685,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_texture_create"), &RenderingServer::canvas_texture_create);
 	ClassDB::bind_method(D_METHOD("canvas_texture_set_channel", "canvas_texture", "channel", "texture"), &RenderingServer::canvas_texture_set_channel);
 	ClassDB::bind_method(D_METHOD("canvas_texture_set_shading_parameters", "canvas_texture", "base_color", "shininess"), &RenderingServer::canvas_texture_set_shading_parameters);
+	ClassDB::bind_method(D_METHOD("canvas_texture_set_emission_energy", "canvas_texture", "energy"), &RenderingServer::canvas_texture_set_emission_energy);
 
 	ClassDB::bind_method(D_METHOD("canvas_texture_set_texture_filter", "canvas_texture", "filter"), &RenderingServer::canvas_texture_set_texture_filter);
 	ClassDB::bind_method(D_METHOD("canvas_texture_set_texture_repeat", "canvas_texture", "repeat"), &RenderingServer::canvas_texture_set_texture_repeat);
@@ -3687,6 +3693,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::CANVAS_TEXTURE_CHANNEL_DIFFUSE);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_TEXTURE_CHANNEL_NORMAL);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_TEXTURE_CHANNEL_SPECULAR);
+	BIND_ENUM_CONSTANT(RSE::CANVAS_TEXTURE_CHANNEL_EMISSION);
 
 	/* CANVAS ITEM */
 
@@ -3696,6 +3703,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_item_set_default_texture_repeat", "item", "repeat"), &RenderingServer::canvas_item_set_default_texture_repeat);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_visible", "item", "visible"), &RenderingServer::canvas_item_set_visible);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_light_mask", "item", "mask"), &RenderingServer::canvas_item_set_light_mask);
+	ClassDB::bind_method(D_METHOD("canvas_item_set_gi_mode", "item", "mode"), &RenderingServer::canvas_item_set_gi_mode);
+	ClassDB::bind_method(D_METHOD("canvas_item_set_gi_emission", "item", "energy", "emit_color"), &RenderingServer::canvas_item_set_gi_emission);
+	ClassDB::bind_method(D_METHOD("canvas_item_set_light_beam", "item", "light"), &RenderingServer::canvas_item_set_light_beam);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_visibility_layer", "item", "visibility_layer"), &RenderingServer::canvas_item_set_visibility_layer);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_transform", "item", "transform"), &RenderingServer::canvas_item_set_transform);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_clip", "item", "clip"), &RenderingServer::canvas_item_set_clip);
@@ -3775,6 +3785,11 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_GROUP_MODE_TRANSPARENT);
 
+	BIND_ENUM_CONSTANT(RSE::CANVAS_ITEM_GI_MODE_NONE);
+	BIND_ENUM_CONSTANT(RSE::CANVAS_ITEM_GI_MODE_EMITTER);
+	BIND_ENUM_CONSTANT(RSE::CANVAS_ITEM_GI_MODE_OCCLUDER);
+	BIND_ENUM_CONSTANT(RSE::CANVAS_ITEM_GI_MODE_BOTH);
+
 	/* CANVAS LIGHT */
 
 	ClassDB::bind_method(D_METHOD("canvas_light_create"), &RenderingServer::canvas_light_create);
@@ -3796,6 +3811,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_filter", "light", "filter"), &RenderingServer::canvas_light_set_shadow_filter);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_color", "light", "color"), &RenderingServer::canvas_light_set_shadow_color);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_smooth", "light", "smooth"), &RenderingServer::canvas_light_set_shadow_smooth);
+	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_source", "light", "size", "softness_max"), &RenderingServer::canvas_light_set_shadow_source);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_blend_mode", "light", "mode"), &RenderingServer::canvas_light_set_blend_mode);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_interpolated", "light", "interpolated"), &RenderingServer::canvas_light_set_interpolated);
 	ClassDB::bind_method(D_METHOD("canvas_light_reset_physics_interpolation", "light"), &RenderingServer::canvas_light_reset_physics_interpolation);
@@ -3807,10 +3823,12 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_BLEND_MODE_ADD);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_BLEND_MODE_SUB);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_BLEND_MODE_MIX);
+	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_BLEND_MODE_LIGHTEN);
 
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_NONE);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_PCF5);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_PCF13);
+	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_CONTACT);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_MAX);
 
 	/* CANVAS OCCLUDER */
@@ -3932,6 +3950,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING);
+	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME);
 
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_CANVAS);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_MESH);
@@ -4350,6 +4369,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/atlas_16_bits", true);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/shadow_atlas/size", PROPERTY_HINT_RANGE, "128,16384"), 2048);
+	CanvasLighting2D::register_project_settings();
+	CanvasGI2D::register_project_settings();
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/2d/batching/item_buffer_size", PROPERTY_HINT_RANGE, "128,1048576,1"), 16384);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/2d/batching/uniform_set_cache_size", PROPERTY_HINT_RANGE, "256,1048576,1"), 4096);
 

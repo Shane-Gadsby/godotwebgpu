@@ -34,6 +34,14 @@
 #define KEY_AS(name) !strcmp(key, name)
 
 
+//a key that comes twice in a malformed file must not leak the first string
+static void _replace(char*& dst, char* src)
+{
+    tvg::free(dst);
+    dst = src;
+}
+
+
 static unsigned long _int2str(int num)
 {
     char str[20];
@@ -117,8 +125,8 @@ bool LottieParser::getValue(TextDocument& doc)
     enterObject();
     while (auto key = nextObjectKey()) {
         if (KEY_AS("s")) doc.size = getFloat() * 0.01f;
-        else if (KEY_AS("f")) doc.name = getStringCopy();
-        else if (KEY_AS("t")) doc.text = getStringCopy();
+        else if (KEY_AS("f")) _replace(doc.name, getStringCopy());
+        else if (KEY_AS("t")) _replace(doc.text, getStringCopy());
         else if (KEY_AS("j"))
         {
             auto val = getInt();
@@ -337,6 +345,7 @@ void LottieParser::getInterpolatorPoint(Point& pt)
     while (auto key = nextObjectKey()) {
         if (KEY_AS("x")) getValue(pt.x);
         else if (KEY_AS("y")) getValue(pt.y);
+        else skip();  //an unread value would put the parser out of step with the file
     }
 }
 
@@ -671,6 +680,7 @@ void LottieParser::getPathSet(LottiePath* obj, LottiePathSet& path)
             if (peekType() == kArrayType) {
                 enterArray();
                 while (nextArrayValue()) parseKeyFrame(path);
+                path.releaseNextFrame();
             } else {
                 getValue(path.value);
             }
@@ -1087,6 +1097,13 @@ void LottieParser::parseFontData(LottieFont* font, const char* data)
 
     if (!data) return;
 
+    //a key that comes twice in a malformed file must not leak the first font
+    tvg::free(font->b64src);
+    tvg::free(font->mime);
+    font->b64src = font->mime = nullptr;
+    font->size = 0;
+    font->path = false;
+
     //handle base64 font data
     if (!strncmp(data, "data:font/", sizeof("data:font/") - 1)) {
         data += sizeof("data:font/") - 1;
@@ -1119,9 +1136,9 @@ LottieFont* LottieParser::parseFont()
     auto font = new LottieFont;
 
     while (auto key = nextObjectKey()) {
-        if (KEY_AS("fName")) font->name = getStringCopy();
-        else if (KEY_AS("fFamily")) font->family = getStringCopy();
-        else if (KEY_AS("fStyle")) font->style = getStringCopy();
+        if (KEY_AS("fName")) _replace(font->name, getStringCopy());
+        else if (KEY_AS("fFamily")) _replace(font->family, getStringCopy());
+        else if (KEY_AS("fStyle")) _replace(font->style, getStringCopy());
         else if (KEY_AS("fPath")) parseFontData(font, getString());
         else if (KEY_AS("ascent")) font->ascent = getFloat();
         else if (KEY_AS("origin")) font->origin = (LottieFont::Origin) getInt();
@@ -1150,7 +1167,7 @@ LottieMarker* LottieParser::parseMarker()
     auto marker = new LottieMarker;
     
     while (auto key = nextObjectKey()) {
-        if (KEY_AS("cm")) marker->name = getStringCopy();
+        if (KEY_AS("cm")) _replace(marker->name, getStringCopy());
         else if (KEY_AS("tm")) marker->time = getFloat();
         else if (KEY_AS("dr")) marker->duration = getFloat();
         else skip();
@@ -1175,11 +1192,11 @@ void LottieParser::parseChars(Array<LottieGlyph*>& glyphs)
         //a new glyph
         auto glyph = new LottieGlyph;
         while (auto key = nextObjectKey()) {
-            if (KEY_AS("ch")) glyph->code = getStringCopy();
+            if (KEY_AS("ch")) _replace(glyph->code, getStringCopy());
             else if (KEY_AS("size")) glyph->size = static_cast<uint16_t>(getFloat());
-            else if (KEY_AS("style")) glyph->style = getStringCopy();
+            else if (KEY_AS("style")) _replace(glyph->style, getStringCopy());
             else if (KEY_AS("w")) glyph->width = getFloat();
-            else if (KEY_AS("fFamily")) glyph->family = getStringCopy();
+            else if (KEY_AS("fFamily")) _replace(glyph->family, getStringCopy());
             else if (KEY_AS("data"))
             {   //glyph shapes
                 enterObject();
@@ -1189,6 +1206,7 @@ void LottieParser::parseChars(Array<LottieGlyph*>& glyphs)
             } else skip();
         }
         if (glyph->prepare()) glyphs.push(glyph);
+        else delete(glyph);  //no character code: a malformed file, and nobody else owns it
     }
 }
 
@@ -1578,7 +1596,7 @@ LottieLayer* LottieParser::parseLayer(LottieRootLayer* precomp)
     while (auto key = nextObjectKey()) {
         if (KEY_AS("nm"))
         {
-            layer->name = getStringCopy();
+            _replace(layer->name, getStringCopy());
             layer->id = djb2Encode(layer->name);
         }
         else if (KEY_AS("ddd")) ddd = getInt();  //3d layer
@@ -1641,7 +1659,8 @@ void LottieParser::postProcess(Array<LottieGlyph*>& glyphs)
         auto glyph = *g;
         ARRAY_FOREACH(f, comp->fonts) {
             auto font = *f;
-            if (!strcmp(font->family, glyph->family) && !strcmp(font->style, glyph->style)) {
+            //a name that is missing (a garbled file) matches nothing
+            if (font->family && font->style && glyph->family && glyph->style && !strcmp(font->family, glyph->family) && !strcmp(font->style, glyph->style)) {
                 font->chars.push(glyph);
                 free(glyph->family);
                 free(glyph->style);
@@ -1795,13 +1814,13 @@ bool LottieParser::parse()
     auto outPoint = 0.0f;
 
     while (auto key = nextObjectKey()) {
-        if (KEY_AS("v")) comp->version = getStringCopy();
+        if (KEY_AS("v")) _replace(comp->version, getStringCopy());
         else if (KEY_AS("fr")) comp->frameRate = getFloat();
         else if (KEY_AS("ip")) inPoint = getFloat();
         else if (KEY_AS("op")) outPoint = getFloat();
         else if (KEY_AS("w")) comp->w = getFloat();
         else if (KEY_AS("h")) comp->h = getFloat();
-        else if (KEY_AS("nm")) comp->name = getStringCopy();
+        else if (KEY_AS("nm")) _replace(comp->name, getStringCopy());
         else if (KEY_AS("assets")) parseAssets();
         else if (KEY_AS("layers")) comp->root = parseLayers();
         else if (KEY_AS("fonts")) parseFonts();
@@ -1812,6 +1831,7 @@ bool LottieParser::parse()
     }
 
     if (Invalid() || !comp->root) {
+        ARRAY_FOREACH(g, glyphs) delete(*g);  //not handed to the composition yet
         delete(comp);
         return false;
     }

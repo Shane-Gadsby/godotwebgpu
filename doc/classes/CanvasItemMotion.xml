@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="CanvasItemMotion" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A handle to something that is on its way, or to an effect that is playing.
+	</brief_description>
+	<description>
+		Returned by [method CanvasItem.translate_to] and [method CanvasItem.play_effect], and by the methods of the same names on [HtmlElement]. Wait for it, finish it early or cancel it. You don't have to keep it: it goes on by itself.
+		[codeblock]
+		await $Coin.translate_to($Counter, { "duration": 0.6, "arc": 80 }).finished
+		$Counter.play_effect("bounce")
+		[/codeblock]
+		A motion stands still while its node can't process, for example while the game is paused.
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]CanvasItemMotion[/code] hides this class in scripts, with a warning when the project loads. Its static methods stay reachable through [method ClassDB.class_call_static], for example [code]ClassDB.class_call_static("CanvasItemMotion", "get_effect_names")[/code]. The class cannot be instantiated.
+	</description>
+	<tutorials>
+		<link title="Moving things and effects">$DOCS_URL/tutorials/animation/moving_and_effects.html</link>
+	</tutorials>
+	<methods>
+		<method name="cancel">
+			<return type="void" />
+			<description>
+				Stops, and puts the thing back to where and how it was. Copies go away. Emits [signal finished] with [code]false[/code].
+			</description>
+		</method>
+		<method name="finish">
+			<return type="void" />
+			<description>
+				Jumps to the end. Emits [signal finished] with [code]true[/code].
+			</description>
+		</method>
+		<method name="get_effect_names" qualifiers="static">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names [method CanvasItem.play_effect] knows, including those added with [method register_effect].
+			</description>
+		</method>
+		<method name="get_progress" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how much of the time has passed, from [code]0.0[/code] to [code]1.0[/code], with the delay and all copies.
+			</description>
+		</method>
+		<method name="is_paused" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether [method pause] stopped it.
+			</description>
+		</method>
+		<method name="is_running" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether it has not finished yet. Check this before you await [signal finished] on a handle you have kept: the signal is emitted only once.
+			</description>
+		</method>
+		<method name="pause">
+			<return type="void" />
+			<description>
+				Stands still until [method resume]. An effect on an [HtmlElement] can't be paused.
+			</description>
+		</method>
+		<method name="register_effect" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<param index="1" name="effect" type="Callable" />
+			<description>
+				Adds an effect of the game's own for [method CanvasItem.play_effect], or replaces a built-in one. [param effect] is called with the time from [code]0.0[/code] to [code]1.0[/code], the strength and the direction, and returns a [Dictionary] with any of [code]position[/code], [code]rotation[/code], [code]scale[/code] and [code]modulate[/code]. They are added to how the thing is drawn.
+				[codeblock]
+				CanvasItemMotion.register_effect("wobble", func(t, strength, _direction):
+					return { "rotation": sin(t * TAU * 3) * 0.2 * strength * (1 - t) })
+				$Chest.play_effect("wobble")
+				[/codeblock]
+			</description>
+		</method>
+		<method name="resume">
+			<return type="void" />
+			<description>
+				Goes on after [method pause].
+			</description>
+		</method>
+		<method name="unregister_effect" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Removes an effect added with [method register_effect].
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="finished">
+			<param index="0" name="completed" type="bool" />
+			<description>
+				Emitted once, at the end. [param completed] is [code]false[/code] if it was cancelled, or if the thing that moved went away. It is never emitted in the frame the motion starts in, so awaiting it right away is safe.
+			</description>
+		</signal>
+		<signal name="landed">
+			<param index="0" name="index" type="int" />
+			<description>
+				Emitted as each copy arrives, with its number from [code]0[/code]. Without copies it is emitted once.
+			</description>
+		</signal>
+	</signals>
+</class>

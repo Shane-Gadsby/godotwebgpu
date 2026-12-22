@@ -47,7 +47,7 @@ variant/thread_support=$TS
 variant/separate_render_thread=$SRT
 vram_texture_compression/for_desktop=true
 vram_texture_compression/for_mobile=false
-html/canvas_resize_policy=2
+html/canvas_resize_policy=1
 EOF
 "$EDITOR" --headless --path "$WORK" --import >/dev/null 2>&1 || true
 rm -rf "$OUT"

@@ -5,7 +5,8 @@
 	</brief_description>
 	<description>
 		Its [code]-Z[/code] axis is the ray. Every frame it finds the nearest panel the ray hits and moves that panel's pointer ([method HtmlView3D.pointer_move]), presses and releases the left button with the controller's trigger, scrolls with its thumbstick, and shows a thin beam and a dot where it lands. Put it under an [XRController3D] and it reads [member button_action] and [member scroll_action] from it; anywhere else, drive it with [method set_pressed] and [method set_scroll_input] (a hand-tracking pinch, a gamepad-aimed laser, a test). A held button keeps the panel it went down on, so a drag carries on past the edge. Give each pointer its own [member pointer_id] (the mouse is [code]0[/code]).
-		Not tried on an XR headset; the pointer logic is covered by tests that aim the node by hand.
+		There is no pinch input of its own: aim the node along the hand (the wrist through a knuckle that a pinch does not move works well) and call [method set_pressed] while the thumb and index tips are close, with some hysteresis between pressing and releasing. Pulling the stick back scrolls down.
+		The trigger and thumbstick actions and a hand-tracking pinch are tested end to end against Monado's simulated OpenXR devices (an XR action map, [XRController3D] and [XRHandTracker] in a running OpenXR session); it has not been tried on a real headset.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -66,16 +67,16 @@
 			Whether the pointer aims at panels. Off lets go of the panel it was on.
 		</member>
 		<member name="max_distance" type="float" setter="set_max_distance" getter="get_max_distance" default="10.0">
-			How far the ray reaches, in metres.
+			How far the ray reaches, in meters.
 		</member>
 		<member name="pointer_id" type="int" setter="set_pointer_id" getter="get_pointer_id" default="1">
 			The id this pointer has on the panels.
 		</member>
 		<member name="ray_color" type="Color" setter="set_ray_color" getter="get_ray_color" default="Color(0.35, 0.75, 1, 0.85)">
-			The colour of the beam and the dot.
+			The color of the beam and the dot.
 		</member>
 		<member name="ray_width" type="float" setter="set_ray_width" getter="get_ray_width" default="0.004">
-			The width of the beam in metres.
+			The width of the beam in meters.
 		</member>
 		<member name="scroll_action" type="StringName" setter="set_scroll_action" getter="get_scroll_action" default="&amp;&quot;primary&quot;">
 			The controller's [Vector2] input that scrolls.

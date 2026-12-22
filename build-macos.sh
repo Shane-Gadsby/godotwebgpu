@@ -18,9 +18,14 @@
 # macOS-native path avoids several workarounds needed there: real Vulkan/
 # MoltenVK works, real codesign works, no osxcross/clang-version juggling).
 #
-# Usage: ./build-macos.sh [--skip-install] [--skip-web] [--skip-webgl] [--jobs N]
+# Usage: ./build-macos.sh [--skip-install] [--skip-web] [--skip-webgl] [--no-lto] [--jobs N]
 #   --skip-webgl leaves out the WebGL 2 web templates (web_webgl_*), which the Web export's
 #   "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers use.
+#   --no-lto builds the release templates (macOS and web) without link-time optimisation. They are built with it by
+#   default (production=yes, plus lto=thin on macOS, where production=yes leaves it off), as upstream's release
+#   templates are (board task 529: a native template is smaller and a game uses about 10 MB less memory; a web one
+#   grows about 3%), but a slow link. Debug
+#   templates and the editor never use it.
 #
 # Env overrides:
 #   EMSDK_DIR=path       Emscripten SDK location (default: ~/emsdk)
@@ -49,6 +54,7 @@ EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 
 SKIP_WEBGL=0
+RELEASE_LTO="${RELEASE_LTO:-yes}"
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -62,6 +68,10 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--skip-webgl)
 			SKIP_WEBGL=1
+			shift
+			;;
+		--no-lto)
+			RELEASE_LTO=no
 			shift
 			;;
 		--jobs)
@@ -186,7 +196,7 @@ VERSION="$(get_version)"
 OUT_DIR="$REPO_ROOT/builds/$VERSION"
 
 # Packages $OUT_DIR/templates/, where every platform's templates go (web,
-# Linux, Windows, macOS, overlays; a builds/ dir shared with build.sh's
+# Linux, Windows, macOS; a builds/ dir shared with build.sh's
 # cross-builds collects theirs there too), into a single .tpz -- the format
 # Godot's Export Template Manager (editor/export/export_template_manager.cpp's
 # _tpz_file_selected) expects: a zip containing one "templates/" directory
@@ -226,6 +236,15 @@ package_tpz() {
 	ok "Export template package -> $tpz"
 }
 
+# Added to every template_release scons call (never to debug templates or the editor). macOS needs lto=thin on top of
+# production=yes (platform/macos/detect.py leaves LTO off for production builds); web's production=yes is ThinLTO.
+RELEASE_LTO_ARGS=()
+MACOS_RELEASE_LTO_ARGS=()
+if [[ "$RELEASE_LTO" == "yes" ]]; then
+	RELEASE_LTO_ARGS=(production=yes)
+	MACOS_RELEASE_LTO_ARGS=(production=yes lto=thin)
+fi
+
 step "Godot WebGPU macOS build -- version $VERSION, -j$JOBS (vulkan=$VULKAN_ENABLED angle=$ANGLE_ENABLED accesskit=$ACCESSKIT_ENABLED)"
 
 # --- Build -------------------------------------------------------------------
@@ -233,12 +252,13 @@ step "Godot WebGPU macOS build -- version $VERSION, -j$JOBS (vulkan=$VULKAN_ENAB
 build_arches() {
 	# Builds the given target for both x86_64 and arm64 (SCons has no
 	# "universal" arch value -- see platform_methods.py's lipo()).
-	local target="$1"
+	local target="$1" lto_args=()
+	[[ "$target" == "template_release" ]] && lto_args=(${MACOS_RELEASE_LTO_ARGS[@]+"${MACOS_RELEASE_LTO_ARGS[@]}"})
 	for arch in x86_64 arm64; do
 		step "Building $target (arch=$arch)..."
 		env PATH="$NATIVE_PATH" scons platform=macos target="$target" arch="$arch" \
 			vulkan="$VULKAN_ENABLED" angle="$ANGLE_ENABLED" accesskit="$ACCESSKIT_ENABLED" \
-			-j"$JOBS"
+			${lto_args[@]+"${lto_args[@]}"} -j"$JOBS"
 	done
 }
 
@@ -310,7 +330,9 @@ build_web_template() {
 		dest_name="web_webgl"
 	fi
 	step "Building web/$renderer export template ($label, dlink=$dlink, threads=no)..."
-	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" threads=no -j"$JOBS"
+	local lto_args=()
+	[[ "$target" == "template_release" ]] && lto_args=(${RELEASE_LTO_ARGS[@]+"${RELEASE_LTO_ARGS[@]}"})
+	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" ${lto_args[@]+"${lto_args[@]}"} threads=no -j"$JOBS"
 
 	local scons_zip="bin/godot.web.$target.wasm32.nothreads"
 	[[ "$dlink" == "yes" ]] && scons_zip+=".dlink"
@@ -379,7 +401,7 @@ build_arches template_release
 step "Bundling universal templates into macos.zip..."
 env PATH="$NATIVE_PATH" scons platform=macos target=template_release arch=x86_64 \
 	vulkan="$VULKAN_ENABLED" angle="$ANGLE_ENABLED" accesskit="$ACCESSKIT_ENABLED" \
-	generate_bundle=yes -j"$JOBS"
+	generate_bundle=yes ${MACOS_RELEASE_LTO_ARGS[@]+"${MACOS_RELEASE_LTO_ARGS[@]}"} -j"$JOBS"
 
 dest="$OUT_DIR/templates"
 mkdir -p "$dest"

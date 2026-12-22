@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="GLTFSkeleton" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Represents a skeleton generated from a glTF file.
 	</brief_description>
 	<description>
+		The glTF format has skins but no skeletons. When a file is imported, the skins that share joints are grouped, and one skeleton is created for each group. Each skeleton is converted to a [Skeleton3D] when the scene is generated. See also [GLTFSkin] and [method GLTFState.get_skeletons].
 	</description>
 	<tutorials>
 		<link title="Runtime file loading and saving">$DOCS_URL/tutorials/io/runtime_file_loading_and_saving.html</link>
@@ -12,11 +14,13 @@
 			<return type="BoneAttachment3D" />
 			<param index="0" name="idx" type="int" />
 			<description>
+				Returns the [BoneAttachment3D] with the given index. These nodes are created for the nodes of the glTF file that are children of a bone.
 			</description>
 		</method>
 		<method name="get_bone_attachment_count">
 			<return type="int" />
 			<description>
+				Returns the number of [BoneAttachment3D] nodes of the skeleton.
 			</description>
 		</method>
 		<method name="get_godot_bone_node">
@@ -28,11 +32,13 @@
 		<method name="get_godot_skeleton">
 			<return type="Skeleton3D" />
 			<description>
+				Returns the [Skeleton3D] node generated from this skeleton, or [code]null[/code] if it has not been generated yet.
 			</description>
 		</method>
 		<method name="get_unique_names">
 			<return type="String[]" />
 			<description>
+				Returns the names of the bones of the skeleton. Each name is used only once.
 			</description>
 		</method>
 		<method name="set_godot_bone_node">
@@ -46,13 +52,16 @@
 			<return type="void" />
 			<param index="0" name="unique_names" type="String[]" />
 			<description>
+				Sets the names of the bones of the skeleton. See [method get_unique_names].
 			</description>
 		</method>
 	</methods>
 	<members>
 		<member name="joints" type="PackedInt32Array" setter="set_joints" getter="get_joints" default="PackedInt32Array()">
+			The indices of the glTF nodes that are the bones of the skeleton. See [method GLTFState.get_nodes].
 		</member>
 		<member name="roots" type="PackedInt32Array" setter="set_roots" getter="get_roots" default="PackedInt32Array()">
+			The indices of the glTF nodes that are the root bones of the skeleton. If there are several, they have the same parent.
 		</member>
 	</members>
 </class>

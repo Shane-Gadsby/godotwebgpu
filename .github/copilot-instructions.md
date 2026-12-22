@@ -27,6 +27,8 @@ All design decisions, API mappings, and tasks are documented in `webgpu_notes/`:
 
 **Do not re-research what is already in these files.** Read them first.
 
+For game UI in HTML and CSS (`HtmlView`, `modules/html_ui`), read `modules/html_ui/docs/HTML-UI-Agent-Guide.md` first.
+
 ## Repository Layout (relevant paths)
 
 ```

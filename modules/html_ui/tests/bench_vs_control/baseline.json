@@ -4,37 +4,42 @@
   "engine": "4.8-stable (custom_build)",
   "metrics": {
    "hud/canvas_items.median": {
-    "html": 12,
+    "html": 18,
     "kind": "abs",
-    "value": 12
+    "value": 18
    },
    "hud/frame.draw_calls.median": {
-    "html": 34.0,
+    "html": 40.0,
     "kind": "abs",
-    "value": 34.0
+    "value": 40.0
    },
    "hud/frame.render_cpu_ms.median": {
-    "control": 0.0240000002086163,
-    "html": 0.0240000002086163,
+    "control": 0.0260000005364418,
+    "html": 0.028999999165535,
     "kind": "ratio",
-    "value": 1.0
+    "value": 1.1153845602767731
    },
    "hud/frame.update_ms.median": {
-    "control": 0.215,
-    "html": 0.392,
+    "control": 0.204,
+    "html": 0.168,
     "kind": "ratio",
-    "value": 1.8232558139534885
+    "value": 0.823529411764706
    },
    "hud/load_ready_ms.median": {
-    "control": 2.526,
-    "html": 6.264,
+    "control": 2.175,
+    "html": 1.925,
     "kind": "ratio",
-    "value": 2.479809976247031
+    "value": 0.885057471264368
+   },
+   "hud/memory_malloc_kb.median": {
+    "html": 875.4375,
+    "kind": "mem",
+    "value": 875.4375
    },
    "hud/memory_static_kb.median": {
-    "html": 1458.4130859375,
+    "html": 816.0146484375,
     "kind": "mem",
-    "value": 1458.4130859375
+    "value": 816.0146484375
    },
    "hud/video_memory_kb.median": {
     "html": 16.0,
@@ -42,37 +47,42 @@
     "value": 16.0
    },
    "inventory/canvas_items.median": {
-    "html": 99,
+    "html": 180,
     "kind": "abs",
-    "value": 99
+    "value": 180
    },
    "inventory/frame.draw_calls.median": {
-    "html": 1003.0,
+    "html": 1237.0,
     "kind": "abs",
-    "value": 1003.0
+    "value": 1237.0
    },
    "inventory/frame.render_cpu_ms.median": {
-    "control": 0.342999994754791,
-    "html": 0.20100000500679,
+    "control": 0.377000004053116,
+    "html": 0.28099998831749,
     "kind": "ratio",
-    "value": 0.5860058544621376
+    "value": 0.7453580511842636
    },
    "inventory/frame.update_ms.median": {
-    "control": 0.182,
-    "html": 0.827,
+    "control": 0.179,
+    "html": 0.172,
     "kind": "ratio",
-    "value": 4.543956043956044
+    "value": 0.9608938547486033
    },
    "inventory/load_ready_ms.median": {
-    "control": 41.064,
-    "html": 38.248,
+    "control": 38.921,
+    "html": 22.076,
     "kind": "ratio",
-    "value": 0.9314241184492499
+    "value": 0.5672002260990211
+   },
+   "inventory/memory_malloc_kb.median": {
+    "html": 12464.359375,
+    "kind": "mem",
+    "value": 12464.359375
    },
    "inventory/memory_static_kb.median": {
-    "html": 18147.13671875,
+    "html": 11428.328125,
     "kind": "mem",
-    "value": 18147.13671875
+    "value": 11428.328125
    },
    "inventory/video_memory_kb.median": {
     "html": 512.0,
@@ -80,113 +90,128 @@
     "value": 512.0
    },
    "list/canvas_items.median": {
-    "html": 89,
+    "html": 90,
     "kind": "abs",
-    "value": 89
+    "value": 90
    },
    "list/frame.draw_calls.median": {
-    "html": 97.0,
+    "html": 84.0,
     "kind": "abs",
-    "value": 97.0
+    "value": 84.0
    },
    "list/frame.render_cpu_ms.median": {
-    "control": 2.20099997520447,
-    "html": 0.0570000000298023,
+    "control": 2.15100002288818,
+    "html": 0.0520000010728836,
     "kind": "ratio",
-    "value": 0.02589731970556114
+    "value": 0.02417480265902667
    },
    "list/frame.update_ms.median": {
-    "control": 10.717,
-    "html": 2.68,
+    "control": 11.713,
+    "html": 0.815,
     "kind": "ratio",
-    "value": 0.25006998227115795
+    "value": 0.06958080764962007
    },
    "list/load_ready_ms.median": {
-    "control": 755.394,
-    "html": 429.166,
+    "control": 752.562,
+    "html": 211.935,
     "kind": "ratio",
-    "value": 0.5681353042253446
+    "value": 0.28161799293613016
+   },
+   "list/memory_malloc_kb.median": {
+    "html": 68193.625,
+    "kind": "mem",
+    "value": 68193.625
    },
    "list/memory_static_kb.median": {
-    "html": 243059.772460938,
+    "html": 64106.8212890625,
     "kind": "mem",
-    "value": 243059.772460938
+    "value": 64106.8212890625
    },
    "list/video_memory_kb.median": {
+    "html": 16.0,
+    "kind": "mem",
+    "value": 16.0
+   },
+   "list_cv/canvas_items.median": {
+    "html": 125,
+    "kind": "abs",
+    "value": 125
+   },
+   "list_cv/frame.draw_calls.median": {
+    "html": 74.0,
+    "kind": "abs",
+    "value": 74.0
+   },
+   "list_cv/frame.render_cpu_ms.median": {
+    "control": 2.17499995231628,
+    "html": 0.0659999996423721,
+    "kind": "ratio",
+    "value": 0.030344828087046614
+   },
+   "list_cv/frame.update_ms.median": {
+    "control": 12.062,
+    "html": 2.694,
+    "kind": "ratio",
+    "value": 0.223346045431935
+   },
+   "list_cv/load_ready_ms.median": {
+    "control": 755.897,
+    "html": 165.342,
+    "kind": "ratio",
+    "value": 0.21873615056019538
+   },
+   "list_cv/memory_malloc_kb.median": {
+    "html": 61893.0625,
+    "kind": "mem",
+    "value": 61893.0625
+   },
+   "list_cv/memory_static_kb.median": {
+    "html": 59138.5771484375,
+    "kind": "mem",
+    "value": 59138.5771484375
+   },
+   "list_cv/video_memory_kb.median": {
     "html": 32.0,
     "kind": "mem",
     "value": 32.0
    },
-   "list_cv/canvas_items.median": {
-    "html": 124,
-    "kind": "abs",
-    "value": 124
-   },
-   "list_cv/frame.draw_calls.median": {
-    "html": 73.0,
-    "kind": "abs",
-    "value": 73.0
-   },
-   "list_cv/frame.render_cpu_ms.median": {
-    "control": 2.20000004768372,
-    "html": 0.0979999974370003,
-    "kind": "ratio",
-    "value": 0.04454545241495792
-   },
-   "list_cv/frame.update_ms.median": {
-    "control": 10.283,
-    "html": 13.308,
-    "kind": "ratio",
-    "value": 1.2941748516969755
-   },
-   "list_cv/load_ready_ms.median": {
-    "control": 752.728,
-    "html": 356.21,
-    "kind": "ratio",
-    "value": 0.4732253881880307
-   },
-   "list_cv/memory_static_kb.median": {
-    "html": 224499.939453125,
-    "kind": "mem",
-    "value": 224499.939453125
-   },
-   "list_cv/video_memory_kb.median": {
-    "html": 64.0,
-    "kind": "mem",
-    "value": 64.0
-   },
    "main_menu/canvas_items.median": {
-    "html": 2,
+    "html": 6,
     "kind": "abs",
-    "value": 2
+    "value": 6
    },
    "main_menu/frame.draw_calls.median": {
-    "html": 22.0,
+    "html": 23.0,
     "kind": "abs",
-    "value": 22.0
+    "value": 23.0
    },
    "main_menu/frame.render_cpu_ms.median": {
-    "control": 0.0189999993890524,
-    "html": 0.0189999993890524,
+    "control": 0.0219999998807907,
+    "html": 0.0219999998807907,
     "kind": "ratio",
     "value": 1.0
    },
    "main_menu/frame.update_ms.median": {
-    "control": 0.05,
-    "html": 0.06,
+    "control": 0.046,
+    "html": 0.048,
     "kind": "ratio",
-    "value": 1.2
+    "value": 1.0434782608695652
    },
    "main_menu/load_ready_ms.median": {
-    "control": 2.305,
-    "html": 5.473,
+    "control": 1.89,
+    "html": 1.22,
     "kind": "ratio",
-    "value": 2.374403470715835
+    "value": 0.6455026455026455
+   },
+   "main_menu/memory_malloc_kb.median": {
+    "html": 526.234375,
+    "kind": "mem",
+    "value": 526.234375
    },
    "main_menu/memory_static_kb.median": {
-    "html": 1133.6064453125,
+    "html": 500.220703125,
     "kind": "mem",
-    "value": 1133.6064453125
+    "value": 500.220703125
    },
    "main_menu/video_memory_kb.median": {
     "html": 16.0,
@@ -194,37 +219,42 @@
     "value": 16.0
    },
    "settings/canvas_items.median": {
-    "html": 30,
+    "html": 44,
     "kind": "abs",
-    "value": 30
+    "value": 44
    },
    "settings/frame.draw_calls.median": {
-    "html": 86.0,
+    "html": 106.0,
     "kind": "abs",
-    "value": 86.0
+    "value": 106.0
    },
    "settings/frame.render_cpu_ms.median": {
-    "control": 0.0359999984502792,
-    "html": 0.034000001847744,
+    "control": 0.0379999987781048,
+    "html": 0.0419999994337559,
     "kind": "ratio",
-    "value": 0.9444445364269262
+    "value": 1.105263178533465
    },
    "settings/frame.update_ms.median": {
-    "control": 0.115,
-    "html": 0.334,
+    "control": 0.11,
+    "html": 0.11,
     "kind": "ratio",
-    "value": 2.9043478260869566
+    "value": 1.0
    },
    "settings/load_ready_ms.median": {
-    "control": 6.635,
-    "html": 9.013,
+    "control": 7.001,
+    "html": 3.68,
     "kind": "ratio",
-    "value": 1.3584024114544084
+    "value": 0.5256391944007999
+   },
+   "settings/memory_malloc_kb.median": {
+    "html": 1481.375,
+    "kind": "mem",
+    "value": 1481.375
    },
    "settings/memory_static_kb.median": {
-    "html": 2726.955078125,
+    "html": 1389.080078125,
     "kind": "mem",
-    "value": 2726.955078125
+    "value": 1389.080078125
    },
    "settings/video_memory_kb.median": {
     "html": 32.0,
@@ -232,37 +262,42 @@
     "value": 32.0
    },
    "tooltips/canvas_items.median": {
-    "html": 25,
+    "html": 77,
     "kind": "abs",
-    "value": 25
+    "value": 77
    },
    "tooltips/frame.draw_calls.median": {
-    "html": 604.0,
+    "html": 753.0,
     "kind": "abs",
-    "value": 604.0
+    "value": 753.0
    },
    "tooltips/frame.render_cpu_ms.median": {
-    "control": 0.164000004529953,
-    "html": 0.119000002741814,
+    "control": 0.166999995708466,
+    "html": 0.181999996304512,
     "kind": "ratio",
-    "value": 0.7256097527733898
+    "value": 1.0898203651587615
    },
    "tooltips/frame.update_ms.median": {
-    "control": 0.223,
-    "html": 0.437,
+    "control": 0.225,
+    "html": 0.191,
     "kind": "ratio",
-    "value": 1.959641255605381
+    "value": 0.8488888888888889
    },
    "tooltips/load_ready_ms.median": {
-    "control": 21.15,
-    "html": 18.181,
+    "control": 18.296,
+    "html": 5.596,
     "kind": "ratio",
-    "value": 0.8596217494089835
+    "value": 0.30585920419763885
+   },
+   "tooltips/memory_malloc_kb.median": {
+    "html": 3122.5,
+    "kind": "mem",
+    "value": 3122.5
    },
    "tooltips/memory_static_kb.median": {
-    "html": 12814.8681640625,
+    "html": 2878.9609375,
     "kind": "mem",
-    "value": 12814.8681640625
+    "value": 2878.9609375
    },
    "tooltips/video_memory_kb.median": {
     "html": 128.0,
@@ -270,9 +305,9 @@
     "value": 128.0
    },
    "transitions/canvas_items.median": {
-    "html": 3,
+    "html": 17,
     "kind": "abs",
-    "value": 3
+    "value": 17
    },
    "transitions/frame.draw_calls.median": {
     "html": 124.0,
@@ -280,27 +315,32 @@
     "value": 124.0
    },
    "transitions/frame.render_cpu_ms.median": {
-    "control": 0.0450000017881393,
-    "html": 0.0560000017285347,
+    "control": 0.061999998986721,
+    "html": 0.0570000000298023,
     "kind": "ratio",
-    "value": 1.2444444334065488
+    "value": 0.9193548542155688
    },
    "transitions/frame.update_ms.median": {
-    "control": 0.837,
-    "html": 0.44,
+    "control": 0.813,
+    "html": 0.154,
     "kind": "ratio",
-    "value": 0.5256869772998806
+    "value": 0.1894218942189422
    },
    "transitions/load_ready_ms.median": {
-    "control": 5.338,
-    "html": 6.987,
+    "control": 5.002,
+    "html": 3.131,
     "kind": "ratio",
-    "value": 1.3089171974522293
+    "value": 0.6259496201519392
+   },
+   "transitions/memory_malloc_kb.median": {
+    "html": 1238.59375,
+    "kind": "mem",
+    "value": 1238.59375
    },
    "transitions/memory_static_kb.median": {
-    "html": 1734.1005859375,
+    "html": 1162.77734375,
     "kind": "mem",
-    "value": 1734.1005859375
+    "value": 1162.77734375
    },
    "transitions/video_memory_kb.median": {
     "html": 32.0,
@@ -308,6 +348,6 @@
     "value": 32.0
    }
   },
-  "recorded": "2026-12-14"
+  "recorded": "2026-12-20"
  }
 }

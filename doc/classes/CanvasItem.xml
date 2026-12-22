@@ -23,6 +23,22 @@
 				Corresponds to the [constant NOTIFICATION_DRAW] notification in [method Object._notification].
 			</description>
 		</method>
+		<method name="burst">
+			<return type="Node2D" />
+			<param index="0" name="look" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Throws particles out of this item, above everything else on the screen. They take no clicks and are freed at the end.
+				[codeblock]
+				burst("sparkle")
+				burst("coins", { "count": 40 })
+				burst(preload("res://steam.tscn"))
+				[/codeblock]
+				[param look] is [code]"sparkle"[/code], [code]"confetti"[/code], [code]"puff"[/code] or [code]"coins"[/code], or a [PackedScene] with [CPUParticles2D] or [GPUParticles2D] nodes, each of which plays once.
+				For the built-in looks, [param options] can have [code]count[/code] (by default more for a larger area), [code]colors[/code] (a [PackedColorArray]), [code]texture[/code], [code]duration[/code] (seconds or [code]"800ms"[/code]), [code]strength[/code] and [code]size[/code] (factors), [code]direction[/code] and [code]spread[/code] (degrees).
+				Returns the node, which stays where it started, or [code]null[/code] if the user has asked their system for less motion.
+			</description>
+		</method>
 		<method name="draw_animation_slice">
 			<return type="void" />
 			<param index="0" name="animation_length" type="float" />
@@ -606,6 +622,42 @@
 				Moves this node below its siblings, usually causing the node to draw on top of its siblings. Does nothing if this node does not have a parent. See also [method Node.move_child].
 			</description>
 		</method>
+		<method name="play_audio_one_shot">
+			<return type="AudioStreamPlayer2D" />
+			<param index="0" name="stream" type="AudioStream" />
+			<param index="1" name="bus" type="StringName" default="&amp;&quot;Master&quot;" />
+			<param index="2" name="position" type="Variant" default="null" />
+			<param index="3" name="settings" type="AudioOneShotSettings" default="null" />
+			<description>
+				Plays [param stream] once, through a new [AudioStreamPlayer2D] that frees itself when the sound finishes, and returns that player (to stop it early, for instance). Only [param stream] is required:
+				- [param bus] is the name of the audio bus to play on. A bus that does not exist plays on [code]"Master"[/code], as with any player.
+				- [param position] is a [Vector2] in world coordinates, or [code]null[/code] for where this item is drawn (for a [Control], its top-left corner; in a [CanvasLayer], the point of the world that shows at that place on screen).
+				- [param settings] sets the volume, pitch, random variation, distance and more; [code]null[/code] uses the defaults. See [AudioOneShotSettings].
+				[codeblock]
+				# The sound alone, from here:
+				play_audio_one_shot(preload("res://sfx/coin.ogg"))
+				# On the Effects bus, somewhere else, a little quieter:
+				var settings = AudioOneShotSettings.new()
+				settings.volume_db = -6.0
+				play_audio_one_shot(preload("res://sfx/explosion.ogg"), &amp;"Effects", Vector2(400, 200), settings)
+				[/codeblock]
+				The player is added under this node's [Viewport], so the sound stays where it started and plays on if this node is freed, unless [member AudioOneShotSettings.follow] is enabled. It runs while the game is paused if this node does. Called while the parent is still setting up its children (from a [method Node._ready] as the scene is added), the player is added and started at the end of the frame.
+				[b]Note:[/b] A stream that loops never finishes, so its player is never freed: stop and free the returned player yourself.
+				[b]Note:[/b] The node must be inside the scene tree.
+			</description>
+		</method>
+		<method name="play_effect">
+			<return type="CanvasItemMotion" />
+			<param index="0" name="effect" type="StringName" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Plays a short effect on this item: [code]"bounce"[/code], [code]"pop"[/code], [code]"shake"[/code], [code]"pulse"[/code], [code]"flash"[/code], or one added with [method CanvasItemMotion.register_effect].
+				[param options] can have [code]duration[/code] and [code]delay[/code] in seconds, [code]strength[/code] (default [code]1.0[/code]), [code]direction[/code] (a [Vector2] for bounce and shake) and [code]repeat[/code] (how many times, [code]0[/code] until cancelled).
+				Only the way the item is drawn changes, none of its properties. So it can move, rotate or play the effect again meanwhile, and is never left displaced.
+				Playing the same effect again starts it over, and the first one ends with [signal CanvasItemMotion.finished] [code]false[/code]. Different effects add up.
+				If the player asked the system for less motion, only [code]"flash"[/code] plays.
+			</description>
+		</method>
 		<method name="queue_redraw">
 			<return type="void" />
 			<description>
@@ -653,11 +705,47 @@
 				[b]Note:[/b] For controls that inherit [Popup], the correct way to make them visible is to call one of the multiple [code]popup*()[/code] functions instead.
 			</description>
 		</method>
+		<method name="translate_to">
+			<return type="CanvasItemMotion" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Moves this item to [param target] over a moment: another [CanvasItem] (the middle of a [Control], the origin of a [Node2D]), a [Node3D] as the camera sees it, an element of an [HtmlView], or a [Vector2] in this item's canvas, as [member Node2D.global_position]. A target that moves is followed to the end. One that goes away is where it last was.
+				[codeblock]
+				# Fly a copy of the apple into the bag, and let the bag hop when it arrives.
+				await $Apple.translate_to($HUD/Bag, { "clone": true, "arc": 60, "scale": 0.5 }).finished
+				$HUD/Bag.play_effect("bounce")
+				[/codeblock]
+				[param options] can have:
+				- [code]duration[/code]: in seconds ([code]0.5[/code]), or as a string such as [code]"500ms"[/code]. The default is [code]0.5[/code].
+				- [code]delay[/code]: the time before it starts.
+				- [code]easing[/code]: a CSS easing ([code]"linear"[/code], [code]"ease-in"[/code], [code]"cubic-bezier(0.2, 0, 0, 1)"[/code]), a [Tween] transition such as [code]"ease-out-back"[/code] or [code]"ease-in-quad"[/code], a [Curve], or a [Callable] from [code]0.0[/code]-[code]1.0[/code] to a position on the way. The default is [code]"ease-in-out"[/code].
+				- [code]arc[/code]: how far the path bends, in pixels. Positive bends up.
+				- [code]scale[/code], [code]rotation[/code] (radians) and [code]opacity[/code]: what it has changed to when it arrives, relative to how it is now.
+				- [code]from[/code]: a position or a thing to start from instead.
+				- [code]clone[/code]: [code]true[/code] moves a picture of it, above everything else in the window, and leaves the original alone. The picture takes no input and goes away when it arrives. It goes on even if the original is freed.
+				- [code]count[/code]: several pictures (up to 256), [code]stagger[/code] seconds apart, each straying up to [code]spread[/code] pixels from the path.
+				- [code]on_land[/code]: a [Callable] called as each arrives, with its number.
+				A [Control] in a [Container] moves by its offset transform, so it keeps its place in the container.
+				If the player asked the system for less motion, it arrives in the next frame, without flying.
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="clip_children" type="int" setter="set_clip_children_mode" getter="get_clip_children_mode" enum="CanvasItem.ClipChildrenMode" default="0">
 			The mode in which this node clips its children, acting as a mask.
 			[b]Note:[/b] Clipping nodes cannot be nested or placed within a [CanvasGroup]. If an ancestor of this node clips its children or is a [CanvasGroup], then this node's clip mode should be set to [constant CLIP_CHILDREN_DISABLED] to avoid unexpected behavior.
+		</member>
+		<member name="gi_emission_energy" type="float" setter="set_gi_emission_energy" getter="get_gi_emission_energy" default="1.0">
+			How strongly an emitter shines in 2D global illumination: it scales everything the item sends out (its [code]EMISSION[/code], see [CanvasTexture] and canvas item shaders, plus its color when [member gi_emit_color] is on). Use values above [code]1.0[/code] for a lamp that should light a large area. Only used when [member gi_mode] is [constant GI_MODE_EMITTER] or [constant GI_MODE_BOTH].
+		</member>
+		<member name="gi_emit_color" type="bool" setter="set_gi_emit_color" getter="is_gi_emit_color" default="true">
+			If [code]true[/code], an emitter sends out its own color (its texture times [member modulate]) as light, so a plain glowing sprite just works. If [code]false[/code] only its [code]EMISSION[/code] is sent out. Only used when [member gi_mode] is [constant GI_MODE_EMITTER] or [constant GI_MODE_BOTH].
+		</member>
+		<member name="gi_mode" type="int" setter="set_gi_mode" getter="get_gi_mode" enum="CanvasItem.GIMode" default="0">
+			What this item does in 2D global illumination (see [LightingEnvironment2D] and [member ProjectSettings.rendering/2d/gi/enabled]). [constant GI_MODE_NONE] leaves it out: it neither lights nor blocks the global illumination, but it still takes it. Every item takes the indirect light when it is on, whatever its mode; this only decides what the item gives.
+			[b]Note:[/b] On a [TileMapLayer] set this (and [member gi_emission_energy] and [member gi_emit_color]) on the layer itself: its tiles follow it.
+			[b]Note:[/b] Items that are clipped (by [member clip_children] or a clipping parent), in a [CanvasGroup], or that read the screen texture are left out of the global illumination capture. Global illumination is specific to Godot WebGPU and does nothing on the [b]Compatibility[/b] renderer.
 		</member>
 		<member name="light_mask" type="int" setter="set_light_mask" getter="get_light_mask" default="1">
 			The rendering layers in which this [CanvasItem] responds to [Light2D] nodes.
@@ -712,7 +800,7 @@
 		</member>
 		<member name="z_index" type="int" setter="set_z_index" getter="get_z_index" default="0">
 			The order in which this node is drawn. A node with a higher Z index will display in front of others. Must be between [constant RenderingServer.CANVAS_ITEM_Z_MIN] and [constant RenderingServer.CANVAS_ITEM_Z_MAX] (inclusive).
-			[b]Note:[/b] The Z index does [b]not[/b] affect the order in which [CanvasItem] nodes are processed, or the way input events are handled. This is especially important to keep in mind for [Control] nodes.
+			[b]Note:[/b] The Z index does [b]not[/b] affect the order in which [CanvasItem] nodes are processed. It decides which [Control] gets a click only when [member ProjectSettings.gui/common/input_follows_z_index] is enabled (it is in new projects); otherwise [Control]s get input in tree order, whatever their Z index. [Node2D]s that take pointer input (see [member Node2D.pointer_filter]) always follow it.
 		</member>
 	</members>
 	<signals>
@@ -808,6 +896,18 @@
 		<constant name="TEXTURE_REPEAT_MAX" value="4" enum="TextureRepeat">
 			Represents the size of the [enum TextureRepeat] enum.
 		</constant>
+		<constant name="GI_MODE_NONE" value="0" enum="GIMode">
+			The item is not part of the 2D global illumination capture: it gives no light and blocks none.
+		</constant>
+		<constant name="GI_MODE_EMITTER" value="1" enum="GIMode">
+			The item sends out light (its [code]EMISSION[/code], and its color when [member gi_emit_color] is on) and does not block any, like a glowing medium.
+		</constant>
+		<constant name="GI_MODE_OCCLUDER" value="2" enum="GIMode">
+			The item blocks light by its alpha and sends back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), so a wall tints the light that bounces off it.
+		</constant>
+		<constant name="GI_MODE_BOTH" value="3" enum="GIMode">
+			The item blocks light and sends out its own: a glowing surface such as a lamp's shade or a screen.
+		</constant>
 		<constant name="CLIP_CHILDREN_DISABLED" value="0" enum="ClipChildrenMode">
 			Children are drawn over this node and are not clipped.
 		</constant>
@@ -831,6 +931,33 @@
 		</constant>
 		<constant name="OVERSAMPLING_WITH_SCALE_MAX" value="3" enum="OversamplingWithScale">
 			Represents the size of the [enum OversamplingWithScale] enum.
+		</constant>
+		<constant name="LAYOUT_ALIGN_KEEP" value="0" enum="LayoutAlign">
+			Keep the current position on this axis. Used by [method Node2D.align_in_parent] and [method Control.align_in_parent].
+		</constant>
+		<constant name="LAYOUT_ALIGN_BEGIN" value="1" enum="LayoutAlign">
+			Align to the left edge (horizontal) or the top edge (vertical).
+		</constant>
+		<constant name="LAYOUT_ALIGN_CENTER" value="2" enum="LayoutAlign">
+			Align to the center.
+		</constant>
+		<constant name="LAYOUT_ALIGN_END" value="3" enum="LayoutAlign">
+			Align to the right edge (horizontal) or the bottom edge (vertical).
+		</constant>
+		<constant name="LAYOUT_ASPECT_STRETCH" value="0" enum="LayoutAspect">
+			Each axis takes the whole length the anchors and offsets give, so the aspect ratio changes with the area. This is how anchors behave in upstream Godot.
+		</constant>
+		<constant name="LAYOUT_ASPECT_FIT" value="1" enum="LayoutAspect">
+			The largest size with the aspect ratio that fits inside the area: the whole node shows, with space left on one axis (letterboxing).
+		</constant>
+		<constant name="LAYOUT_ASPECT_COVER" value="2" enum="LayoutAspect">
+			The smallest size with the aspect ratio that covers the area: nothing of the area is left uncovered, and the node reaches past it on one axis. Use [member clip_children] on an ancestor, or a [Control] with [member Control.clip_contents], to crop what reaches past.
+		</constant>
+		<constant name="LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT" value="3" enum="LayoutAspect">
+			The width of the area is used, and the height follows from the aspect ratio.
+		</constant>
+		<constant name="LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH" value="4" enum="LayoutAspect">
+			The height of the area is used, and the width follows from the aspect ratio.
 		</constant>
 	</constants>
 </class>

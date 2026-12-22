@@ -237,6 +237,9 @@ private:
 		bool parent_focus_behavior_recursive_enabled = false;
 		GrowDirection h_grow = GROW_DIRECTION_END;
 		GrowDirection v_grow = GROW_DIRECTION_END;
+		LayoutAspect layout_aspect = LAYOUT_ASPECT_STRETCH;
+		real_t layout_aspect_ratio = 0.0;
+		Vector2 layout_aspect_alignment = Vector2(0.5, 0.5);
 
 		real_t rotation = 0.0;
 		Vector2 scale = Vector2(1, 1);
@@ -370,6 +373,7 @@ private:
 	// Positioning and sizing.
 
 	void _update_canvas_item_transform();
+	virtual void _update_drawn_transform() override;
 	Transform2D _get_internal_transform() const;
 
 	void _set_anchor(Side p_side, real_t p_anchor);
@@ -443,7 +447,6 @@ protected:
 	// here stretches against the viewport's size instead on such an axis (HtmlView, so a full-rect page under a Node2D fills the
 	// window in game as it does in the 2D view). Centred and corner anchors are unaffected.
 	virtual bool _stretch_anchors_fill_viewport_without_parent_rect() const { return false; }
-	Rect2 _get_viewport_anchorable_rect() const;
 
 	// Dynamic properties.
 
@@ -600,6 +603,13 @@ public:
 	void set_v_grow_direction(GrowDirection p_direction);
 	GrowDirection get_v_grow_direction() const;
 
+	void set_layout_aspect(LayoutAspect p_aspect);
+	LayoutAspect get_layout_aspect() const;
+	void set_layout_aspect_ratio(real_t p_ratio);
+	real_t get_layout_aspect_ratio() const;
+	void set_layout_aspect_alignment(const Vector2 &p_alignment);
+	Vector2 get_layout_aspect_alignment() const;
+
 	void set_anchors_preset(LayoutPreset p_preset, bool p_keep_offsets = true);
 	void set_offsets_preset(LayoutPreset p_preset, LayoutPresetMode p_resize_mode = PRESET_MODE_MINSIZE, int p_margin = 0);
 	void set_anchors_and_offsets_preset(LayoutPreset p_preset, LayoutPresetMode p_resize_mode = PRESET_MODE_MINSIZE, int p_margin = 0);
@@ -620,6 +630,9 @@ public:
 	Rect2 get_global_rect() const;
 	Rect2 get_screen_rect() const;
 	Rect2 get_anchorable_rect() const override;
+
+	Point2 get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2()) const;
+	void align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2());
 
 	void set_scale(const Vector2 &p_scale);
 	Vector2 get_scale() const;

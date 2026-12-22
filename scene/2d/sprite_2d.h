@@ -30,8 +30,11 @@
 
 #pragma once
 
+#include "core/variant/typed_array.h"
 #include "scene/2d/node_2d.h"
 #include "scene/resources/texture.h"
+
+class LightOccluder2D;
 
 class Sprite2D : public Node2D {
 	GDCLASS(Sprite2D, Node2D);
@@ -47,6 +50,7 @@ class Sprite2D : public Node2D {
 
 	bool hflip = false;
 	bool vflip = false;
+	bool pointer_pixel_perfect = false;
 	bool region_enabled = false;
 	Rect2 region_rect;
 	bool region_filter_clip_enabled = false;
@@ -66,10 +70,15 @@ protected:
 	void _notification(int p_what);
 
 	static void _bind_methods();
+	virtual bool _pointer_has_point_default(const Point2 &p_point) const override;
+	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const override;
+	virtual bool _get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const override;
 
 	void _validate_property(PropertyInfo &p_property) const;
 
 public:
+	void set_pointer_pixel_perfect(bool p_enabled);
+	bool is_pointer_pixel_perfect() const;
 #ifdef DEBUG_ENABLED
 	virtual Dictionary _edit_get_state() const override;
 	virtual void _edit_set_state(const Dictionary &p_state) override;
@@ -132,6 +141,11 @@ public:
 
 	Rect2 get_rect() const;
 	virtual Rect2 get_anchorable_rect() const override;
+
+	// The outlines of the opaque parts of p_image inside p_rect (pixels, relative to the rect), as the editor's
+	// "Create LightOccluder2D Sibling" and create_light_occluder_from_alpha() trace them.
+	static Vector<Vector<Vector2>> trace_alpha_outlines(const Ref<Image> &p_image, const Rect2i &p_rect, int p_grow, int p_shrink, float p_epsilon);
+	TypedArray<LightOccluder2D> create_light_occluder_from_alpha(float p_epsilon = 2.0, int p_grow = 2, int p_shrink = 0) const;
 
 	Sprite2D();
 };

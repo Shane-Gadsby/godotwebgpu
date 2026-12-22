@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/canvas_lighting_environment_2d.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
 
@@ -78,6 +79,8 @@ public:
 		RSE::CanvasLightShadowFilter shadow_filter;
 		Color shadow_color;
 		float shadow_smooth;
+		float shadow_source_size; // Contact-hardening shadows: the light's radius, in light local units (0 = hard edges).
+		float shadow_softness_max; // Contact-hardening shadows: the largest half width of the penumbra, in light local units.
 
 		//void *texture_cache; // implementation dependent
 		Rect2 rect_cache;
@@ -124,6 +127,8 @@ public:
 			shadow_buffer_size = 2048;
 			shadow_filter = RSE::CANVAS_LIGHT_FILTER_NONE;
 			shadow_smooth = 0.0;
+			shadow_source_size = 0.0;
+			shadow_softness_max = 64.0;
 			render_index_cache = -1;
 			directional_distance = 10000.0;
 		}
@@ -332,11 +337,23 @@ public:
 			float fit_margin;
 			bool blur_mipmaps;
 			float clear_margin;
+			// How far past the group's content (the children and the owner's own rectangle, in the owner's local units) the
+			// group's material reads the group's picture, or negative when it can read anywhere. A group of a known reach may
+			// share a canvas group run with its neighbours (_plan_canvas_group_run) whatever its material is. Reset by
+			// canvas_item_set_canvas_group_mode().
+			float sample_reach = -1.0f;
 		};
 
 		CanvasGroup *canvas_group = nullptr;
 		bool use_canvas_group = false;
 		int light_mask;
+		// A volumetric beam (board task 543): the item is lit by this light only, whatever the masks say, and by no
+		// directional light, and it is skipped unless the viewport's LightingEnvironment2D enables volumetric lighting.
+		const Light *beam_light = nullptr;
+		// What the item does in 2D global illumination (board task 545, canvas_item_set_gi_mode()).
+		RSE::CanvasItemGIMode gi_mode = RSE::CANVAS_ITEM_GI_MODE_NONE;
+		float gi_emission_energy = 1.0f; // scales what an emitter sends out (canvas_item_set_gi_emission())
+		bool gi_emit_color = true; // an emitter also sends out its own color (its EMISSION is added to it)
 		int z_final;
 
 		mutable bool custom_rect;
@@ -544,6 +561,18 @@ public:
 	virtual void occluder_polygon_set_cull_mode(RID p_occluder, RSE::CanvasOccluderPolygonCullMode p_mode) = 0;
 	virtual void set_shadow_texture_size(int p_size) = 0;
 
+	// The LightingEnvironment2D settings of the viewport about to be drawn (set before its canvases are rendered).
+	void set_lighting_environment(const CanvasLightingEnvironment2D &p_environment) { lighting_environment = p_environment; }
+	const CanvasLightingEnvironment2D &get_lighting_environment() const { return lighting_environment; }
+
+	// 2D global illumination of a render target (board task 545): what the last frame's passes made, for tests and debugging (the
+	// keys are in RenderingServer.viewport_get_canvas_gi_info()). Empty when the renderer has none or no GI ran.
+	virtual Dictionary canvas_gi_get_info(RID p_render_target) { return Dictionary(); }
+
+private:
+	CanvasLightingEnvironment2D lighting_environment;
+
+public:
 	virtual bool free(RID p_rid) = 0;
 	virtual void update() = 0;
 

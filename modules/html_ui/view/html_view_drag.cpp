@@ -36,6 +36,7 @@
 
 #include "core/input/input.h"
 #include "core/input/input_map.h"
+#include "scene/2d/drop_zone_2d.h"
 #include "scene/main/viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -88,7 +89,7 @@ DragDrop::~DragDrop() {
 }
 
 NodeId DragDrop::draggable_for(HtmlView &p_view, NodeId p_node) {
-	static const StringName draggable("draggable");
+	static const AttrName draggable("draggable");
 	for (NodeId n = p_node; n != INVALID_NODE && p_view.dom.is_alive(n) && p_view.dom.get(n).type == NODE_ELEMENT; n = p_view.dom.get(n).parent) {
 		const String *a = p_view.dom.get_attribute(n, draggable);
 		if (a && a->strip_edges().to_lower() == "true") {
@@ -276,6 +277,8 @@ bool DragDrop::_emulating_mouse() {
 // Godot's drag and drop is driven by the mouse, and a touch has none unless the project asks Godot to make one
 // (input_devices/pointing/emulate_mouse_from_touch). Without it the touch hands the Viewport the mouse events it would have made:
 // p_what 0 is the finger moving, 1 it lifting. They carry the emulation device id, so the page ignores them as it does Godot's own.
+// The position is already the Viewport's own (the view's canvas transform): pushed as local, or a stretched window undoes its stretch
+// twice and the drop lands short of the Control under the finger.
 void DragDrop::_push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what) {
 	if (_emulating_mouse() || !p_view.is_inside_tree()) {
 		return;
@@ -290,7 +293,7 @@ void DragDrop::_push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what) {
 		mm->set_relative(at - last_pushed);
 		mm->set_button_mask(MouseButtonMask::LEFT);
 		last_pushed = at;
-		p_view.get_viewport()->push_input(mm);
+		p_view.get_viewport()->push_input(mm, true);
 	} else {
 		Ref<InputEventMouseButton> mb;
 		mb.instantiate();
@@ -300,7 +303,7 @@ void DragDrop::_push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what) {
 		mb->set_button_index(MouseButton::LEFT);
 		mb->set_pressed(false);
 		mb->set_button_mask(MouseButtonMask::NONE);
-		p_view.get_viewport()->push_input(mb);
+		p_view.get_viewport()->push_input(mb, true);
 	}
 }
 
@@ -418,6 +421,9 @@ bool DragDrop::_begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vect
 		grab = p_pos - p_view._visual_rect_of(p_source, true).position;
 	}
 	_build_ghost(p_view, p_source, grab);
+#ifndef PHYSICS_2D_DISABLED
+	DropZone2D::page_drag_started(&p_view, transfer); // While the drag is on the page the viewport has nothing to tell them.
+#endif
 
 	if (kind == KIND_KEYBOARD) {
 		_fire(p_view, "drag", p_source, INVALID_NODE, true, p_pos);
@@ -548,6 +554,7 @@ void DragDrop::_finish(HtmlView &p_view, bool p_commit, const Vector2 &p_pos) {
 	}
 	const bool do_drop = p_commit && accepting && ref_alive(p_view.dom, over);
 	if (do_drop) {
+		_note_landing(p_view);
 		_fire(p_view, "drop", over.id, INVALID_NODE, true, p_pos);
 		p_view._ui_sound(ComputedStyle::SOUND_DROP, over.id);
 	} else {
@@ -573,10 +580,18 @@ void DragDrop::_reset(HtmlView &p_view) {
 	if (ref_alive(p_view.dom, source)) {
 		p_view.dom.set_state(source.id, STATE_DRAGGING, false);
 	}
+	if (phase == PHASE_ACTIVE && !foreign) {
+		_start_glide(p_view);
+	}
 	if (ref_alive(p_view.dom, accepted)) {
 		p_view.dom.set_state(accepted.id, STATE_DROP_TARGET, false);
 	}
 	_free_ghost(p_view);
+#ifndef PHYSICS_2D_DISABLED
+	if (phase == PHASE_ACTIVE && !foreign) {
+		DropZone2D::page_drag_ended(&p_view);
+	}
+#endif
 	const Kind was = kind;
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
@@ -612,10 +627,19 @@ void DragDrop::cancel(HtmlView &p_view) {
 }
 
 void DragDrop::clear(HtmlView &p_view) {
+	for (const Glide &glide : glides) {
+		memdelete(glide.picture);
+	}
+	glides.clear();
 	if (ref_alive(p_view.dom, source)) {
 		p_view.dom.set_state(source.id, STATE_DRAGGING, false);
 	}
 	_free_ghost(p_view);
+#ifndef PHYSICS_2D_DISABLED
+	if (phase == PHASE_ACTIVE && !foreign) {
+		DropZone2D::page_drag_ended(&p_view);
+	}
+#endif
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
 	accepting = native = foreign = dropped_here = finishing = only_over = false;
@@ -707,7 +731,11 @@ bool DragDrop::can_drop(HtmlView &p_view, const Point2 &p_point, const Variant &
 		}
 	}
 	pos = p_point;
-	canvas_pos = p_view.get_global_transform().xform(p_point);
+	// tick() follows the pointer for a drag of the page's own that the Viewport carries, and knows by canvas_pos that it moved: writing it
+	// here would leave the picture and the `drag` events behind while the pointer is over the view.
+	if (foreign || kind == KIND_KEYBOARD) {
+		canvas_pos = p_view.get_global_transform().xform(p_point);
+	}
 	_set_target(p_view, _hit(p_view, p_point), p_point);
 	if (phase == PHASE_ACTIVE) {
 		_dragover(p_view, p_point);
@@ -720,6 +748,7 @@ void DragDrop::drop(HtmlView &p_view, const Point2 &p_point, const Variant &p_da
 		return;
 	}
 	pos = p_point;
+	_note_landing(p_view);
 	_fire(p_view, "drop", over.id, INVALID_NODE, true, p_point);
 	p_view._ui_sound(ComputedStyle::SOUND_DROP, over.id);
 	if (phase != PHASE_ACTIVE) {
@@ -802,6 +831,12 @@ void DragDrop::_pad_repeat(HtmlView &p_view, double p_delta) {
 }
 
 void DragDrop::tick(HtmlView &p_view, double p_delta) {
+	if (unlikely(!glides.is_empty())) {
+		_step_glides(p_view, p_delta);
+	}
+	if (phase == PHASE_ACTIVE && !foreign) {
+		_swing_ghost(p_view, p_delta);
+	}
 	if (phase == PHASE_ACTIVE && kind == KIND_KEYBOARD && !foreign) {
 		_pad_repeat(p_view, p_delta);
 		return;
@@ -925,21 +960,16 @@ bool DragDrop::_autoscroll(HtmlView &p_view, double p_delta) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The drag image
 
-void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_grab) {
-	_free_ghost(p_view);
-	NodeId img = p_source;
-	Vector2 offset = p_grab;
-	if (transfer->has_drag_image() && p_view.dom.is_alive(transfer->get_image_node(), transfer->get_image_generation())) {
-		img = transfer->get_image_node();
-		offset = transfer->get_image_offset();
-	}
+// What is drawn of one element and what is in it, as a display list of its own. Returns where it is in the view.
+Rect2 DragDrop::capture_element(HtmlView &p_view, NodeId p_node, bool p_drag_image, DisplayList &r_list) {
 	// Capture with :-godot-drag-image set, so a stylesheet can restyle the snapshot (a tilt, a shadow) without touching the source.
-	p_view.dom.set_state(img, STATE_DRAG_IMAGE, true);
+	if (p_drag_image) {
+		p_view.dom.set_state(p_node, STATE_DRAG_IMAGE, true);
+	}
 	p_view.update_now();
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(img);
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	Rect2 rect;
-	ghost_list.clear();
-	ghost_ops = 0;
+	r_list.clear();
 	Rect2 visual;
 	if (it) {
 		const BoxId root = it->value;
@@ -947,7 +977,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 		// Where the snapshot lands is the element as it is drawn: every transform of it and of its ancestors, 2D and 3D, is in it,
 		// as it is in Chrome's drag image. The ancestors' layers that move or project (a rotation, a tilt in perspective) are replayed
 		// around the element's own ops, bare of their opacity, filter, mask and material; nothing else of an ancestor is.
-		visual = p_view._visual_rect_of(img, false);
+		visual = p_view._visual_rect_of(p_node, false);
 		HashSet<BoxId> ancestor_layers;
 		for (BoxId b = p_view.layout_tree.boxes[root].parent; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
 			ancestor_layers.insert(b);
@@ -977,7 +1007,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 						bare.mask_index = -1;
 						bare.resource_index = -1;
 						included.push_back(true);
-						ghost_list.ops.push_back(bare);
+						r_list.ops.push_back(bare);
 						break;
 					}
 					for (BoxId b = op.box; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
@@ -1000,21 +1030,35 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 				} break;
 			}
 			if (inc) {
-				ghost_list.ops.push_back(op);
+				r_list.ops.push_back(op);
 			}
 		}
-		ghost_list.gradients = p_view.display_list.gradients;
-		ghost_list.styleboxes = p_view.display_list.styleboxes;
-		ghost_list.materials = p_view.display_list.materials;
-		ghost_list.textures = p_view.display_list.textures;
-		ghost_list.filters = p_view.display_list.filters;
-		ghost_list.viewports = p_view.display_list.viewports;
-		ghost_list.polygons = p_view.display_list.polygons;
-		ghost_list.masks = p_view.display_list.masks;
-		ghost_ops = ghost_list.ops.size();
+		r_list.gradients = p_view.display_list.gradients;
+		r_list.styleboxes = p_view.display_list.styleboxes;
+		r_list.materials = p_view.display_list.materials;
+		r_list.textures = p_view.display_list.textures;
+		r_list.filters = p_view.display_list.filters;
+		r_list.viewports = p_view.display_list.viewports;
+		r_list.polygons = p_view.display_list.polygons;
+		r_list.masks = p_view.display_list.masks;
 	}
-	p_view.dom.set_state(img, STATE_DRAG_IMAGE, false);
-	p_view.queue_update();
+	if (p_drag_image) {
+		p_view.dom.set_state(p_node, STATE_DRAG_IMAGE, false);
+		p_view.queue_update();
+	}
+	return visual;
+}
+
+void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_grab) {
+	_free_ghost(p_view);
+	NodeId img = p_source;
+	Vector2 offset = p_grab;
+	if (transfer->has_drag_image() && p_view.dom.is_alive(transfer->get_image_node(), transfer->get_image_generation())) {
+		img = transfer->get_image_node();
+		offset = transfer->get_image_offset();
+	}
+	const Rect2 visual = capture_element(p_view, img, true, ghost_list);
+	ghost_ops = ghost_list.ops.size();
 	ghost_offset = offset;
 	ghost_size = visual.size;
 	ghost_origin = visual.position;
@@ -1042,6 +1086,9 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 	rs->canvas_item_set_parent(ghost_holder, g->get_canvas_item());
 	rs->canvas_item_set_transform(ghost_holder, Transform2D(0.0f, -visual.position));
 	ghost_painter.replay(p_view.layout_tree, ghost_list, ghost_holder, true);
+	ghost_at = canvas_pos;
+	ghost_tilt = 0.0f;
+	has_land_at = false;
 	_move_ghost(p_view);
 }
 
@@ -1052,7 +1099,134 @@ Control *DragDrop::get_ghost(HtmlView &p_view) const {
 void DragDrop::_move_ghost(HtmlView &p_view) {
 	Control *g = get_ghost(p_view);
 	if (g) {
-		g->set_position(canvas_pos - ghost_offset);
+		if (_feel(p_view, transfer->get_weight(), p_view.drag_weight) <= 0.0f && _feel(p_view, transfer->get_pull(), p_view.drag_pull) <= 0.0f) {
+			ghost_at = canvas_pos;
+		}
+		g->set_position(ghost_at - ghost_offset);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// How the picture moves
+
+float DragDrop::_feel(const HtmlView &p_view, float p_of_drag, float p_of_view) const {
+	const float value = p_of_drag >= 0.0f ? p_of_drag : p_of_view;
+	return value > 0.0f && !p_view.is_reduced_motion_active() ? value : 0.0f;
+}
+
+Vector2 DragDrop::_slot_middle(HtmlView &p_view, NodeId p_node) const {
+	return p_view.get_global_transform().xform(p_view._visual_rect_of(p_node, true).get_center());
+}
+
+void DragDrop::_note_landing(HtmlView &p_view) {
+	if (ref_alive(p_view.dom, accepted)) {
+		has_land_at = true;
+		land_at = _slot_middle(p_view, accepted.id);
+		// A wide list that takes drops anywhere is not a slot: it lands where it was let go.
+		const Size2 slot = p_view._visual_rect_of(accepted.id, true).size;
+		if (slot.x > ghost_size.x * 4 || slot.y > ghost_size.y * 4) {
+			has_land_at = false;
+		}
+	}
+}
+
+void DragDrop::_swing_ghost(HtmlView &p_view, double p_delta) {
+	Control *g = get_ghost(p_view);
+	const float weight = MIN(_feel(p_view, transfer->get_weight(), p_view.drag_weight), 1.0f);
+	const float pull = MIN(_feel(p_view, transfer->get_pull(), p_view.drag_pull), 1.0f);
+	if (!g || (weight <= 0.0f && pull <= 0.0f) || p_delta <= 0.0) {
+		return;
+	}
+	Vector2 goal = canvas_pos;
+	if (pull > 0.0f && accepting && ref_alive(p_view.dom, accepted)) {
+		const Vector2 hold = ghost_size * 0.5f - ghost_offset; // from the hand to the picture's middle
+		goal += (_slot_middle(p_view, accepted.id) - (canvas_pos + hold)).limit_length(64.0f) * pull;
+	}
+	// Independent of the frame rate. A pull alone still eases in, and lets go as softly.
+	const float behind = MAX(weight * 0.12f, pull > 0.0f ? 0.04f : 0.0f);
+	const Vector2 before = ghost_at;
+	ghost_at = goal + (ghost_at - goal) * Math::exp(-p_delta / behind);
+	if (ghost_at.distance_squared_to(goal) < 0.01f) {
+		ghost_at = goal;
+	}
+	const float speed = (ghost_at.x - before.x) / p_delta;
+	const float lean = CLAMP(speed * 0.0004f, -0.3f, 0.3f) * weight;
+	ghost_tilt = lean + (ghost_tilt - lean) * Math::exp(-p_delta / 0.08);
+	g->set_pivot_offset(ghost_offset);
+	g->set_rotation(ghost_tilt);
+	g->set_position(ghost_at - ghost_offset);
+}
+
+// The drag is over: its picture goes the rest of the way by itself.
+void DragDrop::_start_glide(HtmlView &p_view) {
+	const Control *g = get_ghost(p_view);
+	const float duration = transfer.is_valid() ? _feel(p_view, transfer->get_glide(), p_view.drag_glide) : 0.0f;
+	const bool taken = has_land_at;
+	has_land_at = false;
+	if (duration <= 0.0f || !g || !g->is_visible() || !p_view.is_inside_tree()) {
+		return;
+	}
+	const bool accepted_elsewhere = !taken && transfer->get_drop_effect() != "none";
+	if (accepted_elsewhere) {
+		return; // A Control or a zone in the world has it, and shows so itself.
+	}
+	GhostCopy *picture = make_ghost_copy(p_view, p_view.get_viewport());
+	if (!picture) {
+		return;
+	}
+	Control *c = ObjectDB::get_instance<Control>(picture->control);
+	c->set_as_top_level(true);
+	c->set_z_index(RSE::CANVAS_ITEM_Z_MAX);
+	c->set_z_as_relative(false);
+	c->set_pivot_offset(ghost_size * 0.5f);
+	Glide glide;
+	glide.picture = picture;
+	glide.back = !taken;
+	glide.source = source;
+	glide.tilt = ghost_tilt;
+	glide.from = g->get_transform().xform(ghost_size * 0.5f);
+	glide.to = taken ? land_at : glide.from;
+	glide.duration = duration;
+	if (glide.back && ref_alive(p_view.dom, source)) {
+		p_view.dom.set_state(source.id, STATE_DRAGGING, true); // Its place stays as it was until the picture is back.
+	}
+	glides.push_back(glide);
+	_step_glides(p_view, 0.0);
+}
+
+void DragDrop::_end_glide(HtmlView &p_view, uint32_t p_index) {
+	const Glide glide = glides[p_index];
+	glides.remove_at(p_index);
+	memdelete(glide.picture);
+	const bool dragged_again = phase == PHASE_ACTIVE && source.id == glide.source.id;
+	if (glide.back && ref_alive(p_view.dom, glide.source) && !dragged_again) {
+		p_view.dom.set_state(glide.source.id, STATE_DRAGGING, false);
+		p_view.queue_update();
+	}
+}
+
+void DragDrop::_step_glides(HtmlView &p_view, double p_delta) {
+	for (uint32_t i = 0; i < glides.size();) {
+		Glide &glide = glides[i];
+		glide.elapsed += p_delta;
+		Control *c = ObjectDB::get_instance<Control>(glide.picture->control);
+		const bool dragged_again = p_delta > 0.0 && phase == PHASE_ACTIVE && source.id == glide.source.id; // (at 0 the drag it comes from is just ending)
+		if (!c || glide.elapsed >= glide.duration || (glide.back && dragged_again)) {
+			_end_glide(p_view, i);
+			continue;
+		}
+		const bool has_home = glide.back && ref_alive(p_view.dom, glide.source);
+		if (has_home) {
+			glide.to = _slot_middle(p_view, glide.source.id); // The page may have moved or scrolled meanwhile.
+		}
+		const float t = glide.elapsed / glide.duration;
+		const float e = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+		c->set_rotation(glide.tilt * (1.0f - e));
+		c->set_position(glide.from.lerp(glide.to, e) - Vector2(glide.picture->size) * 0.5f);
+		if (glide.back && !has_home) {
+			c->set_modulate(Color(1, 1, 1, CLAMP(p_view.drag_ghost_opacity, 0.0f, 1.0f) * (1.0f - t))); // Nowhere to go back to.
+		}
+		i++;
 	}
 }
 
@@ -1086,7 +1260,7 @@ bool DragDrop::pick_up(HtmlView &p_view, NodeId p_node) {
 	// The element itself, else the draggable it sits in, else the first draggable inside it.
 	NodeId d = draggable_for(p_view, p_node);
 	if (d == INVALID_NODE) {
-		static const StringName draggable("draggable");
+		static const AttrName draggable("draggable");
 		for (NodeId n = p_view.dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, p_node)) {
 			const String *a = p_view.dom.get_attribute(n, draggable);
 			if (a && a->strip_edges().to_lower() == "true") {
@@ -1127,7 +1301,7 @@ bool DragDrop::put_down(HtmlView &p_view) {
 }
 
 bool DragDrop::nav_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
-	if (p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag") || !InputMap::get_singleton()) {
+	if (Object::cast_to<InputEventMouse>(p_event.ptr()) || Object::cast_to<InputEventScreenTouch>(p_event.ptr()) || Object::cast_to<InputEventScreenDrag>(p_event.ptr()) || !InputMap::get_singleton()) {
 		return false;
 	}
 	if (phase == PHASE_ACTIVE && !foreign) {
@@ -1209,6 +1383,17 @@ void DragDrop::_collect_controls(HtmlView &p_view, ::Node *p_node, LocalVector<C
 	}
 }
 
+// The keyboard or gamepad drag moves away from the Control it was on.
+void DragDrop::_leave_control() {
+#ifndef PHYSICS_2D_DISABLED
+	Control *c = ctrl_target.is_valid() ? ObjectDB::get_instance<Control>(ctrl_target) : nullptr;
+	if (c) {
+		DropZone2D::drag_left_control(c);
+	}
+#endif
+	ctrl_target = ObjectID();
+}
+
 // The drag moves onto a Control: the page's target is left, and the Viewport's drag (Godot's own, which tells every Control that a
 // drag began and ends) carries it from here, as it does when the pointer leaves the page.
 void DragDrop::_kbd_enter_control(HtmlView &p_view, Control *p_control, const Vector2 &p_center) {
@@ -1226,6 +1411,9 @@ void DragDrop::_kbd_enter_control(HtmlView &p_view, Control *p_control, const Ve
 	_fire(p_view, "drag", source.id, INVALID_NODE, true, p_center);
 	if (phase != PHASE_ACTIVE) {
 		return;
+	}
+	if (ctrl_target != p_control->get_instance_id()) {
+		_leave_control();
 	}
 	ctrl_target = p_control->get_instance_id();
 	accepting = true;
@@ -1361,7 +1549,7 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		if (phase != PHASE_ACTIVE) {
 			return true;
 		}
-		ctrl_target = ObjectID();
+		_leave_control();
 		_set_target(p_view, cand.node, center);
 		if (phase == PHASE_ACTIVE) {
 			_dragover(p_view, center);

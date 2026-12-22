@@ -49,6 +49,20 @@ ua_media_gen = env_html_ui.CommandNoCache(
     env.Run(css_properties_gen.build_ua_media_header),
 )
 
+# The user-agent sheet parsed and indexed ahead of time (style/ua_snapshot.h). style/ua_snapshot.bin is made by the engine from the
+# sheets (tests/ua_snapshot/regenerate.sh); this embeds it when it carries the stamp of the sheets as they are now, and warns when not.
+ua_snapshot_gen = env_html_ui.CommandNoCache(
+    "style/ua_snapshot.gen.h",
+    [
+        "style/ua_snapshot.bin",
+        "style/ua_stylesheet.css",
+        "style/ua_media.css",
+        "style/properties.json",
+        "style/css_properties_gen.py",
+    ],
+    env.Run(css_properties_gen.build_ua_snapshot_header),
+)
+
 hyphenation_gen = env_html_ui.CommandNoCache(
     "layout/hyphenation_data.gen.h",
     [
@@ -134,11 +148,20 @@ if env.editor_build:
 if env["platform"] == "web":
     env.AddJSLibraries(["library_godot_html_ui.js"])
 
+# The web release template is built for size and download time, and this module is its biggest fork-only part: compiled with -Oz instead
+# of the template's -Os its WebAssembly code is a fifth smaller (3.5 to 2.6 MB), the browser compiles less of it on the first update of a
+# page (a function is compiled whole on its first call: about 6 ms of Tuckr's menu), and the steady frame cost does not move
+# (webgpu_notes/TASKS.md 4.156). Native builds and the web debug template keep their own flags.
+if env["html_ui_size_opt"] and env["platform"] == "web" and env["target"] == "template_release":
+    env_html_ui.Append(CCFLAGS=["-Oz"])
+
 module_obj = []
 for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"]:
     env_html_ui.add_source_files(module_obj, sub + "*.cpp")
 if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
+    # Chrome DevTools on the UI main screen (editor/cdp/): a CDP listener on 127.0.0.1, off by default.
+    env_html_ui.add_source_files(module_obj, "editor/cdp/*.cpp")
     # The HTML/CSS language service (DESIGN.md, "Language service"): editor tooling, so it is not in a game's export template.
     env_html_ui.add_source_files(module_obj, "language/*.cpp")
 

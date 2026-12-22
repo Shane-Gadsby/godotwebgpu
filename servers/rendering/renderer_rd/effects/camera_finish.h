@@ -114,6 +114,8 @@ private:
 	CameraHistogramShaderRD histogram_shader;
 	RID histogram_shader_version;
 	RID histogram_pipelines[HISTOGRAM_MODE_MAX];
+	bool shaders_ready = false; // The shader groups are on and the compute pipelines made.
+	void _ensure_shaders();
 	RID histogram_buffer; // Bound by draws that have no camera histogram of their own; never counted into.
 
 	/* Histogram readback
@@ -170,6 +172,10 @@ public:
 
 	// Runs the pass on the render buffers' render target (single view only).
 	void process(Ref<RenderSceneBuffersRD> p_render_buffers, const Settings &p_settings);
+
+	// Loads the shaders and makes the pipelines now, which otherwise wait for the first camera that needs a finish pass.
+	// The shader baker calls it so that a bake holds them.
+	void enable_on_demand_shaders();
 	// Frees a camera's histogram buffer and clean frame (the camera was freed). Its pending readbacks are then discarded.
 	void free_camera(RID p_camera);
 	// Frees a camera's clean frame (it stopped asking for one).

@@ -5,6 +5,7 @@
 	</brief_description>
 	<description>
 		A 2D game object, with a transform (position, rotation, and scale). All 2D nodes, including physics objects and sprites, inherit from Node2D. Use Node2D as a parent node to move, scale and rotate children in a 2D project. Also gives control of the node's render order.
+		A [Node2D] can be laid out like a [Control]: it has a size (see [member layout_width]), and with [member layout_mode] set to [constant LAYOUT_MODE_ANCHORS] it keeps its place and size in its parent or in the viewport when they are resized, through the same anchors, offsets and presets as a [Control], such as [constant Control.PRESET_FULL_RECT].
 		[b]Note:[/b] Since both [Node2D] and [Control] inherit from [CanvasItem], they share several concepts from the class such as the [member CanvasItem.z_index] and [member CanvasItem.visible] properties.
 	</description>
 	<tutorials>
@@ -12,11 +13,93 @@
 		<link title="All 2D Demos">https://github.com/godotengine/godot-demo-projects/tree/master/2d</link>
 	</tutorials>
 	<methods>
+		<method name="_can_drop_data" qualifiers="virtual const">
+			<return type="bool" />
+			<param index="0" name="at_position" type="Vector2" />
+			<param index="1" name="data" type="Variant" />
+			<description>
+				Override to accept data dragged over this node: return [code]true[/code] if [method _drop_data] should receive [param data] at [param at_position], in this node's local coordinates. Works like [method Control._can_drop_data], and needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE]. The data may come from a [Control] or another [Node2D].
+			</description>
+		</method>
+		<method name="_drop_data" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="at_position" type="Vector2" />
+			<param index="1" name="data" type="Variant" />
+			<description>
+				Override to receive data dropped on this node, after [method _can_drop_data] returned [code]true[/code] for it. [param at_position] is in this node's local coordinates. Works like [method Control._drop_data].
+			</description>
+		</method>
+		<method name="_focused_input" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+				Override to receive the keys, gamepad buttons and actions this node gets while it has the input focus (see [member input_focus_mode]), after the [signal focused_input] signal. Call [method Viewport.set_input_as_handled] to keep an event from moving the focus or going further.
+			</description>
+		</method>
+		<method name="_get_drag_data" qualifiers="virtual">
+			<return type="Variant" />
+			<param index="0" name="at_position" type="Vector2" />
+			<description>
+				Override to start a drag from this node: called when the left mouse button, pressed on the node, has moved a few pixels. Return the data to drag, or [code]null[/code] to keep the motion as ordinary pointer input. [param at_position] is where the button was pressed, in this node's local coordinates. Call [method set_drag_preview] from here to show a preview. Works like [method Control._get_drag_data], and needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE].
+			</description>
+		</method>
+		<method name="_get_pointer_tooltip" qualifiers="virtual const">
+			<return type="String" />
+			<param index="0" name="at_position" type="Vector2" />
+			<description>
+				Override to give a tooltip that depends on the pointer's position [param at_position], in this node's local coordinates. Return an empty string for no tooltip. When not overridden, [member pointer_tooltip_text] is used.
+			</description>
+		</method>
+		<method name="_pointer_has_point" qualifiers="virtual const">
+			<return type="bool" />
+			<param index="0" name="point" type="Vector2" />
+			<description>
+				Override to choose which points of the node take pointer input, instead of its layout rectangle (see [method get_layout_rect]). [param point] is in the node's local coordinates. Return [code]true[/code] if [param point] is inside the node.
+				[codeblock]
+				func _pointer_has_point(point):
+					return point.length() &lt; 32.0 # A circle around the origin.
+				[/codeblock]
+			</description>
+		</method>
+		<method name="_pointer_input" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+				Called when this node receives a pointer event: a mouse button or motion, a touch, a drag or a gesture over it, or any of these for a pointer that was pressed on it. The event's position is in this node's local coordinates. Only called when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE]. See [signal pointer_input].
+				To stop the event from reaching the parent nodes and [method Node._unhandled_input], call [method Viewport.set_input_as_handled]. With [constant Control.MOUSE_FILTER_STOP] this happens on its own.
+			</description>
+		</method>
+		<method name="align_in_parent">
+			<return type="void" />
+			<param index="0" name="horizontal" type="int" enum="CanvasItem.LayoutAlign" />
+			<param index="1" name="vertical" type="int" enum="CanvasItem.LayoutAlign" />
+			<param index="2" name="margin" type="Vector2" default="Vector2(0, 0)" />
+			<description>
+				Moves the node once so that it lines up with the edges or the center of its closest ancestor that has a size (a [Node2D] with a layout size or content, or a [Control]), or of the viewport if there is none. Use [constant CanvasItem.LAYOUT_ALIGN_KEEP] to leave an axis alone.
+				[param margin] is the distance to keep from the edge, in the ancestor's pixels. It is ignored on an axis that is centered.
+				Rotated, skewed and flipped nodes are aligned by their visible bounds. The node does not follow later changes to the ancestor's size; call this method again, or anchor the node instead (see [method set_layout_anchors_and_offsets_preset]).
+				[codeblock]
+				# Put a sprite in the top-right corner of the viewport, 16 pixels from both edges.
+				$Sprite2D.align_in_parent(Node2D.LAYOUT_ALIGN_END, Node2D.LAYOUT_ALIGN_BEGIN, Vector2(16, 16))
+				[/codeblock]
+				[b]Note:[/b] The node must be inside the scene tree.
+			</description>
+		</method>
 		<method name="apply_scale">
 			<return type="void" />
 			<param index="0" name="ratio" type="Vector2" />
 			<description>
 				Multiplies the current scale by the [param ratio] vector.
+			</description>
+		</method>
+		<method name="get_aligned_position" qualifiers="const">
+			<return type="Vector2" />
+			<param index="0" name="horizontal" type="int" enum="CanvasItem.LayoutAlign" />
+			<param index="1" name="vertical" type="int" enum="CanvasItem.LayoutAlign" />
+			<param index="2" name="margin" type="Vector2" default="Vector2(0, 0)" />
+			<description>
+				Returns the [member position] that [method align_in_parent] would give the node, without moving it. This is useful to animate the move with a [Tween].
+				[b]Note:[/b] The node must be inside the scene tree.
 			</description>
 		</method>
 		<method name="get_angle_to" qualifiers="const" keywords="look_at">
@@ -27,6 +110,40 @@
 				[url=https://raw.githubusercontent.com/godotengine/godot-docs/master/img/node2d_get_angle_to.png]Illustration of the returned angle.[/url]
 			</description>
 		</method>
+		<method name="get_input_focus_neighbor" qualifiers="const">
+			<return type="NodePath" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<description>
+				Returns the focus neighbor for [param side]: [member input_focus_neighbor_left], [member input_focus_neighbor_top], [member input_focus_neighbor_right] or [member input_focus_neighbor_bottom].
+			</description>
+		</method>
+		<method name="get_layout_anchor" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<description>
+				Returns the anchor for the given [enum Side]. See [member layout_anchor_left].
+			</description>
+		</method>
+		<method name="get_layout_offset" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<description>
+				Returns the offset for the given [enum Side]. See [member layout_offset_left].
+			</description>
+		</method>
+		<method name="get_layout_rect" qualifiers="const">
+			<return type="Rect2" />
+			<description>
+				Returns the rectangle that the node's layout size and alignment are measured from, in the node's local coordinates (before [member scale] is applied). For nodes that draw something, such as [Sprite2D], it is the rectangle of their content. For other nodes it is the box made of [member layout_box_size] and [member layout_origin].
+			</description>
+		</method>
+		<method name="get_pointer_tooltip" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="at_position" type="Vector2" />
+			<description>
+				Returns the tooltip shown with the pointer at [param at_position], in this node's local coordinates: the result of [method _get_pointer_tooltip] when it is overridden, otherwise [member pointer_tooltip_text].
+			</description>
+		</method>
 		<method name="get_relative_transform_to_parent" qualifiers="const">
 			<return type="Transform2D" />
 			<param index="0" name="parent" type="Node" />
@@ -34,11 +151,35 @@
 				Returns the [Transform2D] relative to this node's parent.
 			</description>
 		</method>
+		<method name="get_walk" qualifiers="const">
+			<return type="Walk2D" />
+			<description>
+				Returns the walk started with [method walk_to], or [code]null[/code] while the node stands.
+			</description>
+		</method>
 		<method name="global_translate">
 			<return type="void" />
 			<param index="0" name="offset" type="Vector2" />
 			<description>
 				Adds the [param offset] vector to the node's global position.
+			</description>
+		</method>
+		<method name="grab_input_focus">
+			<return type="void" />
+			<description>
+				Gives this node the keyboard and gamepad focus, taking it from any [Control] or [Node2D] in the same window that has it. The node must be inside the tree with [member input_focus_mode] other than [constant Control.FOCUS_NONE].
+			</description>
+		</method>
+		<method name="has_input_focus" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this node has the keyboard and gamepad focus.
+			</description>
+		</method>
+		<method name="is_pointer_hovered" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the mouse is over this node, or over a child that passes its events to it (see [member pointer_filter]), and nothing drawn on top of it takes pointer input. Between [signal pointer_entered] and [signal pointer_exited], this is [code]true[/code].
 			</description>
 		</method>
 		<method name="look_at">
@@ -65,11 +206,89 @@
 				Applies a local translation on the node's Y axis with the amount specified in [param delta]. If [param scaled] is [code]false[/code], normalizes the movement to occur independently of the node's [member scale].
 			</description>
 		</method>
+		<method name="pointer_has_point" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="point" type="Vector2" />
+			<description>
+				Returns [code]true[/code] if [param point], in the node's local coordinates, is inside the area that takes pointer input: what [method _pointer_has_point] returns when a script overrides it, otherwise whether [param point] is inside the layout rectangle (see [method get_layout_rect]).
+			</description>
+		</method>
+		<method name="release_input_focus">
+			<return type="void" />
+			<description>
+				Gives up the keyboard and gamepad focus, if this node has it. Nothing has the focus afterwards.
+			</description>
+		</method>
 		<method name="rotate">
 			<return type="void" />
 			<param index="0" name="radians" type="float" />
 			<description>
 				Applies a rotation to the node, in radians, starting from its current rotation. This is equivalent to [code]rotation += radians[/code].
+			</description>
+		</method>
+		<method name="set_drag_preview">
+			<return type="void" />
+			<param index="0" name="control" type="Control" />
+			<description>
+				Shows [param control] under the pointer while a drag started by this node lasts. Call it from [method _get_drag_data]. [param control] must not be in the tree; it is freed when the drag ends. Works like [method Control.set_drag_preview].
+			</description>
+		</method>
+		<method name="set_input_focus_neighbor">
+			<return type="void" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<param index="1" name="neighbor" type="NodePath" />
+			<description>
+				Sets the focus neighbor for [param side] to the [Node2D] or [Control] at [param neighbor]: [member input_focus_neighbor_left], [member input_focus_neighbor_top], [member input_focus_neighbor_right] or [member input_focus_neighbor_bottom].
+			</description>
+		</method>
+		<method name="set_layout_anchor">
+			<return type="void" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<param index="1" name="anchor" type="float" />
+			<param index="2" name="keep_offset" type="bool" default="false" />
+			<description>
+				Sets the anchor for the given [enum Side] to [param anchor]. By default the node stays where it is and the offset of that side changes; if [param keep_offset] is [code]true[/code], the offset is kept and the node moves or resizes instead.
+				This only has an effect while [member layout_mode] is [constant LAYOUT_MODE_ANCHORS].
+			</description>
+		</method>
+		<method name="set_layout_anchors_and_offsets_preset">
+			<return type="void" />
+			<param index="0" name="preset" type="int" enum="Control.LayoutPreset" />
+			<param index="1" name="margin" type="float" default="0.0" />
+			<description>
+				Anchors the node with one of the [Control] layout presets, as [method Control.set_anchors_and_offsets_preset] does: sets [member layout_mode] to [constant LAYOUT_MODE_ANCHORS], then the anchors and offsets for [param preset]. On an axis the preset stretches, the node takes the whole length less [param margin] at each end; on the others it keeps its size and is placed at the start, the center or the end, [param margin] from the edge. The node then follows its parent's size, or the viewport's, from then on.
+				The rectangle the node is anchored to is the one [method align_in_parent] uses: its closest ancestor that has a size, or else the viewport.
+				[codeblock]
+				# A background that always covers the whole viewport.
+				$Background.set_layout_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				# A badge that stays 16 pixels from the bottom-right corner.
+				$Badge.set_layout_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, 16)
+				[/codeblock]
+				This can be called before the node is in the scene tree; the anchors take effect when it enters.
+			</description>
+		</method>
+		<method name="set_layout_anchors_preset">
+			<return type="void" />
+			<param index="0" name="preset" type="int" enum="Control.LayoutPreset" />
+			<param index="1" name="keep_offsets" type="bool" default="false" />
+			<description>
+				Sets [member layout_mode] to [constant LAYOUT_MODE_ANCHORS] and the anchors to those of [param preset], without changing the offsets to match it. By default the node stays where it is and the offsets change; if [param keep_offsets] is [code]true[/code], the offsets are kept and the node moves or resizes. Use [method set_layout_anchors_and_offsets_preset] to place the node as the preset does.
+			</description>
+		</method>
+		<method name="set_layout_offset">
+			<return type="void" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<param index="1" name="offset" type="float" />
+			<description>
+				Sets the offset for the given [enum Side]. See [member layout_offset_left].
+			</description>
+		</method>
+		<method name="set_layout_offsets_preset">
+			<return type="void" />
+			<param index="0" name="preset" type="int" enum="Control.LayoutPreset" />
+			<param index="1" name="margin" type="float" default="0.0" />
+			<description>
+				Sets the offsets so that the node is placed as [param preset] places it, measured from the current anchors, and sets [member layout_mode] to [constant LAYOUT_MODE_ANCHORS]. The node keeps its size on an axis the preset does not stretch. See [method set_layout_anchors_and_offsets_preset].
 			</description>
 		</method>
 		<method name="to_global" qualifiers="const">
@@ -93,6 +312,31 @@
 				Translates the node by the given [param offset] in local coordinates. This is equivalent to [code]position += offset[/code].
 			</description>
 		</method>
+		<method name="update_layout_anchors">
+			<return type="void" />
+			<description>
+				Moves and resizes the node to where its anchors and offsets put it now. This happens on its own when the rectangle the node is anchored to changes size, when the viewport is resized and when an ancestor moves, so it is rarely needed.
+			</description>
+		</method>
+		<method name="walk_to">
+			<return type="Walk2D" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Walks to a global position or to another [Node2D], at a speed. A target that moves is followed.
+				[codeblock]
+				if await customer.walk_to($Register, { "speed": 60, "route": grid }).finished:
+					customer.order()
+				[/codeblock]
+				[param options] can have:
+				- [code]speed[/code]: in pixels per second. The default is [code]100[/code].
+				- [code]route[/code]: an [AStarGrid2D] in global coordinates, a [PackedVector2Array] of points to pass, or [code]"straight"[/code]. Without it, the route is found on the navigation map if the scene has a [NavigationRegion2D], and is a straight line if not. On a grid, the node cuts corners where the way is free, and ends on the exact spot.
+				- [code]stop_distance[/code]: how far before the target it stops.
+				- [code]partial[/code]: [code]true[/code] goes as near as it can when there is no way there. Otherwise it stays, and [signal Walk2D.finished] says [code]false[/code].
+				- [code]navigation_layers[/code]: the layers of the navigation map it may use.
+				A new walk ends the one before. The node is moved directly: it doesn't collide with bodies on the way. For characters that push through a crowd, use a [NavigationAgent2D] with a [CharacterBody2D].
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="global_position" type="Vector2" setter="set_global_position" getter="get_global_position">
@@ -112,6 +356,121 @@
 		</member>
 		<member name="global_transform" type="Transform2D" setter="set_global_transform" getter="get_global_transform">
 			Global [Transform2D]. See also [member transform].
+		</member>
+		<member name="input_focus_mode" type="int" setter="set_input_focus_mode" getter="get_input_focus_mode" enum="Control.FocusMode" default="0">
+			How this node takes the keyboard and gamepad focus. With [constant Control.FOCUS_CLICK], a click on the node gives it the focus (this needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE]). With [constant Control.FOCUS_ALL], the [code]ui_left[/code], [code]ui_right[/code], [code]ui_up[/code], [code]ui_down[/code], [code]ui_focus_next[/code] and [code]ui_focus_prev[/code] actions also move the focus between such nodes and focusable [Control]s, both ways, to the nearest one in that direction or the next one in tree order. By themselves they only move it between nodes on the same canvas, so a HUD in a [CanvasLayer] never trades the focus with the world under a [Camera2D]; [member input_focus_neighbor_left] and the other neighbor properties (and [member Control.focus_neighbor_left] and the like on a [Control]) can name a node anywhere. The focused node gets keys, gamepad buttons and actions through [signal focused_input] and [method _focused_input]. One focus is shared with the [Control]s of the window.
+		</member>
+		<member name="input_focus_neighbor_bottom" type="NodePath" setter="set_input_focus_neighbor" getter="get_input_focus_neighbor" default="NodePath(&quot;&quot;)">
+			The node that gets the focus when the user moves it down ([code]ui_down[/code]) from this one: a [Node2D] whose [member input_focus_mode] is [constant Control.FOCUS_ALL], or a [Control] that can take the focus. It may be anywhere, on another canvas too. If it is not set, or cannot take the focus, the focus goes to the nearest focusable node on the same canvas in that direction.
+		</member>
+		<member name="input_focus_neighbor_left" type="NodePath" setter="set_input_focus_neighbor" getter="get_input_focus_neighbor" default="NodePath(&quot;&quot;)">
+			The node that gets the focus when the user moves it left ([code]ui_left[/code]) from this one: a [Node2D] whose [member input_focus_mode] is [constant Control.FOCUS_ALL], or a [Control] that can take the focus. It may be anywhere, on another canvas too. If it is not set, or cannot take the focus, the focus goes to the nearest focusable node on the same canvas in that direction.
+		</member>
+		<member name="input_focus_neighbor_right" type="NodePath" setter="set_input_focus_neighbor" getter="get_input_focus_neighbor" default="NodePath(&quot;&quot;)">
+			The node that gets the focus when the user moves it right ([code]ui_right[/code]) from this one: a [Node2D] whose [member input_focus_mode] is [constant Control.FOCUS_ALL], or a [Control] that can take the focus. It may be anywhere, on another canvas too. If it is not set, or cannot take the focus, the focus goes to the nearest focusable node on the same canvas in that direction.
+		</member>
+		<member name="input_focus_neighbor_top" type="NodePath" setter="set_input_focus_neighbor" getter="get_input_focus_neighbor" default="NodePath(&quot;&quot;)">
+			The node that gets the focus when the user moves it up ([code]ui_up[/code]) from this one: a [Node2D] whose [member input_focus_mode] is [constant Control.FOCUS_ALL], or a [Control] that can take the focus. It may be anywhere, on another canvas too. If it is not set, or cannot take the focus, the focus goes to the nearest focusable node on the same canvas in that direction.
+		</member>
+		<member name="input_focus_next" type="NodePath" setter="set_input_focus_next" getter="get_input_focus_next" default="NodePath(&quot;&quot;)">
+			The node that gets the focus on [code]ui_focus_next[/code] ([kbd]Tab[/kbd] by default): a [Node2D] or [Control], as for [member input_focus_neighbor_left]. If it is not set, the focus goes to the next focusable [Node2D] or [Control] on the same canvas in tree order, wrapping around.
+		</member>
+		<member name="input_focus_previous" type="NodePath" setter="set_input_focus_previous" getter="get_input_focus_previous" default="NodePath(&quot;&quot;)">
+			The node that gets the focus on [code]ui_focus_prev[/code] ([kbd]Shift + Tab[/kbd] by default): a [Node2D] or [Control], as for [member input_focus_neighbor_left]. If it is not set, the focus goes to the previous focusable [Node2D] or [Control] on the same canvas in tree order, wrapping around.
+		</member>
+		<member name="layout_anchor_bottom" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
+			Anchors the bottom edge of the node to the top (0.0), the center (0.5) or the bottom (1.0) of the rectangle it is anchored to, or any fraction in between. See [member layout_anchor_left].
+		</member>
+		<member name="layout_anchor_left" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
+			Anchors the left edge of the node to the left (0.0), the center (0.5) or the right (1.0) of the rectangle it is anchored to, or any fraction in between. That rectangle is the closest ancestor that has a size (a [Control], or a [Node2D] with a box or content), or else the viewport, as for [method align_in_parent]. The edge sits [member layout_offset_left] pixels from the anchor.
+			Anchors and offsets work as [member Control.anchor_left] and [member Control.offset_left] do, but on the node's layout rectangle ([method get_layout_rect]) with [member scale] applied, before [member rotation] and [member skew]. They are only used, and only saved, while [member layout_mode] is [constant LAYOUT_MODE_ANCHORS].
+		</member>
+		<member name="layout_anchor_right" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
+			Anchors the right edge of the node to the left (0.0), the center (0.5) or the right (1.0) of the rectangle it is anchored to, or any fraction in between. See [member layout_anchor_left].
+		</member>
+		<member name="layout_anchor_top" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
+			Anchors the top edge of the node to the top (0.0), the center (0.5) or the bottom (1.0) of the rectangle it is anchored to, or any fraction in between. See [member layout_anchor_left].
+		</member>
+		<member name="layout_anchors_preset" type="int" setter="_set_layout_anchors_preset" getter="_get_layout_anchors_preset" default="-1">
+			The [enum Control.LayoutPreset] that matches the current anchors, or [code]-1[/code] (Custom) if none does or [member layout_mode] is [constant LAYOUT_MODE_POSITION]. Choosing a preset in the inspector calls [method set_layout_anchors_and_offsets_preset]. Editor only: it is not saved with the scene.
+		</member>
+		<member name="layout_aspect" type="int" setter="set_layout_aspect" getter="get_layout_aspect" enum="CanvasItem.LayoutAspect">
+			How an anchored node fills the area its anchors and offsets give it (only while [member layout_mode] is [constant LAYOUT_MODE_ANCHORS]). With [constant CanvasItem.LAYOUT_ASPECT_STRETCH] (the default) it takes all of it. The other [enum CanvasItem.LayoutAspect] modes keep [member layout_aspect_ratio]: a [Sprite2D] anchored to [constant Control.PRESET_FULL_RECT] with [constant CanvasItem.LAYOUT_ASPECT_FIT] gets a uniform [member scale] and stays as large as the viewport allows, letterboxed, whatever shape the window has; with [constant CanvasItem.LAYOUT_ASPECT_COVER] it always covers the viewport.
+			[codeblock]
+			$Background.set_layout_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			$Background.layout_aspect = LAYOUT_ASPECT_COVER
+			[/codeblock]
+			The anchors and offsets are not changed: they keep describing the area, and the node is placed inside it at [member layout_aspect_alignment]. Nodes with a fixed size, such as a [CollisionShape2D], are not affected.
+		</member>
+		<member name="layout_aspect_alignment" type="Vector2" setter="set_layout_aspect_alignment" getter="get_layout_aspect_alignment">
+			Where the node sits in the space [member layout_aspect] leaves over, on each axis: [code]0.0[/code] at the start (left or top), [code]0.5[/code] centered (the default) and [code]1.0[/code] at the end. With [constant CanvasItem.LAYOUT_ASPECT_COVER], it decides which part reaches past the area.
+		</member>
+		<member name="layout_aspect_ratio" type="float" setter="set_layout_aspect_ratio" getter="get_layout_aspect_ratio">
+			The width divided by the height that [member layout_aspect] keeps. If [code]0.0[/code] (the default), the node's own ratio is used: that of its content before [member scale] for a node that draws something (a sprite's texture or region), so it gets a uniform scale, or that of its box for a plain [Node2D].
+		</member>
+		<member name="layout_box_size" type="Vector2" setter="set_layout_box_size" getter="get_layout_box_size" default="Vector2(0, 0)">
+			The size of the node's own box before [member scale] is applied. This is the value saved with the scene. It is only used by nodes without content of their own, such as a plain [Node2D], and is not shown in the inspector. Use [member layout_size] to set the size in the parent's pixels.
+		</member>
+		<member name="layout_fit_children" type="bool" setter="set_layout_fit_children" getter="is_layout_fit_children" default="false">
+			If [code]true[/code], the node's box is the extent of its children instead of a size you set: the bounds of every visible child that has a size and is placed by its position. The rectangles of the children are measured; enable [member layout_fit_pixel_perfect] to leave out transparent pixels. [member layout_width] and [member layout_height] are then read-only, and the box follows the children as they move, resize, appear or disappear. A box that fits its children can be aligned, anchored and clicked (see [member pointer_filter]) as one block.
+			- [Node2D] children in [constant LAYOUT_MODE_POSITION] count with their layout rectangle (see [method get_layout_rect]), including children that fit their own children. A child without a size of its own counts with what is inside it, and so does whatever reaches outside of a child that draws something.
+			- [Control] children count when all their anchors are [code]0[/code] (the [b]Top Left[/b] preset). They are placed from the node's origin rather than from the box's corner, so measuring them cannot move them.
+			- Anchored children ([Node2D] in [constant LAYOUT_MODE_ANCHORS], [Control] with any other anchors) are not counted, and fill the measured box instead, like a background behind the rest.
+			Hidden children, top-level children and children with nothing in them take no room. Only a node without content of its own (a box) can fit its children: a [Sprite2D] or a [Polygon2D] keeps the size of what it draws.
+		</member>
+		<member name="layout_fit_pixel_perfect" type="bool" setter="set_layout_fit_pixel_perfect" getter="is_layout_fit_pixel_perfect" default="false">
+			If [code]true[/code], a node with [member layout_fit_children] fits what can be seen of its children instead of their rectangles:
+			- A [Sprite2D] or an [AnimatedSprite2D] counts with the pixels that [method Sprite2D.is_pixel_opaque] finds in its current region or frame, so transparent borders take no room. A frame without any takes none.
+			- A [Polygon2D] counts with its points, and a rotated child with its own outline instead of the rectangle around its rotated rectangle.
+			- Everything else counts with its rectangle: a node with a box size, a [Control], a mesh, a line.
+			The result is still a rectangle. It follows an animated sprite frame by frame, so the box can change its size while an animation plays. Each texture is read once and the result is kept. On the web the pixels arrive a few frames after they are first asked for, and the rectangles are used until then.
+		</member>
+		<member name="layout_height" type="float" setter="set_layout_height" getter="get_layout_height" default="0.0">
+			The height of the node in its parent's pixels, with [member scale] applied and [member rotation] ignored. See [member layout_width].
+		</member>
+		<member name="layout_mode" type="int" setter="set_layout_mode" getter="get_layout_mode" enum="Node2D.LayoutMode" default="0">
+			How the node is placed. With [constant LAYOUT_MODE_POSITION] (the default) only [member position] places it. With [constant LAYOUT_MODE_ANCHORS] its anchors and offsets do, and it follows the rectangle it is anchored to when that changes size or moves, and the viewport when it is resized.
+			Switching to [constant LAYOUT_MODE_ANCHORS] inside the scene tree keeps the node where it is: the offsets are calculated from its current place.
+		</member>
+		<member name="layout_offset_bottom" type="float" setter="set_layout_offset" getter="get_layout_offset">
+			The distance from [member layout_anchor_bottom] to the bottom edge of the node, in the parent's pixels. See [member layout_offset_left].
+		</member>
+		<member name="layout_offset_left" type="float" setter="set_layout_offset" getter="get_layout_offset">
+			The distance from [member layout_anchor_left] to the left edge of the node, in the parent's pixels. Positive values move the edge right.
+			Moving or resizing an anchored node, in the editor or by setting [member position], [member scale] or [member layout_width], changes its offsets and keeps its anchors, as with a [Control].
+		</member>
+		<member name="layout_offset_right" type="float" setter="set_layout_offset" getter="get_layout_offset">
+			The distance from [member layout_anchor_right] to the right edge of the node, in the parent's pixels. See [member layout_offset_left].
+		</member>
+		<member name="layout_offset_top" type="float" setter="set_layout_offset" getter="get_layout_offset">
+			The distance from [member layout_anchor_top] to the top edge of the node, in the parent's pixels. See [member layout_offset_left].
+		</member>
+		<member name="layout_origin" type="Vector2" setter="set_layout_origin" getter="get_layout_origin" default="Vector2(0, 0)">
+			The point of the node's box that lies at its [member position], as a fraction of the box's size. [code]Vector2(0, 0)[/code] is the top-left corner and [code]Vector2(0.5, 0.5)[/code] the center. It has no effect on nodes with content of their own, which have other properties for this, such as [member Sprite2D.centered] and [member Sprite2D.offset].
+		</member>
+		<member name="layout_size" type="Vector2" setter="set_layout_size" getter="get_layout_size">
+			The size of the node in its parent's pixels, as a vector of [member layout_width] and [member layout_height].
+		</member>
+		<member name="layout_width" type="float" setter="set_layout_width" getter="get_layout_width" default="0.0">
+			The width of the node in its parent's pixels, with [member scale] applied and [member rotation] ignored. What setting it does depends on the node:
+			- Nodes that draw something with a size, such as [Sprite2D], [Polygon2D] and [MeshInstance2D], change their [member scale]. This fails with an error while there is nothing to scale, for example on a [Sprite2D] without a texture.
+			- Nodes whose size comes from other properties, such as [CollisionShape2D] and [VisibleOnScreenNotifier2D], are read-only.
+			- All other nodes, such as a plain [Node2D], resize a box of their own (see [member layout_box_size]) and keep their scale. The box draws nothing, but children can be aligned inside it and [Control] children anchor to it.
+			[Control] children anchor to the layout rectangle of every [Node2D] (see [method get_layout_rect]), so a [Label] child of a [Polygon2D] can fill the polygon, and they follow it when it changes size, as they would follow a [Control] parent.
+		</member>
+		<member name="pointer_cursor_shape" type="int" setter="set_pointer_cursor_shape" getter="get_pointer_cursor_shape" enum="Control.CursorShape" default="0">
+			The mouse cursor shown while the mouse is over this node, or while a mouse button pressed on it is held. Only used when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE]. A child shows its own shape unless it is [constant Control.CURSOR_ARROW].
+		</member>
+		<member name="pointer_filter" type="int" setter="set_pointer_filter" getter="get_pointer_filter" enum="Control.MouseFilter" default="2">
+			Whether this node takes pointer input (mouse buttons and motion, touches, drags and gestures over it), as [member Control.mouse_filter] does for a [Control]. The area is the layout rectangle (see [method get_layout_rect]): the texture of a [Sprite2D], the bounds of a [Polygon2D], or the box set by [member layout_width] and [member layout_height] on a plain [Node2D]. Override [method _pointer_has_point] for another shape.
+			- [constant Control.MOUSE_FILTER_IGNORE] (the default): the node takes no pointer input and costs nothing.
+			- [constant Control.MOUSE_FILTER_STOP]: the node receives the events over it and marks them as handled, so its parents, [method Node._unhandled_input] and physics picking do not get them.
+			- [constant Control.MOUSE_FILTER_PASS]: the node receives the events, then passes them to its parent nodes that take pointer input, up to the first one that stops them.
+			Nodes that take pointer input share one order with the GUI: whichever is drawn on top, a [Control] or a [Node2D], gets the event, by canvas layer, [member CanvasItem.z_index], tree order, [member CanvasItem.y_sort_enabled] and [member CanvasItem.show_behind_parent]. A mouse button or touch pressed on the node keeps sending it that pointer's events until it is released, even outside the node. The events come after [method Node._input] and before [method Node._unhandled_input]. A [Control] parent that clips its contents also clips the node.
+			[b]Note:[/b] [CollisionObject2D] keeps its own [signal CollisionObject2D.input_event] and [signal CollisionObject2D.mouse_entered], from physics picking; these are separate.
+		</member>
+		<member name="pointer_tooltip_text" type="String" setter="set_pointer_tooltip_text" getter="get_pointer_tooltip_text" default="&quot;&quot;">
+			The tooltip shown when the pointer rests on this node for [member ProjectSettings.gui/timers/tooltip_delay_sec], in the same popup a [Control]'s tooltip uses. Needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE]. A parent set to [constant Control.MOUSE_FILTER_PASS] shows its tooltip over children that have none. See also [method _get_pointer_tooltip].
 		</member>
 		<member name="position" type="Vector2" setter="set_position" getter="get_position" default="Vector2(0, 0)">
 			Position, relative to the node's parent. See also [member global_position].
@@ -136,4 +495,46 @@
 			The node's [Transform2D], relative to the node's parent. See also [member global_transform].
 		</member>
 	</members>
+	<signals>
+		<signal name="focused_input">
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+				Emitted for each key, gamepad button and action this node gets while it has the input focus, before [method _focused_input] is called.
+			</description>
+		</signal>
+		<signal name="input_focus_entered">
+			<description>
+				Emitted when this node gets the keyboard and gamepad focus.
+			</description>
+		</signal>
+		<signal name="input_focus_exited">
+			<description>
+				Emitted when this node loses the keyboard and gamepad focus.
+			</description>
+		</signal>
+		<signal name="pointer_entered">
+			<description>
+				Emitted when the mouse moves over this node, or over a child that passes its events to it, and nothing drawn on top of it takes pointer input. Only emitted when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE].
+			</description>
+		</signal>
+		<signal name="pointer_exited">
+			<description>
+				Emitted when the mouse leaves this node, something drawn on top of it starts taking the pointer input, the node is hidden or removed from the tree, or [member pointer_filter] is set to [constant Control.MOUSE_FILTER_IGNORE].
+			</description>
+		</signal>
+		<signal name="pointer_input">
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+				Emitted when this node receives a pointer event, before [method _pointer_input] is called. The event's position is in this node's local coordinates.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="LAYOUT_MODE_POSITION" value="0" enum="LayoutMode">
+			The node is placed by its [member position] alone, as in upstream Godot.
+		</constant>
+		<constant name="LAYOUT_MODE_ANCHORS" value="1" enum="LayoutMode">
+			The node is placed and sized by its anchors and offsets, and follows the rectangle it is anchored to. What follows the size depends on the node, as for [member layout_width]: a node with content of its own (a [Sprite2D], a [Polygon2D]) is scaled, a plain [Node2D] resizes its box, and a node whose size comes from other properties (a [CollisionShape2D]) keeps its size and is placed at the top left of the rectangle.
+		</constant>
+	</constants>
 </class>

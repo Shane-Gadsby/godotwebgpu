@@ -1,0 +1,242 @@
+diff --git a/modules/html_ui/style/style_engine.cpp b/modules/html_ui/style/style_engine.cpp
+index 87c46b34d83..2a2c673b477 100644
+--- a/modules/html_ui/style/style_engine.cpp
++++ b/modules/html_ui/style/style_engine.cpp
+@@ -38,6 +38,35 @@
+ 
+ #include "core/templates/safe_refcount.h"
+ 
++// PROBE572 (temporary)
++#include <chrono>
++#include <execinfo.h>
++#include <cstdio>
++namespace {
++inline int64_t probe_now() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
++struct ProbeAcc { uint64_t n = 0, ns = 0, hits = 0, hit_ns = 0, cm_ns = 0, cs_ns = 0, took_share = 0, anim = 0, hit_anim_ns = 0, hit_cm_cs_ns = 0, shareable_n = 0, fp_n = 0; };
++struct ProbeGlobal {
++	HashMap<String, ProbeAcc> by_tag;
++	HashMap<uint64_t, uint64_t> table; // gkey -> gclass
++	HashMap<uint64_t, uint64_t> creator; // gkey -> view
++	struct Cached { HtmlUI::ComputedStyle style; int kw = 3; bool uses_customs = false; };
++	HashMap<uint64_t, Cached *> cache;
++	bool hack = false, hack_root = true;
++	HashMap<uint64_t, uint64_t> local_to_global; // (view << 32 | local klass) -> gclass
++	bool copy_done = false;
++	uint64_t last_view = 0, next_g = 1, next_view = 1, views = 0, total_ns = 0, hit_ns = 0, hit_cm_cs_ns = 0, hit_noanim_ns = 0;
++	int64_t cm = 0, cs = 0;
++	~ProbeGlobal() {
++		fprintf(stderr, "PROBE572 views=%llu  per view: style block %.1f us, hit-eligible %.1f us (of which collect+compute %.1f us), hit w/o anim %.1f us\n", (unsigned long long)views, total_ns / 1000.0 / views, hit_ns / 1000.0 / views, hit_cm_cs_ns / 1000.0 / views, hit_noanim_ns / 1000.0 / views);
++		for (const KeyValue<String, ProbeAcc> &kv : by_tag) {
++			const ProbeAcc &a = kv.value;
++			fprintf(stderr, "PROBE572 tag %-8s n/view %.2f  ns/elem %.0f  cm %.0f cs %.0f  share %.2f shareable %.2f fp %.2f hits/view %.2f  anim %.2f\n", kv.key.utf8().get_data(), (double)a.n / views, (double)a.ns / a.n, (double)a.cm_ns / a.n, (double)a.cs_ns / a.n, (double)a.took_share / a.n, (double)a.shareable_n / a.n, (double)a.fp_n / a.n, (double)a.hits / views, (double)a.anim / views);
++		}
++	}
++};
++ProbeGlobal &probe() { static ProbeGlobal g; static bool init = false; if (!init) { init = true; g.hack = (getenv("PROBE_HACK") != nullptr); g.hack_root = !(getenv("PROBE_NOROOT") != nullptr); } return g; }
++} // namespace
++
+ // The cascade (CSS Cascade 5), selector matching through a rule index, inheritance and incremental restyle.
+ 
+ namespace HtmlUI {
+@@ -4294,6 +4323,21 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
+ 			need = false; // nothing a child inherits or matches changed
+ 		} else if (need) {
+ 			I.restyled_elements++;
++			const int64_t probe_t0 = probe_now();
++			if (p_dom.get(child).tag == SNAME("html") && I.probe_id < 3 && getenv("PROBE_BT")) {
++				void *bt[24];
++				const int nbt = backtrace(bt, 24);
++				backtrace_symbols_fd(bt, nbt, 2);
++				fprintf(stderr, "PROBE572 ---- end bt\n");
++			}
++			if (p_dom.get(child).tag == SNAME("html") && I.probe_id < 3) {
++				fprintf(stderr, "PROBE572 html restyle: id=%llu restyled=%llu parent_force=%d dirty_style=%d unstyled=%d was_styled=%d force_below=%d\n", (unsigned long long)I.probe_id, (unsigned long long)I.restyled_elements, (int)parent_force, (int)((dirty_bits & DIRTY_STYLE) != 0), (int)(slot < 0), (int)was_styled, (int)force_below);
++			}
++			probe().cm = 0;
++			probe().cs = 0;
++			if (I.probe_id == 0) {
++				I.probe_id = probe().next_view++;
++			}
+ 			const ComputedStyle *parent_style = parent_slot >= 0 ? &r_result.styles[parent_slot] : nullptr;
+ 			int parent_kw = parent_slot >= 0 ? (int)r_result.styles.entry(parent_slot).keyword : 3;
+ 			float old_root_fs = I.root_font_size;
+@@ -4387,7 +4431,35 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
+ 			const bool fp_active = shareable && inline_hash == 0 && fp_enabled && !I.has_container_rules && !I.has_cq_units;
+ 			uint64_t element_key = 0;
+ 			bool took_share = false;
+-			if (fp_active) {
++			uint64_t probe_gkey = 0;
++			bool probe_gvalid = false;
++			bool probe_hit = false;
++			if (probe().hack && I.probe_id != 0 && ((fp_active && parent_slot >= 0) || (parent_slot < 0 && fp_enabled && !I.has_container_rules && !I.has_cq_units && probe().hack_root))) {
++				ProbeGlobal &pg = probe();
++				uint64_t lang_h = 0;
++				if (const String *lg = p_dom.get_attribute(child, SNAME("lang"))) {
++					lang_h = lg->hash64();
++				}
++				const uint64_t *pgc = nullptr;
++				if (parent_slot >= 0) {
++					pgc = pg.local_to_global.getptr((I.probe_id << 32) | r_result.styles.entry(parent_slot).klass);
++				}
++				if (parent_slot < 0 || pgc) {
++					probe_gkey = hash_murmur3_one_64((uint64_t)(uintptr_t)I.shared_index) ^ (uint64_t(get_fp()) * 0x9E3779B97F4A7C15ull) ^ ((pgc ? *pgc : 0) * 0xC2B2AE3D27D4EB4Full) ^ ((uint64_t)hash_murmur3_one_float(I.root_font_size) << 17) ^ ((uint64_t)parent_kw << 56) ^ (lang_h * 0xD6E8FEB86659FD93ull);
++					probe_gvalid = true;
++					ProbeGlobal::Cached *const *c = pg.cache.getptr(probe_gkey);
++					if (c) {
++						ns = (*c)->style;
++						kw = (*c)->kw;
++						uses_customs = (*c)->uses_customs;
++						style_class = I.next_style_class++;
++						I.cascade.clear();
++						took_share = true;
++						probe_hit = true;
++					}
++				}
++			}
++			if (fp_active && !took_share) {
+ 				element_key = (uint64_t(get_fp()) << 32) | uint64_t(r_result.styles.entry(parent_slot).klass);
+ 				const StyleEngine::Impl::ElementShare *es = I.element_shares.getptr(element_key);
+ 				if (es && !es->sibling_dependent && es->root_font_size == I.root_font_size && es->parent_kw == parent_kw) {
+@@ -4403,7 +4475,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
+ 			if (!took_share) {
+ 				I.sharing_stats.cascaded++;
+ 				I.cascade.clear();
++				const int64_t probe_c0 = probe_now();
+ 				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade, parent_style);
++				probe().cm += probe_now() - probe_c0;
+ 				if (StyleEngine::Impl::InlineEntry *ie = I.inline_cache.is_empty() ? nullptr : I.inline_cache.getptr(child)) {
+ 					ie->won.clear();
+ 					for (const ExpandedDecl &d : ie->set.decls) {
+@@ -4438,7 +4512,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
+ 				const bool got_donor = style_class != 0;
+ 				uses_customs = got_donor ? uses_customs : cascade_uses_customs(I.cascade);
+ 				if (!got_donor) {
++					const int64_t probe_s0 = probe_now();
+ 					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
++					probe().cs += probe_now() - probe_s0;
+ 					style_class = I.next_style_class++;
+ 					if (shareable) {
+ 						if (adoptable(ns)) {
+@@ -4593,6 +4669,82 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
+ 					entry.epoch = r_result.styles.epoch();
+ 				}
+ 			}
++			{
++				ProbeGlobal &pg = probe();
++				const int64_t el = probe_now() - probe_t0;
++				ProbeAcc &acc = pg.by_tag[String(p_dom.get(child).tag)];
++				acc.n++;
++				acc.ns += el;
++				acc.cm_ns += pg.cm;
++				acc.cs_ns += pg.cs;
++				pg.total_ns += el;
++				if (took_share) {
++					acc.took_share++;
++				}
++				acc.shareable_n += shareable ? 1 : 0;
++				acc.fp_n += fp_active ? 1 : 0;
++				const uint32_t local_k = r_result.styles.entry(slot).klass;
++				const bool is_anim = !r_result.styles[slot].animations.is_empty() || !r_result.styles[slot].transitions.is_empty();
++				if (pg.last_view != I.probe_id) {
++					pg.last_view = I.probe_id;
++					pg.views++;
++				}
++				uint64_t gclass = 0;
++				const bool probe_root = parent_slot < 0 && fp_enabled && !I.has_container_rules && !I.has_cq_units;
++				if ((fp_active && parent_slot >= 0) || probe_root) {
++					const uint64_t pk = parent_slot >= 0 ? ((I.probe_id << 32) | r_result.styles.entry(parent_slot).klass) : 0;
++					uint64_t lang_h = 0;
++					if (const String *lg = p_dom.get_attribute(child, SNAME("lang"))) {
++						lang_h = lg->hash64();
++					}
++
++					const uint64_t *pgc = parent_slot >= 0 ? pg.local_to_global.getptr(pk) : nullptr;
++					uint64_t gkey = hash_murmur3_one_64((uint64_t)(uintptr_t)I.shared_index) ^ (uint64_t(get_fp()) * 0x9E3779B97F4A7C15ull) ^ ((pgc ? *pgc : 0) * 0xC2B2AE3D27D4EB4Full) ^ ((uint64_t)hash_murmur3_one_float(I.root_font_size) << 17) ^ ((uint64_t)parent_kw << 56) ^ (lang_h * 0xD6E8FEB86659FD93ull);
++					const uint64_t *hit = pg.table.getptr(gkey);
++					if (hit && *pg.creator.getptr(gkey) == I.probe_id) {
++						gclass = *hit;
++					} else if (hit) {
++						gclass = *hit;
++						acc.hits++;
++						pg.hit_ns += el;
++						pg.hit_cm_cs_ns += pg.cm + pg.cs;
++						acc.hit_ns += el;
++						if (is_anim) {
++							acc.anim++;
++						} else {
++							pg.hit_noanim_ns += el;
++						}
++					} else {
++						gclass = pg.next_g++;
++						pg.table[gkey] = gclass;
++						pg.creator[gkey] = I.probe_id;
++					}
++				} else {
++					gclass = pg.next_g++;
++				}
++				if (pg.views == 100 && !pg.copy_done && pg.by_tag.has(String("body"))) {
++					pg.copy_done = true;
++					const ComputedStyle &src = r_result.styles[slot];
++					const int64_t c0 = probe_now();
++					for (int i = 0; i < 20000; i++) {
++						ComputedStyle *c = memnew(ComputedStyle(src));
++						memdelete(c);
++					}
++					const int64_t c1 = probe_now();
++					fprintf(stderr, "PROBE572 sizeof(ComputedStyle)=%zu copy+free of %s style: %.0f ns\n", sizeof(ComputedStyle), String(p_dom.get(child).tag).utf8().get_data(), (c1 - c0) / 20000.0);
++				}
++				pg.local_to_global[(I.probe_id << 32) | local_k] = gclass;
++				if (pg.hack && probe_gvalid && !probe_hit && !is_anim && !pg.cache.has(probe_gkey)) {
++					ProbeGlobal::Cached *c = memnew(ProbeGlobal::Cached);
++					c->style = r_result.styles[slot];
++					c->kw = kw;
++					c->uses_customs = uses_customs;
++					pg.cache[probe_gkey] = c;
++				}
++				if (pg.local_to_global.size() > 200000) {
++					pg.local_to_global.clear();
++				}
++			}
+ 			// Pseudo-elements: skipped on display: none elements (they generate no boxes; on-demand readers compute them if asked).
+ 			if (I.skip_hidden_subtrees && r_result.styles[slot].display == DISPLAY_NONE) {
+ 				if (I.clear_pseudo_styles(r_result, child)) {
+diff --git a/modules/html_ui/style/style_engine_impl.h b/modules/html_ui/style/style_engine_impl.h
+index dfee051e970..5cc5b0fce75 100644
+--- a/modules/html_ui/style/style_engine_impl.h
++++ b/modules/html_ui/style/style_engine_impl.h
+@@ -470,6 +470,7 @@ struct StyleEngine::Impl {
+ 	// The first size of a container restyles what the first pass styled without it: that is a correction before anything was
+ 	// shown, not a style change, so the next update() starts no transitions.
+ 	bool initial_container_restyle = false;
++	uint64_t probe_id = 0; // PROBE572
+ 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+ 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
+ 	bool suppress_transitions = false;
+diff --git a/modules/html_ui/view/html_view.cpp b/modules/html_ui/view/html_view.cpp
+index 8c9594ab239..32f60b06ed0 100644
+--- a/modules/html_ui/view/html_view.cpp
++++ b/modules/html_ui/view/html_view.cpp
+@@ -797,6 +797,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
+ 		last_env = env;
+ 		env_valid = true;
+ 		// A resize restyles nothing when nothing styled has read the viewport's size (StyleEngine::set_environment()).
++		if (getenv("PROBE_BT")) { fprintf(stderr, "PROBE572 env change first=%d size_changed=%d vp=%.1fx%.1f old=%.1fx%.1f\n", (int)first, (int)size_changed, env.viewport_size.x, env.viewport_size.y, last_env.viewport_size.x, last_env.viewport_size.y); }
+ 		if (style_engine.set_environment(env) || first) {
+ 			style_full = true;
+ 		}
+@@ -808,6 +809,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
+ 
+ 	// 2. Sheets.
+ 	if (sheets_dirty) {
++		if (getenv("PROBE_BT")) { fprintf(stderr, "PROBE572 sheets_dirty\n"); }
+ 		_collect_document_sheets();
+ 		_rebuild_sheet_entries();
+ 		_tooling_warn_css();
+@@ -827,6 +829,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
+ 		forms.sync_parts(*this, style_full); // forms
+ 		video_controls.sync_parts(*this); // <video controls>
+ 		const bool style_full_before = style_full;
++		if (getenv("PROBE_BT")) { fprintf(stderr, "PROBE572 site main style_full=%d dom=%d\n", (int)style_full, (int)dom.size()); }
+ 		const bool changed = style_engine.update(dom, style_result, style_full);
+ 		if (changed || style_full_before || style_engine.get_restyled_element_count() != restyled_before) {
+ 			cull_cache.invalidate(); // at once: an update that gives up before painting must not leave the next one a stale answer

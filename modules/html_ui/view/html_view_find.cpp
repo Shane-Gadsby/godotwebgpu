@@ -137,13 +137,13 @@ void HtmlView::_find_rebuild(bool p_keep_current) {
 		const HtmlUI::Node &node = dom.get(n);
 		bool descend = false;
 		if (node.type == NODE_ELEMENT) {
-			if (is_block(n) || node.tag == StringName("br")) {
+			if (is_block(n) || node.tag == SNAME("br")) {
 				flush();
 			}
 			descend = findable(n, node);
 			// A text field's or a textarea's value is text of its own, found as Chrome finds it and painted inside the control.
 			String value;
-			if (!node.internal && (node.tag == StringName("input") || node.tag == StringName("textarea")) && forms.find_text(dom, n, value) && !value.is_empty()) {
+			if (!node.internal && (node.tag == SNAME("input") || node.tag == SNAME("textarea")) && forms.find_text(dom, n, value) && !value.is_empty()) {
 				const ComputedStyle *cs = _style_of(n);
 				HashMap<NodeId, BoxId>::ConstIterator cit = layout_tree.node_to_box.find(n);
 				if (cs && cs->display != DISPLAY_NONE && cs->visibility == VISIBILITY_VISIBLE && cs->used_content_visibility() != CONTENT_VISIBILITY_HIDDEN && cit && cit->value < layout_tree.boxes.size()) {

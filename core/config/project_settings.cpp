@@ -35,6 +35,7 @@
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/file_access_miss_cache.h"
 #include "core/io/file_access_pack.h"
 #include "core/io/marshalls.h"
 #include "core/io/resource_uid.h"
@@ -609,6 +610,12 @@ bool ProjectSettings::_load_resource_pack(const String &p_pack, bool p_replace_f
 	if (!ok) {
 		return false;
 	}
+
+#ifdef WEB_ENABLED
+	// The pack answers `res://` first, so what the file system is still asked is mostly misses: remember them
+	// (the web export's start-up asked MEMFS about the same absent paths thousands of times).
+	FileAccessMissCache::set_enabled(true);
+#endif
 
 	if (project_loaded) {
 		// This pack may have declared new global classes (make sure they are picked up).
@@ -1893,6 +1900,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "gui/common/show_focus_state_on_pointer_event", PROPERTY_HINT_ENUM, "Never,Text Input Controls,Always"), 1);
 	GLOBAL_DEF_BASIC("gui/fonts/dynamic_fonts/use_oversampling", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "gui/common/auto_focus_strategy", PROPERTY_HINT_ENUM, "Legacy,Balloon"), 0);
+	GLOBAL_DEF("gui/common/input_follows_z_index", false);
 
 #ifdef RD_ENABLED
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/frame_queue_size", PROPERTY_HINT_RANGE, "2,3,1"), 2);

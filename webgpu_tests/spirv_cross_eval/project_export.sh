@@ -52,7 +52,7 @@ custom_template/release="$template"
 variant/extensions_support=false
 variant/thread_support=false
 html/export_icon=false
-html/canvas_resize_policy=2
+html/canvas_resize_policy=1
 PRESET
 run() { systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 "$@"; }
 export SPV_CAPTURE="$spv" WEBGPU_BAKE_CACHE=0 TMPDIR="$scratch/tmp"

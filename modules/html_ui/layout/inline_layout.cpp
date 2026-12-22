@@ -51,6 +51,65 @@
 
 namespace HtmlUI {
 
+bool is_single_plain_word(const String &p_text) {
+	const int n = p_text.length();
+	const char32_t *c = p_text.ptr();
+	for (int i = 0; i < n; i++) {
+		if (is_ascii_alphanumeric_char(c[i])) {
+			continue;
+		}
+		// $5: the line breaker keeps a currency sign with the number after it (a money counter changes every frame; shaping it was
+		// finding its breaks every time).
+		if (i == 0 && c[i] == '$' && i + 1 < n && is_digit(c[i + 1])) {
+			continue;
+		}
+		// 1,234.5 and 12:34 and 50/100 and 75%.
+		const bool after_digit = i > 0 && is_digit(c[i - 1]);
+		if (after_digit && c[i] == '%' && i + 1 == n) {
+			continue;
+		}
+		if (after_digit && i + 1 < n && is_digit(c[i + 1]) && (c[i] == ',' || c[i] == '.' || c[i] == ':' || c[i] == '/')) {
+			continue;
+		}
+		return false;
+	}
+	return true;
+}
+
+bool is_plain_words(const String &p_text) {
+	const int n = p_text.length();
+	const char32_t *c = p_text.ptr();
+	for (int i = 0; i < n; i++) {
+		if (is_ascii_alphanumeric_char(c[i])) {
+			continue;
+		}
+		if (c[i] == '$' && (i == 0 || c[i - 1] == ' ') && i + 1 < n && is_digit(c[i + 1])) {
+			continue; // $5 at the start of a word
+		}
+		if (i == 0) {
+			return false;
+		}
+		const bool ends_word = i + 1 == n || c[i + 1] == ' ';
+		if (c[i] == ' ') {
+			if (c[i - 1] == ' ' || i + 1 == n || !(is_ascii_alphanumeric_char(c[i + 1]) || (c[i + 1] == '$' && i + 2 < n && is_digit(c[i + 2])))) {
+				return false;
+			}
+			continue;
+		}
+		if (!is_ascii_alphanumeric_char(c[i - 1])) {
+			return false;
+		}
+		if (ends_word && (c[i] == '.' || c[i] == ',' || c[i] == ':' || c[i] == '!' || c[i] == '?' || (c[i] == '%' && is_digit(c[i - 1])))) {
+			continue;
+		}
+		if (!ends_word && is_digit(c[i - 1]) && is_digit(c[i + 1]) && (c[i] == ',' || c[i] == '.' || c[i] == ':' || c[i] == '/')) {
+			continue;
+		}
+		return false;
+	}
+	return true;
+}
+
 namespace {
 
 enum ItemKind : uint8_t {
@@ -115,7 +174,7 @@ struct InlineMetrics {
 	float desc = 0.0f; // half-leading-adjusted descent D'
 	float font_asc = 0.0f; // content area ascent (unleaded)
 	float font_desc = 0.0f;
-	float x_height = 0.0f;
+	const ComputedStyle *style = nullptr; // for the x-height, which only vertical-align: middle reads, so it is measured then
 	float font_size = 16.0f;
 	float line_height = 0.0f;
 	float shift = 0.0f; // the box's baseline below the root baseline (y down)
@@ -227,6 +286,16 @@ bool is_line_break_loose_start(char32_t p_c) {
 
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
 Dictionary parse_features(const ComputedStyle &p_s) {
+	if (p_s.font_kerning && p_s.font_feature_settings.is_empty() && p_s.font_variant.is_default()) {
+		// Nearly every text: one dictionary for all of them, which nobody writes to.
+		static const Dictionary plain = []() {
+			Dictionary f;
+			f["precise_advances"] = 1;
+			f["text_emoji_glyphs"] = 1;
+			return f;
+		}();
+		return plain;
+	}
 	Dictionary d;
 	// Not an OpenType feature: TextServerAdvanced shapes the span with exact advances, not ones rounded to 1/64 px per glyph, so a line
 	// that exactly fits in Chrome fits here (and one that does not, does not). The other text servers ignore it.
@@ -778,10 +847,10 @@ struct InlineBuilder {
 				bool text_control = false;
 				if (rb.node != INVALID_NODE && ctx.dom.is_alive(rb.node) && rb.pseudo == PSEUDO_ELEMENT_NONE) {
 					const StringName &tag = ctx.dom.get(rb.node).tag;
-					if (tag == StringName("select") || tag == StringName("button")) {
+					if (tag == SNAME("select") || tag == SNAME("button")) {
 						text_control = true;
-					} else if (tag == StringName("input")) {
-						const String *type = ctx.dom.get_attribute(rb.node, StringName("type"));
+					} else if (tag == SNAME("input")) {
+						const String *type = ctx.dom.get_attribute(rb.node, SNAME("type"));
 						const String t = type ? type->strip_edges().to_lower() : String();
 						text_control = !(t == "image" || t == "hidden"); // (a box and a mark are centred by their border box too: Chrome, with a margin on one side only)
 					}
@@ -789,7 +858,7 @@ struct InlineBuilder {
 				r_item.asc = text_control ? rb.margin.top + rb.border_rect.size.y / 2.0f : r_item.h / 2.0f;
 			} else if (rb.border_edge_baseline) {
 				r_item.asc = rb.margin.top + rb.border_rect.size.y;
-			} else if (Math::is_nan(base_rel) && rb.node != INVALID_NODE && ctx.dom.get(rb.node).tag == StringName("button")) {
+			} else if (Math::is_nan(base_rel) && rb.node != INVALID_NODE && ctx.dom.get(rb.node).tag == SNAME("button")) {
 				// An empty <button> has no line to take a baseline from: Blink uses the bottom of its content box.
 				r_item.asc = rb.margin.top + rb.border_rect.size.y - rb.border.bottom - rb.padding.bottom;
 			} else if (Math::is_nan(base_rel)) {
@@ -826,6 +895,7 @@ struct InlineBuilder {
 			}
 			Dictionary features = parse_features(p_style);
 			if (upright) {
+				features = features.duplicate();
 				features["vert"] = 1;
 				features["kern"] = 0; // upright text is kerned along the vertical (vkrn), which the horizontal shaping cannot do: not at all
 			}
@@ -966,18 +1036,39 @@ struct InlineBuilder {
 		if (n == 0) {
 			return;
 		}
-		if (fresh) {
+		LocalVector<float> lsp, wsp; // empty when no text of the paragraph has spacing of its own
+		bool spaced = false;
+		bool marks = ctx.st(ifc.root).text_align == TEXT_ALIGN_JUSTIFY || ctx.b(ifc.root).ruby != 0; // the TextServer stretches the spaces it marked
+		for (const Item &it : ifc.items) {
+			spaced = spaced || (it.kind == ITEM_TEXT && (istyle(it).letter_spacing != 0.0f || istyle(it).word_spacing != 0.0f));
+			marks = marks || (it.kind == ITEM_TEXT && istyle(it).word_spacing != 0.0f);
+		}
+		if (is_single_plain_word(ifc.text)) {
+			// Nothing to find.
+		} else if (is_plain_words(ifc.text)) {
+			// A line may break after each space. The paragraph may be another's, that had no use for the marks: they are asked for by whoever has.
+			if (marks) {
+				ts->shaped_text_update_breaks(ifc.para);
+			} else {
+				for (int i = 0; i < n; i++) {
+					if (ifc.text[i] == ' ') {
+						ifc.brk[i + 1] = 1;
+					}
+				}
+			}
+		} else if (fresh) {
 			ts->shaped_text_update_breaks(ifc.para);
 		}
-		LocalVector<float> lsp, wsp;
-		lsp.resize(n + 1);
-		wsp.resize(n + 1);
-		for (int i = 0; i <= n; i++) {
-			lsp[i] = 0.0f;
-			wsp[i] = 0.0f;
+		if (spaced) {
+			lsp.resize(n + 1);
+			wsp.resize(n + 1);
+			for (int i = 0; i <= n; i++) {
+				lsp[i] = 0.0f;
+				wsp[i] = 0.0f;
+			}
 		}
 		for (const Item &it : ifc.items) {
-			if (it.kind == ITEM_TEXT) {
+			if (spaced && it.kind == ITEM_TEXT) {
 				const ComputedStyle &ts_ = istyle(it);
 				for (int i = it.start; i < it.end && i < n; i++) {
 					lsp[i] = ts_.letter_spacing;
@@ -1054,10 +1145,10 @@ struct InlineBuilder {
 				ifc.adv[g.start] += glyph_advance * g.repeat;
 				// letter-spacing after every glyph cluster, word-spacing on every space (CSS Text 3 section 8).
 				if (g.count > 0) {
-					ifc.adv[g.start] += lsp[g.start];
+					ifc.adv[g.start] += spaced ? lsp[g.start] : 0.0f;
 					char32_t ch = ifc.text[g.start];
 					if (ch == 0x20 || ch == 0xA0) {
-						ifc.adv[g.start] += wsp[g.start];
+						ifc.adv[g.start] += spaced ? wsp[g.start] : 0.0f;
 					}
 				}
 			}
@@ -1144,7 +1235,9 @@ struct InlineBuilder {
 				// A line may break before and after an atomic inline (ICU gives none between two object characters), but not between it
 				// and a space that follows it (UAX 14 LB7): that space hangs at the end of the atomic's line, so it does not start the next.
 				ifc.brk[it.start] = 1;
-				ifc.brk[it.end] = (it.end < n && (ifc.text[it.end] == 0x20 || ifc.text[it.end] == 0x09)) ? ifc.brk[it.end] : 1;
+				// (white-space: break-spaces keeps its spaces and may break before them: the space after an atomic goes to the next line.)
+				const bool keep_with_space = it.end < n && (ifc.text[it.end] == 0x20 || ifc.text[it.end] == 0x09) && !(it.box != INVALID_BOX && ctx.b(it.box).parent != INVALID_BOX && ctx.st(ctx.b(it.box).parent).white_space_collapse == WS_BREAK_SPACES);
+				ifc.brk[it.end] = keep_with_space ? ifc.brk[it.end] : 1;
 			} else if (it.kind == ITEM_BREAK || it.kind == ITEM_BIDI) {
 				ifc.adv[it.start] = 0.0f;
 			}
@@ -1627,9 +1720,151 @@ bool score_line_breaks(const Ifc &p_ifc, int p_from, int p_to, int p_lines, floa
 	return true;
 }
 
+// min-content: the widest chunk between break opportunities (an atomic inline counts at the width the paragraph was built with).
+float ifc_min_width(const Ifc &p_ifc) {
+	const int n = p_ifc.text.length();
+	float widest = 0.0f;
+	int s = 0;
+	for (int o = 1; o <= n; o++) {
+		const bool hard = (p_ifc.flags[o - 1] & F_NL) != 0;
+		const bool anywhere = (p_ifc.flags[o - 1] & F_ANYWHERE) && p_ifc.gend[o];
+		if (o == n || hard || anywhere || allowed_break(p_ifc, o)) {
+			widest = MAX(widest, line_width(p_ifc, s, o, false));
+			s = o;
+		}
+	}
+	return widest;
+}
+
+// Whether the text is one run with no more to it than its glyphs: what sits around it in the formatting context is the edges of the
+// inline boxes it is in. Then its line depends on the text through its widths alone. Returns the index of its item, or -1.
+int simple_text_item(const Ifc &p_ifc) {
+	const int n = p_ifc.text.length();
+	if (n == 0 || p_ifc.plan || p_ifc.has_bidi || p_ifc.rtl || p_ifc.vertical || p_ifc.frame != 0 || !p_ifc.used_fonts.is_empty() || !p_ifc.virt.is_empty() || !p_ifc.clone_start.is_empty()) {
+		return -1;
+	}
+	int at = -1;
+	for (int i = 0; i < (int)p_ifc.items.size(); i++) {
+		const Item &it = p_ifc.items[i];
+		if (it.kind == ITEM_TEXT && at < 0 && !it.style && !it.combine && it.start == 0 && it.end == n) {
+			at = i;
+		} else if (it.kind != ITEM_OPEN && it.kind != ITEM_CLOSE) {
+			return -1;
+		}
+	}
+	if (at < 0 || is_css_space(p_ifc.text[0]) || is_css_space(p_ifc.text[n - 1])) {
+		return -1; // (spaces at the ends are trimmed, hang or make fragments of their own)
+	}
+	for (int i = 0; i < n; i++) {
+		if ((p_ifc.flags[i] & F_NL) || p_ifc.text[i] == 0x00AD) {
+			return -1;
+		}
+	}
+	return at;
+}
+
+// The shaped text of a line that is the whole paragraph: the paragraph itself, held once more, in place of a copy. The painter sets
+// letter and word spacing on what it draws, so a text with either gets a copy (nobody may change a shared paragraph).
+RID whole_line_text(TextServer *p_ts, const Ifc &p_ifc, const ComputedStyle &p_style) {
+	if (!p_ifc.has_bidi && p_style.letter_spacing == 0.0f && p_style.word_spacing == 0.0f && paragraph_cache_hold(p_ifc.para)) {
+		return p_ifc.para;
+	}
+	return p_ts->shaped_text_substr(p_ifc.para, 0, p_ifc.text.length());
+}
+
+float text_advance(const Ifc &p_ifc) {
+	float w = 0.0f;
+	for (int i = 0; i < p_ifc.text.length(); i++) {
+		w += p_ifc.adv[i];
+	}
+	return w;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
+
+// What white space between words collapses to. A text with some at its ends keeps one there, which is then not the text the box had
+// (what becomes of those depends on what is around it).
+static String collapse_inner_spaces(const String &p_text) {
+	const int n = p_text.length();
+	const char32_t *c = p_text.ptr();
+	String out;
+	out.resize_uninitialized(n + 1);
+	char32_t *w = out.ptrw();
+	int length = 0;
+	for (int i = 0; i < n; i++) {
+		if (!is_css_space(c[i])) {
+			w[length++] = c[i];
+		} else if (length == 0 || w[length - 1] != ' ') {
+			w[length++] = ' ';
+		}
+	}
+	w[length] = 0;
+	out.resize_uninitialized(length + 1);
+	return out;
+}
+
+bool FlowCtx::patch_text(BoxId p_text) {
+	const Box &tb = b(p_text);
+	if (tb.type != BOX_TEXT || tb.text_fragments.size() != 1 || tb.text_fragments[0].line_max < 0.0f || tb.pseudo != PSEUDO_ELEMENT_NONE || !tb.style) {
+		return false;
+	}
+	BoxId root = tb.parent;
+	while (root != INVALID_BOX && b(root).type == BOX_INLINE) {
+		root = b(root).parent;
+	}
+	if (root == INVALID_BOX || b(root).lines.size() != 1 || !b(root).paragraph.is_valid() || !b(root).style) {
+		return false;
+	}
+	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
+	if (ts.is_null()) {
+		return false;
+	}
+	const String old_text = tb.text;
+	if (tb.style->text_transform == TEXT_TRANSFORM_NONE && tb.text_fragments[0].shaped == b(root).paragraph) {
+		// Other digits in the same places: every width stays.
+		String text = dom.get_display_text(tb.node);
+		if (text.length() != old_text.length() && tb.style->white_space_collapse == WS_COLLAPSE) {
+			text = collapse_inner_spaces(text);
+		}
+		const RID made = dom.get(tb.node).display_paragraph ? RID() : paragraph_cache_with_digits(b(root).paragraph, text);
+		if (made.is_valid() && paragraph_cache_hold(made)) {
+			paragraph_cache_release(b(root).paragraph);
+			paragraph_cache_release(tb.text_fragments[0].shaped);
+			b(p_text).text = text;
+			b(p_text).text_fragments.write[0].shaped = made;
+			b(root).paragraph = made;
+			tree.damage.mark_subtree(root);
+			tree.text_patches++;
+			return true;
+		}
+	}
+	Ifc ifc;
+	ifc.root = root;
+	InlineBuilder builder(*this, ifc, BUILD_MIN);
+	builder.build(b(root).content_rect().size.x);
+	const TextFragment &old = b(p_text).text_fragments[0];
+	const int item = simple_text_item(ifc);
+	const float eps = 1.0f / 4096.0f;
+	if (item < 0 || ifc.items[item].box != p_text || !ifc.para.is_valid() || dom.get(b(p_text).node).display_paragraph ||
+			Math::abs(line_width(ifc, 0, ifc.text.length()) - old.line_max) > eps || Math::abs(ifc_min_width(ifc) - old.line_min) > eps || ceil_lu(text_advance(ifc)) != old.rect.size.x) {
+		paragraph_cache_release(ifc.para);
+		b(p_text).text = old_text;
+		return false;
+	}
+	TextFragment &f = b(p_text).text_fragments.write[0];
+	if (f.shaped.is_valid()) {
+		paragraph_cache_release(f.shaped);
+	}
+	f.shaped = whole_line_text(ts.ptr(), ifc, *b(p_text).style);
+	f.text_end = ifc.text.length();
+	paragraph_cache_release(b(root).paragraph);
+	b(root).paragraph = ifc.para;
+	tree.damage.mark_subtree(root);
+	tree.text_patches++;
+	return true;
+}
 
 void FlowCtx::free_ifc_results(BoxId p_root) {
 	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
@@ -1641,7 +1876,7 @@ void FlowCtx::free_ifc_results(BoxId p_root) {
 		Box &bx = b(id);
 		for (int i = 0; i < bx.text_fragments.size(); i++) {
 			if (bx.text_fragments[i].shaped.is_valid() && ts.is_valid()) {
-				ts->free_rid(bx.text_fragments[i].shaped);
+				paragraph_cache_release(bx.text_fragments[i].shaped);
 			}
 		}
 		bx.text_fragments.clear();
@@ -1696,20 +1931,8 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
 
 	// ---- min-content: the widest chunk between break opportunities.
-	{
-		float widest = 0.0f;
-		int s = 0;
-		for (int o = 1; o <= n; o++) {
-			bool hard = (ifc.flags[o - 1] & F_NL) != 0;
-			bool anywhere = (ifc.flags[o - 1] & F_ANYWHERE) && ifc.gend[o];
-			if (o == n || hard || anywhere || allowed_break(ifc, o)) {
-				widest = MAX(widest, line_width(ifc, s, o, false));
-				s = o;
-			}
-		}
-		// Atomics' own widths are already min contributions in this build; edges of empty spans at the very end.
-		r_min = widest;
-	}
+	// (Atomics' own widths are already min contributions in this build; edges of empty spans at the very end.)
+	r_min = ifc_min_width(ifc);
 	if (has_atomic) {
 		Ifc ifc_max;
 		ifc_max.root = p_root;
@@ -1793,6 +2016,7 @@ struct Piece {
 	float oh_start = 0.0f; // a ruby column: how far its annotation reaches over the text before it and after it (ruby-overhang)
 	float oh_end = 0.0f;
 	bool last_line = false; // TEXT on the last line of the paragraph
+	bool tail_only = false; // TEXT with no characters of its own on the line, only the preserved spaces that hang after an atomic inline
 	bool hidden = false; // text-overflow: ellipsis cut the line before this piece: it keeps its natural place beyond the ellipsis, takes no room on the line and is never drawn
 	int cut_lo = 0; // TEXT cut by an ellipsis: where the piece began and ended before the cut
 	int cut_hi = 0;
@@ -1956,7 +2180,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			m.font_asc = asc_for_lead = fm.descent;
 			m.font_desc = desc_for_lead = fm.ascent;
 		}
-		m.x_height = fm.x_height;
+		m.style = &s;
 		m.font_size = s.font_size;
 		m.line_height = resolve_line_height(s, fm);
 		if (ifc.frame == FRAME_LR) {
@@ -2004,7 +2228,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					rel = p_under - under;
 					break;
 				case VerticalAlign::MIDDLE:
-					rel = -pm.x_height / 2.0f + (over - under) / 2.0f;
+					rel = -(pm.style ? measure_x_height(*pm.style) : 0.0f) / 2.0f + (over - under) / 2.0f;
 					break;
 				case VerticalAlign::BASELINE_MIDDLE:
 					rel = (over - under) / 2.0f;
@@ -2503,6 +2727,18 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 	}
 
+	// Ruby annotations and the space the lines around them leave (Blink, InlineLayoutAlgorithm::SetAnnotationOverflow()): an annotation that reaches
+	// past its line box borrows the room the previous line leaves under its text, and only the rest moves the line down. Kept from line to line:
+	// the previous line's spare space under its content, or how far its own annotations overflowed. Only a paragraph with ruby columns keeps it.
+	bool ann_any = false;
+	for (const Item &ai : ifc.items) {
+		if (ai.kind == ITEM_ATOMIC && b(ai.box).ruby == 1 && b(ai.box).ruby_two) {
+			ann_any = true;
+			break;
+		}
+	}
+	float ann_prev_space = b(p_root).padding.top + b(p_root).border.top;
+	float ann_prev_overflow = 0.0f;
 	int next_s = 0;
 	bool lines_done = false;
 	for (int li = 0; !lines_done; li++) {
@@ -2658,6 +2894,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						for (int i = lo; i < hi; i++) {
 							p.w += ifc.adv[i];
 						}
+						pieces.push_back(p);
+					} else if (hi == lo && lo == ce && lo < e && lo > s && (ifc.flags[lo] & F_HANG) && !(ifc.flags[lo] & F_NL)) {
+						// Preserved spaces that hang after an atomic inline (nothing of this text comes before them on the line): Chrome reports them as a
+						// rectangle of their own, which only this piece, empty but for its tail, can emit.
+						p.kind = PK_TEXT;
+						p.lo = p.hi = lo;
+						p.last_line = is_last_line;
+						p.tail_hi = MIN(it.end, e);
+						p.tail_only = true;
 						pieces.push_back(p);
 					}
 					if (it.end > e) {
@@ -3344,6 +3589,37 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		// Atomic placements need their own shift; keep per piece.
 		LocalVector<float> atomic_shift;
 		atomic_shift.resize(pieces.size());
+		// The annotations of a line are at one level: from the tallest em box among its ruby bases and the deepest among its annotations, on
+		// each side of the text (Blink, ruby_utils.cc). A column that gets a bigger gap than its own grows by the difference.
+		LocalVector<float> ruby_ex_top, ruby_ex_bot;
+		ruby_ex_top.resize(pieces.size());
+		ruby_ex_bot.resize(pieces.size());
+		for (uint32_t k = 0; k < pieces.size(); k++) {
+			ruby_ex_top[k] = ruby_ex_bot[k] = 0.0f;
+		}
+		// What the line's content and annotations span from the baseline (the content's em boxes, not its line box), for the room around them.
+		float cont_over = 0.0f, cont_under = 0.0f;
+		bool ann_over = false, ann_under = false;
+		{
+			float max_base[2] = { 0.0f, 0.0f }, max_ann[2] = { 0.0f, 0.0f };
+			bool any_ruby = false;
+			for (const Piece &p : pieces) {
+				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).ruby_two) {
+					const Box &col = b(p.box);
+					const int side = col.ruby_before ? 0 : 1;
+					max_base[side] = MAX(max_base[side], col.ruby_em_base);
+					max_ann[side] = MAX(max_ann[side], col.ruby_em_ann);
+					any_ruby = true;
+				}
+			}
+			for (int pi = 0; any_ruby && pi < (int)pieces.size(); pi++) {
+				const Piece &p = pieces[pi];
+				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).ruby_two) {
+					const int side = b(p.box).ruby_before ? 0 : 1;
+					layout_ruby_level(p.box, max_base[side] + max_ann[side], ruby_ex_top[pi], ruby_ex_bot[pi]);
+				}
+			}
+		}
 		for (int pi = 0; pi < (int)pieces.size(); pi++) {
 			atomic_shift[pi] = 0.0f;
 			Piece &p = pieces[pi];
@@ -3351,6 +3627,20 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case PK_TEXT: {
 					has_content = true;
 					mark_chain(b(p.box).parent);
+					if (ann_any && p.hi > p.lo && !p.hidden && b(p_root).ruby == 0) {
+						const InlineMetrics &em_m = get_metrics(b(p.box).parent, get_metrics);
+						HashSet<RID> faces;
+						const Glyph *gl = ts->shaped_text_get_glyphs(ifc.para);
+						const int gcount = ts->shaped_text_get_glyph_count(ifc.para);
+						for (int gi = 0; gl && gi < gcount; gi++) {
+							if (gl[gi].start >= p.lo && gl[gi].start < p.hi && gl[gi].font_rid.is_valid() && gl[gi].count > 0) {
+								faces.insert(gl[gi].font_rid);
+							}
+						}
+						const EmExtent em = ruby_run_em(*this, ifc.items[p.item].style ? *ifc.items[p.item].style : st(ifc.items[p.item].box), faces, ifc.central, ifc.frame == FRAME_LR && !ifc.central);
+						cont_over = MIN(cont_over, em_m.shift - em.up);
+						cont_under = MAX(cont_under, em_m.shift + em.down);
+					}
 					if (!ifc.used_fonts.is_empty() && p.hi > p.lo) {
 						// line-height: normal counts a fallback font a glyph of this piece is drawn with (the glyphs are in the paragraph's order).
 						const InlineMetrics &tm = get_metrics(b(p.box).parent, get_metrics);
@@ -3394,16 +3684,21 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					const Item &it = ifc.items[p.item];
 					const InlineMetrics &pm = get_metrics(b(p.box).parent, get_metrics);
 					const ComputedStyle &as = st(p.box);
-					float A = it.asc;
-					float D = it.h - it.asc;
+					float A = it.asc + ruby_ex_top[pi];
+					float D = it.h - it.asc + ruby_ex_bot[pi];
+					float ann_ext = 0.0f; // how far the column's annotation reaches from the baseline, on its side
+					float base_up = 0.0f, base_down = 0.0f;
 					if (ab_ruby(p.box)) {
-						// A ruby annotation reaches past the base's line box. It only makes the line taller where nothing else is there for it: on the
-						// first line (less what the block's padding gives it) for the top, on the last for the bottom; between lines it overlaps the
-						// room the neighbouring line leaves (Chrome).
+						// A ruby annotation reaches past the base's line box. The line box is the base's; what the annotation needs beyond it is the
+						// line's overflow (settled below, once the line's own extent is known).
 						const Box &col = b(p.box);
-						const Box &rb0 = b(p_root);
-						A -= first_line ? MIN(col.ruby_top, rb0.padding.top + rb0.border.top) : col.ruby_top;
-						D -= is_last_line ? MIN(col.ruby_bottom, rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom;
+						A -= col.ruby_top + ruby_ex_top[pi];
+						D -= col.ruby_bottom + ruby_ex_bot[pi];
+						if (col.ruby_two) {
+							ann_ext = col.ruby_ann_ext;
+							base_up = col.ruby_base_up;
+							base_down = col.ruby_base_down;
+						}
 					}
 					const bool lr = ifc.frame == FRAME_LR; // (see get_metrics: the over side is the frame's bottom there)
 					const float over = lr ? D : A, under = lr ? A : D;
@@ -3426,7 +3721,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							rel = p_under - under;
 							break;
 						case VerticalAlign::MIDDLE:
-							rel = -pm.x_height / 2.0f + (over - under) / 2.0f;
+							rel = -(pm.style ? measure_x_height(*pm.style) : 0.0f) / 2.0f + (over - under) / 2.0f;
 							break;
 						case VerticalAlign::BASELINE_MIDDLE:
 							rel = (over - under) / 2.0f;
@@ -3450,8 +3745,24 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						atomic_shift[pi] = sh;
 						top_rel = MIN(top_rel, sh - A);
 						bottom_rel = MAX(bottom_rel, sh + D);
+						if (ann_any) {
+							if (ab_ruby(p.box) && b(p.box).ruby_two) {
+								cont_over = MIN(cont_over, sh - base_up);
+								cont_under = MAX(cont_under, sh + base_down);
+								if (b(p.box).ruby_before) {
+									cont_over = MIN(cont_over, sh - ann_ext);
+									ann_over = true;
+								} else {
+									cont_under = MAX(cont_under, sh + ann_ext);
+									ann_under = true;
+								}
+							} else {
+								cont_over = MIN(cont_over, sh - A);
+								cont_under = MAX(cont_under, sh + D);
+							}
+						}
 					} else {
-						aligned.push_back({ it.h, kind, p.box, pi });
+						aligned.push_back({ it.h + ruby_ex_top[pi] + ruby_ex_bot[pi], kind, p.box, pi });
 					}
 				} break;
 				case PK_OOF:
@@ -3502,10 +3813,57 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		if (forced_end) {
 			has_content = true; // A line that ends with a preserved newline or <br> is never empty.
 		}
+		// The room around the line's annotations (Blink, ComputeAnnotationOverflow() and SetAnnotationOverflow()): the content's and the annotations'
+		// extent against the line box give how far they overflow it and how much of it they leave. The overflow on the block-start side borrows the
+		// previous line's spare room and moves the line down by the rest; the overflow on the block-end side grows the line, and the next line,
+		// if it has room at its start, moves up into it.
+		float ann_shift_up = 0.0f; // how far this line moves back up into the previous line's overflow
+		float ann_grow_top = 0.0f, ann_grow_bottom = 0.0f; // how far the annotations' overflow made the line taller: the line box proper, which top and bottom aligned boxes meet, is inside
+		if (ann_any && has_content) {
+			const float line_over = top_rel, line_under = bottom_rel;
+			float c_over = cont_over, c_under = cont_under;
+			const float fsize = st(p_root).font_size;
+			if (c_under - c_over < fsize) {
+				// Probably an empty line: it secures the font size's room.
+				const float half = MAX(0.0f, (line_under - line_over - fsize) / 2.0f);
+				c_over = line_over + half;
+				c_under = line_under - half;
+			}
+			if (c_over < line_over && !ann_over) {
+				c_over = line_over;
+			}
+			if (c_under > line_under && !ann_under) {
+				c_under = line_under;
+			}
+			const float o_over = MAX(0.0f, line_over - c_over), o_under = MAX(0.0f, c_under - line_under);
+			const float s_over = MAX(0.0f, c_over - line_over), s_under = MAX(0.0f, line_under - c_under);
+			float shift = o_over;
+			if (ann_prev_overflow > 0.0f && s_over > 0.0f) {
+				shift = -MIN(s_over, ann_prev_overflow);
+			}
+			if (o_over > 0.0f && ann_prev_overflow <= 0.0f && ann_prev_space > 0.0f) {
+				shift = MAX(0.0f, o_over - ann_prev_space);
+			}
+			if (shift > 0.0f) {
+				top_rel -= shift;
+				ann_grow_top = shift;
+			} else {
+				ann_shift_up = -shift;
+			}
+			float grow = o_under;
+			if (is_last_line) {
+				grow = MAX(0.0f, o_under - (b(p_root).padding.bottom + b(p_root).border.bottom));
+			}
+			bottom_rel += grow;
+			ann_grow_bottom = grow;
+			ann_prev_overflow = is_last_line ? 0.0f : o_under;
+			ann_prev_space = o_under > 0.0f ? 0.0f : s_under;
+		}
 		// A line with nothing in it is not a line box (CSS 2 section 9.4.2).
 		bool empty_line = !has_content;
 		float line_h = empty_line ? 0.0f : snap_lu(bottom_rel - top_rel);
 		float baseline_rel = -top_rel; // from the line top
+		y_cursor -= ann_shift_up;
 		float line_top = y_cursor;
 		float baseline_y = line_top + baseline_rel;
 		float line_bottom = line_top + line_h;
@@ -3572,10 +3930,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		auto box_baseline = [&](BoxId p_box) -> float {
 			const InlineMetrics &m = get_metrics(p_box, get_metrics);
 			if (m.align_kind == 1) {
-				return line_top + m.asc;
+				return line_top + ann_grow_top + m.asc;
 			}
 			if (m.align_kind == 2) {
-				return line_bottom - m.desc;
+				return line_bottom - ann_grow_bottom - m.desc;
 			}
 			return baseline_y + m.shift;
 		};
@@ -3677,7 +4035,12 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					};
 					auto emit = [&](int p_lo, int p_hi, float p_x, float p_w, bool p_ellipsis) {
 						TextFragment f;
-						f.shaped = ts->shaped_text_substr(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);
+						const ComputedStyle &fs = it.style ? *it.style : st(p.box);
+						if (p_lo == 0 && p_hi == ifc.text.length() && p.extra <= 0.0f && b(p_root).ruby == 0 && shaped_end(p_lo, p_hi) == p_hi) {
+							f.shaped = whole_line_text(ts.ptr(), ifc, fs);
+						} else {
+							f.shaped = ts->shaped_text_substr(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);
+						}
 						if (p.extra > 0.0f && f.shaped.is_valid() && p_lo == p.lo && p_hi == p.hi) {
 							float natural = p.w - p.extra;
 							ts->shaped_text_fit_to_width(f.shaped, natural + p.extra, TextServer::JUSTIFICATION_WORD_BOUND);
@@ -3715,7 +4078,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					int main_lo = p.lo;
 					float main_x = p.x;
 					float main_w = p.w - p.hyphen_w;
-					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style)) {
+					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style) && (tb.style->white_space_collapse == WS_PRESERVE || li == 0)) {
 						int a = p.lo;
 						while (a < p.hi && ifc.text[a] == 0x20) {
 							a++;
@@ -3731,8 +4094,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					int main_hi = p.hi;
 					int tail_from = p.hi;
 					float tail_x = p.x + p.w;
-					if (!p.ellipsis && p.tail_hi > p.hi && p.last_line) {
-						// The last line's trailing preserved spaces do not hang: they belong to the text fragment.
+					if (!p.ellipsis && p.tail_hi > p.hi && (p.last_line || p.tail_hi == it.end)) {
+						// The last line's trailing preserved spaces do not hang: they belong to the text fragment. Neither do those that end their
+						// text node (Chrome: `Lead ` in its own node is one rectangle, wherever the line breaks after it).
 						int h = p.hi;
 						while (h < p.tail_hi && (ifc.flags[h] & F_HANG) && !(ifc.flags[h] & F_NL)) {
 							h++;
@@ -3743,7 +4107,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							tail_x += sum_adv(p.hi, h);
 						}
 					}
-					emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					if (!p.tail_only || main_hi > main_lo) {
+						emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					}
 					if (p.hyphen_w > 0.0f && !p.ellipsis) {
 						// The hyphen of a line that ends at a soft hyphen: its own fragment after the text.
 						const FontMetricsPx hfm = font_metrics(it.style ? *it.style : st(p.box));
@@ -3804,12 +4170,12 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					}
 					float margin_top_y = 0.0f;
 					if (aligned_top) {
-						margin_top_y = line_top;
+						margin_top_y = line_top + (ab_ruby(p.box) ? 0.0f : ann_grow_top);
 					} else if (aligned_bottom) {
-						margin_top_y = line_bottom - it.h;
+						margin_top_y = line_bottom - (ab_ruby(p.box) ? 0.0f : ann_grow_bottom) - (it.h + ruby_ex_top[pi] + ruby_ex_bot[pi]);
 					} else {
 						base_y = baseline_y + atomic_shift[pi];
-						margin_top_y = base_y - it.asc;
+						margin_top_y = base_y - (it.asc + ruby_ex_top[pi]);
 					}
 					float fx = phys_x(p.x, p.w);
 					Vector2 target(fx + ab.margin.left, margin_top_y + ab.margin.top);
@@ -3972,6 +4338,20 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		lines_out.resize(clamp_lines); // The box is as tall as the lines it shows; the rest are laid out (Chrome reports their boxes) but not painted.
 	}
 	root.lines = lines_out;
+	if (lines_out.size() == 1 && root.ruby == 0 && !floats_active && clamp_lines == 0) {
+		// One simple line: keep what it measured, so that another text as wide can take its place (patch_text()).
+		const int item = simple_text_item(ifc);
+		if (item >= 0) {
+			Box &tb = b(ifc.items[item].box);
+			if (tb.text_fragments.size() == 1 && tb.hidden_text.is_empty() && tb.ruby == 0) {
+				TextFragment &f = tb.text_fragments.write[0];
+				if (!f.ellipsis && !f.combined && f.flow == 0 && f.text_start == 0 && f.text_end == n && f.rect.size.x == ceil_lu(text_advance(ifc))) {
+					f.line_min = ifc_min_width(ifc);
+					f.line_max = line_width(ifc, 0, n);
+				}
+			}
+		}
+	}
 	for (const KeyValue<BoxId, Rect2> &kv : text_union) {
 		b(kv.key).border_rect = kv.value;
 	}

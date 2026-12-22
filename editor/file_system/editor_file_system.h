@@ -43,6 +43,8 @@ class ResourceFormatImporter;
 class FileAccess;
 
 struct EditorProgressBG;
+class UIDChangeDialog;
+
 class EditorFileSystemDirectory : public Object {
 	GDCLASS(EditorFileSystemDirectory, Object);
 
@@ -195,7 +197,7 @@ class EditorFileSystem : public Node {
 	void _notify_filesystem_changed();
 	void _scan_filesystem();
 	void _first_scan_filesystem();
-	void _first_scan_process_scripts(const ScannedDirectory *p_scan_dir, List<String> &p_gdextension_extensions, HashSet<String> &p_existing_class_names, HashSet<String> &p_extensions);
+	void _first_scan_process_scripts(const ScannedDirectory *p_scan_dir, List<String> &p_gdextension_extensions, const HashSet<String> &p_script_extensions, HashSet<String> &p_existing_class_names, HashSet<String> &p_extensions);
 
 	static void _scan_for_uid_directory(const ScannedDirectory *p_scan_dir, const HashSet<String> &p_import_extensions);
 
@@ -249,7 +251,24 @@ class EditorFileSystem : public Node {
 
 	void _scan_fs_changes(EditorFileSystemDirectory *p_dir, ScanProgress &p_progress, bool p_recursive = true);
 
-	void _delete_internal_files(const String &p_file);
+	// Deletes the .import or .uid file beside p_file, after keeping what it said for when a file comes back at that path.
+	void _delete_internal_files(const String &p_file, ResourceUID::ID p_uid = ResourceUID::INVALID_ID);
+	static String _get_removed_file_record(const String &p_file);
+	void _remember_removed_file(const String &p_file, ResourceUID::ID p_uid);
+	bool _is_uid_free_for(ResourceUID::ID p_uid, const String &p_file) const;
+	ResourceUID::ID _get_known_uid(const String &p_file) const;
+	ResourceUID::ID _get_or_create_uid(const String &p_file) const;
+	void _restore_import_file(const String &p_file);
+
+	struct UIDChange {
+		String path;
+		ResourceUID::ID new_uid = ResourceUID::INVALID_ID;
+	};
+	mutable Mutex uid_changes_mutex;
+	HashMap<ResourceUID::ID, UIDChange> uid_changes; // By the old UID. Reported once the scan or import is over.
+	UIDChangeDialog *uid_change_dialog = nullptr;
+	void _note_uid(const String &p_file, ResourceUID::ID p_old, ResourceUID::ID p_new);
+	void _report_uid_changes();
 	int _insert_actions_delete_files_directory(EditorFileSystemDirectory *p_dir);
 
 	HashSet<String> textfile_extensions;

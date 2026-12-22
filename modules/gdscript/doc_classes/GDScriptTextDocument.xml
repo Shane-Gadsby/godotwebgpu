@@ -67,6 +67,7 @@
 			<return type="Array" />
 			<param index="0" name="params" type="Dictionary" />
 			<description>
+				Handles the Language Server Protocol request [code]textDocument/formatting[/code]. Formats the file in [code]params["textDocument"][/code] with the GDScript formatter, which supports [code].gd[/code] and braced [code].gdb[/code] files, and returns an [Array] holding one text edit that replaces the whole file. The style comes from the file's [code].editorconfig[/code], and the [code]insertSpaces[/code] and [code]tabSize[/code] of [code]params["options"][/code] apply on top of it. Returns an empty array if the file is already formatted, if the file has not been parsed, or if it cannot be formatted, in which case the client is sent a warning message saying why.
 			</description>
 		</method>
 		<method name="hover" deprecated="Accessing LSP endpoints directly might lead to unwanted side effects. Connect to the server via TCP, like a regular language server client.">

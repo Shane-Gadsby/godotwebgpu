@@ -455,6 +455,7 @@ class GDScriptLanguage : public ScriptLanguage {
 	SelfList<GDScriptFunction>::List function_list;
 #ifdef DEBUG_ENABLED
 	bool profiling;
+	bool warned_reload_without_source = false; // Said once, see reload_scripts().
 	bool profile_native_calls;
 	uint64_t script_frame_time;
 	void _prepare_script_for_reload(const Ref<GDScript> &p_script, HashMap<ObjectID, List<Pair<StringName, Variant>>> &p_map);

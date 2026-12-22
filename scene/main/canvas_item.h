@@ -35,6 +35,11 @@
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/text/text_server.h"
 
+class AudioOneShotSettings;
+class Node2D;
+class AudioStream;
+class AudioStreamPlayer2D;
+class CanvasItemMotion;
 class CanvasLayer;
 class Font;
 class Material;
@@ -71,11 +76,34 @@ public:
 		TEXTURE_REPEAT_MAX,
 	};
 
+	// What the item does in 2D global illumination (board task 545); the same values as RenderingServer.CanvasItemGIMode.
+	enum GIMode {
+		GI_MODE_NONE,
+		GI_MODE_EMITTER,
+		GI_MODE_OCCLUDER,
+		GI_MODE_BOTH,
+	};
+
 	enum ClipChildrenMode {
 		CLIP_CHILDREN_DISABLED,
 		CLIP_CHILDREN_ONLY,
 		CLIP_CHILDREN_AND_DRAW,
 		CLIP_CHILDREN_MAX,
+	};
+
+	enum LayoutAlign {
+		LAYOUT_ALIGN_KEEP,
+		LAYOUT_ALIGN_BEGIN,
+		LAYOUT_ALIGN_CENTER,
+		LAYOUT_ALIGN_END,
+	};
+
+	enum LayoutAspect {
+		LAYOUT_ASPECT_STRETCH,
+		LAYOUT_ASPECT_FIT,
+		LAYOUT_ASPECT_COVER,
+		LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT,
+		LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH,
 	};
 
 	enum OversamplingWithScale {
@@ -94,6 +122,16 @@ private:
 	CanvasLayer *canvas_layer = nullptr;
 
 	Color modulate = Color(1, 1, 1, 1);
+
+	// What play_effect() adds to how this item is drawn: no property changes, so nothing is left displaced.
+	struct VisualEffect {
+		Vector2 pivot;
+		Vector2 offset;
+		real_t rotation = 0;
+		Vector2 scale = Vector2(1, 1);
+		Color modulate = Color(1, 1, 1, 1);
+	};
+	HashMap<uint64_t, VisualEffect> *visual_effects = nullptr; // by who plays it; several add up
 	Color self_modulate = Color(1, 1, 1, 1);
 
 	struct Data {
@@ -106,6 +144,10 @@ private:
 
 	int light_mask = 1;
 	uint32_t visibility_layer = 1;
+
+	GIMode gi_mode = GI_MODE_NONE;
+	float gi_emission_energy = 1.0f;
+	bool gi_emit_color = true;
 
 	int z_index = 0;
 	bool z_relative = true;
@@ -226,6 +268,17 @@ protected:
 
 	void _validate_property(PropertyInfo &p_property) const;
 
+	Rect2 _get_viewport_anchorable_rect() const;
+	// The rectangle align_in_parent() and a Node2D's anchors use: the closest ancestor with a size (get_anchorable_rect()), in
+	// that ancestor's coordinates, or else the viewport. r_parent_to_target maps this item's parent coordinates into it.
+	void _get_layout_target_rect(Rect2 &r_target, Transform2D &r_parent_to_target) const;
+	// How far, in the parent's coordinates, p_local_rect (in this item's own coordinates) must move to sit at the requested
+	// place inside the closest ancestor with a size (get_anchorable_rect()), or else the viewport. False if it cannot be done.
+	bool _get_layout_align_offset(const Rect2 &p_local_rect, LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin, Vector2 &r_offset) const;
+	// The rectangle of width / height p_ratio that p_aspect places in p_area, at p_alignment (0 begin, 0.5 center, 1 end) of
+	// the space left over. p_area itself for LAYOUT_ASPECT_STRETCH, or when the ratio or the area is degenerate.
+	static Rect2 _fit_layout_aspect(const Rect2 &p_area, real_t p_ratio, LayoutAspect p_aspect, const Vector2 &p_alignment);
+
 	_FORCE_INLINE_ void set_hide_clip_children(bool p_value) { hide_clip_children = p_value; }
 
 	GDVIRTUAL0(_draw)
@@ -298,6 +351,27 @@ public:
 
 	virtual void set_light_mask(int p_light_mask);
 	int get_light_mask() const;
+
+	virtual void set_gi_mode(GIMode p_mode);
+	GIMode get_gi_mode() const;
+	virtual void set_gi_emission_energy(float p_energy);
+	float get_gi_emission_energy() const;
+	virtual void set_gi_emit_color(bool p_enabled);
+	bool is_gi_emit_color() const;
+
+	// What is really drawn: the property with the effects that are playing on top.
+	Transform2D _with_visual_effects(const Transform2D &p_transform) const;
+	Color _get_drawn_modulate() const;
+	virtual void _update_drawn_transform() {}
+
+	Transform2D get_drawn_transform_for_test() const { return _with_visual_effects(get_transform()); }
+
+	// p_source tells several at once apart.
+	void set_visual_effect(uint64_t p_source, const Vector2 &p_pivot, const Vector2 &p_offset, real_t p_rotation, const Vector2 &p_scale, const Color &p_modulate);
+	void clear_visual_effect(uint64_t p_source);
+	Ref<CanvasItemMotion> translate_to(const Variant &p_target, const Dictionary &p_options = Dictionary());
+	Ref<CanvasItemMotion> play_effect(const StringName &p_effect, const Dictionary &p_options = Dictionary());
+	Node2D *burst(const Variant &p_look, const Dictionary &p_options = Dictionary());
 
 	void set_modulate(const Color &p_modulate);
 	Color get_modulate() const;
@@ -379,6 +453,9 @@ public:
 	virtual Transform2D get_transform() const = 0;
 
 	virtual Transform2D get_global_transform() const;
+	// Plays p_stream once through a new AudioStreamPlayer2D, which frees itself when it finishes. p_position is a Vector2 in
+	// the world, or null for where this item is drawn.
+	AudioStreamPlayer2D *play_audio_one_shot(const Ref<AudioStream> &p_stream, const StringName &p_bus, const Variant &p_position, const Ref<AudioOneShotSettings> &p_settings);
 	virtual Transform2D get_global_transform_const() const;
 	virtual Transform2D get_global_transform_with_canvas() const;
 	virtual Transform2D get_screen_transform() const;
@@ -434,8 +511,28 @@ public:
 	OversamplingWithScale get_oversampling_with_scale() const;
 	void set_oversampling_with_scale(OversamplingWithScale p_mode);
 
-	// Used by control nodes to retrieve the parent's anchorable area
+	// The area Control children anchor to, and that Node2D::align_in_parent() and Control::align_in_parent() line children up
+	// inside of. Empty for an item without a size.
 	virtual Rect2 get_anchorable_rect() const { return Rect2(0, 0, 0, 0); }
+	// A Node2D whose size is the extent of its children (Node2D::layout_fit_children). Control children anchored to its
+	// top left are placed from its origin, so that measuring them cannot move them.
+	virtual bool is_layout_fitting_children() const { return false; }
+	// A child moved, resized, appeared or disappeared: a parent that fits its children measures them again.
+	virtual void _layout_child_changed() {}
+	virtual void _pointer_bounds_changed() {}
+	// Set on a Node2D that takes pointer input: _pointer_bounds_changed() then hears when its global transform or rectangle
+	// may have changed, for the viewport's spatial index.
+	bool pointer_bounds_notify = false;
+	// The viewport this item is listed in as raised by its own z_index inside a tree of Controls: the click search looks at
+	// it apart from the tree walk when clicks follow z_index (Viewport::gui_find_control()).
+	Viewport *gui_z_raised_viewport = nullptr;
+	void _update_gui_z_raised(bool p_in_canvas);
+	void _notify_layout_parent() {
+		CanvasItem *parent = get_parent_item();
+		if (parent) {
+			parent->_layout_child_changed();
+		}
+	}
 
 	int get_canvas_layer() const;
 	CanvasLayer *get_canvas_layer_node() const;
@@ -449,7 +546,10 @@ public:
 VARIANT_ENUM_CAST(CanvasItem::TextureFilter)
 VARIANT_ENUM_CAST(CanvasItem::TextureRepeat)
 VARIANT_ENUM_CAST(CanvasItem::ClipChildrenMode)
+VARIANT_ENUM_CAST(CanvasItem::GIMode)
 VARIANT_ENUM_CAST(CanvasItem::OversamplingWithScale)
+VARIANT_ENUM_CAST(CanvasItem::LayoutAlign)
+VARIANT_ENUM_CAST(CanvasItem::LayoutAspect)
 
 class CanvasTexture : public Texture2D {
 	GDCLASS(CanvasTexture, Texture2D);
@@ -460,6 +560,8 @@ class CanvasTexture : public Texture2D {
 	Ref<Texture2D> specular_texture;
 	Color specular = Color(1, 1, 1, 1);
 	real_t shininess = 1.0;
+	Ref<Texture2D> emission_texture;
+	real_t emission_energy = 1.0;
 
 	RID canvas_texture;
 
@@ -484,6 +586,12 @@ public:
 
 	void set_specular_shininess(real_t p_shininess);
 	real_t get_specular_shininess() const;
+
+	void set_emission_texture(const Ref<Texture2D> &p_emission);
+	Ref<Texture2D> get_emission_texture() const;
+
+	void set_emission_energy(real_t p_energy);
+	real_t get_emission_energy() const;
 
 	void set_texture_filter(CanvasItem::TextureFilter p_filter);
 	CanvasItem::TextureFilter get_texture_filter() const;

@@ -112,6 +112,13 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 	Transform2D canvas_transform_inverse = p_canvas_transform.affine_inverse();
 
+	// 2D global illumination (board task 545) is not ported to Compatibility (webgpu_site/LIGHTING_2D_DESIGN.md section 6.5): it
+	// warns once and does nothing.
+	if (unlikely(!state.gi_warned) && (get_lighting_environment().gi_enabled || GLOBAL_GET_CACHED(bool, "rendering/2d/gi/enabled"))) {
+		state.gi_warned = true;
+		WARN_PRINT("2D global illumination (rendering/2d/gi/enabled, LightingEnvironment2D.gi_enabled) is not supported by the Compatibility renderer and does nothing.");
+	}
+
 	// Clear out any state that may have been left from the 3D pass.
 	reset_canvas();
 
@@ -143,6 +150,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 	//setup directional lights if exist
 
+	state.lighting_2d.begin();
+	state.lighting_2d.warn_tiled_lights_unsupported();
+
 	uint32_t light_count = 0;
 	uint32_t directional_light_count = 0;
 	{
@@ -152,6 +162,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		while (l) {
 			if (index == data.max_lights_per_render) {
 				l->render_index_cache = -1;
+				state.lighting_2d.note_render_limit(1);
 				l = l->next_ptr;
 				continue;
 			}
@@ -190,7 +201,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			}
 
 			state.light_uniforms[index].flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
-			state.light_uniforms[index].flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
+			state.light_uniforms[index].flags |= CanvasLighting2D::effective_shadow_filter(l, true) << LIGHT_FLAGS_FILTER_SHIFT;
 
 			if (clight->shadow.enabled) {
 				state.light_uniforms[index].flags |= LIGHT_FLAGS_HAS_SHADOW;
@@ -205,6 +216,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		light_count = index;
 		directional_light_count = light_count;
 		state.using_directional_lights = directional_light_count > 0;
+		state.using_contact_shadows = false;
+		state.lighting_2d.set_directional_lights(p_directional_light_list);
 	}
 
 	//setup lights if exist
@@ -216,6 +229,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		while (l) {
 			if (index == data.max_lights_per_render) {
 				l->render_index_cache = -1;
+				state.lighting_2d.note_render_limit(1);
 				l = l->next_ptr;
 				continue;
 			}
@@ -252,6 +266,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 			if (state.shadow_fb != 0) {
 				state.light_uniforms[index].shadow_pixel_size = (1.0 / state.shadow_texture_size) * (1.0 + l->shadow_smooth);
+				if (l->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT) {
+					state.light_uniforms[index].shadow_pixel_size = CanvasLighting2D::pack_contact_shadow_params(l);
+				}
 				state.light_uniforms[index].shadow_z_far_inv = 1.0 / clight->shadow.z_far;
 				state.light_uniforms[index].shadow_y_ofs = clight->shadow.y_offset;
 			} else {
@@ -262,6 +279,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 			state.light_uniforms[index].flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
 			state.light_uniforms[index].flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
+			if (l->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT) {
+				state.using_contact_shadows = true; // The contact-hardening code is compiled only for a frame that has such a light (board task 590).
+			}
 
 			if (clight->shadow.enabled) {
 				state.light_uniforms[index].flags |= LIGHT_FLAGS_HAS_SHADOW;
@@ -372,6 +392,14 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		state_buffer.sdf_to_tex[3] = -sdf_tex_rect.position.y / sdf_tex_rect.size.height;
 
 		state_buffer.tex_to_sdf = 1.0 / ((canvas_scale.x + canvas_scale.y) * 0.5);
+
+		state_buffer.flags = state.lighting_2d.settings.order_independent_blend ? CanvasLighting2D::STATE_FLAG_ORDER_INDEPENDENT_BLEND : 0;
+
+		const CanvasLightingEnvironment2D &canvas_environment = get_lighting_environment();
+		state_buffer.ambient_occlusion[0] = canvas_environment.ambient_occlusion_radius;
+		state_buffer.ambient_occlusion[1] = canvas_environment.ambient_occlusion_intensity;
+		state_buffer.ambient_occlusion[2] = canvas_environment.ambient_occlusion_power;
+		state_buffer.ambient_occlusion[3] = 0.0f;
 
 		glBindBufferBase(GL_UNIFORM_BUFFER, BASE_UNIFORM_LOCATION, state.canvas_instance_data_buffers[state.current_data_buffer_index].state_ubo);
 		glBufferData(GL_UNIFORM_BUFFER, sizeof(StateBuffer), &state_buffer, GL_STREAM_DRAW);
@@ -565,6 +593,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		RenderingServerDefault::redraw_request();
 	}
 
+	state.lighting_2d.end(r_render_info);
+
 	state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 
 	// Clear out state used in 2D pass
@@ -685,7 +715,13 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 	state.current_tex = RID();
 
-	const uint64_t base_specialization = GLES3::Config::get_singleton()->float_texture_supported ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
+	uint64_t base_specialization = GLES3::Config::get_singleton()->float_texture_supported ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
+	if (get_lighting_environment().ambient_occlusion) {
+		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_AMBIENT_OCCLUSION; // LightingEnvironment2D (board task 543)
+	}
+	if (state.using_contact_shadows) {
+		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_CONTACT_SHADOWS; // Contact-hardening shadows (board task 541, 590)
+	}
 
 	for (uint32_t i = 0; i <= state.current_batch_index; i++) {
 		// Skipping when there is no instances.
@@ -726,6 +762,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		// Bind per-batch uniforms.
 		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::BATCH_FLAGS, state.canvas_instance_batches[i].flags, shader_version, variant, specialization);
 		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::SPECULAR_SHININESS_IN, state.canvas_instance_batches[i].specular_shininess, shader_version, variant, specialization);
+		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::EMISSION_ENERGY_IN, state.canvas_instance_batches[i].emission_energy, shader_version, variant, specialization);
 
 		GLES3::CanvasShaderData::BlendMode blend_mode = state.canvas_instance_batches[i].blend_mode;
 		Color blend_color = state.canvas_instance_batches[i].blend_color;
@@ -844,26 +881,18 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 	uint16_t shadow_mask = 0;
 
 	{
-		Light *light = p_lights;
-
-		while (light) {
-			if (light->render_index_cache >= 0 && p_item->light_mask & light->item_mask && p_item->z_final >= light->z_min && p_item->z_final <= light->z_max && p_item->global_rect_cache.intersects(light->rect_cache)) {
-				uint32_t light_index = light->render_index_cache;
-				lights[light_count >> 2] |= light_index << ((light_count & 3) * 8);
-
-				if (p_item->light_mask & light->item_shadow_mask) {
-					shadow_mask |= 1 << light_count;
-				}
-
-				light_count++;
-
-				if (light_count == data.max_lights_per_item - 1) {
-					break;
-				}
-			}
-			light = light->next_ptr;
+		// The lights this item answers to: the first 15 that reach it, or the 15 that matter most when more do (task 538).
+		uint8_t light_index[CanvasLighting2D::MAX_ITEM_LIGHTS];
+		uint32_t candidates = 0;
+		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, state.lighting_2d.settings.light_selection, data.max_lights_per_item - 1, light_index, shadow_mask, candidates);
+		if (candidates > light_count) {
+			state.lighting_2d.note_dropped(p_item, candidates, light_count);
+		}
+		for (uint32_t i = 0; i < light_count; i++) {
+			lights[i >> 2] |= uint32_t(light_index[i]) << ((i & 3) * 8);
 		}
 
+		lights[3] |= state.lighting_2d.directional_exclude_bits(p_item);
 		base_flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		base_flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
 	}
@@ -2329,6 +2358,22 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 			specular_map->render_target->used_in_frame = true;
 		}
 	}
+
+	GLES3::Texture *emission_map = texture_storage->get_texture(ct->emission_map);
+
+	if (!emission_map) {
+		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
+		GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_BLACK));
+		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+	} else {
+		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
+		glBindTexture(GL_TEXTURE_2D, emission_map->tex_id);
+		emission_map->gl_set_filter(filter);
+		emission_map->gl_set_repeat(repeat);
+		if (emission_map->render_target) {
+			emission_map->render_target->used_in_frame = true;
+		}
+	}
 }
 
 void RasterizerCanvasGLES3::_prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size) {
@@ -2387,6 +2432,13 @@ void RasterizerCanvasGLES3::_prepare_canvas_texture(RID p_texture, RSE::CanvasIt
 	} else {
 		state.canvas_instance_batches[state.current_batch_index].flags &= ~BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED;
 	}
+
+	if (texture_storage->get_texture(ct->emission_map)) {
+		state.canvas_instance_batches[state.current_batch_index].flags |= BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
+	} else {
+		state.canvas_instance_batches[state.current_batch_index].flags &= ~BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
+	}
+	state.canvas_instance_batches[state.current_batch_index].emission_energy = ct->emission_energy;
 
 	state.canvas_instance_batches[state.current_batch_index].specular_shininess = uint32_t(CLAMP(ct->specular_color.a * 255.0, 0, 255)) << 24;
 	state.canvas_instance_batches[state.current_batch_index].specular_shininess |= uint32_t(CLAMP(ct->specular_color.b * 255.0, 0, 255)) << 16;
@@ -2829,6 +2881,8 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 
 	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.initialize(global_defines, 1);
 	data.canvas_shader_default_version = GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_create();
+	// Every 2D game draws with it: on the web the browser compiles it while the rest of the engine starts.
+	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_begin_compile(data.canvas_shader_default_version);
 
 	state.shadow_texture_size = GLOBAL_GET("rendering/2d/shadow_atlas/size");
 	shadow_render.shader.initialize();

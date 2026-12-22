@@ -181,7 +181,7 @@ TEST_CASE("[HtmlUI][Filter] filter lists interpolate function by function") {
 	CHECK(v.computed("a", "filter") == "brightness(2)");
 }
 
-TEST_CASE("[HtmlUI][Filter] a filter or backdrop-filter makes a containing block, and turning one on is a layout change") {
+TEST_CASE("[HtmlUI][Filter] a filter or backdrop-filter makes a containing block, and turning one on says so") {
 	ComputedStyle none, filter, backdrop, transform;
 	none.font_size = 20.0f; // apply_one() sets this on the styles it fills; the others must agree or the font size is the layout change
 	TestHtmlUIStyle::apply_one("filter", "blur(2px)", filter);
@@ -191,9 +191,9 @@ TEST_CASE("[HtmlUI][Filter] a filter or backdrop-filter makes a containing block
 	CHECK(filter.makes_containing_block());
 	CHECK(backdrop.makes_containing_block());
 	CHECK(transform.makes_containing_block());
-	CHECK((css_diff_styles(none, filter) & STYLE_DIFF_LAYOUT) != 0);
-	CHECK((css_diff_styles(filter, none) & STYLE_DIFF_LAYOUT) != 0);
-	CHECK((css_diff_styles(none, backdrop) & STYLE_DIFF_LAYOUT) != 0);
+	CHECK((css_diff_styles(none, filter) & (STYLE_DIFF_CONTAINING | STYLE_DIFF_LAYOUT)) == STYLE_DIFF_CONTAINING);
+	CHECK((css_diff_styles(filter, none) & (STYLE_DIFF_CONTAINING | STYLE_DIFF_LAYOUT)) == STYLE_DIFF_CONTAINING);
+	CHECK((css_diff_styles(none, backdrop) & (STYLE_DIFF_CONTAINING | STYLE_DIFF_LAYOUT)) == STYLE_DIFF_CONTAINING);
 	// A value to another value moves nothing; and neither does a blend mode.
 	ComputedStyle filter2;
 	TestHtmlUIStyle::apply_one("filter", "blur(9px) sepia(1)", filter2);
@@ -534,6 +534,36 @@ TEST_CASE("[HtmlUI][Filter] a rounded clip inside a filter layer takes the eleme
 		}
 	}
 	memdelete(plain);
+}
+
+TEST_CASE("[HtmlUI][Filter] layers with the same filter and size share one material, so the engine draws their groups in one batch (task 523)") {
+	// A row of icons with one outline: every layer's own draw was a batch of its own because each had a material of its own.
+	String icons;
+	for (int i = 0; i < 8; i++) {
+		icons += vformat("<img id=i%d class=icon style='position:absolute;left:%dpx;top:10px;width:30px;height:30px'>", i, 10 + i * 40);
+	}
+	HtmlView *view = make_view("<style>.icon{filter:drop-shadow(2px 0 #000) drop-shadow(-2px 0 #000)}</style>" + icons);
+	REQUIRE(view->get_display_list().filters.size() >= 1);
+	CHECK(view->get_painter().count_filter_materials() == 1);
+	// One icon changes its filter: it takes a material of its own and the others keep theirs.
+	Ref<HtmlElement> odd = view->get_element_by_id("i3");
+	odd->set_style("filter", "drop-shadow(0 2px #f00)");
+	view->update_now();
+	CHECK(view->get_painter().count_filter_materials() == 2);
+	// A size of its own is a uniform of its own too (rect_size).
+	Ref<HtmlElement> big = view->get_element_by_id("i5");
+	big->set_style("width", "34px");
+	view->update_now();
+	CHECK(view->get_painter().count_filter_materials() == 3);
+	// Back to the common one: the material nothing holds any more is freed.
+	odd->set_style("filter", "drop-shadow(2px 0 #000) drop-shadow(-2px 0 #000)");
+	big->set_style("width", "30px");
+	view->update_now();
+	CHECK(view->get_painter().count_filter_materials() == 1);
+	view->load_html_string("<body></body>");
+	view->update_now();
+	CHECK(view->get_painter().count_filter_materials() == 0);
+	memdelete(view);
 }
 
 TEST_CASE("[HtmlUI][Filter] a lone url() filter is a material layer (fork extension)") {

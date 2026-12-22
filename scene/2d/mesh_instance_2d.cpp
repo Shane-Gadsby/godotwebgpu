@@ -76,7 +76,7 @@ void MeshInstance2D::set_mesh(const Ref<Mesh> &p_mesh) {
 	}
 
 	if (mesh.is_valid()) {
-		mesh->disconnect_changed(callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		mesh->disconnect_changed(callable_mp((Node2D *)this, &MeshInstance2D::_layout_content_changed));
 	}
 
 	mesh = p_mesh;
@@ -85,10 +85,10 @@ void MeshInstance2D::set_mesh(const Ref<Mesh> &p_mesh) {
 		// If mesh is a PrimitiveMesh, calling get_rid on it can trigger a changed callback
 		// so do this before connecting to the change signal.
 		mesh->get_rid();
-		mesh->connect_changed(callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		mesh->connect_changed(callable_mp((Node2D *)this, &MeshInstance2D::_layout_content_changed));
 	}
 
-	queue_redraw();
+	_layout_content_changed();
 	update_configuration_warnings();
 }
 
@@ -107,6 +107,14 @@ void MeshInstance2D::set_texture(const Ref<Texture2D> &p_texture) {
 
 Ref<Texture2D> MeshInstance2D::get_texture() const {
 	return texture;
+}
+
+Node2D::LayoutContent MeshInstance2D::_get_layout_content(Rect2 &r_rect) const {
+	if (mesh.is_valid()) {
+		const AABB aabb = mesh->get_aabb();
+		r_rect = Rect2(aabb.position.x, aabb.position.y, aabb.size.x, aabb.size.y);
+	}
+	return LAYOUT_CONTENT_SCALED;
 }
 
 #ifdef DEBUG_ENABLED

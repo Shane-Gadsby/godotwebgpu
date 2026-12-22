@@ -401,6 +401,35 @@ TEST_CASE("[HtmlUI][Paint] the default focus ring lies where Chrome's does") {
 	CHECK(view->get_element_by_id("a")->get_computed_style("outline-offset") == "0px");
 	memdelete(view);
 }
+// Task 586: `outline: none` (or 0) on a focused control removes the default focus ring, as in a browser: the ring is the UA stylesheet's own
+// outline, and the painter added a second one whenever the outline was none.
+static int outline_ops_of(HtmlView *p_view, const String &p_id) {
+	int count = 0;
+	for (const PaintOp &op : p_view->get_display_list().ops) {
+		if ((op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING) && p_view->get_layout_tree().boxes[op.box].node == p_view->get_element_by_id(p_id)->get_node()) {
+			count++;
+		}
+	}
+	return count;
+}
+
+TEST_CASE("[HtmlUI][Paint] outline: none and outline: 0 draw no focus ring; an unstyled control still gets the default one") {
+	const char *rules[] = { "", "button:focus { outline: none }", "button:focus-visible { outline: 0 }", "button { outline: none }" };
+	for (int i = 0; i < 4; i++) {
+		HtmlView *view = make_view(String("<style>") + rules[i] + "</style><button id='b'>b</button>");
+		view->navigate_tab(false);
+		view->update_now();
+		CHECK((view->get_dom().get(view->get_element_by_id("b")->get_node()).state & STATE_FOCUS_VISIBLE) != 0);
+		if (i == 0) {
+			CHECK(view->get_element_by_id("b")->get_computed_style("outline-style") == "solid");
+			CHECK(outline_ops_of(view, "b") >= 1);
+		} else {
+			CHECK_MESSAGE(outline_ops_of(view, "b") == 0, rules[i]);
+		}
+		memdelete(view);
+	}
+}
+
 // ---- Collapsed table borders per segment (board task 256) ----
 
 TEST_CASE("[HtmlUI][Paint] a rowspan cell paints only the segments of its side that it wins") {
@@ -624,7 +653,11 @@ static String list_signature(const DisplayList &p_list) {
 }
 
 TEST_CASE("[HtmlUI][Paint] a scroll reuses the culling data of the last build and paints what a fresh view paints") {
-	HtmlView *view = make_view(cull_list_html());
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_update_budget_ms(0); // a sanitizer build takes over a second to lay out these 2,000 boxes, which is what the budget is for
+	view->load_html_string(cull_list_html());
+	view->update_now();
 	REQUIRE(view->get_layout_tree().boxes.size() >= 1500);
 	CHECK_FALSE(view->get_cull_cache().reused);
 	Ref<HtmlElement> sc = view->get_element_by_id("sc");
@@ -697,6 +730,22 @@ TEST_CASE("[HtmlUI][Paint] runs of plain boxes and text take the simple shader, 
 	CHECK(dashed.simple < dashed.created - 1);
 	const SimpleRuns dotted_none = simple_runs_of("<div style='width:60px;height:20px;border:0 dashed #fff;background:#246'></div>"); // no width: nothing dashed is drawn
 	CHECK(dotted_none.simple == dotted_none.created - 1);
+}
+
+// The full shader is six canvas variants of a long fragment program, about 11 MB of the driver's heap, and a page of plain boxes and text never
+// draws with it: it is made with the first run that needs it, not with the first painter (task 526).
+TEST_CASE("[HtmlUI][Paint] the full shader is made when a run first needs it") {
+	CanvasPainter::free_shared_shader();
+	HtmlView *plain = make_digest_view("<div style='width:60px;height:20px;background:#246;border:1px solid #fff'>x</div><p>text</p>");
+	CHECK(CanvasPainter::is_simple_shader_made());
+	CHECK_FALSE(CanvasPainter::is_full_shader_made());
+	HtmlView *shadow = make_digest_view("<div style='width:60px;height:20px;box-shadow:2px 2px 4px #000'></div>");
+	CHECK(CanvasPainter::is_full_shader_made());
+	String error;
+	CHECK_MESSAGE(plain->get_painter().check_integrity(error), error);
+	CHECK_MESSAGE(shadow->get_painter().check_integrity(error), error);
+	memdelete(shadow);
+	memdelete(plain);
 }
 
 TEST_CASE("[HtmlUI][Paint] a run follows its element from the simple shader to the full one and back") {
@@ -830,10 +879,19 @@ TEST_CASE("[HtmlUI][Paint] a page that fits the window works out no culling data
 		tiles += "<i style='display:block;width:4px;height:4px;background:#468'></i>";
 	}
 	tiles += "</div>";
-	HtmlView *fits = make_view(tiles);
+	// No update budget: a sanitizer build takes over a second to lay out 1,600 boxes, which is what the budget is for.
+	auto unbudgeted = [](const String &p_html) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->set_update_budget_ms(0);
+		view->load_html_string(p_html);
+		view->update_now();
+		return view;
+	};
+	HtmlView *fits = unbudgeted(tiles);
 	REQUIRE(fits->get_layout_tree().boxes.size() >= 1500);
 	CHECK_FALSE(fits->get_cull_cache().valid);
-	HtmlView *tall = make_view(tiles + "<div style='height:2000px'></div>");
+	HtmlView *tall = unbudgeted(tiles + "<div style='height:2000px'></div>");
 	CHECK(tall->get_cull_cache().valid);
 	memdelete(tall);
 	memdelete(fits);
@@ -964,13 +1022,16 @@ TEST_CASE("[HtmlUI][Paint] a run recorded again reuses the canvas item of the ru
 	view->update_now();
 	const CanvasPainter::Stats stats = view->get_painter().get_stats();
 	CHECK(stats.created >= 1);
-	CHECK_MESSAGE(stats.recycled == stats.created, "recycled ", stats.recycled, " of ", stats.created);
-	CHECK(stats.freed == 0);
-	CHECK(view->get_painter().count_items() == items);
+	// Runs are cut where a hash of their commands says so, and that holds the font's RID: after other tests the new text may make one
+	// cut more or less. Only a run there was none for takes a new item, and only one that is gone gives its item up.
+	const int grown = view->get_painter().count_items() - items;
+	CHECK_MESSAGE(int(stats.created) - int(stats.recycled) == MAX(0, grown), "recycled ", stats.recycled, " of ", stats.created, ", items ", items, " + ", grown);
+	CHECK(int(stats.freed) == MAX(0, -grown));
 	String error;
 	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
 	HtmlView *fresh = make_row_view(hud_like_html().replace(">value 20<", ">changed<"), false, false);
 	CHECK(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest());
+	CHECK(view->get_painter().count_items() == fresh->get_painter().count_items());
 	memdelete(fresh);
 	memdelete(view);
 }

@@ -3119,7 +3119,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 	// Reset stuff that may trip up the next process.
 	scene_state.reset_gl_state();
-	glUseProgram(0);
+	ShaderGLES3::use_program(0);
 
 	if (!is_reflection_probe) {
 		_render_post_processing(&render_data);
@@ -4986,7 +4986,7 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		}
 		material_storage->shaders.scene_shader.initialize(global_defines);
 		scene_globals.shader_default_version = material_storage->shaders.scene_shader.version_create();
-		material_storage->shaders.scene_shader.version_bind_shader(scene_globals.shader_default_version, SceneShaderGLES3::MODE_COLOR);
+		material_storage->shaders.scene_shader.version_initialize(scene_globals.shader_default_version, SceneShaderGLES3::MODE_COLOR);
 	}
 
 	{

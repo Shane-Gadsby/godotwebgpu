@@ -97,7 +97,12 @@ async function runWeb(browser, name, isolated) {
 			errors.push(`${msg.type()}: ${msg.text()}`);
 		}
 	});
-	page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+	page.on('pageerror', (e) => {
+		errors.push(`pageerror: ${e.message}`);
+		if (echoConsole) {
+			console.log(`    [${name}] pageerror: ${e.message}\n${e.stack ?? ''}`); // now, not at the end: it usually stops the page
+		}
+	});
 	// Counts the HRTF worklet nodes the driver makes: its pool is 8 voices, and each voice a playback takes is replaced.
 	await page.addInitScript(() => {
 		window.hrtfWorklet = { table: 0, voices: 0 };

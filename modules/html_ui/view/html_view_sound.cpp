@@ -113,6 +113,7 @@ Ref<AudioStream> HtmlView::_ui_sound_stream(const String &p_key) {
 			stream = ResourceLoader::load(path, "AudioStream");
 		}
 		if (stream.is_null()) {
+			console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("the UI sound '%s' is not an audio stream.", path), path);
 			WARN_PRINT_ONCE(vformat("HtmlView: the UI sound '%s' is not an audio stream.", path));
 		}
 		ui_sound.streams[path] = stream;
@@ -195,7 +196,10 @@ bool HtmlView::_ui_sound_request(const String &p_key, int p_event, NodeId p_node
 	if (p_node != INVALID_NODE && dom.is_alive(p_node)) {
 		element = get_element_handle(p_node);
 	}
-	emit_signal(SNAME("ui_sound_requested"), p_key, p_event >= 0 ? String(sound_event_names[p_event]) : String(), element, p_volume_db, p_pitch);
+	{
+		HtmlConsole::Scope scope(get_instance_id(), nullptr, HtmlConsole::Scope::SIGNAL, &SNAME("ui_sound_requested"), p_node);
+		emit_signal(SNAME("ui_sound_requested"), p_key, p_event >= 0 ? String(sound_event_names[p_event]) : String(), element, p_volume_db, p_pitch);
+	}
 	if (sounds_enabled) {
 		_ui_sound_play(p_key, p_volume_db, p_pitch);
 	}
@@ -276,7 +280,8 @@ bool HtmlView::play_element_sound(NodeId p_node, const String &p_event) {
 }
 
 NodeId HtmlView::_sound_target(NodeId p_node, SoundEvent p_event) const {
-	static const StringName t_label("label"), t_option("option"), t_summary("summary"), a_disabled("disabled");
+	static const StringName t_label("label"), t_option("option"), t_summary("summary");
+	static const AttrName a_disabled("disabled");
 	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n); n = dom.get(n).parent) {
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.type != NODE_ELEMENT) {
@@ -330,10 +335,10 @@ void HtmlView::_sound_value_event(const String &p_type, NodeId p_node) {
 	}
 	const StringName tag = dom.get(p_node).tag;
 	bool counts = false;
-	if (tag == StringName("select")) {
+	if (tag == SNAME("select")) {
 		counts = p_type == "change";
-	} else if (tag == StringName("input")) {
-		const String *type_attr = dom.get_attribute(p_node, StringName("type"));
+	} else if (tag == SNAME("input")) {
+		const String *type_attr = dom.get_attribute(p_node, SNAME("type"));
 		const String type = type_attr ? type_attr->to_lower() : String("text");
 		if (type == "range") {
 			counts = p_type == "input";

@@ -46,11 +46,11 @@ using namespace HtmlUI;
 
 namespace {
 struct ScopeNames {
-	StringName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" };
-	StringName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
-	StringName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
-	StringName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
-	StringName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" };
+	AttrName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" };
+	AttrName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
+	AttrName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
+	AttrName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
+	AttrName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" };
 };
 const ScopeNames &sn() {
 	static ScopeNames n;
@@ -830,7 +830,7 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 // Hold to confirm
 
 float HtmlView::_hold_duration_of(NodeId p_node) const {
-	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT) {
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT || _is_disabled_control(p_node)) {
 		return 0.0f;
 	}
 	const ComputedStyle *st = _style_of(p_node);
@@ -858,7 +858,7 @@ void HtmlView::_set_hold_progress(NodeId p_node, float p_progress) {
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
 		return;
 	}
-	style_engine.set_inline_property(dom, p_node, StringName("--hold-progress"), String::num(p_progress, 3));
+	style_engine.set_inline_property(dom, p_node, SNAME("--hold-progress"), String::num(p_progress, 3));
 	queue_update();
 }
 
@@ -960,7 +960,10 @@ void HtmlView::haptic(const String &p_preset, int p_device) {
 	}
 	ERR_FAIL_COND_MSG(index < 0, vformat("'%s' is not a haptic preset (tick, light, medium, heavy, rumble).", p_preset));
 	const int device = p_device >= 0 ? p_device : HtmlInputDevice::get_joypad();
-	emit_signal(SNAME("haptic_requested"), p_preset, device);
+	{
+		HtmlConsole::Scope scope(get_instance_id(), nullptr, HtmlConsole::Scope::SIGNAL, &SNAME("haptic_requested"));
+		emit_signal(SNAME("haptic_requested"), p_preset, device);
+	}
 	Input *input = Input::get_singleton();
 	if (input && device >= 0 && input->get_connected_joypads().has(device)) {
 		const HapticPreset &p = haptic_presets[index];
@@ -1118,6 +1121,7 @@ void HtmlView::_sync_prompts() {
 		return;
 	}
 	const uint32_t env_signature = _prompt_environment();
+	const int layout = HtmlInputGlyphs::keyboard_layout();
 	if (dom.get_version() == prompts_seen_version && env_signature == prompts_env_seen && !_prompts_stale()) {
 		return;
 	}
@@ -1140,6 +1144,20 @@ void HtmlView::_sync_prompts() {
 		const String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
 		const String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
 		const bool all = which && which->strip_edges().to_lower() == "all";
+		// Any change to the page (a HUD counting down) brings every prompt here; one whose inputs are the same as when it was last
+		// built is left as it is, rather than asked for its glyphs again (each of a key's lookups goes to the display server).
+		PromptState &state = prompt_states[n];
+		const uint32_t signature = HtmlInputGlyphs::bindings_signature(action);
+		uint32_t inputs = hash_murmur3_one_32(env_signature, 7);
+		inputs = hash_murmur3_one_32((uint32_t)layout, inputs);
+		inputs = hash_murmur3_one_32(signature, inputs);
+		inputs = hash_murmur3_one_32(all ? 1 : 0, inputs);
+		inputs = hash_murmur3_one_32(dev.hash(), inputs);
+		inputs = hash_murmur3_one_32(fam.hash(), inputs);
+		inputs = hash_murmur3_one_32(String(action).hash(), inputs);
+		if (state.described && state.inputs == inputs && (state.nothing_shown || dom.get(n).first_child != INVALID_NODE)) {
+			continue;
+		}
 		const Array shown = glyphs->describe_bindings(action, dev, fam, all);
 		String key = vformat("%d|%d|%s|%s|%d", (int64_t)env_signature, all ? 1 : 0, dev, fam, shown.size());
 		for (const Variant &b : shown) {
@@ -1150,9 +1168,11 @@ void HtmlView::_sync_prompts() {
 				key += "+" + String(Dictionary(m)["token"]);
 			}
 		}
-		PromptState &state = prompt_states[n];
 		state.action = action;
-		state.signature = HtmlInputGlyphs::bindings_signature(action);
+		state.signature = signature;
+		state.inputs = inputs;
+		state.described = true;
+		state.nothing_shown = shown.is_empty();
 		if (state.key == key && dom.get(n).first_child != INVALID_NODE) {
 			continue;
 		}
@@ -1483,7 +1503,7 @@ void HtmlView::_tick_virtual_cursor(double p_delta) {
 	}
 	if (cursor_node != INVALID_NODE && dom.is_alive(cursor_node) && cursor_style_pos != cursor_pos) {
 		cursor_style_pos = cursor_pos;
-		style_engine.set_inline_property(dom, cursor_node, StringName("transform"), vformat("translate(%.1fpx, %.1fpx)", cursor_pos.x, cursor_pos.y));
+		style_engine.set_inline_property(dom, cursor_node, SNAME("transform"), vformat("translate(%.1fpx, %.1fpx)", cursor_pos.x, cursor_pos.y));
 		queue_update();
 	}
 }

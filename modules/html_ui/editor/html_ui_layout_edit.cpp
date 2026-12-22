@@ -31,6 +31,7 @@
 // The UI screen's Layout pane (task 282, DESIGN.md "Layout pane"): the grid and flex containers of the page, the overlays of the
 // ones the user switched on (geometry from layout_model.h, read off the live preview), and the box model's edits as text patches.
 
+#include "cdp/html_ui_cdp.h"
 #include "html_ui_changes_pane.h"
 #include "html_ui_editor_plugin.h"
 #include "html_ui_layout_pane.h"
@@ -158,11 +159,32 @@ LayoutFlexGeometry _flex_of(Object *p_element) {
 
 } // namespace
 
+LayoutGridGeometry HtmlUILayoutOverlay::read_grid(Object *p_view, Object *p_element) {
+	return _grid_of(p_view, p_element);
+}
+
+LayoutFlexGeometry HtmlUILayoutOverlay::read_flex(Object *p_element) {
+	return _flex_of(p_element);
+}
+
 void HtmlUIEditor::_refresh_layout(bool p_force) {
 	if (!layout_pane || !layout_overlay) {
 		return;
 	}
-	layout_overlay->set_settings(layout_pane->get_settings());
+	HtmlUICdp::LayoutRequest requested; // What Chrome DevTools asked to be outlined, besides what the pane has ticked.
+	if (cdp) {
+		cdp->get_layout_request(requested);
+	}
+	HtmlUILayoutOverlay::Settings settings = layout_pane->get_settings();
+	if (requested.has_settings) {
+		// A client's own settings for the line labels and the rest, while it has grids showing: the pane's boxes and the saved settings are
+		// not touched, so they are what they were once it lets go.
+		settings.line_labels = requested.line_labels;
+		settings.track_sizes = requested.track_sizes;
+		settings.area_names = requested.area_names;
+		settings.extend_lines = requested.extend_lines;
+	}
+	layout_overlay->set_settings(settings);
 	if (!view) {
 		layout_overlay->set_overlays(Vector<HtmlUILayoutOverlay::Grid>(), Vector<HtmlUILayoutOverlay::Flex>());
 		return;
@@ -200,35 +222,70 @@ void HtmlUIEditor::_refresh_layout(bool p_force) {
 	}
 	Vector<HtmlUILayoutOverlay::Grid> grids;
 	Vector<HtmlUILayoutOverlay::Flex> flexes;
+	// The pane's, then the client's, each element once. An element is a container of the kind it was asked for only while its display says so.
+	struct Wanted {
+		int node;
+		bool has_color;
+		Color color;
+	};
+	Vector<Wanted> grid_nodes, flex_nodes;
+	HashSet<int> grid_seen, flex_seen;
 	for (const int node : layout_pane->get_on_grids()) {
+		grid_nodes.push_back({ node, false, Color() });
+		grid_seen.insert(node);
+	}
+	for (const int node : layout_pane->get_on_flex()) {
+		flex_nodes.push_back({ node, false, Color() });
+		flex_seen.insert(node);
+	}
+	for (const HtmlUICdp::LayoutItem &item : requested.grids) {
+		if (!grid_seen.has(item.node)) {
+			grid_nodes.push_back({ item.node, item.has_color, item.color });
+			grid_seen.insert(item.node);
+		}
+	}
+	for (const HtmlUICdp::LayoutItem &item : requested.flexes) {
+		if (!flex_seen.has(item.node)) {
+			flex_nodes.push_back({ item.node, item.has_color, item.color });
+			flex_seen.insert(item.node);
+		}
+	}
+	for (const Wanted &w : grid_nodes) {
+		const int node = w.node;
 		const Variant handle = _element_for_node(node); // Keeps the element alive.
 		Object *o = handle;
-		if (!o) {
+		if (!o || !_style_of(o, "display").contains("grid")) {
 			continue;
 		}
 		HtmlUILayoutOverlay::Grid g;
 		g.node = node;
-		g.color = HtmlUILayoutPane::color_for_node(node);
+		g.color = w.has_color ? w.color : HtmlUILayoutPane::color_for_node(node);
 		g.geometry = _grid_of(view, o);
 		if (g.geometry.valid) {
 			grids.push_back(g);
 		}
 	}
-	for (const int node : layout_pane->get_on_flex()) {
+	for (const Wanted &w : flex_nodes) {
+		const int node = w.node;
 		const Variant handle = _element_for_node(node); // Keeps the element alive.
 		Object *o = handle;
-		if (!o) {
+		if (!o || !_style_of(o, "display").contains("flex")) {
 			continue;
 		}
 		HtmlUILayoutOverlay::Flex f;
 		f.node = node;
-		f.color = HtmlUILayoutPane::color_for_node(node);
+		f.color = w.has_color ? w.color : HtmlUILayoutPane::color_for_node(node);
 		f.geometry = _flex_of(o);
 		if (f.geometry.valid) {
 			flexes.push_back(f);
 		}
 	}
 	layout_overlay->set_overlays(grids, flexes);
+}
+
+bool HtmlUIEditor::test_layout_toggle(int p_node, bool p_on) {
+	_refresh_layout(true); // The pane lists the containers while it is shown: a test has it listed.
+	return layout_pane->test_toggle(p_node, p_on);
 }
 
 void HtmlUIEditor::_layout_overlays_changed() {
@@ -321,6 +378,20 @@ Dictionary HtmlUIEditor::get_layout_state() const {
 	for (const String &f : box->describe_fields()) {
 		fields.push_back(f);
 	}
+	Array grid_colors;
+	for (const HtmlUILayoutOverlay::Grid &g : layout_overlay->get_grids()) {
+		Array rgba; // (JSON writes a Color as text)
+		rgba.push_back(g.color.r);
+		rgba.push_back(g.color.g);
+		rgba.push_back(g.color.b);
+		rgba.push_back(g.color.a);
+		grid_colors.push_back(rgba);
+	}
+	d["grid_colors"] = grid_colors;
+	d["line_labels"] = layout_overlay->get_settings().line_labels;
+	d["track_sizes"] = layout_overlay->get_settings().track_sizes;
+	d["area_names"] = layout_overlay->get_settings().area_names;
+	d["extend_lines"] = layout_overlay->get_settings().extend_lines;
 	d["grids"] = grids;
 	d["flexes"] = flexes;
 	d["labels"] = labels;

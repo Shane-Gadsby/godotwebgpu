@@ -1,0 +1,20 @@
+; The project of run.sh: AtlasTextures at whole and half pixels.
+
+config_version=5
+
+[application]
+
+config/name="html_ui atlas clip"
+
+[display]
+
+window/size/viewport_width=800
+window/size/viewport_height=480
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+
+[gui]
+
+common/snap_controls_to_pixels=false

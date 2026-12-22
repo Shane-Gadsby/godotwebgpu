@@ -13,6 +13,7 @@
 			<return type="void" />
 			<param index="0" name="class_name" type="String" />
 			<description>
+				Adds [param class_name] to the element's [code]class[/code] attribute. Does nothing if the element already has that class. Prints an error if [param class_name] is empty or contains a space.
 			</description>
 		</method>
 		<method name="add_event_listener">
@@ -51,6 +52,23 @@
 		<method name="blur">
 			<return type="void" />
 			<description>
+				Removes focus from the element if it is the focused element. Does nothing if another element has focus.
+			</description>
+		</method>
+		<method name="burst">
+			<return type="Node2D" />
+			<param index="0" name="look" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Throws particles out of the element, above everything else on the screen. They take no clicks and are freed at the end.
+				[codeblock]
+				burst("sparkle")
+				burst("coins", { "count": 40 })
+				burst(preload("res://steam.tscn"))
+				[/codeblock]
+				[param look] is [code]"sparkle"[/code], [code]"confetti"[/code], [code]"puff"[/code] or [code]"coins"[/code], or a [PackedScene] with [CPUParticles2D] or [GPUParticles2D] nodes, each of which plays once.
+				For the built-in looks, [param options] can have [code]count[/code] (by default more for a larger area), [code]colors[/code] (a [PackedColorArray]), [code]texture[/code], [code]duration[/code] (seconds or [code]"800ms"[/code]), [code]strength[/code] and [code]size[/code] (factors), [code]direction[/code] and [code]spread[/code] (degrees).
+				Returns the node, which stays where it started, or [code]null[/code] if the user has asked their system for less motion.
 			</description>
 		</method>
 		<method name="can_play_type" qualifiers="const">
@@ -83,6 +101,7 @@
 			<return type="HtmlElement" />
 			<param index="0" name="selector" type="String" />
 			<description>
+				Returns the nearest element, starting with this one and going up through its ancestors, that matches the CSS selector [param selector], or [code]null[/code] if none does. Prints an error and returns [code]null[/code] if [param selector] is not a valid selector.
 			</description>
 		</method>
 		<method name="dispatch_event">
@@ -98,6 +117,33 @@
 				Focuses the element if it can take focus.
 			</description>
 		</method>
+		<method name="follow">
+			<return type="void" />
+			<param index="0" name="target" type="Object" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Keeps this element on something in the world: a [Node2D], a [Node3D] as the camera sees it, a [Control] or another element. For name tags, speech bubbles, health bars and timers. It is placed after everything has moved, so it is never a frame behind.
+				[codeblock]
+				var tag = view.create_element("div")
+				tag.text_content = player.name
+				view.get_root_element().append_child(tag)
+				tag.follow(player, { "offset": Vector2(0, -40) })
+				[/codeblock]
+				Give the element [code]position: absolute; left: 0; top: 0[/code] in the style sheet. Only its [code]translate[/code] changes, so the page is not laid out again.
+				[param options] can have:
+				- [code]offset[/code]: a [Vector2] in the page's pixels, or a [Vector3] in the 3D world.
+				- [code]anchor[/code]: the point of the element that sits on the target, such as [code]"center"[/code], [code]"top"[/code] or [code]"bottom-left"[/code], or a [Vector2] from 0 to 1. The default is [code]"bottom"[/code].
+				- [code]edge[/code]: what happens when the target leaves the view. [code]"hide"[/code] (the default), or [code]"stay"[/code] at the edge.
+				- [code]margin[/code]: how far from the edge it stays. The default is [code]8[/code].
+				- [code]full_size_distance[/code]: in 3D, the distance from the camera at which the element has its own size. Further away it is smaller. [code]0[/code], the default, always keeps the size.
+				- [code]hidden_by[/code]: in 3D, a collision mask. The element hides while something of it is between the camera and the target.
+				The style sheet can read the state: the attribute [code]data-follow[/code] is [code]shown[/code], [code]edge[/code] or [code]hidden[/code], and at the edge [code]--follow-angle[/code] is the direction to the target, clockwise from the right:
+				[codeblock lang=text]
+				.tag[data-follow="edge"] .arrow { rotate: var(--follow-angle); }
+				[/codeblock]
+				When the target is freed the element hides, stops following, and a [code]followend[/code] event is dispatched to it.
+			</description>
+		</method>
 		<method name="get_animations" qualifiers="const">
 			<return type="HtmlAnimation[]" />
 			<param index="0" name="subtree" type="bool" default="false" />
@@ -109,6 +155,7 @@
 			<return type="String" />
 			<param index="0" name="name" type="String" />
 			<description>
+				Returns the value of the attribute [param name], or an empty string if the element has no such attribute. Attribute names are not case-sensitive.
 			</description>
 		</method>
 		<method name="get_binding_variable" qualifiers="const" experimental="">
@@ -139,6 +186,7 @@
 		<method name="get_child_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of child elements. Text nodes and comments are not counted.
 			</description>
 		</method>
 		<method name="get_children" qualifiers="const">
@@ -163,7 +211,7 @@
 			<return type="String" />
 			<param index="0" name="property" type="String" />
 			<description>
-				Returns the computed value serialised like [code]getComputedStyle()[/code]. Runs a pending update first.
+				Returns the computed value serialized like [code]getComputedStyle()[/code]. Runs a pending update first.
 			</description>
 		</method>
 		<method name="get_current_frame" qualifiers="const">
@@ -199,6 +247,7 @@
 		<method name="get_first_child" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the first child element, or [code]null[/code] if the element has no child elements.
 			</description>
 		</method>
 		<method name="get_frame_count" qualifiers="const">
@@ -228,6 +277,7 @@
 		<method name="get_last_child" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the last child element, or [code]null[/code] if the element has no child elements.
 			</description>
 		</method>
 		<method name="get_markers" qualifiers="const" experimental="">
@@ -239,11 +289,13 @@
 		<method name="get_next_sibling" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the next sibling element, or [code]null[/code] if this is the last element of its parent.
 			</description>
 		</method>
 		<method name="get_parent" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the parent element, or [code]null[/code] if the element has none, which is the case for the document element.
 			</description>
 		</method>
 		<method name="get_playback_rate" qualifiers="const">
@@ -261,6 +313,7 @@
 		<method name="get_previous_sibling" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the previous sibling element, or [code]null[/code] if this is the first element of its parent.
 			</description>
 		</method>
 		<method name="get_progress" qualifiers="const">
@@ -383,12 +436,14 @@
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
 			<description>
+				Returns [code]true[/code] if the element has the attribute [param name], even if its value is empty. Attribute names are not case-sensitive.
 			</description>
 		</method>
 		<method name="has_class" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="class_name" type="String" />
 			<description>
+				Returns [code]true[/code] if the element's [code]class[/code] attribute contains [param class_name].
 			</description>
 		</method>
 		<method name="has_ended" qualifiers="const">
@@ -415,6 +470,13 @@
 			<param index="0" name="child" type="HtmlElement" />
 			<param index="1" name="reference" type="HtmlElement" />
 			<description>
+				Inserts [param child] as a child of this element, before [param reference]. If [param reference] is [code]null[/code], [param child] becomes the last child. An element that already has a parent is moved. Prints an error and does nothing if [param child] is not valid or belongs to another [HtmlView], if [param reference] is not a child of this element, or if [param child] is this element or one of its ancestors.
+			</description>
+		</method>
+		<method name="is_following" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether [method follow] keeps this element on something.
 			</description>
 		</method>
 		<method name="is_fullscreen" qualifiers="const">
@@ -488,6 +550,7 @@
 			<return type="bool" />
 			<param index="0" name="selector" type="String" />
 			<description>
+				Returns [code]true[/code] if the element matches the CSS selector [param selector]. Prints an error and returns [code]false[/code] if [param selector] is not a valid selector.
 			</description>
 		</method>
 		<method name="notify_changed">
@@ -509,6 +572,18 @@
 				Starts, or resumes, a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] (one that has finished starts again). Does nothing when nothing is loaded (see [code]src[/code]). Fires a [code skip-lint]play[/code] event.
 			</description>
 		</method>
+		<method name="play_effect">
+			<return type="CanvasItemMotion" />
+			<param index="0" name="effect" type="StringName" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Plays a short effect on this element: [code]"bounce"[/code], [code]"pop"[/code], [code]"shake"[/code], [code]"pulse"[/code], [code]"flash"[/code], or one added with [method CanvasItemMotion.register_effect].
+				[param options] can have [code]duration[/code] and [code]delay[/code] in seconds, [code]strength[/code] (default [code]1.0[/code]), [code]direction[/code] (a [Vector2] for bounce and shake) and [code]repeat[/code] (how many times, [code]0[/code] until cancelled).
+				The effect is added to the element's own transform and filter, so it is never left displaced, also when it plays again before it ended.
+				Playing the same effect again starts it over, and the first one ends with [signal CanvasItemMotion.finished] [code]false[/code]. Different effects add up.
+				If the player asked the system for less motion, only [code]"flash"[/code] plays.
+			</description>
+		</method>
 		<method name="play_sound" experimental="">
 			<return type="bool" />
 			<param index="0" name="event" type="String" />
@@ -527,6 +602,7 @@
 			<return type="HtmlElement[]" />
 			<param index="0" name="selectors" type="String" />
 			<description>
+				Returns every descendant element that matches the CSS selector [param selectors], in document order, as an [Array] of [HtmlElement]. The array is empty if none match. Prints an error and returns an empty array if [param selectors] is not a valid selector.
 			</description>
 		</method>
 		<method name="release_pointer_capture">
@@ -546,12 +622,14 @@
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
+				Removes the attribute [param name] from the element. Does nothing if the element has no such attribute. Attribute names are not case-sensitive.
 			</description>
 		</method>
 		<method name="remove_class">
 			<return type="void" />
 			<param index="0" name="class_name" type="String" />
 			<description>
+				Removes [param class_name] from the element's [code]class[/code] attribute. Does nothing if the element does not have that class.
 			</description>
 		</method>
 		<method name="remove_event_listener">
@@ -560,6 +638,7 @@
 			<param index="1" name="callback" type="Callable" />
 			<param index="2" name="capture" type="bool" default="false" />
 			<description>
+				Removes a listener that was added with [method add_event_listener]. [param type], [param callback], and [param capture] must be the same as when it was added. Does nothing if there is no such listener.
 			</description>
 		</method>
 		<method name="report_validity" qualifiers="const">
@@ -577,7 +656,7 @@
 		<method name="reset_form" qualifiers="const">
 			<return type="void" />
 			<description>
-				Fires [code]reset[/code] on the form and, unless it is cancelled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
+				Fires [code]reset[/code] on the form and, unless it is canceled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
 			</description>
 		</method>
 		<method name="scroll_by" experimental="">
@@ -607,6 +686,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="String" />
 			<description>
+				Sets the attribute [param name] to [param value], adding it if the element does not have it. Attribute names are not case-sensitive. The element's style, its component, and its [code]bind:[/code] bindings react to the change.
 			</description>
 		</method>
 		<method name="set_canvas_texture" experimental="">
@@ -839,6 +919,12 @@
 				Stops the state machine and puts back the loop, speed, mode and segment the element had. Fires [code]statemachinestop[/code].
 			</description>
 		</method>
+		<method name="stop_following">
+			<return type="void" />
+			<description>
+				Ends [method follow]. The element stays where it is.
+			</description>
+		</method>
 		<method name="toggle_class">
 			<return type="bool" />
 			<param index="0" name="class_name" type="String" />
@@ -853,6 +939,30 @@
 			<param index="1" name="source" type="HtmlElement" default="null" />
 			<description>
 				Shows the popover when it is hidden and hides it when it is showing. With [param force] [code]true[/code] it only shows, with [code]false[/code] it only hides. Returns whether it is showing afterwards.
+			</description>
+		</method>
+		<method name="translate_to">
+			<return type="CanvasItemMotion" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Moves this element to [param target] over a moment: another element, in this or any other [HtmlView], a [CanvasItem], a [Node3D] as the camera sees it, or a [Vector2] in the canvas the view is in. A target that moves is followed to the end. One that goes away is where it last was.
+				[codeblock]
+				# Fly the coins to the counter, which goes up as each arrives.
+				shop.translate_to(counter, { "count": 10, "stagger": 0.05, "spread": 40, "on_land": func(_i): money += 1 })
+				[/codeblock]
+				[param options] can have:
+				- [code]duration[/code]: in seconds ([code]0.5[/code]), or as a string such as [code]"500ms"[/code]. The default is [code]0.5[/code].
+				- [code]delay[/code]: the time before it starts.
+				- [code]easing[/code]: a CSS easing ([code]"linear"[/code], [code]"ease-in"[/code], [code]"cubic-bezier(0.2, 0, 0, 1)"[/code]), a [Tween] transition such as [code]"ease-out-back"[/code] or [code]"ease-in-quad"[/code], a [Curve], or a [Callable] from [code]0.0[/code]-[code]1.0[/code] to a position on the way. The default is [code]"ease-in-out"[/code].
+				- [code]arc[/code]: how far the path bends, in pixels. Positive bends up.
+				- [code]scale[/code], [code]rotation[/code] (radians) and [code]opacity[/code]: what it has changed to when it arrives, relative to how it is now.
+				- [code]from[/code]: a position or a thing to start from instead.
+				- [code]clone[/code]: [code]true[/code] moves a picture of it, above everything else in the window, and leaves the original alone. The picture takes no input and goes away when it arrives. It goes on even if the original is freed.
+				- [code]count[/code]: several pictures (up to 256), [code]stagger[/code] seconds apart, each straying up to [code]spread[/code] pixels from the path.
+				- [code]on_land[/code]: a [Callable] called as each arrives, with its number.
+				Without [code]clone[/code] it moves by its [code]translate[/code] property, so its place in the layout stays.
+				If the player asked the system for less motion, it arrives in the next frame, without flying.
 			</description>
 		</method>
 		<method name="typewriter_advance" experimental="">
@@ -900,11 +1010,13 @@
 			The element's CSS properties as Object properties, for [Tween] and [AnimationPlayer]: [code]tween_property(element, "css:opacity", 0.0, 0.3)[/code]. See [HtmlCss]. Also reachable as [code]css/&lt;property&gt;[/code] and [code]style/&lt;property&gt;[/code] on the element itself.
 		</member>
 		<member name="inner_html" type="String" setter="set_inner_html" getter="get_inner_html">
+			The HTML of the element's content, as text. Setting it parses the text as HTML and replaces all children of the element with the result. Prints an error and leaves the children as they are if the text cannot be parsed.
 		</member>
 		<member name="model" type="Variant" setter="set_model" getter="get_model">
 			A model for the bindings of this element's descendants, taking the place of the view's [member HtmlView.model] there (and of nothing for the element's own attributes, which belong to the scope around it). A component element already uses its script object as the model of its template; setting this on it overrides that. Set it to [code]null[/code] to remove it. Its bindings are re-read when it is set.
 		</member>
 		<member name="outer_html" type="String" setter="" getter="get_outer_html">
+			The HTML of the element itself, including its tag, its attributes, and its content, as text. Read-only.
 		</member>
 		<member name="popover" type="String" setter="set_popover" getter="get_popover">
 			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code skip-lint]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
@@ -913,9 +1025,10 @@
 			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code skip-lint]close[/code] event carries it.
 		</member>
 		<member name="text_content" type="String" setter="set_text_content" getter="get_text_content">
+			The text of the element and of all its descendants, without tags. Setting it replaces all children of the element with one text node. Setting an empty string leaves the element without children.
 		</member>
 		<member name="value" type="String" setter="set_value" getter="get_value">
-			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
+			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitized number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
 		</member>
 	</members>
 </class>

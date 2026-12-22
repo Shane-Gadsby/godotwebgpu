@@ -89,6 +89,7 @@ public:
 	void set_overlays(const Vector<Grid> &p_grids, const Vector<Flex> &p_flexes);
 	void set_settings(const Settings &p_settings);
 	void set_zoom(float p_zoom);
+	const Settings &get_settings() const { return settings; }
 	const Vector<Grid> &get_grids() const { return grids; }
 	const Vector<Flex> &get_flexes() const { return flexes; }
 
@@ -98,6 +99,10 @@ public:
 	Vector<String> get_label_texts() const;
 	// The flexing arrows of every flex overlay (a tick and an arrow per item that grew or shrank from its base size).
 	int get_arrow_count() const;
+
+	// The geometry of a grid or flex container of a view, read off its computed style and boxes (html_ui_layout_edit.cpp).
+	static HtmlUI::LayoutGridGeometry read_grid(Object *p_view, Object *p_element);
+	static HtmlUI::LayoutFlexGeometry read_flex(Object *p_element);
 
 	HtmlUILayoutOverlay();
 };

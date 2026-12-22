@@ -43,25 +43,43 @@ CameraFinish *CameraFinish::singleton = nullptr;
 
 CameraFinish::CameraFinish() {
 	singleton = this;
+	// Both shaders stay off until a camera needs a finish pass (_ensure_shaders()), so a game that never does holds none of their modules.
 	{
-		Vector<String> modes;
-		modes.push_back("\n");
+		Vector<ShaderRD::VariantDefine> modes;
+		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
 		finish_shader.initialize(modes);
 		finish_shader_version = finish_shader.version_create();
+		// The pipeline holds the shader's placeholder until the group is on; this also sets the version up for enable_group().
 		finish_pipeline.setup(finish_shader.version_get_shader(finish_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
 	}
 	{
-		Vector<String> modes;
-		modes.push_back("\n"); // HISTOGRAM_COUNT
-		modes.push_back("\n#define MODE_MAX\n"); // HISTOGRAM_MAX
+		Vector<ShaderRD::VariantDefine> modes;
+		modes.push_back(ShaderRD::VariantDefine(0, "\n", false)); // HISTOGRAM_COUNT
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MAX\n", false)); // HISTOGRAM_MAX
 		histogram_shader.initialize(modes);
 		histogram_shader_version = histogram_shader.version_create();
-		for (int i = 0; i < HISTOGRAM_MODE_MAX; i++) {
-			histogram_pipelines[i] = RD::get_singleton()->compute_pipeline_create(histogram_shader.version_get_shader(histogram_shader_version, i));
-		}
+		histogram_shader.version_get_shader(histogram_shader_version, HISTOGRAM_COUNT);
 	}
 	// Always allocated (4 KiB): the finish shader declares it, so every draw binds it, histogram or not.
 	histogram_buffer = RD::get_singleton()->storage_buffer_create(HISTOGRAM_WORDS * sizeof(uint32_t));
+}
+
+void CameraFinish::_ensure_shaders() {
+	if (shaders_ready) {
+		return;
+	}
+	shaders_ready = true;
+	finish_shader.enable_group(0);
+	histogram_shader.enable_group(0);
+	// Waits for the finish shader, so the pipeline's shader is the real one by its first draw.
+	finish_shader.version_get_shader(finish_shader_version, 0);
+	for (int i = 0; i < HISTOGRAM_MODE_MAX; i++) {
+		histogram_pipelines[i] = RD::get_singleton()->compute_pipeline_create(histogram_shader.version_get_shader(histogram_shader_version, i));
+	}
+}
+
+void CameraFinish::enable_on_demand_shaders() {
+	_ensure_shaders();
 }
 
 CameraFinish::~CameraFinish() {
@@ -256,6 +274,7 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 	if (!is_active(p_settings) || p_render_buffers->get_view_count() != 1) {
 		return;
 	}
+	_ensure_shaders();
 	const RendererSceneRender::CameraMonitoring &monitoring = p_settings.monitoring;
 	const RendererCameraAttributes::CameraFinishSettings &camera = p_settings.camera;
 

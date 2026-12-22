@@ -243,6 +243,7 @@ func _process(_delta: float) -> void:
 		return
 	if done:
 		return
+	_poll_sync_mipmaps()
 	match frame:
 		5, 6, 7:
 			_test_sync_rd()
@@ -304,6 +305,8 @@ func _process(_delta: float) -> void:
 			_test_await()
 		90:
 			_test_awaitable()
+		100:
+			_test_mipmaps()
 		200:
 			_run_load_phase()
 
@@ -390,6 +393,69 @@ func _on_rd_bytes(bytes: PackedByteArray, id: int, want: PackedByteArray) -> voi
 				break
 		err = "bytes differ: got %d bytes, want %d, first difference at %d" % [bytes.size(), want.size(), first_diff]
 	_record(p.test, err, { "latency_frames": frame - p.frame, "calls": callbacks[id] })
+
+
+# --- Every mipmap, slice and block of a texture: compressed formats, sizes that are not square, 3D (task 502) ---
+
+var mip_textures := [] # {name, rid, bytes}, read synchronously until the data is there.
+
+
+func _test_mipmaps() -> void:
+	var rd := RenderingServer.get_rendering_device()
+	if rd == null:
+		return
+	var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	# Name, format, bytes a block, block side, width, height, depth, mipmaps, layers. Any bytes are a valid block.
+	for t in [
+		["bc1", RenderingDevice.DATA_FORMAT_BC1_RGBA_UNORM_BLOCK, 8, 4, 256, 256, 1, 9, 1],
+		["bc3", RenderingDevice.DATA_FORMAT_BC3_UNORM_BLOCK, 16, 4, 200, 120, 1, 1, 1],
+		["bc7_wide", RenderingDevice.DATA_FORMAT_BC7_UNORM_BLOCK, 16, 4, 128, 16, 1, 8, 1],
+		["bc7_array", RenderingDevice.DATA_FORMAT_BC7_UNORM_BLOCK, 16, 4, 96, 96, 1, 1, 3],
+		["etc2", RenderingDevice.DATA_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK, 16, 4, 64, 64, 1, 7, 1],
+		["astc", RenderingDevice.DATA_FORMAT_ASTC_4x4_UNORM_BLOCK, 16, 4, 64, 32, 1, 7, 1],
+		["rgba8_mips", RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, 4, 1, 70, 9, 1, 7, 1],
+		["rgba8_3d", RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, 4, 1, 20, 10, 6, 5, 1],
+	]:
+		if not rd.texture_is_format_supported_for_usage(t[1], usage):
+			print("W66 no support for ", t[0], " here, not tested")
+			continue
+		var size := 0
+		for m in t[7]:
+			var columns: int = (maxi(1, t[4] >> m) + t[3] - 1) / t[3]
+			var rows: int = (maxi(1, t[5] >> m) + t[3] - 1) / t[3]
+			size += columns * rows * maxi(1, t[6] >> m) * t[2]
+		var layers: Array[PackedByteArray] = []
+		for l in t[8]:
+			var data := PackedByteArray()
+			data.resize(size)
+			for i in size:
+				data[i] = (i * 31 + (i >> 8) * 7 + l * 101 + 5) % 251
+			layers.append(data)
+		var tf := RDTextureFormat.new()
+		tf.format = t[1]
+		tf.width = t[4]
+		tf.height = t[5]
+		tf.depth = t[6]
+		tf.mipmaps = t[7]
+		tf.array_layers = t[8]
+		tf.texture_type = RenderingDevice.TEXTURE_TYPE_3D if t[6] > 1 else (RenderingDevice.TEXTURE_TYPE_2D_ARRAY if t[8] > 1 else RenderingDevice.TEXTURE_TYPE_2D)
+		tf.usage_bits = usage
+		var rid := rd.texture_create(tf, RDTextureView.new(), layers)
+		rd_textures.append(rid)
+		var last: int = t[8] - 1
+		var id := _new_id("mipmaps_async_" + t[0], {})
+		rd.texture_get_data_async(rid, last, _on_rd_bytes.bind(id, layers[last]))
+		mip_textures.append({ "name": t[0], "rid": rid, "layer": last, "bytes": layers[last] })
+
+
+func _poll_sync_mipmaps() -> void:
+	for i in range(mip_textures.size() - 1, -1, -1):
+		var t: Dictionary = mip_textures[i]
+		var got := RenderingServer.get_rendering_device().texture_get_data(t.rid, t.layer)
+		if got.is_empty() and frame < 190:
+			continue # Not there yet (the web).
+		_record("mipmaps_sync_" + t.name, "" if got == t.bytes else "got %d bytes, want %d (or the same number, different)" % [got.size(), t.bytes.size()])
+		mip_textures.remove_at(i)
 
 
 # --- Freeing while a request is pending ---

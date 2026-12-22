@@ -244,6 +244,13 @@ class TextServerAdvanced : public TextServerExtension {
 	};
 
 	struct FontAdvanced;
+	enum DigitsState {
+		DIGITS_UNKNOWN = 0, // Not looked at yet.
+		DIGITS_PLAIN, // No feature that is on by itself reads or writes a digit.
+		DIGITS_KERNED, // The only ones that do are pairs whose first glyph moves the second.
+		DIGITS_SHAPED = -1, // Any other.
+	};
+
 	struct FontForSizeAdvanced {
 		double ascent = 0.0;
 		double descent = 0.0;
@@ -263,6 +270,13 @@ class TextServerAdvanced : public TextServerExtension {
 		hb_font_t *hb_handle = nullptr;
 		hb_font_t *hb_precise = nullptr; // Same face at PRECISE_ADVANCES_MULT times the scale, made on demand.
 		bool hb_precise_tried = false;
+		int8_t digits_state = 0; // Whether the ten digits are interchangeable at this size (DigitsState).
+		uint32_t digit_glyphs[10] = {};
+		// For DIGITS_KERNED, the pairs of characters looked at so far in one script and language (a text in another starts them again): their
+		// glyphs, or a null pair when the two are kerned or drawn as something else together.
+		HashMap<uint32_t, Vector2i> digit_pairs;
+		hb_script_t digit_pairs_script = HB_SCRIPT_INVALID;
+		String digit_pairs_language;
 #if HB_VERSION_ATLEAST(13, 0, 0)
 		hb_face_t *hb_face = nullptr;
 		bool color_paint = false;
@@ -361,6 +375,7 @@ class TextServerAdvanced : public TextServerExtension {
 
 #ifdef MODULE_FREETYPE_ENABLED
 		FT_Face face = nullptr;
+		int8_t digits_shaping = 0; // What shaping does to the digits of this face (DigitsState).
 		FT_StreamRec stream;
 #endif
 
@@ -568,6 +583,9 @@ class TextServerAdvanced : public TextServerExtension {
 		Vector<Vector3i> bidi_override;
 		ScriptIterator *script_iter = nullptr;
 		hb_buffer_t *hb_buffer = nullptr;
+		int run_kinds = 0; // How many different scripts and languages the runs were shaped with (2: more than one), and the first.
+		hb_script_t run_script = HB_SCRIPT_INVALID;
+		String run_language;
 
 		HashMap<int, bool> jstops;
 		HashMap<int, bool> breaks;
@@ -595,15 +613,14 @@ class TextServerAdvanced : public TextServerExtension {
 	// Glyph-atlas uploads. A glyph atlas is re-uploaded in full whenever any glyph
 	// is added to it, and on WebGPU each of those becomes one queue.writeTexture of
 	// the entire atlas -- 20 MB+ during a single startup frame in a UI-heavy scene
-	// (Task 14 subtask 2). On that backend the upload is deferred to one flush per
-	// frame instead; everywhere else it happens inline exactly as before.
+	// (Task 14 subtask 2). The upload is deferred to one flush per frame instead, on
+	// every backend except under a separate render thread (task 536: each inline update
+	// of a burst of new glyphs took a staging block of its own, which the device keeps).
 	void _ensure_atlas_texture(FontForSizeAdvanced *p_ffsd, int32_t p_texture_index, bool p_fix_edge, bool p_mipmaps) const;
-#ifdef WEBGPU_ENABLED
 	mutable bool atlas_uploads_pending = false;
 	mutable bool atlas_flush_connected = false;
 	bool _defer_atlas_upload() const;
 	void _flush_dirty_font_atlases();
-#endif
 
 	mutable RID_PtrOwner<FontAdvancedLinkedVariation> font_var_owner;
 	mutable RID_PtrOwner<FontAdvanced> font_owner;
@@ -824,6 +841,10 @@ class TextServerAdvanced : public TextServerExtension {
 
 	hb_font_t *_font_get_hb_handle(const RID &p_font, int64_t p_font_size, bool &r_is_color) const;
 	hb_font_t *_font_get_hb_precise_handle(const RID &p_font, int64_t p_font_size) const;
+	// The size of a font whose digits can stand in for each other (digits_state), or null. The font's mutex must be held, here and below.
+	FontForSizeAdvanced *_font_get_digits(FontAdvanced *p_font_data, const RID &p_font, int64_t p_font_size) const;
+	Vector2i _font_get_unkerned_pair(FontForSizeAdvanced *p_ffsd, const RID &p_font, int64_t p_font_size, char32_t p_left, char32_t p_right) const;
+	static bool _enables_feature(const Dictionary &p_features);
 	bool _font_is_color(const RID &p_font) const;
 
 	struct GlyphCompare { // For line breaking reordering.
@@ -1069,6 +1090,7 @@ public:
 
 	MODBIND1(shaped_text_clear, const RID &);
 	MODBIND1R(RID, shaped_text_duplicate, const RID &);
+	virtual RID shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) override;
 
 	MODBIND2(shaped_text_set_direction, const RID &, Direction);
 	MODBIND1RC(Direction, shaped_text_get_direction, const RID &);

@@ -339,6 +339,9 @@ struct CssStyleSheetData {
 	Vector<String> errors; // "line:col: message", for the editor.
 	Vector<int> error_offsets; // Parallel to `errors`: where in `source` (code points) each one was found.
 	Vector<CssDroppedRule> dropped_rules; // In source order of their rejection.
+	// Which parse this is, numbered from one counter for the whole process (view/css_style_sheet.cpp). The style engine keeps what it
+	// worked out about a sheet's rules for every view that links the sheet, and drops it when the number moves. 0: not numbered.
+	uint64_t revision = 0;
 };
 
 enum CascadeOrigin : uint8_t {
@@ -359,6 +362,8 @@ void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet, co
 void css_parse_declaration_list(const String &p_source, Vector<CssDeclaration> &r_declarations); // style="" attribute.
 bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list); // css/selectors.cpp
 bool css_parse_selector_list(const String &p_text, SelectorList &r_list);
+bool css_parse_selector_list_cached(const String &p_text, SelectorList &r_list); // the same, for selectors a script asks again and again (view/html_element.cpp)
+void css_selector_cache_clear();
 // While one of these lives, selectors with more than p_max simple selectors (arguments of :is() and the like counted in) fail to
 // parse on this thread, so their rule is dropped. 0 or less: no limit. css_parse_stylesheet() sets it from the project settings.
 struct CssSelectorLimitScope {

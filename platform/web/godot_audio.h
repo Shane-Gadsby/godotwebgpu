@@ -46,11 +46,12 @@ extern int godot_audio_input_start();
 extern void godot_audio_input_stop();
 
 // Samples. Streams and playbacks are identified by handles that AudioDriverWeb assigns.
-extern void godot_audio_sample_register_stream(int p_stream_id, float *p_frames_buf, int p_frames_total, const char *p_loop_mode, int p_loop_begin, int p_loop_end);
+extern void godot_audio_sample_register_stream(int p_stream_id, float *p_frames_buf, int p_frames_total, const char *p_loop_mode, int p_loop_begin, int p_loop_end, int p_loop_fade);
 extern void godot_audio_sample_unregister_stream(int p_stream_id);
 extern void godot_audio_sample_start(int p_playback_id, int p_stream_id, int p_bus_index, float p_offset, float p_pitch_scale, float *p_volume_ptr, bool p_paused);
 extern void godot_audio_sample_stop(int p_playback_id);
 extern void godot_audio_sample_set_pause(int p_playback_id, bool p_pause);
+extern void godot_audio_sample_set_looping(int p_playback_id, bool p_looping);
 extern double godot_audio_get_sample_playback_position(int p_playback_id);
 extern void godot_audio_sample_update_pitch_scale(int p_playback_id, float p_pitch_scale);
 extern void godot_audio_sample_set_volumes_linear(int p_playback_id, int *p_buses_buf, int p_buses_size, float *p_volumes_buf, int p_volumes_size);

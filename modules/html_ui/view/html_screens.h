@@ -95,6 +95,9 @@ protected:
 public:
 	virtual void input(const Ref<InputEvent> &p_event) override;
 
+	// The stack itself takes no mouse input (a full rectangle stack with no screens on it must not block what is under it); its screens do.
+	HtmlScreenStack() { set_mouse_filter(MOUSE_FILTER_IGNORE); }
+
 	HtmlView *push(const Variant &p_screen, const Dictionary &p_options = Dictionary());
 	HtmlView *replace(const Variant &p_screen, const Dictionary &p_options = Dictionary());
 	HtmlView *pop(const Variant &p_result = Variant());

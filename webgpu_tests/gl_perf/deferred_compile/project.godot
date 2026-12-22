@@ -1,0 +1,21 @@
+; Engine configuration file.
+; Fixture for webgpu_tests/gl_perf/deferred_compile.sh: shaders on WebGL 2 are started at once and read at their first use.
+config_version=5
+
+[application]
+
+config/name="GL deferred compile"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=320
+window/size/viewport_height=180
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)

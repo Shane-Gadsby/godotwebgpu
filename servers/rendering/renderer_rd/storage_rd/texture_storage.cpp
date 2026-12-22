@@ -831,6 +831,9 @@ void TextureStorage::canvas_texture_set_channel(RID p_canvas_texture, RSE::Canva
 		case RSE::CANVAS_TEXTURE_CHANNEL_SPECULAR: {
 			ct->specular = p_texture;
 		} break;
+		case RSE::CANVAS_TEXTURE_CHANNEL_EMISSION: {
+			ct->emission_map = p_texture;
+		} break;
 	}
 	ct->clear_cache();
 }
@@ -843,6 +846,13 @@ void TextureStorage::canvas_texture_set_shading_parameters(RID p_canvas_texture,
 	ct->specular_color.g = p_specular_color.g;
 	ct->specular_color.b = p_specular_color.b;
 	ct->specular_color.a = p_shininess;
+}
+
+void TextureStorage::canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy) {
+	CanvasTexture *ct = canvas_texture_owner.get_or_null(p_canvas_texture);
+	ERR_FAIL_NULL(ct);
+
+	ct->emission_energy = p_energy;
 }
 
 void TextureStorage::canvas_texture_set_texture_filter(RID p_canvas_texture, RSE::CanvasItemTextureFilter p_filter) {
@@ -893,7 +903,8 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 	CanvasTextureCache &ctc = ct->info_cache[int(p_use_srgb)];
 	if (!RD::get_singleton()->texture_is_valid(ctc.diffuse) ||
 			!RD::get_singleton()->texture_is_valid(ctc.normal) ||
-			!RD::get_singleton()->texture_is_valid(ctc.specular)) {
+			!RD::get_singleton()->texture_is_valid(ctc.specular) ||
+			!RD::get_singleton()->texture_is_valid(ctc.emission)) {
 		{ //diffuse
 			t = get_texture(ct->diffuse);
 			if (!t) {
@@ -933,9 +944,26 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 				}
 			}
 		}
+		{ //emission
+			t = get_texture(ct->emission_map);
+			if (!t) {
+				ctc.emission = texture_rd_get_default(DEFAULT_RD_TEXTURE_BLACK);
+				ct->use_emission_cache = false;
+			} else {
+				// A colour, like the diffuse: with HDR 2D (linear colours) it is read through the sRGB view.
+				ctc.emission = t->rd_texture_srgb.is_valid() && p_use_srgb && !p_texture_is_data ? t->rd_texture_srgb : t->rd_texture;
+				ct->use_emission_cache = true;
+				if (t->render_target) {
+					t->render_target->was_used = true;
+				}
+			}
+		}
 	}
 
 	CanvasTextureInfo res;
+	res.emission = ctc.emission;
+	res.emission_energy = ct->emission_energy;
+	res.use_emission = ct->use_emission_cache;
 	res.diffuse = ctc.diffuse;
 	res.normal = ctc.normal;
 	res.specular = ctc.specular;
@@ -1657,6 +1685,16 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 
 void TextureStorage::texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer) {
 	_texture_2d_update(p_texture, p_image, p_layer, false);
+}
+
+void TextureStorage::texture_2d_update_rows(RID p_texture, const Vector<uint8_t> &p_data, const Vector<Vector2i> &p_spans) {
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL(tex);
+	ERR_FAIL_COND(tex->is_render_target || tex->type != TextureStorage::TYPE_2D || tex->format != Image::FORMAT_RGBA8 || tex->validated_format != Image::FORMAT_RGBA8);
+#ifdef TOOLS_ENABLED
+	tex->image_cache_2d.unref();
+#endif
+	RD::get_singleton()->texture_update_rows(tex->rd_texture, p_data, p_spans);
 }
 
 void TextureStorage::texture_3d_update(RID p_texture, const Vector<Ref<Image>> &p_data) {

@@ -106,6 +106,8 @@ struct FindHighlights {
 Color find_match_background(const struct StyleResult *p_styles, NodeId p_node, bool p_current);
 bool find_match_color(const class Dom &p_dom, const struct StyleResult *p_styles, NodeId p_node, bool p_current, Color &r_color);
 static const Color FIND_MATCH_COLOR = Color(1.0f, 1.0f, 0.0f, 1.0f);
+// The background of selected page text where a page's ::selection sets none.
+static const Color SELECTION_COLOR = Color(0.2f, 0.4f, 0.82f, 0.38f);
 static const Color FIND_CURRENT_COLOR = Color(1.0f, 150.0f / 255.0f, 50.0f / 255.0f, 1.0f);
 
 // What culling works out per box (the rectangle everything in it paints inside, and whether it is plain enough to trust that), kept by the
@@ -145,6 +147,7 @@ struct DisplayListContext {
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
 	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
 	const FindHighlights *find = nullptr; // find in page matches (HtmlView::find_text()); null: none
+	const FindHighlights *selection = nullptr; // the page text selected by touch (view/html_view_touch_selection.cpp); null: none
 	RID parent_viewport; // the viewport the page is drawn into: the pictures of shader() layers (masks, border images) render before it
 	uint64_t picture_slot = 0; // what tells this page's pictures from another's (the view)
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
@@ -172,6 +175,7 @@ struct PaintCache {
 	uint32_t copied_ops = 0; // ops inside kept chunks
 	uint32_t chunks_total = 0; // total mounted chunks after the last build
 	uint32_t chunks_rebuilt = 0; // chunks rebuilt on the last build
+	uint32_t chunks_patched = 0; // chunks whose layer transform alone was set in place on the last build (an element that only moved)
 	uint32_t chunks_kept = 0; // chunks kept without rebuilding on the last build
 	uint32_t ops_rebuilt = 0; // PaintOps emitted by rebuilt chunks on the last build
 	bool full_rebuild = true; // whether the last build took the full chunk-tree path
@@ -219,6 +223,7 @@ struct ResolvedImage {
 	Vector2 offset; // where `region` sits inside the `size` rectangle (an AtlasTexture's margin)
 	Vector2 css_size; // the CSS px the image covers when that is not `size` (image-set() picked a denser file, an SVG raster); zero: `size`
 	Ref<Texture2D> texture; // the texture the image was loaded as
+	bool clip_region = false; // an AtlasTexture's filter_clip: what is beside the region in the atlas never shows at its edges
 	bool is_valid() const { return rid.is_valid() && size.x > 0.0f && size.y > 0.0f; }
 };
 ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture);

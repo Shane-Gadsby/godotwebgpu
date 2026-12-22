@@ -1,0 +1,3 @@
+h1 { color: #112233; margin: 0; }
+.slot { width: 80px; height: 30px; color: #ff0000; }
+#bag { display: flex; gap: 10px; }

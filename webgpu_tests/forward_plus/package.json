@@ -6,6 +6,6 @@
   "private": true,
   "license": "ISC",
   "dependencies": {
-    "playwright": "^1.63.0"
+    "playwright": "1.63.0"
   }
 }

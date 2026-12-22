@@ -128,6 +128,12 @@
 				Returns the value of the setting identified by [param name] using export preset feature tag overrides instead of current OS features.
 			</description>
 		</method>
+		<method name="get_script_errors_fail_export" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if a GDScript file that does not parse, or that preloads something missing, fails the export (the default). If [code]false[/code], the export lists such files as warnings and goes on.
+			</description>
+		</method>
 		<method name="get_script_export_mode" qualifiers="const">
 			<return type="int" enum="EditorExportPreset.ScriptExportMode" />
 			<description>
@@ -178,28 +184,40 @@
 	</methods>
 	<constants>
 		<constant name="EXPORT_ALL_RESOURCES" value="0" enum="ExportFilter">
+			Exports all resources in the project.
 		</constant>
 		<constant name="EXPORT_SELECTED_SCENES" value="1" enum="ExportFilter">
+			Exports the selected scenes, along with their dependencies.
 		</constant>
 		<constant name="EXPORT_SELECTED_RESOURCES" value="2" enum="ExportFilter">
+			Exports the selected resources, along with their dependencies.
 		</constant>
 		<constant name="EXCLUDE_SELECTED_RESOURCES" value="3" enum="ExportFilter">
+			Exports all resources in the project, except the selected ones.
 		</constant>
 		<constant name="EXPORT_CUSTOMIZED" value="4" enum="ExportFilter">
+			Exports the project as a dedicated server. The [enum FileExportMode] of each file and folder determines how it is exported.
 		</constant>
 		<constant name="MODE_FILE_NOT_CUSTOMIZED" value="0" enum="FileExportMode">
+			The file or folder has no export mode of its own, and uses the mode of its parent folder.
 		</constant>
 		<constant name="MODE_FILE_STRIP" value="1" enum="FileExportMode">
+			The file is exported, but its visuals, such as textures and materials, are replaced with placeholders. Shown as "Strip Visuals" in the Export dialog.
 		</constant>
 		<constant name="MODE_FILE_KEEP" value="2" enum="FileExportMode">
+			The file is exported as usual. Shown as "Keep" in the Export dialog.
 		</constant>
 		<constant name="MODE_FILE_REMOVE" value="3" enum="FileExportMode">
+			The file is not exported. Shown as "Remove" in the Export dialog.
 		</constant>
 		<constant name="MODE_SCRIPT_TEXT" value="0" enum="ScriptExportMode">
+			GDScript files are exported as text, which is easier to debug.
 		</constant>
 		<constant name="MODE_SCRIPT_BINARY_TOKENS" value="1" enum="ScriptExportMode">
+			GDScript files are exported as binary tokens, which are faster to load than text.
 		</constant>
 		<constant name="MODE_SCRIPT_BINARY_TOKENS_COMPRESSED" value="2" enum="ScriptExportMode">
+			GDScript files are exported as compressed binary tokens, which result in smaller files than [constant MODE_SCRIPT_BINARY_TOKENS].
 		</constant>
 	</constants>
 </class>

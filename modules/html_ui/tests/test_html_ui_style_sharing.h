@@ -68,6 +68,7 @@ struct Rig {
 		env.viewport_size = Vector2(1280, 720);
 		engine.set_environment(env);
 		engine.set_style_sharing_enabled(p_sharing);
+		engine.set_style_pooling_enabled(p_sharing); // off: every element has a slot of its own (the pooled styles of task 400 part B)
 	}
 
 	void update(bool p_full = false) {
@@ -235,6 +236,68 @@ TEST_CASE("[HtmlUI][StyleSharing] state, inline style and custom properties on o
 	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("r22"), "style", "--y: 30px"); });
 	const StyleEngine::SharingStats s = check_page("state and inline", html, css, edits);
 	CHECK(s.shared > 100);
+}
+
+TEST_CASE("[HtmlUI][StyleSharing] elements with the same style attribute share one style, others do not") {
+	const String css = ".card { --w: 30px; color: #202020; } .card:hover { color: #ff0000; } .wide { --w: 60px; } .imp { left: 5px !important; } .card::before { content: 'x'; width: var(--w); }";
+	const char *styles[] = { "left: 10px; width: var(--w)", "left: 20px; width: var(--w)", "left: 10px; width: 10px", "width: var(--w); left: 10px", "--w: 7px; width: var(--w)", "left: 10px !important", "font-size: 2em; margin: 1em" };
+	String html = "<section>";
+	for (int i = 0; i < 280; i++) {
+		html += vformat("<div class='card%s' id='c%d' style='%s'><b>%d</b></div>", i % 4 == 3 ? " wide" : (i % 4 == 2 ? " imp" : ""), i, styles[i % 7], i);
+	}
+	html += "</section><section style='font-size: 30px'>";
+	for (int i = 280; i < 320; i++) {
+		html += vformat("<div class='card' id='c%d' style='%s'>%d</div>", i, styles[i % 7], i);
+	}
+	html += "</section>";
+	Vector<EditFn> edits;
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("c0"), "style", "left: 11px; width: var(--w)"); });
+	edits.push_back([](Dom &d) { d.set_state(d.get_element_by_id("c28"), STATE_HOVER, true); });
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("c0"), "style", "left: 10px; width: var(--w)"); });
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("c56"), "style", ""); });
+	edits.push_back([](Dom &d) { d.set_attribute(d.get_element_by_id("c84"), "class", "card wide"); });
+	edits.push_back([](Dom &d) { d.set_attribute(d.get(d.get_element_by_id("c1")).parent, "style", "font-size: 9px"); });
+	check_page("same style attributes", html, css, edits);
+
+	Rig on(html, css, true);
+	Rig off(html, css, false);
+	on.update(true);
+	off.update(true);
+	const int pseudo = 320; // (every ::before has a style of its own)
+	CHECK_MESSAGE((on.result.styles.live_count() - pseudo) * 4 < off.result.styles.live_count() - pseudo, vformat("%d styles with sharing, %d without", on.result.styles.live_count(), off.result.styles.live_count()));
+	CHECK(on.dom.get(on.dom.get_element_by_id("c84")).style_index == on.dom.get(on.dom.get_element_by_id("c112")).style_index);
+	// A script's write to one of them leaves the others as they were.
+	for (int i = 0; i < 4; i++) {
+		for (Rig *r : { &on, &off }) {
+			r->engine.set_inline_property(r->dom, r->dom.get_element_by_id("c84"), "left", vformat("%dpx", 100 + i));
+			r->engine.set_inline_property(r->dom, r->dom.get_element_by_id("c85"), "width", vformat("%dpx", 50 + i));
+			r->update();
+		}
+		const String diff = compare_rigs(on, off);
+		CHECK_MESSAGE(diff.is_empty(), vformat("after write %d: %s", i, diff));
+	}
+}
+
+TEST_CASE("[HtmlUI][StyleSharing] style attributes that are nearly the same text do not share a style") {
+	// The last two differ in two neighboring characters that String::hash64() alone gives the same value.
+	const char *styles[] = { "orphans:2;widows:2", "orphans:2;widows:3", "orphans:3;widows:2", "orphans:3;widows:3", "flex-grow:0.46", "flex-grow:0.47", "flex-grow:0.48", "--p:1Az;color:red", "--p:2 z;color:red" };
+	String html;
+	for (int i = 0; i < 90; i++) {
+		html += vformat("<p id='p%d' style='%s'>x</p>", i, styles[i % 9]);
+	}
+	REQUIRE(String(styles[7]).hash64() == String(styles[8]).hash64());
+	check_page("nearly the same", html, "p::before { content: var(--p); }");
+	Rig rig(html, "", true);
+	rig.update(true);
+	const StringName p("--p");
+	auto style = [&](int p_i) -> const ComputedStyle & { return rig.result.styles[rig.dom.get(rig.dom.get_element_by_id("p" + itos(p_i))).style_index]; };
+	for (int i = 18; i < 90; i++) {
+		CHECK(style(i).orphans == style(i % 9).orphans);
+		CHECK(style(i).widows == style(i % 9).widows);
+		CHECK(style(i).flex_grow == style(i % 9).flex_grow);
+		CHECK(StyleEngine::get_property_value_text(style(i), p) == StyleEngine::get_property_value_text(style(i % 9), p));
+	}
+	CHECK(StyleEngine::get_property_value_text(style(7), p) != StyleEngine::get_property_value_text(style(8), p));
 }
 
 TEST_CASE("[HtmlUI][StyleSharing] ancestors that differ keep cousins apart") {

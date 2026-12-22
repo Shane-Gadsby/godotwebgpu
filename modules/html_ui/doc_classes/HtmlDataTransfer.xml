@@ -5,8 +5,8 @@
 	</brief_description>
 	<description>
 		A drag starts when the pointer moves with the button down on an element that has [code]draggable="true"[/code], when a touch is held on one (a long press), or when a focused one is picked up with the keyboard or a gamepad (see [method HtmlView.pick_up]). The page sees [code]dragstart[/code], [code]drag[/code] and [code]dragend[/code] on the dragged element, and [code]dragenter[/code], [code]dragover[/code], [code]dragleave[/code] and [code]drop[/code] on the elements it is carried over, in the order of the HTML Standard's drag and drop processing model. Every one of those events has this object as [member HtmlEvent.data_transfer].
-		An element accepts a drop by cancelling [code]dragover[/code] ([method HtmlEvent.prevent_default]) while the data is over it. The element that cancelled gets the CSS pseudo-class [code]:-godot-drop-target[/code], the dragged element [code]:-godot-dragging[/code].
-		Unlike a browser's [code]DataTransfer[/code] this holds any [Variant], Objects and Resources included, and [method get_data] works in every drag event, so a target can look at the item before it decides to accept it. The data stays inside the engine: nothing is serialised.
+		An element accepts a drop by canceling [code]dragover[/code] ([method HtmlEvent.prevent_default]) while the data is over it. The element that canceled gets the CSS pseudo-class [code]:-godot-drop-target[/code], the dragged element [code]:-godot-dragging[/code].
+		Unlike a browser's [code]DataTransfer[/code] this holds any [Variant], Objects and Resources included, and [method get_data] works in every drag event, so a target can look at the item before it decides to accept it. The data stays inside the engine: nothing is serialized.
 		Godot's own drag and drop takes over where the pointer leaves the view. A normal [Control] under the pointer is asked [code]_can_drop_data[/code] and [code]_drop_data[/code] with this object as the [code]data[/code] argument. In the other direction, a [Control] that drags a value over an [HtmlView] gives the page [code]dragenter[/code], [code]dragover[/code] and [code]drop[/code] with a transfer that holds that value as [code]"application/x-godot-variant"[/code] (and as [code]"text/plain"[/code] when it is a [String], and one entry per [String] key when it is a [Dictionary]).
 		[b]Styling the drag image.[/b] The default drag image is a translucent snapshot of the dragged element, drawn under the pointer ([member HtmlView.drag_ghost_opacity]). It is captured with the pseudo-class [code]:-godot-drag-image[/code] set on the element (or on the element given to [method set_drag_image]), so [code].card:-godot-drag-image { transform: rotate(4deg); box-shadow: 0 8px 16px #0008; }[/code] restyles the ghost without touching the original.
 	</description>
@@ -53,16 +53,25 @@
 	</methods>
 	<members>
 		<member name="drop_effect" type="String" setter="set_drop_effect" getter="get_drop_effect" default="&quot;none&quot;">
-			The operation of the drag: [code]none[/code], [code]copy[/code], [code]link[/code] or [code]move[/code]. Each [code]dragover[/code] starts with the first one [member effect_allowed] permits, chosen by the modifier keys (Ctrl copies, Alt links, Shift moves) as browsers do; a listener may set it. A drop is accepted only when [code]dragover[/code] is cancelled and the effect is permitted. In [code]dragend[/code] it is the operation that happened, [code]none[/code] for a drag that was cancelled or dropped nowhere.
+			The operation of the drag: [code]none[/code], [code]copy[/code], [code]link[/code] or [code]move[/code]. Each [code]dragover[/code] starts with the first one [member effect_allowed] permits, chosen by the modifier keys (Ctrl copies, Alt links, Shift moves) as browsers do; a listener may set it. A drop is accepted only when [code]dragover[/code] is canceled and the effect is permitted. In [code]dragend[/code] it is the operation that happened, [code]none[/code] for a drag that was canceled or dropped nowhere.
 		</member>
 		<member name="effect_allowed" type="String" setter="set_effect_allowed" getter="get_effect_allowed" default="&quot;uninitialized&quot;">
 			Which operations the source allows: [code]none[/code], [code]copy[/code], [code]copyLink[/code], [code]copyMove[/code], [code]link[/code], [code]linkMove[/code], [code]move[/code], [code]all[/code] or [code]uninitialized[/code] (everything). Set it in [code]dragstart[/code].
+		</member>
+		<member name="glide" type="float" setter="set_glide" getter="get_glide" default="-1.0">
+			How long the image glides at the end of this drag, in seconds. Below 0, [member HtmlView.drag_glide] decides.
+		</member>
+		<member name="pull" type="float" setter="set_pull" getter="get_pull" default="-1.0">
+			How far the image leans to a slot that would take it, in this drag. Below 0, [member HtmlView.drag_pull] decides. Set it in [code]dragstart[/code].
 		</member>
 		<member name="source" type="HtmlElement" setter="" getter="get_source">
 			The element being dragged, or [code]null[/code].
 		</member>
 		<member name="types" type="PackedStringArray" setter="" getter="get_types" default="PackedStringArray()">
 			The types stored, in the order they were set.
+		</member>
+		<member name="weight" type="float" setter="set_weight" getter="get_weight" default="-1.0">
+			How much the image trails the pointer in this drag. Below 0, [member HtmlView.drag_weight] decides. Set it in [code]dragstart[/code].
 		</member>
 	</members>
 </class>

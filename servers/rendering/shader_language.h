@@ -1212,6 +1212,7 @@ private:
 
 	bool _get_completable_identifier(BlockNode *p_block, CompletionType p_type, StringName &identifier);
 	static const BuiltinFuncDef builtin_func_defs[];
+	static const LocalVector<int> *builtin_func_candidates(const StringName &p_name);
 	static const BuiltinFuncOutArgs builtin_func_out_args[];
 	static const BuiltinFuncConstArgs builtin_func_const_args[];
 	static const BuiltinEntry builtin_vectorized_constructors[];

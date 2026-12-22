@@ -153,6 +153,30 @@
 				Orthonormalizes this node's [member basis]. This method sets this node's [member scale] to [constant Vector3.ONE] (or its negative counterpart), but preserves the [member position] and [member rotation]. See also [method Transform3D.orthonormalized].
 			</description>
 		</method>
+		<method name="play_audio_one_shot">
+			<return type="AudioStreamPlayer3D" />
+			<param index="0" name="stream" type="AudioStream" />
+			<param index="1" name="bus" type="StringName" default="&amp;&quot;Master&quot;" />
+			<param index="2" name="position" type="Variant" default="null" />
+			<param index="3" name="settings" type="AudioOneShotSettings" default="null" />
+			<description>
+				Plays [param stream] once, through a new [AudioStreamPlayer3D] that frees itself when the sound finishes, and returns that player (to stop it early, for instance). Only [param stream] is required:
+				- [param bus] is the name of the audio bus to play on. A bus that does not exist plays on [code]"Master"[/code], as with any player.
+				- [param position] is a [Vector3] in world coordinates, or [code]null[/code] for this node's [member global_position].
+				- [param settings] sets the volume, pitch, random variation, distance and more; [code]null[/code] uses the defaults. See [AudioOneShotSettings].
+				[codeblock]
+				# The sound alone, from here:
+				play_audio_one_shot(preload("res://sfx/coin.ogg"))
+				# On the Effects bus, somewhere else, a little quieter:
+				var settings = AudioOneShotSettings.new()
+				settings.volume_db = -6.0
+				play_audio_one_shot(preload("res://sfx/explosion.ogg"), &amp;"Effects", Vector3(0, 2, -5), settings)
+				[/codeblock]
+				The player is added under this node's [Viewport], so the sound stays where it started and plays on if this node is freed, unless [member AudioOneShotSettings.follow] is enabled. It runs while the game is paused if this node does. Called while the parent is still setting up its children (from a [method Node._ready] as the scene is added), the player is added and started at the end of the frame.
+				[b]Note:[/b] A stream that loops never finishes, so its player is never freed: stop and free the returned player yourself.
+				[b]Note:[/b] The node must be inside the scene tree.
+			</description>
+		</method>
 		<method name="rotate">
 			<return type="void" />
 			<param index="0" name="axis" type="Vector3" />

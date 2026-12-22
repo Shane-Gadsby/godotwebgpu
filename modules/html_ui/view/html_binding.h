@@ -41,6 +41,8 @@
 
 class HtmlView;
 
+#include "scene/animation/canvas_item_motion.h"
+
 namespace HtmlUI {
 
 class HtmlBindProxy;
@@ -87,6 +89,42 @@ public:
 	};
 
 private:
+	struct Row;
+	struct Roll {
+		uint32_t generation = 0;
+		String final_text;
+		int begin = 0, end = 0; // the number in final_text
+		double from = 0, to = 0;
+		double elapsed = 0, duration = 0.5;
+		CanvasItemMotion::Easing easing;
+	};
+	HashMap<NodeId, Roll> rolls; // by text node
+
+	// A row element that slides to its place.
+	struct Slide {
+		uint32_t generation = 0;
+		Vector2 was; // the corner it was seen at, in the page without scrolling
+		Vector2 from; // how far from its place it started
+		double elapsed = 0, duration = 0;
+		CanvasItemMotion::Easing easing;
+		uint32_t animation = 0;
+		bool placed = false; // false: waiting for the layout that says where it goes
+		Vector2 get_offset() const;
+	};
+	struct Leaving {
+		NodeId node = INVALID_NODE;
+		uint32_t generation = 0;
+		Rect2 was;
+		double left = 0;
+		bool placed = false;
+	};
+	HashMap<NodeId, Slide> slides;
+	LocalVector<Leaving> leavings;
+	bool lists_wait_for_layout = false;
+	void _note_places(HtmlView &p_view, const LocalVector<Row *> &p_rows, const String &p_how);
+	bool _leave(HtmlView &p_view, Row *p_row, double p_duration);
+	void _write_text(HtmlView &p_view, NodeId p_text, const String &p_value, bool p_first);
+
 	enum Kind : uint8_t {
 		K_FOR, // phase 0: structure first
 		K_IF,
@@ -104,7 +142,6 @@ private:
 	};
 
 	struct Scope;
-	struct Row;
 	struct ForState;
 	struct IfState;
 	struct InterpState;
@@ -118,6 +155,7 @@ private:
 		Scope *scope = nullptr; // The scope declaring `root` when it is a row variable, else null (a model member).
 		bool is_index = false; // The row's index variable rather than its item.
 		bool whole = false; // The chain is the entire expression, so it can be walked without Expression.
+		bool global = false; // `root` names an autoload or engine singleton, read when the model has no member of that name.
 	};
 
 	struct QueueEntry {
@@ -164,6 +202,9 @@ private:
 	Binding *_alloc_binding(HtmlView &p_view, Kind p_kind, NodeId p_node, const StringName &p_attr, Scope *p_scope, NodeId p_root, bool p_has_context);
 	Scope *_scope_at(HtmlView &p_view, NodeId p_node) const;
 	String _where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const;
+	// The page's file and the line of the text at p_source_offset (0 when the source does not say), and the console entry about it.
+	void _locate(HtmlView &p_view, int p_source_offset, const String &p_expect, String &r_file, int &r_line) const;
+	void _console_note(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect, const String &p_subject, const String &p_message) const;
 	void _normalize_template_content(HtmlView &p_view, NodeId p_template);
 	void _adopt_template_content(HtmlView &p_view, ForState &p_state);
 
@@ -173,10 +214,13 @@ private:
 		ST_ERROR };
 	Variant _get_model(HtmlView &p_view, NodeId p_root);
 	Status _run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls = true);
+	// The values of p_program's inputs (row variables, `$event`, autoloads); false when an autoload it reads is not there.
+	bool _fill_inputs(HtmlView &p_view, const Program &p_program, NodeId p_root, Array &r_inputs);
 	Status _resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only = false, BindSeg *r_last = nullptr);
 	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id);
 	void _process(HtmlView &p_view, Binding &p_binding);
 	void _apply(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
+	NodeId _placed(Dom &p_dom, NodeId p_node);
 	void _apply_for(HtmlView &p_view, Binding &p_binding, const Variant &p_source);
 	void _apply_if(HtmlView &p_view, Binding &p_binding, bool p_on);
 	void _apply_value(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
@@ -237,6 +281,14 @@ public:
 	void flush(HtmlView &p_view);
 	// Per frame: poll mode marks every binding for comparison.
 	void tick(HtmlView &p_view);
+	// Numbers that count to their new value (bind:roll).
+	void step_rolls(HtmlView &p_view, double p_delta);
+	// Lists that move (bind:move, bind:leave): removes rows that have left, and after a layout starts the rows that changed
+	// place from where they were. True when the page has to be brought up to date once more before it is drawn.
+	void step_lists(HtmlView &p_view, double p_delta);
+	bool after_layout(HtmlView &p_view);
+	// What a text node says in the end, for a screen reader: not the numbers on the way.
+	const String &get_final_text(const Dom &p_dom, NodeId p_text) const;
 	// An input or change event reached p_target: write the control's value into the model.
 	void form_event(HtmlView &p_view, NodeId p_target);
 	// The value of a for-row variable (`item`, `index` or the names used in bind:for) visible at p_node.
@@ -245,7 +297,14 @@ public:
 	// Evaluates p_text as a binding expression where p_node sits: the row variables around it (and `$index`, `$item` for the
 	// innermost row), then the model. This is what the arguments of `on:click="select(item.id)"` use, when the handler runs.
 	// Returns false with r_error set when it does not parse or fails; r_unavailable is set when there is no model to read.
-	bool evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event = nullptr);
+	// A name the model does not have may be an autoload or an engine singleton (`gm.scenes`, `Input.is_action_pressed(...)`).
+	// When that fails too and p_fallback_bases is given (a handler), the expression is run on each of them in turn as `self`, so a
+	// handler can reach the view's and its scene owner's members and methods (`get_tree().paused`).
+	bool evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event = nullptr, const Vector<Object *> &p_fallback_bases = Vector<Object *>());
+	// Whether p_name names an autoload (Project Settings) or an engine singleton, which expressions can read by name.
+	static bool is_global_name(const StringName &p_name);
+	// The autoload node or engine singleton named p_name, when it exists now (autoloads are only in the tree when the game runs).
+	static bool get_global(const StringName &p_name, Variant &r_value);
 	// The object of the nearest model (a model set on an element around p_node, then the view's) that has a method of that name, for an
 	// on:* handler the view's script and its scene owner do not have. Null when none does.
 	Object *find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method);

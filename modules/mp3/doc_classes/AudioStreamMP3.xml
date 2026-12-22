@@ -62,6 +62,15 @@
 		<member name="loop" type="bool" setter="set_loop" getter="has_loop" default="false">
 			If [code]true[/code], the stream will play again from the specified [member loop_offset] once it reaches the end of the audio track, or once it reaches the end of the last beat according to the amount specified in [member beat_count]. Useful for ambient sounds and background music.
 		</member>
+		<member name="loop_end" type="float" setter="set_loop_end" getter="get_loop_end" default="0.0">
+			Time in seconds at which a looping stream goes back to [member loop_offset]. What follows is an ending that is heard only once the loop is left, so one file can hold an intro, a loop and an ending. If [code]0.0[/code], or not between [member loop_offset] and the stream's length, the stream loops at its end. It takes precedence over [member beat_count].
+			The first milliseconds after the end of the loop fade into its start, so that the join does not click.
+			To leave the loop, turn off the [code]looping[/code] parameter of the player. The loop plays on to [member loop_end], the ending follows, and then the player emits its [code]finished[/code] signal:
+			[codeblock]
+			$AudioStreamPlayer.set("parameters/looping", false)
+			[/codeblock]
+			Set it back to [code]null[/code] to follow [member loop] again. A playback started or seeked past [member loop_end] plays the ending and finishes.
+		</member>
 		<member name="loop_offset" type="float" setter="set_loop_offset" getter="get_loop_offset" default="0.0">
 			Time in seconds at which the stream starts after being looped.
 		</member>

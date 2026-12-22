@@ -35,6 +35,7 @@
 #include "core/io/image_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/mutex.h"
 #include "core/os/os.h"
 #include "core/templates/hash_map.h"
 #include "scene/resources/image_texture.h"
@@ -2130,11 +2131,48 @@ Error FontFile::_load_bitmap_font(const String &p_path, List<String> *r_image_fi
 	return OK;
 }
 
+namespace {
+// The font files loaded by FontFile::load_dynamic_font() that a FontFile still holds, by path: a font loaded again (the SystemFonts of
+// a page that differ in a setting, the copies a text layer makes of one) shares the bytes of the first instead of reading the file once
+// more, a few MB per copy of a CJK or emoji font. Weak, so the bytes go with their last holder.
+struct LoadedFontData {
+	ObjectID owner;
+	const uint8_t *ptr = nullptr;
+	int64_t size = 0;
+	uint64_t modified = 0;
+};
+Mutex loaded_font_data_mutex;
+HashMap<String, LoadedFontData> loaded_font_data;
+} //namespace
+
 Error FontFile::load_dynamic_font(const String &p_path) {
 	reset_state();
 
+	const uint64_t modified = FileAccess::get_modified_time(p_path);
+	{
+		MutexLock lock(loaded_font_data_mutex);
+		HashMap<String, LoadedFontData>::Iterator it = loaded_font_data.find(p_path);
+		if (it) {
+			const FontFile *owner = ObjectDB::get_instance<FontFile>(it->value.owner);
+			if (owner && owner != this && it->value.modified == modified && owner->data_ptr == it->value.ptr && (int64_t)owner->data_size == it->value.size && (int64_t)owner->data.size() == it->value.size) {
+				set_data(owner->data);
+				return OK;
+			}
+		}
+	}
+
 	Vector<uint8_t> font_data = FileAccess::get_file_as_bytes(p_path);
 	set_data(font_data);
+
+	if (data_size > 0 && (int64_t)data.size() == (int64_t)data_size) {
+		MutexLock lock(loaded_font_data_mutex);
+		LoadedFontData entry;
+		entry.owner = get_instance_id();
+		entry.ptr = data_ptr;
+		entry.size = data_size;
+		entry.modified = modified;
+		loaded_font_data[p_path] = entry;
+	}
 
 	return OK;
 }

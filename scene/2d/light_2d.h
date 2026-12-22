@@ -30,7 +30,11 @@
 
 #pragma once
 
+#include "scene/2d/light_2d_shape_texture.h"
 #include "scene/2d/node_2d.h"
+#include "scene/resources/curve.h"
+
+class LightBeam2D;
 
 class Light2D : public Node2D {
 	GDCLASS(Light2D, Node2D);
@@ -40,6 +44,7 @@ public:
 		SHADOW_FILTER_NONE,
 		SHADOW_FILTER_PCF5,
 		SHADOW_FILTER_PCF13,
+		SHADOW_FILTER_CONTACT,
 		SHADOW_FILTER_MAX
 	};
 
@@ -47,6 +52,7 @@ public:
 		BLEND_MODE_ADD,
 		BLEND_MODE_SUB,
 		BLEND_MODE_MIX,
+		BLEND_MODE_LIGHTEN,
 	};
 
 private:
@@ -65,6 +71,8 @@ private:
 	int item_mask = 1;
 	int item_shadow_mask = 1;
 	real_t shadow_smooth = 0.0;
+	real_t shadow_source_size = 0.0;
+	real_t shadow_softness_max = 64.0;
 	Ref<Texture2D> texture;
 	Vector2 texture_offset;
 	ShadowFilter shadow_filter = SHADOW_FILTER_NONE;
@@ -127,6 +135,12 @@ public:
 	void set_shadow_smooth(real_t p_amount);
 	real_t get_shadow_smooth() const;
 
+	void set_shadow_source_size(real_t p_size);
+	real_t get_shadow_source_size() const;
+
+	void set_shadow_softness_max(real_t p_max);
+	real_t get_shadow_softness_max() const;
+
 	void set_blend_mode(BlendMode p_mode);
 	BlendMode get_blend_mode() const;
 
@@ -140,16 +154,70 @@ VARIANT_ENUM_CAST(Light2D::BlendMode);
 class PointLight2D : public Light2D {
 	GDCLASS(PointLight2D, Light2D);
 
+public:
+	enum Shape {
+		SHAPE_TEXTURE,
+		SHAPE_RADIAL,
+		SHAPE_SPOT,
+		SHAPE_RECT,
+		SHAPE_LINE,
+		SHAPE_POLYGON,
+	};
+
+	enum TextureSize {
+		TEXTURE_SIZE_LOW, // 128 texels along the long side, at most.
+		TEXTURE_SIZE_MEDIUM, // 224.
+		TEXTURE_SIZE_HIGH, // 480.
+	};
+
 private:
 	real_t _scale = 1.0;
 	Ref<Texture2D> texture;
 	Vector2 texture_offset;
 
+	Shape shape = SHAPE_TEXTURE;
+	real_t radius = 128;
+	real_t inner_radius = 0;
+	real_t cone_angle = 60;
+	real_t cone_inner_angle = 30;
+	Size2 shape_size = Size2(160, 96);
+	real_t corner_radius = 0;
+	real_t falloff_distance = 32;
+	real_t length = 256;
+	real_t width = 32;
+	Vector<Vector2> polygon = { Vector2(64, 0), Vector2(32, 56), Vector2(-32, 56), Vector2(-64, 0), Vector2(-32, -56), Vector2(32, -56) };
+	Ref<Curve> falloff;
+	TextureSize texture_size = TEXTURE_SIZE_MEDIUM;
+
+	// The texture a shape makes, shared through Light2DShapeTexture's cache with every light of equal parameters.
+	mutable Light2DShapeTexture::Layout layout;
+	mutable bool layout_valid = false;
+	Ref<ImageTexture> shape_texture;
+	Light2DShapeTexture::Spec shape_texture_spec;
+	bool shape_update_queued = false;
+
+	void _shape_changed();
+	void _falloff_changed();
+	void _ensure_layout() const;
+	void _update_shape();
+	void _release_shape_texture();
+	void _apply_offset();
+	Rect2 _get_texture_rect() const;
+	// The volumetric beam (LightingEnvironment2D, board task 543): made while the intensity is above 0 and there is a texture.
+	real_t volumetric_intensity = 0.0;
+	bool volumetric_use_energy = false;
+	LightBeam2D *beam = nullptr;
+	void _update_beam();
+	void _update_beam_group(bool p_member);
+
 protected:
+	void _notification(int p_what);
 #ifndef DISABLE_DEPRECATED
 	bool _set(const StringName &p_name, const Variant &p_value);
 #endif // DISABLE_DEPRECATED
 	static void _bind_methods();
+	void _validate_property(PropertyInfo &p_property) const;
+	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const override;
 
 public:
 #ifdef DEBUG_ENABLED
@@ -175,10 +243,64 @@ public:
 	void set_texture_scale(real_t p_scale);
 	real_t get_texture_scale() const;
 
+	void set_shape(Shape p_shape);
+	Shape get_shape() const;
+
+	void set_radius(real_t p_radius);
+	real_t get_radius() const;
+
+	void set_inner_radius(real_t p_radius);
+	real_t get_inner_radius() const;
+
+	void set_cone_angle(real_t p_degrees);
+	real_t get_cone_angle() const;
+
+	void set_cone_inner_angle(real_t p_degrees);
+	real_t get_cone_inner_angle() const;
+
+	void set_size(const Size2 &p_size);
+	Size2 get_size() const;
+
+	void set_corner_radius(real_t p_radius);
+	real_t get_corner_radius() const;
+
+	void set_falloff_distance(real_t p_distance);
+	real_t get_falloff_distance() const;
+
+	void set_length(real_t p_length);
+	real_t get_length() const;
+
+	void set_width(real_t p_width);
+	real_t get_width() const;
+
+	void set_polygon(const Vector<Vector2> &p_polygon);
+	Vector<Vector2> get_polygon() const;
+
+	void set_falloff(const Ref<Curve> &p_curve);
+	Ref<Curve> get_falloff() const;
+
+	void set_texture_size(TextureSize p_size);
+	TextureSize get_texture_size() const;
+
+	Ref<Texture2D> get_shape_texture();
+	Light2DShapeTexture::Params get_shape_params() const;
+	// The rectangle the light covers, in the node's local space, with the offset applied.
+	Rect2 get_light_rect() const;
+	void set_volumetric_intensity(real_t p_intensity);
+	real_t get_volumetric_intensity() const;
+	void set_volumetric_use_energy(bool p_use_energy);
+	bool get_volumetric_use_energy() const;
+	// The beam, if the light has one (made while the intensity is above 0): for tests.
+	const LightBeam2D *get_beam() const { return beam; }
+
 	PackedStringArray get_configuration_warnings() const override;
 
 	PointLight2D();
+	~PointLight2D();
 };
+
+VARIANT_ENUM_CAST(PointLight2D::Shape);
+VARIANT_ENUM_CAST(PointLight2D::TextureSize);
 
 class DirectionalLight2D : public Light2D {
 	GDCLASS(DirectionalLight2D, Light2D);

@@ -81,6 +81,19 @@ bool AnimatedSprite2D::_edit_use_rect() const {
 }
 #endif // DEBUG_ENABLED
 
+Node2D::LayoutContent AnimatedSprite2D::_get_layout_content(Rect2 &r_rect) const {
+	r_rect = _get_rect();
+	return LAYOUT_CONTENT_SCALED;
+}
+
+bool AnimatedSprite2D::_get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const {
+	if (frames.is_null() || !frames->has_animation(animation) || frame < 0 || frame >= frames->get_frame_count(animation)) {
+		return false;
+	}
+	const Ref<Texture2D> t = frames->get_frame_texture(animation, frame);
+	return t.is_valid() && _get_texture_outline(t, Rect2(Point2(), t->get_size()), _get_rect(), hflip, vflip, r_points, r_waiting);
+}
+
 Rect2 AnimatedSprite2D::get_anchorable_rect() const {
 	return _get_rect();
 }
@@ -239,6 +252,7 @@ void AnimatedSprite2D::_notification(int p_what) {
 						_calc_frame_speed_scale();
 						frame_progress = 0.0;
 						queue_redraw();
+						_notify_layout_parent(); // Frames differ in size and in what can be seen of them.
 						emit_signal(SceneStringName(frame_changed));
 					}
 					double to_process = MIN((1.0 - frame_progress) / abs_speed, remaining);
@@ -270,6 +284,7 @@ void AnimatedSprite2D::_notification(int p_what) {
 						_calc_frame_speed_scale();
 						frame_progress = 1.0;
 						queue_redraw();
+						_notify_layout_parent(); // Frames differ in size and in what can be seen of them.
 						emit_signal(SceneStringName(frame_changed));
 					}
 					double to_process = MIN(frame_progress / abs_speed, remaining);
@@ -350,6 +365,7 @@ void AnimatedSprite2D::set_sprite_frames(const Ref<SpriteFrames> &p_frames) {
 
 	notify_property_list_changed();
 	queue_redraw();
+	_notify_layout_parent();
 	update_configuration_warnings();
 	emit_signal("sprite_frames_changed");
 }
@@ -398,6 +414,7 @@ void AnimatedSprite2D::set_frame_and_progress(int p_frame, real_t p_progress) {
 		return; // No change, don't redraw.
 	}
 	queue_redraw();
+	_notify_layout_parent(); // Frames differ in size and in what can be seen of them.
 	emit_signal(SceneStringName(frame_changed));
 }
 
@@ -423,7 +440,7 @@ void AnimatedSprite2D::set_centered(bool p_center) {
 
 	centered = p_center;
 	queue_redraw();
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 bool AnimatedSprite2D::is_centered() const {
@@ -437,7 +454,7 @@ void AnimatedSprite2D::set_offset(const Point2 &p_offset) {
 
 	offset = p_offset;
 	queue_redraw();
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 Point2 AnimatedSprite2D::get_offset() const {
@@ -451,6 +468,7 @@ void AnimatedSprite2D::set_flip_h(bool p_flip) {
 
 	hflip = p_flip;
 	queue_redraw();
+	_notify_layout_parent(); // Its pixels reach another way, to a parent that fits them.
 }
 
 bool AnimatedSprite2D::is_flipped_h() const {
@@ -464,6 +482,7 @@ void AnimatedSprite2D::set_flip_v(bool p_flip) {
 
 	vflip = p_flip;
 	queue_redraw();
+	_notify_layout_parent();
 }
 
 bool AnimatedSprite2D::is_flipped_v() const {
@@ -600,6 +619,7 @@ void AnimatedSprite2D::set_animation(const StringName &p_name) {
 
 	notify_property_list_changed();
 	queue_redraw();
+	_notify_layout_parent();
 }
 
 StringName AnimatedSprite2D::get_animation() const {
@@ -639,7 +659,42 @@ bool AnimatedSprite2D::_set(const StringName &p_name, const Variant &p_value) {
 	return false;
 }
 #endif
+void AnimatedSprite2D::set_pointer_pixel_perfect(bool p_enabled) {
+	pointer_pixel_perfect = p_enabled;
+}
+
+bool AnimatedSprite2D::is_pointer_pixel_perfect() const {
+	return pointer_pixel_perfect;
+}
+
+bool AnimatedSprite2D::_pointer_has_point_default(const Point2 &p_point) const {
+	if (!pointer_pixel_perfect) {
+		return Node2D::_pointer_has_point_default(p_point);
+	}
+	// Only the opaque pixels of the current frame.
+	if (frames.is_null() || !frames->has_animation(animation) || frame < 0 || frame >= frames->get_frame_count(animation)) {
+		return false;
+	}
+	Ref<Texture2D> t = frames->get_frame_texture(animation, frame);
+	const Rect2 rect = _get_rect();
+	if (t.is_null() || !rect.has_point(p_point) || t->get_size().x <= 0 || t->get_size().y <= 0) {
+		return false;
+	}
+	Vector2 q = (p_point - rect.position) / rect.size;
+	if (hflip) {
+		q.x = 1.0f - q.x;
+	}
+	if (vflip) {
+		q.y = 1.0f - q.y;
+	}
+	q *= t->get_size();
+	return t->is_pixel_opaque(CLAMP((int)q.x, 0, (int)t->get_size().x - 1), CLAMP((int)q.y, 0, (int)t->get_size().y - 1));
+}
+
 void AnimatedSprite2D::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_pointer_pixel_perfect", "enabled"), &AnimatedSprite2D::set_pointer_pixel_perfect);
+	ClassDB::bind_method(D_METHOD("is_pointer_pixel_perfect"), &AnimatedSprite2D::is_pointer_pixel_perfect);
+
 	ClassDB::bind_method(D_METHOD("set_sprite_frames", "sprite_frames"), &AnimatedSprite2D::set_sprite_frames);
 	ClassDB::bind_method(D_METHOD("get_sprite_frames"), &AnimatedSprite2D::get_sprite_frames);
 
@@ -697,6 +752,8 @@ void AnimatedSprite2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "offset", PROPERTY_HINT_NONE, "suffix:px"), "set_offset", "get_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "flip_h"), "set_flip_h", "is_flipped_h");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "flip_v"), "set_flip_v", "is_flipped_v");
+	ADD_GROUP("Pointer", "pointer_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "pointer_pixel_perfect"), "set_pointer_pixel_perfect", "is_pointer_pixel_perfect");
 }
 
 AnimatedSprite2D::AnimatedSprite2D() {

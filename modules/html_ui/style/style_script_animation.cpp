@@ -637,6 +637,7 @@ uint32_t StyleEngine::create_script_animation(Dom &p_dom, NodeId p_node, const V
 	sa.clock.anchor = I.now;
 	sa.ra.def.easing = EasingFunction();
 	sa.ra.def.easing.kind = EasingFunction::LINEAR;
+	I.forget_destroyed(p_dom);
 	ElementAnim &ea = I.anims[p_node];
 	ea.had_scripts = true;
 	ea.scripts.push_back(sa);
@@ -683,7 +684,7 @@ void StyleEngine::Impl::script_update_finished(NodeId p_node, ElementAnim &r_ani
 			sa.finish_sent = true;
 			StyleEvent ev;
 			ev.node = p_node;
-			ev.type = StringName("finish");
+			ev.type = SNAME("finish");
 			ev.uid = sa.uid;
 			anim_events.push_back(ev);
 		} else if (!finished) {
@@ -769,7 +770,7 @@ void StyleEngine::Impl::script_cleanup(NodeId p_node, ElementAnim &r_anim) {
 				sa.removed = true;
 				StyleEvent ev;
 				ev.node = p_node;
-				ev.type = StringName("remove");
+				ev.type = SNAME("remove");
 				ev.uid = sa.uid;
 				anim_events.push_back(ev);
 			}
@@ -1201,7 +1202,7 @@ String StyleEngine::animation_command(Dom &p_dom, NodeId p_node, uint32_t p_uid,
 				t.rt->finished = true;
 				StyleEvent ev;
 				ev.node = p_node;
-				ev.type = StringName("cancel");
+				ev.type = SNAME("cancel");
 				ev.uid = p_uid;
 				I.anim_events.push_back(ev);
 				break;
@@ -1216,7 +1217,7 @@ String StyleEngine::animation_command(Dom &p_dom, NodeId p_node, uint32_t p_uid,
 				reset_finish();
 				StyleEvent ev;
 				ev.node = p_node;
-				ev.type = StringName("cancel");
+				ev.type = SNAME("cancel");
 				ev.uid = p_uid;
 				I.anim_events.push_back(ev);
 			}

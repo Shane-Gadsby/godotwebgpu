@@ -480,6 +480,35 @@ void ScriptServer::remove_global_class_by_path(const String &p_path) {
 	}
 }
 
+bool ScriptServer::is_native_class_hidden(const StringName &p_class) {
+	if (!ClassDB::is_class_project_overridable(p_class)) {
+		return false;
+	}
+
+	bool is_global = global_classes.has(p_class);
+	bool is_autoload = false;
+	if (ProjectSettings::get_singleton()->has_autoload(p_class)) {
+		is_autoload = ProjectSettings::get_singleton()->get_autoload(p_class).is_singleton;
+	}
+	if (!is_global && !is_autoload) {
+		return false;
+	}
+
+	static Mutex warned_mutex;
+	static HashSet<StringName> warned;
+	{
+		MutexLock lock(warned_mutex);
+		if (warned.has(p_class)) {
+			return true;
+		}
+		warned.insert(p_class);
+	}
+	WARN_PRINT(vformat(R"(The project's %s "%s" hides the engine's class of the same name in scripts. The engine's class is still reachable through %s.)",
+			is_autoload ? "autoload" : "global script class", p_class,
+			Engine::get_singleton()->has_singleton(p_class) ? vformat(R"(Engine.get_singleton("%s"))", p_class) : vformat(R"(ClassDB.instantiate("%s"))", p_class)));
+	return true;
+}
+
 bool ScriptServer::is_global_class(const StringName &p_class) {
 	return global_classes.has(p_class);
 }

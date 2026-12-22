@@ -4,6 +4,7 @@
 		Exporter for Android.
 	</brief_description>
 	<description>
+		The Android exporter customizes how an Android build is handled. In the editor's "Export" window, it is created when adding a new "Android" preset.
 	</description>
 	<tutorials>
 		<link title="Exporting for Android">$DOCS_URL/tutorials/export/exporting_for_android.html</link>

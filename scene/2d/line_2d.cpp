@@ -39,6 +39,17 @@
 Line2D::Line2D() {
 }
 
+Node2D::LayoutContent Line2D::_get_layout_content(Rect2 &r_rect) const {
+	if (!_points.is_empty()) {
+		r_rect = Rect2(_points[0], Size2());
+		for (const Vector2 &point : _points) {
+			r_rect.expand_to(point);
+		}
+		r_rect = r_rect.grow(_width * 0.5);
+	}
+	return LAYOUT_CONTENT_SCALED;
+}
+
 #ifdef DEBUG_ENABLED
 Rect2 Line2D::_edit_get_rect() const {
 	if (_points.is_empty()) {
@@ -80,7 +91,7 @@ bool Line2D::_edit_is_selected_on_click(const Point2 &p_point, double p_toleranc
 
 void Line2D::set_points(const Vector<Vector2> &p_points) {
 	_points = p_points;
-	queue_redraw();
+	_layout_content_changed();
 }
 
 void Line2D::set_closed(bool p_closed) {
@@ -97,7 +108,7 @@ void Line2D::set_width(float p_width) {
 		p_width = 0.0;
 	}
 	_width = p_width;
-	queue_redraw();
+	_layout_content_changed();
 }
 
 float Line2D::get_width() const {
@@ -129,7 +140,7 @@ Vector<Vector2> Line2D::get_points() const {
 void Line2D::set_point_position(int i, Vector2 p_pos) {
 	ERR_FAIL_INDEX(i, _points.size());
 	_points.set(i, p_pos);
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Vector2 Line2D::get_point_position(int i) const {
@@ -145,7 +156,7 @@ void Line2D::clear_points() {
 	int count = _points.size();
 	if (count > 0) {
 		_points.clear();
-		queue_redraw();
+		_layout_content_changed();
 	}
 }
 
@@ -155,12 +166,12 @@ void Line2D::add_point(Vector2 p_pos, int p_atpos) {
 	} else {
 		_points.insert(p_atpos, p_pos);
 	}
-	queue_redraw();
+	_layout_content_changed();
 }
 
 void Line2D::remove_point(int i) {
 	_points.remove_at(i);
-	queue_redraw();
+	_layout_content_changed();
 }
 
 void Line2D::set_default_color(Color p_color) {

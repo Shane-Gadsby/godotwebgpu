@@ -518,16 +518,18 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 	Dom &dom = p_view.get_dom();
 	const String source = p_def.from_source ? p_def.html_source : read_text_file(p_def.html_path);
 	if (!p_def.from_source && source.is_empty()) {
+		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not read '%s'.", String(p_tag), p_def.html_path), p_def.html_path);
 		WARN_PRINT(vformat("HtmlView: component <%s>: could not read '%s'.", String(p_tag), p_def.html_path));
 		return false;
 	}
 
 	// Parse as the inner HTML of a <div>, into the view's own DOM, detached.
-	const NodeId context = dom.create_element(StringName("div"));
+	const NodeId context = dom.create_element(SNAME("div"));
 	Vector<NodeId> fresh;
 	const Error err = html_parse_fragment(source, dom, context, fresh);
 	dom.destroy_subtree(context);
 	if (err != OK) {
+		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not parse its template.", String(p_tag)), p_def.html_path);
 		WARN_PRINT(vformat("HtmlView: component <%s>: could not parse its template.", String(p_tag)));
 		return false;
 	}
@@ -569,8 +571,8 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 		if (tag == tag_style()) {
 			css += dom.get_text_content(n) + "\n";
 		} else if (tag == tag_link()) {
-			const String *rel = dom.get_attribute(n, StringName("rel"));
-			const String *href = dom.get_attribute(n, StringName("href"));
+			const String *rel = dom.get_attribute(n, SNAME("rel"));
+			const String *href = dom.get_attribute(n, SNAME("href"));
 			if (rel && href && (" " + rel->to_lower() + " ").contains(" stylesheet ") && !href->contains("://") && !href->begins_with("data:")) {
 				const String path = href->begins_with("res://") || p_def.html_path.is_empty() ? *href : base_dir.path_join(*href).simplify_path();
 				css += read_text_file(path) + "\n";
@@ -615,6 +617,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 					r_template.script = s;
 					break;
 				}
+				p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not load the script '%s'.", String(p_tag), c), c);
 				WARN_PRINT(vformat("HtmlView: component <%s>: could not load the script '%s'.", String(p_tag), c));
 			}
 		}
@@ -785,12 +788,13 @@ void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_
 	}
 }
 
-Ref<RefCounted> ViewComponents::_instantiate_script(const Ref<Script> &p_script, const String &p_tag) {
+Ref<RefCounted> ViewComponents::_instantiate_script(HtmlView &p_view, const Ref<Script> &p_script, const String &p_tag) {
 	if (p_script.is_valid() && !p_script->can_instantiate() && !ScriptServer::is_scripting_enabled()) {
 		print_verbose(vformat("HtmlView: component <%s>: its script does not run here (scripting is off, as in the editor for scripts that are not @tool).", p_tag));
 		return Ref<RefCounted>();
 	}
 	if (p_script.is_null() || !p_script->can_instantiate()) {
+		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: its script cannot be instantiated (does it have errors?).", p_tag), p_script.is_valid() ? p_script->get_path() : String());
 		WARN_PRINT(vformat("HtmlView: component <%s>: its script cannot be instantiated (does it have errors?).", p_tag));
 		return Ref<RefCounted>();
 	}
@@ -801,6 +805,7 @@ Ref<RefCounted> ViewComponents::_instantiate_script(const Ref<Script> &p_script,
 		if (o) {
 			memdelete(o);
 		}
+		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: its script must extend RefCounted or HtmlComponent, not '%s'.", p_tag, String(base)), p_script->get_path());
 		WARN_PRINT(vformat("HtmlView: component <%s>: its script must extend RefCounted or HtmlComponent, not '%s'.", p_tag, String(base)));
 		return Ref<RefCounted>();
 	}
@@ -810,7 +815,7 @@ Ref<RefCounted> ViewComponents::_instantiate_script(const Ref<Script> &p_script,
 	return ref;
 }
 
-void ViewComponents::_call(Object *p_object, const StringName &p_method, const Variant *p_args, int p_argc) {
+void ViewComponents::_call(HtmlView &p_view, Object *p_object, const StringName &p_method, const Variant *p_args, int p_argc) {
 	if (!p_object) {
 		return;
 	}
@@ -829,9 +834,14 @@ void ViewComponents::_call(Object *p_object, const StringName &p_method, const V
 		ptrs[i] = &p_args[i];
 	}
 	Callable::CallError ce;
+	const Variant **args_for_text = argc > 0 ? ptrs : nullptr;
 	si->callp(p_method, argc > 0 ? ptrs : nullptr, argc, ce);
 	if (ce.error != Callable::CallError::CALL_OK) {
-		ERR_PRINT(vformat("HtmlView: calling the component method '%s' failed.", String(p_method)));
+		// Why: a wrong argument count, a wrong type, or a method the script lost. The script's own errors inside the method are
+		// printed by the engine where they happen and do not end up here.
+		const String detail = Variant::get_call_error_text(p_object, p_method, args_for_text, argc, ce);
+		p_view.console_page_entry(HtmlConsole::LEVEL_ERROR, vformat("calling the component method '%s' failed: %s", String(p_method), detail), p_view.get_base_path());
+		ERR_PRINT(vformat("HtmlView: calling the component method '%s' failed: %s", String(p_method), detail));
 	}
 }
 
@@ -899,7 +909,7 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		inst.expanded = true;
 		const Ref<Script> script = tmpl->script; // Copied: `_init` may run code that adds templates.
 		if (script.is_valid()) {
-			inst.object = _instantiate_script(script, String(tag));
+			inst.object = _instantiate_script(p_view, script, String(tag));
 		}
 		instances[n] = inst;
 		fresh.push_back({ n, inst.generation });
@@ -929,7 +939,7 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 			base->set_host(host);
 		}
 		const Variant args[3] = { host, Variant(), Variant() };
-		_call(object.ptr(), StringName("_ready"), args, 1);
+		_call(p_view, object.ptr(), SNAME("_ready"), args, 1);
 	}
 	depth--;
 }
@@ -955,7 +965,7 @@ void ViewComponents::subtree_removed(HtmlView &p_view, NodeId p_root) {
 	}
 	// After the bookkeeping, because a script's `_removed` may touch the DOM.
 	for (const Ref<RefCounted> &o : objects) {
-		_call(o.ptr(), StringName("_removed"), nullptr, 0);
+		_call(p_view, o.ptr(), SNAME("_removed"), nullptr, 0);
 	}
 }
 
@@ -976,7 +986,7 @@ void ViewComponents::clear(HtmlView &p_view, bool p_notify) {
 		p_view.invalidate_sheets();
 	}
 	for (const Ref<RefCounted> &o : objects) {
-		_call(o.ptr(), StringName("_removed"), nullptr, 0);
+		_call(p_view, o.ptr(), SNAME("_removed"), nullptr, 0);
 	}
 }
 
@@ -990,7 +1000,7 @@ void ViewComponents::attribute_changed(HtmlView &p_view, NodeId p_node, const St
 	}
 	Ref<RefCounted> object = it->value.object;
 	const Variant args[3] = { p_name, p_old, p_new };
-	_call(object.ptr(), StringName("_attribute_changed"), args, 3);
+	_call(p_view, object.ptr(), SNAME("_attribute_changed"), args, 3);
 }
 
 Object *ViewComponents::find_handler_object(NodeId p_node, const StringName &p_method) const {

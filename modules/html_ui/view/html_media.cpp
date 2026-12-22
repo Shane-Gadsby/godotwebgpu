@@ -196,7 +196,7 @@ bool MediaHost::wants_sync(NodeId p_node) const {
 		return true;
 	}
 	if (node.tag == tag_img()) {
-		const String *src = view->dom.get_attribute(p_node, StringName("src"));
+		const String *src = view->dom.get_attribute(p_node, SNAME("src"));
 		return (src && LottiePlayer::is_lottie_path(*src)) || lotties.has(p_node);
 	}
 	return false;
@@ -253,8 +253,8 @@ Ref<Image> MediaHost::get_canvas_image(NodeId p_node) {
 	c.generation = view->dom.get(p_node).generation;
 	if (c.image.is_null()) {
 		float w = 300.0f, h = 150.0f;
-		const String *aw = view->dom.get_attribute(p_node, StringName("width"));
-		const String *ah = view->dom.get_attribute(p_node, StringName("height"));
+		const String *aw = view->dom.get_attribute(p_node, SNAME("width"));
+		const String *ah = view->dom.get_attribute(p_node, SNAME("height"));
 		if (aw && aw->to_int() > 0) {
 			w = aw->to_int();
 		}
@@ -331,7 +331,7 @@ bool MediaHost::media_shows_poster(NodeId p_node) const {
 	}
 	if (!v->started) {
 		// The poster, unless there is none and the first frame is there.
-		if (view->dom.has_attribute(p_node, StringName("poster"))) {
+		if (view->dom.has_attribute(p_node, SNAME("poster"))) {
 			return true;
 		}
 		Ref<Texture2D> first = get_media_texture(p_node);
@@ -354,6 +354,7 @@ Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn)
 	if (!path.is_empty() && ResourceLoader::exists(path)) {
 		stream = ResourceLoader::load(path, "VideoStream");
 		if (stream.is_null() && p_warn) {
+			view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<video src='%s'> is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src), path);
 			WARN_PRINT(vformat("HtmlView: <video src='%s' is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src));
 		}
 	}
@@ -392,8 +393,8 @@ void MediaHost::_sync_video(NodeId p_node) {
 		v.player = p->get_instance_id();
 	}
 	p->set_bus(view->get_ui_sound_bus());
-	p->set_loop(dom.has_attribute(p_node, StringName("loop")));
-	const String *src = dom.get_attribute(p_node, StringName("src"));
+	p->set_loop(dom.has_attribute(p_node, SNAME("loop")));
+	const String *src = dom.get_attribute(p_node, SNAME("src"));
 	String want = src ? *src : String();
 	Ref<VideoStream> stream;
 	bool loaded = false;
@@ -420,6 +421,7 @@ void MediaHost::_sync_video(NodeId p_node) {
 			}
 			v.from_source = loaded;
 			if (!loaded && !urls.is_empty()) {
+				view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
 				WARN_PRINT(vformat("HtmlView: none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
 			}
 		} else {
@@ -436,9 +438,9 @@ void MediaHost::_sync_video(NodeId p_node) {
 		}
 		v.current_src = stream.is_valid() ? want : String();
 		p->set_stream(stream);
-		v.muted = dom.has_attribute(p_node, StringName("muted"));
+		v.muted = dom.has_attribute(p_node, SNAME("muted"));
 		p->set_volume(v.muted ? 0.0f : v.volume);
-		if (stream.is_valid() && dom.has_attribute(p_node, StringName("autoplay"))) {
+		if (stream.is_valid() && dom.has_attribute(p_node, SNAME("autoplay"))) {
 			video_play(p_node);
 		} else if (stream.is_valid()) {
 			// The first frame is what a video with no poster shows before it plays: the player decodes only while it plays, so it plays,
@@ -456,7 +458,7 @@ void MediaHost::video_play(NodeId p_node) {
 		if (!(*l)->player.is_loaded()) {
 			(*l)->play_requested = !(*l)->failed;
 		} else if ((*l)->player.play()) {
-			lottie_dispatch(p_node, StringName("play"));
+			lottie_dispatch(p_node, SNAME("play"));
 		}
 		return;
 	}
@@ -481,7 +483,7 @@ void MediaHost::video_pause(NodeId p_node) {
 	if (Lottie **l = lotties.getptr(p_node)) {
 		(*l)->play_requested = false;
 		if ((*l)->player.pause()) {
-			lottie_dispatch(p_node, StringName("pause"));
+			lottie_dispatch(p_node, SNAME("pause"));
 		}
 		return;
 	}
@@ -736,7 +738,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 	// An <img> of a Lottie file plays and loops by itself, like an animated GIF; <lottie> waits for autoplay or play().
 	const bool image = dom.get(p_node).tag == tag_img();
 
-	const String *src_attr = dom.get_attribute(p_node, StringName("src"));
+	const String *src_attr = dom.get_attribute(p_node, SNAME("src"));
 	const String want = src_attr ? src_attr->strip_edges() : String();
 	if (!l.requested || want != l.src) {
 		l.requested = true;
@@ -797,12 +799,12 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 			if (image || _flag_attribute(dom, p_node, "autoplay", l.info.has_autoplay && l.info.autoplay) || was_playing) {
 				l.play_requested = true;
 			}
-			_queue_event(p_node, StringName("load"));
+			_queue_event(p_node, SNAME("load"));
 		} else {
 			l.failed = true;
 			l.play_requested = false;
 			if (!want.is_empty()) {
-				_queue_event(p_node, StringName("error"));
+				_queue_event(p_node, SNAME("error"));
 			}
 		}
 		_request_layout();
@@ -813,7 +815,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 
 	// The attributes that steer the clock; each is applied when it changes (or after a load), so a script that set the speed,
 	// the segment or the time in between is not overridden by every sync.
-	const String *speed_attr = dom.get_attribute(p_node, StringName("speed"));
+	const String *speed_attr = dom.get_attribute(p_node, SNAME("speed"));
 	const String speed_text = speed_attr ? speed_attr->strip_edges() : String();
 	if ((!l.attrs_applied || speed_text != l.speed_attr) && !(l.machine && l.machine->is_running())) {
 		l.speed_attr = speed_text;
@@ -826,17 +828,17 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		l.player.set_loop(image || _flag_attribute(dom, p_node, "loop", l.info.has_loop && l.info.loop));
 		// How a play runs: the manifest's playMode (bounce), else the attribute's; a loop count of N stops a loop after N plays.
 		LottiePlayer::Mode mode = l.info.bounce ? LottiePlayer::MODE_BOUNCE : LottiePlayer::MODE_FORWARD;
-		const String *mode_attr = dom.get_attribute(p_node, StringName("mode"));
+		const String *mode_attr = dom.get_attribute(p_node, SNAME("mode"));
 		if (mode_attr && !LottiePlayer::parse_mode(*mode_attr, mode)) {
 			view->gate.warn_once("lottie_mode:" + *mode_attr, vformat("HtmlView: mode=\"%s\" is not forward, reverse, bounce or reverse-bounce.", *mode_attr));
 		}
 		l.player.set_mode(mode);
-		const String *count_attr = dom.get_attribute(p_node, StringName("loop-count"));
+		const String *count_attr = dom.get_attribute(p_node, SNAME("loop-count"));
 		l.player.set_loop_count(count_attr && count_attr->strip_edges().is_valid_int() ? count_attr->strip_edges().to_int() : l.info.loop_count);
 	}
 	// The theme of a dotLottie: the attribute's id, else the manifest's initial one, else the file's own values ("none" asks for those).
 	// A state machine's SetTheme stands until the attribute (or the manifest) names another one.
-	const String *theme_attr = dom.get_attribute(p_node, StringName("theme"));
+	const String *theme_attr = dom.get_attribute(p_node, SNAME("theme"));
 	String theme = theme_attr ? theme_attr->strip_edges() : String();
 	if (theme.is_empty()) {
 		theme = l.info.initial_theme;
@@ -852,8 +854,8 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		l.theme_key = theme;
 		_apply_lottie_theme(l, theme, true, false);
 	}
-	const String *marker_attr = dom.get_attribute(p_node, StringName("marker"));
-	const String *segment_attr = dom.get_attribute(p_node, StringName("segment"));
+	const String *marker_attr = dom.get_attribute(p_node, SNAME("marker"));
+	const String *segment_attr = dom.get_attribute(p_node, SNAME("segment"));
 	const String marker = marker_attr ? marker_attr->strip_edges() : String();
 	const String segment = segment_attr ? segment_attr->strip_edges() : String();
 	const String key = marker + "|" + segment;
@@ -879,7 +881,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 
 	// The state machine the `state-machine` attribute names (a dotLottie's s/<id>.json): loaded and started when the attribute
 	// or the file changes, stopped when the attribute goes. One a script loaded stays until the attribute changes.
-	const String *machine_attr = dom.get_attribute(p_node, StringName("state-machine"));
+	const String *machine_attr = dom.get_attribute(p_node, SNAME("state-machine"));
 	const String want_machine = machine_attr ? machine_attr->strip_edges() : String();
 	if (want_machine != l.machine_attr) {
 		l.machine_attr = want_machine;
@@ -901,7 +903,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 	if (l.play_requested && !(l.machine && l.machine->is_running())) {
 		l.play_requested = false;
 		if (l.player.play()) {
-			_queue_event(p_node, StringName("play"));
+			_queue_event(p_node, SNAME("play"));
 		}
 	}
 	l.play_requested = l.play_requested && !(l.machine && l.machine->is_running());
@@ -1255,11 +1257,11 @@ void MediaHost::tick(double p_delta) {
 		PendingEvent e;
 		e.node = kv.key;
 		if (t.looped) {
-			e.name = StringName("loop");
+			e.name = SNAME("loop");
 			now.push_back(e);
 		}
 		if (t.ended) {
-			e.name = StringName("ended");
+			e.name = SNAME("ended");
 			now.push_back(e);
 		}
 	}
@@ -1296,9 +1298,9 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		view->gate.warn_once("iframe_depth", "HtmlView: <iframe> nested deeper than html_ui/limits/max_iframe_depth stays empty.");
 		return;
 	}
-	const String *src_attr = dom.get_attribute(p_node, StringName("src"));
-	const String *doc_attr = dom.get_attribute(p_node, StringName("srcdoc"));
-	const String *sandbox_attr = dom.get_attribute(p_node, StringName("sandbox"));
+	const String *src_attr = dom.get_attribute(p_node, SNAME("src"));
+	const String *doc_attr = dom.get_attribute(p_node, SNAME("srcdoc"));
+	const String *sandbox_attr = dom.get_attribute(p_node, SNAME("sandbox"));
 	const String src = src_attr ? *src_attr : String();
 	const String srcdoc = doc_attr ? *doc_attr : String();
 	const String sandbox = sandbox_attr ? "1" + *sandbox_attr : String();
@@ -1345,6 +1347,7 @@ void MediaHost::_sync_frame(NodeId p_node) {
 			} else if (FileAccess::exists(path)) {
 				child->load_html_string(FileAccess::get_file_as_string(path), path);
 			} else {
+				view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<iframe src='%s'>: no such document.", src), path);
 				WARN_PRINT(vformat("HtmlView: <iframe src='%s': no such document.", src));
 			}
 		} else {

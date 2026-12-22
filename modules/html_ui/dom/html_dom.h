@@ -151,6 +151,10 @@ struct Node {
 	uint8_t dirty = 0;
 	bool in_dirty_list = false; // Dom::dirty_nodes holds this node's slot (kept across a free: the slot's entry is still there); only Dom writes it
 	bool dirty_paint_self = false; // This node's own paint changed (set only on the node marked DIRTY_PAINT, not propagated to ancestors).
+	bool paint_moved_only = false; // dirty_paint_self is set because the node's transform (or what it is worked out with) changed, and for nothing else (Dom::mark_paint_moved()); the display list builder then moves the recorded layer instead of recording the element again
+	bool style_inline_only = false; // DIRTY_STYLE is set because a script wrote properties StyleEngine can put into the style it has (StyleEngine::set_inline_property()), and for nothing else
+	bool layout_width_only = false; // DIRTY_LAYOUT_SELF is set because a script wrote another `width` (StyleEngine::update()), and for nothing else
+	bool layout_containing_only = false; // the same, because it started or stopped being a containing block (a transform came or went)
 	uint32_t state = 0;
 	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
 	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
@@ -192,6 +196,19 @@ struct Node {
 	uint64_t user_data = 0;
 };
 
+// A name the engine writes itself, in lower case: looking up an attribute by it does not read its letters, as it does for a script's name.
+class AttrName : public StringName {
+public:
+	explicit AttrName(const char *p_name) :
+			StringName(p_name) {
+#ifdef DEV_ENABLED
+		for (const char *c = p_name; *c; c++) {
+			CRASH_COND(*c >= 'A' && *c <= 'Z');
+		}
+#endif
+	}
+};
+
 class Dom;
 
 // Translates what a page shows without touching the DOM: the text of a text node and the value of a translatable attribute
@@ -225,6 +242,8 @@ private:
 	Vector<String> view_transition_types; // set_view_transition()
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
 	LocalVector<NodeId> free_list;
+	LocalVector<NodeId> destroyed_elements; // for the style engine to forget, because their slots are given to new nodes at once (take_destroyed_elements())
+	LocalVector<int32_t> released_styles; // the style slots of destroyed nodes, for the style engine to let go of (take_released_styles())
 	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	mutable bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
@@ -274,10 +293,19 @@ private:
 	// not the size of the page). A node may stay in the list after its bits were cleared (the style stage clears its own): compact_dirty_nodes()
 	// drops those. Entries are unique and in no particular order.
 	LocalVector<NodeId> dirty_nodes;
-	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags, bool p_paint_self = false) {
+	LocalVector<NodeId> moved_nodes; // see mark_transform_moved()
+	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags, bool p_paint_self = false, bool p_moved_only = false) {
 		Node &n = nodes[p_node];
 		n.dirty |= p_flags;
+		if (p_flags & DIRTY_STYLE) {
+			n.style_inline_only = false; // whoever else asks for the style wants the cascade
+		}
+		if (p_flags & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) {
+			n.layout_width_only = false;
+			n.layout_containing_only = false;
+		}
 		if (p_paint_self) {
+			n.paint_moved_only = p_moved_only && (!n.dirty_paint_self || n.paint_moved_only); // any other paint write on the node in the same frame ends it
 			n.dirty_paint_self = true;
 		}
 		if (n.dirty && !n.in_dirty_list) {
@@ -285,7 +313,7 @@ private:
 			dirty_nodes.push_back(p_node);
 		}
 	}
-	void _mark_dirty_up(NodeId p_node, uint8_t p_flags);
+	void _mark_dirty_up(NodeId p_node, uint8_t p_flags, bool p_moved_only = false);
 	void _mark_child_list_dirty(NodeId p_parent);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
 	void _mark_siblings_style_dirty(NodeId p_parent, NodeId p_except);
@@ -306,6 +334,7 @@ public:
 	bool has_seen_input_prompt() const { return input_prompt_seen; }
 	// Whether any element has had the `on:<event>` attribute p_name names (lower case, "on:click") set: a page whose elements never had one
 	// has no `on:` handler for that event, so the view does not build the event only to look for it. Sticky: never cleared.
+	bool has_seen_on_attributes() const { return !on_attributes.is_empty(); }
 	bool has_seen_on_attribute(const StringName &p_name) const { return on_attributes.has(p_name); }
 	// Whether the page may hold anything HtmlView::_position_slots() places or syncs. Sticky: never cleared (a page that had one keeps being walked).
 	bool has_seen_media_or_slot() const { return media_slot_seen; }
@@ -361,6 +390,23 @@ public:
 	// The top layer: an ordered list of elements drawn above the rest of the view whatever the z-index, clipping, transforms
 	// and stacking contexts of their ancestors, each with a ::backdrop box behind it. Adding an element that is already in it
 	// moves it to the front. Removing an element from the document (or moving it) takes it, and what is below it, out.
+	// A transform (or a filter) came or went, and nothing else that layout reads.
+	void mark_containing_dirty(NodeId p_node) {
+		const bool only = !(nodes[p_node].dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || nodes[p_node].layout_containing_only;
+		mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+		nodes[p_node].layout_containing_only = only;
+	}
+
+	// The element's transform (or its perspective) is another one now. That lays nothing out, but what the element reaches counts in the
+	// scroll range of what it is in: LayoutEngine::refresh_moved_overflow() settles it from this list.
+	void mark_transform_moved(NodeId p_node) {
+		if (moved_nodes.is_empty() || moved_nodes[moved_nodes.size() - 1] != p_node) {
+			moved_nodes.push_back(p_node);
+		}
+	}
+	const LocalVector<NodeId> &get_moved_nodes() const { return moved_nodes; }
+	void clear_moved_nodes() { moved_nodes.clear(); }
+
 	void top_layer_add(NodeId p_element);
 	void top_layer_remove(NodeId p_element);
 	_FORCE_INLINE_ bool is_in_top_layer(NodeId p_element) const { return p_element < nodes.size() && (nodes[p_element].state & STATE_TOP_LAYER) != 0; }
@@ -380,6 +426,8 @@ public:
 	// Attributes. Setting "id" or "class" refreshes the cached id/classes.
 	const String *get_attribute(NodeId p_node, const StringName &p_name) const; // nullptr when absent.
 	bool has_attribute(NodeId p_node, const StringName &p_name) const;
+	const String *get_attribute(NodeId p_node, const AttrName &p_name) const;
+	bool has_attribute(NodeId p_node, const AttrName &p_name) const { return get_attribute(p_node, p_name) != nullptr; }
 	void set_attribute(NodeId p_node, const StringName &p_name, const String &p_value);
 	void remove_attribute(NodeId p_node, const StringName &p_name);
 	bool has_class(NodeId p_node, const StringName &p_class) const;
@@ -417,10 +465,29 @@ public:
 	bool is_inclusive_ancestor(NodeId p_ancestor, NodeId p_node) const;
 
 	void mark_dirty(NodeId p_node, uint8_t p_flags) { _mark_dirty_up(p_node, p_flags); }
+	// The node's paint changed because its transform did (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED and nothing else): DIRTY_PAINT as mark_dirty() sets it,
+	// and Node::paint_moved_only while no other paint write follows or came first.
+	void mark_paint_moved(NodeId p_node) { _mark_dirty_up(p_node, DIRTY_PAINT, true); }
 	// Sets bits on one node only (no ancestors learn of it): for the stages that mark nodes while they run.
 	void add_dirty_bits(NodeId p_node, uint8_t p_flags) { _set_dirty(p_node, p_flags, (p_flags & DIRTY_PAINT) != 0); }
 	// The nodes that may have a dirty bit set: every one that has is in it, some that no longer have are too (see _set_dirty()).
 	const LocalVector<NodeId> &get_dirty_nodes() const { return dirty_nodes; }
+	// The elements destroyed since the last call. What is kept by NodeId is the old element's until it is dropped: the next node made gets
+	// the same id, and is alive.
+	void take_destroyed_elements(LocalVector<NodeId> &r_nodes) {
+		for (const NodeId n : destroyed_elements) {
+			r_nodes.push_back(n);
+		}
+		destroyed_elements.clear();
+	}
+	bool has_destroyed_elements() const { return !destroyed_elements.is_empty(); }
+	// The style slots (Node::style_index) of the nodes destroyed since the last call: each held one reference on its slot.
+	void take_released_styles(LocalVector<int32_t> &r_slots) {
+		for (const int32_t s : released_styles) {
+			r_slots.push_back(s);
+		}
+		released_styles.clear();
+	}
 	// Drops the nodes whose dirty byte is zero (or that are gone) from get_dirty_nodes(). O(its length).
 	void compact_dirty_nodes();
 	// Tests: whether every node with a dirty bit is in get_dirty_nodes() (a write that went around _set_dirty() breaks it).

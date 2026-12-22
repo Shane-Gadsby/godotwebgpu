@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="WebRTCDataChannel" inherits="PacketPeer" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Interface to a WebRTC data channel.
 	</brief_description>
 	<description>
+		A bidirectional channel used to exchange packets with the remote peer of a [WebRTCPeerConnection]. Create one with [method WebRTCPeerConnection.create_data_channel], or receive the channels created by the remote peer through the [signal WebRTCPeerConnection.data_channel_received] signal.
+		Call [method poll] regularly to receive data, then wait for [method get_ready_state] to return [constant STATE_OPEN] before sending. Packets are sent and received with the [PacketPeer] methods, such as [method PacketPeer.put_packet] and [method PacketPeer.get_packet].
 	</description>
 	<tutorials>
 	</tutorials>

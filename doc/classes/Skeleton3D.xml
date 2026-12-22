@@ -43,6 +43,7 @@
 		<method name="create_skin_from_rest_transforms">
 			<return type="Skin" />
 			<description>
+				Returns a new [Skin] with one bind for each bone of the skeleton. The bind poses are the inverses of the global rest transforms of the bones, so a mesh that uses this skin is not deformed while the skeleton is in its rest pose. See also [method register_skin].
 			</description>
 		</method>
 		<method name="find_bone" qualifiers="const">

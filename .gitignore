@@ -407,6 +407,9 @@ sdks/MacOSX15.5.tar.xz
 /.logs/
 webgpu_notes/Braced GDScript (.gdb) — Implementation Plan.md
 
-# build-linux.sh keeps ccache objects here (CCACHE_DIR).
+# Where build-linux.sh kept its ccache before misc/scripts/ccache_env.sh.
 .ccache/
 modules/html_ui/tests/web_ime/out/
+
+# A Godot run with the repository root as its project folder
+/.godot/

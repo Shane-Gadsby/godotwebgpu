@@ -636,6 +636,10 @@ public:
 
 	// ---- Accessible name ----
 	String text_of_node(NodeId p_text) const {
+		const String &final_text = view.get_final_text(p_text);
+		if (final_text != dom.get(p_text).text) {
+			return collapse_whitespace(final_text); // A number on its way: only where it ends is said.
+		}
 		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(p_text);
 		if (it && layout.boxes[it->value].node == p_text && !layout.boxes[it->value].text.is_empty()) {
 			return layout.boxes[it->value].text;
@@ -716,7 +720,7 @@ public:
 			const Node &cn = dom.get(ch);
 			if (cn.type == NODE_TEXT) {
 				if (c.hidden_ok || text_visible(ch)) {
-					s += collapse_whitespace(cn.text);
+					s += collapse_whitespace(view.get_final_text(ch));
 				}
 			} else if (cn.type == NODE_ELEMENT) {
 				const String part = name_of(ch, false, false, c);
@@ -1415,7 +1419,7 @@ public:
 		HashMap<NodeId, Vector<HtmlView::Listener>>::ConstIterator it = view.listeners.find(e);
 		if (it) {
 			for (const HtmlView::Listener &l : it->value) {
-				if (l.type == StringName("click")) {
+				if (l.type == SNAME("click")) {
 					return true;
 				}
 			}
@@ -1507,7 +1511,7 @@ public:
 		n.node = p_text;
 		n.generation = dom.get(p_text).generation;
 		n.is_text = true;
-		n.aria_role = StringName("text");
+		n.aria_role = SNAME("text");
 		n.role = AccessibilityServerEnums::ROLE_STATIC_TEXT;
 		n.name = s;
 		n.bounds = text_rect_of(p_text);
@@ -1548,7 +1552,7 @@ public:
 		n.generation = dom.get(p_item).generation;
 		n.is_pseudo = true;
 		n.is_marker = true;
-		n.aria_role = StringName("listmarker");
+		n.aria_role = SNAME("listmarker");
 		n.role = AccessibilityServerEnums::ROLE_LIST_MARKER; // named, not valued: the server's marker role (AccessKit's ListMarker) reads its name
 		n.name = layout.boxes[holder].marker_announce;
 		Rect2 r = layout.boxes[holder].border_rect;
@@ -1665,7 +1669,7 @@ public:
 		A11yNode root;
 		root.node = dom.get_document();
 		root.generation = dom.get(dom.get_document()).generation;
-		root.aria_role = StringName("document");
+		root.aria_role = SNAME("document");
 		root.role = AccessibilityServerEnums::ROLE_DOCUMENT;
 		NodeId html = dom.get_document_element();
 		if (html != INVALID_NODE) {
@@ -1708,7 +1712,7 @@ void collect_texts(const A11yTree &p_tree, int p_index, Vector<String> &r_texts)
 		r_texts.push_back(n.name);
 		return;
 	}
-	if (n.aria_role == StringName("img") && !n.name.is_empty()) {
+	if (n.aria_role == SNAME("img") && !n.name.is_empty()) {
 		r_texts.push_back(n.name);
 	}
 	for (int c : n.children) {
@@ -1748,7 +1752,7 @@ void Accessibility::build(A11yTree &r_tree, const A11yTree *p_previous) {
 		HashMap<uint64_t, int>::ConstIterator prev_it = p_previous->key_index.find(n.key());
 		bool region_existed = prev_it && p_previous->nodes[prev_it->value].generation == n.generation;
 		if (!region_existed) {
-			if (n.aria_role == StringName("alert")) {
+			if (n.aria_role == SNAME("alert")) {
 				r_tree.announcements.push_back({ join_texts(now), true });
 			}
 			continue;
@@ -2188,7 +2192,7 @@ static void dump_text(const A11yTree &p_tree, int p_index, int p_depth, String &
 	for (int i = 0; i < p_depth; i++) {
 		line += "  ";
 	}
-	line += String(n.aria_role.is_empty() ? StringName("generic") : n.aria_role);
+	line += String(n.aria_role.is_empty() ? SNAME("generic") : n.aria_role);
 	if (!n.name.is_empty()) {
 		line += " \"" + n.name + "\"";
 	}
@@ -2213,7 +2217,7 @@ String A11yTree::to_text() const {
 static Dictionary node_dictionary(const A11yTree &p_tree, int p_index) {
 	const A11yNode &n = p_tree.nodes[p_index];
 	Dictionary d;
-	d["role"] = String(n.aria_role.is_empty() ? StringName("generic") : n.aria_role);
+	d["role"] = String(n.aria_role.is_empty() ? SNAME("generic") : n.aria_role);
 	d["name"] = n.name;
 	if (!n.description.is_empty()) {
 		d["description"] = n.description;
@@ -2298,9 +2302,9 @@ void Accessibility::perform_action(NodeId p_node, uint32_t p_generation, int p_a
 			view->blur_node(p_node);
 		} break;
 		case AS::ACTION_CLICK: {
-			if (dom.get(p_node).tag == StringName("option")) {
+			if (dom.get(p_node).tag == SNAME("option")) {
 				NodeId sel = dom.get(p_node).parent;
-				while (sel != INVALID_NODE && dom.get(sel).tag != StringName("select")) {
+				while (sel != INVALID_NODE && dom.get(sel).tag != SNAME("select")) {
 					sel = dom.get(sel).parent;
 				}
 				if (sel != INVALID_NODE) {

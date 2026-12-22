@@ -52,30 +52,32 @@ VirtualGeometryRD *VirtualGeometryRD::singleton = nullptr;
 VirtualGeometryRD::VirtualGeometryRD() {
 	singleton = this;
 
-	Vector<String> shader_modes;
-	shader_modes.push_back("");
+	// The shaders stay off until a pass first runs (_ensure_shaders()), so a game with no virtual geometry holds none of their modules.
+	Vector<ShaderRD::VariantDefine> shader_modes;
+	shader_modes.push_back(ShaderRD::VariantDefine(0, "", false));
 	shader.initialize(shader_modes);
 	// Only a device that can read a draw count from a buffer runs these, so a web export never bakes them.
 	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT);
 	shader_version = shader.version_create();
-	pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 0));
+	// Sets each version up with its group off, which enable_group() needs to find it in.
+	shader.version_get_shader(shader_version, 0);
 
 	{
-		Vector<String> hzb_modes;
-		hzb_modes.push_back("");
+		Vector<ShaderRD::VariantDefine> hzb_modes;
+		hzb_modes.push_back(ShaderRD::VariantDefine(0, "", false));
 		hzb_shader.initialize(hzb_modes);
 		hzb_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT);
 		hzb_shader_version = hzb_shader.version_create();
-		hzb_pipeline = RD::get_singleton()->compute_pipeline_create(hzb_shader.version_get_shader(hzb_shader_version, 0));
+		hzb_shader.version_get_shader(hzb_shader_version, 0);
 	}
 
 	{
-		Vector<String> debug_modes;
-		debug_modes.push_back("");
+		Vector<ShaderRD::VariantDefine> debug_modes;
+		debug_modes.push_back(ShaderRD::VariantDefine(0, "", false));
 		debug_shader.initialize(debug_modes);
 		debug_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT);
 		debug_shader_version = debug_shader.version_create();
-
+		// The pipeline holds the shader's placeholder until the group is on.
 		RD::PipelineRasterizationState rs;
 		rs.cull_mode = RD::POLYGON_CULL_DISABLED;
 		RD::PipelineDepthStencilState ds;
@@ -132,6 +134,24 @@ VirtualGeometryRD::VirtualGeometryRD() {
 		buffers[i].stats_buffer = RD::get_singleton()->storage_buffer_create(STATS_WORDS * sizeof(uint32_t));
 		buffers[i].dummy_buffer = RD::get_singleton()->storage_buffer_create(4 * sizeof(uint32_t));
 	}
+}
+
+void VirtualGeometryRD::_ensure_shaders() {
+	if (shaders_ready) {
+		return;
+	}
+	shaders_ready = true;
+	shader.enable_group(0);
+	hzb_shader.enable_group(0);
+	debug_shader.enable_group(0);
+	pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 0));
+	hzb_pipeline = RD::get_singleton()->compute_pipeline_create(hzb_shader.version_get_shader(hzb_shader_version, 0));
+	// Waits for the debug shader, so the pipeline's shader is the real one by its first draw.
+	debug_shader.version_get_shader(debug_shader_version, 0);
+}
+
+void VirtualGeometryRD::enable_on_demand_shaders() {
+	_ensure_shaders();
 }
 
 VirtualGeometryRD::~VirtualGeometryRD() {
@@ -1487,6 +1507,7 @@ void VirtualGeometryRD::_grow(RID &r_buffer, uint32_t &r_capacity, uint32_t p_ne
 }
 
 void VirtualGeometryRD::_dispatch_depth_pyramid(RenderSceneBuffersRD *rb, const Size2i &size, const Size2i &pyramid, uint32_t mips) {
+	_ensure_shaders();
 	static const StringName context = SNAME("virtual_geometry");
 	static const StringName hzb_name = SNAME("hzb");
 
@@ -2115,6 +2136,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 		rd->buffer_update(buffer.args_buffer, 0, args.size() * sizeof(uint32_t), args.ptr());
 	}
 
+	_ensure_shaders();
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	RID shader_rid = shader.version_get_shader(shader_version, 0);
 	// Nearest, but with the mips: a sampler without them reads level 0 whatever the shader asks for.
@@ -2256,6 +2278,7 @@ void VirtualGeometryRD::cull(Context p_context, const LocalVector<View> &p_views
 }
 
 void VirtualGeometryRD::draw_debug(RD::DrawListID p_list, RD::FramebufferFormatID p_framebuffer_format, const Result &p_result, const Projection &p_view_projection, uint32_t p_mode) {
+	_ensure_shaders();
 	MeshStorage *mesh_storage = MeshStorage::get_singleton();
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	RID shader_rid = debug_shader.version_get_shader(debug_shader_version, 0);

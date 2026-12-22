@@ -13,6 +13,7 @@
 			<return type="int" />
 			<param index="0" name="next" type="int" />
 			<description>
+				Should return a pointer to the OpenXR structure held by this object, as an integer. [param next] is the pointer to assign to the [code skip-lint]next[/code] member of the structure. Return [param next] if the structure should not be used. The pointer must stay valid for as long as the instance exists.
 			</description>
 		</method>
 		<method name="get_header">

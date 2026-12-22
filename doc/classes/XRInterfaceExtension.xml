@@ -151,6 +151,7 @@
 		<method name="_get_vrs_texture" qualifiers="virtual">
 			<return type="RID" />
 			<description>
+				Should return the texture used for variable rate shading when rendering the views of this interface, or an empty [RID] if there is none. See also [method _get_vrs_texture_format].
 			</description>
 		</method>
 		<method name="_get_vrs_texture_format" qualifiers="virtual">
@@ -257,11 +258,13 @@
 		<method name="get_color_texture">
 			<return type="RID" />
 			<description>
+				Returns the color texture into which to render (if applicable). This is the result of [method _get_color_texture].
 			</description>
 		</method>
 		<method name="get_depth_texture">
 			<return type="RID" />
 			<description>
+				Returns the depth texture into which to render (if applicable). This is the result of [method _get_depth_texture].
 			</description>
 		</method>
 		<method name="get_render_target_texture">
@@ -274,6 +277,7 @@
 		<method name="get_velocity_texture">
 			<return type="RID" />
 			<description>
+				Returns the velocity texture into which to render (if applicable). This is the result of [method _get_velocity_texture].
 			</description>
 		</method>
 	</methods>

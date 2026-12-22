@@ -61,6 +61,10 @@ class HtmlDataTransfer : public RefCounted {
 	uint32_t image_generation = 0;
 	Vector2 image_offset;
 	bool image_set = false;
+	// How this drag's picture moves; below 0 is what the view says.
+	float glide = -1;
+	float weight = -1;
+	float pull = -1;
 
 protected:
 	static void _bind_methods();
@@ -92,6 +96,13 @@ public:
 	HtmlUI::NodeId get_image_node() const { return image_node; }
 	uint32_t get_image_generation() const { return image_generation; }
 	Vector2 get_image_offset() const { return image_offset; }
+
+	void set_glide(float p_seconds) { glide = p_seconds; }
+	float get_glide() const { return glide; }
+	void set_weight(float p_weight) { weight = p_weight; }
+	float get_weight() const { return weight; }
+	void set_pull(float p_pull) { pull = p_pull; }
+	float get_pull() const { return pull; }
 
 	// The element being dragged; null for a drag that started outside the page.
 	Ref<HtmlElement> get_source() const;

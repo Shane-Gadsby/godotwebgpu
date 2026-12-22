@@ -45,6 +45,7 @@
 #include "editor/doc/editor_help.h"
 #include "editor/editor_node.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/file_system/uid_change_dialog.h"
 #include "editor/inspector/editor_resource_preview.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
@@ -325,12 +326,20 @@ void EditorFileSystem::_first_scan_filesystem() {
 	// for each files in _first_scan_process_scripts.
 	List<String> gdextension_extensions;
 	ResourceLoader::get_recognized_extensions_for_type("GDExtension", &gdextension_extensions);
+	// Every extension a script loader takes, not only each language's main one (a GDScript language also loads .gdb, whose
+	// class names were otherwise missing from startup until the full scan put them back). // GDB
+	List<String> script_extension_list;
+	ResourceLoader::get_recognized_extensions_for_type("Script", &script_extension_list);
+	HashSet<String> script_extensions;
+	for (const String &ext : script_extension_list) {
+		script_extensions.insert(ext.to_lower());
+	}
 
 	// This loads the global class names from the scripts and ensures that even if the
 	// global_script_class_cache.cfg was missing or invalid, the global class names are valid in ScriptServer.
 	// At the same time, to prevent looping multiple times in all files, it looks for extensions.
 	ep.step(TTR("Loading global class names..."), 1, true);
-	_first_scan_process_scripts(first_scan_root_dir, gdextension_extensions, existing_class_names, extensions);
+	_first_scan_process_scripts(first_scan_root_dir, gdextension_extensions, script_extensions, existing_class_names, extensions);
 
 	// Removing invalid global class to prevent having invalid paths in ScriptServer.
 	bool save_scripts = _remove_invalid_global_class_names(existing_class_names);
@@ -359,9 +368,18 @@ void EditorFileSystem::_first_scan_filesystem() {
 	ep.step(TTR("Starting file scan..."), 5, true);
 }
 
-void EditorFileSystem::_first_scan_process_scripts(const ScannedDirectory *p_scan_dir, List<String> &p_gdextension_extensions, HashSet<String> &p_existing_class_names, HashSet<String> &p_extensions) {
+// Modification times have a resolution of one second, so a file or folder that changes again later in the second it was
+// looked at keeps the same time, and no scan would look at it again: a save that writes a file in two steps (or an editor's
+// safe write, which renames the new file in) caught half done by a scan was lost until the editor restarted, and with it a
+// script's class_name. A time that is not yet in the past is therefore recorded as 0, so the next scan looks again.
+static uint64_t _settled_modified_time(uint64_t p_modified_time) {
+	const uint64_t now = (uint64_t)OS::get_singleton()->get_unix_time();
+	return p_modified_time >= now ? 0 : p_modified_time;
+}
+
+void EditorFileSystem::_first_scan_process_scripts(const ScannedDirectory *p_scan_dir, List<String> &p_gdextension_extensions, const HashSet<String> &p_script_extensions, HashSet<String> &p_existing_class_names, HashSet<String> &p_extensions) {
 	for (ScannedDirectory *scan_sub_dir : p_scan_dir->subdirs) {
-		_first_scan_process_scripts(scan_sub_dir, p_gdextension_extensions, p_existing_class_names, p_extensions);
+		_first_scan_process_scripts(scan_sub_dir, p_gdextension_extensions, p_script_extensions, p_existing_class_names, p_extensions);
 	}
 
 	for (const String &scan_file : p_scan_dir->files) {
@@ -369,14 +387,7 @@ void EditorFileSystem::_first_scan_process_scripts(const ScannedDirectory *p_sca
 		// that are not scripts. Some loader get_resource_type methods read the file
 		// which can be very slow on large projects.
 		const String ext = scan_file.get_extension().to_lower();
-		bool is_script = false;
-		for (int i = 0; i < ScriptServer::get_language_count(); i++) {
-			if (ScriptServer::get_language(i)->get_extension() == ext) {
-				is_script = true;
-				break;
-			}
-		}
-		if (is_script) {
+		if (p_script_extensions.has(ext)) {
 			const String path = p_scan_dir->full_path.path_join(scan_file);
 			const String type = ResourceLoader::get_resource_type(path);
 
@@ -916,6 +927,7 @@ bool EditorFileSystem::_update_scan_actions() {
 
 				const String new_file_path = ia.dir->get_file_path(idx);
 				const ResourceUID::ID existing_id = ResourceLoader::get_resource_uid(new_file_path);
+				_note_uid(new_file_path, _get_known_uid(new_file_path), existing_id);
 				if (existing_id != ResourceUID::INVALID_ID) {
 					const bool id_known = ResourceUID::get_singleton()->has_id(existing_id);
 					const String old_path = id_known ? ResourceUID::get_singleton()->get_id_path(existing_id) : String();
@@ -941,7 +953,7 @@ bool EditorFileSystem::_update_scan_actions() {
 				} else if (ResourceLoader::should_create_uid_file(new_file_path)) {
 					Ref<FileAccess> f = FileAccess::open(new_file_path + ".uid", FileAccess::WRITE);
 					if (f.is_valid()) {
-						ia.new_file->uid = ResourceUID::get_singleton()->create_id_for_path(new_file_path);
+						ia.new_file->uid = _get_or_create_uid(new_file_path);
 						f->store_line(ResourceUID::get_singleton()->id_to_text(ia.new_file->uid));
 					}
 				}
@@ -967,7 +979,7 @@ bool EditorFileSystem::_update_scan_actions() {
 					_queue_update_scene_groups(file_path);
 				}
 
-				_delete_internal_files(file_path);
+				_delete_internal_files(file_path, ia.dir->files[idx]->uid);
 				memdelete(ia.dir->files[idx]);
 				ia.dir->files.remove_at(idx);
 
@@ -1002,7 +1014,7 @@ bool EditorFileSystem::_update_scan_actions() {
 				} else {
 					// Must not reimport, all was good.
 					// Update modified times, md5 and destination paths, to avoid reimport.
-					ia.dir->files[idx]->modified_time = FileAccess::get_modified_time(full_path);
+					ia.dir->files[idx]->modified_time = _settled_modified_time(FileAccess::get_modified_time(full_path));
 					ia.dir->files[idx]->import_modified_time = FileAccess::get_modified_time(full_path + ".import");
 					if (ia.dir->files[idx]->import_md5.is_empty()) {
 						ia.dir->files[idx]->import_md5 = FileAccess::get_md5(full_path + ".import");
@@ -1016,8 +1028,9 @@ bool EditorFileSystem::_update_scan_actions() {
 				int idx = ia.dir->find_file_index(ia.file);
 				ERR_CONTINUE(idx == -1);
 
-				// Only reloads the resources that are already loaded.
-				if (ResourceCache::has(ia.dir->get_file_path(idx))) {
+				// Only reloads the resources that are already loaded, and scripts: a class_name changed outside the editor in a
+				// script nothing has loaded must still reach the global class list.
+				if (ResourceCache::has(ia.dir->get_file_path(idx)) || ClassDB::is_parent_class(ia.dir->files[idx]->type, SNAME("Script"))) {
 					reloads.push_back(ia.dir->get_file_path(idx));
 				}
 			} break;
@@ -1224,7 +1237,7 @@ int EditorFileSystem::_scan_new_dir(ScannedDirectory *p_dir, Ref<DirAccess> &da)
 }
 
 void EditorFileSystem::_process_file_system(const ScannedDirectory *p_scan_dir, EditorFileSystemDirectory *p_dir, ScanProgress &p_progress, HashSet<String> *r_processed_files) {
-	p_dir->modified_time = FileAccess::get_modified_time(p_scan_dir->full_path);
+	p_dir->modified_time = _settled_modified_time(FileAccess::get_modified_time(p_scan_dir->full_path));
 
 	for (ScannedDirectory *scan_sub_dir : p_scan_dir->subdirs) {
 		EditorFileSystemDirectory *sub_dir = memnew(EditorFileSystemDirectory);
@@ -1359,9 +1372,12 @@ void EditorFileSystem::_process_file_system(const ScannedDirectory *p_scan_dir, 
 					fi->type = "OtherFile";
 				}
 				fi->uid = ResourceLoader::get_resource_uid(path);
+				if (fc) {
+					_note_uid(path, fc->uid, fi->uid);
+				}
 				fi->class_info = _get_global_script_class(fi->type, path);
 				fi->deps = _get_dependencies(path);
-				fi->modified_time = mt;
+				fi->modified_time = _settled_modified_time(mt);
 				fi->import_modified_time = 0;
 				fi->import_md5 = "";
 				fi->import_dest_paths = Vector<String>();
@@ -1383,7 +1399,7 @@ void EditorFileSystem::_process_file_system(const ScannedDirectory *p_scan_dir, 
 				Ref<FileAccess> f = FileAccess::open(path + ".uid", FileAccess::WRITE);
 				if (f.is_valid()) {
 					if (fi->uid == ResourceUID::INVALID_ID) {
-						fi->uid = ResourceUID::get_singleton()->create_id_for_path(path);
+						fi->uid = _get_or_create_uid(path);
 					} else {
 						WARN_PRINT(vformat("Missing .uid file for path \"%s\". The file was re-created from cache.", path));
 					}
@@ -1415,6 +1431,7 @@ void EditorFileSystem::_process_file_system(const ScannedDirectory *p_scan_dir, 
 void EditorFileSystem::_process_removed_files(const HashSet<String> &p_processed_files) {
 	for (const KeyValue<String, EditorFileSystem::FileCache> &kv : file_cache) {
 		if (!p_processed_files.has(kv.key)) {
+			_remember_removed_file(kv.key, kv.value.uid);
 			if (ClassDB::is_parent_class(kv.value.type, SNAME("Script")) || ClassDB::is_parent_class(kv.value.type, SNAME("PackedScene"))) {
 				// A script has been removed from disk since the last startup. The documentation needs to be updated.
 				// There's no need to add the path in update_script_paths since that is exclusively for updating global class names,
@@ -1435,7 +1452,7 @@ void EditorFileSystem::_scan_fs_changes(EditorFileSystemDirectory *p_dir, ScanPr
 
 	if (current_mtime != p_dir->modified_time || using_fat32_or_exfat) {
 		updated_dir = true;
-		p_dir->modified_time = current_mtime;
+		p_dir->modified_time = _settled_modified_time(current_mtime);
 		//ooooops, dir changed, see what's going on
 
 		//first mark everything as verified
@@ -1594,7 +1611,7 @@ void EditorFileSystem::_scan_fs_changes(EditorFileSystemDirectory *p_dir, ScanPr
 			uint64_t mt = FileAccess::get_modified_time(path);
 
 			if (mt != p_dir->files[i]->modified_time) {
-				p_dir->files[i]->modified_time = mt; //save new time, but test for reload
+				p_dir->files[i]->modified_time = _settled_modified_time(mt); //save new time, but test for reload
 
 				ItemAction ia;
 				ia.action = ItemAction::ACTION_FILE_RELOAD;
@@ -1628,7 +1645,136 @@ void EditorFileSystem::_scan_fs_changes(EditorFileSystemDirectory *p_dir, ScanPr
 	nb_files_total = MAX(nb_files_total + diff_nb_files, 0);
 }
 
-void EditorFileSystem::_delete_internal_files(const String &p_file) {
+String EditorFileSystem::_get_removed_file_record(const String &p_file) {
+	return EditorPaths::get_singleton()->get_project_settings_dir().path_join("removed_files").path_join(p_file.md5_text());
+}
+
+void EditorFileSystem::_remember_removed_file(const String &p_file, ResourceUID::ID p_uid) {
+	const String record = _get_removed_file_record(p_file);
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(record.get_base_dir()));
+	if (FileAccess::exists(p_file + ".import")) {
+		// The whole file: it holds the UID and the import settings, which overwriting the file in place keeps too.
+		DirAccess::copy_absolute(ProjectSettings::get_singleton()->globalize_path(p_file + ".import"), ProjectSettings::get_singleton()->globalize_path(record + ".import"));
+		return;
+	}
+	if (p_uid == ResourceUID::INVALID_ID && FileAccess::exists(p_file + ".uid")) {
+		p_uid = ResourceUID::get_singleton()->text_to_id(FileAccess::get_file_as_string(p_file + ".uid").strip_edges());
+	}
+	if (p_uid == ResourceUID::INVALID_ID) {
+		return;
+	}
+	Ref<FileAccess> f = FileAccess::open(record + ".uid", FileAccess::WRITE);
+	if (f.is_valid()) {
+		f->store_line(ResourceUID::get_singleton()->id_to_text(p_uid));
+	}
+}
+
+bool EditorFileSystem::_is_uid_free_for(ResourceUID::ID p_uid, const String &p_file) const {
+	if (p_uid == ResourceUID::INVALID_ID) {
+		return false;
+	}
+	if (!ResourceUID::get_singleton()->has_id(p_uid)) {
+		return true;
+	}
+	const String other = ResourceUID::get_singleton()->get_id_path(p_uid);
+	return other == p_file || !FileAccess::exists(other); // Another file that exists has it: the file was moved there.
+}
+
+ResourceUID::ID EditorFileSystem::_get_known_uid(const String &p_file) const {
+	const FileCache *cached = file_cache.getptr(p_file); // Only filled while the first scan runs.
+	if (cached && _is_uid_free_for(cached->uid, p_file)) {
+		return cached->uid;
+	}
+	EditorFileSystemDirectory *fs = nullptr;
+	int cpos = -1;
+	if (_find_file(p_file, &fs, cpos) && _is_uid_free_for(fs->files[cpos]->uid, p_file)) {
+		return fs->files[cpos]->uid;
+	}
+	const String record = _get_removed_file_record(p_file);
+	ResourceUID::ID uid = ResourceUID::INVALID_ID;
+	if (FileAccess::exists(record + ".import")) {
+		Ref<ConfigFile> config;
+		config.instantiate();
+		if (config->load(record + ".import") == OK) {
+			uid = ResourceUID::get_singleton()->text_to_id(config->get_value("remap", "uid", String()));
+		}
+	} else if (FileAccess::exists(record + ".uid")) {
+		uid = ResourceUID::get_singleton()->text_to_id(FileAccess::get_file_as_string(record + ".uid").strip_edges());
+	}
+	return _is_uid_free_for(uid, p_file) ? uid : ResourceUID::INVALID_ID;
+}
+
+ResourceUID::ID EditorFileSystem::_get_or_create_uid(const String &p_file) const {
+	const ResourceUID::ID known = _get_known_uid(p_file);
+	return known != ResourceUID::INVALID_ID ? known : ResourceUID::get_singleton()->create_id_for_path(p_file);
+}
+
+void EditorFileSystem::_restore_import_file(const String &p_file) {
+	const String record = _get_removed_file_record(p_file) + ".import";
+	if (FileAccess::exists(p_file + ".import") || !FileAccess::exists(record)) {
+		return;
+	}
+	Ref<ConfigFile> config;
+	config.instantiate();
+	if (config->load(record) != OK) {
+		return;
+	}
+	const ResourceUID::ID uid = ResourceUID::get_singleton()->text_to_id(config->get_value("remap", "uid", String()));
+	if (uid != ResourceUID::INVALID_ID && !_is_uid_free_for(uid, p_file)) {
+		return; // The file was moved and took its UID and its settings along. This one is new.
+	}
+	config->save(p_file + ".import");
+	DirAccess::remove_absolute(ProjectSettings::get_singleton()->globalize_path(record));
+}
+
+void EditorFileSystem::_note_uid(const String &p_file, ResourceUID::ID p_old, ResourceUID::ID p_new) {
+	if (p_old == ResourceUID::INVALID_ID || p_new == ResourceUID::INVALID_ID || p_old == p_new) {
+		return;
+	}
+	MutexLock lock(uid_changes_mutex);
+	UIDChange change;
+	change.path = p_file;
+	change.new_uid = p_new;
+	uid_changes[p_old] = change;
+}
+
+void EditorFileSystem::_report_uid_changes() {
+	if (scanning || scanning_changes || importing) {
+		return; // `filesystem_changed` comes again when that is done.
+	}
+	HashMap<String, String> changes; // Old UID to new, as text.
+	String list;
+	{
+		MutexLock lock(uid_changes_mutex);
+		for (const KeyValue<ResourceUID::ID, UIDChange> &E : uid_changes) {
+			if (_is_uid_free_for(E.key, E.value.path) && FileAccess::exists(E.value.path)) {
+				changes[ResourceUID::get_singleton()->id_to_text(E.key)] = ResourceUID::get_singleton()->id_to_text(E.value.new_uid);
+				list += "\n" + vformat(TTR("%s: %s is now %s"), E.value.path, ResourceUID::get_singleton()->id_to_text(E.key), ResourceUID::get_singleton()->id_to_text(E.value.new_uid));
+			}
+		}
+		uid_changes.clear();
+	}
+	if (changes.is_empty()) {
+		return;
+	}
+	const Vector<String> users = UIDChangeDialog::find_users(changes);
+	if (users.is_empty()) {
+		print_verbose("EditorFileSystem: UIDs changed, and no file uses the old ones:" + list);
+		return;
+	}
+	WARN_PRINT(vformat("The UID of a file changed, and other files still use the old one.%s\nFiles to update: %s", list, String(", ").join(users)));
+	if (EditorNode::is_cmdline_mode()) {
+		return;
+	}
+	if (!uid_change_dialog) {
+		uid_change_dialog = memnew(UIDChangeDialog);
+		EditorNode::get_singleton()->get_gui_base()->add_child(uid_change_dialog);
+	}
+	uid_change_dialog->ask(changes, list.strip_edges(), users);
+}
+
+void EditorFileSystem::_delete_internal_files(const String &p_file, ResourceUID::ID p_uid) {
+	_remember_removed_file(p_file, p_uid);
 	if (FileAccess::exists(p_file + ".import")) {
 		List<String> paths;
 		ResourceFormatImporter::get_singleton()->get_internal_resource_path_list(p_file, &paths);
@@ -2439,7 +2585,7 @@ void EditorFileSystem::update_files(const Vector<String> &p_script_paths) {
 
 		if (!FileAccess::exists(file)) {
 			//was removed
-			_delete_internal_files(file);
+			_delete_internal_files(file, cpos != -1 ? fs->files[cpos]->uid : ResourceUID::INVALID_ID);
 			if (cpos != -1) { // Might've never been part of the editor file system (*.* files deleted in Open dialog).
 				if (fs->files[cpos]->uid != ResourceUID::INVALID_ID) {
 					if (ResourceUID::get_singleton()->has_id(fs->files[cpos]->uid)) {
@@ -2511,10 +2657,11 @@ void EditorFileSystem::update_files(const Vector<String> &p_script_paths) {
 			const String old_class_name = fi->class_info.name;
 			fi->type = type;
 			fi->resource_script_class = script_class;
+			_note_uid(file, fi->uid, uid);
 			fi->uid = uid;
 			fi->class_info = _get_global_script_class(type, file);
 			fi->import_group_file = ResourceLoader::get_import_group_file(file);
-			fi->modified_time = FileAccess::get_modified_time(file);
+			fi->modified_time = _settled_modified_time(FileAccess::get_modified_time(file));
 			fi->deps = _get_dependencies(file);
 			fi->import_valid = (type == "TextFile" || type == "OtherFile") ? true : ResourceLoader::is_import_valid(file);
 
@@ -2530,8 +2677,12 @@ void EditorFileSystem::update_files(const Vector<String> &p_script_paths) {
 				if (ResourceLoader::should_create_uid_file(file)) {
 					Ref<FileAccess> f = FileAccess::open(file + ".uid", FileAccess::WRITE);
 					if (f.is_valid()) {
-						const ResourceUID::ID id = ResourceUID::get_singleton()->create_id_for_path(file);
-						ResourceUID::get_singleton()->add_id(id, file);
+						const ResourceUID::ID id = _get_or_create_uid(file);
+						if (ResourceUID::get_singleton()->has_id(id)) {
+							ResourceUID::get_singleton()->set_id(id, file);
+						} else {
+							ResourceUID::get_singleton()->add_id(id, file);
+						}
 						f->store_line(ResourceUID::get_singleton()->id_to_text(id));
 						fi->uid = id;
 					}
@@ -2729,7 +2880,7 @@ Error EditorFileSystem::_reimport_group(const String &p_group_file, const Vector
 			}
 
 			if (uid == ResourceUID::INVALID_ID) {
-				uid = ResourceUID::get_singleton()->create_id_for_path(file);
+				uid = _get_or_create_uid(file);
 			}
 
 			f->store_line("uid=\"" + ResourceUID::get_singleton()->id_to_text(uid) + "\""); // Store in readable format.
@@ -2801,6 +2952,7 @@ Error EditorFileSystem::_reimport_group(const String &p_group_file, const Vector
 		fs->files[cpos]->import_md5 = FileAccess::get_md5(file + ".import");
 		fs->files[cpos]->import_dest_paths = dest_paths;
 		fs->files[cpos]->deps = _get_dependencies(file);
+		_note_uid(file, fs->files[cpos]->uid, uid);
 		fs->files[cpos]->uid = uid;
 		fs->files[cpos]->type = importer->get_resource_type();
 		if (fs->files[cpos]->type == "" && textfile_extensions.has(file.get_extension())) {
@@ -2858,6 +3010,8 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 	ResourceUID::ID uid = ResourceUID::INVALID_ID;
 	Variant generator_parameters;
 	String group_file;
+	_restore_import_file(p_file); // The path had a file before: its UID and settings come back.
+	const ResourceUID::ID known_uid = _get_known_uid(p_file);
 	if (p_generator_parameters) {
 		generator_parameters = *p_generator_parameters;
 	}
@@ -2955,7 +3109,7 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 	}
 
 	if (uid == ResourceUID::INVALID_ID) {
-		uid = ResourceUID::get_singleton()->create_id_for_path(p_file);
+		uid = _get_or_create_uid(p_file);
 	}
 
 	//finally, perform import!!
@@ -3088,6 +3242,7 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 		fs->files[cpos]->type = importer->get_resource_type();
 		fs->files[cpos]->resource_script_class = ResourceLoader::get_resource_script_class(p_file);
 		fs->files[cpos]->uid = uid;
+		_note_uid(p_file, known_uid, uid);
 		fs->files[cpos]->import_valid = fs->files[cpos]->type == "TextFile" ? true : ResourceLoader::is_import_valid(p_file);
 	}
 
@@ -3701,14 +3856,14 @@ ResourceUID::ID EditorFileSystem::_resource_saver_get_resource_id_for_path(const
 		}
 
 		if (p_generate) {
-			return ResourceUID::get_singleton()->create_id_for_path(p_path); // Just create a new one, we will be notified of save anyway and fetch the right UID at that time, to keep things simple.
+			return singleton->_get_or_create_uid(p_path); // Just create a new one, we will be notified of save anyway and fetch the right UID at that time, to keep things simple.
 		} else {
 			return ResourceUID::INVALID_ID;
 		}
 	} else if (fs->files[cpos]->uid != ResourceUID::INVALID_ID) {
 		return fs->files[cpos]->uid;
 	} else if (p_generate) {
-		return ResourceUID::get_singleton()->create_id_for_path(p_path); // Just create a new one, we will be notified of save anyway and fetch the right UID at that time, to keep things simple.
+		return singleton->_get_or_create_uid(p_path); // Just create a new one, we will be notified of save anyway and fetch the right UID at that time, to keep things simple.
 	} else {
 		return ResourceUID::INVALID_ID;
 	}
@@ -3821,6 +3976,7 @@ EditorFileSystem::EditorFileSystem() {
 	singleton = this;
 	filesystem = memnew(EditorFileSystemDirectory); //like, empty
 	filesystem->parent = nullptr;
+	connect("filesystem_changed", callable_mp(this, &EditorFileSystem::_report_uid_changes), CONNECT_DEFERRED);
 
 	new_filesystem = nullptr;
 

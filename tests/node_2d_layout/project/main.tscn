@@ -1,0 +1,41 @@
+[gd_scene format=3]
+
+[sub_resource type="PlaceholderTexture2D" id="1"]
+size = Vector2(128, 64)
+
+[node name="Main" type="Node2D"]
+
+[node name="Sprite" type="Sprite2D" parent="."]
+position = Vector2(200, 300)
+texture = SubResource("1")
+
+[node name="Box" type="Node2D" parent="."]
+position = Vector2(450, 120)
+layout_box_size = Vector2(200, 160)
+
+[node name="Child" type="Sprite2D" parent="Box"]
+position = Vector2(90, 70)
+scale = Vector2(0.5, 0.5)
+texture = SubResource("1")
+
+[node name="Card" type="Panel" parent="Box"]
+offset_left = 10.0
+offset_top = 20.0
+offset_right = 50.0
+offset_bottom = 50.0
+
+[node name="Row" type="HBoxContainer" parent="Box"]
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="Item" type="Panel" parent="Box/Row"]
+custom_minimum_size = Vector2(20, 20)
+layout_mode = 2
+
+[node name="Shape" type="Polygon2D" parent="."]
+position = Vector2(150, 520)
+polygon = PackedVector2Array(20, 10, 180, 10, 180, 110, 20, 110)
+
+[node name="Fill" type="Panel" parent="Shape"]
+offset_right = 10.0
+offset_bottom = 10.0

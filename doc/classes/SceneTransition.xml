@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SceneTransition" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A change of scene behind a fade, a wipe or a closing circle.
+	</brief_description>
+	<description>
+		Returned by [method SceneTree.transition_to_scene].
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]SceneTransition[/code] hides this class in scripts, with a warning when the project loads. The object [method SceneTree.transition_to_scene] returns works as before; only the name is hidden. A script cannot create this class itself.
+	</description>
+	<tutorials>
+		<link title="Changing scenes with a transition">$DOCS_URL/tutorials/scripting/scene_transitions.html</link>
+	</tutorials>
+	<methods>
+		<method name="get_load_progress" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how much of the scene has loaded, from [code]0.0[/code] to [code]1.0[/code].
+			</description>
+		</method>
+		<method name="get_phase" qualifiers="const">
+			<return type="int" enum="SceneTransition.Phase" />
+			<description>
+				Returns what it is doing.
+			</description>
+		</method>
+		<method name="is_running" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether it is not over yet.
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="covered">
+			<description>
+				Emitted when nothing of the old scene can be seen any more.
+			</description>
+		</signal>
+		<signal name="finished">
+			<param index="0" name="changed" type="bool" />
+			<description>
+				Emitted at the end. [param changed] is [code]false[/code] if the new scene could not be loaded: the old one is still there.
+			</description>
+		</signal>
+		<signal name="load_progress_changed">
+			<param index="0" name="progress" type="float" />
+			<description>
+				Emitted while the new scene loads, for a loading bar of your own.
+			</description>
+		</signal>
+		<signal name="uncovering">
+			<description>
+				Emitted when the new scene starts to show and takes input.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="PHASE_COVERING" value="0" enum="Phase">
+			The screen is being covered.
+		</constant>
+		<constant name="PHASE_LOADING" value="1" enum="Phase">
+			The screen is covered, and the new scene loads and gets ready.
+		</constant>
+		<constant name="PHASE_UNCOVERING" value="2" enum="Phase">
+			The new scene runs, and is being uncovered.
+		</constant>
+		<constant name="PHASE_DONE" value="3" enum="Phase">
+			It is over.
+		</constant>
+	</constants>
+</class>

@@ -731,6 +731,46 @@ TEST_CASE("[HtmlUI][Media233] font-display: block hides the text until the font 
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Media233] font-display: text another view's block period hid is drawn when that ends") {
+	HtmlView *view = font_page("block", 0.0f);
+	REQUIRE(text_ops(view) > 0); // its own font is there
+	HtmlView *second = font_page("block", 1.0f);
+	REQUIRE(text_ops(second) == 0);
+	view->get_element_by_id("t")->set_text_content("Another text");
+	view->process_frame_for_test(0.1);
+	CHECK(text_ops(view) == 0); // the family is every view's
+	run_clock(second, 1.1);
+	REQUIRE(text_ops(second) > 0);
+	view->process_frame_for_test(0.1);
+	CHECK(text_ops(view) > 0);
+	memdelete(second);
+
+	// And when the view that waited goes before its font came.
+	second = font_page("block", 1.0f);
+	view->get_element_by_id("t")->set_text_content("A third text");
+	view->process_frame_for_test(0.1);
+	CHECK(text_ops(view) == 0);
+	memdelete(second);
+	view->process_frame_for_test(0.1);
+	CHECK(text_ops(view) > 0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media233] font-display: a font that is in memory is there for the first frame") {
+	memdelete(font_page("block", 0.0f)); // writes the file
+	Ref<FontFile> held;
+	held.instantiate();
+	REQUIRE(held->load_dynamic_font("user://m233_late.woff2") == OK);
+	held->set_path("user://m233_late.woff2", true);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(600, 200));
+	view->load_html_string("<style>@font-face { font-family: Held; src: url(user://m233_late.woff2) } body { margin: 0; font-family: Held, monospace; font-size: 24px }</style><span id=t>No wait</span>");
+	view->process_frame_for_test(0.0);
+	CHECK(text_ops(view) > 0);
+	memdelete(view);
+	held->set_path("");
+}
+
 TEST_CASE("[HtmlUI][Media233] font-display: fallback swaps in within three seconds, optional only inside the first 100 ms") {
 	HtmlView *view = font_page("fallback", 1.0f);
 	float fallback = border_rect_of(view, "t").size.x;

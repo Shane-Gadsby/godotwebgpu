@@ -70,10 +70,34 @@ void font_changed(uint64_t p_font_id) {
 	}
 }
 
+// A font file's bytes, in one pass of two independent 64 bit chains (a font is up to megabytes, and the key is made again for every font
+// of every chain the first time a page is laid out: two murmur3 passes over the same bytes cost more than the layout of a small page).
 uint64_t hash_bytes(const PackedByteArray &p_data) {
-	const uint64_t a = hash_murmur3_buffer(p_data.ptr(), p_data.size(), 0x1234);
-	const uint64_t b = hash_murmur3_buffer(p_data.ptr(), p_data.size(), 0xABCD);
-	return (a << 32) | b;
+	const uint8_t *p = p_data.ptr();
+	const size_t n = (size_t)p_data.size();
+	uint64_t h1 = 0x9E3779B97F4A7C15ull ^ n;
+	uint64_t h2 = 0xC2B2AE3D27D4EB4Full + n;
+	size_t i = 0;
+	for (; i + 16 <= n; i += 16) {
+		uint64_t a, b;
+		memcpy(&a, p + i, 8);
+		memcpy(&b, p + i + 8, 8);
+		h1 = (h1 ^ a) * 0xFF51AFD7ED558CCDull;
+		h1 ^= h1 >> 32;
+		h2 = (h2 ^ b) * 0xC4CEB9FE1A85EC53ull;
+		h2 ^= h2 >> 29;
+	}
+	for (; i < n; i++) {
+		h1 = (h1 ^ p[i]) * 0x100000001B3ull;
+		h2 = (h2 + p[i]) * 0x9E3779B97F4A7C15ull;
+	}
+	h1 ^= h1 >> 33;
+	h1 *= 0xFF51AFD7ED558CCDull;
+	h1 ^= h1 >> 33;
+	h2 ^= h2 >> 31;
+	h2 *= 0xC4CEB9FE1A85EC53ull;
+	h2 ^= h2 >> 31;
+	return h1 ^ ((h2 << 32) | (h2 >> 32));
 }
 
 uint64_t hash_variant(const Variant &p_v) {
@@ -83,12 +107,18 @@ uint64_t hash_variant(const Variant &p_v) {
 // What the TextServer holds for one face: everything that changes the glyphs or their advances.
 uint64_t face_settings_key(TextServer *p_ts, const RID &p_rid) {
 	uint64_t k = 0x66;
-	k = mix(k, p_ts->font_get_name(p_rid).hash64());
-	k = mix(k, p_ts->font_get_style_name(p_rid).hash64());
+	// The text server answers the name, style and weight from the face, and opening a face of a font nothing has drawn with costs its
+	// whole file read again (a WOFF2 is decompressed): the fallbacks of every chain would be opened by their key alone (task 514). A
+	// font with no face open has had none of them set (setting one opens it), so they are what the data says, which the key has
+	// already hashed: it leaves them out, and any font that was set or drawn with before its key is made has them in.
+	if (!p_ts->font_get_size_cache_list(p_rid).is_empty()) {
+		k = mix(k, p_ts->font_get_name(p_rid).hash64());
+		k = mix(k, p_ts->font_get_style_name(p_rid).hash64());
+		k = mix(k, (uint64_t)(int64_t)p_ts->font_get_style(p_rid));
+		k = mix(k, (uint64_t)p_ts->font_get_weight(p_rid));
+		k = mix(k, (uint64_t)p_ts->font_get_stretch(p_rid));
+	}
 	k = mix(k, (uint64_t)p_ts->font_get_face_index(p_rid));
-	k = mix(k, (uint64_t)(int64_t)p_ts->font_get_style(p_rid));
-	k = mix(k, (uint64_t)p_ts->font_get_weight(p_rid));
-	k = mix(k, (uint64_t)p_ts->font_get_stretch(p_rid));
 	k = mix(k, (uint64_t)p_ts->font_get_antialiasing(p_rid));
 	k = mix(k, (uint64_t)p_ts->font_get_hinting(p_rid));
 	k = mix(k, (uint64_t)p_ts->font_get_subpixel_positioning(p_rid));
@@ -187,23 +217,46 @@ struct Entry {
 	RID rid;
 	uint64_t signature = 0;
 	int32_t holders = 0;
+	int32_t cost = 0; // what it holds in the text server, estimated: see entry_cost()
 	Vector<FontSnapshot> fonts;
+	// The entries with no holder, in the order they were let go of (a map's elements stay where they are in memory).
+	Entry *older = nullptr;
+	Entry *newer = nullptr;
 };
 
 struct Cache {
 	HashMap<uint64_t, Entry> by_paragraph; // RID id -> entry: every paragraph the cache knows, held or not
 	HashMap<uint64_t, uint64_t> by_signature; // signature -> RID id: the ones that may be handed out
-	int32_t available = 0; // entries with no holder
-	int32_t held = 0; // entries with a holder
-	int32_t held_peak = 0; // the most of them since the cache was last emptied: a layout that lets go of all its paragraphs and asks for them again must find them
+	int64_t available = 0; // the cost of the entries with no holder
+	Entry *oldest = nullptr; // of those
+	Entry *newest = nullptr;
+	int64_t held = 0; // the cost of the entries with a holder
+	int64_t held_peak = 0; // the most of them, forgotten bit by bit once entries have to go: a layout that lets go of all its paragraphs and asks for them again must find them
 	ParagraphCacheStats stats;
 	bool enabled = true;
-	static constexpr int32_t MAX_AVAILABLE = 4096;
-	static constexpr int32_t MAX_AVAILABLE_CEILING = 262144;
-	// How many may wait with no holder: 4096, or twice what was held at the most (a page of 8,000 paragraphs gives them all back at
-	// the start of each full layout, a resize for one, and takes them again; emptying the cache at 4,097 made every one of those shape all
-	// its text afresh).
-	int32_t max_available() const { return CLAMP(held_peak * 2, MAX_AVAILABLE, MAX_AVAILABLE_CEILING); }
+	static constexpr int64_t MAX_AVAILABLE = 2 * 1024 * 1024;
+	static constexpr int64_t MAX_AVAILABLE_CEILING = 256 * 1024 * 1024;
+	// How much may wait with no holder: 2 MiB of estimated cost (about 800 short texts, a few dozen long paragraphs), or twice what was held
+	// at the most (a page of 8,000 paragraphs gives them all back at the start of each full layout, a resize for one, and takes them again;
+	// emptying the cache over the limit made every one of those shape all its text afresh). Past that the ones let go of longest ago are
+	// freed, a few at a time: a page that shows new numbers every frame never frees thousands of texts in one of them. It was a count of
+	// 4,096 texts, which a counter that changes every frame filled with 12 MB of shaped digits nobody asked for again (task 526).
+	static constexpr int32_t MAX_FREED_AT_ONCE = 2;
+	void let_go(Entry &r_entry) {
+		r_entry.older = newest;
+		r_entry.newer = nullptr;
+		(newest ? newest->newer : oldest) = &r_entry;
+		newest = &r_entry;
+		available += r_entry.cost;
+	}
+	void take(Entry &r_entry) {
+		(r_entry.older ? r_entry.older->newer : oldest) = r_entry.newer;
+		(r_entry.newer ? r_entry.newer->older : newest) = r_entry.older;
+		r_entry.older = nullptr;
+		r_entry.newer = nullptr;
+		available -= r_entry.cost;
+	}
+	int64_t max_available() const { return CLAMP(held_peak * 2, MAX_AVAILABLE, MAX_AVAILABLE_CEILING); }
 };
 
 Cache &cache() {
@@ -218,6 +271,19 @@ bool snapshot_current(const Entry &p_entry) {
 		}
 	}
 	return true;
+}
+
+// What a shaped paragraph holds in the text server, about: a fixed part (the HarfBuzz buffer it keeps, the bidi and break data, the glyph
+// vectors: measured at 2.9 KB for a counter of a few digits) and a part per character (a buffer entry, a glyph, its break and bidi data).
+// The cache keeps paragraphs nobody holds by the sum of this, not by their number: a page of long paragraphs would otherwise keep
+// thousands of them at tens of KB each.
+int32_t entry_cost(const RID &p_paragraph) {
+	int32_t chars = 0;
+	if (TextServer *ts = text_server()) {
+		const Vector2i range = ts->shaped_text_get_range(p_paragraph);
+		chars = MAX(range.y - range.x, 0);
+	}
+	return 1536 + (int32_t)MIN((int64_t)chars, (int64_t)1 << 20) * 128;
 }
 
 // Frees an entry nobody holds (and forgets it was ever handed out by signature, if it still was).
@@ -294,15 +360,15 @@ RID paragraph_cache_acquire(uint64_t p_signature) {
 		// whoever holds it keeps it until they release it.
 		c.by_signature.remove(sig);
 		if (e->holders == 0) {
-			c.available--;
+			c.take(*e);
 			free_entry(id);
 		}
 		c.stats.misses++;
 		return RID();
 	}
 	if (e->holders == 0) {
-		c.available--;
-		c.held++;
+		c.take(*e);
+		c.held += e->cost;
 		c.held_peak = MAX(c.held_peak, c.held);
 	} else {
 		c.stats.shared_hits++;
@@ -321,6 +387,7 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 	e.rid = p_paragraph;
 	e.signature = p_signature;
 	e.holders = 1;
+	e.cost = entry_cost(p_paragraph);
 	for (const Ref<Font> &f : p_fonts) {
 		if (f.is_null()) {
 			continue;
@@ -342,14 +409,50 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 		const uint64_t old_id = old->value;
 		c.by_signature.remove(old);
 		if (Entry *o = c.by_paragraph.getptr(old_id); o && o->holders == 0) {
-			c.available--;
+			c.take(*o);
 			free_entry(old_id);
 		}
 	}
 	c.by_signature[p_signature] = p_paragraph.get_id();
 	c.by_paragraph[p_paragraph.get_id()] = e;
-	c.held++;
+	c.held += e.cost;
 	c.held_peak = MAX(c.held_peak, c.held);
+}
+
+bool paragraph_cache_is_shared(RID p_paragraph) {
+	return cache().by_paragraph.has(p_paragraph.get_id());
+}
+
+RID paragraph_cache_with_digits(RID p_paragraph, const String &p_text) {
+	Cache &c = cache();
+	const Entry *from = c.by_paragraph.getptr(p_paragraph.get_id());
+	TextServer *ts = text_server();
+	if (!c.enabled || !ts || !from || from->holders <= 0 || !snapshot_current(*from)) {
+		return RID();
+	}
+	const RID made = ts->shaped_text_duplicate_with_digits(p_paragraph, p_text);
+	if (!made.is_valid()) {
+		return RID();
+	}
+	Entry e;
+	e.rid = made;
+	e.holders = 1;
+	e.fonts = from->fonts;
+	e.cost = entry_cost(made);
+	c.by_paragraph[made.get_id()] = e; // (in no signature's name: it is freed when its last holder lets go)
+	c.held += e.cost;
+	c.held_peak = MAX(c.held_peak, c.held);
+	c.stats.digit_copies++;
+	return made;
+}
+
+bool paragraph_cache_hold(RID p_paragraph) {
+	Entry *e = cache().by_paragraph.getptr(p_paragraph.get_id());
+	if (!e || e->holders <= 0) {
+		return false;
+	}
+	e->holders++;
+	return true;
 }
 
 void paragraph_cache_release(RID p_paragraph) {
@@ -368,16 +471,20 @@ void paragraph_cache_release(RID p_paragraph) {
 	if (--e.holders > 0) {
 		return;
 	}
-	c.held--;
+	c.held -= e.cost;
 	const uint64_t id = p_paragraph.get_id();
 	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(e.signature);
 	if (!sig || sig->value != id) {
 		free_entry(id); // no longer handed out (a newer one replaced it, or a font changed)
 		return;
 	}
-	c.available++;
-	if (c.available > c.max_available()) {
-		paragraph_cache_clear();
+	c.let_go(e);
+	for (int32_t i = 0; i < Cache::MAX_FREED_AT_ONCE && c.available > c.max_available(); i++) {
+		Entry &old = *c.oldest;
+		const int64_t cost = old.cost;
+		c.take(old);
+		free_entry(old.rid.get_id());
+		c.held_peak = MAX(c.held, c.held_peak - cost);
 	}
 }
 
@@ -393,6 +500,8 @@ void paragraph_cache_clear() {
 		free_entry(id);
 	}
 	c.available = 0;
+	c.oldest = nullptr;
+	c.newest = nullptr;
 	c.held_peak = c.held;
 }
 

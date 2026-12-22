@@ -92,6 +92,10 @@ struct TextFragment {
 	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
 	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
 	float unclipped_width = 0.0f;
+	// The fragment is all of the text of a formatting context that is one simple line (recorded at the end of FlowCtx::layout_inline()): the min-content and
+	// max-content widths of that line. Negative for every other fragment. What FlowCtx::patch_text() compares a new text with.
+	float line_min = -1.0f;
+	float line_max = -1.0f;
 };
 
 // One fragment of a non-atomic inline box on one line (for backgrounds/borders of <span>s split across lines).
@@ -213,6 +217,23 @@ struct Box {
 	NodeId node = INVALID_NODE; // INVALID_NODE for anonymous boxes
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	const ComputedStyle *style = nullptr; // Anonymous boxes point at an owned anonymous style (LayoutTree::anonymous_styles)
+	// The links and what a hit test asks of every child it passes over stay up here, in the first 64 bytes: a box is some 1 KB, and a walk over
+	// siblings that reads further into it misses the cache once more for each of them.
+	BoxId parent = INVALID_BOX;
+	BoxId first_child = INVALID_BOX;
+	BoxId last_child = INVALID_BOX;
+	BoxId next_sibling = INVALID_BOX;
+	bool position_hidden = false; // position-visibility hid it: not painted, not hit (anchor_layout.cpp)
+	bool top_layer = false; // The box of an element in the top layer, or its ::backdrop box: painted and hit above everything else, in LayoutTree::top_layer order
+	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
+	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
+	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
+	// Both inks are kept relative to border_rect.position, so that a box that only moved (a cached subtree a grid track pushed along)
+	// still holds them: compute_overflow() leaves such a subtree alone (task 413). hit_rect() and ink_rect() give them in view space.
+	bool hit_ink_valid = false;
+	bool scroll_below = false; // this box or one below it is a scroll container (compute_overflow() lists them, so it walks such a subtree)
+	Rect2 hit_ink;
+	Vector2 ink_size; // the size of the border box when both inks were settled: a parent that stretched a kept box since has made them stale
 	// Writing modes (layout/layout_frame.h). `frame` is the box's own flow (FlowFrame of its writing-mode); while the tree is being laid
 	// out, `style` is the physical style seen from `view_frame`, the frame of the layout that places the box (its parent's, or its
 	// containing block's for an absolutely positioned box), and `pstyle` the physical one. Outside a layout, and in a tree with no
@@ -232,6 +253,23 @@ struct Box {
 	bool cross_valid = false;
 	float ruby_top = 0.0f; // a ruby column: how far its annotation reaches beyond the base block, towards the top of its frame (block start) and the bottom
 	float ruby_bottom = 0.0f;
+	// A ruby column's annotation level (Blink puts the annotations of a line at one level, by the tallest em box of the bases and the deepest of the
+	// annotations on it: layout_ruby_level()). The em reach of the base towards the annotation and of the annotation towards the base, how far the
+	// annotation reaches away from the base, where the base's and annotation's baselines are in their blocks, the base block's height, and where the
+	// two blocks are now (they move when the line gives the column another level). ruby_top and ruby_bottom are the column's own level's.
+	float ruby_em_base = 0.0f;
+	float ruby_em_ann = 0.0f;
+	float ruby_ann_reach = 0.0f;
+	float ruby_base_up = 0.0f; // the base's em extent towards the top and the bottom of the frame, and how far the annotation's far edge is from the base's
+	float ruby_base_down = 0.0f; // baseline at the line's level (the line's spare space and the annotation's overflow, task 394)
+	float ruby_ann_ext = 0.0f;
+	float ruby_base_bl = 0.0f;
+	float ruby_base_h = 0.0f;
+	float ruby_ann_bl = 0.0f;
+	float ruby_cur_base_y = 0.0f;
+	float ruby_cur_ann_y = 0.0f;
+	bool ruby_before = true;
+	bool ruby_two = false; // both a base and an annotation: the column has a level
 	float ruby_base_w = 0.0f; // a ruby column: the natural widths of its base and its annotation, along the line (ruby-overhang reads them)
 	float ruby_ann_w = 0.0f;
 	float ruby_ann_size = 0.0f; // and the annotation's font size
@@ -240,14 +278,8 @@ struct Box {
 	float cached_cross_min = -1.0f; // Intrinsic sizes seen from the parent's frame, for a box whose frame differs from it
 	float cached_cross_max = -1.0f;
 
-	BoxId parent = INVALID_BOX;
-	BoxId first_child = INVALID_BOX;
-	BoxId last_child = INVALID_BOX;
-	BoxId next_sibling = INVALID_BOX;
 	BoxId containing_block = INVALID_BOX; // for absolute/fixed: the box whose padding box is the CB
-	bool position_hidden = false; // position-visibility hid it: not painted, not hit (anchor_layout.cpp)
 	bool content_image = false; // A replaced box made by `content: <image>` on an element or a pseudo-element: it paints the image its style's single_content_image() names
-	bool top_layer = false; // The box of an element in the top layer, or its ::backdrop box: painted and hit above everything else, in LayoutTree::top_layer order
 
 	// Results. Position of the border box in view space; size of the border box.
 	Rect2 border_rect;
@@ -273,15 +305,12 @@ struct Box {
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;
 	Vector2 rel_shift; // how far position: relative moved the box from where the flow put it (positioned_layout.cpp): the scrollable overflow counts it where it was
-	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
-	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
-	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
-	Rect2 hit_ink;
-	bool hit_ink_valid = false;
 	// The ink of this box and of what is inside it, as compute_overflow() last settled it (what the box adds to its parent's scrollable
 	// overflow, before the parent applies the box's transform): kept so a layout of a region can recompute the boxes above it from their
 	// children's, and stop where one's did not change.
 	Rect2 overflow_ink;
+	_FORCE_INLINE_ Rect2 ink_rect() const { return Rect2(overflow_ink.position + border_rect.position, overflow_ink.size); }
+	_FORCE_INLINE_ Rect2 hit_rect() const { return Rect2(hit_ink.position + border_rect.position, hit_ink.size); }
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
@@ -354,6 +383,13 @@ struct Box {
 	// starts a box at, which is the box's far edge on an axis (2) when the lines or the blocks start from the right or the bottom.
 	uint8_t static_corner_x = 0;
 	uint8_t static_corner_y = 0;
+	// Where the flow left an absolutely positioned box (its static position) and where the padding box of its containing block was, as
+	// the last layout_one_positioned() read them: border_rect.position holds the final place after that, so a layout of the box alone
+	// (LayoutEngine::layout_incremental()) puts it back from here, moved with its containing block. Unset until the box has been laid out
+	// as a positioned box.
+	bool has_abspos_static = false;
+	Vector2 abspos_static;
+	Vector2 abspos_static_cb;
 	// A grid container that is the containing block of a grid-placed out-of-flow child: the grid area (view space, the
 	// padding box the child is positioned in) replaces the container's own padding box as that child's containing block.
 	bool has_abspos_cb = false;
@@ -430,7 +466,11 @@ struct CollapsedGrid {
 // What layout passes since the last clear() changed (task 397): read by the retained display list so a frame rebuilds
 // only the chunks of boxes that moved, resized, or were rebuilt, rather than the whole page.
 struct LayoutDamage {
-	static constexpr uint32_t MAX_BOXES = 256;
+	// How many boxes may be marked before the whole tree counts as damaged. It starts here, and an incremental layout of a large tree
+	// raises it with the size of the tree (LayoutEngine::layout_incremental()): a grid whose column grew moves every cell to its right,
+	// each of them is marked, and rebuilding everything for a part of the tree costs more than rebuilding the part (task 413).
+	static constexpr uint32_t MIN_LIMIT = 256;
+	uint32_t limit = MIN_LIMIT;
 	bool full = true; // Whole tree must be rebuilt (initial layout, clear(), full layout, vertical flows, or damage cap exceeded).
 	bool structural = false; // Boxes were added, removed, or replaced under an owner.
 	bool positioned_changed = false; // An out-of-flow box was added, removed, or re-placed against an outside containing block.
@@ -438,48 +478,78 @@ struct LayoutDamage {
 	LocalVector<BoxId> subtree_boxes; // Boxes whose entire subtree may have changed or moved.
 	LocalVector<BoxId> self_boxes; // Boxes whose own geometry, edges, scroll size, or child list changed (unchanged cached children kept).
 
+	// What is in the two lists, by box (1 subtree, 2 self), so that marking a box twice is answered at once, not by a walk of the lists:
+	// thousands of boxes are marked when a grid track changes.
+	LocalVector<uint8_t> marks;
+
 	void clear() {
 		full = false;
 		structural = false;
 		positioned_changed = false;
 		document_scroll_changed = false;
-		subtree_boxes.clear();
-		self_boxes.clear();
+		limit = MIN_LIMIT;
+		_forget();
 	}
 	void mark_full() {
 		full = true;
 		structural = true;
-		subtree_boxes.clear();
-		self_boxes.clear();
+		_forget();
 	}
 	void mark_subtree(BoxId p_box) {
 		if (full || p_box == INVALID_BOX) {
 			return;
 		}
-		if (subtree_boxes.has(p_box)) {
+		if (_marked(p_box, 1)) {
 			return;
 		}
-		if (subtree_boxes.size() + self_boxes.size() >= MAX_BOXES) {
+		if (subtree_boxes.size() + self_boxes.size() >= limit) {
 			mark_full();
 			return;
 		}
+		_mark(p_box, 1);
 		subtree_boxes.push_back(p_box);
 	}
 	void mark_self(BoxId p_box) {
 		if (full || p_box == INVALID_BOX) {
 			return;
 		}
-		if (subtree_boxes.has(p_box) || self_boxes.has(p_box)) {
+		if (_marked(p_box, 3)) {
 			return;
 		}
-		if (subtree_boxes.size() + self_boxes.size() >= MAX_BOXES) {
+		if (subtree_boxes.size() + self_boxes.size() >= limit) {
 			mark_full();
 			return;
 		}
+		_mark(p_box, 2);
 		self_boxes.push_back(p_box);
 	}
 	bool is_empty() const {
 		return !full && !structural && !positioned_changed && !document_scroll_changed && subtree_boxes.is_empty() && self_boxes.is_empty();
+	}
+
+private:
+	bool _marked(BoxId p_box, uint8_t p_mask) const {
+		return p_box < marks.size() && (marks[p_box] & p_mask) != 0;
+	}
+	void _mark(BoxId p_box, uint8_t p_bit) {
+		if (p_box >= marks.size()) {
+			const uint32_t old = marks.size();
+			marks.resize(MAX((uint32_t)p_box + 1, old * 2));
+			for (uint32_t i = old; i < marks.size(); i++) {
+				marks[i] = 0;
+			}
+		}
+		marks[p_box] |= p_bit;
+	}
+	void _forget() {
+		for (BoxId b : subtree_boxes) {
+			marks[b] = 0;
+		}
+		for (BoxId b : self_boxes) {
+			marks[b] = 0;
+		}
+		subtree_boxes.clear();
+		self_boxes.clear();
 	}
 };
 
@@ -512,6 +582,7 @@ public:
 		BoxId backdrop = INVALID_BOX;
 	};
 	LocalVector<TopLayerEntry> top_layer;
+	LocalVector<NodeId> top_layer_nodes; // the DOM's list it was built from
 	// Anchor positioning (anchor_layout.cpp): the absolutely positioned boxes that name an anchor wait here, in the order layout met
 	// them, until everything else is placed; then each is laid out against its anchor (and the ones its own layout meets after it).
 	LocalVector<BoxId> anchored;
@@ -590,6 +661,7 @@ public:
 	// A confined region layout settles the scrollable overflow of the regions and the boxes above them only (FlowCtx::finish_regions());
 	// false: the whole page every time (tests: what the regions must give the same answers as).
 	bool regional_overflow = true;
+	uint8_t overflow_frame = 0; // the frame and the viewport the document's overflow was last settled in (FlowCtx::settle_document_overflow())
 	// Boxes changed, moved, resized, or rebuilt since the last display list consumed this damage list.
 	LayoutDamage damage;
 
@@ -601,14 +673,25 @@ public:
 	HashMap<uint64_t, const ComputedStyle *> frame_views;
 	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.
 	bool retained = false;
-	const ComputedStyle *retained_styles = nullptr; // StyleResult::styles.ptr() at the time
+	uint64_t retained_epoch = 0; // StylePool::epoch() at the time: the boxes' style pointers are good while it is the same
+	// Which of StyleResult::moves this tree has re-pointed its boxes for (absolute numbers), and the pool epoch they were counted in.
+	uint64_t style_move_cursor = 0;
+	uint64_t style_sync_epoch = 0;
 	Vector2 retained_viewport;
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
 	uint32_t region_layouts = 0; // Statistics: confined regions laid out alone by incremental layouts (the page around them kept). Not reset by clear().
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
+	uint32_t text_patches = 0; // Statistics: texts swapped in their line without a layout (FlowCtx::patch_text()). Not reset by clear().
+	uint32_t width_patches = 0; // Statistics: boxes a script gave another width with nothing laid out (patch_width()). Not reset by clear().
+	uint32_t transform_patches = 0; // boxes that got or lost a transform with nothing below them placed by it: no layout
+	uint32_t positioned_regions = 0; // absolutely positioned boxes laid out alone
+	uint32_t reused_boxes = 0; // boxes rebuilt by partial layouts that kept the ids of the boxes they replaced
+	uint32_t renewed_boxes = 0; // boxes of empty elements made new where they were, not taken out and built (FlowCtx::renew_empty_child())
 	uint32_t child_rebuilds = 0; // Statistics: owners whose changed children were rebuilt alone / all of whose children were rebuilt. Not reset by clear().
 	uint32_t owner_rebuilds = 0;
+	uint32_t overflow_boxes = 0; // Statistics: boxes whose overflow the last layout worked out (a subtree the cache kept is not walked again, so this is far below the box count)
+	uint32_t blocks_laid_out = 0; // Statistics: boxes whose own layout ran (block, flex, grid and replaced boxes the cache did not answer for). Not reset by clear().
 	uint32_t child_kind_counts[3] = { 0, 0, 0 }; // ... of which children replaced, removed (display: none) and inserted (shown)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
 	// subtree cannot know: a document that sets counters itself, or numbers a list item outside a list, lays out in full.
@@ -616,6 +699,10 @@ public:
 	bool counters_exotic = false;
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
+	// Re-points the boxes of the elements whose style moved to another slot since the last call (StyleResult::moves): a box holds its
+	// style's address, and an element that left a slot it shared does not keep it. Cheap when nothing moved. A tree that missed moves
+	// (the log was dropped) cannot say what changed: it is made to lay out in full.
+	void sync_styles(const Dom &p_dom, const struct StyleResult &p_styles);
 	void clear(); // frees shaped text RIDs and anonymous styles
 	~LayoutTree() { clear(); }
 
@@ -680,6 +767,11 @@ public:
 	EdgeSizes scrollbar_edges(const Box &p_box);
 	EdgeSizes document_scrollbar_edges(const Dom &p_dom);
 	bool settle_scrollbars(LayoutTree &r_tree);
+	// The elements whose transform changed (Dom::get_moved_nodes()) reach somewhere else now: the scrollable overflow of the boxes above
+	// each is settled again, up to the first that stays as it was. Nothing is laid out. r_scrolls takes the boxes whose scroll range is
+	// another one now. True when an automatic scrollbar has to come or go for it, which takes a layout from scratch. Takes the sticky
+	// offsets off: apply_sticky_offsets() has to follow, as it does after a layout.
+	bool refresh_moved_overflow(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree, LocalVector<BoxId> &r_scrolls);
 	// Anchored boxes follow the scroll of the containers their anchors are in: once the scroll offsets are known (or have changed),
 	// lays them out again against where the anchors are drawn (anchor_layout.cpp).
 	void reposition_anchored(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
@@ -782,6 +874,10 @@ public:
 	// font-display's block period (view/html_font_display.cpp): while a family is blocked, text whose first family it is is laid out with
 	// the fallback font and not drawn. Counted, so two views waiting for one family release it one by one.
 	static void block_family(const String &p_family, bool p_blocked);
+	// The families are every view's, so a view that waits for one hides its text in all of them. Each view that was drawn meanwhile draws
+	// that text again when the serial moves: the families released since the serial it saw last.
+	static uint32_t get_release_serial();
+	static void get_families_released_since(uint32_t p_serial, Vector<String> &r_families);
 	static bool is_first_family_blocked(const ComputedStyle &p_style);
 	// Splits p_text where the face that draws it changes, for a style whose families have unicode-range faces: runs of [start, end)
 	// with the font chain of each. False (and r_runs untouched) when none does, which is every page without unicode-range: the
@@ -797,6 +893,9 @@ public:
 	static uint64_t unicode_range_key(const ComputedStyle &p_style);
 	// The chain that draws p_char: resolve() with the faces whose unicode-range lacks it left out.
 	static Ref<Font> resolve_for_char(const ComputedStyle &p_style, char32_t p_char);
+	// Whether a font of a chain is one of the page's own @font-face files (its name and style name are a registered face's): what DevTools
+	// calls a custom font. Looked up on request only.
+	static bool is_face_font(RID p_font_rid);
 	// Parses a unicode-range descriptor (`U+26`, `U+0-7F`, `U+4??`, comma separated) into code point pairs. False when invalid.
 	static bool parse_unicode_range(const String &p_text, Vector<Vector2i> &r_ranges);
 	static Ref<Font> resolve(const ComputedStyle &p_style);

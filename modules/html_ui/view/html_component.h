@@ -130,8 +130,8 @@ class ViewComponents {
 	void _forget_subtree(Dom &p_dom, NodeId p_root);
 	void _destroy_template(HtmlView &p_view, Template &r_template);
 	bool _is_attached(const HtmlView &p_view, NodeId p_node) const;
-	Ref<RefCounted> _instantiate_script(const Ref<Script> &p_script, const String &p_tag);
-	void _call(Object *p_object, const StringName &p_method, const Variant *p_args, int p_argc);
+	Ref<RefCounted> _instantiate_script(HtmlView &p_view, const Ref<Script> &p_script, const String &p_tag);
+	void _call(HtmlView &p_view, Object *p_object, const StringName &p_method, const Variant *p_args, int p_argc);
 
 public:
 	// Expands every unexpanded component host in the subtree of p_root (which must be attached to the document), nested

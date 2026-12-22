@@ -86,12 +86,15 @@ public:
 		RID diffuse;
 		RID normal;
 		RID specular;
+		RID emission;
 		RID sampler;
 		Size2i size;
 		Color specular_color;
+		float emission_energy = 1.0; // Canvas emission map multiplier (board task 542).
 
 		bool use_normal = false;
 		bool use_specular = false;
+		bool use_emission = false;
 
 		_FORCE_INLINE_ bool is_valid() const { return diffuse.is_valid(); }
 		_FORCE_INLINE_ bool is_null() const { return diffuse.is_null(); }
@@ -117,6 +120,7 @@ private:
 		RID diffuse;
 		RID normal;
 		RID specular;
+		RID emission;
 	};
 
 	class CanvasTexture {
@@ -124,8 +128,10 @@ private:
 		RID diffuse;
 		RID normal_map;
 		RID specular;
+		RID emission_map;
 		Color specular_color = Color(1, 1, 1, 1);
 		float shininess = 1.0;
+		float emission_energy = 1.0;
 
 		RSE::CanvasItemTextureFilter texture_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT;
 		RSE::CanvasItemTextureRepeat texture_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_DEFAULT;
@@ -137,6 +143,7 @@ private:
 		Size2i size_cache = Size2i(1, 1);
 		bool use_normal_cache = false;
 		bool use_specular_cache = false;
+		bool use_emission_cache = false;
 
 		void clear_cache();
 		~CanvasTexture();
@@ -587,6 +594,7 @@ public:
 
 	virtual void canvas_texture_set_channel(RID p_canvas_texture, RSE::CanvasTextureChannel p_channel, RID p_texture) override;
 	virtual void canvas_texture_set_shading_parameters(RID p_canvas_texture, const Color &p_base_color, float p_shininess) override;
+	virtual void canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy) override;
 
 	virtual void canvas_texture_set_texture_filter(RID p_item, RSE::CanvasItemTextureFilter p_filter) override;
 	virtual void canvas_texture_set_texture_repeat(RID p_item, RSE::CanvasItemTextureRepeat p_repeat) override;
@@ -611,6 +619,7 @@ public:
 	virtual RID texture_create_from_native_handle(RSE::TextureType p_type, Image::Format p_format, uint64_t p_native_handle, int p_width, int p_height, int p_depth, int p_layers = 1, RSE::TextureLayeredType p_layered_type = RSE::TEXTURE_LAYERED_2D_ARRAY) override;
 
 	virtual void texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer = 0) override;
+	virtual void texture_2d_update_rows(RID p_texture, const Vector<uint8_t> &p_data, const Vector<Vector2i> &p_spans) override;
 	virtual void texture_3d_update(RID p_texture, const Vector<Ref<Image>> &p_data) override;
 	virtual void texture_external_update(RID p_texture, int p_width, int p_height, uint64_t p_external_buffer) override;
 	virtual void texture_proxy_update(RID p_proxy, RID p_base) override;

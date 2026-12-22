@@ -29,7 +29,7 @@ The pieces:
 - `shot.gd` and `project.godot`: a `SceneTree` script and its own project. One `HtmlView` per fixture (`load_html_string(text, path)`,
   so `url(../art/x.png)` resolves against `res://fixtures`), saves the window's picture.
 - `compare.py`: a pixel is off when a channel differs by more than `channel`; a fixture passes when the share of off pixels is at
-  most `off` and the mean absolute difference at most `mean` (`tolerances.json`; `default` for a fixture without an entry).
+  most `off` and the mean absolute difference at most `mean` (`tolerances/<fixture>.json`; `tolerances.json` has the `default` and the `*` prefixes).
 - `run.sh`: ties them together, with silent audio and a hidden display.
 
 ## What the numbers mean (2026-12-12, Chrome 159, RTX 4080 SUPER)
@@ -45,10 +45,12 @@ The pieces:
 | `bi_inline` | about 0.7% (max channel 83) | border-image on a box cut over lines: slice (the strip clipped to each fragment) and clone, with and without `fill`; what is left is the inline-blocks' edges, a pixel off vertically |
 | `bi_table_collapse` | 0.13% | collapsed borders ignore a border image (Chrome draws the collapsed border), a separated table draws it |
 
+`filter_shift` has text too (the counts over its icons, Inter Bold from `fonts/` through an `@font-face`, never a generic `sans-serif`: Chrome maps that to Arimo through fontconfig and HtmlView draws its own default, and the two "1"s differ in shape, 1.12% off against a 1% limit until the font was named). Its tolerance has a `blur` of 0.8 px, the harness's way for glyph edges (Skia and FreeType agree on where a glyph is, not on its edge), and measures 0.57%; a group drawn 2 px off in one row of icons fails it at 3.7%.
+
 `button_text_centred` is the one fixture with text (Inter from `fonts/`, the same file in both): buttons with the padding a sheet uses to centre a button's text optically, so a text that sits a pixel off in HtmlView against Chrome is off pixels. Its tolerance is tight (0.92% measured, 1.05% allowed): moving the text of half the buttons by 2 px in Chrome's picture alone gives 1.19% and fails it. `../theme_stylesheet/button_centre.sh` measures the same thing in numbers, native Buttons included.
 
 Add a fixture: copy a small one in `fixtures/`, keep it text-free, `run.sh <name>`, look at `results/diff/<name>.png`, give it an
-entry in `tolerances.json` when it is a smooth one, and commit the fixture. Prove it can fail once (change what the Godot side draws,
+entry in `tolerances/<fixture>.json` when it is a smooth one, and commit the fixture. Prove it can fail once (change what the Godot side draws,
 see FAIL, change it back): the exact fixtures failed at 14% and 9.6% off when the slice was 15 instead of 16 and when
 `pixelated` was removed.
 

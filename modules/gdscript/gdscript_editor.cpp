@@ -266,7 +266,12 @@ bool GDScriptLanguage::supports_documentation() const {
 
 #ifdef TOOLS_ENABLED
 int32_t GDScriptEditorLanguage::find_function(const String &p_function, const String &p_code) const {
+	return find_function_for_path(p_function, p_code, "res://script.gd");
+}
+
+int32_t GDScriptEditorLanguage::find_function_for_path(const String &p_function, const String &p_code, const String &p_path) const {
 	GDScriptTokenizerText tokenizer;
+	tokenizer.set_brace_mode(GDScriptTokenizer::is_braced_path(p_path)); // GDB: braces become INDENT and DEDENT.
 	tokenizer.set_source_code(p_code);
 	int indent = 0;
 	GDScriptTokenizer::Token current = tokenizer.scan();

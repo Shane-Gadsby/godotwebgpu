@@ -70,7 +70,8 @@ protected:
 		uint64_t specialization;
 	};
 
-private:
+	// Open to ShaderWarmupGLES3, which lists the programs a game compiles and compiles them ahead of it.
+public:
 	//versions
 	CharString general_defines;
 
@@ -92,9 +93,19 @@ private:
 			GLuint vert_id;
 			GLuint frag_id;
 			LocalVector<GLint> uniform_location;
+			// What `version_set_uniform()` last wrote to each uniform of this program (a program keeps its uniform values), so
+			// setting the value it already has costs no GL call. A uniform call is the most expensive per-draw call on WebGL:
+			// the browser re-uploads the program's whole default uniform block when one changes.
+			struct UniformShadow {
+				uint32_t value[4];
+				uint8_t count = 0; // Words held in `value`; 0 when nothing is known.
+			};
+			LocalVector<UniformShadow> uniform_shadow;
 			LocalVector<GLint> texture_uniform_locations;
 			bool build_queued = false;
 			bool ok = false;
+			// Compile and link were issued but their results have not been read yet (`_compile_begin()`).
+			bool pending = false;
 			Specialization() {
 				id = 0;
 				vert_id = 0;
@@ -103,10 +114,31 @@ private:
 		};
 
 		LocalVector<AHashMap<uint64_t, Specialization>> variants;
+
+		// Identity of the code this version was built from (`_version_get_key()`), computed on demand. Only compared
+		// between runs by `ShaderWarmupGLES3`, which lists the shader variants a project uses.
+		String key;
+		bool key_valid = false;
 	};
 
 	void _get_uniform_locations(Version::Specialization &spec, Version *p_version);
 	void _compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
+	// A compile in two halves: `_compile_begin()` hands the sources to the driver and links without reading anything
+	// back, `_compile_finish()` reads the results. Between them a browser can compile in parallel, and a caller can
+	// start many programs before it waits for the first.
+	void _compile_begin(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
+	void _compile_finish(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
+	// True once the driver is done with a begun program, so `_compile_finish()` will not wait (always true without
+	// KHR_parallel_shader_compile).
+	bool _compile_is_complete(const Version::Specialization &spec) const;
+	void _delete_specialization(Version::Specialization &spec);
+	String _version_get_key(Version *p_version);
+	// Set while a run is recorded (`--gl-shader-record`): every program the game binds is listed.
+	static inline bool record_binds = false;
+	void _record_bind(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
+	// A program compiled on the spot because nothing warmed it: counted and timed.
+	uint64_t _miss_begin(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
+	void _miss_end(uint32_t p_variant, uint64_t p_specialization, uint64_t p_begin);
 
 	void _clear_version(Version *p_version);
 	void _initialize_version(Version *p_version);
@@ -192,6 +224,10 @@ protected:
 			_initialize_version(version); //may lack initialization
 		}
 
+		if (record_binds) {
+			_record_bind(version, p_variant, p_specialization);
+		}
+
 		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
 		if (!spec) {
 			if (false) {
@@ -200,8 +236,10 @@ protected:
 				spec = version->variants[p_variant].getptr(specialization_default_mask);
 			} else {
 				// Compile on the spot
+				const uint64_t miss_begin = _miss_begin(version, p_variant, p_specialization);
 				Version::Specialization s;
 				_compile_specialization(s, p_variant, version, p_specialization);
+				_miss_end(p_variant, p_specialization, miss_begin);
 				version->variants[p_variant].insert(p_specialization, s);
 				spec = version->variants[p_variant].getptr(p_specialization);
 				if (shader_cache_dir_valid) {
@@ -211,6 +249,12 @@ protected:
 		} else if (spec->build_queued) {
 			// Still queued, wait
 			spec = version->variants[p_variant].getptr(specialization_default_mask);
+			p_specialization = specialization_default_mask;
+		}
+
+		if (spec && spec->pending) {
+			// Started when the version was initialized, read now that the program is needed.
+			_compile_finish(*spec, p_variant, version, p_specialization);
 		}
 
 		if (!spec || !spec->ok) {
@@ -218,9 +262,52 @@ protected:
 			return false;
 		}
 
-		glUseProgram(spec->id);
+		use_program(spec->id);
 		current_shader = spec;
 		return true;
+	}
+
+	// `glUseProgram()` for every program this class binds. Skips the call when the program is already current.
+	static GLuint current_program;
+
+public:
+	static _FORCE_INLINE_ void use_program(GLuint p_program) {
+		if (current_program != p_program) {
+			current_program = p_program;
+			glUseProgram(p_program);
+		}
+	}
+
+protected:
+	// The uniform's location, and the specialization that holds its shadow value. -1 if there is none.
+	_FORCE_INLINE_ int _version_get_uniform_shadowed(int p_which, RID p_version, int p_variant, uint64_t p_specialization, Version::Specialization *&r_spec) {
+		ERR_FAIL_INDEX_V(p_which, uniform_count, -1);
+		Version *version = version_owner.get_or_null(p_version);
+		ERR_FAIL_NULL_V(version, -1);
+		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
+		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+		ERR_FAIL_NULL_V(spec, -1);
+		if (spec->pending) {
+			_compile_finish(*spec, p_variant, version, p_specialization);
+		}
+		ERR_FAIL_INDEX_V(p_which, int(spec->uniform_location.size()), -1);
+		r_spec = spec;
+		return spec->uniform_location[p_which];
+	}
+
+	// True if the uniform already holds these words (nothing to send). Otherwise remembers them: the caller sends them.
+	// Only when the program is the current one, which is where `glUniform*()` writes.
+	static _FORCE_INLINE_ bool _uniform_unchanged(Version::Specialization *p_spec, int p_which, const uint32_t *p_words, int p_count) {
+		if (p_spec->id != current_program || p_which >= int(p_spec->uniform_shadow.size())) {
+			return false;
+		}
+		Version::Specialization::UniformShadow &shadow = p_spec->uniform_shadow[p_which];
+		if (shadow.count == p_count && memcmp(shadow.value, p_words, p_count * sizeof(uint32_t)) == 0) {
+			return true;
+		}
+		memcpy(shadow.value, p_words, p_count * sizeof(uint32_t));
+		shadow.count = p_count;
+		return false;
 	}
 
 	_FORCE_INLINE_ int _version_get_uniform(int p_which, RID p_version, int p_variant, uint64_t p_specialization) {
@@ -230,6 +317,9 @@ protected:
 		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
 		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
 		ERR_FAIL_NULL_V(spec, -1);
+		if (spec->pending) {
+			_compile_finish(*spec, p_variant, version, p_specialization);
+		}
 		ERR_FAIL_INDEX_V(p_which, int(spec->uniform_location.size()), -1);
 		return spec->uniform_location[p_which];
 	}
@@ -243,6 +333,15 @@ public:
 
 	bool version_is_valid(RID p_version);
 
+	// Hands every variant of a version to the driver now, for a program the game is sure to need. On the web the results are
+	// not read here: each program is read when it is first bound (`_version_bind_shader()`), so the browser compiles them in
+	// parallel while the engine goes on with its start-up. Elsewhere it compiles and reads them all, then binds `p_variant`,
+	// as a plain `version_bind_shader()` does.
+	void version_initialize(RID p_version, int p_variant = 0, uint64_t p_specialization = 0);
+	// Starts the compiles of a version the game will probably use, early, so a browser compiles them while the engine
+	// starts up. Nothing is read, and nothing happens off the web (where a version compiles at its first bind).
+	void version_begin_compile(RID p_version);
+
 	bool version_free(RID p_version);
 
 	static void set_shader_cache_dir(const String &p_dir);
@@ -253,6 +352,7 @@ public:
 	RenderingServerTypes::ShaderNativeSourceCode version_get_native_source_code(RID p_version);
 
 	void initialize(const String &p_general_defines = "", int p_base_texture_index = 0);
+	const String &get_name() const { return name; }
 	virtual ~ShaderGLES3();
 };
 

@@ -44,6 +44,8 @@ if [[ "$IS_WINDOWS" == true ]]; then
     EXE_SUFFIX=".exe"
 else
     CXX="${CXX:-c++}"
+    # shellcheck source=misc/scripts/ccache_env.sh
+    source misc/scripts/ccache_env.sh
     EXE_SUFFIX=""
 fi
 OUTPUT="${OUTPUT:-bin/wgsl_convert_cli$EXE_SUFFIX}"

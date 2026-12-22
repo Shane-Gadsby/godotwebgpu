@@ -32,6 +32,7 @@
 
 #include "project_index.h"
 
+#include "core/io/config_file.h"
 #include "core/templates/hash_map.h"
 #include "core/variant/dictionary.h"
 
@@ -145,6 +146,9 @@ private:
 	void _scan_root(const String &p_root, int &r_count);
 	void _scan_folder(const String &p_folder, Vector<Ref<LangDocument>> &r_documents, int &r_count);
 	void _read_project_config();
+	// The [autoload] section of the project.godot that was read, for the names a page's expressions may use (LangExpression).
+	String _autoload_file_at(const LangDocument &p_doc, int p_offset) const; // The file of the autoload named at an offset, empty if none.
+	void _read_autoloads(const Ref<ConfigFile> &p_project, const String &p_root);
 	Ref<LangDocument> _document_for(const String &p_path);
 	bool _resolve_document(const Dictionary &p_params, String &r_path, Ref<LangDocument> &r_document, LangServerReply &r_error);
 	bool _resolve_position(const Dictionary &p_params, String &r_path, Ref<LangDocument> &r_document, int &r_offset, LangServerReply &r_error);

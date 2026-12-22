@@ -976,6 +976,7 @@ void LottieBuilder::updatePrecomp(LottieComposition* comp, LottieLayer* precomp,
     frameNo = precomp->remap(comp, frameNo, exps);
 
     ARRAY_REVERSE_FOREACH(c, precomp->children) {
+        if ((*c)->type != LottieObject::Layer) continue;  //a precomp that has no asset keeps its own shapes: a malformed file
         auto child = static_cast<LottieLayer*>(*c);
         if (!child->matteSrc) updateLayer(comp, precomp->scene, child, frameNo);
     }
@@ -1034,7 +1035,9 @@ void LottieBuilder::updateURLFont(LottieLayer* layer, float frameNo, LottieText*
     //text load
     //TODO: cache the text instance, don't need to reload every frame.
     auto paint = Text::gen();
-    if (paint->font(doc.name) != Result::Success) {
+    //no font name (a garbled file): the fallback font
+    if (!doc.name) paint->font(nullptr);
+    else if (paint->font(doc.name) != Result::Success) {
         char* src = nullptr;
         if (text->font && text->font->path) {
             src = text->font->b64src;
@@ -1659,6 +1662,7 @@ static void _buildReference(LottieComposition* comp, LottieLayer* layer)
     ARRAY_FOREACH(p, comp->assets) {
         if (layer->rid != (*p)->id) continue;
         if (layer->type == LottieLayer::Precomp) {
+            if ((*p)->type != LottieObject::Composition) break;  //the id names an image or an audio asset
             auto asset = static_cast<LottieRootLayer*>(*p);
             if (_buildComposition(comp, asset)) {
                 layer->children = asset->children;
@@ -1708,6 +1712,7 @@ static void _attachFont(LottieComposition* comp, LottieLayer* parent)
                 auto len = strlen(doc.name);
                 for (uint32_t i = 0; i < comp->fonts.count; ++i) {
                     auto font = comp->fonts[i];
+                    if (!font->name) continue;  //a garbled file
                     auto len2 = strlen(font->name);
                     if (len == len2 && !strcmp(font->name, doc.name)) {
                         text->font = font;

@@ -12,6 +12,7 @@
 		<method name="_get_aabb" qualifiers="virtual const">
 			<return type="AABB" />
 			<description>
+				Should return the [AABB] that contains everything drawn by this node, in local coordinates. Override this method in custom nodes that draw with the [RenderingServer]. See also [method get_aabb].
 			</description>
 		</method>
 		<method name="get_aabb" qualifiers="const">

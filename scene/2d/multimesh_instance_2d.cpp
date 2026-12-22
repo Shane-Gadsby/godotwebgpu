@@ -86,16 +86,16 @@ void MultiMeshInstance2D::_bind_methods() {
 void MultiMeshInstance2D::set_multimesh(const Ref<MultiMesh> &p_multimesh) {
 	// Cleanup previous connection if any.
 	if (multimesh.is_valid()) {
-		multimesh->disconnect_changed(callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		multimesh->disconnect_changed(callable_mp((Node2D *)this, &MultiMeshInstance2D::_layout_content_changed));
 	}
 	multimesh = p_multimesh;
 
 	// Connect to the multimesh so the AABB can update when instance transforms are changed.
 	if (multimesh.is_valid()) {
-		multimesh->connect_changed(callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		multimesh->connect_changed(callable_mp((Node2D *)this, &MultiMeshInstance2D::_layout_content_changed));
 		_refresh_interpolated();
 	}
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Ref<MultiMesh> MultiMeshInstance2D::get_multimesh() const {
@@ -113,6 +113,14 @@ void MultiMeshInstance2D::set_texture(const Ref<Texture2D> &p_texture) {
 
 Ref<Texture2D> MultiMeshInstance2D::get_texture() const {
 	return texture;
+}
+
+Node2D::LayoutContent MultiMeshInstance2D::_get_layout_content(Rect2 &r_rect) const {
+	if (multimesh.is_valid()) {
+		const AABB aabb = multimesh->get_aabb();
+		r_rect = Rect2(aabb.position.x, aabb.position.y, aabb.size.x, aabb.size.y);
+	}
+	return LAYOUT_CONTENT_SCALED;
 }
 
 #ifdef DEBUG_ENABLED

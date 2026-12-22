@@ -53,6 +53,7 @@ class AnimatedSprite2D : public Node2D {
 
 	bool hflip = false;
 	bool vflip = false;
+	bool pointer_pixel_perfect = false;
 
 	void _res_changed();
 
@@ -67,10 +68,15 @@ protected:
 	bool _set(const StringName &p_name, const Variant &p_value);
 #endif // DISABLE_DEPRECATED
 	static void _bind_methods();
+	virtual bool _pointer_has_point_default(const Point2 &p_point) const override;
+	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const override;
+	virtual bool _get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const override;
 	void _notification(int p_what);
 	void _validate_property(PropertyInfo &p_property) const;
 
 public:
+	void set_pointer_pixel_perfect(bool p_enabled);
+	bool is_pointer_pixel_perfect() const;
 #ifdef DEBUG_ENABLED
 	virtual Dictionary _edit_get_state() const override;
 	virtual void _edit_set_state(const Dictionary &p_state) override;

@@ -70,6 +70,7 @@ private:
 	double _time_scale = 1.0;
 	double _game_time_scale = 1.0;
 	double _user_time_scale = 1.0;
+	double _hit_stop_time_scale = 1.0;
 	uint64_t _physics_frames = 0;
 	int max_physics_steps_per_frame = 8;
 	int max_user_physics_steps_per_frame = 8;
@@ -145,6 +146,8 @@ public:
 	void set_time_scale(double p_scale);
 	double get_time_scale() const;
 	void set_user_time_scale(double p_scale);
+	void set_hit_stop_time_scale(double p_scale); // SceneTree.hit_stop(): a factor of its own, so that time_scale stays the game's
+	double get_hit_stop_time_scale() const { return _hit_stop_time_scale; }
 	double get_effective_time_scale() const;
 	double get_unfrozen_time_scale() const;
 

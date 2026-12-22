@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="ScriptExtension" inherits="Script" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
+		Provides virtual methods that can be overridden to create custom [Script] implementations.
 	</brief_description>
 	<description>
+		This class extends [Script] by providing virtual methods that can be overridden. Together with a [ScriptLanguageExtension], it adds a scripting language to the engine: each script file of the language is loaded as one resource of this class.
+		Intended for use with GDExtension to create custom implementations of [Script].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -10,79 +13,94 @@
 		<method name="_can_instantiate" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Overridable version of [method Script.can_instantiate].
 			</description>
 		</method>
 		<method name="_editor_can_reload_from_file" qualifiers="virtual required">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if the editor may reload this script from its file when the file is changed outside of the editor. Scripts usually return [code]false[/code], as the script editor takes care of reloading them.
 			</description>
 		</method>
 		<method name="_get_base_script" qualifiers="virtual required const">
 			<return type="Script" />
 			<description>
+				Overridable version of [method Script.get_base_script].
 			</description>
 		</method>
 		<method name="_get_class_icon_path" qualifiers="virtual const">
 			<return type="String" />
 			<description>
+				Should return the path to the icon of the script's class, or an empty string if it does not define one. Only used in the editor.
 			</description>
 		</method>
 		<method name="_get_constants" qualifiers="virtual required const">
 			<return type="Dictionary" />
 			<description>
+				Should return the constants defined in the script, as a [Dictionary] in which each key is the name of a constant and each value is its value. Used by [method Script.get_script_constant_map].
 			</description>
 		</method>
 		<method name="_get_doc_class_name" qualifiers="virtual required const">
 			<return type="StringName" />
 			<description>
+				Should return the name under which the script's class appears in the documentation. Only used in the editor.
 			</description>
 		</method>
 		<method name="_get_documentation" qualifiers="virtual required const">
 			<return type="Dictionary[]" />
 			<description>
+				Should return the documentation of the classes defined in the script, as an array with one [Dictionary] per class. Only used in the editor, and only if [method ScriptLanguageExtension._supports_documentation] returns [code]true[/code].
 			</description>
 		</method>
 		<method name="_get_global_name" qualifiers="virtual required const">
 			<return type="StringName" />
 			<description>
+				Overridable version of [method Script.get_global_name].
 			</description>
 		</method>
 		<method name="_get_instance_base_type" qualifiers="virtual required const">
 			<return type="StringName" />
 			<description>
+				Overridable version of [method Script.get_instance_base_type].
 			</description>
 		</method>
 		<method name="_get_language" qualifiers="virtual required const">
 			<return type="ScriptLanguage" />
 			<description>
+				Should return the [ScriptLanguage] that this script is written in. This is usually the instance of your [ScriptLanguageExtension] that was registered with [method Engine.register_script_language].
 			</description>
 		</method>
 		<method name="_get_member_line" qualifiers="virtual required const">
 			<return type="int" />
 			<param index="0" name="member" type="StringName" />
 			<description>
+				Should return the line of the source code in which the given [param member] is defined, or [code]-1[/code] if it is not found.
 			</description>
 		</method>
 		<method name="_get_members" qualifiers="virtual required const">
 			<return type="StringName[]" />
 			<description>
+				Should return the names of all member variables defined in the script.
 			</description>
 		</method>
 		<method name="_get_method_info" qualifiers="virtual required const">
 			<return type="Dictionary" />
 			<param index="0" name="method" type="StringName" />
 			<description>
+				Should return information about the given [param method], as a [Dictionary] in the format used by [method Object.get_method_list], or an empty dictionary if the script does not have the method.
 			</description>
 		</method>
 		<method name="_get_property_default_value" qualifiers="virtual required const">
 			<return type="Variant" />
 			<param index="0" name="property" type="StringName" />
 			<description>
+				Should return the default value of the given [param property]. Only called if [method _has_property_default_value] returns [code]true[/code] for the same property. See also [method Script.get_property_default_value].
 			</description>
 		</method>
 		<method name="_get_rpc_config" qualifiers="virtual required const">
 			<return type="Variant" />
 			<description>
+				Overridable version of [method Script.get_rpc_config].
 			</description>
 		</method>
 		<method name="_get_script_method_argument_count" qualifiers="virtual const">
@@ -95,62 +113,73 @@
 		<method name="_get_script_method_list" qualifiers="virtual required const">
 			<return type="Dictionary[]" />
 			<description>
+				Overridable version of [method Script.get_script_method_list].
 			</description>
 		</method>
 		<method name="_get_script_property_list" qualifiers="virtual required const">
 			<return type="Dictionary[]" />
 			<description>
+				Overridable version of [method Script.get_script_property_list].
 			</description>
 		</method>
 		<method name="_get_script_signal_list" qualifiers="virtual required const">
 			<return type="Dictionary[]" />
 			<description>
+				Overridable version of [method Script.get_script_signal_list].
 			</description>
 		</method>
 		<method name="_get_source_code" qualifiers="virtual required const">
 			<return type="String" />
 			<description>
+				Should return the source code of the script. See also [member Script.source_code].
 			</description>
 		</method>
 		<method name="_has_method" qualifiers="virtual required const">
 			<return type="bool" />
 			<param index="0" name="method" type="StringName" />
 			<description>
+				Should return [code]true[/code] if the script, or a script it inherits from, defines the given [param method].
 			</description>
 		</method>
 		<method name="_has_property_default_value" qualifiers="virtual required const">
 			<return type="bool" />
 			<param index="0" name="property" type="StringName" />
 			<description>
+				Should return [code]true[/code] if the script knows the default value of the given [param property]. If so, [method _get_property_default_value] is called to get it.
 			</description>
 		</method>
 		<method name="_has_script_signal" qualifiers="virtual required const">
 			<return type="bool" />
 			<param index="0" name="signal" type="StringName" />
 			<description>
+				Overridable version of [method Script.has_script_signal].
 			</description>
 		</method>
 		<method name="_has_source_code" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Overridable version of [method Script.has_source_code].
 			</description>
 		</method>
 		<method name="_has_static_method" qualifiers="virtual required const">
 			<return type="bool" />
 			<param index="0" name="method" type="StringName" />
 			<description>
+				Should return [code]true[/code] if the script, or a script it inherits from, defines the given static [param method].
 			</description>
 		</method>
 		<method name="_inherits_script" qualifiers="virtual required const">
 			<return type="bool" />
 			<param index="0" name="script" type="Script" />
 			<description>
+				Should return [code]true[/code] if this script is the same as the given [param script] or inherits from it. Used when checking the types of typed arrays and dictionaries, among others.
 			</description>
 		</method>
 		<method name="_instance_create" qualifiers="virtual required const">
 			<return type="void*" />
 			<param index="0" name="for_object" type="Object" />
 			<description>
+				Should create an instance of the script for [param for_object], and return a pointer to it. The pointer must be a script instance created with the [code]script_instance_create[/code] functions of the GDExtension interface.
 			</description>
 		</method>
 		<method name="_instance_has" qualifiers="virtual const" deprecated="This method is not called by the engine.">
@@ -168,45 +197,53 @@
 		<method name="_is_placeholder_fallback_enabled" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if the script could not be compiled, and its placeholder instances should keep the properties they already have instead of taking them from the script. This way, the values stored in a scene are not lost while a script has an error.
 			</description>
 		</method>
 		<method name="_is_tool" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Overridable version of [method Script.is_tool].
 			</description>
 		</method>
 		<method name="_is_valid" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if the script was compiled without errors and can be used.
 			</description>
 		</method>
 		<method name="_placeholder_erased" qualifiers="virtual">
 			<return type="void" />
 			<param index="0" name="placeholder" type="void*" />
 			<description>
+				Called when the given [param placeholder] instance, created by [method _placeholder_instance_create], is freed. The script should no longer use it.
 			</description>
 		</method>
 		<method name="_placeholder_instance_create" qualifiers="virtual required const">
 			<return type="void*" />
 			<param index="0" name="for_object" type="Object" />
 			<description>
+				Should create a placeholder instance of the script for [param for_object], and return a pointer to it. Placeholders are used in the editor for scripts that are not tool scripts: they store the values of the exported properties without running any code.
 			</description>
 		</method>
 		<method name="_reload" qualifiers="virtual required">
 			<return type="int" enum="Error" />
 			<param index="0" name="keep_state" type="bool" />
 			<description>
+				Overridable version of [method Script.reload]. If [param keep_state] is [code]true[/code], the instances of the script should keep their state.
 			</description>
 		</method>
 		<method name="_set_source_code" qualifiers="virtual required">
 			<return type="void" />
 			<param index="0" name="code" type="String" />
 			<description>
+				Should replace the source code of the script with [param code], without compiling it. The script is compiled when [method _reload] is called. See also [member Script.source_code].
 			</description>
 		</method>
 		<method name="_update_exports" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called in the editor when the exported properties of the script may have changed. The script should update the properties of its placeholder instances.
 			</description>
 		</method>
 	</methods>

@@ -2553,6 +2553,15 @@ void GDScriptLanguage::reload_scripts(const Array &p_scripts) {
 			continue;
 		}
 
+		if (!scr->get_binary_tokens_source().is_empty()) {
+			// Exported as tokens: there is no source to read again, and the editor's newer version cannot reach this game.
+			if (!warned_reload_without_source) {
+				warned_reload_without_source = true;
+				print_line("GDScript: Scripts changed in the editor are not reloaded, because this game was exported without their source. To reload scripts while it runs, export with the script export mode set to \"Text\", or run the project from the editor.");
+			}
+			continue;
+		}
+
 		to_reload.insert(scr, HashMap<ObjectID, List<Pair<StringName, Variant>>>());
 	}
 

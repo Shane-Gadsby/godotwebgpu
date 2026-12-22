@@ -310,7 +310,10 @@
 		<constant name="RENDER_STREAMING_TEXTURE_MEM_USED" value="59" enum="Monitor">
 			The amount of memory used by texture streaming (in bytes). This represents the current VRAM usage of streamed textures at their currently loaded mipmap levels.
 		</constant>
-		<constant name="MONITOR_MAX" value="60" enum="Monitor">
+		<constant name="RENDER_CANVAS_LIGHTS_DROPPED_IN_FRAME" value="60" enum="Monitor">
+			The number of 2D lights that reached a canvas item and were not drawn on it in the last frame, because one item draws at most 15 lights. See [constant RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME]. [i]Lower is better.[/i]
+		</constant>
+		<constant name="MONITOR_MAX" value="61" enum="Monitor">
 			Represents the size of the [enum Monitor] enum.
 		</constant>
 		<constant name="MONITOR_TYPE_QUANTITY" value="0" enum="MonitorType">

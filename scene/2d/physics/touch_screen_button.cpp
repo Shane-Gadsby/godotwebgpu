@@ -54,7 +54,7 @@ void TouchScreenButton::set_texture_normal(const Ref<Texture2D> &p_texture) {
 	if (texture_normal.is_valid()) {
 		texture_normal->connect(CoreStringName(changed), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw), CONNECT_REFERENCE_COUNTED);
 	}
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Ref<Texture2D> TouchScreenButton::get_texture_normal() const {
@@ -375,6 +375,11 @@ bool TouchScreenButton::_edit_use_rect() const {
 	return texture_normal.is_valid();
 }
 #endif // DEBUG_ENABLED
+
+Node2D::LayoutContent TouchScreenButton::_get_layout_content(Rect2 &r_rect) const {
+	r_rect = get_anchorable_rect();
+	return LAYOUT_CONTENT_SCALED;
+}
 
 Rect2 TouchScreenButton::get_anchorable_rect() const {
 	if (texture_normal.is_null()) {

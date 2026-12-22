@@ -905,6 +905,13 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		RendererCanvasRender::Light *directional_lights = nullptr;
 		RendererCanvasRender::Light *directional_lights_with_shadow = nullptr;
 
+		// The viewport's LightingEnvironment2D (board task 543): the canvas renderer and the cull read it while drawing, and
+		// ambient occlusion reads the canvas SDF, so it keeps the SDF rendered.
+		RSG::canvas_render->set_lighting_environment(p_viewport->canvas_lighting);
+		if (p_viewport->canvas_lighting.ambient_occlusion) {
+			p_viewport->sdf_active = true;
+		}
+
 		if (p_viewport->sdf_active) {
 			// Process SDF.
 
@@ -1411,6 +1418,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	int vertices_drawn = 0;
 	int objects_drawn = 0;
 	int draw_calls_used = 0;
+	int canvas_lights_dropped = 0;
 
 	for (int i = 0; i < sorted_active_viewports.size(); i++) {
 		// TODO Somehow print the index
@@ -1560,6 +1568,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		objects_drawn += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME];
 		vertices_drawn += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME];
 		draw_calls_used += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME];
+		canvas_lights_dropped += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_LIGHTS_DROPPED_IN_FRAME];
 	}
 
 	RSG::scene->set_debug_draw_mode(RSE::VIEWPORT_DEBUG_DRAW_DISABLED);
@@ -1567,6 +1576,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	total_objects_drawn = objects_drawn;
 	total_vertices_drawn = vertices_drawn;
 	total_draw_calls_used = draw_calls_used;
+	total_canvas_lights_dropped = canvas_lights_dropped;
 
 	RENDER_TIMESTAMP("< Render Viewports");
 
@@ -2502,6 +2512,20 @@ void RendererViewport::viewport_set_sdf_oversize_and_scale(RID p_viewport, RSE::
 	RSG::texture_storage->render_target_set_sdf_size_and_scale(viewport->render_target, p_size, p_scale);
 }
 
+void RendererViewport::viewport_set_canvas_lighting(RID p_viewport, const Dictionary &p_settings) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	viewport->canvas_lighting = CanvasLightingEnvironment2D::from_dictionary(p_settings);
+}
+
+Dictionary RendererViewport::viewport_get_canvas_gi_info(RID p_viewport) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL_V(viewport, Dictionary());
+
+	return RSG::canvas_render->canvas_gi_get_info(viewport->render_target);
+}
+
 RID RendererViewport::viewport_find_from_screen_attachment(DisplayServerEnums::WindowID p_id) const {
 	RID *rids = nullptr;
 	uint32_t rid_count = viewport_owner.get_rid_count();
@@ -2627,6 +2651,9 @@ int RendererViewport::get_total_primitives_drawn() const {
 }
 int RendererViewport::get_total_draw_calls_used() const {
 	return total_draw_calls_used;
+}
+int RendererViewport::get_total_canvas_lights_dropped() const {
+	return total_canvas_lights_dropped;
 }
 
 int RendererViewport::get_num_viewports_with_motion_vectors() const {

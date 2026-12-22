@@ -81,6 +81,9 @@ protected:
 		TK_OP_BIT_XOR,
 		TK_OP_BIT_INVERT,
 		TK_INPUT,
+		TK_IF,
+		TK_ELSE,
+		TK_QUESTION_MARK,
 		TK_EOF,
 		TK_ERROR,
 		TK_MAX
@@ -117,7 +120,8 @@ protected:
 			TYPE_DICTIONARY,
 			TYPE_CONSTRUCTOR,
 			TYPE_BUILTIN_FUNC,
-			TYPE_CALL
+			TYPE_CALL,
+			TYPE_CONDITIONAL
 		};
 
 		ENode *next = nullptr;
@@ -138,6 +142,7 @@ protected:
 	};
 
 	ENode *_parse_expression();
+	ENode *_parse_conditional(ENode *p_first);
 
 	struct InputNode : public ENode {
 		int index = 0;
@@ -160,6 +165,17 @@ protected:
 
 		OperatorNode() {
 			type = TYPE_OPERATOR;
+		}
+	};
+
+	// `true_value if condition else false_value`, or `condition ? true_value : false_value`. Only the chosen side is evaluated.
+	struct ConditionalNode : public ENode {
+		ENode *condition = nullptr;
+		ENode *true_value = nullptr;
+		ENode *false_value = nullptr;
+
+		ConditionalNode() {
+			type = TYPE_CONDITIONAL;
 		}
 	};
 

@@ -781,7 +781,7 @@ void AnimationBezierTrackEdit::_notification(int p_what) {
 							if (is_selected) {
 								draw_texture(selected_icon, ep.point_rect.position);
 
-								const String &formatted_offset = TranslationServer::get_singleton()->format_number(rtos(Math::snapped(offset, 0.0001)), lang);
+								const String &formatted_offset = TranslationServer::get_singleton()->format_number(timeline->is_using_msec() ? rtos(Math::snapped(offset * 1000.0, 0.1)) + " " + TTR("ms") : rtos(Math::snapped(offset, 0.0001)), lang);
 								draw_string(font, ep.point_rect.position + Vector2(8, -font->get_height(font_size) - 8), TTR("Time:") + " " + formatted_offset, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, accent);
 
 								const String &formatted_value = TranslationServer::get_singleton()->format_number(rtos(Math::snapped(value, 0.001)), lang);

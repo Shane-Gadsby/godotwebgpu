@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlRenameDialog" inherits="ConfirmationDialog" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		Renames a name in the project's HTML and CSS, with a preview of every change. Editor only, internal.
+		The dialog that renames a name in the project's HTML and CSS, with a preview of every change.
 	</brief_description>
 	<description>
+		Lists every place a name is used in the project, each with a check box, and renames the checked ones when confirmed. It reports why a new name is not valid, and when the rename also moves a file. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -11,42 +12,50 @@
 		<method name="confirm">
 			<return type="void" />
 			<description>
+				Applies the rename to the checked places and closes the dialog, as pressing the Rename button does. Does nothing but close the dialog if the new name has an error.
 			</description>
 		</method>
 		<method name="get_checked_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of places that are checked, and so would change.
 			</description>
 		</method>
 		<method name="get_error" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the text of the error label: why the new name cannot be used. Returns an empty string if the new name is valid.
 			</description>
 		</method>
 		<method name="get_new_name" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the new name in the name field.
 			</description>
 		</method>
 		<method name="get_site_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of places the rename would change, checked or not.
 			</description>
 		</method>
 		<method name="get_summary" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the text of the summary line, such as how many changes in how many files the rename makes.
 			</description>
 		</method>
 		<method name="get_tree_control" qualifiers="const">
 			<return type="Tree" />
 			<description>
+				Returns the [Tree] that lists the places.
 			</description>
 		</method>
 		<method name="set_new_name">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
+				Sets the text of the name field to [param name] and plans the rename again.
 			</description>
 		</method>
 	</methods>

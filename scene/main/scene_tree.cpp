@@ -42,12 +42,17 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
+#include "scene/2d/walk_2d.h"
+#include "scene/animation/canvas_item_motion.h"
+#include "scene/animation/floating_text.h"
 #include "scene/animation/tween.h"
 #include "scene/audio/audio_stream_player.h"
 #include "scene/debugger/scene_debugger.h"
 #include "scene/gui/control.h"
+#include "scene/gui/spotlight.h"
 #include "scene/main/multiplayer_api.h"
 #include "scene/main/node.h"
+#include "scene/main/scene_transition.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "scene/resources/environment.h"
@@ -686,7 +691,39 @@ void SceneTree::iteration_end() {
 	}
 }
 
+// Each runs out by itself, and the slowest that is left decides: a second hit neither cuts the first short nor leaves the game slow.
+void SceneTree::_process_hit_stops(double p_real_delta) {
+	double slowest = 1;
+	for (uint32_t i = 0; i < hit_stops.size();) {
+		hit_stops[i].left -= p_real_delta;
+		if (hit_stops[i].left <= 0) {
+			hit_stops.remove_at(i);
+			continue;
+		}
+		slowest = MIN(slowest, hit_stops[i].time_scale);
+		i++;
+	}
+	Engine::get_singleton()->set_hit_stop_time_scale(slowest);
+}
+
+Ref<SceneTransition> SceneTree::transition_to_scene(const Variant &p_scene, const Dictionary &p_options) {
+	ERR_FAIL_COND_V_MSG(!Thread::is_main_thread(), Ref<SceneTransition>(), "Changing scene can only be done from the main thread.");
+	return SceneTransition::start(this, p_scene, p_options);
+}
+
+void SceneTree::hit_stop(double p_duration, double p_time_scale) {
+	_THREAD_SAFE_METHOD_
+	ERR_FAIL_COND_MSG(!(p_duration > 0), "A hit-stop needs a duration above 0.");
+	ERR_FAIL_COND_MSG(!(p_time_scale >= 0 && p_time_scale <= 1), "A hit-stop's time scale is between 0 and 1.");
+	hit_stops.push_back({ p_duration, p_time_scale });
+	_process_hit_stops(0);
+}
+
 bool SceneTree::process(double p_time) {
+	if (unlikely(!hit_stops.is_empty())) {
+		_process_hit_stops(Engine::get_singleton()->get_process_step());
+	}
+
 	// First pass of scene tree fixed timestep interpolation.
 	if (get_scene_tree_fti().is_enabled()) {
 		// Special, we need to ensure RenderingServer is up to date
@@ -729,6 +766,11 @@ bool SceneTree::process(double p_time) {
 
 	process_timers(p_time, false); //go through timers
 	process_tweens(p_time, false);
+	Walk2D::process_all(p_time);
+	FloatingText::process_all(p_time);
+	CanvasItemMotion::process_all(p_time); // After everything that may move a target or the camera.
+	Spotlight::process_all(Engine::get_singleton()->get_process_step());
+	SceneTransition::process_all(Engine::get_singleton()->get_process_step()); // In real time: a paused or slowed game changes scenes all the same.
 
 	flush_transform_notifications(); // Additional transforms after timers update.
 
@@ -1946,6 +1988,9 @@ void SceneTree::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_edited_scene_root", "scene"), &SceneTree::set_edited_scene_root);
 	ClassDB::bind_method(D_METHOD("get_edited_scene_root"), &SceneTree::get_edited_scene_root);
 
+	ClassDB::bind_method(D_METHOD("transition_to_scene", "scene", "options"), &SceneTree::transition_to_scene, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("hit_stop", "duration", "time_scale"), &SceneTree::hit_stop, DEFVAL(0.08), DEFVAL(0.05));
+	ClassDB::bind_method(D_METHOD("is_hit_stopped"), &SceneTree::is_hit_stopped);
 	ClassDB::bind_method(D_METHOD("set_pause", "enable"), &SceneTree::set_pause);
 	ClassDB::bind_method(D_METHOD("is_paused"), &SceneTree::is_paused);
 
@@ -2302,6 +2347,7 @@ SceneTree::SceneTree() {
 }
 
 SceneTree::~SceneTree() {
+	Engine::get_singleton()->set_hit_stop_time_scale(1);
 	if (prev_scene_id.is_valid()) {
 		Node *prev_scene = ObjectDB::get_instance<Node>(prev_scene_id);
 		memdelete(prev_scene);

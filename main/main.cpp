@@ -60,10 +60,14 @@
 #include "core/variant/variant_parser.h"
 #include "core/version.h"
 #include "drivers/register_driver_types.h"
+#ifdef GLES3_ENABLED
+#include "drivers/gles3/shader_warmup_gles3.h"
+#endif
 #include "main/app_icon.gen.h"
 #include "main/main_timer_sync.h"
 #include "main/performance.h"
 #include "main/splash.gen.h"
+#include "scene/main/player_settings.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/property_list_helper.h"
@@ -195,6 +199,7 @@ static DisplayServer *display_server = nullptr;
 static RenderingServer *rendering_server = nullptr;
 static TextServerManager *tsman = nullptr;
 static ThemeDB *theme_db = nullptr;
+static PlayerSettings *player_settings = nullptr;
 #ifndef XR_DISABLED
 static XRServer *xr_server = nullptr;
 #endif // XR_DISABLED
@@ -287,6 +292,14 @@ static int fixed_fps = -1;
 static MovieWriter *movie_writer = nullptr;
 static bool disable_vsync = false;
 static bool print_fps = false;
+#ifdef GLES3_ENABLED
+// The Compatibility renderer's shader programs (drivers/gles3/shader_warmup_gles3.h): a run can record the ones it
+// compiles, and a native run can compile a recorded list before the game starts. The web build reads the list the
+// export put in the pack.
+static String gl_shader_record_path;
+static String gl_shader_warmup_path;
+static bool gl_shader_skip_autoloads = false;
+#endif // GLES3_ENABLED
 #ifdef TOOLS_ENABLED
 static bool editor_pseudolocalization = false;
 static bool dump_gdextension_interface = false;
@@ -375,9 +388,12 @@ void finalize_display() {
 
 void initialize_theme_db() {
 	theme_db = memnew(ThemeDB);
+	player_settings = memnew(PlayerSettings);
 }
 
 void finalize_theme_db() {
+	memdelete(player_settings);
+	player_settings = nullptr;
 	memdelete(theme_db);
 	theme_db = nullptr;
 }
@@ -640,6 +656,13 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--fixed-fps <fps>", "Force a fixed number of frames per second. This setting disables real-time synchronization.\n");
 	print_help_option("--delta-smoothing <enable>", "Enable or disable frame delta smoothing [\"enable\", \"disable\"].\n");
 	print_help_option("--print-fps", "Print the frames per second to the stdout.\n");
+#ifdef GLES3_ENABLED
+	print_help_option("--gl-shader-record <path>", "Compatibility renderer: write the shader programs the run compiled to <path>, a list the Web export can compile while the game loads (\"Compile shaders while loading\").\n");
+	print_help_option("--gl-shader-record-no-autoloads", "Compatibility renderer: with --gl-shader-record, do not instantiate the project's autoloads (the Web export's recording of its scenes runs without the game's own code).\n");
+	print_help_option("--gl-shader-warmup-inflight <count>", "Compatibility renderer: how many shader programs the warm-up hands to the driver at once (default 16).\n");
+	print_help_option("--gl-shader-warmup-budget <ms>", "Compatibility renderer: how many milliseconds of each frame the warm-up spends starting programs (default 6).\n");
+	print_help_option("--gl-shader-warmup <path>", "Compatibility renderer: compile the shader programs in a list made by --gl-shader-record before the game starts (the Web build does this on its own from the export's pack).\n");
+#endif // GLES3_ENABLED
 #ifdef TOOLS_ENABLED
 	print_help_option("--single-threaded-scene", "Force scene tree to run in single-threaded mode. Sub-thread groups are disabled and run on the main thread.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--editor-pseudolocalization", "Enable pseudolocalization for the editor and the project manager.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1992,6 +2015,39 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			disable_vsync = true;
 		} else if (arg == "--print-fps") {
 			print_fps = true;
+#ifdef GLES3_ENABLED
+		} else if (arg == "--gl-shader-record") {
+			if (N) {
+				gl_shader_record_path = N->get();
+				ShaderWarmupGLES3::set_recording(true);
+				N = N->next();
+			} else {
+				OS::get_singleton()->print("Missing <path> argument for --gl-shader-record <path>.\n");
+				goto error;
+			}
+		} else if (arg == "--gl-shader-record-no-autoloads") {
+			gl_shader_skip_autoloads = true;
+		} else if (arg == "--gl-shader-warmup-inflight" || arg == "--gl-shader-warmup-budget") {
+			if (N) {
+				if (arg == "--gl-shader-warmup-inflight") {
+					ShaderWarmupGLES3::max_in_flight = MAX(1, N->get().to_int());
+				} else {
+					ShaderWarmupGLES3::frame_budget_ms = MAX(0.5, N->get().to_float());
+				}
+				N = N->next();
+			} else {
+				OS::get_singleton()->print("Missing argument for %s.\n", arg.utf8().get_data());
+				goto error;
+			}
+		} else if (arg == "--gl-shader-warmup") {
+			if (N) {
+				gl_shader_warmup_path = N->get();
+				N = N->next();
+			} else {
+				OS::get_singleton()->print("Missing <path> argument for --gl-shader-warmup <path>.\n");
+				goto error;
+			}
+#endif // GLES3_ENABLED
 #ifdef TOOLS_ENABLED
 		} else if (arg == "--editor-pseudolocalization") {
 			editor_pseudolocalization = true;
@@ -4639,6 +4695,8 @@ int Main::start() {
 
 		if (!project_manager && !editor) { // game
 			if (!game_path.is_empty() || !script.is_empty()) {
+				PlayerSettings::get_singleton()->start(sml); // What the player chose last time, before anything can be seen or heard.
+
 				//autoload
 				OS::get_singleton()->benchmark_begin_measure("Startup", "Load Autoloads");
 				HashMap<StringName, ProjectSettings::AutoloadInfo> autoloads(ProjectSettings::get_singleton()->get_autoload_list());
@@ -4656,6 +4714,11 @@ int Main::start() {
 
 				//second pass, load into global constants
 				List<Node *> to_add;
+#ifdef GLES3_ENABLED
+				if (gl_shader_skip_autoloads) {
+					autoloads.clear(); // A recording of the scenes alone: the game's own code does not run.
+				}
+#endif // GLES3_ENABLED
 				for (const KeyValue<StringName, ProjectSettings::AutoloadInfo> &E : autoloads) {
 					const ProjectSettings::AutoloadInfo &info = E.value;
 
@@ -5025,6 +5088,18 @@ int Main::start() {
 		}
 	}
 #endif
+
+#ifdef GLES3_ENABLED
+	if (!gl_shader_warmup_path.is_empty()) {
+		// Native: compile the list in one go (the web build spreads it over frames, platform/web/web_main.cpp).
+		if (ShaderWarmupGLES3::start_from_file(gl_shader_warmup_path)) {
+			while (!ShaderWarmupGLES3::step(50.0)) {
+			}
+		} else {
+			WARN_PRINT(vformat("No shader programs to compile in \"%s\".", gl_shader_warmup_path));
+		}
+	}
+#endif // GLES3_ENABLED
 
 	OS::get_singleton()->benchmark_end_measure("Startup", "Main::Start");
 	OS::get_singleton()->benchmark_dump();
@@ -5427,6 +5502,14 @@ void Main::cleanup(bool p_force) {
 		ERR_FAIL_COND(!_start_success);
 	}
 
+#ifdef GLES3_ENABLED
+	if (!gl_shader_record_path.is_empty()) {
+		ShaderWarmupGLES3::save_record(gl_shader_record_path);
+	}
+	ShaderWarmupGLES3::print_summary();
+	ShaderWarmupGLES3::finalize();
+#endif // GLES3_ENABLED
+
 	// Printing in the usual way can become problematic during/after cleanup.
 	CoreGlobals::print_ready = false;
 
@@ -5440,6 +5523,8 @@ void Main::cleanup(bool p_force) {
 		movie_writer->end();
 		movie_writer = nullptr;
 	}
+
+	PlayerSettings::get_singleton()->finish(); // While user:// and the servers are still there.
 
 	GDExtensionManager::get_singleton()->shutdown();
 

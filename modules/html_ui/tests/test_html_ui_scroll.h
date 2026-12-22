@@ -513,10 +513,76 @@ TEST_CASE("[HtmlUI][Scroll] a touch fling lands on the card its coasting would e
 	view->gui_input(touch(0, p, true));
 	view->process_frame_for_test(0.016);
 	view->gui_input(touch_drag(0, p - Vector2(30, 0), Vector2(-30, 0), Vector2(0, 0)));
-	view->process_frame_for_test(0.016);
+	view->process_frame_for_test(0.1); // the finger rests before it lifts: no fling
 	view->gui_input(touch(0, p - Vector2(30, 0), false));
 	run(view, 1.0);
 	CHECK(c->get_scroll_position().x == doctest::Approx(200.0f)); // 230 is nearest to 200
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a finger moves a carousel at its end back, instead of scrolling the page around it") {
+	// The Razr: a carousel scrolled all the way right took no more swipes, and the page scrolled instead. The container is
+	// chosen by the finger's first movement, as browsers do, not by whether it can scroll "any direction" when touched.
+	HtmlView *view = make_view(carousel("") + "<div style='height:2000px'></div>");
+	Ref<HtmlElement> c = view->get_element_by_id("c");
+	c->scroll_to(Vector2(10000, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	const float end = c->get_scroll_position().x;
+	REQUIRE(end > 100.0f);
+	const Vector2 p = c->get_bounding_rect().get_center();
+	view->gui_input(touch(0, p, true));
+	view->process_frame_for_test(0.016);
+	for (int i = 1; i <= 4; i++) {
+		view->gui_input(touch_drag(0, p + Vector2(15.0f * i, 2.0f * i), Vector2(15, 2), Vector2(0, 0))); // right, a little down
+		view->process_frame_for_test(0.016);
+	}
+	view->process_frame_for_test(0.2);
+	view->gui_input(touch(0, p + Vector2(60, 8), false));
+	CHECK(c->get_scroll_position().x == doctest::Approx(end - 60.0f));
+	CHECK(view->get_scroll_offset() == Vector2());
+	// Moving on past the end it cannot go: the page takes it (a vertical swipe on the carousel).
+	const Vector2 q = c->get_bounding_rect().get_center();
+	view->gui_input(touch(0, q, true));
+	view->process_frame_for_test(0.016);
+	for (int i = 1; i <= 4; i++) {
+		view->gui_input(touch_drag(0, q - Vector2(0, 15.0f * i), Vector2(0, -15), Vector2(0, 0)));
+		view->process_frame_for_test(0.016);
+	}
+	view->process_frame_for_test(0.2);
+	view->gui_input(touch(0, q - Vector2(0, 60), false));
+	CHECK(view->get_scroll_offset().y == doctest::Approx(60.0f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a touch fling takes the finger's speed over its last moments, not the last drag event's") {
+	// On a phone the last drag event before the finger lifts often reports almost no velocity (the Razr's carousel stalled
+	// on fast swipes): the fling must still coast, at the speed the finger travelled.
+	HtmlView *view = make_view(carousel(""));
+	Ref<HtmlElement> c = view->get_element_by_id("c");
+	const Vector2 p = c->get_bounding_rect().get_center();
+	view->gui_input(touch(0, p, true));
+	view->process_frame_for_test(0.016);
+	for (int i = 1; i <= 4; i++) {
+		view->gui_input(touch_drag(0, p - Vector2(15.0f * i, 0), Vector2(-15, 0), Vector2(i < 4 ? -900 : -5, 0)));
+		view->process_frame_for_test(0.016);
+	}
+	view->gui_input(touch(0, p - Vector2(60, 0), false));
+	const float at_lift = c->get_scroll_position().x;
+	run(view, 1.5);
+	CHECK(at_lift == doctest::Approx(60.0f).epsilon(0.05));
+	CHECK(c->get_scroll_position().x > at_lift + 100.0f); // ~750 px/s: about 190 px of coasting
+	// The same flick, then the finger rests 0.2 s before it lifts: it stays where the finger left it.
+	c->scroll_to(Vector2(0, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	view->gui_input(touch(0, p, true));
+	view->process_frame_for_test(0.016);
+	for (int i = 1; i <= 4; i++) {
+		view->gui_input(touch_drag(0, p - Vector2(15.0f * i, 0), Vector2(-15, 0), Vector2(-900, 0)));
+		view->process_frame_for_test(0.016);
+	}
+	view->process_frame_for_test(0.2);
+	view->gui_input(touch(0, p - Vector2(60, 0), false));
+	const float rested = c->get_scroll_position().x;
+	run(view, 1.0);
+	CHECK(c->get_scroll_position().x == doctest::Approx(rested));
 	memdelete(view);
 }
 

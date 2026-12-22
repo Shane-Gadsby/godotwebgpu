@@ -50,6 +50,11 @@ namespace HtmlUI {
 
 struct FindHighlights;
 
+// The OS clipboard through the DisplayServer, or a process-wide stand-in where the platform has none (headless): form fields and the
+// touch text selection (view/html_view_touch_selection.cpp) share it.
+void clipboard_write(const String &p_text);
+String clipboard_read();
+
 // Native form controls (HTML Standard section 4.10): the editing state, the input handling and the painting of
 // <input> (text, password, number, email, search, url, tel, checkbox, radio, range, button types), <textarea>,
 // <select>, <progress> and <meter>, plus <label> activation and implicit form submission.
@@ -240,6 +245,7 @@ private:
 	NodeId list_anchor = INVALID_NODE; // A list box: where a shift selection starts.
 	String type_buffer; // Type-ahead in a select.
 	uint64_t type_ms = 0;
+	bool parts_wanted = false; // a range got a value, which counts as no change of the Dom: the next sync_parts() places its thumb
 	uint64_t parts_version = UINT64_MAX; // Dom::get_version() at the last sync_parts().
 	// What sync_parts() scanned the last time the tree changed (insertions, removals, new nodes) and reuses while only attributes, text
 	// and state do.
@@ -367,6 +373,7 @@ private:
 	};
 	void _ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec *p_specs, int p_count, LocalVector<NodeId> &r_ids);
 	void _set_part_style(HtmlView &p_view, NodeId p_part, const String &p_style);
+	void _set_part_number(HtmlView &p_view, NodeId p_part, const char *p_property, double p_value);
 	void _sync_input(HtmlView &p_view, NodeId p_node);
 	void _sync_range(HtmlView &p_view, NodeId p_node);
 	void _sync_progress(HtmlView &p_view, NodeId p_node);

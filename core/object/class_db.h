@@ -203,6 +203,7 @@ public:
 
 	static HashMap<StringName, HashMap<StringName, Variant>> default_values;
 	static HashSet<StringName> default_values_cached;
+	static HashSet<StringName> project_overridable_classes;
 
 	// Native structs, used by binder
 	struct NativeStruct {
@@ -509,6 +510,11 @@ public:
 	static bool is_class_enabled(const StringName &p_class);
 
 	static bool is_class_exposed(const StringName &p_class);
+
+	// A class this fork added that yields to a project's own name: when the project has a global script class or an autoload singleton with the same
+	// name, scripts see the project's, not the engine's (`ScriptServer::is_native_class_hidden()`). A class upstream Godot has never yields.
+	static void set_class_project_overridable(const StringName &p_class);
+	static bool is_class_project_overridable(const StringName &p_class);
 	static bool is_class_reloadable(const StringName &p_class);
 	static bool is_class_runtime(const StringName &p_class);
 

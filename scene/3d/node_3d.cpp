@@ -34,10 +34,13 @@
 #include "core/math/transform_interpolator.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/visual_instance_3d.h"
+#include "scene/audio/audio_one_shot_settings.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/property_utils.h"
+#include "scene/resources/audio/audio_stream.h"
 #include "servers/display/accessibility_server.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -330,6 +333,43 @@ void Node3D::set_quaternion(const Quaternion &p_quaternion) {
 		notification(NOTIFICATION_LOCAL_TRANSFORM_CHANGED);
 	}
 	fti_notify_node_changed();
+}
+
+AudioStreamPlayer3D *Node3D::play_audio_one_shot(const Ref<AudioStream> &p_stream, const StringName &p_bus, const Variant &p_position, const Ref<AudioOneShotSettings> &p_settings) {
+	ERR_MAIN_THREAD_GUARD_V(nullptr);
+	ERR_FAIL_COND_V_MSG(p_stream.is_null(), nullptr, "play_audio_one_shot() needs an AudioStream to play.");
+	ERR_FAIL_COND_V_MSG(!is_inside_tree(), nullptr, "play_audio_one_shot() can only be called on a node inside the scene tree.");
+	ERR_FAIL_COND_V_MSG(p_position.get_type() != Variant::NIL && p_position.get_type() != Variant::VECTOR3 && p_position.get_type() != Variant::VECTOR3I, nullptr, "The position of play_audio_one_shot() must be a Vector3, or null for the node's own position.");
+	Ref<AudioOneShotSettings> settings = p_settings;
+	if (settings.is_null()) {
+		settings.instantiate();
+	}
+	const Vector3 world_position = p_position.get_type() == Variant::NIL ? get_global_position() : Vector3(p_position);
+
+	Node::ProcessMode process_mode;
+	Node *parent = AudioOneShotSettings::get_one_shot_parent(this, settings->is_follow(), process_mode);
+	ERR_FAIL_NULL_V(parent, nullptr);
+	AudioStreamPlayer3D *player = memnew(AudioStreamPlayer3D);
+	player->set_name("AudioOneShot3D");
+	player->set_stream(p_stream);
+	player->set_bus(p_bus);
+	player->set_volume_db(settings->pick_volume_db());
+	player->set_pitch_scale(settings->pick_pitch_scale());
+	player->set_max_distance(settings->get_max_distance());
+	player->set_unit_size(settings->get_unit_size());
+	player->set_max_db(settings->get_max_db());
+	player->set_attenuation_model(AudioStreamPlayer3D::AttenuationModel(CLAMP(settings->get_attenuation_model(), 0, int(AudioStreamPlayer3D::ATTENUATION_DISABLED))));
+	player->set_panning_strength(settings->get_panning_strength());
+	player->set_area_mask(settings->get_area_mask());
+	player->set_playback_type(settings->get_playback_type());
+	player->set_process_mode(process_mode);
+	if (parent == this) {
+		player->set_position(p_position.get_type() == Variant::NIL ? Vector3() : get_global_transform().affine_inverse().xform(world_position));
+	} else {
+		player->set_position(world_position); // Under the viewport, local is global.
+	}
+	AudioOneShotSettings::start_one_shot(parent, player, callable_mp(player, &AudioStreamPlayer3D::play).bind(settings->get_from_position()));
+	return player;
 }
 
 Vector3 Node3D::get_global_position() const {
@@ -1475,6 +1515,7 @@ void Node3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_global_transform_interpolated"), &Node3D::get_global_transform_interpolated);
 	ClassDB::bind_method(D_METHOD("set_global_position", "position"), &Node3D::set_global_position);
 	ClassDB::bind_method(D_METHOD("get_global_position"), &Node3D::get_global_position);
+	ClassDB::bind_method(D_METHOD("play_audio_one_shot", "stream", "bus", "position", "settings"), &Node3D::play_audio_one_shot, DEFVAL(SNAME("Master")), DEFVAL(Variant()), DEFVAL(Ref<AudioOneShotSettings>()));
 	ClassDB::bind_method(D_METHOD("set_global_basis", "basis"), &Node3D::set_global_basis);
 	ClassDB::bind_method(D_METHOD("get_global_basis"), &Node3D::get_global_basis);
 	ClassDB::bind_method(D_METHOD("set_global_rotation", "euler_radians"), &Node3D::set_global_rotation);

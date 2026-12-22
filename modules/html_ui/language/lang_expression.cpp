@@ -30,6 +30,11 @@
 
 #include "lang_expression.h"
 
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
+#include "core/io/resource_uid.h"
+#include "core/os/rw_lock.h"
+
 namespace HtmlUI {
 
 namespace {
@@ -49,7 +54,7 @@ bool is_digit(char32_t c) {
 } // namespace
 
 bool LangExpression::is_keyword(const String &p_word) {
-	static const char *words[] = { "true", "false", "null", "in", "and", "or", "not", "self", "PI", "TAU", "INF", "NAN", nullptr };
+	static const char *words[] = { "true", "false", "null", "in", "and", "or", "not", "if", "else", "self", "PI", "TAU", "INF", "NAN", nullptr };
 	for (int i = 0; words[i]; i++) {
 		if (p_word == words[i]) {
 			return true;
@@ -163,6 +168,116 @@ void LangExpression::find_interpolations(const String &p_text, int p_begin, int 
 		}
 		i++;
 	}
+}
+
+namespace {
+RWLock autoload_lock;
+bool autoloads_set = false; // set by the language server; otherwise ProjectSettings answers
+HashMap<String, String> project_autoloads;
+} // namespace
+
+void LangExpression::set_project_autoloads(const HashMap<String, String> &p_autoloads) {
+	RWLockWrite lock(autoload_lock);
+	project_autoloads = p_autoloads;
+	autoloads_set = true;
+}
+
+HashMap<String, String> LangExpression::get_autoloads() {
+	{
+		RWLockRead lock(autoload_lock);
+		if (autoloads_set) {
+			HashMap<String, String> copy(project_autoloads);
+			return copy;
+		}
+	}
+	HashMap<String, String> out;
+	const ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (!settings) {
+		return out;
+	}
+	for (const KeyValue<StringName, ProjectSettings::AutoloadInfo> &E : settings->get_autoload_list()) {
+		String path = E.value.path;
+		if (path.begins_with("uid://")) {
+			const String resolved = ResourceUID::uid_to_path(path);
+			if (!resolved.is_empty()) {
+				path = resolved;
+			}
+		}
+		out[String(E.key)] = path;
+	}
+	return out;
+}
+
+String LangExpression::get_autoload_path(const String &p_name) {
+	{
+		RWLockRead lock(autoload_lock);
+		if (autoloads_set) {
+			const String *path = project_autoloads.getptr(p_name);
+			return path ? *path : String();
+		}
+	}
+	const ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (!settings || !settings->has_autoload(StringName(p_name))) {
+		return String();
+	}
+	String path = settings->get_autoload(StringName(p_name)).path;
+	if (path.begins_with("uid://")) {
+		const String resolved = ResourceUID::uid_to_path(path);
+		if (!resolved.is_empty()) {
+			path = resolved;
+		}
+	}
+	return path;
+}
+
+bool LangExpression::is_global_name(const String &p_name) {
+	if (p_name.is_empty() || p_name.begins_with("$")) {
+		return false;
+	}
+	{
+		RWLockRead lock(autoload_lock);
+		if (autoloads_set && project_autoloads.has(p_name)) {
+			return true;
+		}
+	}
+	const StringName name(p_name);
+	const ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (settings && settings->has_autoload(name)) {
+		return true;
+	}
+	return Engine::get_singleton() && Engine::get_singleton()->has_singleton(name);
+}
+
+int LangExpression::handler_method_token(const Vector<LangExprToken> &p_tokens) {
+	if (p_tokens.is_empty()) {
+		return -1;
+	}
+	const int last = p_tokens.size() - 1;
+	int method = last;
+	if (p_tokens[last].kind == TOKEN_EXPR_PUNCT && p_tokens[last].text == ")") {
+		// The call is the last top-level group: its `(` follows the method.
+		method = -1;
+		int depth = 0;
+		for (int i = last; i >= 0; i--) {
+			const LangExprToken &t = p_tokens[i];
+			if (t.kind != TOKEN_EXPR_PUNCT) {
+				continue;
+			}
+			if (t.text == ")" || t.text == "]" || t.text == "}") {
+				depth++;
+			} else if (t.text == "(" || t.text == "[" || t.text == "{") {
+				depth--;
+				if (depth == 0) {
+					method = t.text == "(" ? i - 1 : -1;
+					break;
+				}
+			}
+		}
+	}
+	if (method < 0 || p_tokens[method].kind != TOKEN_EXPR_IDENT) {
+		return -1;
+	}
+	return method;
 }
 
 void LangExpression::find_roots(const Vector<LangExprToken> &p_tokens, Vector<int> &r_roots) {

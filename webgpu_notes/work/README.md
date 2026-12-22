@@ -27,12 +27,14 @@ Patch the vendored copy, record each patch in `thirdparty/spirv-cross-wgsl/patch
   lead when integrating or re-planning).
 - `webgpu_notes/work/results/<id>/`: anything a task produces that isn't code (notes, findings, logs, test output).
   Only that task's owner writes there. Keep it small: logs over ~1 MB go in a scratch directory, not git.
+- (Since task 552 a new task takes its tree from the pool instead: `misc/scripts/worktree_pool.sh take <task>`.)
 - Code: each task works on its own branch `work/<number>` (the `Branch:` line) in its own git worktree:
   `git -C /mnt/109313D2109313D2/godot-editors/godotwebgpu worktree add ../godotwebgpu-<id> -b work/<number> webgpu-4.8`.
   Never commit task work to `webgpu-4.8`; the lead merges finished branches after verifying them.
 - `webgpu_notes/TASKS.md`, `CLAUDE.md`, `README.md`, `drivers/webgpu/README.md`, `webgpu_site/*`, `thirdparty/README.md`
   and this board's `README.md` / `STATUS.md`: edited **only by the lead** (shared, conflict easily). Put what should go
-  into them in your results folder as `for-tasks.md` / `for-docs.md`; the lead copies it in.
+  into them in your results folder as `for-tasks.md` / `for-docs.md`; the lead copies it in. (Since task 553, notes for
+  `TASKS.md` go into `webgpu_notes/pending/<task>.md` instead.)
   Exception: a task that adds a SPIRV-Cross patch writes its own `thirdparty/README.md` line in `for-docs.md` and its
   patch file under `thirdparty/spirv-cross-wgsl/patches/` on its branch.
 

@@ -11,8 +11,11 @@
 	</tutorials>
 	<members>
 		<member name="input_buffer_max_size" type="int" setter="set_input_buffer_max_size" getter="get_input_buffer_max_size" default="65532">
+			The size of the buffer for incoming packets, in bytes. Packets that are larger than this cannot be received. The value is rounded up so that the size plus 4 bytes is a power of two.
+			[b]Note:[/b] This property cannot be changed while there is received data in the buffer.
 		</member>
 		<member name="output_buffer_max_size" type="int" setter="set_output_buffer_max_size" getter="get_output_buffer_max_size" default="65532">
+			The maximum size of a packet that can be sent, in bytes. The value is rounded up so that the size plus 4 bytes is a power of two.
 		</member>
 		<member name="stream_peer" type="StreamPeer" setter="set_stream_peer" getter="get_stream_peer">
 			The wrapped [StreamPeer] object.

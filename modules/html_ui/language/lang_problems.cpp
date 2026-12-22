@@ -45,6 +45,40 @@ namespace HtmlUI {
 
 namespace {
 
+// `quit` in `get_tree().quit()` or `gm.go()`: the handler name follows a `.`.
+bool called_on_something(const String &p_text, int p_begin) {
+	int i = p_begin - 1;
+	while (i >= 0 && lang_is_space(p_text[i])) {
+		i--;
+	}
+	return i >= 0 && p_text[i] == '.';
+}
+
+// Whether any engine class or built-in type has a method of this name; read once.
+bool is_engine_method_name(const String &p_name) {
+	static const HashSet<StringName> names = []() {
+		HashSet<StringName> r;
+		LocalVector<StringName> classes;
+		ClassDB::get_class_list(classes);
+		for (const StringName &c : classes) {
+			List<MethodInfo> methods;
+			ClassDB::get_method_list(c, &methods, true);
+			for (const MethodInfo &m : methods) {
+				r.insert(m.name);
+			}
+		}
+		for (int t = 0; t < Variant::VARIANT_MAX; t++) {
+			List<StringName> methods;
+			Variant::get_builtin_method_list((Variant::Type)t, &methods);
+			for (const StringName &m : methods) {
+				r.insert(m);
+			}
+		}
+		return r;
+	}();
+	return names.has(StringName(p_name));
+}
+
 // ---- Names and spelling ----
 
 int edit_distance(const String &p_a, const String &p_b) {
@@ -382,6 +416,9 @@ void Finder::check_names() {
 			case SYMBOL_HANDLER: {
 				if (s.name.is_empty() || snap->is_declared_outside(SYMBOL_HANDLER, s.name, doc.get_path()) || ClassDB::has_method("Control", s.name)) {
 					break;
+				}
+				if (called_on_something(text, s.range.begin) && is_engine_method_name(s.name)) {
+					break; // `get_tree().quit()`, `items.clear()`: what it is called on is not known here, and the engine has such a method
 				}
 				add(SEVERITY_WARNING, s.range, "html.unknown-handler", vformat("No script of the project has a method '%s'.", s.name));
 			} break;

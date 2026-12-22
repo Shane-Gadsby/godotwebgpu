@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlCodeNavigation" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		Go to declaration, find usages and rename in the code of an .html or .css text. Editor only, internal.
+		Go to declaration, find usages, and rename in the code of an [code].html[/code] or [code].css[/code] text.
 	</brief_description>
 	<description>
+		Resolves the name under the caret or the mouse (a class, ID, custom property, component, and so on) against the project index, and opens its declaration, lists its usages, or starts a rename across the project. It also underlines a name that has somewhere to go when the mouse is over it with [kbd]Ctrl[/kbd] ([kbd]Cmd[/kbd] on macOS) held. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -12,6 +13,7 @@
 			<return type="void" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Opens the place at [param index] of the chooser, the menu that lists several places. Does nothing if [param index] is out of range.
 			</description>
 		</method>
 		<method name="find_usages">
@@ -19,31 +21,37 @@
 			<param index="0" name="line" type="int" default="-1" />
 			<param index="1" name="column" type="int" default="-1" />
 			<description>
+				Lists the usages of the name at ([param line], [param column]), or at the caret if [param line] is negative. Returns [code]true[/code] if there was a name there, and [code]false[/code] otherwise.
 			</description>
 		</method>
 		<method name="get_chooser" qualifiers="const">
 			<return type="PopupMenu" />
 			<description>
+				Returns the [PopupMenu] that lets you choose between several places when a name has more than one place to go.
 			</description>
 		</method>
 		<method name="get_chooser_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of places in the chooser.
 			</description>
 		</method>
 		<method name="get_file_path" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the path of the file being edited.
 			</description>
 		</method>
 		<method name="get_hover_rect" qualifiers="const">
 			<return type="Rect2" />
 			<description>
+				Returns the rectangle of the underlined name under the mouse, in the coordinates of the code editor. Returns an empty [Rect2] if no name is underlined.
 			</description>
 		</method>
 		<method name="get_hover_text" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the text of the underlined name under the mouse. Returns an empty string if no name is underlined.
 			</description>
 		</method>
 		<method name="go_to_declaration">
@@ -51,16 +59,19 @@
 			<param index="0" name="line" type="int" default="-1" />
 			<param index="1" name="column" type="int" default="-1" />
 			<description>
+				Goes to the declaration of the name at ([param line], [param column]), or at the caret if [param line] is negative. On a declaration, it goes to a place that uses the name instead. Returns [code]true[/code] if there was a name there, and [code]false[/code] otherwise.
 			</description>
 		</method>
 		<method name="is_choosing" qualifiers="const">
 			<return type="bool" />
 			<description>
+				Returns [code]true[/code] if the chooser menu is open.
 			</description>
 		</method>
 		<method name="is_hover_active" qualifiers="const">
 			<return type="bool" />
 			<description>
+				Returns [code]true[/code] if a name under the mouse is underlined.
 			</description>
 		</method>
 		<method name="rename">
@@ -68,12 +79,14 @@
 			<param index="0" name="line" type="int" default="-1" />
 			<param index="1" name="column" type="int" default="-1" />
 			<description>
+				Starts renaming the name at ([param line], [param column]), or at the caret if [param line] is negative. A tag with no declaration is renamed as a pair, its start tag and its end tag together. Returns [code]true[/code] if there was a name there to rename, and [code]false[/code] otherwise.
 			</description>
 		</method>
 		<method name="update_hover_at">
 			<return type="void" />
 			<param index="0" name="position" type="Vector2" />
 			<description>
+				Updates the underline for a mouse at [param position], in the coordinates of the code editor. A name is only underlined if it has somewhere to go: a declaration that is used, or a usage that has a declaration.
 			</description>
 		</method>
 	</methods>

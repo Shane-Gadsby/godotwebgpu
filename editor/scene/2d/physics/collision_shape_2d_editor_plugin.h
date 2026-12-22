@@ -61,7 +61,8 @@ class CollisionShape2DEditor : public Control {
 	};
 
 	CanvasItemEditor *canvas_item_editor = nullptr;
-	CollisionShape2D *node = nullptr;
+	Node2D *node = nullptr; // A CollisionShape2D or a DropZone2D.
+	Ref<Shape2D> _get_node_shape() const;
 
 	Vector<Point2> handles;
 

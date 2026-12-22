@@ -312,6 +312,18 @@ void RendererCanvasCull::_cull_canvas_item(Item *p_canvas_item, const Transform2
 		return;
 	}
 
+	if (ci->beam_light_rid.is_valid()) {
+		// A volumetric beam of a light (board task 543): only drawn where the viewport's LightingEnvironment2D enables them,
+		// and lit by its light alone (select_item_lights() reads the pointer).
+		if (!RSG::canvas_render->get_lighting_environment().volumetric) {
+			return;
+		}
+		ci->beam_light = canvas_light_owner.get_or_null(ci->beam_light_rid);
+		if (!ci->beam_light) {
+			return;
+		}
+	}
+
 	if (ci->children_order_dirty) {
 		ci->child_items.sort_custom<ItemIndexSort>();
 		ci->children_order_dirty = false;
@@ -631,6 +643,32 @@ void RendererCanvasCull::canvas_item_set_light_mask(RID p_item, int p_mask) {
 	ERR_FAIL_NULL(canvas_item);
 
 	canvas_item->light_mask = p_mask;
+}
+
+void RendererCanvasCull::canvas_item_set_light_beam(RID p_item, RID p_light) {
+	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
+	ERR_FAIL_NULL(canvas_item);
+
+	canvas_item->beam_light_rid = p_light;
+	if (p_light.is_null()) {
+		canvas_item->beam_light = nullptr;
+	}
+}
+
+void RendererCanvasCull::canvas_item_set_gi_mode(RID p_item, RSE::CanvasItemGIMode p_mode) {
+	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
+	ERR_FAIL_NULL(canvas_item);
+	ERR_FAIL_INDEX((int)p_mode, 4);
+
+	canvas_item->gi_mode = p_mode;
+}
+
+void RendererCanvasCull::canvas_item_set_gi_emission(RID p_item, float p_energy, bool p_emit_color) {
+	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
+	ERR_FAIL_NULL(canvas_item);
+
+	canvas_item->gi_emission_energy = MAX(0.0f, p_energy);
+	canvas_item->gi_emit_color = p_emit_color;
 }
 
 void RendererCanvasCull::canvas_item_set_transform(RID p_item, const Transform2D &p_transform) {
@@ -2087,6 +2125,15 @@ void RendererCanvasCull::canvas_item_set_canvas_group_mode(RID p_item, RSE::Canv
 		canvas_item->canvas_group->fit_margin = p_fit_margin;
 		canvas_item->canvas_group->blur_mipmaps = p_blur_mipmaps;
 		canvas_item->canvas_group->clear_margin = p_clear_margin;
+		canvas_item->canvas_group->sample_reach = -1.0f;
+	}
+}
+
+void RendererCanvasCull::canvas_item_set_canvas_group_sample_reach(RID p_item, float p_reach) {
+	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
+	ERR_FAIL_NULL(canvas_item);
+	if (canvas_item->canvas_group != nullptr) {
+		canvas_item->canvas_group->sample_reach = p_reach;
 	}
 }
 
@@ -2295,6 +2342,13 @@ void RendererCanvasCull::canvas_light_set_shadow_smooth(RID p_light, float p_smo
 	clight->shadow_smooth = p_smooth;
 }
 
+void RendererCanvasCull::canvas_light_set_shadow_source(RID p_light, float p_size, float p_softness_max) {
+	RendererCanvasRender::Light *clight = canvas_light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(clight);
+	clight->shadow_source_size = MAX(p_size, 0.0f);
+	clight->shadow_softness_max = MAX(p_softness_max, 0.0f);
+}
+
 void RendererCanvasCull::canvas_light_set_interpolated(RID p_light, bool p_interpolated) {
 	RendererCanvasRender::Light *clight = canvas_light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(clight);
@@ -2486,6 +2540,10 @@ void RendererCanvasCull::canvas_texture_set_channel(RID p_canvas_texture, RSE::C
 
 void RendererCanvasCull::canvas_texture_set_shading_parameters(RID p_canvas_texture, const Color &p_base_color, float p_shininess) {
 	RSG::texture_storage->canvas_texture_set_shading_parameters(p_canvas_texture, p_base_color, p_shininess);
+}
+
+void RendererCanvasCull::canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy) {
+	RSG::texture_storage->canvas_texture_set_emission_energy(p_canvas_texture, p_energy);
 }
 
 void RendererCanvasCull::canvas_texture_set_texture_filter(RID p_canvas_texture, RSE::CanvasItemTextureFilter p_filter) {

@@ -57,6 +57,23 @@ It is what found §2.4's root cause: on the platformer, 89 compute pipelines (~5
 shader modules compiled on `CrGpuMain` before the first frame while the page sat idle between steps -- none of the
 pipelines and ~5% of the modules were used. `CHROMIUM_PATH` overrides the browser binary.
 
+## Two exports, one tool: `ab_renderers.mjs`
+
+`profile_phases.mjs` marks WebGPU phases only, so it cannot put a WebGPU export beside a WebGL 2 one. `ab_renderers.mjs`
+times the game's own two marks (`window.__markAutoload` from the first autoload's `_ready()`, `window.__markFrame1` from its
+first `_process()`, both set through `JavaScriptBridge.eval`) on the page's clock, in interleaved rounds, each load in a fresh
+cold profile, headed on the real card under Xvfb with `--use-angle=vulkan` (so WebGL 2 is on the card too), served gzipped
+(board task 511). Idle machine first (`pb proc gpu-preflight`).
+
+```bash
+xvfb-run -a -s "-screen 0 1280x800x24" node ab_renderers.mjs --dirs webgpu=<export>,webgl2=<export> --rounds 6
+```
+
+`cpu_profile.mjs` takes `CHROME_ARGS="<flags>"` in the environment (extra Chrome flags, space separated: `--js-flags=--no-wasm-lazy-compilation` compiles every function up front, which takes the browser's first-call compile out of the profile and leaves the work itself), `--out <file.cpuprofile>` (keeps the raw profile), `--until-mark` (profile to the game's own `window.__markFrame1`
+instead of the engine's first frame) and `--after <ms>` (keep sampling that long past it); `callers.py <file.cpuprofile> <function>` prints the
+call paths that reach a function and what each costs. A release template has no function names: `-Wl,-s` in `SConstruct` strips the name
+section even with `--profiling-funcs`, so for a named profile comment that line out for one link (`linkflags="-g2 --profiling-funcs"`).
+
 ## What it can and cannot see
 
 On WebGPU the engine's first frame runs **synchronously inside `callMain()`**

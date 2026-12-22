@@ -33,6 +33,7 @@
 #pragma once
 
 #include "core/config/engine.h"
+#include "core/error/error_macros.h"
 #include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
@@ -40,6 +41,7 @@
 #include "core/os/os.h"
 #include "core/string/translation.h"
 #include "core/string/translation_server.h"
+#include "servers/display/display_server.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_screens.h"
@@ -640,6 +642,77 @@ TEST_CASE("[HtmlUI][Prompts] an Apple keyboard has Command and Option, with glyp
 			CHECK(HtmlInputGlyphs::builtin_svg("keyboard", "Windows") == HtmlInputGlyphs::builtin_svg("keyboard", "Meta"));
 		}
 	}
+}
+
+namespace {
+// Counts what the engine logs as an error, to tell a quiet lookup from one that prints "Not supported by this display server".
+struct ErrorCounter {
+	int errors = 0;
+	String last;
+	ErrorHandlerList handler;
+	ErrorCounter() {
+		handler.errfunc = _handle;
+		handler.userdata = this;
+		add_error_handler(&handler);
+	}
+	~ErrorCounter() { remove_error_handler(&handler); }
+	static void _handle(void *p_self, const char *p_func, const char *p_file, int p_line, const char *p_error, const char *p_errorexp, bool p_editor_notify, ErrorHandlerType p_type) {
+		ErrorCounter *self = (ErrorCounter *)p_self;
+		if (p_type == ERR_HANDLER_ERROR) {
+			self->errors++;
+			self->last = String::utf8(p_errorexp && p_errorexp[0] ? p_errorexp : p_error);
+		}
+	}
+};
+
+static Ref<InputEventKey> physical_key(Key p_key) {
+	Ref<InputEventKey> k;
+	k.instantiate();
+	k->set_physical_keycode(p_key); // what the key map of a project saves: the position, with no keycode
+	return k;
+}
+} //namespace
+
+TEST_CASE("[HtmlUI][Prompts][SceneTree] a display server with no keyboard layout names a physical key as it is, without an error, and a page that changes does not ask again") {
+	// The test display server has no layouts, as the web, headless and Android ones have none: the base DisplayServer answers
+	// keyboard_get_keycode_from_physical() with an error on every call (the web console filled with 285 of them in 20 seconds).
+	REQUIRE(DisplayServer::get_singleton() != nullptr);
+	REQUIRE(DisplayServer::get_singleton()->keyboard_get_layout_count() == 0);
+	DeviceGuard device;
+	ActionGuard guard;
+	guard.add("p_phys", physical_key(Key::W));
+	guard.add("p_phys_b", physical_key(Key::SPACE));
+	ErrorCounter errors;
+
+	CHECK(HtmlInputGlyphs::token_for_event(physical_key(Key::W)) == "W");
+	CHECK(HtmlInputGlyphs::keyboard_layout() == -1);
+	CHECK(errors.errors == 0);
+
+	HtmlView *view = make_view("<p id='hud'>0</p><godot-input id='a' action='p_phys'></godot-input><godot-input id='b' action='p_phys_b'></godot-input>");
+	CHECK(view->get_element_by_id("a")->get_attribute("data-glyph-token") == "W");
+	CHECK(view->get_element_by_id("b")->get_attribute("data-glyph-token") == "Space");
+	CHECK(errors.errors == 0);
+
+	// A HUD that changes the page every frame brings the prompts into the sync every frame; the prompts themselves are the same,
+	// so their keys are not named again.
+	const uint64_t before = HtmlInputGlyphs::physical_key_lookups();
+	Ref<HtmlElement> hud = view->get_element_by_id("hud");
+	for (int i = 1; i <= 40; i++) {
+		hud->set_text_content(itos(i));
+		view->process_frame_for_test(0.016);
+	}
+	CHECK(HtmlInputGlyphs::physical_key_lookups() == before);
+	CHECK(errors.errors == 0);
+
+	// A remap is still noticed, and names the new key once.
+	InputMap *map = InputMap::get_singleton();
+	map->action_erase_events("p_phys");
+	map->action_add_event("p_phys", physical_key(Key::A));
+	view->process_frame_for_test(0.016);
+	CHECK(view->get_element_by_id("a")->get_attribute("data-glyph-token") == "A");
+	CHECK(HtmlInputGlyphs::physical_key_lookups() - before <= 4);
+	CHECK(errors.errors == 0);
+	memdelete(view);
 }
 
 TEST_CASE("[HtmlUI][Prompts] the hysteresis runs on the wall clock: a paused or slowed game does not stretch the burst window") {

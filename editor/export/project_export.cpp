@@ -504,6 +504,7 @@ void ProjectExportDialog::_edit_preset(int p_index) {
 
 	int script_export_mode = int(current->get_script_export_mode());
 	script_mode->select(script_export_mode);
+	script_errors_fail_export->set_pressed_no_signal(current->get_script_errors_fail_export());
 
 	updating = false;
 }
@@ -808,6 +809,19 @@ void ProjectExportDialog::_script_export_mode_changed(EditorExportPreset::Script
 	_update_current_preset();
 }
 
+void ProjectExportDialog::_script_errors_fail_export_toggled(bool p_pressed) {
+	if (updating) {
+		return;
+	}
+
+	Ref<EditorExportPreset> current = get_current_preset();
+	ERR_FAIL_COND(current.is_null());
+
+	current->set_script_errors_fail_export(p_pressed);
+
+	_update_current_preset();
+}
+
 void ProjectExportDialog::_duplicate_preset() {
 	Ref<EditorExportPreset> current = get_current_preset();
 	if (current.is_null()) {
@@ -859,6 +873,7 @@ void ProjectExportDialog::_duplicate_preset() {
 	preset->set_enc_directory(current->get_enc_directory());
 	preset->set_script_encryption_key(current->get_script_encryption_key());
 	preset->set_script_export_mode(current->get_script_export_mode());
+	preset->set_script_errors_fail_export(current->get_script_errors_fail_export());
 
 	for (const KeyValue<StringName, Variant> &E : current->get_values()) {
 		preset->set(E.key, E.value);
@@ -2029,6 +2044,11 @@ ProjectExportDialog::ProjectExportDialog() {
 	script_mode->add_item(TTRC("Binary tokens (faster loading)"), (int)EditorExportPreset::MODE_SCRIPT_BINARY_TOKENS);
 	script_mode->add_item(TTRC("Compressed binary tokens (smaller files)"), (int)EditorExportPreset::MODE_SCRIPT_BINARY_TOKENS_COMPRESSED);
 	script_mode->connect(SceneStringName(item_selected), callable_mp(this, &ProjectExportDialog::_script_export_mode_changed));
+
+	script_errors_fail_export = memnew(CheckBox(TTRC("Script Errors Fail the Export")));
+	script_errors_fail_export->set_tooltip_text(TTRC("Every GDScript file in the export is checked first. With this on, a script that does not parse, or that preloads something missing, stops the export. With it off, the export goes on and lists them as warnings."));
+	script_errors_fail_export->connect(SceneStringName(toggled), callable_mp(this, &ProjectExportDialog::_script_errors_fail_export_toggled));
+	script_vb->add_child(script_errors_fail_export);
 
 	sections->add_child(script_vb);
 

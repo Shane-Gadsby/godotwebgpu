@@ -4,6 +4,7 @@
 		Exporter for iOS.
 	</brief_description>
 	<description>
+		The iOS exporter customizes how an iOS build is handled. In the editor's "Export" window, it is created when adding a new "iOS" preset.
 	</description>
 	<tutorials>
 		<link title="Exporting for iOS">$DOCS_URL/tutorials/export/exporting_for_ios.html</link>

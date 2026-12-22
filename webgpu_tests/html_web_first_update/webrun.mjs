@@ -1,0 +1,67 @@
+// webrun.mjs <outdir-with-web/> <result.json> [mode] : one baked web export in real-GPU headed Chrome (run under xvfb-run).
+// Records: page start -> Bench._ready (window.__bootms), rAF callback cost of the first 150 frames, with the slow GL/WebGPU
+// calls inside each slow frame, console FIRST_ lines, resource sizes.
+import {createRequire} from 'module';
+import {launchChrome} from '../lib/launch.mjs';
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+const B = process.env.BENCH_BASE || process.cwd();
+const {chromium} = createRequire(B + '/package.json')('playwright-core');
+const [,, root0, out, mode] = process.argv;
+const root = root0.replace(/\/$/, '') + '/web/';
+if (!process.env.DISPLAY || process.env.DISPLAY === ':0') throw new Error('need an isolated Xvfb DISPLAY');
+const childEnv = {...process.env, PULSE_SINK: 'claude_silent'};
+delete childEnv.WAYLAND_DISPLAY; delete childEnv.CI;
+const isWebGPU = /webgpu|-gp-/.test(root0);
+const types = {html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', png: 'image/png'};
+const sizes = {};
+const srv = http.createServer((q, r) => {
+	const f = root + (q.url.split('?')[0].slice(1) || 'index.html');
+	if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
+	const sz = fs.statSync(f).size; sizes[path.basename(f)] = sz;
+	r.writeHead(200, {'content-type': types[f.split('.').pop()] || 'application/octet-stream', 'content-length': sz});
+	fs.createReadStream(f).pipe(r);
+}).listen(0, '127.0.0.1');
+await new Promise(r => srv.on('listening', r));
+const prof = fs.mkdtempSync(path.join(B, 'chrome-prof-'));
+const args = ['--mute-audio', '--window-size=500,300'];
+if (!isWebGPU) args.push('--use-angle=vulkan');
+if (process.env.CHROME_EXTRA) args.push(...process.env.CHROME_EXTRA.split(' '));
+let c = null;
+try {
+	c = await launchChrome({pw: {chromium}, mode: 'real', webglOnGpu: !isWebGPU, userDataDir: prof, args, launchOptions: {env: childEnv, viewport: {width: 300, height: 181}}});
+	const p = await c.newPage();
+	let bench = null; const logs = []; const errs = [];
+	p.on('console', m => { const t = m.text(); if (t.startsWith('BENCH ')) bench = JSON.parse(t.slice(6)); else if (t.startsWith('FIRST_')) logs.push(t); else if (m.type() === 'error') errs.push(t.slice(0, 200)); });
+	p.on('pageerror', e => errs.push(e.message));
+	await p.addInitScript(() => {
+		const all = window.__allRaf = [];
+		const calls = window.__calls = {}; // per current frame
+		let frameCalls = {};
+		// Whole-page totals of every wrapped call (from page start, before the first frame too), and the status reads that blocked 1 ms or more.
+		const tot = window.__glTot = {}, slow = window.__glSlow = [];
+		function wrap(proto, names) {
+			for (const n of names) {
+				const o = proto[n]; if (typeof o !== 'function') continue;
+				proto[n] = function (...a) { const t = performance.now(); const r = o.apply(this, a); const d = performance.now() - t; const e = frameCalls[n] || (frameCalls[n] = [0, 0]); e[0]++; e[1] += d; const g = tot[n] || (tot[n] = [0, 0]); g[0]++; g[1] += d; if (d >= 1 && (n === 'getShaderParameter' || n === 'getProgramParameter') && slow.length < 300) slow.push([n, Math.round(t), Math.round(d * 100) / 100]); return r; };
+			}
+		}
+		if (window.WebGL2RenderingContext) wrap(WebGL2RenderingContext.prototype, ['compileShader', 'linkProgram', 'getProgramParameter', 'getShaderParameter', 'useProgram', 'texImage2D', 'texSubImage2D', 'texStorage2D', 'bufferData', 'bufferSubData', 'createProgram', 'getUniformLocation', 'getActiveUniform', 'readPixels', 'finish', 'flush', 'drawElements', 'drawArrays', 'drawElementsInstanced', 'getProgramInfoLog', 'generateMipmap', 'createTexture', 'clear']);
+		if (window.GPUDevice) { wrap(GPUDevice.prototype, ['createShaderModule', 'createRenderPipeline', 'createComputePipeline', 'createRenderPipelineAsync', 'createComputePipelineAsync', 'createTexture', 'createBindGroup', 'createBuffer', 'createBindGroupLayout', 'createPipelineLayout', 'createCommandEncoder', 'createSampler']);
+			wrap(GPUQueue.prototype, ['submit', 'writeTexture', 'writeBuffer', 'copyExternalImageToTexture']); }
+		window.__boot = () => { window.__bootms = performance.now(); window.__bootRaf = all.length; window.__glBoot = JSON.parse(JSON.stringify(window.__glTot)); };
+		const P = window.__p = {}; let cur = null; window.__mark = n => { window.__cur = n; cur = n; if (n) P[n] = []; }; window.__done = () => { window.__fin = 1; };
+		const raf = window.requestAnimationFrame.bind(window);
+		window.requestAnimationFrame = f => raf(t => {
+			frameCalls = {}; const a = performance.now(); f(t); const d = performance.now() - a;
+			if (cur) P[cur].push(d); if (all.length < 400) all.push({t: Math.round(a), d: Math.round(d * 100) / 100, calls: d > 4 ? Object.fromEntries(Object.entries(frameCalls).map(([k, v]) => [k, [v[0], Math.round(v[1] * 100) / 100]])) : undefined});
+		});
+	});
+	await p.goto('http://127.0.0.1:' + srv.address().port + '/');
+	try { if (process.env.SHOTPHASE) { for (const ph of process.env.SHOTPHASE.split(',')) { await p.waitForFunction(x => window.__cur === x, ph, {timeout: 100000, polling: 200}); await p.waitForTimeout(2500); await p.screenshot({path: process.env.SHOTDIR + '/' + ph + '.png'}); } }
+		if (process.env.EARLY) await p.waitForFunction(() => window.__bootRaf !== undefined && window.__allRaf.length > window.__bootRaf + 150, null, {timeout: 60000, polling: 200}); else await p.waitForFunction(() => window.__fin, null, {timeout: 150000, polling: 1000}); } catch (e) { errs.push('TIMEOUT'); }
+	if (process.env.SHOT) { await p.waitForTimeout(1500); await p.screenshot({path: process.env.SHOT}); }
+	const d = await p.evaluate(() => ({cb: Object.fromEntries(Object.entries(window.__p).map(([k, v]) => { const a = v.slice().sort((x, y) => x - y); return [k, {n: a.length, mean: a.reduce((x, y) => x + y, 0) / a.length, p50: a[a.length >> 1], p99: a[Math.floor(a.length * 0.99)]}]; })), boot: window.__bootms, glBoot: window.__glBoot, glTot: window.__glTot, glSlow: window.__glSlow, bootRaf: window.__bootRaf, raf: window.__allRaf, nav: performance.getEntriesByType('navigation')[0].toJSON(), res: performance.getEntriesByType('resource').map(r => [r.name.split('/').pop(), r.startTime|0, r.responseEnd|0, r.transferSize, r.decodedBodySize])}));
+	fs.writeFileSync(out, JSON.stringify({root0, mode, ...d, logs, bench, sizes, errs: errs.slice(0, 5)}));
+} finally { if (c) await c.close().catch(() => {}); srv.close(); fs.rmSync(prof, {recursive: true, force: true}); }

@@ -479,6 +479,10 @@ public:
 
 	virtual void shaped_text_clear(const RID &p_shaped) = 0;
 	virtual RID shaped_text_duplicate(const RID &p_shaped) = 0;
+	// A shaped copy of p_shaped for a text that differs from its own only in ASCII digits, without shaping it: made when the font's digits
+	// are as wide as each other and shaping does no more to the ones that changed than draw them, so every advance stays what it is. An empty RID when that is not so, or
+	// the server cannot tell (the caller then shapes the text as usual). Not part of the extension API.
+	virtual RID shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) { return RID(); }
 
 	virtual void shaped_text_set_direction(const RID &p_shaped, Direction p_direction = DIRECTION_AUTO) = 0;
 	virtual Direction shaped_text_get_direction(const RID &p_shaped) const = 0;

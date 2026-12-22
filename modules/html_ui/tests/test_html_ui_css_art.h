@@ -449,6 +449,58 @@ TEST_CASE("[HtmlUI][CssArt] an AtlasTexture resource draws its region") {
 		CHECK(op.texture == loaded->get_atlas()->get_rid());
 	}
 	CHECK(ops[0].shape.rect.size == Size2(48, 40));
+	CHECK_FALSE(ops[0].clip_uv);
+	memdelete(view);
+
+	// With filter_clip, a piece that reaches the region's edge never samples beside it. One from the middle has nothing to keep out.
+	atlas->set_filter_clip(true);
+	const String clipped = temp_file("icon_clip.tres");
+	REQUIRE(ResourceSaver::save(atlas, clipped) == OK);
+	view = make_view("<img style='width:24px;height:20px' src='" + clipped + "'><div style='width:8px;height:8px;background:url(" + clipped + ") -8px -6px no-repeat'></div>");
+	const Vector<PaintOp> clip_ops = image_ops(view->get_display_list());
+	REQUIRE(clip_ops.size() == 2);
+	for (const PaintOp &op : clip_ops) {
+		const bool whole = op.src_rect.size == Size2(24, 20);
+		CHECK(op.src_rect == (whole ? Rect2(16, 8, 24, 20) : Rect2(24, 14, 8, 8)));
+		CHECK(op.clip_uv == whole);
+	}
+	memdelete(view);
+}
+
+// The box around bare text in a flex or grid box is anonymous: it inherits, and has nothing else of its parent.
+TEST_CASE("[HtmlUI][CssArt] bare text in a flex or grid box has the effects of the box once") {
+	for (const String display : { "flex", "grid", "inline-flex" }) {
+		const String box = "<div style='font:20px sans-serif;display:" + display + ";";
+		HtmlView *view = make_view(box + "filter:drop-shadow(1px 0 #000)'>!</div>" + box + "mask-image:linear-gradient(#000,transparent)'>!</div>" + box + "opacity:0.5;backdrop-filter:blur(2px)'>!</div>");
+		int filters = 0, masks = 0, backdrops = 0, texts = 0;
+		for (const PaintOp &op : view->get_display_list().ops) {
+			filters += op.type == PAINT_PUSH_LAYER && op.filter_index >= 0;
+			masks += op.type == PAINT_PUSH_LAYER && op.mask_index >= 0;
+			backdrops += op.type == PAINT_BACKDROP_FILTER;
+			texts += op.type == PAINT_TEXT;
+		}
+		CHECK_MESSAGE(filters == 1, display);
+		CHECK_MESSAGE(masks == 1, display);
+		CHECK_MESSAGE(backdrops == 1, display);
+		CHECK_MESSAGE(texts == 3, display);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][CssArt] an underline that changes is drawn again on the elements inside") {
+	HtmlView *view = make_view("<div id=a style='text-decoration:underline #f00'><p><b id=b>x</b></p></div>");
+	const ComputedStyle *style = view->get_style_result().get(view->get_dom(), view->get_dom().get_element_by_id("b"));
+	REQUIRE(style);
+	REQUIRE(style->decorations_above.is_valid());
+	view->get_element_by_id("a")->set_style("text-decoration-color", "#00f");
+	view->update_now();
+	style = view->get_style_result().get(view->get_dom(), view->get_dom().get_element_by_id("b"));
+	REQUIRE(style->decorations_above.is_valid());
+	CHECK(style->decorations_above->items[0].color == Color(0, 0, 1));
+	view->get_element_by_id("a")->set_style("text-decoration", "none");
+	view->update_now();
+	style = view->get_style_result().get(view->get_dom(), view->get_dom().get_element_by_id("b"));
+	CHECK(style->decorations_above.is_null());
 	memdelete(view);
 }
 

@@ -35,6 +35,7 @@ TEST_FORCE_LINK(test_control)
 #include "core/input/input_map.h" // IWYU pragma: keep // Used by `SEND_GUI_ACTION` macro.
 #include "scene/2d/node_2d.h"
 #include "scene/gui/control.h"
+#include "scene/gui/margin_container.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/display_server_mock.h"
@@ -1283,6 +1284,60 @@ TEST_CASE("[SceneTree][Control] Grow direction") {
 	}
 
 	memdelete(test_control);
+}
+
+TEST_CASE("[SceneTree][Control] Keeping an aspect ratio") {
+	Control *parent = memnew(Control);
+	SceneTree::get_singleton()->get_root()->add_child(parent);
+	parent->set_size(Size2(400, 300));
+
+	Control *child = memnew(Control);
+	parent->add_child(child);
+	child->set_custom_minimum_size(Size2(64, 32));
+	child->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+	CHECK(child->get_size().is_equal_approx(Size2(400, 300)));
+
+	SUBCASE("Fit and Cover use the minimum size's ratio, centered, and follow the parent") {
+		child->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_FIT);
+		CHECK(child->get_size().is_equal_approx(Size2(400, 200)));
+		CHECK(child->get_position().is_equal_approx(Point2(0, 50)));
+		child->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_COVER);
+		CHECK(child->get_size().is_equal_approx(Size2(600, 300)));
+		CHECK(child->get_position().is_equal_approx(Point2(-100, 0)));
+		parent->set_size(Size2(800, 200));
+		CHECK(child->get_size().is_equal_approx(Size2(800, 400)));
+		CHECK(child->get_position().is_equal_approx(Point2(0, -100)));
+		// The anchors and offsets are untouched: Stretch fills the parent again.
+		child->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_STRETCH);
+		CHECK(child->get_size().is_equal_approx(Size2(800, 200)));
+		CHECK(child->get_offset(SIDE_RIGHT) == doctest::Approx(0));
+	}
+
+	SUBCASE("A ratio that is set, the axis in control, and the alignment") {
+		child->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_FIT);
+		child->set_layout_aspect_ratio(1.0);
+		CHECK(child->get_size().is_equal_approx(Size2(300, 300)));
+		CHECK(child->get_position().is_equal_approx(Point2(50, 0)));
+		child->set_layout_aspect_alignment(Vector2(1, 1));
+		CHECK(child->get_position().is_equal_approx(Point2(100, 0)));
+		child->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT);
+		CHECK(child->get_size().is_equal_approx(Size2(400, 400)));
+		CHECK(child->get_position().is_equal_approx(Point2(0, -100)));
+	}
+
+	SUBCASE("A Container's child is placed by the Container") {
+		MarginContainer *container = memnew(MarginContainer);
+		parent->add_child(container);
+		container->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		Control *inside = memnew(Control);
+		inside->set_custom_minimum_size(Size2(64, 32));
+		inside->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_FIT);
+		container->add_child(inside);
+		SceneTree::get_singleton()->process(0);
+		CHECK(inside->get_size().is_equal_approx(Size2(400, 300)));
+	}
+
+	memdelete(parent);
 }
 
 } // namespace TestControl

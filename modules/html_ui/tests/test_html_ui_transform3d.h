@@ -400,7 +400,7 @@ TEST_CASE("[HtmlUI][Transform3D] the used value of preserve-3d is flat where the
 	// A change from one value to another moves only the picture.
 	ComputedStyle persp2 = persp;
 	TestHtmlUIStyle::apply_one("perspective", "900px", persp2);
-	CHECK(css_diff_styles(persp, persp2) == STYLE_DIFF_PAINT);
+	CHECK(css_diff_styles(persp, persp2) == (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED));
 }
 
 TEST_CASE("[HtmlUI][Transform3D] a plain 2D page makes no projected layer, and a 3D transform makes one") {

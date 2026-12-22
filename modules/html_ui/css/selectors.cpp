@@ -33,7 +33,9 @@
 
 #include "core/error/error_macros.h"
 #include "core/object/ref_counted.h"
+#include "core/os/mutex.h"
 #include "core/string/char_utils.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 
 // Selectors Level 4: parsing from CSS tokens, specificity (section 17), and right-to-left matching against the Dom.
@@ -2022,6 +2024,13 @@ bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, in
 	return true;
 }
 
+Ref<RefCounted> css_new_selector_list_holder(SelectorList *&r_list) {
+	Ref<CssSelectorListHolder> holder;
+	holder.instantiate();
+	r_list = &holder->list;
+	return holder;
+}
+
 void css_make_nesting_selector(const SelectorList &p_parent, SelectorList &r_list) {
 	r_list.selectors.clear();
 	Ref<CssSelectorListHolder> holder;
@@ -2054,6 +2063,35 @@ bool css_parse_selector_list(const String &p_text, SelectorList &r_list) {
 	CssTokenList tokens;
 	css_tokenize(p_text, tokens);
 	return css_parse_selector_list(tokens, r_list);
+}
+
+// A script that asks for the same few selectors every frame (query_selector(".line") in a _process()) parses each of them once.
+static Mutex g_selector_cache_mutex;
+static HashMap<String, SelectorList> g_selector_cache;
+
+bool css_parse_selector_list_cached(const String &p_text, SelectorList &r_list) {
+	{
+		MutexLock lock(g_selector_cache_mutex);
+		HashMap<String, SelectorList>::Iterator it = g_selector_cache.find(p_text);
+		if (it) {
+			r_list = it->value;
+			return true;
+		}
+	}
+	if (!css_parse_selector_list(p_text, r_list)) {
+		return false;
+	}
+	MutexLock lock(g_selector_cache_mutex);
+	if (g_selector_cache.size() >= 256) {
+		g_selector_cache.clear(); // (selectors built from data: the cache must not grow without end)
+	}
+	g_selector_cache.insert(p_text, r_list);
+	return true;
+}
+
+void css_selector_cache_clear() {
+	MutexLock lock(g_selector_cache_mutex);
+	g_selector_cache.clear();
 }
 
 bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope) {

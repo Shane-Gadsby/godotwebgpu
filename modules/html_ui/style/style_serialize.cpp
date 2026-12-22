@@ -1206,7 +1206,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_TRANSITION_BEHAVIOR: {
 			if (s.transitions.is_empty()) {
 				TransitionDef d;
-				d.property = StringName("all");
+				d.property = SNAME("all");
 				return p == CSS_PROP_TRANSITION_PROPERTY ? String("all") : (p == CSS_PROP_TRANSITION_TIMING_FUNCTION ? css_serialize_easing(d.easing) : (p == CSS_PROP_TRANSITION_BEHAVIOR ? String("normal") : String("0s")));
 			}
 			String r;

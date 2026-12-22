@@ -870,8 +870,44 @@ void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAni
 	}
 }
 
-void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, ComputedStyle &out) {
-	out = ea.base;
+bool StyleEngine::Impl::anim_collect_props(const ElementAnim &p_anim, LocalVector<uint16_t> &r_props) const {
+	bool simple = p_anim.scripts.is_empty();
+	auto add = [&](uint16_t p_prop) {
+		if (p_prop >= CSS_PROP_LONGHAND_COUNT || !css_property_animates_in_place((CssProp)p_prop)) {
+			simple = false;
+			return;
+		}
+		if (!r_props.has(p_prop)) {
+			r_props.push_back(p_prop);
+		}
+	};
+	for (const RunningAnimation &ra : p_anim.animations) {
+		if (ra.cancelled) {
+			continue;
+		}
+		if (!ra.custom_props.is_empty()) {
+			simple = false;
+		}
+		for (uint16_t prop : ra.props) {
+			add(prop);
+		}
+	}
+	for (const RunningTransition &rt : p_anim.transitions) {
+		if (rt.finished) {
+			continue;
+		}
+		add((uint16_t)rt.prop);
+	}
+	return simple;
+}
+
+void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, ComputedStyle &out, bool p_in_place) {
+	if (!p_in_place) {
+		out = ea.base;
+		anim_stats.style_copies++;
+	}
+	ea.applied_props.clear();
+	ea.applied_in_place = anim_collect_props(ea, ea.applied_props);
 	ea.custom_values.clear();
 	// Keyframe animations, in animation-name order (later ones win).
 	for (RunningAnimation &ra : ea.animations) {
@@ -961,7 +997,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			ra.ended = true;
 			StyleEvent ev;
 			ev.node = p_node;
-			ev.type = StringName("animationend");
+			ev.type = SNAME("animationend");
 			ev.name = ra.name;
 			ev.elapsed_time = total;
 			events.push_back(ev);
@@ -975,7 +1011,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 				ra.finish_sent = true;
 				StyleEvent ev;
 				ev.node = p_node;
-				ev.type = StringName("finish");
+				ev.type = SNAME("finish");
 				ev.uid = ra.uid;
 				anim_events.push_back(ev);
 			} else if (!finished) {
@@ -1014,14 +1050,14 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			{
 				StyleEvent fe;
 				fe.node = p_node;
-				fe.type = StringName("finish");
+				fe.type = SNAME("finish");
 				fe.uid = rt.uid;
 				fe.elapsed_time = rt.delay + rt.duration; // where the handle's current time stays
 				anim_events.push_back(fe);
 			}
 			StyleEvent ev;
 			ev.node = p_node;
-			ev.type = StringName("transitionend");
+			ev.type = SNAME("transitionend");
 			ev.name = custom ? rt.custom : StringName(css_property_table[rt.prop].name);
 			ev.elapsed_time = rt.duration;
 			events.push_back(ev);
@@ -1068,7 +1104,7 @@ void StyleEngine::Impl::anim_build_keyframe(const Dom &p_dom, NodeId p_node, con
 	ks.style = ns;
 	apply_plain_declarations(p_decls, base, ks.style, p_parent, &p_dom, p_node);
 	for (const CssDeclaration &d : p_decls) {
-		if (d.name == StringName("animation-timing-function") && !d.value.is_empty()) {
+		if (d.name == SNAME("animation-timing-function") && !d.value.is_empty()) {
 			StyleContext ctx = make_context(ks.style, p_parent, &p_dom, p_node);
 			TokenReader r(d.value);
 			if (css_parse_easing(r, ctx, ks.easing)) {
@@ -1127,7 +1163,7 @@ void StyleEngine::Impl::anim_build_keyframe(const Dom &p_dom, NodeId p_node, con
 void StyleEngine::Impl::anim_drop_transition(ElementAnim &r_ea, int p_index, NodeId p_node) {
 	StyleEvent ev;
 	ev.node = p_node;
-	ev.type = StringName("cancel");
+	ev.type = SNAME("cancel");
 	ev.uid = r_ea.transitions[p_index].uid;
 	anim_events.push_back(ev);
 	r_ea.transitions.remove_at(p_index);
@@ -1146,7 +1182,7 @@ void StyleEngine::Impl::cancel_css_animations(NodeId p_node, ElementAnim &r_ea, 
 		if (!ra.cancelled) {
 			StyleEvent ev;
 			ev.node = p_node;
-			ev.type = StringName("cancel");
+			ev.type = SNAME("cancel");
 			ev.uid = ra.uid;
 			anim_events.push_back(ev);
 		}
@@ -1419,7 +1455,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 	for (const StringName &name : names) {
 		const TransitionDef *def = nullptr;
 		for (const TransitionDef &d : ns.transitions) {
-			if (d.property == StringName("all") || d.property == name) {
+			if (d.property == SNAME("all") || d.property == name) {
 				def = &d;
 			}
 		}
@@ -1508,9 +1544,84 @@ void StyleEngine::Impl::anim_refresh_custom(Dom &p_dom, NodeId p_node, const Com
 	r_style = displayed;
 }
 
+bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea, int32_t p_slot) {
+	// What the whole-style tick does with an element (overlay the base, compare with the style, store it) costs two copies and a diff of
+	// the whole style per element per frame. Here the element's style already is the base with the last tick's animated longhands on it, so
+	// those longhands (the last tick's, which may have stopped applying, and this tick's) are put back to the base's values, the overlay
+	// writes this tick's, and only those longhands are compared. Nothing outside them can have changed: display, which the whole-style
+	// path also watches, is not one of them.
+	if (!ea.applied_in_place || !ea.custom_applied.is_empty() || !ea.custom_values.is_empty()) {
+		return false;
+	}
+	anim_props.clear();
+	for (uint16_t prop : ea.applied_props) {
+		anim_props.push_back(prop);
+	}
+	if (!anim_collect_props(ea, anim_props)) {
+		return false;
+	}
+	ComputedStyle *writing = r_result.writable(p_dom, p_node); // its own slot (a shared one is copied first: the others do not animate)
+	if (!writing) {
+		return false;
+	}
+	ComputedStyle &style = *writing;
+	bool containing_block = false;
+	for (uint16_t prop : anim_props) {
+		if (css_property_may_make_containing_block((CssProp)prop)) {
+			containing_block = true;
+			break;
+		}
+	}
+	const bool was_containing_block = containing_block && style.makes_containing_block();
+	for (uint16_t prop : anim_props) {
+		css_copy_property((CssProp)prop, style, anim_old_values);
+		css_copy_property((CssProp)prop, ea.base, style);
+	}
+	anim_stats.ticks_in_place++;
+	anim_stats.property_writes += anim_props.size();
+	anim_apply_overlay(p_node, ea, style, true);
+	uint8_t diff = 0;
+	bool moved_only = true; // every property that changed is one the transform is worked out from
+	for (uint16_t prop : anim_props) {
+		const uint8_t prop_diff = css_diff_animated_property((CssProp)prop, anim_old_values, style);
+		moved_only = moved_only && (prop_diff == 0 || prop_diff == (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED));
+		diff |= prop_diff;
+	}
+	anim_stats.property_diffs += anim_props.size();
+	if (containing_block && was_containing_block != style.makes_containing_block()) {
+		diff |= STYLE_DIFF_CONTAINING;
+	}
+	ea.moved = ea.moved || (diff & STYLE_DIFF_MOVED);
+	if (diff) {
+		// (No note_style(): it looks at fields none of these longhands is.)
+		r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
+		if (diff & STYLE_DIFF_LAYOUT) {
+			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+		} else if (diff & STYLE_DIFF_CONTAINING) {
+			p_dom.mark_containing_dirty(p_node);
+		} else if (diff & STYLE_DIFF_PAINT) {
+			if (moved_only && diff == (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED)) {
+				p_dom.mark_paint_moved(p_node); // only the transform: the display list moves the recorded layer
+			} else {
+				p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			}
+		}
+	}
+	return true;
+}
+
+// While a transform animates, the scroll range around its element stays what it was: working it out again reads every box beside the
+// element and beside its ancestors, every frame, for every element that moves. It follows when the animation comes to rest.
+void StyleEngine::Impl::anim_settle_moved(Dom &p_dom, NodeId p_node, ElementAnim &ea, bool p_running) {
+	if (ea.moved && !p_running) {
+		ea.moved = false;
+		p_dom.mark_transform_moved(p_node);
+	}
+}
+
 bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea, LocalVector<NodeId> *r_deferred_anim_erase) {
 	int32_t slot = p_dom.is_alive(p_node) ? p_dom.get(p_node).style_index : -1;
-	if (slot < 0 || slot >= r_result.styles.size()) {
+	if (!r_result.styles.has_slot(slot)) {
 		// Hidden descendants hold no style slot, but script Web Animations still advance and finish (Web Animations 1).
 		if (!ea.scripts.is_empty()) {
 			script_tick(ea);
@@ -1524,7 +1635,21 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	if (!ea.has_base) {
 		return script_running(ea); // its first style comes with the next update()
 	}
+	if (animate_in_place && anim_update_in_place(p_dom, r_result, p_node, ea, slot)) {
+		bool running = !ea.transitions.is_empty();
+		for (const RunningAnimation &ra : ea.animations) {
+			if (!ra.ended && !ra.clock.paused && !ra.cancelled && ra.def.timeline.kind == TimelineRef::AUTO) {
+				running = true;
+			}
+		}
+		script_cleanup(p_node, ea);
+		running = running || script_running(ea);
+		anim_settle_moved(p_dom, p_node, ea, running);
+		return running;
+	}
+	anim_stats.ticks_whole_style++;
 	const Display old_display = r_result.styles[slot].display;
+	anim_stats.style_constructions++;
 	ComputedStyle displayed;
 	anim_apply_overlay(p_node, ea, displayed);
 	if (skip_hidden_subtrees && old_display != DISPLAY_NONE && displayed.display == DISPLAY_NONE) {
@@ -1554,17 +1679,26 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		ea.custom_restyle = true;
 		p_dom.mark_dirty(p_node, DIRTY_STYLE);
 	}
-	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed);
+	anim_stats.style_diffs++;
+	bool paint_other = false;
+	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed, &paint_other);
+	ea.moved = ea.moved || (diff & STYLE_DIFF_MOVED);
 	if (diff) {
 		r_result.note_style(displayed);
-		r_result.styles.write[slot] = displayed;
-		if (slot < style_class.size()) {
-			style_class.write[slot] = next_style_class++; // No longer what its cascade alone gives.
-		}
+		anim_stats.style_copies++;
+		*r_result.writable(p_dom, p_node) = displayed;
+		slot = p_dom.get(p_node).style_index; // a shared style was copied first
+		r_result.styles.klass(slot) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
 			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+		} else if (diff & STYLE_DIFF_CONTAINING) {
+			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {
-			p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			if (!paint_other && diff == (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED)) {
+				p_dom.mark_paint_moved(p_node); // only the transform: the display list moves the recorded layer
+			} else {
+				p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			}
 		}
 	}
 	bool running = !ea.transitions.is_empty();
@@ -1574,7 +1708,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		}
 	}
 	script_cleanup(p_node, ea);
-	return running || script_running(ea);
+	running = running || script_running(ea);
+	anim_settle_moved(p_dom, p_node, ea, running);
+	return running;
 }
 
 void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {
@@ -1659,8 +1795,32 @@ bool StyleEngine::has_active_animations() const {
 	return false;
 }
 
+StyleEngine::AnimationTickStats StyleEngine::get_animation_tick_stats() const {
+	return impl->anim_stats;
+}
+
+void StyleEngine::reset_animation_tick_stats() {
+	impl->anim_stats = AnimationTickStats();
+}
+
+void StyleEngine::set_animate_in_place(bool p_enabled) {
+	impl->animate_in_place = p_enabled;
+}
+
+void StyleEngine::Impl::forget_destroyed(Dom &p_dom) {
+	if (!p_dom.has_destroyed_elements()) {
+		return;
+	}
+	LocalVector<NodeId> gone;
+	p_dom.take_destroyed_elements(gone);
+	for (const NodeId n : gone) {
+		anims.erase(n);
+	}
+}
+
 bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 	Impl &I = *impl;
+	I.forget_destroyed(p_dom);
 	I.now = p_time;
 	if (!I.anims.is_empty()) {
 		I.computed_stamp++; // an animation may change anything that is read from a computed style

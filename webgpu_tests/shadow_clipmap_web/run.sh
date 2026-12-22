@@ -59,7 +59,7 @@ custom_template/release="$TEMPLATE"
 variant/extensions_support=false
 variant/thread_support=false
 html/export_icon=false
-html/canvas_resize_policy=2
+html/canvas_resize_policy=1
 PRESET
 	"$EDITOR" --headless --path "$2" --import >/dev/null 2>&1 || true
 	"$EDITOR" --rendering-driver vulkan --path "$2" --export-release "WebGPU" "$out/index.html" >"$SCRATCH/export_$1.log" 2>&1 || fail "export $1 (see $SCRATCH/export_$1.log)"

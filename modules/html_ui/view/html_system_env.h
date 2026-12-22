@@ -45,7 +45,7 @@ namespace HtmlUI {
 //
 // They are asked again when something says they changed (invalidate(): the theme variant and theme change notifications, a DPI
 // change of a window) and, for what has no notification (high contrast, a screen's safe area), about every 10 seconds by the first
-// view that ticks (tick()). get_serial() moves whenever the answers did, so a view that sees it move updates.
+// view that ticks (tick()), one question a frame. get_serial() moves whenever the answers did, so a view that sees it move updates.
 class SystemEnvironment {
 public:
 	struct Global {
@@ -75,8 +75,9 @@ public:
 
 	// The answers are asked again the next time they are read (a notification that the system's settings changed).
 	static void invalidate();
-	// The slow poll of what has no notification, every poll interval. Returns true when it ran. Cheap otherwise.
-	static bool tick();
+	// The slow poll of what has no notification, every poll interval: one question in each frame (p_frame is the frame's number; the other
+	// views' calls in it ask nothing), because all of them together are a millisecond. Returns true when the last one was asked.
+	static bool tick(uint64_t p_frame);
 	// Moves whenever an answer is not the one a view saw before.
 	static uint32_t get_serial();
 

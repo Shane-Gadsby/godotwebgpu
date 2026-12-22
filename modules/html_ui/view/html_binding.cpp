@@ -35,8 +35,12 @@
 #include "html_locale_format.h"
 #include "html_view.h"
 
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/io/json.h"
 #include "core/object/callable_mp.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 
 using namespace HtmlUI;
 
@@ -131,6 +135,7 @@ struct ViewBindings::Program {
 		Scope *scope = nullptr;
 		bool is_index = false;
 		bool is_event = false; // `$event`: the event a handler runs for (Program::event), no row variable
+		StringName global; // An autoload or engine singleton name: the model's member of that name if it has one, else the global
 	};
 	Variant event;
 	String text;
@@ -320,7 +325,7 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 			continue;
 		}
 		prev = 'a';
-		if (id == "true" || id == "false" || id == "null" || id == "in" || id == "and" || id == "or" || id == "not" || id == "PI" || id == "TAU" || id == "INF" || id == "NAN" || Variant::get_type_by_name(id) < Variant::VARIANT_MAX) {
+		if (id == "true" || id == "false" || id == "null" || id == "in" || id == "and" || id == "or" || id == "not" || id == "if" || id == "else" || id == "PI" || id == "TAU" || id == "INF" || id == "NAN" || Variant::get_type_by_name(id) < Variant::VARIANT_MAX) {
 			continue;
 		}
 		if (id == "self") {
@@ -671,7 +676,16 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 			}
 		}
 		if (!c.scope) {
-			r_program.uses_model = true;
+			c.global = is_global_name(c.root);
+			if (!c.global) {
+				r_program.uses_model = true;
+			} else if (!r_program.input_names.has(String(c.root))) {
+				// An Expression input, so the name is never looked for on `self`: _run passes the model's member when it has one.
+				r_program.input_names.push_back(String(c.root));
+				Program::Input in;
+				in.global = c.root;
+				r_program.inputs.push_back(in);
+			}
 		}
 		r_program.chains.push_back(c);
 	}
@@ -946,8 +960,9 @@ ViewBindings::Scope *ViewBindings::_scope_at(HtmlView &p_view, NodeId p_node) co
 
 // "file:line: path" for a message. The line comes from the offset of the text in the view's source, and only when the source
 // still says p_expect there (a node made by innerHTML or a component template has offsets into some other text).
-String ViewBindings::_where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const {
-	String file = p_view.get_base_path().is_empty() ? String("<string>") : p_view.get_base_path();
+void ViewBindings::_locate(HtmlView &p_view, int p_source_offset, const String &p_expect, String &r_file, int &r_line) const {
+	r_file = p_view.get_base_path();
+	r_line = 0;
 	const String &source = p_view.html_source;
 	if (p_source_offset >= 0 && p_source_offset + p_expect.length() <= source.length() && source.substr(p_source_offset, p_expect.length()) == p_expect) {
 		int line = 1;
@@ -956,6 +971,250 @@ String ViewBindings::_where(HtmlView &p_view, NodeId p_node, int p_source_offset
 				line++;
 			}
 		}
+		r_line = line;
+	}
+}
+
+void ViewBindings::_console_note(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect, const String &p_subject, const String &p_message) const {
+	String file;
+	int line = 0;
+	_locate(p_view, p_source_offset, p_expect, file, line);
+	p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("%s: %s", p_subject, p_message), file, line, p_node);
+}
+
+// ---- bind:roll ----
+
+static bool parse_roll(const String &p_text, double &r_duration, CanvasItemMotion::Easing &r_easing) {
+	r_duration = 0.5;
+	r_easing.parse("ease-out");
+	const String text = p_text.strip_edges();
+	if (text.is_empty()) {
+		return true;
+	}
+	// "600ms", "ease-in", "600ms cubic-bezier(0, 0, 1, 1)"
+	const int space = text.find_char(' ');
+	const String first = space < 0 ? text : text.substr(0, space);
+	if (CanvasItemMotion::parse_time(first, r_duration)) {
+		return space < 0 || r_easing.parse(text.substr(space + 1));
+	}
+	return r_easing.parse(text);
+}
+
+// The zero of the digits a character belongs to, or 0.
+static char32_t digit_zero(char32_t p_char) {
+	static const char32_t zeros[] = { '0', 0x660, 0x6f0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0xed0, 0x1040, 0x17e0 };
+	for (const char32_t zero : zeros) {
+		if (p_char >= zero && p_char < zero + 10) {
+			return zero;
+		}
+	}
+	return 0;
+}
+
+struct NumberInText {
+	int begin = -1, end = -1;
+	double value = 0;
+	char32_t zero = '0';
+	char32_t minus = '-';
+	char32_t group = 0, point = 0;
+	int decimals = 0;
+	int far_group = 3; // digits between the groups above the thousands: 2 in India
+	bool is_valid() const { return begin >= 0; }
+};
+
+static bool is_separator(char32_t p_char) {
+	return p_char == ',' || p_char == '.' || p_char == '\'' || p_char == ' ' || p_char == 0xa0 || p_char == 0x202f || p_char == 0x2019 || p_char == 0x66b || p_char == 0x66c;
+}
+
+// The number at or after p_from, with how it is written.
+static NumberInText find_number(const String &p_text, int p_from) {
+	NumberInText n;
+	const int length = p_text.length();
+	int i = p_from;
+	while (i < length && !digit_zero(p_text[i])) {
+		i++;
+	}
+	if (i >= length) {
+		return n;
+	}
+	n.zero = digit_zero(p_text[i]);
+	n.begin = i;
+	LocalVector<int> marks; // where separators are
+	while (i < length) {
+		if (digit_zero(p_text[i]) == n.zero) {
+			i++;
+		} else if (is_separator(p_text[i]) && i + 1 < length && digit_zero(p_text[i + 1]) == n.zero) {
+			// "3 5" is two numbers; "3 500" is one.
+			const bool space = p_text[i] == ' ' || p_text[i] == 0xa0 || p_text[i] == 0x202f;
+			int run = 0;
+			while (i + 1 + run < length && digit_zero(p_text[i + 1 + run]) == n.zero) {
+				run++;
+			}
+			if (space && run != 3) {
+				break;
+			}
+			marks.push_back(i);
+			i++;
+		} else {
+			break;
+		}
+	}
+	n.end = i;
+	if (!marks.is_empty()) {
+		const int last = marks[marks.size() - 1];
+		const char32_t c = p_text[last];
+		const int after = n.end - last - 1;
+		bool repeated = false;
+		for (uint32_t m = 0; m + 1 < marks.size(); m++) {
+			repeated = repeated || p_text[marks[m]] == c;
+		}
+		const bool can_be_point = c == '.' || c == ',' || c == 0x66b;
+		const bool leading_zero = p_text[n.begin] == n.zero && last == n.begin + 1;
+		const bool mixed = marks.size() > 1 && !repeated;
+		if (can_be_point && !repeated && (after != 3 || leading_zero || mixed || c == 0x66b)) {
+			n.point = c;
+			n.decimals = after;
+			if (marks.size() > 1) {
+				n.group = p_text[marks[0]];
+			}
+		} else {
+			n.group = c;
+		}
+		LocalVector<int> groups;
+		for (const int m : marks) {
+			if (p_text[m] == n.group) {
+				groups.push_back(m);
+			}
+		}
+		if (groups.size() > 1) {
+			n.far_group = groups[1] - groups[0] - 1;
+		}
+	}
+	String plain;
+	for (int k = n.begin; k < n.end; k++) {
+		if (digit_zero(p_text[k])) {
+			plain += char32_t('0' + (p_text[k] - n.zero));
+		} else if (n.point && p_text[k] == n.point) {
+			plain += ".";
+		}
+	}
+	n.value = plain.to_float();
+	if (n.begin > 0 && (p_text[n.begin - 1] == '-' || p_text[n.begin - 1] == 0x2212) && (n.begin == 1 || !digit_zero(p_text[n.begin - 2]))) {
+		n.begin--;
+		n.minus = p_text[n.begin];
+		n.value = -n.value;
+	}
+	return n;
+}
+
+static String write_number(double p_value, const NumberInText &p_like) {
+	const String plain = String::num(Math::abs(p_value), p_like.decimals).pad_decimals(p_like.decimals);
+	const int point = plain.find_char('.');
+	const int whole = point < 0 ? plain.length() : point;
+	String out;
+	if (p_value < 0 && plain.to_float() != 0) {
+		out += p_like.minus;
+	}
+	for (int i = 0; i < plain.length(); i++) {
+		if (i == whole) {
+			out += p_like.point;
+			continue;
+		}
+		const int left = whole - i; // digits still to come before the point
+		if (p_like.group && i > 0 && i < whole && (left == 3 || (left > 3 && (left - 3) % p_like.far_group == 0))) {
+			out += p_like.group;
+		}
+		out += char32_t(p_like.zero + (plain[i] - '0'));
+	}
+	return out;
+}
+
+void ViewBindings::_write_text(HtmlView &p_view, NodeId p_text, const String &p_value, bool p_first) {
+	Dom &dom = p_view.get_dom();
+	const NodeId parent = dom.get(p_text).parent;
+	const String *how = parent == INVALID_NODE ? nullptr : dom.get_attribute(parent, SNAME("bind:roll"));
+	rolls.erase(p_text);
+	Roll roll;
+	if (how && !p_first && !p_view.is_reduced_motion_active() && parse_roll(*how, roll.duration, roll.easing) && roll.duration > 0) {
+		// One number changed and nothing else: it counts. Anything else is a new text.
+		const String shown = dom.get(p_text).text;
+		int at = 0;
+		while (true) {
+			const NumberInText from = find_number(shown, at);
+			const NumberInText to = find_number(p_value, at);
+			if (!from.is_valid() || !to.is_valid() || from.begin != to.begin || shown.substr(0, from.begin) != p_value.substr(0, to.begin)) {
+				break;
+			}
+			if (shown.substr(from.begin, from.end - from.begin) == p_value.substr(to.begin, to.end - to.begin)) {
+				at = to.end;
+				continue;
+			}
+			if (shown.substr(from.end) == p_value.substr(to.end)) {
+				roll.generation = dom.get(p_text).generation;
+				roll.final_text = p_value;
+				roll.begin = to.begin;
+				roll.end = to.end;
+				roll.from = from.value;
+				roll.to = to.value;
+				rolls[p_text] = roll;
+				p_view.queue_update();
+				return; // What is shown stays, and step_rolls() goes on from it.
+			}
+			break;
+		}
+	}
+	dom.set_text(p_text, p_value);
+}
+
+void ViewBindings::step_rolls(HtmlView &p_view, double p_delta) {
+	if (likely(rolls.is_empty())) {
+		return;
+	}
+	Dom &dom = p_view.get_dom();
+	LocalVector<NodeId> ended;
+	for (KeyValue<NodeId, Roll> &kv : rolls) {
+		Roll &roll = kv.value;
+		if (!dom.is_alive(kv.key, roll.generation)) {
+			ended.push_back(kv.key);
+			continue;
+		}
+		roll.elapsed += p_delta;
+		String text = roll.final_text;
+		if (roll.elapsed >= roll.duration) {
+			ended.push_back(kv.key);
+		} else {
+			NumberInText like = find_number(text, roll.begin);
+			const String before = dom.get(kv.key).text;
+			const NumberInText shown = find_number(before, MIN(roll.begin, before.length()));
+			if (!like.group && Math::abs(roll.from) > Math::abs(roll.to)) {
+				like.group = shown.group; // 1,200 to 900: the thousands keep their comma on the way down.
+			}
+			const double value = Math::lerp(roll.from, roll.to, (double)roll.easing.sample(roll.elapsed / roll.duration));
+			text = text.substr(0, roll.begin) + write_number(value, like) + text.substr(roll.end);
+		}
+		if (dom.get(kv.key).text != text) {
+			dom.set_text(kv.key, text);
+			p_view.note_node_changed(dom.get(kv.key).parent);
+		}
+	}
+	for (const NodeId n : ended) {
+		rolls.erase(n);
+	}
+}
+
+const String &ViewBindings::get_final_text(const Dom &p_dom, NodeId p_text) const {
+	const Roll *roll = rolls.is_empty() ? nullptr : rolls.getptr(p_text);
+	return roll && roll->generation == p_dom.get(p_text).generation ? roll->final_text : p_dom.get(p_text).text;
+}
+
+String ViewBindings::_where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const {
+	String file;
+	int line = 0;
+	_locate(p_view, p_source_offset, p_expect, file, line);
+	if (file.is_empty()) {
+		file = "<string>";
+	}
+	if (line > 0) {
 		file += ":" + itos(line);
 	}
 	const Dom &dom = p_view.get_dom();
@@ -986,6 +1245,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			}
 		}
 		const String text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_node, offset, p_text), attr, p_text, p_message);
+		_console_note(p_view, p_node, offset, p_text, vformat("%s=\"%s\"", attr, p_text), p_message);
 		if (preview) {
 			print_verbose(text);
 		} else {
@@ -999,10 +1259,27 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	if (rest == "for") {
 		kind = K_FOR;
 	} else if (rest == "key") {
-		if (!dom.has_attribute(p_node, StringName("bind:for"))) {
+		if (!dom.has_attribute(p_node, SNAME("bind:for"))) {
 			warn("bind:key needs bind:for on the same element.");
 		}
 		return;
+	} else if (rest == "move" || rest == "leave") {
+		double duration = 0;
+		CanvasItemMotion::Easing easing;
+		if (!parse_roll(p_text, duration, easing)) {
+			warn(vformat("bind:%s takes a duration, such as \"300ms\"%s.", rest, rest == "move" ? ", and an easing" : ""));
+		}
+		if (!is_template || !dom.has_attribute(p_node, SNAME("bind:for"))) {
+			warn(vformat("bind:%s needs bind:for on the same element.", rest));
+		}
+		return; // Read when the list changes.
+	} else if (rest == "roll") {
+		double duration = 0;
+		CanvasItemMotion::Easing easing;
+		if (!parse_roll(p_text, duration, easing)) {
+			warn("bind:roll takes a duration and an easing, such as \"600ms ease-out\". Both may be left out.");
+		}
+		return; // Read when the text changes.
 	} else if (rest == "text") {
 		kind = K_TEXT;
 	} else if (rest == "if") {
@@ -1033,7 +1310,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			unit = "%";
 		}
 	} else {
-		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:value and bind:checked.");
+		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:move, bind:leave, bind:roll, bind:value and bind:checked.");
 		return;
 	}
 	if (is_template && kind != K_FOR && kind != K_IF) {
@@ -1077,7 +1354,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			fs->tmpl = p_node;
 			fs->proto.parent = proto_parent;
 			fs->proto.item_name = StringName(names[0]);
-			fs->proto.index_names.push_back(StringName("index"));
+			fs->proto.index_names.push_back(SNAME("index"));
 			if (names.size() == 2 && names[1] != "index") {
 				fs->proto.index_names.push_back(StringName(names[1]));
 			}
@@ -1133,7 +1410,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			}
 		}
 		// bind:key
-		if (const String *key_text = dom.get_attribute(p_node, StringName("bind:key"))) {
+		if (const String *key_text = dom.get_attribute(p_node, SNAME("bind:key"))) {
 			String key_error;
 			fs.has_key = true;
 			if (!_compile(fs.key, *key_text, &fs.proto, key_error)) {
@@ -1168,7 +1445,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	}
 	by_node[p_node].push_back(b->id);
 	if (kind == K_SHOW) {
-		b->original_display = p_view.get_style_engine().get_inline_property(dom, p_node, StringName("display"));
+		b->original_display = p_view.get_style_engine().get_inline_property(dom, p_node, SNAME("display"));
 		b->display_saved = true;
 	}
 	if (r_created) {
@@ -1247,7 +1524,9 @@ void ViewBindings::_register_interpolation(HtmlView &p_view, NodeId p_node, cons
 		}
 	}
 	const auto warn = [&](const String &p_message) {
-		const String text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_node, p_source_offset, p_text), is_attr ? vformat("%s=\"%s\"", String(p_attr), p_text) : vformat("{{ }} in \"%s\"", p_text.strip_edges()), p_message);
+		const String subject = is_attr ? vformat("%s=\"%s\"", String(p_attr), p_text) : vformat("{{ }} in \"%s\"", p_text.strip_edges());
+		const String text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_node, p_source_offset, p_text), subject, p_message);
+		_console_note(p_view, p_node, p_source_offset, p_text, subject, p_message);
 		if (preview) {
 			print_verbose(text);
 		} else {
@@ -1316,28 +1595,35 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	if (parent == INVALID_NODE) {
 		return INVALID_NODE;
 	}
-	const String for_text = *dom.get_attribute(p_node, StringName("bind:for"));
+	const String for_text = *dom.get_attribute(p_node, SNAME("bind:for"));
 	SourceSpan for_span, key_span;
 	for (const Attribute &a : dom.get(p_node).attributes) {
-		if (a.name == StringName("bind:for")) {
+		if (a.name == SNAME("bind:for")) {
 			for_span = a.value_span;
-		} else if (a.name == StringName("bind:key")) {
+		} else if (a.name == SNAME("bind:key")) {
 			key_span = a.value_span;
 		}
 	}
-	const String *key = dom.get_attribute(p_node, StringName("bind:key"));
+	const String *key = dom.get_attribute(p_node, SNAME("bind:key"));
 	const String key_text = key ? *key : String();
 	const bool has_key = key != nullptr;
 	const NodeId tmpl = dom.create_element(tag_template());
-	dom.set_attribute(tmpl, StringName("bind:for"), for_text);
+	dom.set_attribute(tmpl, SNAME("bind:for"), for_text);
 	if (has_key) {
-		dom.set_attribute(tmpl, StringName("bind:key"), key_text);
+		dom.set_attribute(tmpl, SNAME("bind:key"), key_text);
+	}
+	for (const StringName &name : { SNAME("bind:move"), SNAME("bind:leave") }) {
+		if (const String *value = dom.get_attribute(p_node, name)) {
+			const String text = *value;
+			dom.set_attribute(tmpl, name, text);
+			dom.remove_attribute(p_node, name);
+		}
 	}
 	for (Attribute &a : dom.get_mut(tmpl).attributes) {
-		a.value_span = a.name == StringName("bind:for") ? for_span : key_span; // messages find their line through it
+		a.value_span = a.name == SNAME("bind:for") ? for_span : key_span; // messages find their line through it
 	}
-	dom.remove_attribute(p_node, StringName("bind:for"));
-	dom.remove_attribute(p_node, StringName("bind:key"));
+	dom.remove_attribute(p_node, SNAME("bind:for"));
+	dom.remove_attribute(p_node, SNAME("bind:key"));
 	dom.insert_before(parent, tmpl, p_node);
 	dom.remove_child(p_node);
 	dom.append_child(tmpl, p_node);
@@ -1355,7 +1641,7 @@ void ViewBindings::_normalize_template_content(HtmlView &p_view, NodeId p_templa
 		}
 		if (dom.get(n).tag == tag_template()) {
 			n = dom.next_skipping_children(n, p_template);
-		} else if (dom.has_attribute(n, StringName("bind:for"))) {
+		} else if (dom.has_attribute(n, SNAME("bind:for"))) {
 			const NodeId wrapper = _wrap_for_element(p_view, n);
 			n = wrapper == INVALID_NODE ? dom.next_skipping_children(n, p_template) : dom.next_skipping_children(wrapper, p_template);
 		} else {
@@ -1437,7 +1723,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		if (!dom.is_alive(n)) {
 			continue;
 		}
-		if (dom.get(n).tag != tag_template() && dom.has_attribute(n, StringName("bind:for"))) {
+		if (dom.get(n).tag != tag_template() && dom.has_attribute(n, SNAME("bind:for"))) {
 			const NodeId wrapped = _wrap_for_element(p_view, n);
 			if (wrapped == INVALID_NODE) {
 				WARN_PRINT_ONCE("HtmlView: bind:for on an element that has no parent is ignored.");
@@ -1456,12 +1742,12 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		}
 		// Structure before the rest, so a for binding exists before anything that would read its row variables.
 		for (const Attribute &a : attrs) {
-			if (a.name == StringName("bind:for")) {
+			if (a.name == SNAME("bind:for")) {
 				_register_attribute(p_view, n, a.name, a.value, p_scope, p_root, p_has_context, r_created);
 			}
 		}
 		for (const Attribute &a : attrs) {
-			if (a.name != StringName("bind:for")) {
+			if (a.name != SNAME("bind:for")) {
 				_register_attribute(p_view, n, a.name, a.value, p_scope, p_root, p_has_context, r_created);
 			}
 		}
@@ -1476,12 +1762,12 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			continue;
 		}
 		const NodeId parent = dom.get(n).parent;
-		if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT || interpolation_excluded_tag(dom.get(parent).tag) || dom.has_attribute(parent, StringName("bind:text"))) {
+		if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT || interpolation_excluded_tag(dom.get(parent).tag) || dom.has_attribute(parent, SNAME("bind:text"))) {
 			continue;
 		}
 		bool in_html = false;
 		for (NodeId a = parent; a != INVALID_NODE && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
-			if (dom.has_attribute(a, StringName("bind:html"))) {
+			if (dom.has_attribute(a, SNAME("bind:html"))) {
 				in_html = true;
 				break;
 			}
@@ -1519,7 +1805,7 @@ void ViewBindings::attribute_changed(HtmlView &p_view, NodeId p_node, const Stri
 				scope = rs->value;
 			}
 		}
-		if (!scope && dom.get(p_node).tag != tag_template() && p_name == StringName("bind:for")) {
+		if (!scope && dom.get(p_node).tag != tag_template() && p_name == SNAME("bind:for")) {
 			const NodeId wrapped = _wrap_for_element(p_view, p_node);
 			if (wrapped != INVALID_NODE) {
 				_scan_node(p_view, wrapped, nullptr, INVALID_NODE, false, nullptr);
@@ -1553,7 +1839,7 @@ Variant ViewBindings::_get_model(HtmlView &p_view, NodeId p_root) {
 			sample_loaded = true;
 			sample_model = Variant();
 			Dom &dom = p_view.get_dom();
-			const NodeId n = dom.get_element_by_id(StringName("html-sample-model"));
+			const NodeId n = dom.get_element_by_id(SNAME("html-sample-model"));
 			if (n != INVALID_NODE && dom.get(n).type == NODE_ELEMENT) {
 				sample_model = JSON::parse_string(dom.get_text_content(n));
 			}
@@ -1642,30 +1928,103 @@ void ViewBindings::object_changed(HtmlView &p_view, ObjectID p_object) {
 	p_view.queue_update();
 }
 
+// A member of a model (an object's property, a dictionary's key).
+static bool read_member(const Variant &p_model, const StringName &p_name, Variant &r_value) {
+	bool valid = false;
+	if (Object *o = p_model.get_validated_object()) {
+		r_value = o->get(p_name, &valid);
+	} else if (p_model.get_type() == Variant::DICTIONARY) {
+		const Dictionary d = p_model;
+		if (const Variant *v = d.getptr(p_name)) {
+			r_value = *v;
+			valid = true;
+		}
+	}
+	return valid;
+}
+
+bool ViewBindings::is_global_name(const StringName &p_name) {
+	if (p_name == StringName()) {
+		return false;
+	}
+	const ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (settings && settings->has_autoload(p_name)) {
+		return true;
+	}
+	return Engine::get_singleton()->has_singleton(p_name);
+}
+
+bool ViewBindings::get_global(const StringName &p_name, Variant &r_value) {
+	const ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (settings && settings->has_autoload(p_name)) {
+		// The node the autoload added under /root, as GDScript reaches it; it is there only while the game runs.
+		SceneTree *tree = SceneTree::get_singleton();
+		Window *root = tree ? tree->get_root() : nullptr;
+		::Node *node = root ? root->get_node_or_null(NodePath(String(p_name))) : nullptr;
+		if (!node) {
+			return false;
+		}
+		r_value = node;
+		return true;
+	}
+	if (Engine::get_singleton()->has_singleton(p_name)) {
+		Object *o = Engine::get_singleton()->get_singleton_object(String(p_name));
+		if (o) {
+			r_value = o;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ViewBindings::_fill_inputs(HtmlView &p_view, const Program &p_program, NodeId p_root, Array &r_inputs) {
+	r_inputs.resize(p_program.inputs.size());
+	Variant m;
+	bool have_model = false;
+	for (uint32_t i = 0; i < p_program.inputs.size(); i++) {
+		const Program::Input &in = p_program.inputs[i];
+		if (in.global != StringName()) {
+			if (!have_model) {
+				m = _get_model(p_view, p_root);
+				have_model = true;
+			}
+			Variant v;
+			if (!read_member(m, in.global, v) && !get_global(in.global, v)) {
+				return false;
+			}
+			r_inputs[i] = v;
+			continue;
+		}
+		r_inputs[i] = in.is_event ? p_program.event : (in.is_index ? Variant(in.scope->index) : in.scope->item);
+	}
+	return true;
+}
+
 ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only, BindSeg *r_last) {
 	Variant cur;
 	if (p_chain.scope) {
 		cur = p_chain.is_index ? Variant(p_chain.scope->index) : p_chain.scope->item;
 	} else {
 		const Variant m = _get_model(p_view, p_root);
-		if (m.get_type() == Variant::NIL) {
-			return ST_UNAVAILABLE;
-		}
-		if (p_observe) {
-			_observe_value(p_view, m, p_binding_id);
-		}
 		bool valid = false;
-		if (Object *o = m.get_validated_object()) {
-			cur = o->get(p_chain.root, &valid);
-		} else if (m.get_type() == Variant::DICTIONARY) {
-			const Dictionary d = m;
-			if (const Variant *v = d.getptr(p_chain.root)) {
-				cur = *v;
-				valid = true;
+		if (m.get_type() != Variant::NIL) {
+			if (p_observe) {
+				_observe_value(p_view, m, p_binding_id);
 			}
+			valid = read_member(m, p_chain.root, cur);
+		}
+		if (!valid && p_chain.global) {
+			// An autoload or engine singleton; a model member of the same name wins, as above.
+			if (!get_global(p_chain.root, cur)) {
+				return ST_UNAVAILABLE; // an autoload outside the running game (the editor's preview)
+			}
+			valid = true;
 		}
 		if (!valid) {
-			r_error = vformat("'%s' is not a property of the model (%s).", String(p_chain.root), Variant::get_type_name(m.get_type()));
+			if (m.get_type() == Variant::NIL) {
+				return ST_UNAVAILABLE;
+			}
+			r_error = vformat("'%s' is not a property of the model (%s), an autoload or an engine singleton.", String(p_chain.root), Variant::get_type_name(m.get_type()));
 			return ST_ERROR;
 		}
 	}
@@ -1720,10 +2079,8 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 		}
 	}
 	Array inputs;
-	inputs.resize(p_program.inputs.size());
-	for (uint32_t i = 0; i < p_program.inputs.size(); i++) {
-		const Program::Input &in = p_program.inputs[i];
-		inputs[i] = in.is_event ? p_program.event : (in.is_index ? Variant(in.scope->index) : in.scope->item);
+	if (!_fill_inputs(p_view, p_program, p_root, inputs)) {
+		return ST_UNAVAILABLE; // an autoload the expression reads is not there (the editor's preview)
 	}
 	// A binding only reads: it may call const methods. A handler's argument is an action, which may call any.
 	r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
@@ -1752,7 +2109,9 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 	const Dom &dom = p_view.get_dom();
 	String text;
 	if (p_binding.interp) {
-		text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_binding.node, p_binding.interp->source_offset, p_binding.interp->source), p_binding.kind == K_INTERP_ATTR ? vformat("%s=\"%s\"", String(p_binding.target), p_binding.prog.text) : vformat("{{ }} in \"%s\"", p_binding.prog.text), p_message);
+		const String subject = p_binding.kind == K_INTERP_ATTR ? vformat("%s=\"%s\"", String(p_binding.target), p_binding.prog.text) : vformat("{{ }} in \"%s\"", p_binding.prog.text);
+		text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_binding.node, p_binding.interp->source_offset, p_binding.interp->source), subject, p_message);
+		_console_note(p_view, p_binding.node, p_binding.interp->source_offset, p_binding.interp->source, subject, p_message);
 	} else {
 		int offset = -1;
 		String expect;
@@ -1763,6 +2122,7 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 			}
 		}
 		text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_binding.node, offset, expect), String(p_binding.attr_name), p_binding.prog.text, p_message);
+		_console_note(p_view, p_binding.node, offset, expect, vformat("%s=\"%s\"", String(p_binding.attr_name), p_binding.prog.text), p_message);
 	}
 	if (preview) {
 		print_verbose(text);
@@ -1825,7 +2185,7 @@ static bool set_class_present(Dom &p_dom, NodeId p_node, const String &p_class, 
 	if (p_dom.has_class(p_node, StringName(p_class)) == p_on) {
 		return false;
 	}
-	const String *cur = p_dom.get_attribute(p_node, StringName("class"));
+	const String *cur = p_dom.get_attribute(p_node, SNAME("class"));
 	Vector<String> classes = cur ? cur->split_spaces() : Vector<String>();
 	if (p_on) {
 		classes.push_back(p_class);
@@ -1839,9 +2199,9 @@ static bool set_class_present(Dom &p_dom, NodeId p_node, const String &p_class, 
 		classes = kept;
 	}
 	if (classes.is_empty()) {
-		p_dom.remove_attribute(p_node, StringName("class"));
+		p_dom.remove_attribute(p_node, SNAME("class"));
 	} else {
-		p_dom.set_attribute(p_node, StringName("class"), String(" ").join(classes));
+		p_dom.set_attribute(p_node, SNAME("class"), String(" ").join(classes));
 	}
 	return true;
 }
@@ -1869,13 +2229,14 @@ void ViewBindings::_process_interpolation(HtmlView &p_view, Binding &p_binding) 
 	if (p_binding.has_last && String(p_binding.last) == out) {
 		return;
 	}
+	const bool first_value = !p_binding.has_last;
 	p_binding.last = out;
 	p_binding.has_last = true;
 	stats.dom_writes++;
 	if (p_binding.kind == K_INTERP_ATTR) {
 		set_attribute_noting(p_view, dom, p_binding.node, p_binding.target, &out);
 	} else {
-		dom.set_text(p_binding.node, out);
+		_write_text(p_view, p_binding.node, out, first_value);
 		p_view.note_node_changed(dom.get(p_binding.node).parent);
 	}
 }
@@ -1895,12 +2256,13 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			if (p_binding.has_last && String(p_binding.last) == s) {
 				return;
 			}
+			const bool first_value = !p_binding.has_last;
 			p_binding.last = s;
 			p_binding.has_last = true;
 			stats.dom_writes++;
 			const NodeId first = dom.get(node).first_child;
 			if (first != INVALID_NODE && dom.get(first).next_sibling == INVALID_NODE && dom.get(first).type == NODE_TEXT) {
-				dom.set_text(first, s);
+				_write_text(p_view, first, s, first_value);
 			} else if (first == INVALID_NODE && s.is_empty()) {
 				return;
 			} else {
@@ -2006,7 +2368,7 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			p_binding.last = on;
 			p_binding.has_last = true;
 			stats.dom_writes++;
-			p_view.get_style_engine().set_inline_property(dom, node, StringName("display"), on ? p_binding.original_display : String("none"));
+			p_view.get_style_engine().set_inline_property(dom, node, SNAME("display"), on ? p_binding.original_display : String("none"));
 			p_view.queue_update();
 		} break;
 		case K_VALUE:
@@ -2178,7 +2540,7 @@ void ViewBindings::_apply_value(HtmlView &p_view, Binding &p_binding, const Vari
 	const NodeId node = p_binding.node;
 	static const StringName input_tag("input");
 	const bool is_input = dom.get(node).tag == input_tag;
-	const String type = is_input ? dom.get_attribute(node, StringName("type")) ? dom.get_attribute(node, StringName("type"))->strip_edges().to_lower() : String("text") : String();
+	const String type = is_input ? dom.get_attribute(node, SNAME("type")) ? dom.get_attribute(node, SNAME("type"))->strip_edges().to_lower() : String("text") : String();
 	const bool is_radio = is_input && type == "radio";
 	const bool is_check = is_input && type == "checkbox";
 	if (p_binding.kind == K_CHECKED || is_check) {
@@ -2312,6 +2674,208 @@ ViewBindings::Row *ViewBindings::_create_row(HtmlView &p_view, Binding &p_bindin
 	return row;
 }
 
+// ---- bind:move and bind:leave ----
+
+Vector2 ViewBindings::Slide::get_offset() const {
+	return elapsed >= duration ? Vector2() : from * (1 - easing.sample(elapsed / duration));
+}
+
+static bool row_rect(HtmlView &p_view, NodeId p_node, Rect2 &r_rect) {
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.get_layout_tree().node_to_box.find(p_node);
+	if (!it) {
+		return false;
+	}
+	r_rect = p_view.get_layout_tree().boxes[it->value].border_rect;
+	return true;
+}
+
+// The layout is still the one from before the change: no new one is made for this.
+void ViewBindings::_note_places(HtmlView &p_view, const LocalVector<Row *> &p_rows, const String &p_how) {
+	Dom &dom = p_view.get_dom();
+	Slide how;
+	if (!parse_roll(p_how, how.duration, how.easing) || how.duration <= 0) {
+		return;
+	}
+	for (const Row *row : p_rows) {
+		for (const NodeId n : row->nodes) {
+			Rect2 rect;
+			if (!dom.is_alive(n) || dom.get(n).type != NODE_ELEMENT || !row_rect(p_view, n, rect)) {
+				continue;
+			}
+			Slide slide = how;
+			slide.generation = dom.get(n).generation;
+			slide.was = rect.position;
+			if (const Slide *old = slides.getptr(n)) {
+				if (!old->placed) {
+					continue; // Changed twice before a layout: the first place counts.
+				}
+				slide.was += old->get_offset(); // On its way: from where it is seen.
+				slide.animation = old->animation;
+			}
+			slides[n] = slide;
+			lists_wait_for_layout = true;
+		}
+	}
+}
+
+// A removed row stays to be seen leaving: out of the layout, so that the others close up at once, and dead to input. False when
+// there is nothing to see.
+bool ViewBindings::_leave(HtmlView &p_view, Row *p_row, double p_duration) {
+	Dom &dom = p_view.get_dom();
+	bool any = false;
+	for (uint32_t i = 0; i < p_row->nodes.size(); i++) {
+		const NodeId n = p_row->nodes[i];
+		Rect2 rect;
+		if (!dom.is_alive(n, p_row->generations[i]) || dom.get(n).type != NODE_ELEMENT || !row_rect(p_view, n, rect)) {
+			if (dom.is_alive(n, p_row->generations[i])) {
+				row_scopes.erase(n);
+				p_view.notify_subtree_removed(n);
+				dom.destroy_subtree(n);
+			}
+			continue;
+		}
+		any = true;
+		row_scopes.erase(n);
+		p_view.notify_subtree_removed(n); // Its bindings, focus and captures end here; only its looks go on.
+		Leaving leaving;
+		leaving.node = n;
+		leaving.generation = dom.get(n).generation;
+		leaving.was = rect;
+		if (const Slide *slide = slides.getptr(n)) {
+			leaving.was.position = slide->was;
+			slides.erase(n);
+		}
+		leaving.left = p_duration;
+		leavings.push_back(leaving);
+		static const String yes;
+		set_attribute_noting(p_view, dom, n, SNAME("inert"), &yes);
+		static const String hidden = "true";
+		set_attribute_noting(p_view, dom, n, SNAME("aria-hidden"), &hidden);
+		set_class_present(dom, n, "leaving", true);
+		const String *style = dom.get_attribute(n, SNAME("style"));
+		const String placed = (style && !style->strip_edges().is_empty() ? style->strip_edges().trim_suffix(";") + "; " : String()) +
+				vformat("position: absolute; box-sizing: border-box; margin: 0; left: 0; top: 0; width: %spx; height: %spx", String::num(rect.size.x, 3), String::num(rect.size.y, 3));
+		set_attribute_noting(p_view, dom, n, SNAME("style"), &placed);
+		p_view.note_node_changed(n);
+		lists_wait_for_layout = true;
+	}
+	if (!any) {
+		// Nothing of it is left in the page: the row itself goes as usual.
+		p_row->nodes.clear();
+		p_row->generations.clear();
+		return false;
+	}
+	if (p_row->scope) {
+		memdelete(p_row->scope);
+	}
+	memdelete(p_row);
+	stats.rows_removed++;
+	return true;
+}
+
+bool ViewBindings::after_layout(HtmlView &p_view) {
+	if (likely(!lists_wait_for_layout)) {
+		return false;
+	}
+	lists_wait_for_layout = false;
+	Dom &dom = p_view.get_dom();
+	bool changed = false;
+	LocalVector<NodeId> gone;
+	for (KeyValue<NodeId, Slide> &kv : slides) {
+		Slide &slide = kv.value;
+		if (slide.placed) {
+			continue;
+		}
+		Rect2 rect;
+		if (!dom.is_alive(kv.key, slide.generation) || !row_rect(p_view, kv.key, rect)) {
+			gone.push_back(kv.key);
+			continue;
+		}
+		if (slide.animation) {
+			(void)p_view.get_style_engine().animation_command(dom, kv.key, slide.animation, ANIM_CANCEL);
+			slide.animation = 0;
+			changed = true;
+		}
+		slide.from = slide.was - rect.position;
+		slide.placed = true;
+		if (slide.from.length_squared() < 0.25) {
+			gone.push_back(kv.key);
+			continue;
+		}
+		Vector<AnimationKeyframeSpec> frames;
+		const int count = CLAMP(int(slide.duration * 30), 8, 40);
+		for (int i = 0; i <= count; i++) {
+			Slide at = slide;
+			at.elapsed = slide.duration * i / count;
+			const Vector2 offset = at.get_offset();
+			AnimationKeyframeSpec frame;
+			frame.offset = double(i) / count;
+			frame.properties.push_back({ SNAME("transform"), vformat("translate(%spx, %spx)", String::num(offset.x, 3), String::num(offset.y, 3)) });
+			frames.push_back(frame);
+		}
+		AnimationTimingSpec timing;
+		timing.duration = slide.duration * 1000;
+		timing.composite = "add";
+		String error;
+		slide.animation = p_view.get_style_engine().create_script_animation(dom, kv.key, frames, timing, String(), error);
+		changed = true;
+	}
+	for (const NodeId n : gone) {
+		slides.erase(n);
+	}
+	for (Leaving &leaving : leavings) {
+		Rect2 rect;
+		if (leaving.placed || !dom.is_alive(leaving.node, leaving.generation) || !row_rect(p_view, leaving.node, rect)) {
+			continue;
+		}
+		leaving.placed = true;
+		const Vector2 to = leaving.was.position - rect.position;
+		const String style = *dom.get_attribute(leaving.node, SNAME("style"));
+		const String placed = style + vformat("; left: %spx; top: %spx", String::num(to.x, 3), String::num(to.y, 3));
+		set_attribute_noting(p_view, dom, leaving.node, SNAME("style"), &placed);
+		p_view.note_node_changed(leaving.node);
+		changed = true;
+	}
+	return changed;
+}
+
+void ViewBindings::step_lists(HtmlView &p_view, double p_delta) {
+	if (likely(slides.is_empty() && leavings.is_empty())) {
+		return;
+	}
+	Dom &dom = p_view.get_dom();
+	LocalVector<NodeId> arrived;
+	for (KeyValue<NodeId, Slide> &kv : slides) {
+		if (kv.value.placed) {
+			kv.value.elapsed += p_delta;
+			if (kv.value.elapsed >= kv.value.duration) {
+				arrived.push_back(kv.key);
+			}
+		}
+	}
+	for (const NodeId n : arrived) {
+		slides.erase(n);
+	}
+	for (uint32_t i = 0; i < leavings.size();) {
+		Leaving &leaving = leavings[i];
+		const bool alive = dom.is_alive(leaving.node, leaving.generation);
+		if (alive && leaving.placed) {
+			leaving.left -= p_delta;
+		}
+		if (alive && leaving.left > 0) {
+			i++;
+			continue;
+		}
+		const NodeId n = leaving.node;
+		leavings.remove_at(i);
+		if (alive) {
+			p_view.notify_subtree_removed(n);
+			dom.destroy_subtree(n);
+			p_view.queue_update();
+		}
+	}
+}
+
 void ViewBindings::_destroy_row(HtmlView &p_view, Row *p_row) {
 	Dom &dom = p_view.get_dom();
 	for (uint32_t i = 0; i < p_row->nodes.size(); i++) {
@@ -2389,6 +2953,23 @@ static void longest_increasing(const LocalVector<int> &p_values, LocalVector<boo
 		r_keep[k] = true;
 		k = prev[k];
 	}
+}
+
+// The node that stands for p_node in the tree: p_node itself, or the placeholder of a hidden bind:if element (which is out of the tree,
+// its parent INVALID_NODE). A row whose root has a bind:if that is false is still in its list: it must not look dead (task 507).
+NodeId ViewBindings::_placed(Dom &p_dom, NodeId p_node) {
+	if (p_dom.get(p_node).parent != INVALID_NODE) {
+		return p_node;
+	}
+	if (HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(p_node)) {
+		for (const uint32_t id : it->value) {
+			const Binding *b = slots[id];
+			if (b && b->if_state && !b->if_state->present && b->node == p_node && p_dom.is_alive(b->if_state->anchor, b->if_state->anchor_generation)) {
+				return b->if_state->anchor;
+			}
+		}
+	}
+	return p_node;
 }
 
 void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Variant &p_source) {
@@ -2483,13 +3064,23 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			Row *row = it->value;
 			bool alive = !row->nodes.is_empty();
 			for (uint32_t j = 0; j < row->nodes.size() && alive; j++) {
-				alive = dom.is_alive(row->nodes[j], row->generations[j]) && dom.get(row->nodes[j]).parent == parent;
+				alive = dom.is_alive(row->nodes[j], row->generations[j]) && dom.get(_placed(dom, row->nodes[j])).parent == parent; // (a root a bind:if hides is out of the tree: its placeholder stands for it there, task 507)
 			}
 			if (alive) {
 				row->pass = fs.pass;
 				next_rows[i] = row;
 			}
 		}
+	}
+	// Where the rows are now, before anything changes (bind:move), and whether one that goes is seen leaving (bind:leave).
+	const bool still = p_view.is_reduced_motion_active();
+	if (const String *how = fs.has_key && !still && !old_rows.is_empty() ? dom.get_attribute(tmpl, SNAME("bind:move")) : nullptr) {
+		_note_places(p_view, old_rows, *how);
+	}
+	double leave_time = 0;
+	if (const String *how = still ? nullptr : dom.get_attribute(tmpl, SNAME("bind:leave"))) {
+		CanvasItemMotion::Easing unused;
+		parse_roll(*how, leave_time, unused);
 	}
 	// Rows whose key is gone.
 	LocalVector<Row *> survivors;
@@ -2498,7 +3089,9 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			survivors.push_back(r);
 		} else {
 			fs.by_key.erase(r->key);
-			_destroy_row(p_view, r);
+			if (leave_time <= 0 || !_leave(p_view, r, leave_time)) {
+				_destroy_row(p_view, r);
+			}
 		}
 	}
 	// Where the rows end: the node after the last surviving row (or after the template).
@@ -2510,7 +3103,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 				last = r;
 			}
 		}
-		end_ref = dom.get(last->nodes[last->nodes.size() - 1]).next_sibling;
+		end_ref = dom.get(_placed(dom, last->nodes[last->nodes.size() - 1])).next_sibling;
 	}
 	// New rows.
 	bool structure_changed = !old_rows.is_empty() && survivors.size() != old_rows.size();
@@ -2579,7 +3172,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		if (!stay[i]) {
 			const bool is_new = row->old_pos < 0;
 			for (uint32_t j = 0; j < row->nodes.size(); j++) {
-				const NodeId n = row->nodes[j];
+				const NodeId n = _placed(dom, row->nodes[j]);
 				if (dom.get(n).parent != INVALID_NODE) {
 					dom.remove_child(n);
 				}
@@ -2594,7 +3187,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 				structure_changed = true;
 			}
 		}
-		ref = row->nodes[0];
+		ref = _placed(dom, row->nodes[0]);
 	}
 	fs.rows = next_rows;
 	// New rows are in the document now: expand components in them, then bind what the expansion created.
@@ -3090,7 +3683,7 @@ bool ViewBindings::_write_back(HtmlView &p_view, Binding &p_binding) {
 	const bool is_input = dom.get(node).tag == input_tag;
 	String type;
 	if (is_input) {
-		const String *t = dom.get_attribute(node, StringName("type"));
+		const String *t = dom.get_attribute(node, SNAME("type"));
 		type = t ? t->strip_edges().to_lower() : String("text");
 	}
 	const bool is_radio = is_input && type == "radio";
@@ -3194,7 +3787,7 @@ Variant ViewBindings::get_variable(HtmlView &p_view, NodeId p_node, const String
 	return Variant();
 }
 
-bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event) {
+bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event, const Vector<Object *> &p_fallback_bases) {
 	r_unavailable = false;
 	if (!p_view.get_dom().is_alive(p_node)) {
 		r_error = "the element is gone.";
@@ -3211,9 +3804,63 @@ bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_
 		r_error = "the expression does not parse.";
 		return false;
 	}
-	const Status st = _run(p_view, program, _resolve_root(p_view, p_node), r_value, r_error, false, UINT32_MAX, false);
+	const NodeId root = _resolve_root(p_view, p_node);
+	const Status st = _run(p_view, program, root, r_value, r_error, false, UINT32_MAX, false);
 	r_unavailable = st == ST_UNAVAILABLE;
-	return st == ST_OK;
+	if (st == ST_OK || p_fallback_bases.is_empty()) {
+		return st == ST_OK;
+	}
+	// A handler: what the rows, the model and the globals do not have is looked for on each fallback base as `self` (the view,
+	// then its scene owner), so `get_tree().quit()` and the scripts' own members work.
+	String fallback_error;
+	if (program.whole) {
+		const Chain &c = program.chains[0];
+		if (c.scope) {
+			return false;
+		}
+		for (Object *base : p_fallback_bases) {
+			if (!base) {
+				continue;
+			}
+			bool valid = false;
+			Variant cur = base->get(c.root, &valid);
+			for (int i = 0; valid && i < c.segs.size(); i++) {
+				const BindSeg &seg = c.segs[i];
+				cur = seg.is_index ? cur.get(Variant(seg.index), &valid) : cur.get_named(seg.name, valid);
+			}
+			if (valid) {
+				r_value = cur;
+				r_unavailable = false;
+				return true;
+			}
+		}
+		fallback_error = vformat("'%s' is not on the model, an autoload, an engine singleton, the view or its scene owner.", String(c.root));
+	} else {
+		Array inputs;
+		if (!_fill_inputs(p_view, program, root, inputs)) {
+			return false;
+		}
+		for (Object *base : p_fallback_bases) {
+			if (!base) {
+				continue;
+			}
+			const Variant v = program.expr->execute(inputs, base, false, false);
+			if (!program.expr->has_execute_failed()) {
+				r_value = v;
+				r_unavailable = false;
+				return true;
+			}
+			if (fallback_error.is_empty()) {
+				fallback_error = program.expr->get_error_text();
+			}
+		}
+	}
+	if (r_unavailable && !fallback_error.is_empty()) {
+		// There was no model to read; what the view said is the useful message.
+		r_unavailable = false;
+		r_error = fallback_error;
+	}
+	return false;
 }
 
 Object *ViewBindings::find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method) {

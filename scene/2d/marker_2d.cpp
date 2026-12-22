@@ -66,12 +66,15 @@ void Marker2D::_draw_cross() {
 
 #ifdef DEBUG_ENABLED
 Rect2 Marker2D::_edit_get_rect() const {
+	if (Node2D::_edit_use_rect()) {
+		return Node2D::_edit_get_rect();
+	}
 	real_t extents = get_gizmo_extents();
 	return Rect2(Point2(-extents, -extents), Size2(extents * 2, extents * 2));
 }
 
 bool Marker2D::_edit_use_rect() const {
-	return false;
+	return Node2D::_edit_use_rect();
 }
 #endif // DEBUG_ENABLED
 

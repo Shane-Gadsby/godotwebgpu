@@ -35,6 +35,7 @@
 #include "lang_completion.h"
 #include "lang_dialect.h"
 #include "lang_docs.h"
+#include "lang_expression.h"
 #include "lang_format.h"
 #include "lang_hover.h"
 #include "lang_ide_files.h"
@@ -422,11 +423,140 @@ void LangServer::_scan_root(const String &p_root, int &r_count) {
 	index->update_documents(documents);
 }
 
+// The .uid files beside the project's scripts and scenes: uid:// -> res:// path, for autoloads written as a uid.
+static void collect_uids(const String &p_root, const String &p_folder, HashMap<String, String> &r_uids, int p_depth) {
+	if (p_depth > 24) {
+		return;
+	}
+	Ref<DirAccess> dir = DirAccess::open(p_folder);
+	if (dir.is_null()) {
+		return;
+	}
+	dir->list_dir_begin();
+	for (String name = dir->get_next(); !name.is_empty(); name = dir->get_next()) {
+		if (name == "." || name == ".." || name.begins_with(".")) {
+			continue; // .godot, .git and other hidden folders
+		}
+		const String path = p_folder.path_join(name);
+		if (dir->current_is_dir()) {
+			if (name != "node_modules" && !FileAccess::exists(path.path_join(".gdignore"))) {
+				collect_uids(p_root, path, r_uids, p_depth + 1);
+			}
+		} else if (name.ends_with(".uid")) {
+			const String uid = FileAccess::get_file_as_string(path).strip_edges();
+			if (uid.begins_with("uid://")) {
+				r_uids[uid] = "res://" + path.trim_suffix(".uid").trim_prefix(p_root).trim_prefix("/");
+			}
+		}
+	}
+	dir->list_dir_end();
+}
+
+// The first folder at most three levels below p_folder holding a project.godot, breadth first; hidden folders are skipped.
+static String find_project_folder(const String &p_folder, int p_depth) {
+	Vector<String> folders;
+	folders.push_back(p_folder);
+	for (int depth = 0; depth <= 3 && !folders.is_empty(); depth++) {
+		Vector<String> next;
+		for (const String &folder : folders) {
+			if (depth > 0 && FileAccess::exists(folder.path_join("project.godot"))) {
+				return folder;
+			}
+			Ref<DirAccess> dir = DirAccess::open(folder);
+			if (dir.is_null()) {
+				continue;
+			}
+			dir->list_dir_begin();
+			for (String name = dir->get_next(); !name.is_empty(); name = dir->get_next()) {
+				if (dir->current_is_dir() && !name.begins_with(".") && name != "node_modules") {
+					next.push_back(folder.path_join(name));
+				}
+			}
+			dir->list_dir_end();
+		}
+		folders = next;
+	}
+	return String();
+}
+
+String LangServer::_autoload_file_at(const LangDocument &p_doc, int p_offset) const {
+	bool in_expression = false;
+	for (const LangRegion &region : p_doc.get_regions()) {
+		if ((region.kind == REGION_HANDLER || region.kind == REGION_BINDING || region.kind == REGION_INTERPOLATION) && region.range.begin <= p_offset && p_offset <= region.range.end) {
+			in_expression = true;
+			break;
+		}
+	}
+	if (!in_expression) {
+		return String();
+	}
+	const String &text = p_doc.get_text();
+	const auto is_word = [](char32_t c) { return is_unicode_identifier_continue(c); };
+	int begin = p_offset;
+	while (begin > 0 && is_word(text[begin - 1])) {
+		begin--;
+	}
+	int end = p_offset;
+	while (end < text.length() && is_word(text[end])) {
+		end++;
+	}
+	if (begin == end || (begin > 0 && (text[begin - 1] == '.' || text[begin - 1] == '$' || text[begin - 1] == '%'))) {
+		return String(); // a member of something, or a `$`/`%` name
+	}
+	const String path = LangExpression::get_autoload_path(text.substr(begin, end - begin));
+	if (!path.begins_with("res://")) {
+		return String();
+	}
+	const String file = index->get_snapshot()->resolve_res(path);
+	return FileAccess::exists(file) ? file : String();
+}
+
+void LangServer::_read_autoloads(const Ref<ConfigFile> &p_project, const String &p_root) {
+	HashMap<String, String> autoloads;
+	HashMap<String, String> uids;
+	bool uids_read = false;
+	if (p_project->has_section("autoload")) {
+		for (const String &name : p_project->get_section_keys("autoload")) {
+			String path = String(p_project->get_value("autoload", name, String())).trim_prefix("*");
+			if (path.begins_with("uid://")) {
+				if (!uids_read) {
+					collect_uids(p_root, p_root, uids, 0);
+					uids_read = true;
+				}
+				if (const String *resolved = uids.getptr(path)) {
+					path = *resolved;
+				}
+			}
+			autoloads[name] = path;
+		}
+	}
+	LangExpression::set_project_autoloads(autoloads);
+}
+
 void LangServer::_read_project_config() {
 	ProjectIndexConfig config;
 	config.components_folder = roots.is_empty() ? String() : roots[0] + "/components/";
 	config.res_root = roots.is_empty() ? String() : roots[0];
+	// The project.godot of a workspace folder, else of the first folder below one that has it (a repository whose game is in code/).
+	Vector<String> project_folders;
 	for (const String &root : roots) {
+		if (FileAccess::exists(root.path_join("project.godot"))) {
+			project_folders.push_back(root);
+		}
+	}
+	if (project_folders.is_empty()) {
+		for (const String &root : roots) {
+			const String found = find_project_folder(root, 0);
+			if (!found.is_empty()) {
+				project_folders.push_back(found);
+				break;
+			}
+		}
+	}
+	if (project_folders.is_empty()) {
+		LangExpression::set_project_autoloads(HashMap<String, String>());
+	}
+	for (const String &root : project_folders) {
 		Ref<ConfigFile> project;
 		project.instantiate();
 		if (project->load(root.path_join("project.godot")) == OK) {
@@ -439,6 +569,7 @@ void LangServer::_read_project_config() {
 				config.components_folder += "/";
 			}
 			config.res_root = root; // The folder of the project.godot that was read: where res:// is.
+			_read_autoloads(project, root);
 			break;
 		}
 	}
@@ -680,6 +811,9 @@ void LangServer::_initialized(const Dictionary &p_params) {
 		watcher["globPattern"] = "**/*.{html,htm,css,gd,gdb}";
 		Array watchers;
 		watchers.push_back(watcher);
+		Dictionary project_watcher;
+		project_watcher["globPattern"] = "**/project.godot";
+		watchers.push_back(project_watcher);
 		Dictionary options;
 		options["watchers"] = watchers;
 		Dictionary registration;
@@ -776,6 +910,11 @@ void LangServer::_did_change_watched_files(const Dictionary &p_params) {
 	for (const Variant &raw : _array(p_params.get("changes", Variant()))) {
 		const Dictionary change = _dict(raw);
 		const String path = uri_to_path(_string(change.get("uri", Variant())));
+		if (path.get_file() == "project.godot") {
+			_read_project_config(); // its [autoload] section names what a page's expressions may call
+			index_changed_elsewhere = true;
+			continue;
+		}
 		if (path.is_empty() || !ProjectIndex::is_indexed_path(path) || buffers.has(path)) {
 			continue; // An open buffer's text wins over the disk's.
 		}
@@ -1046,7 +1185,14 @@ LangServerReply LangServer::_definition(const Dictionary &p_params) {
 	}
 	const LangSymbol *symbol = doc->get_symbol_at(offset);
 	if (!symbol) {
-		return LangServerReply::ok();
+		// `gm` in `gm.load_scene('x')`: an autoload's name goes to its script or scene.
+		const String file = _autoload_file_at(**doc, offset);
+		if (file.is_empty()) {
+			return LangServerReply::ok();
+		}
+		Array located;
+		located.push_back(_location(file, LangRange(0, 0)));
+		return LangServerReply::ok(located);
 	}
 	Array out;
 	if (symbol->kind == SYMBOL_PATH) {

@@ -33,6 +33,10 @@
 #include "scene/main/node.h"
 #include "scene/resources/3d/world_3d.h"
 
+class AudioOneShotSettings;
+class AudioStream;
+class AudioStreamPlayer3D;
+
 class Node3DGizmo : public RefCounted {
 	GDCLASS(Node3DGizmo, RefCounted);
 
@@ -270,6 +274,9 @@ public:
 	Vector3 get_scale() const;
 
 	Vector3 get_global_position() const;
+	// Plays p_stream once through a new AudioStreamPlayer3D, which frees itself when it finishes. p_position is a Vector3 in
+	// the world, or null for this node's own position.
+	AudioStreamPlayer3D *play_audio_one_shot(const Ref<AudioStream> &p_stream, const StringName &p_bus, const Variant &p_position, const Ref<AudioOneShotSettings> &p_settings);
 	Basis get_global_basis() const;
 	Vector3 get_global_rotation() const;
 	Vector3 get_global_rotation_degrees() const;

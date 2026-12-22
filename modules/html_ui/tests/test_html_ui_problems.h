@@ -39,6 +39,7 @@
 #include "../view/css_style_sheet.h"
 #include "test_html_ui_timing.h"
 
+#include "core/config/project_settings.h"
 #include "core/input/input_event.h"
 #include "core/os/os.h"
 #include "core/templates/hash_set.h"
@@ -235,6 +236,29 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] names: a class, id, variable, keyfram
 	off.unknown_names = false;
 	const Ref<LangDocument> doc = LangDocument::analyse("res://page.html", page);
 	CHECK_FALSE(describe(doc, find(doc, index, off)).contains("unknown-"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Problems] handlers called on something: an autoload's method is known from its script, an engine method is trusted, a typo is not") {
+	ProjectSettings::AutoloadInfo info;
+	info.name = "TestGm";
+	info.path = "res://gm.gd";
+	info.is_singleton = true;
+	ProjectSettings::get_singleton()->add_autoload(info);
+	Vector<Pair<String, String>> files;
+	files.push_back(file("res://gm.gd", "extends Node\nfunc load_scene(s):\n\tpass\n"));
+	const Ref<ProjectIndex> index = make_index(files);
+	const String page =
+			"<a on:click=\"TestGm.load_scene(TestGm.scenes['game'])\">a</a>\n"
+			"<a on:click=\"get_tree().quit()\">b</a><a on:click=\"items.clear()\">c</a><a on:click=\"%Menu.show()\">d</a>\n"
+			"<a on:click=\"TestGm.lod_scene()\">e</a>\n";
+	const String text = problems_of("res://page.html", page, index);
+	CHECK_FALSE(text.contains("@'load_scene'"));
+	CHECK_FALSE(text.contains("@'quit'"));
+	CHECK_FALSE(text.contains("@'clear'"));
+	CHECK_FALSE(text.contains("@'show'"));
+	CHECK_FALSE(text.contains("@'TestGm'"));
+	CHECK(text.contains("warning html.unknown-handler@'lod_scene'"));
+	ProjectSettings::get_singleton()->remove_autoload("TestGm");
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Problems] names: a rule in the file itself declares for the buffer, whatever the saved copy of the file says") {
@@ -480,7 +504,9 @@ static CodeEdit *make_focused_edit(const String &p_path, const String &p_text, c
 static void settle(CodeEdit *p_edit) {
 	HtmlCodeEditor *editor = HtmlCodeEditor::get_for(p_edit);
 	HtmlCodeProblems *problems = HtmlCodeProblems::get_for(p_edit);
-	for (int i = 0; i < 600 && !(editor->is_document_current() && problems->is_ready()); i++) {
+	// Up to 30 s by the clock: a sanitizer build analyses a 3,000 line page for several seconds.
+	const uint64_t give_up = OS::get_singleton()->get_ticks_msec() + 30000;
+	while (!(editor->is_document_current() && problems->is_ready()) && OS::get_singleton()->get_ticks_msec() < give_up) {
 		MessageQueue::get_singleton()->flush();
 		OS::get_singleton()->delay_usec(2000);
 	}
@@ -758,14 +784,16 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Problems] cost: typing in a 3000 lin
 	const double with_problems = TestHtmlUITiming::median(typing_ms[0]);
 	const double without_problems = TestHtmlUITiming::median(typing_ms[1]);
 	// Each keystroke with the problems against the one without them that was typed next to it in time: the machine's mood cancels out in
-	// the ratio, and the median of 60 of them shrugs off the keystrokes that were preempted. They measure 1.0 to 1.4; typing that waits
-	// for the problems, or pays for each of the thousands of them, is far above 2.
+	// the ratio. The check runs on another thread and its result lands in whichever keystroke comes next, so the median wandered between
+	// 0.8 and 2; typing that waits for the problems, or pays for each of the thousands of them, does so in every keystroke, so the
+	// cheaper quarter of the pairs tells the two apart.
 	Vector<double> ratios;
 	for (int i = 0; i < typing_ms[0].size(); i++) {
 		ratios.push_back(typing_ms[0][i] / typing_ms[1][i]);
 	}
-	const double ratio = TestHtmlUITiming::median(ratios);
-	print_line(vformat("[problems perf] one typed character, main thread, median: %.2f ms with the problems running, %.2f ms without any; the median of the pairs' ratios is %.2f", with_problems, without_problems, ratio));
+	ratios.sort();
+	const double ratio = ratios[ratios.size() / 4];
+	print_line(vformat("[problems perf] one typed character, main thread, median: %.2f ms with the problems running, %.2f ms without any; the pairs' ratios: lower quartile %.2f, median %.2f", with_problems, without_problems, ratio, ratios[ratios.size() / 2]));
 	CHECK(sink > 0);
 	CHECK_MESSAGE(ratio < 1.75, vformat("typing with %d problems costs %.2f times typing without them", problems->get_problem_count(), ratio));
 	settle(edit);

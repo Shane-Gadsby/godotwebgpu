@@ -27,7 +27,7 @@ jobs:
           - name: Template WebGPU, threads (target=template_release, threads=yes, dlink_enabled=no)
             cache-name: web-template
             target: template_release
-            scons-flags: threads=yes dlink_enabled=no webgpu=yes opengl3=no
+            scons-flags: threads=yes dlink_enabled=no webgpu=yes opengl3=no production=yes
             artifact: true
             webgpu: true
 
@@ -41,7 +41,7 @@ jobs:
           - name: Template WebGPU, no threads (target=template_release, threads=no, dlink_enabled=no)
             cache-name: web-nothreads-template
             target: template_release
-            scons-flags: threads=no dlink_enabled=no webgpu=yes opengl3=no
+            scons-flags: threads=no dlink_enabled=no webgpu=yes opengl3=no production=yes
             artifact: true
             webgpu: true
 
@@ -55,7 +55,7 @@ jobs:
           - name: Template WebGPU, threads, dlink (target=template_release, threads=yes, dlink_enabled=yes)
             cache-name: web-dlink-template
             target: template_release
-            scons-flags: threads=yes dlink_enabled=yes webgpu=yes opengl3=no
+            scons-flags: threads=yes dlink_enabled=yes webgpu=yes opengl3=no production=yes
             artifact: true
             webgpu: true
 
@@ -69,7 +69,7 @@ jobs:
           - name: Template WebGPU, no threads, dlink (target=template_release, threads=no, dlink_enabled=yes)
             cache-name: web-dlink-nothreads-template
             target: template_release
-            scons-flags: threads=no dlink_enabled=yes webgpu=yes opengl3=no
+            scons-flags: threads=no dlink_enabled=yes webgpu=yes opengl3=no production=yes
             artifact: true
             webgpu: true
 
@@ -88,7 +88,7 @@ jobs:
           - name: Template WebGL 2, threads (target=template_release, threads=yes, dlink_enabled=no, webgpu=no)
             cache-name: web-webgl-template
             target: template_release
-            scons-flags: threads=yes dlink_enabled=no webgpu=no opengl3=yes
+            scons-flags: threads=yes dlink_enabled=no webgpu=no opengl3=yes production=yes
             artifact: true
             webgpu: false
 
@@ -102,7 +102,7 @@ jobs:
           - name: Template WebGL 2, no threads (target=template_release, threads=no, dlink_enabled=no, webgpu=no)
             cache-name: web-webgl-nothreads-template
             target: template_release
-            scons-flags: threads=no dlink_enabled=no webgpu=no opengl3=yes
+            scons-flags: threads=no dlink_enabled=no webgpu=no opengl3=yes production=yes
             artifact: true
             webgpu: false
 
@@ -116,7 +116,7 @@ jobs:
           - name: Template WebGL 2, dlink, threads (target=template_release, threads=yes, dlink_enabled=yes, webgpu=no)
             cache-name: web-webgl-dlink-template
             target: template_release
-            scons-flags: threads=yes dlink_enabled=yes webgpu=no opengl3=yes
+            scons-flags: threads=yes dlink_enabled=yes webgpu=no opengl3=yes production=yes
             artifact: true
             webgpu: false
 
@@ -130,7 +130,7 @@ jobs:
           - name: Template WebGL 2, dlink, no threads (target=template_release, threads=no, dlink_enabled=yes, webgpu=no)
             cache-name: web-webgl-dlink-nothreads-template
             target: template_release
-            scons-flags: threads=no dlink_enabled=yes webgpu=no opengl3=yes
+            scons-flags: threads=no dlink_enabled=yes webgpu=no opengl3=yes production=yes
             artifact: true
             webgpu: false
 

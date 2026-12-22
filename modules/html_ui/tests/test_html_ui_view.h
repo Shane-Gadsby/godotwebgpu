@@ -636,7 +636,8 @@ TEST_CASE("[HtmlUI][View] resources: html and css are text resources") {
 
 TEST_CASE("[HtmlUI][View] get_malloc_memory_usage tracks plain malloc and large allocations") {
 	CHECK(ClassDB::has_method(StringName("HtmlView"), StringName("get_malloc_memory_usage")));
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+// Not under AddressSanitizer, whose malloc glibc's mallinfo2() does not see.
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED)
 	const int64_t base = HtmlView::get_malloc_memory_usage();
 	REQUIRE(base > 0);
 
@@ -672,6 +673,90 @@ TEST_CASE("[HtmlUI][View] get_malloc_memory_usage tracks plain malloc and large 
 #else
 	CHECK(HtmlView::get_malloc_memory_usage() == -1);
 #endif
+}
+
+// A view with nothing to show again runs no update: not on its frames, and not when a script that reads a rectangle or a computed style every
+// frame (a marker that follows an element) asks for the page up to date, which forces one (task 576: an idle inventory bar updated on 359 of
+// 360 frames because the training marker read get_bounding_rect() of one of its items). Anything that changed is still picked up.
+TEST_CASE("[HtmlUI][View][Idle] a settled view runs no update, on its frames or when a script reads its layout") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(300, 200));
+	view->load_html_string("<style>#a{width:50px;height:20px;background:#f00}#t{width:10px;height:10px;transition:width .5s linear}</style><div id='a'>x</div><div id='t'></div>");
+	view->update_now();
+	for (int i = 0; i < 5; i++) {
+		view->process_frame_for_test(0.016);
+	}
+	auto updates = [&]() { return (int64_t)view->get_update_stats()["update_serial"]; };
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	const int64_t settled = updates();
+	CHECK(settled > 0);
+	for (int i = 0; i < 40; i++) {
+		view->process_frame_for_test(0.016);
+		view->update_now();
+		CHECK(a->get_bounding_rect().size.x == 50);
+		CHECK(a->get_computed_style("width") == "50px");
+	}
+	CHECK_MESSAGE(updates() == settled, "an idle view updated ", updates() - settled, " times in 40 frames");
+	// What changes is picked up by the next read, and by the frames after it, which then settle again.
+	a->set_style("width", "80px");
+	CHECK(a->get_bounding_rect().size.x == 80);
+	CHECK(updates() > settled);
+	view->process_frame_for_test(0.016);
+	const int64_t after_change = updates();
+	for (int i = 0; i < 20; i++) {
+		view->process_frame_for_test(0.016);
+		view->update_now();
+	}
+	CHECK_MESSAGE(updates() == after_change, "the view updated ", updates() - after_change, " times after it settled");
+	// The size of the view is a change.
+	view->set_size(Size2(300, 100));
+	view->update_now();
+	CHECK(updates() > after_change);
+	// A transition keeps the view updating while it runs, and lets it go when it ends.
+	view->process_frame_for_test(0.016);
+	view->get_element_by_id("t")->set_style("width", "100px");
+	view->update_now();
+	const int64_t transition_start = updates();
+	for (int i = 0; i < 10; i++) {
+		view->process_frame_for_test(0.016);
+	}
+	CHECK(updates() >= transition_start + 9);
+	view->process_frame_for_test(1.0);
+	view->process_frame_for_test(0.016);
+	view->process_frame_for_test(0.016);
+	const int64_t after_transition = updates();
+	for (int i = 0; i < 20; i++) {
+		view->process_frame_for_test(0.016);
+		view->update_now();
+	}
+	CHECK_MESSAGE(updates() == after_transition, "the view updated ", updates() - after_transition, " times after its transition ended");
+	CHECK(view->get_element_by_id("t")->get_bounding_rect().size.x == 100);
+	memdelete(view);
+}
+
+// The same for a view that is a Control with the size of its content (what the engine asks of it once is asked for again at every layout).
+TEST_CASE("[HtmlUI][View][Idle] a settled view that reports its content's minimum size runs no update either") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(300, 200));
+	view->load_html_string("<style>#a{width:50px;height:20px;background:#f00}</style><div id='a'>x</div>");
+	view->update_now();
+	(void)view->get_combined_minimum_size(); // from here on the view measures its content at every layout
+	for (int i = 0; i < 5; i++) {
+		view->process_frame_for_test(0.016);
+	}
+	auto updates = [&]() { return (int64_t)view->get_update_stats()["update_serial"]; };
+	const int64_t settled = updates();
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	for (int i = 0; i < 40; i++) {
+		view->process_frame_for_test(0.016);
+		CHECK(a->get_bounding_rect().size.x == 50);
+	}
+	CHECK_MESSAGE(updates() == settled, "an idle view updated ", updates() - settled, " times in 40 frames");
+	a->set_style("width", "90px");
+	CHECK(a->get_bounding_rect().size.x == 90);
+	view->process_frame_for_test(0.016);
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIView

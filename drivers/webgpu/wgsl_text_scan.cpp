@@ -631,10 +631,19 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 
 	const char *wgsl = r_wgsl.c_str();
 	const int64_t len = (int64_t)strlen(wgsl);
-	std::map<size_t, uint32_t> name_keys;
-	for (const ResourceVar &rv : scan_resource_vars(r_wgsl)) {
-		name_keys[rv.name_begin] = rv.key();
-	}
+	// Which binding each variable name is (only asked about when a storage conversion happened or for a `depth_buffer`, so the scan of the
+	// declarations waits until then: most shaders never need it).
+	std::map<size_t, uint32_t> name_keys_map;
+	bool name_keys_made = false;
+	auto name_keys = [&]() -> const std::map<size_t, uint32_t> & {
+		if (!name_keys_made) {
+			name_keys_made = true;
+			for (const ResourceVar &rv : scan_resource_vars(r_wgsl)) {
+				name_keys_map[rv.name_begin] = rv.key();
+			}
+		}
+		return name_keys_map;
+	};
 
 	enum CandidateKind {
 		CANDIDATE_2D,
@@ -649,44 +658,58 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 		int type_len = 0;
 		CandidateKind kind = CANDIDATE_2D;
 	};
+	// One walk over the text's `texture_` words (every type name below starts with one) instead of one scan of the whole text for each of
+	// the four types; the candidates are kept in the order those four scans gave them: every 2D one, then the multisampled, cube and array.
 	std::vector<Candidate> candidates;
-	for (int pass = 0; pass < 4; pass++) {
-		const char *tex_type = pass == 0 ? TEX_TYPE : (pass == 1 ? TEX_TYPE_MS : (pass == 2 ? TEX_TYPE_CUBE : TEX_TYPE_ARRAY));
-		int tex_type_len = pass == 0 ? TEX_TYPE_LEN : (pass == 1 ? TEX_TYPE_MS_LEN : (pass == 2 ? TEX_TYPE_CUBE_LEN : TEX_TYPE_ARRAY_LEN));
+	std::vector<Candidate> found_by_kind[4];
+	for (const char *found = strstr(wgsl, "texture_"); found; found = strstr(found + 8, "texture_")) {
+		int pass = -1;
+		int tex_type_len = 0;
+		if (strncmp(found, TEX_TYPE, TEX_TYPE_LEN) == 0) {
+			pass = 0;
+			tex_type_len = TEX_TYPE_LEN;
+		} else if (strncmp(found, TEX_TYPE_MS, TEX_TYPE_MS_LEN) == 0) {
+			pass = 1;
+			tex_type_len = TEX_TYPE_MS_LEN;
+		} else if (strncmp(found, TEX_TYPE_CUBE, TEX_TYPE_CUBE_LEN) == 0) {
+			pass = 2;
+			tex_type_len = TEX_TYPE_CUBE_LEN;
+		} else if (strncmp(found, TEX_TYPE_ARRAY, TEX_TYPE_ARRAY_LEN) == 0) {
+			pass = 3;
+			tex_type_len = TEX_TYPE_ARRAY_LEN;
+		}
+		if (pass < 0) {
+			continue;
+		}
 		CandidateKind kind = (CandidateKind)pass;
-		const char *scan = wgsl;
-		while (true) {
-			const char *found = strstr(scan, tex_type);
-			if (!found) {
-				break;
-			}
-			int64_t type_pos = found - wgsl;
-			int64_t i = type_pos - 1;
+		int64_t type_pos = found - wgsl;
+		int64_t i = type_pos - 1;
+		while (i >= 0 && (wgsl[i] == ' ' || wgsl[i] == '\t')) {
+			i--;
+		}
+		if (i >= 0 && wgsl[i] == ':') {
+			i--;
 			while (i >= 0 && (wgsl[i] == ' ' || wgsl[i] == '\t')) {
 				i--;
 			}
-			if (i >= 0 && wgsl[i] == ':') {
+			int64_t name_end = i + 1;
+			while (i >= 0 && _is_ident_char(wgsl[i])) {
 				i--;
-				while (i >= 0 && (wgsl[i] == ' ' || wgsl[i] == '\t')) {
-					i--;
-				}
-				int64_t name_end = i + 1;
-				while (i >= 0 && _is_ident_char(wgsl[i])) {
-					i--;
-				}
-				int64_t name_start = i + 1;
-				if (name_start < name_end) {
-					Candidate c;
-					c.name = std::string(wgsl + name_start, (size_t)(name_end - name_start));
-					c.name_start = name_start;
-					c.type_start = type_pos;
-					c.type_len = tex_type_len;
-					c.kind = kind;
-					candidates.push_back(c);
-				}
 			}
-			scan = found + tex_type_len;
+			int64_t name_start = i + 1;
+			if (name_start < name_end) {
+				Candidate c;
+				c.name = std::string(wgsl + name_start, (size_t)(name_end - name_start));
+				c.name_start = name_start;
+				c.type_start = type_pos;
+				c.type_len = tex_type_len;
+				c.kind = kind;
+				found_by_kind[pass].push_back(c);
+			}
 		}
+	}
+	for (std::vector<Candidate> &kind_candidates : found_by_kind) {
+		candidates.insert(candidates.end(), kind_candidates.begin(), kind_candidates.end());
 	}
 	if (candidates.empty()) {
 		return false;
@@ -721,7 +744,7 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 
 		if (!p_storage_converted_keys.empty()) {
 			unsigned int grp = 0, bnd = 0;
-			if (_lookup_binding(name_keys, c.name_start, grp, bnd)) {
+			if (_lookup_binding(name_keys(), c.name_start, grp, bnd)) {
 				uint32_t key = ((uint32_t)grp << 16) | (uint32_t)bnd;
 				if (p_storage_converted_keys.count(key) != 0) {
 					continue;
@@ -856,7 +879,7 @@ bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::
 			// to be named `depth_buffer` lands in group 3, also untouched.
 			if (name_len == 12 && strncmp(name, "depth_buffer", 12) == 0) {
 				unsigned int grp = 0, bnd = 0;
-				if (_lookup_binding(name_keys, c.name_start, grp, bnd) && grp == 1) {
+				if (_lookup_binding(name_keys(), c.name_start, grp, bnd) && grp == 1) {
 					continue;
 				}
 			}

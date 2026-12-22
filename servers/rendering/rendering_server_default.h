@@ -277,6 +277,7 @@ public:
 
 	//these go through command queue if they are in another thread
 	FUNC3(texture_2d_update, RID, const Ref<Image> &, int)
+	FUNC3(texture_2d_update_rows, RID, const Vector<uint8_t> &, const Vector<Vector2i> &)
 	FUNC2(texture_3d_update, RID, const Vector<Ref<Image>> &)
 	FUNC4(texture_external_update, RID, int, int, uint64_t)
 	FUNC2(texture_proxy_update, RID, RID)
@@ -923,6 +924,8 @@ public:
 	FUNC4(viewport_set_canvas_stacking, RID, RID, int, int)
 	FUNC3(viewport_set_positional_shadow_atlas_size, RID, int, bool)
 	FUNC3(viewport_set_sdf_oversize_and_scale, RID, RSE::ViewportSDFOversize, RSE::ViewportSDFScale)
+	FUNC2(viewport_set_canvas_lighting, RID, const Dictionary &)
+	FUNC1R(Dictionary, viewport_get_canvas_gi_info, RID)
 	FUNC3(viewport_set_positional_shadow_atlas_quadrant_subdivision, RID, int, int)
 	FUNC2(viewport_set_msaa_2d, RID, RSE::ViewportMSAA)
 	FUNC2(viewport_set_msaa_3d, RID, RSE::ViewportMSAA)
@@ -1206,6 +1209,7 @@ public:
 	FUNCRIDSPLIT(canvas_texture)
 	FUNC3(canvas_texture_set_channel, RID, RSE::CanvasTextureChannel, RID)
 	FUNC3(canvas_texture_set_shading_parameters, RID, const Color &, float)
+	FUNC2(canvas_texture_set_emission_energy, RID, float)
 
 	FUNC2(canvas_texture_set_texture_filter, RID, RSE::CanvasItemTextureFilter)
 	FUNC2(canvas_texture_set_texture_repeat, RID, RSE::CanvasItemTextureRepeat)
@@ -1218,6 +1222,9 @@ public:
 
 	FUNC2(canvas_item_set_visible, RID, bool)
 	FUNC2(canvas_item_set_light_mask, RID, int)
+	FUNC2(canvas_item_set_light_beam, RID, RID)
+	FUNC2(canvas_item_set_gi_mode, RID, RSE::CanvasItemGIMode)
+	FUNC3(canvas_item_set_gi_emission, RID, float, bool)
 
 	FUNC2(canvas_item_set_visibility_layer, RID, uint32_t)
 
@@ -1275,6 +1282,7 @@ public:
 	FUNC5(canvas_item_set_visibility_notifier, RID, bool, const Rect2 &, const Callable &, const Callable &)
 
 	FUNC6(canvas_item_set_canvas_group_mode, RID, RSE::CanvasGroupMode, float, bool, float, bool)
+	FUNC2(canvas_item_set_canvas_group_sample_reach, RID, float)
 
 	FUNC1(canvas_item_set_debug_redraw, bool)
 	FUNC0RC(bool, canvas_item_get_debug_redraw)
@@ -1308,6 +1316,7 @@ public:
 	FUNC2(canvas_light_set_shadow_filter, RID, RSE::CanvasLightShadowFilter)
 	FUNC2(canvas_light_set_shadow_color, RID, const Color &)
 	FUNC2(canvas_light_set_shadow_smooth, RID, float)
+	FUNC3(canvas_light_set_shadow_source, RID, float, float)
 
 	FUNC2(canvas_light_set_interpolated, RID, bool)
 	FUNC1(canvas_light_reset_physics_interpolation, RID)

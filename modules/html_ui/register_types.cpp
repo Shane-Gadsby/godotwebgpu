@@ -47,6 +47,7 @@
 #include "view/html_element.h"
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
+#include "view/html_motion.h"
 #include "view/html_pointer_3d.h"
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
@@ -129,6 +130,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	HtmlUI::HtmlConsole::install_error_tap(); // what the engine prints while an event handler runs is told to the view's console
+	HtmlUI::ElementMotions::initialize();
 	GDREGISTER_CLASS(HtmlDocument);
 	GDREGISTER_CLASS(CssStyleSheet);
 	GDREGISTER_CLASS(StyleBoxCss);
@@ -221,6 +224,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/scrollbars/style", PROPERTY_HINT_ENUM, "Overlay,Classic"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/touch_slop", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 8.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/long_press_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.5f);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/gestures/touch_text_selection"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_time", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.3f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_distance", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 32.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_distance", PROPERTY_HINT_RANGE, "0,1024,1,suffix:px"), 48.0f);
@@ -257,6 +261,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	HtmlUI::ElementMotions::finalize();
 	if (resource_loader_html_ui.is_valid()) {
 		ResourceLoader::remove_resource_format_loader(resource_loader_html_ui);
 		resource_loader_html_ui.unref();
@@ -265,6 +270,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
 		resource_saver_html_ui.unref();
 	}
+	HtmlUI::HtmlConsole::remove_error_tap();
 	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
 	ThemeDB::page_variants_collector = nullptr;
@@ -272,6 +278,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::FontResolver::release_all();
 	HtmlUI::StyleEngine::release_shared_sheets();
 	HtmlUI::paragraph_cache_clear();
+	HtmlUI::css_selector_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlView3D::free_shared_shaders();
 	HtmlUI::html_ui_clear_image_cache();

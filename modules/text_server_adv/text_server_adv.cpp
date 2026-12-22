@@ -974,6 +974,13 @@ public:
 	}
 };
 
+// Ray removal after the error correction in rasterize_msdf, all in texels of the glyph's own bitmap. A pixel is a ray pixel when the
+// median puts the edge less than ZONE away (the band that can show on screen), the true distance puts it more than MIN_OUTSIDE outside,
+// and the two differ by more than ALLOWANCE (what a sharp corner's reconstruction really needs).
+static constexpr float MSDF_RAY_ZONE = 2.0f;
+static constexpr float MSDF_RAY_MIN_OUTSIDE = 1.0f;
+static constexpr float MSDF_RAY_ALLOWANCE = 0.75f;
+
 struct MSDFThreadData {
 	msdfgen::Bitmap<float, 4> *output;
 	msdfgen::Shape *shape;
@@ -1106,7 +1113,32 @@ _FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_native_group_task(&TextServerAdvanced::_generateMTSDF_threaded, &td, h, -1, true, String("FontServerRasterizeMSDF"));
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
+		// Where a point is level with the tangent of a sharp corner's edge, the nearest edge is picked by rounding noise and its sign is random,
+		// so isolated pixels far outside the glyph read "inside" (specks around the serifs of Megrath, in every channel). The scanline
+		// fill of the shape says which side each pixel centre is on for certain: pixels that disagree are flipped. The error correction
+		// cannot do it, it only ever replaces a pixel's channels with their median.
+		msdfgen::distanceSignCorrection(image, shape, projection);
+
 		msdfgen::msdfErrorCorrection(image, shape, projection, p_pixel_range, config);
+
+		// Past a very sharp tip the extension of its edge keeps a channel (and so the median) near zero for tens of pixels, a ray of
+		// partial coverage on empty ground (the hairlines by the serifs of Megrath). The alpha channel holds the true distance: where the
+		// median says "at the edge" but the true distance puts the pixel well outside, the pixel gets the true distance (plus the
+		// allowance that keeps a sharp corner sharp). Error correction cannot do it, it only ever replaces channels with their median.
+		{
+			const float to_px = 2.0f * p_pixel_range; // Distance in texels of 0..1.
+			for (int i = 0; i < h; i++) {
+				for (int j = 0; j < w; j++) {
+					float *px = image(j, i);
+					const float median = MAX(MIN(px[0], px[1]), MIN(MAX(px[0], px[1]), px[2]));
+					const float median_px = (median - 0.5f) * to_px;
+					const float true_px = (px[3] - 0.5f) * to_px;
+					if (median_px > -MSDF_RAY_ZONE && true_px < -MSDF_RAY_MIN_OUTSIDE && median_px - true_px > MSDF_RAY_ALLOWANCE) {
+						px[0] = px[1] = px[2] = CLAMP(0.5f + (true_px + MSDF_RAY_ALLOWANCE) / to_px, 0.0f, 1.0f);
+					}
+				}
+			}
+		}
 
 		{
 			uint8_t *wr = tex.image->ptrw();
@@ -2300,6 +2332,9 @@ _FORCE_INLINE_ void TextServerAdvanced::_font_clear_cache(FontAdvanced *p_font_d
 	}
 	p_font_data->cache.clear();
 	p_font_data->face_init = false;
+#ifdef MODULE_FREETYPE_ENABLED
+	p_font_data->digits_shaping = DIGITS_UNKNOWN;
+#endif
 	p_font_data->supported_features.clear();
 	p_font_data->supported_varaitions.clear();
 	p_font_data->supported_scripts.clear();
@@ -3943,13 +3978,11 @@ void TextServerAdvanced::_ensure_atlas_texture(FontForSizeAdvanced *p_ffsd, int3
 		return;
 	}
 
-#ifdef WEBGPU_ENABLED
 	if (_defer_atlas_upload()) {
 		tex.upload_pending = true;
 		atlas_uploads_pending = true;
 		return;
 	}
-#endif
 
 	Ref<Image> img = tex.image;
 	if (p_mipmaps && !img->has_mipmaps()) {
@@ -3959,7 +3992,6 @@ void TextServerAdvanced::_ensure_atlas_texture(FontForSizeAdvanced *p_ffsd, int3
 	tex.texture->update(img);
 }
 
-#ifdef WEBGPU_ENABLED
 // Deferral is only safe if something will actually run the flush. `RenderingServer`
 // is what does, so without it -- a tool or test context with no rendering server --
 // this returns false and the caller uploads inline, rather than queueing an upload
@@ -3972,6 +4004,14 @@ bool TextServerAdvanced::_defer_atlas_upload() const {
 	if (rs == nullptr) {
 		return false;
 	}
+#ifndef WEBGPU_ENABLED
+	// Only where this call is on the thread that draws: that is the main thread unless the renderer has a thread of its
+	// own, and a worker thread uploads inline. (With a separate render thread the flush would run on that thread while
+	// the main thread may hold this server's lock waiting for the command queue.)
+	if (!rs->is_on_render_thread()) {
+		return false;
+	}
+#endif
 	// const_cast because the four call sites that can find an atlas dirty are all
 	// const query/draw methods; the connection is set up once, lazily, because at
 	// construction time the rendering server does not exist yet.
@@ -4017,7 +4057,6 @@ void TextServerAdvanced::_flush_dirty_font_atlases() {
 		}
 	}
 }
-#endif // WEBGPU_ENABLED
 
 RID TextServerAdvanced::_font_get_glyph_texture_rid(const RID &p_font_rid, const Vector2i &p_size, int64_t p_glyph) const {
 	FontAdvanced *fd = _get_font_data(p_font_rid);
@@ -4854,6 +4893,11 @@ void TextServerAdvanced::_font_set_opentype_feature_overrides(const RID &p_font_
 	ERR_FAIL_NULL(fd);
 
 	MutexLock lock(fd->mutex);
+	if (p_overrides.is_empty() && fd->feature_overrides.is_empty()) {
+		// Nothing to change, so no face has to be opened for it: FontFile makes its RID with this call, and a font nothing has drawn
+		// with yet (the theme's default, a fallback in a chain) would decompress and parse its whole file at size 16 for nothing (task 514).
+		return;
+	}
 	Vector2i size = _get_size(fd, 16);
 	FontForSizeAdvanced *ffsd = nullptr;
 	ERR_FAIL_COND(!_ensure_cache_for_size(fd, size, ffsd));
@@ -4947,6 +4991,7 @@ void TextServerAdvanced::invalidate(TextServerAdvanced::ShapedTextDataAdvanced *
 	p_shaped->glyphs_logical.clear();
 	p_shaped->runs.clear();
 	p_shaped->runs_dirty = true;
+	p_shaped->run_kinds = 0;
 	p_shaped->overrun_trim_data = TrimData();
 	p_shaped->utf16 = Char16String();
 	for (int i = 0; i < p_shaped->bidi_iter.size(); i++) {
@@ -5054,6 +5099,358 @@ RID TextServerAdvanced::_shaped_text_duplicate(const RID &p_shaped) {
 	}
 	new_sd->valid.clear();
 
+	return shaped_owner.make_rid(new_sd);
+}
+
+#ifdef MODULE_FREETYPE_ENABLED
+// Features a text only gets by asking for them (or, for fractions, through U+2044), so what they do to digits does not matter to one
+// that does not. A tag that is not listed counts as always on.
+static bool _is_optional_feature(hb_tag_t p_tag) {
+	static const char *tags[] = { "aalt", "afrc", "c2pc", "c2sc", "case", "cpsp", "cswh", "dlig", "dnom", "expt", "frac", "fwid", "halt", "hist", "hlig", "hwid", "ital", "jp04", "jp78", "jp83", "jp90", "lnum", "mgrk", "nalt", "nlck", "numr", "onum", "ordn", "ornm", "palt", "pcap", "pnum", "pwid", "qwid", "ruby", "salt", "sinf", "smcp", "smpl", "subs", "sups", "swsh", "titl", "tnam", "tnum", "trad", "twid", "unic", "valt", "vert", "vhal", "vkrn", "vpal", "vrt2", "zero" };
+	char tag[5] = { 0, 0, 0, 0, 0 };
+	hb_tag_to_string(p_tag, tag);
+	if (is_digit(tag[2]) && is_digit(tag[3]) && ((tag[0] == 's' && tag[1] == 's') || (tag[0] == 'c' && tag[1] == 'v'))) {
+		return true;
+	}
+	for (const char *t : tags) {
+		if (strcmp(t, tag) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Whether a GPOS lookup is pairs that only move what comes after the first glyph. (A pair that writes to its second glyph too takes that
+// one out of the next pair, so a digit could reach further than its neighbours.)
+static bool _is_kerning_lookup(const uint8_t *p_gpos, uint32_t p_size, uint32_t p_lookup) {
+	auto u16 = [&](uint32_t p_at) -> uint32_t { return p_at + 2 <= p_size ? (p_gpos[p_at] << 8) | p_gpos[p_at + 1] : 0; };
+	const uint32_t list = u16(8);
+	if (list == 0 || p_lookup >= u16(list)) {
+		return false;
+	}
+	const uint32_t lookup = list + u16(list + 2 + p_lookup * 2);
+	const uint32_t count = u16(lookup + 4);
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t type = u16(lookup);
+		uint32_t subtable = lookup + u16(lookup + 6 + i * 2);
+		if (type == 9) { // An extension: the real type, and a 32-bit offset.
+			type = u16(subtable + 2);
+			subtable += (u16(subtable + 4) << 16) | u16(subtable + 6);
+		}
+		const uint32_t format = u16(subtable);
+		if (type != 2 || (format != 1 && format != 2) || u16(subtable + 6) != 0) {
+			return false;
+		}
+	}
+	return count > 0;
+}
+
+// What shaping does to the ten digits of a face, by the lookups of the features that are on by themselves: which of them name a digit, as
+// a glyph they change or as one they look at beside it.
+static int8_t _get_digits_shaping(hb_face_t *p_face, const uint32_t *p_glyphs, int8_t p_plain, int8_t p_kerned, int8_t p_shaped) {
+	// Kerning and substitution that no GSUB or GPOS lookup tells of: Apple's tables, Graphite.
+	for (const hb_tag_t table : { HB_TAG('k', 'e', 'r', 'x'), HB_TAG('m', 'o', 'r', 't'), HB_TAG('m', 'o', 'r', 'x'), HB_TAG('t', 'r', 'a', 'k'), HB_TAG('S', 'i', 'l', 'f') }) {
+		hb_blob_t *blob = hb_face_reference_table(p_face, table);
+		const bool present = hb_blob_get_length(blob) > 0;
+		hb_blob_destroy(blob);
+		if (present) {
+			return p_shaped;
+		}
+	}
+	int8_t state = p_plain;
+	{
+		// The old kerning table is pairs, but for Apple's version of it.
+		hb_blob_t *blob = hb_face_reference_table(p_face, HB_TAG('k', 'e', 'r', 'n'));
+		unsigned int size = 0;
+		const char *data = hb_blob_get_data(blob, &size);
+		if (size >= 2) {
+			state = data[0] == 0 && data[1] == 0 ? p_kerned : p_shaped;
+		}
+		hb_blob_destroy(blob);
+	}
+	hb_blob_t *gpos = hb_face_reference_table(p_face, HB_OT_TAG_GPOS);
+	unsigned int gpos_size = 0;
+	const uint8_t *gpos_data = (const uint8_t *)hb_blob_get_data(gpos, &gpos_size);
+	hb_set_t *lookups = hb_set_create();
+	hb_set_t *before = hb_set_create();
+	hb_set_t *input = hb_set_create();
+	hb_set_t *after = hb_set_create();
+	for (const hb_tag_t table : { HB_OT_TAG_GSUB, HB_OT_TAG_GPOS }) {
+		unsigned int count = hb_ot_layout_table_get_feature_tags(p_face, table, 0, nullptr, nullptr);
+		if (count == 0) {
+			continue;
+		}
+		LocalVector<hb_tag_t> features;
+		features.resize(count);
+		hb_ot_layout_table_get_feature_tags(p_face, table, 0, &count, features.ptr());
+		LocalVector<hb_tag_t> active;
+		for (unsigned int i = 0; i < count; i++) {
+			if (features[i] != HB_TAG_NONE && !_is_optional_feature(features[i]) && !active.has(features[i])) {
+				active.push_back(features[i]);
+			}
+		}
+		if (active.is_empty()) {
+			continue; // (an empty list would ask for the lookups of every feature there is)
+		}
+		active.push_back(HB_TAG_NONE);
+		hb_set_clear(lookups);
+		hb_ot_layout_collect_lookups(p_face, table, nullptr, nullptr, active.ptr(), lookups);
+		hb_codepoint_t lookup = HB_SET_VALUE_INVALID;
+		while (state != p_shaped && hb_set_next(lookups, &lookup)) {
+			hb_set_clear(before);
+			hb_set_clear(input);
+			hb_set_clear(after);
+			hb_ot_layout_lookup_collect_glyphs(p_face, table, lookup, before, input, after, nullptr);
+			for (int d = 0; d < 10; d++) {
+				if (hb_set_has(before, p_glyphs[d]) || hb_set_has(input, p_glyphs[d]) || hb_set_has(after, p_glyphs[d])) {
+					state = table == HB_OT_TAG_GPOS && _is_kerning_lookup(gpos_data, gpos_size, lookup) ? p_kerned : p_shaped;
+					break;
+				}
+			}
+		}
+	}
+	hb_set_destroy(lookups);
+	hb_set_destroy(before);
+	hb_set_destroy(input);
+	hb_set_destroy(after);
+	hb_blob_destroy(gpos);
+	return state;
+}
+#endif
+
+TextServerAdvanced::FontForSizeAdvanced *TextServerAdvanced::_font_get_digits(FontAdvanced *p_font_data, const RID &p_font_rid, int64_t p_size) const {
+#ifdef MODULE_FREETYPE_ENABLED
+	FontAdvanced *fd = p_font_data;
+	FontForSizeAdvanced *ffsd = nullptr;
+	if (!_ensure_cache_for_size(fd, _get_size(fd, p_size), ffsd)) {
+		return nullptr;
+	}
+	if (ffsd->digits_state == DIGITS_UNKNOWN) {
+		ffsd->digits_state = DIGITS_SHAPED;
+		hb_font_t *fonts[2] = { ffsd->hb_handle, _font_get_hb_precise_handle(p_font_rid, p_size) };
+		if (!fd->face || !fonts[0] || fd->digits_shaping == DIGITS_SHAPED) {
+			return nullptr; // (a bitmap font kerns through its own table)
+		}
+		for (int d = 0; d < 10; d++) {
+			if (!hb_font_get_nominal_glyph(fonts[0], '0' + d, &ffsd->digit_glyphs[d]) || ffsd->digit_glyphs[d] == 0) {
+				return nullptr;
+			}
+		}
+		for (hb_font_t *font : fonts) {
+			for (int d = 1; d < 10 && font; d++) {
+				if (hb_font_get_glyph_h_advance(font, ffsd->digit_glyphs[d]) != hb_font_get_glyph_h_advance(font, ffsd->digit_glyphs[0])) {
+					return nullptr;
+				}
+			}
+		}
+		if (fd->digits_shaping == DIGITS_UNKNOWN) {
+			fd->digits_shaping = _get_digits_shaping(hb_font_get_face(fonts[0]), ffsd->digit_glyphs, DIGITS_PLAIN, DIGITS_KERNED, DIGITS_SHAPED);
+		}
+		ffsd->digits_state = fd->digits_shaping;
+	}
+	return ffsd->digits_state > 0 ? ffsd : nullptr;
+#else
+	return nullptr;
+#endif
+}
+
+// The glyphs of two characters side by side when neither moves or changes the other, or a null pair.
+Vector2i TextServerAdvanced::_font_get_unkerned_pair(FontForSizeAdvanced *p_ffsd, const RID &p_font_rid, int64_t p_size, char32_t p_left, char32_t p_right) const {
+	if (p_left < 0x20 || p_right < 0x20 || p_left > 0x7e || p_right > 0x7e) {
+		return Vector2i(); // Marks and the characters nothing is drawn for are looked past, so the pair would be another one.
+	}
+	FontForSizeAdvanced *ffsd = p_ffsd;
+	const uint32_t key = (p_left << 8) | p_right;
+	if (const Vector2i *known = ffsd->digit_pairs.getptr(key)) {
+		return *known;
+	}
+	hb_font_t *precise = _font_get_hb_precise_handle(p_font_rid, p_size);
+	hb_font_t *font = precise ? precise : ffsd->hb_handle;
+	const uint32_t text[2] = { p_left, p_right };
+	hb_buffer_t *buffer = hb_buffer_create();
+	hb_buffer_set_direction(buffer, HB_DIRECTION_LTR);
+	hb_buffer_set_script(buffer, (ffsd->digit_pairs_script == HB_TAG('Z', 's', 'y', 'e')) ? HB_SCRIPT_COMMON : ffsd->digit_pairs_script);
+	hb_buffer_set_language(buffer, hb_language_from_string(ffsd->digit_pairs_language.ascii().get_data(), -1));
+	hb_buffer_add_utf32(buffer, text, 2, 0, 2);
+	hb_shape(font, buffer, nullptr, 0);
+	Vector2i pair;
+	unsigned int count = 0, position_count = 0;
+	const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &count);
+	const hb_glyph_position_t *position = hb_buffer_get_glyph_positions(buffer, &position_count);
+	bool apart = count == 2 && position_count == 2;
+	for (unsigned int i = 0; i < 2 && apart; i++) {
+		apart = info[i].cluster == i && info[i].codepoint != 0 && !(info[i].mask & HB_GLYPH_FLAG_UNSAFE_TO_BREAK) && position[i].x_offset == 0 && position[i].y_offset == 0 && position[i].x_advance == hb_font_get_glyph_h_advance(font, info[i].codepoint);
+	}
+	if (apart) {
+		pair = Vector2i(info[0].codepoint, info[1].codepoint);
+	}
+	hb_buffer_destroy(buffer);
+	ffsd->digit_pairs[key] = pair; // (printable ASCII beside a digit: a couple of thousand at the most)
+	return pair;
+}
+
+bool TextServerAdvanced::_enables_feature(const Dictionary &p_features) {
+	for (const KeyValue<Variant, Variant> &kv : p_features) {
+		if (kv.key.is_string() && (String(kv.key) == PRECISE_ADVANCES_KEY || String(kv.key) == TEXT_EMOJI_KEY)) {
+			continue;
+		}
+		if (kv.value.get_type() != Variant::INT || (int64_t)kv.value != 0) {
+			return true; // (turning a feature off leaves fewer that could tell one digit from another)
+		}
+	}
+	return false;
+}
+
+RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) {
+	_THREAD_SAFE_METHOD_
+
+	const ShapedTextDataAdvanced *sd = shaped_owner.get_or_null(p_shaped);
+	if (!sd) {
+		return RID();
+	}
+	MutexLock lock(sd->mutex);
+	const int len = p_text.length();
+	if (!sd->valid.is_set() || sd->parent.is_valid() || sd->start != 0 || sd->text.length() != len || sd->orientation != ORIENTATION_HORIZONTAL || sd->para_direction != DIRECTION_LTR || !sd->objects.is_empty() || !sd->bidi_override.is_empty() || sd->justification_ops_valid || sd->text_trimmed || sd->fit_width_minimum_reached) {
+		return RID();
+	}
+	const char32_t *from = sd->text.ptr();
+	const char32_t *to = p_text.ptr();
+	int changed = 0;
+	for (int i = 0; i < len; i++) {
+		if (from[i] != to[i]) {
+			if (!is_digit(from[i]) || !is_digit(to[i])) {
+				return RID();
+			}
+			changed++;
+		}
+		if (to[i] == 0x2044) {
+			return RID(); // The digits beside a fraction slash are shaped as a fraction.
+		}
+	}
+	for (const ShapedTextDataAdvanced::Span &span : sd->spans) {
+		if (_enables_feature(span.features)) {
+			return RID();
+		}
+	}
+
+	// The glyphs first: nothing is made unless every digit that changed is drawn by a glyph of its own.
+	LocalVector<Glyph> glyphs(sd->glyphs);
+	struct FontLock {
+		FontAdvanced *fd = nullptr;
+		void set(FontAdvanced *p_fd) {
+			if (fd) {
+				fd->mutex.unlock();
+			}
+			fd = p_fd;
+			if (fd) {
+				fd->mutex.lock();
+			}
+		}
+		~FontLock() { set(nullptr); }
+	} font_lock;
+	RID font;
+	int font_size = -1;
+	FontForSizeAdvanced *ffsd = nullptr;
+	bool kerned = false;
+	uint32_t touched_before = UINT32_MAX; // The last glyph that changed.
+	for (uint32_t g = 0; g < glyphs.size(); g++) {
+		Glyph &gl = glyphs[g];
+		if (gl.flags & GRAPHEME_IS_RTL) {
+			return RID();
+		}
+		bool touched = false;
+		for (int i = MAX(0, gl.start); i < MIN(len, gl.end) && !touched; i++) {
+			touched = from[i] != to[i];
+		}
+		if (!touched) {
+			continue;
+		}
+		if (gl.end != gl.start + 1 || gl.count != 1 || gl.repeat != 1 || !gl.font_rid.is_valid()) {
+			return RID();
+		}
+		if (gl.font_rid != font || gl.font_size != font_size) {
+			font = gl.font_rid;
+			font_size = gl.font_size;
+			ffsd = nullptr;
+			font_lock.set(_get_font_data(font));
+			if (font_lock.fd && !_enables_feature(font_lock.fd->feature_overrides)) {
+				ffsd = _font_get_digits(font_lock.fd, font, font_size);
+			}
+			kerned = ffsd && ffsd->digits_state == DIGITS_KERNED;
+			if (kerned) {
+				if (sd->run_kinds != 1) {
+					return RID();
+				}
+				if (ffsd->digit_pairs_script != sd->run_script || ffsd->digit_pairs_language != sd->run_language) {
+					ffsd->digit_pairs.clear();
+					ffsd->digit_pairs_script = sd->run_script;
+					ffsd->digit_pairs_language = sd->run_language;
+				}
+			}
+		}
+		const int at = gl.start;
+		if (!ffsd || (uint32_t)gl.index != ffsd->digit_glyphs[from[at] - '0']) {
+			return RID();
+		}
+		if (kerned) {
+			// Neither the old digit nor the new one may move, or be moved by, what is next to it.
+			for (const char32_t *text : { from, to }) {
+				if (g > 0 && touched_before != g - 1) { // (a pair with a digit before it that changed too has been looked at)
+					const Glyph &left = sd->glyphs[g - 1];
+					const Vector2i pair = left.end == at && left.start == at - 1 && left.count == 1 ? _font_get_unkerned_pair(ffsd, font, font_size, text[at - 1], text[at]) : Vector2i();
+					if (pair == Vector2i() || left.index != pair.x) {
+						return RID();
+					}
+				}
+				if (g + 1 < sd->glyphs.size()) {
+					const Glyph &right = sd->glyphs[g + 1];
+					const Vector2i pair = right.start == at + 1 && right.end == at + 2 && right.count == 1 ? _font_get_unkerned_pair(ffsd, font, font_size, text[at], text[at + 1]) : Vector2i();
+					if (pair == Vector2i() || (from[at + 1] == to[at + 1] && right.index != pair.y)) {
+						return RID();
+					}
+				}
+			}
+		}
+		touched_before = g;
+		gl.index = ffsd->digit_glyphs[to[at] - '0'];
+		changed--;
+	}
+	if (changed != 0) {
+		return RID();
+	}
+
+	ShapedTextDataAdvanced *new_sd = memnew(ShapedTextDataAdvanced);
+	new_sd->end = sd->end;
+	new_sd->text = p_text;
+	new_sd->custom_punct = sd->custom_punct;
+	new_sd->direction = sd->direction;
+	new_sd->spans = sd->spans;
+	new_sd->first_span = sd->first_span;
+	new_sd->last_span = sd->last_span;
+	new_sd->para_direction = sd->para_direction;
+	new_sd->base_para_direction = sd->base_para_direction;
+	new_sd->line_breaks_valid = sd->line_breaks_valid;
+	new_sd->preserve_invalid = sd->preserve_invalid;
+	new_sd->preserve_control = sd->preserve_control;
+	new_sd->ascent = sd->ascent;
+	new_sd->descent = sd->descent;
+	new_sd->width = sd->width;
+	new_sd->upos = sd->upos;
+	new_sd->uthk = sd->uthk;
+	new_sd->el_char = sd->el_char;
+	for (int i = 0; i < TextServer::SPACING_MAX; i++) {
+		new_sd->extra_spacing[i] = sd->extra_spacing[i];
+	}
+	new_sd->glyphs = std::move(glyphs);
+	// What a substring of it, or shaping it again, reads. The bidi iterator is left out: without one a text is a single left-to-right run,
+	// which this one is.
+	new_sd->utf16 = new_sd->text.utf16();
+	new_sd->script_iter = sd->script_iter ? memnew(ScriptIterator(*sd->script_iter)) : nullptr;
+	new_sd->hb_buffer = hb_buffer_create();
+	new_sd->run_kinds = sd->run_kinds;
+	new_sd->run_script = sd->run_script;
+	new_sd->run_language = sd->run_language;
+	new_sd->valid.set();
 	return shaped_owner.make_rid(new_sd);
 }
 
@@ -5838,7 +6235,7 @@ bool TextServerAdvanced::_shape_substr(ShapedTextDataAdvanced *p_new_sd, const S
 
 			// Create temporary line bidi & shape.
 			UBiDi *bidi_iter = nullptr;
-			if (p_sd->bidi_iter[ov]) {
+			if (ov < p_sd->bidi_iter.size() && p_sd->bidi_iter[ov]) {
 				bidi_iter = ubidi_openSized(end - start, 0, &err);
 				if (U_SUCCESS(err)) {
 					ubidi_setLine(p_sd->bidi_iter[ov], start, end, bidi_iter, &err);
@@ -7505,6 +7902,14 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 			hb_font = precise;
 			adv_div = 64.0 * PRECISE_ADVANCES_MULT / scale;
 		}
+	}
+
+	if (p_sd->run_kinds == 0) {
+		p_sd->run_kinds = 1;
+		p_sd->run_script = p_script;
+		p_sd->run_language = p_language;
+	} else if (p_sd->run_script != p_script || p_sd->run_language != p_language) {
+		p_sd->run_kinds = 2;
 	}
 
 	hb_buffer_clear_contents(p_sd->hb_buffer);

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Spotlight" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		First-time help that darkens the screen but for one thing.
+	</brief_description>
+	<description>
+		Points at things one after another, with words beside them:
+		[codeblock]
+		await Spotlight.start([
+			{ "target": $Page.get_element_by_id("apple"), "text": "Drag the apple to the customer.",
+				"drag_to": $Customer, "until": $Customer.served },
+			{ "target": $Page.get_element_by_id("money"), "text": "This is what you have earned." },
+		], { "id": "first_day" }).finished
+		[/codeblock]
+		The hole follows its target when it moves. The bubble goes where there is room. The keyboard, gamepads and screen readers work in it, and [code]ui_cancel[/code] skips it.
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]Spotlight[/code] hides this class in scripts, with a warning when the project loads. Its static methods stay reachable through [method ClassDB.class_call_static], for example [code]ClassDB.class_call_static("Spotlight", "forget", "intro")[/code]. The class cannot be instantiated.
+	</description>
+	<tutorials>
+		<link title="Pointing things out to new players">$DOCS_URL/tutorials/ui/spotlight.html</link>
+	</tutorials>
+	<methods>
+		<method name="forget" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="id" type="StringName" />
+			<description>
+				Shows the help with this [code skip-lint]id[/code] again the next time, such as from a "Show the tutorial again" button.
+			</description>
+		</method>
+		<method name="get_step" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the index of the step that is showing, or [code]-1[/code] if it was seen before.
+			</description>
+		</method>
+		<method name="get_step_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many steps there are.
+			</description>
+		</method>
+		<method name="is_running" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether it is showing.
+			</description>
+		</method>
+		<method name="next">
+			<return type="void" />
+			<description>
+				Goes on to the next step, or ends after the last.
+			</description>
+		</method>
+		<method name="skip">
+			<return type="void" />
+			<description>
+				Ends it now. Emits [signal finished] with [code]false[/code].
+			</description>
+		</method>
+		<method name="start" qualifiers="static">
+			<return type="Spotlight" />
+			<param index="0" name="steps" type="Array" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Starts a row of steps. Each step is a [Dictionary] with:
+				- [code]target[/code]: an [HtmlElement], a [CanvasItem] or a [Node3D]. Without it, the whole screen is dark and the words are in the middle.
+				- [code]text[/code]: the words in the bubble.
+				- [code]until[/code]: a [Signal], or a [Callable] that returns [code]true[/code] when the player has done it. Without it, the bubble has a Next button.
+				- [code]drag_to[/code]: a second place that stays bright. A fingertip moves from the target to it.
+				- [code]shape[/code]: [code]"rect"[/code] or [code]"circle"[/code].
+				- [code]margin[/code]: the space around the target in pixels (8).
+				- [code]block[/code]: whether the target takes no clicks either. The default is [code]true[/code] for steps with a Next button.
+				[param options] can have [code skip-lint]id[/code] (the help is shown once for each player, remembered with [PlayerSettings]), [code skip-lint]skip[/code] ([code]false[/code] removes the Skip button), [code]color[/code] (of the dark), [code]theme[/code], [code]next_text[/code] and [code]skip_text[/code].
+				If it was seen before, nothing is shown, and [signal finished] is still emitted, so the code after [code]await[/code] is the same.
+			</description>
+		</method>
+		<method name="was_seen" qualifiers="static">
+			<return type="bool" />
+			<param index="0" name="id" type="StringName" />
+			<description>
+				Returns whether this player has seen or skipped the help with this [code skip-lint]id[/code].
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="finished">
+			<param index="0" name="completed" type="bool" />
+			<description>
+				Emitted at the end. [param completed] is [code]false[/code] if the player skipped it.
+			</description>
+		</signal>
+		<signal name="step_changed">
+			<param index="0" name="step" type="int" />
+			<description>
+				Emitted when a step starts to show.
+			</description>
+		</signal>
+	</signals>
+</class>

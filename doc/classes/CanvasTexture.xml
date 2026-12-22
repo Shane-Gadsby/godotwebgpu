@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="CanvasTexture" inherits="Texture2D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
-		Texture with optional normal and specular maps for use in 2D rendering.
+		Texture with optional normal, specular and emission maps for use in 2D rendering.
 	</brief_description>
 	<description>
-		[CanvasTexture] is an alternative to [ImageTexture] for 2D rendering. It allows using normal maps and specular maps in any node that inherits from [CanvasItem]. [CanvasTexture] also allows overriding the texture's filter and repeat mode independently of the node's properties (or the project settings).
+		[CanvasTexture] is an alternative to [ImageTexture] for 2D rendering. It allows using normal maps, specular maps and emission maps in any node that inherits from [CanvasItem]. [CanvasTexture] also allows overriding the texture's filter and repeat mode independently of the node's properties (or the project settings).
 		[b]Note:[/b] [CanvasTexture] cannot be used in 3D. It will not display correctly when applied to any [VisualInstance3D], such as [Sprite3D] or [Decal]. For physically-based materials in 3D, use [BaseMaterial3D] instead.
 	</description>
 	<tutorials>
@@ -13,6 +13,13 @@
 	<members>
 		<member name="diffuse_texture" type="Texture2D" setter="set_diffuse_texture" getter="get_diffuse_texture">
 			The diffuse (color) texture to use. This is the main texture you want to set in most cases.
+		</member>
+		<member name="emission_energy" type="float" setter="set_emission_energy" getter="get_emission_energy" default="1.0">
+			The multiplier for [member emission_texture]. Values above [code]1.0[/code] make the glow brighter than the texture's own colors, and with [member Viewport.use_hdr_2d] enabled they can feed glow. Has no effect without an [member emission_texture].
+		</member>
+		<member name="emission_texture" type="Texture2D" setter="set_emission_texture" getter="get_emission_texture">
+			The emission map: its color, times [member emission_energy], is added to the item's color after lighting, so the area stays visible in a fully dark scene. It ignores [CanvasModulate] and [Light2D]s, and only shows where the item itself is visible (it is faded by the item's alpha, including the alpha of [member diffuse_texture]). A canvas item [Shader] can read the same map with [code]EMISSION_TEXTURE[/code] and change the result through [code]EMISSION[/code]. Costs one more texture sample on items that use it and nothing on items that do not.
+			[b]Note:[/b] To make a glowing area bloom, enable [member Environment.glow_enabled] on a [WorldEnvironment] or [member Viewport.use_hdr_2d] with a [member Environment.glow_hdr_threshold] below the emission's brightness.
 		</member>
 		<member name="normal_texture" type="Texture2D" setter="set_normal_texture" getter="get_normal_texture">
 			The normal map texture to use. Only has a visible effect if [Light2D]s are affecting this [CanvasTexture].

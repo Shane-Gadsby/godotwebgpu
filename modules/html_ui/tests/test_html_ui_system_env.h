@@ -84,12 +84,38 @@ TEST_CASE("[HtmlUI][SystemEnvironment] views share one set of answers and ask th
 	CHECK(SystemEnvironment::get_poll_count() > polls);
 	const uint32_t after_invalidate = SystemEnvironment::get_poll_count();
 
-	// The slow poll: nothing while the interval has not passed, one question when it has.
-	CHECK_FALSE(SystemEnvironment::tick());
+	// The slow poll: nothing while the interval has not passed, then one question a frame however many views tick in it.
+	uint64_t frame = 100;
+	CHECK_FALSE(SystemEnvironment::tick(frame));
+	CHECK(SystemEnvironment::get_poll_count() == after_invalidate);
 	SystemEnvironment::set_poll_interval_usec(1);
 	OS::get_singleton()->delay_usec(50);
-	CHECK(SystemEnvironment::tick());
-	CHECK(SystemEnvironment::get_poll_count() > after_invalidate);
+	CHECK_FALSE(SystemEnvironment::tick(frame)); // the first question of several
+	CHECK(SystemEnvironment::get_poll_count() == after_invalidate + 1);
+	SystemEnvironment::set_poll_interval_usec(60000000);
+	for (int i = 0; i < 5; i++) {
+		CHECK_FALSE(SystemEnvironment::tick(frame));
+	}
+	CHECK_MESSAGE(SystemEnvironment::get_poll_count() == after_invalidate + 1, "two questions in one frame");
+	int asked = 1;
+	bool done = false;
+	while (!done && asked < 50) {
+		done = SystemEnvironment::tick(++frame);
+		asked++;
+		CHECK(SystemEnvironment::get_poll_count() == after_invalidate + asked);
+	}
+	CHECK(done);
+	CHECK_FALSE(SystemEnvironment::tick(++frame)); // and then the interval starts again
+	CHECK(SystemEnvironment::get_poll_count() == after_invalidate + asked);
+
+	// A notification in the middle of it asks everything at once, and the slow poll is over.
+	SystemEnvironment::set_poll_interval_usec(1);
+	OS::get_singleton()->delay_usec(50);
+	CHECK_FALSE(SystemEnvironment::tick(++frame));
+	SystemEnvironment::set_poll_interval_usec(60000000);
+	SystemEnvironment::invalidate();
+	CHECK(SystemEnvironment::tick(++frame));
+	CHECK_FALSE(SystemEnvironment::tick(++frame));
 
 	for (HtmlView *v : views) {
 		memdelete(v);

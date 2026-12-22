@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Draws a heightmap as a geometry clipmap: nested square rings of grid cells around the camera, each ring twice as coarse as the one inside it. The rings meet without cracks, and the outer band of each ring slides onto the coarser grid, so detail changes do not pop at speed. The material blends up to eight [TerrainLayer]s with height blending, from painted splat maps or from the layers' own height and slope rules. A [StaticBody3D] with a [HeightMapShape3D] is made for collision when the game runs.
-		The heightmap is centred on the node, a texel is [member texel_size] metres across, and only the node's [i]position[/i] is used: its rotation and scale are ignored. The terrain follows the camera of the viewport it is in.
+		The heightmap is centered on the node, a texel is [member texel_size] meters across, and only the node's [i]position[/i] is used: its rotation and scale are ignored. The terrain follows the camera of the viewport it is in.
 		The quality is a global setting: see [method RenderingServer.terrain_set_quality] and [member ProjectSettings.rendering/terrain/quality]. The whole heightmap is kept in video memory (about 14 bytes a texel plus the splat maps) and in main memory (4 bytes a texel), and the terrain rebuilds it when the heightmap changes, so this is not yet a terrain to sculpt at run time.
 		[b]Note:[/b] Use a float image ([constant Image.FORMAT_RF], for example an OpenEXR file) for a heightmap with fine steps; an 8-bit image gives 256 terraces.
 	</description>
@@ -47,7 +47,7 @@
 		<method name="get_terrain_size" qualifiers="const">
 			<return type="Vector2" />
 			<description>
-				Returns the size of the terrain in metres: one less than the heightmap's size in texels, times [member texel_size].
+				Returns the size of the terrain in meters: one less than the heightmap's size in texels, times [member texel_size].
 			</description>
 		</method>
 		<method name="is_position_inside" qualifiers="const">
@@ -84,7 +84,7 @@
 			How far apart in blend weight two layers may be and still show through each other, from 0.001 (a hard edge following the height textures) to 1 (a plain weighted mix).
 		</member>
 		<member name="height_scale" type="float" setter="set_height_scale" getter="get_height_scale" default="100.0">
-			Multiplies the heightmap's red channel to get metres. For a float image that already holds metres, use 1.
+			Multiplies the heightmap's red channel to get meters. For a float image that already holds meters, use 1.
 		</member>
 		<member name="heightmap" type="Texture2D" setter="set_heightmap" getter="get_heightmap">
 			The heightmap: the red channel of the texture is the height. At least 2 by 2 texels, at most 64 million. Texel [code](0, 0)[/code] is the corner at negative X and Z.
@@ -100,7 +100,7 @@
 			Painted layer weights for layers 4 to 7. Only used with [member splat_map_a].
 		</member>
 		<member name="texel_size" type="float" setter="set_texel_size" getter="get_texel_size" default="1.0">
-			The width of one heightmap texel, in metres. The finest level of detail has one grid cell a texel.
+			The width of one heightmap texel, in meters. The finest level of detail has one grid cell a texel.
 		</member>
 		<member name="use_layer_rules" type="bool" setter="set_use_layer_rules" getter="get_use_layer_rules" default="true">
 			If [code]true[/code] and no [member splat_map_a] is assigned, the terrain makes its layer weights from each layer's rules.

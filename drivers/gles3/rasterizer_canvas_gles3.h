@@ -35,6 +35,7 @@
 #include "drivers/gles3/shaders/canvas.glsl.gen.h"
 #include "drivers/gles3/shaders/canvas_occlusion.glsl.gen.h"
 #include "drivers/gles3/storage/material_storage.h"
+#include "servers/rendering/canvas_lighting_2d.h"
 #include "servers/rendering/renderer_canvas_render.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -69,6 +70,7 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 
 		BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED = (1 << 9),
 		BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED = (1 << 10),
+		BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED = (1 << 11), // CanvasTexture.emission_texture (board task 542).
 	};
 
 	enum {
@@ -174,8 +176,10 @@ public:
 
 		uint32_t directional_light_count;
 		float tex_to_sdf;
-		uint32_t pad1;
+		uint32_t flags; // CanvasLighting2D::STATE_FLAG_*
 		uint32_t pad2;
+
+		float ambient_occlusion[4]; // Radius, intensity and power of LightingEnvironment2D's ambient occlusion.
 	};
 
 	static_assert(sizeof(StateBuffer) % 16 == 0, "2D state UBO size must be a multiple of 16 bytes");
@@ -273,6 +277,7 @@ public:
 
 		uint32_t flags = 0;
 		uint32_t specular_shininess = 0.0;
+		float emission_energy = 1.0;
 
 		bool lights_disabled = false;
 	};
@@ -306,6 +311,9 @@ public:
 		int shadow_texture_size = 2048;
 
 		bool using_directional_lights = false;
+		bool using_contact_shadows = false; // A point light of this frame uses the contact-hardening shadow filter.
+		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
+		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
 
 		RID current_tex;
 		RSE::CanvasItemTextureFilter current_filter_mode = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;

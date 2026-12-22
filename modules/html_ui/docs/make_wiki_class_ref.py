@@ -80,7 +80,7 @@ def bbcode(text, cls):
     text = re.sub(r"\s*\[/codeblocks\]", "", text)
     text = re.sub(r"\[(gdscript|csharp)\](.*?)\[/\1\]", lambda m: codeblock(m), text, flags=re.S)
     text = re.sub(r"\[codeblock(?: lang=(\w+))?\](.*?)\[/codeblock\]", codeblock, text, flags=re.S)
-    text = re.sub(r"\[code\](.*?)\[/code\]", lambda m: "`" + m.group(1) + "`", text, flags=re.S)
+    text = re.sub(r"\[code(?: skip-lint)?\](.*?)\[/code\]", lambda m: "`" + m.group(1) + "`", text, flags=re.S)
     text = re.sub(r"\[b\](.*?)\[/b\]", r"**\1**", text, flags=re.S)
     text = re.sub(r"\[i\](.*?)\[/i\]", r"*\1*", text, flags=re.S)
     text = re.sub(r"\[url=(.*?)\](.*?)\[/url\]", r"[\2](\1)", text, flags=re.S)

@@ -101,6 +101,7 @@ class AnimationPlayerEditor : public EditorDock {
 	MenuButton *onion_skinning = nullptr;
 	Button *pin = nullptr;
 	SpinBox *frame = nullptr;
+	double frame_scale = 1.0; // What a second is in the position box: 1000 in milliseconds.
 	LineEdit *scale = nullptr;
 	LineEdit *name = nullptr;
 	OptionButton *library = nullptr;
@@ -218,6 +219,8 @@ class AnimationPlayerEditor : public EditorDock {
 	void _animation_libraries_updated();
 
 	void _animation_key_editor_seek(float p_pos, bool p_timeline_only = false, bool p_update_position_only = false);
+	double _get_frame_scale() const;
+	void _time_unit_changed();
 	void _animation_key_editor_anim_len_changed(float p_len);
 	void _animation_update_key_frame();
 

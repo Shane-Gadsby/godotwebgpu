@@ -2385,6 +2385,11 @@ void AudioServer::set_sample_playback_pause(const Ref<AudioSamplePlayback> &p_pl
 	AudioDriver::get_singleton()->set_sample_playback_pause(p_playback, p_paused);
 }
 
+void AudioServer::set_sample_playback_looping(const Ref<AudioSamplePlayback> &p_playback, bool p_looping) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	AudioDriver::get_singleton()->set_sample_playback_looping(p_playback, p_looping);
+}
+
 bool AudioServer::is_sample_playback_active(const Ref<AudioSamplePlayback> &p_playback) {
 	ERR_FAIL_COND_V_MSG(p_playback.is_null(), false, "Parameter p_playback is null.");
 	return sample_playback_list.has(p_playback);
