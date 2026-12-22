@@ -1208,6 +1208,7 @@ public:
 	FUNCRIDSPLIT(canvas_texture)
 	FUNC3(canvas_texture_set_channel, RID, RSE::CanvasTextureChannel, RID)
 	FUNC3(canvas_texture_set_shading_parameters, RID, const Color &, float)
+	FUNC2(canvas_texture_set_emission_energy, RID, float)
 
 	FUNC2(canvas_texture_set_texture_filter, RID, RSE::CanvasItemTextureFilter)
 	FUNC2(canvas_texture_set_texture_repeat, RID, RSE::CanvasItemTextureRepeat)

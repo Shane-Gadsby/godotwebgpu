@@ -16,12 +16,17 @@ The render dir holds <run>.png for every run of project/main.gd and stats.json. 
 --mutate KIND breaks one input on purpose and exits 0 only if the check that guards it fails: it proves the check can.
 KIND is one of ref, order, cap, directional, lighten, stats, single_mix, ao, punch, nearest, subviewport, beam, shadow,
 dust, beam_shape, beam_off, contact_width, contact_fixed, contact_leak, contact_post, contact_noise, contact_steps, contact_seam,
-contact_directional.
+contact_directional, emission_energy, emission_texel, emission_shader, emission_tex, emission_alpha, emission_leak,
+emission_lit.
 
 The LightingEnvironment2D runs (env_*, ao_*, beam_*; board task 543) are checked against what the feature must give: the
 ambient occlusion profile against its formula at known distances from an occluder, the picture with it off against the one
 with no environment, a light's contribution unchanged by it, the first environment of a viewport winning, a beam against the
 light texture's own falloff, cut by a wall, and the dust's stripes in it.
+
+The emission_* runs (EMISSION and CanvasTexture.emission_texture, board task 542) are checked against the formula: a swatch's
+emission is added to its color after lighting, so with and without emission the picture differs by exactly emission x alpha
+over the swatch and by nothing anywhere else, in a dark scene and under CanvasModulate and a light alike (emission_checks()).
 
 The contact_* runs (contact-hardening shadows, board task 541) are checked twice: against stored pictures like every other run,
 and against the geometry of their fixture (contact_checks()), which is what says the penumbra is the right width.
@@ -376,6 +381,86 @@ def contact_checks(img, mutate):
         )
 
 
+# The emission fixture (project/main.gd, scene_emission): swatch i is 64 x 64 at (20 + 76 i, 100). What each adds on top of the picture
+# without emission, as a color in 0..1, times the item's alpha: [region (x0, x1) inside the swatch, color].
+EMISSION_Y = (108, 156)
+EMISSION_SWATCHES = {
+    "map left half": (1, (4, 28), (0.6, 0.3, 0.1)),
+    "map right half (black texels)": (1, (36, 60), (0.0, 0.0, 0.0)),
+    "map energy 0.5": (2, (4, 60), (0.3, 0.15, 0.05)),
+    "shader EMISSION": (3, (4, 60), (0.0, 0.6, 0.0)),
+    "shader over the map's default": (4, (4, 60), (0.4, 0.2, 0.2)),
+    "alpha 0.5": (5, (4, 60), (0.3, 0.3, 0.3)),
+    "EMISSION_TEXTURE": (6, (4, 60), (0.0, 0.5, 0.5)),
+    "control": (0, (4, 60), (0.0, 0.0, 0.0)),
+    "control after the others": (7, (4, 60), (0.0, 0.0, 0.0)),
+}
+
+
+def emission_region(image, swatch, span):
+    x0 = 20 + 76 * swatch
+    return image[EMISSION_Y[0] : EMISSION_Y[1], x0 + span[0] : x0 + span[1]].astype(float)
+
+
+def emission_checks(img, mutate):
+    """The picture with emission against the picture without it, in a dark scene and under ambient and a light."""
+    for kind in ("dark", "lit"):
+        on_name, off_name = "emission_" + kind, "emission_" + kind + "_off"
+        if on_name not in img or off_name not in img:
+            continue
+        on, off = img[on_name].copy(), img[off_name]
+        # Mutations: break the picture with emission in one place.
+        if mutate == "emission_energy" and kind == "dark":
+            x0 = 20 + 76 * 2  # the energy ignored: the map at 2 (twice its adding)
+            on[100:164, x0 : x0 + 64] = np.clip(2 * on[100:164, x0 : x0 + 64] - off[100:164, x0 : x0 + 64], 0, 255)
+        elif mutate == "emission_texel" and kind == "dark":
+            on[100:164, 20 + 76 + 32 : 20 + 76 + 64] = on[100:164, 20 + 76 : 20 + 76 + 32]
+        elif mutate == "emission_shader" and kind == "dark":
+            on[100:164, 20 + 76 * 3 : 20 + 76 * 3 + 64] = off[100:164, 20 + 76 * 3 : 20 + 76 * 3 + 64]
+        elif mutate == "emission_tex" and kind == "dark":
+            on[100:164, 20 + 76 * 6 : 20 + 76 * 6 + 64] = off[100:164, 20 + 76 * 6 : 20 + 76 * 6 + 64]
+        elif mutate == "emission_alpha" and kind == "dark":
+            x0 = 20 + 76 * 5
+            on[100:164, x0 : x0 + 64] = np.clip(
+                on[100:164, x0 : x0 + 64] + (on[100:164, x0 : x0 + 64] - off[100:164, x0 : x0 + 64]), 0, 255
+            )
+        elif mutate == "emission_leak" and kind == "dark":
+            x0 = 20 + 76 * 7
+            on[100:164, x0 : x0 + 64] = np.clip(on[100:164, x0 : x0 + 64] + 12, 0, 255)
+        elif mutate == "emission_lit" and kind == "lit":
+            on = off.copy()
+        for name, (swatch, span, color) in EMISSION_SWATCHES.items():
+            got = (emission_region(on, swatch, span) - emission_region(off, swatch, span)).mean(axis=(0, 1)) / 255.0
+            worst = np.abs(got - np.array(color)).max()
+            report(
+                worst <= 0.012,
+                f"emission {kind}: {name}",
+                f"adds ({got[0]:.3f}, {got[1]:.3f}, {got[2]:.3f}) want ({color[0]}, {color[1]}, {color[2]}) (<= 0.012 off)",
+            )
+        # Nothing outside the swatches that carry emission changes: not the controls (the second drawn after the emissive ones, in
+        # the same batch order), not the clear color.
+        rest = np.abs(on.astype(int) - off.astype(int))
+        for i in range(1, 7):
+            rest[100:164, 20 + 76 * i : 20 + 76 * i + 64] = 0
+        report(
+            rest.max() <= 1,
+            f"emission {kind}: leaks nowhere",
+            f"outside the six emissive swatches the picture changes by up to {rest.max()} (<= 1)",
+        )
+        # A swatch's pixels are flat inside a region: the map is sampled per texel with nearest filtering, so a stripe or ramp is a bug.
+        flat = max(
+            emission_region(on, swatch, span).std(axis=(0, 1)).max()
+            for _, (swatch, span, _) in EMISSION_SWATCHES.items()
+            if swatch in (2, 3, 4, 6)
+        )
+        if kind == "dark":
+            report(
+                flat <= 1.5,
+                f"emission {kind}: flat swatches",
+                f"the largest deviation inside a swatch is {flat:.2f} (<= 1.5)",
+            )
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("render")
@@ -468,6 +553,24 @@ def main():
     elif args.mutate == "contact_directional" and "contact_directional" in img:
         img["contact_directional"] = np.clip(img["contact_directional"] + 4, 0, 255)
         expect_fail = "contact filter on a directional light"
+    elif args.mutate.startswith("emission_") and args.mutate in (
+        "emission_energy",
+        "emission_texel",
+        "emission_shader",
+        "emission_tex",
+        "emission_alpha",
+        "emission_leak",
+        "emission_lit",
+    ):
+        expect_fail = {
+            "emission_energy": "emission dark: map energy 0.5",
+            "emission_texel": "emission dark: map right half",
+            "emission_shader": "emission dark: shader EMISSION",
+            "emission_tex": "emission dark: EMISSION_TEXTURE",
+            "emission_alpha": "emission dark: alpha 0.5",
+            "emission_leak": "emission dark: leaks nowhere",
+            "emission_lit": "emission lit: map left half",
+        }[args.mutate]
     elif args.mutate == "single_mix":
         img["blend_single_oi"] = img["blend_single"].copy()
         img["blend_single_oi"][100:200, 100:200] = np.clip(img["blend_single_oi"][100:200, 100:200] + 4, 0, 255)
@@ -723,6 +826,7 @@ def main():
                 f"on {outside} where it lights nothing (<= {int(0.02 * lit.sum())}), correlation with the light {corr:.3f} (>= 0.97)",
             )
 
+    emission_checks(img, args.mutate)
     contact_checks(img, args.mutate)
     if have("contact_directional", "contact_directional_pcf13"):
         d = diff(img["contact_directional"], img["contact_directional_pcf13"])

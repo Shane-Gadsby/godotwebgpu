@@ -4,6 +4,9 @@ extends Node2D
 # environment (phase 6, board task 543): none (no node), off (a LightingEnvironment2D with both effects off), offv (off, lights with a volumetric intensity: the beams are culled), ao, beam, dust (beams with a
 # scrolling dust texture), both (ao and beams). Lights get a volumetric intensity of 1 for beam, dust and both.
 # A texture_scale of 6 makes every light reach every sprite, so with more than 15 lights every item is over the per-item limit.
+# Emission (phase 5, board task 542): the environment word emit_none, emit_map or emit_shader makes every sprite a CanvasTexture
+# (emit_none: no map, the control), a CanvasTexture with an emission map, or a sprite with a shader that writes EMISSION. An engine
+# without phase 5 runs emit_none only (run_emission_media.sh).
 # Two more, for the shadow filter's cost (board task 541): filter (0 None, 1 PCF5 (the default), 2 PCF13, 3 Contact) and the source
 # size of Contact lights (px).
 var n := 0
@@ -14,6 +17,7 @@ var light_scale := 1.0
 var selection := 1
 var oi := false
 var env := "none"
+var emit := ""
 var filter := 1
 var source_size := 12.0
 var frames := 0
@@ -35,6 +39,9 @@ func _ready() -> void:
 		if rest.size() > 1: source_size = float(rest[1])
 		rest = rest.slice(2)
 	if rest.size() > 0: env = rest[0]
+	if env.begins_with("emit_"):
+		emit = env
+		env = "none"
 	# Settings of the fork's 2D lighting work; an engine without it ignores them (and behaves as selection 1, oi 0).
 	ProjectSettings.set_setting("rendering/2d/lighting/light_selection", selection)
 	ProjectSettings.set_setting("rendering/2d/lighting/order_independent_blend", oi)
@@ -57,10 +64,26 @@ func _ready() -> void:
 		c.diffuse_texture = tex
 		c.normal_texture = ImageTexture.create_from_image(nimg)
 		ct = c
+	var emission_material: ShaderMaterial = null
+	if emit != "":
+		var ec := CanvasTexture.new()
+		ec.diffuse_texture = tex
+		if use_normal:
+			ec.normal_texture = (ct as CanvasTexture).normal_texture
+		if emit == "emit_map":
+			ec.set("emission_texture", tex)
+		ct = ec
+		if emit == "emit_shader":
+			var sh := Shader.new()
+			sh.code = "shader_type canvas_item;\nvoid fragment() { EMISSION = COLOR.rgb * 0.5; }\n"
+			emission_material = ShaderMaterial.new()
+			emission_material.shader = sh
 	for ty in 17:
 		for tx in 30:
 			var s := Sprite2D.new()
 			s.texture = ct
+			if emission_material != null:
+				s.material = emission_material
 			s.centered = false
 			s.position = Vector2(tx * 64, ty * 64)
 			add_child(s)
@@ -128,5 +151,5 @@ func _process(_d: float) -> void:
 	if frames == 360:
 		var dt := (Time.get_ticks_usec() - t0) / 1000.0
 		cpu.sort(); gpu.sort()
-		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s filter=%d frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env, filter, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
+		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s filter=%d frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env if emit == "" else emit, filter, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
 		get_tree().quit()

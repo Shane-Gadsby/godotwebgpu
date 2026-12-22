@@ -747,6 +747,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		// Bind per-batch uniforms.
 		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::BATCH_FLAGS, state.canvas_instance_batches[i].flags, shader_version, variant, specialization);
 		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::SPECULAR_SHININESS_IN, state.canvas_instance_batches[i].specular_shininess, shader_version, variant, specialization);
+		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::EMISSION_ENERGY_IN, state.canvas_instance_batches[i].emission_energy, shader_version, variant, specialization);
 
 		GLES3::CanvasShaderData::BlendMode blend_mode = state.canvas_instance_batches[i].blend_mode;
 		Color blend_color = state.canvas_instance_batches[i].blend_color;
@@ -2342,6 +2343,22 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 			specular_map->render_target->used_in_frame = true;
 		}
 	}
+
+	GLES3::Texture *emission_map = texture_storage->get_texture(ct->emission_map);
+
+	if (!emission_map) {
+		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
+		GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_BLACK));
+		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+	} else {
+		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
+		glBindTexture(GL_TEXTURE_2D, emission_map->tex_id);
+		emission_map->gl_set_filter(filter);
+		emission_map->gl_set_repeat(repeat);
+		if (emission_map->render_target) {
+			emission_map->render_target->used_in_frame = true;
+		}
+	}
 }
 
 void RasterizerCanvasGLES3::_prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size) {
@@ -2400,6 +2417,13 @@ void RasterizerCanvasGLES3::_prepare_canvas_texture(RID p_texture, RSE::CanvasIt
 	} else {
 		state.canvas_instance_batches[state.current_batch_index].flags &= ~BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED;
 	}
+
+	if (texture_storage->get_texture(ct->emission_map)) {
+		state.canvas_instance_batches[state.current_batch_index].flags |= BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
+	} else {
+		state.canvas_instance_batches[state.current_batch_index].flags &= ~BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
+	}
+	state.canvas_instance_batches[state.current_batch_index].emission_energy = ct->emission_energy;
 
 	state.canvas_instance_batches[state.current_batch_index].specular_shininess = uint32_t(CLAMP(ct->specular_color.a * 255.0, 0, 255)) << 24;
 	state.canvas_instance_batches[state.current_batch_index].specular_shininess |= uint32_t(CLAMP(ct->specular_color.b * 255.0, 0, 255)) << 16;

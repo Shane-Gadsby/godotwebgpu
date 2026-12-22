@@ -1450,7 +1450,15 @@
 			<param index="1" name="channel" type="int" enum="RenderingServer.CanvasTextureChannel" />
 			<param index="2" name="texture" type="RID" />
 			<description>
-				Sets the [param channel]'s [param texture] for the canvas texture specified by the [param canvas_texture] RID. Equivalent to [member CanvasTexture.diffuse_texture], [member CanvasTexture.normal_texture] and [member CanvasTexture.specular_texture].
+				Sets the [param channel]'s [param texture] for the canvas texture specified by the [param canvas_texture] RID. Equivalent to [member CanvasTexture.diffuse_texture], [member CanvasTexture.normal_texture], [member CanvasTexture.specular_texture] and [member CanvasTexture.emission_texture].
+			</description>
+		</method>
+		<method name="canvas_texture_set_emission_energy">
+			<return type="void" />
+			<param index="0" name="canvas_texture" type="RID" />
+			<param index="1" name="energy" type="float" />
+			<description>
+				Sets the emission [param energy] (the multiplier for the emission map) of the canvas texture specified by the [param canvas_texture] RID. Equivalent to [member CanvasTexture.emission_energy].
 			</description>
 		</method>
 		<method name="canvas_texture_set_shading_parameters">
@@ -7835,6 +7843,9 @@
 		</constant>
 		<constant name="CANVAS_TEXTURE_CHANNEL_SPECULAR" value="2" enum="CanvasTextureChannel">
 			Specular map canvas texture ([member CanvasTexture.specular_texture]).
+		</constant>
+		<constant name="CANVAS_TEXTURE_CHANNEL_EMISSION" value="3" enum="CanvasTextureChannel">
+			Emission map canvas texture ([member CanvasTexture.emission_texture]).
 		</constant>
 		<constant name="NINE_PATCH_STRETCH" value="0" enum="NinePatchAxisMode">
 			The nine patch gets stretched where needed.

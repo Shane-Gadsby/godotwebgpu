@@ -738,6 +738,13 @@ void main() {
 		specular_shininess = vec4(1.0);
 	}
 
+	// Emission (board task 542): added to the lit color after lighting, ignoring CanvasModulate. A CanvasTexture's emission map is
+	// the default; a shader's fragment() may read and write EMISSION. Nothing is sampled for an item without a map.
+	vec3 emission = vec3(0.0);
+	if (bool(params.batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
+		emission = texture(sampler2D(emission_texture, texture_sampler), uv).rgb * params.emission_energy;
+	}
+
 #if defined(SCREEN_UV_USED)
 	// A canvas group run may draw a group away from where it stands in the back buffer. The engine then puts the offset in the
 	// instance's light indices (two signed 16 bit pixel offsets, which are free when no light is drawn), so SCREEN_UV is where the
@@ -928,6 +935,8 @@ void main() {
 
 #ifdef MODE_LIGHT_ONLY
 	color.a *= light_only_alpha;
+#else
+	color.rgb += emission;
 #endif
 
 	frag_color = color;

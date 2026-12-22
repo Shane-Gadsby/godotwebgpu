@@ -540,6 +540,8 @@ class CanvasTexture : public Texture2D {
 	Ref<Texture2D> specular_texture;
 	Color specular = Color(1, 1, 1, 1);
 	real_t shininess = 1.0;
+	Ref<Texture2D> emission_texture;
+	real_t emission_energy = 1.0;
 
 	RID canvas_texture;
 
@@ -564,6 +566,12 @@ public:
 
 	void set_specular_shininess(real_t p_shininess);
 	real_t get_specular_shininess() const;
+
+	void set_emission_texture(const Ref<Texture2D> &p_emission);
+	Ref<Texture2D> get_emission_texture() const;
+
+	void set_emission_energy(real_t p_energy);
+	real_t get_emission_energy() const;
 
 	void set_texture_filter(CanvasItem::TextureFilter p_filter);
 	CanvasItem::TextureFilter get_texture_filter() const;
