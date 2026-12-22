@@ -36,6 +36,8 @@
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/view/css_style_sheet.h"
 
+#include <functional>
+
 // What views of one page share (task 524): a style sheet that is a file is checked and expanded once for every view that links it,
 // and a view that grows or shrinks keeps its rule index unless a media query is in it.
 
@@ -108,11 +110,14 @@ TEST_CASE("[HtmlUI][SharedSheets] a second view of a style sheet file takes its 
 	// The same text with no path: nothing of it can be shared, each rule is expanded by the view itself.
 	Ref<CssStyleSheet> inline_sheet = file_sheet(String(), FILE_CSS);
 
+	// (the views register their own rules here: with the index shared, the second view would take the whole index and expand nothing)
 	const uint64_t hits_before = StyleEngine::get_shared_expansion_hits_for_test();
 	View first(sheet->get_data(), Vector2(1280, 720));
+	first.engine.set_author_index_shared_for_test(false);
 	first.update();
 	CHECK_MESSAGE(StyleEngine::get_shared_expansion_hits_for_test() == hits_before, "the first view made the expansion itself");
 	View second(sheet->get_data(), Vector2(1280, 720));
+	second.engine.set_author_index_shared_for_test(false);
 	second.update();
 	CHECK_MESSAGE(StyleEngine::get_shared_expansion_hits_for_test() > hits_before, "the second view took it from the first");
 	const uint64_t after_second = StyleEngine::get_shared_expansion_hits_for_test();
@@ -168,6 +173,234 @@ TEST_CASE("[HtmlUI][SharedSheets] a view that only changes size keeps its rule i
 	b.update(false);
 	CHECK_MESSAGE(b.style("p")->color.to_html(false) == "111111", "narrow: ", b.style("p")->color.to_html(false));
 	CHECK_MESSAGE(b.engine.get_index_build_count_for_test() == 2, "the media query built the index again: ", b.engine.get_index_build_count_for_test());
+}
+
+// ---- The index of a page's sheets (task 564): views that link the same files read one index ----
+
+// A page that wants the index to do its work: a descendant rule, a state rule, :has(), a pseudo-element, a structural pseudo-class, a
+// keyframes rule, a font face and a registered property.
+static const char *PAGE_HTML = "<html><body><div id='d'><p id='p' class='a'>x</p><p id='q'>y</p><p id='r' class='a'>z</p></div><div id='e'><span id='s'>w</span></div></body></html>";
+static const char *PAGE_CSS =
+		"p { color: #123456; margin: 3px 5px; --gap: 4px }\n"
+		".on p { color: #aa0000 }\n"
+		"#d:hover > p { color: #00aa00; padding-top: 6px }\n"
+		"#e:has(.flag) { padding-top: 11px }\n"
+		"#e:is(:hover) span { padding-left: 9px }\n"
+		"p::before { content: \"x\"; color: #ff00ff }\n"
+		"p:nth-child(2) { margin-left: 7px }\n"
+		"p:nth-last-child(1) { margin-right: 8px }\n"
+		".a { width: 40px; animation: k 1s linear }\n"
+		"span { color: var(--gap, #010203) !important }\n"
+		"@keyframes k { from { opacity: 0 } to { opacity: 1 } }\n"
+		"@font-face { font-family: \"Face\"; src: url(\"face.ttf\") }\n"
+		"@property --size { syntax: \"<length>\"; inherits: false; initial-value: 5px }\n";
+
+struct Page {
+	Dom dom;
+	StyleEngine engine;
+	StyleResult result;
+
+	Page(const Vector<const CssStyleSheetData *> &p_sheets, bool p_shared = true, const char *p_html = PAGE_HTML) {
+		html_parse_document(p_html, dom);
+		Vector<StyleSheetEntry> entries;
+		for (const CssStyleSheetData *d : p_sheets) {
+			StyleSheetEntry e;
+			e.sheet = d;
+			entries.push_back(e);
+		}
+		engine.set_sheets(entries);
+		engine.set_author_index_shared_for_test(p_shared);
+		MediaEnvironment env;
+		env.viewport_size = Vector2(800, 600);
+		engine.set_environment(env);
+	}
+
+	void update(bool p_full = true) {
+		engine.update(dom, result, p_full);
+	}
+
+	NodeId id(const char *p_id) {
+		return dom.get_element_by_id(p_id);
+	}
+
+	const ComputedStyle *style(const char *p_id) {
+		return result.get(dom, id(p_id));
+	}
+};
+
+static const char *PAGE_IDS[] = { "d", "p", "q", "r", "e", "s" };
+
+// Every element's style, and the rules that match each, as one string per page, so two pages are the same when the strings are.
+static String describe(Page &p_page) {
+	String out;
+	for (const char *id : PAGE_IDS) {
+		const ComputedStyle *s = p_page.style(id);
+		out += String(id) + ": ";
+		if (!s) {
+			out += "none\n";
+			continue;
+		}
+		out += s->color.to_html(true) + " w" + String::num(s->width.px) + " p" + String::num(s->padding[0].px) + "/" + String::num(s->padding[3].px) + " m" + String::num(s->margin[0].px) + "/" + String::num(s->margin[1].px) + "/" + String::num(s->margin[2].px) + "/" + String::num(s->margin[3].px) + " ";
+		for (const MatchedRule &m : p_page.engine.get_matched_rules(p_page.dom, p_page.id(id))) {
+			out += itos(m.rule_index) + (m.origin == ORIGIN_USER_AGENT ? "u" : "a") + ",";
+		}
+		out += "\n";
+	}
+	return out;
+}
+
+static Ref<CssStyleSheet> page_sheet(const String &p_name) {
+	return file_sheet("res://shared_index_" + p_name + ".css", PAGE_CSS);
+}
+
+TEST_CASE("[HtmlUI][SharedSheets] views that link the same sheet files read one index") {
+	Ref<CssStyleSheet> theme = file_sheet("res://shared_index_theme.css", "html { --gap: 5px } p { color: #123456 }");
+	Ref<CssStyleSheet> page = page_sheet("a");
+	Ref<CssStyleSheet> other = page_sheet("b"); // the same text in another file: another index
+	const uint64_t builds = StyleEngine::get_shared_index_builds_for_test();
+	const uint64_t hits = StyleEngine::get_shared_index_hits_for_test();
+
+	Page first({ &theme->get_data(), &page->get_data() });
+	first.update();
+	CHECK_MESSAGE(first.engine.get_shared_index_for_test() != nullptr, "the first view keeps what it indexed for the next");
+	CHECK(StyleEngine::get_shared_index_builds_for_test() == builds + 1);
+	CHECK(StyleEngine::get_shared_index_hits_for_test() == hits);
+
+	Page second({ &theme->get_data(), &page->get_data() });
+	second.update();
+	CHECK_MESSAGE(second.engine.get_shared_index_for_test() == first.engine.get_shared_index_for_test(), "the second view reads the first one's index");
+	CHECK(StyleEngine::get_shared_index_hits_for_test() == hits + 1);
+	CHECK_MESSAGE(StyleEngine::get_shared_index_builds_for_test() == builds + 1, "and made none");
+	CHECK_MESSAGE(second.engine.get_own_rule_count_for_test() == first.engine.get_own_rule_count_for_test(), "it counts the same rules");
+	CHECK_MESSAGE(second.engine.get_own_rule_count_for_test() > 5, "(they are there)");
+
+	// The same sheets in another order, another sheet, or the other mode, are another index.
+	Page reversed({ &page->get_data(), &theme->get_data() });
+	reversed.update();
+	CHECK_MESSAGE(reversed.engine.get_shared_index_for_test() != first.engine.get_shared_index_for_test(), "the order of the sheets is part of the key");
+	Page elsewhere({ &theme->get_data(), &other->get_data() });
+	elsewhere.update();
+	CHECK_MESSAGE(elsewhere.engine.get_shared_index_for_test() != first.engine.get_shared_index_for_test(), "another file is another index");
+	CHECK(elsewhere.engine.get_shared_index_for_test() != nullptr);
+	Page alone({ &theme->get_data() });
+	alone.update();
+	CHECK_MESSAGE(alone.engine.get_shared_index_for_test() != first.engine.get_shared_index_for_test(), "fewer sheets is another index");
+
+	// What cannot be shared is not: a sheet with no file, and a sheet with a media query (the index depends on the size).
+	Ref<CssStyleSheet> inline_sheet = file_sheet(String(), PAGE_CSS);
+	Page own({ &inline_sheet->get_data() });
+	own.update();
+	CHECK_MESSAGE(own.engine.get_shared_index_for_test() == nullptr, "a sheet with no file is the view's own");
+	Ref<CssStyleSheet> media = file_sheet("res://shared_index_media.css", "p { color: #111111 } @media (min-width: 1000px) { p { color: #222222 } }");
+	Page sized({ &media->get_data() });
+	sized.update();
+	CHECK_MESSAGE(sized.engine.get_shared_index_for_test() == nullptr, "a sheet with a media query is the view's own");
+	Page sized_again({ &media->get_data() });
+	sized_again.update();
+	CHECK(sized_again.engine.get_shared_index_for_test() == nullptr);
+	Page unshared({ &theme->get_data(), &page->get_data() }, false);
+	unshared.update();
+	CHECK_MESSAGE(unshared.engine.get_shared_index_for_test() == nullptr, "and a view told not to share keeps its own");
+}
+
+TEST_CASE("[HtmlUI][SharedSheets] a sheet that changes is not served from the index made of its old text") {
+	Ref<CssStyleSheet> sheet = file_sheet("res://shared_index_stale.css", "p { color: #111111 }");
+	Page first({ &sheet->get_data() });
+	first.update();
+	Page second({ &sheet->get_data() });
+	second.update();
+	const void *old_index = first.engine.get_shared_index_for_test();
+	REQUIRE(old_index != nullptr);
+	CHECK(second.engine.get_shared_index_for_test() == old_index);
+
+	// The sheet is parsed again (a hot reload): a view made now gets the new rules, from an index of their own.
+	sheet->set_source("p { color: #222222; margin: 4px }");
+	Page third({ &sheet->get_data() });
+	third.update();
+	CHECK_MESSAGE(third.style("p")->color.to_html(false) == "222222", "the new rules, not the old index: ", third.style("p")->color.to_html(false));
+	CHECK(third.engine.get_shared_index_for_test() != old_index);
+	CHECK(third.engine.get_shared_index_for_test() != nullptr);
+
+	// A view that read the old index and is told its sheets changed (as a view is when its sheet emits `changed`) takes the new one.
+	Vector<StyleSheetEntry> entries;
+	StyleSheetEntry e;
+	e.sheet = &sheet->get_data();
+	entries.push_back(e);
+	first.engine.set_sheets(entries);
+	first.update();
+	CHECK_MESSAGE(first.style("p")->color.to_html(false) == "222222", "the view that held the old index: ", first.style("p")->color.to_html(false));
+	CHECK(first.engine.get_shared_index_for_test() == third.engine.get_shared_index_for_test());
+	// ... and one that was not told keeps what it had until it is (it holds the old index alive).
+	CHECK(second.style("p")->color.to_html(false) == "111111");
+	CHECK(second.engine.get_shared_index_for_test() == old_index);
+
+	// Another edit, and again.
+	sheet->set_source("p { color: #333333 }");
+	Page fourth({ &sheet->get_data() });
+	fourth.update();
+	CHECK_MESSAGE(fourth.style("p")->color.to_html(false) == "333333", "and again: ", fourth.style("p")->color.to_html(false));
+	CHECK(fourth.engine.get_shared_index_for_test() != third.engine.get_shared_index_for_test());
+
+	// A sheet that is gone takes its index with it: another sheet of the same path and text is indexed again.
+	const uint64_t builds = StyleEngine::get_shared_index_builds_for_test();
+	const uint32_t cached = StyleEngine::get_shared_index_count_for_test();
+	{
+		Ref<CssStyleSheet> temporary = file_sheet("res://shared_index_gone.css", "p { color: #444444 }");
+		Page a({ &temporary->get_data() });
+		a.update();
+		CHECK(StyleEngine::get_shared_index_builds_for_test() == builds + 1);
+		CHECK(StyleEngine::get_shared_index_count_for_test() == cached + 1);
+	}
+	CHECK_MESSAGE(StyleEngine::get_shared_index_count_for_test() == cached, "the cache let go of the index of the sheet that died");
+	Ref<CssStyleSheet> again = file_sheet("res://shared_index_gone.css", "p { color: #444444 }");
+	Page b({ &again->get_data() });
+	b.update();
+	CHECK_MESSAGE(StyleEngine::get_shared_index_builds_for_test() == builds + 2, "the dead sheet's index was not found for the new one");
+	CHECK(b.style("p")->color.to_html(false) == "444444");
+}
+
+TEST_CASE("[HtmlUI][SharedSheets] a style from the shared index is the style from the view's own index, before and after changes") {
+	Ref<CssStyleSheet> theme = file_sheet("res://shared_index_same_theme.css", "html { --gap: 5px } p { margin-bottom: 2px }");
+	Ref<CssStyleSheet> page = file_sheet("res://shared_index_same.css", PAGE_CSS);
+	const Vector<const CssStyleSheetData *> sheets = { &theme->get_data(), &page->get_data() };
+	Page maker(sheets); // (makes the index the others read)
+	maker.update();
+	Page shared(sheets);
+	Page own(sheets, false);
+	shared.update();
+	own.update();
+	REQUIRE(shared.engine.get_shared_index_for_test() == maker.engine.get_shared_index_for_test());
+	REQUIRE(shared.engine.get_shared_index_for_test() != nullptr);
+	REQUIRE(own.engine.get_shared_index_for_test() == nullptr);
+	String expect = describe(own);
+	CHECK_MESSAGE(describe(shared) == expect, "first style:\nshared\n", describe(shared), "own\n", expect);
+	CHECK_MESSAGE(expect.contains("p: 123456ff"), expect);
+	CHECK(shared.engine.find_keyframes(StringName("k")) != nullptr);
+	CHECK(shared.engine.find_keyframes(StringName("k")) == own.engine.find_keyframes(StringName("k")));
+	CHECK(shared.engine.get_font_face_rules().size() == 1);
+	CHECK(shared.engine.get_font_face_rules() == own.engine.get_font_face_rules());
+
+	// What the invalidation tables decide: a class that a descendant rule reads, a state, a class a :has() reads, a sibling's removal.
+	const Vector<std::function<void(Page &)>> edits = {
+		[](Page &p) { p.dom.set_attribute(p.id("d"), "class", "on"); },
+		[](Page &p) { p.dom.set_state(p.id("d"), STATE_HOVER, true); },
+		[](Page &p) { p.dom.set_attribute(p.id("s"), "class", "flag"); },
+		[](Page &p) { p.dom.set_state(p.id("e"), STATE_HOVER, true); },
+		[](Page &p) { p.dom.set_attribute(p.id("q"), "class", "a"); },
+		[](Page &p) { p.dom.set_attribute(p.id("d"), "class", ""); p.dom.set_state(p.id("d"), STATE_HOVER, false); },
+		[](Page &p) { p.dom.remove_child(p.id("r")); },
+	};
+	for (int i = 0; i < edits.size(); i++) {
+		edits[i](shared);
+		edits[i](own);
+		shared.update(false);
+		own.update(false);
+		const String a = describe(shared), b = describe(own);
+		CHECK_MESSAGE(a == b, "after edit ", i, ":\nshared\n", a, "own\n", b);
+	}
+	// The same page restyled in full gives the same answer as the incremental one.
+	shared.update(true);
+	CHECK(describe(shared) == describe(own));
 }
 
 } // namespace TestHtmlUISharedSheets

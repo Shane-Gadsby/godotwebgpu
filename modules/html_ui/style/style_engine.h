@@ -303,6 +303,13 @@ public:
 	static void forget_sheet_expansions(const CssStyleSheetData *p_sheet);
 	static uint64_t get_shared_expansion_hits_for_test(); // rules whose expansion a view took from another's (tests)
 	uint32_t get_index_build_count_for_test() const; // how many times this engine built its rule index (tests)
+	// The index of the style sheets a page links, which every view of the same sheets reads (Impl::SharedIndex; tests): how many views
+	// took one another made, how many were made, this engine's (null: its own), and a switch that makes it register its sheets itself.
+	static uint64_t get_shared_index_hits_for_test();
+	static uint64_t get_shared_index_builds_for_test();
+	static uint32_t get_shared_index_count_for_test(); // the indexes the cache holds
+	const void *get_shared_index_for_test();
+	void set_author_index_shared_for_test(bool p_shared);
 	// The built-in sheet (or the quirks sheet) the engines share; tests read it.
 	static const CssStyleSheetData *get_user_agent_sheet_for_test(bool p_quirks);
 	// The user-agent snapshot (style/ua_snapshot.h; tests): whether the shared sheets and indexes came out of the embedded bytes,

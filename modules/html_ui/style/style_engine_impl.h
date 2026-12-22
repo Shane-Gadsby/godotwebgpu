@@ -33,6 +33,8 @@
 #include "css_counter_style.h"
 #include "css_values.h"
 
+#include "core/templates/safe_refcount.h"
+
 // Private state of StyleEngine (style_engine.cpp, style_animation.cpp). Not a contract header.
 
 namespace HtmlUI {
@@ -344,6 +346,7 @@ struct StyleEngine::Impl {
 	Impl(const Impl &) = delete;
 	Impl &operator=(const Impl &) = delete;
 	~Impl() {
+		drop_shared_index();
 		if (rollback_cascade_ptr) {
 			memdelete(rollback_cascade_ptr);
 		}
@@ -406,7 +409,6 @@ struct StyleEngine::Impl {
 		}
 	};
 	bool index_valid = false;
-	RuleIndex rules; // this view's own: the author sheets (and the user-agent sheets when they are not shared)
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
 	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
@@ -486,11 +488,8 @@ struct StyleEngine::Impl {
 		INV_DESCENDANTS = 1,
 		INV_SIBLINGS = 2,
 	};
-	HashMap<StringName, uint8_t> inv_class;
-	HashMap<StringName, uint8_t> inv_id;
 	uint8_t inv_class_union = 0; // every flag of inv_class (and of inv_id), for a document that matches names without regard to case
 	uint8_t inv_id_union = 0;
-	HashMap<StringName, uint8_t> inv_attr;
 	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
 	uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
 	// A state pseudo-class (:hover, :focus...) on a compound that is not a selector's subject (`.slot:hover .tooltip`),
@@ -505,7 +504,6 @@ struct StyleEngine::Impl {
 		StringName key_name;
 		Selector compound; // The compound without its state pseudo-classes, as a selector of its own.
 	};
-	LocalVector<StateInvalidationSet> state_sets;
 	void register_invalidation(const Selector &p_selector);
 	// :has(): a change inside an element (a class, id, attribute or state change, an insertion or a removal) can change what an
 	// ancestor, or an earlier sibling of it or of an ancestor, matches. Each :has() in a selector is an entry: its relative
@@ -533,7 +531,6 @@ struct StyleEngine::Impl {
 		StringName key_name;
 		LocalVector<HasRelative> relatives;
 	};
-	LocalVector<HasEntry> has_entries;
 	bool has_has_selectors = false;
 	void register_has_selector(const Selector &p_selector, uint8_t p_outer_flags);
 	void apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry);
@@ -631,14 +628,7 @@ struct StyleEngine::Impl {
 	};
 	bool sharing_enabled = true;
 	bool fp_ok = true; // false: more leaves than fit; element sharing is off, the cascade-signature sharing still works.
-	HashSet<StringName> fp_classes;
-	HashSet<StringName> fp_ids;
 	uint32_t fp_state_mask = 0;
-	LocalVector<FpLeaf> fp_leaves;
-	HashMap<String, int> fp_leaf_index; // Deduplicates leaves while indexing.
-	HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
-	LocalVector<int> fp_leaves_any; // Not attribute selectors.
-	HashMap<StringName, LocalVector<int>> fp_leaves_by_attribute; // Attribute selectors by attribute name: absent, they are all false.
 	FpNode fp_tmp;
 	LocalVector<FpNode> fp_nodes; // Index 0: the document.
 	HashMap<uint64_t, uint32_t> fp_head;
@@ -743,6 +733,95 @@ struct StyleEngine::Impl {
 		LocalVector<HasEntry> has_entries;
 		bool has_has_selectors = false;
 	};
+	// The tables a view reads to find the rules that match an element, to decide whether two elements can share a style and to know what a
+	// change restyles: the author's rule index and the sharing leaves and invalidation sets of every sheet (the user-agent sheet's too).
+	// A view's own while it builds them, and for good when its sheets cannot be shared; otherwise the shared ones (SharedIndex) are read
+	// and these stay empty. Everything that runs after the index is built reads them through tix().
+	struct IndexTables {
+		RuleIndex rules; // the author's sheets (and the user-agent sheets when they are not shared)
+		HashSet<StringName> fp_classes;
+		HashSet<StringName> fp_ids;
+		LocalVector<FpLeaf> fp_leaves;
+		HashMap<String, int> fp_leaf_index; // Deduplicates leaves while indexing.
+		HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
+		LocalVector<int> fp_leaves_any; // Not attribute selectors.
+		HashMap<StringName, LocalVector<int>> fp_leaves_by_attribute; // Attribute selectors by attribute name: absent, they are all false.
+		HashMap<StringName, uint8_t> inv_class;
+		HashMap<StringName, uint8_t> inv_id;
+		HashMap<StringName, uint8_t> inv_attr;
+		LocalVector<StateInvalidationSet> state_sets;
+		LocalVector<HasEntry> has_entries;
+		void clear() {
+			rules.clear();
+			fp_classes.clear();
+			fp_ids.clear();
+			fp_leaves.clear();
+			fp_leaf_index.clear();
+			fp_leaves_by_tag.clear();
+			fp_leaves_any.clear();
+			fp_leaves_by_attribute.clear();
+			inv_class.clear();
+			inv_id.clear();
+			inv_attr.clear();
+			state_sets.clear();
+			has_entries.clear();
+		}
+	};
+	IndexTables ix;
+
+	// The index of a set of style sheets that are files, made once and read by every view that links the same ones (keyed by the sheets,
+	// their revision, their path, their origin and the mode the index was made for), so a second view of a page takes it instead of
+	// registering the same rules again. Immutable once published; views hold it by reference count, the cache holds one too. Made only
+	// when nothing in it depends on the view or its environment: no @media, @import condition or @layer, @scope, @container,
+	// @counter-style or view transition rule, and no rule that reads the viewport, as for the user-agent index (UaIndex). A sheet that
+	// changes gets a new revision, so its index is made again, and a sheet that goes takes its indexes out of the cache with it.
+	struct SharedIndex {
+		struct KeySheet {
+			const CssStyleSheetData *sheet = nullptr;
+			uint64_t revision = 0;
+			String path;
+			CascadeOrigin origin = ORIGIN_AUTHOR;
+		};
+		SafeNumeric<uint32_t> refs;
+		LocalVector<KeySheet> key;
+		bool quirks = false;
+		bool ua_enabled = true;
+		const UaIndex *ua = nullptr;
+		IndexTables tables; // the user-agent tables (when the user-agent index is shared) with the author's added, as a view that built them has them
+		bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
+		bool has_ancestor_deps = false;
+		bool has_structural_from_end = false;
+		bool has_structural_nonsubject = false;
+		bool important_props[CSS_PROP_COUNT] = {};
+		bool important_logical = false;
+		bool has_inherit_keyword = false;
+		uint8_t inherit_known = 0;
+		bool has_attr_function = false;
+		bool has_starting_rules = false;
+		bool has_cq_units = false;
+		bool custom_cq = false;
+		uint32_t next_seq = 0;
+		bool fp_ok = true;
+		uint32_t fp_state_mask = 0;
+		uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
+		uint8_t inv_class_union = 0, inv_id_union = 0;
+		uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
+		bool has_has_selectors = false;
+		HashMap<StringName, const CssRule *> keyframes;
+		HashMap<StringName, const CssRule *> position_try;
+		Vector<const CssRule *> font_faces;
+		HashMap<StringName, RegisteredProperty> registered; // the @property rules, without the ones script registered
+	};
+	SharedIndex *shared_index = nullptr; // held (one reference) while this view reads it
+	bool share_author_index = true; // Tests: false makes every view register its own sheets, as before they were shared.
+	bool index_saw_media = false; // The sheets walked had an @media rule (what the index holds depends on the environment).
+	const IndexTables &tix() const { return shared_index ? shared_index->tables : ix; }
+	static void release_shared_index(SharedIndex *p_index);
+	bool author_index_cacheable() const;
+	bool adopt_cached_index();
+	void publish_index();
+	void drop_shared_index();
+
 	// The shared index of this view (null: the user-agent sheet is off, or it is registered into `index` like an author sheet).
 	const UaIndex *ua_index = nullptr;
 	// Tests: false registers the user-agent sheet into this view's own index, as every view did before the index was shared.
