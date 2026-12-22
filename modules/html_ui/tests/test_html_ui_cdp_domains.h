@@ -320,20 +320,25 @@ TEST_CASE("[HtmlUI][DevTools][Resources] the files of a page: sheets, pictures a
 	CHECK_FALSE(by_name.has("commented.png"));
 }
 
+// The URL DevTools gives a file: a Windows path keeps its drive letter after a third slash (file:///C:/...).
+static String file_url_of(const String &p_path) {
+	return p_path.begins_with("/") ? "file://" + p_path : "file:///" + p_path;
+}
+
 TEST_CASE("[HtmlUI][DevTools][Resources] only the files the page names can be read back") {
 	Fixture f("<html><body><img src=\"pic.png\" alt=\"p\"></body></html>");
 	f.write("pic.png", "12345");
 	f.write("secret.txt", "no");
 	Dictionary p;
 	p["frameId"] = "f";
-	p["url"] = "file://" + f.dir.path_join("pic.png");
+	p["url"] = file_url_of(f.dir.path_join("pic.png"));
 	CdpResponse r = f.call("Page.getResourceContent", p);
 	REQUIRE_FALSE(r.is_error());
 	CHECK(bool(r.result["base64Encoded"]));
 	CHECK(String(r.result["content"]) == "MTIzNDU=");
-	p["url"] = "file://" + f.dir.path_join("secret.txt");
+	p["url"] = file_url_of(f.dir.path_join("secret.txt"));
 	CHECK(f.call("Page.getResourceContent", p).is_error());
-	p["url"] = "file://" + f.dir.path_join("../x");
+	p["url"] = file_url_of(f.dir.path_join("../x"));
 	CHECK(f.call("Page.getResourceContent", p).is_error());
 	p["url"] = "";
 	CHECK(f.call("Page.getResourceContent", p).is_error());

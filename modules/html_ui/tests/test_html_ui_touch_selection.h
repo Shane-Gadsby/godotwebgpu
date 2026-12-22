@@ -370,7 +370,7 @@ TEST_CASE("[HtmlUI][TouchSelection] near the edge the view scrolls while a handl
 	}
 	CHECK(view->get_scroll_offset().y > 20.0f);
 	view->gui_input(touch(0, low, false));
-	const float stopped = view->get_scroll_offset().y;
+	const real_t stopped = view->get_scroll_offset().y; // real_t: a double build keeps more than a float holds
 	for (int i = 0; i < 4; i++) {
 		view->process_frame_for_test(0.05);
 	}

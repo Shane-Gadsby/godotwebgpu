@@ -49,6 +49,8 @@ TEST_FORCE_LINK(test_game_feel)
 #include "tests/signal_watcher.h"
 #include "tests/test_utils.h"
 
+#include "modules/modules_enabled.gen.h" // IWYU pragma: keep. Needed for MODULE_TEXT_SERVER_FB_ENABLED and MODULE_TEXT_SERVER_ADV_ENABLED definitions.
+
 namespace TestGameFeel {
 
 static Dictionary dict(std::initializer_list<KeyValue<String, Variant>> p_items) {
@@ -82,7 +84,10 @@ TEST_CASE("[SceneTree][FloatingText] Rises from its place, stays over it, and is
 	FloatingText::process_all(0);
 	FloatingText::pop("6", Vector2(100, 65));
 	FloatingText::pop("7", Vector2(400, 65));
+#if defined(MODULE_TEXT_SERVER_FB_ENABLED) || defined(MODULE_TEXT_SERVER_ADV_ENABLED)
+	// Without a text server (the minimal template) a word has no size, so nothing overlaps.
 	CHECK(layer->get_word(1).offset.y < 0);
+#endif
 	CHECK(layer->get_word(2).offset.y == 0);
 
 	memdelete(node); // Where it was is kept.
@@ -98,7 +103,9 @@ TEST_CASE("[SceneTree][FloatingText] Rises from its place, stays over it, and is
 	FloatingText::clear();
 	FloatingText::pop("x", Vector2(), dict({ { "style", "big" } }));
 	FloatingText::pop("x", Vector2(300, 300));
+#if defined(MODULE_TEXT_SERVER_FB_ENABLED) || defined(MODULE_TEXT_SERVER_ADV_ENABLED)
 	CHECK(layer->get_word(0).size.y > layer->get_word(1).size.y * 1.8);
+#endif
 	FloatingText::clear();
 	CHECK(layer->get_word_count() == 0);
 }

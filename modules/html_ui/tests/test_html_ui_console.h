@@ -316,6 +316,8 @@ TEST_CASE("[HtmlUI][Console] a font that cannot be loaded is an entry with the r
 	memdelete(view);
 }
 
+// Editor builds only, for the reasons case 3 gives.
+#ifdef TOOLS_ENABLED
 TEST_CASE("[HtmlUI][Console] case 4: a handler that fails after an await is told with the event that started it, and says how sure that is") {
 	ScriptingOn scripting;
 	MessageCounter counter;
@@ -336,6 +338,7 @@ TEST_CASE("[HtmlUI][Console] case 4: a handler that fails after an await is told
 	CHECK(counter.errors >= 1);
 	memdelete(view);
 }
+#endif // TOOLS_ENABLED
 
 TEST_CASE("[HtmlUI][Console] an error that no handler of an event is running is not an entry") {
 	MessageCounter counter;

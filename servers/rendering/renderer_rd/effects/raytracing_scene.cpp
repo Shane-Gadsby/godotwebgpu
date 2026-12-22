@@ -418,7 +418,7 @@ void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVec
 
 // Debugging aid: GODOT_RT_SKIP=multimesh leaves MultiMesh instances out of the scene, mmbuild leaves them out of the
 // structure only (their instances are still written). A comma separated list works.
-static bool _skip_stage(const char *p_stage) {
+static bool _skip_scene_stage(const char *p_stage) {
 	static String skip = OS::get_singleton()->get_environment("GODOT_RT_SKIP");
 	return skip.split(",").has(String(p_stage));
 }
@@ -600,7 +600,7 @@ RID RaytracingScene::_update_with_multimeshes(ScenarioTLAS &p_scenario, const Lo
 		rd->compute_list_end();
 	}
 
-	static const bool test_skip_build = _skip_stage("mmbuild");
+	static const bool test_skip_build = _skip_scene_stage("mmbuild");
 	if (rd->tlas_build_from_buffer(p_scenario.tlas, instance_buffer, test_skip_build ? plain_count : total, Span<RID>(blas_list_scratch.ptr(), blas_list_scratch.size())) != OK) {
 		return RID();
 	}
@@ -626,7 +626,7 @@ RID RaytracingScene::update(RID p_scenario, const LocalVector<Surface> &p_surfac
 	stat_multimesh_skipped = 0;
 
 	bool has_multimesh = false;
-	if (p_multimesh_limits.max_instances > 0 && !_skip_stage("multimesh")) {
+	if (p_multimesh_limits.max_instances > 0 && !_skip_scene_stage("multimesh")) {
 		for (const Surface &surface : p_surfaces) {
 			if (surface.multimesh_buffer.is_valid()) {
 				has_multimesh = true;

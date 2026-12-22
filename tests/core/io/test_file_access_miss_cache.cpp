@@ -42,6 +42,9 @@ TEST_FORCE_LINK(test_file_access_miss_cache)
 
 #include <cstdio>
 
+// The miss cache lives in FileAccessUnix and DirAccessUnix (it is for the web), so Windows has nothing to test.
+#ifdef UNIX_ENABLED
+
 namespace TestFileAccessMissCache {
 
 // A resource directory in the temp folder, with the miss cache on (the way a web export with a pack runs), put back at the end.
@@ -75,12 +78,7 @@ struct CacheFixture {
 	// A write the engine's file classes do not see (what JavaScript writing to the file system looks like).
 	void write_behind_the_engine(const String &p_relative, const String &p_text) const {
 		const CharString path = dir.path_join(p_relative).utf8();
-		FILE *f = nullptr;
-#ifdef _MSC_VER
-		fopen_s(&f, path.get_data(), "wb"); // MSVC and clang-cl call plain fopen deprecated (C4996, an error under werror).
-#else
-		f = fopen(path.get_data(), "wb");
-#endif
+		FILE *f = fopen(path.get_data(), "wb");
 		REQUIRE(f != nullptr);
 		const CharString text = p_text.utf8();
 		fwrite(text.get_data(), 1, text.length(), f);
@@ -259,3 +257,5 @@ TEST_CASE("[FileAccessMissCache] A file a pack holds is found whatever was cache
 }
 
 } // namespace TestFileAccessMissCache
+
+#endif // UNIX_ENABLED

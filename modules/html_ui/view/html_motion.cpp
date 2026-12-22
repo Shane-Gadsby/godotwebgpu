@@ -498,11 +498,12 @@ void HtmlElement::follow(Object *p_target, const Dictionary &p_options) {
 	HtmlView *view = _view();
 	ERR_FAIL_NULL_MSG(view, "follow(): the HtmlElement is no longer valid (its element was removed or its view freed).");
 	ERR_FAIL_COND_MSG(!p_target, "follow() needs a Node2D, a Node3D, a Control or an HtmlElement.");
-	ERR_FAIL_COND_MSG(!Object::cast_to<CanvasItem>(p_target) && !Object::cast_to<HtmlElement>(p_target)
+	// A preprocessor line inside a macro's arguments does not compile under MSVC, so the 3D case is worked out first.
+	bool is_3d = false;
 #ifndef _3D_DISABLED
-					&& !Object::cast_to<Node3D>(p_target)
+	is_3d = Object::cast_to<Node3D>(p_target) != nullptr;
 #endif
-							  ,
+	ERR_FAIL_COND_MSG(!Object::cast_to<CanvasItem>(p_target) && !Object::cast_to<HtmlElement>(p_target) && !is_3d,
 			"follow() needs a Node2D, a Node3D, a Control or an HtmlElement.");
 	static const Vector<String> known = { "offset", "anchor", "edge", "margin", "full_size_distance", "hidden_by" };
 	for (const KeyValue<Variant, Variant> &kv : p_options) {
