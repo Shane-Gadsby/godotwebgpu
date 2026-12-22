@@ -131,6 +131,8 @@ webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgp
 # bench/run_media_web.sh; TASKS.md 2.93 phase 6.)
 # (Also a beam on each PointLight2D shape against the light's own contribution, mutation beam_shape (task 562). For a Compatibility cost use
 # GL=zink with bench/run_media*.sh: a Compatibility timing under Xvfb is otherwise llvmpipe, software, not a GPU (TASKS.md trap 159).)
+# (And emission, task 542: emission_* runs, 8 swatches of EMISSION and CanvasTexture emission against a formula, 7 mutants; cost bench
+# bench/run_emission_media.sh.)
 # (And the contact-hardening soft shadows, SHADOW_FILTER_CONTACT (task 541): 14 contact_* runs measure the penumbra against its formula and
 # check it is smooth, continuous across the shadow map's sector seam, with no leak at contact; 8 of the MUTATE=1 kinds are contact ones.)
 
@@ -293,3 +295,12 @@ Every Playwright launch in these tiers must set `headless` explicitly (`headless
 SPIR-V dump validation and the smoke/scene-smoketest tiers need a full editor + web template build first (see `webgpu_tests/README.md` for exact commands and `GODOT_DUMP_SPIRV` env var usage). `webgpu_tests/shader_corpus/expected_failures.json` is the baseline of known/accepted conversion failures (Vulkan-only shader variants never used by the WebGPU runtime, each with its reason): CI only fails on failures *not* in that baseline.
 
 With Tint gone there is no second converter to compare against, so the interface checks compare with **stored references** made from Tint's output when SPIRV-Cross replaced it: `webgpu_tests/spirv_cross_eval/interface_reference.json` (bindings, kinds and override ids of every engine variant, 311 on 2026-10-28, read by `compare_interface.py`) and `webgpu_tests/wgsl_text_scan/scan_reference.txt` (the driver's WGSL text-scan facts, read by `wgsl_text_scan/run_tests.sh`). `webgpu_tests/converter_smoke/run.sh` runs both (`webgpu_notes/work/smoke.sh` forwards to it). They are the only check, short of rendering, that bind-group layouts and pipeline constants still line up. A reference module missing from the candidate fails. After a deliberate interface change, regenerate them (`compare_interface.py --write`, `WRITE_REFERENCE=1 run_tests.sh <run>`) and say why in the commit. Every offline tier that drives the converter takes `WGSL_CONVERT_CLI=<path>` (default `bin/wgsl_convert_cli`).
+
+# WebGL 2 deferred shader compile (compiles begun at start-up, read at first bind; task 565, TASKS.md 4.166): five shader paths still draw, a
+# shader that fails at the GL level still reports its error at first draw, no status reads before _ready; real-GPU Chrome, hidden display,
+# under the gpu lock (~1 min). webgpu_tests/gl_perf/parity.sh <base> <new> for pixel parity of two WebGL templates.
+webgpu_tests/gl_perf/deferred_compile.sh <webgl template zip> <work dir> [editor] --max-boot-reads 10
+
+# The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
+# equal to a private index:
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"

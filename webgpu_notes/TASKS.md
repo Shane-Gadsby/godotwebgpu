@@ -10089,6 +10089,7 @@ the calling thread's worker pool and a draw that samples a texture just rendered
 wall-clock, main thread): in the AO run 96.8% of the main thread is inside `libgallium` (llvmpipe), 54% of it under
 `TextureStorage::render_target_sdf_process` (the jump flood: about ten full-size passes, each waiting for the last) and 22% in the
 blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO read are under 1%.
+160. **The ~50 ms WebGL boot stall is the first status read of a program, and moving the read is the whole fix** (2026-12-22, task 565). `getShaderParameter`/link status after a begin-all compile blocks until that program is done; beginning every variant and reading only at first bind (§4.166) took the reads before `_ready` from 53 ms to 0 with the browser compiling in parallel. `KHR_parallel_shader_compile` is not needed for that.
 
 
 ## 4. Archive: completed work
@@ -14444,6 +14445,69 @@ region of its own). It fails without the `positioned_stands_alone()` change (0 o
 Found on the way. In the Tuckr probe (headless) the inventory bar view builds a display list and replays it every frame while ghosts are flying (it stops when the last has landed) (no
 restyle, no layout, display list 20-90 us and paint 30-100 us a frame): something keeps it paint-dirty. Not the count; its own board task.
 
+### 4.165 The rule index of a page's sheets is shared between views (December 2026) *(board task 564, subtask of 172)*
+
+Task 564. Before, every `HtmlView` registered the rules of its linked sheets into its own rule index each time its index was built, and (on top of the shared UA index from 556) copied the UA sharing leaves and invalidation sets into its own tables: on Tuckr's flying ghost `rebuild_index` was 3.8 % of making and first-framing a view (`register_sheet` 1.8 %, `adopt_ua_index` 1.9 %).
+
+Now `StyleEngine::Impl::SharedIndex` (style/style_engine_impl.h, style_engine.cpp) holds what a build left behind for a set of sheets, and every view that links the same sheets reads it:
+- The key is the list of entries (sheet data pointer, revision, source path, origin) plus quirks mode, `ua_enabled` and the shared UA index. A sheet that is parsed again gets a new revision from `sheet_revision_counter`, so it never matches the old index. `StyleEngine::forget_sheet_expansions()` (called from `~CssStyleSheet`) drops every cached index that names the sheet, and a lookup drops entries whose sheet moved to another revision. A view holds its index by reference count, so an index the cache let go of stays alive for the views still reading it; `release_shared_sheets()` empties the cache before the UA indexes go.
+- What the view reads is the `IndexTables` (author `RuleIndex`, sharing leaves, invalidation sets, state sets, `:has()` entries). They live in `Impl::ix` while a view builds them and are read through `Impl::tix()` afterwards: `tix()` is the shared tables when the view has a `shared_index`, its own otherwise. Build-time code writes `ix.`, run-time code reads `tix().`. A new reader of one of these tables must use `tix()`: reading `ix` of a view that shares gives an empty table and no error.
+- The small things registering leaves in the view's own members (flags, `next_seq`, keyframes, `@position-try`, font faces, `@property` registrations) are copied from the shared index (`adopt_cached_index()`); `script_registered` is merged after, per view.
+- Only a set of sheets whose index depends on nothing of the view is published (`publish_index()`, `author_index_cacheable()`): every entry is a file sheet (path, revision), not in a layer, with no `@import` condition; no `@media`, `@layer`, `@scope`, `@container`, `@counter-style` or view transition rule; no viewport read beyond value checks. Anything else registers its own sheets as before. A page with a `<style>` element, `add_stylesheet_string()`, or a sheet generated per view (the theme-variable sheet and style-variable overrides sheet `_sync_theme_variables()` adds, which have no path) is therefore not shared: see the open point below.
+- Tests: `[SharedSheets]` (shared views read one index, a changed sheet is not served stale, a dead sheet leaves the cache, a style from the shared index equals one from the view's own after a list of edits) and `[NewView]` "a second view of the page reads the index of the first". `StyleEngine::set_author_index_shared_for_test(false)` makes a view register its own sheets. The old `[SharedSheets]` expansion test sets it, since a second view that takes the whole index expands nothing.
+- Measured (cost of making a view, 10 interleaved runs each on a busy CHI, made+added plus first frame): median 568 us before, 533 us after (-6 %), min 551 to 514. In the profile `rebuild_index` is below 0.5 % and `StyleEngine::update` fell from 36.2 % to 33.6 % of the samples.
+
+Open: the rest of the style cost of a new ghost is `compute_style` (14 %) and `collect_matches` (6 %), per element. A second view of the same page recomputes styles that its sibling view just computed. Sharing computed styles across views that read one `SharedIndex` (key: index identity, the element's fingerprint, the parent style) is the next step; the shared index is the precondition.
+
+### 4.166 WebGL 2 start-up: shader compiles begun at init, read at first bind (December 2026) *(board task 565, from 557)*
+
+Task 565 (from 557's measurement): on WebGL 2 `rendering_server->init()` bound the copy, feed, post and scene shaders only to make their versions
+compile. `ShaderGLES3::_initialize_version()` began every variant and then read the status of every one (`getShaderParameter` x2 and
+`getProgramParameter` per program), so the main thread sat in the first read until the browser had compiled the class: 38 shader and 38 program reads,
+about 50 ms (47 to 56) before `Bench._ready`, and nothing else could run in the stretch.
+
+What changed (web builds only, `WEB_ENABLED`; every other platform keeps the old begin-then-read path):
+- `_initialize_version()` begins every variant of a version and inserts the programs with `Specialization::pending = true`. Nothing is read.
+- `_version_bind_shader()` (and `_version_get_uniform()` / `_version_get_uniform_shadowed()`, so a uniform lookup before the first bind is safe) call
+  `_compile_finish()` on a pending program: the status read, the error log and the uniform locations, once, at the first bind. A program that failed
+  gives the same console error as before at its first use and `bind` returns false (`WARN_PRINT_ONCE`), so every consumer of `variants[]` sees a linked
+  program or an error. Nothing outside `shader_gles3.{h,cpp}` and `shader_warmup_gles3.cpp` reads `variants[]`; the warm-up only inserts finished programs.
+- `ShaderGLES3::version_initialize(rid, variant, spec)` replaces the four start-up binds (copy, feed, post, scene `MODE_COLOR`): on the web it
+  begins the compiles, elsewhere it is the same `version_bind_shader()` as before. `version_begin_compile(rid)` (web only, a no-op elsewhere) is used
+  for the canvas shader's default version, which every 2D game draws with, so the browser compiles it during boot too.
+- `KHR_parallel_shader_compile` (`COMPLETION_STATUS_KHR`) is not needed for this: beginning all variants before reading any is what lets the browser
+  compile in parallel, and a program that is bound has to be waited for anyway. It stays what the warm-up (task 382) uses it for.
+
+Measured (Tuckr menu, baked export, no-threads release template built from this tree, WebGL 2, real-GPU Chrome under xvfb-run, interleaved rounds, the
+PC at a load of 10 to 50 from other workers so the ranges are wide: medians, (min-max)), `webgpu_tests/html_web_first_update/webrun.mjs` + `summarize.py`:
+| 20 rounds, final template | before | after |
+|---|---|---|
+| status-read wait before `_ready` | 53 ms (50-112) | 0 |
+| status-read wait in all (first 150 frames) | 70 ms (64-153) | 18 ms (16-35) |
+| engine start-up (first long frame to `_ready`) | 586 ms (545-1021) | 521 ms (473-758) |
+| page start to `_ready` | 1441 ms (1340-3202) | 1349 ms (1231-1587) |
+| first 12 frames after `_ready`, summed cost | 97 ms | 98 ms |
+Earlier batches of the same two builds: engine start-up 530 to 469 (24 rounds), 697 to 628 (30 rounds, PC at load 50), 1124 to 1034 (8 rounds); `_ready`
+1302 to 1259 (24 rounds), 1610 to 1541 (30 rounds). The gain is the main-thread wait: 50 to 65 ms of the engine's start-up, 4 to 11 percent.
+Time to the first frame (the loader's first `requestAnimationFrame`) and the first 12 frames after `_ready` do not move: the 18 ms of reads that are
+left are the programs the first frames bind (about 8, 1.5 to 6 ms each) and they were never part of the boot stall. The GPU process still compiles the
+same programs, the main thread just no longer sits idle waiting for the ones the page never binds (post, glow, copy variants: 30 of 38 reads gone).
+
+Tried and dropped: reading only `LINK_STATUS` when it succeeds (skipping the two `COMPILE_STATUS` reads): reads in all 16 ms against 17 ms, no gain, the
+cost is waiting for the compile, not the number of round trips. Beginning the canvas default version at init (after2 against after): 17 against 21 ms of
+reads, init 480 against 489, inside the noise; kept because it is free and a 2D game binds it in its first frame.
+
+Native: `drivers/gles3` objects of the linuxbsd editor compile with no new warnings; the native path is unchanged code (`pending` is never set), the
+editor itself was not linked or run in this task.
+
+Tests: `webgpu_tests/gl_perf/parity.sh <base template> <this template> <dir> <editor>` (WebGL 2 pixel parity of a template change): parity, ramp_draws, ramp_lit,
+ramp_fill all 0 differing pixels; Tuckr's menu screenshot identical. New: `webgpu_tests/gl_perf/deferred_compile.sh <webgl template> <dir> [editor] --max-boot-reads 10` exports `gl_perf/deferred_compile/` (a default canvas rect,
+two canvas shaders, a spatial shader on a quad, and one canvas shader the page's init script corrupts at the GL level through `shaderSource`), loads it in
+real-GPU Chrome and checks the five pixels, that the corrupted shader's error reached the console at its first draw and left a hole, no page errors, and
+the status reads before the main scene's `_ready`. Can fail, shown both ways: the base template gives 76 reads (60 ms) before `_ready` and fails the
+`--max-boot-reads 10` line; a template with the first-bind read removed (`if (false && spec && spec->pending)`) draws nothing and reports no error, and fails
+six lines. This tree's template: all ok, 0 reads before `_ready`.
+
 
 ## 5. References: retired docs
 
@@ -14484,3 +14548,42 @@ git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it wa
 real project), `webgpu_tests/forward_plus/README.md` (the add-a-feature rule), `misc/emsdk_patches/`
 (the toolchain patches and how to add a third), `thirdparty/README.md` (the vendored SPIRV-Cross and amd-fsr2 patches), and
 `webgpu_site/{ARCHITECTURE_AND_DESIGN,TECHNICAL_REFERENCE,PERFORMANCE_AND_OPTIMIZATION,CORRECTNESS_AND_COMPATIBILITY,FAQ}.md`.
+
+**Phase 5, emission (board task 542, design `webgpu_site/LIGHTING_2D_DESIGN.md` §6.3).**
+
+- **`EMISSION` in canvas item shaders** (`fragment()`, `inout vec3`) and `EMISSION_TEXTURE` (the CanvasTexture's emission map, a `const sampler2D`
+  like `NORMAL_TEXTURE`). The value is added to the final colour **after** lighting (and after `light_blend_resolve`), so `CanvasModulate`
+  and lights do not change it, and it goes through the item's alpha when blended (a transparent texel does not glow). It starts as
+  `emission_texture * emission_energy` when the item's CanvasTexture has a map and as `vec3(0)` otherwise. It is not added in `render_mode
+  light_only`. `render_mode unshaded` still gets it (nothing to light, the add is harmless). With `blend_premul_alpha` the author
+  multiplies by alpha, as for `COLOR`. `VisualShader` canvas item fragment output has an **Emission** port (appended last of that
+  group, so saved shaders keep their port ids).
+- **`CanvasTexture.emission_texture` and `emission_energy`** (default none and 1.0, clamped at 0; an "Emission" group in the inspector,
+  after Specular). Server side: `CANVAS_TEXTURE_CHANNEL_EMISSION` (value 3) for `canvas_texture_set_channel()` and the new
+  `canvas_texture_set_emission_energy()` (a new method instead of a new parameter on `canvas_texture_set_shading_parameters`, so no
+  compatibility binding is needed). `TileSetAtlasSource`'s padded copy carries the emission map and energy too.
+- **RD (Forward+, Mobile, web)**: the map is binding 5 of the batch texture set (set 3; sampler stays 4). `CanvasTextureInfo` gained
+  `emission`, `emission_energy` and `use_emission`; the cache now also checks the emission RID; the default is `DEFAULT_RD_TEXTURE_BLACK`.
+  Batch flag `BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED` is bit 11 (set when the CanvasTexture has a map), the energy rides the push constant
+  in the old `pad0` (now `float emission_energy`), so the push constant block is the same size. The sample is behind that flag, so an item
+  without a map pays one uniform branch and no tap. The batch texture set is rebuilt like the normal and specular ones when the map
+  changes (the invalidation callback already covers every channel).
+- **Compatibility**: texture unit `max_texture_image_units - 9` (the global shader parameters take -8), uniform `emission_energy_in`
+  set per batch next to `specular_shininess_in`, the same flag bit in `batch_flags`, default black texture.
+- **Not done**: GI capture reads emission later (§6.5, not built); no `emission` for `Light2D`; no HDR-2D pixel check in the fixture (the look
+  stills show glow); nothing for `MeshInstance2D`/particles beyond what any canvas item gets.
+- **Checks** (`webgpu_tests/lighting_2d`, runs `emission_dark(_off)` and `emission_lit(_off)`, `scene_emission()` in `project/main.gd`,
+  `emission_checks()` in `check.py`): eight 64 x 64 swatches (map with the right half black, the same map at energy 0.5, a shader's constant
+  `EMISSION`, a shader that halves the map's default and adds blue, a map under diffuse alpha 0.5, `EMISSION_TEXTURE` read in a shader,
+  and a control before and one after the emissive ones). Each run's picture minus the picture of the same scene without emission must
+  equal the formula (emission times alpha, within 0.012) inside a swatch and be at most 1 anywhere else, in the dark (no ambient, no
+  light) and under ambient 0.3 and a light. It passes on Forward+, Mobile and Compatibility, and all 540 older checks still pass, so
+  items without emission are pixel-identical. Mutants `emission_energy`, `_texel`, `_shader`, `_tex`, `_alpha`, `_leak`, `_lit` each
+  fail one check (`MUTATE=1 run_native.sh`). Unit: `[CanvasTexture] Emission` in `tests/scene/test_canvas_texture_emission.cpp`.
+- **Cost**: not measured (media-gpu was on hold). `webgpu_tests/lighting_2d/bench/run_emission_media.sh` is ready: 510 sprites under 15
+  lights, `emit_none` / `emit_map` / `emit_shader`, base engine against new, Forward+ and Compatibility. By construction an item without a
+  map adds one flag test; an item with one adds one texture tap.
+- **Conflict note**: `renderer_canvas_render_rd.cpp` (batch texture set, `_prepare_batch_texture_info`), both `canvas.glsl`, both
+  `canvas_uniforms_inc.glsl` and `texture_storage.*` of both renderers: small hunks, tagged "board task 542". The push constant rename
+  `pad0 -> emission_energy` and the bit 11 batch flag may clash with other phases that want a spare field or bit.
+
