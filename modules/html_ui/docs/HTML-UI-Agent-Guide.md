@@ -423,7 +423,11 @@ not the numbers.
 1. **Give whatever changes at runtime a definite px width and height** (slots, bars, counters, panels). It is the largest single win: 25 times
    here. Percentages and `auto` do not count.
 2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass.
-3. Animate `transform` and `opacity`, never `width`, `top` or `margin`. A bar is `scaleX()`, a slide is `translate`. Where a class toggles a
+3. Animate `transform` and `opacity`, never `width`, `top` or `margin`. An element whose transform alone changes in a frame (a transition, a
+   script animation, `set_style("transform", ...)`) is moved in place: its recorded layer takes the new matrix, and neither the display list nor
+   the painter records it again. That holds for a leaf element in one plain layer (an `img`, a box with a background, a border radius), with no
+   other change on it that frame; an element with content in it, a filter, a mask, `opacity` below 1, or a picture drawn at the scale of its
+   layer (an svg) is recorded as before. A bar is `scaleX()`, a slide is `translate`. Where a class toggles a
    transform, give the resting state one too (`scale: 1`): going from `none` to a value redraws more, and lays out when an absolute or fixed
    box is inside.
    The exception is a bar's fill that a script sets with `set_style("width", ...)` alone: it lays nothing out when the fill is a block (not a flex

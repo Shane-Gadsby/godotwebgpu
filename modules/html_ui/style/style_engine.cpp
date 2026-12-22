@@ -4285,7 +4285,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			} else if (patch_diff & STYLE_DIFF_CONTAINING) {
 				p_dom.mark_containing_dirty(child);
 			} else if (patch_diff & STYLE_DIFF_PAINT) {
-				p_dom.mark_dirty(child, DIRTY_PAINT);
+				if (I.patched_moved_only && patch_diff == (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED)) {
+					p_dom.mark_paint_moved(child); // only the transform: the display list moves the recorded layer
+				} else {
+					p_dom.mark_dirty(child, DIRTY_PAINT);
+				}
 			}
 			if (patch_diff & STYLE_DIFF_MOVED) {
 				p_dom.mark_transform_moved(child);
@@ -5093,6 +5097,10 @@ bool StyleEngine::Impl::patch_inline(Dom &p_dom, NodeId p_node, const ComputedSt
 		}
 	}
 	patched_width_only = e->patched.size() == 1 && e->patched[0] == CSS_PROP_WIDTH;
+	patched_moved_only = true;
+	for (const uint16_t prop : e->patched) {
+		patched_moved_only = patched_moved_only && prop == CSS_PROP_TRANSFORM;
+	}
 	e->patched.clear();
 	r_result.note_style(*s);
 	r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++;

@@ -5600,10 +5600,12 @@ static bool shader_custom_properties_differ(const Ref<CustomPropertyMap> &a, con
 	return in_a != in_b;
 }
 
-uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
+uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_paint_other) {
 	uint8_t d = 0;
+	bool other = false; // a paint change that is not the transform's
 	if (shader_custom_properties_differ(a.custom_properties, b.custom_properties)) {
 		d |= STYLE_DIFF_PAINT;
+		other = true;
 	}
 #define LAYOUT(f) \
 	if (!eq(a.f, b.f)) { \
@@ -5612,6 +5614,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 #define PAINT(f) \
 	if (!eq(a.f, b.f)) { \
 		d |= STYLE_DIFF_PAINT; \
+		other = true; \
 	}
 #define MOVED(f) \
 	if (!eq(a.f, b.f)) { \
@@ -5768,6 +5771,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(isolation_isolate)
 	if (css_masking_styles_differ(a, b)) {
 		d |= STYLE_DIFF_PAINT;
+		other = true;
 	}
 	if (css_motion_styles_differ(a, b)) {
 		d |= STYLE_DIFF_PAINT | STYLE_DIFF_MOVED;
@@ -5915,6 +5919,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 #undef MOVED
 #undef PAINT
 #undef OTHER
+	if (r_paint_other && other) {
+		*r_paint_other = true;
+	}
 	return d;
 }
 

@@ -717,6 +717,7 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		if (p_clear) {
 			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 			n.dirty_paint_self = false;
+			n.paint_moved_only = false;
 		}
 	}
 	if (p_clear) {
