@@ -714,8 +714,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	}
 	bx.border_rect.size.y = snap_lu(border_h);
 
-	// ---- A <button>'s content is centred vertically in its content box (Chrome's anonymous button inner block).
-	if (!height_auto && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && dom.is_alive(bx.node) && dom.get(bx.node).type == NODE_ELEMENT && dom.get(bx.node).tag == SNAME("button")) {
+	// ---- A <button>'s content is centred vertically in its content box (Chrome's anonymous button inner block). An auto height
+	// that min-height raised leaves room too, so this does not ask for a specified height.
+	if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && dom.is_alive(bx.node) && dom.get(bx.node).type == NODE_ELEMENT && dom.get(bx.node).tag == SNAME("button")) {
 		float free_h = bx.border_rect.size.y - bp_h - content_h;
 		if (free_h > 0.0f && !empty) {
 			Vector2 d(0.0f, snap_lu(free_h / 2.0f));

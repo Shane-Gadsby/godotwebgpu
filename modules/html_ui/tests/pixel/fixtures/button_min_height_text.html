@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>button_min_height_text</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:15px}
+body{margin:0;background:#1e222b}
+.row{position:absolute;left:10px;display:flex;align-items:center;min-height:70px;width:380px;background:#2a303c}
+button,input{box-sizing:border-box;font:22px/1 Parity;color:#e6e9ef;background:#4f8cff;border:1px solid #6fa0ff;border-radius:6px;padding:0 14px;margin:0 6px 0 0}
+.mh{min-height:56px}
+.h{height:56px}
+#r1{top:6px}
+#r2{top:80px}
+#r3{top:154px;align-items:stretch}
+#r4{top:228px;align-items:flex-start}
+</style>
+</head>
+<body>
+<div class="row" id="r1"><button class="mh">Again</button><input class="mh" type="button" value="Input"><button class="h">Fixed</button></div>
+<div class="row" id="r2"><button class="mh" style="align-self:center">Self</button><input class="mh" type="submit" value="Send"><button class="mh" style="display:inline-block">Inline</button></div>
+<div class="row" id="r3"><button class="mh">Stretch</button><input class="mh" type="button" value="Input"></div>
+<div class="row" id="r4"><button class="mh">Start</button><input class="mh" type="button" value="Input"></div>
+</body>
+</html>
