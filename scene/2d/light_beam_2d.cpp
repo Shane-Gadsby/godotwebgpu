@@ -35,8 +35,8 @@
 RID LightBeam2D::shader;
 
 // The light function returns the light the beam's light would add to a black surface, so the item adds exactly that to the
-// picture (blend_add). The dust is a scrolling texture that dims it. COLOR is black and opaque: the surface has no colour of
-// its own.
+// picture (blend_add), alpha included: a shaped light (PointLight2D.shape) carries its falloff in the texture's alpha. The dust
+// is a scrolling texture that dims it. COLOR is black and opaque: the surface has no colour of its own.
 static const char *beam_shader_code = R"(
 shader_type canvas_item;
 render_mode blend_add;
@@ -58,7 +58,7 @@ void light() {
 		vec2 p = (UV * rect_size + TIME * dust_speed) / dust_scale;
 		dust = mix(1.0, clamp(texture(dust_texture, p).r * 2.0, 0.0, 2.0), dust_strength);
 	}
-	LIGHT = vec4(LIGHT_COLOR.rgb * (intensity * dust), 1.0);
+	LIGHT = vec4(LIGHT_COLOR.rgb * (intensity * dust), LIGHT_COLOR.a);
 	SHADOW_MODULATE = vec4(0.0);
 }
 )";

@@ -15,7 +15,7 @@ The render dir holds <run>.png for every run of project/main.gd and stats.json. 
 
 --mutate KIND breaks one input on purpose and exits 0 only if the check that guards it fails: it proves the check can.
 KIND is one of ref, order, cap, directional, lighten, stats, single_mix, ao, punch, nearest, subviewport, beam, shadow,
-dust, beam_off, contact_width, contact_fixed, contact_leak, contact_post, contact_noise, contact_steps, contact_seam,
+dust, beam_shape, beam_off, contact_width, contact_fixed, contact_leak, contact_post, contact_noise, contact_steps, contact_seam,
 contact_directional.
 
 The LightingEnvironment2D runs (env_*, ao_*, beam_*; board task 543) are checked against what the feature must give: the
@@ -435,6 +435,15 @@ def main():
     elif args.mutate == "dust":
         img["beam_dust"] = img["beam_plain"]
         expect_fail = "beam dust"
+    elif args.mutate == "beam_shape":
+        # The beam cut off at the light's origin, as if it covered the wrong rect: every shape's beam loses its right-hand half.
+        for shape in ("radial", "spot", "rect", "line", "polygon"):
+            if "beam_shape_" + shape in img and "beam_shape_" + shape + "_off" in img:
+                off = img["beam_shape_" + shape + "_off"]
+                keep = img["beam_shape_" + shape].copy()
+                keep[:, 300:] = off[:, 300:]
+                img["beam_shape_" + shape] = keep
+        expect_fail = "beam covers the shape"
     elif args.mutate == "beam_off":
         img["beam_noenv"] = img["beam_wall"]
         expect_fail = "beams cost nothing"
@@ -682,6 +691,37 @@ def main():
             "beam dust",
             f"the dust stripes scale the beam by {lo:.2f} to {hi:.2f} (want below 0.7 and above 1.3) with mean {mean:.2f} (want 1 +- 0.15)",
         )
+
+    # A beam on a shaped PointLight2D covers the shape (board task 562). The light's own contribution (the picture with the light, no
+    # beam, less the picture with no light) marks where the shape lights the floor; the beam (with it, less without) must be there
+    # too, with the same falloff, and nowhere else.
+    if have("beam_shape_none"):
+        none = img["beam_shape_none"].astype(float).mean(axis=2)
+        for shape in ("radial", "spot", "rect", "line", "polygon"):
+            if not have("beam_shape_" + shape, "beam_shape_" + shape + "_off"):
+                continue
+            off = img["beam_shape_" + shape + "_off"].astype(float).mean(axis=2)
+            light = off - none
+            beam = img["beam_shape_" + shape].astype(float).mean(axis=2) - off
+            core = light > 20
+            lit = light > 1.5
+            if core.sum() < 1500:
+                report(
+                    False,
+                    "beam covers the shape: " + shape,
+                    f"the light itself lights only {int(core.sum())} pixels past 20",
+                )
+                continue
+            covered = float((beam[core] > 3).mean())
+            outside = int(((beam > 6) & (light <= 0.5)).sum())
+            either = lit | (beam > 3)
+            corr = float(np.corrcoef(light[either], beam[either])[0, 1]) if beam[either].std() > 0 else 0.0
+            report(
+                covered >= 0.97 and outside <= 0.02 * int(lit.sum()) and corr >= 0.97,
+                "beam covers the shape: " + shape,
+                f"the beam is there on {covered * 100:.1f}% of the {int(core.sum())} pixels the light lights past 20 (>= 97%), "
+                f"on {outside} where it lights nothing (<= {int(0.02 * lit.sum())}), correlation with the light {corr:.3f} (>= 0.97)",
+            )
 
     contact_checks(img, args.mutate)
     if have("contact_directional", "contact_directional_pcf13"):

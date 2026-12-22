@@ -8,6 +8,9 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NEW="${NEW:?}"; REPS="${REPS:-3}"; OUT="${1:-/dev/stdout}"
+# Compatibility under Xvfb is Mesa's software rasteriser (llvmpipe: Xvfb has no GLX for the card), so its times are a CPU's, not a
+# GPU's (board task 562). GL=zink runs it on the real card instead, through Mesa's OpenGL-on-Vulkan layer.
+GLENV=(); [[ "${GL:-}" == zink ]] && GLENV=(LIBGL_KOPPER_DRI2=1 MESA_LOADER_DRIVER_OVERRIDE=zink)
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 export XDG_CONFIG_HOME="$W/c" XDG_DATA_HOME="$W/d" XDG_CACHE_HOME="$W/k"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
@@ -26,7 +29,7 @@ for rep in $(seq "$REPS"); do
 						[[ -n "${BASE:-}" && $f -le 2 ]] || continue
 						ed="$BASE"
 					fi
-					line="$(xvfb-run -a -s "-screen 0 1920x1080x24" "$ed" --path "$W/proj" --rendering-driver $drv --rendering-method $meth --audio-driver Dummy -- $n 1 60 0 6 0 0 $f 12 2>&1 | grep '^RESULT' | head -1)"
+					line="$(xvfb-run -a -s "-screen 0 1920x1080x24" env "${GLENV[@]}" "$ed" --path "$W/proj" --rendering-driver $drv --rendering-method $meth --audio-driver Dummy -- $n 1 60 0 6 0 0 $f 12 2>&1 | grep '^RESULT' | head -1)"
 					echo "$who $r | filter $f | ${line:-NO RESULT}" >> "$OUT"
 				done
 			done
