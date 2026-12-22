@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_button_min_height_center</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+button,input{box-sizing:border-box;margin:0;border:1px solid #000;padding:0 22px;font:22px/1 Parity}
+.row{display:flex;margin:0 0 6px;min-height:50px;background:#eee}
+.c{align-items:center}
+.col{display:flex;flex-direction:column;width:200px;margin-bottom:6px;background:#eee}
+.mh{min-height:48px}
+.h{height:48px}
+.blk{margin-bottom:6px;background:#eee}
+</style>
+</head>
+<body>
+<div class="row c" id="r1"><button id="b1" class="mh">Go again</button></div>
+<div class="row c" id="r2"><button id="b2" class="h">Go again</button></div>
+<div class="row" id="r3"><button id="b3" class="mh">Go again</button></div>
+<div class="col" id="r4"><button id="b4" class="mh">Go again</button></div>
+<div class="row" id="r5"><button id="b5" class="mh" style="align-self:center">Go again</button><button id="b5b" class="mh" style="align-self:flex-end">End</button></div>
+<div class="row c" id="r6"><input id="i6" type="button" class="mh" value="Go again"><input id="i6b" type="submit" class="mh" value="Submit"></div>
+<div class="blk" id="r7"><button id="b7" class="mh" style="display:inline-block">Go again</button><button id="b7b" class="mh" style="vertical-align:top">Top</button><input id="i7" type="button" class="mh" value="Input"></div>
+<div class="row c" id="r8"><button id="b8" style="min-height:48px;height:30px">Both</button><button id="b8b" style="min-height:20px;padding:10px 22px;box-sizing:content-box">Content</button></div>
+<div class="blk" id="r9"><button id="b9" class="mh" style="display:block;width:160px">Block</button></div>
+</body>
+</html>
