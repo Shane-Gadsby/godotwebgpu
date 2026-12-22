@@ -170,7 +170,7 @@ static String name_set_text(const HashSet<StringName> &p_set) {
 	return s;
 }
 
-static String index_text(const Index &u, const CssStyleSheetData *p_sheet0, const CssStyleSheetData *p_sheet1, Vector<String> &r_lines) {
+static void index_text(const Index &u, const CssStyleSheetData *p_sheet0, const CssStyleSheetData *p_sheet1, Vector<String> &r_lines) {
 	r_lines.clear();
 	Vector<Selector> none;
 	for (int i = 0; i < (int)u.rules.sets.size(); i++) {
@@ -251,7 +251,6 @@ static String index_text(const Index &u, const CssStyleSheetData *p_sheet0, cons
 		r_lines.push_back(s);
 	}
 	r_lines.push_back(vformat("has selectors %d", B(u.has_has_selectors)));
-	return String();
 }
 
 // The first difference between two indexes, or an empty string.
