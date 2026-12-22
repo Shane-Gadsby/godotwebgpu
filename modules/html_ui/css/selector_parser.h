@@ -47,4 +47,8 @@ bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, in
 // @media (etc.) block nested in a style rule apply to.
 void css_make_nesting_selector(const SelectorList &p_parent, SelectorList &r_list);
 
+// A new owner for a SelectorList that a SimpleSelector's `argument` can point to (the parser makes these as it goes): the list is
+// r_list, which the caller fills in. Used by the user-agent snapshot (style/ua_snapshot.cpp), which builds selectors without parsing.
+Ref<RefCounted> css_new_selector_list_holder(SelectorList *&r_list);
+
 } // namespace HtmlUI

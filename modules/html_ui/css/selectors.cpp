@@ -2024,6 +2024,13 @@ bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, in
 	return true;
 }
 
+Ref<RefCounted> css_new_selector_list_holder(SelectorList *&r_list) {
+	Ref<CssSelectorListHolder> holder;
+	holder.instantiate();
+	r_list = &holder->list;
+	return holder;
+}
+
 void css_make_nesting_selector(const SelectorList &p_parent, SelectorList &r_list) {
 	r_list.selectors.clear();
 	Ref<CssSelectorListHolder> holder;

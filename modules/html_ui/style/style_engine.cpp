@@ -32,6 +32,8 @@
 #include "presentational_hints.h"
 #include "style_engine_impl.h"
 #include "ua_media.gen.h"
+#include "ua_snapshot.gen.h"
+#include "ua_snapshot.h"
 #include "ua_stylesheet.gen.h"
 
 #include "core/templates/safe_refcount.h"
@@ -576,24 +578,78 @@ namespace {
 // Freed by StyleEngine::release_shared_sheets() when the module goes away (a StringName in them must not outlive the engine's own).
 Mutex ua_sheet_mutex;
 CssStyleSheetData *ua_sheet_shared[2] = { nullptr, nullptr };
+bool ua_snapshot_disabled = false; // tests: parse the sheets even though a snapshot is embedded
 
 // The same sheets indexed, once each (StyleEngine::Impl::UaIndex). Locked before ua_sheet_mutex, never after it.
 Mutex ua_index_mutex;
 StyleEngine::Impl::UaIndex *ua_index_shared[2] = { nullptr, nullptr };
 bool ua_index_built[2] = { false, false };
 
+// The text of the two sheets (the standard one is style/ua_stylesheet.css and style/ua_media.css, the media controls).
+String ua_sheet_source(bool p_quirks) {
+	if (p_quirks) {
+		// A table does not inherit the text properties of the page, a form keeps the margin the old browsers gave it and an aligned image
+		// keeps 3px from the text beside it
+		// (Quirks Mode Standard, "The Table Cell..." and "The Tables Inherit Color from Body Quirk"; measured against Chrome).
+		return String::utf8("table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial; line-height: initial; white-space: initial; text-align: initial; text-indent: initial }\nform { margin-bottom: 1em }\nimg[align=\"left\" i] { margin-right: 3px }\nimg[align=\"right\" i] { margin-left: 3px }");
+	}
+	// (the two texts are plain ASCII, which a loop copies much faster than String::utf8() decodes and the two joins copy: 0.4 ms of the 1.3 the
+	// whole sheet took to read back)
+	const size_t first_length = sizeof(css_ua_stylesheet_text) - 1, second_length = sizeof(css_ua_media_text) - 1;
+	bool ascii = true;
+	for (size_t i = 0; i < first_length && ascii; i++) {
+		ascii = (uint8_t)css_ua_stylesheet_text[i] < 0x80;
+	}
+	for (size_t i = 0; i < second_length && ascii; i++) {
+		ascii = (uint8_t)css_ua_media_text[i] < 0x80;
+	}
+	if (!ascii) {
+		return String::utf8(css_ua_stylesheet_text) + "\n" + String::utf8(css_ua_media_text);
+	}
+	String text;
+	text.resize_uninitialized(first_length + 1 + second_length + 1);
+	char32_t *w = text.ptrw();
+	for (size_t i = 0; i < first_length; i++) {
+		w[i] = (uint8_t)css_ua_stylesheet_text[i];
+	}
+	w[first_length] = '\n';
+	for (size_t i = 0; i < second_length; i++) {
+		w[first_length + 1 + i] = (uint8_t)css_ua_media_text[i];
+	}
+	w[first_length + 1 + second_length] = 0;
+	return text;
+}
+
+// What UaSnapshot::read_standard() and read_quirks() made of the embedded snapshot, for build_ua_index() to take: the index that goes with
+// each sheet. Locked with ua_sheet_mutex.
+StyleEngine::Impl::UaIndex *ua_snapshot_index[2] = { nullptr, nullptr };
+bool ua_snapshot_loaded[2] = { false, false }; // the sheet came out of the snapshot
+const StyleEngine::Impl::UaIndex *ua_snapshot_standard = nullptr; // the standard index it made (the quirks index is a part of it again), wherever that now lives
+
 const CssStyleSheetData *shared_ua_sheet(bool p_quirks) {
 	MutexLock lock(ua_sheet_mutex);
 	CssStyleSheetData *&sheet = ua_sheet_shared[p_quirks ? 1 : 0];
 	if (!sheet) {
 		sheet = memnew(CssStyleSheetData);
-		if (p_quirks) {
-			// A table does not inherit the text properties of the page, a form keeps the margin the old browsers gave it and an aligned image
-			// keeps 3px from the text beside it
-			// (Quirks Mode Standard, "The Table Cell..." and "The Tables Inherit Color from Body Quirk"; measured against Chrome).
-			css_parse_stylesheet(String::utf8("table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial; line-height: initial; white-space: initial; text-align: initial; text-indent: initial }\nform { margin-bottom: 1em }\nimg[align=\"left\" i] { margin-right: 3px }\nimg[align=\"right\" i] { margin-left: 3px }"), *sheet);
-		} else {
-			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text) + "\n" + String::utf8(css_ua_media_text), *sheet); // + the media controls (style/ua_media.css)
+		// The sheet and its index were made at build time (style/ua_snapshot.h): reading them back is most of what parsing and registering cost.
+		bool loaded = false;
+		if (css_ua_snapshot_size > 0 && !ua_snapshot_disabled) {
+			if (!p_quirks) {
+				loaded = UaSnapshot::read_standard(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, ua_sheet_source(false), *sheet, ua_snapshot_index[0]);
+			} else {
+				const CssStyleSheetData *standard = shared_ua_sheet(false);
+				loaded = ua_snapshot_standard && UaSnapshot::read_quirks(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, ua_sheet_source(true), *standard, *ua_snapshot_standard, *sheet, ua_snapshot_index[1]);
+			}
+			ua_snapshot_loaded[p_quirks ? 1 : 0] = loaded;
+			if (loaded && !p_quirks) {
+				ua_snapshot_standard = ua_snapshot_index[0];
+			}
+			if (!loaded) {
+				print_verbose("HtmlUI: the user-agent style sheet's snapshot is not this build's (style/ua_snapshot.bin is stale): parsing the sheet.");
+			}
+		}
+		if (!loaded) {
+			css_parse_stylesheet(ua_sheet_source(p_quirks), *sheet);
 		}
 	}
 	return sheet;
@@ -610,6 +666,62 @@ const CssStyleSheetData *StyleEngine::get_user_agent_sheet_for_test(bool p_quirk
 	return shared_ua_sheet(p_quirks);
 }
 
+bool StyleEngine::user_agent_snapshot_loaded_for_test() {
+	shared_ua_sheet(false);
+	MutexLock index_lock(ua_index_mutex);
+	MutexLock lock(ua_sheet_mutex);
+	return ua_snapshot_loaded[0];
+}
+
+Vector<uint8_t> StyleEngine::get_user_agent_snapshot_for_test() {
+	Vector<uint8_t> bytes;
+	bytes.resize(css_ua_snapshot_size);
+	if (css_ua_snapshot_size) {
+		memcpy(bytes.ptrw(), css_ua_snapshot_data, css_ua_snapshot_size);
+	}
+	return bytes;
+}
+
+Vector<uint8_t> StyleEngine::get_user_agent_snapshot_stamp_for_test() {
+	Vector<uint8_t> bytes;
+	bytes.resize(sizeof(css_ua_sources_hash));
+	memcpy(bytes.ptrw(), css_ua_sources_hash, sizeof(css_ua_sources_hash));
+	return bytes;
+}
+
+String StyleEngine::get_user_agent_source_for_test(bool p_quirks) {
+	return ua_sheet_source(p_quirks);
+}
+
+// A snapshot of the sheets as they parse now, whatever is embedded: what style/ua_snapshot.bin should hold.
+Vector<uint8_t> StyleEngine::build_user_agent_snapshot_for_test() {
+	CssStyleSheetData standard, quirks;
+	css_parse_stylesheet(ua_sheet_source(false), standard);
+	css_parse_stylesheet(ua_sheet_source(true), quirks);
+	Impl::UaIndex *standard_index = Impl::build_ua_index_of(false, &standard, nullptr);
+	Impl::UaIndex *quirks_index = Impl::build_ua_index_of(true, &standard, &quirks);
+	Vector<uint8_t> bytes;
+	if (standard_index && quirks_index) {
+		UaSnapshot::write(standard, quirks, *standard_index, *quirks_index, css_ua_sources_hash, bytes);
+	}
+	if (standard_index) {
+		memdelete(standard_index);
+	}
+	if (quirks_index) {
+		memdelete(quirks_index);
+	}
+	return bytes;
+}
+
+const void *StyleEngine::get_shared_user_agent_index_for_test(bool p_quirks) {
+	return Impl::shared_ua_index(p_quirks);
+}
+
+void StyleEngine::set_user_agent_snapshot_disabled_for_test(bool p_disabled) {
+	MutexLock lock(ua_sheet_mutex);
+	ua_snapshot_disabled = p_disabled;
+}
+
 void StyleEngine::release_shared_sheets() {
 	MutexLock index_lock(ua_index_mutex); // (the indexes point into the sheets: they go first)
 	for (int i = 0; i < 2; i++) {
@@ -621,6 +733,12 @@ void StyleEngine::release_shared_sheets() {
 	}
 	MutexLock lock(ua_sheet_mutex);
 	for (int i = 0; i < 2; i++) {
+		if (ua_snapshot_index[i]) {
+			memdelete(ua_snapshot_index[i]);
+			ua_snapshot_index[i] = nullptr;
+		}
+		ua_snapshot_loaded[i] = false;
+		ua_snapshot_standard = nullptr;
 		if (ua_sheet_shared[i]) {
 			memdelete(ua_sheet_shared[i]);
 			ua_sheet_shared[i] = nullptr;
@@ -823,7 +941,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	set.starting = starting_depth > 0;
 	has_starting_rules = has_starting_rules || set.starting;
 	const String *base = building_ua_index ? nullptr : (p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path); // (the shared user-agent index outlives the view whose address it would hold)
-	const bool ua_checked = is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
+	const bool ua_checked = building_ua_index || is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
 	// What a rule's declarations expand to does not depend on the view when the sheet is a file (its url()s resolve against its own
 	// path), so every view that links the same file shares one expansion instead of checking each value again.
 	const bool shareable = !building_ua_index && !ua_checked && p_sheet->revision != 0 && !p_sheet->source_path.is_empty();
@@ -1744,6 +1862,25 @@ void StyleEngine::Impl::fp_reset_tables() {
 	fp_nodes.push_back(FpNode()); // The document.
 }
 
+// What a leaf is looked up by while the leaves are made: everything about it that its result can depend on.
+String StyleEngine::Impl::fp_leaf_key(const SimpleSelector &p_simple, const FpLeaf &p_leaf) {
+	// Every text field is length-prefixed, so that no two different leaves can spell the same key.
+	auto field = [](const String &p_text) { return itos(p_text.length()) + ":" + p_text; };
+	String key;
+	for (const int64_t number : { (int64_t)p_simple.type, (int64_t)p_simple.attr_op, (int64_t)p_simple.case_insensitive, (int64_t)p_simple.pseudo, (int64_t)p_simple.nth_a, (int64_t)p_simple.nth_b }) {
+		key += String::num_int64(number);
+		key += '/';
+	}
+	key += field(String(p_simple.name)) + field(p_simple.value) + field(String(p_leaf.tag)) + field(String(p_leaf.id));
+	for (const StringName &c : p_leaf.classes) {
+		key += field(String(c));
+	}
+	if (p_simple.argument) {
+		key += "@" + String::num_int64((int64_t)(uintptr_t)p_simple.argument);
+	}
+	return key;
+}
+
 // A leaf is one simple selector whose result the matcher computes from more than the key fields: an attribute selector, or a
 // pseudo-class that reads the tree or the element's attributes. Its result is part of the fingerprint of the element it is
 // asked about.
@@ -1759,20 +1896,7 @@ void StyleEngine::Impl::fp_add_leaf(const SimpleSelector &p_simple, const Compou
 			leaf.classes.push_back(o.name);
 		}
 	}
-	// Every text field is length-prefixed, so that no two different leaves can spell the same key.
-	auto field = [](const String &p_text) { return itos(p_text.length()) + ":" + p_text; };
-	String key;
-	for (const int64_t number : { (int64_t)p_simple.type, (int64_t)p_simple.attr_op, (int64_t)p_simple.case_insensitive, (int64_t)p_simple.pseudo, (int64_t)p_simple.nth_a, (int64_t)p_simple.nth_b }) {
-		key += String::num_int64(number);
-		key += '/';
-	}
-	key += field(String(p_simple.name)) + field(p_simple.value) + field(String(leaf.tag)) + field(String(leaf.id));
-	for (const StringName &c : leaf.classes) {
-		key += field(String(c));
-	}
-	if (p_simple.argument) {
-		key += "@" + String::num_int64((int64_t)(uintptr_t)p_simple.argument);
-	}
+	const String key = fp_leaf_key(p_simple, leaf);
 	if (fp_leaf_index.has(key)) {
 		return;
 	}
@@ -1798,11 +1922,15 @@ void StyleEngine::Impl::fp_add_quirk_link_leaf() {
 	if (!quirks_mode) {
 		return;
 	}
-	static SimpleSelector link;
 	static CompoundSelector none;
+	fp_add_leaf(quirk_link_simple(), none);
+}
+
+const SimpleSelector &StyleEngine::Impl::quirk_link_simple() {
+	static SimpleSelector link;
 	link.type = SEL_PSEUDO_CLASS;
 	link.pseudo = PSEUDO_LINK;
-	fp_add_leaf(link, none);
+	return link;
 }
 
 void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
@@ -2588,7 +2716,7 @@ void StyleEngine::Impl::adopt_ua_index(const UaIndex &p_index) {
 // Registers the user-agent sheet (and the quirks sheet) into a scratch engine, as rebuild_index() does for a view, and keeps what that
 // made. Null when the sheet does anything the scratch engine cannot stand for the views (see UaIndex): the views then register it
 // themselves.
-StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index(bool p_quirks) {
+StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index_of(bool p_quirks, const CssStyleSheetData *p_sheet, const CssStyleSheetData *p_quirks_sheet) {
 	Impl *scratch = memnew(Impl);
 	scratch->building_ua_index = true;
 	scratch->quirks_mode = p_quirks;
@@ -2596,9 +2724,9 @@ StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index(bool p_quirks) {
 	scratch->next_seq = 256;
 	scratch->fp_reset();
 	const uint32_t viewport_reads = css_viewport_read_count();
-	scratch->register_sheet(shared_ua_sheet(false), ORIGIN_USER_AGENT, false, String(), nullptr);
+	scratch->register_sheet(p_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
 	if (p_quirks) {
-		scratch->register_sheet(shared_ua_sheet(true), ORIGIN_USER_AGENT, false, String(), nullptr);
+		scratch->register_sheet(p_quirks_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
 	}
 	const bool independent = css_viewport_read_count() == viewport_reads && scratch->layer_nodes.size() == 1 && scratch->scopes.is_empty() && scratch->container_conditions.is_empty() && !scratch->has_container_rules && !scratch->has_container_pseudo_rules && scratch->keyframes.is_empty() && scratch->position_try.is_empty() && scratch->font_faces.is_empty() && scratch->registered.is_empty() && scratch->counter_styles.is_empty() && scratch->view_transition_types.is_empty() && !scratch->view_transition_navigation;
 	if (!independent) {
@@ -2647,6 +2775,22 @@ StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index(bool p_quirks) {
 	u->has_has_selectors = scratch->has_has_selectors;
 	memdelete(scratch);
 	return u;
+}
+
+StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index(bool p_quirks) {
+	const CssStyleSheetData *sheet = shared_ua_sheet(false);
+	const CssStyleSheetData *quirks_sheet = p_quirks ? shared_ua_sheet(true) : nullptr;
+	{
+		// (the sheets came from the snapshot, which made the index with them)
+		MutexLock lock(ua_sheet_mutex);
+		UaIndex *&made = ua_snapshot_index[p_quirks ? 1 : 0];
+		if (made) {
+			UaIndex *taken = made;
+			made = nullptr;
+			return taken;
+		}
+	}
+	return build_ua_index_of(p_quirks, sheet, quirks_sheet);
 }
 
 const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quirks) {
