@@ -129,6 +129,8 @@ webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgp
 # (These also cover LightingEnvironment2D: SDF ambient occlusion against its formula, volumetric beams and their shadows, one
 # environment per viewport; MUTATE=1 has 15 kinds. Its cost benches for the media server are bench/run_media_env.sh and
 # bench/run_media_web.sh; TASKS.md 2.93 phase 6.)
+# (Also a beam on each PointLight2D shape against the light's own contribution, mutation beam_shape (task 562). For a Compatibility cost use
+# GL=zink with bench/run_media*.sh: a Compatibility timing under Xvfb is otherwise llvmpipe, software, not a GPU (TASKS.md trap 159).)
 # (And the contact-hardening soft shadows, SHADOW_FILTER_CONTACT (task 541): 14 contact_* runs measure the penumbra against its formula and
 # check it is smooth, continuous across the shadow map's sector seam, with no leak at contact; 8 of the MUTATE=1 kinds are contact ones.)
 

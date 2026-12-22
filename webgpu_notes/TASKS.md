@@ -8557,6 +8557,31 @@ Compatibility is therefore a "works, mind the cost" tier for these two effects. 
 
 **Open:** phases 2 and 3 (light shapes, soft shadows, emission) and 5 to 7 of the design; a Lighten and a mask property per light if the
 
+**Phase 6 follow-up (board task 562, 2026-12-22):** the Compatibility cost rows above were measured on llvmpipe (§3 trap 159), not a GPU; on the card (zink) AO and beams are within noise.
+
+**Real GPU numbers.** Mesa's OpenGL-on-Vulkan layer runs Compatibility on the card under Xvfb:
+`LIBGL_KOPPER_DRI2=1 MESA_LOADER_DRIVER_OVERRIDE=zink` (`glxinfo -B` prints `zink Vulkan 1.4 (NVIDIA GeForce RTX 4080 SUPER)`).
+`bench/run_media_env.sh`, `run_media.sh` and `run_filters_media.sh` take `GL=zink` for it. 15 shadow lights, 60 occluders, 1080p, CHI
+(RTX 4080 SUPER, busy with other workers), GPU ms from the viewport timer, GPU ms:
+
+| Row | Forward+ before / after | Compat on zink before / after | Compat on llvmpipe before / after |
+|---|---|---|---|
+| no environment | 0.12, 0.29 / 0.09 | 8.2, 3.3 / 1.7 | 49, 37 / 14.8 |
+| ambient occlusion | 0.32, 0.32 / 0.31 | 2.4, 3.2 / 1.8 | 58, 109 / 36 |
+| beams | 0.23, 1.56 / 0.14 | 5.5, 2.8 / 1.7 | 74, 35 / 25 |
+| both | 0.75, 0.36 / 0.36 | 2.0, 3.2 / 2.3 | not run |
+
+"Before" is two interleaved rounds (each row's two medians of 360 frames), "after" one round with the engine after the beam alpha fix
+(which changes only shaped-light beams, so the rows are an A/A: the spread between rounds, up to 3x on llvmpipe, is CHI's load, not the
+change). On a real GPU Compatibility's AO and beams are inside the noise (a few ms, the same as with no environment); the +74 ms is llvmpipe's. The
+llvmpipe rows swing 2x between rounds because CHI's CPUs are busy. Nothing in the engine was changed for it. Anyone judging Compatibility
+cost must use `GL=zink` (or a real display); an Xvfb Compatibility number is a CPU number. The zink path has about 50 ms of CPU a frame
+in every row (Xvfb present), so only its GPU column is meaningful.
+
+**A beam on a shaped PointLight2D** had a bug: the beam shader's light function returned alpha 1, and a shape keeps its falloff in the light texture's alpha, so every shaped light's beam was a flat disc of full intensity (the check measured 0.05 to 0.18 correlation with the light before the fix). `LightBeam2D` now returns `LIGHT_COLOR.a`; a beam still ignores the light's energy (only `volumetric_intensity` scales it: a question for the user). The check covers the shape: `check.py` "beam covers the shape: radial / spot / rect / line / polygon" (beam
+present on >= 97% of the pixels the light lights past 20, almost nowhere else, correlation with the light >= 0.97); `MUTATE=1`
+kind `beam_shape` cuts the beams at the light's origin and is caught by all five.
+
 **Phase 3, contact-hardening soft shadows (board task 541)** (`SHADOW_FILTER_CONTACT`; `canvas_shadow_contact_inc.glsl` in the RD shaders
 and a port in the GLES3 ones; `CanvasLighting2D::pack_contact_shadow_params()`):
 
@@ -10056,6 +10081,14 @@ replaces a group with overlapping draws has to set `res.overlap` there. The pixe
   `ResourceCache`; a fixture that loads a fresh font per view measures the font, ~10 ms).
 157. **`memdelete(nullptr)` crashes** (2026-12-22, task 556). Godot's `memdelete` runs the destructor without a null check: a failed read that leaves a pointer null and a cleanup that deletes it segfaults, far from the cause (the damaged-bytes test showed it twice). Guard it.
 158. **A loop that rebuilds state after a failed read** (2026-12-22, task 556). A reader that fails part way leaves default-constructed elements; a loop afterwards that dereferences them (`fp_leaf_key(*leaf.simple)`) crashes. Stop on `ok` before any post-pass.
+159. **Compatibility under Xvfb is software rendering** (2026-12-22, task 562). `xvfb-run` has no GLX for the card, so Mesa serves OpenGL from **llvmpipe**
+(`glxinfo -B` under `xvfb-run` prints `llvmpipe (LLVM 20.1.2, 256 bits)` on CHI and on the media server). Every Compatibility time the
+bench scripts ever printed (`bench/run_media*.sh`, 538, 541, 543: "Compatibility +74 ms for ambient occlusion, +29 ms for beams") is a CPU
+rasterising, not a GPU. The signature is CPU time that rises with GPU time (9 -> 81 ms CPU with 41 -> 115 ms GPU), because llvmpipe draws on
+the calling thread's worker pool and a draw that samples a texture just rendered waits for it. Task 562 profiled it (SIGPROF sampler,
+wall-clock, main thread): in the AO run 96.8% of the main thread is inside `libgallium` (llvmpipe), 54% of it under
+`TextureStorage::render_target_sdf_process` (the jump flood: about ten full-size passes, each waiting for the last) and 22% in the
+blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO read are under 1%.
 
 
 ## 4. Archive: completed work
