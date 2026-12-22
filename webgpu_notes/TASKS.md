@@ -14933,6 +14933,36 @@ button with `scale: 0.96`). Fixed with the same `p_msdf ?` as `_draw_vertical_te
 hairlines and specks of MSDF glyphs; with 587 fixed typing text never draws them, and with 581 fixed MSDF text has no specks.
 Test: `tests/pixel/typewriter_msdf_check.gd` (270 differing pixels before, 0 after).
 
+### 4.181 Benchmarks re-run through the build queue after the media-gpu hold (December 2026) *(board task 573)*
+
+Task 573 ran the timing runs that the media-gpu hold had left, through `bq` (GTX 1080, media server, clocks held by the queue). Each job is one machine,
+one baseline; ratios only. Lines are bq's own. Inputs came from `/tmp/.../scratchpad/w573` (editors built from each commit with
+`scons platform=linuxbsd target=editor accesskit=no webgpu=yes dlss=no linker=mold`; bench rows from `webgpu_tests/lighting_2d/bench`, via a
+wrapper that imports into a private copy and runs one row per process, so `run_*_media.sh` rows became bq variants).
+NEW = f0fec9f3c8f. BASE for 542 = 249cab0de5c, for 543 = 266d473dbb3, for 534 = 7878f338ea9 (first parents of the w542, w543, w534 merges).
+Compatibility ran through zink (`LIBGL_KOPPER_DRI2=1 MESA_LOADER_DRIVER_OVERRIDE=zink`), i.e. on the card, not llvmpipe (trap 159).
+
+**541, shadow filters (baseline PCF13, `gpu_ms` decides, 5 pairs each, 0 discarded):**
+
+    1 light, Forward+ (job 36):  pcf13 0.3 ms -> none 0.23 ms  -23.3% BETTER; -> pcf5 0.25 ms  -16.7% BETTER; -> contact 0.54 ms  +76.5% (95%: +61.4% to +93.1%) WORSE
+    8 lights, Forward+ (job 35): pcf13 1.84 ms -> none 1.25 ms  -32.1% BETTER; -> pcf5 1.48 ms  -19.6% BETTER; -> contact 4.23 ms  +129.9% WORSE
+    15 lights, Forward+ (job 33): pcf13 3.18 ms -> none 2.13 ms  -33.0% BETTER; -> pcf5 2.53 ms  -20.4% BETTER; -> contact 7.61 ms  +139.3% WORSE
+    15 lights, Compatibility via zink (job 34): pcf13 3.86 ms -> none 3.37 ms -12.9% (95%: -14.8% to -10.9%) BETTER; -> pcf5 3.63 ms -6.1% BETTER; -> contact 8.32 ms +115.9% (95%: +110.1% to +121.8%) WORSE
+
+frame_ms (information) at 15 lights Forward+: contact +13.7% WORSE, none and pcf5 UNCLEAR. cpu_ms: no change. Several of these jobs print
+"card NOT STEADY, 1657 to 1936 MHz" (the card ran above 1657, not below), so read the small rows with care; the contact result is far outside that.
+Not run: Compatibility at 1 and 8 lights (queue time).
+
+OTHER ITEMS: see the bq lines below, appended as they finished (jobs 26, 28, 29 for 542; 31, 32 for 543; 44 for 534; 39 for 560).
+
+Later results (same queue, GTX 1080, clocks steadied, 5 pairs unless said):
+- 542 Compatibility (job 29, zink, 15 pairs): emission costs nothing (gpu 2.74 ms, every row unclear or no difference; cpu and frame no difference).
+- 543 Forward+ (job 31): off +1.7% (no difference that matters); AO 0.58 -> 1.64 ms, beams 0.97 ms, both 2.02 ms (+248%, frame +9%).
+- 543 Compatibility (job 32, zink): off +3.7% to +3.8% (WORSE: task 590); AO +16.6%, beams +21.2%, both +14.0%.
+- 560 (job 39): text outline GPU, all groups 0.378 ms -> 548 only 0.308 ms (-18.4%) -> with 560 0.242 ms (-36.0%); cafe -40.5%, cookbook -31.3%.
+- 534 (job 44): flying ghosts main 1617.8 us before 534 -> 1310.5 us now (-18.0%), p99 4262 -> 2642 us; the Control port is 997.4 us (the fork is still 31% slower there, task 533).
+- 546 (jobs 45-49) and 567 (job 16): on their tasks and in their entries.
+
 
 ## 5. References: retired docs
 
