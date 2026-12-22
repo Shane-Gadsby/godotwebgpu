@@ -105,7 +105,8 @@ struct PaintOp {
 	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
 	Color stroke_color; // PAINT_TEXT
 	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
-	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke
+	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke; 3 only the glyphs, in `color`, moved by text_shift: one drop-shadow of a filtered text box (task 560)
+	Vector2 text_shift; // PAINT_TEXT with text_part 3: where the glyphs are moved to
 	int glyph_from = 0; // PAINT_TEXT with text_part 1: only the glyphs from this index of the shaped text (the stroke group of one glyph, or of a run of glyphs whose strokes do not touch)
 	int glyph_to = -1; // PAINT_TEXT with text_part 1: up to (not including) this glyph; -1 to the end, the ellipsis too
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)

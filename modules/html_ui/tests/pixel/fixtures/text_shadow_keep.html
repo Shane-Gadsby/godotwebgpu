@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+body{margin:0;background:#cfd8dc;font-family:Parity;font-size:16px;line-height:1;color:#fff}
+span{position:absolute;white-space:nowrap}
+</style></head><body>
+<!-- text_shadow_keep: filters that must stay canvas groups: the shortcut would change the picture (a blur, a fade, a translucent later shadow or text) or does not apply (other filters, a background, decorations, a text-shadow or stroke, inline children, an ellipsis, a border). -->
+<span style="left:16px;top:14px;font-size:18px;filter:drop-shadow(3px 3px 3px #000)">Blur</span>
+<span style="left:80px;top:14px;font-size:18px;opacity:.6;filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">Fade</span>
+<span style="left:144px;top:14px;font-size:18px;filter:drop-shadow(2px 0 #000) drop-shadow(-2px 0 rgba(0,0,0,.5))">Tr2</span>
+<span style="left:208px;top:14px;font-size:18px;filter:brightness(.5) drop-shadow(2px 2px #000)">Bri</span>
+<span style="left:272px;top:14px;font-size:18px;border-radius:6px;background:#455a64;padding:2px;filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">Bg</span>
+<span style="left:336px;top:14px;font-size:18px;color:rgba(255,255,255,.6);filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">TrTxt</span>
+<span style="left:16px;top:54px;font-size:18px;text-decoration:underline;filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">Und</span>
+<span style="left:80px;top:54px;font-size:18px;text-shadow:2px 2px 0 #e53935;filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">TS</span>
+<span style="left:144px;top:54px;font-size:18px;-webkit-text-stroke:1px #e53935;filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">Strk</span>
+<span style="left:208px;top:54px;font-size:18px;filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">In<b style="color:#ffd54f">ner</b></span>
+<span style="left:272px;top:54px;font-size:18px;width:40px;overflow:hidden;text-overflow:ellipsis;filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">Ellipsis here</span>
+<span style="left:336px;top:54px;font-size:18px;border:2px solid #37474f;filter:drop-shadow(1px 0 #10121c) drop-shadow(-1px 0 #10121c) drop-shadow(0 1px #10121c) drop-shadow(0 -1px #10121c)">Border</span>
+</body></html>

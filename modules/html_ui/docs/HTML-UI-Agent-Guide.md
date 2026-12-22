@@ -449,8 +449,11 @@ not the numbers.
    the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
    batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or
    fade of its own, under no scale or rotation, whose shadows after the first are opaque; anything else (a blur, `brightness()` before the shadows, an `opacity` on the image)
-   keeps the group. At whole pixel offsets the picture is the group's to rounding; at fractions of a pixel the outline's edge pixels differ a little. A `filter` on text (a count with an outline) still
-   takes a group per element. `GODOT_HTML_UI_IMG_SHADOW=0` in the environment turns the shortcut off (the pixel tests compare with it).
+   keeps the group. At whole pixel offsets the picture is the group's to rounding; at fractions of a pixel the outline's edge pixels differ a little. The same holds for text: a block whose only content is plain text (one or more text runs of an opaque colour, no
+   inline children, `text-shadow`, underline, `-webkit-text-stroke` or ellipsis) and whose `filter` is such a chain of blur-free drop-shadows (a count with an outline)
+   draws its text again in each shadow's colour, moved, under the text, with no group (Tuckr's inventory counts: the café went from 17 groups and 2 draw lists to none and 1).
+   The same limits apply (no blur, no fade, no background or border of the element, no `overflow` clip, no scale or rotation), and an element with a
+   `<b>` inside its text keeps the group. `GODOT_HTML_UI_IMG_SHADOW=0` in the environment turns the shortcut off for both (the pixel tests compare with it), `=img` for text only.
 10. `display: none` costs nearly nothing, so keep hidden panels in the page.
 11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,
     unicode-range and font object, in the same order) keeps every font the other views resolved. A two-element page made 100 times costs

@@ -2387,23 +2387,59 @@ class Builder {
 	BoxId img_shadow_box = INVALID_BOX;
 	bool img_silhouette_on = false; // emit_image() makes a silhouette of img_silhouette_color
 	Color img_silhouette_color;
+	// The same for a text box (task 560): while walk_inline() runs for it once per layer, emit_text() draws the text shifted, in the colour.
+	bool text_shadow_on = false;
+	Vector2 text_shadow_shift;
+	Color text_shadow_color;
 
-	// GODOT_HTML_UI_IMG_SHADOW: `0` keeps every filter a group (what the pixel tests compare against), `force` takes the shortcut on elements
+	// GODOT_HTML_UI_IMG_SHADOW (an <img> and, since task 560, text): `0` keeps every filter a group (what the pixel tests compare against), `img` leaves text boxes their group (the <img> shortcut only, as before task 560), `force` takes the shortcut on elements
 	// that must keep their group too (a blur, a fade, a translucent later shadow), which is how a test proves it can fail.
 	static int img_shadow_mode() {
 		static int mode = -1;
 		if (mode < 0) {
 			const String v = OS::get_singleton()->get_environment("GODOT_HTML_UI_IMG_SHADOW");
-			mode = v == "0" ? 0 : (v == "force" ? 2 : 1);
+			mode = v == "0" ? 0 : (v == "force" ? 2 : (v == "img" ? 3 : 1));
 		}
 		return mode;
+	}
+
+	// A block container that holds nothing but text a plain fill draws: every child a text run of a visible, opaque colour, no
+	// text-shadow, decoration, emphasis, stroke, ellipsis, clamped line, first-line style or per-glyph effect (what the shifted copies of
+	// the text would have to repeat), no overflow clip, and no find or selection highlight on the page (task 560).
+	bool plain_text_content(BoxId p_id, const Box &p_box, const ComputedStyle &p_style) {
+		if (ctx.text_fx || ctx.find || ctx.selection || clips(p_id) || p_style.is_multicol() || p_box.first_child == INVALID_BOX) {
+			return false;
+		}
+		bool any = false;
+		for (BoxId c = p_box.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			const Box &cb = box(c);
+			const ComputedStyle *cs = cb.style;
+			if (cb.type != BOX_TEXT || !cs || cb.marker_shape != 0 || cb.pseudo != PSEUDO_ELEMENT_NONE) {
+				return false;
+			}
+			if (cs->visibility != VISIBILITY_VISIBLE || (cs->fill_color().a < 1.0f && img_shadow_mode() != 2) || !cs->text_shadow.is_empty() || cs->text_decoration_line != 0 || cs->decorations_above.is_valid() || cs->text_stroke_width > 0.0f || cs->text_emphasis_shape != 0 || !cs->text_emphasis_string.is_empty() || FontResolver::is_first_family_blocked(*cs)) {
+				return false;
+			}
+			for (const TextFragment &f : cb.text_fragments) {
+				if (f.flow != FRAME_H || f.ellipsis || f.clamped || f.style || !f.shaped.is_valid()) {
+					return false;
+				}
+				any = true;
+			}
+		}
+		return any;
 	}
 
 	// Whether p_id's filter can be drawn as shifted silhouettes; fills r_layers (bottom first) when it can. The element must be a plain
 	// <img> with a raster image that loaded, and nothing else may filter, group or paint it: no blur, fade, mask, clip, blend, border,
 	// background, box-shadow or outline.
-	bool plan_img_shadows(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, Vector<ImgShadowLayer> &r_layers, const Transform2D &p_xf) {
+	// Also text (task 560): a block container whose only content is plain text, filtered the same way, draws its text again in each
+	// layer (r_text is set then, and the layers go to walk_inline() rather than to the picture).
+	bool plan_img_shadows(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, Vector<ImgShadowLayer> &r_layers, const Transform2D &p_xf, bool *r_text = nullptr) {
 		const int mode = img_shadow_mode();
+		if (r_text) {
+			*r_text = false;
+		}
 		// Only where the picture is moved by a translation: under a scale or a rotation the group's picture is read back at fractions of a
 		// device pixel in the layer's own space, and the shortcut resamples the texture across the shifts, measurably further from Chrome.
 		const Transform2D t = layer_transform * p_xf;
@@ -2415,10 +2451,14 @@ class Builder {
 				return false;
 			}
 		}
-		if (p_box.type != BOX_REPLACED || p_box.anonymous || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.content_image || p_box.block_fragments.size() >= 2 || p_box.contents_skipped || p_id == root_box) {
+		const bool text_box = p_box.type == BOX_BLOCK_CONTAINER;
+		if (text_box && mode == 3) {
 			return false;
 		}
-		if (!dom || p_box.node == INVALID_NODE || !dom->is_alive(p_box.node) || dom->get(p_box.node).tag != SNAME("img")) {
+		if ((p_box.type != BOX_REPLACED && !text_box) || p_box.anonymous || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.content_image || p_box.block_fragments.size() >= 2 || p_box.contents_skipped || p_id == root_box) {
+			return false;
+		}
+		if (!dom || p_box.node == INVALID_NODE || !dom->is_alive(p_box.node) || (!text_box && dom->get(p_box.node).tag != SNAME("img"))) {
 			return false;
 		}
 		const ComputedStyle &st = p_style;
@@ -2434,14 +2474,23 @@ class Builder {
 		if (make_border_shape(p_box, st).is_rounded()) { // (an <img>'s own overflow clips nothing but what it contains)
 			return false;
 		}
-		// The picture: a raster image that loaded (an SVG, a Lottie or a failed load takes other paths).
-		const String src = select_image_source(*dom, p_box.node, ctx.media_env).url;
-		if (src.is_empty() || svg_is_svg_path(src) || media_is_lottie_path(src)) {
-			return false;
-		}
-		ImageState image_state = IMAGE_FAILED;
-		if (!html_ui_resolve_image(html_ui_load_image(src, ctx.base_path, ctx.gate, &image_state, true)).is_valid()) {
-			return false;
+		if (text_box) {
+			if (!plain_text_content(p_id, p_box, st)) {
+				return false;
+			}
+			if (r_text) {
+				*r_text = true;
+			}
+		} else {
+			// The picture: a raster image that loaded (an SVG, a Lottie or a failed load takes other paths).
+			const String src = select_image_source(*dom, p_box.node, ctx.media_env).url;
+			if (src.is_empty() || svg_is_svg_path(src) || media_is_lottie_path(src)) {
+				return false;
+			}
+			ImageState image_state = IMAGE_FAILED;
+			if (!html_ui_resolve_image(html_ui_load_image(src, ctx.base_path, ctx.gate, &image_state, true)).is_valid()) {
+				return false;
+			}
 		}
 		// The layers: C(0) is the picture, shadow k is C(k-1) moved by offset k.
 		struct Layer {
@@ -2818,6 +2867,13 @@ class Builder {
 				}
 			}
 			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);
+			if (text_shadow_on) {
+				op.color = text_shadow_color; // a drop-shadow's copy of the glyphs (plan_img_shadows(), task 560)
+				op.text_part = 3;
+				op.text_shift = text_shadow_shift;
+				emit(op);
+				continue;
+			}
 			if (op.stroke_width > 0.0f && op.stroke_color.a < 0.999f && real_depth == 0 && b.text_fragments[i].flow == FRAME_H) {
 				// A translucent stroke is drawn opaque into a canvas group that fades it once: the stroke is one shape in Chrome (the
 				// wedges of its miter joins and the places its outline overlaps itself must not blend twice). The engine's groups do not
@@ -5274,7 +5330,8 @@ class Builder {
 		const bool no_blend = plain_box && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]);
 		// A chain of blur-free drop-shadows on an <img> is drawn as shifted silhouettes of the picture, with no canvas group (task 548).
 		Vector<ImgShadowLayer> shadow_plan;
-		const bool img_shadow = plain_box && !wants_mask && !has_path_clip && !st->filter.is_empty() && plan_img_shadows(p_id, b, *st, shadow_plan, has_xf2d ? xf2d : Transform2D());
+		bool shadow_text = false;
+		const bool img_shadow = plain_box && !wants_mask && !has_path_clip && !st->filter.is_empty() && plan_img_shadows(p_id, b, *st, shadow_plan, has_xf2d ? xf2d : Transform2D(), &shadow_text);
 		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || (!st->filter.is_empty() && !img_shadow) || !st->godot_material.is_empty());
 		const bool eff0 = real_depth == 0 || wrap;
 		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
@@ -5476,7 +5533,7 @@ class Builder {
 		} else if (has_path_clip) {
 			path_clip_group = push_path_clip(path_clip, p_id);
 		}
-		if (img_shadow) {
+		if (img_shadow && !shadow_text) {
 			img_shadows = shadow_plan;
 			img_shadow_box = p_id;
 		}
@@ -5543,6 +5600,16 @@ class Builder {
 				emit_collapsed_borders(p_id);
 			}
 			emit_first_line_decor(p_id);
+			if (img_shadow && shadow_text) {
+				// The drop-shadows of a text box: its text again in each layer's colour, moved, bottom layer first, then the text.
+				text_shadow_on = true;
+				for (const ImgShadowLayer &layer : shadow_plan) {
+					text_shadow_shift = layer.shift;
+					text_shadow_color = layer.color;
+					walk_inline(p_id);
+				}
+				text_shadow_on = false;
+			}
 			walk_inline(p_id);
 			if (own_outlines) {
 				// What is inside the box is clipped by its clips, as Blink clips it; the box's own outline is not (it is emitted below, outside).
