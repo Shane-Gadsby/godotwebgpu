@@ -974,6 +974,13 @@ public:
 	}
 };
 
+// Ray removal after the error correction in rasterize_msdf, all in texels of the glyph's own bitmap. A pixel is a ray pixel when the
+// median puts the edge less than ZONE away (the band that can show on screen), the true distance puts it more than MIN_OUTSIDE outside,
+// and the two differ by more than ALLOWANCE (what a sharp corner's reconstruction really needs).
+static constexpr float MSDF_RAY_ZONE = 2.0f;
+static constexpr float MSDF_RAY_MIN_OUTSIDE = 1.0f;
+static constexpr float MSDF_RAY_ALLOWANCE = 0.75f;
+
 struct MSDFThreadData {
 	msdfgen::Bitmap<float, 4> *output;
 	msdfgen::Shape *shape;
@@ -1113,6 +1120,25 @@ _FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(
 		msdfgen::distanceSignCorrection(image, shape, projection);
 
 		msdfgen::msdfErrorCorrection(image, shape, projection, p_pixel_range, config);
+
+		// Past a very sharp tip the extension of its edge keeps a channel (and so the median) near zero for tens of pixels, a ray of
+		// partial coverage on empty ground (the hairlines by the serifs of Megrath). The alpha channel holds the true distance: where the
+		// median says "at the edge" but the true distance puts the pixel well outside, the pixel gets the true distance (plus the
+		// allowance that keeps a sharp corner sharp). Error correction cannot do it, it only ever replaces channels with their median.
+		{
+			const float to_px = 2.0f * p_pixel_range; // Distance in texels of 0..1.
+			for (int i = 0; i < h; i++) {
+				for (int j = 0; j < w; j++) {
+					float *px = image(j, i);
+					const float median = MAX(MIN(px[0], px[1]), MIN(MAX(px[0], px[1]), px[2]));
+					const float median_px = (median - 0.5f) * to_px;
+					const float true_px = (px[3] - 0.5f) * to_px;
+					if (median_px > -MSDF_RAY_ZONE && true_px < -MSDF_RAY_MIN_OUTSIDE && median_px - true_px > MSDF_RAY_ALLOWANCE) {
+						px[0] = px[1] = px[2] = CLAMP(0.5f + (true_px + MSDF_RAY_ALLOWANCE) / to_px, 0.0f, 1.0f);
+					}
+				}
+			}
+		}
 
 		{
 			uint8_t *wr = tex.image->ptrw();
