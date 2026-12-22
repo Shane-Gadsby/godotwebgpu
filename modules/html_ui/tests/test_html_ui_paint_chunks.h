@@ -1750,4 +1750,87 @@ TEST_CASE("[HtmlUI][Paint][Chunks] a chunk whose transform alone changed is patc
 	memdelete(fresh);
 }
 
+// Task 591: the inventory icons of Tuckr are `<img>`s with `filter: drop-shadow(...)` x4 (an outline), which the builder draws as shifted
+// silhouettes of the picture in one plain layer (task 548), so a bounce (a translation) of one is a transform-only change of such a chunk. The
+// first version of the patch refused any element with a `filter`, and never fired in the game. The plan of silhouettes holds only under a pure
+// translation: a scale or a rotation of the element changes it (a canvas group), and that is a record. Every step equals a fresh build.
+TEST_CASE("[HtmlUI][Paint][Chunks] an img with drop-shadows is patched in place while it only translates, and equals a fresh build") {
+	const String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGNkYGD4z0ACYCJFMX00sGARY0Tjo/hxEPqBkWHoxwMAiWwDF2pfmbUAAAAASUVORK5CYII=";
+	const String outline = "drop-shadow(1px 0 #123) drop-shadow(-1px 0 #123) drop-shadow(0 1px #123) drop-shadow(0 -1px #123)";
+	String html = "<style>body{margin:0}#bar{display:flex;gap:4px;padding:4px}.it{position:relative;width:56px;height:56px;background:#223}"
+				  ".ic{position:absolute;left:6.6px;top:6.6px;width:35px;height:35px;filter:" +
+			outline + "}#bl{filter:blur(2px)}</style><div id='bar'>";
+	for (int i = 0; i < 3; i++) {
+		html += vformat("<div class='it'><img class='ic' id='i%d' src='%s'></div>", i, png);
+	}
+	html += vformat("<div class='it'><img class='ic' id='bl' src='%s'></div></div>", png);
+	// The picture has to be there for the first update: the shadows are drawn as silhouettes of a picture that loaded.
+	auto make = [&](bool p_cache) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_async_image_decode(false);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(400, 100));
+		view->get_paint_cache_mut().enabled = p_cache;
+		view->load_html_string(html);
+		view->update_now();
+		return view;
+	};
+	HtmlView *inc = make(true);
+	HtmlView *fresh = make(false);
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "initial");
+	int silhouettes = 0;
+	for (const PaintOp &op : inc->get_display_list().ops) {
+		silhouettes += (op.type == PAINT_IMAGE && op.silhouette) ? 1 : 0;
+	}
+	REQUIRE_MESSAGE(silhouettes == 45, "the three icons draw their shadows as silhouettes (", silhouettes, ")");
+	auto step = [&](const String &p_label, const std::function<void(HtmlView *)> &p_edit) {
+		p_edit(inc);
+		p_edit(fresh);
+		inc->update_now();
+		fresh->update_now();
+		check_equiv(inc, fresh, p_label);
+	};
+	auto set = [](const char *p_id, const char *p_prop, const String &p_value) {
+		return [=](HtmlView *v) { v->get_element_by_id(p_id)->set_style(p_prop, p_value); };
+	};
+	// A bounce: the layer comes with the first offset (a record), then moves (patches), and goes with the last (a record).
+	step("first offset", set("i1", "transform", "translate(0px, -2px)"));
+	CHECK(pc.chunks_patched == 0);
+	for (int i = 0; i < 6; i++) {
+		step(vformat("bounce %d", i), set("i1", "transform", vformat("translate(0px, %spx)", String::num(-3.0 - i * 1.7))));
+		CHECK_MESSAGE(pc.chunks_patched == 1, "bounce ", i, ": patched ", pc.chunks_patched, " rebuilt ", pc.chunks_rebuilt);
+		CHECK(pc.chunks_rebuilt == 0);
+	}
+	step("two bouncing", [&](HtmlView *v) {
+		v->get_element_by_id("i1")->set_style("transform", "translate(0px, -4px)");
+		v->get_element_by_id("i2")->set_style("transform", "translate(0px, -1px)");
+	});
+	step("two bouncing again", [&](HtmlView *v) {
+		v->get_element_by_id("i1")->set_style("transform", "translate(0px, -5px)");
+		v->get_element_by_id("i2")->set_style("transform", "translate(0px, -2px)");
+	});
+	CHECK(pc.chunks_patched == 2);
+	step("end", set("i1", "transform", "translate(0px, 0px)"));
+	CHECK(pc.chunks_patched == 0);
+	// A scale changes the plan (the silhouettes become a canvas group), and a rotation too: recorded, never patched; the step back is one as well.
+	step("scale first", set("i0", "transform", "translate(1px, 0px)"));
+	step("scale", set("i0", "transform", "translate(1px, 0px) scale(1.2)"));
+	CHECK(pc.chunks_patched == 0);
+	step("scale again", set("i0", "transform", "translate(1px, 0px) scale(1.3)"));
+	CHECK(pc.chunks_patched == 0);
+	step("back to a translation", set("i0", "transform", "translate(2px, 0px)"));
+	CHECK(pc.chunks_patched == 0);
+	step("translating again", set("i0", "transform", "translate(3px, 0px)"));
+	CHECK(pc.chunks_patched == 1);
+	step("rotate", set("i0", "transform", "rotate(10deg)"));
+	CHECK(pc.chunks_patched == 0);
+	// A filter that is a group (a blur) is a layer of its own: recorded.
+	step("blur first", set("bl", "transform", "translate(1px, 0px)"));
+	step("blur moving", set("bl", "transform", "translate(2px, 0px)"));
+	CHECK(pc.chunks_patched == 0);
+	memdelete(inc);
+	memdelete(fresh);
+}
+
 } // namespace TestHtmlUIPaintChunks

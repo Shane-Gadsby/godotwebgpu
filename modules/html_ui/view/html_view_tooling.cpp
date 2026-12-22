@@ -265,6 +265,7 @@ Dictionary HtmlView::get_update_stats() const {
 	d["text_patches"] = (int64_t)layout_tree.text_patches;
 	d["reused_boxes"] = (int64_t)layout_tree.reused_boxes;
 	d["update_serial"] = (int64_t)tooling.update_serial;
+	d["chunks_patched"] = (int64_t)paint_cache.chunks_patched;
 	{
 		const StyleEngine::StyleCounts counts = style_engine.count_styles(dom, style_result);
 		d["style_instances"] = counts.total();

@@ -432,8 +432,10 @@ not the numbers.
 3. Animate `transform` and `opacity`, never `width`, `top` or `margin`. An element whose transform alone changes in a frame (a transition, a
    script animation, `set_style("transform", ...)`) is moved in place: its recorded layer takes the new matrix, and neither the display list nor
    the painter records it again. That holds for a leaf element in one plain layer (an `img`, a box with a background, a border radius), with no
-   other change on it that frame; an element with content in it, a filter, a mask, `opacity` below 1, or a picture drawn at the scale of its
-   layer (an svg) is recorded as before. A bar is `scaleX()`, a slide is `translate`. Where a class toggles a
+   other change on it that frame, and so is an `img` whose `filter` is a chain of blur-free `drop-shadow()`s (an outline), while it only
+   translates (a scale or a rotation turns the shadows into a filter group, which is recorded); an element with content in it, any other
+   filter, a mask, `opacity` below 1, or a picture drawn at the scale of its layer (an svg) is recorded as before. `get_update_stats().chunks_patched`
+   counts the elements moved this way in the last update. A bar is `scaleX()`, a slide is `translate`. Where a class toggles a
    transform, give the resting state one too (`scale: 1`): going from `none` to a value redraws more, and lays out when an absolute or fixed
    box is inside.
    The exception is a bar's fill that a script sets with `set_style("width", ...)` alone: it lays nothing out when the fill is a block (not a flex
