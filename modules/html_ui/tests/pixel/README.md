@@ -45,6 +45,8 @@ The pieces:
 | `bi_inline` | about 0.7% (max channel 83) | border-image on a box cut over lines: slice (the strip clipped to each fragment) and clone, with and without `fill`; what is left is the inline-blocks' edges, a pixel off vertically |
 | `bi_table_collapse` | 0.13% | collapsed borders ignore a border image (Chrome draws the collapsed border), a separated table draws it |
 
+`filter_shift` has text too (the counts over its icons, Inter Bold from `fonts/` through an `@font-face`, never a generic `sans-serif`: Chrome maps that to Arimo through fontconfig and HtmlView draws its own default, and the two "1"s differ in shape, 1.12% off against a 1% limit until the font was named). Its tolerance has a `blur` of 0.8 px, the harness's way for glyph edges (Skia and FreeType agree on where a glyph is, not on its edge), and measures 0.57%; a group drawn 2 px off in one row of icons fails it at 3.7%.
+
 `button_text_centred` is the one fixture with text (Inter from `fonts/`, the same file in both): buttons with the padding a sheet uses to centre a button's text optically, so a text that sits a pixel off in HtmlView against Chrome is off pixels. Its tolerance is tight (0.92% measured, 1.05% allowed): moving the text of half the buttons by 2 px in Chrome's picture alone gives 1.19% and fails it. `../theme_stylesheet/button_centre.sh` measures the same thing in numbers, native Buttons included.
 
 Add a fixture: copy a small one in `fixtures/`, keep it text-free, `run.sh <name>`, look at `results/diff/<name>.png`, give it an
