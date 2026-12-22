@@ -27,7 +27,7 @@ try {
 	await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', {interval: 100});
 	let started = false;
 	await p.exposeFunction('__bootNode', async () => { if (!started) { started = true; await cdp.send('Profiler.start'); } });
-	await p.addInitScript(() => { window.__boot = () => { window.__bootms = performance.now(); window.__bootNode(); }; window.__mark = () => {}; window.__done = () => {};
+	await p.addInitScript(() => { window.__boot = () => { window.__bootms = performance.now(); console.log('BOOTED ' + Date.now()); window.__bootNode(); }; window.__mark = () => {}; window.__done = () => {};
 		const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => raf(t => { const a = Date.now(), pa = performance.now(); f(t); const d = performance.now() - pa; if (d > 6) console.log('MARKF ' + a + ' ' + d.toFixed(1)); }); });
 	await p.goto('http://127.0.0.1:' + srv.address().port + '/');
 	await p.waitForFunction(() => window.__bootms !== undefined, null, {timeout: 60000, polling: 100});

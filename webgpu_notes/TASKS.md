@@ -14527,6 +14527,52 @@ for glyph edges (0.569% off, mean 0.43; limits 0.7% and 0.6). What is left is th
 `image-rendering:pixelated` image's edge, HtmlView keeps it sharp) and the glyph edges. The test can fail: Chrome's picture with its top row
 of icons moved 2 px gives 3.7% off, the whole picture moved 1 px gives 11.1%.
 
+### 4.168 HtmlView's first web update: a warm-up in idle time, measured and dropped (December 2026) *(board task 557, from 535)*
+
+**Dropped by the user's choice (2026-12-22): the code was not merged; branch `w557` (93b6b3082bd) keeps it. The findings and the measuring tools (`webgpu_tests/html_web_first_update/compile_kb.py`, `profrun.mjs`'s BOOTED line) are kept. The boot-stall half became task 565 (§4.166).**
+
+Task 557: hiding the lazy WebAssembly compile of html_ui's first update. Measured on CHI (real 4080 in Chrome 159 under Xvfb, load average 13 to 20, so
+timings have wide spreads; the byte counts do not), Tuckr's menu, WebGL 2 and WebGPU, baked, no-threads LTO templates from this tree.
+
+What the first update compiles: `--trace-wasm-compilation-times` (the `Compiled function` lines, `bodysize` summed, `webgpu_tests/html_web_first_update/`)
+gives 1.2 to 1.4 MB of function bodies in the one frame that runs the first HtmlView update (1.7 MB in the window after `Bench._ready`),
+56 to 70 ms of frame on WebGL, 62 to 84 ms on WebGPU.
+
+What the idea needs: a stretch where the main thread waits and html_ui can run. There is none that costs nothing:
+- The 56 ms boot stall on WebGL (`getShaderParameter` on the programs of `_initialize_version()`: 6.8, 1.5, 3, 0.8, 0.6, 25.9, 1.7 ... ms) is inside
+  `rendering_server->init()`, which is before `initialize_modules(SCENE)` (main.cpp: RS init 3733, scene modules 3958). `HtmlView`, `FontFile` and the
+  primary text server do not exist yet, so html_ui code cannot run there. After the scene is up, the only blocking waits before the game's first update are
+  the small ones at the first draw of a program (5 to 11 ms), and the engine's start-up frames run back to back (no gap).
+- WebGPU has no blocking wait at boot at all (shader modules and pipelines are lazy and asynchronous). It has gaps between the frames after `_ready`
+  (25 to 70 ms), which an idle callback can use.
+- An idle callback that fires between the engine's own start-up frames delays the first picture: with the warm-up queued at module start the time to
+  `Bench._ready` rose by 214 ms on WebGL (1323 to 1537 ms, median of five) for 12 ms off the first 12 frames.
+
+What was built (opt-in, `html_ui/web/warm_up` default Never): `core/os/idle_work.{h,cpp}` (a queue of tasks that do one small step per call),
+`ShaderGLES3::_run_idle_work_while_compiling()` (runs steps between `_compile_begin()` and the first read, while `COMPLETION_STATUS_KHR` says some
+program is still compiling; renders nothing), `godot_js_os_idle_request()` (a `requestIdleCallback()`, started from the third frame), and
+`modules/html_ui/view/html_view_warmup.cpp` (three pages: text, flex and boxes, grid, table and float; each run by a detached `HtmlView` that does not
+draw (`set_prewarm_only()`), then one that draws, between frames only). The export plugin writes `res://.godot/html_ui_warm_up` when the project uses
+the module (setting 0, Automatic).
+
+Result (setting Always, three traces each): the one frame that runs the first update compiles 0.3 to 0.56 MB instead of 1.2 to 1.4 MB and takes
+22 to 31 ms instead of 56 to 70 ms (WebGL) and 62 to 84 ms (WebGPU). But the warm-up is more work than the compile it saves: the pages cost about
+90 ms when run before anything else (a GDScript `HtmlView` made and updated in `_ready`: 92 ms, the first update after it 23 ms), 45 ms of it the
+pages' own style, layout and text work. Eight interleaved rounds, first 12 frames after `_ready` (median, range): WebGL base 140 (104 to 311), warm-up
+at start 99 (56 to 303), warm-up from the third frame 111 (93 to 195); WebGPU base 117 (93 to 202), at start 105 (71 to 214), from the third frame 108
+(94 to 292). The time to `_ready` (median): WebGL 2007, 1764, 1499 ms (ranges up to 7 s on the loaded PC), WebGPU 1617, 1682, 1649 ms. In short: no
+clear win on the first twelve frames, and a loss where the warm-up lands before the first picture. It stays off.
+
+What would work (not built): move the compile off the main thread. V8's compiled code for a module is shared across isolates (a `WebAssembly.Module`
+posted to a Worker: a function the worker's instance compiled by calling it is not compiled again on the main thread; checked with
+`--trace-wasm-compilation-times`, the same NativeModule address, one compile line) so a Worker that instantiates the engine's module and runs
+a headless html_ui warm-up while the pck downloads would remove the compile from the main thread for nothing. The cost is a headless engine boot
+in a Worker (the web display server and the JS libraries assume a window), a few hundred ms of CPU on another core. Compilation hints
+(`compilationHints` custom section, eager strategy) are not honoured by Chrome 159 without `--experimental-wasm-compilation-hints` and
+`--no-wasm-lazy-compilation`, which a page cannot set (checked: with the flags every function compiles at start; without, none is eager).
+A deferred first read of the boot shaders (begin at `rendering_server->init()`, read at first bind) would take the 47 ms of boot stalls off the time to
+`_ready` on WebGL (they overlap the engine's own CPU work), and is where a warm-up that must run before the first frame would be paid for.
+
 
 ## 5. References: retired docs
 
