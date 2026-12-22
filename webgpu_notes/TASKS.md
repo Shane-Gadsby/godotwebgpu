@@ -10105,7 +10105,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 173. **An HtmlView takes the mouse only where it has content** (2026-12-22, task 583). An `HtmlView` takes the mouse only where it has content (`mouse_passthrough_empty`), so probe `gui_find_control` at a point on a button, not on an empty part of the page.
 174. **A canvas item's texture_filter is not inherited from its parent item in the renderer** (2026-12-22, task 580). A canvas item's `texture_filter` is not inherited from its parent item in the renderer: only the node layer (CanvasItem) pushes the filter down. Items made with the RenderingServer directly (painter, shader pictures) need it set by hand.
 175. **A new binding in the canvas base set collides with the samplers.** `SAMPLERS_BINDING_FIRST_INDEX` was 10 and `samplers_inc.glsl` takes 12 bindings from there, so a texture at binding 10 gives "uniform 'gi_texture' trying to reuse location" for every canvas variant and the canvas draws nothing at all (the shader fails to compile). The harness picture was an empty gray, which phase 8's hash checks could not tell from a real picture: a pixel check needs a pixel that must differ (the `consume_*` runs read the receivers' pixels, and `consume lit` fails on an empty picture). (2026-12-22, task 545)
-
+176. **A diff that says `STYLE_DIFF_PAINT | STYLE_DIFF_MOVED` is not "only the transform moved"** (2026-12-22, task 577): MOVED is OR-ed in beside the PAINT of whatever else changed in the same diff, so an outline written with a transform gave exactly that value. Use `css_diff_styles(..., &paint_other)` (or the per-property diffs of the animation tick) before treating a node as moved only. And a Control that was asked for its minimum size once stays `min_size_requested` for good: a "nothing to do" condition must not read it (task 576).
 
 ## 4. Archive: completed work
 
@@ -14770,6 +14770,50 @@ display list 26.4 -> 29.6 us (noise), total 58.9 -> 41.9 us; worst frame 813 -> 
 Test: `[HtmlUI][Paint][ChunkPainter] an element whose transform or opacity alone changes is moved in place, with no page replay`.
 Also seen, not fixed: an idle bar updates every frame (update_serial changes on 359 of 360 frames with nothing to paint, layout timing 1 us);
 something keeps `update_queued` or `animating` set. Cost is only the binding flush and the stage checks.
+
+**Follow-ups (tasks 577, 576).** **Follow-ups of 568 (December 2026, board tasks 577 and 576).**
+
+*577: the display list no longer records a layer chunk again for a transform alone.* A node whose transform, or what it is worked out
+from, is the only change of a frame is marked `Node::paint_moved_only` (`Dom::mark_paint_moved()`; set by the animation tick in
+`anim_update_in_place()` and `anim_update_element()` and by the inline-style patch of `transform` in `StyleEngine::update()`). Any other
+paint write on the node in that frame clears it (`Dom::_set_dirty()`), and so does a diff that has a paint change that is not the transform's:
+`css_diff_styles()` takes an optional `r_paint_other`, because `STYLE_DIFF_PAINT | STYLE_DIFF_MOVED` alone does not say that, the MOVED bit
+being OR-ed with the PAINT of any other property in the same diff (found by the first version of the test: an outline written beside a transform
+came out as "moved only"). `try_incremental_build()` collects those nodes and, once everything that marks a chunk has run, sets the new
+matrix into op 0 of the node's chunk (`moved_chunk_patchable()`, `PaintCache::chunks_patched`) instead of recording the chunk. It does so only
+when: the box is a leaf; the chunk is one plain layer (op 0 `PUSH_LAYER`, opacity 1, no group, no filter, mask, viewport or material) whose other
+ops are box, image and clip ops; the chunk has no child chunk, outline, shader, stylebox, time or pointer use; the new matrix is a 2D affine
+that is not the identity (a layer that comes or goes is a record); the raster-scale bucket of the layer (`raster_factor_of(env.layer_transform *
+matrix)`, which svg and gradient pictures are drawn at) is the same; no ancestor chunk is `sensitive_to_desc_geometry`; and culling is off. The
+reasons are the places the builder reads the layer's matrix or the visible rectangle for an op inside it (text, svg raster, the filter shortcut, a
+path clip, shader-image tiles, content-visibility: auto); anything else is recorded as before and equals a fresh build.
+Test: `[HtmlUI][Paint][Chunks] a chunk whose transform alone changed is patched in place and equals a fresh build` (every step compared with
+a fresh view; inline writes, transitions, a colour or an object-position beside the transform, an svg scaled across its raster bucket).
+Mutants it kills: a wrong matrix written, the "any other write ends it" rule left out (a colour written in the frame of a transform tick), the
+raster-bucket check left out, the in-place animation path and the whole-style one counting a colour or an object-position beside the transform
+as a move. Two guards are covered by others and have no mutant of their own: a patched chunk that is also in `dirty_self` is skipped where the
+patches are applied as well as where they are chosen, and `opacity` beside a transform is caught by the `opacity != 1` check as well as by
+the inline path's own flag.
+
+*576: an idle view updated every frame because a script read a rectangle every frame.* Not a stuck `update_queued` or `animating`: both are
+false on every one of those frames (a temporary counter in `_update_once()`). `update_now()` is `_update(true)`, which skipped none of the
+stages' work, and `HtmlElement::get_bounding_rect()` and the other geometry and computed-style reads call it. Tuckr's `training.gdb`
+`_process()` calls `moveMarker()` -> `markerSpot()` -> `topOf()` -> `element.get_bounding_rect()` on an item of the inventory bar every frame
+while the tutorial runs, so the bar did a full forced pass on 359 of 360 frames (nothing to paint: layout 1 us, display list 0, paint 0).
+(Found with `ScriptServer::capture_script_backtraces()` printed from `_update_once()` when a forced update arrived with nothing pending.)
+Fix: `HtmlView::_is_settled()`: a forced update with nothing pending (the same conditions an unforced one has) and nothing only it would
+pick up (no picture in `image_waits`, no font loading, the update not suspended, no `anim_dirty`, the size the layout was made for, and at
+least one update done) returns early. A first version also asked for `!min_size_requested` and did nothing in the game, because a Control
+that has been asked for its minimum size keeps that flag for good: the second test, with `get_combined_minimum_size()` called, covers that.
+Tests: `[HtmlUI][View][Idle] a settled view runs no update, on its frames or when a script reads its layout` and `... that reports its
+content's minimum size ...`; both fail with `_is_settled()` returning false, and the second with `!min_size_requested` added.
+`html_view.cpp` is touched in two places for these tasks (`_scan_and_clear_dirty()` clears the new flag; `_is_settled()` and its use in
+`_update_once()`), plus the declaration in `html_view.h`.
+
+Measured (probe of 568 on Tuckr's scratch project, headless editor, 360 frames of three rounds of eight ghosts, `MODE=fly` for 577 and
+`MODE=idle` for 576). Local, rough, CHI loaded: updates of the idle bar in 360 frames 359 -> 1; process time of the idle game 335 -> 269 us a
+frame; display list of the flying bar 19.5 and 18.7 -> 17.6 us a frame. The queue's numbers are bq jobs 53 (577) and 55 (576); the lead
+puts their lines here unchanged.
 
 ### 4.175 Web: NEAREST textures repeated nowhere (December 2026) *(board task 574)*
 

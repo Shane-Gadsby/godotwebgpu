@@ -337,3 +337,6 @@ webgpu_tests/lighting_2d_gi/run.sh   # and run_web.sh
 # HtmlView texture filter (task 580) and typing text glyphs (task 587):
 modules/html_ui/tests/pixel/texture_filter_run.sh
 # MSDF specks: [HtmlUI][TextServer][MsdfSpecks] with tests/fonts/TestSpikes.otf; HTML_UI_MSDF_FONT=<font> adds a real-font case (task 581).
+
+# [HtmlUI][Paint][Chunks] "a chunk whose transform alone changed is patched in place ..." (task 577) and [HtmlUI][View][Idle] "a settled view runs no
+# update ..." (task 576): TASKS.md 4.174 follow-ups.
