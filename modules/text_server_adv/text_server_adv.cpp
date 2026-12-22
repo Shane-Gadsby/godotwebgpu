@@ -1106,6 +1106,12 @@ _FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_native_group_task(&TextServerAdvanced::_generateMTSDF_threaded, &td, h, -1, true, String("FontServerRasterizeMSDF"));
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
+		// Where a point is level with the tangent of a sharp corner's edge, the nearest edge is picked by rounding noise and its sign is random,
+		// so isolated pixels far outside the glyph read "inside" (specks around the serifs of Megrath, in every channel). The scanline
+		// fill of the shape says which side each pixel centre is on for certain: pixels that disagree are flipped. The error correction
+		// cannot do it, it only ever replaces a pixel's channels with their median.
+		msdfgen::distanceSignCorrection(image, shape, projection);
+
 		msdfgen::msdfErrorCorrection(image, shape, projection, p_pixel_range, config);
 
 		{
