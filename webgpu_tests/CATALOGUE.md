@@ -340,3 +340,6 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 
 # [HtmlUI][Paint][Chunks] "a chunk whose transform alone changed is patched in place ..." (task 577) and [HtmlUI][View][Idle] "a settled view runs no
 # update ..." (task 576): TASKS.md 4.174 follow-ups.
+
+# lighting_2d_gi also covers a TileMapLayer's gi_mode (consume_wall_tiles, mutant c_tiles). Timing: run_bench_web.mjs with bench_web_job.json
+# (queue job, Chrome) and run_bench_phone.mjs (Razr 60) time the GI passes in the engine (task 545 phase 10).
