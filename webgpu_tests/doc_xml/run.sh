@@ -22,6 +22,7 @@ if [ -z "$godot" ]; then
 	done
 fi
 [ -x "$godot" ] || { echo "no editor binary: build one or pass its path"; exit 2; }
+godot="$(realpath "$godot")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
