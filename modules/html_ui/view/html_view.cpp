@@ -1077,7 +1077,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	update_timings.style = t_style_done - t_sheets_done;
 	update_timings.layout = t_layout_done - t_style_done;
 	update_timings.display_list = t_list_done - t_layout_done;
-	update_timings.paint = t_paint_done - t_list_done;
+	// A stage that did not run took no time: a frame with no paint reports 0, not the microsecond tick that happened to fall between two
+	// clock reads (get_ticks_usec() is whole microseconds, so a few nanoseconds apart can read 1 us apart, task 569).
+	update_timings.paint = painted ? t_paint_done - t_list_done : 0;
 	UpdateBudget::end();
 	update_serial++;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
