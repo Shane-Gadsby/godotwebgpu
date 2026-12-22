@@ -360,6 +360,8 @@ void TileMapLayer::_rendering_update(bool p_force_cleanup) {
 						rs->canvas_item_set_transform(ci, xform);
 
 						rs->canvas_item_set_light_mask(ci, get_light_mask());
+						rs->canvas_item_set_gi_mode(ci, RSE::CanvasItemGIMode(get_gi_mode()));
+						rs->canvas_item_set_gi_emission(ci, get_gi_emission_energy(), is_gi_emit_color());
 						rs->canvas_item_set_z_as_relative_to_parent(ci, true);
 						rs->canvas_item_set_z_index(ci, tile_z_index);
 						rs->canvas_item_set_self_modulate(ci, layer_modulate);
@@ -451,6 +453,8 @@ void TileMapLayer::_rendering_update(bool p_force_cleanup) {
 				Ref<RenderingQuadrant> &rendering_quadrant = kv.value;
 				for (const RID &ci : rendering_quadrant->canvas_items) {
 					rs->canvas_item_set_light_mask(ci, get_light_mask());
+					rs->canvas_item_set_gi_mode(ci, RSE::CanvasItemGIMode(get_gi_mode()));
+					rs->canvas_item_set_gi_emission(ci, get_gi_emission_energy(), is_gi_emit_color());
 					rs->canvas_item_set_default_texture_filter(ci, RSE::CanvasItemTextureFilter(get_texture_filter_in_tree()));
 					rs->canvas_item_set_default_texture_repeat(ci, RSE::CanvasItemTextureRepeat(get_texture_repeat_in_tree()));
 					rs->canvas_item_set_self_modulate(ci, layer_modulate);
@@ -3636,6 +3640,34 @@ void TileMapLayer::set_light_mask(int p_light_mask) {
 	dirty.flags[DIRTY_FLAGS_LAYER_LIGHT_MASK] = true;
 	_queue_internal_update();
 	emit_signal(CoreStringName(changed));
+}
+
+// The tiles are drawn by canvas items of the layer's quadrants, so the 2D global illumination settings go to them too (task 545).
+void TileMapLayer::set_gi_mode(GIMode p_mode) {
+	if (get_gi_mode() == p_mode) {
+		return;
+	}
+	CanvasItem::set_gi_mode(p_mode);
+	dirty.flags[DIRTY_FLAGS_LAYER_LIGHT_MASK] = true;
+	_queue_internal_update();
+}
+
+void TileMapLayer::set_gi_emission_energy(float p_energy) {
+	if (get_gi_emission_energy() == MAX(0.0f, p_energy)) {
+		return;
+	}
+	CanvasItem::set_gi_emission_energy(p_energy);
+	dirty.flags[DIRTY_FLAGS_LAYER_LIGHT_MASK] = true;
+	_queue_internal_update();
+}
+
+void TileMapLayer::set_gi_emit_color(bool p_enabled) {
+	if (is_gi_emit_color() == p_enabled) {
+		return;
+	}
+	CanvasItem::set_gi_emit_color(p_enabled);
+	dirty.flags[DIRTY_FLAGS_LAYER_LIGHT_MASK] = true;
+	_queue_internal_update();
 }
 
 void TileMapLayer::set_rendering_quadrant_size(int p_size) {

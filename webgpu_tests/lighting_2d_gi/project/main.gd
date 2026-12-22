@@ -100,6 +100,9 @@ func _apply(cfg: Dictionary) -> void:
 
 
 func _clear() -> void:
+	for n in stage.get_children():
+		stage.remove_child(n)
+		n.free()
 	for ci in items:
 		RenderingServer.free_rid(ci)
 	items.clear()
@@ -365,6 +368,26 @@ var normal_textures: Array = []
 
 
 # A small box that takes GI (a light mask of 1 unless said), not part of the capture, drawn in the gray ALBEDO.
+# A column of 16 by 16 black opaque tiles, x pixels from the left, from y = 32 down, with a gi_mode on the layer itself.
+func _tile_wall(x: float, mode: int) -> void:
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 1))
+	var source := TileSetAtlasSource.new()
+	source.texture = ImageTexture.create_from_image(img)
+	source.texture_region_size = Vector2i(16, 16)
+	source.create_tile(Vector2i(0, 0))
+	var tile_set := TileSet.new()
+	tile_set.tile_size = Vector2i(16, 16)
+	tile_set.add_source(source)
+	var layer := TileMapLayer.new()
+	layer.tile_set = tile_set
+	layer.position = Vector2(x, 32)
+	for row in 18:
+		layer.set_cell(Vector2i(0, row), 0, Vector2i(0, 0))
+	layer.gi_mode = mode as CanvasItem.GIMode
+	stage.add_child(layer)
+
+
 func _receiver(center: Vector2, mask := 1, albedo := ALBEDO, half := 4.0) -> RID:
 	var ci := _item()
 	RenderingServer.canvas_item_add_rect(ci, Rect2(center - Vector2(half, half), Vector2(half, half) * 2.0), Color(albedo, albedo, albedo, 1.0))
@@ -415,6 +438,15 @@ func _consume_runs(c: Vector2) -> void:
 			for p in wall_pts:
 				_receiver(p)
 		await _run("consume_wall" if with_wall else "consume_wall_open", {"gi": true}, build_wall, [], [], false, wall_pts)
+	# The same wall made of tiles (a TileMapLayer, whose quadrants are canvas items of their own): marked as an occluder it blocks the
+	# light like the thin wall, and left at None it lets it through.
+	for tile_mode in [RenderingServer.CANVAS_ITEM_GI_MODE_OCCLUDER, RenderingServer.CANVAS_ITEM_GI_MODE_NONE]:
+		var build_tiles := func():
+			_emitter(Vector2(120, c.y), emit_scale)
+			_tile_wall(192.0, tile_mode)
+			for p in wall_pts:
+				_receiver(p)
+		await _run("consume_wall_tiles" if tile_mode == RenderingServer.CANVAS_ITEM_GI_MODE_OCCLUDER else "consume_wall_tiles_none", {"gi": true}, build_tiles, [], [], false, wall_pts)
 	# z order in the capture: an emitting box and an occluding box on top of each other, either one in front.
 	var z_pts := []
 	for x in [190, 230, 280]:

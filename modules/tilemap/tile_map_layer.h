@@ -633,6 +633,9 @@ public:
 	bool is_x_draw_order_reversed() const;
 	virtual void set_z_index(int p_z_index) override;
 	virtual void set_light_mask(int p_light_mask) override;
+	virtual void set_gi_mode(GIMode p_mode) override;
+	virtual void set_gi_emission_energy(float p_energy) override;
+	virtual void set_gi_emit_color(bool p_enabled) override;
 	void set_rendering_quadrant_size(int p_size);
 	int get_rendering_quadrant_size() const;
 

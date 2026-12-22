@@ -49,7 +49,7 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 		if [[ "$warned" == 1 ]]; then echo "PASS compatibility warning: printed once"; else echo "FAIL compatibility warning: printed $warned times (want 1)"; status=1; fi
 	fi
 	if [[ -n "${MUTATE:-}" && "$renderer" != compatibility ]]; then
-		for kind in falloff surface energy quarter leak gap fix_same fix_info capture_mode capture_bounce passes layout off_info off_pixels off_on empty c_formula c_physics c_strength c_zero c_off c_offhash c_mask1 c_mask3 c_wall c_z c_normal c_normal_left c_leak; do
+		for kind in falloff surface energy quarter leak gap fix_same fix_info capture_mode capture_bounce passes layout off_info off_pixels off_on empty c_formula c_physics c_strength c_zero c_off c_offhash c_mask1 c_mask3 c_wall c_tiles c_z c_normal c_normal_left c_leak; do
 			python3 -I "$HERE/check.py" "$dir/result.json" --renderer "$renderer" --mutate "$kind" | tail -1 || status=1
 		done
 	fi

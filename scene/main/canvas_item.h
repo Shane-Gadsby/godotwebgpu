@@ -352,11 +352,11 @@ public:
 	virtual void set_light_mask(int p_light_mask);
 	int get_light_mask() const;
 
-	void set_gi_mode(GIMode p_mode);
+	virtual void set_gi_mode(GIMode p_mode);
 	GIMode get_gi_mode() const;
-	void set_gi_emission_energy(float p_energy);
+	virtual void set_gi_emission_energy(float p_energy);
 	float get_gi_emission_energy() const;
-	void set_gi_emit_color(bool p_enabled);
+	virtual void set_gi_emit_color(bool p_enabled);
 	bool is_gi_emit_color() const;
 
 	// What is really drawn: the property with the effects that are playing on top.
