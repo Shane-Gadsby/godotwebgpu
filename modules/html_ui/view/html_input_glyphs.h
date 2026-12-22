@@ -157,6 +157,12 @@ public:
 	static void set_platform_override(const String &p_os_name);
 	// Whether the built-in set draws icons (project setting `html_ui/input/glyph_style`: Icons, the default, or Text).
 	static bool icons_enabled();
+	// The index of the keyboard layout in use, or -1 when the display server has none to ask (the web): a prompt that shows a
+	// physical key as the layout prints it reads it again when this changes.
+	static int keyboard_layout();
+	// How many times a key that is bound by its physical position has been named for a glyph, whether the display server was asked
+	// or has no layout to ask (a count for tests and profiling).
+	static uint64_t physical_key_lookups();
 	// Changes whenever the bindings of an action do (an InputMap edit, a remap), so a view can notice without a signal.
 	static uint32_t bindings_signature(const StringName &p_action);
 	// "accept" for ui_accept, "jump" for jump, "move up" for ui_up: what the action is called in "Press A to accept".
