@@ -51,7 +51,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		BATCH_UNIFORM_SET = 3,
 	};
 
-	const int SAMPLERS_BINDING_FIRST_INDEX = 10;
+	const int SAMPLERS_BINDING_FIRST_INDEX = 11; // after the base set's buffers and textures (gi_texture is binding 10)
 	// The size of the ring buffer to store GPU buffers. Triple-buffering the max expected frames in flight.
 	static const uint32_t BATCH_DATA_BUFFER_COUNT = 3;
 
@@ -128,6 +128,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 				uint32_t use_ambient_occlusion : 1;
 				uint32_t use_tiled_lights : 1;
 				uint32_t use_gi_capture : 1; // The GI variant: EMISSION and opacity only (board task 545).
+				uint32_t use_gi : 1; // Items add the indirect light of the GI texture (board task 545, phase 9).
 			};
 		};
 	};
@@ -613,6 +614,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 			uint32_t flags;
 
 			float ambient_occlusion[4]; // Radius, intensity and power of LightingEnvironment2D's ambient occlusion.
+			float gi_params[4]; // gi_bounce_strength and the GI pixels per viewport pixel (read when the GI texture is bound).
 		};
 
 		LocalVector<Batch> canvas_instance_batches;
@@ -680,6 +682,11 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	bool gi_capture_pass = false;
 	float gi_capture_bounce = 0.0f;
 	float gi_capture_scale = 1.0f; // GI pixels per viewport pixel
+	// Phase 9: the items of this canvas_render_items() add the GI texture's light when this is valid (the viewport's passes ran).
+	RID lighting_gi_texture;
+	int lighting_gi_item_mask = 0;
+	float lighting_gi_scale = 1.0f; // GI pixels per viewport pixel
+	RID _gi_bound_texture; // what _create_base_uniform_set() binds at binding 10 for the render target it makes the set of
 	void _gi_update(RID p_to_render_target, Item *p_item_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel);
 
 	bool lighting_ambient_occlusion = false; // the viewport's LightingEnvironment2D asks for ambient occlusion in this canvas_render_items() (task 543)

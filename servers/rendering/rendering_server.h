@@ -975,6 +975,7 @@ public:
 	virtual void canvas_item_set_light_mask(RID p_item, int p_mask) = 0;
 	virtual void canvas_item_set_light_beam(RID p_item, RID p_light) = 0;
 	virtual void canvas_item_set_gi_mode(RID p_item, RSE::CanvasItemGIMode p_mode) = 0;
+	virtual void canvas_item_set_gi_emission(RID p_item, float p_energy, bool p_emit_color) = 0;
 
 	virtual void canvas_item_set_update_when_visible(RID p_item, bool p_update) = 0;
 

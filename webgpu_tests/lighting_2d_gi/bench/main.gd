@@ -7,6 +7,7 @@ extends Node
 
 var gi := "off"
 var quality := 1
+var consume := true
 var gpu: Array = []
 var cpu: Array = []
 var frames := 0
@@ -21,6 +22,9 @@ func _ready() -> void:
 		if args[i] == "--gi" and i + 1 < args.size():
 			gi = args[i + 1]
 			i += 1
+		elif args[i] == "--consume" and i + 1 < args.size():
+			consume = args[i + 1] != "0"
+			i += 1
 		elif args[i] == "--quality" and i + 1 < args.size():
 			quality = ["low", "medium", "high"].find(args[i + 1])
 			i += 1
@@ -28,6 +32,9 @@ func _ready() -> void:
 	ProjectSettings.set_setting("rendering/2d/gi/enabled", gi != "off")
 	ProjectSettings.set_setting("rendering/2d/gi/resolution", {"full": 0, "half": 1, "quarter": 2}.get(gi, 1))
 	ProjectSettings.set_setting("rendering/2d/gi/quality", quality)
+	if not consume:
+		# The passes run but no item takes their light (phase 9): a LightingEnvironment2D mask no item's light mask meets.
+		RenderingServer.viewport_set_canvas_lighting(get_viewport().get_viewport_rid(), {"gi_item_mask": 0})
 	var stage := Node2D.new()
 	add_child(stage)
 	var rng := RandomNumberGenerator.new()
@@ -68,5 +75,5 @@ func _process(_delta: float) -> void:
 		cpu.sort()
 		dts.sort()
 		var info := RenderingServer.viewport_get_canvas_gi_info(get_viewport().get_viewport_rid())
-		print("BENCH ", JSON.stringify({"gi": gi, "ran": info.get("ran", false), "passes": info.get("passes", 0), "gpu_ms": gpu[gpu.size() / 2], "cpu_ms": cpu[cpu.size() / 2], "frame_ms": dts[dts.size() / 2]}))
+		print("BENCH ", JSON.stringify({"gi": gi, "consume": consume, "ran": info.get("ran", false), "passes": info.get("passes", 0), "gpu_ms": gpu[gpu.size() / 2], "cpu_ms": cpu[cpu.size() / 2], "frame_ms": dts[dts.size() / 2]}))
 		get_tree().quit()

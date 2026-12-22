@@ -249,6 +249,24 @@ RID CanvasGI::get_texture(RID p_render_target) const {
 	return t->cascades[0];
 }
 
+int CanvasGI::get_divisor(RID p_render_target) const {
+	const Targets *t = targets.getptr(p_render_target);
+	return t ? t->settings.divisor() : 1;
+}
+
+void CanvasGI::free_stale() {
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	LocalVector<RID> stale;
+	for (const KeyValue<RID, Targets> &kv : targets) {
+		if (!texture_storage->owns_render_target(kv.key)) {
+			stale.push_back(kv.key);
+		}
+	}
+	for (const RID &rid : stale) {
+		release(rid);
+	}
+}
+
 Dictionary CanvasGI::get_info(RID p_render_target) const {
 	Dictionary info;
 	const Targets *t = targets.getptr(p_render_target);

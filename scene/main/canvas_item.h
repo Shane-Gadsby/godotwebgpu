@@ -76,6 +76,14 @@ public:
 		TEXTURE_REPEAT_MAX,
 	};
 
+	// What the item does in 2D global illumination (board task 545); the same values as RenderingServer.CanvasItemGIMode.
+	enum GIMode {
+		GI_MODE_NONE,
+		GI_MODE_EMITTER,
+		GI_MODE_OCCLUDER,
+		GI_MODE_BOTH,
+	};
+
 	enum ClipChildrenMode {
 		CLIP_CHILDREN_DISABLED,
 		CLIP_CHILDREN_ONLY,
@@ -136,6 +144,10 @@ private:
 
 	int light_mask = 1;
 	uint32_t visibility_layer = 1;
+
+	GIMode gi_mode = GI_MODE_NONE;
+	float gi_emission_energy = 1.0f;
+	bool gi_emit_color = true;
 
 	int z_index = 0;
 	bool z_relative = true;
@@ -340,6 +352,13 @@ public:
 	virtual void set_light_mask(int p_light_mask);
 	int get_light_mask() const;
 
+	void set_gi_mode(GIMode p_mode);
+	GIMode get_gi_mode() const;
+	void set_gi_emission_energy(float p_energy);
+	float get_gi_emission_energy() const;
+	void set_gi_emit_color(bool p_enabled);
+	bool is_gi_emit_color() const;
+
 	// What is really drawn: the property with the effects that are playing on top.
 	Transform2D _with_visual_effects(const Transform2D &p_transform) const;
 	Color _get_drawn_modulate() const;
@@ -527,6 +546,7 @@ public:
 VARIANT_ENUM_CAST(CanvasItem::TextureFilter)
 VARIANT_ENUM_CAST(CanvasItem::TextureRepeat)
 VARIANT_ENUM_CAST(CanvasItem::ClipChildrenMode)
+VARIANT_ENUM_CAST(CanvasItem::GIMode)
 VARIANT_ENUM_CAST(CanvasItem::OversamplingWithScale)
 VARIANT_ENUM_CAST(CanvasItem::LayoutAlign)
 VARIANT_ENUM_CAST(CanvasItem::LayoutAspect)

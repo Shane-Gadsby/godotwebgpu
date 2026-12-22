@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="LightingEnvironment2D" inherits="Node" api_type="core" keywords="ambient occlusion, volumetric, god rays, light shafts" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+<class name="LightingEnvironment2D" inherits="Node" api_type="core" keywords="ambient occlusion, volumetric, god rays, light shafts, global illumination, bounce light, radiance cascades" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
-		Scene-wide settings for 2D lighting: ambient occlusion and volumetric light beams.
+		Scene-wide settings for 2D lighting: ambient occlusion, volumetric light beams and global illumination.
 	</brief_description>
 	<description>
 		[LightingEnvironment2D] holds the 2D lighting settings that belong to the whole picture rather than to one light, the way [WorldEnvironment] does for 3D. [CanvasModulate] stays the plain ambient color; this node adds what needs more than a color:
 		- [b]Ambient occlusion[/b] darkens the ambient light near [LightOccluder2D]s. It reads the viewport's 2D signed distance field, so only occluders with [member LightOccluder2D.sdf_collision] (the default) count. Lights are not darkened, so they still punch through.
+		- [b]Global illumination[/b] makes glowing items light the walls, floors and sprites around them, tinted by what they bounce off, with soft shadows and light that turns corners. Mark the items that glow or block with [member CanvasItem.gi_mode]; every item whose [member CanvasItem.light_mask] meets [member gi_item_mask] then takes the indirect light on top of its direct light. See [member ProjectSettings.rendering/2d/gi/enabled] for the project-wide switch, the cost, and the phone default.
 		- [b]Volumetric beams[/b] let a [PointLight2D] draw its light as a beam over the scene, see [member PointLight2D.volumetric_intensity].
 		Each viewport uses one environment: the first one in the tree. A second one in the same viewport has no effect and shows a configuration warning. Nothing is drawn, sampled or compiled for an effect that is off, so a scene without this node renders exactly as before.
-		All of it works with the Forward+, Mobile and Compatibility renderers, and in web exports.
+		All of it works with the Forward+, Mobile and Compatibility renderers, and in web exports, except global illumination: it needs Forward+ or Mobile and does nothing on [b]Compatibility[/b] (it prints one warning).
 		[b]Note:[/b] Ambient occlusion multiplies the [CanvasModulate] term, and a canvas without a [CanvasModulate] has a white one, so with ambient occlusion on, everything near an occluder darkens by it. That is why it is off by default.
 	</description>
 	<tutorials>
@@ -26,6 +27,16 @@
 		</member>
 		<member name="ambient_occlusion_radius" type="float" setter="set_ambient_occlusion_radius" getter="get_ambient_occlusion_radius" default="48.0">
 			The distance from an occluder, in pixels, past which the ambient term is not darkened. The signed distance field is stored at [member ProjectSettings.rendering/2d/sdf/scale] of the screen size, so a radius under a couple of its texels is blurred.
+		</member>
+		<member name="gi_bounce_strength" type="float" setter="set_gi_bounce_strength" getter="get_gi_bounce_strength" default="1.0">
+			How much of the global illumination the items add, as a multiplier: the item's color times the mean light that arrives at it times this. [code]0.0[/code] shows none of it, and values above [code]1.0[/code] overdrive it. The light is added to the direct light and never replaces it.
+		</member>
+		<member name="gi_enabled" type="bool" setter="set_gi_enabled" getter="is_gi_enabled" default="false">
+			If [code]true[/code], the 2D global illumination passes run for this viewport and its canvas items take the result, as [member ProjectSettings.rendering/2d/gi/enabled] does for every viewport. Off costs nothing: no pass, no memory, and the canvas shader keeps no code for it. The viewport's resolution, cascades and quality are the project settings under [code]rendering/2d/gi/[/code].
+			[b]Note:[/b] On a phone (the [code]mobile[/code] feature, or a web export in a phone's browser) this does nothing unless [member ProjectSettings.rendering/2d/gi/allow_on_mobile] is on, and on [b]Compatibility[/b] it does nothing and prints a warning.
+		</member>
+		<member name="gi_item_mask" type="int" setter="set_gi_item_mask" getter="get_gi_item_mask" default="1">
+			The rendering layers whose items take the global illumination: an item does when its [member CanvasItem.light_mask] shares a bit with this, as a light's [member Light2D.range_item_cull_mask] decides which items it lights. The default is layer 1, the default of an item's light mask.
 		</member>
 		<member name="volumetric_dust_scale" type="float" setter="set_volumetric_dust_scale" getter="get_volumetric_dust_scale" default="256.0">
 			The size, in pixels, of one repeat of [member volumetric_dust_texture] in a beam.

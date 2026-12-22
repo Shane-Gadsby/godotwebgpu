@@ -36,6 +36,7 @@ TEST_FORCE_LINK(test_lighting_environment_2d)
 #include "scene/2d/light_2d.h"
 #include "scene/2d/light_beam_2d.h"
 #include "scene/2d/lighting_environment_2d.h"
+#include "scene/2d/node_2d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "servers/rendering/canvas_lighting_2d.h"
@@ -72,6 +73,55 @@ TEST_CASE("[LightingEnvironment2D] The settings dictionary: defaults, values, cl
 	CHECK(clamped.ambient_occlusion_radius == doctest::Approx(0.0f));
 	CHECK(clamped.ambient_occlusion_intensity == doctest::Approx(1.0f));
 	CHECK(clamped.ambient_occlusion_power > 0.0f);
+}
+
+TEST_CASE("[LightingEnvironment2D] The global illumination keys: defaults, values and clamps") {
+	CanvasLightingEnvironment2D defaults;
+	CHECK_FALSE(defaults.gi_enabled);
+	CHECK(defaults.gi_bounce_strength == doctest::Approx(1.0f));
+	CHECK(defaults.gi_item_mask == 1);
+
+	Dictionary settings;
+	settings["gi_enabled"] = true;
+	settings["gi_bounce_strength"] = 0.5;
+	settings["gi_item_mask"] = 6;
+	CanvasLightingEnvironment2D env = CanvasLightingEnvironment2D::from_dictionary(settings);
+	CHECK(env.gi_enabled);
+	CHECK(env.gi_bounce_strength == doctest::Approx(0.5f));
+	CHECK(env.gi_item_mask == 6);
+	CHECK(env != defaults);
+
+	Dictionary wild;
+	wild["gi_bounce_strength"] = -3.0;
+	CHECK(CanvasLightingEnvironment2D::from_dictionary(wild).gi_bounce_strength == doctest::Approx(0.0f));
+}
+
+TEST_CASE("[SceneTree][LightingEnvironment2D][CanvasItem] The global illumination properties of the nodes") {
+	LightingEnvironment2D *env = memnew(LightingEnvironment2D);
+	CHECK_FALSE(env->is_gi_enabled());
+	CHECK(env->get_gi_bounce_strength() == doctest::Approx(1.0f));
+	CHECK(env->get_gi_item_mask() == 1);
+	CHECK(env->get_configuration_warnings().size() == 1); // It enables nothing yet.
+	env->set_gi_enabled(true);
+	env->set_gi_bounce_strength(-2.0f);
+	env->set_gi_item_mask(3);
+	CHECK(env->is_gi_enabled());
+	CHECK(env->get_gi_bounce_strength() == doctest::Approx(0.0f));
+	CHECK(env->get_gi_item_mask() == 3);
+	CHECK(env->get_configuration_warnings().is_empty());
+	memdelete(env);
+
+	Node2D *item = memnew(Node2D);
+	CHECK(item->get_gi_mode() == CanvasItem::GI_MODE_NONE);
+	CHECK(item->get_gi_emission_energy() == doctest::Approx(1.0f));
+	CHECK(item->is_gi_emit_color());
+	item->set_gi_mode(CanvasItem::GI_MODE_BOTH);
+	item->set_gi_emission_energy(-1.0f);
+	item->set_gi_emit_color(false);
+	CHECK(item->get_gi_mode() == CanvasItem::GI_MODE_BOTH);
+	CHECK(item->get_gi_emission_energy() == doctest::Approx(0.0f));
+	CHECK_FALSE(item->is_gi_emit_color());
+	memdelete(item);
 }
 
 TEST_CASE("[LightingEnvironment2D] A volumetric beam is lit by its light alone") {

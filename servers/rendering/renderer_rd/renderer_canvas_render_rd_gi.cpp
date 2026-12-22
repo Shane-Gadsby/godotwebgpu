@@ -34,11 +34,15 @@
 #include "servers/rendering/renderer_rd/renderer_canvas_render_rd.h"
 
 // 2D global illumination in the canvas renderer (webgpu_site/LIGHTING_2D_DESIGN.md section 6.5, board task 545, phase 8): the
-// capture of the items marked with a gi_mode into the GI target, and the passes (RendererRD::CanvasGI) that trace it. Items do not
-// read the result yet (phase 9). Kept apart from renderer_canvas_render_rd.cpp, which only calls _gi_update().
+// capture of the items marked with a gi_mode into the GI target, and the passes (RendererRD::CanvasGI) that trace it. Items read the
+// result in canvas.glsl (phase 9, renderer_canvas_render_rd.cpp). Kept apart from renderer_canvas_render_rd.cpp, which only calls _gi_update().
 
 void RendererCanvasRenderRD::_gi_update(RID p_to_render_target, Item *p_item_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel) {
-	const bool wanted = GLOBAL_GET_CACHED(bool, "rendering/2d/gi/enabled") || get_lighting_environment().gi_enabled;
+	if (canvas_gi && canvas_gi->has_targets()) {
+		// A viewport that was freed while it had GI leaves its targets behind: free them now (a walk over the few viewports with GI).
+		canvas_gi->free_stale();
+	}
+	const bool wanted = (GLOBAL_GET_CACHED(bool, "rendering/2d/gi/enabled") || get_lighting_environment().gi_enabled) && CanvasGI2D::is_allowed_on_this_device();
 	if (!wanted) {
 		if (canvas_gi && canvas_gi->has_targets()) {
 			canvas_gi->release(p_to_render_target);

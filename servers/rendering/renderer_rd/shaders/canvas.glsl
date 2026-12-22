@@ -619,6 +619,29 @@ float ambient_occlusion_factor(vec2 p_screen_pos) {
 	return mix(1.0, pow(t, canvas_data.ambient_occlusion.z), canvas_data.ambient_occlusion.y);
 }
 
+// The indirect light from the 2D global illumination at a screen position (board task 545, phase 9): cascade 0 holds four direction
+// bins per probe, one per quarter turn (bin j looks along the angle (j + 0.5) / 4 of a turn, as canvas_gi_cascade.glsl writes it), in
+// four tiles of the texture, and hardware bilinear between the probes of one tile. Without a normal the bins average, which is the
+// mean radiance arriving from every direction. With one each bin is weighed by the normal against a light direction at 45 degrees
+// of height (the same as the direct lights' height of 1 over a bin's unit direction), scaled so that a flat normal gives the average.
+vec3 gi_irradiance(vec2 p_screen_pos, vec3 p_normal, bool p_normal_used) {
+	vec2 gi_size = vec2(textureSize(sampler2D(gi_texture, SAMPLER_LINEAR_CLAMP), 0));
+	vec2 probes = gi_size * 0.5;
+	vec2 pp = clamp(p_screen_pos * (canvas_data.gi_params.y * 0.5), vec2(0.5), probes - 0.5);
+	vec3 sum = vec3(0.0);
+	for (int j = 0; j < 4; j++) {
+		vec2 tile = vec2(float(j & 1), float(j >> 1));
+		vec3 bin = textureLod(sampler2D(gi_texture, SAMPLER_LINEAR_CLAMP), (tile * probes + pp) / gi_size, 0.0).rgb;
+		float w = 0.25;
+		if (p_normal_used) {
+			vec2 sign_xy = vec2((j == 1 || j == 2) ? -0.5 : 0.5, j >= 2 ? -0.5 : 0.5);
+			w = max(dot(p_normal, vec3(sign_xy, 0.70710678)), 0.0) * 0.35355339;
+		}
+		sum += bin * w;
+	}
+	return sum;
+}
+
 float msdf_median(float r, float g, float b) {
 	return max(min(r, g), min(max(r, g), b));
 }
@@ -707,7 +730,10 @@ void main() {
 	bool normal_used = false;
 #endif
 
-	if (normal_used || (using_light && bool(params.batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
+	// An item that takes global illumination reads its normal map too (the GI bins are weighed by it), lit or not.
+	bool gi_item = sc_use_gi() && bool(read_draw_data_flags & INSTANCE_FLAGS_GI);
+
+	if (normal_used || ((using_light || gi_item) && bool(params.batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
 		normal.xy = texture(sampler2D(normal_texture, texture_sampler), uv).xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
 
 #if !defined(USE_ATTRIBUTES) && !defined(USE_PRIMITIVE)
@@ -962,6 +988,14 @@ void main() {
 	}
 #endif
 
+	if (gi_item) {
+		// Indirect light from the 2D global illumination, added like a light: the item's color times what arrives (canvas_data.gi_params.x is
+		// LightingEnvironment2D's gi_bounce_strength). Nothing of the item's own emission or an unshaded item is touched.
+#if !defined(MODE_UNSHADED) && !defined(MODE_LIGHT_ONLY)
+		color.rgb += base_color.rgb * gi_irradiance(vertex, normal, normal_used) * canvas_data.gi_params.x;
+#endif
+	}
+
 	if (sc_use_gi_capture()) {
 		// The 2D global illumination capture (board task 545): rgb is the premultiplied radiance the item sends back, a how much of
 		// the light behind it the item blocks. The instance's light count bits hold the item's gi_mode (no light is drawn here):
@@ -976,7 +1010,12 @@ void main() {
 			// the pixels per GI pixel) the light does not depend on the GI resolution. One that blocks too (both) is a surface: its
 			// emission is the radiance of the surface.
 			float gi_medium = (gi_mode & 2u) != 0u ? 1.0 : canvas_data.ambient_occlusion.x;
-			gi_radiance += emission * (color.a * gi_medium);
+			// Bit 2 adds the item's own color (a glowing sprite), and lights.y (here) the energy that scales both.
+			vec3 gi_emit = emission;
+			if ((read_draw_data_flags & INSTANCE_FLAGS_GI_EMIT_COLOR) != 0u) {
+				gi_emit += color.rgb;
+			}
+			gi_radiance += gi_emit * uintBitsToFloat(read_draw_data_lights.y) * (color.a * gi_medium);
 		}
 		if ((gi_mode & 2u) != 0u) {
 			gi_opacity = color.a;

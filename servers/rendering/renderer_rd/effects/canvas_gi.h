@@ -75,6 +75,11 @@ public:
 
 	// Cascade 0 of the last trace, or an invalid RID when there is none this frame.
 	RID get_texture(RID p_render_target) const;
+	// Viewport pixels per GI pixel of the last trace (1 when there is none).
+	int get_divisor(RID p_render_target) const;
+	// Frees the targets of render targets that no longer exist (a viewport freed while it had GI). Cheap: a walk over the viewports
+	// that have GI, which are few.
+	void free_stale();
 	Dictionary get_info(RID p_render_target) const;
 
 private:

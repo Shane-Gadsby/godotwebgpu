@@ -7,8 +7,9 @@ extends Node
 #
 # What it reads: cascade 0's four direction bins at the probes where each run asks, as their mean (the mean radiance arriving
 # from every direction, in the units of the emission), a few texels of the capture, the passes' info
-# (RenderingServer.viewport_get_canvas_gi_info), and a hash of the picture the player sees (GI does not change it yet: nothing
-# reads the GI texture until phase 9).
+# (RenderingServer.viewport_get_canvas_gi_info), and a hash of the picture the player sees. Phase 9 (consumption): the "consume_*"
+# runs also read the pixels of small receiver boxes from the picture, and the four direction bins the shader fetches for them from
+# cascade 0 (the same bilinear fetch in GDScript), so check.py can hold the lit pixel to the shader's formula and to the physics.
 
 const FRAMES := 8
 const EMIT := Vector3(6.0, 4.0, 2.0)
@@ -74,6 +75,8 @@ func _all() -> void:
 	await _run("on_marked", {"gi": true}, func(): _look(true), [], [], true)
 	# A run that must differ from the one above by one visible box, for the check to be shown to see a changed pixel.
 	await _run("off_changed", {"gi": false}, func(): _look(true); _rect(Rect2(40, 300, 10, 10), RenderingServer.CANVAS_ITEM_GI_MODE_NONE, Color(1, 1, 0, 1)))
+	await _consume_runs(c)
+	await _leak_runs()
 	var json := JSON.stringify(results)
 	if is_web:
 		JavaScriptBridge.eval("window.__gi_result = %s; window.__gi_done = true;" % JSON.stringify(json))
@@ -92,6 +95,8 @@ func _apply(cfg: Dictionary) -> void:
 	ProjectSettings.set_setting("rendering/2d/gi/resolution", cfg.get("resolution", 1))
 	ProjectSettings.set_setting("rendering/2d/gi/cascades", cfg.get("cascades", 5))
 	ProjectSettings.set_setting("rendering/2d/gi/occluder_bounce", cfg.get("bounce", 0.1))
+	# LightingEnvironment2D's keys (gi_bounce_strength, gi_item_mask): what the node sends.
+	RenderingServer.viewport_set_canvas_lighting(get_viewport().get_viewport_rid(), cfg.get("env", {}))
 
 
 func _clear() -> void:
@@ -104,7 +109,7 @@ func _clear() -> void:
 
 
 # samples: [[x, y]] in screen pixels, read from cascade 0. texels: [[x, y]] in screen pixels, read from the capture.
-func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [], texels: Array = [], shot_png := false) -> void:
+func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [], texels: Array = [], shot_png := false, pixels: Array = []) -> void:
 	if only.size() > 0 and not only.has(run_name):
 		return
 	_clear()
@@ -160,6 +165,14 @@ func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [
 	if image != null:
 		image.convert(Image.FORMAT_RGBA8)
 		res["hash"] = hash(image.get_data())
+		res["pixels"] = []
+		for q in pixels:
+			var col := image.get_pixel(int(q[0]), int(q[1]))
+			var entry := [q[0], q[1], col.r, col.g, col.b]
+			var bins := []
+			if data.has("texture") and data["texture"].size() > 0:
+				bins = _bins_at(data["texture"], Vector2i(res["info"]["size"][0], res["info"]["size"][1]), Vector2(float(q[0]) + 0.5, float(q[1]) + 0.5), float(res["info"].get("resolution_divisor", 1)))
+			res["pixels"].append([entry, bins])
 		if out_dir != "" and not is_web:
 			image.save_png(out_dir.path_join(run_name + ".png"))
 	results[run_name] = res
@@ -230,23 +243,27 @@ func _item() -> RID:
 	var ci := RenderingServer.canvas_item_create()
 	RenderingServer.canvas_item_set_parent(ci, stage.get_canvas_item())
 	items.append(ci)
+	# The phase 8 checks read the capture of an item's EMISSION alone (an emitter sends out its color too by default).
+	RenderingServer.canvas_item_set_gi_emission(ci, 1.0, false)
 	return ci
 
 
-func _rect(rect: Rect2, mode: int, color: Color, material: RID = RID()) -> void:
+func _rect(rect: Rect2, mode: int, color: Color, material: RID = RID()) -> RID:
 	var ci := _item()
 	RenderingServer.canvas_item_add_rect(ci, rect, color)
 	if material.is_valid():
 		RenderingServer.canvas_item_set_material(ci, material)
 	RenderingServer.canvas_item_set_gi_mode(ci, mode)
+	return ci
 
 
 # An emitter that does not block light, or (surface) one that blocks too, black so that it sends back nothing of its own.
-func _emitter(center: Vector2, scale: float, surface := false) -> void:
+func _emitter(center: Vector2, scale: float, surface := false) -> RID:
 	var ci := _item()
 	RenderingServer.canvas_item_add_circle(ci, center, 8.0, Color.BLACK if surface else Color.WHITE)
 	RenderingServer.canvas_item_set_material(ci, _shader(EMIT * scale))
 	RenderingServer.canvas_item_set_gi_mode(ci, RenderingServer.CANVAS_ITEM_GI_MODE_BOTH if surface else RenderingServer.CANVAS_ITEM_GI_MODE_EMITTER)
+	return ci
 
 
 func _rings(c: Vector2, radii: Array) -> Array:
@@ -313,3 +330,173 @@ func _look(marked: bool) -> void:
 	_rect(Rect2(299, 40, 3, 280), m.call(RenderingServer.CANVAS_ITEM_GI_MODE_OCCLUDER), Color(0.2, 0.2, 0.25, 1))
 	_rect(Rect2(400, 100, 60, 40), m.call(RenderingServer.CANVAS_ITEM_GI_MODE_BOTH), Color(0.8, 0.3, 0.2, 1), _shader(MODES_EMIT))
 	_rect(Rect2(480, 220, 40, 60), m.call(RenderingServer.CANVAS_ITEM_GI_MODE_OCCLUDER), Color(0.2, 0.6, 0.3, 1))
+
+
+# ---------------------------------------------------------------- consumption (phase 9)
+
+# The four direction bins of cascade 0 at a screen position, fetched as canvas.glsl's gi_irradiance() does: bilinear between the
+# probes of each tile, clamped half a probe inside the tile. Returns the bins in order, rgb each (12 floats).
+func _bins_at(bytes: PackedByteArray, size: Vector2i, pos: Vector2, divisor: float) -> Array:
+	var probes := Vector2(size.x / 2.0, size.y / 2.0)
+	var pp := (pos / divisor * 0.5).clamp(Vector2(0.5, 0.5), probes - Vector2(0.5, 0.5))
+	var out := []
+	for j in 4:
+		var origin := Vector2((j & 1) * probes.x, (j >> 1) * probes.y)
+		var t := pp - Vector2(0.5, 0.5)
+		var x0 := int(floor(t.x))
+		var y0 := int(floor(t.y))
+		var fx := t.x - x0
+		var fy := t.y - y0
+		var acc := Vector3.ZERO
+		for k in 4:
+			var ox := k & 1
+			var oy := k >> 1
+			var w := (fx if ox == 1 else 1.0 - fx) * (fy if oy == 1 else 1.0 - fy)
+			var tx := clampi(x0 + ox, 0, int(probes.x) - 1) + int(origin.x)
+			var ty := clampi(y0 + oy, 0, int(probes.y) - 1) + int(origin.y)
+			var off := (ty * size.x + tx) * 8
+			acc += w * Vector3(bytes.decode_half(off), bytes.decode_half(off + 2), bytes.decode_half(off + 4))
+		out.append_array([acc.x, acc.y, acc.z])
+	return out
+
+
+const ALBEDO := 0.3
+var normal_textures: Array = []
+
+
+# A small box that takes GI (a light mask of 1 unless said), not part of the capture, drawn in the gray ALBEDO.
+func _receiver(center: Vector2, mask := 1, albedo := ALBEDO, half := 4.0) -> RID:
+	var ci := _item()
+	RenderingServer.canvas_item_add_rect(ci, Rect2(center - Vector2(half, half), Vector2(half, half) * 2.0), Color(albedo, albedo, albedo, 1.0))
+	RenderingServer.canvas_item_set_light_mask(ci, mask)
+	return ci
+
+
+func _ring_points(c: Vector2, radii: Array, angles: Array) -> Array:
+	var pts := []
+	for r in radii:
+		for a in angles:
+			pts.append(c + Vector2(cos(deg_to_rad(a)), sin(deg_to_rad(a))) * r)
+	return pts
+
+
+func _consume_runs(c: Vector2) -> void:
+	var emit_scale := 0.25
+	var ring := _ring_points(c, [40, 64, 96], [20, 110, 200, 290])
+	var single := func():
+		_emitter(c, emit_scale)
+		for p in ring:
+			_receiver(p)
+	await _run("consume_single", {"gi": true}, single, [], [], false, ring)
+	await _run("consume_half", {"gi": true, "env": {"gi_bounce_strength": 0.5}}, single, [], [], false, ring)
+	await _run("consume_zero", {"gi": true, "env": {"gi_bounce_strength": 0.0}}, single, [], [], false, ring)
+	await _run("consume_off", {"gi": false}, single, [], [], false, ring)
+	# Masks: receivers on layer 2 beside those on layer 1, the environment lets layer 1 in; then layers 1 and 2.
+	var mask_pts := _ring_points(c, [64], [0, 90, 180, 270])
+	var mask_pts2 := _ring_points(c, [64], [45, 135, 225, 315])
+	var masks := func():
+		_emitter(c, emit_scale)
+		for p in mask_pts:
+			_receiver(p, 1)
+		for p in mask_pts2:
+			_receiver(p, 2)
+	await _run("consume_mask1", {"gi": true, "env": {"gi_item_mask": 1}}, masks, [], [], false, mask_pts + mask_pts2)
+	await _run("consume_mask3", {"gi": true, "env": {"gi_item_mask": 3}}, masks, [], [], false, mask_pts + mask_pts2)
+	# A wall between an emitter and receivers on both sides of it, and the same without the wall.
+	var wall_pts := []
+	for x in [160, 184, 230, 270, 330]:
+		for y in [-40, 0, 40]:
+			wall_pts.append(Vector2(x, c.y + y))
+	for with_wall in [true, false]:
+		var build_wall := func():
+			_emitter(Vector2(120, c.y), emit_scale)
+			if with_wall:
+				_rect(Rect2(199, 40, 2, 280), RenderingServer.CANVAS_ITEM_GI_MODE_OCCLUDER, Color(0, 0, 0, 1))
+			for p in wall_pts:
+				_receiver(p)
+		await _run("consume_wall" if with_wall else "consume_wall_open", {"gi": true}, build_wall, [], [], false, wall_pts)
+	# z order in the capture: an emitting box and an occluding box on top of each other, either one in front.
+	var z_pts := []
+	for x in [190, 230, 280]:
+		z_pts.append(Vector2(x, c.y))
+	for front_emitter in [true, false]:
+		var build_z := func():
+			_rect(Rect2(100, c.y - 20, 40, 40), RenderingServer.CANVAS_ITEM_GI_MODE_OCCLUDER, Color(0, 0, 0, 1))
+			var e := _rect(Rect2(100, c.y - 20, 40, 40), RenderingServer.CANVAS_ITEM_GI_MODE_EMITTER, Color(1, 1, 1, 1), _shader(EMIT * emit_scale))
+			RenderingServer.canvas_item_set_z_index(e, 1 if front_emitter else -1)
+			for p in z_pts:
+				_receiver(p)
+		await _run("consume_z_emitter_front" if front_emitter else "consume_z_occluder_front", {"gi": true}, build_z, [], [], false, z_pts)
+	# A normal map facing +x: lit by an emitter on its right, not by one on its left; the flat receiver is the control.
+	var nrm := func(emitter_x: float, with_normal: bool):
+		_emitter(Vector2(emitter_x, c.y), emit_scale * 2.0)
+		var ci := _item()
+		RenderingServer.canvas_item_set_light_mask(ci, 1)
+		var img := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+		img.fill(Color(1, 1, 1, 1))
+		var diffuse := ImageTexture.create_from_image(img)
+		normal_textures.append(diffuse)
+		var ct := RenderingServer.canvas_texture_create()
+		shaders.append(ct)
+		RenderingServer.canvas_texture_set_channel(ct, RenderingServer.CANVAS_TEXTURE_CHANNEL_DIFFUSE, diffuse.get_rid())
+		if with_normal:
+			var nimg := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+			nimg.fill(Color(1.0, 0.5, 0.5, 1.0))
+			var ntex := ImageTexture.create_from_image(nimg)
+			normal_textures.append(ntex)
+			RenderingServer.canvas_texture_set_channel(ct, RenderingServer.CANVAS_TEXTURE_CHANNEL_NORMAL, ntex.get_rid())
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(c - Vector2(8, 8), Vector2(16, 16)), ct, false, Color(ALBEDO, ALBEDO, ALBEDO, 1.0))
+	var npts := [c]
+	await _run("consume_normal_right", {"gi": true}, nrm.bind(c.x + 110.0, true), [], [], false, npts)
+	await _run("consume_normal_left", {"gi": true}, nrm.bind(c.x - 110.0, true), [], [], false, npts)
+	await _run("consume_flat_right", {"gi": true}, nrm.bind(c.x + 110.0, false), [], [], false, npts)
+	# The same scene with nothing marked for GI and GI off: the picture the "off" runs must equal.
+	var build_plain := func():
+		var e := _emitter(c, emit_scale)
+		RenderingServer.canvas_item_set_gi_mode(e, RenderingServer.CANVAS_ITEM_GI_MODE_NONE)
+		for p in ring:
+			_receiver(p)
+	await _run("consume_plain", {"gi": false}, build_plain, [], [], false, ring)
+
+
+# The targets of a viewport that is freed while it has GI go with it: the texture memory the viewport's GI took comes back. The same
+# with the viewport kept is the control that shows the memory is seen.
+func _tex_mem() -> int:
+	return int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED))
+
+
+func _leak_runs() -> void:
+	if only.size() > 0 and not only.has("leak"):
+		return
+	_clear()
+	_apply({"gi": true})
+	for free_it in [true, false]:
+		for f in 6:
+			await get_tree().process_frame
+		var before := _tex_mem()
+		var sv := SubViewport.new()
+		sv.size = Vector2i(640, 360)
+		sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		var holder := Node2D.new()
+		sv.add_child(holder)
+		add_child(sv)
+		var ci := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(ci, holder.get_canvas_item())
+		RenderingServer.canvas_item_add_circle(ci, Vector2(320, 180), 20.0, Color.WHITE)
+		RenderingServer.canvas_item_set_gi_mode(ci, RenderingServer.CANVAS_ITEM_GI_MODE_BOTH)
+		for f in 8:
+			await get_tree().process_frame
+		var with_gi := _tex_mem()
+		var vp_info: Dictionary = RenderingServer.viewport_get_canvas_gi_info(sv.get_viewport_rid())
+		if free_it:
+			RenderingServer.free_rid(ci)
+			sv.queue_free()
+		for f in 8:
+			await get_tree().process_frame
+		var after := _tex_mem()
+		results["leak" if free_it else "leak_kept"] = {"before": before, "with_gi": with_gi, "after": after, "ran": vp_info.get("ran", false)}
+		if not free_it:
+			RenderingServer.free_rid(ci)
+			sv.queue_free()
+			for f in 8:
+				await get_tree().process_frame

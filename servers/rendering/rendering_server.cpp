@@ -3704,6 +3704,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_item_set_visible", "item", "visible"), &RenderingServer::canvas_item_set_visible);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_light_mask", "item", "mask"), &RenderingServer::canvas_item_set_light_mask);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_gi_mode", "item", "mode"), &RenderingServer::canvas_item_set_gi_mode);
+	ClassDB::bind_method(D_METHOD("canvas_item_set_gi_emission", "item", "energy", "emit_color"), &RenderingServer::canvas_item_set_gi_emission);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_light_beam", "item", "light"), &RenderingServer::canvas_item_set_light_beam);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_visibility_layer", "item", "visibility_layer"), &RenderingServer::canvas_item_set_visibility_layer);
 	ClassDB::bind_method(D_METHOD("canvas_item_set_transform", "item", "transform"), &RenderingServer::canvas_item_set_transform);

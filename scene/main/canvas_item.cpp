@@ -1010,6 +1010,50 @@ int CanvasItem::get_light_mask() const {
 	return light_mask;
 }
 
+void CanvasItem::set_gi_mode(GIMode p_mode) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_mode, 4);
+	if (gi_mode == p_mode) {
+		return;
+	}
+	gi_mode = p_mode;
+	RS::get_singleton()->canvas_item_set_gi_mode(canvas_item, RSE::CanvasItemGIMode(p_mode));
+}
+
+CanvasItem::GIMode CanvasItem::get_gi_mode() const {
+	ERR_READ_THREAD_GUARD_V(GI_MODE_NONE);
+	return gi_mode;
+}
+
+void CanvasItem::set_gi_emission_energy(float p_energy) {
+	ERR_THREAD_GUARD;
+	p_energy = MAX(0.0f, p_energy);
+	if (gi_emission_energy == p_energy) {
+		return;
+	}
+	gi_emission_energy = p_energy;
+	RS::get_singleton()->canvas_item_set_gi_emission(canvas_item, gi_emission_energy, gi_emit_color);
+}
+
+float CanvasItem::get_gi_emission_energy() const {
+	ERR_READ_THREAD_GUARD_V(1.0f);
+	return gi_emission_energy;
+}
+
+void CanvasItem::set_gi_emit_color(bool p_enabled) {
+	ERR_THREAD_GUARD;
+	if (gi_emit_color == p_enabled) {
+		return;
+	}
+	gi_emit_color = p_enabled;
+	RS::get_singleton()->canvas_item_set_gi_emission(canvas_item, gi_emission_energy, gi_emit_color);
+}
+
+bool CanvasItem::is_gi_emit_color() const {
+	ERR_READ_THREAD_GUARD_V(true);
+	return gi_emit_color;
+}
+
 const StringName *CanvasItem::_instance_shader_parameter_get_remap(const StringName &p_name) const {
 	StringName *r = instance_shader_parameter_property_remap.getptr(p_name);
 	if (!r) {
@@ -2004,6 +2048,13 @@ void CanvasItem::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_clip_children_mode", "mode"), &CanvasItem::set_clip_children_mode);
 	ClassDB::bind_method(D_METHOD("get_clip_children_mode"), &CanvasItem::get_clip_children_mode);
 
+	ClassDB::bind_method(D_METHOD("set_gi_mode", "mode"), &CanvasItem::set_gi_mode);
+	ClassDB::bind_method(D_METHOD("get_gi_mode"), &CanvasItem::get_gi_mode);
+	ClassDB::bind_method(D_METHOD("set_gi_emission_energy", "energy"), &CanvasItem::set_gi_emission_energy);
+	ClassDB::bind_method(D_METHOD("get_gi_emission_energy"), &CanvasItem::get_gi_emission_energy);
+	ClassDB::bind_method(D_METHOD("set_gi_emit_color", "enabled"), &CanvasItem::set_gi_emit_color);
+	ClassDB::bind_method(D_METHOD("is_gi_emit_color"), &CanvasItem::is_gi_emit_color);
+
 	ClassDB::bind_method(D_METHOD("set_oversampling_with_scale", "enabled"), &CanvasItem::set_oversampling_with_scale);
 	ClassDB::bind_method(D_METHOD("get_oversampling_with_scale"), &CanvasItem::get_oversampling_with_scale);
 
@@ -2019,6 +2070,11 @@ void CanvasItem::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "oversampling_with_scale", PROPERTY_HINT_ENUM, "Inherit,Disabled,Enabled"), "set_oversampling_with_scale", "get_oversampling_with_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "light_mask", PROPERTY_HINT_LAYERS_2D_RENDER), "set_light_mask", "get_light_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "visibility_layer", PROPERTY_HINT_LAYERS_2D_RENDER), "set_visibility_layer", "get_visibility_layer");
+
+	ADD_GROUP("Global Illumination", "gi_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_mode", PROPERTY_HINT_ENUM, "None,Emitter,Occluder,Both"), "set_gi_mode", "get_gi_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gi_emission_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_gi_emission_energy", "get_gi_emission_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gi_emit_color"), "set_gi_emit_color", "is_gi_emit_color");
 
 	ADD_GROUP("Ordering", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "z_index", PROPERTY_HINT_RANGE, itos(RSE::CANVAS_ITEM_Z_MIN) + "," + itos(RSE::CANVAS_ITEM_Z_MAX) + ",1"), "set_z_index", "get_z_index");
@@ -2064,6 +2120,11 @@ void CanvasItem::_bind_methods() {
 	BIND_ENUM_CONSTANT(TEXTURE_REPEAT_ENABLED);
 	BIND_ENUM_CONSTANT(TEXTURE_REPEAT_MIRROR);
 	BIND_ENUM_CONSTANT(TEXTURE_REPEAT_MAX);
+
+	BIND_ENUM_CONSTANT(GI_MODE_NONE);
+	BIND_ENUM_CONSTANT(GI_MODE_EMITTER);
+	BIND_ENUM_CONSTANT(GI_MODE_OCCLUDER);
+	BIND_ENUM_CONSTANT(GI_MODE_BOTH);
 
 	BIND_ENUM_CONSTANT(CLIP_CHILDREN_DISABLED);
 	BIND_ENUM_CONSTANT(CLIP_CHILDREN_ONLY);
