@@ -15509,4 +15509,3 @@ into the `Light` struct's padding, or packing it into one word, is the next step
 `lighting_2d_gi/run.sh` 9 of 9; converter_smoke SMOKE OK (326 modules, interface references unchanged); bake_key reference refreshed
 (the toolchain hash changed) and passing. The masks check can fail through the new flag: an editor with `item_checks` forced false
 fails `masks_tiled` (the red light tints sprite A, the blue light tints sprite C) and passes with the commit.
-

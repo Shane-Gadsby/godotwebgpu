@@ -48,14 +48,15 @@ def main():
     )
     timing = r["timing"]
     print(
-        "%-19s %-9s %2s %3s %5s %6s %4s | %7s %7s %7s | stages (ms): capture [jfa], cascades c(top)..c0, output"
-        % ("config", "texture", "C", "fix", "steps", "scene", "mode", "median", "min", "max")
+        "{!s:<19} {!s:<9} {!s:>2} {!s:>3} {!s:>5} {!s:>6} {!s:>4} | {!s:>7} {!s:>7} {!s:>7} | stages (ms): capture [jfa], cascades c(top)..c0, output".format(
+            "config", "texture", "C", "fix", "steps", "scene", "mode", "median", "min", "max"
+        )
     )
     for cid, t in timing.items():
         if cid == "missing_frames":
             continue
         st = t["stages_ms"]
-        casc = [st.get("c%d" % c) for c in range(t["C"] - 1, -1, -1)]
+        casc = [st.get(f"c{c}") for c in range(t["C"] - 1, -1, -1)]
         stages = ""
         if "cap" in st:
             stages = "{:.3f}{} | {} | {:.3f}".format(
@@ -68,8 +69,7 @@ def main():
         if budget is not None:
             mark = " FIT" if t["total_ms"] <= budget else " over"
         print(
-            "%-19s %-9s %2d %3d %5d %6d %4d | %7.3f %7.3f %7.3f | %s%s"
-            % (
+            "{!s:<19} {!s:<9} {:2d} {:3d} {:5d} {:6d} {:4d} | {:7.3f} {:7.3f} {:7.3f} | {!s}{!s}".format(
                 cid,
                 t["size"],
                 t["C"],
@@ -89,8 +89,7 @@ def main():
     if q:
         print()
         print(
-            "%-19s %7s %7s %7s %7s %7s | %s"
-            % (
+            "{!s:<19} {!s:>7} {!s:>7} {!s:>7} {!s:>7} {!s:>7} | {!s}".format(
                 "config",
                 "bias",
                 "nrmse",
@@ -102,7 +101,7 @@ def main():
         )
         for cid, v in q.items():
             if "error" in v:
-                print("%-19s %s" % (cid, v["error"]))
+                print("{!s:<19} {!s}".format(cid, v["error"]))
                 continue
             extra = ""
             if "slope_cascade" in v:
@@ -111,8 +110,7 @@ def main():
                 extra = "shadow {:.4f} / {:.4f}".format(v["wall_shadow_cascade"], v["wall_shadow_ref"])
             leak = v.get("wall_leak")
             print(
-                "%-19s %7.3f %7.3f %7.3f %7.3f %7s | %s"
-                % (
+                "{!s:<19} {:7.3f} {:7.3f} {:7.3f} {:7.3f} {!s:>7} | {!s}".format(
                     cid,
                     v["bias"],
                     v["nrmse"],
