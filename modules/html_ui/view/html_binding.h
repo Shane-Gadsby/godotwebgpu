@@ -142,7 +142,6 @@ private:
 	};
 
 	struct Scope;
-	struct Row;
 	struct ForState;
 	struct IfState;
 	struct InterpState;
