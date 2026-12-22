@@ -47,7 +47,7 @@ CopyEffects::CopyEffects() {
 
 	copy.shader.initialize();
 	copy.shader_version = copy.shader.version_create();
-	copy.shader.version_bind_shader(copy.shader_version, CopyShaderGLES3::MODE_DEFAULT);
+	copy.shader.version_initialize(copy.shader_version, CopyShaderGLES3::MODE_DEFAULT);
 
 	{ // Screen Triangle.
 		glGenBuffers(1, &screen_triangle);

@@ -4986,7 +4986,7 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		}
 		material_storage->shaders.scene_shader.initialize(global_defines);
 		scene_globals.shader_default_version = material_storage->shaders.scene_shader.version_create();
-		material_storage->shaders.scene_shader.version_bind_shader(scene_globals.shader_default_version, SceneShaderGLES3::MODE_COLOR);
+		material_storage->shaders.scene_shader.version_initialize(scene_globals.shader_default_version, SceneShaderGLES3::MODE_COLOR);
 	}
 
 	{
