@@ -10095,6 +10095,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 163. **The GTX 1080 changes speed under a light load** (2026-12-22, tasks 547, 550). It drops from 1657 to about 1200 MHz in some runs and not in others, which moved GPU times by up to 18% and the median frame by about 5%. Differences of that size measured by hand on the media server before 2026-12-22 midday are not proven. The queue holds the clock (`helpers/gpu-steady.py`) and says NOT STEADY when it moved.
 164. **Chrome leaves its systemd scope through the session message bus** (2026-12-22, tasks 547, 550), so its work is counted as somebody else's and killing the scope misses it. Start it with `DBUS_SESSION_BUS_ADDRESS=disabled:`.
 165. **One scene is a noisy number** (2026-12-22, tasks 547, 550). The same build against itself varied by 4% over 12 pairs for one Tuckr scene, and by about 1% over 8 pairs for the geometric mean of nine.
+166. **A refraction offset made of the view-space normal shifts flat water** (2026-12-22, task 566). Flat water's view-space normal is not zero (it is world up seen from the camera), so `suv + nv.xy * k` moves the whole refracted picture and reads past the screen edge. Offset by the difference from the undisturbed normal. Also: `OS.has_environment()` is true for every name in a web export, so test `get_environment(...) != ""` (§4.172).
 
 
 ## 4. Archive: completed work
@@ -14629,6 +14630,36 @@ left unblackened fails all the black icons by 214 levels (and the unit test); a 
 ### 4.171 The development process and the build queue (December 2026) *(board tasks 547, 550, 555)*
 
 the process (board doc `dev-loop-process`) is in force since 2026-12-22. Timing runs go through the build queue `bq` (`/mnt/109313D2109313D2/applications/build-queue`, source `/mnt/109313D2109313D2/projects/build-queue`), on CHI and the media server. `baseline publish` now files binaries under the commit the editor was built from, not HEAD. Traps 163 to 165.
+
+### 4.172 Water: refraction no longer shifts flat water (December 2026) *(board task 566)*
+
+Task 566, WaterSurface3D refraction. `modules/water/water_shaders.cpp` set the refracted UV with `suv + nv.xy * ...`, where
+`nv` is the view space normal. For flat water `nv` is not zero: it is the view space image of world up, (0, 1) with a level
+camera and tilting further as the camera pitches. So the whole refracted picture shifted, and near the bottom of the screen
+it read past the screen edge (a stretched band). Measured on a random-texture seabed, `refraction_strength` 0 against 0.2,
+mean difference per channel: flat water, unfixed shader 0.085 (low camera, pitch -12), 0.021 (high, -50), 0.040 (level);
+fixed 0.00000 in all three. The offset is now `(nv.xy - nv_flat.xy)` with `nv_flat` the view space normal of undisturbed
+water, times a `smoothstep(0, 0.12, distance to the nearest screen edge)` fade, and the result is clamped to
+[0.001, 0.999]. Waves keep their bend (native Vulkan: mean difference 0.052, 0.123, 0.025 for low, high, level).
+The refraction under the surface (seen from below) is a different branch and was not touched.
+
+Test: `webgpu_tests/water_refraction/run.sh` (native Vulkan Forward+ in a window, under xvfb-run, about a minute; CATALOGUE.md
+has it). It fails on the unfixed shader (all three flat cases, run with the main tree's old editor binary), passes on the new
+one. `web.sh <template.zip>` is the same scene in a web export on the real GPU in headed Chrome (the module is in the web
+template: `can_build` needs only `rendering_device`). Web, real RTX card, headed Chrome under Xvfb, template built from this tree:
+6 of 6 pass (flat water mean difference at most 0.00001). With the main tree's older template, flat_high and flat_level fail
+(0.0065 and 0.0227). Open: this scene's waves bend the seabed about ten times less on the web than natively (mean 0.0043
+against 0.052 for the low camera, same sea, same wave_time, `is_simulation_active()` true), so the web floor for the waves
+check is 0.001, not 0.01. Not looked into; it may be a native/web difference in the water shader inputs worth its own task.
+Trap: `OS.has_environment()` is true for every name in a web export (and `get_environment` is empty), so a test that reads
+tuning from the environment must test `get_environment(...) != ""` instead.
+
+No converter_smoke or bake_key run: the water shader is a module ShaderMaterial compiled at run time, not an engine variant
+of the shader bake, so nothing in the SPIR-V to WGSL pipeline or the toolchain file list changed.
+
+Docs: class XML `refraction_strength` and the docs site (`water.rst`, `class_watersurface3d.rst`, one local commit in
+../godotwebgpu-docs, not pushed). The generated class page still wants `./godot-webgpu-site.sh all` once this class XML is
+merged. The wiki has nothing on refraction.
 
 
 ## 5. References: retired docs
