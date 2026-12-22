@@ -89,7 +89,10 @@ the IME pre-edit is drawn at the caret and committed on blur; the candidate posi
 `HtmlView::vk_inset` shortens the visible height by `DisplayServer.virtual_keyboard_get_height()` (web: from
 `visualViewport`) and scrolls the focused field above it. Test seams `_ime_test_set`, `_ime_test_end`, `_vk_test_set`.
 
-Incremental layout: a change under a box with a fixed pixel width and height is confined to that box. Otherwise the
+Incremental layout: a change under a box with a fixed pixel width and height is confined to that box, and so is one under an
+absolutely positioned box that nothing in the flow reads (`positioned_stands_alone()`; one with `left: auto` and a width from
+its content, as a count in a slot's corner, is laid out again from the static position `layout_one_positioned()` recorded in
+`Box::abspos_static`). Otherwise the
 changed element's parent has its boxes rebuilt and the page is laid out from the initial containing block, with a per-box
 cache (`Box` fields in `layout_tree.h`): a box asked for the same result as last time (same available space, containing
 block, forced size and style) is translated instead of laid out. Flex and grid lay out all their items as in a full pass;
