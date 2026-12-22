@@ -17,7 +17,7 @@ env:
   GDB_VSCODE_REPO: Shane-Gadsby/godot-gdb-vscode
   # The Rider the plugin is built against (its riderPath). Keep it on the platform
   # the plugin targets (sinceBuild in godot-gdb-rider's build.gradle.kts).
-  RIDER_VERSION: 2026.2.3.1
+  RIDER_VERSION: 2026.3.1
   # Same pin as build-linux.sh.
   VSCE_VERSION: 3.9.2
 

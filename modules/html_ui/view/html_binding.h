@@ -122,7 +122,7 @@ private:
 	LocalVector<Leaving> leavings;
 	bool lists_wait_for_layout = false;
 	void _note_places(HtmlView &p_view, const LocalVector<Row *> &p_rows, const String &p_how);
-	bool _leave(HtmlView &p_view, Row *p_row, double p_duration);
+	bool _start_leaving(HtmlView &p_view, Row *p_row, double p_duration);
 	void _write_text(HtmlView &p_view, NodeId p_text, const String &p_value, bool p_first);
 
 	enum Kind : uint8_t {

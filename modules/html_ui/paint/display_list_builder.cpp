@@ -2449,7 +2449,7 @@ class Builder {
 		// Only where the picture is moved by a translation: under a scale or a rotation the group's picture is read back at fractions of a
 		// device pixel in the layer's own space, and the shortcut resamples the texture across the shifts, measurably further from Chrome.
 		const Transform2D t = layer_transform * p_xf;
-		if (mode == 0 || p_style.filter.is_empty() || !Math::is_equal_approx(t.columns[0].x, 1.0f, 0.0001f) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, 1.0f, 0.0001f)) {
+		if (mode == 0 || p_style.filter.is_empty() || !Math::is_equal_approx(t.columns[0].x, (real_t)1.0, (real_t)0.0001) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, (real_t)1.0, (real_t)0.0001)) {
 			return false;
 		}
 		const bool text_box = p_box.type == BOX_BLOCK_CONTAINER;
@@ -6290,7 +6290,7 @@ class Builder {
 			// (plan_img_shadows(), task 548). That plan holds only under a pure translation, so the new matrix must be one as well; any other
 			// filter in a layer is not in this chunk (an op with a filter, mask, viewport or material is refused above).
 			const Transform2D t = ch->env.layer_transform * xf2d;
-			if (!silhouettes || !Math::is_equal_approx(t.columns[0].x, 1.0f, 0.0001f) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, 1.0f, 0.0001f)) {
+			if (!silhouettes || !Math::is_equal_approx(t.columns[0].x, (real_t)1.0, (real_t)0.0001) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, (real_t)1.0, (real_t)0.0001)) {
 				return false;
 			}
 		}

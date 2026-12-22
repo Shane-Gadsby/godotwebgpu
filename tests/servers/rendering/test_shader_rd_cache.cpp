@@ -32,6 +32,9 @@
 
 TEST_FORCE_LINK(test_shader_rd_cache)
 
+// ShaderRD exists only with a RenderingDevice driver (Vulkan, D3D12, Metal or WebGPU): a WebGL 2 only web template has none.
+#ifdef RD_ENABLED
+
 #include "core/io/dir_access.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
 #include "tests/test_utils.h"
@@ -129,3 +132,5 @@ TEST_CASE("[Servers][ShaderRD] Stale cache groups are swept for every shader in 
 }
 
 } // namespace TestShaderRDCache
+
+#endif // RD_ENABLED
