@@ -4,7 +4,7 @@
 		Project &gt; Tools &gt; Preview Theme Variant: shows the editor's running scenes in another theme variant or font scale without changing the project. Editor only, internal.
 	</brief_description>
 	<description>
-		The menu of [b]Project > Tools > Preview Theme Variant[/b]. It lists the theme variants the project offers and a few root font sizes. The choice changes [member ThemeDB.theme_variant] and [member ThemeDB.root_font_scale] of the editor only, so that the 2D canvas, the Controls of the edited scene, and [HtmlView] pages can be checked without running the project. Nothing is written into a scene or a theme, and a project run from the editor starts from the project settings. The choice is remembered for the project. It is used internally by the editor.
+		The menu of [b]Project &gt; Tools &gt; Preview Theme Variant[/b]. It lists the theme variants the project offers and a few root font sizes. The choice changes [member ThemeDB.theme_variant] and [member ThemeDB.root_font_scale] of the editor only, so that the 2D canvas, the Controls of the edited scene, and [HtmlView] pages can be checked without running the project. Nothing is written into a scene or a theme, and a project run from the editor starts from the project settings. The choice is remembered for the project. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>

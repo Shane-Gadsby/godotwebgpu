@@ -828,18 +828,6 @@
 		</signal>
 	</signals>
 	<constants>
-		<constant name="GI_MODE_NONE" value="0" enum="GIMode">
-			The item is not part of the 2D global illumination capture: it gives no light and blocks none.
-		</constant>
-		<constant name="GI_MODE_EMITTER" value="1" enum="GIMode">
-			The item sends out light (its [code]EMISSION[/code], and its color when [member gi_emit_color] is on) and does not block any, like a glowing medium.
-		</constant>
-		<constant name="GI_MODE_OCCLUDER" value="2" enum="GIMode">
-			The item blocks light by its alpha and sends back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), so a wall tints the light that bounces off it.
-		</constant>
-		<constant name="GI_MODE_BOTH" value="3" enum="GIMode">
-			The item blocks light and sends out its own: a glowing surface such as a lamp's shade or a screen.
-		</constant>
 		<constant name="NOTIFICATION_TRANSFORM_CHANGED" value="2000">
 			Notification received when this node's global transform changes, if [method is_transform_notification_enabled] is [code]true[/code]. See also [method set_notify_transform] and [method get_transform].
 			[b]Note:[/b] Many canvas items such as [Camera2D] or [CollisionObject2D] automatically enable this in order to function correctly.
@@ -907,6 +895,18 @@
 		</constant>
 		<constant name="TEXTURE_REPEAT_MAX" value="4" enum="TextureRepeat">
 			Represents the size of the [enum TextureRepeat] enum.
+		</constant>
+		<constant name="GI_MODE_NONE" value="0" enum="GIMode">
+			The item is not part of the 2D global illumination capture: it gives no light and blocks none.
+		</constant>
+		<constant name="GI_MODE_EMITTER" value="1" enum="GIMode">
+			The item sends out light (its [code]EMISSION[/code], and its color when [member gi_emit_color] is on) and does not block any, like a glowing medium.
+		</constant>
+		<constant name="GI_MODE_OCCLUDER" value="2" enum="GIMode">
+			The item blocks light by its alpha and sends back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), so a wall tints the light that bounces off it.
+		</constant>
+		<constant name="GI_MODE_BOTH" value="3" enum="GIMode">
+			The item blocks light and sends out its own: a glowing surface such as a lamp's shade or a screen.
 		</constant>
 		<constant name="CLIP_CHILDREN_DISABLED" value="0" enum="ClipChildrenMode">
 			Children are drawn over this node and are not clipped.

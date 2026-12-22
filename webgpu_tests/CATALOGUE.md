@@ -52,6 +52,11 @@ tests/editor_drop/run.sh
 # known differences (MUTATE=1 proves it fails; record.sh re-records through the Rider plugin's test sandbox, TASKS.md trap 141):
 webgpu_tests/gdscript_rider_format/run.sh
 
+# `godot --doctool` over the tree's class XML (doc/classes, modules/*/doc_classes, platform/*/doc_classes) in a scratch copy must
+# change nothing: no lost default="...", no overrides= text, doctool's member order and escaping (board task 596; the fix for a
+# lost default is ADD_PROPERTY_DEFAULT). Prints each differing file; MUTATE=1 proves it fails; ~5 s with the editor built:
+webgpu_tests/doc_xml/run.sh
+
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64

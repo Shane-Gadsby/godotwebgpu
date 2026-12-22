@@ -374,6 +374,7 @@ void Walk2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("cancel"), &Walk2D::cancel);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed"), "set_speed", "get_speed");
+	ADD_PROPERTY_DEFAULT("speed", 100.0); // An abstract class has no instance to read it from.
 
 	ADD_SIGNAL(MethodInfo("direction_changed", PropertyInfo(Variant::VECTOR2, "direction")));
 	ADD_SIGNAL(MethodInfo("finished", PropertyInfo(Variant::BOOL, "arrived")));

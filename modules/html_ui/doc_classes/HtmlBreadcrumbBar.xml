@@ -4,7 +4,7 @@
 		The bar under an [code].html[/code] or [code].css[/code] text that shows where the caret is, as a trail of elements or rules.
 	</brief_description>
 	<description>
-		Draws one clickable crumb for each element or rule that contains the caret, for example [code]html > body > div.card > p[/code]. It is created and filled by [HtmlBreadcrumbs] and is used internally by the editor.
+		Draws one clickable crumb for each element or rule that contains the caret, for example [code]html &gt; body &gt; div.card &gt; p[/code]. It is created and filled by [HtmlBreadcrumbs] and is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
