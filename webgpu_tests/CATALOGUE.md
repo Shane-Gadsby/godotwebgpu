@@ -348,3 +348,7 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 
 # lighting_2d_gi also covers a TileMapLayer's gi_mode (consume_wall_tiles, mutant c_tiles). Timing: run_bench_web.mjs with bench_web_job.json
 # (queue job, Chrome) and run_bench_phone.mjs (Razr 60) time the GI passes in the engine (task 545 phase 10).
+
+# Agent guides (docs/agents/, tasks 594 and 595): check_rendering_guides.sh and check_engine_guides.sh run every runnable example
+# headless and check every API name and default against the engine, in seconds (GUIDES=<dir> or --self-test prove they can fail).
+# doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.

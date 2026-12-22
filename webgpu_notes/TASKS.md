@@ -15150,6 +15150,21 @@ so no manual or wiki page needed an update.
 
 The check is `webgpu_tests/doc_xml/run.sh`; trap 179.
 
+### 4.186 Agent guides for the fork's engine additions, and the guide index (December 2026) *(board task 595, with 594)*
+
+Board task 595. Five guides for AI coding agents under `docs/agents/`, written like `modules/html_ui/docs/HTML-UI-Agent-Guide.md` (rules, a complete example, API, what does not work, costs, traps):
+`Box3D-Agent-Guide.md`, `Braced-GDScript-Agent-Guide.md`, `MetaHuman-Agent-Guide.md`, `Engine-Additions-Agent-Guide.md` (CanvasItemMotion, Walk2D, FloatingText, SceneTransition, Spotlight, PlayerSettings, audio one-shots, DropZone2D, Node2D size, pointer input and focus, spatial audio and acoustics, SectionStreamer, NamedColorSource, sun and moon) and `Editor-Changes-Agent-Guide.md`.
+
+`docs/agents/tests/check_engine_guides.sh [editor]` (15 s, headless) extracts each guide's code blocks and lists: a fence `gdscript res://run/x.gd` (or `gdb res://run/x.gdb`) is run with `-s` and must exit 0 with no SCRIPT ERROR (Box3D scripts must also print `Box3D Physics ... initialized`); a fence `gdscript check` or `gdb check` must load and `reload()`; `<!-- check:api -->` lines (`Class` `member` ...) are looked up in ClassDB (methods, virtuals, properties, signals, constants); `<!-- check:settings -->` lines (`setting` = `default`) are compared with `ProjectSettings`; `<!-- check:source -->` lines (`path` `text` ...) are grepped in the repo. `--self-test` (about 1.6 minutes) breaks a copy of every guide three ways (a misspelt member, a wrong default, a misspelt call in a code block) and requires each to be rejected. Add a guide by adding its file name to `default_guides` in the script.
+
+Findings while writing them (measured with the editor build 661bade8a):
+- `ClassDB.instantiate("SceneTransition")` errors ("cannot be instantiated"): `SceneTransition`, `Spotlight`, `FloatingText`, `Walk2D` and `CanvasItemMotion` are handles or static helpers, so the wiki's "the engine's one is still `ClassDB.instantiate(...)`" holds only for the instantiable classes (`PlayerSettings` via `Engine.get_singleton`, `DropZone2D`, `SectionStreamer`, `NamedColorSource`, `AtmosphereTimeOfDay`, `AtmospherePreset`, `AcousticSurface3D`, `AudioOneShotSettings`). A project that declares its own `FloatingText` or `Spotlight` has no way left to `pop()` or `start()` the engine's.
+- Box3D triangle meshes on a moving body are not "collides with nothing": a ball rested on an `AnimatableBody3D` trimesh; a dynamic trimesh box dropped from 3 m onto a box floor rested on it, while the same body starting 0.5 m above the floor fell for ever. Unreliable, still to be avoided.
+- `-s res://x.gdb` runs a braced script directly.
+- Default formatter preset is `rider`: a braced file formatted with no `.editorconfig` comes out tab-indented.
+
+Lead at merge: both workers wrote `docs/agents/tests/check_guides.gd` and `extract.py`; the engine ones are now `check_engine_guides.gd` and `extract_engine.py`, and the rendering extractor reads only its own four guides (it had started running the engine guides' examples). Fixed the docs the worker flagged: the five class pages, the wiki and the migration page now say how a hidden engine class is reached (`ClassDB.class_call_static` for static-only classes, the returned objects for `SceneTransition` and `Walk2D`); the wiki's Box3D moving-trimesh line says unreliable, not "collides with nothing". Index `docs/agents/README.md`, a row in the root CLAUDE.md table, CODEOWNERS `/docs/agents/`.
+
 
 ## 5. References: retired docs
 

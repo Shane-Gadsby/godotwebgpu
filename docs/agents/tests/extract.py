@@ -7,6 +7,7 @@ Writes: <project>/blocks/<guide>_<n>.gd     every ```gdscript check block, to be
         <project>/defaults.txt              target<TAB>property<TAB>value<TAB>guide, from ```defaults blocks
 Export options are checked here, against the engine source, because the editor script cannot ask a preset for them.
 """
+
 import os
 import re
 import sys
@@ -16,25 +17,38 @@ os.makedirs(project + "/blocks", exist_ok=True)
 names, defaults, errors = [], [], []
 
 # Plain Variant types and singletons that are not in ClassDB as instantiable classes.
-VARIANT_TYPES = set("""Vector2 Vector2i Vector3 Vector3i Vector4 Color Rect2 AABB Basis Transform2D Transform3D Quaternion
+VARIANT_TYPES = set(
+    """Vector2 Vector2i Vector3 Vector3i Vector4 Color Rect2 AABB Basis Transform2D Transform3D Quaternion
 Plane NodePath StringName String Array Dictionary Callable Signal Object PackedVector2Array PackedVector3Array PackedFloat32Array
-PackedInt32Array PackedByteArray PackedStringArray PackedColorArray Image""".split())
+PackedInt32Array PackedByteArray PackedStringArray PackedColorArray Image""".split()
+)
 FILE_EXTENSIONS = set("xml md gd rst cpp h mjs sh py js html json pck txt zip tscn tres css".split())
 EXPORT_ONLY = {"rendering/occlusion_culling"}
 SETTING_ROOTS = ("rendering/", "audio/", "physics/", "display/", "application/", "gui/", "debug/")
-EXPORT_ROOTS = ("variant/", "html/", "shader_baker/", "threads/", "vram_texture_compression/", "progressive_web_app/",
-                "loading_screen/", "custom_template/")
+EXPORT_ROOTS = (
+    "variant/",
+    "html/",
+    "shader_baker/",
+    "threads/",
+    "vram_texture_compression/",
+    "progressive_web_app/",
+    "loading_screen/",
+    "custom_template/",
+)
 
 export_source = ""
 for sub in ("platform/web/export", "editor/export", "editor/shader"):
     d = os.path.join(root, sub)
     if os.path.isdir(d):
-        for f in os.listdir(d):
-            if f.endswith((".cpp", ".h")):
-                export_source += open(os.path.join(d, f), errors="ignore").read()
+        for src in os.listdir(d):
+            if src.endswith((".cpp", ".h")):
+                export_source += open(os.path.join(d, src), errors="ignore").read()
+
+# The rendering and web guides; check_engine_guides.sh checks the others.
+OWN_GUIDES = {"Web-Export", "2D-Lighting", "Water-Terrain-Weather", "Rendering-Differences"}
 
 for fname in sorted(os.listdir(guides_dir)):
-    if not fname.endswith("-Agent-Guide.md"):
+    if not fname.endswith("-Agent-Guide.md") or fname[: -len("-Agent-Guide.md")] not in OWN_GUIDES:
         continue
     text = open(os.path.join(guides_dir, fname)).read()
     guide = fname[: -len("-Agent-Guide.md")]
@@ -56,7 +70,9 @@ for fname in sorted(os.listdir(guides_dir)):
                 if not found:
                     errors.append(f"{guide}: export option {key} has no simple default in the export plugin source")
                 elif found.group(1) != value.strip():
-                    errors.append(f"{guide}: export option {key} defaults to {found.group(1)}, the guide says {value.strip()}")
+                    errors.append(
+                        f"{guide}: export option {key} defaults to {found.group(1)}, the guide says {value.strip()}"
+                    )
         elif lang == "defaults":
             for line in body.splitlines():
                 line = line.split("#")[0].strip()

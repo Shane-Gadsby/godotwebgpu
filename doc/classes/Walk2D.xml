@@ -13,7 +13,7 @@
 		await walk.finished
 		[/codeblock]
 
-		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]Walk2D[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]Walk2D[/code] hides this class in scripts, with a warning when the project loads. The object [method Node2D.walk_to] returns works as before; only the name is hidden. A script cannot create this class itself.
 	</description>
 	<tutorials>
 		<link title="Walking to a place">$DOCS_URL/tutorials/navigation/navigation_walk_to.html</link>

@@ -37,6 +37,7 @@ done until the docs that describe it say so. Update them as part of the same pie
 | `drivers/webgpu/`, the shader pipeline, a shader that fails to convert | `drivers/webgpu/CLAUDE.md` |
 | `servers/rendering/`, any renderer shader | `servers/rendering/CLAUDE.md` |
 | `platform/web/`, web audio, engine JS | `platform/web/CLAUDE.md` |
+| game code that uses a fork-only feature (web export, 2D lighting, water, Box3D, `.gdb`, MetaHuman, engine additions) | `docs/agents/README.md`, then the guide it names |
 | `modules/html_ui/`, or any UI made with `HtmlView` | `modules/html_ui/CLAUDE.md`, and first `modules/html_ui/docs/HTML-UI-Agent-Guide.md` |
 | `modules/gdscript/`, `.gdb` files | `modules/gdscript/CLAUDE.md` |
 | `modules/box3d_physics/` | `modules/box3d_physics/CLAUDE.md` |

@@ -12,7 +12,7 @@
 		[/codeblock]
 		The words stay over their place in the world while the camera moves. Those at the same place at the same time are put one above another. All of them are drawn by one node above the game's UI, so many at a time are cheap.
 
-		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]FloatingText[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]FloatingText[/code] hides this class in scripts, with a warning when the project loads. Its static methods stay reachable through [method ClassDB.class_call_static], for example [code]ClassDB.class_call_static("FloatingText", "clear")[/code]. The class cannot be instantiated.
 	</description>
 	<tutorials>
 		<link title="Floating text">$DOCS_URL/tutorials/animation/floating_text.html</link>

@@ -11,7 +11,7 @@
 		[/codeblock]
 		A motion stands still while its node can't process, for example while the game is paused.
 
-		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]CanvasItemMotion[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]CanvasItemMotion[/code] hides this class in scripts, with a warning when the project loads. Its static methods stay reachable through [method ClassDB.class_call_static], for example [code]ClassDB.class_call_static("CanvasItemMotion", "get_effect_names")[/code]. The class cannot be instantiated.
 	</description>
 	<tutorials>
 		<link title="Moving things and effects">$DOCS_URL/tutorials/animation/moving_and_effects.html</link>

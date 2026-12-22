@@ -584,3 +584,5 @@
 # Braced GDScript (.gdb, this fork's own addition)
 
 /docs/braced_gdscript/                        @Shane-Gadsby
+/docs/agents/                                 @Shane-Gadsby
+/docs/agents/tests/                           @Shane-Gadsby @godotengine/tests @godotengine/buildsystem
