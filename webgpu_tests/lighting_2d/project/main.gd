@@ -64,6 +64,13 @@ var runs := [
 	["beam_env_off", "scene_beam", DEFAULT, { "intensity": 0.5, "env": {}, "wall": true }],
 	["beam_noenv", "scene_beam", DEFAULT, { "intensity": 0.5, "wall": true }],
 	["beam_dust", "scene_beam", DEFAULT, { "intensity": 0.5, "env": BEAMS_DUST }],
+	# Emission (phase 5, board task 542): EMISSION in canvas shaders and CanvasTexture.emission_texture / emission_energy. Eight swatches
+	# (scene_emission()); a run with emission and the same scene without it. "dark": no ambient and no light, so a pixel of a swatch is its
+	# emission; "lit": ambient and a light, which must not change the emission.
+	["emission_dark_off", "scene_emission", DEFAULT, { "emission": false, "dark": true }],
+	["emission_dark", "scene_emission", DEFAULT, { "emission": true, "dark": true }],
+	["emission_lit_off", "scene_emission", DEFAULT, { "emission": false, "dark": false }],
+	["emission_lit", "scene_emission", DEFAULT, { "emission": true, "dark": false }],
 	# Contact-hardening shadows (phase 3, board task 541). The contact_* runs are the geometry fixture: one light, a thin wall, a
 	# flat white light, black shadow, no ambient, so a pixel's value is the lit fraction. [filter, source size, softness max]
 	["contact_r4", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_CONTACT, 4.0, 64.0]],
@@ -463,6 +470,62 @@ func scene_beam(arg: Dictionary) -> void:
 		light.shadow_filter = Light2D.SHADOW_FILTER_PCF5
 	if arg.has("env"):
 		add_environment(arg["env"])
+
+
+# ---------------------------------------------------------------- emission
+
+# k is 1 in the runs with emission and 0 in the ones without, so both runs draw the same shaders.
+const EMISSION_FIXED := "shader_type canvas_item;\nuniform float k = 1.0;\nvoid fragment() { EMISSION = vec3(0.0, 0.6, 0.0) * k; }\n"
+const EMISSION_MIX := "shader_type canvas_item;\nuniform float k = 1.0;\nvoid fragment() { EMISSION = EMISSION * 0.5 + vec3(0.0, 0.0, 0.2) * k; }\n"
+const EMISSION_TEX := "shader_type canvas_item;\nuniform float k = 1.0;\nvoid fragment() { EMISSION = texture(EMISSION_TEXTURE, UV).rgb * vec3(0.0, 1.0, 1.0) * k; }\n"
+
+
+func solid_texture(color: Color, half_left_only := false) -> ImageTexture:
+	var image := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	if half_left_only:
+		image.fill_rect(Rect2i(16, 0, 16, 32), Color(0, 0, 0, 1))
+	return ImageTexture.create_from_image(image)
+
+
+# Eight 64 x 64 swatches at x = 20 + 76 i, y = 100 (nearest filtering, so a swatch is flat). The diffuse is gray 0.4.
+#   0 control          1 map (0.6, 0.3, 0.1), the left half only      2 the same map at emission_energy 0.5     3 shader: EMISSION = (0, 0.6, 0)
+#   4 map (0.8, 0.4, 0) and a shader EMISSION = EMISSION * 0.5 + (0, 0, 0.2)   5 map (0.6, 0.6, 0.6) under diffuse alpha 0.5
+#   6 map (0.5, 0.5, 0.5) and a shader reading EMISSION_TEXTURE (EMISSION = texture * (0, 1, 1))    7 control, drawn after the rest
+# "emission": false leaves the maps off and the shaders' k at 0. "dark": no CanvasModulate color and no light.
+func scene_emission(arg: Dictionary) -> void:
+	var on: bool = arg["emission"]
+	if arg["dark"]:
+		ambient(Color(0, 0, 0))
+	else:
+		ambient(Color(0.3, 0.3, 0.3))
+		point_light(Vector2(320, 260), Color(1, 1, 1), 0.6, 4.0, 128)
+	var maps := [null, [Color(0.6, 0.3, 0.1), true, 1.0], [Color(0.6, 0.3, 0.1), false, 0.5], null, [Color(0.8, 0.4, 0.0), false, 1.0],
+			[Color(0.6, 0.6, 0.6), false, 1.0], [Color(0.5, 0.5, 0.5), false, 1.0], null]
+	var shaders := [null, null, null, EMISSION_FIXED, EMISSION_MIX, null, EMISSION_TEX, null]
+	for i in 8:
+		var sprite := Sprite2D.new()
+		sprite.centered = false
+		sprite.scale = Vector2(2, 2)
+		sprite.position = Vector2(20 + 76 * i, 100)
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		var diffuse := solid_texture(Color(0.4, 0.4, 0.4, 0.5 if i == 5 else 1.0))
+		if maps[i] != null and on:
+			var canvas_texture := CanvasTexture.new()
+			canvas_texture.diffuse_texture = diffuse
+			canvas_texture.emission_texture = solid_texture(maps[i][0], maps[i][1])
+			canvas_texture.emission_energy = maps[i][2]
+			sprite.texture = canvas_texture
+		else:
+			sprite.texture = diffuse
+		if shaders[i] != null:
+			var shader := Shader.new()
+			shader.code = shaders[i]
+			var material := ShaderMaterial.new()
+			material.shader = shader
+			material.set_shader_parameter("k", 1.0 if on else 0.0)
+			sprite.material = material
+		root.add_child(sprite)
 
 
 # ---------------------------------------------------------------- contact-hardening shadows

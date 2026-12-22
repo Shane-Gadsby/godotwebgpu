@@ -2305,7 +2305,7 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 	}
 
 	// preallocate slots for uniform set 3
-	state.batch_texture_uniforms.resize(4);
+	state.batch_texture_uniforms.resize(5);
 
 	{ //shader variants
 
@@ -2363,6 +2363,8 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 		actions.renames["NORMAL_TEXTURE"] = "normal_texture";
 		actions.renames["SPECULAR_SHININESS_TEXTURE"] = "specular_texture";
 		actions.renames["SPECULAR_SHININESS"] = "specular_shininess";
+		actions.renames["EMISSION"] = "emission";
+		actions.renames["EMISSION_TEXTURE"] = "emission_texture";
 		actions.renames["SCREEN_UV"] = "screen_uv";
 		actions.renames["REGION_RECT"] = "region_rect";
 		actions.renames["SCREEN_PIXEL_SIZE"] = "canvas_data.screen_pixel_size";
@@ -2405,6 +2407,7 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 		actions.custom_samplers["TEXTURE"] = "texture_sampler";
 		actions.custom_samplers["NORMAL_TEXTURE"] = "texture_sampler";
 		actions.custom_samplers["SPECULAR_SHININESS_TEXTURE"] = "texture_sampler";
+		actions.custom_samplers["EMISSION_TEXTURE"] = "texture_sampler";
 		actions.base_texture_binding_index = 1;
 		actions.texture_layout_set = MATERIAL_UNIFORM_SET;
 		actions.base_uniform_string = "material.";
@@ -2625,6 +2628,7 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 	default_texture_info.diffuse = info.diffuse;
 	default_texture_info.normal = info.normal;
 	default_texture_info.specular = info.specular;
+	default_texture_info.emission = info.emission;
 	default_texture_info.sampler = info.sampler;
 
 	state.shadow_texture_size = GLOBAL_GET("rendering/2d/shadow_atlas/size");
@@ -3645,6 +3649,7 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 			uniform_ptrw[1] = RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_batch->tex_info->normal);
 			uniform_ptrw[2] = RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_batch->tex_info->specular);
 			uniform_ptrw[3] = RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, p_batch->tex_info->sampler);
+			uniform_ptrw[4] = RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_batch->tex_info->emission);
 
 			RID rid = RD::get_singleton()->uniform_set_create(state.batch_texture_uniforms, shader.default_version_rd_shader, BATCH_UNIFORM_SET);
 			ERR_FAIL_COND_MSG(rid.is_null(), "Failed to create uniform set for batch.");
@@ -3961,6 +3966,8 @@ void RendererCanvasRenderRD::_prepare_batch_texture_info(RID p_texture, TextureS
 	p_info->diffuse = info.diffuse;
 	p_info->normal = info.normal;
 	p_info->specular = info.specular;
+	p_info->emission = info.emission;
+	p_info->emission_energy = info.emission_energy;
 	p_info->sampler = info.sampler;
 
 	// cache values to be copied to instance data
@@ -3970,6 +3977,10 @@ void RendererCanvasRenderRD::_prepare_batch_texture_info(RID p_texture, TextureS
 
 	if (info.use_normal) {
 		p_info->flags |= BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED;
+	}
+
+	if (info.use_emission) {
+		p_info->flags |= BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
 	}
 
 	uint8_t a = uint8_t(CLAMP(info.specular_color.a * 255.0, 0.0, 255.0));

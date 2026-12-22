@@ -5718,7 +5718,14 @@ void TileSetAtlasSource::_update_padded_texture() {
 			padded_texture->set_specular_texture(_create_padded_image_texture(src));
 		}
 
+		// Emission
+		src = src_canvas_texture->get_emission_texture();
+		if (src.is_valid()) {
+			padded_texture->set_emission_texture(_create_padded_image_texture(src));
+		}
+
 		// Other properties.
+		padded_texture->set_emission_energy(src_canvas_texture->get_emission_energy());
 		padded_texture->set_specular_color(src_canvas_texture->get_specular_color());
 		padded_texture->set_specular_shininess(src_canvas_texture->get_specular_shininess());
 		padded_texture->set_texture_filter(src_canvas_texture->get_texture_filter());

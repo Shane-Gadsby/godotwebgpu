@@ -84,6 +84,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 
 		BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED = (1 << 9),
 		BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED = (1 << 10),
+		BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED = (1 << 11), // CanvasTexture.emission_texture (board task 542).
 	};
 
 	enum {
@@ -386,7 +387,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		ShaderSpecialization shader_specialization;
 		uint32_t specular_shininess;
 		uint32_t batch_flags;
-		uint32_t pad0;
+		float emission_energy; // CanvasTexture.emission_energy; only read with BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED.
 
 		float msdf[2];
 		float color_texture_pixel_size[2];
@@ -472,9 +473,11 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		RID diffuse;
 		RID normal;
 		RID specular;
+		RID emission;
 		RID sampler;
 		Vector2 texpixel_size;
 		uint32_t specular_shininess = 0;
+		float emission_energy = 1.0;
 		uint32_t flags = 0;
 	};
 
@@ -562,7 +565,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 			PushConstant pc;
 			pc.specular_shininess = tex_info->specular_shininess;
 			pc.batch_flags = tex_info->flags | flags;
-			pc.pad0 = 0;
+			pc.emission_energy = tex_info->emission_energy;
 
 			pc.msdf[0] = msdf_pix_range;
 			pc.msdf[1] = msdf_outline;

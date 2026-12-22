@@ -50,12 +50,13 @@ struct InstanceData {
 
 #define BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED (1 << 9)
 #define BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED (1 << 10)
+#define BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED (1 << 11)
 
 layout(push_constant, std430) uniform Params {
 	uint sc_packed_0;
 	uint specular_shininess;
 	uint batch_flags;
-	uint pad0;
+	float emission_energy;
 
 	vec2 msdf;
 	vec2 color_texture_pixel_size;
@@ -216,3 +217,4 @@ layout(set = 3, binding = 1) uniform texture2D color_texture;
 layout(set = 3, binding = 2) uniform texture2D normal_texture;
 layout(set = 3, binding = 3) uniform texture2D specular_texture;
 layout(set = 3, binding = 4) uniform sampler texture_sampler;
+layout(set = 3, binding = 5) uniform texture2D emission_texture;

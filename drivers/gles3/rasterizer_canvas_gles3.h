@@ -70,6 +70,7 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 
 		BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED = (1 << 9),
 		BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED = (1 << 10),
+		BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED = (1 << 11), // CanvasTexture.emission_texture (board task 542).
 	};
 
 	enum {
@@ -276,6 +277,7 @@ public:
 
 		uint32_t flags = 0;
 		uint32_t specular_shininess = 0.0;
+		float emission_energy = 1.0;
 
 		bool lights_disabled = false;
 	};

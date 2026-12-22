@@ -433,6 +433,9 @@ void TextureStorage::canvas_texture_set_channel(RID p_canvas_texture, RSE::Canva
 		case RSE::CANVAS_TEXTURE_CHANNEL_SPECULAR: {
 			ct->specular = p_texture;
 		} break;
+		case RSE::CANVAS_TEXTURE_CHANNEL_EMISSION: {
+			ct->emission_map = p_texture;
+		} break;
 	}
 }
 
@@ -444,6 +447,13 @@ void TextureStorage::canvas_texture_set_shading_parameters(RID p_canvas_texture,
 	ct->specular_color.g = p_specular_color.g;
 	ct->specular_color.b = p_specular_color.b;
 	ct->specular_color.a = p_shininess;
+}
+
+void TextureStorage::canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy) {
+	CanvasTexture *ct = canvas_texture_owner.get_or_null(p_canvas_texture);
+	ERR_FAIL_NULL(ct);
+
+	ct->emission_energy = p_energy;
 }
 
 void TextureStorage::canvas_texture_set_texture_filter(RID p_canvas_texture, RSE::CanvasItemTextureFilter p_filter) {

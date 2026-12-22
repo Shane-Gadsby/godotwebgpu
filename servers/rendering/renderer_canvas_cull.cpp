@@ -2526,6 +2526,10 @@ void RendererCanvasCull::canvas_texture_set_shading_parameters(RID p_canvas_text
 	RSG::texture_storage->canvas_texture_set_shading_parameters(p_canvas_texture, p_base_color, p_shininess);
 }
 
+void RendererCanvasCull::canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy) {
+	RSG::texture_storage->canvas_texture_set_emission_energy(p_canvas_texture, p_energy);
+}
+
 void RendererCanvasCull::canvas_texture_set_texture_filter(RID p_canvas_texture, RSE::CanvasItemTextureFilter p_filter) {
 	RSG::texture_storage->canvas_texture_set_texture_filter(p_canvas_texture, p_filter);
 }

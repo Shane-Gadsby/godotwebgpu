@@ -2430,6 +2430,35 @@ real_t CanvasTexture::get_specular_shininess() const {
 	return shininess;
 }
 
+void CanvasTexture::set_emission_texture(const Ref<Texture2D> &p_emission) {
+	ERR_FAIL_COND_MSG(Object::cast_to<CanvasTexture>(p_emission.ptr()) != nullptr, "Can't self-assign a CanvasTexture");
+	if (emission_texture == p_emission) {
+		return;
+	}
+	emission_texture = p_emission;
+	RID tex_rid = emission_texture.is_valid() ? emission_texture->get_rid() : RID();
+	RS::get_singleton()->canvas_texture_set_channel(canvas_texture, RSE::CANVAS_TEXTURE_CHANNEL_EMISSION, tex_rid);
+	emit_changed();
+}
+
+Ref<Texture2D> CanvasTexture::get_emission_texture() const {
+	return emission_texture;
+}
+
+void CanvasTexture::set_emission_energy(real_t p_energy) {
+	p_energy = MAX(p_energy, 0.0);
+	if (emission_energy == p_energy) {
+		return;
+	}
+	emission_energy = p_energy;
+	RS::get_singleton()->canvas_texture_set_emission_energy(canvas_texture, emission_energy);
+	emit_changed();
+}
+
+real_t CanvasTexture::get_emission_energy() const {
+	return emission_energy;
+}
+
 void CanvasTexture::set_texture_filter(CanvasItem::TextureFilter p_filter) {
 	if (texture_filter == p_filter) {
 		return;
@@ -2513,6 +2542,12 @@ void CanvasTexture::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_specular_shininess", "shininess"), &CanvasTexture::set_specular_shininess);
 	ClassDB::bind_method(D_METHOD("get_specular_shininess"), &CanvasTexture::get_specular_shininess);
 
+	ClassDB::bind_method(D_METHOD("set_emission_texture", "texture"), &CanvasTexture::set_emission_texture);
+	ClassDB::bind_method(D_METHOD("get_emission_texture"), &CanvasTexture::get_emission_texture);
+
+	ClassDB::bind_method(D_METHOD("set_emission_energy", "energy"), &CanvasTexture::set_emission_energy);
+	ClassDB::bind_method(D_METHOD("get_emission_energy"), &CanvasTexture::get_emission_energy);
+
 	ClassDB::bind_method(D_METHOD("set_texture_filter", "filter"), &CanvasTexture::set_texture_filter);
 	ClassDB::bind_method(D_METHOD("get_texture_filter"), &CanvasTexture::get_texture_filter);
 
@@ -2527,6 +2562,9 @@ void CanvasTexture::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "specular_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_specular_texture", "get_specular_texture");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "specular_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_specular_color", "get_specular_color");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "specular_shininess", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_specular_shininess", "get_specular_shininess");
+	ADD_GROUP("Emission", "emission_");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "emission_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_emission_texture", "get_emission_texture");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "emission_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_emission_energy", "get_emission_energy");
 	ADD_GROUP("Texture", "texture_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "texture_filter", PROPERTY_HINT_ENUM, "Inherit,Nearest,Linear,Nearest Mipmap,Linear Mipmap,Nearest Mipmap Anisotropic,Linear Mipmap Anisotropic"), "set_texture_filter", "get_texture_filter");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "texture_repeat", PROPERTY_HINT_ENUM, "Inherit,Disabled,Enabled,Mirror"), "set_texture_repeat", "get_texture_repeat");

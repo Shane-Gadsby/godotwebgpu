@@ -1215,6 +1215,8 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["NORMAL_TEXTURE"] = "normal_texture";
 		actions.renames["SPECULAR_SHININESS_TEXTURE"] = "specular_texture";
 		actions.renames["SPECULAR_SHININESS"] = "specular_shininess";
+		actions.renames["EMISSION"] = "emission";
+		actions.renames["EMISSION_TEXTURE"] = "emission_texture";
 		actions.renames["SCREEN_UV"] = "screen_uv";
 		actions.renames["REGION_RECT"] = "region_rect";
 		actions.renames["SCREEN_PIXEL_SIZE"] = "screen_pixel_size";

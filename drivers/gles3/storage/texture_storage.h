@@ -147,8 +147,10 @@ struct CanvasTexture {
 	RID diffuse;
 	RID normal_map;
 	RID specular;
+	RID emission_map;
 	Color specular_color = Color(1, 1, 1, 1);
 	float shininess = 1.0;
+	float emission_energy = 1.0;
 
 	RSE::CanvasItemTextureFilter texture_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT;
 	RSE::CanvasItemTextureRepeat texture_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_DEFAULT;
@@ -642,6 +644,7 @@ public:
 
 	virtual void canvas_texture_set_channel(RID p_canvas_texture, RSE::CanvasTextureChannel p_channel, RID p_texture) override;
 	virtual void canvas_texture_set_shading_parameters(RID p_canvas_texture, const Color &p_base_color, float p_shininess) override;
+	virtual void canvas_texture_set_emission_energy(RID p_canvas_texture, float p_energy) override;
 
 	virtual void canvas_texture_set_texture_filter(RID p_item, RSE::CanvasItemTextureFilter p_filter) override;
 	virtual void canvas_texture_set_texture_repeat(RID p_item, RSE::CanvasItemTextureRepeat p_repeat) override;

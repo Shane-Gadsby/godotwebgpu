@@ -27,6 +27,7 @@
 
 #define BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED uint(1 << 9)
 #define BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED uint(1 << 10)
+#define BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED uint(1 << 11)
 
 uniform highp sampler2D global_shader_parameters_texture; //texunit:-8
 

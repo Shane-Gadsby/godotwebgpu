@@ -338,11 +338,13 @@ uniform sampler2D color_buffer; //texunit:-4
 uniform sampler2D sdf_texture; //texunit:-5
 uniform sampler2D normal_texture; //texunit:-6
 uniform sampler2D specular_texture; //texunit:-7
+uniform sampler2D emission_texture; //texunit:-9
 
 uniform sampler2D color_texture; //texunit:0
 
 uniform mediump uint batch_flags;
 uniform highp uint specular_shininess_in;
+uniform highp float emission_energy_in;
 
 layout(location = 0) out vec4 frag_color;
 
@@ -728,6 +730,12 @@ void main() {
 		specular_shininess = vec4(1.0);
 	}
 
+	// Emission (board task 542): see servers/rendering/renderer_rd/shaders/canvas.glsl.
+	vec3 emission = vec3(0.0);
+	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
+		emission = texture(emission_texture, uv).rgb * emission_energy_in;
+	}
+
 #if defined(SCREEN_UV_USED)
 	vec2 screen_uv = gl_FragCoord.xy * screen_pixel_size;
 #else
@@ -930,6 +938,8 @@ void main() {
 
 #ifdef MODE_LIGHT_ONLY
 	color.a *= light_only_alpha;
+#else
+	color.rgb += emission;
 #endif
 
 	frag_color = color;

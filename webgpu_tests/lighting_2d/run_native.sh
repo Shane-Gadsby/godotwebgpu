@@ -55,7 +55,7 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 		if [[ "$warned" == 1 ]]; then echo "PASS dropped-light warning: printed once"; else echo "FAIL dropped-light warning: printed $warned times (want 1)"; status=1; fi
 	fi
 	if [[ -n "${MUTATE:-}" && -z "${ONLY:-}" ]]; then
-		for kind in ref order cap directional lighten stats single_mix ao punch nearest subviewport beam shadow dust beam_off contact_width contact_fixed contact_leak contact_post contact_noise contact_steps contact_seam contact_directional; do
+		for kind in ref order cap directional lighten stats single_mix ao punch nearest subviewport beam shadow dust beam_off contact_width contact_fixed contact_leak contact_post contact_noise contact_steps contact_seam contact_directional emission_energy emission_texel emission_shader emission_tex emission_alpha emission_leak emission_lit; do
 			python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" --mutate "$kind" | tail -1 || status=1
 		done
 	fi
