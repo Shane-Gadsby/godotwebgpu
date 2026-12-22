@@ -461,7 +461,11 @@ not the numbers.
     whose rules differ from the last one registered still starts the font tables over, so pages that share a theme file share the cheap case.
     A style sheet that is a file (a `<link>` or a `stylesheets` entry) is likewise checked and expanded once for the whole process, not once
     per view: a second view takes the first one's expansion of each rule (`<style>` text and `add_stylesheet_string()` are per view, so a
-    theme in a `.css` file is the cheap case here too). A view that is resized, or that enters a tree at another size, keeps its rule index
+    theme in a `.css` file is the cheap case here too). Views that link the same files, in the same order, share more than that: the first
+    one indexes the rules (the lookup tables, the sharing leaves and the invalidation sets), and every later one reads that index instead of
+    making its own. It is kept per set of sheets and their revision, so a sheet that is edited or hot reloaded is indexed again and a view
+    is never served the old text. A page with a `<style>` element, an `add_stylesheet_string()` sheet, a sheet with a media query,
+    `@layer`, `@scope`, `@container` or `@counter-style`, or an `@import` that has a condition, keeps an index of its own, as before. A view that is resized, or that enters a tree at another size, keeps its rule index
     unless a media query in its sheets reads the size: a `vh` or `vw` in a value only restyles. On Tuckr's two-element ghost the style stage of
     its first update went from 138 to 113 us (median of four interleaved runs).
 12. A view that is hidden (`visible = false` on it or an ancestor) costs nothing per change: while it is not shown it flushes no bindings and

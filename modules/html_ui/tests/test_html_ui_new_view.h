@@ -39,6 +39,7 @@
 #include "scene/resources/font.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/tests/test_html_ui_perf.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -223,6 +224,33 @@ TEST_CASE("[SceneTree][HtmlUI][NewView] a view made during play: the answers a g
 	}
 }
 
+// A second ghost links the same two sheet files as the first, so it reads the index the first one made instead of indexing them again
+// (task 564), and still looks the same.
+TEST_CASE("[SceneTree][HtmlUI][NewView] a second view of the page reads the index of the first") {
+	const Ref<FontFile> font = write_fixture();
+	const uint64_t builds = HtmlUI::StyleEngine::get_shared_index_builds_for_test();
+	const uint64_t hits = HtmlUI::StyleEngine::get_shared_index_hits_for_test();
+	HtmlView *first = make_ghost();
+	SceneTree::get_singleton()->process(0.016);
+	HtmlView *second = make_ghost();
+	SceneTree::get_singleton()->process(0.016);
+	HtmlView *third = make_ghost(false);
+	SceneTree::get_singleton()->process(0.016);
+	CHECK_MESSAGE(HtmlUI::StyleEngine::get_shared_index_builds_for_test() == builds + 1, "the first view indexed the sheets once: ", HtmlUI::StyleEngine::get_shared_index_builds_for_test() - builds);
+	CHECK_MESSAGE(HtmlUI::StyleEngine::get_shared_index_hits_for_test() >= hits + 2, "the others took that index: ", HtmlUI::StyleEngine::get_shared_index_hits_for_test() - hits);
+	const Ref<HtmlElement> a = first->query_selector(".ghost-food");
+	const Ref<HtmlElement> b = second->query_selector(".ghost-food");
+	REQUIRE(a.is_valid());
+	REQUIRE(b.is_valid());
+	CHECK(a->get_bounding_rect() == b->get_bounding_rect());
+	CHECK(a->get_computed_style("filter") == b->get_computed_style("filter"));
+	CHECK(first->get_size() == second->get_size());
+	for (HtmlView *v : { first, second, third }) {
+		SceneTree::get_singleton()->get_root()->remove_child(v);
+		memdelete(v);
+	}
+}
+
 TEST_CASE("[SceneTree][HtmlUI][NewView][.] cost of making a view during play") {
 	const Ref<FontFile> font = write_fixture();
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -266,6 +294,7 @@ TEST_CASE("[SceneTree][HtmlUI][NewView][.] cost of making a view during play") {
 		}
 	}
 	MESSAGE("made+added: ", made / count, " us; first frame: ", frames / count, " us");
+	MESSAGE("index builds ", HtmlUI::StyleEngine::get_shared_index_builds_for_test(), ", views that took one ", HtmlUI::StyleEngine::get_shared_index_hits_for_test());
 	// What a frame costs while the ghosts fly: eight views, each animating its opacity.
 	SceneTree::get_singleton()->process(0.016);
 	uint64_t steady = 0;
