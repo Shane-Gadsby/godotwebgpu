@@ -950,7 +950,8 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 				ctc.emission = texture_rd_get_default(DEFAULT_RD_TEXTURE_BLACK);
 				ct->use_emission_cache = false;
 			} else {
-				ctc.emission = t->rd_texture;
+				// A colour, like the diffuse: with HDR 2D (linear colours) it is read through the sRGB view.
+				ctc.emission = t->rd_texture_srgb.is_valid() && p_use_srgb && !p_texture_is_data ? t->rd_texture_srgb : t->rd_texture;
 				ct->use_emission_cache = true;
 				if (t->render_target) {
 					t->render_target->was_used = true;
