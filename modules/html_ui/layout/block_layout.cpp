@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "native_check.h"
 
 // Block formatting context: CSS 2 sections 10.3.3 (block width), 10.6.3 (block height), 8.3.1 (margin collapsing),
 // and replaced elements (10.3.2 / 10.6.2) plus aspect-ratio (CSS Sizing 4).
@@ -674,7 +675,20 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		}
 		empty = content_h == 0.0f;
 	} else if (bx.first_child != INVALID_BOX) {
-		content_h = layout_block_children(p_box, content_left, content_top, content_w, child_cb_h, top_adjoin, bottom_adjoin, inner, empty);
+		// A native check box or radio paints its mark in a square of its shorter side, centred in the box (native_check.h).
+		float kid_w = content_w;
+		float kid_h = child_cb_h;
+		Vector2 square_shift;
+		if (!height_auto && child_cb_h >= 0.0f && content_w != child_cb_h && bx.pseudo == PSEUDO_ELEMENT_NONE && is_native_check_box(dom, bx.node, s)) {
+			kid_w = kid_h = MIN(content_w, child_cb_h);
+			square_shift = Vector2(snap_lu((content_w - kid_w) / 2.0f), snap_lu((child_cb_h - kid_h) / 2.0f));
+		}
+		content_h = layout_block_children(p_box, content_left, content_top, kid_w, kid_h, top_adjoin, bottom_adjoin, inner, empty);
+		if (square_shift != Vector2()) {
+			for (BoxId c = b(p_box).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+				shift_subtree(c, square_shift, false);
+			}
+		}
 	}
 
 	if (float_scope.own && !float_scope.ctx.floats.is_empty()) {

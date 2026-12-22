@@ -209,6 +209,90 @@ TEST_CASE("[HtmlUI][FormParts] every part answers to the pseudo-elements the bro
 	memdelete(view);
 }
 
+// The border box of the ::before or ::after of p_node's part box, or an empty rectangle.
+static Rect2 pseudo_rect_of(HtmlView *p_view, NodeId p_node, PseudoElement p_pseudo) {
+	const LayoutTree &tree = p_view->get_layout_tree();
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+		if (tree.boxes[i].node == p_node && tree.boxes[i].pseudo == p_pseudo) {
+			return tree.boxes[i].border_rect;
+		}
+	}
+	return Rect2();
+}
+
+TEST_CASE("[HtmlUI][FormParts] the mark of a native check box or radio is a share of its box, in a square of the shorter side") {
+	// Chrome paints the mark in proportion to the box whatever size it is given (the 13 px design scaled), and a box that is not square
+	// holds a square of its shorter side in its middle.
+	struct Case {
+		const char *style;
+		const char *type;
+		float w, h;
+	};
+	const Case cases[] = {
+		{ "", "checkbox", 13, 13 },
+		{ "width:20px;height:20px", "checkbox", 20, 20 },
+		{ "width:40px;height:40px", "checkbox", 40, 40 },
+		{ "width:30px;height:16px", "checkbox", 30, 16 },
+		{ "width:16px;height:30px", "checkbox", 16, 30 },
+		{ "", "radio", 13, 13 },
+		{ "width:40px;height:40px", "radio", 40, 40 },
+		{ "width:30px;height:16px", "radio", 30, 16 },
+	};
+	for (const Case &c : cases) {
+		HtmlView *view = make_view(String("<style>input{margin:0}</style><input id='c' type='") + c.type + "' checked style='" + c.style + "'>");
+		const NodeId input = view->get_dom().get_element_by_id(StringName("c"));
+		const NodeId mark = part_of(view, "c", "checkmark");
+		REQUIRE(mark != INVALID_NODE);
+		const Rect2 box = rect_of(view, input);
+		const Rect2 m = rect_of(view, mark);
+		const float side = MIN(c.w, c.h);
+		INFO(c.type, " ", c.style);
+		CHECK(box.size == Size2(c.w, c.h));
+		CHECK(m.size.x == doctest::Approx(side).epsilon(0.01));
+		CHECK(m.size.y == doctest::Approx(side).epsilon(0.01));
+		CHECK((m.position + m.size / 2.0f).x == doctest::Approx((box.position + box.size / 2.0f).x).epsilon(0.01));
+		CHECK((m.position + m.size / 2.0f).y == doctest::Approx((box.position + box.size / 2.0f).y).epsilon(0.01));
+		if (String(c.type) == "radio") {
+			const Rect2 dot = pseudo_rect_of(view, mark, PSEUDO_ELEMENT_BEFORE);
+			CHECK(dot.size.x == doctest::Approx(side * 0.6f).epsilon(0.01));
+			CHECK(dot.size.y == doctest::Approx(side * 0.6f).epsilon(0.01));
+			CHECK((dot.position + dot.size / 2.0f).x == doctest::Approx((m.position + m.size / 2.0f).x).epsilon(0.01));
+			CHECK((dot.position + dot.size / 2.0f).y == doctest::Approx((m.position + m.size / 2.0f).y).epsilon(0.01));
+		} else {
+			// The tick is two bars 2/13 of the box thick: the short one 4.63/13 long, the long one 8.93/13.
+			const Rect2 shortbar = pseudo_rect_of(view, mark, PSEUDO_ELEMENT_BEFORE);
+			const Rect2 longbar = pseudo_rect_of(view, mark, PSEUDO_ELEMENT_AFTER);
+			CHECK(shortbar.size.x == doctest::Approx(side * 4.63f / 13.0f).epsilon(0.02));
+			CHECK(longbar.size.x == doctest::Approx(side * 8.93f / 13.0f).epsilon(0.02));
+			CHECK(shortbar.size.y == doctest::Approx(side * 2.0f / 13.0f).epsilon(0.02));
+			CHECK(longbar.size.y == doctest::Approx(side * 2.0f / 13.0f).epsilon(0.02));
+			CHECK(shortbar.position.x == doctest::Approx(m.position.x + side * 1.95f / 13.0f).epsilon(0.02));
+			CHECK(longbar.position.y == doctest::Approx(m.position.y + side * 5.14f / 13.0f).epsilon(0.02));
+		}
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][FormParts] the dash of an indeterminate check box grows with the box") {
+	for (float side : { 13.0f, 20.0f, 40.0f }) {
+		HtmlView *view = make_view(String("<style>input{margin:0}</style><input id='c' type='checkbox' style='width:") + String::num(side) + "px;height:" + String::num(side) + "px'>");
+		const NodeId input = view->get_dom().get_element_by_id(StringName("c"));
+		view->get_dom().set_state(input, STATE_INDETERMINATE, true);
+		view->update_now();
+		const NodeId mark = part_of(view, "c", "checkmark");
+		REQUIRE(mark != INVALID_NODE);
+		const Rect2 m = rect_of(view, mark);
+		const Rect2 dash = pseudo_rect_of(view, mark, PSEUDO_ELEMENT_BEFORE);
+		INFO("side ", side);
+		CHECK(m.size.x == doctest::Approx(side).epsilon(0.01));
+		CHECK(dash.size.x == doctest::Approx(side * 8.0f / 13.0f).epsilon(0.02));
+		CHECK(dash.size.y == doctest::Approx(side * 2.0f / 13.0f).epsilon(0.02));
+		CHECK(dash.position.x == doctest::Approx(m.position.x + side * 2.5f / 13.0f).epsilon(0.02));
+		CHECK(dash.position.y == doctest::Approx(m.position.y + side * 5.5f / 13.0f).epsilon(0.02));
+		memdelete(view);
+	}
+}
+
 TEST_CASE("[HtmlUI][FormParts] the parts are not the script's: no children, no markup, no text, no matches") {
 	HtmlView *view = make_view("<input id='r' type='range'><select id='s'><option>One</option><option>Two</option></select><progress id='p'></progress>");
 	CHECK(el(view, "r")->get_child_count() == 0);

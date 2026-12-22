@@ -34,6 +34,7 @@
 #include "../layout/image_source.h"
 #include "../layout/layout_frame.h"
 #include "../layout/media_provider.h"
+#include "../layout/native_check.h"
 #include "../layout/text_range_rects.h"
 #include "../layout/transform_context.h"
 #include "../view/form_controls.h"
@@ -1926,6 +1927,7 @@ class Builder {
 
 	// ---- One box's own painting: shadows, background, borders, replaced content, outline (deferred) ----
 
+	Box native_square_box; // the square a native check box or radio is drawn in (emit_own)
 	void emit_own(BoxId p_id) {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
@@ -1943,7 +1945,17 @@ class Builder {
 		} node_scope(bg_node, b.node);
 		// A block cut over columns paints each piece with its own edges (box-decoration-break: slice): the block-start edge on the
 		// first, the block-end edge on the last.
-		auto paint_piece = [&](const Box &fb, bool piece_first, bool piece_last, bool whole) {
+		auto paint_piece = [&](const Box &fb_laid_out, bool piece_first, bool piece_last, bool whole) {
+			// A native check box or radio is drawn as a square of its shorter side, centred in its box (native_check.h).
+			const Box *frame_box = &fb_laid_out;
+			if (dom && b.pseudo == PSEUDO_ELEMENT_NONE && fb_laid_out.border_rect.size.x != fb_laid_out.border_rect.size.y && is_native_check_box(*dom, b.node, *st)) {
+				const Vector2 sz = fb_laid_out.border_rect.size;
+				const float side = MIN(sz.x, sz.y);
+				native_square_box = fb_laid_out;
+				native_square_box.border_rect = Rect2(fb_laid_out.border_rect.position + (sz - Vector2(side, side)) / 2.0f, Vector2(side, side));
+				frame_box = &native_square_box;
+			}
+			const Box &fb = *frame_box;
 			RoundedRect border = make_border_shape(fb, *st);
 			// box-decoration-break: clone: every piece is a box of its own, with all its edges and its corners rounded.
 			const bool clone_edges = st->box_decoration_break == 1;
