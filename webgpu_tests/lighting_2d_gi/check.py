@@ -15,12 +15,19 @@ capture, the passes' info and a hash of the picture. The checks (not stored pict
 * leak: a thin wall (1 GI pixel) between an emitter and the probes behind it lets next to nothing through, against the same
   scene without the wall, and does not change the probes in front of it. With the bilinear fix on as well.
 * fix: the bilinear fix does something (the info says so and the picture of cascade 0 changes).
-* off: with GI off nothing runs (no info), the picture is the same as the one of the scene with nothing marked, and so is it
-  with GI on (nothing reads the GI picture before phase 9); with GI on and nothing marked there is no picture.
+* off: with GI off nothing runs (no info) and the picture is the same as the one of the scene with nothing marked, bit for bit;
+  with GI on and nothing marked there is no picture.
+* consume (phase 9, the "consume_*" runs): small gray receiver boxes take the indirect light in canvas.glsl, and the lit pixel is
+  held to (a) the shader's own formula, the box's color times the mean of the four bins the fixture fetches from cascade 0
+  (weighed by the normal when the box has a normal map), (b) the physics, the single emitter's mean radiance at that distance,
+  (c) the bounce strength (half gives half, zero gives none), (d) the environment's item mask, (e) a wall between emitter and
+  receivers, (f) the draw order of an emitting and an occluding box (z), (g) a normal map facing the emitter or away from it,
+  and (h) GI off giving the picture of the scene with nothing marked.
 
 --mutate KIND breaks one input on purpose, with a run of the real engine that must fail the check or a wrong expectation, and
 exits 0 only if the check that guards it fails: it proves the check can. KIND is one of falloff, energy, quarter, leak, gap,
-fix_same, fix_info, surface, capture_mode, capture_bounce, passes, layout, off_info, off_pixels, off_on, empty.
+fix_same, fix_info, surface, capture_mode, capture_bounce, passes, layout, off_info, off_pixels, off_on, empty, and for the
+consumption c_formula, c_physics, c_strength, c_zero, c_off, c_offhash, c_mask1, c_mask3, c_wall, c_z, c_normal, c_normal_left, c_leak.
 
 Compatibility has no GI: --renderer compatibility only checks that nothing ran and the pictures are the same.
 """
@@ -201,6 +208,12 @@ def run_checks(res, mutate, renderer):
                 rep.check(f"{name} no info", R[name]["info"] == {}, "the renderer has no GI passes")
         hashes = {R[n]["hash"] for n in ("off_unmarked", "off_marked", "on_marked") if n in R}
         rep.check("off identical", len(hashes) == 1, f"{len(hashes)} different pictures")
+        if "consume_single" in R and "consume_plain" in R:
+            rep.check(
+                "consume nothing",
+                R["consume_single"]["hash"] == R["consume_plain"]["hash"],
+                "Compatibility draws the consume scene as the one with nothing marked",
+            )
         return rep
 
     # Mutations: swap the run a check reads for one that must fail it.
@@ -223,7 +236,7 @@ def run_checks(res, mutate, renderer):
     if mutate == "off_pixels":
         R["off_marked"] = dict(R["off_marked"], hash=R["off_changed"]["hash"])
     if mutate == "off_on":
-        R["on_marked"] = dict(R["on_marked"], hash=R["on_marked"]["hash"] ^ 1)
+        R["on_marked"] = dict(R["on_marked"], hash=R["off_unmarked"]["hash"])
     if mutate == "empty":
         R["empty"] = R["on_marked"]
 
@@ -359,14 +372,258 @@ def run_checks(res, mutate, renderer):
         f"info with GI on: ran {on_m['info'].get('ran')} passes {on_m['info'].get('passes')}",
     )
     rep.check(
-        "on identical", on_m["hash"] == off_u["hash"], "nothing reads the GI picture yet, so GI on changes no pixel"
+        "on changes the picture",
+        on_m["hash"] != off_u["hash"],
+        "with GI on the items lit by the emitter and the walls differ from the scene with GI off",
     )
     rep.check(
         "empty",
         empty["info"].get("ran") is False and empty["info"].get("texture_valid") is False,
         f"GI on, nothing marked: ran {empty['info'].get('ran')}, texture valid {empty['info'].get('texture_valid')}",
     )
+    check_consume(rep, R, mutate, center)
+    if not env.get("web"):
+        # The web reports no texture memory of its own (the figure does not follow the textures), so this is a native check.
+        check_leak_runs(rep, R, mutate)
     return rep
+
+
+# ------------------------------------------------------------------------------ consumption (phase 9)
+
+ALBEDO = round(0.3 * 255) / 255.0  # the gray of the receiver boxes after the 8 bit picture
+EMIT_SCALE = 0.25
+TOL8 = 3.0 / 255.0
+
+
+def pix(run):
+    """[(x, y, (r, g, b), bins)] of a consume run."""
+    return [((e[0], e[1]), tuple(e[2:5]), b) for e, b in run.get("pixels", [])]
+
+
+def delta(run, base=ALBEDO):
+    return [tuple(c - base for c in p[1]) for p in pix(run)]
+
+
+def mean_bins(bins, k):
+    return sum(bins[j * 3 + k] for j in range(4)) * 0.25
+
+
+def normal_bins(bins, k, normal):
+    s = 0.0
+    for j in range(4):
+        sx = -0.5 if j in (1, 2) else 0.5
+        sy = -0.5 if j >= 2 else 0.5
+        w = max(normal[0] * sx + normal[1] * sy + normal[2] * 0.70710678, 0.0) * 0.35355339
+        s += w * bins[j * 3 + k]
+    return s
+
+
+def check_consume(rep, R, mutate, center):
+    need = (
+        "consume_single",
+        "consume_half",
+        "consume_zero",
+        "consume_off",
+        "consume_plain",
+        "consume_mask1",
+        "consume_mask3",
+        "consume_wall",
+        "consume_wall_open",
+        "consume_z_emitter_front",
+        "consume_z_occluder_front",
+        "consume_normal_right",
+        "consume_normal_left",
+        "consume_flat_right",
+    )
+    if any(n not in R for n in need):
+        rep.check("consume runs", False, "missing " + ", ".join(n for n in need if n not in R))
+        return
+    R = dict(R)
+    if mutate == "c_strength":
+        R["consume_half"] = R["consume_single"]
+    if mutate == "c_zero":
+        R["consume_zero"] = R["consume_single"]
+    if mutate == "c_off":
+        R["consume_off"] = R["consume_single"]
+    if mutate == "c_offhash":
+        R["consume_off"] = dict(R["consume_off"], hash=R["consume_single"]["hash"])
+    if mutate == "c_mask1":
+        R["consume_mask1"] = R["consume_mask3"]
+    if mutate == "c_mask3":
+        R["consume_mask3"] = R["consume_mask1"]
+    if mutate == "c_wall":
+        R["consume_wall"] = R["consume_wall_open"]
+    if mutate == "c_z":
+        R["consume_z_emitter_front"], R["consume_z_occluder_front"] = (
+            R["consume_z_occluder_front"],
+            R["consume_z_emitter_front"],
+        )
+    if mutate == "c_normal":
+        R["consume_normal_right"] = R["consume_flat_right"]
+    if mutate == "c_normal_left":
+        R["consume_normal_left"] = R["consume_normal_right"]
+
+    # (a) the shader's formula: base + base * mean of the bins, for every receiver and channel
+    single = R["consume_single"]
+    scale = 1.5 if mutate == "c_formula" else 1.0
+    worst = 0.0
+    n = 0
+    for (pos, rgb, bins), d in zip(pix(single), delta(single)):
+        if not bins:
+            continue
+        for k in range(3):
+            pred = ALBEDO * mean_bins(bins, k) * scale
+            err = abs(d[k] - pred)
+            worst = max(worst, err - 0.03 * abs(pred))
+            n += 1
+    rep.check(
+        "consume formula",
+        n > 0 and worst <= TOL8,
+        f"{n} channels of receivers, largest error beyond 3 % is {worst * 255:.2f} of 255 (limit {TOL8 * 255:.0f})",
+    )
+
+    # (b) the physics: the lit pixel against the emitter's mean radiance at its distance
+    exponent = 2.0 if mutate == "c_physics" else 1.0
+    ratios = []
+    for (pos, rgb, bins), d in zip(pix(single), delta(single)):
+        dist = math.hypot(pos[0] + 0.5 - center[0], pos[1] + 0.5 - center[1])
+        f = medium_mean(dist) if exponent == 1.0 else (RADIUS / dist) ** exponent * RADIUS
+        for k in range(2):
+            want = ALBEDO * EMIT[k] * EMIT_SCALE * f
+            ratios.append(d[k] / want)
+    bias = mean(ratios)
+    rep.check(
+        "consume physics",
+        bool(ratios) and all(0.70 <= r <= 1.40 for r in ratios) and 0.9 <= bias <= 1.25,
+        f"{len(ratios)} receivers: ratio to the emitter's mean radiance from {min(ratios):.2f} to {max(ratios):.2f}, mean {bias:.2f} (each within 0.70 to 1.40, mean 0.90 to 1.25)",
+    )
+    rep.check("consume lit", min(max(d) for d in delta(single)) > 0.02, "every receiver is brighter than without GI")
+
+    # (c) strength
+    ds, dh, dz = delta(single), delta(R["consume_half"]), delta(R["consume_zero"])
+    rat = [h[0] / s[0] for s, h in zip(ds, dh) if s[0] > 0.05]
+    rep.check(
+        "consume strength half",
+        bool(rat) and all(abs(r - 0.5) < 0.06 for r in rat),
+        f"half the strength gives {min(rat):.2f} to {max(rat):.2f} of the light (want 0.5)",
+    )
+    rep.check(
+        "consume strength zero", max(max(abs(v) for v in d) for d in dz) <= 1.5 / 255.0, "no strength adds nothing"
+    )
+
+    # (h) off
+    off, plain = R["consume_off"], R["consume_plain"]
+    rep.check(
+        "consume off picture",
+        off["hash"] == plain["hash"],
+        "GI off with items marked is the picture of the scene with nothing marked, bit for bit",
+    )
+    rep.check(
+        "consume off pixels",
+        [p[1] for p in pix(off)] == [p[1] for p in pix(plain)]
+        and max(max(abs(v) for v in d) for d in delta(off)) <= 1.5 / 255.0,
+        "the receivers keep their color",
+    )
+
+    # (d) masks: layer 1 receivers lit, layer 2 only when the environment lets them in
+    m1, m3 = delta(R["consume_mask1"]), delta(R["consume_mask3"])
+    l1 = [d[0] for d in m1[:4]]
+    l2_off = [d[0] for d in m1[4:]]
+    l2_on = [d[0] for d in m3[4:]]
+    rep.check(
+        "consume mask lit", min(l1) > 0.02, f"layer 1 receivers gain {min(l1) * 255:.0f} to {max(l1) * 255:.0f} of 255"
+    )
+    rep.check(
+        "consume mask out",
+        max(abs(v) for v in l2_off) <= 1.5 / 255.0,
+        "layer 2 receivers stay unlit while the environment's mask is 1",
+    )
+    rep.check(
+        "consume mask in",
+        all(abs(b - a) <= 0.15 * a + TOL8 for a, b in zip(l1, l2_on)) and min(l2_on) > 0.02,
+        f"with the mask 3 layer 2 receivers gain {min(l2_on) * 255:.0f} to {max(l2_on) * 255:.0f}, as the layer 1 ones do",
+    )
+
+    # (e) a wall
+    w, o = R["consume_wall"], R["consume_wall_open"]
+
+    def side(run, which):
+        return sum(d[0] for (pos, _, _), d in zip(pix(run), delta(run)) if which(pos[0]))
+
+    behind = side(w, lambda x: x > 230) / max(side(o, lambda x: x > 230), 1e-9)
+    front = side(w, lambda x: x < 195) / max(side(o, lambda x: x < 195), 1e-9)
+    rep.check(
+        "consume wall behind",
+        behind <= 0.2,
+        f"{behind * 100:.1f} % of the open scene's light reaches the receivers behind the wall (limit 20 %)",
+    )
+    rep.check("consume wall front", 0.8 <= front <= 1.2, f"{front * 100:.1f} % in front of it (80 to 120 %)")
+
+    # (f) z: an emitting box over an occluding one lights the receivers like a glowing surface, the other way round it is hidden
+    ef, of = delta(R["consume_z_emitter_front"]), delta(R["consume_z_occluder_front"])
+    ok = True
+    detail = []
+    for (pos, _, _), d in zip(pix(R["consume_z_emitter_front"]), ef):
+        dist = pos[0] + 0.5 - 140.0  # from the box's front face (x = 140)
+        want = ALBEDO * EMIT[0] * EMIT_SCALE * 2.0 * 2.0 * math.atan(20.0 / dist) / (2.0 * math.pi)
+        ok = ok and abs(d[0] - want) <= 0.25 * want + TOL8
+        detail.append(f"{d[0] * 255:.0f}/{want * 255:.0f}")
+    rep.check("consume z emitter front", ok, "lit pixel levels over the surface formula's: " + " ".join(detail))
+    rep.check(
+        "consume z occluder front",
+        max(abs(d[0]) for d in of) <= 1.5 / 255.0,
+        "an occluder drawn over the emitter hides it",
+    )
+
+    # (g) normals
+    nr, nl, fr = R["consume_normal_right"], R["consume_normal_left"], R["consume_flat_right"]
+    (pos, _rgb, bins), d = pix(nr)[0], delta(nr)[0]
+    want = [ALBEDO * normal_bins(bins, k, (1.0, 0.0, 0.0)) for k in range(3)]
+    rep.check(
+        "consume normal formula",
+        all(abs(d[k] - want[k]) <= 0.05 * abs(want[k]) + TOL8 for k in range(3)),
+        f"lit pixel {[round(v * 255) for v in d]} against the formula's {[round(v * 255) for v in want]}",
+    )
+    ratio = delta(nr)[0][0] / max(delta(fr)[0][0], 1e-9)
+    rep.check(
+        "consume normal toward",
+        0.55 <= ratio <= 0.85,
+        f"a normal facing the emitter takes {ratio:.2f} of what a flat receiver does (cos 45 degrees = 0.71)",
+    )
+    away = delta(nl)[0][0]
+    rep.check(
+        "consume normal away",
+        away <= 2.0 / 255.0 and delta(nr)[0][0] > 0.02,
+        f"a normal facing away from the emitter gains {away * 255:.1f} of 255",
+    )
+
+
+def check_leak_runs(rep, R, mutate):
+    if "leak" not in R or "leak_kept" not in R:
+        rep.check("leak runs", False, "missing")
+        return
+    freed, kept = dict(R["leak"]), dict(R["leak_kept"])
+    if mutate == "c_leak":
+        freed = kept
+    grown = freed["with_gi"] - freed["before"]
+    back = freed["with_gi"] - freed["after"]
+    rep.check(
+        "gi memory seen",
+        freed["ran"] and grown > 1 << 20,
+        f"a viewport with GI holds {grown / 1048576:.1f} MiB of textures",
+    )
+    rep.check(
+        "gi memory freed",
+        back >= 0.8 * grown,
+        f"{back / 1048576:.1f} of those {grown / 1048576:.1f} MiB come back when the viewport is freed (want 80 %)",
+    )
+    kgrown = kept["with_gi"] - kept["before"]
+    kback = kept["with_gi"] - kept["after"]
+    rep.check(
+        "gi memory control",
+        kback <= 0.2 * kgrown,
+        f"a viewport that is kept gives back {kback / 1048576:.1f} of {kgrown / 1048576:.1f} MiB (want under 20 %)",
+    )
 
 
 def main():

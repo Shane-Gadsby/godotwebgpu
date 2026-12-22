@@ -73,6 +73,9 @@ struct Settings {
 // Registers rendering/2d/gi/* (called where the other rendering/2d settings are). Everything is off or at its default.
 void register_project_settings();
 Settings read_settings();
+// False on a phone (the mobile feature, or a web export in a mobile browser) unless rendering/2d/gi/allow_on_mobile is on: the probe
+// (task 544) measured the passes at several times the budget there, so GI stays off by default on mobile adapters.
+bool is_allowed_on_this_device();
 
 // The sizes of the GI textures of a viewport: the content (the viewport divided by the resolution, rounded up) and the texture
 // size (the content rounded up to a multiple of 2^cascades, so every cascade tiles it exactly).

@@ -736,6 +736,16 @@
 			The mode in which this node clips its children, acting as a mask.
 			[b]Note:[/b] Clipping nodes cannot be nested or placed within a [CanvasGroup]. If an ancestor of this node clips its children or is a [CanvasGroup], then this node's clip mode should be set to [constant CLIP_CHILDREN_DISABLED] to avoid unexpected behavior.
 		</member>
+		<member name="gi_emission_energy" type="float" setter="set_gi_emission_energy" getter="get_gi_emission_energy" default="1.0">
+			How strongly an emitter shines in 2D global illumination: it scales everything the item sends out (its [code]EMISSION[/code], see [CanvasTexture] and canvas item shaders, plus its color when [member gi_emit_color] is on). Use values above [code]1.0[/code] for a lamp that should light a large area. Only used when [member gi_mode] is [constant GI_MODE_EMITTER] or [constant GI_MODE_BOTH].
+		</member>
+		<member name="gi_emit_color" type="bool" setter="set_gi_emit_color" getter="is_gi_emit_color" default="true">
+			If [code]true[/code], an emitter sends out its own color (its texture times [member modulate]) as light, so a plain glowing sprite just works. If [code]false[/code] only its [code]EMISSION[/code] is sent out. Only used when [member gi_mode] is [constant GI_MODE_EMITTER] or [constant GI_MODE_BOTH].
+		</member>
+		<member name="gi_mode" type="int" setter="set_gi_mode" getter="get_gi_mode" enum="CanvasItem.GIMode" default="0">
+			What this item does in 2D global illumination (see [LightingEnvironment2D] and [member ProjectSettings.rendering/2d/gi/enabled]). [constant GI_MODE_NONE] leaves it out: it neither lights nor blocks the global illumination, but it still takes it. Every item takes the indirect light when it is on, whatever its mode; this only decides what the item gives.
+			[b]Note:[/b] Items that are clipped (by [member clip_children] or a clipping parent), in a [CanvasGroup], or that read the screen texture are left out of the global illumination capture. Global illumination is specific to Godot WebGPU and does nothing on the [b]Compatibility[/b] renderer.
+		</member>
 		<member name="light_mask" type="int" setter="set_light_mask" getter="get_light_mask" default="1">
 			The rendering layers in which this [CanvasItem] responds to [Light2D] nodes.
 		</member>
@@ -817,6 +827,18 @@
 		</signal>
 	</signals>
 	<constants>
+		<constant name="GI_MODE_NONE" value="0" enum="GIMode">
+			The item is not part of the 2D global illumination capture: it gives no light and blocks none.
+		</constant>
+		<constant name="GI_MODE_EMITTER" value="1" enum="GIMode">
+			The item sends out light (its [code]EMISSION[/code], and its color when [member gi_emit_color] is on) and does not block any, like a glowing medium.
+		</constant>
+		<constant name="GI_MODE_OCCLUDER" value="2" enum="GIMode">
+			The item blocks light by its alpha and sends back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), so a wall tints the light that bounces off it.
+		</constant>
+		<constant name="GI_MODE_BOTH" value="3" enum="GIMode">
+			The item blocks light and sends out its own: a glowing surface such as a lamp's shade or a screen.
+		</constant>
 		<constant name="NOTIFICATION_TRANSFORM_CHANGED" value="2000">
 			Notification received when this node's global transform changes, if [method is_transform_notification_enabled] is [code]true[/code]. See also [method set_notify_transform] and [method get_transform].
 			[b]Note:[/b] Many canvas items such as [Camera2D] or [CollisionObject2D] automatically enable this in order to function correctly.

@@ -43,6 +43,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/shader_compile_cache.h"
 
@@ -488,7 +489,22 @@ RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, boo
 		uniforms.push_back(u);
 	}
 
+	{
+		// The 2D GI texture (cascade 0): the real one while the viewport's passes ran, a black one otherwise.
+		RD::Uniform u;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		u.binding = 10;
+		u.append_id(lighting_gi_texture.is_valid() ? lighting_gi_texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
+		uniforms.push_back(u);
+	}
+
 	material_storage->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
+
+	if (lighting_gi_texture.is_valid()) {
+		// The texture is the viewport's own and can change (its size, or GI toggled), so this set is not kept on the render target (which
+		// would keep a set of a freed texture, or one of the black texture): the cache makes one per distinct texture and frees it with it.
+		return UniformSetCacheRD::get_singleton()->get_cache_vec(shader.default_version_rd_shader, BASE_UNIFORM_SET, uniforms);
+	}
 
 	RID uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shader.default_version_rd_shader, BASE_UNIFORM_SET);
 	if (p_backbuffer) {
@@ -1080,6 +1096,13 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 	lighting_2d.begin();
 	lighting_ambient_occlusion = get_lighting_environment().ambient_occlusion && !gi_capture_pass;
+	// The items add the GI light when the viewport's passes ran for this frame (an empty frame and GI off leave nothing to add).
+	lighting_gi_texture = RID();
+	if (!gi_capture_pass && canvas_gi && canvas_gi->has_targets()) {
+		lighting_gi_texture = canvas_gi->get_texture(p_to_render_target);
+		lighting_gi_item_mask = get_lighting_environment().gi_item_mask;
+		lighting_gi_scale = 1.0f / float(canvas_gi->get_divisor(p_to_render_target));
+	}
 
 	uint32_t light_count = 0;
 	uint32_t directional_light_count = 0;
@@ -1315,6 +1338,10 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		state_buffer.ambient_occlusion[1] = canvas_environment.ambient_occlusion_intensity;
 		state_buffer.ambient_occlusion[2] = canvas_environment.ambient_occlusion_power;
 		state_buffer.ambient_occlusion[3] = gi_capture_pass ? gi_capture_bounce : 0.0f; // the GI capture's occluder bounce
+		state_buffer.gi_params[0] = canvas_environment.gi_bounce_strength;
+		state_buffer.gi_params[1] = lighting_gi_scale;
+		state_buffer.gi_params[2] = 0.0f;
+		state_buffer.gi_params[3] = 0.0f;
 		if (gi_capture_pass) {
 			state_buffer.ambient_occlusion[0] = 1.0f / gi_capture_scale; // viewport pixels per GI pixel (the emitter's radiance, see canvas.glsl)
 		}
@@ -3065,7 +3092,7 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 		fb_uniform_set = texture_storage->render_target_get_framebuffer_uniform_set(p_to_render_target.render_target);
 	}
 
-	if (fb_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(fb_uniform_set)) {
+	if (lighting_gi_texture.is_valid() || fb_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(fb_uniform_set)) {
 		fb_uniform_set = _create_base_uniform_set(p_to_render_target.render_target, p_to_backbuffer);
 	}
 
@@ -3205,8 +3232,13 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 		template_instance.flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		template_instance.flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
 		if (gi_capture_pass) {
-			// No light is drawn in the capture, so the light count's bits say what the item does in GI (the shader reads them).
+			// No light is drawn in the capture, so the light count's bits say what the item does in GI (the shader reads them), and
+			// lights[1] is its emission energy.
 			template_instance.flags |= uint32_t(p_item->gi_mode) & 3u;
+			template_instance.flags |= p_item->gi_emit_color ? (1u << 2) : 0u;
+			memcpy(&template_instance.lights[1], &p_item->gi_emission_energy, sizeof(uint32_t));
+		} else if (lighting_gi_texture.is_valid() && (p_item->light_mask & lighting_gi_item_mask)) {
+			template_instance.flags |= 1u << 30; // INSTANCE_FLAGS_GI
 		}
 	}
 
@@ -3878,6 +3910,7 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 	pipeline_key.shader_specialization.use_ambient_occlusion = lighting_ambient_occlusion;
 	pipeline_key.shader_specialization.use_tiled_lights = lighting_tiled_lights;
 	pipeline_key.shader_specialization.use_gi_capture = gi_capture_pass;
+	pipeline_key.shader_specialization.use_gi = lighting_gi_texture.is_valid();
 	pipeline_key.lcd_blend = p_batch->has_blend;
 
 	switch (p_batch->command_type) {

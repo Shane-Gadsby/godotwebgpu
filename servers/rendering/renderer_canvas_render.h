@@ -352,6 +352,8 @@ public:
 		const Light *beam_light = nullptr;
 		// What the item does in 2D global illumination (board task 545, canvas_item_set_gi_mode()).
 		RSE::CanvasItemGIMode gi_mode = RSE::CANVAS_ITEM_GI_MODE_NONE;
+		float gi_emission_energy = 1.0f; // scales what an emitter sends out (canvas_item_set_gi_emission())
+		bool gi_emit_color = true; // an emitter also sends out its own color (its EMISSION is added to it)
 		int z_final;
 
 		mutable bool custom_rect;

@@ -663,6 +663,14 @@ void RendererCanvasCull::canvas_item_set_gi_mode(RID p_item, RSE::CanvasItemGIMo
 	canvas_item->gi_mode = p_mode;
 }
 
+void RendererCanvasCull::canvas_item_set_gi_emission(RID p_item, float p_energy, bool p_emit_color) {
+	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
+	ERR_FAIL_NULL(canvas_item);
+
+	canvas_item->gi_emission_energy = MAX(0.0f, p_energy);
+	canvas_item->gi_emit_color = p_emit_color;
+}
+
 void RendererCanvasCull::canvas_item_set_transform(RID p_item, const Transform2D &p_transform) {
 	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
 	ERR_FAIL_NULL(canvas_item);

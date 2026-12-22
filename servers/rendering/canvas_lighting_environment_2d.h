@@ -47,8 +47,11 @@ struct CanvasLightingEnvironment2D {
 	bool volumetric = false;
 
 	// Global illumination (board task 545): the screen-space radiance cascade passes run for this viewport. The project setting
-	// rendering/2d/gi/enabled turns it on for every viewport. Nothing reads the result yet (phase 9).
+	// rendering/2d/gi/enabled turns it on for every viewport. Canvas items add the result to their direct light (phase 9): scaled by
+	// gi_bounce_strength, and only those whose light mask meets gi_item_mask (like a light's item cull mask, layer 1 by default).
 	bool gi_enabled = false;
+	float gi_bounce_strength = 1.0f;
+	int gi_item_mask = 1;
 
 	// The keys of the dictionary RenderingServer.viewport_set_canvas_lighting() takes: the names of the node's properties
 	// without the group prefix. Missing keys keep the defaults, unknown keys are ignored (later phases add their own).

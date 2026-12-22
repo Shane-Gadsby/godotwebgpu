@@ -949,12 +949,21 @@
 				Sets the index for the [CanvasItem].
 			</description>
 		</method>
+		<method name="canvas_item_set_gi_emission">
+			<return type="void" />
+			<param index="0" name="item" type="RID" />
+			<param index="1" name="energy" type="float" />
+			<param index="2" name="emit_color" type="bool" />
+			<description>
+				Sets how an emitter (see [method canvas_item_set_gi_mode]) shines in 2D global illumination: [param energy] scales everything it sends out (default [code]1.0[/code]), and with [param emit_color] on (the default) its own color is sent out as well as its [code]EMISSION[/code], so a plain glowing sprite works. Equivalent to [member CanvasItem.gi_emission_energy] and [member CanvasItem.gi_emit_color].
+			</description>
+		</method>
 		<method name="canvas_item_set_gi_mode">
 			<return type="void" />
 			<param index="0" name="item" type="RID" />
 			<param index="1" name="mode" type="int" enum="RenderingServer.CanvasItemGIMode" />
 			<description>
-				Sets what the canvas item does in 2D global illumination (see [member ProjectSettings.rendering/2d/gi/enabled]): [constant CANVAS_ITEM_GI_MODE_NONE] (the default) leaves it out, [constant CANVAS_ITEM_GI_MODE_EMITTER] makes it send out light (its [code]EMISSION[/code], see [CanvasTexture] and canvas item shaders) without blocking any, [constant CANVAS_ITEM_GI_MODE_OCCLUDER] makes it block light by its alpha and send back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), and [constant CANVAS_ITEM_GI_MODE_BOTH] does both. The passes only produce the GI picture so far (see [method viewport_get_canvas_gi_info]): nothing is lit by it yet, so this has no visible effect.
+				Sets what the canvas item does in 2D global illumination (see [member ProjectSettings.rendering/2d/gi/enabled]): [constant CANVAS_ITEM_GI_MODE_NONE] (the default) leaves it out, [constant CANVAS_ITEM_GI_MODE_EMITTER] makes it send out light (its [code]EMISSION[/code], see [CanvasTexture] and canvas item shaders) without blocking any, [constant CANVAS_ITEM_GI_MODE_OCCLUDER] makes it block light by its alpha and send back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), and [constant CANVAS_ITEM_GI_MODE_BOTH] does both. Every canvas item takes the resulting indirect light (see [member LightingEnvironment2D.gi_enabled]), whatever its mode. Equivalent to [member CanvasItem.gi_mode].
 				Items that are clipped (by [member CanvasItem.clip_children] or a clipping parent), in a [CanvasGroup], or that read the screen texture are left out of the capture.
 				[b]Note:[/b] 2D global illumination is specific to Godot WebGPU and does nothing on the [b]Compatibility[/b] renderer.
 			</description>
@@ -5348,7 +5357,7 @@
 			<param index="0" name="viewport" type="RID" />
 			<param index="1" name="settings" type="Dictionary" />
 			<description>
-				Sets the scene-wide 2D lighting settings of the viewport, which [LightingEnvironment2D] does for you. [param settings] holds the keys named like the node's properties: [code]ambient_occlusion_enabled[/code] ([bool]), [code]ambient_occlusion_radius[/code], [code]ambient_occlusion_intensity[/code], [code]ambient_occlusion_power[/code] ([float]), [code]volumetric_enabled[/code] ([bool]) and [code]gi_enabled[/code] ([bool], 2D global illumination for this viewport, see [member ProjectSettings.rendering/2d/gi/enabled]; the node has no such property yet). A missing key keeps its default (everything off) and an unknown key is ignored, so an empty dictionary turns every effect off.
+				Sets the scene-wide 2D lighting settings of the viewport, which [LightingEnvironment2D] does for you. [param settings] holds the keys named like the node's properties: [code]ambient_occlusion_enabled[/code] ([bool]), [code]ambient_occlusion_radius[/code], [code]ambient_occlusion_intensity[/code], [code]ambient_occlusion_power[/code] ([float]), [code]volumetric_enabled[/code] ([bool]) and [code]gi_enabled[/code] ([bool], 2D global illumination for this viewport, see [member ProjectSettings.rendering/2d/gi/enabled]), [code]gi_bounce_strength[/code] ([float], default [code]1.0[/code]) and [code]gi_item_mask[/code] ([int], default [code]1[/code]). A missing key keeps its default (everything off) and an unknown key is ignored, so an empty dictionary turns every effect off.
 				Ambient occlusion reads the viewport's 2D signed distance field (see [method viewport_set_sdf_oversize_and_scale]) and keeps it rendered while it is on. The [b]Compatibility[/b] renderer supports every setting.
 			</description>
 		</method>

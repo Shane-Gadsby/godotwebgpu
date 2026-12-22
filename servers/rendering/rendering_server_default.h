@@ -1224,6 +1224,7 @@ public:
 	FUNC2(canvas_item_set_light_mask, RID, int)
 	FUNC2(canvas_item_set_light_beam, RID, RID)
 	FUNC2(canvas_item_set_gi_mode, RID, RSE::CanvasItemGIMode)
+	FUNC3(canvas_item_set_gi_emission, RID, float, bool)
 
 	FUNC2(canvas_item_set_visibility_layer, RID, uint32_t)
 

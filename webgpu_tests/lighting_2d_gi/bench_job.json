@@ -1,9 +1,9 @@
 {
-  "title": "2D GI passes: off against full, half, quarter resolution",
+  "title": "2D GI (passes and consumption): off against full, half, quarter resolution, and half with no item taking the light",
   "project": "godotwebgpu",
   "task": "545",
   "inputs": [
-    {"from": "/tmp/claude-1000/s/261321234883/scratchpad/w545/editor_bench", "to": "editor"},
+    {"from": "/tmp/claude-1000/s/261321234883/scratchpad/w545/editor_bench9", "to": "editor"},
     {"from": "/mnt/109313D2109313D2/godot-editors/wt-4/webgpu_tests/lighting_2d_gi/bench", "to": "project"},
     {"from": "/mnt/109313D2109313D2/godot-editors/wt-4/webgpu_tests/lighting_2d_gi/run_bench.sh", "to": "run_bench.sh"}
   ],
@@ -12,7 +12,8 @@
     "half": {"cwd": "."},
     "quarter": {"cwd": "."},
     "full": {"cwd": "."},
-    "half_high": {"cwd": "."}
+    "half_high": {"cwd": "."},
+    "half_nocons": {"cwd": "."}
   },
   "cmd": "bash run_bench.sh",
   "display": "1280x720",

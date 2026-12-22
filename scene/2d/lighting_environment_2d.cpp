@@ -58,6 +58,9 @@ Dictionary LightingEnvironment2D::_get_settings() const {
 	settings["ambient_occlusion_intensity"] = ambient_occlusion_intensity;
 	settings["ambient_occlusion_power"] = ambient_occlusion_power;
 	settings["volumetric_enabled"] = volumetric_enabled;
+	settings["gi_enabled"] = gi_enabled;
+	settings["gi_bounce_strength"] = gi_bounce_strength;
+	settings["gi_item_mask"] = gi_item_mask;
 	return settings;
 }
 
@@ -146,6 +149,33 @@ float LightingEnvironment2D::get_ambient_occlusion_power() const {
 	return ambient_occlusion_power;
 }
 
+void LightingEnvironment2D::set_gi_enabled(bool p_enabled) {
+	gi_enabled = p_enabled;
+	_changed();
+}
+
+bool LightingEnvironment2D::is_gi_enabled() const {
+	return gi_enabled;
+}
+
+void LightingEnvironment2D::set_gi_bounce_strength(float p_strength) {
+	gi_bounce_strength = MAX(0.0f, p_strength);
+	_changed();
+}
+
+float LightingEnvironment2D::get_gi_bounce_strength() const {
+	return gi_bounce_strength;
+}
+
+void LightingEnvironment2D::set_gi_item_mask(int p_mask) {
+	gi_item_mask = p_mask;
+	_changed();
+}
+
+int LightingEnvironment2D::get_gi_item_mask() const {
+	return gi_item_mask;
+}
+
 void LightingEnvironment2D::set_volumetric_enabled(bool p_enabled) {
 	volumetric_enabled = p_enabled;
 	_changed();
@@ -203,8 +233,8 @@ Vector2 LightingEnvironment2D::get_volumetric_dust_speed() const {
 PackedStringArray LightingEnvironment2D::get_configuration_warnings() const {
 	PackedStringArray warnings = Node::get_configuration_warnings();
 
-	if (!ambient_occlusion_enabled && !volumetric_enabled) {
-		warnings.push_back(RTR("To have any visible effect, LightingEnvironment2D requires \"Ambient Occlusion > Enabled\", \"Volumetric > Enabled\", or both."));
+	if (!ambient_occlusion_enabled && !volumetric_enabled && !gi_enabled) {
+		warnings.push_back(RTR("To have any visible effect, LightingEnvironment2D requires \"Ambient Occlusion > Enabled\", \"Volumetric > Enabled\", \"Global Illumination > Enabled\", or a combination."));
 	}
 
 	if (is_inside_tree() && get_active(this) != this) {
@@ -224,6 +254,13 @@ void LightingEnvironment2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_ambient_occlusion_power", "power"), &LightingEnvironment2D::set_ambient_occlusion_power);
 	ClassDB::bind_method(D_METHOD("get_ambient_occlusion_power"), &LightingEnvironment2D::get_ambient_occlusion_power);
 
+	ClassDB::bind_method(D_METHOD("set_gi_enabled", "enabled"), &LightingEnvironment2D::set_gi_enabled);
+	ClassDB::bind_method(D_METHOD("is_gi_enabled"), &LightingEnvironment2D::is_gi_enabled);
+	ClassDB::bind_method(D_METHOD("set_gi_bounce_strength", "strength"), &LightingEnvironment2D::set_gi_bounce_strength);
+	ClassDB::bind_method(D_METHOD("get_gi_bounce_strength"), &LightingEnvironment2D::get_gi_bounce_strength);
+	ClassDB::bind_method(D_METHOD("set_gi_item_mask", "mask"), &LightingEnvironment2D::set_gi_item_mask);
+	ClassDB::bind_method(D_METHOD("get_gi_item_mask"), &LightingEnvironment2D::get_gi_item_mask);
+
 	ClassDB::bind_method(D_METHOD("set_volumetric_enabled", "enabled"), &LightingEnvironment2D::set_volumetric_enabled);
 	ClassDB::bind_method(D_METHOD("is_volumetric_enabled"), &LightingEnvironment2D::is_volumetric_enabled);
 	ClassDB::bind_method(D_METHOD("set_volumetric_dust_texture", "texture"), &LightingEnvironment2D::set_volumetric_dust_texture);
@@ -240,6 +277,11 @@ void LightingEnvironment2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ambient_occlusion_radius", PROPERTY_HINT_RANGE, "0,512,0.1,or_greater,suffix:px"), "set_ambient_occlusion_radius", "get_ambient_occlusion_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ambient_occlusion_intensity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ambient_occlusion_intensity", "get_ambient_occlusion_intensity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ambient_occlusion_power", PROPERTY_HINT_RANGE, "0.1,8,0.01,or_greater"), "set_ambient_occlusion_power", "get_ambient_occlusion_power");
+
+	ADD_GROUP("Global Illumination", "gi_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gi_enabled"), "set_gi_enabled", "is_gi_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gi_bounce_strength", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_gi_bounce_strength", "get_gi_bounce_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_item_mask", PROPERTY_HINT_LAYERS_2D_RENDER), "set_gi_item_mask", "get_gi_item_mask");
 
 	ADD_GROUP("Volumetric", "volumetric_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "volumetric_enabled"), "set_volumetric_enabled", "is_volumetric_enabled");

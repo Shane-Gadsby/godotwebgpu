@@ -31,6 +31,7 @@
 #include "canvas_gi_2d.h"
 
 #include "core/config/project_settings.h"
+#include "core/os/os.h"
 
 namespace CanvasGI2D {
 
@@ -38,10 +39,16 @@ void register_project_settings() {
 	// Off by default everywhere, mobile adapters included: the phone probe (task 544) measured 10 ms at quarter resolution, so GI is
 	// only an opt-in there, at an eighth resolution.
 	GLOBAL_DEF("rendering/2d/gi/enabled", false);
+	GLOBAL_DEF("rendering/2d/gi/allow_on_mobile", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/gi/resolution", PROPERTY_HINT_ENUM, "Full,Half,Quarter,Eighth"), RESOLUTION_HALF);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/gi/cascades", PROPERTY_HINT_RANGE, "2,6,1"), 5);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/gi/quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), QUALITY_MEDIUM);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/2d/gi/occluder_bounce", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 0.1f);
+}
+
+bool is_allowed_on_this_device() {
+	static const bool mobile = OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->has_feature("web_android") || OS::get_singleton()->has_feature("web_ios");
+	return !mobile || GLOBAL_GET_CACHED(bool, "rendering/2d/gi/allow_on_mobile");
 }
 
 Settings read_settings() {

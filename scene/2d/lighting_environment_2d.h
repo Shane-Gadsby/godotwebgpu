@@ -59,6 +59,10 @@ private:
 	float ambient_occlusion_intensity = 0.6f;
 	float ambient_occlusion_power = 1.0f;
 
+	bool gi_enabled = false;
+	float gi_bounce_strength = 1.0f;
+	int gi_item_mask = 1;
+
 	bool volumetric_enabled = false;
 	Ref<Texture2D> volumetric_dust_texture;
 	float volumetric_dust_strength = 0.5f;
@@ -90,6 +94,13 @@ public:
 	float get_ambient_occlusion_intensity() const;
 	void set_ambient_occlusion_power(float p_power);
 	float get_ambient_occlusion_power() const;
+
+	void set_gi_enabled(bool p_enabled);
+	bool is_gi_enabled() const;
+	void set_gi_bounce_strength(float p_strength);
+	float get_gi_bounce_strength() const;
+	void set_gi_item_mask(int p_mask);
+	int get_gi_item_mask() const;
 
 	void set_volumetric_enabled(bool p_enabled);
 	bool is_volumetric_enabled() const;

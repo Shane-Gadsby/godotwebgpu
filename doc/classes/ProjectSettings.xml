@@ -3297,12 +3297,16 @@
 			Maximum number of uniform sets that will be cached by the 2D renderer when batching draw calls.
 			[b]Note:[/b] Increasing this value can improve performance if the project renders many unique sprite textures every frame.
 		</member>
+		<member name="rendering/2d/gi/allow_on_mobile" type="bool" setter="" getter="" default="false">
+			If [code]false[/code] (the default), 2D global illumination does nothing on a phone (the [code]mobile[/code] feature, or a web export in a phone's browser), whatever [member rendering/2d/gi/enabled] and [member LightingEnvironment2D.gi_enabled] say: it was measured at several times the budget of a phone's GPU. Turn this on to opt in, and pair it with [member rendering/2d/gi/resolution] [code]Eighth[/code].
+		</member>
 		<member name="rendering/2d/gi/cascades" type="int" setter="" getter="" default="5">
 			How many radiance cascades 2D global illumination traces, from 2 to 6. Each cascade reaches four times as far as the one below it: with the default 5 and the default half resolution, light travels about 680 GI pixels, 1360 screen pixels. More cascades cost one more pass over the GI texture each (about 0.05 ms at half resolution on an RTX 4080 SUPER).
 			[b]Note:[/b] This setting is specific to Godot WebGPU. 2D global illumination does nothing on the [b]Compatibility[/b] renderer.
 		</member>
 		<member name="rendering/2d/gi/enabled" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], every viewport runs the 2D global illumination passes: the canvas items with a GI mode (see [method RenderingServer.canvas_item_set_gi_mode]) are drawn into a capture at the resolution of [member rendering/2d/gi/resolution], and screen-space radiance cascades trace it. Off by default, on desktop as on mobile adapters, and the passes cost nothing when it is off (a phone measured 10 ms a frame at quarter resolution, so there it is only an opt-in, at an eighth resolution). A [LightingEnvironment2D] can turn it on for one viewport. The passes only produce the GI picture so far (see [method RenderingServer.viewport_get_canvas_gi_info]): nothing is lit by it yet.
+			If [code]true[/code], every viewport runs the 2D global illumination passes: the canvas items with a GI mode (see [method RenderingServer.canvas_item_set_gi_mode]) are drawn into a capture at the resolution of [member rendering/2d/gi/resolution], and screen-space radiance cascades trace it. Off by default, on desktop as on mobile adapters, and the passes cost nothing when it is off (a phone measured 10 ms a frame at quarter resolution, so there it is only an opt-in, at an eighth resolution). A [LightingEnvironment2D] can turn it on for one viewport. Canvas items add the result to their direct light, scaled by [member LightingEnvironment2D.gi_bounce_strength] (see [member CanvasItem.gi_mode] for what an item gives). The picture of a scene with GI off, or one with nothing marked, is the same as before: the canvas shader keeps no code for it then.
+			[b]Note:[/b] Needs Forward+ or Mobile; on [b]Compatibility[/b] it does nothing and prints a warning once.
 			[b]Note:[/b] This setting is specific to Godot WebGPU. The [b]Compatibility[/b] renderer warns once and does nothing.
 		</member>
 		<member name="rendering/2d/gi/occluder_bounce" type="float" setter="" getter="" default="0.1">

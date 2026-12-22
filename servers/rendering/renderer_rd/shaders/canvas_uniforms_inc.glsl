@@ -20,6 +20,12 @@
 // (tiled_lights below) instead of its own list. lights.y is its light mask and lights.z its z, since the per-item checks move to the shader.
 #define INSTANCE_FLAGS_TILED (1 << 29)
 
+// 2D global illumination (board task 545): the item receives it (its light mask meets the environment's gi_item_mask).
+#define INSTANCE_FLAGS_GI (1 << 30)
+// In the GI capture, the low bits of the flags are the item's gi_mode (bits 0 and 1), whether an emitter also sends out its own
+// color (bit 2), and lights.y holds its emission energy as a float.
+#define INSTANCE_FLAGS_GI_EMIT_COLOR (1 << 2)
+
 // The top 8 bits of lights.w (the 15th light never uses its 4th byte): directional lights this item does not answer to.
 #define INSTANCE_LIGHTS_DIRECTIONAL_EXCLUDE_SHIFT 24
 
@@ -130,6 +136,12 @@ bool sc_use_gi_capture() {
 	return ((sc_packed_0() >> 5) & 1U) != 0;
 }
 
+// 2D global illumination consumed by the items (board task 545, phase 9): an item with INSTANCE_FLAGS_GI adds the indirect light of
+// cascade 0 (gi_texture) times its color, after the direct lights. A specialization, so a canvas with GI off compiles none of it.
+bool sc_use_gi() {
+	return ((sc_packed_0() >> 6) & 1U) != 0;
+}
+
 // In vulkan, sets should always be ordered using the following logic:
 // Lower Sets: Sets that change format and layout less often
 // Higher sets: Sets that change format and layout very often
@@ -162,6 +174,7 @@ layout(set = 0, binding = 1, std140) uniform CanvasData {
 	uint flags;
 
 	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with sc_use_ambient_occlusion(). In the GI capture (sc_use_gi_capture()): x is the viewport pixels per GI pixel and w the occluder bounce.
+	vec4 gi_params; // x: gi_bounce_strength, y: GI pixels per viewport pixel. Read only with sc_use_gi().
 }
 canvas_data;
 
@@ -231,6 +244,10 @@ layout(set = 0, binding = 9, std430) restrict readonly buffer GlobalShaderUnifor
 	vec4 data[];
 }
 global_shader_uniforms;
+
+// Cascade 0 of the 2D global illumination (board task 545), direction-first: 2 x 2 tiles of probes, one per quarter turn of
+// directions (RenderingServer.viewport_get_canvas_gi_info()). A black texture when GI is off (the specialization is off then).
+layout(set = 0, binding = 10) uniform texture2D gi_texture;
 
 /* SET1: Is reserved for the material */
 
