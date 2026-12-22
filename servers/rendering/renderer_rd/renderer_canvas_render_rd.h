@@ -696,8 +696,16 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	// Consecutive canvas groups drawn through the engine's default group shader (a plain opacity group), planned as one run: their
 	// children are drawn into the back buffer together and their pictures put on the target together, so each further group costs no
 	// extra clear and render pass (see the main loop in canvas_render()). Returns the number of groups; fewer than two means none.
-	int _plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear, const Size2i &p_backbuffer_size, int &r_shifted);
-	bool _hoist_canvas_group_run(Item *p_first, int p_planned);
+	// Both read the list in order and every decision depends only on the items before it, so each keeps its state at the places a run
+	// of items begins (the checkpoints) and a plan whose list changed from one item on resumes from the last checkpoint before it
+	// (canvas_group_run_cache.cpp, task 559). Each returns the position of the checkpoint it began from (0: from the first item).
+	struct GroupPlanPass;
+	struct GroupHoistPass;
+	struct GroupRunPlan;
+	uint32_t _plan_canvas_group_run(Item *p_first, GroupPlanPass &r_pass, uint32_t p_checkpoint, int p_start_budget, const Size2i &p_backbuffer_size);
+	void _plan_canvas_group_run_output(const GroupPlanPass &p_pass, GroupRunPlan &r_plan);
+	uint32_t _hoist_canvas_group_run(Item *p_first, GroupHoistPass &r_pass, uint32_t p_checkpoint, int p_start_budget);
+	bool _hoist_canvas_group_run_apply(Item *p_first, GroupRunPlan &r_plan, int p_planned);
 	void _set_item_shift(uint32_t p_index, const Vector2i &p_shift);
 	bool _canvas_group_run_item_ok(Item *p_item);
 	bool _canvas_group_run_rects(Item *p_owner, Rect2i &r_own, Rect2i &r_reach);
@@ -721,6 +729,81 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		float group_clear_margin;
 		uint32_t group_blur_mipmaps;
 	};
+	// The state of _plan_canvas_group_run() before the item at a position: the lists it had made (the entries past the sizes belong to
+	// later items), what it counted, and what it had spent of the budget. Pushed where no group is open, where nothing later has
+	// been read yet, so the pass can be taken up again from there (prev is the item before, null at the first).
+	struct GroupPlanCheckpoint {
+		uint32_t pos = 0;
+		Item *prev = nullptr;
+		uint32_t children = 0;
+		uint32_t screen = 0;
+		uint32_t rects = 0;
+		int groups = 0;
+		int shifted = 0;
+		Item *last_good = nullptr;
+		Rect2i clear;
+		int used = 0;
+		bool operator==(const GroupPlanCheckpoint &p_other) const {
+			return pos == p_other.pos && prev == p_other.prev && children == p_other.children && screen == p_other.screen && rects == p_other.rects && groups == p_other.groups && shifted == p_other.shifted && last_good == p_other.last_good && clear == p_other.clear && used == p_other.used;
+		}
+	};
+	struct GroupPlanPass {
+		LocalVector<Item *> children; // as found: before the groups left open are taken off and the order is changed for the shifts
+		LocalVector<Item *> screen;
+		LocalVector<Vector2i> children_shift;
+		LocalVector<Vector2i> screen_shift;
+		LocalVector<Rect2i> rects; // what each group of the run clears and reads
+		LocalVector<Rect2i> owns; // what each draws
+		LocalVector<GroupPlanCheckpoint> checkpoints;
+		int groups = 0;
+		int shifted = 0;
+		Item *last_good = nullptr;
+		Rect2i clear;
+		bool open = false; // the pass ended with a group begun and its owner not reached
+		uint32_t children_mark = 0;
+		uint32_t screen_mark = 0;
+		uint32_t visited = 0; // items looked at
+		int used = 0; // of the budget the pass began with
+	};
+	struct GroupHoistSegment {
+		Item *first; // a group (its children up to its owner) or a single item
+		Item *last;
+		bool taken;
+		uint32_t position; // of first in the list given
+		uint32_t count; // items
+		bool operator==(const GroupHoistSegment &p_other) const {
+			return first == p_other.first && last == p_other.last && taken == p_other.taken && position == p_other.position && count == p_other.count;
+		}
+	};
+	struct GroupHoistCheckpoint {
+		uint32_t pos = 0; // position in the list of the segment about to be looked at
+		Item *prev = nullptr;
+		uint32_t segments = 0;
+		uint32_t skipped = 0;
+		uint32_t owns = 0;
+		int steps = 0;
+		int taken_count = 0;
+		int last_taken = -1;
+		int first_skipped = -1;
+		uint32_t visited = 0;
+		int used = 0;
+		bool operator==(const GroupHoistCheckpoint &p_other) const {
+			return pos == p_other.pos && prev == p_other.prev && segments == p_other.segments && skipped == p_other.skipped && owns == p_other.owns && steps == p_other.steps && taken_count == p_other.taken_count && last_taken == p_other.last_taken && first_skipped == p_other.first_skipped && visited == p_other.visited && used == p_other.used;
+		}
+	};
+	struct GroupHoistPass {
+		LocalVector<GroupHoistSegment> segments;
+		LocalVector<Rect2i> skipped; // what the segments left behind draw
+		LocalVector<Rect2i> owns; // of the groups taken: what they draw, and what they clear and read
+		LocalVector<Rect2i> reaches;
+		LocalVector<GroupHoistCheckpoint> checkpoints;
+		int taken_count = 0;
+		int last_taken = -1;
+		int first_skipped = -1;
+		bool rejected = false; // the first group could not be in a run
+		uint32_t visited = 0; // how far into the list it looked
+		int used = 0;
+	};
 	struct GroupRunPlan {
 		bool used = false;
 		uint64_t clock = 0; // when it was last reused or made
@@ -734,6 +817,9 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		int budget_used = 0; // of group_hoist_budget
 		LocalVector<Item *> hoist_before; // the items the hoist moved, as they stood, and as they were put (empty: no hoist)
 		LocalVector<Item *> hoist_after;
+		LocalVector<uint32_t> hoist_perm; // for each of hoist_after, its place in hoist_before
+		Item *hoist_rest = nullptr; // what followed the items the hoist moved
+		bool hoisted = false; // plan_b is the plan that counts (the list was changed)
 		LocalVector<Item *> children;
 		LocalVector<Item *> screen;
 		LocalVector<Vector2i> children_shift;
@@ -742,43 +828,37 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		Rect2i clear;
 		int shifted = 0;
 		int groups = 0;
+		// The passes that made it, to resume from (task 559): the plan of the list given, the hoist, and the plan of the list the hoist changed.
+		GroupPlanPass plan_a;
+		GroupHoistPass hoist;
+		GroupPlanPass plan_b;
 	};
 	enum {
 		GROUP_RUN_PLANS = 32,
 		GROUP_RUN_PLAN_MAX_ITEMS = 4096,
 	};
 	GroupRunPlan group_run_plans[GROUP_RUN_PLANS];
+	GroupRunPlan group_run_spare; // what a frame makes when it is not kept, or the cache is off
+	GroupRunPlan group_run_verify; // the plan made from the first item in verification, to compare with the one reused or resumed
+	LocalVector<uint32_t> group_run_old_perm;
 	uint64_t group_run_plan_clock = 0;
-	uint32_t group_plan_visited = 0; // how many items of the list _plan_canvas_group_run() and _hoist_canvas_group_run() looked at
-	uint32_t group_hoist_visited = 0;
-	LocalVector<Item *> group_hoist_before;
-	LocalVector<Item *> group_hoist_after;
-	Item *group_hoist_rest = nullptr; // what followed the items the hoist moved
-	struct GroupHoistSegment {
-		Item *first; // a group (its children up to its owner) or a single item
-		Item *last;
-		bool taken;
-	};
-	LocalVector<GroupHoistSegment> group_hoist_segments; // the lists of the planning and the hoist, kept to reuse their memory
-	LocalVector<Rect2i> group_hoist_skipped;
-	LocalVector<Rect2i> group_hoist_owns;
-	LocalVector<Rect2i> group_hoist_reaches;
-	LocalVector<Rect2i> group_plan_rects;
-	LocalVector<Rect2i> group_plan_owns;
-	LocalVector<Item *> group_plan_ordered;
+	LocalVector<Item *> group_plan_ordered; // the lists of the planning, kept to reuse their memory
 	LocalVector<Item *> group_run_seen; // the items of a plan being kept, in order
 	LocalVector<Vector2i> group_plan_ordered_shift;
 	LocalVector<Vector2i> group_plan_kinds;
 	uint64_t group_run_plan_usec = 0; // spent in _plan_canvas_group_run_cached() in this canvas_render_items(), for the verbose log
 	uint32_t group_run_plans_reused = 0; // for the verbose log
 	uint32_t group_run_plans_made = 0;
+	uint32_t group_run_plans_resumed = 0; // of the made ones, those that began past the first item
 	struct GroupRunShaderMemo { // what the shaders asked of in one pass said (nothing changes in the middle of a pass)
 		const CanvasShaderData *shader[8];
 		uint32_t bits[8];
 		uint32_t count = 0;
 	};
 	void _group_run_key_fill(GroupRunKey &r_key, Item *p_item, uint32_t p_skip, GroupRunShaderMemo &r_memo);
-	bool _group_run_keys_match(const GroupRunPlan &p_plan, Item *p_first, uint32_t p_skip);
+	uint32_t _group_run_keys_match(const GroupRunPlan &p_plan, Item *p_first, uint32_t p_skip);
+	void _group_run_plan_build(GroupRunPlan &r_plan, Item *p_first, bool p_hoists, const Size2i &p_backbuffer_size, uint32_t p_changed, uint32_t p_skip, bool p_keep, bool &r_resumed);
+	const char *_group_run_plan_diff(const GroupRunPlan &p_a, const GroupRunPlan &p_b);
 	int _plan_canvas_group_run_cached(Item *p_first, bool p_hoists, Item *&r_last, Rect2i &r_clear, const Size2i &p_backbuffer_size, int &r_shifted);
 	void _render_batch_items(RenderTarget p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer = false, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void _record_item_commands(const Item *p_item, RenderTarget p_render_target, const Transform2D &p_base_transform, Item *&r_current_clip, Light *p_lights, bool &r_batch_broken, bool &r_sdf_used, Batch *&r_current_batch);
