@@ -103,6 +103,19 @@ String ViewLocalization::get_locale() const {
 	return ts->get_locale();
 }
 
+String ViewLocalization::get_signature() const {
+	String signature = get_locale() + "|" + (is_locale_right_to_left() ? "rtl" : "ltr");
+	if (view && TranslationServer::get_singleton()) {
+		const String domain_name = view->get_translation_domain();
+		Ref<TranslationDomain> domain = TranslationServer::get_singleton()->get_or_add_domain(domain_name);
+		signature += "|" + String(domain_name);
+		if (domain.is_valid()) {
+			signature += vformat("|%d|%d|%d|%s", domain->get_translations().size(), (int)domain->is_enabled(), (int)domain->is_pseudolocalization_enabled(), domain->get_locale_override());
+		}
+	}
+	return signature;
+}
+
 bool ViewLocalization::is_locale_right_to_left() const {
 	if (view) {
 		return view->is_layout_rtl();

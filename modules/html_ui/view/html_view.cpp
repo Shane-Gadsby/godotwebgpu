@@ -53,6 +53,7 @@
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
 #include "scene/gui/color_rect.h"
+#include "scene/gui/control_pending_size.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "scene/theme/theme_db.h"
@@ -527,7 +528,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 // position, and Control derives the size from the offsets again) changes its size by 1e-5 px a frame from float rounding, and that is
 // not a resize: it restyled (100vh), laid out and painted the whole page every frame of a flight (task 534).
 Size2 HtmlView::_layout_size() const {
-	const Size2 s = get_size();
+	const Size2 s = measure_size_given ? measure_size : get_size();
 	return Size2(Math::round(s.x * 1024.0f) / 1024.0f, Math::round(s.y * 1024.0f) / 1024.0f);
 }
 
@@ -756,6 +757,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	_hit_changed(); // (the page may move under the pointer)
 	if (_update_blocked(p_force)) {
 		return; // The last update ran over its time budget and nothing has changed since (view/html_view_limits.cpp).
+	}
+	if (!entered_tree_once) {
+		localization_seen = localization.get_signature();
 	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
 	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && scrolled_boxes.is_empty() && !style_full) {
@@ -1544,7 +1548,12 @@ Size2 HtmlView::get_minimum_size() const {
 	if (!min_size_requested) {
 		self->min_size_requested = true;
 		if (layout_tree.root() == INVALID_BOX && dom.get_document_element() != INVALID_NODE) {
+			// Asked from inside set_size(): measured at the size the view is given, not the 0 x 0 it has until set_size() is through.
+			Size2 given;
+			self->measure_size_given = get_size() == Size2() && ControlPendingSize::get(this, given) && given != Size2();
+			self->measure_size = given;
 			self->_update(true, true);
+			self->measure_size_given = false;
 		}
 		if (layout_tree.root() != INVALID_BOX) {
 			self->_update_min_size();
@@ -1688,7 +1697,15 @@ void HtmlView::_notification(int p_what) {
 					sheets_dirty = true;
 				}
 			}
-			style_full = true;
+			// A view that was styled before it first entered a tree (the minimum size set_size() asks for, update_now()) is styled again in
+			// full only if what the tree gives it differs: the environment (the window's scale, the colour scheme and the text scale are
+			// compared by the next update, and restyle when they moved), the theme's variables (sheets_dirty, above) and the variant (the
+			// data-theme attribute) are each noticed on their own. It used to restyle every element a second time for it (task 575).
+			if (entered_tree_once || !env_valid) {
+				style_full = true;
+			}
+			first_enter_translation = !entered_tree_once;
+			entered_tree_once = true;
 			paint_forced = true;
 			queue_update();
 			_refresh_accessibility_settings();
@@ -1785,6 +1802,13 @@ void HtmlView::_notification(int p_what) {
 			forms.ime_update(*this); // forms
 		} break;
 		case NOTIFICATION_TRANSLATION_CHANGED: {
+			// Entering a tree for the first time sends it too. A page that was translated before (the minimum size set_size() asks for)
+			// under the same locale, domain, translations and direction has nothing to ask again (task 575).
+			const bool first_enter = first_enter_translation;
+			first_enter_translation = false;
+			if (first_enter && !localization_seen.is_empty() && localization.get_signature() == localization_seen) {
+				break;
+			}
 			retranslate(); // localisation: the locale, the translations or the auto translate mode changed
 		} break;
 		case NOTIFICATION_LAYOUT_DIRECTION_CHANGED: {

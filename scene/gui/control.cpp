@@ -31,6 +31,8 @@
 #include "control.h"
 #include "control.compat.inc"
 
+#include "scene/gui/control_pending_size.h"
+
 STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 
 #include "core/config/engine.h"
@@ -1690,8 +1692,45 @@ void Control::_set_size(const Size2 &p_size) {
 	set_size(p_size);
 }
 
+// What ControlPendingSize::get() answers (main thread only: set_size() and the layout of anchors check the guard).
+static const Control *pending_size_control = nullptr;
+static Size2 pending_size_value;
+
+namespace {
+struct PendingSizeScope {
+	const Control *previous_control;
+	Size2 previous_value;
+	bool active = true;
+	PendingSizeScope(const Control *p_control, const Size2 &p_size) {
+		previous_control = pending_size_control;
+		previous_value = pending_size_value;
+		pending_size_control = p_control;
+		pending_size_value = p_size;
+	}
+	void release() {
+		if (active) {
+			active = false;
+			pending_size_control = previous_control;
+			pending_size_value = previous_value;
+		}
+	}
+	~PendingSizeScope() {
+		release();
+	}
+};
+} // namespace
+
+bool ControlPendingSize::get(const Control *p_control, Size2 &r_size) {
+	if (pending_size_control != p_control || !p_control) {
+		return false;
+	}
+	r_size = pending_size_value;
+	return true;
+}
+
 void Control::set_size(const Size2 &p_size, bool p_keep_offsets) {
 	ERR_MAIN_THREAD_GUARD;
+	PendingSizeScope pending_size_scope(this, p_size); // what get_minimum_size() may be asked below
 	ERR_FAIL_COND(!std::isfinite(p_size.x) || !std::isfinite(p_size.y));
 	Size2 new_size = p_size;
 	Size2 min = get_combined_minimum_size();
@@ -1703,6 +1742,7 @@ void Control::set_size(const Size2 &p_size, bool p_keep_offsets) {
 	}
 
 	Size2 max = get_combined_maximum_size();
+	pending_size_scope.release();
 	if (max.x >= 0 && new_size.x > max.x) {
 		new_size.x = max.x;
 	}
@@ -2381,6 +2421,7 @@ void Control::_size_changed() {
 	Point2 new_pos_cache = Point2(edge_pos[0], edge_pos[1]);
 	Size2 new_size_cache = Point2(edge_pos[2], edge_pos[3]) - new_pos_cache;
 
+	PendingSizeScope pending_size_scope(this, new_size_cache); // what get_minimum_size() may be asked below
 	// Keeping an aspect ratio: the anchors and offsets give the area, the Control gets the part of it the ratio allows. A
 	// Container places its children itself.
 	if (data.layout_aspect != LAYOUT_ASPECT_STRETCH && !Object::cast_to<Container>(get_parent())) {
@@ -2397,6 +2438,7 @@ void Control::_size_changed() {
 
 	Size2 maximum_size = get_combined_maximum_size();
 	Size2 minimum_size = get_combined_minimum_size();
+	pending_size_scope.release();
 
 	if (minimum_size.width > new_size_cache.width) {
 		if (data.h_grow == GROW_DIRECTION_BEGIN) {

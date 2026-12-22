@@ -97,6 +97,8 @@ public:
 	static String locale_to_language_tag(const String &p_locale);
 	String get_locale() const;
 	bool is_locale_right_to_left() const;
+	// What the translations, the locale, the domain and the direction are: two equal signatures give the same text, `lang` and `dir`.
+	String get_signature() const;
 
 	// What the author's page said about a text node, for tooling and the tests: the message that was looked up.
 	static String message_of(const String &p_text);
