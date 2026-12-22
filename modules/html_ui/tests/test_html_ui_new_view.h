@@ -376,7 +376,6 @@ TEST_CASE("[SceneTree][HtmlUI][NewView][.] a frame while ghosts fly") {
 	SceneTree::get_singleton()->process(0.016);
 	uint64_t total = 0;
 	int frames = 0;
-	const String prof_out = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT");
 	auto frame = [&]() {
 		OS::get_singleton()->delay_usec(16000);
 		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
@@ -385,6 +384,7 @@ TEST_CASE("[SceneTree][HtmlUI][NewView][.] a frame while ghosts fly") {
 		frames++;
 	};
 #if defined(__linux__) && !defined(__ANDROID__)
+	const String prof_out = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT");
 	if (!prof_out.is_empty()) {
 		TestHtmlUIPerf::profile_fn([&](int p_iter) { frame(); }, prof_out);
 	} else
