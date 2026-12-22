@@ -655,6 +655,14 @@ void RendererCanvasCull::canvas_item_set_light_beam(RID p_item, RID p_light) {
 	}
 }
 
+void RendererCanvasCull::canvas_item_set_gi_mode(RID p_item, RSE::CanvasItemGIMode p_mode) {
+	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
+	ERR_FAIL_NULL(canvas_item);
+	ERR_FAIL_INDEX(p_mode, 4);
+
+	canvas_item->gi_mode = p_mode;
+}
+
 void RendererCanvasCull::canvas_item_set_transform(RID p_item, const Transform2D &p_transform) {
 	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
 	ERR_FAIL_NULL(canvas_item);

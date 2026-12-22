@@ -312,6 +312,7 @@ public:
 
 		bool using_directional_lights = false;
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
+		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
 
 		RID current_tex;
 		RSE::CanvasItemTextureFilter current_filter_mode = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;

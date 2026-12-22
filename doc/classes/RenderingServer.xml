@@ -949,6 +949,16 @@
 				Sets the index for the [CanvasItem].
 			</description>
 		</method>
+		<method name="canvas_item_set_gi_mode">
+			<return type="void" />
+			<param index="0" name="item" type="RID" />
+			<param index="1" name="mode" type="int" enum="RenderingServer.CanvasItemGIMode" />
+			<description>
+				Sets what the canvas item does in 2D global illumination (see [member ProjectSettings.rendering/2d/gi/enabled]): [constant CANVAS_ITEM_GI_MODE_NONE] (the default) leaves it out, [constant CANVAS_ITEM_GI_MODE_EMITTER] makes it send out light (its [code]EMISSION[/code], see [CanvasTexture] and canvas item shaders) without blocking any, [constant CANVAS_ITEM_GI_MODE_OCCLUDER] makes it block light by its alpha and send back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), and [constant CANVAS_ITEM_GI_MODE_BOTH] does both. The passes only produce the GI picture so far (see [method viewport_get_canvas_gi_info]): nothing is lit by it yet, so this has no visible effect.
+				Items that are clipped (by [member CanvasItem.clip_children] or a clipping parent), in a [CanvasGroup], or that read the screen texture are left out of the capture.
+				[b]Note:[/b] 2D global illumination is specific to Godot WebGPU and does nothing on the [b]Compatibility[/b] renderer.
+			</description>
+		</method>
 		<method name="canvas_item_set_instance_shader_parameter">
 			<return type="void" />
 			<param index="0" name="instance" type="RID" />
@@ -5189,6 +5199,18 @@
 				[b]Note:[/b] The equivalent node is [Viewport].
 			</description>
 		</method>
+		<method name="viewport_get_canvas_gi_info">
+			<return type="Dictionary" />
+			<param index="0" name="viewport" type="RID" />
+			<description>
+				Returns what the 2D global illumination passes made for the viewport in the last frame they ran, for tests and debugging (see [method canvas_item_set_gi_mode]). Empty when there is none: GI is off for the viewport, the renderer is not Forward+ or Mobile, or nothing was ever marked. The keys are:
+				[code]ran[/code] ([bool]): the passes ran in the last frame that asked for them (false when no canvas item had a GI mode).
+				[code]texture[/code] ([RID]): the [RenderingDevice] texture of cascade 0, an RGBA16F image in the direction-first layout: two by two tiles, tile [code](i, j)[/code] holds the radiance arriving from the quarter turn of directions [code]i + 2 * j[/code] for the probes at the texels of that tile, spaced two GI pixels apart. Invalid when [code]ran[/code] is false. Read it with [method RenderingDevice.texture_get_data_async].
+				[code]capture_texture[/code] ([RID]): the RGBA16F texture the items were drawn into, premultiplied radiance in rgb and opacity in alpha. [code]jump_flood_texture[/code] ([RID]): the nearest-surface field the sphere tracing steps by.
+				[code]size[/code] and [code]content[/code] ([Vector2i]): the size of all these textures, and the part of them the viewport covers (the rest is padding so that every cascade tiles the texture).
+				[code]cascades[/code], [code]resolution_divisor[/code], [code]trace_iterations[/code] ([int]), [code]bilinear_fix[/code] ([bool]), [code]interval_length[/code] ([int], cascade 0's ray interval in GI pixels), [code]passes[/code] ([int]): the settings in use and how many compute passes the last trace took.
+			</description>
+		</method>
 		<method name="viewport_get_measured_render_time_cpu" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="viewport" type="RID" />
@@ -5326,7 +5348,7 @@
 			<param index="0" name="viewport" type="RID" />
 			<param index="1" name="settings" type="Dictionary" />
 			<description>
-				Sets the scene-wide 2D lighting settings of the viewport, which [LightingEnvironment2D] does for you. [param settings] holds the keys named like the node's properties: [code]ambient_occlusion_enabled[/code] ([bool]), [code]ambient_occlusion_radius[/code], [code]ambient_occlusion_intensity[/code], [code]ambient_occlusion_power[/code] ([float]) and [code]volumetric_enabled[/code] ([bool]). A missing key keeps its default (everything off) and an unknown key is ignored, so an empty dictionary turns every effect off.
+				Sets the scene-wide 2D lighting settings of the viewport, which [LightingEnvironment2D] does for you. [param settings] holds the keys named like the node's properties: [code]ambient_occlusion_enabled[/code] ([bool]), [code]ambient_occlusion_radius[/code], [code]ambient_occlusion_intensity[/code], [code]ambient_occlusion_power[/code] ([float]), [code]volumetric_enabled[/code] ([bool]) and [code]gi_enabled[/code] ([bool], 2D global illumination for this viewport, see [member ProjectSettings.rendering/2d/gi/enabled]; the node has no such property yet). A missing key keeps its default (everything off) and an unknown key is ignored, so an empty dictionary turns every effect off.
 				Ambient occlusion reads the viewport's 2D signed distance field (see [method viewport_set_sdf_oversize_and_scale]) and keeps it rendered while it is on. The [b]Compatibility[/b] renderer supports every setting.
 			</description>
 		</method>
@@ -7910,6 +7932,18 @@
 		</constant>
 		<constant name="CANVAS_GROUP_MODE_TRANSPARENT" value="3" enum="CanvasGroupMode">
 			Parent and children are drawn to a separate buffer first, which is then drawn as a single item. This is the mode used by [CanvasGroup].
+		</constant>
+		<constant name="CANVAS_ITEM_GI_MODE_NONE" value="0" enum="CanvasItemGIMode">
+			The canvas item is not seen by 2D global illumination.
+		</constant>
+		<constant name="CANVAS_ITEM_GI_MODE_EMITTER" value="1" enum="CanvasItemGIMode">
+			The canvas item sends out light (its [code]EMISSION[/code]) and does not block any.
+		</constant>
+		<constant name="CANVAS_ITEM_GI_MODE_OCCLUDER" value="2" enum="CanvasItemGIMode">
+			The canvas item blocks light by its alpha and sends back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]).
+		</constant>
+		<constant name="CANVAS_ITEM_GI_MODE_BOTH" value="3" enum="CanvasItemGIMode">
+			The canvas item emits and blocks light.
 		</constant>
 		<constant name="CANVAS_LIGHT_MODE_POINT" value="0" enum="CanvasLightMode">
 			2D point light (see [PointLight2D]).

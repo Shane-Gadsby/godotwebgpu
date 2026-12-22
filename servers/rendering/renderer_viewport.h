@@ -422,6 +422,7 @@ public:
 
 	void viewport_set_sdf_oversize_and_scale(RID p_viewport, RSE::ViewportSDFOversize p_over_size, RSE::ViewportSDFScale p_scale);
 	void viewport_set_canvas_lighting(RID p_viewport, const Dictionary &p_settings);
+	Dictionary viewport_get_canvas_gi_info(RID p_viewport);
 
 	virtual RID viewport_find_from_screen_attachment(DisplayServerEnums::WindowID p_id = DisplayServerEnums::MAIN_WINDOW_ID) const;
 

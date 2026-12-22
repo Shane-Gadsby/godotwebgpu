@@ -112,6 +112,13 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 	Transform2D canvas_transform_inverse = p_canvas_transform.affine_inverse();
 
+	// 2D global illumination (board task 545) is not ported to Compatibility (webgpu_site/LIGHTING_2D_DESIGN.md section 6.5): it
+	// warns once and does nothing.
+	if (unlikely(!state.gi_warned) && (get_lighting_environment().gi_enabled || GLOBAL_GET_CACHED(bool, "rendering/2d/gi/enabled"))) {
+		state.gi_warned = true;
+		WARN_PRINT("2D global illumination (rendering/2d/gi/enabled, LightingEnvironment2D.gi_enabled) is not supported by the Compatibility renderer and does nothing.");
+	}
+
 	// Clear out any state that may have been left from the 3D pass.
 	reset_canvas();
 

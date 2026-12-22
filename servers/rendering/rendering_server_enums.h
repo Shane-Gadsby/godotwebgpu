@@ -1134,6 +1134,14 @@ enum CanvasGroupMode {
 	CANVAS_GROUP_MODE_TRANSPARENT,
 };
 
+// What a canvas item does in 2D global illumination (webgpu_site/LIGHTING_2D_DESIGN.md section 6.5, board task 545).
+enum CanvasItemGIMode {
+	CANVAS_ITEM_GI_MODE_NONE, // Not seen by global illumination.
+	CANVAS_ITEM_GI_MODE_EMITTER, // Sends out light (its EMISSION) and does not block any.
+	CANVAS_ITEM_GI_MODE_OCCLUDER, // Blocks light by its alpha and sends back a little of its color.
+	CANVAS_ITEM_GI_MODE_BOTH, // Both.
+};
+
 /* CANVAS LIGHT API */
 
 enum CanvasLightMode {

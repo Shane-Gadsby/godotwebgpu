@@ -1066,6 +1066,12 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	r_sdf_used = false;
 	int item_count = 0;
 
+	// 2D global illumination (board task 545): draws the items with a gi_mode into the GI target and traces it, before anything of
+	// this canvas is drawn. Nothing happens, and nothing is read but one setting, when no viewport asks for it.
+	if (!gi_capture_pass) {
+		_gi_update(p_to_render_target, p_item_list, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel);
+	}
+
 	//setup canvas state uniforms if needed
 
 	Transform2D canvas_transform_inverse = p_canvas_transform.affine_inverse();
@@ -1073,7 +1079,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	//setup directional lights if exist
 
 	lighting_2d.begin();
-	lighting_ambient_occlusion = get_lighting_environment().ambient_occlusion;
+	lighting_ambient_occlusion = get_lighting_environment().ambient_occlusion && !gi_capture_pass;
 
 	uint32_t light_count = 0;
 	uint32_t directional_light_count = 0;
@@ -1244,6 +1250,10 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		State::Buffer state_buffer;
 
 		Size2i ssize = texture_storage->render_target_get_size(p_to_render_target);
+		if (gi_capture_pass) {
+			// The GI capture draws the viewport's pixels into a smaller target: the screen transform maps the whole viewport onto it.
+			ssize = Size2i(Math::round(ssize.width / gi_capture_scale), Math::round(ssize.height / gi_capture_scale));
+		}
 
 		Transform3D screen_transform;
 		screen_transform.translate_local(-(ssize.width / 2.0f), -(ssize.height / 2.0f), 0.0f);
@@ -1304,7 +1314,10 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		state_buffer.ambient_occlusion[0] = canvas_environment.ambient_occlusion_radius;
 		state_buffer.ambient_occlusion[1] = canvas_environment.ambient_occlusion_intensity;
 		state_buffer.ambient_occlusion[2] = canvas_environment.ambient_occlusion_power;
-		state_buffer.ambient_occlusion[3] = 0.0f;
+		state_buffer.ambient_occlusion[3] = gi_capture_pass ? gi_capture_bounce : 0.0f; // the GI capture's occluder bounce
+		if (gi_capture_pass) {
+			state_buffer.ambient_occlusion[0] = 1.0f / gi_capture_scale; // viewport pixels per GI pixel (the emitter's radiance, see canvas.glsl)
+		}
 
 		RD::get_singleton()->buffer_update(state.canvas_state_buffer, 0, sizeof(State::Buffer), &state_buffer);
 	}
@@ -2194,7 +2207,10 @@ void RendererCanvasRenderRD::CanvasShaderData::_create_pipeline(PipelineKey p_pi
 	RD::PipelineColorBlendState blend_state;
 	RD::PipelineColorBlendState::Attachment attachment;
 	uint32_t dynamic_state_flags = 0;
-	if (p_pipeline_key.lcd_blend) {
+	if (p_pipeline_key.shader_specialization.use_gi_capture) {
+		// The GI capture holds premultiplied radiance and opacity: emitters (alpha 0) add, occluders cover (board task 545).
+		attachment = RendererRD::MaterialStorage::ShaderData::blend_mode_to_blend_attachment(RendererRD::MaterialStorage::ShaderData::BLEND_MODE_PREMULTIPLIED_ALPHA);
+	} else if (p_pipeline_key.lcd_blend) {
 		attachment.enable_blend = true;
 		attachment.alpha_blend_op = RD::BLEND_OP_ADD;
 		attachment.color_blend_op = RD::BLEND_OP_ADD;
@@ -2446,6 +2462,10 @@ void RendererCanvasRenderRD::update() {
 RendererCanvasRenderRD::RendererCanvasRenderRD() {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+
+	// The 2D global illumination passes (board task 545): the shaders are created here so the export-time bake sees them; nothing runs
+	// until a viewport asks for GI.
+	canvas_gi = memnew(RendererRD::CanvasGI);
 
 	{ //create default samplers
 
@@ -3184,6 +3204,10 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 		template_instance.lights[3] |= lighting_2d.directional_exclude_bits(p_item);
 		template_instance.flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		template_instance.flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
+		if (gi_capture_pass) {
+			// No light is drawn in the capture, so the light count's bits say what the item does in GI (the shader reads them).
+			template_instance.flags |= uint32_t(p_item->gi_mode) & 3u;
+		}
 	}
 
 	bool use_lighting = (light_count > 0 || using_directional_lights);
@@ -3853,6 +3877,7 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 	pipeline_key.shader_specialization.use_lcd = p_batch->use_lcd;
 	pipeline_key.shader_specialization.use_ambient_occlusion = lighting_ambient_occlusion;
 	pipeline_key.shader_specialization.use_tiled_lights = lighting_tiled_lights;
+	pipeline_key.shader_specialization.use_gi_capture = gi_capture_pass;
 	pipeline_key.lcd_blend = p_batch->has_blend;
 
 	switch (p_batch->command_type) {
@@ -4161,6 +4186,11 @@ void RendererCanvasRenderRD::_prepare_batch_texture_info(RID p_texture, TextureS
 RendererCanvasRenderRD::~RendererCanvasRenderRD() {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+
+	if (canvas_gi) {
+		memdelete(canvas_gi);
+		canvas_gi = nullptr;
+	}
 
 	//canvas state
 

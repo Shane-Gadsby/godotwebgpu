@@ -40,6 +40,7 @@ CanvasLightingEnvironment2D CanvasLightingEnvironment2D::from_dictionary(const D
 	env.ambient_occlusion_intensity = CLAMP(float(p_settings.get(String("ambient_occlusion_intensity"), env.ambient_occlusion_intensity)), 0.0f, 1.0f);
 	env.ambient_occlusion_power = MAX(0.01f, float(p_settings.get(String("ambient_occlusion_power"), env.ambient_occlusion_power)));
 	env.volumetric = p_settings.get(String("volumetric_enabled"), env.volumetric);
+	env.gi_enabled = p_settings.get(String("gi_enabled"), env.gi_enabled);
 	return env;
 }
 
@@ -48,5 +49,6 @@ bool CanvasLightingEnvironment2D::operator==(const CanvasLightingEnvironment2D &
 			ambient_occlusion_radius == p_other.ambient_occlusion_radius &&
 			ambient_occlusion_intensity == p_other.ambient_occlusion_intensity &&
 			ambient_occlusion_power == p_other.ambient_occlusion_power &&
-			volumetric == p_other.volumetric;
+			volumetric == p_other.volumetric &&
+			gi_enabled == p_other.gi_enabled;
 }

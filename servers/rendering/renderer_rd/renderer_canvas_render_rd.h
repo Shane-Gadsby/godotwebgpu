@@ -34,6 +34,7 @@
 #include "servers/rendering/canvas_lighting_2d.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_canvas_render.h"
+#include "servers/rendering/renderer_rd/effects/canvas_gi.h"
 #include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
 #include "servers/rendering/renderer_rd/shaders/canvas.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/canvas_occlusion.glsl.gen.h"
@@ -126,6 +127,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 				uint32_t use_lcd : 1;
 				uint32_t use_ambient_occlusion : 1;
 				uint32_t use_tiled_lights : 1;
+				uint32_t use_gi_capture : 1; // The GI variant: EMISSION and opacity only (board task 545).
 			};
 		};
 	};
@@ -672,6 +674,14 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)
 	CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 	bool lighting_tiled_lights = false; // this canvas_render_items() reads its lights from the screen tile lists (task 546)
+	// 2D global illumination (board task 545, renderer_canvas_render_rd_gi.cpp): the passes, and whether this canvas_render_items() is
+	// the capture of the GI items into the GI target (the items draw with the GI variant, no lights, premultiplied blend).
+	RendererRD::CanvasGI *canvas_gi = nullptr;
+	bool gi_capture_pass = false;
+	float gi_capture_bounce = 0.0f;
+	float gi_capture_scale = 1.0f; // GI pixels per viewport pixel
+	void _gi_update(RID p_to_render_target, Item *p_item_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel);
+
 	bool lighting_ambient_occlusion = false; // the viewport's LightingEnvironment2D asks for ambient occlusion in this canvas_render_items() (task 543)
 
 	TextureInfo default_texture_info;
@@ -900,6 +910,7 @@ public:
 	void light_update_directional_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_cull_distance, const Rect2 &p_clip_rect, LightOccluderInstance *p_occluders) override;
 
 	virtual void render_sdf(RID p_render_target, LightOccluderInstance *p_occluders) override;
+	virtual Dictionary canvas_gi_get_info(RID p_render_target) override;
 
 	RID occluder_polygon_create() override;
 	void occluder_polygon_set_shape(RID p_occluder, const Vector<Vector2> &p_points, bool p_closed) override;

@@ -2519,6 +2519,13 @@ void RendererViewport::viewport_set_canvas_lighting(RID p_viewport, const Dictio
 	viewport->canvas_lighting = CanvasLightingEnvironment2D::from_dictionary(p_settings);
 }
 
+Dictionary RendererViewport::viewport_get_canvas_gi_info(RID p_viewport) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL_V(viewport, Dictionary());
+
+	return RSG::canvas_render->canvas_gi_get_info(viewport->render_target);
+}
+
 RID RendererViewport::viewport_find_from_screen_attachment(DisplayServerEnums::WindowID p_id) const {
 	RID *rids = nullptr;
 	uint32_t rid_count = viewport_owner.get_rid_count();

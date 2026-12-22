@@ -962,6 +962,30 @@ void main() {
 	}
 #endif
 
+	if (sc_use_gi_capture()) {
+		// The 2D global illumination capture (board task 545): rgb is the premultiplied radiance the item sends back, a how much of
+		// the light behind it the item blocks. The instance's light count bits hold the item's gi_mode (no light is drawn here):
+		// bit 0 emits its EMISSION, bit 1 blocks by its alpha and sends back a little of its color (canvas_data.ambient_occlusion.w,
+		// rendering/2d/gi/occluder_bounce). The blend is premultiplied, so an emitter (a = 0) adds and an occluder covers.
+		uint gi_mode = read_draw_data_flags & 3u;
+		vec3 gi_radiance = vec3(0.0);
+		float gi_opacity = 0.0;
+		if ((gi_mode & 1u) != 0u) {
+			// An emitter that does not block (a = 0) is seen by a ray as a thin glowing medium: it adds its emission at every sample
+			// inside it, about one per GI pixel, so its light is the emission per pixel of path. Per viewport pixel of path (times
+			// the pixels per GI pixel) the light does not depend on the GI resolution. One that blocks too (both) is a surface: its
+			// emission is the radiance of the surface.
+			float gi_medium = (gi_mode & 2u) != 0u ? 1.0 : canvas_data.ambient_occlusion.x;
+			gi_radiance += emission * (color.a * gi_medium);
+		}
+		if ((gi_mode & 2u) != 0u) {
+			gi_opacity = color.a;
+			gi_radiance += color.rgb * (color.a * canvas_data.ambient_occlusion.w);
+		}
+		frag_color = vec4(gi_radiance, gi_opacity);
+		return;
+	}
+
 #ifdef MODE_LIGHT_ONLY
 	color.a *= light_only_alpha;
 #else
