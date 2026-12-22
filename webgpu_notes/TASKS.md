@@ -10092,6 +10092,9 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 160. **The ~50 ms WebGL boot stall is the first status read of a program, and moving the read is the whole fix** (2026-12-22, task 565). `getShaderParameter`/link status after a begin-all compile blocks until that program is done; beginning every variant and reading only at first bind (§4.166) took the reads before `_ready` from 53 ms to 0 with the browser compiling in parallel. `KHR_parallel_shader_compile` is not needed for that.
 161. **A pixel fixture with text must name a font from `tests/pixel/fonts/` in an `@font-face`** (2026-12-22, task 561). A generic family is two different fonts on this machine and the failure looks like a painter bug. `filter_group_run` still renders the fixture five ways (same pictures, same pass counts: it does not read the font).
 162. **`get_update_timings()["paint"]` was 1 us on frames that painted nothing, so a test that sums display_list + paint to ask "did this frame rebuild the page" flaked** (2026-12-22, task 569). `HtmlView::_update_once()` read `paint = t_paint_done - t_list_done` even when the display list block did not run; `t_list_done` is then `t_layout_done`, and the two reads are a few nanoseconds apart. `get_ticks_usec()` is whole microseconds, so when the clock ticked between them the frame reported 1 us. Around a quarter of runs of the case "a size that changes by float rounding is not a resize" ([HtmlUI][NewView], task 534) hit it (8 of 30 on a loaded PC); a temporary counter showed the display list serial staying at 1 the whole time, so nothing was rebuilt. The engine fix: `paint` is 0 unless the paint stage ran (`painted`). A timing of "stage X took n us" is only a count of work when a stage that did not run reports 0. The case is unchanged and still strict: with `_layout_size()`'s 1/1024 px grid replaced by `return get_size()` it fails 20 of 20 runs (200 to 250 us rebuilt); with the grid back, 0 of 200 fail with 24 busy loops on top of an already loaded PC.
+163. **The GTX 1080 changes speed under a light load** (2026-12-22, tasks 547, 550). It drops from 1657 to about 1200 MHz in some runs and not in others, which moved GPU times by up to 18% and the median frame by about 5%. Differences of that size measured by hand on the media server before 2026-12-22 midday are not proven. The queue holds the clock (`helpers/gpu-steady.py`) and says NOT STEADY when it moved.
+164. **Chrome leaves its systemd scope through the session message bus** (2026-12-22, tasks 547, 550), so its work is counted as somebody else's and killing the scope misses it. Start it with `DBUS_SESSION_BUS_ADDRESS=disabled:`.
+165. **One scene is a noisy number** (2026-12-22, tasks 547, 550). The same build against itself varied by 4% over 12 pairs for one Tuckr scene, and by about 1% over 8 pairs for the geometric mean of nine.
 
 
 ## 4. Archive: completed work
@@ -14622,6 +14625,10 @@ bounds of the group path; `img_shadow_keep` has four more cells for the brightne
 (`tolerances/img_shadow_black.json`: 0.13 per cent of pixels off, mean 0.16). Proof the checks can fail: `FORCE=1` and `MUTATE=1` fail; the picture
 left unblackened fails all the black icons by 214 levels (and the unit test); a brightness limit of `< 0.5` instead of `== 0` fails the keep check
 (and the unit test); a tolerance of 0.05 per cent fails the pixel check.
+
+### 4.171 The development process and the build queue (December 2026) *(board tasks 547, 550, 555)*
+
+the process (board doc `dev-loop-process`) is in force since 2026-12-22. Timing runs go through the build queue `bq` (`/mnt/109313D2109313D2/applications/build-queue`, source `/mnt/109313D2109313D2/projects/build-queue`), on CHI and the media server. `baseline publish` now files binaries under the commit the editor was built from, not HEAD. Traps 163 to 165.
 
 
 ## 5. References: retired docs
