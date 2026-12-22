@@ -481,8 +481,8 @@ not the numbers.
     into it: `HtmlView::_update_once` was 100 KB of wasm, the property switch behind every declaration 93 KB. That is worth about 20 ms of
     the first update (layout 26 to 16 ms, style 22 to 16). The web release template also compiles the module with `-Oz` instead of `-Os`
     (`html_ui_size_opt`, on by default): a fifth less code (3.5 to 2.6 MB of wasm, so 1.8 to 1.5 MB of the download) and about 6 ms less compile
-    in that first update, with no change to the steady frame cost. The rest is the user-agent style sheet's parse and index (one per process)
-    and the painter's shaders (`painter_simple` for plain boxes and text; `painter_full` is made by the first run with a shadow, a gradient or a dashed
+    in that first update, with no change to the steady frame cost. The user-agent style sheet's parse and index (about 18 ms once per process) is
+    read back from a build-time snapshot instead (about 5 ms). What is left is the painter's shaders (`painter_simple` for plain boxes and text; `painter_full` is made by the first run with a shadow, a gradient or a dashed
     border, see rule 14). A baked web export (`shader_baker/enabled`)
     skips their parse and GLSL generation: the pack holds the compile's results (`res://.godot/shader_compile_cache.bin`, found by the
     shader's text and the shader toolchain id, so a template whose compiler differs from the editor's compiles as before), which took

@@ -2596,6 +2596,18 @@ Immutable once built.
   base (its `ExpandedDecl::base_path` is null, so the cascade uses the view's own). `build_ua_index()` registers the sheet into a
   scratch engine and checks those conditions; if it ever fails (someone adds such an at-rule to `ua_stylesheet.css`) it prints an
   error and the views register the sheet themselves, which is slower and correct. The test `[HtmlUI][UaIndex]` fails on that too.
+- The sheets and their index are not parsed and registered at start-up: `style/ua_snapshot.bin` holds the result (the parsed
+  sheets, and the `UaIndex` of standard mode and of quirks mode, whose first rules are the standard index's) and
+  `UaSnapshot::read_standard()` / `read_quirks()` (`style/ua_snapshot.cpp`) read it back, 5 ms to 1.3 ms natively and about 18 ms to
+  5 ms on the web (task 556). The engine itself writes the file (`tests/ua_snapshot/regenerate.sh`; one function per structure serves
+  both directions), `css_properties_gen.py` embeds it as `ua_snapshot.gen.h` when it carries the SHA-256 of `ua_stylesheet.css`,
+  `ua_media.css` and `properties.json`, and warns and leaves it out when it does not, so a stale file costs the old start-up time and
+  never a wrong style. Change the sheets, the quirks text (`ua_sheet_source()`), `properties.json` or what the parser or the indexing
+  makes of them, then run `regenerate.sh` and rebuild: `[HtmlUI][UaSnapshot]` fails on a stale file, and compares what is read back
+  with a fresh parse field by field (selectors, specificity, order, expanded declarations, buckets, sharing leaves, invalidation
+  sets). A pointer into a sheet is written as its place in a fixed walk of the sheet's selectors, so the snapshot holds no addresses.
+  `fp_leaf_index` keys (which hold an address) are made again on reading. A new field in `UaIndex`, `DeclSet`, `ExpandedDecl`,
+  `Selector` or `SimpleSelector` needs a line in `ua_snapshot.cpp` and the test's `index_text()`.
 - `StyleEngine::set_user_agent_index_shared_for_test(false)` makes one view register the sheet itself (the old path): the tests
   compare the two, every computed value, the matched rules in order, the sharing counts, in standard and quirks mode.
 - `expand_declaration()` checks a declaration against one scratch `ComputedStyle` owned by the engine (two: one for shorthand

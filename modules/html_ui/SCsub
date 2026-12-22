@@ -49,6 +49,20 @@ ua_media_gen = env_html_ui.CommandNoCache(
     env.Run(css_properties_gen.build_ua_media_header),
 )
 
+# The user-agent sheet parsed and indexed ahead of time (style/ua_snapshot.h). style/ua_snapshot.bin is made by the engine from the
+# sheets (tests/ua_snapshot/regenerate.sh); this embeds it when it carries the stamp of the sheets as they are now, and warns when not.
+ua_snapshot_gen = env_html_ui.CommandNoCache(
+    "style/ua_snapshot.gen.h",
+    [
+        "style/ua_snapshot.bin",
+        "style/ua_stylesheet.css",
+        "style/ua_media.css",
+        "style/properties.json",
+        "style/css_properties_gen.py",
+    ],
+    env.Run(css_properties_gen.build_ua_snapshot_header),
+)
+
 hyphenation_gen = env_html_ui.CommandNoCache(
     "layout/hyphenation_data.gen.h",
     [

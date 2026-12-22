@@ -753,6 +753,11 @@ struct StyleEngine::Impl {
 	bool building_ua_index = false;
 	static const UaIndex *shared_ua_index(bool p_quirks);
 	static UaIndex *build_ua_index(bool p_quirks);
+	// The index of the sheets given, made by registering them (the sheet of quirks mode is null for the standard index).
+	static UaIndex *build_ua_index_of(bool p_quirks, const CssStyleSheetData *p_sheet, const CssStyleSheetData *p_quirks_sheet);
+	// What fp_add_leaf() keys a leaf by, and the simple selector of the `:link` leaf quirks mode adds (ua_snapshot.cpp makes both again).
+	static String fp_leaf_key(const SimpleSelector &p_simple, const FpLeaf &p_leaf);
+	static const SimpleSelector &quirk_link_simple();
 	void adopt_ua_index(const UaIndex &p_index);
 
 	void ensure_index();

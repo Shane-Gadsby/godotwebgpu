@@ -305,6 +305,17 @@ public:
 	uint32_t get_index_build_count_for_test() const; // how many times this engine built its rule index (tests)
 	// The built-in sheet (or the quirks sheet) the engines share; tests read it.
 	static const CssStyleSheetData *get_user_agent_sheet_for_test(bool p_quirks);
+	// The user-agent snapshot (style/ua_snapshot.h; tests): whether the shared sheets and indexes came out of the embedded bytes,
+	// those bytes (empty when the build left them out as stale), the stamp they must carry, the text of a sheet, a snapshot made from
+	// a parse of the sheets now, and the shared index of a flag (a StyleEngine::Impl::UaIndex). A switch makes sheets made from here
+	// on be parsed; release_shared_sheets() first.
+	static bool user_agent_snapshot_loaded_for_test();
+	static Vector<uint8_t> get_user_agent_snapshot_for_test();
+	static Vector<uint8_t> get_user_agent_snapshot_stamp_for_test();
+	static String get_user_agent_source_for_test(bool p_quirks);
+	static Vector<uint8_t> build_user_agent_snapshot_for_test();
+	static const void *get_shared_user_agent_index_for_test(bool p_quirks);
+	static void set_user_agent_snapshot_disabled_for_test(bool p_disabled);
 	// The user-agent sheet is indexed once per process and flag (quirks or not) and every view reads that index beside its own, which
 	// holds the author's rules only. Tests: the index this view reads (null when the user-agent sheet is off or not shared, and the
 	// same pointer for every view that reads the same one), how many rules the view's own index holds, and a switch that makes this
