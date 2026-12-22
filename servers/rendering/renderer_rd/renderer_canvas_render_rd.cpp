@@ -1266,10 +1266,10 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			state_buffer.flags |= CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT;
 		}
 
-		const CanvasLightingEnvironment2D &lighting_environment = get_lighting_environment();
-		state_buffer.ambient_occlusion[0] = lighting_environment.ambient_occlusion_radius;
-		state_buffer.ambient_occlusion[1] = lighting_environment.ambient_occlusion_intensity;
-		state_buffer.ambient_occlusion[2] = lighting_environment.ambient_occlusion_power;
+		const CanvasLightingEnvironment2D &canvas_environment = get_lighting_environment();
+		state_buffer.ambient_occlusion[0] = canvas_environment.ambient_occlusion_radius;
+		state_buffer.ambient_occlusion[1] = canvas_environment.ambient_occlusion_intensity;
+		state_buffer.ambient_occlusion[2] = canvas_environment.ambient_occlusion_power;
 		state_buffer.ambient_occlusion[3] = 0.0f;
 
 		RD::get_singleton()->buffer_update(state.canvas_state_buffer, 0, sizeof(State::Buffer), &state_buffer);
