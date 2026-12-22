@@ -10090,7 +10090,7 @@ wall-clock, main thread): in the AO run 96.8% of the main thread is inside `libg
 `TextureStorage::render_target_sdf_process` (the jump flood: about ten full-size passes, each waiting for the last) and 22% in the
 blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO read are under 1%.
 160. **The ~50 ms WebGL boot stall is the first status read of a program, and moving the read is the whole fix** (2026-12-22, task 565). `getShaderParameter`/link status after a begin-all compile blocks until that program is done; beginning every variant and reading only at first bind (§4.166) took the reads before `_ready` from 53 ms to 0 with the browser compiling in parallel. `KHR_parallel_shader_compile` is not needed for that.
-161. **a pixel fixture with text must name a font from `tests/pixel/fonts/` in an `@font-face`** (2026-12-22, task 561). A generic family is two different fonts on this machine and the failure looks like a painter bug. `filter_group_run` still renders the fixture five ways (same pictures, same pass counts: it does not read the font).
+161. **A pixel fixture with text must name a font from `tests/pixel/fonts/` in an `@font-face`** (2026-12-22, task 561). A generic family is two different fonts on this machine and the failure looks like a painter bug. `filter_group_run` still renders the fixture five ways (same pictures, same pass counts: it does not read the font).
 
 
 ## 4. Archive: completed work
