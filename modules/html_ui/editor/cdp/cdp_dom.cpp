@@ -253,7 +253,7 @@ static void _dom_get_document(CdpSession &p_session, const Dictionary &p_params,
 }
 
 static void _dom_request_child_nodes(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -264,7 +264,7 @@ static void _dom_request_child_nodes(CdpSession &p_session, const Dictionary &p_
 }
 
 static void _dom_describe_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -286,7 +286,7 @@ Dictionary cdp_node_remote_object(CdpSession &p_session, NodeId p_node) {
 }
 
 static void _dom_resolve_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -300,7 +300,7 @@ static void _dom_request_node(CdpSession &p_session, const Dictionary &p_params,
 		r_response.fail_params("objectId must be a string");
 		return;
 	}
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -317,7 +317,7 @@ static void _dom_push_nodes_by_backend_ids(CdpSession &p_session, const Dictiona
 	const Dom *dom = _dom_of(p_session);
 	Array out;
 	for (const Variant &v : Array(*ids)) {
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		if (dom && (v.get_type() == Variant::INT || v.get_type() == Variant::FLOAT) && p_session.get_page()->id_to_node((int64_t)v, node) && _is_listed(*dom, node)) {
 			_push_path(p_session, *dom, node);
 			out.push_back(p_session.get_page()->node_to_id(node));
@@ -329,7 +329,7 @@ static void _dom_push_nodes_by_backend_ids(CdpSession &p_session, const Dictiona
 }
 
 static void _dom_set_inspected_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -350,7 +350,7 @@ static Array _quad(const Rect2 &p_rect) {
 }
 
 static void _dom_get_box_model(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -390,7 +390,7 @@ static void _dom_get_node_for_location(CdpSession &p_session, const Dictionary &
 }
 
 static void _dom_get_outer_html(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -400,7 +400,7 @@ static void _dom_get_outer_html(CdpSession &p_session, const Dictionary &p_param
 // The elements below a node whose computed style has any of the properties the client lists (the Layout pane asks for display: grid and
 // flex to list the containers and to badge them in the Elements panel). In document order; the nodes are made known to the client.
 static void _dom_get_nodes_for_subtree_by_style(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId root;
+	NodeId root = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, root, r_response)) {
 		return;
 	}

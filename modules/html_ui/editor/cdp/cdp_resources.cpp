@@ -400,7 +400,7 @@ static void _get_resource_content(CdpSession &p_session, const Dictionary &p_par
 
 // The fonts the text directly in an element is drawn with: each character goes to the first font of its style's chain that has a glyph for it.
 static void _get_platform_fonts(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}

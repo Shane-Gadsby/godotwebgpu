@@ -92,7 +92,7 @@ static bool _parse_color(const Variant *p_value, Color &r_color) {
 }
 
 static void _overlay_highlight_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_highlight_target(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -152,7 +152,7 @@ static bool _overlay_node(CdpSession &p_session, const Variant &p_entry, int64_t
 		r_response.fail_params("nodeId must be a node id");
 		return false;
 	}
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	HtmlView *view = p_session.get_page()->get_view();
 	if (!view || !p_session.get_page()->id_to_node(r_id, node) || !view->get_dom().is_alive(node) || view->get_dom().get(node).type != NODE_ELEMENT) {
 		r_response.fail(CDP_ERROR_SERVER, "No node with given id found");

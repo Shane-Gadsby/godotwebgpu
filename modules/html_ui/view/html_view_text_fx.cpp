@@ -101,7 +101,7 @@ struct Walk {
 	const HashMap<NodeId, LocalVector<BoxId>> &after_boxes;
 	// Nested typewriters: the runs of graphemes that belong to one, outermost only.
 	struct Run {
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		int start;
 		int end;
 	};

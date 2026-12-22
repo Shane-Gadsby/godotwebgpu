@@ -238,7 +238,7 @@ static void _collect_listeners(CdpSession &p_session, HtmlView &p_view, NodeId p
 }
 
 static void _get_event_listeners(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -313,7 +313,7 @@ static Dictionary _value_remote(CdpSession &p_session, const Variant &p_value) {
 		case Variant::DICTIONARY: {
 			const Dictionary d = p_value;
 			if (d.size() == 1 && d.has("$node")) {
-				NodeId node;
+				NodeId node = INVALID_NODE;
 				HtmlView *view = p_session.get_page()->get_view();
 				if (view && p_session.get_page()->id_to_node((int64_t)d["$node"], node) && view->get_dom().is_alive(node)) {
 					return cdp_node_remote_object(p_session, node);

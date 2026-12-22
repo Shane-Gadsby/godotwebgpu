@@ -98,6 +98,10 @@ env.servers_sources += module_obj
 # Only fsr3.cpp sees the FidelityFX SDK's headers, which clash with FSR 2's (same names, other types).
 env_fsr3 = env_effects.Clone()
 env_fsr3.Prepend(CPPPATH=[fsr3_dir, fsr3_dir + "include"])
+# The SDK's headers carry MSVC "#pragma warning" lines. fsr3.cpp silences them with a diagnostic pragma, which GCC does not
+# always honour for a preprocessor-time warning (the sanitizer job, werror, failed on it), so it is off for the file too.
+if not env.msvc:
+    env_fsr3.Append(CCFLAGS=["-Wno-unknown-pragmas"])
 fsr3_obj = []
 env_fsr3.add_source_files(fsr3_obj, "fsr3/fsr3_web_stub.cpp" if env["platform"] == "web" else "fsr3/fsr3.cpp")
 env.servers_sources += fsr3_obj

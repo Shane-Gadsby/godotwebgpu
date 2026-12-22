@@ -861,7 +861,7 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 	depth++;
 
 	struct Fresh {
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		uint32_t generation;
 	};
 	Vector<Fresh> fresh;
