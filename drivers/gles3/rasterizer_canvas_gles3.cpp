@@ -383,10 +383,10 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 		state_buffer.flags = state.lighting_2d.settings.order_independent_blend ? CanvasLighting2D::STATE_FLAG_ORDER_INDEPENDENT_BLEND : 0;
 
-		const CanvasLightingEnvironment2D &lighting_environment = get_lighting_environment();
-		state_buffer.ambient_occlusion[0] = lighting_environment.ambient_occlusion_radius;
-		state_buffer.ambient_occlusion[1] = lighting_environment.ambient_occlusion_intensity;
-		state_buffer.ambient_occlusion[2] = lighting_environment.ambient_occlusion_power;
+		const CanvasLightingEnvironment2D &canvas_environment = get_lighting_environment();
+		state_buffer.ambient_occlusion[0] = canvas_environment.ambient_occlusion_radius;
+		state_buffer.ambient_occlusion[1] = canvas_environment.ambient_occlusion_intensity;
+		state_buffer.ambient_occlusion[2] = canvas_environment.ambient_occlusion_power;
 		state_buffer.ambient_occlusion[3] = 0.0f;
 
 		glBindBufferBase(GL_UNIFORM_BUFFER, BASE_UNIFORM_LOCATION, state.canvas_instance_data_buffers[state.current_data_buffer_index].state_ubo);
