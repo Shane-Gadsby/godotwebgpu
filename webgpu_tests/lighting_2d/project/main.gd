@@ -64,6 +64,18 @@ var runs := [
 	["beam_env_off", "scene_beam", DEFAULT, { "intensity": 0.5, "env": {}, "wall": true }],
 	["beam_noenv", "scene_beam", DEFAULT, { "intensity": 0.5, "wall": true }],
 	["beam_dust", "scene_beam", DEFAULT, { "intensity": 0.5, "env": BEAMS_DUST }],
+	# A beam on a shaped PointLight2D (board task 562): the beam covers the shape. "_none" has no light, "_off" the light and no beam.
+	["beam_shape_none", "scene_beam_shape", DEFAULT, { "shape": -1, "intensity": 0.0 }],
+	["beam_shape_radial_off", "scene_beam_shape", DEFAULT, { "shape": 1, "intensity": 0.0 }],
+	["beam_shape_radial", "scene_beam_shape", DEFAULT, { "shape": 1, "intensity": 0.5 }],
+	["beam_shape_spot_off", "scene_beam_shape", DEFAULT, { "shape": 2, "intensity": 0.0 }],
+	["beam_shape_spot", "scene_beam_shape", DEFAULT, { "shape": 2, "intensity": 0.5 }],
+	["beam_shape_rect_off", "scene_beam_shape", DEFAULT, { "shape": 3, "intensity": 0.0 }],
+	["beam_shape_rect", "scene_beam_shape", DEFAULT, { "shape": 3, "intensity": 0.5 }],
+	["beam_shape_line_off", "scene_beam_shape", DEFAULT, { "shape": 4, "intensity": 0.0 }],
+	["beam_shape_line", "scene_beam_shape", DEFAULT, { "shape": 4, "intensity": 0.5 }],
+	["beam_shape_polygon_off", "scene_beam_shape", DEFAULT, { "shape": 5, "intensity": 0.0 }],
+	["beam_shape_polygon", "scene_beam_shape", DEFAULT, { "shape": 5, "intensity": 0.5 }],
 	# Contact-hardening shadows (phase 3, board task 541). The contact_* runs are the geometry fixture: one light, a thin wall, a
 	# flat white light, black shadow, no ambient, so a pixel's value is the lit fraction. [filter, source size, softness max]
 	["contact_r4", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_CONTACT, 4.0, 64.0]],
@@ -463,6 +475,43 @@ func scene_beam(arg: Dictionary) -> void:
 		light.shadow_filter = Light2D.SHADOW_FILTER_PCF5
 	if arg.has("env"):
 		add_environment(arg["env"])
+
+
+# A light of each shape (PointLight2D.shape: 1 radial, 2 spot, 3 rect, 4 line, 5 polygon; -1 none) over a floor in the dark, with beams
+# on. The light sits off the middle and the spot is turned, so a beam that is placed on the texture rect of a light with no texture
+# (empty) or on the wrong side of the light's origin is cut short or missing.
+func scene_beam_shape(arg: Dictionary) -> void:
+	var floor_rect := ColorRect.new()
+	floor_rect.color = Color(0.3, 0.3, 0.3)
+	floor_rect.size = Vector2(640, 360)
+	root.add_child(floor_rect)
+	ambient(Color(0.5, 0.5, 0.55))
+	add_environment(BEAMS)
+	var shape: int = arg["shape"]
+	if shape < 0:
+		return
+	var light := PointLight2D.new()
+	light.position = Vector2(300, 190)
+	light.shape = shape as PointLight2D.Shape
+	light.energy = 1.0
+	match shape:
+		1:
+			light.radius = 130.0
+		2:
+			light.radius = 170.0
+			light.cone_angle = 80.0
+			light.rotation_degrees = 35.0
+		3:
+			light.size = Vector2(240, 110)
+			light.corner_radius = 20.0
+		4:
+			light.length = 260.0
+			light.width = 40.0
+			light.rotation_degrees = -20.0
+		5:
+			light.polygon = PackedVector2Array([Vector2(-120, 60), Vector2(30, -90), Vector2(140, 20), Vector2(40, 90)])
+	root.add_child(light)
+	light.set("volumetric_intensity", arg["intensity"])
 
 
 # ---------------------------------------------------------------- contact-hardening shadows
