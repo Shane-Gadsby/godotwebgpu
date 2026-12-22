@@ -15119,6 +15119,27 @@ written its own docs). What was missing, now added:
   class description (mouse input, a leaving screen).
 - **Agent guide**: physical key prompts, prompt rebuilds, check box and radio marks, button text under `min-height`, `outline: none`.
 
+### 4.184 Agent guides for the fork's rendering and web areas (December 2026) *(board task 594)*
+
+**What.** Four guides for coding agents that build games with the fork, modelled on `modules/html_ui/docs/HTML-UI-Agent-Guide.md` (rules, a complete example, the API, limits, costs, traps), in `docs/agents/`:
+
+- `Web-Export-Agent-Guide.md`: web export presets and every option with its default, template names, the baked shader pack, thread and dlink variants and the serving headers, the readback rule, what differs on the web, the native-only feature list, testing on a real GPU.
+- `2D-Lighting-Agent-Guide.md`: PointLight2D shapes, contact-hardening shadows, emission, `LightingEnvironment2D`, the 15-light limit and tiled lights, 2D global illumination with the settings, costs by resolution, phone behaviour and limits.
+- `Water-Terrain-Weather-Agent-Guide.md`: `WaterSurface3D` and what floats and swims in it, `HeightmapTerrain3D`, `Weather3D`, the atmosphere (`AtmospherePreset`, `AtmosphereTimeOfDay`), the `.cube` LUT importer, `Spotlight`.
+- `Rendering-Differences-Agent-Guide.md`: Forward+ on the web, which of ray tracing, DLSS, FSR 3, virtual geometry, GPU-driven culling and spatial audio is built and where, changed defaults, performance guidance.
+
+**The checker.** `docs/agents/tests/check_rendering_guides.sh [editor binary]` (a few seconds, headless). `extract.py` reads the guides; `check_guides.gd` runs in the editor. It (1) runs every ` ```gdscript check ` block as a node script for three frames and then its `check()`, (2) checks every `Class.member`, class in an "API index" section and project setting named in backticks against `ClassDB` and `ProjectSettings`, (3) compares every default in a ` ```defaults ` block with a fresh instance (or the setting), and every web export option in an ` ```exportdefaults ` block and in backticks with `platform/web/export/export_plugin.cpp`, and (4) fails on `SCRIPT ERROR`, `Parse Error` or an `ERROR:` line. `GUIDES=<dir>` checks another copy. Proved able to fail: a misspelt member, setting, class, export option and a wrong default each fail, and a misspelt property inside a code block fails the run.
+
+**Keep it true.** A change to a name or default these guides state is caught by the checker. A new user-visible rendering or web feature updates its guide in the same piece of work, like the HTML UI guide.
+
+**Found wrong in the human docs while writing.**
+- `Weather3D.surface_quality`: the class reference says `-1` uses `rendering/environment/weather/quality`, and the docs site page `weather_and_wet_surfaces.rst` says the default is `-1`. The setter clamps to 0..2 (`weather_3d.cpp`), so `-1` becomes Low, and the default is 1 (Medium). The class XML header says `default="1"`, so only its sentence and the rst are wrong. Either make `-1` real or fix both texts.
+- `webgpu_site/LIGHTING_2D_DESIGN.md` still opens "investigated and designed, not started"; phases 0 to 6, tiled lights and 2D GI are built (§2.93).
+- `doc/classes/OS.xml` does not say that `has_environment()` is always true on the web (only a §3 trap does), and the docs site export page does not either.
+- The docs site `about/differences_from_official_godot.rst` does not say that `Sprite2D.create_light_occluder_from_alpha()` reads the texture back and so is empty at first on the web (the 2D lighting page does).
+
+The lead fixed two errors the worker found: `Weather3D.surface_quality` has no `-1` (the setter clamps to 0..2, default Medium), in the class XML and the weather manual page; the 2D lighting design doc's status line said "not started".
+
 
 ## 5. References: retired docs
 

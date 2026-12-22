@@ -154,7 +154,7 @@
 			The size of the box of rain around the camera, in meters. A drop fades out at the faces of the box.
 		</member>
 		<member name="surface_quality" type="int" setter="set_surface_quality" getter="get_surface_quality" default="1">
-			How much the wet surfaces spend: [constant RenderingServer.WEATHER_QUALITY_LOW] darkens and smooths every surface, Medium adds puddles, High adds ripples and the [member puddle_mask]. [code]-1[/code] uses [member ProjectSettings.rendering/environment/weather/quality].
+			How much the wet surfaces spend: [constant RenderingServer.WEATHER_QUALITY_LOW] darkens and smooths every surface, Medium adds puddles, High adds ripples and the [member puddle_mask]. While the weather and its wet surfaces are on, the node's value replaces [member ProjectSettings.rendering/environment/weather/quality]; values outside 0 to 2 are clamped.
 		</member>
 		<member name="surface_wetness_enabled" type="bool" setter="set_surface_wetness_enabled" getter="is_surface_wetness_enabled" default="true">
 			If [code]true[/code], this node makes the surfaces wet.

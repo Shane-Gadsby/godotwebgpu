@@ -1,6 +1,6 @@
 # 2D Lighting: Inventory, Gaps and Design
 
-**Status (2026-12-22): investigated and designed, not started.** This is the design for a complete 2D lighting system
+**Status (2026-12-22): phases 0 to 6, tiled lights (phase 11) and 2D global illumination (phases 8 to 10) are built and merged; see `webgpu_notes/TASKS.md` §2.93 for what each phase shipped and §13 here for the decisions. What follows is the original design, kept as the reference.** This is the design for a complete 2D lighting system
 in this fork: what Godot's 2D lighting does today (read from the source, not from the docs), what other engines and
 the Godot community ask for, the gaps ranked by value against cost, and a phased build that fills them without breaking
 a single existing `Light2D` scene. Board task 537 (phase 1, investigation). The numbers marked **estimate** are derived
