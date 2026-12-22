@@ -58,7 +58,7 @@ mkdir -p "$OUT/web"
 echo "== web (WebGPU, real GPU)"
 python3 -I "$HERE/check.py" "$OUT/web/result.json" --web || status=1
 if [[ -n "${MUTATE:-}" ]]; then
-	for kind in falloff surface energy quarter leak gap fix_same fix_info capture_mode capture_bounce passes layout off_info off_pixels off_on empty c_formula c_physics c_strength c_zero c_off c_offhash c_mask1 c_mask3 c_wall c_z c_normal c_normal_left c_leak; do
+	for kind in falloff surface energy quarter leak gap fix_same fix_info capture_mode capture_bounce passes layout off_info off_pixels off_on empty c_formula c_physics c_strength c_zero c_off c_offhash c_mask1 c_mask3 c_wall c_z c_normal c_normal_left; do
 		python3 -I "$HERE/check.py" "$OUT/web/result.json" --web --mutate "$kind" | tail -1 || status=1
 	done
 fi

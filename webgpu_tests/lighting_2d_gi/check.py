@@ -382,7 +382,9 @@ def run_checks(res, mutate, renderer):
         f"GI on, nothing marked: ran {empty['info'].get('ran')}, texture valid {empty['info'].get('texture_valid')}",
     )
     check_consume(rep, R, mutate, center)
-    check_leak_runs(rep, R, mutate)
+    if not env.get("web"):
+        # The web reports no texture memory of its own (the figure does not follow the textures), so this is a native check.
+        check_leak_runs(rep, R, mutate)
     return rep
 
 

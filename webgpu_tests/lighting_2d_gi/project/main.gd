@@ -51,7 +51,7 @@ func _ready() -> void:
 
 
 func _all() -> void:
-	results["_env"] = {"method": RenderingServer.get_current_rendering_method(), "view": [view.x, view.y], "rd": rd != null}
+	results["_env"] = {"method": RenderingServer.get_current_rendering_method(), "view": [view.x, view.y], "rd": rd != null, "web": is_web}
 	var c := view / 2.0
 	# One emitter in an empty scene: the mean radiance around it against the formula, at several distances and directions.
 	await _run("single", {"gi": true}, func(): _emitter(c, 1.0), _rings(c, [20, 32, 48, 72, 96, 128]))
@@ -131,7 +131,7 @@ func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [
 	var data := {}
 	if rd != null and info.get("ran", false):
 		var want: Array = []
-		if samples.size() > 0:
+		if samples.size() > 0 or pixels.size() > 0:
 			want.append(["texture", info["texture"]])
 		if texels.size() > 0:
 			want.append(["capture_texture", info["capture_texture"]])
