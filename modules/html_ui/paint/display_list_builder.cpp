@@ -2363,7 +2363,12 @@ class Builder {
 		if (clipped) {
 			push_clip(p_content, p_id);
 		}
+		if (p_id == img_shadow_box && img_shadow_black) {
+			img_silhouette_on = true;
+			img_silhouette_color = Color(0, 0, 0, 1);
+		}
 		emit_image(p_img, dest, Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+		img_silhouette_on = false;
 		if (clipped) {
 			emit_simple(PAINT_POP_CLIP);
 		}
@@ -2387,6 +2392,7 @@ class Builder {
 	BoxId img_shadow_box = INVALID_BOX;
 	bool img_silhouette_on = false; // emit_image() makes a silhouette of img_silhouette_color
 	Color img_silhouette_color;
+	bool img_shadow_black = false; // the picture of img_shadow_box is itself a black silhouette: its filter starts with brightness(0) (task 567)
 	// The same for a text box (task 560): while walk_inline() runs for it once per layer, emit_text() draws the text shifted, in the colour.
 	bool text_shadow_on = false;
 	Vector2 text_shadow_shift;
@@ -2435,23 +2441,34 @@ class Builder {
 	// background, box-shadow or outline.
 	// Also text (task 560): a block container whose only content is plain text, filtered the same way, draws its text again in each
 	// layer (r_text is set then, and the layers go to walk_inline() rather than to the picture).
-	bool plan_img_shadows(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, Vector<ImgShadowLayer> &r_layers, const Transform2D &p_xf, bool *r_text = nullptr) {
+	bool plan_img_shadows(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, Vector<ImgShadowLayer> &r_layers, const Transform2D &p_xf, bool *r_text = nullptr, bool *r_black = nullptr) {
 		const int mode = img_shadow_mode();
 		if (r_text) {
 			*r_text = false;
 		}
+		if (r_black) {
+			*r_black = false;
+		}
 		// Only where the picture is moved by a translation: under a scale or a rotation the group's picture is read back at fractions of a
 		// device pixel in the layer's own space, and the shortcut resamples the texture across the shifts, measurably further from Chrome.
 		const Transform2D t = layer_transform * p_xf;
-		if (mode == 0 || p_style.filter.is_empty() || !Math::is_equal_approx(t.columns[0].x, 1.0f, 0.0001f) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, 1.0f, 0.0001f) || p_style.filter.size() > FilterSpec::MAX_SHADOWS) {
+		if (mode == 0 || p_style.filter.is_empty() || !Math::is_equal_approx(t.columns[0].x, 1.0f, 0.0001f) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, 1.0f, 0.0001f)) {
 			return false;
 		}
-		for (const FilterFunction &f : p_style.filter) {
+		const bool text_box = p_box.type == BOX_BLOCK_CONTAINER;
+		// A leading brightness(0), exactly, turns the picture into a black silhouette of itself before the shadows are taken from it (an <img>
+		// only, task 567); any other colour function, or one later in the chain, keeps the group.
+		const bool black = !text_box && p_style.filter[0].kind == FilterFunction::BRIGHTNESS && p_style.filter[0].amount == 0.0f;
+		const int first = black ? 1 : 0;
+		if (p_style.filter.size() - first > FilterSpec::MAX_SHADOWS) {
+			return false;
+		}
+		for (int k = first; k < p_style.filter.size(); k++) {
+			const FilterFunction &f = p_style.filter[k];
 			if (f.kind != FilterFunction::DROP_SHADOW || (f.amount > 0.0f && mode != 2)) {
 				return false;
 			}
 		}
-		const bool text_box = p_box.type == BOX_BLOCK_CONTAINER;
 		if (text_box && mode == 3) {
 			return false;
 		}
@@ -2500,9 +2517,9 @@ class Builder {
 		Vector<Layer> picture; // C(k-1)
 		picture.push_back({ Vector2(), 1.0f });
 		Vector<Vector<Layer>> shadows;
-		for (int k = 0; k < p_style.filter.size(); k++) {
+		for (int k = first; k < p_style.filter.size(); k++) {
 			const FilterFunction &f = p_style.filter[k];
-			if (k > 0 && f.color.a < 1.0f && mode != 2) {
+			if (k > first && f.color.a < 1.0f && mode != 2) {
 				return false;
 			}
 			Vector<Layer> shadow;
@@ -2516,12 +2533,15 @@ class Builder {
 		}
 		r_layers.clear();
 		for (int k = shadows.size() - 1; k >= 0; k--) {
-			const Color &c = p_style.filter[k].color;
+			const Color &c = p_style.filter[first + k].color;
 			for (const Layer &l : shadows[k]) {
 				if (l.weight > 0.0f) {
 					r_layers.push_back({ l.shift, Color(c.r, c.g, c.b, l.weight) });
 				}
 			}
+		}
+		if (r_black) {
+			*r_black = black;
 		}
 		return true;
 	}
@@ -5331,7 +5351,8 @@ class Builder {
 		// A chain of blur-free drop-shadows on an <img> is drawn as shifted silhouettes of the picture, with no canvas group (task 548).
 		Vector<ImgShadowLayer> shadow_plan;
 		bool shadow_text = false;
-		const bool img_shadow = plain_box && !wants_mask && !has_path_clip && !st->filter.is_empty() && plan_img_shadows(p_id, b, *st, shadow_plan, has_xf2d ? xf2d : Transform2D(), &shadow_text);
+		bool shadow_black = false;
+		const bool img_shadow = plain_box && !wants_mask && !has_path_clip && !st->filter.is_empty() && plan_img_shadows(p_id, b, *st, shadow_plan, has_xf2d ? xf2d : Transform2D(), &shadow_text, &shadow_black);
 		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || (!st->filter.is_empty() && !img_shadow) || !st->godot_material.is_empty());
 		const bool eff0 = real_depth == 0 || wrap;
 		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
@@ -5536,9 +5557,11 @@ class Builder {
 		if (img_shadow && !shadow_text) {
 			img_shadows = shadow_plan;
 			img_shadow_box = p_id;
+			img_shadow_black = shadow_black;
 		}
 		emit_own(p_id);
 		img_shadow_box = INVALID_BOX;
+		img_shadow_black = false;
 		img_shadows.clear();
 		const int own_outline_end = outline_ops.size(); // the box's own outline is the first of the list
 

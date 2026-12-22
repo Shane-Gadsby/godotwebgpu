@@ -448,8 +448,8 @@ not the numbers.
    An `<img>` whose `filter` is only `drop-shadow()`s with no blur (the 1 px or 2 px icon outline: four shadows) needs no group at all: it draws as
    the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
    batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or
-   fade of its own, under no scale or rotation, whose shadows after the first are opaque; anything else (a blur, `brightness()` before the shadows, an `opacity` on the image)
-   keeps the group. At whole pixel offsets the picture is the group's to rounding; at fractions of a pixel the outline's edge pixels differ a little. The same holds for text: a block whose only content is plain text (one or more text runs of an opaque colour, no
+   fade of its own, under no scale or rotation, whose shadows after the first are opaque; anything else (a blur, any colour function but the one below, an `opacity` on the image)
+   keeps the group. A `brightness(0)` (exactly 0, and first in the chain: `filter: brightness(0) drop-shadow(...) ...`, a locked icon with an outline) is the one colour function it takes: the picture is drawn as a black silhouette of itself, under no group, and the shadows are taken from that (the cookbook's 14 locked icons). At whole pixel offsets the picture is the group's to rounding; at fractions of a pixel the outline's edge pixels differ a little. The same holds for text: a block whose only content is plain text (one or more text runs of an opaque colour, no
    inline children, `text-shadow`, underline, `-webkit-text-stroke` or ellipsis) and whose `filter` is such a chain of blur-free drop-shadows (a count with an outline)
    draws its text again in each shadow's colour, moved, under the text, with no group (Tuckr's inventory counts: the café went from 17 groups and 2 draw lists to none and 1).
    The same limits apply (no blur, no fade, no background or border of the element, no `overflow` clip, no scale or rotation), and an element with a

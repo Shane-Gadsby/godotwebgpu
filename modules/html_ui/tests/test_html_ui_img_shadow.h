@@ -145,6 +145,12 @@ TEST_CASE("[HtmlUI][ImgShadow] what the shortcut would change keeps the filter g
 		"opacity:.6;filter:drop-shadow(2px 2px #000)", // a fade
 		"filter:drop-shadow(1px 0 #000) drop-shadow(-1px 0 rgba(0,0,0,.5))", // a translucent later shadow
 		"filter:brightness(.5) drop-shadow(2px 2px #000)", // another filter
+		"filter:brightness(.01) drop-shadow(2px 2px #000)", // a brightness that is not exactly 0
+		"filter:drop-shadow(2px 2px #000) brightness(0)", // a brightness(0) after the shadows (it blackens them too)
+		"filter:brightness(0) contrast(2) drop-shadow(2px 2px #000)", // another colour function with it
+		"filter:brightness(0) blur(1px) drop-shadow(2px 2px #000)", // a blur
+		"filter:brightness(0) drop-shadow(1px 0 #000) drop-shadow(-1px 0 rgba(0,0,0,.5))", // a translucent later shadow
+		"filter:brightness(0) drop-shadow(2px 2px #000) drop-shadow(1px 1px #000) drop-shadow(1px 0 #000) drop-shadow(0 1px #000) drop-shadow(0 2px #000)", // more than four shadows
 		"filter:drop-shadow(2px 2px #000);border-radius:6px", // a rounded box
 		"filter:drop-shadow(2px 2px #000);background:#fc0", // a background
 		"filter:drop-shadow(2px 2px #000);border:2px solid #000", // a border
@@ -164,6 +170,38 @@ TEST_CASE("[HtmlUI][ImgShadow] what the shortcut would change keeps the filter g
 	CHECK(count(scaled).silhouettes == 0);
 	CHECK(count(scaled).filter_layers == 1);
 	memdelete(scaled);
+}
+
+TEST_CASE("[HtmlUI][ImgShadow] a leading brightness(0) draws the picture as a black silhouette under the shadows, with no group (task 567)") {
+	HtmlView *view = make_icon(String("filter:brightness(0) ") + STROKE);
+	const Counts c = count(view);
+	CHECK(c.filter_layers == 0);
+	CHECK(c.images == 16);
+	CHECK(c.silhouettes == 16); // the picture too
+	Vector<PaintOp> images;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_IMAGE) {
+			images.push_back(op);
+		}
+	}
+	REQUIRE(images.size() == 16);
+	const PaintOp &picture = images[15]; // the last draw, the picture, opaque black
+	CHECK(picture.silhouette);
+	CHECK(picture.color == Color(0, 0, 0, 1));
+	for (int i = 0; i < 15; i++) {
+		CHECK(images[i].silhouette);
+		CHECK(images[i].color.is_equal_approx(Color::hex(0x123456ff)));
+	}
+	memdelete(view);
+	// Alone it is one black silhouette, and a shadow of one moves it
+	HtmlView *alone = make_icon("filter:brightness(0)");
+	CHECK(count(alone).filter_layers == 0);
+	CHECK(count(alone).silhouettes == 1);
+	memdelete(alone);
+	HtmlView *shifted = make_icon("filter:brightness(0) drop-shadow(3px 2px #f00)");
+	CHECK(count(shifted).filter_layers == 0);
+	CHECK(count(shifted).silhouettes == 2);
+	memdelete(shifted);
 }
 
 TEST_CASE("[HtmlUI][ImgShadow] a faded parent of such an <img> is one group, since the shadows overlap the picture") {
