@@ -750,6 +750,13 @@ void HtmlView::_update(bool p_force, bool p_measure_only) {
 	}
 }
 
+// Whether a forced update (update_now()) has nothing to do: it was asked for with nothing pending, and nothing it alone would pick up is
+// waiting (pictures, fonts, an update that gave up, the size, an animation a script changed). A script that reads a rectangle or a
+// computed style every frame (a marker that follows an element) asks for one each time; it is the same page, so it costs nothing.
+bool HtmlView::_is_settled(bool p_measure_only) const {
+	return !p_measure_only && update_serial != 0 && !update_suspended && !anim_dirty && image_waits.is_empty() && !font_display.is_loading() && laid_out_size == _layout_size();
+}
+
 void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	if (updating) {
 		return;
@@ -759,7 +766,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		return; // The last update ran over its time budget and nothing has changed since (view/html_view_limits.cpp).
 	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
-	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && scrolled_boxes.is_empty() && !style_full) {
+	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && scrolled_boxes.is_empty() && !style_full && (!p_force || _is_settled(p_measure_only))) {
 		return;
 	}
 	updating = true;

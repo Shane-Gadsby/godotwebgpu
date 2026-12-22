@@ -422,7 +422,9 @@ not the numbers.
 
 1. **Give whatever changes at runtime a definite px width and height** (slots, bars, counters, panels). It is the largest single win: 25 times
    here. Percentages and `auto` do not count.
-2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass.
+2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass. When nothing is pending they run none, so reading a
+   rectangle every frame (a marker that follows an element) costs the read and no update; before, each read forced a full one on an idle view,
+   359 updates in 360 frames on Tuckr's inventory bar.
 3. Animate `transform` and `opacity`, never `width`, `top` or `margin`. An element whose transform alone changes in a frame (a transition, a
    script animation, `set_style("transform", ...)`) is moved in place: its recorded layer takes the new matrix, and neither the display list nor
    the painter records it again. That holds for a leaf element in one plain layer (an `img`, a box with a background, a border radius), with no
