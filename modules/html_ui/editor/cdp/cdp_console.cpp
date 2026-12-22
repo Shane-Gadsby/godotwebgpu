@@ -824,7 +824,7 @@ static void _runtime_get_properties(CdpSession &p_session, const Dictionary &p_p
 		result.push_back(length);
 	} else if (object_id.begins_with("node:")) {
 		// The Elements panel shows what a node is; what it lists here is what the page does with it: its handlers, its bindings, its click.
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		if (object_id.substr(5).is_valid_int() && page->id_to_node(object_id.substr(5).to_int(), node)) {
 			cdp_events_node_properties(p_session, node, result);
 		}
