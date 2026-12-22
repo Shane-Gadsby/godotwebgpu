@@ -3800,6 +3800,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_filter", "light", "filter"), &RenderingServer::canvas_light_set_shadow_filter);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_color", "light", "color"), &RenderingServer::canvas_light_set_shadow_color);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_smooth", "light", "smooth"), &RenderingServer::canvas_light_set_shadow_smooth);
+	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_source", "light", "size", "softness_max"), &RenderingServer::canvas_light_set_shadow_source);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_blend_mode", "light", "mode"), &RenderingServer::canvas_light_set_blend_mode);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_interpolated", "light", "interpolated"), &RenderingServer::canvas_light_set_interpolated);
 	ClassDB::bind_method(D_METHOD("canvas_light_reset_physics_interpolation", "light"), &RenderingServer::canvas_light_reset_physics_interpolation);
@@ -3816,6 +3817,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_NONE);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_PCF5);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_PCF13);
+	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_CONTACT);
 	BIND_ENUM_CONSTANT(RSE::CANVAS_LIGHT_FILTER_MAX);
 
 	/* CANVAS OCCLUDER */

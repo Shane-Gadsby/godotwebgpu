@@ -4,6 +4,8 @@ extends Node2D
 # environment (phase 6, board task 543): none (no node), off (a LightingEnvironment2D with both effects off), offv (off, lights with a volumetric intensity: the beams are culled), ao, beam, dust (beams with a
 # scrolling dust texture), both (ao and beams). Lights get a volumetric intensity of 1 for beam, dust and both.
 # A texture_scale of 6 makes every light reach every sprite, so with more than 15 lights every item is over the per-item limit.
+# Two more, for the shadow filter's cost (board task 541): filter (0 None, 1 PCF5 (the default), 2 PCF13, 3 Contact) and the source
+# size of Contact lights (px).
 var n := 0
 var shadow := false
 var n_occ := 0
@@ -12,6 +14,8 @@ var light_scale := 1.0
 var selection := 1
 var oi := false
 var env := "none"
+var filter := 1
+var source_size := 12.0
 var frames := 0
 var cpu: Array = []
 var gpu: Array = []
@@ -23,7 +27,14 @@ func _ready() -> void:
 	if a.size() > 4: light_scale = float(a[4])
 	if a.size() > 5: selection = int(a[5])
 	if a.size() > 6: oi = a[6] == "1"
-	if a.size() > 7: env = a[7]
+	# Args 8 on: the shadow filter and source size (task 541) and/or the environment (task 543). An environment is a word, a
+	# filter a number, so run_media_env.sh (environment in 8th place) and run_filters_media.sh (filter, size) both work.
+	var rest := a.slice(7)
+	if rest.size() > 0 and rest[0].is_valid_int():
+		filter = int(rest[0])
+		if rest.size() > 1: source_size = float(rest[1])
+		rest = rest.slice(2)
+	if rest.size() > 0: env = rest[0]
 	# Settings of the fork's 2D lighting work; an engine without it ignores them (and behaves as selection 1, oi 0).
 	ProjectSettings.set_setting("rendering/2d/lighting/light_selection", selection)
 	ProjectSettings.set_setting("rendering/2d/lighting/order_independent_blend", oi)
@@ -73,7 +84,9 @@ func _ready() -> void:
 		l.color = Color.from_hsv(rng.randf(), 0.5, 1.0)
 		l.position = Vector2(rng.randf_range(0, 1920), rng.randf_range(0, 1080))
 		l.shadow_enabled = shadow
-		l.shadow_filter = Light2D.SHADOW_FILTER_PCF5
+		l.shadow_filter = filter as Light2D.ShadowFilter
+		if filter == 3:
+			l.set("shadow_source_size", source_size)
 		l.height = 40.0
 		if env in ["beam", "dust", "both", "offv"]:
 			l.set("volumetric_intensity", 1.0) # An engine without phase 6 has no such property and ignores it.
@@ -115,5 +128,5 @@ func _process(_d: float) -> void:
 	if frames == 360:
 		var dt := (Time.get_ticks_usec() - t0) / 1000.0
 		cpu.sort(); gpu.sort()
-		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
+		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s filter=%d frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env, filter, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
 		get_tree().quit()

@@ -455,6 +455,8 @@ vec3 light_normal_compute(vec3 light_vec, vec3 normal, vec3 base_color, vec3 lig
 #define SHADOW_TEST(m_uv) { highp float sd = SHADOW_DEPTH(m_uv); shadow += step(sd, shadow_uv.z / shadow_uv.w); }
 /* clang-format on */
 
+#include "canvas_shadow_contact_inc.glsl"
+
 //float distance = length(shadow_pos);
 vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 #ifdef LIGHT_CODE_USED
@@ -467,6 +469,8 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 
 	if (shadow_mode == LIGHT_FLAGS_SHADOW_NEAREST) {
 		SHADOW_TEST(shadow_uv.xy);
+	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_CONTACT) {
+		shadow = contact_shadow(light_base, shadow_uv.xyz / shadow_uv.w);
 	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_PCF5) {
 		vec2 shadow_pixel_size = vec2(light_array[light_base].shadow_pixel_size, 0.0);
 		SHADOW_TEST(shadow_uv.xy - shadow_pixel_size * 2.0);

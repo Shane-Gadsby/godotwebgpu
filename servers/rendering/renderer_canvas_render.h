@@ -79,6 +79,8 @@ public:
 		RSE::CanvasLightShadowFilter shadow_filter;
 		Color shadow_color;
 		float shadow_smooth;
+		float shadow_source_size; // Contact-hardening shadows: the light's radius, in light local units (0 = hard edges).
+		float shadow_softness_max; // Contact-hardening shadows: the largest half width of the penumbra, in light local units.
 
 		//void *texture_cache; // implementation dependent
 		Rect2 rect_cache;
@@ -125,6 +127,8 @@ public:
 			shadow_buffer_size = 2048;
 			shadow_filter = RSE::CANVAS_LIGHT_FILTER_NONE;
 			shadow_smooth = 0.0;
+			shadow_source_size = 0.0;
+			shadow_softness_max = 64.0;
 			render_index_cache = -1;
 			directional_distance = 10000.0;
 		}

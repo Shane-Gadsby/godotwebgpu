@@ -63,13 +63,19 @@
 			If [code]true[/code], the Light2D will cast shadows.
 		</member>
 		<member name="shadow_filter" type="int" setter="set_shadow_filter" getter="get_shadow_filter" enum="Light2D.ShadowFilter" default="0">
-			Shadow filter type.
+			Shadow filter type. [constant SHADOW_FILTER_CONTACT] gives soft shadows that are sharp at the foot of the occluder; the other filters blur the same width everywhere.
 		</member>
 		<member name="shadow_filter_smooth" type="float" setter="set_shadow_smooth" getter="get_shadow_smooth" default="0.0">
 			Smoothing value for shadows. Higher values will result in softer shadows, at the cost of visible streaks that can appear in shadow rendering. [member shadow_filter_smooth] only has an effect if [member shadow_filter] is [constant SHADOW_FILTER_PCF5] or [constant SHADOW_FILTER_PCF13].
 		</member>
 		<member name="shadow_item_cull_mask" type="int" setter="set_item_shadow_cull_mask" getter="get_item_shadow_cull_mask" default="1">
 			The shadow mask. Used with [LightOccluder2D] to cast shadows. Only occluders with a matching [member CanvasItem.light_mask] will cast shadows. See also [member range_item_cull_mask], which affects which objects can [i]receive[/i] the light.
+		</member>
+		<member name="shadow_softness_max" type="float" setter="set_shadow_softness_max" getter="get_shadow_softness_max" default="64.0">
+			The widest the penumbra of a contact-hardening shadow can be on each side of its edge, in pixels (in the light's own units, so a scaled light scales it), further limited to 4 times [member shadow_source_size]. A blocker close to the light would otherwise make the penumbra grow without limit. Only has an effect if [member shadow_filter] is [constant SHADOW_FILTER_CONTACT].
+		</member>
+		<member name="shadow_source_size" type="float" setter="set_shadow_source_size" getter="get_shadow_source_size" default="0.0">
+			The radius of the light itself, in pixels (in the light's own units, so a scaled light scales it), used by contact-hardening shadows. The penumbra of a shadow is [code]shadow_source_size * (receiver_distance - occluder_distance) / occluder_distance[/code] wide on each side of its edge, where the distances are measured from the light along the axis of the shadow's sector: sharp where the shadow starts at the occluder and softer the further it falls. A light of size [code]0.0[/code] casts hard shadows. Only has an effect if [member shadow_filter] is [constant SHADOW_FILTER_CONTACT]. A penumbra is never wider than 4 times this size, nor than [member shadow_softness_max].
 		</member>
 	</members>
 	<constants>
@@ -81,6 +87,9 @@
 		</constant>
 		<constant name="SHADOW_FILTER_PCF13" value="2" enum="ShadowFilter">
 			Percentage closer filtering (13 samples) applies to the shadow map. This is the slowest shadow filtering mode, and should be used sparingly. See [member shadow_filter].
+		</constant>
+		<constant name="SHADOW_FILTER_CONTACT" value="3" enum="ShadowFilter">
+			Contact-hardening soft shadows: the penumbra grows with the distance between the occluder and the lit surface, from [member shadow_source_size], and is limited by [member shadow_softness_max]. The penumbra is smooth (no grain, no steps); a search for the occluder takes 7 texture reads and the filter about 9 more. [DirectionalLight2D] has no distance to its source and draws [constant SHADOW_FILTER_PCF13] instead. See [member shadow_filter].
 		</constant>
 		<constant name="BLEND_MODE_ADD" value="0" enum="BlendMode">
 			Adds the value of pixels corresponding to the Light2D to the values of pixels under it. This is the common behavior of a light.

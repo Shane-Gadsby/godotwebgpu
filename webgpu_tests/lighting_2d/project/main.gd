@@ -64,6 +64,22 @@ var runs := [
 	["beam_env_off", "scene_beam", DEFAULT, { "intensity": 0.5, "env": {}, "wall": true }],
 	["beam_noenv", "scene_beam", DEFAULT, { "intensity": 0.5, "wall": true }],
 	["beam_dust", "scene_beam", DEFAULT, { "intensity": 0.5, "env": BEAMS_DUST }],
+	# Contact-hardening shadows (phase 3, board task 541). The contact_* runs are the geometry fixture: one light, a thin wall, a
+	# flat white light, black shadow, no ambient, so a pixel's value is the lit fraction. [filter, source size, softness max]
+	["contact_r4", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_CONTACT, 4.0, 64.0]],
+	["contact_r8", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_CONTACT, 8.0, 64.0]],
+	["contact_r16", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_CONTACT, 16.0, 64.0]],
+	["contact_capped", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_CONTACT, 16.0, 12.0]],
+	["contact_point", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_CONTACT, 0.0, 64.0]],
+	["contact_pcf13", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_PCF13, 0.0, 64.0]],
+	["contact_none", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_NONE, 0.0, 64.0]],
+	["contact_post", "scene_contact_post", DEFAULT, 8.0],
+	["contact_wall", "scene_contact_wall", DEFAULT, 12.0],
+	["contact_seam", "scene_contact_seam", DEFAULT, 8.0],
+	["contact_scene", "scene_contact_looks", DEFAULT, Light2D.SHADOW_FILTER_CONTACT],
+	["contact_scene_pcf13", "scene_contact_looks", DEFAULT, Light2D.SHADOW_FILTER_PCF13],
+	["contact_directional", "scene_contact_directional", DEFAULT, Light2D.SHADOW_FILTER_CONTACT],
+	["contact_directional_pcf13", "scene_contact_directional", DEFAULT, Light2D.SHADOW_FILTER_PCF13],
 ]
 
 var out_dir := ""
@@ -447,3 +463,126 @@ func scene_beam(arg: Dictionary) -> void:
 		light.shadow_filter = Light2D.SHADOW_FILTER_PCF5
 	if arg.has("env"):
 		add_environment(arg["env"])
+
+
+# ---------------------------------------------------------------- contact-hardening shadows
+
+func triangle_occluder(points: PackedVector2Array) -> void:
+	var node := LightOccluder2D.new()
+	var polygon := OccluderPolygon2D.new()
+	polygon.polygon = points
+	node.occluder = polygon
+	root.add_child(node)
+
+
+# A flat light texture: the same value everywhere inside, so a lit pixel always has the same color and the shadow's fraction can be
+# read from the picture.
+func flat_light_texture() -> ImageTexture:
+	if light_tex_cache.has("flat"):
+		return light_tex_cache["flat"]
+	var image := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1, 1, 1, 1))
+	var texture := ImageTexture.create_from_image(image)
+	light_tex_cache["flat"] = texture
+	return texture
+
+
+func white_floor() -> void:
+	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1, 1, 1, 1))
+	var sprite := Sprite2D.new()
+	sprite.texture = ImageTexture.create_from_image(image)
+	sprite.centered = false
+	sprite.scale = Vector2(W, H)
+	root.add_child(sprite)
+
+
+func flat_light(pos: Vector2, radius: float, filter: int, source_size: float, softness_max: float) -> PointLight2D:
+	var light := PointLight2D.new()
+	light.texture = flat_light_texture()
+	light.texture_scale = radius * 2.0 / 16.0
+	light.position = pos
+	light.shadow_enabled = true
+	light.shadow_color = Color(0, 0, 0, 1)
+	light.shadow_filter = filter
+	# The properties of this phase are set by name, so the fixture still loads in an engine that predates them (the references of
+	# the older runs were rendered by one).
+	if source_size > 0.0:
+		light.set("shadow_source_size", source_size)
+	light.set("shadow_softness_max", softness_max)
+	root.add_child(light)
+	return light
+
+
+# The geometry fixture of the penumbra check: a light at (40, 180) and a wedge whose front face is at x = 100 (axis distance 60) and
+# ends at y = 150, its far side slanting away so the tip is the only thing that bounds the shadow: the edge of the shadow is the ray
+# through (100, 150) with a slope of -0.5, nowhere near a sector boundary, and the blocker is 60 away all along it.
+# [filter, source size, softness max]
+func scene_contact(arg) -> void:
+	white_floor()
+	ambient(Color(0, 0, 0))
+	triangle_occluder(PackedVector2Array([Vector2(100, -20), Vector2(100, 150), Vector2(140, -20)]))
+	flat_light(Vector2(40, 180), 1000.0, arg[0], arg[1], arg[2])
+
+
+# A post (16 x 16) in front of a light of radius arg, with a wall of the same thickness touching its far side at x = 300.
+func scene_contact_post(arg) -> void:
+	white_floor()
+	ambient(Color(0, 0, 0))
+	occluder(Vector2(200, 180), Vector2(8, 8))
+	flat_light(Vector2(60, 180), 1000.0, Light2D.SHADOW_FILTER_CONTACT, arg, 64.0)
+
+
+# A tall wall (front face at x = 120) right next to a light of size arg at (100, 180): everything behind it is umbra, up to the wall's
+# face; a sliver of light there is the leak at contact.
+func scene_contact_wall(arg) -> void:
+	white_floor()
+	ambient(Color(0, 0, 0))
+	occluder(Vector2(122, 180), Vector2(2, 140))
+	flat_light(Vector2(100, 180), 1000.0, Light2D.SHADOW_FILTER_CONTACT, arg, 64.0)
+
+
+# A wall whose end lies on the light's 45 degree diagonal (the end at (260, 160), the light at (200, 100)): the edge of its shadow runs
+# along the line where one sector of the shadow map hands over to the next, so the penumbra has to cross it without a seam.
+func scene_contact_seam(arg) -> void:
+	white_floor()
+	ambient(Color(0, 0, 0))
+	occluder(Vector2(260, 260), Vector2(1, 100))
+	flat_light(Vector2(200, 100), 1000.0, Light2D.SHADOW_FILTER_CONTACT, arg, 64.0)
+
+
+# Looks: a room of walls and posts under two lights, the second one dim and warm. arg: the filter.
+func scene_contact_looks(arg) -> void:
+	floor_tiles()
+	ambient(Color(0.2, 0.2, 0.26))
+	occluder(Vector2(150, 90), Vector2(6, 50))
+	occluder(Vector2(250, 220), Vector2(40, 6))
+	occluder(Vector2(420, 120), Vector2(12, 12))
+	occluder(Vector2(520, 250), Vector2(8, 40))
+	occluder(Vector2(330, 110), Vector2(5, 5))
+	var light := point_light(Vector2(90, 200), Color(1, 0.9, 0.7), 1.5, 7.0, 128)
+	light.shadow_enabled = true
+	light.shadow_color = Color(0, 0, 0, 0.85)
+	light.shadow_filter = arg
+	light.set("shadow_source_size", 12.0)
+	var light2 := point_light(Vector2(460, 60), Color(0.6, 0.8, 1), 1.2, 6.0, 128)
+	light2.shadow_enabled = true
+	light2.shadow_color = Color(0, 0, 0, 0.85)
+	light2.shadow_filter = arg
+	light2.set("shadow_source_size", 6.0)
+
+
+# A directional light has no distance to its source, so the contact filter is PCF13 there.
+func scene_contact_directional(arg) -> void:
+	floor_tiles()
+	ambient(Color(0.2, 0.2, 0.25))
+	occluder(Vector2(200, 150), Vector2(10, 30))
+	occluder(Vector2(400, 220), Vector2(30, 10))
+	var sun := DirectionalLight2D.new()
+	sun.color = Color(1, 0.85, 0.6)
+	sun.energy = 1.0
+	sun.rotation = 0.6
+	sun.shadow_enabled = true
+	sun.shadow_filter = arg
+	sun.shadow_color = Color(0, 0, 0, 0.8)
+	root.add_child(sun)

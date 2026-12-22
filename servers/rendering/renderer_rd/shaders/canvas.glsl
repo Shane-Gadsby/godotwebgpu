@@ -398,6 +398,8 @@ float texture_shadow(vec4 p) {
 	return mix(step(tap.y, depth), step(tap.x, depth), fx);
 }
 
+#include "canvas_shadow_contact_inc.glsl"
+
 #GLOBALS
 
 #ifdef LIGHT_CODE_USED
@@ -508,6 +510,8 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 		vec2 unit_p = floor(shadow_uv.xy / canvas_data.shadow_pixel_size) * canvas_data.shadow_pixel_size;
 		float depth_sample = texture(sampler2D(shadow_atlas_texture, shadow_sampler), unit_p.xy).r;
 		shadow = step(depth_sample, shadow_uv.z);
+	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_CONTACT) {
+		shadow = contact_shadow(light_base, shadow_uv);
 	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_PCF5) {
 		vec4 shadow_pixel_size = vec4(light_array.data[light_base].shadow_pixel_size, 0.0, 0.0, 0.0);
 		shadow = 0.0;

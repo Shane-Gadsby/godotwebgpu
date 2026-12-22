@@ -1309,6 +1309,15 @@
 				Smoothens the shadow. The lower, the smoother.
 			</description>
 		</method>
+		<method name="canvas_light_set_shadow_source">
+			<return type="void" />
+			<param index="0" name="light" type="RID" />
+			<param index="1" name="size" type="float" />
+			<param index="2" name="softness_max" type="float" />
+			<description>
+				Sets the size of the canvas light's source, in the light's own units, and the largest half width its penumbra can have, for shadows filtered with [constant CANVAS_LIGHT_FILTER_CONTACT]. A size of [code]0.0[/code] gives hard shadows. See [member Light2D.shadow_source_size] and [member Light2D.shadow_softness_max].
+			</description>
+		</method>
 		<method name="canvas_light_set_texture">
 			<return type="void" />
 			<param index="0" name="light" type="RID" />
@@ -7918,7 +7927,10 @@
 		<constant name="CANVAS_LIGHT_FILTER_PCF13" value="2" enum="CanvasLightShadowFilter">
 			Use PCF13 filtering to filter canvas light shadows.
 		</constant>
-		<constant name="CANVAS_LIGHT_FILTER_MAX" value="3" enum="CanvasLightShadowFilter">
+		<constant name="CANVAS_LIGHT_FILTER_CONTACT" value="3" enum="CanvasLightShadowFilter">
+			Use contact-hardening filtering for canvas light shadows: the penumbra grows with the distance between the occluder and the lit surface. See [method canvas_light_set_shadow_source]. A directional light uses PCF13 instead.
+		</constant>
+		<constant name="CANVAS_LIGHT_FILTER_MAX" value="4" enum="CanvasLightShadowFilter">
 			Max value of the [enum CanvasLightShadowFilter] enum.
 		</constant>
 		<constant name="CANVAS_OCCLUDER_POLYGON_CULL_DISABLED" value="0" enum="CanvasOccluderPolygonCullMode">
