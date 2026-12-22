@@ -14323,6 +14323,61 @@ text runs, and gives it the same layers (shadow k is C(k-1) moved by offset k, 2
 - Not done: a `brightness(0)` (or `brightness(0) ... drop-shadow`) before the shadows on an `<img>`: the picture itself is then a black
   silhouette, and the locked cookbook icons are 14 groups for it. Media-server GPU A/B of the three modes: pending the `media-gpu` lock.
 
+### 4.163 Canvas group runs: a plan whose list changed resumes from the first item that differs (December 2026) *(board task 559, subtask of 172)*
+
+Task 549 kept the plan and the hoist of a canvas group run from frame to frame, but all or nothing: one item that moved (the cookbook
+screen has one that bobs 1 px every few frames, the cafe one every ~20) made the whole plan again, 22 us on the cookbook. Both
+functions go through the list in order and each decision depends only on the items before it, the budget spent and the numbers counted,
+so they now keep their state where nothing later has been read and go on from there (`canvas_group_run_cache.cpp`,
+`renderer_canvas_render_rd.cpp`).
+
+- **Passes.** `_plan_canvas_group_run()` and `_hoist_canvas_group_run()` write into a `GroupPlanPass` / `GroupHoistPass` that is part of the
+  `GroupRunPlan` (it replaces the scratch lists of 4.157): the lists as found, and a checkpoint for each place where nothing later has
+  been read (plan: the start of an item with no group open; hoist: the start of a segment, a group or a single item). A checkpoint holds
+  the sizes of the lists, the counters, the last item, the clear rectangle, the item before it (`prev`, so the pass goes on from
+  `prev->next` in the live list) and the budget the pass had spent. `_plan_canvas_group_run_output()` and
+  `_hoist_canvas_group_run_apply()` turn a pass into what the main loop uses (the open group taken off, the children in the order drawn;
+  the hoist's new order of the items it moved) every time, from the segments.
+- **Resuming.** `_group_run_keys_match()` now returns the position of the first item whose key differs (`UINT32_MAX`: all match, the
+  whole plan is reused as before). The plan and the hoist resume at the last checkpoint at or before it. The plan after the hoist looks at
+  the list the hoist made: the hoist keeps where each item of the list given stands in it (`hoist_perm`), and that plan resumes at the
+  last checkpoint before the first place where the new list is not the old one or holds an item at or after the first change. The keys
+  of the items before the earliest checkpoint are kept (those items and their groups are whole, so their owners are among the items kept).
+- **Budget.** The frame's `group_hoist_budget` only decides anything by being used up, so a checkpoint is usable when the budget has
+  something left at it (`budget - used > 0`); otherwise that pass goes on from the first item. A pass starts with what the passes before
+  it left, so the three add up exactly as a new plan's do (`budget_used` equal, checked).
+- **Traps found.** `r_resumed || pass()` skips the pass (a short circuit): it cost an hour as "the second plan differs". The mutation
+  switch must not break the plan the verification compares with (that one is made from the first item: the mutation applies only to a plan
+  that is resumed). A pass left without a group open has no meaningful `children_mark`/`screen_mark` (a pass that resumed has 0, a new one
+  has the last group's): they are stored as 0 then. And the 549 test page had stopped being a run after task 548: its icons are
+  `<img>`s with blur-free drop-shadows, which draw with no group now. `run.sh` sets `GODOT_HTML_UI_IMG_SHADOW=0` (as `filter_group_run`
+  does); without it the test passed or failed on a page with no runs and said nothing.
+- **Tests.** `modules/html_ui/tests/group_run_cache/run.sh` (about 2 minutes now): new steps move the first, a middle and the last icon
+  (and resize the last), the first frame after each of the last two must say a plan was *resumed* (the log's `N of them resumed`), and the
+  verification run (`GODOT_CANVAS_GROUP_RUN_CACHE_VERIFY=1`) makes a plan from the first item every frame as well and compares it with the
+  reused or resumed one in everything the plan keeps: its lists, every pass's lists and checkpoints, the hoist, the keys and the budget
+  used (`ERROR: Canvas group run cache: a resumed plan differs from a new one (<what>)`). `MUTATE_RESUME=all run.sh` breaks the resume on
+  purpose (`GODOT_CANVAS_GROUP_RUN_CACHE_RESUME_MUTATE=late,budget,first,hoist,second`: one checkpoint too far on; the budget of the part
+  kept forgotten; each pass resuming at its last checkpoint whatever changed) and passes when each is reported by the steps meant for it.
+  `MUTATE=all` (549's fields) still catches each field. `hoist` is caught by "move an icon" and "move a box" only: the hoist stops at the
+  clipped box, so the middle and last icons are past what it reads. On the cookbook and cafe screens, 3600 and 1800 frames (a 30 s run of each)
+  with the verification on gave no report, and `late` gave 3800 reports in 3300 frames.
+- **Numbers** (CHI, lavapipe, load average 22-25 on 24 threads from other workers, so the absolute microseconds are inflated; the log
+  line's own timer around `_plan_canvas_group_run_cached()` per `canvas_render_items()` call that had a group run; 3 interleaved rounds of 15 s
+  per screen, the same tree built before and after, 4700-6100 calls per screen and binary):
+
+  | screen | | frames with a plan made | plan time of those: median / p95 / mean | all calls: p95 / mean | plans reused whole |
+  |---|---|---|---|---|---|
+  | cookbook | before | 29.5% | 22 / 33 / 22.6 us | 25 / 10.0 us | 70.5% |
+  | cookbook | after | 30.1% (all of them resumed) | 10 / 15 / 10.5 us | 12 / 6.7 us | 69.9% |
+  | cafe | before | 28.1% | 12 / 19 / 13.0 us | 16 / 5.7 us | 71.9% |
+  | cafe | after | 25.4% (all of them resumed) | 6 / 9 / 5.9 us | 7 / 3.4 us | 74.6% |
+
+  The frames that reuse the whole plan cost what they did (about 2-5 us). What a resumed frame still costs is the key compare of the
+  items up to the change, the keys from the checkpoint on, the output of the pass and the hoist's order (about 70 items). The reuse
+  rate by frames is the same by nature (the same frames change); the work reused is what moved: nearly every frame with a change is now
+  a resumed plan, in which the passes redo from the changed item, which is the last group of the 71 in the cookbook.
+
 
 ## 5. References: retired docs
 

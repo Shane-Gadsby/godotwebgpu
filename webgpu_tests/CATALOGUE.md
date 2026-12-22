@@ -79,9 +79,12 @@ modules/html_ui/tests/live_pixels/run.sh
 # in fewer passes (Vulkan under Xvfb; MUTATE=1 proves the picture check, GODOT_NO_CANVAS_GROUP_HOIST=1 the pass count):
 modules/html_ui/tests/filter_group_run/run.sh
 
-# The plan and hoist of those runs are kept from frame to frame: one input of the page changed at a time (an item moved, a filter off,
-# a z, a material, a shader, a copy of the back buffer...) must make a new plan on the next frame and none after it, with the same
-# pictures as the cache off (MUTATE=all leaves each field out of the key and checks the test catches it; ~10 s each; TASKS.md 4.157):
+# The plan and hoist of those runs are kept from frame to frame, and a plan whose list changed resumes from the first item that differs
+# (task 559): one input of the page changed at a time (an item moved, a filter off, a z, a material, a shader, a copy of the back buffer...)
+# must make a new plan on the next frame and none after it, with the same pictures as the cache off; moving the first, a middle and the last
+# icon must make a resumed plan, and the verification run (a plan from the first item every frame, compared in everything kept) must stay
+# silent. MUTATE=all leaves each key field out and MUTATE_RESUME=all breaks the resume, and the test checks each is caught (~2 min each run;
+# TASKS.md 4.157 and 4.163):
 modules/html_ui/tests/group_run_cache/run.sh
 
 # An <img> filtered only by blur-free drop-shadows draws as shifted silhouettes with no canvas group, within bounds of the group
