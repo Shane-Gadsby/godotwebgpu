@@ -10098,6 +10098,8 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 166. **A refraction offset made of the view-space normal shifts flat water** (2026-12-22, task 566). Flat water's view-space normal is not zero (it is world up seen from the camera), so `suv + nv.xy * k` moves the whole refracted picture and reads past the screen edge. Offset by the difference from the undisturbed normal. Also: `OS.has_environment()` is true for every name in a web export, so test `get_environment(...) != ""` (§4.172).
 167. **A style pass that is "one update" can be two full restyles** (2026-12-22, task 572). `paint_stats["updates"]` counts pipeline runs that reached the painter; the first call of a new view runs the style stage alone at 0 x 0, and a page with a viewport unit restyles it all again at the real size. To count style passes use `get_restyled_element_count()` (or a probe in the restyle loop): in the hidden test every element of the ghost is restyled twice per view. (§4.173, task 575.)
 168. **"A bar that repaints every frame" is usually an animation, not a stuck dirty flag** (2026-12-22, task 568). Find who animates first: a backtrace on `Dom::mark_dirty(DIRTY_PAINT)` named a script `play_effect("bounce")` on each ghost landing, 24 overlapping bounces. The waste was in the painter giving up on a transform-only change (§4.174).
+169. **A sampler swapped on the web must keep its address modes** (2026-12-22, task 574). Anything that replaces a sampler to satisfy a binding type (NonFiltering, Comparison, the dummies in `uniform_set_create` and the rebind paths) must copy the original's address modes and LOD clamps. A fixed clamp-to-edge dummy turned `SAMPLER_NEAREST_REPEAT` (every NEAREST + repeat material texture) into clamp on the web, and nothing failed: it looked like "the water refracts weakly" until a screenshot showed stripes (§4.175). The scan that marks a binding NonFiltering is per binding, and the clustered scene shaders share that one sampler between a depth read and every NEAREST texture.
+170. **This tree's web template is the dlink one** (2026-12-22, task 546). The web template of this tree is built with `dlink_enabled=yes`, so it is `godot.web.template_release.wasm32.nothreads.dlink.zip`: pass `TEMPLATE=` to bake_key and `TEMPLATE_ZIP=` to run_web.sh. And the bake needs an editor built with `webgpu=yes`, or the export "baked no shader pack".
 
 
 ## 4. Archive: completed work
@@ -14663,6 +14665,8 @@ Docs: class XML `refraction_strength` and the docs site (`water.rst`, `class_wat
 ../godotwebgpu-docs, not pushed). The generated class page still wants `./godot-webgpu-site.sh all` once this class XML is
 merged. The wiki has nothing on refraction.
 
+*Closed by §4.175 (task 574):* the weak web waves were a web driver sampler bug (NEAREST + repeat textures clamped), not the water; the web waves floor is back to 0.01.
+
 ### 4.173 Cross-view computed styles: measured, not built (December 2026) *(board task 572, after 570; follow-up 575)*
 
 **572: share computed styles across views that read one `SharedIndex`: measured, a no-go (HTML UI).** 570 left a ceiling of 21 % of making
@@ -14761,6 +14765,37 @@ display list 26.4 -> 29.6 us (noise), total 58.9 -> 41.9 us; worst frame 813 -> 
 Test: `[HtmlUI][Paint][ChunkPainter] an element whose transform or opacity alone changes is moved in place, with no page replay`.
 Also seen, not fixed: an idle bar updates every frame (update_serial changes on 359 of 360 frames with nothing to paint, layout timing 1 us);
 something keeps `update_queued` or `animating` set. Cost is only the binding flush and the stage checks.
+
+### 4.175 Web: NEAREST textures repeated nowhere (December 2026) *(board task 574)*
+
+Task 574, "waves refract about ten times less on the web". Not the water at all: the ocean textures (displacement and
+slope/foam, all four cascades, read back with `RenderingDevice.texture_get_data_async` on both) were bit for bit equal on
+native Vulkan and in a web export, and so were the CPU heights. The seabed of `webgpu_tests/water_refraction/` was
+the difference: a `StandardMaterial3D` with `texture_filter = NEAREST` (no mipmaps) and a 3.125 times uv scale, that is
+`SAMPLER_NEAREST_REPEAT`, **did not repeat on the web**. The first tile showed once and its edge pixels streaked across the
+rest (a screenshot of the web run shows horizontal stripes where native shows checks), so there was almost no seabed
+detail for the waves to bend: mean refraction difference 0.0043 / 0.026 / 0.0019 (low, high, level camera) against native
+0.052 / 0.123 / 0.025.
+
+Cause, `drivers/webgpu` `uniform_set_create`: the scene shaders read the cluster's shadow depth through
+`SAMPLER_NEAREST_REPEAT` (`shadow_clipmap_depth_texture`, `scene_forward_clustered.glsl`), so the converter's text scan marks
+that binding NonFiltering, and the driver swapped in `dummy_nonfiltering_sampler` unconditionally. The dummy is
+**clamp-to-edge**, so every NEAREST + repeat texture lost its repeat (the other eleven samplers are unaffected: none is shared
+with a depth read, or only through linear, which stays point-sampled as before). Fix:
+`RenderingDeviceDriverWebGPU::_nonfiltering_sampler_for()`: a sampler that is already non-filtering goes in as it is, a
+filtering one gets a nearest twin with its own address modes and LOD clamps (`sampler_infos`, made on first use, released
+with the sampler). Used at the three substitution sites (single sampler, sampler-with-texture, expanded binding arrays).
+
+Measured on the real GPU, headed Chrome, template from this tree: `water_refraction/web.sh` waves mean 0.054 / 0.133 /
+0.028 (native with the same shader: 0.052 / 0.123 / 0.025), and the web floor of the waves check is the native 0.01 now.
+New tier `webgpu_tests/sampler_repeat/` (`run.sh` native, `web.sh <template.zip>` web): a random 16x16 texture at uv scale 4
+on a full-screen quad for each of the four texture filters; a pixel and the one a tile away must match. Web with the old
+template: `nearest` fails (0.31 of probed pixels differ), the other three pass; with the new one all four pass (0.0000);
+native passes all four. `web.sh` of both tiers takes `IMG_DIR` as a relative path now (it used to land in the Playwright
+folder, which is why "IMG_DIR writes no files": the files were in `webgpu_tests/scene_smoketest/`).
+
+No converter_smoke or bake_key: the change is in the driver's bind group creation, not in the SPIR-V to WGSL pipeline or the
+toolchain file list.
 
 
 ## 5. References: retired docs
@@ -14928,4 +14963,30 @@ case for fixed steps (0.33 against 0.31) and the best for sphere tracing (0.22).
 resolution is visible in the pictures (`results/*.png`) and is the open question of §11. The mean of the four cascade 0 bins is
 what is compared, not the normal weighted irradiance. Two smoke runs on 2026-12-22 ran without the gpu lock before the pb session
 name was set (a few seconds each, before any number was kept).
+
+**Phase 11, tiled lights (`rendering/2d/lighting/tiled_lights`, off by default; board task 546):** a pixel can be lit by more than the
+15 lights an item draws.
+
+- **How:** each canvas render the engine cuts the render target into 16 px tiles (doubling the tile size past 65 536 tiles, so the
+  buffer stays under 4.5 MiB) and builds one list per tile of the positional lights that touch it (`CanvasLighting2D::build_tile_lists()`,
+  `servers/rendering/canvas_lighting_2d.cpp`; a convex quad scan per tile row, so a screen-sized light costs its tile count, not a
+  corner test per tile). A tile holds 64 lights; past that the least important (`energy` x largest colour channel x area) leaves that
+  tile, and the stat counts those (light, tile) pairs. The lists, a 256-light table (item mask, shadow mask, z min, z max) and the grid
+  header are one storage buffer, set 0 binding 8 (`tiled_lights` in `canvas_uniforms_inc.glsl`), grown by doubling on demand (a new
+  buffer frees the cached base uniform sets, which `_create_base_uniform_set()` already rebuilds). Specialization bit 4
+  (`sc_use_tiled_lights()`) selects the shader path; the instance flag `INSTANCE_FLAGS_TILED` (bit 29) marks an item that reads its
+  tile: `lights.y` carries its light mask and `lights.z` its z (the per-item checks move into the shader), and the item has no list
+  and no 15 limit. Volumetric beams (`beam_light`) keep the old path. The grid is in the shader's `vertex` space (render target pixels),
+  so it needs no screen offset.
+- **Off is bit-identical:** the whole fixture's existing references pass unchanged on Forward+, Mobile and Compatibility, and with the
+  setting ON a scene whose items have 15 lights or fewer renders the same pixels (nine `tiled_*` runs, including shadows, normal
+  maps, blend modes, directional masks, ambient occlusion and beams): the tile list keeps list order.
+- **Compatibility:** warns once ("tiled_lights is on, but the Compatibility renderer ...") and keeps the per-item limit.
+- **Tests** (`webgpu_tests/lighting_2d`): `dense_*` (40 lights over one item, checked against ambient + the sum of the lights' textures:
+  max error 0.6 of 255 with it on, 74 with it off, which still drops 25), `overflow_*` (70 lights on one spot, the weakest 6 leave
+  each tile; the stat is a multiple of 6), `masks_*` (light masks, z ranges and shadow masks per item), `tiled_*` (same picture as off).
+  Mutants `tiled_off tiled_drop tiled_nodrop tiled_cap tiled_scene tiled_mask tiled_z tiled_stats` (and `tiled_compat` on Compatibility).
+  `bench/run_tiled_media.sh` is the cost bench (one `bq` job per row, off against on).
+- **Interface:** the canvas fragment variants gain a storage buffer binding (WGSL `@group(0) @binding(16)`): converter_smoke's interface
+  and text-scan references and the bake key reference are refreshed.
 

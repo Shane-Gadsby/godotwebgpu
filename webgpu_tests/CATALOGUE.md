@@ -319,3 +319,8 @@ webgpu_tests/lighting_2d_gi_probe/run_native.sh  # also run_web.sh --burn 3, run
 
 # [HtmlUI][Paint][ChunkPainter] "an element whose transform or opacity alone changes ...": a transform or opacity change on a plain layer
 # chunk is set in place (Stats::layers_patched), equal to a fresh replay (task 568, TASKS.md 4.174).
+
+# A repeating texture repeats for every texture filter, native and web (task 574, TASKS.md 4.175):
+webgpu_tests/sampler_repeat/run.sh   # and web.sh <template.zip>
+# lighting_2d also covers tiled lights (task 546): dense_*, overflow_*, masks_* and tiled_* runs, eight tiled_* mutants (tiled_compat
+# replaces four on Compatibility).
