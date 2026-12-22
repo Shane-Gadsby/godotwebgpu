@@ -27,7 +27,7 @@ capture, the passes' info and a hash of the picture. The checks (not stored pict
 --mutate KIND breaks one input on purpose, with a run of the real engine that must fail the check or a wrong expectation, and
 exits 0 only if the check that guards it fails: it proves the check can. KIND is one of falloff, energy, quarter, leak, gap,
 fix_same, fix_info, surface, capture_mode, capture_bounce, passes, layout, off_info, off_pixels, off_on, empty, and for the
-consumption c_formula, c_physics, c_strength, c_zero, c_off, c_offhash, c_mask1, c_mask3, c_wall, c_z, c_normal, c_normal_left, c_leak.
+consumption c_formula, c_physics, c_strength, c_zero, c_off, c_offhash, c_mask1, c_mask3, c_wall, c_tiles, c_z, c_normal, c_normal_left, c_leak.
 
 Compatibility has no GI: --renderer compatibility only checks that nothing ran and the pictures are the same.
 """
@@ -429,6 +429,8 @@ def check_consume(rep, R, mutate, center):
         "consume_mask3",
         "consume_wall",
         "consume_wall_open",
+        "consume_wall_tiles",
+        "consume_wall_tiles_none",
         "consume_z_emitter_front",
         "consume_z_occluder_front",
         "consume_normal_right",
@@ -453,6 +455,8 @@ def check_consume(rep, R, mutate, center):
         R["consume_mask3"] = R["consume_mask1"]
     if mutate == "c_wall":
         R["consume_wall"] = R["consume_wall_open"]
+    if mutate == "c_tiles":
+        R["consume_wall_tiles"] = R["consume_wall_tiles_none"]
     if mutate == "c_z":
         R["consume_z_emitter_front"], R["consume_z_occluder_front"] = (
             R["consume_z_occluder_front"],
@@ -558,6 +562,21 @@ def check_consume(rep, R, mutate, center):
         f"{behind * 100:.1f} % of the open scene's light reaches the receivers behind the wall (limit 20 %)",
     )
     rep.check("consume wall front", 0.8 <= front <= 1.2, f"{front * 100:.1f} % in front of it (80 to 120 %)")
+
+    # (e2) the wall made of tiles: a TileMapLayer's gi_mode reaches its quadrants' canvas items
+    tw, tn = R["consume_wall_tiles"], R["consume_wall_tiles_none"]
+    t_behind = side(tw, lambda x: x > 230) / max(side(o, lambda x: x > 230), 1e-9)
+    n_behind = side(tn, lambda x: x > 230) / max(side(o, lambda x: x > 230), 1e-9)
+    rep.check(
+        "consume tile wall behind",
+        t_behind <= 0.2,
+        f"{t_behind * 100:.1f} % of the open scene's light reaches the receivers behind a wall of tiles marked Occluder (limit 20 %)",
+    )
+    rep.check(
+        "consume tile wall none",
+        n_behind >= 0.8,
+        f"{n_behind * 100:.1f} % reaches them past the same tiles left at None (at least 80 %)",
+    )
 
     # (f) z: an emitting box over an occluding one lights the receivers like a glowing surface, the other way round it is hidden
     ef, of = delta(R["consume_z_emitter_front"]), delta(R["consume_z_occluder_front"])
