@@ -350,6 +350,8 @@ public:
 		// A volumetric beam (board task 543): the item is lit by this light only, whatever the masks say, and by no
 		// directional light, and it is skipped unless the viewport's LightingEnvironment2D enables volumetric lighting.
 		const Light *beam_light = nullptr;
+		// What the item does in 2D global illumination (board task 545, canvas_item_set_gi_mode()).
+		RSE::CanvasItemGIMode gi_mode = RSE::CANVAS_ITEM_GI_MODE_NONE;
 		int z_final;
 
 		mutable bool custom_rect;
@@ -560,6 +562,10 @@ public:
 	// The LightingEnvironment2D settings of the viewport about to be drawn (set before its canvases are rendered).
 	void set_lighting_environment(const CanvasLightingEnvironment2D &p_environment) { lighting_environment = p_environment; }
 	const CanvasLightingEnvironment2D &get_lighting_environment() const { return lighting_environment; }
+
+	// 2D global illumination of a render target (board task 545): what the last frame's passes made, for tests and debugging (the
+	// keys are in RenderingServer.viewport_get_canvas_gi_info()). Empty when the renderer has none or no GI ran.
+	virtual Dictionary canvas_gi_get_info(RID p_render_target) { return Dictionary(); }
 
 private:
 	CanvasLightingEnvironment2D lighting_environment;

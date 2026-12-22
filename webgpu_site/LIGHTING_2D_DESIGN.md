@@ -314,11 +314,20 @@ it; it adds to the lit result and never replaces direct light.
      `PointLight2D` can bounce (cheap: the same quad the item pass draws);
    * `LightOccluder2D`s are rasterized as opaque with `gi_color` (a new property, default dark gray), as they are already
      drawn for the SDF, so existing level geometry blocks GI without touching sprites.
-2. **Cascades**, top down. With `C` cascades (5 on desktop, 4 on phone tiers) each a full-size `RGBA16F` target in the
-   direction-first layout: cascade `c` casts rays of length `[t_c, t_{c+1}]` from probes spaced `2^c` px apart, `4^c x 4`
-   directions, marching the capture texture in fixed steps (8 per interval; the engine SDF is not used because it only
-   knows occluder polygons), then merging with cascade `c+1` using hardware bilinear plus, on the High tier, the
-   bilinear fix. Accumulation is in linear space (§3.1 ringing). Two ping-pong targets, so memory is capture + 2 + output.
+2. **Cascades**, top down. With `C` cascades (5 by default on desktop, 4 on the Low tier) each a full-size `RGBA16F`
+   target in the direction-first layout: cascade `c` casts rays of length `[t_c, t_{c+1}]` from probes spaced `2^c` px apart,
+   `4^c x 4` directions. **The ray is sphere traced on a jump flood field of the capture, not marched in fixed steps**
+   (phase 7 probe, task 544): non-empty capture texels seed a jump flood (about 10 compute passes, each taking the nearest
+   seed among the nine texels a jump away), and a ray steps by the distance to the nearest seed and samples the capture
+   when it is within 1.5 px of one, at most 24 iterations per interval (12 on the Low tier). The first version of this
+   design marched 8 fixed steps per interval; the probe measured the light 42 % short with a falloff of 1/r^1.8 instead of
+   1/r, because an interval of cascade 3 is 128 px long and 8 steps stepped over 16 px emitters and 2 px walls. The reason
+   for not using a distance field ("it holds occluder polygons only") does not apply to a field built from the capture
+   target, which carries emission and opacity of everything. Each cascade then merges the cascade above it with hardware
+   bilinear; on the High tier only, with the bilinear fix (one ray per neighboring upper probe), which doubles the cost for
+   a small gain (thin wall leak and overshoot). Accumulation is in linear space (§3.1 ringing). The passes are compute
+   passes (the probe measured those), so memory is the capture, two jump flood targets, two cascade targets (the last one
+   written is the output) and nothing else.
 3. **Output** `gi_irradiance` (`RGBA16F`): cascade 0's four direction bins stay separate so a lit item can weigh them by its
    normal (`irradiance(n) = sum_i max(dot(n, d_i), 0) * bin_i`, four taps, only for items with a normal map; others
    take the average, one tap).
@@ -330,17 +339,28 @@ it; it adds to the lit result and never replaces direct light.
 `TileMapLayer` and `Sprite2D` need nothing else; `LightOccluder2D` is an occluder by default when GI is on.
 
 **Why not the engine SDF for tracing**: it holds occluder polygons only, at 50% scale with an oversize margin, and it
-cannot carry color. The capture target carries emission and opacity of everything, and a fixed-step march of 8 samples
-per interval costs about what a sphere-traced march costs once the SDF has to be sampled in a loop anyway.
+cannot carry color. The capture target carries emission and opacity of everything, so the distance field the tracing
+steps by is built from the capture (the jump flood), not taken from the engine's.
 
-**Cost (estimate, to be replaced by the phase 7 probe)**: capture draws the marked items again at 1/4 the pixels;
-the cascades are `C x W x H` texels of about 24 taps each (8 march samples, 4 merge taps, bilinear fix on High). At
-960 x 540 and `C = 5`: 62 M taps. That is about 0.6 to 1.5 ms on a GTX 1080 and under 0.5 ms on the 4080, in line with
-the published 1 to 3 ms for half-resolution 1080p. Phone tier, 480 x 270 and `C = 4`: 12.5 M taps, a target of
-2 to 3 ms on a Mali-G615 plus about 8 tile-flushed passes of 0.5 MiB; it **ships off by default on mobile
-adapters until the probe says it fits**, the way ray tracing does (`RAY_TRACING_DESIGN.md`). Memory: 4 MiB per
-half-resolution `RGBA16F` target, 5 targets, about 20 MiB desktop and 5 MiB phone. Zero cost when `gi_enabled` is off
-(no passes, spec constant off).
+**Phase 8 as built** (task 545): the capture draws the items with a `gi_mode` through the real canvas shader (a
+specialization bit `use_gi_capture`: premultiplied radiance in rgb, opacity in alpha, with a premultiplied blend so emitters
+add and occluders cover; the instance's light-count bits carry the item's mode, since no light is drawn there). It is a
+nested `canvas_render_items` into an `RGBA16F` render target of the padded GI size, with the items relinked into a list of
+their own. Items that are clipped, in a canvas group or reading the screen texture are left out for now. One canvas per
+viewport feeds the passes (the last canvas that has marked items wins). The passes are compute passes
+(`RendererRD::CanvasGI`, `canvas_gi_jfa.glsl`, `canvas_gi_cascade.glsl`). The output is cascade 0 in `cascades[0]`, in the
+direction-first layout (`viewport_get_canvas_gi_info()` names it). Settings: `rendering/2d/gi/enabled`, `resolution`,
+`cascades`, `quality`, `occluder_bounce`, and `LightingEnvironment2D`'s `gi_enabled` key for one viewport.
+
+**Cost (measured by the phase 7 probe, task 544, `webgpu_tests/lighting_2d_gi_probe/`)**: half resolution (960 x 540 for a 1080p
+viewport), 5 cascades, sphere tracing and the jump flood cost **0.35 ms native and 0.40 ms in Chrome WebGPU on an RTX 4080
+SUPER** (0.10 ms of it the flood; the capture and the consume step are not in the probe), 1.5 to 1.6 ms at full 1080p with 6
+cascades, and 0.12 to 0.16 ms at quarter resolution with 4 cascades; the bilinear fix doubles it (0.65 ms at half
+resolution). The GTX 1080 number was pending when this was written. Phone, Razr 60 (Mali-G615): 10.2 ms at quarter
+resolution and 4 cascades, 4 times the 2 to 3 ms this design aimed at, so **GI is off by default on mobile adapters and
+the phone setting is an opt-in at an eighth resolution** (an extrapolation, not a measurement). Memory: five `RGBA16F`
+targets of the padded GI size (4.2 MiB each at half resolution, about 21 MiB; 5 MiB at quarter). Zero cost when `gi_enabled`
+is off (no passes, no targets, the specialization constant off).
 
 **Failure modes and their fixes** (from §3.1): ringing (linear accumulation, short base interval), leaking through thin
 walls (clamped UVs, bilinear fix on High, GI resolution not above occluder thickness), camera-motion shimmer (probe grid
@@ -407,7 +427,7 @@ ALU is secondary on desktop and about half the cost on Mali). Estimates; phase 0
 | emission | 1 tap on items with an emission map | 0 | map | none | none |
 | SDF ambient occlusion | 1 tap | 0 (SDF exists) | SDF | under 0.05 ms at 1080p | about 0.5 ms |
 | volumetric beam | light area x (1 atlas + 1 shadow tap) | 0 | 0 | under 0.2 ms per 400 px light | about 1 ms per 400 px light |
-| GI | 1 tap (4 for normal-mapped items) | 5 + 4 to 5 cascades + 1 | 20 MiB desktop, 5 MiB phone | 0.6 to 1.5 ms (GTX 1080 class) | 2 to 3 ms target at quarter res, off by default |
+| GI | 1 tap (4 for normal-mapped items) | 1 capture + about 10 jump flood + 4 to 6 cascades | 21 MiB desktop (half res), 5 MiB quarter | 0.35 ms RTX 4080 (0.40 Chrome) at half res and 5 cascades; GTX 1080 pending | 10.2 ms measured at quarter res: off by default, opt-in at an eighth |
 | tiled lights | 1 buffer read per light, no list cap | 0 (CPU build under 0.1 ms) | 0.5 MiB | saves most on big items | same |
 
 Everything off: no new taps, no new passes (specialization constants, `gi_enabled` false skips the passes).

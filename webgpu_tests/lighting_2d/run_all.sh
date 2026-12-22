@@ -10,7 +10,9 @@
 #   shapes     lighting_2d_shapes/run.sh on Forward+, Mobile and Compatibility                         (GPU)
 #   occluders  lighting_2d_occluders/run.sh                                                            (GPU)
 #   web        lighting_2d/run_web.sh                  only with --web, needs the web template        (GPU)
+#   gi         lighting_2d_gi/run.sh (the GI passes) on Forward+, Mobile and Compatibility            (GPU)
 #   web_shapes lighting_2d_shapes/run_web.sh           only with --web, needs the web template        (GPU)
+#   web_gi     lighting_2d_gi/run_web.sh               only with --web, needs the web template        (GPU)
 #
 # The GPU parts run one after the other (parallel pixel runs on one card fail in dozens), and the two CPU parts run beside them,
 # so the whole takes about as long as the GPU parts alone. Each part is also runnable on its own with the script it names.
@@ -21,21 +23,21 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-ALL="unit gizmos native shapes occluders"
+ALL="unit gizmos native shapes occluders gi"
 WEB=""
 EDITOR_ARG=""
 for arg in "$@"; do
 	case "$arg" in
 		--web) WEB=1 ;;
-		--list) echo "$ALL web web_shapes"; exit 0 ;;
-		-h|--help) sed -n 2,22p "$0"; exit 0 ;;
+		--list) echo "$ALL web web_shapes web_gi"; exit 0 ;;
+		-h|--help) sed -n 2,24p "$0"; exit 0 ;;
 		*) EDITOR_ARG="$arg" ;;
 	esac
 done
 EDITOR="${EDITOR_ARG:-${EDITOR_BIN:-${GODOT_EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}}"
 [[ "$EDITOR" == /* ]] || EDITOR="$PWD/$EDITOR"
 [[ -x "$EDITOR" ]] || { echo "no editor at $EDITOR" >&2; exit 1; }
-PARTS="${PARTS:-$ALL${WEB:+ web web_shapes}}"
+PARTS="${PARTS:-$ALL${WEB:+ web web_shapes web_gi}}"
 OUT="${OUT:-$(mktemp -d)}"
 mkdir -p "$OUT"
 export EDITOR_BIN="$EDITOR" GODOT_EDITOR_BIN="$EDITOR"
@@ -51,6 +53,8 @@ part_command() { # part -> the command to run, with its outputs under $OUT/<part
 		occluders) echo "OUT='$dir' '$ROOT/webgpu_tests/lighting_2d_occluders/run.sh' '$EDITOR'" ;;
 		web) echo "OUT='$dir' '$HERE/run_web.sh'" ;;
 		web_shapes) echo "OUT='$dir' '$ROOT/webgpu_tests/lighting_2d_shapes/run_web.sh'" ;;
+		gi) echo "OUT='$dir' ${MUTATE:+MUTATE=1} '$ROOT/webgpu_tests/lighting_2d_gi/run.sh' '$EDITOR'" ;;
+		web_gi) echo "OUT='$dir' '$ROOT/webgpu_tests/lighting_2d_gi/run_web.sh'" ;;
 		*) return 1 ;;
 	esac
 }

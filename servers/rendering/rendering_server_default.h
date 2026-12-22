@@ -925,6 +925,7 @@ public:
 	FUNC3(viewport_set_positional_shadow_atlas_size, RID, int, bool)
 	FUNC3(viewport_set_sdf_oversize_and_scale, RID, RSE::ViewportSDFOversize, RSE::ViewportSDFScale)
 	FUNC2(viewport_set_canvas_lighting, RID, const Dictionary &)
+	FUNC1R(Dictionary, viewport_get_canvas_gi_info, RID)
 	FUNC3(viewport_set_positional_shadow_atlas_quadrant_subdivision, RID, int, int)
 	FUNC2(viewport_set_msaa_2d, RID, RSE::ViewportMSAA)
 	FUNC2(viewport_set_msaa_3d, RID, RSE::ViewportMSAA)
@@ -1222,6 +1223,7 @@ public:
 	FUNC2(canvas_item_set_visible, RID, bool)
 	FUNC2(canvas_item_set_light_mask, RID, int)
 	FUNC2(canvas_item_set_light_beam, RID, RID)
+	FUNC2(canvas_item_set_gi_mode, RID, RSE::CanvasItemGIMode)
 
 	FUNC2(canvas_item_set_visibility_layer, RID, uint32_t)
 

@@ -243,6 +243,7 @@ public:
 	void canvas_item_set_visible(RID p_item, bool p_visible);
 	void canvas_item_set_light_mask(RID p_item, int p_mask);
 	void canvas_item_set_light_beam(RID p_item, RID p_light);
+	void canvas_item_set_gi_mode(RID p_item, RSE::CanvasItemGIMode p_mode);
 
 	void canvas_item_set_visibility_layer(RID p_item, uint32_t p_layer);
 	uint32_t canvas_item_get_visibility_layer(RID p_item);

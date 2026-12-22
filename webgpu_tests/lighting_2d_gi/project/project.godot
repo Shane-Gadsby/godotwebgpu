@@ -1,0 +1,20 @@
+; Engine configuration file for the 2D lighting test tier (webgpu_tests/lighting_2d_gi).
+config_version=5
+
+[application]
+
+config/name="Lighting2DGITests"
+run/main_scene="res://main.tscn"
+run/max_fps=0
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+window/size/resizable=false
+window/vsync/vsync_mode=0
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+2d/shadow_atlas/size=2048

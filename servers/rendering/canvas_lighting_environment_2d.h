@@ -46,6 +46,10 @@ struct CanvasLightingEnvironment2D {
 	// Volumetric beams: PointLight2Ds with a volumetric intensity draw their light as a beam over the scene.
 	bool volumetric = false;
 
+	// Global illumination (board task 545): the screen-space radiance cascade passes run for this viewport. The project setting
+	// rendering/2d/gi/enabled turns it on for every viewport. Nothing reads the result yet (phase 9).
+	bool gi_enabled = false;
+
 	// The keys of the dictionary RenderingServer.viewport_set_canvas_lighting() takes: the names of the node's properties
 	// without the group prefix. Missing keys keep the defaults, unknown keys are ignored (later phases add their own).
 	static CanvasLightingEnvironment2D from_dictionary(const Dictionary &p_settings);

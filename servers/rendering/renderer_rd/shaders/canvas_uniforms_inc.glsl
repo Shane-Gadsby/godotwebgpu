@@ -113,6 +113,13 @@ bool sc_use_ambient_occlusion() {
 	return ((sc_packed_0() >> 3) & 1U) != 0;
 }
 
+// The GI capture variant (2D global illumination, board task 545): the pass that draws the items marked for GI into the GI target
+// writes the premultiplied radiance an item sends back and its opacity, not its lit color. A specialization, so no other pipeline
+// compiles it.
+bool sc_use_gi_capture() {
+	return ((sc_packed_0() >> 4) & 1U) != 0;
+}
+
 // In vulkan, sets should always be ordered using the following logic:
 // Lower Sets: Sets that change format and layout less often
 // Higher sets: Sets that change format and layout very often
@@ -144,7 +151,7 @@ layout(set = 0, binding = 1, std140) uniform CanvasData {
 	float shadow_pixel_size;
 	uint flags;
 
-	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with sc_use_ambient_occlusion().
+	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with sc_use_ambient_occlusion(). In the GI capture (sc_use_gi_capture()): x is the viewport pixels per GI pixel and w the occluder bounce.
 }
 canvas_data;
 
