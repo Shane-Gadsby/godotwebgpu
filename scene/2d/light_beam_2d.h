@@ -41,12 +41,16 @@ class LightBeam2D {
 	RID item;
 	RID material;
 	Rect2 rect;
+	bool use_energy = false;
 
 	static RID shader;
 
 public:
 	void set_rect(const Rect2 &p_rect);
 	void set_intensity(float p_intensity);
+	// Scales the beam by the light's energy too (PointLight2D.volumetric_use_energy).
+	void set_use_energy(bool p_use_energy);
+	bool get_use_energy() const { return use_energy; }
 	void set_dust(const LightingEnvironment2D::Dust &p_dust);
 
 	LightBeam2D(RID p_parent_item, RID p_light);

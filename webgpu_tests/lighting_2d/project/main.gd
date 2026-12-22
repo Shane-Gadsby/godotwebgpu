@@ -64,6 +64,13 @@ var runs := [
 	["beam_env_off", "scene_beam", DEFAULT, { "intensity": 0.5, "env": {}, "wall": true }],
 	["beam_noenv", "scene_beam", DEFAULT, { "intensity": 0.5, "wall": true }],
 	["beam_dust", "scene_beam", DEFAULT, { "intensity": 0.5, "env": BEAMS_DUST }],
+	# A beam that follows its light's energy (board task 571): two lights at energy 0.5 and 1.5, volumetric_intensity 0.2. "_base" has no beams.
+	# "_live_energy" starts both lights at energy 1 and sets them to 0.5 and 1.5 after a few frames; "_live_toggle" turns volumetric_use_energy on then.
+	["beam_en_base", "scene_beam_energy", DEFAULT, { "intensity": 0.0, "use_energy": false, "env": BEAMS }],
+	["beam_en_plain", "scene_beam_energy", DEFAULT, { "intensity": 0.2, "use_energy": false, "env": BEAMS }],
+	["beam_en_use", "scene_beam_energy", DEFAULT, { "intensity": 0.2, "use_energy": true, "env": BEAMS }],
+	["beam_en_live_energy", "scene_beam_energy", DEFAULT, { "intensity": 0.2, "use_energy": true, "env": BEAMS, "live_energy": true }],
+	["beam_en_live_toggle", "scene_beam_energy", DEFAULT, { "intensity": 0.2, "use_energy": false, "env": BEAMS, "live_toggle": true }],
 	# A beam on a shaped PointLight2D (board task 562): the beam covers the shape. "_none" has no light, "_off" the light and no beam.
 	["beam_shape_none", "scene_beam_shape", DEFAULT, { "shape": -1, "intensity": 0.0 }],
 	["beam_shape_radial_off", "scene_beam_shape", DEFAULT, { "shape": 1, "intensity": 0.0 }],
@@ -482,6 +489,33 @@ func scene_beam(arg: Dictionary) -> void:
 		light.shadow_filter = Light2D.SHADOW_FILTER_PCF5
 	if arg.has("env"):
 		add_environment(arg["env"])
+
+
+# Two lights over a floor in the dark, at x = 160 (energy 0.5) and x = 480 (energy 1.5), 320 px across each. "intensity", "use_energy": their
+# volumetric_intensity and volumetric_use_energy, "env": the environment. "live_energy": the lights start at energy 1 and take their energy
+# later; "live_toggle": use_energy is set later. Both return what changes the scene once it has rendered a few frames.
+func scene_beam_energy(arg: Dictionary):
+	var floor_rect := ColorRect.new()
+	floor_rect.color = Color(0.3, 0.3, 0.3)
+	floor_rect.size = Vector2(640, 360)
+	root.add_child(floor_rect)
+	ambient(Color(0.5, 0.5, 0.55))
+	var energies := [0.5, 1.5]
+	var lights := []
+	for i in 2:
+		var start: float = 1.0 if arg.has("live_energy") else energies[i]
+		var light := point_light(Vector2(160 + 320 * i, 180), Color(1, 1, 1), start, 2.5, 128)
+		light.set("volumetric_intensity", arg["intensity"])
+		light.set("volumetric_use_energy", arg["use_energy"])
+		lights.append(light)
+	add_environment(arg["env"])
+	if arg.has("live_energy") or arg.has("live_toggle"):
+		return func() -> void:
+			for i in 2:
+				lights[i].energy = energies[i]
+				if arg.has("live_toggle"):
+					lights[i].set("volumetric_use_energy", true)
+	return null
 
 
 # A light of each shape (PointLight2D.shape: 1 radial, 2 spot, 3 rect, 4 line, 5 polygon; -1 none) over a floor in the dark, with beams

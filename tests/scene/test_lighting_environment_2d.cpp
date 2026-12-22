@@ -32,7 +32,9 @@
 
 TEST_FORCE_LINK(test_lighting_environment_2d)
 
+#include "core/object/class_db.h"
 #include "scene/2d/light_2d.h"
+#include "scene/2d/light_beam_2d.h"
 #include "scene/2d/lighting_environment_2d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -177,6 +179,51 @@ TEST_CASE("[SceneTree][LightingEnvironment2D] A PointLight2D takes a volumetric 
 	CHECK(light->get_volumetric_intensity() == doctest::Approx(2.5f));
 	light->set_volumetric_intensity(-1.0);
 	CHECK(light->get_volumetric_intensity() == doctest::Approx(0.0f));
+	memdelete(light);
+}
+
+TEST_CASE("[SceneTree][LightingEnvironment2D] A PointLight2D's beam follows its energy only when volumetric_use_energy is on") {
+	PointLight2D *light = memnew(PointLight2D);
+	light->set_shape(PointLight2D::SHAPE_RADIAL); // A shaped light needs no texture to have a beam.
+
+	// The default is off, so a scene made before the property reads as it did.
+	CHECK_FALSE(light->get_volumetric_use_energy());
+	CHECK(ClassDB::class_get_default_property_value("PointLight2D", "volumetric_use_energy") == Variant(false));
+
+	// No intensity, no beam; the property is kept anyway.
+	light->set_volumetric_use_energy(true);
+	CHECK(light->get_volumetric_use_energy());
+	CHECK(light->get_beam() == nullptr);
+	light->set_volumetric_use_energy(false);
+
+	// A beam made while it is off does not use the energy; turning it on reaches the beam, and so does turning it off.
+	light->set_volumetric_intensity(1.0);
+	REQUIRE(light->get_beam() != nullptr);
+	CHECK_FALSE(light->get_beam()->get_use_energy());
+	light->set_volumetric_use_energy(true);
+	REQUIRE(light->get_beam() != nullptr);
+	CHECK(light->get_beam()->get_use_energy());
+	light->set_volumetric_use_energy(false);
+	CHECK_FALSE(light->get_beam()->get_use_energy());
+
+	// The beam reads the energy from its light as it renders, so changing the energy keeps the setting and leaves the beam alone.
+	light->set_volumetric_use_energy(true);
+	light->set_energy(3.0);
+	REQUIRE(light->get_beam() != nullptr);
+	CHECK(light->get_beam()->get_use_energy());
+	CHECK(light->get_energy() == doctest::Approx(3.0f));
+
+	// A beam made after the property was set starts with it.
+	light->set_volumetric_intensity(0.0);
+	CHECK(light->get_beam() == nullptr);
+	light->set_volumetric_intensity(0.5);
+	REQUIRE(light->get_beam() != nullptr);
+	CHECK(light->get_beam()->get_use_energy());
+
+	// It is a property of the class.
+	CHECK(light->get("volumetric_use_energy") == Variant(true));
+	light->set("volumetric_use_energy", false);
+	CHECK_FALSE(light->get_volumetric_use_energy());
 	memdelete(light);
 }
 

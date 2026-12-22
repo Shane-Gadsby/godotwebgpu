@@ -508,6 +508,7 @@ void PointLight2D::_update_beam() {
 	}
 	beam->set_rect(_get_texture_rect());
 	beam->set_intensity(volumetric_intensity);
+	beam->set_use_energy(volumetric_use_energy);
 	LightingEnvironment2D *environment = LightingEnvironment2D::get_active(this);
 	beam->set_dust(environment ? environment->get_dust() : LightingEnvironment2D::Dust());
 }
@@ -553,6 +554,15 @@ void PointLight2D::set_volumetric_intensity(real_t p_intensity) {
 
 real_t PointLight2D::get_volumetric_intensity() const {
 	return volumetric_intensity;
+}
+
+void PointLight2D::set_volumetric_use_energy(bool p_use_energy) {
+	volumetric_use_energy = p_use_energy;
+	_update_beam();
+}
+
+bool PointLight2D::get_volumetric_use_energy() const {
+	return volumetric_use_energy;
 }
 
 PackedStringArray PointLight2D::get_configuration_warnings() const {
@@ -898,8 +908,12 @@ void PointLight2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_volumetric_intensity", "intensity"), &PointLight2D::set_volumetric_intensity);
 	ClassDB::bind_method(D_METHOD("get_volumetric_intensity"), &PointLight2D::get_volumetric_intensity);
 
+	ClassDB::bind_method(D_METHOD("set_volumetric_use_energy", "use_energy"), &PointLight2D::set_volumetric_use_energy);
+	ClassDB::bind_method(D_METHOD("get_volumetric_use_energy"), &PointLight2D::get_volumetric_use_energy);
+
 	ADD_GROUP("Volumetric", "volumetric_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_intensity", PROPERTY_HINT_RANGE, "0,8,0.01,or_greater"), "set_volumetric_intensity", "get_volumetric_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "volumetric_use_energy"), "set_volumetric_use_energy", "get_volumetric_use_energy");
 
 	BIND_ENUM_CONSTANT(SHAPE_TEXTURE);
 	BIND_ENUM_CONSTANT(SHAPE_RADIAL);

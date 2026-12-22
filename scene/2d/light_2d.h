@@ -205,6 +205,7 @@ private:
 	Rect2 _get_texture_rect() const;
 	// The volumetric beam (LightingEnvironment2D, board task 543): made while the intensity is above 0 and there is a texture.
 	real_t volumetric_intensity = 0.0;
+	bool volumetric_use_energy = false;
 	LightBeam2D *beam = nullptr;
 	void _update_beam();
 	void _update_beam_group(bool p_member);
@@ -287,6 +288,10 @@ public:
 	Rect2 get_light_rect() const;
 	void set_volumetric_intensity(real_t p_intensity);
 	real_t get_volumetric_intensity() const;
+	void set_volumetric_use_energy(bool p_use_energy);
+	bool get_volumetric_use_energy() const;
+	// The beam, if the light has one (made while the intensity is above 0): for tests.
+	const LightBeam2D *get_beam() const { return beam; }
 
 	PackedStringArray get_configuration_warnings() const override;
 
