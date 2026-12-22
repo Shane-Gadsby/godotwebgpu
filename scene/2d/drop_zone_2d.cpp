@@ -352,6 +352,7 @@ void DropZone2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "shape", PROPERTY_HINT_RESOURCE_TYPE, Shape2D::get_class_static()), "set_shape", "get_shape");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "disabled"), "set_disabled", "is_disabled");
 	ADD_PROPERTY(PropertyInfo(Variant::CALLABLE, "accept_check", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_accept_check", "get_accept_check");
+	ADD_PROPERTY_DEFAULT("accept_check", Callable()); // Not stored or shown, so not in the property list the class reference reads defaults from.
 	ADD_GROUP("Highlight", "highlight");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "highlight", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "CanvasItem"), "set_highlight", "get_highlight");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "highlight_when", PROPERTY_HINT_ENUM, "Dragging,Over"), "set_highlight_when", "get_highlight_when");

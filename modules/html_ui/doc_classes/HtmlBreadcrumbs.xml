@@ -24,7 +24,7 @@
 		<method name="get_trail_text" qualifiers="const">
 			<return type="String" />
 			<description>
-				Returns the trail as one string, with the items joined by [code]>[/code] with a space on each side. Each item is shortened to at most 28 characters. Returns an empty string if there is no trail.
+				Returns the trail as one string, with the items joined by [code]&gt;[/code] with a space on each side. Each item is shortened to at most 28 characters. Returns an empty string if there is no trail.
 			</description>
 		</method>
 		<method name="select_crumb">

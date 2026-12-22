@@ -16,7 +16,7 @@
 			<param index="1" name="grow" type="int" default="2" />
 			<param index="2" name="shrink" type="int" default="0" />
 			<description>
-				Traces the outline of the opaque pixels of the frame this sprite shows and returns one new [LightOccluder2D] for each separate shape. It is the runtime counterpart of the [b]Sprite2D > Create LightOccluder2D Sibling[/b] editor action and traces the same outlines.
+				Traces the outline of the opaque pixels of the frame this sprite shows and returns one new [LightOccluder2D] for each separate shape. It is the runtime counterpart of the [b]Sprite2D &gt; Create LightOccluder2D Sibling[/b] editor action and traces the same outlines.
 				The occluders' polygons are in this sprite's local space, with [member offset], [member centered], [member flip_h] and [member flip_v] applied, and the nodes are not in the scene tree: add them as children of the sprite to have them follow it.
 				[codeblock]
 				for occluder in sprite.create_light_occluder_from_alpha():
