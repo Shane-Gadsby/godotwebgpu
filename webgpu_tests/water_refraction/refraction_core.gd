@@ -25,6 +25,7 @@ var cases: Array = []
 var shots: Array = []
 var failed := false
 var out_dir := OS.get_environment("OUT_DIR")
+var web_images: bool = OS.has_feature("web") and JavaScriptBridge.eval("new URLSearchParams(location.search).has('images')") == true
 var strength := float(OS.get_environment("STRENGTH")) if OS.has_environment("STRENGTH") else 0.2
 var flat_tol := float(OS.get_environment("FLAT_TOL")) if OS.has_environment("FLAT_TOL") else 0.002
 var wave_min := float(OS.get_environment("WAVE_MIN")) if OS.has_environment("WAVE_MIN") else 0.01
@@ -114,7 +115,10 @@ func _process(_delta: float) -> void:
 	step += 1
 	if step / 2 >= cases.size():
 		print("RESULT water_refraction cases=%d" % cases.size())
-		get_tree().quit(1 if failed else 0)
+		if OS.has_feature("web"):
+			set_process(false) # The page keeps the last picture; the runner reads the console and ends the page.
+		else:
+			get_tree().quit(1 if failed else 0)
 
 
 func _grab() -> Image:
@@ -145,7 +149,7 @@ func _compare(c: Array, a: Image, b: Image) -> void:
 	var mean := total / float(w * h)
 	var bottom := strip / float(strip_n)
 	var name := "%s_%s" % [c[0], c[2]]
-	print("RESULT water_refraction %s mean_diff=%.5f bottom_strip_diff=%.5f" % [name, mean, bottom])
+	print("RESULT water_refraction %s mean_diff=%.5f bottom_strip_diff=%.5f sim=%s height_at_origin=%.3f" % [name, mean, bottom, sea.is_simulation_active(), sea.get_height_at(Vector3.ZERO)])
 	var ok: bool
 	if c[1]:
 		ok = mean <= flat_tol and bottom <= flat_tol
@@ -154,6 +158,10 @@ func _compare(c: Array, a: Image, b: Image) -> void:
 		ok = mean >= wave_min
 		print("CHECK %s water_refraction %s: waves still bend the picture (mean %.5f, at least %.4f)" % ["PASS" if ok else "FAIL", name, mean, wave_min])
 	failed = failed or not ok
+	if OS.has_feature("web") and web_images:
+		# No file system to look at: the runner (web.mjs) decodes these into PNGs when it is given a folder.
+		print("IMG %s_off %s" % [name, Marshalls.raw_to_base64(a.save_png_to_buffer())])
+		print("IMG %s_on %s" % [name, Marshalls.raw_to_base64(b.save_png_to_buffer())])
 	if out_dir != "":
 		a.save_png("%s/%s_off.png" % [out_dir, name])
 		b.save_png("%s/%s_on.png" % [out_dir, name])
