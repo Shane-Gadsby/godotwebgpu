@@ -10096,7 +10096,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 164. **Chrome leaves its systemd scope through the session message bus** (2026-12-22, tasks 547, 550), so its work is counted as somebody else's and killing the scope misses it. Start it with `DBUS_SESSION_BUS_ADDRESS=disabled:`.
 165. **One scene is a noisy number** (2026-12-22, tasks 547, 550). The same build against itself varied by 4% over 12 pairs for one Tuckr scene, and by about 1% over 8 pairs for the geometric mean of nine.
 166. **A refraction offset made of the view-space normal shifts flat water** (2026-12-22, task 566). Flat water's view-space normal is not zero (it is world up seen from the camera), so `suv + nv.xy * k` moves the whole refracted picture and reads past the screen edge. Offset by the difference from the undisturbed normal. Also: `OS.has_environment()` is true for every name in a web export, so test `get_environment(...) != ""` (§4.172).
-167. **A style pass that is "one update" can be two full restyles** (2026-12-22, task 572). `paint_stats["updates"]` counts pipeline runs that reached the painter; the first call of a new view runs the style stage alone at 0 x 0, and a page with a viewport unit restyles it all again at the real size. To count style passes use `get_restyled_element_count()` (or a probe in the restyle loop): in the hidden test every element of the ghost is restyled twice per view. (§4.173, task 575.)
+167. **A style pass that is "one update" can be two full restyles** (2026-12-22, task 572). `paint_stats["updates"]` counts pipeline runs that reached the painter; the first call of a new view runs the style stage alone at 0 x 0, and a page with a viewport unit restyles it all again at the real size. To count style passes use `get_restyled_element_count()` (or a probe in the restyle loop): in the hidden test every element of the ghost is restyled twice per view. (§4.173, task 575.) **Update (task 575, §4.176):** Four things restyled a new view's elements a second time, three of them nothing to do with the viewport: the first pass at 0 x 0, `env()` variables made from the Control's old size, `style_full` on `NOTIFICATION_ENTER_TREE`, and `retranslate()` on the translation notification that follows every enter. Count with `get_restyled_element_count()` after `set_size()` and after the first frame, on a page that reads nothing of the viewport too (4.174).
 168. **"A bar that repaints every frame" is usually an animation, not a stuck dirty flag** (2026-12-22, task 568). Find who animates first: a backtrace on `Dom::mark_dirty(DIRTY_PAINT)` named a script `play_effect("bounce")` on each ghost landing, 24 overlapping bounces. The waste was in the painter giving up on a transform-only change (§4.174).
 169. **A sampler swapped on the web must keep its address modes** (2026-12-22, task 574). Anything that replaces a sampler to satisfy a binding type (NonFiltering, Comparison, the dummies in `uniform_set_create` and the rebind paths) must copy the original's address modes and LOD clamps. A fixed clamp-to-edge dummy turned `SAMPLER_NEAREST_REPEAT` (every NEAREST + repeat material texture) into clamp on the web, and nothing failed: it looked like "the water refracts weakly" until a screenshot showed stripes (§4.175). The scan that marks a binding NonFiltering is per binding, and the clustered scene shaders share that one sampler between a depth read and every NEAREST texture.
 170. **This tree's web template is the dlink one** (2026-12-22, task 546). The web template of this tree is built with `dlink_enabled=yes`, so it is `godot.web.template_release.wasm32.nothreads.dlink.zip`: pass `TEMPLATE=` to bake_key and `TEMPLATE_ZIP=` to run_web.sh. And the bake needs an editor built with `webgpu=yes`, or the export "baked no shader pack".
@@ -14796,6 +14796,39 @@ folder, which is why "IMG_DIR writes no files": the files were in `webgpu_tests/
 
 No converter_smoke or bake_key: the change is in the driver's bind group creation, not in the SPIR-V to WGSL pipeline or the
 toolchain file list.
+
+### 4.176 A new view is styled once, not twice from scratch (December 2026) *(board task 575, after 572)*
+
+Task 572 found that every element of a ghost is restyled twice before its first frame, and put it down to the viewport (`height: 100vh`
+makes the engine `viewport_dependent`, the size goes from 0 x 0 to 100 x 45, `style_full`). That was one of four causes. A page that reads
+nothing of the viewport was styled twice as well. Measured with `get_restyled_element_count()` after `set_size()` and after the first frame:
+
+| What styled the elements a second time | Where | Fix |
+|---|---|---|
+| The minimum size is asked for inside `set_size()`, before the Control has the new size, so the first pass ran at 0 x 0 | `Control::set_size()` calls `get_combined_minimum_size()` first | `ControlPendingSize::get()` (`scene/gui/control_pending_size.h`, a header of its own so that nothing rebuilds) tells `HtmlView::get_minimum_size()` the size being set; `_layout_size()` answers it while the measure runs |
+| `env()` variables (`keyboard-inset-top` and `-width`, `titlebar-area-width`) were made from `get_size()`, so the map differed from the first frame's even at the same size, and a viewport dependent page restyled for it | `html_view_env.cpp` | made from `_layout_size()` |
+| `NOTIFICATION_ENTER_TREE` set `style_full` unconditionally | `html_view.cpp` | only for a view that has been in a tree before, or has not been styled (`entered_tree_once`): what a tree gives a style (the environment, the theme's variables, the `data-theme` variant) is noticed by the next update on its own |
+| `NOTIFICATION_TRANSLATION_CHANGED`, which `Node` sends after every enter, ran `retranslate()`: `style_full`, `layout_forced`, `paint_forced`, a reset of the minimum size and every binding asked again | `html_view.cpp` | the first one after the first enter does nothing when `ViewLocalization::get_signature()` (locale, direction, domain, number of translations, enabled, pseudolocalisation) is what the page was last updated under |
+
+The restyle counts of the test page (8 elements): 16 before, 8 now (one pass).
+
+**Numbers** (CHI, loaded, the hidden test "cost of making a view during play", five runs interleaved with the editor of 87608d1b7c): first
+frame 173 to 183 us before, 103 to 119 us after (about 70 us, 40 %); made and added unchanged at 370 to 410 us; so about 13 % of making and
+first-framing a ghost. Frames with eight animating ghosts unchanged (7.3 to 8.5 us).
+
+**What an author can notice.** A page that reads the view's size is measured for the minimum size at the size given to `set_size()`, not at
+0 x 0. A page with `width: 100vw` used to answer 0 and grow to its width after the first frame; it answers its width at once. The styles after
+the first frame, and every later resize, are the same (tests below compare with the old route, a view asked for its minimum size at 0 x 0 first).
+
+**Not done.** Restyling only the elements that read the viewport on a later resize (way (b) of the task): the style sharing donors and the
+fingerprint tables would hold the old values, so it needs a per-style-class flag and a purge of donors; it would only help a real window
+resize of a page with one `vh` element. The Tuckr benchmark on a scratch copy was not run; the unit test rows are the numbers.
+
+**Tests** (`test_html_ui_new_view.h`): a viewport page styled once, same as a page that reads nothing (count after `set_size()` equals the
+count after the first frame, with a 0 x 0 control that doubles it); computed styles, boxes, display list and absolute values (`vh`, `vw`,
+`vmax` in `calc()`) equal for the new route and the old one at the first frame and at three resizes; content wider than the size given.
+Each mutant failed the test (see below): no hint, unconditional `style_full` on enter, retranslate on first enter, env vars from `get_size()`,
+and a resize that keeps the old environment.
 
 
 ## 5. References: retired docs
