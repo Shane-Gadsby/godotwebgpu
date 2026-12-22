@@ -465,6 +465,75 @@ TEST_CASE("[HtmlUI][Screens][SceneTree] stack: clear() from the click of a butto
 	memdelete(stack);
 }
 
+// Task 583: a full rectangle stack with no screens on it took every click (MOUSE_FILTER_STOP, the Control default), so a game's own controls
+// under it never got one. The stack itself takes none; its screens do.
+TEST_CASE("[HtmlUI][Screens][SceneTree] stack: the stack itself takes no mouse input, so an empty one passes a click to what is under it") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	Control *under = memnew(Control);
+	under->set_size(Size2(100, 100));
+	root->add_child(under);
+	HtmlScreenStack *stack = memnew(HtmlScreenStack);
+	stack->set_size(Size2(100, 100));
+	root->add_child(stack);
+	CHECK(stack->get_mouse_filter() == Control::MOUSE_FILTER_IGNORE);
+	CHECK(root->gui_find_control(Point2(20, 20)) == under); // no screens: the click reaches the control below
+	Ref<HtmlDocument> doc;
+	doc.instantiate();
+	doc->set_source("<style>button { display: block; width: 80px; height: 40px; margin: 0; padding: 0; border: 0 }</style><button id='b'>b</button>"); // a view only takes the mouse where it has content (HUD): the button is at (8, 8)
+	HtmlView *view = stack->push(doc);
+	CHECK(view->get_mouse_filter() == Control::MOUSE_FILTER_STOP);
+	CHECK(root->gui_find_control(Point2(20, 20)) == view); // a screen still takes its own
+	stack->clear();
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(root->gui_find_control(Point2(20, 20)) == under);
+	memdelete(stack);
+	memdelete(under);
+}
+
+// Task 584: a popped screen is on top until its leave transition ends, and took the clicks meant for the screen it uncovered.
+TEST_CASE("[HtmlUI][Screens][SceneTree] stack: a screen that is leaving lets the pointer through to the one under it") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlScreenStack *stack = memnew(HtmlScreenStack);
+	stack->set_size(Size2(100, 100));
+	root->add_child(stack);
+	Ref<HtmlDocument> doc;
+	doc.instantiate();
+	doc->set_source("<style>button { display: block; width: 80px; height: 40px; margin: 0; padding: 0; border: 0 } html { transition: opacity 1s } html.-godot-screen-leaving { opacity: 0 }</style><button id='b'>b</button>");
+	HtmlView *low = stack->push(doc);
+	HtmlView *high = stack->push(doc);
+	CHECK(root->gui_find_control(Point2(20, 20)) == high);
+	stack->pop();
+	CHECK(stack->get_screen_state(high) == HtmlScreenStack::STATE_LEAVING);
+	CHECK(root->gui_find_control(Point2(20, 20)) == low); // the leaving screen is still there, and still on top, but inert to the mouse
+	CHECK(low->get_mouse_filter() == Control::MOUSE_FILTER_STOP);
+	stack->clear();
+	SceneTree::get_singleton()->process(0.016);
+	memdelete(stack);
+}
+
+// Task 585: the press that closed the last screen was seen and its release was not (the stack returned early with no screens), so the action
+// stayed "held" and the next real press was taken for a repeat and lost: the second time a player paused, the first Escape did nothing.
+TEST_CASE("[HtmlUI][Screens][SceneTree] stack: a key that closes the last screen can open and close it again, every time") {
+	ActionGuard guard;
+	HtmlScreenStack *stack = memnew(HtmlScreenStack);
+	stack->set_size(Size2(400, 300));
+	stack->set_allow_pop_root(true);
+	SceneTree::get_singleton()->get_root()->add_child(stack);
+	Ref<HtmlDocument> doc;
+	doc.instantiate();
+	doc->set_source("<button id='b'>b</button>");
+	for (int round = 0; round < 3; round++) {
+		stack->push(doc);
+		REQUIRE(stack->get_depth() == 1);
+		stack->input(key(Key::ESCAPE, true));
+		CHECK(stack->get_depth() == 0); // the press closes it (round 2 and 3 are the ones that failed)
+		stack->input(key(Key::ESCAPE, false)); // no screen to hear the release
+	}
+	stack->clear();
+	SceneTree::get_singleton()->process(0.016);
+	memdelete(stack);
+}
+
 TEST_CASE("[HtmlUI][Screens] stack: a modal dialog on the top screen takes the back action first; replace swaps the top") {
 	HtmlScreenStack *stack = memnew(HtmlScreenStack);
 	stack->set_size(Size2(400, 300));

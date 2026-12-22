@@ -511,7 +511,9 @@ overruns; `is_update_suspended()` tells you.
 
 ## 7. Recipes
 
-**Screens.** The stack handles focus memory, inert layers below and back (Escape, pad B, Android back).
+**Screens.** The stack handles focus memory, inert layers below and back (Escape, pad B, Android back). The stack itself takes no mouse input
+(`mouse_filter` is Ignore), only its screens do, so a full-rect stack with no screens on it never blocks the game under it (set nothing on it), and a popped
+screen takes no mouse while it fades out. A key that closes the last screen is released as usual: the next press of it is seen.
 
 ```gdscript res://ui/screens_demo.gd
 extends Control
