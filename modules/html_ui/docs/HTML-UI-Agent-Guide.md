@@ -364,6 +364,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - Hold to confirm: `-godot-hold-duration: 0.8s`, `on:holdcomplete`, and `var(--hold-progress)` from 0 to 1.
 - `text-decoration` also draws on the text of the elements inside, but not on floats, absolutely positioned boxes or inline-blocks. `text-decoration: none` on a child does not remove it.
 - Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
+- Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
 - Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
 - An image can be any texture resource: `<img src="res://icon.tres">`, `url(res://icon.tres)`. An AtlasTexture draws its region; for a packed sheet turn on its `filter_clip`, or neighbouring sprites can show at its edges.
 - Sound and rumble: `-godot-sound-hover` (and `-press`, `-focus`, `-open`, `-close`, `-change`) names a cue of an `HtmlSoundTheme`; `-godot-haptic: light`.
@@ -700,6 +701,7 @@ Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examp
 | A rounded clip turns square | It is inside a `filter`, material or `mask`; canvas groups do not nest |
 | Text missing on the web | Web exports have no system fonts: ship one with `@font-face` |
 | Text blurry when scaled | `-godot-text-rendering: msdf` |
+| Big text is a staircase in a pixel art project | The project default filter is Nearest and MSDF glyphs follow it: set `texture_filter = TEXTURE_FILTER_LINEAR` on the view |
 | A bar or number is always 0 | Integer division in the binding |
 
 ## 11. Keeping this file true

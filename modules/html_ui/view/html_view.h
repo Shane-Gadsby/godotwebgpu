@@ -896,6 +896,8 @@ protected:
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
 	virtual RID get_focused_accessibility_element() const override;
+	// texture_filter, resolved through the nodes above (CanvasItem): the painter's items sample with it (paint/canvas_painter.h set_texture_filter()).
+	virtual void _update_self_texture_filter(RSE::CanvasItemTextureFilter p_texture_filter) override;
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;

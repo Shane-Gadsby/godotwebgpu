@@ -1648,6 +1648,11 @@ void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 	queue_update();
 }
 
+void HtmlView::_update_self_texture_filter(RSE::CanvasItemTextureFilter p_texture_filter) {
+	CanvasItem::_update_self_texture_filter(p_texture_filter);
+	painter.set_texture_filter((int)p_texture_filter);
+}
+
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {

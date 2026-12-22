@@ -1197,7 +1197,41 @@ RID CanvasPainter::_new_item(RID p_parent) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	RID item = rs->canvas_item_create();
 	rs->canvas_item_set_parent(item, p_parent);
+	if (default_filter != 0) {
+		rs->canvas_item_set_default_texture_filter(item, (RSE::CanvasItemTextureFilter)default_filter);
+	}
 	return item;
+}
+
+void CanvasPainter::set_texture_filter(int p_filter) {
+	if (default_filter == p_filter) {
+		return;
+	}
+	default_filter = p_filter;
+	if (root) {
+		_apply_filter(root);
+	}
+}
+
+// Gives the items of a node and of everything below it the page's filter (a run of pixelated images keeps Nearest).
+void CanvasPainter::_apply_filter(Node *p_node) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RSE::CanvasItemTextureFilter filter = (RSE::CanvasItemTextureFilter)default_filter;
+	if (p_node->item.is_valid()) {
+		rs->canvas_item_set_default_texture_filter(p_node->item, p_node->nearest ? RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST : filter);
+	}
+	if (p_node->extra_item.is_valid()) {
+		rs->canvas_item_set_default_texture_filter(p_node->extra_item, filter);
+	}
+	if (p_node->anchor.is_valid()) {
+		rs->canvas_item_set_default_texture_filter(p_node->anchor, filter);
+	}
+	for (Node *child : p_node->children) {
+		_apply_filter(child);
+	}
+	for (Node *step : p_node->chain) {
+		_apply_filter(step);
+	}
 }
 
 RID CanvasPainter::_run() {
@@ -4519,7 +4553,7 @@ void CanvasPainter::_setup_run(Node *p_node, const Spec &p_spec) {
 	}
 	const bool nearest = p_spec.nearest && !p_spec.fill;
 	if (p_node->nearest != nearest) {
-		rs->canvas_item_set_default_texture_filter(p_node->item, nearest ? RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST : RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT);
+		rs->canvas_item_set_default_texture_filter(p_node->item, nearest ? RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST : (RSE::CanvasItemTextureFilter)default_filter);
 		p_node->nearest = nearest;
 	}
 	p_node->rows = p_spec.rows;
