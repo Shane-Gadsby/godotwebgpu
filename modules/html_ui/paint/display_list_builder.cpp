@@ -5603,9 +5603,9 @@ class Builder {
 			if (img_shadow && shadow_text) {
 				// The drop-shadows of a text box: its text again in each layer's colour, moved, bottom layer first, then the text.
 				text_shadow_on = true;
-				for (const ImgShadowLayer &layer : shadow_plan) {
-					text_shadow_shift = layer.shift;
-					text_shadow_color = layer.color;
+				for (const ImgShadowLayer &shadow_layer : shadow_plan) {
+					text_shadow_shift = shadow_layer.shift;
+					text_shadow_color = shadow_layer.color;
 					walk_inline(p_id);
 				}
 				text_shadow_on = false;
