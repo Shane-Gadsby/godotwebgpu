@@ -175,7 +175,8 @@ TEST_CASE("[SceneTree][HtmlUI][NewView] a size that changes by float rounding is
 	}
 	// A control that translate_to() moves has its size derived from its offsets again: 1e-5 px a frame. The page is 100vh tall, so a
 	// resize would restyle, lay out and paint it all.
-	// (The animation runs a cheap update every frame; what a resize adds is a display list and a paint.)
+	// (The animation runs a cheap update every frame; what a resize adds is a display list and a paint. A frame that builds neither
+	// reports 0 us for both: it used to report a 1 us paint when the clock ticked between two reads, which failed this on a loaded PC, task 569.)
 	int64_t rebuilt = 0;
 	for (int i = 0; i < 6; i++) {
 		view->set_size(Size2(100.0f + (i % 2) * 0.00002f, 45.0f));
