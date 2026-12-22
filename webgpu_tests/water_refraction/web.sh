@@ -21,6 +21,7 @@ mkdir -p "$WORK/export"
 "$EDITOR" --headless --path "$WORK" --export-release Web "$WORK/export/index.html" > /dev/null 2>&1
 [[ -f "$WORK/export/index.html" ]] || { echo "export produced no index.html" >&2; exit 1; }
 # Playwright comes from the folder that installed it (scene_smoketest; PW_DIR picks another), found through the working directory.
+[[ -n "${IMG_DIR:-}" ]] && export IMG_DIR="$(realpath -m "$IMG_DIR")" # web.mjs runs from the Playwright folder: a relative path would land there
 PW_DIR="${PW_DIR:-$ROOT/webgpu_tests/scene_smoketest}"
 cd "$PW_DIR" || exit 1
 xvfb-run -a -s "-screen 0 1920x1080x24" node "$HERE/web.mjs" "$WORK/export"

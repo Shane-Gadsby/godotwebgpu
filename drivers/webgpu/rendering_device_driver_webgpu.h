@@ -314,10 +314,25 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	// requires the bound WGPUSampler's actual filter modes to be Nearest there (most GPUs can't
 	// linearly filter depth formats), but Godot has no NonFiltering concept and just binds
 	// whichever regular (usually linear-filtering) sampler RID the material/uniform set asked
-	// for -- there is no "correct" Godot-level sampler to defer to here, so a dedicated nearest
-	// sampler is used unconditionally for any binding the shader-side scan determined needs it.
+	// for. A filtering sampler is swapped for a nearest twin of itself (_nonfiltering_sampler_for(),
+	// same address modes), one that is already non-filtering is kept; this fixed dummy
+	// (clamp-to-edge) is only the fallback for a sampler the driver did not create.
 	WGPUSampler dummy_nonfiltering_sampler = nullptr;
 	HashSet<uint64_t> linear_filtering_samplers; // WGPUSampler handles created with a linear min/mag filter.
+	// What a sampler was created with, kept so a NonFiltering binding can get a nearest twin of the SAME sampler (same
+	// address modes and LOD clamps) instead of one fixed clamp-to-edge dummy: a repeat sampler swapped for the dummy
+	// stopped repeating, and every NEAREST + repeat texture in a Forward+ scene was clamped (task 574).
+	struct SamplerInfo {
+		bool filtering = false; // Any of min, mag or mip filter linear.
+		WGPUAddressMode address_u = WGPUAddressMode_ClampToEdge;
+		WGPUAddressMode address_v = WGPUAddressMode_ClampToEdge;
+		WGPUAddressMode address_w = WGPUAddressMode_ClampToEdge;
+		float lod_min = 0.0f;
+		float lod_max = 32.0f;
+		WGPUSampler nearest_twin = nullptr; // Made on first use; released with the sampler.
+	};
+	HashMap<uint64_t, SamplerInfo> sampler_infos;
+	WGPUSampler _nonfiltering_sampler_for(WGPUSampler p_sampler);
 
 	// Every live WGUniformSet, so shader_free() can purge the rebind caches
 	// that are keyed on the dying shader's bind group layouts. See

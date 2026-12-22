@@ -11,8 +11,8 @@ extends Node
 # The stills go to $OUT_DIR when it is set (the picture at strength 0, at the raised strength, and their difference).
 #   STRENGTH=<f>      the raised refraction_strength (default 0.2)
 #   FLAT_TOL=<f>      the largest mean difference flat water may show (default 0.002; 0..1 per channel)
-#   WAVE_MIN=<f>      the smallest mean difference waves must show (default 0.01; 0.001 on the web, where this scene's waves bend
-#                     the seabed about ten times less than natively, not looked into: flat water stays below 0.00002 there)
+#   WAVE_MIN=<f>      the smallest mean difference waves must show (default 0.01, native and web alike: before task 574 the web's
+#                     NEAREST + repeat seabed was clamped, a streaked picture that waves bent about ten times less)
 const WARMUP := 24
 const WAIT := 8
 const SEABED := -3.0
@@ -29,7 +29,7 @@ var out_dir := OS.get_environment("OUT_DIR")
 var web_images: bool = OS.has_feature("web") and bool(JavaScriptBridge.eval("new URLSearchParams(location.search).has('images') ? 1 : 0"))
 var strength := float(OS.get_environment("STRENGTH")) if OS.get_environment("STRENGTH") != "" else 0.2
 var flat_tol := float(OS.get_environment("FLAT_TOL")) if OS.get_environment("FLAT_TOL") != "" else 0.002
-var wave_min := float(OS.get_environment("WAVE_MIN")) if OS.get_environment("WAVE_MIN") != "" else (0.001 if OS.has_feature("web") else 0.01)
+var wave_min := float(OS.get_environment("WAVE_MIN")) if OS.get_environment("WAVE_MIN") != "" else 0.01
 
 
 func _ready() -> void:

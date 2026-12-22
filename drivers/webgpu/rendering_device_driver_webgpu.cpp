@@ -970,6 +970,12 @@ RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
 		wgpuSamplerRelease(dummy_nonfiltering_sampler);
 		dummy_nonfiltering_sampler = nullptr;
 	}
+	for (KeyValue<uint64_t, SamplerInfo> &kv : sampler_infos) {
+		if (kv.value.nearest_twin) {
+			wgpuSamplerRelease(kv.value.nearest_twin);
+			kv.value.nearest_twin = nullptr;
+		}
+	}
 
 	// Release aliasing stub buffer.
 	if (clear_zero_buffer) {
@@ -3761,14 +3767,62 @@ RDD::SamplerID RenderingDeviceDriverWebGPU::sampler_create(const SamplerState &p
 		linear_filtering_samplers.insert((uint64_t)sampler);
 	}
 
+	SamplerInfo info;
+	info.filtering = desc.magFilter == WGPUFilterMode_Linear || desc.minFilter == WGPUFilterMode_Linear || desc.mipmapFilter == WGPUMipmapFilterMode_Linear;
+	info.address_u = desc.addressModeU;
+	info.address_v = desc.addressModeV;
+	info.address_w = desc.addressModeW;
+	info.lod_min = desc.lodMinClamp;
+	info.lod_max = desc.lodMaxClamp;
+	sampler_infos[(uint64_t)sampler] = info;
+
 	// Store the WGPUSampler handle directly as the ID (no wrapper struct needed).
 	return SamplerID((uint64_t)sampler);
+}
+
+// The sampler a NonFiltering binding gets for the sampler Godot bound there. WebGPU wants a sampler whose min, mag and mip
+// filters are all nearest on such a binding (the shader reads a depth texture through it), but the address modes are the
+// caller's to keep: the clustered scene shaders read the cluster's shadow depth through SAMPLER_NEAREST_REPEAT, which is
+// also the sampler every NEAREST + repeat material texture uses. A sampler that is already non-filtering goes in as it
+// is; a filtering one is swapped for a nearest twin with its address modes and LOD clamps.
+WGPUSampler RenderingDeviceDriverWebGPU::_nonfiltering_sampler_for(WGPUSampler p_sampler) {
+	HashMap<uint64_t, SamplerInfo>::Iterator it = sampler_infos.find((uint64_t)p_sampler);
+	if (!it) {
+		return dummy_nonfiltering_sampler;
+	}
+	if (!it->value.filtering) {
+		return p_sampler;
+	}
+	if (!it->value.nearest_twin) {
+		WGPUSamplerDescriptor d = {};
+		d.addressModeU = it->value.address_u;
+		d.addressModeV = it->value.address_v;
+		d.addressModeW = it->value.address_w;
+		d.magFilter = WGPUFilterMode_Nearest;
+		d.minFilter = WGPUFilterMode_Nearest;
+		d.mipmapFilter = WGPUMipmapFilterMode_Nearest;
+		d.lodMinClamp = it->value.lod_min;
+		d.lodMaxClamp = it->value.lod_max;
+		d.maxAnisotropy = 1;
+		it->value.nearest_twin = wgpuDeviceCreateSampler(device, &d);
+		if (!it->value.nearest_twin) {
+			return dummy_nonfiltering_sampler;
+		}
+	}
+	return it->value.nearest_twin;
 }
 
 void RenderingDeviceDriverWebGPU::sampler_free(SamplerID p_sampler) {
 	WGPUSampler sampler = (WGPUSampler)(p_sampler.id);
 	if (sampler) {
 		linear_filtering_samplers.erase((uint64_t)sampler);
+		HashMap<uint64_t, SamplerInfo>::Iterator info = sampler_infos.find((uint64_t)sampler);
+		if (info) {
+			if (info->value.nearest_twin) {
+				wgpuSamplerRelease(info->value.nearest_twin);
+			}
+			sampler_infos.remove(info);
+		}
 		wgpuSamplerRelease(sampler);
 	}
 }
@@ -6176,7 +6230,7 @@ RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<Bou
 								if (bge.sampler_shared_with_non_depth && linear_filtering_samplers.has((uint64_t)entry.sampler)) {
 									WARN_PRINT_ONCE(vformat("WebGPU: linear sampler at set %d binding %d is shared by a depth texture and a filterable texture, so every read through it is point-sampled. Give the depth reads their own nearest sampler in the shader.", (int)p_set_index, (int)uniform.binding));
 								}
-								entry.sampler = dummy_nonfiltering_sampler;
+								entry.sampler = _nonfiltering_sampler_for((WGPUSampler)(uniform.ids[0].id));
 								break;
 							}
 						}
@@ -6274,7 +6328,7 @@ RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<Bou
 						// See the analogous substitution in the standalone UNIFORM_TYPE_SAMPLER
 						// case above (Task 8.8/8.9) — Godot has no NonFiltering concept and just
 						// passes whatever sampler RID it has for this slot.
-						se.sampler = (swt_expected_nonfiltering && dummy_nonfiltering_sampler) ? dummy_nonfiltering_sampler : sampler;
+						se.sampler = (swt_expected_nonfiltering && dummy_nonfiltering_sampler) ? _nonfiltering_sampler_for(sampler) : sampler;
 						entries.push_back(se);
 					}
 					if (tex && tex->default_view) {
@@ -6561,7 +6615,7 @@ RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<Bou
 				if (uniform.type == UNIFORM_TYPE_SAMPLER) {
 					e.sampler = (WGPUSampler)(uniform.ids[k].id);
 					if (le && le->sampler.type == WGPUSamplerBindingType_NonFiltering && dummy_nonfiltering_sampler) {
-						e.sampler = dummy_nonfiltering_sampler;
+						e.sampler = _nonfiltering_sampler_for(e.sampler);
 					}
 				} else {
 					WGTexture *tex = (WGTexture *)(uniform.ids[k].id);
