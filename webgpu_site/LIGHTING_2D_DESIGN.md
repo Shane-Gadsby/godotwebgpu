@@ -397,9 +397,7 @@ is about 4 times slower than the RTX 4080 SUPER of the probe (0.35 ms at half an
 0.76 ms here), so a 1080p viewport on a GTX 1080 costs about 1.7 ms at half: inside the budget of §7 for a desktop floor card, with
 Full out of it on that card (3.8 ms at 720p). Web, Chrome on the RTX 4080 SUPER: the probe's sphere traced rows are 0.16 ms (quarter, 4
 cascades), 0.40 ms (half), 0.70 ms (half, bilinear fix) and 1.62 ms (full, 6 cascades); the engine's own run in Chrome is queued as job
-56 (`bench_web_job.json`, CHI) and was still queued when this was written (CHI busy with builds), so its lines are not in this file yet. Phone: not measured in the engine (no device connected when this was written; the hand-off
-is on the board); the probe's 10.2 ms at quarter stands, and `webgpu_tests/lighting_2d_gi/run_bench_phone.mjs` is the run to make with
-the Razr 60 connected.
+56 (`bench_web_job.json`, CHI) and was still queued when this was written (CHI busy with builds), so its lines are not in this file yet. Phone, Razr 60 (Mali-G615, Chrome WebGPU, `run_bench_phone.mjs`, 1280 x 720, `mobile=1`, GPU ms of the viewport, mean of 300 frames): eighth 4.67 ms, quarter 7.56 ms (quality Low 7.55), half 20.9 ms. The `off` baseline page never finished on the phone in two tries (cause not found), so these are totals, not differences; the scene without GI is well under 1 ms. Even Eighth is 28 % of a 16.7 ms frame, above the 2 to 3 ms aim: the phone stays an off-by-default opt-in, and Eighth is the only setting worth offering.
 
 **Failure modes and their fixes** (from §3.1): ringing (linear accumulation, short base interval), leaking through thin
 walls (clamped UVs, bilinear fix on High, GI resolution not above occluder thickness), camera-motion shimmer (probe grid
@@ -466,7 +464,7 @@ ALU is secondary on desktop and about half the cost on Mali). Estimates; phase 0
 | emission | 1 tap on items with an emission map | 0 | map | none | none |
 | SDF ambient occlusion | 1 tap | 0 (SDF exists) | SDF | under 0.05 ms at 1080p | about 0.5 ms |
 | volumetric beam | light area x (1 atlas + 1 shadow tap) | 0 | 0 | under 0.2 ms per 400 px light | about 1 ms per 400 px light |
-| GI | 1 tap (4 for normal-mapped items) | 1 capture + about 10 jump flood + 4 to 6 cascades | 21 MiB desktop (half res), 5 MiB quarter | 0.35 ms RTX 4080 (0.40 Chrome) at half res and 5 cascades; **0.76 ms GTX 1080 at 720p** (job 52), 3.8 ms at full | 10.2 ms measured by the probe at quarter res: off by default, opt-in at an eighth (engine run not taken yet) |
+| GI | 1 tap (4 for normal-mapped items) | 1 capture + about 10 jump flood + 4 to 6 cascades | 21 MiB desktop (half res), 5 MiB quarter | 0.35 ms RTX 4080 (0.40 Chrome) at half res and 5 cascades; **0.76 ms GTX 1080 at 720p** (job 52), 3.8 ms at full | 10.2 ms measured by the probe at quarter res: off by default, opt-in at an eighth (engine: 4.7 ms at eighth, 7.6 quarter, 20.9 half) |
 | tiled lights | 1 buffer read per light, no list cap | 0 (CPU build under 0.1 ms) | 0.5 MiB | saves most on big items | same |
 
 Everything off: no new taps, no new passes (specialization constants, `gi_enabled` false skips the passes).
@@ -489,7 +487,7 @@ a probe.
 | **7 GI probe (gate)** | the capture and cascade passes as a standalone probe on Forward+, WebGPU Chrome, and the phone (Razr 60 over adb): ms per pass at three resolutions, leaks and ringing on a fixture | 1 d | the numbers go in this file, §7 replaced by measurements; **decision point** for phases 8 to 10 | this file |
 | **8 GI passes** | capture variant, cascade shaders, ping-pong targets, `RendererRD::CanvasGI`, `rendering/2d/gi/*` settings, spec constant | 2 d | pass-level checks: a single emitter in an empty scene falls off as 1/r; a thin wall blocks light (leak check); the bilinear fix on and off | class XML |
 | **9 GI consumption** | `sc_use_gi`, `gi_texture` binding, normal-aware bins, `gi_mode`, `gi_contribute`, `gi_color`, tiers | 1.5 d | GI against a brute-force 2D path-traced reference of the same fixture (mean error under a tolerance, set from the probe), camera pan stability, old fixtures unchanged with GI off | class XML, manual, wiki, differences page |
-| **10 GI validation** (built 2026-12-22 except the phone run) | web and phone cost runs, matrix of tiers, the manual's GI page with authoring guidance | 1 d | cost rows against §7, real-GPU Chrome parity with native | manual, wiki |
+| **10 GI validation** (built 2026-12-22; job 56 pending) | web and phone cost runs, matrix of tiers, the manual's GI page with authoring guidance | 1 d | cost rows against §7, real-GPU Chrome parity with native | manual, wiki |
 | **11 Tiled lights (optional)** | tile grid build, shader path, setting | 2 d | 200 lights over one background; no dropped light; cost against the per-item path | manual |
 
 Total: 17 worker-days with everything; 15 without the optional tiled lights; 9.5 for phases 0 to 6 (no GI); the GI block (phases 7 to 10) is 5.5 d.
@@ -566,7 +564,7 @@ cost in §7 is an estimate from tap counts and published numbers.
 | 2026-12-22 | Phase 7 probe (task 544, `webgpu_tests/lighting_2d_gi_probe/`): GO WITH LIMITS. GI costs 0.35 ms (native) to 0.40 ms (Chrome WebGPU) per frame at half resolution and 5 cascades on an RTX 4080 SUPER, 1.5 to 1.6 ms at 1080p, and 0.12 to 0.16 ms at quarter resolution with 4 cascades. The design's 8 fixed march steps per interval do not work (light 42 % short, wrong falloff); the trace must be sphere tracing on a jump flood field of the capture (+0.1 ms at half resolution). Razr 60 (Mali-G615): 10.2 ms at quarter resolution with 4 cascades and sphere tracing, 4 times the 2 to 3 ms target, so GI is NO-GO on phones by default (opt-in at lower resolution only). GTX 1080 number pending (bq job 41). |
 | 2026-12-22 | Phase 8 (task 545): GI traces a capture target with a jump flood and sphere tracing; five cascades, `rendering/2d/gi/*`; GTX 1080 cost measured (job 51: 0.76 ms at half, 720p). |
 | 2026-12-22 | Phase 9 (task 545): items take GI in `canvas.glsl` (`sc_use_gi`, binding 10); `gi_mode` on `CanvasItem`; user approved the look "a glowing sprite lights the walls and floor". `Light2D.gi_contribute` not built: it needs a capture-only item in the canvas shader, which task 588 is changing. |
-| 2026-12-22 | Phase 10 (task 545): GI is off by default on every tier, and a phone needs `allow_on_mobile` (checked against the code); no per-tier default resolution; a `TileMapLayer` passes `gi_mode` to its tile items (found by writing the authoring guide: a tile map set to Occluder blocked nothing); the manual gets its own page, `tutorials/2d/2d_global_illumination.rst`. Open: `gi_contribute`, `LightOccluder2D` as a GI occluder, more than one canvas, the phone run. |
+| 2026-12-22 | Phase 10 (task 545): GI is off by default on every tier, and a phone needs `allow_on_mobile` (checked against the code); no per-tier default resolution; a `TileMapLayer` passes `gi_mode` to its tile items (found by writing the authoring guide: a tile map set to Occluder blocked nothing); the manual gets its own page, `tutorials/2d/2d_global_illumination.rst`. Phone run taken (4.7 ms at eighth: still opt-in only). Open: `gi_contribute`, `LightOccluder2D` as a GI occluder, more than one canvas. |
 
 
 ## 14. References
