@@ -115,7 +115,7 @@ const send = (method, params = {}) => new Promise((resolve) => {
 	ws.send(JSON.stringify({ id, method, params }));
 });
 const evaluate = async (expression) => {
-	const r = await send('Runtime.evaluate', { expression, returnByValue: true });
+	const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
 	return r.result && r.result.result ? r.result.result.value : undefined;
 };
 const started = Date.now();
