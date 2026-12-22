@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cost of TileMapLayer.occlusion_merge (bench.gd): occluders, build time, edit time, CPU and GPU frame time, unmerged
 # against merged. Quarter size window over a full size 2D viewport, so the GPU time is not skewed by Xvfb
-# (pb proc gpu-under-xvfb). Hold the gpu lock (media-gpu on the media server) while it runs.
+# (pb proc gpu-under-xvfb). Run it through the build queue (pb proc media-bench).
 # Usage: bench.sh [godot binary] [map: cave|city] [rounds] [frames] [lights]
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

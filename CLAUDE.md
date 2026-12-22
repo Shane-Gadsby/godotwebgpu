@@ -65,6 +65,8 @@ scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=
   `.sconsign5.dblite`.
 - **CI builds with `dev_mode=yes` (`warnings=extra werror=yes`); the commands above do not.** Run
   `./webgpu_tests/local_ci.sh --dev-mode` before taking a local green as CI's answer.
+- A worker's tree comes from the pool: `misc/scripts/worktree_pool.sh take <task>`, and `give` after the merge. Never remove a slot.
+  A "before" build comes from `worktree_pool.sh baseline path`. Details: `webgpu_notes/guide/building.md`.
 - Editor and templates must come from the same shader toolchain, or an export loads no baked shaders.
 
 ## Testing
@@ -83,6 +85,7 @@ in every worker brief from the start.
 - Anything that opens a window runs on a hidden display: `xvfb-run -a -s "-screen 0 1920x1080x24" <command>`. A `--headless` editor
   has a 2x2 viewport and cannot be driven through its UI.
 - Every Playwright launch sets `headless` explicitly. Headless Chrome has no real WebGPU adapter.
+- Timing goes through the build queue, never by hand: `pb proc media-bench`. Counts, memory and profiles need no queue.
 - Judge renderer changes by parity with native Vulkan (`run_forward_plus.mjs --parity`), not by "the picture changed".
 - `webgpu_tests/shader_corpus/expected_failures.json` is the list of accepted conversion failures. CI fails only on others.
 - A new folder under `tests/` also goes into the tests unit in `scu_builders.py`.

@@ -13,7 +13,8 @@
 #       Slots, who holds them, HEAD, and whether the tree is dirty.
 #   worktree_pool.sh baseline publish [--tree <path>] [--include-dev]
 #       Copies the editor, wgsl_convert_cli and the templates in <tree>/bin (default: this repo's main tree) into
-#       artefacts/<commit>/ and keeps the newest five. Refuses a tree with uncommitted changes to tracked files.
+#       artefacts/<commit>/ and keeps the newest five. <commit> is the one the editor was built from; files older than it are
+#       left out. Refuses a tree with uncommitted changes to tracked files.
 #   worktree_pool.sh baseline path [<commit>]     prints the newest baseline's folder (or the one for that commit)
 #   worktree_pool.sh baseline list | prune
 #
@@ -178,13 +179,23 @@ cmd_baseline() {
 				die "$tree has uncommitted changes to tracked files: a baseline must be a commit"
 			fi
 			local commit full dst f count=0
-			commit="$(git -C "$tree" rev-parse --short=10 HEAD)"
-			full="$(git -C "$tree" rev-parse HEAD)"
+			# The commit the editor says it was built from, not HEAD: a commit since the build would file old binaries under a new name.
+			full="$("$tree/bin/godot.linuxbsd.editor.x86_64" --version 2> /dev/null | sed -n 's/.*\.\([0-9a-f]\{7,\}\)$/\1/p' | tail -1)" || true
+			[[ -n "$full" ]] || die "$tree/bin has no editor that names its commit: build the editor first"
+			full="$(git -C "$tree" rev-parse --verify --quiet "$full^{commit}")" || die "the editor in $tree/bin was built from a commit this repository does not have"
+			git -C "$tree" merge-base --is-ancestor "$full" HEAD || die "the editor in $tree/bin was built from $full, which is not in this branch"
+			commit="$(git -C "$tree" rev-parse --short=10 "$full")"
+			local since
+			since="$(git -C "$tree" show -s --format=%ct "$full")"
 			dst="$ARTEFACTS_DIR/$commit"
 			mkdir -p "$dst.tmp"
 			for f in "$tree"/bin/godot.linuxbsd.editor.x86_64 "$tree"/bin/godot.linuxbsd.editor.double.x86_64 "$tree"/bin/wgsl_convert_cli \
 				"$tree"/bin/godot.linuxbsd.template_*.x86_64 "$tree"/bin/godot.web.template_*.zip; do
 				[[ -f "$f" ]] || continue
+				if (("$(stat -c %Y "$f")" < since)); then
+					echo "worktree_pool: left out $(basename "$f"): older than commit $commit" >&2
+					continue
+				fi
 				cp --reflink=auto -p "$f" "$dst.tmp/"; count=$((count + 1))
 			done
 			if ((dev)) && [[ -f "$tree/bin/godot.linuxbsd.editor.dev.x86_64" ]]; then

@@ -27,6 +27,7 @@ Patch the vendored copy, record each patch in `thirdparty/spirv-cross-wgsl/patch
   lead when integrating or re-planning).
 - `webgpu_notes/work/results/<id>/`: anything a task produces that isn't code (notes, findings, logs, test output).
   Only that task's owner writes there. Keep it small: logs over ~1 MB go in a scratch directory, not git.
+- (Since task 552 a new task takes its tree from the pool instead: `misc/scripts/worktree_pool.sh take <task>`.)
 - Code: each task works on its own branch `work/<number>` (the `Branch:` line) in its own git worktree:
   `git -C /mnt/109313D2109313D2/godot-editors/godotwebgpu worktree add ../godotwebgpu-<id> -b work/<number> webgpu-4.8`.
   Never commit task work to `webgpu-4.8`; the lead merges finished branches after verifying them.
