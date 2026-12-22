@@ -144,6 +144,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	//setup directional lights if exist
 
 	state.lighting_2d.begin();
+	state.lighting_2d.warn_tiled_lights_unsupported();
 
 	uint32_t light_count = 0;
 	uint32_t directional_light_count = 0;

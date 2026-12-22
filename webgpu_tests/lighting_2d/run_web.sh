@@ -48,6 +48,8 @@ python3 -I "$HERE/check.py" "$OUT/render" --refs "$HERE/refs/forward_plus" --web
 if [[ -z "${ONLY:-}" ]]; then
 	warned=$(python3 -I -c "import json,sys; print(len(json.load(open('$OUT/render/console.json'))['warnings']))")
 	if [[ "$warned" == 1 ]]; then echo "PASS dropped-light warning: printed once"; else echo "FAIL dropped-light warning: printed $warned times (want 1)"; status=1; fi
+	tile_warned=$(python3 -I -c "import json,sys; print(len(json.load(open('$OUT/render/console.json'))['tileWarnings']))")
+	if [[ "$tile_warned" == 1 ]]; then echo "PASS tile-overflow warning: printed once"; else echo "FAIL tile-overflow warning: printed $tile_warned times (want 1)"; status=1; fi
 fi
 echo "renders in $OUT/render"
 exit $status

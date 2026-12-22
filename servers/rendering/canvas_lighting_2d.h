@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_canvas_render.h"
 #include "servers/rendering/rendering_server_types.h"
 
@@ -49,6 +50,18 @@ enum {
 	DIRECTIONAL_EXCLUDE_SHIFT = 24,
 	// Bit of the canvas state's flags: lights blend independently of their order (see canvas.glsl).
 	STATE_FLAG_ORDER_INDEPENDENT_BLEND = 1 << 1,
+
+	// Tiled lights (phase 11, board task 546): the layout of the tile list buffer canvas.glsl reads (canvas_uniforms_inc.glsl,
+	// tiled_lights), in 32 bit words.
+	TILED_TILE_SIZE = 16, // pixels
+	TILED_MAX_LIGHTS_PER_TILE = 64,
+	TILED_TILE_STRIDE = 1 + TILED_MAX_LIGHTS_PER_TILE / 4, // a count, then the lights' render indices, 4 to a word
+	TILED_MAX_LIGHTS = 256, // lights in one render (MAX_LIGHTS_PER_RENDER)
+	TILED_LIGHT_INFO_BASE = 4,
+	TILED_TILES_BASE = TILED_LIGHT_INFO_BASE + 4 * TILED_MAX_LIGHTS,
+	TILED_MAX_TILES = 65536, // past this the tiles get larger, so the buffer stays under 4.5 MiB
+	// Bit of InstanceData.flags: the item takes its lights from the tile list.
+	INSTANCE_FLAG_TILED = 1 << 29,
 };
 
 enum LightSelection {
@@ -60,6 +73,7 @@ struct Settings {
 	LightSelection light_selection = LIGHT_SELECTION_IMPORTANCE;
 	bool order_independent_blend = false;
 	bool directional_item_mask = false;
+	bool tiled_lights = false; // lights come from a per-tile list, with no per-item limit (Forward+ and Mobile only)
 };
 
 // Registers rendering/2d/lighting/* (called where the other rendering/2d settings are).
@@ -80,6 +94,20 @@ RSE::CanvasLightShadowFilter effective_shadow_filter(const RendererCanvasRender:
 // packHalf2x16(source size, largest penumbra half width); the shaders read it back with unpackHalf2x16(floatBitsToUint(...)).
 float pack_contact_shadow_params(const RendererCanvasRender::Light *p_light);
 
+// Tiled lights: the screen is cut into square tiles of TILED_TILE_SIZE pixels (larger when there would be too many), and each
+// tile lists the lights that touch it, at most TILED_MAX_LIGHTS_PER_TILE (the most important ones when more do).
+struct TileLists {
+	LocalVector<uint32_t> words; // the buffer canvas.glsl reads, header first
+	uint32_t tiles_x = 0;
+	uint32_t tiles_y = 0;
+	uint32_t tile_size = TILED_TILE_SIZE;
+	uint32_t dropped = 0; // (light, tile) pairs that did not fit
+	uint32_t lights = 0;
+};
+// Builds the lists for the positional lights of one render (p_lights holds the lights with their render index, and the
+// transform from their texture to the render target's pixels), for a render target of p_target_size pixels.
+void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i &p_target_size, TileLists &r_lists);
+
 // Per canvas render: settings, the directional lights' item masks, and what was dropped.
 struct FrameState {
 	Settings settings;
@@ -92,6 +120,10 @@ struct FrameState {
 	uint32_t directional_exclude_bits(const RendererCanvasRender::Item *p_item) const;
 	// An item reached p_candidates lights and drew p_used of them (call when p_used < p_candidates).
 	void note_dropped(const RendererCanvasRender::Item *p_item, uint32_t p_candidates, uint32_t p_used);
+	// For a renderer without tiled lights (Compatibility): warns once when the project setting is on and does nothing else.
+	void warn_tiled_lights_unsupported();
+	// Lights a tile could not hold (see TileLists), added to the dropped count.
+	void note_tile_overflow(uint32_t p_pairs);
 	// A light that is over the per-render limit and does nothing.
 	void note_render_limit(uint32_t p_lights);
 	// Adds the frame's counts to the viewport's render info.
@@ -103,6 +135,8 @@ private:
 	uint32_t lights_dropped = 0;
 	bool warned_item_limit = false;
 	bool warned_render_limit = false;
+	bool warned_tile_limit = false;
+	bool warned_tiled_unsupported = false;
 };
 
 } // namespace CanvasLighting2D

@@ -54,8 +54,18 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 	if [[ -z "${ONLY:-}" ]]; then
 		if [[ "$warned" == 1 ]]; then echo "PASS dropped-light warning: printed once"; else echo "FAIL dropped-light warning: printed $warned times (want 1)"; status=1; fi
 	fi
+	if [[ -z "${ONLY:-}" ]]; then
+		# Tiled lights (task 546): the Compatibility renderer says once that it has none, the others say once that a full tile drops lights.
+		if [[ "$renderer" == compatibility ]]; then
+			unsupported=$(grep -c "tiled_lights is on, but the Compatibility renderer" "$OUT/$renderer.log" || true)
+			if [[ "$unsupported" == 1 ]]; then echo "PASS tiled lights warning: printed once"; else echo "FAIL tiled lights warning: printed $unsupported times (want 1)"; status=1; fi
+		else
+			tile_warned=$(grep -c "2D lighting: a screen tile" "$OUT/$renderer.log" || true)
+			if [[ "$tile_warned" == 1 ]]; then echo "PASS tile-overflow warning: printed once"; else echo "FAIL tile-overflow warning: printed $tile_warned times (want 1)"; status=1; fi
+		fi
+	fi
 	if [[ -n "${MUTATE:-}" && -z "${ONLY:-}" ]]; then
-		for kind in ref order cap directional lighten stats single_mix ao punch nearest subviewport beam shadow dust beam_shape beam_off beam_energy beam_energy_leak contact_width contact_fixed contact_leak contact_post contact_noise contact_steps contact_seam contact_directional emission_energy emission_texel emission_shader emission_tex emission_alpha emission_leak emission_lit; do
+		for kind in ref order cap directional lighten stats single_mix ao punch nearest subviewport beam shadow dust beam_shape beam_off beam_energy beam_energy_leak contact_width contact_fixed contact_leak contact_post contact_noise contact_steps contact_seam contact_directional emission_energy emission_texel emission_shader emission_tex emission_alpha emission_leak emission_lit tiled_scene tiled_mask tiled_z tiled_stats $([[ $renderer == compatibility ]] && echo tiled_compat || echo tiled_off tiled_drop tiled_nodrop tiled_cap); do
 			python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" --mutate "$kind" | tail -1 || status=1
 		done
 	fi

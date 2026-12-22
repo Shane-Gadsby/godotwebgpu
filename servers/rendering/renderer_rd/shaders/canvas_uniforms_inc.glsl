@@ -16,6 +16,10 @@
 #define INSTANCE_FLAGS_SHADOW_MASKED_SHIFT 13 // 16 bits.
 #define INSTANCE_FLAGS_SHADOW_MASKED (1 << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT)
 
+// Tiled lights (rendering/2d/lighting/tiled_lights, board task 546): the item takes its lights from the screen tile list
+// (tiled_lights below) instead of its own list. lights.y is its light mask and lights.z its z, since the per-item checks move to the shader.
+#define INSTANCE_FLAGS_TILED (1 << 29)
+
 // The top 8 bits of lights.w (the 15th light never uses its 4th byte): directional lights this item does not answer to.
 #define INSTANCE_LIGHTS_DIRECTIONAL_EXCLUDE_SHIFT 24
 
@@ -113,6 +117,12 @@ bool sc_use_ambient_occlusion() {
 	return ((sc_packed_0() >> 3) & 1U) != 0;
 }
 
+// Lights read from a screen tile list (board task 546, rendering/2d/lighting/tiled_lights): a specialization, so a canvas
+// without it compiles none of it.
+bool sc_use_tiled_lights() {
+	return ((sc_packed_0() >> 4) & 1U) != 0;
+}
+
 // In vulkan, sets should always be ordered using the following logic:
 // Lower Sets: Sets that change format and layout less often
 // Higher sets: Sets that change format and layout very often
@@ -193,6 +203,22 @@ layout(set = 0, binding = 6) uniform texture2D color_buffer;
 layout(set = 0, binding = 7) uniform texture2D sdf_texture;
 
 #include "samplers_inc.glsl"
+
+// The screen tile light lists, written by the engine each canvas render when tiled lights are on (read only through
+// sc_use_tiled_lights() and INSTANCE_FLAGS_TILED). Words:
+//   0 tiles across, 1 tiles down, 2 one over the tile size (float bits), 3 unused;
+//   TILED_LIGHT_INFO_BASE + 4 * light index: the light's item mask, item shadow mask, z min and z max (ints);
+//   TILED_TILES_BASE + TILED_TILE_STRIDE * tile: the count, then the render indices of the tile's lights, 4 to a word.
+// The tile grid is in the same pixel space as the fragment's `vertex`.
+#define TILED_LIGHT_INFO_BASE 4
+#define TILED_TILES_BASE (TILED_LIGHT_INFO_BASE + 4 * MAX_LIGHTS)
+#define TILED_MAX_LIGHTS_PER_TILE 64
+#define TILED_TILE_STRIDE (1 + TILED_MAX_LIGHTS_PER_TILE / 4)
+
+layout(set = 0, binding = 8, std430) restrict readonly buffer TiledLightData {
+	uint data[];
+}
+tiled_lights;
 
 layout(set = 0, binding = 9, std430) restrict readonly buffer GlobalShaderUniformData {
 	vec4 data[];

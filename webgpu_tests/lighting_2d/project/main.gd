@@ -11,10 +11,13 @@ const FRAMES := 6
 # Which of the fork's project settings a run uses. "legacy" is Godot's behavior before the fork's 2D lighting work (so the
 # stored references of those runs were rendered by an engine that predates it); "default" leaves every setting at the
 # engine's default.
-const LEGACY := { "light_selection": 1, "order_independent_blend": false, "directional_lights_use_item_mask": false }
-const DEFAULT := { "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": false }
-const ORDER_INDEPENDENT := { "light_selection": 0, "order_independent_blend": true, "directional_lights_use_item_mask": false }
-const DIRECTIONAL_MASK := { "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": true }
+const LEGACY := { "tiled_lights": false, "light_selection": 1, "order_independent_blend": false, "directional_lights_use_item_mask": false }
+const DEFAULT := { "tiled_lights": false, "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": false }
+const ORDER_INDEPENDENT := { "tiled_lights": false, "light_selection": 0, "order_independent_blend": true, "directional_lights_use_item_mask": false }
+const DIRECTIONAL_MASK := { "tiled_lights": false, "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": true }
+
+# Tiled lights (phase 11, board task 546): the defaults with rendering/2d/lighting/tiled_lights on.
+const TILED := { "tiled_lights": true, "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": false }
 
 # LightingEnvironment2D properties of the environment runs.
 const AO := { "ambient_occlusion_enabled": true, "ambient_occlusion_radius": 48.0, "ambient_occlusion_intensity": 1.0, "ambient_occlusion_power": 1.0 }
@@ -47,6 +50,23 @@ var runs := [
 	["lighten_add", "scene_lighten", LEGACY, 0],
 	["lighten", "scene_lighten", LEGACY, 3],
 	["lighten_oi", "scene_lighten", ORDER_INDEPENDENT, 3],
+	# Tiled lights (phase 11, board task 546). "dense": 40 lights over one item (it draws 15); "_overflow": 70 lights on one spot, 64 fit
+	# in a tile. "_off" are the same scenes with the setting off. "tiled_*": scenes that draw the same with it on as with it off.
+	["dense_off", "scene_dense", DEFAULT, 40],
+	["dense_tiled", "scene_dense", TILED, 40],
+	["overflow_off", "scene_dense", DEFAULT, 70],
+	["overflow_tiled", "scene_dense", TILED, 70],
+	["tiled_lights12", "scene_lights12", TILED, null],
+	["tiled_shadows", "scene_shadows", TILED, null],
+	["tiled_normal", "scene_normal", TILED, null],
+	["tiled_blend_modes", "scene_blend_modes", TILED, false],
+	["tiled_directional", "scene_directional", TILED, null],
+	["tiled_directional_mask", "scene_directional", { "tiled_lights": true, "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": true }, null],
+	["tiled_lighten", "scene_lighten", TILED, 3],
+	["masks_off", "scene_tiled_masks", DEFAULT, null],
+	["masks_tiled", "scene_tiled_masks", TILED, null],
+	["tiled_ao", "scene_env", TILED, { "env": AO, "light": true }],
+	["tiled_beam", "scene_beam", TILED, { "intensity": 0.5, "env": BEAMS, "wall": true }],
 	# LightingEnvironment2D (board task 543): ambient occlusion and volumetric beams. The scenes take a dictionary (see scene_env()).
 	["env_base", "scene_env", DEFAULT, {}],
 	["env_off", "scene_env", DEFAULT, { "env": {} }],
@@ -367,6 +387,58 @@ func scene_over_cap(_arg) -> void:
 	for i in 24:
 		var color := Color.from_hsv(float(i % 6) / 6.0, 0.5, 1.0)
 		point_light(Vector2(24 + i * 25.5, 150 + 60 * sin(i * 1.3)), color, 0.15 + i * 0.07, 1.5)
+
+
+# Tiled lights: one flat item under many lights, so a pixel's value is ambient + the sum of the lights' textures (check.py repeats the
+# arithmetic). count 40: eight by five lights of energy 0.15, 80 by 67.5 px apart, each reaching 192 px; count 70: seventy lights on one
+# spot, the last six twice as strong as the others.
+func scene_dense(count) -> void:
+	var image := Image.create(64, 36, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.6, 0.6, 0.6))
+	var sprite := Sprite2D.new()
+	sprite.texture = ImageTexture.create_from_image(image)
+	sprite.centered = false
+	sprite.scale = Vector2(10, 10)
+	root.add_child(sprite)
+	ambient(Color(0.1, 0.1, 0.1))
+	if count == 40:
+		for i in 40:
+			point_light(Vector2(40 + (i % 8) * 80, 45 + (i / 8) * 67.5), Color(1, 1, 1), 0.15, 3.0)
+	else:
+		for i in 70:
+			point_light(Vector2(320, 180), Color(1, 1, 1), 0.02 if i >= 64 else 0.01, 3.0)
+
+
+# Tiled lights: light masks, z ranges and shadow masks, which a tile's list has to honor per item. Four sprites (light mask 1, 2,
+# 1 at z 3, and 3) under three lights that reach all of them, and two occluders for a light whose shadow only falls on items of mask 2.
+func scene_tiled_masks(_arg) -> void:
+	var image := Image.create(32, 18, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.6, 0.6, 0.6))
+	var texture := ImageTexture.create_from_image(image)
+	var specs := [[Vector2(0, 0), 1, 0], [Vector2(320, 0), 2, 0], [Vector2(0, 180), 1, 3], [Vector2(320, 180), 3, 0]]
+	for spec in specs:
+		var sprite := Sprite2D.new()
+		sprite.texture = texture
+		sprite.centered = false
+		sprite.scale = Vector2(10, 10)
+		sprite.position = spec[0]
+		sprite.light_mask = spec[1]
+		sprite.z_index = spec[2]
+		root.add_child(sprite)
+	ambient(Color(0.1, 0.1, 0.1))
+	var white := point_light(Vector2(320, 180), Color(1, 1, 1), 0.5, 5.0)
+	white.range_item_cull_mask = 1
+	var red := point_light(Vector2(200, 100), Color(1, 0.2, 0.2), 0.7, 5.0)
+	red.range_item_cull_mask = 2
+	var blue := point_light(Vector2(440, 260), Color(0.3, 0.4, 1), 1.0, 5.0)
+	blue.range_z_min = -10
+	blue.range_z_max = 0
+	blue.range_item_cull_mask = 3
+	blue.shadow_enabled = true
+	blue.shadow_item_cull_mask = 2
+	blue.shadow_color = Color(0, 0, 0, 1)
+	occluder(Vector2(530, 260), Vector2(10, 40))
+	occluder(Vector2(300, 120), Vector2(10, 40))
 
 
 # Lights over a floor that is already lit: Add (blend mode 0) or Lighten (blend mode 3), whose lights cannot add up.

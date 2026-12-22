@@ -125,6 +125,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 				uint32_t use_msdf : 1;
 				uint32_t use_lcd : 1;
 				uint32_t use_ambient_occlusion : 1;
+				uint32_t use_tiled_lights : 1;
 			};
 		};
 	};
@@ -638,6 +639,9 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		LightUniform *light_uniforms = nullptr;
 
 		RID lights_storage_buffer;
+		RID tiled_lights_buffer; // the screen tile light lists (tiled lights, task 546), grown when a larger render needs it
+		uint32_t tiled_lights_buffer_words = 0;
+		CanvasLighting2D::TileLists tiled_lists;
 		RID canvas_state_buffer;
 		RID shadow_sampler;
 		RID shadow_texture;
@@ -667,6 +671,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	bool items_shifted = false;
 	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)
 	CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
+	bool lighting_tiled_lights = false; // this canvas_render_items() reads its lights from the screen tile lists (task 546)
 	bool lighting_ambient_occlusion = false; // the viewport's LightingEnvironment2D asks for ambient occlusion in this canvas_render_items() (task 543)
 
 	TextureInfo default_texture_info;
@@ -683,6 +688,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	RSE::CanvasItemTextureRepeat default_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED;
 
 	RID _create_base_uniform_set(RID p_to_render_target, bool p_backbuffer);
+	void _update_tiled_lights(Light *p_light_list, const Size2i &p_target_size);
 
 	bool debug_redraw = false;
 	Color debug_redraw_color;
