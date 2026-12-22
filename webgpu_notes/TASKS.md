@@ -14945,7 +14945,7 @@ open and close by Escape), and `[HtmlUI][Paint]` "outline: none and outline: 0 d
 
 Left over: - `PAINT_FOCUS_RING` (`paint/display_list.h`, and its cases in `paint/canvas_painter.cpp`) is no longer emitted. Left in place to keep the 577 and 580 workers' files conflict-free; remove it when they have merged. - The comment on `select:-godot-native-base:open` in `style/ua_stylesheet.css` still says `outline-style: none` would bring the engine's own ring back. Editing it makes `style/ua_snapshot.bin` stale (the `[UaSnapshot]` test), so it needs `tests/ua_snapshot/regenerate.sh`; not done to keep the diff small. - The game's workarounds can go: `mouse_filter = 2` on the stack in `scenes/game.tscn`, the `pointer-events: none` on `html.-godot-screen-leaving` in `css/menu.css`, the two `menus.route_action(..., false)` calls in `show_screen()` of `scripts/game.gd`, and its `outline: 1px solid transparent` where it wanted none (it can write `outline: none`). - 577 touches `paint/display_list_builder.cpp` too: this branch changes only `emit_outline()` (about 20 lines removed, one comment and one unused local). - Wiki local commit be8abed (`HTML-CSS-UI-Class-HtmlScreenStack.md`, `HTML-CSS-UI-CSS-Support.md`); not pushed. Docs site local commit c7f1127a (`screens_and_dialogs.rst`, `gamepad_and_focus.rst`, not pushed; its tree had other uncommitted files, not mine); the class XML is committed, so run `./godot-webgpu-site.sh all` once at merge. - Full runs on this branch: `*[HtmlUI]*` all pass (the one failure seen was my own comment edit staling the UA snapshot, reverted), parity 672/672, agent_guide ok, live_pixels PASS on Vulkan and OpenGL. Look 586-outline-none-now-removes-the-focus-ring is posted.
 
-### 4.180 HtmlView texture filter, MSDF sign correction, typing text glyphs (December 2026) *(board tasks 580, 581, 587, from Dark Escape and Ocean Trail; hairlines left: 589)*
+### 4.180 HtmlView texture filter, MSDF sign correction, typing text glyphs (December 2026) *(board tasks 580, 581, 587, from Dark Escape and Ocean Trail; hairlines fixed by 589)*
 
 **580, the texture filter.** The canvas renderer takes a canvas item's filter from the item or from the viewport, never from the parent
 item, so the painter's items (all made through `CanvasPainter::_new_item`) always sampled with the project default, whatever the
@@ -14976,6 +14976,31 @@ typewriter or a glyph effect passes through it whether or not it is MSDF text, s
 button with `scale: 0.96`). Fixed with the same `p_msdf ?` as `_draw_vertical_text()`. The stray lines in the report were the 581
 hairlines and specks of MSDF glyphs; with 587 fixed typing text never draws them, and with 581 fixed MSDF text has no specks.
 Test: `tests/pixel/typewriter_msdf_check.gd` (270 differing pixels before, 0 after).
+
+**Hairlines fixed (task 589).** **589, hairlines along a sharp tip's edge.** 581 left faint partial coverage on empty ground in Megrath's MSDF glyphs: a diagonal streak
+through the bowl of the 'a' and grey dots right of its foot (Chrome and a bitmap render show none). Cause, read from the atlas of the
+'a' at 48 px, range 16 (`dump.gd`-style: render the glyph with the text server, `font_get_texture_image`, read the channels): the
+streak is a line of texels with R near 0, B near 1 and G about 0.47 (median about 1 texel outside), while the alpha channel (the true
+distance, `MultiAndTrueDistanceSelector`) says 3 to 16 texels outside. That is msdfgen's pseudo-distance: past a tip an edge's distance is
+taken to its tangent line, which keeps one channel (so the median) within a texel of zero all along the extension of the edge. A normal
+corner has its two edges' extensions far apart; at a very sharp tip they nearly coincide and the ray runs for tens of texels. It is not the
+degenerate first handle as such (the 581 guess): it is any sharp tip. msdfErrorCorrection cannot remove it, it only ever replaces a pixel's
+channels with their median, which is the wrong value here. At the shader's ramp (`px_size = 0.5 * range * scale`, so a ramp of 4/scale
+texels) a median 0.3 to 1 texel outside shows as 10 to 40 % grey at 104 px. Fix, `rasterize_msdf` after the error correction: a pixel whose
+median is within `MSDF_RAY_ZONE` (2 texels) of the edge, whose true distance is more than `MSDF_RAY_MIN_OUTSIDE` (1 texel) outside and
+more than `MSDF_RAY_ALLOWANCE` (0.75 texel) beyond the median gets all three channels set to the true distance plus the allowance (so a
+sharp corner keeps its sharpness within three quarters of a texel). Kept to the outside: the same test inside only hits a handful of
+pixels at thin crossings (Inter's M, N, W), which are real. Numbers over the 106 printable glyphs of each font: Megrath 1601 pixels
+changed (visible ray pixels at 104 px: 187 before, 0 after; at 4x: 85 before, 0 after), Inter Regular 41, Inter Bold 36, Alegreya Sans
+14, JetBrains Mono 42. The atlases of Inter and Alegreya are therefore not byte identical: every changed pixel is on the empty fringe
+of an acute vertex (X, K, k, x, Q, Y, quotes), 1 to 3 texels outside, and moves 0.1 to 1 texel further out, so it only removes a
+faint (under 15 %) grey. Settings tried: allowance 1.5 or 2 keep Inter at 6 and 0 pixels changed but leave 38 and 55 visible ray
+pixels in Megrath at 104 px; the median zone and the distance-check mode of msdfErrorCorrection did nothing for it (581 found the same).
+Fixture: `tests/fonts/TestSpikes.otf` gets F and G (the 581 tip with a bar off to its left, so the bitmap is wide enough for the ray);
+test `[HtmlUI][TextServer][MsdfSpecks]` "the extension of a very sharp serif's edge draws no hairline across empty ground" counts, per
+glyph, atlas pixels the median draws with coverage over 10 % at twice the source size that the alpha channel puts over 1.5 texels
+outside (A to G: 1, 5, 2, 0, 4, 6, 1 before, 0 after), and a twin takes Megrath from `HTML_UI_MSDF_FONT` (SKIPs without it; 13 of its 21
+glyphs have 1 to 16 such pixels before, 46 in all, 0 after). Proof: with the allowance set to 1e9 both fail with those counts.
 
 ### 4.181 Benchmarks re-run through the build queue after the media-gpu hold (December 2026) *(board task 573)*
 
