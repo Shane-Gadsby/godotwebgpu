@@ -2866,6 +2866,8 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 
 	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.initialize(global_defines, 1);
 	data.canvas_shader_default_version = GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_create();
+	// Every 2D game draws with it: on the web the browser compiles it while the rest of the engine starts.
+	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_begin_compile(data.canvas_shader_default_version);
 
 	state.shadow_texture_size = GLOBAL_GET("rendering/2d/shadow_atlas/size");
 	shadow_render.shader.initialize();

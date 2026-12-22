@@ -249,6 +249,12 @@ protected:
 		} else if (spec->build_queued) {
 			// Still queued, wait
 			spec = version->variants[p_variant].getptr(specialization_default_mask);
+			p_specialization = specialization_default_mask;
+		}
+
+		if (spec && spec->pending) {
+			// Started when the version was initialized, read now that the program is needed.
+			_compile_finish(*spec, p_variant, version, p_specialization);
 		}
 
 		if (!spec || !spec->ok) {
@@ -281,6 +287,9 @@ protected:
 		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
 		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
 		ERR_FAIL_NULL_V(spec, -1);
+		if (spec->pending) {
+			_compile_finish(*spec, p_variant, version, p_specialization);
+		}
 		ERR_FAIL_INDEX_V(p_which, int(spec->uniform_location.size()), -1);
 		r_spec = spec;
 		return spec->uniform_location[p_which];
@@ -308,6 +317,9 @@ protected:
 		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
 		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
 		ERR_FAIL_NULL_V(spec, -1);
+		if (spec->pending) {
+			_compile_finish(*spec, p_variant, version, p_specialization);
+		}
 		ERR_FAIL_INDEX_V(p_which, int(spec->uniform_location.size()), -1);
 		return spec->uniform_location[p_which];
 	}
@@ -320,6 +332,15 @@ public:
 	void version_set_code(RID p_version, const HashMap<String, String> &p_code, const String &p_uniforms, const String &p_vertex_globals, const String &p_fragment_globals, const Vector<String> &p_custom_defines, const LocalVector<ShaderGLES3::TextureUniformData> &p_texture_uniforms, bool p_initialize = false);
 
 	bool version_is_valid(RID p_version);
+
+	// Hands every variant of a version to the driver now, for a program the game is sure to need. On the web the results are
+	// not read here: each program is read when it is first bound (`_version_bind_shader()`), so the browser compiles them in
+	// parallel while the engine goes on with its start-up. Elsewhere it compiles and reads them all, then binds `p_variant`,
+	// as a plain `version_bind_shader()` does.
+	void version_initialize(RID p_version, int p_variant = 0, uint64_t p_specialization = 0);
+	// Starts the compiles of a version the game will probably use, early, so a browser compiles them while the engine
+	// starts up. Nothing is read, and nothing happens off the web (where a version compiles at its first bind).
+	void version_begin_compile(RID p_version);
 
 	bool version_free(RID p_version);
 

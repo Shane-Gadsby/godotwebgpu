@@ -776,11 +776,22 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
 		_compile_begin(specs[i], i, p_version, specialization_default_mask);
 	}
 	p_version->variants.reserve(variant_count);
+#ifdef WEB_ENABLED
+	// On the web the first read of a program waits for the browser's compile (tens of milliseconds for a class of shaders,
+	// with the main thread idle). Nothing is read here: each program stays `pending` until `_version_bind_shader()` (or a
+	// uniform lookup) needs it, so the compiles run in the GPU process in the meantime.
+	for (int i = 0; i < variant_count; i++) {
+		p_version->variants.push_back(AHashMap<uint64_t, Version::Specialization>());
+		p_version->variants[i].insert(specialization_default_mask, specs[i]);
+	}
+	return;
+#else
 	for (int i = 0; i < variant_count; i++) {
 		p_version->variants.push_back(AHashMap<uint64_t, Version::Specialization>());
 		_compile_finish(specs[i], i, p_version, specialization_default_mask);
 		p_version->variants[i].insert(specialization_default_mask, specs[i]);
 	}
+#endif
 	if (use_cache) {
 		_save_to_cache(p_version);
 	}
@@ -815,6 +826,24 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String> 
 	if (p_initialize && version->variants.is_empty()) {
 		_initialize_version(version);
 	}
+}
+
+void ShaderGLES3::version_begin_compile(RID p_version) {
+#ifdef WEB_ENABLED
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL(version);
+	if (version->variants.is_empty()) {
+		_initialize_version(version);
+	}
+#endif
+}
+
+void ShaderGLES3::version_initialize(RID p_version, int p_variant, uint64_t p_specialization) {
+#ifdef WEB_ENABLED
+	version_begin_compile(p_version);
+#else
+	_version_bind_shader(p_version, p_variant, p_specialization);
+#endif
 }
 
 bool ShaderGLES3::version_is_valid(RID p_version) {
