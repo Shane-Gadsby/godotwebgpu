@@ -130,6 +130,21 @@ webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgp
 # undo, redo and cancel (TASKS.md 4.155):
 webgpu_tests/lighting_2d_occluders/run.sh && webgpu_tests/lighting_2d_shapes/run.sh && tests/light_2d_gizmos/run.sh
 
+# All 2D lighting checks in one command (board task 558): the [Light2D] and [Occluder] unit tests, the editor handles, the shared fixture and the
+# shapes on Forward+, Mobile and Compatibility, the occluders, and with --web both in real-GPU Chrome (~1 min natively, ~2 more with --web;
+# PARTS="unit shapes", SERIAL=1, MUTATE=1, --list; web needs an editor and a nothreads template built with webgpu=yes; TASKS.md 4.161).
+# The shapes fixture alone on the web against a native run: webgpu_tests/lighting_2d_shapes/run_web.sh
+webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
+
+# The user-agent sheet's build-time snapshot (task 556, TASKS.md 4.160): the embedded file is current, it reads back equal to a fresh parse rule
+# by rule, damaged bytes are refused, a page styles the same from either. Run after any change to ua_stylesheet.css, ua_media.css,
+# properties.json, the quirks text, the CSS parser or style indexing; make the file again with modules/html_ui/tests/ua_snapshot/regenerate.sh:
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*UaSnapshot*"
+
+# A new HtmlView settles after one update, keeps its size and rects, and a size that moves by float rounding is not a resize (task 534,
+# TASKS.md trap 156; hidden [.] cases time creation, an inventory count change and a flight of 8 ghosts):
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[NewView]*"
+
 # HtmlView's first update in a baked web export in real-GPU Chrome, against the Control port: compile trace, CPU profile, rounds
 # (README.md there; TASKS.md 4.156):
 webgpu_tests/html_web_first_update/

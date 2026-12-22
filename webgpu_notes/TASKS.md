@@ -10036,7 +10036,7 @@ counted as "nesting", not "overlapping", because its filter group faded as one p
 image, each draw was faded separately and the outline showed through the picture (mean difference 6.2 against 0.5). Anything that
 replaces a group with overlapping draws has to set `res.overlap` there. The pixel fixture has the case (`img_shadow` cell 21).
 
-154. **`set_size()` on a new `HtmlView` ran a full update outside the tree, and the first frame did it all again** (2026-12-22, task 534).
+156. **`set_size()` on a new `HtmlView` ran a full update outside the tree, and the first frame did it all again** (2026-12-22, task 534).
   `Control::set_size()` asks `get_combined_minimum_size()`, and `HtmlView::get_minimum_size()` made a forced `_update(true)` the first
   time (sheets, fonts, style, layout, paint) at 0x0 and out of the tree; `NOTIFICATION_ENTER_TREE` then set `sheets_dirty`,
   `style_full` and `paint_forced`, so the first frame redid all of it: AGY's probe of Tuckr's flying ghost counted about three updates
@@ -10054,6 +10054,9 @@ replaces a group with overlapping draws has to set `res.overlap` there. The pixe
   print what `env_equal()` differs on before blaming the page.** A forced `update_now()` of a view that is already laid out and
   clean costs 3-5 us; do not read a per-frame cost off a test where the font is not shared (`FontDisplay::add` shares a face through
   `ResourceCache`; a fixture that loads a fresh font per view measures the font, ~10 ms).
+157. **`memdelete(nullptr)` crashes** (2026-12-22, task 556). Godot's `memdelete` runs the destructor without a null check: a failed read that leaves a pointer null and a cleanup that deletes it segfaults, far from the cause (the damaged-bytes test showed it twice). Guard it.
+158. **A loop that rebuilds state after a failed read** (2026-12-22, task 556). A reader that fails part way leaves default-constructed elements; a loop afterwards that dereferences them (`fp_leaf_key(*leaf.simple)`) crashes. Stop on `ok` before any post-pass.
+
 
 ## 4. Archive: completed work
 
@@ -14058,8 +14061,7 @@ other benches.
   (4 and 2), rect fade on one side (2 and 1), no texture sharing (21), line 10% short (3), gizmo drag without its undo (several),
   old light's offset not applied (the identical check: found a bug in the first version of the check, Pillow's `getbbox()` on RGBA
   looks at alpha only). The gizmo test caught that the radius handle did not record the inner radius it clamps. Full unit suite:
-  3943 cases pass. The web (WebGPU) run of the pixel fixture is not done: export `webgpu_tests/lighting_2d_shapes/project` with the
-  web template and compare with the native images.
+  3943 cases pass. The web (WebGPU) run of the pixel fixture is done: §4.161 (all 17 pictures equal native).
 ### 4.156 HtmlView on the web against the same game as Controls: first update, download, start-up (December 2026) *(board task 535, rows 3 and 5 of 533)*
 
 Tuckr twice (HtmlView in `code`, Controls in `code-stock`, "the port"), baked web exports of both on the same fork template, headed
@@ -14221,6 +14223,76 @@ until then):
 - **The switch costs one rebuild per existing tree.** SCons records the compiler file it finds on `PATH`, and the wrapper is
   another file than `/usr/bin/ccache`: after retargeting the masquerade links `scons -n` wants all 3,689 targets again, all
   hits. Seed standing worktrees from a tree built after the switch. Copying the 28 GB cache to the spinning drive took 624 s.
+
+### 4.160 The user-agent style sheet read back from a build-time snapshot (December 2026) *(board task 556, subtask of 172)*
+
+The first `HtmlView` update on the web built the shared user-agent index (`StyleEngine::Impl::build_ua_index()`): parse the 85 KB
+sheet, expand and register its ~420 rules, once per process. Measured by the engine's own timers in a Tuckr WebGL 2 export (nothreads
+release template, i7-6700K shared at a load of 40, Chrome 159, four interleaved loads each): the whole index took 17.8 to 40 ms
+(median 19) parsed and 4.6 to 6.2 ms (median 4.7) read from the snapshot. Natively (editor with tests, release): 5.0 to 5.5 ms
+standard mode and 2.0 to 2.4 ms for quirks mode (which registers the standard sheet again, then the quirks sheet), against 1.3 ms and
+0.33 ms. The picture of the menu is the same pixel for pixel in all four loads.
+
+What was tried and why: a per-tag lazy registration (the idea on the board) would leave the sharing leaves, the invalidation sets and
+the flags (`has_ancestor_deps`, `important_props`, ...) depending on which tags have been styled, and they feed the first element's
+fingerprints; a generated table made by Python cannot run the CSS parser and the shorthand expansion. So the engine writes the
+result of its own parse and registration (`UaSnapshot`, `style/ua_snapshot.cpp`) and reads it back.
+
+- `style/ua_snapshot.bin` (committed; 164 KB, 58.7 KB gzipped, the string table 14 KB of it) holds the parsed standard and quirks
+  sheets and both `UaIndex`es. Every structure has one function that reads and writes it (`Ar<W>`), so the two directions cannot
+  differ. Pointers into a sheet (`IndexedSelector::selector`, `FpLeaf::simple`) are written as their place in a fixed walk over the
+  sheets' selectors; `fp_leaf_index` keys, which hold an address, are made again. The quirks index shares its first sets, selectors and
+  state sets with the standard one (they register the same rules in the same order), which took the file from 342 KB to 164 KB;
+  longhand expansions that equal their source declaration's tokens are not written again, and token spans are written as the gap from
+  the token before.
+- `css_properties_gen.py` writes `ua_snapshot.gen.h` with the SHA-256 of `ua_stylesheet.css`, `ua_media.css` and `properties.json` (the
+  stamp the engine writes into a snapshot, always current) and the bytes only when the file carries that stamp; otherwise it warns on the
+  build output and embeds nothing, and the engine parses the sheet as before. The file also records `CSS_PROP_COUNT`,
+  `PSEUDO_ELEMENT_COUNT` and `FP_MAX_LEAVES`; a snapshot made with other values is not read.
+- Regenerate with `modules/html_ui/tests/ua_snapshot/regenerate.sh` (the `[Write]` unit test, which parses the sheets itself and never
+  reads the embedded bytes, so a stale editor can make the new file), then rebuild. Needed after a change to the sheets, the quirks text
+  in `ua_sheet_source()`, `properties.json`, or the parser or indexing code.
+- `[HtmlUI][UaSnapshot]` (6 cases): the embedded bytes equal a fresh snapshot (fails when stale, and when the parser or the indexing
+  changed what they make); the sheets and indexes read back equal a fresh parse rule by rule, by a comparison written apart from the
+  format (selectors, specificity, order, expanded declarations, buckets, leaves, invalidation sets; seven subcases change one field and
+  must be told apart); damaged and cut-off bytes are refused without a crash; a page is styled and its matched rules listed the same in
+  both modes from the snapshot and from the parse (the switch is `set_user_agent_snapshot_disabled_for_test()`).
+- Proven to fail: a one-character change in `ua_stylesheet.css` makes the build warn and `[UaSnapshot]` fail (the engine parses, the
+  other five pass); dropping `seq` from the serializer makes the read-back case report `set 0 ... seq256` and fail.
+- The remaining ~4.7 ms (web) is decoding 164 KB into ~12000 small allocations (sheet 0.5 ms, index 0.4 ms natively), the
+  85 KB `source` string every `CssStyleSheetData` carries (0.16 ms natively, up to 1.5 ms on the web; the inspector reads it), and
+  the first call of each template instantiation of the reader.
+- Cost in the web template: 164 KB of data in the wasm, about 59 KB more download.
+
+### 4.161 2D lighting phase 2 leftovers: the polygon light, the web run of the shapes fixture, one runner (December 2026) *(board task 558, after 540)*
+- **`PointLight2D.SHAPE_POLYGON`**: `polygon` (a `PackedVector2Array`, default a hexagon of radius 64) lit fully inside and faded over
+  `falloff_distance` outside it by the `falloff` curve, as a rectangle is. The node draws the texture as for the other shapes (kind
+  `KIND_POLYGON` in `scene/2d/light_2d_shape_texture.*`): no shader, server or renderer change. The texel work is a signed distance to the
+  outline (nearest edge, even-odd inside test, so a crossing outline has holes and a concave one is fine), a texel wide antialiased edge when
+  `falloff_distance` is 0. The spec holds the outline in texels from the texture's corner (snapped to 1/64 texel) and no origin, so a moved
+  copy of a polygon shares the texture; the node's own shift is in the layout. Fewer than three points make a 1x1 clear texture and a
+  configuration warning. Cost is O(texels x edges): a 12 point outline takes 1.4 ms at the Low cap, 5.6 ms at 256 and 25 ms at 512 (the
+  benchmark case in `test_light_2d_shapes.cpp`); Medium (224) is about 4 ms, once per change. Shadows still start at the node.
+- **Gizmo** (`editor/scene/2d/light_2d_editor_plugin.*`): a handle on each point (drag), a small one in the middle of each edge (the first
+  movement adds a point there and the drag goes on with it), right click on a point removes it (three stay), the fade outline is drawn with
+  `Geometry2D::offset_polygon`. One undo action each, right click cancels a drag, also one that was adding a point.
+- **Web run of the shapes fixture** (`webgpu_tests/lighting_2d_shapes/run_web.sh`, `run_web.mjs`): exports the fixture, runs every case in
+  real-GPU Chrome, and compares each screenshot with the same case run natively on Forward+ in the same call, within lighting_2d's web
+  tolerance (mean <= 0.5, max <= 8). The fixture's own formula checks run on the web too. Result on the RTX 4080 SUPER: all 34 formula checks pass on WebGPU, and all 17 screenshots equal the native Forward+ ones to the last bit (mean 0.000, max 0); the comparison can fail (a web radial against a native linear radial: mean 4.1, max 72). The run also showed that the 540 shapes (LA8 textures, which the web expands to RGBA8) draw correctly there. What cost time: a
+  synchronous `get_viewport().get_texture().get_image()` on the web dies with `RuntimeError: null function` (a release template names
+  nothing); the fixture now reads with `get_image_awaitable()` as lighting_2d's does. Also fixed: a script error stopped a case without
+  failing `lighting_2d_shapes/run.sh`, and a gizmo plugin that failed to parse passed `tests/light_2d_gizmos/run.sh`; both now fail.
+- **One runner** (`webgpu_tests/lighting_2d/run_all.sh`): the unit tests, the gizmo test, the shared fixture on three renderers, the shapes on
+  three renderers and the occluders, with `--web` also both web runs; the two CPU parts (unit, gizmos) run beside the GPU parts, which run one
+  after the other. `PARTS=`, `SERIAL=1`, `MUTATE=1`, `--list`. Each part is still runnable on its own.
+- **Checks and proof they can fail**: unit (`[Light2D]`): an L shaped outline against a formula made from two rectangles (so it does not read
+  the outline), the hole of a pentagram, fewer than three points, a moved copy sharing a spec, the node sharing and warning. Mutants: fade
+  halved fails the L (unit and pixel), shift zeroed fails the L, the footprint and the rect extents in the node test, odd-even replaced by
+  "any crossing" fails the pentagram hole. Pixel (`lighting_2d_shapes`): the L against the formula pixel by pixel, footprint, rotation,
+  offset, a hard triangle's area (14,000 pixels), sharing, editing a point, an empty polygon; the fade and shift mutants fail five checks.
+  Gizmo: a point, a new point, a new point on the closing edge (each with undo and redo), a right click removing, three points staying,
+  cancel while adding; the mutants "no insertion" and "remove below three" fail three checks.
+
 
 ## 5. References: retired docs
 
