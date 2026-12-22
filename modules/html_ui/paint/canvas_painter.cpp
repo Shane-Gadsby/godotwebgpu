@@ -1186,6 +1186,8 @@ void CanvasPainter::_clear_tree() {
 	chunk_to_bucket.clear();
 	chunk_to_clip.clear();
 	chunk_clips.clear();
+	chunk_to_layer.clear();
+	chunk_layers.clear();
 	non_bucket_chunk_hash.clear();
 	last_list_ptr = nullptr;
 	last_list_serial = 0;
@@ -3604,6 +3606,16 @@ bool CanvasPainter::check_integrity(String &r_error) const {
 			return false;
 		}
 	}
+	if (chunk_map_valid && list) {
+		// A layer that moves in place (_patch_chunk_layer()) holds what its chunk says now.
+		for (const ChunkLayer &cl : chunk_layers) {
+			const DisplayChunk *c = cl.node && cl.chunk < list->chunks.size() ? list->chunks[cl.chunk] : nullptr;
+			if (c && !c->ops.is_empty() && c->ops[0].type == PAINT_PUSH_LAYER && cl.node->params != _layer_params(c->ops[0])) {
+				r_error = vformat("the layer of chunk %d holds the transform and opacity it had before", (int)cl.chunk);
+				return false;
+			}
+		}
+	}
 	return true;
 }
 
@@ -4602,6 +4614,9 @@ void CanvasPainter::_bind_node(Node *p_node, const Spec &p_spec) {
 	if (p_spec.clip_id >= 0 && p_spec.clip_id < (int)chunk_clips.size()) {
 		chunk_clips[p_spec.clip_id].node = p_node;
 	}
+	if (p_spec.layer_id >= 0 && p_spec.layer_id < (int)chunk_layers.size()) {
+		chunk_layers[p_spec.layer_id].node = p_node;
+	}
 }
 
 // A group that is kept with everything in it is not reconciled, and the buckets in it are new ones all the same: without their nodes, the
@@ -5402,6 +5417,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 	buckets_small = small_buckets;
 	chunk_buckets.clear();
 	chunk_clips.clear();
+	chunk_layers.clear();
 	if (p_list.total_ops > 0) {
 		chunk_ops.reserve(p_list.total_ops);
 	}
@@ -5879,6 +5895,13 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				}
 				if (op.type == PAINT_PUSH_LAYER) {
 					group.params = _layer_params(op);
+					if (op.viewport_index < 0 && op.filter_index < 0 && op.mask_index < 0 && op.resource_index < 0 && chunk_ops[i].op_index == 0 && chunk_ops[i].chunk_id < p_list.chunks.size()) {
+						ChunkLayer cl;
+						cl.chunk = chunk_ops[i].chunk_id;
+						cl.keeps_pixels = _layer_keeps_pixels(op);
+						group.layer_id = (int)chunk_layers.size();
+						chunk_layers.push_back(cl);
+					}
 					if (op.viewport_index >= 0 && op.viewport_index < _viewports().size()) {
 						group.extra = _viewport_hash(_viewports()[op.viewport_index]);
 					} else if (op.filter_index >= 0 && op.filter_index < _filters().size()) {
@@ -5980,7 +6003,7 @@ void CanvasPainter::_invalidate_ancestors_and_viewports(Node *p_parent) {
 	}
 }
 
-uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c) const {
+uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c, bool p_layer_params) const {
 	if (!p_c || !p_c->mounted || p_c->items.size() > 1024) {
 		return 0;
 	}
@@ -5999,7 +6022,9 @@ uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c) const {
 		const PaintOp &op = p_c->ops[i];
 		h = hmix(h, _hash_op(op));
 		if (op.type == PAINT_PUSH_LAYER) {
-			h = hmix(h, _layer_params(op));
+			if (p_layer_params) {
+				h = hmix(h, _layer_params(op));
+			}
 			if (op.viewport_index >= 0 && op.viewport_index < _viewports().size()) {
 				h = hmix(h, _viewport_hash(_viewports()[op.viewport_index]));
 			} else if (op.filter_index >= 0 && op.filter_index < _filters().size()) {
@@ -6037,6 +6062,17 @@ void CanvasPainter::_rebuild_chunk_to_bucket(const DisplayList &p_list) {
 		const ChunkClip &clip = chunk_clips[k];
 		if (clip.node && clip.chunk < box_count) {
 			chunk_to_clip[clip.chunk] = (int32_t)k;
+		}
+	}
+	chunk_to_layer.resize(box_count);
+	for (uint32_t i = 0; i < box_count; i++) {
+		chunk_to_layer[i] = -1;
+	}
+	for (uint32_t k = 0; k < chunk_layers.size(); k++) {
+		ChunkLayer &cl = chunk_layers[k];
+		if (cl.node && cl.chunk < box_count && p_list.chunks[cl.chunk]) {
+			cl.shape = _hash_chunk_own_ops(p_list.chunks[cl.chunk], false);
+			chunk_to_layer[cl.chunk] = (int32_t)k;
 		}
 	}
 	for (uint32_t bid = 0; bid < chunk_buckets.size(); bid++) {
@@ -6408,7 +6444,7 @@ bool CanvasPainter::_choose_bucket_size(const DisplayList &p_list) {
 
 // A chunk took another's place: its slice of the bucket is the new one's, which _update_chunk_bucket() then draws (or finds it does not fit).
 bool CanvasPainter::_swap_chunk(BoxId p_gone, BoxId p_came, const DisplayList &p_list) {
-	if (p_gone >= chunk_to_bucket.size() || p_came >= p_list.chunks.size() || !p_list.chunks[p_came] || chunk_to_bucket[p_gone] < 0 || chunk_to_clip[p_gone] >= 0) {
+	if (p_gone >= chunk_to_bucket.size() || p_came >= p_list.chunks.size() || !p_list.chunks[p_came] || chunk_to_bucket[p_gone] < 0 || chunk_to_clip[p_gone] >= 0 || (p_gone < chunk_to_layer.size() && chunk_to_layer[p_gone] >= 0)) {
 		return false;
 	}
 	const int32_t bid = chunk_to_bucket[p_gone];
@@ -6441,21 +6477,58 @@ bool CanvasPainter::_swap_chunk(BoxId p_gone, BoxId p_came, const DisplayList &p
 	return false;
 }
 
+// A chunk that is a plain layer (an element that moves, scales, rotates or fades) whose own ops changed only in the layer's transform and
+// opacity: the layer's item takes them in place. False when anything else about the chunk differs (the caller records the page again).
+bool CanvasPainter::_patch_chunk_layer(BoxId p_chunk, const DisplayList &p_list) {
+	const ChunkLayer &cl = chunk_layers[chunk_to_layer[p_chunk]];
+	const DisplayChunk *c = p_chunk < p_list.chunks.size() ? p_list.chunks[p_chunk] : nullptr;
+	if (!cl.node || cl.node->kind != Node::LAYER || !c || !c->mounted || c->ops.is_empty() || c->ops[0].type != PAINT_PUSH_LAYER) {
+		return false;
+	}
+	int layers = 0;
+	for (uint32_t i = 0; i < c->ops.size(); i++) {
+		layers += c->ops[i].type == PAINT_PUSH_LAYER ? 1 : 0;
+	}
+	const PaintOp &push = c->ops[0];
+	if (layers != 1 || push.viewport_index >= 0 || push.filter_index >= 0 || push.mask_index >= 0 || push.resource_index >= 0) {
+		return false;
+	}
+	if (_hash_chunk_own_ops(c, false) != cl.shape) {
+		return false; // something else changed
+	}
+	const ChunkTables *saved_tables = active_tables;
+	active_tables = c->tables;
+	const bool same_kind = _layer_keeps_pixels(push) == cl.keeps_pixels; // what is below it was recorded for a layer that keeps (or moves) its pixels
+	if (same_kind) {
+		const uint64_t params = _layer_params(push);
+		if (cl.node->params != params) {
+			_apply_layer(cl.node, push);
+			_invalidate_ancestors_and_viewports(cl.node);
+		}
+		non_bucket_chunk_hash[p_chunk] = _hash_chunk_own_ops(c);
+	}
+	active_tables = saved_tables;
+	return same_kind;
+}
+
 bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list) {
 	tree = &p_tree;
 	list = &p_list;
 	LocalVector<int32_t> dirty_buckets;
 	HashSet<int32_t> seen_buckets;
 	LocalVector<int32_t> dirty_clips; // few: searched
+	int layers_patched = 0;
 	if (p_list.chunks.size() > chunk_to_bucket.size()) {
 		// Boxes the tree got since the map was made.
 		const uint32_t had = chunk_to_bucket.size();
 		chunk_to_bucket.resize(p_list.chunks.size());
 		chunk_to_clip.resize(p_list.chunks.size());
+		chunk_to_layer.resize(p_list.chunks.size());
 		non_bucket_chunk_hash.resize(p_list.chunks.size());
 		for (uint32_t i = had; i < p_list.chunks.size(); i++) {
 			chunk_to_bucket[i] = -1;
 			chunk_to_clip[i] = -1;
+			chunk_to_layer[i] = -1;
 			non_bucket_chunk_hash[i] = 0;
 		}
 	}
@@ -6502,6 +6575,10 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 				return false;
 			}
 			if (_hash_chunk_own_ops(p_list.chunks[cid]) != non_bucket_chunk_hash[cid]) {
+				if (cid < chunk_to_layer.size() && chunk_to_layer[cid] >= 0 && _patch_chunk_layer(cid, p_list)) {
+					layers_patched++;
+					continue;
+				}
 				return false;
 			}
 			continue;
@@ -6537,9 +6614,10 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 	using_chunk_ops = false;
 	stack.clear();
 	stats.chunks_patched = (int)dirty_buckets.size();
-	stats.kept += (int)chunk_buckets.size() - (int)dirty_buckets.size();
+	stats.kept += (int)chunk_buckets.size() - (int)dirty_buckets.size() + layers_patched; // (a layer set in place keeps everything in it)
 	stats.chunk_fast_path = true;
-	stats.untouched = dirty_buckets.is_empty() && dirty_clips.is_empty();
+	stats.layers_patched = layers_patched;
+	stats.untouched = dirty_buckets.is_empty() && dirty_clips.is_empty() && layers_patched == 0;
 	stats.rows = _count_rows_used();
 	if (rows_dirty) {
 		_upload();
@@ -6596,6 +6674,8 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		chunk_to_bucket.clear();
 		chunk_to_clip.clear();
 		chunk_clips.clear();
+		chunk_to_layer.clear();
+		chunk_layers.clear();
 		non_bucket_chunk_hash.clear();
 		_build_specs(p_tree, p_list);
 	}
@@ -6615,6 +6695,8 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 				chunk_to_bucket.clear();
 				chunk_to_clip.clear();
 				chunk_clips.clear();
+				chunk_to_layer.clear();
+				chunk_layers.clear();
 				non_bucket_chunk_hash.clear();
 			}
 			active_tables = nullptr;
