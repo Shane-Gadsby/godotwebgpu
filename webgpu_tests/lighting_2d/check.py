@@ -15,7 +15,7 @@ The render dir holds <run>.png for every run of project/main.gd and stats.json. 
 
 --mutate KIND breaks one input on purpose and exits 0 only if the check that guards it fails: it proves the check can.
 KIND is one of ref, order, cap, directional, lighten, stats, single_mix, ao, punch, nearest, subviewport, beam, shadow,
-dust, beam_shape, beam_off, contact_width, contact_fixed, contact_leak, contact_post, contact_noise, contact_steps, contact_seam,
+dust, beam_shape, beam_off, beam_energy, beam_energy_leak, contact_width, contact_fixed, contact_leak, contact_post, contact_noise, contact_steps, contact_seam,
 contact_directional, emission_energy, emission_texel, emission_shader, emission_tex, emission_alpha, emission_leak,
 emission_lit.
 
@@ -54,6 +54,10 @@ SAME_AS = {
     "ao_two_removed": "ao_on",
     "beam_env_off": "beam_wall_off",
     "beam_noenv": "beam_wall_off",
+    # The beam that follows its light's energy (task 571): a light whose energy changes (or whose toggle is set) after it has rendered
+    # draws what a light made that way draws.
+    "beam_en_live_energy": "beam_en_use",
+    "beam_en_live_toggle": "beam_en_use",
 }
 # A run's expected count of lights dropped (everything else: 0). One item reached by 24 lights drops 9.
 DROPPED = {"over_cap_list": 9, "over_cap": 9}
@@ -529,6 +533,14 @@ def main():
                 keep[:, 300:] = off[:, 300:]
                 img["beam_shape_" + shape] = keep
         expect_fail = "beam covers the shape"
+    elif args.mutate == "beam_energy":
+        # volumetric_use_energy that does nothing: the lights with it on draw the beams the toggle off draws.
+        img["beam_en_use"] = img["beam_en_plain"]
+        expect_fail = "beam follows energy"
+    elif args.mutate == "beam_energy_leak":
+        # A beam that follows the energy whatever the toggle says.
+        img["beam_en_plain"] = img["beam_en_use"]
+        expect_fail = "beam ignores energy"
     elif args.mutate == "beam_off":
         img["beam_noenv"] = img["beam_wall"]
         expect_fail = "beams cost nothing"
@@ -793,6 +805,42 @@ def main():
             lo < 0.7 and hi > 1.3 and abs(mean - 1) < 0.15,
             "beam dust",
             f"the dust stripes scale the beam by {lo:.2f} to {hi:.2f} (want below 0.7 and above 1.3) with mean {mean:.2f} (want 1 +- 0.15)",
+        )
+
+    # A beam that follows its light's energy (board task 571). Two lights, at x = 160 (energy 0.5) and x = 480 (energy 1.5), the beams
+    # at volumetric_intensity 0.2 over the floor: a beam's brightness at a point is the picture with the beam less the one without,
+    # 255 * 0.2 * (1 - d) ^ 1.5 (d: the distance from the light's middle over its half size, 160 px) times the energy when the toggle is on.
+    def energy_value(run, x, centre, energy):
+        d = abs(x + 0.5 - centre) / 160.0
+        want = 255.0 * 0.2 * energy * max(1.0 - d, 0.0) ** 1.5
+        return beam_value(run, "beam_en_base", x), want
+
+    def energy_worst(run, scale_by_energy):
+        worst, where = 0.0, ""
+        for centre, energy in ((160, 0.5), (480, 1.5)):
+            for dx in (-140, -100, -60, -20, 20, 60, 100, 140):
+                x = centre + dx
+                got, want = energy_value(run, x, centre, energy if scale_by_energy else 1.0)
+                if abs(got - want) > worst:
+                    worst, where = abs(got - want), f"x={x}: {got:.1f} want {want:.1f}"
+        return worst, where
+
+    if have("beam_en_plain", "beam_en_base"):
+        worst, where = energy_worst("beam_en_plain", False)
+        report(
+            worst <= 3,
+            "beam ignores energy",
+            f"with volumetric_use_energy off the beams of the lights at energy 0.5 and 1.5 are the same, the falloff times 0.2: worst error {worst:.1f} (<= 3) at {where}",
+        )
+    if have("beam_en_use", "beam_en_base"):
+        worst, where = energy_worst("beam_en_use", True)
+        left = beam_value("beam_en_use", "beam_en_base", 160 - 60)
+        right = beam_value("beam_en_use", "beam_en_base", 480 - 60)
+        report(
+            worst <= 3 and left > 5 and abs(right / left - 3.0) <= 0.3,
+            "beam follows energy",
+            f"with it on the beam is the falloff times 0.2 times the energy: worst error {worst:.1f} (<= 3) at {where}; "
+            f"the energy 1.5 beam is {right / left if left else 0:.2f} times the energy 0.5 one at the same place (want 3 +- 0.3)",
         )
 
     # A beam on a shaped PointLight2D covers the shape (board task 562). The light's own contribution (the picture with the light, no
