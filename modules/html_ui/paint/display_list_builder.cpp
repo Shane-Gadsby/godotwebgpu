@@ -6236,23 +6236,26 @@ class Builder {
 		if (ch->child_chunk_count != 0 || ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
 			return false;
 		}
-		if (st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->opacity != 1.0f || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || !st->has_transform()) {
+		if (st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->opacity != 1.0f || !st->backdrop_filter.is_empty() || !st->has_transform()) {
 			return false;
 		}
 		if (ch->ops.size() < 2 || ch->ops[0].type != PAINT_PUSH_LAYER || ch->ops[ch->ops.size() - 1].type != PAINT_POP_LAYER) {
 			return false;
 		}
 		int layers = 0;
+		bool silhouettes = false;
 		for (uint32_t i = 0; i < ch->ops.size(); i++) {
 			const PaintOp &op = ch->ops[i];
 			switch (op.type) {
 				case PAINT_PUSH_LAYER:
 					layers++;
 					break;
+				case PAINT_IMAGE:
+					silhouettes = silhouettes || op.silhouette;
+					break;
 				case PAINT_POP_LAYER:
 				case PAINT_POP_CLIP:
 				case PAINT_BOX:
-				case PAINT_IMAGE:
 					break;
 				case PAINT_PUSH_CLIP:
 					if (op.force_mask || op.polygon_index >= 0) {
@@ -6281,6 +6284,15 @@ class Builder {
 		const Transform2D xf2d = xf.to_transform_2d();
 		if (xf2d == Transform2D()) {
 			return false; // the layer goes
+		}
+		if (!st->filter.is_empty()) {
+			// A `filter` that came out as no layer of its own is a chain of drop-shadows of an <img>, drawn as shifted silhouettes of its picture
+			// (plan_img_shadows(), task 548). That plan holds only under a pure translation, so the new matrix must be one as well; any other
+			// filter in a layer is not in this chunk (an op with a filter, mask, viewport or material is refused above).
+			const Transform2D t = ch->env.layer_transform * xf2d;
+			if (!silhouettes || !Math::is_equal_approx(t.columns[0].x, 1.0f, 0.0001f) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, 1.0f, 0.0001f)) {
+				return false;
+			}
 		}
 		if (raster_factor_of(ch->env.layer_transform * push.transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
 			return false; // what is drawn at the scale of its layers is drawn at another
