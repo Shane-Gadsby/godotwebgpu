@@ -30,6 +30,9 @@
 
 #pragma once
 
+// The DevTools server is editor code (editor/cdp/, built only in editor builds).
+#ifdef TOOLS_ENABLED
+
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/editor/cdp/cdp_animation.h"
@@ -216,3 +219,5 @@ TEST_CASE("[HtmlUI][DevTools][Animation] the longhands of animation and transiti
 }
 
 } // namespace TestHtmlUIDevtoolsAnimation
+
+#endif // TOOLS_ENABLED

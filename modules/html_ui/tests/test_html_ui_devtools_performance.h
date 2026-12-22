@@ -30,6 +30,9 @@
 
 #pragma once
 
+// The DevTools server is editor code (editor/cdp/, built only in editor builds).
+#ifdef TOOLS_ENABLED
+
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/editor/cdp/cdp_domains.h"
@@ -209,3 +212,5 @@ TEST_CASE("[HtmlUI][DevTools][Performance] setShowPaintRects turns the view's pa
 }
 
 } // namespace TestHtmlUIDevtoolsPerformance
+
+#endif // TOOLS_ENABLED

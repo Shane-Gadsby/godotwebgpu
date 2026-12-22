@@ -30,6 +30,9 @@
 
 #pragma once
 
+// The DevTools server is editor code (editor/cdp/, built only in editor builds).
+#ifdef TOOLS_ENABLED
+
 #include "core/config/engine.h"
 #include "core/object/script_language.h"
 #include "tests/test_macros.h"
@@ -333,3 +336,5 @@ TEST_CASE("[HtmlUI][DevTools][Events] DOMDebugger.getEventListeners and the prop
 }
 
 } // namespace TestHtmlUIDevtoolsEvents
+
+#endif // TOOLS_ENABLED

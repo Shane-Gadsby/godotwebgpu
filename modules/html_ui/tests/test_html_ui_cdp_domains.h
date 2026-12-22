@@ -30,6 +30,9 @@
 
 #pragma once
 
+// The DevTools server is editor code (editor/cdp/, built only in editor builds).
+#ifdef TOOLS_ENABLED
+
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
@@ -427,3 +430,5 @@ TEST_CASE("[HtmlUI][DevTools][Game] a page a script changed: what is the same no
 }
 
 } // namespace TestHtmlUICdpDomains
+
+#endif // TOOLS_ENABLED
