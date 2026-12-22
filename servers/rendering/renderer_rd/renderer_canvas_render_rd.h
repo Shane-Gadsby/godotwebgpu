@@ -129,6 +129,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 				uint32_t use_tiled_lights : 1;
 				uint32_t use_gi_capture : 1; // The GI variant: EMISSION and opacity only (board task 545).
 				uint32_t use_gi : 1; // Items add the indirect light of the GI texture (board task 545, phase 9).
+				uint32_t use_tiled_item_checks : 1; // Tiled lights: some light can refuse some item (light mask, z range), so the shader checks each (board task 588).
 			};
 		};
 	};
@@ -675,6 +676,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	bool items_shifted = false;
 	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)
 	CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
+	bool lighting_tiled_item_checks = false; // with lighting_tiled_lights: the shader must check each light against the item's light mask and z (task 588)
 	bool lighting_tiled_lights = false; // this canvas_render_items() reads its lights from the screen tile lists (task 546)
 	// 2D global illumination (board task 545, renderer_canvas_render_rd_gi.cpp): the passes, and whether this canvas_render_items() is
 	// the capture of the GI items into the GI target (the items draw with the GI variant, no lights, premultiplied blend).
@@ -705,7 +707,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	RSE::CanvasItemTextureRepeat default_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED;
 
 	RID _create_base_uniform_set(RID p_to_render_target, bool p_backbuffer);
-	void _update_tiled_lights(Light *p_light_list, const Size2i &p_target_size);
+	void _update_tiled_lights(Light *p_light_list, const Item *p_item_list, const Size2i &p_target_size);
 
 	bool debug_redraw = false;
 	Color debug_redraw_color;

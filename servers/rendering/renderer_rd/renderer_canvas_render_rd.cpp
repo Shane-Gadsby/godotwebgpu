@@ -380,8 +380,12 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 	return (p_indices - subtractor[p_primitive]) / divisor[p_primitive];
 }
 
-void RendererCanvasRenderRD::_update_tiled_lights(Light *p_light_list, const Size2i &p_target_size) {
-	CanvasLighting2D::build_tile_lists(p_light_list, p_target_size, state.tiled_lists);
+void RendererCanvasRenderRD::_update_tiled_lights(Light *p_light_list, const Item *p_item_list, const Size2i &p_target_size) {
+	CanvasLighting2D::TileItemRange items;
+	for (const Item *item = p_item_list; item; item = item->next) {
+		items.add(item);
+	}
+	CanvasLighting2D::build_tile_lists(p_light_list, p_target_size, items, state.tiled_lists);
 	const uint32_t words = state.tiled_lists.words.size();
 	if (words > state.tiled_lights_buffer_words) {
 		// Replacing the buffer frees the uniform sets that hold it: they are made again where they are used.
@@ -1262,8 +1266,9 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	// Tiled lights (task 546): one list of lights per screen tile, for the items of this render to read in place of their own.
 	lighting_tiled_lights = false;
 	if (lighting_2d.settings.tiled_lights && light_count > directional_light_count) {
-		_update_tiled_lights(p_light_list, texture_storage->render_target_get_size(p_to_render_target));
+		_update_tiled_lights(p_light_list, p_item_list, texture_storage->render_target_get_size(p_to_render_target));
 		lighting_tiled_lights = true;
+		lighting_tiled_item_checks = state.tiled_lists.item_checks;
 	}
 
 	bool use_linear_colors = texture_storage->render_target_is_using_hdr(p_to_render_target);
@@ -3909,6 +3914,7 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 	pipeline_key.shader_specialization.use_lcd = p_batch->use_lcd;
 	pipeline_key.shader_specialization.use_ambient_occlusion = lighting_ambient_occlusion;
 	pipeline_key.shader_specialization.use_tiled_lights = lighting_tiled_lights;
+	pipeline_key.shader_specialization.use_tiled_item_checks = lighting_tiled_lights && lighting_tiled_item_checks;
 	pipeline_key.shader_specialization.use_gi_capture = gi_capture_pass;
 	pipeline_key.shader_specialization.use_gi = lighting_gi_texture.is_valid();
 	pipeline_key.lcd_blend = p_batch->has_blend;
