@@ -613,8 +613,8 @@ static int soak_factor() {
 	return v.is_empty() ? 1 : MAX(1, v.to_int());
 }
 
-static RandomStats run_random(const char *p_name, const String &p_html, uint32_t p_seed, int p_edits, bool p_risky) {
-	IncPage page(p_html, "");
+static RandomStats run_random(const char *p_name, const String &p_html, uint32_t p_seed, int p_edits, bool p_risky, const char *p_css = "") {
+	IncPage page(p_html, p_css);
 	RandomPCG rng(p_seed);
 	int laid_out = 0;
 	const int edits = p_edits * soak_factor();
@@ -1015,6 +1015,8 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a count in the corner of a slot is laid o
 	CHECK(page.diff_from_scratch().is_empty());
 	apply_edit(page, Fixture::Edit{ "c5", "t", "123456789" });
 	CHECK(page.diff_from_scratch().is_empty());
+	run_random("counts in the corner of slots", corner_count_html(6), 563, 150, false, CORNER_CSS);
+	run_random("counts in the corner of slots, risky edits", corner_count_html(4), 5630, 100, true, CORNER_CSS);
 }
 
 TEST_CASE("[HtmlUI][Perf][Incremental] the item that fills a fixed-size row is laid out alone, as a slider's track") {
