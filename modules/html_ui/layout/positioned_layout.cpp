@@ -129,7 +129,7 @@ void LayoutEngine::layout_positioned_descendants(BoxId p_containing_block) {
 	ctx.layout_positioned(p_containing_block);
 }
 
-void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
+void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in, bool p_from_recorded_static) {
 	const ComputedStyle &s = st(p_box);
 	Box &bx0 = b(p_box);
 	Rect2 p_cbr = bx0.has_abspos_cb ? bx0.abspos_cb : p_cbr_in; // a grid area replaces the padding box
@@ -139,13 +139,16 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	if (as) {
 		p_cbr = as->inset_modified_cb(); // the position-area cell, or the containing block
 	}
-	Vector2 static_pos = bx0.border_rect.position;
+	Vector2 static_pos = p_from_recorded_static && bx0.has_abspos_static ? bx0.abspos_static + (p_cbr.position - bx0.abspos_static_cb) : bx0.border_rect.position;
 	if (bx0.has_static_area) {
 		static_pos = bx0.static_area.position; // aligned within the area once the size is known, below
 	} else if (bx0.parent != INVALID_BOX && (b(bx0.parent).type == BOX_FLEX || b(bx0.parent).type == BOX_GRID)) {
 		const Box &par = b(bx0.parent);
 		static_pos = Vector2(par.border_rect.position.x + par.border.left + par.padding.left, par.border_rect.position.y + par.border.top + par.padding.top);
 	}
+	bx0.has_abspos_static = true;
+	bx0.abspos_static = static_pos;
+	bx0.abspos_static_cb = p_cbr.position;
 	const float cb_w = p_cbr.size.x;
 	const float cb_h = p_cbr.size.y;
 	const bool rtl = bx0.containing_block != INVALID_BOX && b(bx0.containing_block).style && b(bx0.containing_block).style->direction == DIRECTION_RTL;

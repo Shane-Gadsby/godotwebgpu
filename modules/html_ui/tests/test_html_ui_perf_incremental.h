@@ -613,8 +613,8 @@ static int soak_factor() {
 	return v.is_empty() ? 1 : MAX(1, v.to_int());
 }
 
-static RandomStats run_random(const char *p_name, const String &p_html, uint32_t p_seed, int p_edits, bool p_risky) {
-	IncPage page(p_html, "");
+static RandomStats run_random(const char *p_name, const String &p_html, uint32_t p_seed, int p_edits, bool p_risky, const char *p_css = "") {
+	IncPage page(p_html, p_css);
 	RandomPCG rng(p_seed);
 	int laid_out = 0;
 	const int edits = p_edits * soak_factor();
@@ -969,6 +969,54 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a fixed-size grid item is laid out alone"
 	apply_edit(page, Fixture::Edit{ "s5", "s", "width:48px;height:48px;padding:10px" });
 	CHECK(page.diff_from_scratch().is_empty());
 	run_random("fixed-size grid items", slot_grid_html("width:48px;height:48px", 24), 777, 120, false);
+}
+
+// Tuckr's inventory bar (task 563): a count in the corner of its slot is `position: absolute; right: 0; bottom: -1px` with the left
+// and the width auto, a width from its content. Its text changing is nobody's business but its own: the flex row and the grid around
+// it are not laid out again.
+static String corner_count_html(int p_slots) {
+	String rows[2];
+	for (int r = 0; r < 2; r++) {
+		for (int i = 0; i < p_slots; i++) {
+			rows[r] += vformat("<div class='cs'><div class='ci'></div><span class='cc' id='c%d'>%d</span></div>", r * p_slots + i, i);
+		}
+	}
+	return "<div id='bar' style='box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) 3px minmax(0,1fr);width:600px;height:69px;margin:11px auto 0;padding:11px 11px 0'>"
+		   "<div class='cr'>" +
+			rows[0] + "</div><div style='margin:4px 0 8px;background:#444'></div><div class='cr'>" + rows[1] + "</div></div><p id='after'>after the bar</p>";
+}
+
+static const char *CORNER_CSS = ".cr { display: flex; align-items: center; padding: 0 8px; } .cs { position: relative; flex: 0 1 40px; min-width: 0; height: 40px; } .ci { position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; } .cc { position: absolute; right: 0; bottom: -1px; font-size: 18px; line-height: 1; }";
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a count in the corner of a slot is laid out alone, whatever width its text takes") {
+	IncPage page(corner_count_html(6), CORNER_CSS);
+	CHECK(page.diff_from_scratch().is_empty());
+	const char *texts[] = { "7", "1234", "", "99", "100000", "5" };
+	const uint32_t regions = page.tree.positioned_regions;
+	const uint32_t fulls = page.tree.incremental_layouts;
+	for (int i = 0; i < 12; i++) {
+		Fixture::Edit e = { i % 2 ? "c2" : "c9", "t", texts[i % 6] };
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after text %d: %s", i, diff));
+	}
+	CHECK_MESSAGE(page.tree.incremental_layouts - fulls == 12, "every edit takes the incremental path");
+	CHECK_MESSAGE(page.tree.positioned_regions - regions >= 11, vformat("only %d of 12 edits laid the count out alone", (int)(page.tree.positioned_regions - regions)));
+	// What the count is given in its own style still gives what a full layout gives: a width, a margin, a left edge, a wide font.
+	const char *styles[] = { "width: 30px", "margin-right: 7px", "left: 2px; right: auto", "font-size: 40px", "right: 5px; bottom: 3px", "padding: 2px 5px; border: 1px solid", "" };
+	for (int i = 0; i < 7; i++) {
+		Fixture::Edit e = { "c3", "s", styles[i] };
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after style %d: %s", i, diff));
+	}
+	// A slot that is moved (the row is told another padding) takes its count with it.
+	apply_edit(page, Fixture::Edit{ "bar", "s", "box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) 3px minmax(0,1fr);width:600px;height:69px;margin:11px auto 0;padding:11px 31px 0" });
+	CHECK(page.diff_from_scratch().is_empty());
+	apply_edit(page, Fixture::Edit{ "c5", "t", "123456789" });
+	CHECK(page.diff_from_scratch().is_empty());
+	run_random("counts in the corner of slots", corner_count_html(6), 563, 150, false, CORNER_CSS);
+	run_random("counts in the corner of slots, risky edits", corner_count_html(4), 5630, 100, true, CORNER_CSS);
 }
 
 TEST_CASE("[HtmlUI][Perf][Incremental] the item that fills a fixed-size row is laid out alone, as a slider's track") {

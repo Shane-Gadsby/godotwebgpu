@@ -357,7 +357,8 @@ public:
 
 	// ---- positioned_layout.cpp ----
 	void layout_positioned(BoxId p_cb);
-	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
+	// p_from_recorded_static: the box is laid out alone, so the static position is the one its last layout recorded (Box::abspos_static).
+	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect, bool p_from_recorded_static = false);
 	Rect2 positioned_cb_rect(BoxId p_cb); // the padding box of the containing block of the boxes in positioned_children[p_cb]
 
 	// ---- ruby_layout.cpp ----
