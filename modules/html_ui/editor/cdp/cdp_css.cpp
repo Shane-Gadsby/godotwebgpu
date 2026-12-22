@@ -158,7 +158,7 @@ static bool _resolve_target(CdpSession &p_session, SheetSet &p_sheets, const Var
 	const String id = p_id;
 	if (id.begins_with(INLINE_PREFIX)) {
 		const String number = id.substr(String(INLINE_PREFIX).length());
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		Dom *dom = _dom_of(p_session);
 		if (!p_allow_inline || !number.is_valid_int() || !dom || !p_session.get_page()->id_to_node(number.to_int(), node) || !dom->is_alive(node) || dom->get(node).type != NODE_ELEMENT) {
 			r_response.fail(CDP_ERROR_SERVER, "No style sheet with given id found");
@@ -470,7 +470,7 @@ static void _section_rules(CdpSession &p_session, SheetSet &p_sheets, const Dict
 }
 
 static void _get_matched_styles_for_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_element_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -518,7 +518,7 @@ static void _get_matched_styles_for_node(CdpSession &p_session, const Dictionary
 }
 
 static void _get_inline_styles_for_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_element_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -535,7 +535,7 @@ static void _get_inline_styles_for_node(CdpSession &p_session, const Dictionary 
 }
 
 static void _get_computed_style_for_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_element_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -1009,7 +1009,7 @@ static void _set_keyframe_key(CdpSession &p_session, const Dictionary &p_params,
 
 // What the element's running animations and transitions are doing to it now: the animated properties and their values at this moment.
 static void _get_animated_styles_for_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_element_param(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -1175,7 +1175,7 @@ static void _unsupported(CdpSession &, const Dictionary &, CdpResponse &r_respon
 // ---- The panes' other questions, answered with what the page has ----
 
 static void _force_pseudo_state(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_element_param(p_session, p_params, node, r_response)) {
 		return;
 	}

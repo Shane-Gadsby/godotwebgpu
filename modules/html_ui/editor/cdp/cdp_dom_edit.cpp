@@ -130,7 +130,7 @@ static void _run(CdpSession &p_session, const CdpDomEdit &p_edit, CdpResponse &r
 }
 
 static void _set_attribute_value(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_edit_node(p_session, p_params, node, r_response, true)) {
 		return;
 	}
@@ -146,7 +146,7 @@ static void _set_attribute_value(CdpSession &p_session, const Dictionary &p_para
 }
 
 static void _remove_attribute(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_edit_node(p_session, p_params, node, r_response, true)) {
 		return;
 	}
@@ -187,7 +187,7 @@ static bool _parse_attributes(const String &p_text, Vector<CdpAttributeChange> &
 }
 
 static void _set_attributes_as_text(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_edit_node(p_session, p_params, node, r_response, true)) {
 		return;
 	}
@@ -222,7 +222,7 @@ static void _set_attributes_as_text(CdpSession &p_session, const Dictionary &p_p
 }
 
 static void _set_node_value(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_edit_node(p_session, p_params, node, r_response, false)) {
 		return;
 	}
@@ -240,7 +240,7 @@ static void _set_node_value(CdpSession &p_session, const Dictionary &p_params, C
 }
 
 static void _set_node_name(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_edit_node(p_session, p_params, node, r_response, true)) {
 		return;
 	}
@@ -254,7 +254,7 @@ static void _set_node_name(CdpSession &p_session, const Dictionary &p_params, Cd
 }
 
 static void _set_outer_html(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_edit_node(p_session, p_params, node, r_response, true)) {
 		return;
 	}
@@ -268,7 +268,7 @@ static void _set_outer_html(CdpSession &p_session, const Dictionary &p_params, C
 }
 
 static void _remove_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_edit_node(p_session, p_params, node, r_response, false)) {
 		return;
 	}
@@ -279,7 +279,7 @@ static void _remove_node(CdpSession &p_session, const Dictionary &p_params, CdpR
 }
 
 static void _move_or_copy(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response, bool p_copy) {
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_edit_node(p_session, p_params, node, r_response, true)) {
 		return;
 	}

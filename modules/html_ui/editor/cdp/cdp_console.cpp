@@ -702,7 +702,7 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 			r_response.result["result"] = null_value;
 			return;
 		}
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		page->id_to_node(found[0], node);
 		r_response.result["result"] = p_query.member.is_empty() ? cdp_node_remote_object(p_session, node) : cdp_events_node_member(p_session, node, p_query.member);
 		return;
@@ -722,7 +722,7 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 	preview["overflow"] = found.size() > MAX_PREVIEW;
 	Array properties;
 	for (int i = 0; i < found.size() && i < MAX_PREVIEW; i++) {
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		Dictionary p;
 		p["name"] = itos(i);
 		p["type"] = "object";
@@ -797,7 +797,7 @@ static void _runtime_get_properties(CdpSession &p_session, const Dictionary &p_p
 		const Dom *dom = page->get_view() ? &page->get_view()->get_dom() : nullptr;
 		const Vector<int64_t> &ids = it->value;
 		for (int i = 0; i < ids.size(); i++) {
-			NodeId node;
+			NodeId node = INVALID_NODE;
 			if (!dom || !page->id_to_node(ids[i], node)) {
 				continue; // The element has left the page since.
 			}

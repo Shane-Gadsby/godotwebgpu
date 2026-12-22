@@ -760,7 +760,7 @@ public:
 		c.visited.insert(p_node);
 		struct Pop {
 			NameCtx &c;
-			NodeId n;
+			NodeId n = INVALID_NODE;
 			~Pop() { c.visited.erase(n); }
 		} pop{ c, p_node };
 

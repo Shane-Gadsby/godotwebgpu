@@ -1059,7 +1059,7 @@ void GamePage::_update_overlays(bool p_force) {
 	HashSet<int64_t> seen;
 	for (const ClientOverlays &c : overlays) {
 		for (const CdpGridOverlay &g : c.grids) {
-			NodeId node;
+			NodeId node = INVALID_NODE;
 			if (seen.has(g.id) || !id_to_node(g.id, node)) {
 				continue;
 			}
@@ -1081,7 +1081,7 @@ void GamePage::_update_overlays(bool p_force) {
 			}
 		}
 		for (const CdpFlexOverlay &f : c.flexes) {
-			NodeId node;
+			NodeId node = INVALID_NODE;
 			if (seen.has(f.id) || !id_to_node(f.id, node)) {
 				continue;
 			}

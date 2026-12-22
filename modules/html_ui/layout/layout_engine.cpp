@@ -1603,7 +1603,7 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 struct SubtreeShape {
 	struct Entry {
 		BoxId id;
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		int parent; // index of the parent's entry, or -1 for a root
 		uint8_t pseudo;
 		bool dropped; // in its parent's LayoutTree::dropped_children, not among its children

@@ -975,6 +975,7 @@ if env.msvc and not methods.using_clang(env):  # MSVC
         "/wd4324",  # C4820 (structure was padded due to alignment specifier)
         "/wd4514",  # C4514 (unreferenced inline function has been removed)
         "/wd4714",  # C4714 (function marked as __forceinline not inlined)
+        "/wd4723",  # C4723 (potential divide by 0): link-time code generation warns on Math::snapped's guarded division.
         "/wd4820",  # C4820 (padding added after construct)
     ]
 

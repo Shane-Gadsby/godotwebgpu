@@ -397,6 +397,8 @@ TEST_CASE("[HtmlUI][Console] case 5: a component method that fails to be called 
 	memdelete(view);
 }
 
+// Debug builds only: these handlers call a method on null, which a release build's GDScript does not check (it crashes).
+#ifdef DEBUG_ENABLED
 TEST_CASE("[HtmlUI][Console] case 6: the handler of a signal the view emits for an event is the event's") {
 	ScriptingOn scripting;
 	MessageCounter counter;
@@ -492,6 +494,8 @@ TEST_CASE("[HtmlUI][Console] a handler that removes its element, or replaces the
 	CHECK(found);
 	memdelete(view);
 }
+
+#endif // DEBUG_ENABLED
 
 TEST_CASE("[HtmlUI][Console] errors on another thread, and the view's own prints, are not an event's") {
 	MessageCounter counter;

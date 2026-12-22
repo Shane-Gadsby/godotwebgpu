@@ -1937,7 +1937,7 @@ class Builder {
 		}
 		struct NodeScope {
 			NodeId &ref;
-			NodeId saved;
+			NodeId saved = INVALID_NODE;
 			NodeScope(NodeId &p_ref, NodeId p_node) :
 					ref(p_ref), saved(p_ref) {
 				ref = p_node;

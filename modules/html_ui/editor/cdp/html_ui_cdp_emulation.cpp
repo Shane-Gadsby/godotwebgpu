@@ -60,13 +60,13 @@ void HtmlUICdp::_prune_overlays() {
 	// An element that is gone has no overlay; the id of one the clients were not told of again is no id at all.
 	for (ClientOverlays &c : client_overlays) {
 		for (int i = c.grids.size() - 1; i >= 0; i--) {
-			NodeId n;
+			NodeId n = INVALID_NODE;
 			if (!id_to_node(c.grids[i].id, n)) {
 				c.grids.remove_at(i);
 			}
 		}
 		for (int i = c.flexes.size() - 1; i >= 0; i--) {
-			NodeId n;
+			NodeId n = INVALID_NODE;
 			if (!id_to_node(c.flexes[i].id, n)) {
 				c.flexes.remove_at(i);
 			}
@@ -151,7 +151,7 @@ void HtmlUICdp::get_layout_request(LayoutRequest &r_request) {
 	}
 	for (const ClientOverlays &c : client_overlays) {
 		for (const CdpGridOverlay &g : c.grids) {
-			NodeId node;
+			NodeId node = INVALID_NODE;
 			if (!id_to_node(g.id, node)) {
 				continue;
 			}
@@ -171,7 +171,7 @@ void HtmlUICdp::get_layout_request(LayoutRequest &r_request) {
 			r_request.extend_lines = g.extend_lines;
 		}
 		for (const CdpFlexOverlay &f : c.flexes) {
-			NodeId node;
+			NodeId node = INVALID_NODE;
 			if (!id_to_node(f.id, node)) {
 				continue;
 			}

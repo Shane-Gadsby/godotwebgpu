@@ -4158,8 +4158,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	bool force_below = false;
 
 	struct Frame {
-		NodeId parent_node;
-		NodeId next;
+		NodeId parent_node = INVALID_NODE;
+		NodeId next = INVALID_NODE;
 		int32_t slot;
 		bool force;
 		bool bloom;

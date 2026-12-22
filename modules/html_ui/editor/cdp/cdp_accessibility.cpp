@@ -96,7 +96,7 @@ static int _index_of_id(CdpSession &p_session, const A11yTree &p_tree, const Str
 	if (!base.is_valid_int() || base.length() > 15) {
 		return -1;
 	}
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!p_session.get_page()->id_to_node(base.to_int(), node)) {
 		return -1;
 	}
@@ -506,7 +506,7 @@ static void _get_node_and_ancestors(CdpSession &p_session, const Dictionary &p_p
 	if (!_view_and_tree(p_session, r_response, view, tree)) {
 		return;
 	}
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_target_node(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -528,7 +528,7 @@ static void _get_partial_tree(CdpSession &p_session, const Dictionary &p_params,
 	if (!_view_and_tree(p_session, r_response, view, tree)) {
 		return;
 	}
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_target_node(p_session, p_params, node, r_response)) {
 		return;
 	}
@@ -576,7 +576,7 @@ static void _query_tree(CdpSession &p_session, const Dictionary &p_params, CdpRe
 	if (!_view_and_tree(p_session, r_response, view, tree)) {
 		return;
 	}
-	NodeId node;
+	NodeId node = INVALID_NODE;
 	if (!_target_node(p_session, p_params, node, r_response)) {
 		return;
 	}

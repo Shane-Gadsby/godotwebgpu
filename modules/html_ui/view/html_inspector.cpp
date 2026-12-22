@@ -92,7 +92,7 @@ Array Inspector::serialize_tree(HtmlView *p_view, int p_limit) {
 	const LayoutTree &layout = p_view->get_layout_tree();
 	// Depth first by hand: next_in_tree_order() does not say how deep it went.
 	struct Frame {
-		NodeId node;
+		NodeId node = INVALID_NODE;
 		int depth;
 	};
 	Vector<Frame> stack;
