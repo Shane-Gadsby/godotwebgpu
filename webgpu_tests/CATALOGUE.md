@@ -306,3 +306,7 @@ webgpu_tests/gl_perf/deferred_compile.sh <webgl template zip> <work dir> [editor
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
+
+# 2D GI radiance-cascade probe and cost gate (task 544, TASKS.md 2.93 phase 7): RenderingDevice compute on native Vulkan, the web export
+# and the phone, checked against a brute-force reference; timing through bq:
+webgpu_tests/lighting_2d_gi_probe/run_native.sh  # also run_web.sh --burn 3, run_phone.mjs, run_bench_media.sh

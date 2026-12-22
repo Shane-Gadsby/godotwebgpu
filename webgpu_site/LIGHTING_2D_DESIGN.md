@@ -504,6 +504,7 @@ cost in §7 is an estimate from tap counts and published numbers.
 | 2026-12-22 | Project owner: scene-wide settings live in a `LightingEnvironment2D` node, not in `Environment`. |
 | 2026-12-22 | Project owner: light shapes are a `PointLight2D.shape` property, not separate node classes. |
 | 2026-12-22 | Project owner: Compatibility gets phases 0 to 6; GI and tiled lights warn and do nothing there; GI is off by default on mobile until the probe shows it fits. |
+| 2026-12-22 | Phase 7 probe (task 544, `webgpu_tests/lighting_2d_gi_probe/`): GO WITH LIMITS. GI costs 0.35 ms (native) to 0.40 ms (Chrome WebGPU) per frame at half resolution and 5 cascades on an RTX 4080 SUPER, 1.5 to 1.6 ms at 1080p, and 0.12 to 0.16 ms at quarter resolution with 4 cascades. The design's 8 fixed march steps per interval do not work (light 42 % short, wrong falloff); the trace must be sphere tracing on a jump flood field of the capture (+0.1 ms at half resolution). Razr 60 (Mali-G615): 10.2 ms at quarter resolution with 4 cascades and sphere tracing, 4 times the 2 to 3 ms target, so GI is NO-GO on phones by default (opt-in at lower resolution only). GTX 1080 number pending (bq job 41). |
 
 ## 14. References
 
