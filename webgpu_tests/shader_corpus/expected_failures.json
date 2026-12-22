@@ -1,6 +1,6 @@
 {
   "description": "Expected conversion failures: Vulkan-only shader variants the WebGPU runtime never uses (the converter is SPIRV-Cross's WGSL backend; the set was identical under Tint, verified 2026-10-25 on a 339-file dump); see reasons.",
-  "updated": "2026-10-25T00:00:00.000Z",
+  "updated": "2026-12-22T00:00:00.000Z",
   "expected_failures": [
     "Fsr2AccumulatePassShaderRD:2.comp.spv",
     "Fsr2AccumulatePassShaderRD:3.comp.spv",
@@ -10,7 +10,7 @@
     "Fsr2ReconstructPreviousDepthPassShaderRD:1.comp.spv",
     "Fsr2TcrAutogenPassShaderRD:1.comp.spv",
     "FsrUpscaleShaderRD:0.comp.spv",
-    "SceneForwardClusteredShaderRD:17.frag.spv",
+    "SceneForwardClusteredShaderRD:18.frag.spv",
     "SceneForwardClusteredShaderRD:8.frag.spv",
     "TonemapMobileShaderRD:2.frag.spv",
     "TonemapMobileShaderRD:3.frag.spv",
@@ -26,7 +26,7 @@
     "Fsr2ReconstructPreviousDepthPassShaderRD:1.comp.spv": "16-bit integer arithmetic (GLSL int16/uint16 FSR code): SPIRV-Cross throws '16-bit integers are not supported in WGSL'",
     "Fsr2TcrAutogenPassShaderRD:1.comp.spv": "16-bit integer arithmetic (GLSL int16/uint16 FSR code): SPIRV-Cross throws '16-bit integers are not supported in WGSL'",
     "FsrUpscaleShaderRD:0.comp.spv": "16-bit integer arithmetic (GLSL int16/uint16 FSR code): SPIRV-Cross throws '16-bit integers are not supported in WGSL'",
-    "SceneForwardClusteredShaderRD:17.frag.spv": "Image atomics (OpImageTexelPointer): SPIRV-Cross throws 'Image atomics are not supported in WGSL'. Vulkan-only variant, the WebGPU runtime uses the no_image_atomics one",
+    "SceneForwardClusteredShaderRD:18.frag.spv": "Image atomics (OpImageTexelPointer): SPIRV-Cross throws 'Image atomics are not supported in WGSL'. Vulkan-only variant, the WebGPU runtime uses the no_image_atomics one. The ubershader copy of variant 8 (SHADER_VERSION_DEPTH_PASS_WITH_SDF + SHADER_VERSION_COLOR_PASS); it was 17 until the RR guide depth variant made SHADER_VERSION_COLOR_PASS 10",
     "SceneForwardClusteredShaderRD:8.frag.spv": "Image atomics (OpImageTexelPointer): SPIRV-Cross throws 'Image atomics are not supported in WGSL'. Vulkan-only variant, the WebGPU runtime uses the no_image_atomics one",
     "TonemapMobileShaderRD:2.frag.spv": "not produced by the editor dump used 2026-10-25 (Forward Mobile / VRS path not exercised); baseline kept from before the SPIRV-Cross swap, re-check when a dump contains it",
     "TonemapMobileShaderRD:3.frag.spv": "not produced by the editor dump used 2026-10-25 (Forward Mobile / VRS path not exercised); baseline kept from before the SPIRV-Cross swap, re-check when a dump contains it",

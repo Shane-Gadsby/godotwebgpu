@@ -176,7 +176,8 @@ jobs:
     runs-on: ${{ needs.pick-runner.outputs.runner }}
     name: Build WebGPU Template + Dump SPIR-V
     needs: pick-runner
-    timeout-minutes: 90
+    # Three builds (WebGPU and WebGL 2 templates, the editor): a warm-cache run on chi took 87 minutes in PR #35.
+    timeout-minutes: 150
     steps:
       - name: Checkout
         uses: actions/checkout@v5
