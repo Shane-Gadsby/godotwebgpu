@@ -51,11 +51,14 @@ class PointLight2DEditor : public Control {
 		HANDLE_FALLOFF_DISTANCE,
 		HANDLE_LINE_LENGTH,
 		HANDLE_LINE_WIDTH,
+		HANDLE_POLYGON_POINT, // A point of the polygon: drag to move, right click to remove.
+		HANDLE_POLYGON_EDGE, // The middle of an edge: drag to add a point there.
 	};
 
 	struct Handle {
 		HandleKind kind;
 		Vector2 position; // In the light's local space, where the light's texture offset is already applied.
+		int index = 0; // Polygon handles: the point, or the edge's first point.
 	};
 
 	CanvasItemEditor *canvas_item_editor = nullptr;
@@ -64,6 +67,8 @@ class PointLight2DEditor : public Control {
 	Vector<Handle> handles;
 	int hover_handle = -1;
 	int edit_handle = -1;
+	HandleKind drag_kind = HANDLE_RADIUS; // What the drag changes: an edge handle turns into a point handle once it has added its point.
+	int drag_index = 0;
 	bool pressed = false;
 	real_t grab_threshold = 8;
 	Transform2D original_transform;
@@ -73,7 +78,8 @@ class PointLight2DEditor : public Control {
 
 	void _update_handles();
 	Variant _get_state() const;
-	void _set_handle(HandleKind p_kind, const Vector2 &p_local);
+	void _set_handle(HandleKind p_kind, int p_index, const Vector2 &p_local);
+	void _remove_polygon_point(int p_index);
 	PackedStringArray _get_handle_properties(HandleKind p_kind) const;
 	void _update_hover(const Vector2 &p_mouse_pos);
 	void _begin_drag(const Vector2 &p_from_point);

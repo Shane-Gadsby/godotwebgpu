@@ -56,6 +56,7 @@ public:
 		KIND_SPOT,
 		KIND_RECT,
 		KIND_LINE,
+		KIND_POLYGON,
 	};
 
 	enum {
@@ -75,6 +76,7 @@ public:
 		real_t falloff_distance = 32; // Rect: how far the light fades out past the core.
 		real_t length = 256; // Line: tip to tip.
 		real_t width = 32; // Line: across.
+		Vector<Vector2> polygon; // Polygon: the outline, in pixels around the light's position. Rect's falloff_distance fades it out.
 		Ref<Curve> falloff; // Null is the built in (1 - t)^2.
 		int max_texels = 224; // Texels along the long side, at most.
 	};
@@ -86,8 +88,11 @@ public:
 		Vector2 origin; // Where the light's position falls in the texture, in texels from its top left corner.
 		// Radial: a radius, b inner radius. Spot: a radius, b inner radius, c half angle, d half inner angle (radians).
 		// Rect: a half width, b half height, c corner radius, d falloff distance. Line: a half length of the core segment, b radius.
+		// Polygon: d falloff distance, and `points` is the outline in texels from the texture's top left corner (the light's position
+		// is not part of it: a polygon's origin is its centre, so a moved copy of a polygon shares the texture).
 		// Everything but angles in texels.
 		real_t a = 0, b = 0, c = 0, d = 0;
+		Vector<Vector2> points;
 		Vector<uint16_t> lut; // Empty is the built in falloff.
 
 		bool operator==(const Spec &p_other) const;

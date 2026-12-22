@@ -41,3 +41,8 @@ width = 40.0
 [node name="Textured" type="PointLight2D" parent="."]
 position = Vector2(780, 150)
 texture = SubResource("PlaceholderTexture2D_1")
+
+[node name="Polygon" type="PointLight2D" parent="."]
+position = Vector2(380, 290)
+shape = 5
+falloff_distance = 20.0

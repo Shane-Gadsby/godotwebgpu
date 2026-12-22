@@ -30,6 +30,7 @@
 
 #include "light_2d_editor_plugin.h"
 
+#include "core/math/geometry_2d.h"
 #include "core/object/callable_mp.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
@@ -66,6 +67,7 @@ Variant PointLight2DEditor::_get_state() const {
 		state.push_back(node->get_falloff_distance());
 		state.push_back(node->get_length());
 		state.push_back(node->get_width());
+		state.push_back(node->get_polygon());
 		state.push_back(node->get_texture_offset());
 	}
 	return state;
@@ -108,6 +110,17 @@ void PointLight2DEditor::_update_handles() {
 			add(HANDLE_LINE_LENGTH, Vector2(MAX(node->get_length(), node->get_width()) / 2, 0));
 			add(HANDLE_LINE_WIDTH, Vector2(0, node->get_width() / 2));
 		} break;
+		case PointLight2D::SHAPE_POLYGON: {
+			const Vector<Vector2> polygon = node->get_polygon();
+			for (int i = 0; i < polygon.size(); i++) {
+				handles.push_back({ HANDLE_POLYGON_POINT, polygon[i] + offset, i });
+			}
+			if (polygon.size() >= 3) {
+				for (int i = 0; i < polygon.size(); i++) {
+					handles.push_back({ HANDLE_POLYGON_EDGE, (polygon[i] + polygon[(i + 1) % polygon.size()]) / 2 + offset, i });
+				}
+			}
+		} break;
 		default:
 			break;
 	}
@@ -146,12 +159,16 @@ PackedStringArray PointLight2DEditor::_get_handle_properties(HandleKind p_kind) 
 			names.push_back("width");
 			names.push_back("length");
 			break;
+		case HANDLE_POLYGON_POINT:
+		case HANDLE_POLYGON_EDGE:
+			names.push_back("polygon");
+			break;
 	}
 	return names;
 }
 
 // p_local is the pointer in the light's local space, relative to the shape's centre (the texture offset is taken off).
-void PointLight2DEditor::_set_handle(HandleKind p_kind, const Vector2 &p_local) {
+void PointLight2DEditor::_set_handle(HandleKind p_kind, int p_index, const Vector2 &p_local) {
 	switch (p_kind) {
 		case HANDLE_RADIUS: {
 			node->set_radius(Math::round(p_local.length()));
@@ -188,7 +205,33 @@ void PointLight2DEditor::_set_handle(HandleKind p_kind, const Vector2 &p_local) 
 			node->set_width(Math::round(Math::abs(p_local.y) * 2));
 			node->set_length(MAX(node->get_length(), node->get_width()));
 		} break;
+		case HANDLE_POLYGON_POINT: {
+			Vector<Vector2> polygon = node->get_polygon();
+			if (p_index >= 0 && p_index < polygon.size()) {
+				polygon.write[p_index] = p_local.round();
+				node->set_polygon(polygon);
+			}
+		} break;
+		case HANDLE_POLYGON_EDGE:
+			break;
 	}
+}
+
+void PointLight2DEditor::_remove_polygon_point(int p_index) {
+	Vector<Vector2> polygon = node->get_polygon();
+	if (polygon.size() <= 3 || p_index < 0 || p_index >= polygon.size()) {
+		return;
+	}
+	const Vector<Vector2> before = polygon;
+	polygon.remove_at(p_index);
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(TTR("Remove Light Polygon Point"));
+	undo_redo->add_do_property(node, "polygon", polygon);
+	undo_redo->add_undo_property(node, "polygon", before);
+	undo_redo->commit_action();
+	_update_handles();
+	hover_handle = -1;
+	canvas_item_editor->update_viewport();
 }
 
 void PointLight2DEditor::_update_hover(const Vector2 &p_mouse_pos) {
@@ -210,7 +253,9 @@ void PointLight2DEditor::_begin_drag(const Vector2 &p_from_point) {
 	original_mouse_pos = p_from_point;
 	original_transform = node->get_global_transform();
 	original.clear();
-	for (const String &name : _get_handle_properties(handles[edit_handle].kind)) {
+	drag_kind = handles[edit_handle].kind;
+	drag_index = handles[edit_handle].index;
+	for (const String &name : _get_handle_properties(drag_kind)) {
 		original[name] = node->get(name);
 	}
 }
@@ -219,14 +264,24 @@ void PointLight2DEditor::_drag_handle(const Vector2 &p_to_point) {
 	Vector2 point = canvas_item_editor->get_canvas_item_manipulator()->snap_point(canvas_item_editor->get_canvas_transform().affine_inverse().xform(p_to_point));
 	point = (node->get_viewport()->get_popup_base_transform() * node->get_canvas_transform()).affine_inverse().xform(point);
 	point = original_transform.affine_inverse().xform(point);
-	_set_handle(handles[edit_handle].kind, point - node->get_texture_offset());
+	if (drag_kind == HANDLE_POLYGON_EDGE) {
+		// The first movement adds the point where the edge's middle was, and the drag goes on with it.
+		Vector<Vector2> polygon = node->get_polygon();
+		if (drag_index >= 0 && drag_index < polygon.size()) {
+			polygon.insert(drag_index + 1, (polygon[drag_index] + polygon[(drag_index + 1) % polygon.size()]) / 2);
+			node->set_polygon(polygon);
+			drag_kind = HANDLE_POLYGON_POINT;
+			drag_index++;
+		}
+	}
+	_set_handle(drag_kind, drag_index, point - node->get_texture_offset());
 	_update_handles();
 	canvas_item_editor->update_viewport();
 }
 
 void PointLight2DEditor::_commit() {
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->create_action(TTR("Set Light Handle"));
+	undo_redo->create_action(drag_kind == HANDLE_POLYGON_POINT && original.has("polygon") && node->get_polygon().size() > Vector<Vector2>(original["polygon"]).size() ? TTR("Add Light Polygon Point") : TTR("Set Light Handle"));
 	for (const Variant &key : original.keys()) {
 		const String name = key;
 		undo_redo->add_do_property(node, name, node->get(name));
@@ -283,6 +338,12 @@ bool PointLight2DEditor::forward_canvas_gui_input(const Ref<InputEvent> &p_event
 		} else if (pressed) {
 			if (ED_IS_SHORTCUT("canvas_item_editor/cancel_transform", p_event) || (mb->is_pressed() && mb->get_button_index() == MouseButton::RIGHT)) {
 				_cancel_drag();
+				return true;
+			}
+		} else if (mb->is_pressed() && mb->get_button_index() == MouseButton::RIGHT && node->get_shape() == PointLight2D::SHAPE_POLYGON) {
+			_update_hover(mb->get_position());
+			if (hover_handle != -1 && handles[hover_handle].kind == HANDLE_POLYGON_POINT) {
+				_remove_polygon_point(handles[hover_handle].index);
 				return true;
 			}
 		}
@@ -393,14 +454,24 @@ void PointLight2DEditor::forward_canvas_draw_over_viewport(Control *p_overlay) {
 			points.append_array(back);
 			line(points, true, outline);
 		} break;
+		case PointLight2D::SHAPE_POLYGON: {
+			const Vector<Vector2> polygon = node->get_polygon();
+			line(polygon, true, outline);
+			if (node->get_falloff_distance() > 0 && polygon.size() >= 3) {
+				for (const Vector<Vector2> &ring : Geometry2D::offset_polygon(polygon, node->get_falloff_distance(), Geometry2D::JOIN_ROUND)) {
+					line(ring, true, inner_outline);
+				}
+			}
+		} break;
 		default:
 			break;
 	}
 
 	Ref<Texture2D> h = get_editor_theme_icon(SNAME("EditorHandle"));
-	const Vector2 size = h->get_size() * 0.5;
+	Ref<Texture2D> add = get_editor_theme_icon(SNAME("EditorHandleAdd"));
 	for (int i = 0; i < handles.size(); i++) {
-		p_overlay->draw_texture(h, gt.xform(handles[i].position) - size, i == hover_handle ? Color(1, 1, 0.6) : Color(1, 1, 1));
+		const Ref<Texture2D> &icon = handles[i].kind == HANDLE_POLYGON_EDGE ? add : h;
+		p_overlay->draw_texture(icon, gt.xform(handles[i].position) - icon->get_size() * 0.5, i == hover_handle ? Color(1, 1, 0.6) : Color(1, 1, 1));
 	}
 }
 

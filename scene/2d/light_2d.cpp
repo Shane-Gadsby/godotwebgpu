@@ -561,6 +561,9 @@ PackedStringArray PointLight2D::get_configuration_warnings() const {
 	if (shape == SHAPE_TEXTURE && texture.is_null()) {
 		warnings.push_back(RTR("A texture with the shape of the light must be supplied to the \"Texture\" property."));
 	}
+	if (shape == SHAPE_POLYGON && polygon.size() < 3) {
+		warnings.push_back(RTR("A polygon light needs at least three points in its \"Polygon\" property, or it lights nothing."));
+	}
 
 	return warnings;
 }
@@ -596,6 +599,9 @@ Light2DShapeTexture::Params PointLight2D::get_shape_params() const {
 		case SHAPE_LINE: {
 			params.kind = Light2DShapeTexture::KIND_LINE;
 		} break;
+		case SHAPE_POLYGON: {
+			params.kind = Light2DShapeTexture::KIND_POLYGON;
+		} break;
 		default: {
 			params.kind = Light2DShapeTexture::KIND_RADIAL;
 		} break;
@@ -609,6 +615,7 @@ Light2DShapeTexture::Params PointLight2D::get_shape_params() const {
 	params.falloff_distance = falloff_distance;
 	params.length = length;
 	params.width = width;
+	params.polygon = polygon;
 	params.falloff = falloff;
 	// Just under 256 and 512: the renderer packs light textures into an atlas whose width is a power of two after a 32 pixel
 	// border per texture, so 256 texels cost the memory of a 512 wide atlas (about four times) and 224 fit in a 256 one.
@@ -749,6 +756,21 @@ Size2 PointLight2D::get_size() const {
 	return shape_size;
 }
 
+void PointLight2D::set_polygon(const Vector<Vector2> &p_polygon) {
+	if (polygon == p_polygon) {
+		return;
+	}
+	polygon = p_polygon;
+	_shape_changed();
+	if (shape == SHAPE_POLYGON) {
+		update_configuration_warnings();
+	}
+}
+
+Vector<Vector2> PointLight2D::get_polygon() const {
+	return polygon;
+}
+
 void PointLight2D::set_falloff(const Ref<Curve> &p_curve) {
 	if (falloff == p_curve) {
 		return;
@@ -776,8 +798,12 @@ void PointLight2D::_validate_property(PropertyInfo &p_property) const {
 		shown = shape == SHAPE_RADIAL || shape == SHAPE_SPOT;
 	} else if (name == "cone_angle" || name == "cone_inner_angle") {
 		shown = shape == SHAPE_SPOT;
-	} else if (name == "size" || name == "corner_radius" || name == "falloff_distance") {
+	} else if (name == "size" || name == "corner_radius") {
 		shown = shape == SHAPE_RECT;
+	} else if (name == "falloff_distance") {
+		shown = shape == SHAPE_RECT || shape == SHAPE_POLYGON;
+	} else if (name == "polygon") {
+		shown = shape == SHAPE_POLYGON;
 	} else if (name == "length" || name == "width") {
 		shown = shape == SHAPE_LINE;
 	} else if (name == "falloff" || name == "texture_size") {
@@ -833,6 +859,9 @@ void PointLight2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_falloff_distance", "falloff_distance"), &PointLight2D::set_falloff_distance);
 	ClassDB::bind_method(D_METHOD("get_falloff_distance"), &PointLight2D::get_falloff_distance);
 
+	ClassDB::bind_method(D_METHOD("set_polygon", "polygon"), &PointLight2D::set_polygon);
+	ClassDB::bind_method(D_METHOD("get_polygon"), &PointLight2D::get_polygon);
+
 	ClassDB::bind_method(D_METHOD("set_length", "length"), &PointLight2D::set_length);
 	ClassDB::bind_method(D_METHOD("get_length"), &PointLight2D::get_length);
 
@@ -847,7 +876,7 @@ void PointLight2D::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_shape_texture"), &PointLight2D::get_shape_texture);
 
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "shape", PROPERTY_HINT_ENUM, "Texture,Radial,Spot,Rect,Line"), "set_shape", "get_shape");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shape", PROPERTY_HINT_ENUM, "Texture,Radial,Spot,Rect,Line,Polygon"), "set_shape", "get_shape");
 	// Only allow texture types that display correctly.
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D,-AnimatedTexture,-AtlasTexture,-CameraTexture,-CanvasTexture,-MeshTexture,-Texture2DRD,-ViewportTexture"), "set_texture", "get_texture");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radius", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_radius", "get_radius");
@@ -857,6 +886,7 @@ void PointLight2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "size", PROPERTY_HINT_NONE, "suffix:px"), "set_size", "get_size");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "corner_radius", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_corner_radius", "get_corner_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "falloff_distance", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_falloff_distance", "get_falloff_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_VECTOR2_ARRAY, "polygon"), "set_polygon", "get_polygon");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "length", PROPERTY_HINT_RANGE, "0,8192,0.1,or_greater,suffix:px"), "set_length", "get_length");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "width", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_width", "get_width");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "falloff", PROPERTY_HINT_RESOURCE_TYPE, "Curve"), "set_falloff", "get_falloff");
@@ -876,6 +906,7 @@ void PointLight2D::_bind_methods() {
 	BIND_ENUM_CONSTANT(SHAPE_SPOT);
 	BIND_ENUM_CONSTANT(SHAPE_RECT);
 	BIND_ENUM_CONSTANT(SHAPE_LINE);
+	BIND_ENUM_CONSTANT(SHAPE_POLYGON);
 
 	BIND_ENUM_CONSTANT(TEXTURE_SIZE_LOW);
 	BIND_ENUM_CONSTANT(TEXTURE_SIZE_MEDIUM);

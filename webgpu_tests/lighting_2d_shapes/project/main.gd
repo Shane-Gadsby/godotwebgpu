@@ -3,10 +3,13 @@ extends Node2D
 # light's brightness there (the item is white, the canvas modulate black, the light white at energy 1, Add blend), and compares it
 # with a formula written here from the property values alone. Prints "[SHAPES] <check> PASS|FAIL <detail>" and quits with the
 # number of failures. Arguments after "--": shots=<dir> saves a screenshot per case; looks=<dir> saves the looks (shadows and normal maps).
+# On the web (WebGPU) it hands the screenshots to the page instead (window.__shapes[name] = base64 PNG, window.__shapes_done = true,
+# window.__shapes_failures), and webgpu_tests/lighting_2d_shapes/run_web.sh compares them with a native run's.
 
 var failures := 0
 var shots_dir := ""
 var looks_dir := ""
+var is_web := OS.has_feature("web")
 var stage: Node2D
 const SIZE := Vector2i(800, 600)
 const TOL := 6.0 / 255.0   # Bilinear sampling of an 8 bit texture, away from edges.
@@ -18,10 +21,15 @@ func _ready() -> void:
 			shots_dir = arg.substr(6)
 		elif arg.begins_with("looks="):
 			looks_dir = arg.substr(6)
+	if is_web:
+		JavaScriptBridge.eval("window.__shapes = {}; window.__shapes_done = false;")
 	var adapter := RenderingServer.get_video_adapter_name()
 	print("[SHAPES] adapter %s, %s" % [adapter, RenderingServer.get_current_rendering_method()])
 	await _run()
 	print("[SHAPES] failures %d" % failures)
+	if is_web:
+		JavaScriptBridge.eval("window.__shapes_failures = %d; window.__shapes_done = true;" % failures)
+		return
 	get_tree().quit(failures)
 
 
@@ -65,8 +73,11 @@ func _light(shape: int, at: Vector2, props := {}) -> PointLight2D:
 
 func _grab(shot_name := "") -> Image:
 	await _frames()
-	var image := get_viewport().get_texture().get_image()
-	if shots_dir != "" and shot_name != "":
+	# The awaitable read: a synchronous one has no data yet on the web.
+	var image: Image = await get_viewport().get_texture().get_image_awaitable()
+	if is_web and shot_name != "":
+		JavaScriptBridge.eval("window.__shapes['%s'] = '%s';" % [shot_name, Marshalls.raw_to_base64(image.save_png_to_buffer())])
+	elif shots_dir != "" and shot_name != "":
 		image.save_png(shots_dir.path_join(shot_name + ".png"))
 	return image
 
@@ -120,6 +131,9 @@ func _run() -> void:
 	await _case_rect_soft()
 	await _case_line()
 	await _case_offset_and_sizes()
+	await _case_polygon()
+	await _case_polygon_hard()
+	await _case_polygon_edit()
 	await _case_shadow()
 	await _case_shared()
 	await _case_legacy_texture()
@@ -250,6 +264,96 @@ func _case_offset_and_sizes() -> void:
 			worst = maxf(worst, maxf(absf(a - _level(levels[1], x, y)), absf(a - _level(levels[2], x, y))))
 	# The falloff has a point at its centre, which 4.7 pixel texels (Low, at this radius) round off by a few steps.
 	_check("texture sizes agree for a smooth falloff", worst <= 8.0 / 255.0, "worst %.1f/255" % [worst * 255])
+
+
+# Distance from p to the axis aligned rectangle with corners lo and hi: zero inside it.
+func _rect_distance(p: Vector2, lo: Vector2, hi: Vector2) -> float:
+	var d := (lo - p).max(p - hi).max(Vector2.ZERO)
+	return d.length()
+
+
+# A concave L, as the union of two rectangles so the formula never reads the outline: the distance to a union is the least of the
+# distances to its parts. Every pixel is compared, except the texel wide antialiased band along the outline.
+func _case_polygon() -> void:
+	await _stage()
+	var light := _light(PointLight2D.SHAPE_POLYGON, Vector2(400, 300), {
+		"polygon": PackedVector2Array([Vector2(-80, -60), Vector2(0, -60), Vector2(0, 0), Vector2(80, 0), Vector2(80, 60), Vector2(-80, 60)]),
+		"falloff_distance": 20,
+		"falloff": _curve([Vector2(0, 1), Vector2(1, 0)]),
+	})
+	var image := await _grab("polygon")
+	var worst := 0.0
+	var at := Vector2i()
+	var skipped := 0
+	for y in range(220, 380):
+		for x in range(300, 500):
+			var p := Vector2(x + 0.5, y + 0.5) - Vector2(400, 300)
+			var dist := minf(_rect_distance(p, Vector2(-80, -60), Vector2(0, 0)), _rect_distance(p, Vector2(-80, 0), Vector2(80, 60)))
+			if dist > 0.0 and dist < 1.5:
+				skipped += 1
+				continue
+			var expected := 1.0 if dist <= 0.0 else maxf(0.0, 1.0 - dist / 20.0)
+			var d := absf(_level(image, x, y) - expected)
+			if d > worst:
+				worst = d
+				at = Vector2i(x, y)
+	_check("polygon (concave, with a fade) against the formula", worst <= TOL, "worst %.1f/255 at %s, %d edge pixels skipped" % [worst * 255, at, skipped])
+	var box := _bounds(image, 1.0 / 255.0)
+	_check("polygon footprint is the outline plus the fade", absi(box.size.x - 200) <= 3 and absi(box.size.y - 160) <= 3 and absi(box.get_center().x - 400) <= 2 and absi(box.get_center().y - 300) <= 2, str(box))
+	_check("the notch of the L stays dark", _level(image, 400 - 20, 300 - 50) > 0.98 and _level(image, 400 + 60, 300 - 50) == 0.0)
+	# The outline turns with the node.
+	light.rotation = PI / 2
+	image = await _grab("polygon_rotated")
+	box = _bounds(image, 1.0 / 255.0)
+	_check("a rotated polygon light turns with its node", absi(box.size.x - 160) <= 3 and absi(box.size.y - 200) <= 3, str(box))
+	# The offset moves it, the node (and so a shadow's start) stays.
+	light.rotation = 0
+	light.offset = Vector2(100, 0)
+	image = await _grab("polygon_offset")
+	box = _bounds(image, 1.0 / 255.0)
+	_check("offset moves a polygon light", absi(box.get_center().x - 500) <= 2 and absi(box.get_center().y - 300) <= 2, str(box))
+
+
+# A triangle with no fade: its corners, and nothing past them.
+func _case_polygon_hard() -> void:
+	await _stage()
+	_light(PointLight2D.SHAPE_POLYGON, Vector2(400, 300), { "polygon": PackedVector2Array([Vector2(-100, 60), Vector2(100, 60), Vector2(0, -80)]), "falloff_distance": 0 })
+	var image := await _grab("polygon_hard")
+	_check("a hard triangle is full inside and dark outside", _level(image, 400, 330) > 0.98 and _level(image, 400, 230) > 0.98 and _level(image, 330, 270) == 0.0 and _level(image, 400, 365) == 0.0 and _level(image, 290, 340) == 0.0)
+	var box := _bounds(image, 0.5)
+	_check("a hard triangle's extents", absi(box.size.x - 200) <= 2 and absi(box.size.y - 140) <= 2 and absi(box.position.y - 220) <= 1, str(box))
+	# The area, by counting: half of base times height, 14,000 pixels.
+	var sum := 0.0
+	for y in SIZE.y:
+		for x in SIZE.x:
+			sum += _level(image, x, y)
+	_check("a hard triangle's area", absf(sum - 14000.0) < 140.0, "%.0f pixels" % sum)
+
+
+# Editing the points at run time remakes the light, as the gizmo does, and equal polygons share one texture wherever they are.
+func _case_polygon_edit() -> void:
+	await _stage()
+	var triangle := PackedVector2Array([Vector2(-60, 40), Vector2(60, 40), Vector2(0, -60)])
+	var a := _light(PointLight2D.SHAPE_POLYGON, Vector2(300, 300), { "polygon": triangle, "falloff_distance": 0 })
+	var b := _light(PointLight2D.SHAPE_POLYGON, Vector2(520, 340), { "polygon": triangle, "falloff_distance": 0 })
+	await _frames()
+	_check("two lights with the same polygon share a texture, wherever they are", a.get_shape_texture() == b.get_shape_texture() and a.get_shape_texture() != null)
+	var image := await _grab("polygon_two")
+	_check("both are drawn where their nodes are", _level(image, 300, 320) > 0.98 and _level(image, 520, 360) > 0.98 and _level(image, 410, 320) == 0.0)
+	# Dragging the top point to the right, which is what the editor handle does.
+	triangle[2] = Vector2(50, -60)
+	a.polygon = triangle
+	image = await _grab("polygon_edited")
+	_check("moving a point changes the light", _level(image, 300 + 40, 300 - 40) > 0.98 and _level(image, 300 - 40, 300 - 40) == 0.0, "%.2f %.2f" % [_level(image, 340, 260), _level(image, 260, 260)])
+	_check("the edited light has its own texture", a.get_shape_texture() != b.get_shape_texture())
+	# Fewer than three points light nothing.
+	a.polygon = PackedVector2Array([Vector2(0, 0), Vector2(50, 50)])
+	image = await _grab("polygon_empty")
+	var sum := 0.0
+	for y in range(200, 400):
+		for x in range(200, 400):
+			sum += _level(image, x, y)
+	_check("a polygon of two points lights nothing", sum == 0.0, "%.1f" % sum)
 
 
 func _case_shadow() -> void:
@@ -393,4 +497,4 @@ func _looks() -> void:
 		light.energy = 2.0
 		light.height = 60
 		await _frames(6)
-		get_viewport().get_texture().get_image().save_png(looks_dir.path_join("look_%s.png" % entry[0]))
+		(await get_viewport().get_texture().get_image_awaitable()).save_png(looks_dir.path_join("look_%s.png" % entry[0]))

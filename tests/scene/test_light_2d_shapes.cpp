@@ -246,6 +246,142 @@ TEST_CASE("[Light2D] A line light's length and width") {
 	CHECK(worst <= 1.5 / 255.0);
 }
 
+// Distance from p to the axis aligned rectangle [min, max]: zero inside it.
+static real_t rect_distance(const Vector2 &p_point, const Vector2 &p_min, const Vector2 &p_max) {
+	const Vector2 d = (p_min - p_point).max(p_point - p_max).max(Vector2());
+	return d.length();
+}
+
+TEST_CASE("[Light2D] A polygon light is bright inside, fades by the falloff distance outside, and may be concave") {
+	// An L: the union of two rectangles, so the formula below does not use the outline at all. The distance to a union is the
+	// least of the distances to its parts (zero inside either).
+	Params params;
+	params.kind = Light2DShapeTexture::KIND_POLYGON;
+	params.polygon = { Vector2(-80, -60), Vector2(0, -60), Vector2(0, 0), Vector2(80, 0), Vector2(80, 60), Vector2(-80, 60) };
+	params.falloff_distance = 20;
+	const Layout layout = Light2DShapeTexture::compute_layout(params);
+	const Light2DShapeTexture::Spec &spec = layout.spec;
+	const Ref<Image> image = Light2DShapeTexture::generate_image(spec);
+	// The texture covers the outline and the fade: 160 + 40 by 120 + 40 pixels, centred on the box, not on the light.
+	CHECK(spec.width * layout.scale >= 200);
+	CHECK(spec.width * layout.scale < 216);
+	CHECK(layout.shift.length() < 2 * layout.scale); // The texture starts at the outline's box less the fade, so its centre is about the box's.
+
+	real_t worst = 0;
+	int bright = 0, fading = 0, dark = 0;
+	for (int y = 0; y < spec.height; y++) {
+		for (int x = 0; x < spec.width; x++) {
+			const Vector2 p = layout.shift + (Vector2(x + 0.5, y + 0.5) - Vector2(spec.width, spec.height) / 2) * layout.scale;
+			const real_t dist = MIN(rect_distance(p, Vector2(-80, -60), Vector2(0, 0)), rect_distance(p, Vector2(-80, 0), Vector2(80, 60)));
+			if (dist > 0 && dist < 1.5) { // The antialiased edge.
+				continue;
+			}
+			const real_t expected = dist <= 0 ? 1 : (dist >= 20 ? 0 : (1 - dist / 20) * (1 - dist / 20));
+			worst = MAX(worst, Math::abs(texel(image, x, y) - expected));
+			bright += expected == 1;
+			fading += expected > 0 && expected < 1;
+			dark += expected == 0;
+		}
+	}
+	CHECK(worst <= 2.0 / 255.0);
+	CHECK(bright > 1000);
+	CHECK(fading > 1000);
+	CHECK(dark > 100); // The notch of the L, past the fade.
+	MESSAGE("polygon L: largest difference to the formula ", worst * 255, " steps of 255");
+}
+
+TEST_CASE("[Light2D] A polygon light's edge is one texel wide with no fade, and a crossing outline has holes") {
+	Params params;
+	params.kind = Light2DShapeTexture::KIND_POLYGON;
+	params.falloff_distance = 0;
+	// A pentagram drawn in one stroke: the middle pentagon is covered twice, so the even-odd rule leaves it unlit.
+	for (int i = 0; i < 5; i++) {
+		const real_t angle = -Math::PI / 2 + i * 4 * Math::PI / 5;
+		params.polygon.push_back(Vector2(Math::cos(angle), Math::sin(angle)) * 100);
+	}
+	const Layout layout = Light2DShapeTexture::compute_layout(params);
+	const Light2DShapeTexture::Spec &spec = layout.spec;
+	const Ref<Image> image = Light2DShapeTexture::generate_image(spec);
+	const auto at = [&](const Vector2 &p_pixel) {
+		const Vector2 t = Vector2(spec.width, spec.height) / 2 + (p_pixel - layout.shift) / layout.scale;
+		if (t.x < 0 || t.y < 0 || t.x >= spec.width || t.y >= spec.height) {
+			return (real_t)0; // Past the texture is dark.
+		}
+		return texel(image, (int)t.x, (int)t.y);
+	};
+	CHECK(at(Vector2(0, 0)) == 0.0); // The hole.
+	CHECK(at(Vector2(0, -80)) == 1.0); // The top point.
+	CHECK(at(Vector2(0, 78)) == 0.0); // Outside, between the two lower points.
+	CHECK(at(Vector2(-100, 0)) == 0.0); // Outside, below the left arm's tip.
+	int partial = 0;
+	for (int y = 0; y < spec.height; y++) {
+		for (int x = 0; x < spec.width; x++) {
+			const real_t v = texel(image, x, y);
+			partial += v > 0.02 && v < 0.98;
+		}
+	}
+	CHECK(partial > 0); // Antialiased.
+	CHECK(partial < 8 * spec.width); // Only along the outline, a texel or two wide.
+}
+
+TEST_CASE("[Light2D] A polygon light with fewer than three points lights nothing, and a moved copy shares its texture") {
+	Params params;
+	params.kind = Light2DShapeTexture::KIND_POLYGON;
+	params.polygon = { Vector2(10, 10), Vector2(50, 40) };
+	Layout layout = Light2DShapeTexture::compute_layout(params);
+	CHECK(layout.spec.width == 1);
+	CHECK(layout.spec.height == 1);
+	CHECK(texel(Light2DShapeTexture::generate_image(layout.spec), 0, 0) == 0.0);
+	params.polygon.clear();
+	CHECK(Light2DShapeTexture::compute_layout(params).spec == layout.spec);
+
+	params.polygon = { Vector2(0, 0), Vector2(90, 10), Vector2(40, 70) };
+	const Layout first = Light2DShapeTexture::compute_layout(params);
+	for (Vector2 &p : params.polygon) {
+		p += Vector2(333.3, -1234.7);
+	}
+	const Layout moved = Light2DShapeTexture::compute_layout(params);
+	CHECK(first.spec == moved.spec); // The outline is stored from the texture's corner, so a moved polygon is the same texture.
+	CHECK(moved.shift.is_equal_approx(first.shift + Vector2(333.3, -1234.7)));
+	CHECK(first.scale == moved.scale);
+	params.polygon.write[1].x += 1;
+	CHECK(!(Light2DShapeTexture::compute_layout(params).spec == moved.spec));
+	params.polygon.write[1].x -= 1;
+	params.falloff_distance += 4;
+	CHECK(!(Light2DShapeTexture::compute_layout(params).spec == moved.spec));
+}
+
+TEST_CASE("[SceneTree][Light2D] A polygon light shares textures, follows its points and warns with too few") {
+	const int cached_before = Light2DShapeTexture::get_cached_texture_count();
+	PointLight2D *a = memnew(PointLight2D);
+	PointLight2D *b = memnew(PointLight2D);
+	for (PointLight2D *light : { a, b }) {
+		light->set_shape(PointLight2D::SHAPE_POLYGON);
+		SceneTree::get_singleton()->get_root()->add_child(light);
+	}
+	b->set_position(Vector2(500, 500));
+	CHECK(a->get_polygon().size() == 6); // The default is a hexagon.
+	CHECK(a->get_shape_texture().is_valid());
+	CHECK(a->get_shape_texture() == b->get_shape_texture());
+	CHECK(Light2DShapeTexture::get_cached_texture_count() == cached_before + 1);
+	CHECK(a->get_configuration_warnings().is_empty());
+	// 128 across, 112 high, and the default fade of 32 on every side.
+	CHECK(a->get_light_rect().size.x == doctest::Approx(128 + 64).epsilon(0.05));
+	CHECK(a->get_light_rect().get_center().is_equal_approx(Vector2()));
+
+	a->set_polygon({ Vector2(0, 0), Vector2(100, 0), Vector2(0, 100) });
+	CHECK(a->get_shape_texture() != b->get_shape_texture());
+	CHECK(a->get_light_rect().get_center().x == doctest::Approx(50).epsilon(0.05));
+	a->set_texture_offset(Vector2(10, 0));
+	CHECK(a->get_light_rect().get_center().x == doctest::Approx(60).epsilon(0.05));
+	a->set_polygon({ Vector2(0, 0), Vector2(100, 0) });
+	CHECK(a->get_configuration_warnings().size() == 1);
+	CHECK(a->get_shape_texture().is_valid()); // One clear texel.
+	memdelete(a);
+	memdelete(b);
+	CHECK(Light2DShapeTexture::get_cached_texture_count() == cached_before);
+}
+
 TEST_CASE("[Light2D] A thin line still has texels across it") {
 	Params params;
 	params.kind = Light2DShapeTexture::KIND_LINE;
@@ -406,6 +542,7 @@ TEST_CASE("[Light2D][Benchmark] Generation time and memory per shape and size") 
 		{ "spot", Light2DShapeTexture::KIND_SPOT },
 		{ "rect", Light2DShapeTexture::KIND_RECT },
 		{ "line", Light2DShapeTexture::KIND_LINE },
+		{ "polygon (12 points)", Light2DShapeTexture::KIND_POLYGON },
 	};
 	for (const Row &row : rows) {
 		for (int cap : { 128, 256, 512 }) {
@@ -415,6 +552,9 @@ TEST_CASE("[Light2D][Benchmark] Generation time and memory per shape and size") 
 			params.size = Size2(1000, 600);
 			params.length = 1000;
 			params.width = 200;
+			for (int i = 0; i < 12; i++) {
+				params.polygon.push_back(Vector2(Math::cos(i * Math::TAU / 12), Math::sin(i * Math::TAU / 12)) * (i % 2 ? 300 : 500));
+			}
 			params.falloff = make_curve({ Vector2(0, 1), Vector2(1, 0) });
 			params.max_texels = cap;
 			const Layout layout = Light2DShapeTexture::compute_layout(params);
