@@ -839,7 +839,7 @@ the hit rect across the whole bar), `thin` and `start_disabled`/`end_disabled`; 
 the mouse. Snapping uses `snap_flow(frame, rtl)` for the container's axes and start side, converting candidates with `scroll_min`.
 `Box::hit_ink` (set in `compute_overflow`) and `LayoutTree::refresh_hit_special` let `hit_box` skip children whose ink cannot hold the
 pointer (not under transform, fixed, sticky, perspective, preserve-3d or anchors); `layout_stamp` and
-`StyleEngine::get_computed_stamp()` invalidate it, and `hit_pruning` can be switched off for the exactness test (7.46 ms to 0.04 ms on
+`StyleEngine::get_hit_stamp()` invalidate it (the hit stamp moves when an element gains or loses a transform, `backface-visibility: hidden`, `position: fixed` or `sticky`, not with every frame of an animation: `ComputedStyle::hit_special()` is what it watches, task 705), and `hit_pruning` can be switched off for the exactness test (7.46 ms to 0.04 ms on
 5,000 rows). `Box::rel_shift` records the relative offset, so end padding (now scrollable overflow, as Chrome) counts a box where the
 flow put it. Pointer motion and press use `_update_if_pending()`. The `animation` shorthand takes no timeline and resets
 `animation-timeline`/`animation-range`. Pixel harness: `<meta name="pixel-actions">` (scroll, move, down, up, wait), `sb_*` fixtures
