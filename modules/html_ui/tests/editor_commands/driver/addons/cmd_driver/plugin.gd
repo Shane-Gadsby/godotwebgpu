@@ -41,12 +41,9 @@ func find_tabs() -> TabContainer:
 			return c
 	return null
 
+# The element tree is in a dock beside Scene (task 730), not inside the UI screen.
 func find_dom_tree() -> Tree:
-	for c in ui().find_children("*", "Tree", true, false):
-		var p := c.get_parent()
-		if p and p.get_child_count() > 1 and p.get_child(0) is Label and (p.get_child(0) as Label).text == "DOM":
-			return c
-	return null
+	return ui().get_dom_tree()
 
 func code_edit() -> CodeEdit:
 	for c in ui().find_children("*", "CodeEdit", true, false):
@@ -208,6 +205,8 @@ func run_menu_checks(u: Control) -> void:
 		check("an element is picked in the tree for the menu", false)
 		return
 	# The element tree's menu: right click on a row.
+	tree.scroll_to_item(item)
+	await frames(3)
 	var rect: Rect2 = tree.get_item_area_rect(item, 0)
 	var at: Vector2 = tree.get_global_position() + rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.5)
 	await click(at, MOUSE_BUTTON_RIGHT)
@@ -258,13 +257,122 @@ func run_menu_checks(u: Control) -> void:
 		menu.hide()
 		await frames(3)
 
+# Where the element tree is: a dock beside Scene (task 730), reached by every way the user has to select, kept across leaving the screen.
+func run_dock_checks(u: Control) -> void:
+	var dock: Control = u.get_elements_dock()
+	var tree: Tree = u.get_dom_tree()
+	check("the element tree has a dock of its own", dock != null and tree != null)
+	if dock == null or tree == null:
+		return
+	check("the tree is in the dock and not on the UI screen", dock.is_ancestor_of(tree) and not u.is_ancestor_of(tree))
+	# Beside Scene: the same tab container as the Scene dock, and its tab is the one showing when the UI screen is open.
+	var scene_tabs: TabContainer = dock.get_parent() as TabContainer
+	var titles: Array = []
+	if scene_tabs:
+		for i in scene_tabs.get_tab_count():
+			titles.append(scene_tabs.get_tab_title(i))
+	check("the dock is a tab beside Scene", scene_tabs != null and "Scene" in titles and "HTML" in titles, str(titles))
+	await frames(6)
+	check("the dock is on screen with the UI screen open", dock.is_visible_in_tree() and tree.is_visible_in_tree() and u.get_preview_state()["dom_shown"])
+	await shot("dock_beside_scene")
+	# The page keeps its room: at this window width the preview is beside the source with the Styles pane (no 2560 px needed).
+	var st: Dictionary = u.get_preview_state()
+	check("the preview has room beside the dock at %d px: source beside the preview, Styles pane beside both" % get_window().size.x, st["source_beside"] and st["panels_beside"], "%s" % st["preview_rect"])
+	check("the preview is at least 480 px wide", st["preview_rect"].size.x >= 480, "%s" % st["preview_rect"])
+	check("the screen fits the window (nothing is wider than it)", u.get_global_rect().end.x <= get_window().size.x + 1, "%s" % u.get_global_rect())
+
+	# Dock to designer.
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button"):
+			item = it
+			break
+	check("the tree lists the page's elements", item != null)
+	if item == null:
+		return
+	item.select(0)
+	await frames(6)
+	var chosen: String = u.get_preview_state()["selected_tag"]
+	check("choosing an element in the dock selects it in the designer", chosen == "button", chosen)
+	await shot("dock_select_from_tree")
+	# Designer to dock: Select Parent from the designer's side, and a click on the page (the right click that opens the page menu selects
+	# the element under the pointer).
+	check("Select Parent runs", u.run_command("html_ui/select_parent"))
+	await frames(6)
+	var parent_tag: String = u.get_preview_state()["selected_tag"]
+	check("a selection made in the designer moves the dock's", tree.get_selected() != null and tree.get_selected().get_text(0).begins_with(parent_tag) and parent_tag != "button", "designer %s, dock %s" % [parent_tag, tree.get_selected().get_text(0) if tree.get_selected() else "none"])
+	var view_rect: Rect2 = u.get_preview_state()["preview_rect"]
+	await click(view_rect.position + view_rect.size * 0.5, MOUSE_BUTTON_RIGHT)
+	await frames(6)
+	var after: TreeItem = tree.get_selected()
+	var page_selected: String = u.get_preview_state()["selected_tag"]
+	check("clicking the page selects that element in the dock too", after != null and after.get_text(0).begins_with(page_selected), "dock %s, designer %s" % [after.get_text(0) if after else "none", page_selected])
+	await shot("dock_select_from_page")
+	var page_menu: PopupMenu = u.get_context_menu()
+	if page_menu:
+		page_menu.hide()
+	await frames(3)
+
+	# The filter.
+	var filter: LineEdit = u.get_dom_filter()
+	filter.text = "button"
+	filter.text_changed.emit("button")
+	await frames(4)
+	var shown := 0
+	var hidden := 0
+	for it in items():
+		if it.is_visible():
+			shown += 1
+		else:
+			hidden += 1
+	check("the filter hides what does not match", shown > 0 and hidden > 0, "%d shown, %d hidden" % [shown, hidden])
+	await shot("dock_filter")
+	filter.text = ""
+	filter.text_changed.emit("")
+	await frames(3)
+
+	# Closed and opened again: the dock keeps the selection, the filter and its place.
+	var slot_before: int = dock.get_current_slot() if dock.has_method("get_current_slot") else -1
+	var picked_text: String = tree.get_selected().get_text(0) if tree.get_selected() else ""
+	dock.close()
+	await frames(4)
+	check("a closed dock is gone from the tab", not dock.is_visible_in_tree())
+	dock.make_visible() # Opens it (as the Editor menu's Docks entry does) and brings its tab up.
+	await frames(6)
+	check("opened again it is back beside Scene", dock.get_parent() == scene_tabs, "parent %s" % dock.get_parent())
+	check("opened again it keeps the selection", tree.get_selected() != null and tree.get_selected().get_text(0) == picked_text, picked_text)
+	# Leaving the UI screen and coming back.
+	EditorInterface.set_main_screen_editor("2D")
+	await frames(10)
+	check("the dock is still there on another screen", dock.is_visible_in_tree() and tree.get_selected() != null)
+	await shot("dock_on_2d_screen")
+	if tree.get_selected() != null:
+		var other: TreeItem = tree.get_selected().get_next_in_tree()
+		if other:
+			other.select(0)
+			await frames(8)
+			check("choosing an element in the dock from another screen shows the UI screen", u.is_visible_in_tree())
+	EditorInterface.set_main_screen_editor("UI")
+	await frames(10)
+	check("back on the UI screen the selection is still the dock's", tree.get_selected() != null and u.get_preview_state()["selected_node"] == tree.get_selected().get_metadata(0))
+
+	# Add Element Inside Selection...: one command that asks, in a menu with the twelve elements.
+	u.run_command("html_ui/add_element")
+	await frames(6)
+	var menu: PopupMenu = u.get_context_menu()
+	check("Add Element Inside Selection... asks which element in a menu", menu != null and menu.visible and menu.item_count == 12, "%d items" % (menu.item_count if menu else -1))
+	await shot("add_element_menu")
+	if menu:
+		menu.hide()
+	await frames(3)
+
 func run_palette_and_settings() -> void:
 	var pal = EditorInterface.get_command_palette()
 	pal.popup_centered_clamped(Vector2i(640, 520))
 	await frames(4)
 	for c in pal.find_children("*", "LineEdit", true, false):
-		c.text = "html_ui"
-		c.text_changed.emit("html_ui")
+		c.text = "html ui"
+		c.text_changed.emit("html ui")
 		break
 	await frames(6)
 	var tree: Tree = null
@@ -329,6 +437,18 @@ func run_palette_and_settings() -> void:
 		shortcuts_tree.scroll_to_item(c, true)
 		await frames(3)
 	check("Editor Settings > Shortcuts lists the section as HTML UI", section == "HTML UI", section)
+	# The twelve "Add <tag> Inside Selection" rows are not in the list: one command, "Add Element Inside Selection...", asks which.
+	var add_rows: Array = []
+	if shortcuts_tree:
+		var sec: TreeItem = shortcuts_tree.get_root().get_first_child()
+		while sec and sec.get_text(0) != "HTML UI":
+			sec = sec.get_next()
+		var row: TreeItem = sec.get_first_child() if sec else null
+		while row:
+			if row.get_text(0).begins_with("Add "):
+				add_rows.append(row.get_text(0))
+			row = row.get_next()
+	check("Shortcuts has one Add Element command, not one for each element", add_rows == ["Add Element Inside Selection...", "Add Class..."] or add_rows == ["Add Class...", "Add Element Inside Selection..."], str(add_rows))
 	await shot("shortcuts")
 
 func _run() -> void:
@@ -340,6 +460,7 @@ func _run() -> void:
 	var u: Control = ui()
 	run_list_checks(u)
 	await run_key_checks(u)
+	await run_dock_checks(u)
 	await run_menu_checks(u)
 	await run_palette_and_settings()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])

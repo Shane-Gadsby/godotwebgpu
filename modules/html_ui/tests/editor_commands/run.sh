@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The UI screen's command list in a windowed editor on a hidden display (Xvfb), driven by driver/addons/cmd_driver, on a scratch copy of
 # examples/jam_ui with its own editor settings: every action has a shortcut and a palette entry, no default key clashes with Godot's own,
-# some shortcuts press through, the right-click menus open and run a command, and the palette and Editor Settings list the commands.
+# some shortcuts press through, the right-click menus open and run a command, and the palette and Editor Settings list the commands. Also
+# (task 730) the element tree dock: it is a tab beside Scene, choosing in it and in the page moves the other, the filter, closing and opening
+# it, the screen left and come back to, and the Add Element menu. The window is 1920x1080: with the tree in a dock the page needs no 2560 px.
 # Prints "[CMD-TEST] PASS|FAIL ..." per check and exits with the number that failed.
 #
 #   run.sh [editor binary]        SHOTS=<dir> saves screenshots (menus, palette, shortcuts list); KEEP=1 keeps the scratch copy and log.
@@ -24,8 +26,8 @@ mkdir -p "$WORK/xdg"/{config,data,cache}
 export XDG_CONFIG_HOME="$WORK/xdg/config" XDG_DATA_HOME="$WORK/xdg/data" XDG_CACHE_HOME="$WORK/xdg/cache"
 "$EDITOR" --headless --path "$P" --import >/dev/null 2>&1 || true
 CMD_TEST=1 CMD_PAGE="${CMD_PAGE:-res://screens/options.html}" CMD_SHOTS="${SHOTS:-}" \
-	timeout "${TIMEOUT:-300}" xvfb-run -a -s "-screen 0 2560x1440x24" \
-	"$EDITOR" --editor --single-window --path "$P" --resolution 2560x1440 --position 0,0 --rendering-driver opengl3 > "$WORK/editor.log" 2>&1
+	timeout "${TIMEOUT:-300}" xvfb-run -a -s "-screen 0 1920x1080x24" \
+	"$EDITOR" --editor --single-window --path "$P" --resolution 1920x1080 --position 0,0 --rendering-driver opengl3 > "$WORK/editor.log" 2>&1
 grep -E "\[CMD-TEST\]|SCRIPT ERROR|Parse Error" "$WORK/editor.log"
 if ! grep -q "SUMMARY" "$WORK/editor.log"; then
 	echo "FAIL the driver never finished (KEEP=1 keeps $WORK/editor.log)"

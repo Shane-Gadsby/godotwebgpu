@@ -63,6 +63,7 @@ struct EditorCommand {
 	enum Menu {
 		PAGE_MENU = 1,
 		TREE_MENU = 2,
+		ADD_MENU = 4, // The one list "Add Element Inside Selection..." asks the tag from (flat, not under a submenu).
 	};
 	typedef void (*Run)(HtmlUIEditor *p_editor, int p_arg);
 	// The reason the command cannot run now (a sentence that says what to do), or an empty string.
@@ -81,6 +82,9 @@ struct EditorCommand {
 	int contexts = SCREEN;
 	int menus = 0;
 	int arg = 0; // Handed to run and unavailable: which tab, device, element or direction.
+	// Only in a menu: no shortcut in Editor Settings and no command palette entry, so twelve near-identical rows ("Add div Inside
+	// Selection", ...) do not fill those lists. One command that asks (add_element) is their way in.
+	bool menu_only = false;
 	Run run = nullptr;
 	Unavailable unavailable = nullptr;
 };

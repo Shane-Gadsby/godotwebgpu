@@ -68,6 +68,11 @@ float EditorCommandPalette::_score_path(const String &p_search, const String &p_
 	return score * 0.69f;
 }
 
+// The key of a command as it is searched besides the key itself: its words, so "html ui" finds "html_ui/delete_element".
+static String _get_searchable_key(const String &p_key_name) {
+	return p_key_name.replace_char('_', ' ').replace_char('/', ' ');
+}
+
 void EditorCommandPalette::_update_command_search(const String &search_text) {
 	ERR_FAIL_COND(commands.is_empty());
 
@@ -83,12 +88,17 @@ void EditorCommandPalette::_update_command_search(const String &search_text) {
 		r.shortcut_text = E.value.shortcut_text;
 		r.last_used = E.value.last_used;
 
-		bool is_subsequence_of_key_name = search_text.is_subsequence_ofn(r.key_name);
+		// A space in the search matches the "_" and "/" of a key ("html ui" finds "html_ui/...").
+		const String spaced_key_name = _get_searchable_key(r.key_name);
+		bool is_subsequence_of_key_name = search_text.is_subsequence_ofn(r.key_name) || search_text.is_subsequence_ofn(spaced_key_name);
 		bool is_subsequence_of_display_name = search_text.is_subsequence_ofn(r.display_name);
 
 		if (is_subsequence_of_key_name || is_subsequence_of_display_name) {
 			if (!search_text.is_empty()) {
-				float key_name_score = is_subsequence_of_key_name ? _score_path(search_text, r.key_name.to_lower()) : .0f;
+				float key_name_score = .0f;
+				if (is_subsequence_of_key_name) {
+					key_name_score = search_text.is_subsequence_ofn(r.key_name) ? _score_path(search_text, r.key_name.to_lower()) : _score_path(search_text, spaced_key_name.to_lower());
+				}
 				float display_name_score = is_subsequence_of_display_name ? _score_path(search_text, r.display_name.to_lower()) : .0f;
 
 				r.score = MAX(key_name_score, display_name_score);

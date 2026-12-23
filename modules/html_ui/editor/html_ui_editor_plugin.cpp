@@ -41,6 +41,7 @@
 #include "html_ui_changes_pane.h"
 #include "html_ui_computed_pane.h"
 #include "html_ui_designer.h"
+#include "html_ui_elements_dock.h"
 #include "html_ui_layout_pane.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
@@ -62,7 +63,9 @@
 #include "core/object/script_language.h"
 #include "core/os/os.h"
 #include "core/string/translation_server.h"
+#include "core/templates/hash_set.h"
 #include "editor/docks/editor_dock_manager.h"
+#include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
@@ -733,6 +736,9 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("run_command", "id"), &HtmlUIEditor::run_command);
 	ClassDB::bind_method(D_METHOD("get_command_unavailable", "id"), &HtmlUIEditor::get_command_unavailable);
 	ClassDB::bind_method(D_METHOD("get_context_menu"), &HtmlUIEditor::get_context_menu);
+	ClassDB::bind_method(D_METHOD("get_elements_dock"), &HtmlUIEditor::get_elements_dock);
+	ClassDB::bind_method(D_METHOD("get_dom_tree"), &HtmlUIEditor::get_dom_tree);
+	ClassDB::bind_method(D_METHOD("get_dom_filter"), &HtmlUIEditor::get_dom_filter);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
 	ClassDB::bind_method(D_METHOD("test_layout_toggle", "node", "on"), &HtmlUIEditor::test_layout_toggle);
 	ClassDB::bind_method(D_METHOD("test_refresh_layout"), &HtmlUIEditor::test_refresh_layout);
@@ -744,6 +750,7 @@ HtmlUIEditor::HtmlUIEditor() {
 	set_available_layouts(EditorDock::DOCK_LAYOUT_MAIN_SCREEN | EditorDock::DOCK_LAYOUT_FLOATING);
 	set_default_slot(EditorDock::DOCK_SLOT_MAIN_SCREEN);
 	cdp = memnew(HtmlUICdp(this));
+	elements_dock = memnew(HtmlUIElementsDock);
 	_build_ui();
 	set_process_shortcut_input(true);
 	if (!active_editor) {
@@ -855,18 +862,36 @@ void HtmlUIEditor::_build_ui() {
 	main_split->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_update_layout));
 	root->add_child(main_split);
 
-	// Left: DOM tree and palette.
+	// The element tree and the Elements list are not on this screen: they are in the HTML dock beside Scene (html_ui_elements_dock.h), so the
+	// page gets the whole width. Built here because the tree is the screen's: its selection, drops and menus.
 	VSplitContainer *left = memnew(VSplitContainer);
-	left->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_DOM, 0) * EDSCALE);
-	main_split->add_child(left);
-	left_column = left;
+	left->set_custom_minimum_size(Size2(160, 0) * EDSCALE);
+	elements_dock->add_child(left);
 
 	VBoxContainer *dom_box = memnew(VBoxContainer);
 	dom_box->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	dom_box->set_stretch_ratio(3); // The tree is what the dock is for; the Elements list under it takes the smaller part.
 	left->add_child(dom_box);
-	Label *dom_title = memnew(Label);
-	dom_title->set_text(TTR("DOM"));
-	dom_box->add_child(dom_title);
+	HBoxContainer *dom_top = memnew(HBoxContainer);
+	dom_box->add_child(dom_top);
+	dom_add_button = memnew(Button);
+	dom_add_button->set_theme_type_variation("FlatButton");
+	dom_add_button->set_accessibility_name(TTRC("Add Element"));
+	dom_add_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_cmd_ask_element));
+	dom_top->add_child(dom_add_button);
+	dom_filter = memnew(LineEdit);
+	dom_filter->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	dom_filter->set_placeholder(TTR("Filter Elements"));
+	dom_filter->set_accessibility_name(TTRC("Filter Elements"));
+	dom_filter->set_tooltip_text(TTR("Shows the elements whose tag, id or class contains this text, and the elements around them."));
+	dom_filter->set_clear_button_enabled(true);
+	dom_filter->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_dom_filter_changed));
+	dom_top->add_child(dom_filter);
+	dom_empty = memnew(Label);
+	dom_empty->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	dom_empty->set_custom_minimum_size(Size2(100, 0) * EDSCALE);
+	dom_empty->set_text(TTR("Open an HTML page, or select an HtmlView in the Scene dock, to see its elements here."));
+	dom_box->add_child(dom_empty);
 	dom_tree = memnew(Tree);
 	dom_tree->set_hide_root(true);
 	dom_tree->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -895,6 +920,7 @@ void HtmlUIEditor::_build_ui() {
 
 	VBoxContainer *palette_box = memnew(VBoxContainer);
 	palette_box->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	palette_box->set_stretch_ratio(1);
 	left->add_child(palette_box);
 	Label *palette_title = memnew(Label);
 	palette_title->set_text(TTR("Elements"));
@@ -1153,6 +1179,17 @@ void HtmlUIEditor::_notification(int p_what) {
 				memdelete(tools);
 				tools = nullptr;
 			}
+			// The element tree's dock belongs to the dock manager once it was added (open or closed, it has a parent); one that never was
+			// (a screen made without an editor, in the tests) is ours to free. Its widgets keep nothing of this screen but their callables.
+			if (elements_dock && !elements_dock->get_parent()) {
+				memdelete(elements_dock);
+			}
+			elements_dock = nullptr;
+		} break;
+		case NOTIFICATION_THEME_CHANGED: {
+			if (dom_add_button) {
+				dom_add_button->set_button_icon(get_editor_theme_icon(SNAME("Add")));
+			}
 		} break;
 		case NOTIFICATION_READY: {
 			if (EditorFileSystem::get_singleton()) {
@@ -1171,6 +1208,11 @@ void HtmlUIEditor::_notification(int p_what) {
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			if (is_visible_in_tree()) {
 				_update_command_tooltips();
+				// The tree is a tab beside Scene, which is the tab that is showing: when this screen comes up, bring the tree's tab up
+				// with it (an open dock only; one the user closed or floated stays as it is).
+				if (elements_dock && elements_dock->is_dock_open() && EditorDockManager::get_singleton()) {
+					elements_dock->make_visible();
+				}
 			}
 		} break;
 	}
@@ -1211,6 +1253,9 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 	inline_path = String();
 	inline_css_path = String();
 	inline_files.clear();
+	if (dom_filter && document != p_document && !dom_filter->get_text().is_empty()) {
+		dom_filter->clear(); // A filter is about the page it was typed for.
+	}
 	document = p_document;
 	if (document.is_null()) {
 		clear_document();
@@ -2040,6 +2085,7 @@ void HtmlUIEditor::_refresh_dom_tree() {
 			dom_tree->deselect_all();
 		}
 		updating_ui = false;
+		_update_dom_empty();
 		return;
 	}
 	dom_signature = signature;
@@ -2078,6 +2124,79 @@ void HtmlUIEditor::_refresh_dom_tree() {
 		dom_items[selected_node]->select(0);
 	}
 	updating_ui = false;
+	_apply_dom_filter();
+}
+
+// The filter box of the element tree: an element stays when its tag, id or class has the text, and so do the elements around it.
+void HtmlUIEditor::_dom_filter_changed(const String &p_text) {
+	_apply_dom_filter();
+}
+
+void HtmlUIEditor::_apply_dom_filter() {
+	const String needle = dom_filter ? dom_filter->get_text().strip_edges().to_lower() : String();
+	Vector<int> elements;
+	tree.get_elements(elements);
+	HashSet<int> keep; // The elements that match, and every element above one that does.
+	if (!needle.is_empty()) {
+		// Children come after their parents: backwards, a parent is decided once its children are.
+		for (int i = elements.size() - 1; i >= 0; i--) {
+			const int node = elements[i];
+			if (keep.has(node) || _node_label(node).to_lower().contains(needle)) {
+				keep.insert(node);
+				if (tree.is_valid_node(tree.get(node).parent)) {
+					keep.insert(tree.get(node).parent);
+				}
+			}
+		}
+	}
+	for (const KeyValue<int, TreeItem *> &E : dom_items) {
+		const bool shown = needle.is_empty() || keep.has(E.key);
+		E.value->set_visible(shown);
+		if (!needle.is_empty() && shown) {
+			E.value->set_collapsed(false); // A match is not left inside a closed branch.
+		}
+	}
+	if (!needle.is_empty()) {
+		// The first match, so the result is not left scrolled out of sight.
+		for (int node : elements) {
+			if (keep.has(node) && dom_items.has(node)) {
+				dom_tree->scroll_to_item(dom_items[node]);
+				break;
+			}
+		}
+	} else if (dom_items.has(selected_node)) {
+		dom_tree->scroll_to_item(dom_items[selected_node]); // The filter was cleared: back to the element being edited.
+	}
+	_update_dom_empty();
+}
+
+void HtmlUIEditor::_update_dom_empty() {
+	if (!dom_empty || !dom_tree) {
+		return;
+	}
+	const bool has_elements = !dom_items.is_empty();
+	bool any_visible = false;
+	for (const KeyValue<int, TreeItem *> &E : dom_items) {
+		if (E.value->is_visible()) {
+			any_visible = true;
+			break;
+		}
+	}
+	if (!has_elements) {
+		dom_empty->set_text(document.is_null() ? TTR("Open an HTML page, or select an HtmlView in the Scene dock, to see its elements here.") : TTR("This page has no elements yet. Add one with the + button."));
+	} else if (!any_visible) {
+		dom_empty->set_text(TTR("No element matches the filter."));
+	}
+	dom_empty->set_visible(!any_visible);
+}
+
+bool HtmlUIEditor::is_dom_shown() const {
+	return elements_dock && elements_dock->is_visible_in_tree();
+}
+
+TreeItem *HtmlUIEditor::get_dom_item(int p_node) const {
+	HashMap<int, TreeItem *>::ConstIterator found = dom_items.find(p_node);
+	return found ? found->value : nullptr;
 }
 
 void HtmlUIEditor::_reload_preview() {
@@ -2472,6 +2591,10 @@ void HtmlUIEditor::_dom_item_selected() {
 	}
 	TreeItem *item = dom_tree->get_selected();
 	_select_node(item ? (int)item->get_metadata(0) : -1, false);
+	// Choosing an element in the dock is about the page: show the screen that has it, unless it is already there.
+	if (item && !is_visible_in_tree() && EditorNode::get_singleton() && EditorInterface::get_singleton()) {
+		EditorInterface::get_singleton()->set_main_screen_editor("UI");
+	}
 }
 
 void HtmlUIEditor::_refresh_selection_panels() {
@@ -3236,6 +3359,8 @@ void HtmlUIEditor::_audit_selected(int p_index) {
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	editor = memnew(HtmlUIEditor);
 	EditorDockManager::get_singleton()->add_dock(editor);
+	// The element tree: a dock beside Scene (Editor > Editor Layout keeps where the user put it).
+	EditorDockManager::get_singleton()->add_dock(editor->get_elements_dock());
 	// The colour variables of the project's style sheets in every colour picker (stylesheet_colors.h); after the editor has finished
 	// starting, since it reads EditorFileSystem.
 	callable_mp_static(&EditorStylesheetColors::create).call_deferred();
