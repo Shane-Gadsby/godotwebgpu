@@ -33,9 +33,25 @@
 #include "html_image_header.h"
 
 #include "core/config/project_settings.h"
+#include "core/os/mutex.h"
 #include "core/os/os.h"
 
 namespace HtmlUI {
+
+namespace {
+// The file types a sandboxed page may load are the same for every view of a project: made once (task 738: each view made 17 strings and an array
+// twice, the default and then the setting's, about 1.6 KB kept and 3 KB made). A copy of a Vector shares what it holds.
+Mutex file_types_mutex;
+struct FileTypesCache {
+	PackedStringArray source; // the setting as it was read
+	Vector<String> normalised;
+	bool valid = false;
+};
+FileTypesCache &file_types_cache() {
+	static FileTypesCache cache;
+	return cache;
+}
+} // namespace
 
 Limits Limits::from_project_settings() {
 	Limits l;
@@ -67,11 +83,23 @@ Limits Limits::from_project_settings() {
 		l.sandbox = ps->get_setting("html_ui/security/sandbox");
 	}
 	if (ps->has_setting("html_ui/security/sandbox_file_types")) {
-		Vector<String> types;
-		for (const String &t : PackedStringArray(ps->get_setting("html_ui/security/sandbox_file_types"))) {
-			types.push_back(t);
+		const PackedStringArray setting = ps->get_setting("html_ui/security/sandbox_file_types");
+		MutexLock lock(file_types_mutex);
+		FileTypesCache &cache = file_types_cache();
+		bool same = cache.valid && cache.source.size() == setting.size();
+		for (int i = 0; same && i < setting.size(); i++) {
+			same = cache.source[i] == setting[i];
 		}
-		l.sandbox_file_types = normalise_file_types(types);
+		if (!same) {
+			Vector<String> types;
+			for (const String &t : setting) {
+				types.push_back(t);
+			}
+			cache.normalised = normalise_file_types(types);
+			cache.source = setting;
+			cache.valid = true;
+		}
+		l.sandbox_file_types = cache.normalised;
 	}
 	if (ps->has_setting("html_ui/security/sandbox_allowed_calls")) {
 		for (const String &c : PackedStringArray(ps->get_setting("html_ui/security/sandbox_allowed_calls"))) {
@@ -183,11 +211,16 @@ void ResourceGate::blocked_once(const String &p_key, const String &p_message) co
 }
 
 Vector<String> Limits::default_sandbox_file_types() {
-	Vector<String> types;
-	// images, fonts, sounds, video, style sheets, frames
-	for (const char *ext : { "png", "jpg", "jpeg", "webp", "bmp", "svg", "ttf", "otf", "woff", "woff2", "wav", "ogg", "mp3", "ogv", "css", "html", "htm" }) {
-		types.push_back(ext);
-	}
+	// Made once, shared by every copy (a view's limits start from it).
+	MutexLock lock(file_types_mutex);
+	static const Vector<String> types = []() {
+		Vector<String> made;
+		// images, fonts, sounds, video, style sheets, frames
+		for (const char *ext : { "png", "jpg", "jpeg", "webp", "bmp", "svg", "ttf", "otf", "woff", "woff2", "wav", "ogg", "mp3", "ogv", "css", "html", "htm" }) {
+			made.push_back(ext);
+		}
+		return made;
+	}();
 	return types;
 }
 

@@ -114,8 +114,8 @@ void HtmlUICommands::register_with_editor() {
 	const Vector<EditorCommand> &list = all();
 	for (int i = 0; i < list.size(); i++) {
 		const EditorCommand &command = list[i];
-		if (!command.shortcut_path.is_empty()) {
-			continue; // The script editor's own shortcut.
+		if (!command.shortcut_path.is_empty() || command.menu_only) {
+			continue; // The script editor's own shortcut, or a command only a menu has.
 		}
 		PackedInt32Array keys;
 		for (int k = 0; k < 2; k++) {
@@ -142,6 +142,9 @@ Vector<HtmlUICommands::PaletteEntry> HtmlUICommands::palette_entries() {
 	Vector<PaletteEntry> entries;
 	const Vector<EditorCommand> &list = all();
 	for (int i = 0; i < list.size(); i++) {
+		if (list[i].menu_only) {
+			continue;
+		}
 		PaletteEntry entry;
 		entry.name = list[i].name;
 		entry.key = list[i].id;
@@ -156,6 +159,9 @@ Ref<Shortcut> HtmlUICommands::get_shortcut(int p_index) {
 	const Vector<EditorCommand> &list = all();
 	ERR_FAIL_INDEX_V(p_index, list.size(), Ref<Shortcut>());
 	const EditorCommand &command = list[p_index];
+	if (command.menu_only) {
+		return Ref<Shortcut>();
+	}
 	if (EditorSettings::get_singleton()) {
 		const String path = command.shortcut_path.is_empty() ? command.id : command.shortcut_path;
 		return EditorSettings::get_singleton()->get_shortcut(path);
@@ -257,7 +263,7 @@ void HtmlUICommands::fill_menu(PopupMenu *p_menu, const HtmlUIEditor *p_editor, 
 			continue;
 		}
 		PopupMenu *target = p_menu;
-		if (!command.submenu.is_empty()) {
+		if (!command.submenu.is_empty() && p_menu_flag != EditorCommand::ADD_MENU) {
 			HashMap<String, PopupMenu *>::Iterator found = submenus.find(command.submenu);
 			if (!found) {
 				if (!last_group.is_empty() && last_group != command.group) {

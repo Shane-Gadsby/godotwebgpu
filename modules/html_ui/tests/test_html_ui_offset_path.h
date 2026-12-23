@@ -301,7 +301,7 @@ static bool painted_origin(HtmlView *p_view, const Ref<HtmlElement> &p_element, 
 	r_origin = Vector2(); // no layer: nothing moves it
 	for (const PaintOp &op : p_view->get_display_list().ops) {
 		if (op.type == PAINT_PUSH_LAYER && op.box == it->value) {
-			r_origin = op.transform.get_origin();
+			r_origin = op.x().transform.get_origin();
 			break;
 		}
 	}
