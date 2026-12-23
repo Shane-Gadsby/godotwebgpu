@@ -1621,6 +1621,9 @@
 		<member name="html_ui/images/atlas" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], small images that arrive are copied into shared atlas pages, which takes one upload for each page in a frame instead of one for each image.
 		</member>
+		<member name="html_ui/images/cache_megabytes" type="int" setter="" getter="" default="64">
+			How much memory, in megabytes, the pictures that [HtmlView] pages load may keep cached. A picture no view draws any more is dropped once the cache is over this size, least recently used first; pictures that a view still draws are always kept. A picture is also read again when its file changes on disk. [code]0[/code] keeps only the pictures in use.
+		</member>
 		<member name="html_ui/input/device_switch/axis_engage" type="float" setter="" getter="" default="0.5">
 			How far, from [code]0.0[/code] to [code]1.0[/code], a gamepad stick or trigger must be pushed for [code]&lt;godot-input&gt;[/code] prompts to switch to showing the gamepad.
 		</member>
