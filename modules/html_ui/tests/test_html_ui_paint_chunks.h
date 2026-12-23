@@ -31,7 +31,12 @@
 #pragma once
 
 #include "core/input/input_event.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/image.h"
 #include "core/math/random_pcg.h"
+#include "core/os/os.h"
+#include "scene/resources/image_texture.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/paint/display_list.h"
@@ -1845,6 +1850,7 @@ static HtmlView *make_fx_view(const String &p_html, bool p_enable_cache, Size2 p
 	view->set_manual_clock(true);
 	view->get_paint_cache_mut().enabled = p_enable_cache;
 	view->set_update_budget_ms(0); // a sanitizer build takes long over these boxes, which is what the budget is for
+	view->set_allowed_roots(PackedStringArray({ "res://", OS::get_singleton()->get_temp_path() })); // the shaders of the tests are in the temp folder
 	view->load_html_string(p_html);
 	view->update_now();
 	return view;
@@ -2092,6 +2098,223 @@ TEST_CASE("[HtmlUI][Paint][Chunks] a text selected by touch records the boxes it
 	CHECK_MESSAGE(pc.chunks_kept >= 495, "selected: kept=", pc.chunks_kept);
 	memdelete(fresh);
 	memdelete(inc);
+}
+
+// ---- Task 711: "paint again" says what changed (a canvas frame, a shader uniform, the pointer under a shader), not the whole cache ----
+
+static String write_pc_shader(const String &p_name, const String &p_code) {
+	const String path = OS::get_singleton()->get_temp_path().path_join("html_ui_paint_chunks_" + p_name);
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string(p_code);
+	f.unref();
+	return path;
+}
+
+static Ref<InputEventMouseMotion> pc_pointer_at(const Vector2 &p_pos) {
+	Ref<InputEventMouseMotion> mm;
+	mm.instantiate();
+	mm->set_position(p_pos);
+	mm->set_global_position(p_pos);
+	return mm;
+}
+
+// What the frames of one view built: how many display lists, how many of them recorded the whole page, and the most a frame rebuilt.
+struct BuildCount {
+	int frames = 0;
+	int builds = 0;
+	int full = 0;
+	int most_rebuilt = 0;
+	int most_ops = 0;
+	uint64_t serial = 0;
+	void start(const HtmlView *p_view) { serial = p_view->get_display_list_serial_for_test(); }
+	void note(const HtmlView *p_view) {
+		frames++;
+		const uint64_t now = p_view->get_display_list_serial_for_test();
+		if (now != serial) { // a frame that built no list leaves the counts of the one before it: not counted twice
+			const PaintCache &pc = p_view->get_paint_cache();
+			builds += (int)(now - serial);
+			full += pc.full_rebuild ? 1 : 0;
+			most_rebuilt = MAX(most_rebuilt, (int)pc.chunks_rebuilt);
+			most_ops = MAX(most_ops, (int)pc.ops_rebuilt);
+			serial = now;
+		}
+	}
+};
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a canvas drawn every frame builds no display list") {
+	const String html = fx_page("<canvas id='cv' width='64' height='64' style='width:64px;height:64px'></canvas>");
+	HtmlView *inc = make_fx_view(html, true);
+	HtmlView *fresh = make_fx_view(html, false);
+	const PaintCache &pc = inc->get_paint_cache();
+	REQUIRE(pc.chunks_total >= 500);
+	Ref<Image> images[2] = { inc->get_element_by_id("cv")->get_canvas_image(), fresh->get_element_by_id("cv")->get_canvas_image() };
+	REQUIRE(images[0].is_valid());
+	inc->process_frame_for_test(0.016);
+	fresh->process_frame_for_test(0.016);
+	BuildCount count;
+	count.start(inc);
+	for (int i = 0; i < 30; i++) {
+		for (int v = 0; v < 2; v++) {
+			HtmlView *view = v == 0 ? inc : fresh;
+			images[v]->fill(Color(i / 30.0f, 0.5f, 0.2f, 1.0f));
+			images[v]->set_pixel(i, i, Color(1, 1, 1, 1));
+			view->get_element_by_id("cv")->update_canvas();
+			view->process_frame_for_test(0.016);
+		}
+		count.note(inc);
+	}
+	CHECK_MESSAGE(count.full == 0, "frames that recorded the whole list: ", count.full, " of ", count.frames);
+	CHECK_MESSAGE(count.builds == 0, "display lists built for 30 canvas frames: ", count.builds);
+	CHECK_MESSAGE(count.most_ops <= 4, "ops rebuilt in a frame: ", count.most_ops);
+	// The canvas still shows what was drawn: its texture is the one the op draws. (The two views have a texture each: the fresh one is given
+	// the first's, so that the lists can be compared.)
+	Ref<Texture2D> tex = inc->get_element_by_id("cv")->get_canvas_texture();
+	bool drawn = false;
+	for (const PaintOp &op : inc->get_display_list().ops) {
+		drawn = drawn || (op.type == PAINT_IMAGE && op.texture == tex->get_rid());
+	}
+	CHECK(drawn);
+	fresh->get_element_by_id("cv")->set_canvas_texture(tex);
+	fresh->process_frame_for_test(0.016);
+	check_equiv(inc, fresh, "canvas frames");
+	// An image of another size is a new texture: the box may change size, so the page is laid out and painted again, as before.
+	count.start(inc);
+	images[0]->resize(32, 48);
+	inc->get_element_by_id("cv")->update_canvas();
+	inc->process_frame_for_test(0.016);
+	count.note(inc);
+	CHECK_MESSAGE(count.builds >= 1, "a canvas whose image changed size paints again: ", count.builds);
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+static const char *PC_UNIFORM_SHADER = "shader_type canvas_item;\nuniform float amount = 0.0;\nvoid fragment() { COLOR = vec4(amount, UV, 1.0); }\n";
+static const char *PC_POINTER_SHADER = "shader_type canvas_item;\nuniform vec2 html_pointer;\nuniform bool html_hover;\nuniform float amount = 0.0;\nvoid fragment() { COLOR = vec4(html_hover ? 1.0 : amount, UV, 1.0); }\n";
+
+static float pc_amount_of(const DisplayList &p_list, int p_material) {
+	for (const ShaderParam &p : p_list.materials[p_material].params) {
+		if (p.name == StringName("amount")) {
+			return (float)p.value;
+		}
+	}
+	return -1.0f;
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a shader uniform a script sets every frame rebuilds the element, not the page") {
+	const String shader = write_pc_shader("uniform.gdshader", PC_UNIFORM_SHADER);
+	const String html = fx_page("<div id='bg' style='width:60px;height:30px;background-image:shader(url(" + shader + "))'></div>"
+																													 "<style>#pb::before{content:'';display:block;height:10px;background-image:shader(url(" +
+			shader + "))}</style><div id='pb'>pseudo</div>"
+					 "<div id='fl' style='width:60px;height:30px;background:#345;filter:shader(url(" +
+			shader + "))'>x</div>"
+					 "<p id='other'>unrelated</p>");
+	HtmlView *inc = make_fx_view(html, true);
+	HtmlView *fresh = make_fx_view(html, false);
+	const PaintCache &pc = inc->get_paint_cache();
+	REQUIRE(pc.chunks_total >= 500);
+	REQUIRE(inc->get_display_list().materials.size() == 3);
+	BuildCount count;
+	count.start(inc);
+	const char *ids[3] = { "bg", "pb", "fl" };
+	for (int i = 0; i < 30; i++) {
+		for (HtmlView *v : { inc, fresh }) {
+			v->get_element_by_id(ids[i % 3])->set_shader_parameter("amount", 0.1f + i * 0.02f);
+			v->process_frame_for_test(0.016);
+		}
+		count.note(inc);
+		CHECK_MESSAGE(inc->get_painter().get_stats().created == 0, "a uniform that changed makes no canvas item: ", inc->get_painter().get_stats().created);
+		CHECK_MESSAGE(pc_amount_of(inc->get_display_list(), i % 3) == doctest::Approx(0.1f + i * 0.02f), ids[i % 3]);
+		if (i % 6 == 0) {
+			check_equiv(inc, fresh, vformat("uniform frame %d", i));
+		}
+	}
+	CHECK_MESSAGE(count.full == 0, "frames that recorded the whole list: ", count.full, " of ", count.frames);
+	CHECK_MESSAGE(count.most_rebuilt <= 3, "chunks rebuilt in a frame: ", count.most_rebuilt);
+	CHECK_MESSAGE(count.most_ops <= 40, "ops rebuilt in a frame: ", count.most_ops);
+	check_equiv(inc, fresh, "uniforms set");
+	// Taking a value back (null) shows the CSS one again.
+	for (HtmlView *v : { inc, fresh }) {
+		v->get_element_by_id("bg")->set_shader_parameter("amount", Variant());
+		v->process_frame_for_test(0.016);
+	}
+	check_equiv(inc, fresh, "uniform taken back");
+	CHECK(pc_amount_of(inc->get_display_list(), 0) < 0.0f); // the shader's own default again: no value is passed
+	memdelete(fresh);
+	memdelete(inc);
+	DirAccess::remove_file_or_error(shader);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a pointer moving over a shader rebuilds the shader's chunk, not the page") {
+	const String shader = write_pc_shader("pointer.gdshader", PC_POINTER_SHADER);
+	const String html = fx_page("<div id='bg' style='position:absolute;left:300px;top:300px;width:100px;height:40px;background-image:shader(url(" + shader + "))'></div>"
+																																							 "<div id='fl' style='position:absolute;left:300px;top:400px;width:100px;height:40px;transform:translate(10px,20px) scale(2);transform-origin:0 0;filter:shader(url(" +
+			shader + "))'>x</div>"
+					 "<div id='quiet' style='position:absolute;left:300px;top:200px;width:100px;height:20px'>quiet</div>");
+	HtmlView *inc = make_fx_view(html, true, Size2(700, 600));
+	HtmlView *fresh = make_fx_view(html, false, Size2(700, 600));
+	const PaintCache &pc = inc->get_paint_cache();
+	REQUIRE(pc.chunks_total >= 500);
+	REQUIRE(inc->get_display_list().uses_pointer);
+	BuildCount count;
+	count.start(inc);
+	const Vector2 path[6] = { Vector2(320, 310), Vector2(350, 320), Vector2(500, 500), Vector2(690, 590), Vector2(330, 315), Vector2(10, 10) };
+	for (int i = 0; i < 18; i++) {
+		const Vector2 at = path[i % 6] + Vector2(i / 6, 0);
+		for (HtmlView *v : { inc, fresh }) {
+			v->gui_input(pc_pointer_at(at));
+			v->process_frame_for_test(0.016);
+		}
+		count.note(inc);
+		CHECK_MESSAGE(inc->get_painter().get_stats().created == 0, "a pointer that moved makes no canvas item: ", inc->get_painter().get_stats().created);
+		if (i % 3 == 0) {
+			check_equiv(inc, fresh, vformat("pointer move %d", i));
+		}
+	}
+	CHECK_MESSAGE(count.full == 0, "moves that recorded the whole list: ", count.full, " of ", count.frames);
+	CHECK_MESSAGE(count.most_rebuilt <= 4, "chunks rebuilt by a move: ", count.most_rebuilt);
+	CHECK_MESSAGE(count.most_ops <= 60, "ops rebuilt by a move: ", count.most_ops);
+	check_equiv(inc, fresh, "pointer moved");
+	String error;
+	CHECK_MESSAGE(inc->get_painter().check_integrity(error), error);
+	// The pointer leaves: the shaders see no pointer.
+	for (HtmlView *v : { inc, fresh }) {
+		v->notification(Control::NOTIFICATION_MOUSE_EXIT);
+		v->process_frame_for_test(0.016);
+	}
+	check_equiv(inc, fresh, "pointer left");
+	// Anything else still takes the cheap path with a pointer shader on the page.
+	for (HtmlView *v : { inc, fresh }) {
+		v->get_element_by_id("c42")->set_text_content("9");
+		v->process_frame_for_test(0.016);
+	}
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "rebuilt=", pc.chunks_rebuilt);
+	check_equiv(inc, fresh, "an edit with a pointer shader on the page");
+	memdelete(fresh);
+	memdelete(inc);
+	DirAccess::remove_file_or_error(shader);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a replay that finds the page as it was keeps the fast path for the next change") {
+	HtmlView *view = make_fx_view(inventory_html(300), true);
+	view->process_frame_for_test(0.016);
+	const PaintCache &pc = view->get_paint_cache();
+	// A build that records the whole list again (the cache was dropped) for a change that draws nothing different: the painter finds its tree as it was.
+	view->get_paint_cache_mut().invalidate();
+	view->get_element_by_id("s3")->set_style("outline-color", "red");
+	view->process_frame_for_test(0.016);
+	REQUIRE_MESSAGE(pc.full_rebuild, "the list was recorded whole");
+	REQUIRE_MESSAGE(view->get_painter().get_stats().untouched, "and the painter found nothing to change");
+	CHECK_FALSE(view->get_painter().get_stats().chunk_fast_path); // it had to look at the whole list to know
+	// The next change is drawn from the chunks that changed, not from a replay of the whole list.
+	view->get_element_by_id("c7")->set_text_content("9");
+	view->process_frame_for_test(0.016);
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(view->get_painter().get_stats().chunk_fast_path, "the change after it took the slow path");
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIPaintChunks

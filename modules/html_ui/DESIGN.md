@@ -2868,6 +2868,14 @@ to what changed rather than walking the whole page.
   and a time that moves nothing do not change it; a script effect always does), and in `prev_isolated` the boxes `find_isolated_contexts()`
   isolated. `try_incremental_build()` paints again the owning chunk of each box whose signature or isolation differs (steps 4b and 4c)
   and nothing else for these. Text boxes a text effect moves are not plain for culling (`fx_nonplain`, `CullCache::fx_hash`).
+- **A live canvas, a script uniform and the pointer under a shader repaint what changed (task 711).** `MediaHost::update_canvas()` writes
+  the pixels into the texture the op already draws and asks for no build (a canvas is a `dynamic_marks` item, so a static plane that holds it
+  is rendered every frame); a different size is still `paint_forced`. `HtmlElement::set_shader_parameter()` marks the node `DIRTY_PAINT`
+  (the boxes of the node, its pseudo-element boxes and `extra_node_chunks` are painted again by step 2 of `try_incremental_build()`).
+  A mouse move or leave while `DisplayList::uses_pointer` sets `paint_soft`, and the builder no longer refuses when the pointer moved:
+  step 4d paints again the chunks with `uses_pointer` (`PaintCache::pointer_chunks_changed`). A page with `has_shader_pictures` (a shader
+  as mask or border image) still builds in full. In the painter, a slow replay that finds the page as it was now binds the new buckets to
+  the kept nodes (`_bind_kept()`) and keeps the chunk maps valid, so the next change takes the fast path (PNT-25).
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`

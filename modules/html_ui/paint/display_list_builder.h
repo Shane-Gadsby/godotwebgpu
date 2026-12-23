@@ -186,6 +186,7 @@ struct PaintCache {
 	LocalVector<BoxId> prev_isolated;
 	uint32_t fx_boxes_changed = 0; // boxes of the last incremental build whose text effects, find or selection had changed
 	uint32_t isolation_changed = 0; // boxes of the last incremental build whose isolation for a blend had changed
+	uint32_t pointer_chunks_changed = 0; // chunks of the last incremental build painted again because the pointer moved under a shader that reads it (task 711)
 	bool enabled = true; // the tests turn it off to compare against a fresh build
 	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
 	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail

@@ -926,7 +926,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	last_mouse_pos = p_event->get_position();
 	pointer_inside = true;
 	if (display_list.uses_pointer) { // a shader reads html_pointer: its uniform follows the pointer (set in place, nothing is recorded again)
-		paint_forced = true;
+		paint_soft = true; // the builder paints again the chunks that read it, and keeps the rest (task 711)
 		queue_update();
 	}
 	if (scroller.bar_motion(*this, p_event)) { // a scrollbar thumb is being dragged

@@ -1849,7 +1849,7 @@ void HtmlView::_notification(int p_what) {
 			if (pointer_inside) {
 				pointer_inside = false;
 				if (display_list.uses_pointer) { // html_pointer of a shader: it left
-					paint_forced = true;
+					paint_soft = true; // the chunks that read it are painted again (task 711)
 					queue_update();
 				}
 			}

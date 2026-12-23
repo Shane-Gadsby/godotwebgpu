@@ -6715,9 +6715,9 @@ class Builder {
 		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer()) {
 			return false;
 		}
-		if (out.uses_pointer && (ctx.pointer_valid != pc->prev_pointer_valid || ctx.pointer != pc->prev_pointer)) {
-			return false;
-		}
+		// A pointer that moved changes what the shaders that read it are given: the chunks they are in are painted again (step 4d), the rest of
+		// the page is kept (task 711).
+		const bool pointer_moved = out.uses_pointer && (ctx.pointer_valid != pc->prev_pointer_valid || ctx.pointer != pc->prev_pointer);
 		const bool want_cull = cull_should_run();
 		if (want_cull != out.prev_cull_on) {
 			return false;
@@ -6960,6 +6960,20 @@ class Builder {
 				if (!fx_sig.has(kv.key)) {
 					mark_paint_box(kv.key);
 					pc->fx_boxes_changed++;
+				}
+			}
+		}
+
+		// 4d. A pointer that moved since the last build: the chunks with a shader that reads it (html_pointer, html_hover) are painted again, alone.
+		pc->pointer_chunks_changed = 0;
+		if (pointer_moved) {
+			uint32_t left = out.chunks_using_pointer;
+			for (BoxId i = 0; i < out.chunks.size() && left > 0; i++) {
+				const DisplayChunk *ch = out.chunks[i];
+				if (ch && ch->mounted && ch->uses_pointer) {
+					mark_paint_box(i);
+					pc->pointer_chunks_changed++;
+					left--;
 				}
 			}
 		}
