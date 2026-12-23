@@ -3367,6 +3367,9 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	const bool incremental = r_tree.incremental_enabled;
 	const bool soft_regions = r_tree.soft_regions_enabled;
 	const bool region_cache = r_tree.region_cache_enabled;
+	const bool keep_geometry = r_tree.keep_geometry_enabled;
+	const bool batch_children = r_tree.batch_children_enabled;
+	const bool white_space_skip = r_tree.white_space_skip_enabled;
 	const bool memo = r_tree.pass_memo_enabled;
 	const uint32_t inc_count = r_tree.incremental_layouts, full_count = r_tree.full_layouts + 1;
 	r_tree.clear();
@@ -3375,6 +3378,9 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	r_tree.incremental_enabled = incremental;
 	r_tree.soft_regions_enabled = soft_regions;
 	r_tree.region_cache_enabled = region_cache;
+	r_tree.keep_geometry_enabled = keep_geometry;
+	r_tree.batch_children_enabled = batch_children;
+	r_tree.white_space_skip_enabled = white_space_skip;
 	r_tree.pass_memo_enabled = memo;
 	attach(r_tree, p_dom, p_styles);
 	height_memo.clear();

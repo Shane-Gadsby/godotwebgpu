@@ -203,6 +203,7 @@ BoxId add_box(FlowCtx &p_ctx, BoxType p_type, NodeId p_node, const ComputedStyle
 	LocalVector<Box> &boxes = p_ctx.tree.boxes;
 	const uint32_t index = boxes.size();
 	boxes.resize(index + 1);
+	p_ctx.tree.boxes_built_total++;
 	Box &nb = boxes[index];
 	nb.type = p_type;
 	nb.node = p_node;
@@ -252,6 +253,7 @@ void collect_children(FlowCtx &p_ctx, BoxId p_parent, LocalVector<BoxId> &r_out)
 
 // A box the builder leaves out of its parent's list of children (it keeps its node_to_box entry): see LayoutTree::dropped_children.
 void drop_box(FlowCtx &p_ctx, BoxId p_parent, BoxId p_box) {
+	p_ctx.tree.boxes_dropped_total++;
 	p_ctx.tree.dropped_children[p_parent].push_back(p_box);
 }
 
@@ -1635,6 +1637,65 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 
 void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid);
 
+// ---- White space that gets no box (task 697) ----
+// The builder used to make a box for every text node and let fix_up_container() drop the ones that are only collapsible white space in a
+// place where it generates nothing: between blocks, at the edge of a block that holds blocks, between the items of a flex or grid
+// container, between the parts of a table. A box is 1.1 KB, and a flex container made an anonymous block and a style for the run too.
+// These helpers say, when the text node is met, that the fix-up is certain to drop it, so none is made. Where they are not certain (a
+// neighbour that is not a plain block in flow, a text node beside it, anything that is not white-space: normal) the box is made as before.
+
+// Whether a text node of white space is dropped in a table, row group, row or column group (fix_up_table_container(), and the column group case).
+bool parent_drops_all_white_space(FlowCtx &p_ctx, BoxId p_parent) {
+	const Box &pb = p_ctx.b(p_parent);
+	if (pb.type != BOX_BLOCK_CONTAINER || !pb.style || pb.pseudo != PSEUDO_ELEMENT_NONE) {
+		return false;
+	}
+	const Display td = pb.style->display;
+	return td == DISPLAY_TABLE || td == DISPLAY_INLINE_TABLE || td == DISPLAY_TABLE_ROW_GROUP || td == DISPLAY_TABLE_HEADER_GROUP || td == DISPLAY_TABLE_FOOTER_GROUP || td == DISPLAY_TABLE_ROW || td == DISPLAY_TABLE_COLUMN_GROUP;
+}
+
+// Whether the child element makes exactly one box, a plain block-level box in the flow (a block, flex, grid, flow-root, list-item or table
+// box that is not positioned, floated, replaced, in the top layer or a part of a control): what ends a run of inline content.
+bool makes_plain_block_in_flow(FlowCtx &p_ctx, NodeId p_child) {
+	const Dom &dom = p_ctx.dom;
+	const Node &cn = dom.get(p_child);
+	if (cn.type != NODE_ELEMENT || cn.internal || (cn.state & STATE_TOP_LAYER) != 0) {
+		return false;
+	}
+	const ComputedStyle *cs = p_ctx.styles.get(dom, p_child);
+	if (!cs || cs->position == POSITION_ABSOLUTE || cs->position == POSITION_FIXED || cs->float_side != 0 || cs->writing_mode != WRITING_MODE_HORIZONTAL_TB || cs->single_content_image() != nullptr || cs->uses_anchor_positioning()) {
+		return false;
+	}
+	const Display d = effective_display(*cs, false, false);
+	if (d != DISPLAY_BLOCK && d != DISPLAY_FLEX && d != DISPLAY_GRID && d != DISPLAY_FLOW_ROOT && d != DISPLAY_LIST_ITEM && d != DISPLAY_TABLE) {
+		return false;
+	}
+	const StringName &tag = cn.tag;
+	return !is_replaced_element(dom, p_child) && tag != SNAME("br") && tag != SNAME("wbr") && tag != SNAME("select") && tag != SNAME("details") && tag != SNAME("summary") && tag != SNAME("input") && tag != SNAME("button") && tag != SNAME("textarea") && tag != SNAME("img");
+}
+
+// Whether the child element, met next in a flex or grid container, closes the run of text before it: it makes a box (or a part of the
+// container's own) and is not display: none or contents.
+bool ws_neighbour_ends_run(FlowCtx &p_ctx, NodeId p_child) {
+	const Node &cn = p_ctx.dom.get(p_child);
+	const ComputedStyle *cs = cn.type == NODE_ELEMENT && !cn.internal ? p_ctx.styles.get(p_ctx.dom, p_child) : nullptr;
+	if (!cs) {
+		return false;
+	}
+	const Display d = effective_display(*cs, true, false);
+	return d != DISPLAY_NONE && d != DISPLAY_CONTENTS;
+}
+
+// Whether the box built last in p_parent is a plain block-level box in the flow of an element (or there is none: the start of the box).
+bool last_box_is_plain_block_or_none(FlowCtx &p_ctx, BoxId p_parent) {
+	const BoxId last = p_ctx.b(p_parent).last_child;
+	if (last == INVALID_BOX) {
+		return true;
+	}
+	const Box &lb = p_ctx.b(last);
+	return lb.style && lb.node != INVALID_NODE && !lb.anonymous && lb.pseudo == PSEUDO_ELEMENT_NONE && !lb.inline_level && (lb.type == BOX_BLOCK_CONTAINER || lb.type == BOX_FLEX || lb.type == BOX_GRID) && lb.style->position != POSITION_ABSOLUTE && lb.style->position != POSITION_FIXED && lb.style->float_side == 0 && !lb.top_layer;
+}
+
 // The children of an element with style containment see none of the counters outside it and leave none behind (its own ::before and
 // ::after, built by the caller, are outside that scope: Chrome 159 shows the element's own counter-increment in its ::before).
 void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
@@ -1728,7 +1789,8 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 			}
 		}
 	}
-	for (const NodeId c : shown_children) {
+	for (uint32_t si = 0; si < shown_children.size(); si++) {
+		const NodeId c = shown_children[si];
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
 		if (closed_details && c != only_child) {
 			continue;
@@ -1753,6 +1815,25 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 			const ComputedStyle *ts = p_ctx.styles.get(dom, c);
 			if (!ts) {
 				continue;
+			}
+			if (p_ctx.tree.white_space_skip_enabled && mode == CHILDREN_ALL && !closed_details && ts->white_space_collapse == WS_COLLAPSE && is_collapsible_whitespace_only(cn.text)) {
+				// White space the fix-up would drop: when it is the whole of a run of text between the items of a flex or grid container
+				// (nothing before it in the run, and the next child an element that ends the run, or none), or between blocks (a block in
+				// the flow before it or nothing, a block in the flow after it or nothing, and at least one of them), or in a table part.
+				const bool after_none = si + 1 >= shown_children.size();
+				bool skip = false;
+				if (p_parent_flex_or_grid) {
+					skip = open_run == INVALID_BOX && (after_none || ws_neighbour_ends_run(p_ctx, shown_children[si + 1]));
+				} else if (parent_drops_all_white_space(p_ctx, p_parent)) {
+					skip = true;
+				} else if (p_ctx.b(p_parent).type == BOX_BLOCK_CONTAINER && p_ctx.b(p_parent).pseudo == PSEUDO_ELEMENT_NONE) {
+					const bool before_none = p_ctx.b(p_parent).last_child == INVALID_BOX;
+					skip = last_box_is_plain_block_or_none(p_ctx, p_parent) && (after_none || makes_plain_block_in_flow(p_ctx, shown_children[si + 1])) && !(before_none && after_none);
+				}
+				if (skip) {
+					p_ctx.tree.white_space_skipped_total++;
+					continue;
+				}
 			}
 			if (p_parent_flex_or_grid) {
 				if (open_run == INVALID_BOX) {

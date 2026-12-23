@@ -685,6 +685,9 @@ public:
 	bool soft_regions_enabled = true; // An incremental layout may stop at a box whose size comes from its content when it comes out the size it was (task 623). Kept by clear(), like incremental_enabled; the tests turn it off to count what it saves.
 	bool pass_memo_enabled = true; // A layout from scratch answers a box laid out twice with the same inputs from its first layout in the pass (task 672, LayoutEngine::pass_memo). Kept by clear(); the tests turn it off for a control run.
 	bool region_cache_enabled = true; // An incremental layout of a region of a fixed size answers the boxes inside it that did not change from the layout cache (task 698). Kept by clear(); the tests turn it off to count what it saves.
+	bool keep_geometry_enabled = true; // An element whose geometry alone changed keeps its boxes (task 696). Kept by clear(); the tests turn it off for a control run.
+	bool batch_children_enabled = true; // Several children that come, go or change under one parent are each handled alone (task 696). Kept by clear(); the tests turn it off for a control run.
+	bool white_space_skip_enabled = true; // White space the fix-up would drop gets no box (task 697). Kept by clear(); the tests turn it off for a control run.
 	bool retained = false;
 	uint64_t retained_epoch = 0; // StylePool::epoch() at the time: the boxes' style pointers are good while it is the same
 	// Which of StyleResult::moves this tree has re-pointed its boxes for (absolute numbers), and the pool epoch they were counted in.
@@ -713,6 +716,12 @@ public:
 	uint32_t shift_boxes = 0;
 	uint32_t blocks_laid_out = 0; // Statistics: boxes whose own layout ran (block, flex, grid and replaced boxes the cache did not answer for). Not reset by clear().
 	uint32_t child_kind_counts[3] = { 0, 0, 0 }; // ... of which children replaced, removed (display: none) and inserted (shown)
+	// Box tree work (tasks 696 and 697), counted where the boxes are made so that a change that makes fewer shows as a smaller number. None is reset by clear().
+	uint64_t boxes_built_total = 0; // boxes made by add_box(), by a full build and by every rebuild of an owner's or a child's boxes
+	uint64_t boxes_dropped_total = 0; // boxes the builder made and then left out of their parent's list (drop_box())
+	uint64_t white_space_skipped_total = 0; // white space between tags that got no box at all (task 697)
+	uint32_t geometry_keeps = 0; // children whose boxes were kept, with their layout dropped, because only their geometry changed (task 696)
+	uint32_t child_batches = 0; // owners whose several changed children (more than one added, removed or changed) were rebuilt together, each alone (task 696)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
 	// subtree cannot know: a document that sets counters itself, or numbers a list item outside a list, lays out in full.
 	bool counters_author = false;
