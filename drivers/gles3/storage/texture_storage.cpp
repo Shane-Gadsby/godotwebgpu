@@ -3544,8 +3544,11 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 	ERR_FAIL_COND(rt->direct_to_screen);
 
 	// Allocate mipmap chains for full screen blur
-	// Limit mipmaps so smallest is 32x32 to avoid unnecessary framebuffer switches
-	int count = MAX(1, Image::get_image_required_mipmaps(rt->size.x, rt->size.y, Image::FORMAT_RGBA8) - 4);
+	// Limit mipmaps so smallest is 32x32 to avoid unnecessary framebuffer switches, but never fewer than six levels where the target has them
+	// (a smaller target would otherwise have a chain too short for a blur of more than a few pixels: a 400x300 one stopped at level 2, so a
+	// blur of 8 px or more came out too sharp, and every level of the six is made over a small region, so they cost almost nothing).
+	const int required_mipmaps = Image::get_image_required_mipmaps(rt->size.x, rt->size.y, Image::FORMAT_RGBA8);
+	int count = MAX(1, MAX(required_mipmaps - 4, MIN(required_mipmaps, 6)));
 	GLsizei width = rt->size.x;
 	GLsizei height = rt->size.y;
 

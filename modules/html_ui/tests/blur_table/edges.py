@@ -58,9 +58,9 @@ def measure(folder):
     return out
 
 
-def check(folders, mutate, max_radius=1e9):
+def check(folders, mutate, max_radius=1e9, min_share=None):
     """Every radius of every folder within 70% to 125% of the radius squared (mutate: within 99% to 101%, which no renderer is: it must fail)."""
-    low, high = (0.99, 1.01) if mutate else (0.70, 1.25)
+    low, high = (0.99, 1.01) if mutate else (min_share or 0.70, 1.25)
     bad = 0
     for f in folders:
         m = measure(f)
@@ -91,7 +91,12 @@ def main(argv):
             at = argv.index("--max-radius")
             max_radius = float(argv[at + 1])
             argv = argv[:at] + argv[at + 2 :]
-        sys.exit(check(argv, mutate, max_radius))
+        min_share = None
+        if "--min-share" in argv:
+            at = argv.index("--min-share")
+            min_share = float(argv[at + 1])
+            argv = argv[:at] + argv[at + 2 :]
+        sys.exit(check(argv, mutate, max_radius, min_share))
     folders = argv or [
         os.path.join(RESULTS, d)
         for d in sorted(os.listdir(RESULTS))
