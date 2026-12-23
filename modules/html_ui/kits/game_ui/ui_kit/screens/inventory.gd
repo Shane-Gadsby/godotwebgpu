@@ -32,8 +32,8 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	for tab in query_selector_all("[role=tab]"):
-		tab.add_event_listener("click", _on_category.bind(tab.get_attribute("data-category")))
+	# The tab list is the engine's (arrows, shoulder buttons, aria-selected); the screen only filters by the tab that is opening.
+	el("categories").add_event_listener("change", _on_category)
 	el("use").add_event_listener("click", func(_e): _act("use"))
 	el("equip").add_event_listener("click", func(_e): _act("equip"))
 	el("drop").add_event_listener("click", func(_e): _act("drop"))
@@ -65,24 +65,20 @@ func select(id: String) -> void:
 		slot.toggle_class("-selected", not id.is_empty() and slot.get_attribute("data-id") == id)
 
 
-func _input(event: InputEvent) -> void:
-	if not is_visible_in_tree():
+## Right from the last item goes on to the item's actions (the tab list keeps the arrows for itself, so this is the way over to the details).
+func _on_slots_right(event: HtmlEvent) -> void:
+	var slots := query_selector_all(".ui-slot[data-id]")
+	if slots.is_empty() or event.target != slots.back():
 		return
-	if event.is_action_pressed("ui_kit_tab_next"):
-		_step_category(1)
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_kit_tab_prev"):
-		_step_category(-1)
-		get_viewport().set_input_as_handled()
+	for id in ["use", "equip", "drop"]:
+		if not el(id).has_attribute("disabled"):
+			el(id).focus()
+			event.stop_propagation()
+			return
 
 
-func _step_category(delta: int) -> void:
-	_category = CATEGORIES[wrapi(CATEGORIES.find(_category) + delta, 0, CATEGORIES.size())]
-	_rebuild()
-
-
-func _on_category(_event: HtmlEvent, category: String) -> void:
-	_category = category
+func _on_category(event: HtmlEvent) -> void:
+	_category = event.related_target.get_attribute("data-category")
 	_rebuild()
 
 
@@ -97,8 +93,6 @@ func _visible_items() -> Array[Dictionary]:
 func _rebuild() -> void:
 	if not is_node_ready() and el("slots") == null:
 		return
-	for tab in query_selector_all("[role=tab]"):
-		tab.set_attribute("aria-selected", "true" if tab.get_attribute("data-category") == _category else "false")
 	var shown := _visible_items()
 	var total := maxi(MIN_SLOTS, int(ceil(shown.size() / 6.0)) * 6)
 	var html := ""

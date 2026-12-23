@@ -32,7 +32,10 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 | Hover, press, focus looks; enter and leave | CSS states, `transition`, `@starting-style` | signals and Tweens |
 | Something flies to a place, hops, or stays on a world node | `translate_to()`, `play_effect()`, `follow()` | a script that moves it every frame |
 | A one-off scripted animation | `element.animate()`, or a Tween on `"css:opacity"` | writing `set_style()` in `_process()` |
-| Menu, tooltip, dropdown | `popover` with anchor positioning; `title` for a plain tooltip | `z-index` and hand-placed boxes |
+| Tooltip, dropdown, any popup | `popover` with anchor positioning; `title` for a plain tooltip | `z-index` and hand-placed boxes |
+| Tabs | `role=tablist` / `tab` / `tabpanel`: the engine does keys, pad, `aria-selected` and `hidden` (section 7) | click handlers that flip `aria-selected` and `hidden` |
+| Split panes (resizable divider) | a focusable `role=separator` between two flex children (section 7) | mouse handlers that set widths |
+| Menu bar, menu, submenus, check and radio items | `role=menubar` / `menu` / `menuitem*` with `popovertarget` (section 7) | arrow-key handlers and popover juggling |
 | Confirm box | `<dialog>` with `show_modal()` | an overlay `<div>` |
 | Menu, then settings, then back | `HtmlScreenStack` | `visible` on several views |
 | Buttons shown as key or pad glyphs | `<godot-input action="jump">` | images and device checks |
@@ -453,7 +456,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
   `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
 - Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
   browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do.
-- Focus: arrows and D-pad move spatially with no set-up. `-godot-focus-group: group up down` keeps the arrows inside except in the listed
+- Focus: arrows and D-pad move spatially with no set-up. The one exception is a focused widget of section 7 (a tab, a menu item, a grabbed splitter), which takes the arrows along its own axis; the shoulder buttons scroll a page, except where a tab list is in reach (they change tab). `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
 - A held D-pad direction or stick steps once, then repeats after 0.4 s every 0.14 s (project settings `html_ui/input/pad_repeat_delay` and
   `pad_repeat_interval`) until it is let go; a stick's stream of motion events is one push. A focused `<input type="range">` takes left and right
@@ -798,8 +801,74 @@ A screen is an ordinary node: `stack.get_top().free()` (or `queue_free()`) takes
 it is the top and active again next frame. A handler may `push`, `pop`, `clear` or free screens while the stack is routing an action or firing
 `screen-leave`, `screen-enter` or `screen_removed`; the stack goes on with the screens that are left.
 
-**Tooltip or menu at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
+**Tooltip or popup at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
 `#m { position-anchor: --m; position-area: bottom; position-try-fallbacks: flip-block; margin: 0 }`. From script: `el.show_popover(source)`.
+
+**Tabs, split panes and menus: write the roles, write no script.** The engine gives them the keyboard, pad and pointer rules of the ARIA authoring
+practices and keeps the attributes in step; a page restyles them with the attribute selectors it already has (`[aria-selected=true]`,
+`[aria-checked=true]`, `[role=separator]:focus-visible`).
+- **Tabs.** `role="tablist"` holding `role="tab"` children, and the panels as `role="tabpanel"`, joined by `aria-controls` on the tab (or `aria-labelledby` on the
+  panel, or by position when the panels follow the list as its siblings). Left and Right (Up and Down for `aria-orientation="vertical"`), Home and End move to
+  a tab and select it; `data-activation="manual"` on the list only moves the focus and Enter or Space selects. Pad shoulder buttons and Ctrl+Page Up and
+  Page Down change tab from the list, from its panels, and from the rest of the page when it has one tab list. The engine writes `aria-selected`, a roving
+  `tabindex` (the selected tab is the one tab stop) and `hidden` on the panels, at load and on every change; write `hidden` on the other panels in the
+  markup too, so the first frame is right when the list is made by script. A tab list with no `aria-selected` tab starts on its first tab. Tabs that
+  are only a filter need no panels. A `change` event on the **tab list** comes first: it does not bubble, is cancelable, and carries the tab in
+  `event.related_target`, its index in `event.detail` and `new_value`, the old index in `old_value`. `el.click()` on a tab selects it from script.
+- **Split pane.** Put a focusable `role="separator"` between two children of a flex container: `<div class="split"><div id="left"></div><div role="separator"
+  tabindex="0" aria-orientation="vertical" aria-valuenow="30" aria-valuemin="10" aria-valuemax="80"></div><div id="right" style="flex:1; min-width:0"></div></div>`.
+  The pane before the separator (or the one `aria-controls` names) is the one it sizes, as a percentage of the container (`aria-valuenow`, kept true);
+  the other pane should flex. The panes' own `min-width`, `max-width` (or the heights) hold. Mouse and touch drag it (give it `touch-action: none`, the
+  user agent does), arrows along its axis step by `data-step` percent (5), Home and End go to the limits, Enter collapses and restores. A pad **grabs** it with A
+  (`data-grabbed="true"`, style it), the D-pad then resizes, A or B lets go; until grabbed the pad's directions move the focus as ever.
+  `data-persist="name"` keeps the size in `user://html_ui_splits.cfg` between runs. `aria-orientation` also gives the cursor; without it the
+  direction follows the container's `flex-direction`. A cancelable `change` on the separator comes before every size (`old_value`, `new_value`: percent). Use `box-sizing: border-box` on the pane.
+- **Menus.** `role="menubar"` holds `role="menuitem"` buttons; an item with `popovertarget` and `aria-haspopup="menu"` opens a `<div role="menu" popover>`, which holds
+  `menuitem`, `menuitemcheckbox` and `menuitemradio` items (a radio group ends at an `<hr>` or `role="separator"`) and further menu popovers for submenus.
+  Placement is built in (below the item, a submenu beside it, flipped when there is no room; restyle with `position-area`; the submenu has `data-godot-submenu`).
+  Keys: Down or Enter opens a menu on its first item, Up on its last; Up, Down, Home, End and type-ahead move over the items (disabled ones, `aria-disabled="true"`,
+  are skipped); Right opens a submenu, or goes to the next menu of the bar; Left closes a submenu, or goes to the previous menu of the bar; Enter and Space choose; Escape
+  (pad B) closes one level and gives the focus back to the item that opened it; Tab closes the menus. The pointer opens a menu and moves the focus over its items, and
+  once a menu of a bar is open, hovering another item of the bar opens that menu. Choosing an item fires `click` on it, toggles `aria-checked` (and fires `change` on the item,
+  not bubbling, `new_value` the new state) and closes every open menu. A context menu is the same markup shown by script (`show_popover()` at a point).
+
+```html res://ui/widgets.html
+<!DOCTYPE html>
+<html><head><style>
+	.split { display: flex; width: 480px; height: 120px; }
+	#left { box-sizing: border-box; background: #234; min-width: 80px; }
+	#right { flex: 1; min-width: 0; background: #432; }
+	[role=separator] { flex: none; width: 8px; background: #888; }
+	[role=separator]:focus-visible { background: #fc0; }
+	[role=tab][aria-selected=true] { border-bottom: 2px solid #fc0; }
+	[role=menu] { background: #222; color: #eee; padding: 4px; }
+	[role=menuitem]:focus-visible, [role=menuitemcheckbox]:focus-visible { background: #fc0; color: #000; }
+	[aria-checked=true]::before { content: "\2713 "; }
+</style></head><body>
+	<div role="tablist" aria-label="Sections">
+		<button role="tab" id="t-video" aria-selected="true" aria-controls="p-video">Video</button>
+		<button role="tab" id="t-audio" aria-controls="p-audio">Audio</button>
+	</div>
+	<section role="tabpanel" id="p-video" aria-labelledby="t-video">Video settings</section>
+	<section role="tabpanel" id="p-audio" aria-labelledby="t-audio" hidden>Audio settings</section>
+
+	<div class="split">
+		<div id="left"></div>
+		<div role="separator" tabindex="0" aria-orientation="vertical" aria-valuenow="30" aria-valuemin="10" aria-valuemax="80" aria-label="Resize the list"></div>
+		<div id="right"></div>
+	</div>
+
+	<div role="menubar" aria-label="Main">
+		<button role="menuitem" popovertarget="file-menu" aria-haspopup="menu">File</button>
+	</div>
+	<div id="file-menu" role="menu" popover>
+		<button role="menuitem">New</button>
+		<button role="menuitemcheckbox" aria-checked="true">Show grid</button>
+		<button role="menuitem" popovertarget="recent-menu" aria-haspopup="menu">Recent</button>
+	</div>
+	<div id="recent-menu" role="menu" popover><button role="menuitem">Level 1</button></div>
+</body></html>
+```
 
 **Scripted animation.** Times are milliseconds; `await` the signal.
 `await el.animate([{"opacity": 0}, {"opacity": 1}], {"duration": 200, "fill": "forwards"}).finished`, or

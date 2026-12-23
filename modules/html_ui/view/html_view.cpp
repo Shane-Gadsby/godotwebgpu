@@ -562,6 +562,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
+	Widgets::sync_document(*this); // tab lists and splitters in step with their markup
 	schedule_handler_check();
 	localization.reset(); // localisation
 	tooltips.clear();

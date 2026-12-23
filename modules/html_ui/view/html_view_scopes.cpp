@@ -822,6 +822,9 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 			}
 		}
 	}
+	if (String(p_action) == "ui_cancel" && Widgets::pad_cancel(*this)) {
+		return true; // a splitter the pad had hold of is let go
+	}
 	if (String(p_action) == "ui_cancel" && _popover_cancel_target() != INVALID_NODE) {
 		cancel_handled_event = p_event.ptr();
 		request_cancel();

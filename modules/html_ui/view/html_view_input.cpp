@@ -1194,6 +1194,10 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 		accept_event();
 		return;
 	}
+	if (rare.is_made() && rare->widgets.mouse_motion(*this, p_event)) { // a splitter is being dragged
+		accept_event();
+		return;
+	}
 	NodeId node = _node_at(last_mouse_pos);
 	if (node != INVALID_NODE && _is_inert(node)) {
 		_set_hover(INVALID_NODE, p_event);
@@ -1205,6 +1209,9 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	_set_hover(node, p_event);
 	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
 	forms.hover_parts(*this, node, p_event->get_position()); // forms: the spin button's half under the pointer
+	if (!popovers.is_empty()) {
+		HtmlUI::Widgets::hover(*this, node); // a menu item under the pointer takes the focus, its submenu opens
+	}
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
 		_fire_mouse(SNAME("pointermove"), target, true, false, p_event, 0);
@@ -1295,6 +1302,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		if (ok && button == 0) {
 			forms.mouse_press(*this, node, node, p_event); // forms: caret, range thumb, select popup
+			HtmlUI::Widgets::mouse_press(*this, node, p_event); // a splitter's drag starts
 			video_controls.mouse_press(*this, node, p_event); // <video controls>
 		}
 		if (ok && button == 0) {
@@ -1332,6 +1340,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
 		}
 		forms.mouse_release(*this, p_event); // forms
+		if (rare.is_made()) {
+			rare->widgets.mouse_release(*this, p_event); // a splitter's drag ends
+		}
 		video_controls.mouse_release(*this, p_event); // <video controls>
 		if (button == 0) {
 			_popover_pointer_up(node); // light dismiss
@@ -1539,6 +1550,10 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenDrag> d = p_event;
 	// A finger on a selection's handle or its copy bar belongs to the selection: the page and the scroll never see it.
 	if (rare.is_made() && rare->touch_selection.touch_input(*this, p_event)) {
+		accept_event();
+		return;
+	}
+	if (HtmlUI::Widgets::touch_input(*this, p_event)) { // a finger on a splitter (where Godot makes no mouse events of touches)
 		accept_event();
 		return;
 	}
@@ -1977,6 +1992,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		return;
 	}
 	if (old != INVALID_NODE) {
+		HtmlUI::Widgets::focus_left(*this, old); // a splitter the pad had hold of is let go
 		forms.ime_commit(*this, old); // a composition in progress becomes text before `change` is decided (LineEdit::unedit)
 		// An input's `change` fires when it loses focus with an edited value.
 		if (_is_text_input(old)) {
@@ -2344,6 +2360,7 @@ void HtmlView::_clear_interaction_state() {
 	forms.clear(); // forms
 	if (rare.is_made()) {
 		rare->drag_drop.clear(*this);
+		rare->widgets.clear();
 	}
 	pointers.clear();
 	modals.clear();
@@ -2411,6 +2428,9 @@ void HtmlView::_default_click_action(NodeId p_node) {
 		const HtmlUI::Node &node = dom.get(n);
 		if (dom.has_attribute(n, names().disabled) || _is_disabled_control(n)) {
 			return;
+		}
+		if (HtmlUI::Widgets::click(*this, n)) {
+			return; // a tab selects, a menu item chooses (view/html_view_widgets.cpp)
 		}
 		if (node.tag == names().button || node.tag == names().input) {
 			_popover_invoker_activate(n); // popovertarget; a button that also submits a form still does
@@ -2562,6 +2582,7 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	const NodeId f = _alive(focused) ? focused.id : INVALID_NODE;
 	if (p_event->is_pressed()) {
 		if (kc == Key::TAB) {
+			HtmlUI::Widgets::tab_pressed(*this); // a menu the focus is in closes first
 			if (navigate_tab(p_event->is_shift_pressed())) {
 				accept_event();
 			}
@@ -2572,6 +2593,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			return;
 		}
 		if (f != INVALID_NODE && video_controls.key_down(*this, f, p_event)) { // <video controls>
+			accept_event();
+			return;
+		}
+		if (f != INVALID_NODE && HtmlUI::Widgets::key_down(*this, f, p_event)) { // tabs, menus and splitters (view/html_view_widgets.cpp)
 			accept_event();
 			return;
 		}
@@ -2622,6 +2647,11 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 static bool _is_joy_accept(const Ref<InputEvent> &p_event) {
 	Ref<InputEventJoypadButton> jb = p_event;
 	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
+}
+
+static bool _is_joy_back(const Ref<InputEvent> &p_event) {
+	Ref<InputEventJoypadButton> jb = p_event;
+	return jb.is_valid() && jb->is_pressed() && !jb->is_echo() && jb->get_button_index() == JoyButton::B;
 }
 
 // The four directions a pad can hold: the action, the way the focus moves and the key a form control gets for it.
@@ -2746,7 +2776,13 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 			return true;
 		}
 	}
+	if (_is_joy_back(p_event) && (HtmlUI::Widgets::pad_cancel(*this) || HtmlUI::Widgets::pad_back(*this))) {
+		return true; // B lets a grabbed splitter go, or closes a menu
+	}
 	if (p_event->is_action_pressed("html_ui_page_previous", true) || p_event->is_action_pressed("html_ui_page_next", true)) {
+		if (HtmlUI::Widgets::pad_shoulder(*this, p_event->is_action_pressed("html_ui_page_next", true))) {
+			return true; // the shoulder buttons change tab where there is a tab list
+		}
 		return _page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1);
 	}
 	int dir = p_direction;
@@ -2760,6 +2796,9 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 	if (dir < 0) {
 		if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
 			if (_alive(focused)) {
+				if (HtmlUI::Widgets::pad_accept(*this, focused.id)) {
+					return true; // a splitter is grabbed, or let go
+				}
 				_activate(focused.id, true);
 				return true;
 			}
@@ -2768,7 +2807,7 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 	}
 	// A range slider and a drop-down select own the directions their keys use: the pad changes the value instead of leaving.
 	if (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion")) {
-		if (_alive(focused) && forms.pad_step(*this, focused.id, NAV_DIRS[dir].key)) {
+		if (_alive(focused) && (forms.pad_step(*this, focused.id, NAV_DIRS[dir].key) || HtmlUI::Widgets::pad_step(*this, focused.id, NAV_DIRS[dir].key))) {
 			return true;
 		}
 	}

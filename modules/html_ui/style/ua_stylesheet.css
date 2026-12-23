@@ -104,6 +104,13 @@ dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-
 dialog:modal { position: fixed; top: 0; bottom: 0; overflow: auto; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); -godot-focus-wrap: wrap }
 [popover] { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: #000000; background-color: #ffffff }
 [popover]:not(:popover-open):not([open]) { display: none }
+/* Menus and splitters as built-in behaviour (view/html_view_widgets.cpp). A role=menu popover opens below the item that opened it (the invoker is its implicit anchor), flipped
+   when there is no room; a submenu (the view marks it data-godot-submenu) opens beside the item. A focusable separator is a splitter: a finger drags it, not scrolls. A page restyles all of it. */
+[role=menu][popover] { margin: 0; padding: 0; position-area: bottom span-right; position-try-fallbacks: flip-block, flip-inline }
+[role=menu][popover][data-godot-submenu] { position-area: right span-bottom; position-try-fallbacks: flip-inline, flip-block }
+[role=separator][tabindex] { touch-action: none }
+[role=separator][tabindex][aria-orientation=vertical] { cursor: col-resize }
+[role=separator][tabindex][aria-orientation=horizontal] { cursor: row-resize }
 ::backdrop { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0 }
 dialog:modal::backdrop, [popover]::backdrop { display: block }
 dialog:modal::backdrop { background-color: rgba(0, 0, 0, 0.1) }
