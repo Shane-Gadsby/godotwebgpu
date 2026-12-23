@@ -5426,6 +5426,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		r_result.may_have_text_fx = false;
 		r_result.may_have_blend = false;
 		r_result.may_have_backdrop = false;
+		r_result.may_have_abspos = false;
 		r_result.may_have_counters = false;
 		// The styles of before stay for the pass, so a transition can start from them (Chrome transitions across any restyle).
 		const bool keep_old = !I.suppress_transitions && r_result.styles.used_count() > 0;

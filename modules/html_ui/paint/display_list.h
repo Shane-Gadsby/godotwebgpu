@@ -527,6 +527,34 @@ public:
 	}
 };
 
+// What the builder worked out of the boxes below a chunk's box (not the box itself), kept with the chunk (task 712, DL-11): the three scans of an
+// element's subtree (does it need a group to fade, how far does its picture reach, does a backdrop-filter sit in it) ran again on every rebuild
+// of the element, every frame of its own opacity animation among them. The answers depend on the boxes below it alone, so they hold until one
+// of those changes (the incremental pass drops them where it learns of a change: Builder::drop_scans_above()). The element's own style is read
+// at the time of the question and not kept, except what reaches the boxes below it without a mark of their own (`visibility`, the perspective).
+struct ScanUnit {
+	Rect2 rect;
+	BoxId owner = INVALID_BOX;
+};
+struct SubtreeScan {
+	enum : uint8_t {
+		HAVE_OPACITY = 1,
+		HAVE_INK = 2,
+		HAVE_BACKDROP = 4,
+	};
+	uint8_t have = 0;
+	uint8_t own_visibility = 0; // the chunk's box had this `visibility` when the answers were worked out (text below it inherits it)
+	bool own_dirty_ok = true; // a change of the box's own paint leaves the answers true (no pseudo-element box of its own sits below it)
+	bool op_overlap = false; // the rectangles of what is painted below it (not its own) overlap, or are too many to look at
+	bool op_nesting = false; // something below it needs a canvas group or an offscreen picture of its own
+	bool ink_any = false;
+	bool backdrop = false;
+	NodeId node = INVALID_NODE; // the box this was made for (a box id can come back for another box)
+	uint32_t op_visited = 0; // boxes the opacity scan looked at
+	Rect2 ink; // the union of the ink of the boxes below it, in the box's coordinates
+	LocalVector<ScanUnit> units; // the rectangles of the opacity scan (what the box itself paints is tested against them)
+};
+
 // One retained paint unit in DisplayList::chunks (indexed by BoxId; chunk 0 is the document root wrapper).
 struct DisplayChunk {
 	BoxId box = INVALID_BOX;
@@ -542,6 +570,7 @@ struct DisplayChunk {
 	Vector<PaintOp> escaped_outlines; // outlines emitted when !own_outlines, flushed by the enclosing own_outlines chunk
 
 	ChunkPatchData *patch = nullptr; // see ChunkPatchData; null for most chunks
+	SubtreeScan *scan = nullptr; // see SubtreeScan; made when the builder first asks the chunk's box a question about its subtree, kept across a rebuild of the chunk
 	ChunkEnv env;
 	Rect2 cull_bounds; // union of cull_extent for plain strict descendants inside this chunk (when culling is active)
 	bool has_cull_bounds = false;
@@ -598,6 +627,10 @@ struct DisplayChunk {
 			memdelete(patch);
 			patch = nullptr;
 		}
+		if (scan) {
+			memdelete(scan);
+			scan = nullptr;
+		}
 	}
 	DisplayChunk(const DisplayChunk &p_other) {
 		*this = p_other;
@@ -628,6 +661,13 @@ struct DisplayChunk {
 		escaped_outlines = p_other.escaped_outlines;
 		if (p_other.patch) {
 			patch = memnew(ChunkPatchData(*p_other.patch));
+		}
+		if (scan) {
+			memdelete(scan);
+			scan = nullptr;
+		}
+		if (p_other.scan) {
+			scan = memnew(SubtreeScan(*p_other.scan));
 		}
 		env = p_other.env;
 		cull_bounds = p_other.cull_bounds;
