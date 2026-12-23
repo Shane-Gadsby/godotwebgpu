@@ -301,8 +301,24 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
 - The element tree is not on the UI screen: it is in the **HTML dock**, an `EditorDock` (`editor/html_ui_elements_dock.h`) in the lower left slot, below Scene, with FileSystem
   that holds the filter, the tree, its Delete, Duplicate, Up and Down buttons and the Elements list. The screen builds what is inside it
   (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
-  dock system places, floats, closes and remembers it (Editor > Editor Layout). The screen's width now counts no room for it
-  (`PreviewLayout::compute` is called with `p_prefer_dom` false). A new tree action is a command in the table, never a handler of its own.
+  dock system places, floats, closes and remembers it (Editor > Editor Layout). A new tree action is a command in the table, never a handler of its own.
+- The UI screen is the toolbar, the page and a status line, and nothing else: Source and the cascade are two docks of Godot's **bottom panel**
+  (`editor/html_ui_bottom_docks.h`: `HtmlUISourceDock` "HTML Source" holding the `CodeEdit` under a header with the file menu and `Ln, Col`, and
+  `HtmlUIStylesDock` "HTML Styles" holding the `tabs` `TabContainer`: Styles, Computed, Layout, Changes, Events, Warnings, Animations, Design,
+  Accessibility), each an `EditorDock` (default slot `DOCK_SLOT_BOTTOM`, all layouts) added by `HtmlUIEditorPlugin`, built by `HtmlUIEditor::_build_ui`
+  like the elements dock. The page (`preview_scroll`) is the screen's only expanding child; there is no splitter, no beside-or-under choice and no
+  panel width (`PreviewLayout` and the `panels_width` project metadata are gone). Use `show_source()`, `show_styles()`, `is_source_shown()`
+  and `is_styles_shown()`, never `code_edit->set_visible()`: a dock is shown when its tab is the bottom panel's, or it floats, or sits in a side slot
+  (`is_visible()`), and a screen with no dock manager (a doctest) keeps them as plain controls, shown. Commands that need a pane bring its dock up
+  (`show_tab_of()`, the Show ... Panel commands, Show in Source, a rule's file:line link, Design); they never toggle one off. `html_ui/toggle_source`
+  (Ctrl+Alt+S) shows or hides the Source tab; `html_ui/source_beside_preview` (Ctrl+Alt+B) floats the Source dock into a window beside the page and puts
+  it back. Godot remembers the slot, the order and the bottom panel's height in the editor layout, so the screen keeps nothing of its own. The bar's
+  tools (`PickTool`, `DesignTool`, `MoveResizeTool`, `SnapTool`) are icon `Button`s in toggle mode with their key in the tooltip; a new tool is a
+  command first, then an icon here. Windowed tests find the cascade with `get_tabs()` and the Source with `get_source_dock()`, not by walking the screen, and
+  bring a pane up with `show_source()` or `show_styles()` first (a dock that is not the bottom panel's tab has no size, so a click on it misses); the bottom
+  panel opens at the docks' 220 px minimum, so a test that reads the box model or clicks a swatch drags it taller (`split_offset` of the `SplitContainer`
+  above the dock) or scrolls the control into the strip. A doctest that needs the code editor active (it analyses text only while in a tree) calls
+  `editor->test_attach_docks()` after `add_child(editor)` and `test_detach_docks()` before it frees the screen, which frees the docks.
 - The selected element is shown in Godot's own **Inspector**, as a selected node is (`editor/html_ui_element_inspector.h`, `HtmlUIElementProperties`,
   an `Object` the screen keeps for its life and pushes with `EditorInterface::inspect_object(..., inspector_only)` in `_select_node`). Its
   properties are made from the selected element: `element/id` and `element/class`, `text/content` (only on an element that holds just text),
@@ -327,8 +343,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   cannot disagree; Up, Down and Page Up/Down move, Tab or Enter takes the selected word, Esc closes, Ctrl+Space opens it without typing. The list is a
   `PanelContainer` of the pane (not a window) that hangs under the field; the fields keep the focus. Colour swatches open the picker, `+ New rule` adds a
   rule for the element's selector, the filter box hides what does not match, and `:hov` holds `:hover`, `:active` or `:focus` on the element. The
-  pane sits in the UI screen's right-hand tab for now; Source and the cascade move to the bottom panel in task 733 (A5), and the pane is one self-contained
-  widget (`set_sections()` in, `style_op` and `source_requested` out) so the move is one `add_child`. The conditions are read for rules in `<style>` elements as for `.css` files. Not done: a `.cls` class toggler.
+  pane is the Styles tab of the Styles dock in the bottom panel (task 733, A5), the rules on the left and the box model on the right of one `HSplitContainer`:
+  rules are wide and short, the shape of the bottom panel, and the Inspector's column is left to the element's own properties. It is one self-contained
+  widget (`set_sections()` in, `style_op` and `source_requested` out). The conditions are read for rules in `<style>` elements as for `.css` files. Not done: a `.cls` class toggler.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the

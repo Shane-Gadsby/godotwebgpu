@@ -52,6 +52,7 @@
 class Button;
 class ConfirmationDialog;
 class CheckButton;
+class HBoxContainer;
 class CodeEdit;
 class HtmlCodeEditor;
 class ItemList;
@@ -79,6 +80,8 @@ class HtmlUIChangesPane;
 class HtmlUILayoutOverlay;
 class HtmlUICdp;
 class HtmlUIElementsDock;
+class HtmlUISourceDock;
+class HtmlUIStylesDock;
 
 namespace HtmlUI {
 struct DesignerWrite;
@@ -270,6 +273,10 @@ private:
 	// The element tree's dock (html_ui_elements_dock.h): the filter, the tree, its buttons and the Elements list. The screen builds what is
 	// inside it and keeps it in step with the page; Godot's dock system places it. Owned by the plugin's dock manager once added.
 	HtmlUIElementsDock *elements_dock = nullptr;
+	// The docks can be freed before this screen is (the bottom panel goes first when the editor closes): the ids say if they are still there.
+	ObjectID elements_dock_id;
+	ObjectID source_dock_id;
+	ObjectID styles_dock_id;
 	// The selected element in Godot's Inspector (html_ui_element_inspector.h, task 731): what the Inspector edits, kept for the screen's life.
 	HtmlUIElementProperties *element_properties = nullptr;
 	void _refresh_element_inspector();
@@ -286,7 +293,8 @@ private:
 	void _apply_dom_filter();
 	void _update_dom_empty();
 
-	// Right.
+	// The cascade: Godot's bottom panel holds it as a dock (html_ui_bottom_docks.h), one tab beside Output and Debugger. `tabs` is what is inside.
+	HtmlUIStylesDock *styles_dock = nullptr;
 	TabContainer *tabs = nullptr;
 	HtmlUIStylesPane *styles_pane = nullptr;
 	HtmlUIBoxModel *box_model = nullptr;
@@ -326,8 +334,9 @@ private:
 	ItemList *audit_list = nullptr; // the Accessibility tab: what HtmlView.audit_accessibility() found
 	Array audit_issues;
 
-	// Source.
-	CheckButton *source_toggle = nullptr;
+	// Source: a dock of the bottom panel too. It is "shown" when its tab is the one the bottom panel shows (or it floats, or sits in a side slot).
+	HtmlUISourceDock *source_dock = nullptr;
+	Label *source_position = nullptr; // "Ln 23, Col 4" in the Source dock's header.
 	CodeEdit *code_edit = nullptr;
 	HtmlCodeEditor *html_code_editor = nullptr;
 	Timer *source_timer = nullptr; // Saves the text after a pause in typing.
@@ -365,16 +374,8 @@ private:
 	OptionButton *page_option = nullptr;
 	OptionButton *file_option = nullptr; // A page: which of its files the Source view holds (the page, the style sheets it links).
 	Vector<String> file_paths;
-	Button *beside_button = nullptr;
-	SplitContainer *centre = nullptr;
-	SplitContainer *main_split = nullptr;
 	Timer *preview_timer = nullptr;
 	Timer *caret_timer = nullptr;
-	bool prefer_beside = true;
-	bool layout_beside = true;
-	bool layout_panels_beside = true;
-	SplitContainer *panels_split = nullptr;
-	float panels_width_pref = HtmlUI::PreviewLayout::MIN_PANELS; // The width of the right panel beside the preview (px at scale 1): its splitter's, remembered per project.
 	bool preview_pending = false;
 	bool code_dirty = false; // The Source view has text the file does not.
 	double reload_ms = 0; // Smoothed cost of a reload: how long the preview waits after typing.
@@ -397,11 +398,8 @@ private:
 	void _show_in_code();
 	void _clear_rule_tint();
 	void _show_matches(const HtmlUI::PreviewRule &p_rule);
-	void _update_layout();
-	void _panels_drag_ended();
 	void _wrap_tab_pages();
-	float get_source_min_width() const;
-	void _beside_toggled(bool p_on);
+	void _update_caret_label();
 	void _fill_pages();
 	void _page_selected(int p_index);
 	void _fill_files();
@@ -442,7 +440,6 @@ private:
 	void _size_changed(double p_value);
 	void _zoom_selected(int p_index);
 	void _preview_resized();
-	void _source_toggled(bool p_on);
 
 	void _dom_item_selected();
 	Variant _dom_get_drag_data(const Point2 &p_point, Control *p_from);
@@ -601,6 +598,10 @@ public:
 	Control *get_view() const { return view; }
 	// The Layout pane lists the page's containers while it is shown; the tests ask for it.
 	void test_refresh_layout() { _refresh_layout(true); }
+	// A screen made without an editor has no bottom panel: a test that needs the code editor active (it analyses the text only while in a
+	// tree) puts the Source and Styles docks in the scene root, and takes them out again before it frees the screen, which then frees them.
+	void test_attach_docks();
+	void test_detach_docks();
 	// The user ticks (or clears) the box of a container in the Layout pane.
 	bool test_layout_toggle(int p_node, bool p_on);
 	bool is_picking() const { return pick_active; }
@@ -631,10 +632,21 @@ public:
 	const String &get_page_path() const { return path; }
 	HtmlCodeEditor *get_html_code_editor() const { return html_code_editor; }
 	ScrollContainer *get_preview_scroll() const { return preview_scroll; }
-	// Shows the tab that holds a pane (the tabs keep each pane in a scroll container).
+	// Shows the tab that holds a pane (the tabs keep each pane in a scroll container), and the Styles dock that holds the tabs.
 	void show_tab_of(Control *p_pane);
-	float get_panels_width() const { return panels_width_pref; }
-	bool is_source_beside() const { return layout_beside; }
+	// The Source dock and the Styles dock of the bottom panel (html_ui_bottom_docks.h). Shown: the tab the bottom panel shows, a floating window
+	// or a side slot. Hiding closes the bottom panel when the dock is its tab, and closes a dock somewhere else (it comes back to where it was).
+	HtmlUISourceDock *get_source_dock() const { return source_dock; }
+	HtmlUIStylesDock *get_styles_dock() const { return styles_dock; }
+	TabContainer *get_tabs() const { return tabs; }
+	bool is_source_shown() const;
+	bool is_styles_shown() const;
+	void show_source(bool p_show = true);
+	void show_styles(bool p_show = true);
+	// "Put Source Beside or Under the Preview": a floating Source window sits beside the page; put back, it is the bottom panel's tab again.
+	void toggle_source_floating();
+	bool is_source_floating() const;
+	String get_source_position() const; // The caret label over the Source, for the tests.
 	// The element tree's dock is on screen (open, in a visible tab or a window).
 	bool is_dom_shown() const;
 	HtmlUIElementsDock *get_elements_dock() const { return elements_dock; }
@@ -655,7 +667,6 @@ public:
 	LineEdit *get_dom_filter() const { return dom_filter; }
 	// The item of an element (a node of the source tree) in the dock's tree, null when it has none or the filter hides it.
 	TreeItem *get_dom_item(int p_node) const;
-	bool are_panels_beside() const { return layout_panels_beside; }
 	void flush_preview() { _preview_timeout(); }
 	void flush_caret() { _sync_from_caret(); }
 	bool is_inline_document() const { return !inline_path.is_empty(); }

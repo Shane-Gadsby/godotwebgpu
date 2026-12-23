@@ -59,6 +59,10 @@ func _find_all(node: Node, cls: String, out: Array) -> Array:
 		out.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, out)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, out)
+		_find_all(node.get_styles_dock(), cls, out)
 	return out
 
 
@@ -106,6 +110,7 @@ func _element_point(selector: String) -> Vector2:
 
 
 func _code_edit() -> CodeEdit:
+	_show_source_dock()
 	for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
 		if e.is_visible_in_tree() and e.text.contains("Inventory"):
 			return e
@@ -277,3 +282,10 @@ func _do(cmd: Dictionary) -> Dictionary:
 			await _frames(5)
 			return {"state": screen.get_preview_state()}
 	return {"error": "unknown command"}
+
+
+# Source is a tab of the bottom panel (task 733): the tests that type in it show it first.
+func _show_source_dock() -> void:
+	var a: Array = _find_all(EditorInterface.get_base_control(), "HtmlUIEditor", [])
+	if not a.is_empty():
+		a[0].show_source(true)

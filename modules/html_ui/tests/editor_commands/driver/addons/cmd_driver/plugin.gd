@@ -35,21 +35,38 @@ func ui() -> Control:
 	var a: Array = base.find_children("*", "HtmlUIEditor", true, false)
 	return a[0] if a.size() > 0 else null
 
+# The cascade's tabs are in the Styles dock of the bottom panel (task 733), not inside the UI screen.
 func find_tabs() -> TabContainer:
-	for c in ui().find_children("*", "TabContainer", true, false):
-		if c.get_tab_count() >= 8:
-			return c
-	return null
+	if not ui().has_method("get_tabs"):
+		# A build from before task 733: the tabs are inside the screen.
+		for c in ui().find_children("*", "TabContainer", true, false):
+			if c.get_tab_count() >= 8:
+				return c
+		return null
+	return ui().get_tabs()
 
 # The element tree is in a dock below Scene (task 730), not inside the UI screen.
 func find_dom_tree() -> Tree:
 	return ui().get_dom_tree()
 
+# Source and the cascade are docks of the bottom panel since task 733; before it these do nothing.
+func show_source(u: Control, on: bool) -> void:
+	if u.has_method("show_source"):
+		u.show_source(on)
+
+func show_styles(u: Control, on: bool) -> void:
+	if u.has_method("show_styles"):
+		u.show_styles(on)
+
+# The Source view is in the Source dock of the bottom panel (task 733).
 func code_edit() -> CodeEdit:
-	for c in ui().find_children("*", "CodeEdit", true, false):
-		if c.get_parent() != null and c.get_parent().get_class() == "SplitContainer":
-			return c
-	return null
+	if not ui().has_method("get_source_dock"):
+		for c in ui().find_children("*", "CodeEdit", true, false):
+			if c.get_parent() != null and c.get_parent().get_class() == "SplitContainer":
+				return c
+		return null
+	var a: Array = ui().get_source_dock().find_children("*", "CodeEdit", true, false)
+	return a[0] if a.size() > 0 else null
 
 func shot(name: String) -> void:
 	var dir: String = OS.get_environment("CMD_SHOTS")
@@ -145,13 +162,16 @@ func run_key_checks(u: Control) -> void:
 		return
 	var tabs: TabContainer = find_tabs()
 	# Show or Hide Source: Ctrl+Alt+S.
-	var was: bool = edit.visible
+	show_source(u, true)
+	await frames(4)
+	var was: bool = edit.is_visible_in_tree()
 	await press(KEY_S, true, true)
-	var hid: bool = was and not edit.visible
-	check("Ctrl+Alt+S hides the Source", hid)
+	await frames(3)
+	var hid: bool = was and not edit.is_visible_in_tree()
+	check("Ctrl+Alt+S hides the Source (the bottom panel closes)", hid)
 	await press(KEY_S, true, true)
-	check("Ctrl+Alt+S shows it again", hid and edit.visible)
-	edit.visible = true
+	await frames(3)
+	check("Ctrl+Alt+S shows it again", hid and edit.is_visible_in_tree())
 	# Panels: Ctrl+Alt+4 is Changes, Ctrl+Alt+1 Styles.
 	await press(KEY_4, true, true)
 	check("Ctrl+Alt+4 shows the Changes panel", tabs.get_tab_title(tabs.current_tab) == "Changes", tabs.get_tab_title(tabs.current_tab))
@@ -257,6 +277,85 @@ func run_menu_checks(u: Control) -> void:
 		menu.hide()
 		await frames(3)
 
+# Where Source and the cascade are: two docks of Godot's bottom panel (task 733), kept across closing, floating and leaving the screen.
+func run_bottom_checks(u: Control) -> void:
+	if not u.has_method("get_source_dock"):
+		check("Source and the cascade have docks of the bottom panel", false, "this build has them inside the UI screen")
+		return
+	var src: Control = u.get_source_dock()
+	var sty: Control = u.get_styles_dock()
+	check("Source and the cascade have docks of their own", src != null and sty != null)
+	if src == null or sty == null:
+		return
+	var panel: Node = src.get_parent()
+	var titles: Array = []
+	if panel is TabContainer:
+		for i in panel.get_tab_count():
+			titles.append(panel.get_tab_title(i))
+	check("both are tabs of the bottom panel, with Output and Debugger", sty.get_parent() == panel and panel is TabContainer and "Output" in titles and "HTML Source" in titles and "HTML Styles" in titles, "%s: %s" % [panel.get_class() if panel else "none", str(titles)])
+	check("the screen has no Source, tabs or splitter of its own", not u.is_ancestor_of(code_edit()) and not u.is_ancestor_of(find_tabs()) and u.find_children("*", "SplitContainer", true, false).is_empty())
+	# Closed to begin with: the page has the screen. A key or a click on the tab brings each up.
+	u.show_source(false)
+	u.show_styles(false)
+	await frames(6)
+	var closed: Dictionary = u.get_preview_state()
+	check("with the bottom panel closed neither is on screen", not src.is_visible_in_tree() and not sty.is_visible_in_tree())
+	await shot("bottom_closed")
+	await press(KEY_S, true, true)
+	await frames(6)
+	var open_source: Dictionary = u.get_preview_state()
+	check("Ctrl+Alt+S shows the Source tab, with the file and the caret over it", src.is_visible_in_tree() and not sty.is_visible_in_tree() and u.get_source_position().begins_with("Ln "), u.get_source_position())
+	check("the page keeps its width when the bottom panel opens", is_equal_approx(open_source["preview_rect"].size.x, closed["preview_rect"].size.x), "%s -> %s" % [closed["preview_rect"], open_source["preview_rect"]])
+	await shot("bottom_source")
+	await press(KEY_1, true, true)
+	await frames(6)
+	check("Ctrl+Alt+1 shows the Styles tab in its place", sty.is_visible_in_tree() and not src.is_visible_in_tree() and u.get_tabs().get_tab_title(u.get_tabs().current_tab) == "Styles")
+	await shot("bottom_styles")
+	# Clicking a rule's file:line in the Styles pane, and Show in Source, bring the Source up.
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button"):
+			item = it
+			break
+	if item:
+		item.select(0)
+		await frames(6)
+		u.show_source(false)
+		await frames(4)
+		check("Show in Source brings the Source tab up", u.run_command("html_ui/show_in_source"))
+		await frames(6)
+		check("... and it is showing", src.is_visible_in_tree() and u.get_preview_state()["selected_text"].begins_with("<button"), u.get_preview_state()["selected_text"])
+	# Floating (the command Ctrl+Alt+B), and put back where it was.
+	check("Float Source runs", u.run_command("html_ui/source_beside_preview"))
+	await frames(8)
+	check("Source is in a window of its own", u.is_source_floating() and code_edit().is_visible_in_tree())
+	await shot("bottom_source_floating")
+	check("Float Source runs again", u.run_command("html_ui/source_beside_preview"))
+	await frames(8)
+	check("Source is back in the bottom panel", not u.is_source_floating() and src.get_parent() == panel and src.is_visible_in_tree(), "parent %s" % src.get_parent())
+	# Closed with the dock's own close and opened again: it is where it was (Godot's layout memory keeps the slot).
+	src.close()
+	await frames(4)
+	check("a closed Source dock is gone", not src.is_visible_in_tree())
+	src.make_visible()
+	await frames(6)
+	check("opened again it is the bottom panel's tab", src.get_parent() == panel and src.is_visible_in_tree())
+	# The text and the cascade work with the Source in a tab that is not showing: a Styles edit writes the page and the Source holds the same text.
+	u.show_styles(true)
+	await frames(4)
+	var before: String = code_edit().text
+	check("the Source view holds the page while its tab is behind another", before.length() > 100 and not code_edit().is_visible_in_tree())
+	await press(KEY_S, true, true)
+	await frames(4)
+	# Leaving the UI screen and coming back: the bottom panel is Godot's, it stays as it was.
+	EditorInterface.set_main_screen_editor("2D")
+	await frames(8)
+	check("on another screen the bottom panel keeps its tab", src.is_visible_in_tree())
+	EditorInterface.set_main_screen_editor("UI")
+	await frames(10)
+	u.show_source(false)
+	await frames(4)
+
 # Where the element tree is: a dock below Scene, with FileSystem (task 730), reached by every way the user has to select, kept across leaving the screen.
 func run_dock_checks(u: Control) -> void:
 	var dock: Control = u.get_elements_dock()
@@ -275,9 +374,9 @@ func run_dock_checks(u: Control) -> void:
 	await frames(6)
 	check("the dock is on screen with the UI screen open", dock.is_visible_in_tree() and tree.is_visible_in_tree() and u.get_preview_state()["dom_shown"])
 	await shot("dock_below_scene")
-	# The page keeps its room: at this window width the preview is beside the source with the Styles pane (no 2560 px needed).
+	# The page keeps its room: it is the whole screen under the toolbar (task 733), at any window width.
 	var st: Dictionary = u.get_preview_state()
-	check("the preview has room beside the dock at %d px: source beside the preview, Styles pane beside both" % get_window().size.x, st["source_beside"] and st["panels_beside"], "%s" % st["preview_rect"])
+	check("the page has the whole width of the screen at %d px" % get_window().size.x, st["preview_rect"].size.x >= u.get_global_rect().size.x - 2, "page %s, screen %s" % [st["preview_rect"], u.get_global_rect()])
 	check("the preview is at least 480 px wide", st["preview_rect"].size.x >= 480, "%s" % st["preview_rect"])
 	check("the screen fits the window (nothing is wider than it)", u.get_global_rect().end.x <= get_window().size.x + 1, "%s" % u.get_global_rect())
 
@@ -555,7 +654,8 @@ func run_inspector_checks(u: Control) -> void:
 # ---- The Styles pane as the dev tools have it (task 732) ----
 
 func styles_pane() -> Control:
-	for c in ui().find_children("*", "HtmlUIStylesPane", true, false):
+	var root: Node = ui().get_styles_dock() if ui().has_method("get_styles_dock") else ui()
+	for c in root.find_children("*", "HtmlUIStylesPane", true, false):
 		return c
 	return null
 
@@ -594,6 +694,7 @@ func run_styles_checks(u: Control) -> void:
 	if pane == null:
 		return
 	var tabs: TabContainer = find_tabs()
+	show_styles(u, true)
 	for i in tabs.get_tab_count():
 		if tabs.get_tab_title(i) == "Styles":
 			tabs.current_tab = i
@@ -740,13 +841,9 @@ func run_styles_looks(u: Control, pane: Control) -> void:
 		return
 	item.select(0)
 	await frames(10)
-	# The right panel as wide as a person would drag it, so a rule's file:line link and its closing brace are in view.
-	var node: Node = tabs
-	while node != null and not (node is SplitContainer and not node.vertical):
-		node = node.get_parent()
-	if node != null:
-		node.split_offset -= 300
-		await frames(8)
+	# The bottom panel is as wide as the window: a rule's file:line link and its closing brace are in view.
+	show_styles(u, true)
+	await frames(8)
 	await pane_shot(pane, "look_styles_overview")
 	var row: Dictionary = style_row(pane, ".btn", "font-weight")
 	if row.has("name"):
@@ -869,6 +966,7 @@ func _run() -> void:
 	var u: Control = ui()
 	run_list_checks(u)
 	await run_key_checks(u)
+	await run_bottom_checks(u)
 	await run_dock_checks(u)
 	await run_inspector_checks(u)
 	await run_styles_checks(u)

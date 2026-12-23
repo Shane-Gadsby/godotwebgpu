@@ -93,7 +93,7 @@ String HtmlUIEditor::_why_no_source(const HtmlUIEditor *p_editor) {
 	if (!page.is_empty()) {
 		return page;
 	}
-	return p_editor->code_edit->is_visible() ? String() : TTR("Show the Source first.");
+	return p_editor->is_source_shown() ? String() : TTR("Show the Source first.");
 }
 
 String HtmlUIEditor::_why_no_design(const HtmlUIEditor *p_editor) {
@@ -147,9 +147,7 @@ void HtmlUIEditor::_cmd_show_in_source() {
 	if (selected_node < 0) {
 		return;
 	}
-	if (!code_edit->is_visible()) {
-		source_toggle->set_pressed(true);
-	}
+	show_source(true);
 	_select_source_location(selected_node);
 	code_edit->grab_focus();
 }
@@ -208,6 +206,7 @@ void HtmlUIEditor::_cmd_show_tab(int p_index) {
 			return;
 		}
 		tabs->set_current_tab(p_index);
+		show_styles();
 	}
 }
 
@@ -379,8 +378,6 @@ void HtmlUIEditor::_update_command_tooltips() {
 		}
 		p_control->set_tooltip_text(HtmlUI::HtmlUICommands::with_key(base, index));
 	};
-	set(source_toggle, "html_ui/toggle_source");
-	set(beside_button, "html_ui/source_beside_preview");
 	set(pick_button, "html_ui/pick_element");
 	set(designer->get_toggle(), "html_ui/design_mode");
 	set(tools->get_edit_toggle(), "html_ui/move_and_resize");
@@ -422,8 +419,8 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 	const int GLOBAL = EditorCommand::GLOBAL;
 
 	// ---- View: the toolbar ----
-	r_list.push_back(add("toggle_source", TTR("Show or Hide Source"), "View", ctrl_alt(Key::S), SCREEN, 0, [](HtmlUIEditor *e, int) { e->source_toggle->set_pressed(!e->source_toggle->is_pressed()); }, page_needed));
-	r_list.push_back(add("source_beside_preview", TTR("Put Source Beside or Under the Preview"), "View", ctrl_alt(Key::B), SCREEN, 0, [](HtmlUIEditor *e, int) { e->beside_button->set_pressed(!e->beside_button->is_pressed()); }, source_needed));
+	r_list.push_back(add("toggle_source", TTR("Show or Hide Source"), "View", ctrl_alt(Key::S), SCREEN, 0, [](HtmlUIEditor *e, int) { e->show_source(!e->is_source_shown()); }, page_needed));
+	r_list.push_back(add("source_beside_preview", TTR("Float Source Beside the Page, or Put It Back"), "View", ctrl_alt(Key::B), SCREEN, 0, [](HtmlUIEditor *e, int) { e->toggle_source_floating(); }, page_needed));
 	r_list.push_back(add("next_file", TTR("Next File in Source"), "View", ctrl_alt(Key::PAGEDOWN), SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_step_file(1); }, [](const HtmlUIEditor *e, int) {
 		const String page = _why_no_page(e);
 		if (!page.is_empty()) {

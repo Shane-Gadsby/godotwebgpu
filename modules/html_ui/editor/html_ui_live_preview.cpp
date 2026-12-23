@@ -37,6 +37,7 @@
 #include "editor_html_language.h"
 #include "html_code_editor.h"
 #include "html_preview_map.h"
+#include "html_ui_bottom_docks.h"
 #include "html_ui_editor_plugin.h"
 #include "html_ui_elements_dock.h"
 #include "html_ui_styles_pane.h"
@@ -46,6 +47,9 @@
 #include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "editor/docks/editor_dock_manager.h"
+#include "editor/editor_node.h"
+#include "editor/gui/editor_bottom_panel.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
@@ -60,7 +64,6 @@
 #include "scene/main/timer.h"
 
 using HtmlUI::LangDocument;
-using HtmlUI::PreviewLayout;
 using HtmlUI::PreviewMap;
 using HtmlUI::PreviewPoint;
 using HtmlUI::PreviewRule;
@@ -208,6 +211,7 @@ void HtmlUIEditor::_show_in_code() {
 // ---- The caret shows its place in the page ----
 
 void HtmlUIEditor::_caret_moved() {
+	_update_caret_label();
 	if (updating_ui) {
 		return;
 	}
@@ -215,6 +219,7 @@ void HtmlUIEditor::_caret_moved() {
 }
 
 void HtmlUIEditor::_sync_from_caret() {
+	_update_caret_label();
 	if (!view || code_path.is_empty() || preview_pending || !html_code_editor->is_document_current() || code_edit->get_caret_count() != 1) {
 		return;
 	}
@@ -320,70 +325,98 @@ void HtmlUIEditor::_reveal_rule() {
 
 // ---- Layout ----
 
-void HtmlUIEditor::_beside_toggled(bool p_on) {
-	prefer_beside = p_on;
-	_update_layout();
+// Source and the cascade are docks of Godot's bottom panel (html_ui_bottom_docks.h); the page has the rest of the screen, so there is no
+// layout to work out here any more (the splitters, the beside and under choice and the panel width are Godot's: its layout memory keeps where
+// the user put each dock, and how tall the bottom panel is).
+
+namespace {
+
+bool _dock_shown(const EditorDock *p_dock) {
+	return p_dock && p_dock->is_visible();
 }
 
-// The preview keeps a usable size with the Styles pane open: the source goes under it, then the element list goes, before
-// the preview shrinks below PreviewLayout::MIN_PREVIEW.
-// The minimum sizes written here stay small and below what the layout needs (the proportions are the stretch ratios and the
-// panel's splitter): a minimum equal to the need would keep a window from ever getting smaller than the width it was last given,
-// and this would never run again to take the layout back (the screen grew wider than its window and stayed so).
-void HtmlUIEditor::_update_layout() {
-	if (!main_split || !centre) {
+// Shows a dock: through the dock system once the dock belongs to it, and as a plain control when the screen has no editor around it (the doctests).
+void _show_dock(EditorDock *p_dock, bool p_show) {
+	if (!p_dock || _dock_shown(p_dock) == p_show) {
 		return;
 	}
-	const float width = main_split->get_size().x / EDSCALE;
-	if (width <= 0) {
-		return;
-	}
-	const float min_source = get_source_min_width() / EDSCALE;
-	// The element tree is a dock below Scene now (html_ui_elements_dock.h): the screen no longer counts room for it.
-	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, false, min_source, panels_width_pref);
-	layout_beside = layout.source_beside;
-	layout_panels_beside = layout.panels_beside;
-	if (panels_split->is_vertical() == layout_panels_beside) {
-		panels_split->set_vertical(!layout_panels_beside);
-		panels_split->set_split_offset(0);
-	}
-	tabs->set_custom_minimum_size(Size2(layout_panels_beside ? PreviewLayout::MIN_PANELS_NARROW : 0, layout_panels_beside ? 0 : 140) * EDSCALE);
-	if (layout_panels_beside) {
-		// The panel is as wide as the layout says (the user's width, or the narrow one when the window is short of room). Its splitter lies
-		// after every child that expands, so its offset counts from the right edge: the panel is as wide as the offset is negative.
-		panels_split->set_split_offset(-(int)Math::round(layout.panels_width * EDSCALE));
-	}
-	preview_scroll->set_custom_minimum_size(Size2(PreviewLayout::MIN_PREVIEW, 160) * EDSCALE);
-	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
-	// What the layout counted on, as shares: the source its columns beside the preview (or a third of the two when there is room), the
-	// preview the rest; under the preview they share the height as they always did.
-	if (layout_beside) {
-		const float both = layout.preview_width + layout.source_width;
-		const float source_share = MAX(layout.source_width, both / 2.7f);
-		preview_scroll->set_stretch_ratio(MAX(both - source_share, 1.0f));
-		code_edit->set_stretch_ratio(MAX(source_share, 1.0f));
+	if (EditorDockManager::get_singleton() && p_dock->is_dock_open() && p_dock->get_parent()) {
+		if (p_show) {
+			p_dock->make_visible();
+		} else if (p_dock->get_current_layout() == EditorDock::DOCK_LAYOUT_HORIZONTAL && p_dock->get_current_slot() == EditorDock::DOCK_SLOT_BOTTOM && EditorNode::get_singleton()) {
+			EditorNode::get_bottom_panel()->hide_bottom_panel();
+		} else {
+			p_dock->close(); // A side slot or a window: closed, and opened again where it was.
+		}
+	} else if (EditorDockManager::get_singleton() && !p_dock->is_dock_open() && p_show) {
+		p_dock->make_visible();
 	} else {
-		preview_scroll->set_stretch_ratio(1.7);
-		code_edit->set_stretch_ratio(1.0);
-	}
-	code_edit->set_visible(source_toggle->is_pressed());
-	if (centre->is_vertical() == layout_beside) {
-		centre->set_vertical(!layout_beside);
+		p_dock->set_visible(p_show);
 	}
 }
 
-// The right panel was dragged: its width is the user's from now on, and the project's. The layout is worked out again when the
-// button comes up, never under the pointer.
-void HtmlUIEditor::_panels_drag_ended() {
-	if (!layout_panels_beside) {
+} // namespace
+
+void HtmlUIEditor::test_attach_docks() {
+	SceneTree *scene_tree = SceneTree::get_singleton();
+	ERR_FAIL_NULL(scene_tree);
+	for (EditorDock *dock : { (EditorDock *)source_dock, (EditorDock *)styles_dock }) {
+		if (dock && !dock->get_parent()) {
+			scene_tree->get_root()->add_child(dock);
+		}
+	}
+}
+
+void HtmlUIEditor::test_detach_docks() {
+	for (EditorDock *dock : { (EditorDock *)source_dock, (EditorDock *)styles_dock }) {
+		if (dock && dock->get_parent()) {
+			dock->get_parent()->remove_child(dock);
+		}
+	}
+}
+
+bool HtmlUIEditor::is_source_shown() const {
+	return _dock_shown(source_dock);
+}
+
+bool HtmlUIEditor::is_styles_shown() const {
+	return _dock_shown(styles_dock);
+}
+
+void HtmlUIEditor::show_source(bool p_show) {
+	_show_dock(source_dock, p_show);
+}
+
+void HtmlUIEditor::show_styles(bool p_show) {
+	_show_dock(styles_dock, p_show);
+}
+
+bool HtmlUIEditor::is_source_floating() const {
+	return source_dock && source_dock->get_current_layout() == EditorDock::DOCK_LAYOUT_FLOATING;
+}
+
+void HtmlUIEditor::toggle_source_floating() {
+	if (!source_dock || !EditorDockManager::get_singleton() || !source_dock->get_parent()) {
 		return;
 	}
-	const float width = -panels_split->get_split_offset() / (float)EDSCALE;
-	panels_width_pref = CLAMP(Math::round(width), PreviewLayout::MIN_PANELS_NARROW, PreviewLayout::MAX_PANELS);
-	if (EditorSettings::get_singleton()) {
-		EditorSettings::get_singleton()->set_project_metadata("html_ui", "panels_width", panels_width_pref);
+	if (is_source_floating()) {
+		// Back to the slot it came from: closed, then opened where it was.
+		source_dock->close();
+		source_dock->make_visible();
+	} else {
+		source_dock->make_floating();
 	}
-	_update_layout();
+}
+
+String HtmlUIEditor::get_source_position() const {
+	return source_position ? source_position->get_text() : String();
+}
+
+// "Ln 23, Col 4" over the Source, as the script editor says where its caret is.
+void HtmlUIEditor::_update_caret_label() {
+	if (source_position && code_edit) {
+		source_position->set_text(vformat(TTR("Ln %d, Col %d"), code_edit->get_caret_line() + 1, code_edit->get_caret_column() + 1));
+	}
 }
 
 // Every page of the right panel sits in a scroll container, so what a page needs (a wide rule in the Styles pane, a table) scrolls
@@ -422,15 +455,8 @@ void HtmlUIEditor::show_tab_of(Control *p_pane) {
 	Control *page = Object::cast_to<Control>(node);
 	if (page) {
 		tabs->set_current_tab(tabs->get_tab_idx_from_control(page));
+		show_styles();
 	}
-}
-
-// The least width the Source view is given beside the preview: SOURCE_COLUMNS characters of its font, its gutters and a scroll bar.
-float HtmlUIEditor::get_source_min_width() const {
-	const Ref<Font> font = code_edit->get_theme_font(SNAME("font"));
-	const int font_size = code_edit->get_theme_font_size(SNAME("font_size"));
-	const float character = font.is_valid() ? font->get_char_size('0', font_size).x : 8.0f * EDSCALE;
-	return SOURCE_COLUMNS * character + code_edit->get_total_gutter_width() + 16 * EDSCALE;
 }
 
 // ---- Which page a style sheet is shown on ----
@@ -653,16 +679,19 @@ Dictionary HtmlUIEditor::get_preview_state() const {
 	}
 	d["match_rects"] = rects;
 	d["match_count"] = rects.size();
-	d["source_beside"] = layout_beside;
+	// Source and the cascade are docks of the bottom panel: shown, where they are (a DockSlot, -1 none) and whether one floats.
+	d["source_shown"] = is_source_shown();
+	d["styles_shown"] = is_styles_shown();
+	d["source_slot"] = source_dock ? (int)source_dock->get_current_slot() : -1;
+	d["styles_slot"] = styles_dock ? (int)styles_dock->get_current_slot() : -1;
+	d["source_floating"] = is_source_floating();
 	d["dom_shown"] = is_dom_shown();
-	d["panels_beside"] = layout_panels_beside;
 	d["preview_rect"] = preview_scroll->get_global_rect();
-	d["screen_rect"] = main_split->get_global_rect();
-	d["source_min_width"] = get_source_min_width();
+	d["screen_rect"] = get_global_rect();
 	d["source_h_overflow"] = code_edit->get_h_scroll_bar()->get_max() > code_edit->get_h_scroll_bar()->get_page() + 1;
 	d["source_h_scroll"] = code_edit->get_h_scroll();
 	d["source_rect"] = code_edit->is_visible_in_tree() ? code_edit->get_global_rect() : Rect2();
-	d["panels_rect"] = tabs->get_global_rect();
+	d["panels_rect"] = tabs->is_visible_in_tree() ? tabs->get_global_rect() : Rect2();
 	d["dom_rect"] = elements_dock && elements_dock->is_visible_in_tree() ? elements_dock->get_global_rect() : Rect2();
 	d["reloads"] = stats.reloads;
 	d["scans"] = stats.scans;
