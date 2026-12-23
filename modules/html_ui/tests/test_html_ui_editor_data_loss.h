@@ -347,14 +347,14 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] a page with unsaved changes
 	CHECK(f.editor->get_code_edit()->get_text() == buffer);
 
 	// A Styles edit goes into the buffer, with the typed paragraph, and the file is left alone.
-	f.style_step("#a", "green");
+	(void)f.style_step("#a", "green");
 	CHECK(HtmlUIStyleFiles::test_unsaved_buffers()[f.page] == buffer.replace("#a { color: red; }", "#a { color: green; }"));
 	CHECK(read_text(f.page) == String(PAGE));
 
 	// The script editor is typed in after the editor read it: the next write keeps that too.
 	const String typed_later = HtmlUIStyleFiles::test_unsaved_buffers()[f.page].replace("<body>", "<body>\n<!-- later -->");
 	HtmlUIStyleFiles::test_unsaved_buffers()[f.page] = typed_later;
-	f.style_step("#b", "teal");
+	(void)f.style_step("#b", "teal");
 	const String now = HtmlUIStyleFiles::test_unsaved_buffers()[f.page];
 	CHECK(now.contains("#b { color: teal; }"));
 	CHECK(now.contains("<!-- later -->"));
