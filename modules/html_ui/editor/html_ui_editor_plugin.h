@@ -350,6 +350,7 @@ private:
 	bool layout_dom = true;
 	bool layout_panels_beside = true;
 	SplitContainer *panels_split = nullptr;
+	float panels_width_pref = HtmlUI::PreviewLayout::MIN_PANELS; // The width of the right panel beside the preview (px at scale 1): its splitter's, remembered per project.
 	bool preview_pending = false;
 	bool code_dirty = false; // The Source view has text the file does not.
 	double reload_ms = 0; // Smoothed cost of a reload: how long the preview waits after typing.
@@ -373,6 +374,8 @@ private:
 	void _clear_rule_tint();
 	void _show_matches(const HtmlUI::PreviewRule &p_rule);
 	void _update_layout();
+	void _panels_drag_ended();
+	void _wrap_tab_pages();
 	float get_source_min_width() const;
 	void _beside_toggled(bool p_on);
 	void _fill_pages();
@@ -554,6 +557,9 @@ public:
 	const String &get_page_path() const { return path; }
 	HtmlCodeEditor *get_html_code_editor() const { return html_code_editor; }
 	ScrollContainer *get_preview_scroll() const { return preview_scroll; }
+	// Shows the tab that holds a pane (the tabs keep each pane in a scroll container).
+	void show_tab_of(Control *p_pane);
+	float get_panels_width() const { return panels_width_pref; }
 	bool is_source_beside() const { return layout_beside; }
 	bool is_dom_shown() const { return layout_dom; }
 	bool are_panels_beside() const { return layout_panels_beside; }

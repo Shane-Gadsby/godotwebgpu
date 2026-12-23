@@ -517,8 +517,7 @@ void HtmlUIEditorTools::build_overlay(Control *p_stage) {
 }
 
 void HtmlUIEditorTools::build_tabs(TabContainer *p_tabs) {
-	p_tabs->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_PANELS, 0) * EDSCALE); // The tabs scroll when they do not fit: the preview keeps its room.
-	p_tabs->set_clip_tabs(true);
+	p_tabs->set_clip_tabs(true); // The tabs scroll when they do not fit: the preview keeps its room.
 	VBoxContainer *box = memnew(VBoxContainer);
 	box->set_name(TTR("Warnings"));
 	p_tabs->add_child(box);

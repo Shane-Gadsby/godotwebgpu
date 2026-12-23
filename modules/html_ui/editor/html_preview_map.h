@@ -113,8 +113,8 @@ public:
 //   4. the source under the preview (both then need only the wider of MIN_PREVIEW and the source), the element list shown
 //   5. ... with the element list hidden
 //   6. ... with the Styles pane under the preview too
-// A narrow window is never made to scroll sideways: the minimum sizes of the parts stay small and this decides, from the width the
-// screen is given. When nothing fits, the last one stands (the source then has the whole width under the preview).
+// A narrow window is never made to scroll sideways: the minimum sizes of the parts stay small (each below what its layout needs, so a
+// window made smaller always comes back to this) and this decides, from the width the screen is given. When nothing fits, the last one stands (the source then has the whole width under the preview).
 struct PreviewLayout {
 	bool source_beside = true;
 	bool show_dom = true;
@@ -129,9 +129,11 @@ struct PreviewLayout {
 	static constexpr float MIN_DOM = 200;
 	static constexpr float MIN_PANELS = 300;
 	static constexpr float MIN_PANELS_NARROW = 240;
+	static constexpr float MAX_PANELS = 900; // The most the Styles pane's splitter gives it.
 
 	// p_prefer_beside: the user's choice. p_source: the source is shown at all. p_panels: the Styles pane's tabs are shown.
-	static PreviewLayout compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom = true, float p_min_source = MIN_SOURCE);
+	// p_panels_width: the width the Styles pane has when it is beside (the user's, from its splitter; MIN_PANELS by default).
+	static PreviewLayout compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom = true, float p_min_source = MIN_SOURCE, float p_panels_width = MIN_PANELS);
 };
 
 } // namespace HtmlUI

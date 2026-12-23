@@ -499,7 +499,7 @@ Vector<String> PreviewMap::pages_using_component(const Vector<Ref<LangDocument>>
 
 // ---- Layout ----
 
-PreviewLayout PreviewLayout::compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom, float p_min_source) {
+PreviewLayout PreviewLayout::compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom, float p_min_source, float p_panels_width) {
 	struct Step {
 		bool beside = false;
 		bool dom = false;
@@ -507,13 +507,17 @@ PreviewLayout PreviewLayout::compute(float p_width, bool p_prefer_beside, bool p
 		bool panels_beside = false;
 	};
 	const bool want_beside = p_prefer_beside && p_source;
+	// The width the user gave the Styles pane (never below the narrow one). The narrow step takes the default width back to its least to
+	// keep the source beside the preview; a width the user chose is kept, and the source goes under the preview instead.
+	const float panels_wide = MAX(p_panels_width, MIN_PANELS_NARROW);
+	const bool narrowing = panels_wide <= MIN_PANELS;
 	const Step steps[] = {
-		{ true, true, MIN_PANELS, true },
-		{ true, false, MIN_PANELS, true },
+		{ true, true, panels_wide, true },
+		{ true, false, panels_wide, true },
 		{ true, false, MIN_PANELS_NARROW, true },
-		{ false, true, MIN_PANELS, true },
-		{ false, false, MIN_PANELS, true },
-		{ false, false, MIN_PANELS, false },
+		{ false, true, panels_wide, true },
+		{ false, false, panels_wide, true },
+		{ false, false, panels_wide, false },
 	};
 	PreviewLayout layout;
 	layout.show_dom = p_prefer_dom;
@@ -522,6 +526,9 @@ PreviewLayout PreviewLayout::compute(float p_width, bool p_prefer_beside, bool p
 	for (const Step &step : steps) {
 		if (step.beside && !want_beside) {
 			continue; // Not wanted (or no source): start where it is not beside.
+		}
+		if (step.panels < panels_wide && !narrowing) {
+			continue; // The narrow step: not for a width the user chose.
 		}
 		const bool dom = step.dom && p_prefer_dom;
 		const bool panels = step.panels_beside && p_panels;

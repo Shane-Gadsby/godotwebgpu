@@ -1855,7 +1855,7 @@ void HtmlUIDesigner::set_active(bool p_active) {
 			editor->pick_button->set_pressed(false);
 		}
 		if (editor->tabs && pane) {
-			editor->tabs->set_current_tab(editor->tabs->get_tab_idx_from_control(pane));
+			editor->show_tab_of(pane);
 		}
 		_refresh_cache();
 		editor->overlay->clear_selection();
