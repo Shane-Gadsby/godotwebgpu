@@ -103,8 +103,8 @@ jobs:
       needs.windows-build.result == 'success' &&
       needs.web-build.result == 'success' &&
       needs.editor-plugins.result == 'success' &&
-      contains(fromJSON('["success", "cancelled"]'), needs.macos-build.result) &&
-      contains(fromJSON('["success", "cancelled"]'), needs.ios-build.result)
+      contains(fromJSON('["success", "cancelled", "failure"]'), needs.macos-build.result) &&
+      contains(fromJSON('["success", "cancelled", "failure"]'), needs.ios-build.result)
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -112,7 +112,9 @@ jobs:
     steps:
       # A cancelled Apple job is accepted only if it never got a machine: no step of it ran.
       # Anything else that is not a success (a step failed, a timeout, a manual cancel after
-      # it started) stops the draft, as before.
+      # it started) stops the draft, as before. The job condition above lets the Apple calls
+      # through even as "failure", because a reusable workflow whose job got no machine reports
+      # failure to its caller (run 51337748500); this step is what tells the two apart.
       - name: Check the Apple builds
         id: apple
         env:
