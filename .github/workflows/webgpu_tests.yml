@@ -285,6 +285,7 @@ jobs:
 
       - name: Save Godot build cache
         uses: ./.github/actions/godot-cache-save
+        if: always()
         with:
           cache-name: web-webgpu-test
         continue-on-error: true

@@ -69,3 +69,28 @@ The **export-time** bake (`ShaderBakerExportPlugin` with the WebGPU platform, `w
 **Standing worktrees and shared baselines** (board task 552, `webgpu_notes/TASKS.md` §4.159): `misc/scripts/worktree_pool.sh take <task>` locks one of nine standing worktrees (`../wt-1` to `../wt-9`, made on first use; nine since 23 December, when builds started going through the build queue, which holds them back when memory is short) and switches it to branch `w<task>` off `webgpu-4.8`, keeping its build output from the last use; `give` returns it (a dirty tree is refused); `take --seed <built tree>` copies a built tree's ignored build files into a new slot so its first build is a no-op. `baseline publish|path|list|prune` keeps the editor, `wgsl_convert_cli` and templates of a clean tree by commit in `/mnt/109313D2109313D2/temp/artefacts/<commit>/` (newest five). A new worker's tree always comes from the pool, and goes back with `give` after its branch is merged; do not remove the slot. After a merge the lead builds the main tree and runs `baseline publish`; a performance task takes its "before" build from `baseline path`.
 
 **One ccache per project**: `/mnt/109313D2109313D2/ccaches/<project>`, 100 GB for this one, chosen by the wrapper in `misc/scripts/ccache_per_project/` from the git common directory (switched on since 2026-12-22; `switch.sh status`). The build queue clears them once a day: what no build has used for 14 days, and the whole cache of a project whose folder is gone.
+
+## Release preflight (before a pull request to `main`)
+
+`webgpu_tests/release_preflight.sh` builds and tests, once, what CI would find out over three hours on GitHub. It takes one pool worktree per build (`worktree_pool.sh take`, given back at the end), runs the builds side by side through `bq run` on CHI with CI's flags (from `linux_builds.yml`; change both together), and prints one summary line per build, with a log for each in its output folder (default `/mnt/109313D2109313D2/temp/preflight/<time>-<commit>`). It tests the commit `HEAD` of the tree it runs in.
+
+| Variant | CI job it stands in for | What runs |
+|---|---|---|
+| `release` | Template (`template_release`, `production=yes`, tests on through `dev_mode`) | the whole unit suite (`--headless --test`): finds what only a release build shows |
+| `double` | Editor with doubles | the whole unit suite |
+| `no3d` | Template debug without 3D (`disable_3d=yes`, every module on) | the whole unit suite |
+| `minimal` | Minimal template (modules off, everything disabled) | the whole unit suite |
+| `sanitizer` | Editor with doubles and GCC sanitizers (`scu_build=yes`, ASan, UBSan, `linker=lld`) | the link, then `--version` |
+| `mono` | Editor w/ Mono (`compiledb=yes`) | `--doctool` must change no file (the Linux Mono job's class reference check: a setting with no `ProjectSettings.xml` entry, an undescribed entry), then a clang pass over the `.cpp` files changed since `origin/main` with `-Wconditional-uninitialized -Wsometimes-uninitialized`, which finds most of what MSVC's C4701 does |
+
+Not covered: MSVC, macOS, iOS, Android, the clang and thread sanitizer editors, the C# assemblies, godot-cpp, the GDExtension and project export checks, web templates (`local_ci.sh` and `build-linux.sh` do the web ones).
+
+```bash
+webgpu_tests/release_preflight.sh --task <board id>              # everything
+webgpu_tests/release_preflight.sh --only release,mono            # some of them
+WT_PREFIX=pf- WT_COUNT=6 webgpu_tests/release_preflight.sh       # a pool of its own (../pf-1 to ../pf-6), kept warm between runs
+```
+
+With every standing slot taken, use the second form of the pool (`pf-`): each variant then keeps its slot, so the next run is incremental. A cold run is dominated by the sanitizer build (SCU, ASan); after that it is about 40 minutes. A build that fails stops its variant only, the rest finish. Exit status 1 when anything failed. The clang pass leaves out `thirdparty/`, checks a changed header through the `.cpp` next to it, and says how many changed files it could not check (other platforms, disabled modules).
+
+CI side, for the same purpose (task 666): `workflow_dispatch` of `runner.yml` on `webgpu-4.8` (`gh workflow run runner.yml --ref webgpu-4.8`, once the workflow is on `main`) runs the whole matrix and stops short of the draft release; and every build workflow saves its build cache when a job fails or times out, so the rerun starts warm.
