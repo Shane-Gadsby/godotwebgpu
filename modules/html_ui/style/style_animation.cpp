@@ -618,6 +618,27 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 		}
 		case CSS_ANIM_MOTION:
 			return css_lerp_motion(p, from, to, t, out);
+		case CSS_ANIM_GODOT_OUTLINE: {
+			// Width and colour blend. Between none and a ring, none is a ring of no width in the other's colour (the way a
+			// box-shadow grows from nothing), so a ring fades in as it widens.
+			GodotOutline a = from.rare().godot_outline, b = to.rare().godot_outline;
+			a.color = a.resolved(from.color); // (currentcolor is each style's own text colour; a ring in between is a colour)
+			b.color = b.resolved(to.color);
+			if (a.is_none()) {
+				a.color = b.color;
+				a.color.a = 0.0f;
+			}
+			if (b.is_none()) {
+				b.color = a.color;
+				b.color.a = 0.0f;
+			}
+			GodotOutline r;
+			r.current = false;
+			r.width = MAX(0.0f, (float)lerp_value((double)a.width, (double)b.width, t));
+			r.color = lerp_color(a.color, b.color, t);
+			out.set_rare(&RareStyle::godot_outline, r);
+			return true;
+		}
 		case CSS_ANIM_CLIP_PATH: {
 			ClipPath r;
 			if (!css_lerp_clip_path(from.rare().clip_path, to.rare().clip_path, t, r)) {

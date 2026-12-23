@@ -476,6 +476,7 @@ static const PropertyRow property_rows[] = {
 	{ "-godot-sound-volume", "<number>", "", 7, LANG_SUPPORT_EXTENSION, "" },
 	{ "-godot-sound-pitch", "<number>", "", 7, LANG_SUPPORT_EXTENSION, "" },
 	{ "-godot-text-effect", "none | [ <preset>(<argument>#) | <expression> ]#", "", 7, LANG_SUPPORT_EXTENSION, "" },
+	{ "-godot-outline", "none | <length [0,)> || <color>", "", 7, LANG_SUPPORT_EXTENSION, "" },
 	{ "-godot-typewriter", "none | [ <time> | <number>cps ] || [ grapheme | character | word | line ]", "", 7, LANG_SUPPORT_EXTENSION, "" },
 	{ "-godot-typewriter-pauses", "none | [ <string> <time> ]#", "", 7, LANG_SUPPORT_EXTENSION, "" },
 	{ "-godot-typewriter-speed", "<number>", "", 7, LANG_SUPPORT_EXTENSION, "" },

@@ -63,6 +63,7 @@ ANIM_KINDS = [
     "filter",
     "clip-path",
     "motion",
+    "godot-outline",
 ]
 
 

@@ -1190,7 +1190,19 @@ struct NavTargets { // nav-up, nav-down, nav-left, nav-right (index: HtmlView::D
 	bool operator==(const NavTargets &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
 };
 
+// -godot-outline (task 661): a ring of `width` px round the glyphs of the text and the raster pictures (<img>) of the element and what is
+// inside it (inherited, as -webkit-text-stroke is). Width 0 is none.
+struct GodotOutline {
+	float width = 0.0f;
+	Color color = Color(0, 0, 0, 1);
+	bool current = true; // the colour is currentcolor (the default): the element's own `color`, whatever it is now
+	bool operator==(const GodotOutline &p_other) const { return width == p_other.width && current == p_other.current && (current || color == p_other.color); }
+	bool is_none() const { return !(width > 0.0f); }
+	Color resolved(const Color &p_text_color) const { return current ? p_text_color : color; }
+};
+
 struct RareStyle {
+	GodotOutline godot_outline; // inherited
 	ScrollPaddingSides scroll_padding;
 	TimelineInset view_timeline_inset;
 	NavTargets nav_target; // nav-up/down/left/right (task 640): rarely set, so it lives here and not in every style
@@ -1225,6 +1237,9 @@ inline bool rare_value_initial(const ClipPath &p_value, const ClipPath &) {
 }
 inline bool rare_value_initial(const BoxReflect &p_value, const BoxReflect &) {
 	return p_value.none;
+}
+inline bool rare_value_initial(const GodotOutline &p_value, const GodotOutline &) {
+	return p_value.is_none();
 }
 template <typename T>
 inline bool rare_value_initial(const T &p_value, const T &p_default) {

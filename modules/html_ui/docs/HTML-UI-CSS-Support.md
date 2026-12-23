@@ -369,6 +369,7 @@ where the focus goes, so a grid navigates as a grid.
 | `-godot-sound-hover`, `-press`, `-focus`, `-open`, `-close`, `-change`, `-drag`, `-drop`, `-error`, `-type`, `-godot-sound-volume`, `-godot-sound-pitch` | Cues of an `HtmlSoundTheme` |
 | `-godot-haptic` | Rumble on activation by a gamepad: a preset (`tick`, `light`, `medium`, `heavy`, `rumble`) |
 | `-godot-stylebox`, `-godot-material`, `-godot-material-margin`, `-godot-shader-params`, `shader()` | Engine art: a `StyleBox` or a material as an element's look, and a `.gdshader` as a background, mask or border image |
+| `-godot-outline` | `<width> <colour>`: a ring round the glyphs of the text and the raster pictures of the element and what is inside it, drawn in one pass with no filter group; inherited, and the width and the colour animate |
 | `-godot-edge-color` | A 1 px ring on the border box edge, under the content (the built-in form controls use it) |
 | `-godot-text-rendering` | Bitmap or MSDF glyphs (below) |
 | `--theme-<Type>-<item>` | Reads an item of the project's Godot `Theme` (`Theme.stylesheet` goes the other way) |
