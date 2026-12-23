@@ -1277,6 +1277,43 @@ RID CanvasPainter::_run() {
 	return lv.run;
 }
 
+// A texture of one page (up to 4096 rows, 64 texels wide) grows taller without re-recording anything (task 720, PNT-14): a row's address is
+// (page 0, its number), the quads hold the width (4 x width is what marks an op) and the height is only what the engine divides by when it
+// turns the address into a UV each frame, so the same texture, now taller, keeps every recorded quad valid. The rows already written stay
+// where they are (the bytes are row after row), the new ones are free. False when it takes more than one page (the width changes, and
+// with it every quad) or there is no texture yet: the caller records everything again then, as before.
+bool CanvasPainter::_grow_in_place(int p_rows) {
+	p_rows = MAX(p_rows, 1);
+	if (!grow_in_place || !ops_texture.is_valid() || tex_pages != 1 || p_rows > 4096) {
+		return false;
+	}
+	if (p_rows <= tex_rows) {
+		return true;
+	}
+	int rows = tex_rows;
+	while (rows < p_rows) {
+		rows *= 2;
+	}
+	rows = MIN(rows, 4096);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const int width = 64;
+	const int64_t old_bytes = (int64_t)width * tex_rows * 4;
+	ops_bytes.resize((int64_t)width * rows * 4);
+	memset(ops_bytes.ptrw() + old_bytes, 0, (size_t)((int64_t)width * rows * 4 - old_bytes));
+	const uint32_t old_rows = row_used.size();
+	row_used.resize((uint32_t)rows);
+	for (uint32_t i = old_rows; i < row_used.size(); i++) {
+		row_used[i] = 0;
+	}
+	fit_hint.clear(); // (a run of free rows at the end of the old texture reaches into the new ones)
+	tex_rows = rows;
+	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
+	rs->texture_replace(ops_texture, rs->texture_2d_create(img)); // the same RID: every material and quad keeps pointing at it
+	dirty_rows.clear(); // (the new texture holds every row as it stands)
+	stats.grown_in_place++;
+	return true;
+}
+
 void CanvasPainter::_ensure_capacity(int p_rows) {
 	p_rows = MAX(p_rows, 1);
 	if (ops_texture.is_valid() && p_rows <= tex_rows * tex_pages) {
@@ -7154,6 +7191,22 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			stats.rows = _count_rows_used(); // Nothing changed: no item is touched, nothing is uploaded.
 			stats.untouched = true;
 			return;
+		}
+		// A page near the end of its data texture grows the texture before the replay places anything, so a list that fills up does not
+		// cross its capacity in the middle of a replay and record every item again (PNT-14).
+		if (grow_in_place && rows_used_count * 4 > tex_rows * tex_pages * 3) {
+			int rows = 1;
+			for (const Spec &spec : specs) {
+				if (spec.kind == Node::RUN) {
+					rows += spec.fill ? 0 : _run_rows(spec.op_begin, spec.op_end);
+				} else if (spec.kind == Node::CLIP) {
+					_select_tables(spec.op_begin);
+					rows += _clip_rows(_op_at(spec.op_begin));
+				} else {
+					rows += _layer_rows(spec);
+				}
+			}
+			_grow_in_place(rows + rows / 4 + 16);
 		}
 		_reconcile(root, 0);
 		root->content = specs[0].content;

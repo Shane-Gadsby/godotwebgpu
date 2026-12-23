@@ -295,4 +295,46 @@ TEST_CASE("[HtmlUI][SmallBatch] the allocator of the data texture's rows skips w
 	CHECK(with * 4 < without);
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] a list that fills its data texture grows it in place and records nothing again (PNT-14)") {
+	auto grow = [](bool p_in_place, int &r_full, int &r_grown, uint64_t &r_digest) {
+		HtmlView *view = memnew(HtmlView);
+		view->get_painter().set_record_digest(true);
+		view->get_painter().set_grow_in_place(p_in_place);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(400, 300));
+		view->load_html_string("<body style='margin:0'><div id=list style='font:12px sans-serif'></div></body>");
+		view->update_now();
+		r_full = 0;
+		r_grown = 0;
+		for (int i = 0; i < 260; i++) {
+			Ref<HtmlElement> row = view->create_element("div");
+			row->set_style("background", i % 2 ? "#234" : "#345");
+			row->set_style("border-bottom", "1px solid #567");
+			row->set_style("color", "#eee");
+			row->set_text_content("Row " + itos(i));
+			view->get_element_by_id("list")->append_child(row);
+			view->update_now();
+			const CanvasPainter::Stats &st = view->get_painter().get_stats();
+			if (i > 0) {
+				r_full += st.full ? 1 : 0;
+				r_grown += st.grown_in_place;
+			}
+		}
+		r_digest = view->get_painter().get_recorded_digest();
+		String error;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		memdelete(view);
+	};
+	int full_in = 0, grown_in = 0, full_out = 0, grown_out = 0;
+	uint64_t digest_in = 0, digest_out = 0;
+	grow(true, full_in, grown_in, digest_in);
+	grow(false, full_out, grown_out, digest_out);
+	MESSAGE(vformat("full replays while the list grew: %d growing in place (%d growths), %d recording again", full_in, grown_in, full_out));
+	CHECK_MESSAGE(grown_in > 0, "the list outgrew its first texture");
+	CHECK(grown_out == 0);
+	CHECK_MESSAGE(full_out > full_in, "recording everything again at each capacity is what the old way did");
+	CHECK_MESSAGE(full_in == 0, "growing in place records nothing again");
+	CHECK_MESSAGE(digest_in == digest_out, "the page is the same either way");
+}
+
 } // namespace TestHtmlUISmallBatch

@@ -86,6 +86,7 @@ public:
 		int run_batches_paint_order = 0; // the same runs counted as if their commands were in paint order (what run_batches is with _plan_run() off)
 		float shadow_quad_area = 0.0f; // px^2 the box-shadows recorded by the last replay put on the canvas (each pixel runs the shadow's fragment code)
 		int rows = 0; // rows of the data texture in use
+		int grown_in_place = 0; // times the data texture grew taller without a full replay (_grow_in_place())
 		int row_scans = 0; // rows of the data texture the last replay looked at while it placed runs (first fit, _alloc_range())
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
@@ -404,6 +405,8 @@ private:
 	RID _full_material();
 	float *_alloc_rows(int p_count, int &r_row);
 	void _ensure_capacity(int p_rows);
+	bool _grow_in_place(int p_rows);
+	bool grow_in_place = _env_on("GODOT_HTML_UI_GROW"); // _grow_in_place(): the data texture grows taller under the same RID, with nothing recorded again
 	void _upload();
 	void _draw_quad(RID p_item, const Rect2 &p_rect, int p_row);
 	static bool _env_on(const char *p_name); // true unless the environment variable is set to 0
@@ -554,6 +557,7 @@ public:
 		order_by_texture = p_enabled;
 		chunk_map_valid = false;
 	}
+	void set_grow_in_place(bool p_enabled) { grow_in_place = p_enabled; }
 	// Tests: the allocator of the data texture's rows on its own (the rows scanned are in get_stats().row_scans).
 	void test_reserve_rows(int p_rows) { _ensure_capacity(p_rows); }
 	int test_alloc_rows(int p_count) { return _alloc_range(p_count); }
