@@ -37,6 +37,7 @@
 #include "text_stats.h"
 #include "text_transform_data.h"
 
+#include "core/os/os.h"
 #include "servers/text/text_server.h"
 
 // Inline formatting context (CSS 2 section 9.4.2 / 10.8, CSS Inline 3, CSS Text 3).
@@ -242,6 +243,50 @@ struct Ifc {
 	int column = 0;
 	bool prev_letter = false;
 	bool prev_letter_fl = false; // the same for the text-transform of ::first-line, which applies to the text the box's own gave
+
+	// Back to what a new one is, keeping the room its arrays and tables have (task 707, TXT-16: a paragraph is made once per question asked of
+	// it, and each used to allocate a dozen arrays). Every member is here: one that is added to the struct must be added to this too.
+	void reset() {
+		root = INVALID_BOX;
+		rtl = false;
+		frame = 0;
+		vertical = false;
+		upright_ok = false;
+		central = false;
+		combine_scale.clear();
+		plaintext = false;
+		has_bidi = false;
+		cb_width = 0.0f;
+		items.clear();
+		text = String();
+		adv.clear();
+		used_fonts.clear();
+		flags.clear();
+		brk.clear();
+		gend.clear();
+		hyph_kern.clear();
+		hyph.clear();
+		last_word_start = -1;
+		virt.clear();
+		rest_points.clear();
+		clone_start.clear();
+		start_edge.clear();
+		end_edge.clear();
+		cum.clear();
+		para = RID();
+		metrics.clear();
+		metrics_fl.clear();
+		plan = nullptr;
+		fl_limit = -1;
+		last_was_space = false;
+		at_line_start = true;
+		column = 0;
+		prev_letter = false;
+		prev_letter_fl = false;
+	}
+
+	// Whether it grew so much (a page-long paragraph) that it should not keep what it has.
+	bool oversized() const { return adv.get_capacity() > 32768 || items.get_capacity() > 8192; }
 };
 
 enum BuildMode : uint8_t {
@@ -355,9 +400,42 @@ void leaded_extents(float p_line_height, float p_ascent, float p_descent, float 
 
 } // namespace
 
+struct LineScratch;
+
+// The scratch of the paragraphs and lines being laid out, kept by the layout engine between layouts (task 707, TXT-16): the arrays of a
+// paragraph and of each line are cleared, not freed, so a page of labels laid out again makes almost none of them. A layout inside a layout
+// (an inline-block in a line) takes the next ones: they are lent out like a stack.
+struct InlineScratch {
+	LocalVector<Ifc *> ifcs;
+	uint32_t ifc_depth = 0;
+	LocalVector<LineScratch *> lines;
+	uint32_t line_depth = 0;
+	~InlineScratch();
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 
 namespace {
+
+// An Ifc for as long as the lease lives.
+struct IfcLease {
+	InlineScratch &pool;
+	Ifc *ifc = nullptr;
+	explicit IfcLease(LayoutEngine &p_eng) :
+			pool(p_eng.inline_scratch_get()) {
+		if (pool.ifc_depth == pool.ifcs.size()) {
+			pool.ifcs.push_back(memnew(Ifc));
+		}
+		ifc = pool.ifcs[pool.ifc_depth++];
+		ifc->reset();
+	}
+	~IfcLease() {
+		pool.ifc_depth--;
+		if (ifc->oversized()) {
+			*ifc = Ifc(); // (let go of what a page-long paragraph grew to)
+		}
+	}
+};
 
 struct InlineBuilder {
 	FlowCtx &ctx;
@@ -881,10 +959,26 @@ struct InlineBuilder {
 	// Adds one piece of text to the paragraph. In vertical text with upright characters it goes in runs of upright and sideways ones,
 	// the upright ones shaped with the font's vertical forms (the `vert` feature: brackets, the long vowel mark, the small kana and
 	// the punctuation of Japanese turn to their forms for vertical text).
+	// The language tag and the features of each style a run of this paragraph was added with: a paragraph is mostly runs of a few styles, and
+	// each run would make the String and the Dictionary again (task 707, TXT-20).
+	struct RunStyle {
+		String lang;
+		Dictionary features;
+	};
+	HashMap<const ComputedStyle *, RunStyle> run_styles;
+
 	void add_text_run(const String &p_text, const TypedArray<RID> &p_rids, int p_size, const ComputedStyle &p_style) {
-		const String lang = String(p_style.lang).replace("_", "-");
+		RunStyle *known = run_styles.getptr(&p_style);
+		if (!known) {
+			text_work().run_styles_made++;
+			RunStyle made;
+			made.lang = String(p_style.lang).replace("_", "-");
+			made.features = parse_features(p_style);
+			known = &run_styles.insert(&p_style, made)->value;
+		}
+		const String &lang = known->lang;
 		if (!ifc.upright_ok) {
-			ts->shaped_text_add_string(ifc.para, p_text, p_rids, p_size, parse_features(p_style), lang);
+			ts->shaped_text_add_string(ifc.para, p_text, p_rids, p_size, known->features, lang);
 			return;
 		}
 		const int n = p_text.length();
@@ -895,7 +989,7 @@ struct InlineBuilder {
 			while (to < n && char_is_upright(p_text[to], p_style.text_orientation) == upright) {
 				to++;
 			}
-			Dictionary features = parse_features(p_style);
+			Dictionary features = known->features;
 			if (upright) {
 				features = features.duplicate();
 				features["vert"] = 1;
@@ -1849,6 +1943,9 @@ bool FlowCtx::patch_text(BoxId p_text) {
 	if (root == INVALID_BOX || b(root).lines.size() != 1 || !b(root).paragraph.is_valid() || !b(root).style) {
 		return false;
 	}
+	if (!tree.paragraph_keeps.is_empty()) {
+		tree.paragraph_keeps.erase(root); // (the text changes in place: what the paragraph was made of is no longer so)
+	}
 	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
 	if (ts.is_null()) {
 		return false;
@@ -1879,7 +1976,8 @@ bool FlowCtx::patch_text(BoxId p_text) {
 			return true;
 		}
 	}
-	Ifc ifc;
+	IfcLease ifc_lease(eng);
+	Ifc &ifc = *ifc_lease.ifc;
 	ifc.root = root;
 	InlineBuilder builder(*this, ifc, BUILD_MIN);
 	builder.build(b(root).content_rect().size.x);
@@ -1952,7 +2050,8 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 	// Both sizes come from one paragraph; atomic inlines contribute their max-content width to the max side and their
 	// min-content width to the min side, so the paragraph is built with the min contributions and the atomics' max widths
 	// are swapped in below.
-	Ifc ifc;
+	IfcLease ifc_lease(eng);
+	Ifc &ifc = *ifc_lease.ifc;
 	ifc.root = p_root;
 	{
 		// Build twice only when atomic inlines exist.
@@ -1974,7 +2073,8 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 	// (Atomics' own widths are already min contributions in this build; edges of empty spans at the very end.)
 	r_min = ifc_min_width(ifc);
 	if (has_atomic) {
-		Ifc ifc_max;
+		IfcLease ifc_max_lease(eng);
+		Ifc &ifc_max = *ifc_max_lease.ifc;
 		ifc_max.root = p_root;
 		InlineBuilder bmax(*this, ifc_max, BUILD_MAX);
 		bmax.build(0.0f);
@@ -2070,6 +2170,82 @@ struct LineFragmentRec {
 	bool last;
 	bool left_edge = false; // visually reordered lines: the box's own margin box edge is at the fragment's left / right
 	bool right_edge = false;
+};
+
+struct AlignedBox {
+	float height;
+	uint8_t kind;
+	BoxId box;
+	int piece;
+};
+
+struct OpenRec {
+	BoxId box;
+	float x0;
+	bool first;
+};
+
+} // namespace
+
+// What laying out a paragraph and its lines makes room for: the lists and tables each of them fills, cleared where each one starts (task 707, TXT-16).
+struct LineScratch {
+	LocalVector<BoxId> open_stack;
+	LocalVector<int> keep_ends;
+	LocalVector<int> float_items;
+	HashMap<BoxId, Rect2> inline_union;
+	HashMap<BoxId, Rect2> text_union;
+	LocalVector<Piece> pieces;
+	LocalVector<BoxId> line_open_at_start;
+	LocalVector<BoxId> active;
+	LocalVector<BoxId> quirk_text;
+	LocalVector<AlignedBox> aligned;
+	LocalVector<float> atomic_shift;
+	LocalVector<LineFragmentRec> frag_recs;
+	LocalVector<OpenRec> open_recs;
+	bool oversized() const { return pieces.get_capacity() > 4096 || open_stack.get_capacity() > 4096 || float_items.get_capacity() > 4096; }
+};
+
+InlineScratch::~InlineScratch() {
+	for (Ifc *i : ifcs) {
+		memdelete(i);
+	}
+	for (LineScratch *l : lines) {
+		memdelete(l);
+	}
+}
+
+void inline_scratch_free(InlineScratch *p_scratch) {
+	if (p_scratch) {
+		memdelete(p_scratch);
+	}
+}
+
+InlineScratch &LayoutEngine::inline_scratch_get() {
+	if (!inline_scratch) {
+		inline_scratch = memnew(InlineScratch);
+	}
+	return *inline_scratch;
+}
+
+namespace {
+
+// A LineScratch for as long as the lease lives.
+struct LineLease {
+	InlineScratch &pool;
+	LineScratch *scratch = nullptr;
+	explicit LineLease(LayoutEngine &p_eng) :
+			pool(p_eng.inline_scratch_get()) {
+		if (pool.line_depth == pool.lines.size()) {
+			pool.lines.push_back(memnew(LineScratch));
+		}
+		scratch = pool.lines[pool.line_depth++];
+	}
+	~LineLease() {
+		pool.line_depth--;
+		if (scratch->oversized()) {
+			*scratch = LineScratch();
+		}
+	}
 };
 
 } // namespace
@@ -2180,26 +2356,259 @@ static void build_first_line_plan(FlowCtx &p_ctx, BoxId p_root, FirstLinePlan &r
 	}
 }
 
+// ---- Keeping the lines of a paragraph when the width changes (task 707, TXT-7)
+//
+// A paragraph laid out again at another width usually breaks into the lines it had: a label that fits, a text that wraps at the same words.
+// What differs then is where the lines sit, and only so for the width the box has and the way text-align places the line. layout_inline()
+// makes a note of such a paragraph when it has laid it out (ParagraphKeep); the next layout builds the paragraph again (that is what says
+// nothing it is made of has changed: ifc_signature()), breaks it again over the arrays it has (a pass over the text, nothing made) and, when
+// every line ends where it ended, moves the lines and the fragments of the boxes in it instead of making them again.
+
+namespace {
+
+_FORCE_INLINE_ uint64_t mix_float(uint64_t p_hash, float p_value) {
+	uint32_t bits = 0;
+	memcpy(&bits, &p_value, sizeof(bits));
+	return mix64(p_hash, bits);
+}
+
+template <typename T>
+_FORCE_INLINE_ uint64_t mix_array(uint64_t p_hash, const LocalVector<T> &p_array) {
+	if (p_array.is_empty()) {
+		return mix64(p_hash, 0x5A5A);
+	}
+	const int bytes = (int)(p_array.size() * sizeof(T));
+	return mix64(mix64(p_hash, ((uint64_t)hash_murmur3_buffer(p_array.ptr(), bytes, 0x9E3779B9u) << 32) | hash_murmur3_buffer(p_array.ptr(), bytes, 0x85EBCA6Bu)), (uint64_t)p_array.size());
+}
+
+// Everything a paragraph is made of that its lines and fragments are made from, apart from the width they are laid out at: the shaped text,
+// every item (box, place, size of its edges) and the style of its box, and the advance and flags of every character.
+uint64_t ifc_signature(FlowCtx &p_ctx, const Ifc &p_ifc) {
+	uint64_t h = mix64(0x4B454550u, (uint64_t)p_ifc.text.length());
+	h = mix64(h, p_ifc.text.hash64());
+	h = mix64(h, (uint64_t)p_ifc.para.get_id());
+	h = mix64(h, (uint64_t)(uintptr_t)&p_ctx.st(p_ifc.root));
+	h = mix64(h, (uint64_t)(int64_t)p_ifc.last_word_start);
+	for (const Item &it : p_ifc.items) {
+		h = mix64(h, (uint64_t)it.kind | ((uint64_t)it.clone << 8) | ((uint64_t)it.combine << 9) | ((uint64_t)(uint32_t)it.box << 16));
+		h = mix64(h, ((uint64_t)(uint32_t)it.start << 32) | (uint32_t)it.end);
+		h = mix_float(h, it.edge);
+		h = mix_float(h, it.w);
+		h = mix_float(h, it.h);
+		h = mix_float(h, it.asc);
+		h = mix64(h, (uint64_t)(uintptr_t)it.style);
+		h = mix64(h, (uint64_t)(uint32_t)it.box_offset);
+		if (it.box != INVALID_BOX) {
+			h = mix64(h, (uint64_t)(uintptr_t)p_ctx.b(it.box).style);
+		}
+	}
+	h = mix_array(h, p_ifc.adv);
+	h = mix_array(h, p_ifc.flags);
+	h = mix_array(h, p_ifc.brk);
+	h = mix_array(h, p_ifc.gend);
+	h = mix_array(h, p_ifc.hyph);
+	h = mix_array(h, p_ifc.hyph_kern);
+	h = mix_array(h, p_ifc.clone_start);
+	h = mix_array(h, p_ifc.virt);
+	return h;
+}
+
+// Where text-align puts a line of p_used px in p_avail px, for a line that starts at the left (the horizontal, left-to-right lines a paragraph
+// keeps its lines for); the same numbers as the alignment of the line loop.
+float keep_align_offset(uint8_t p_align, float p_avail, float p_used) {
+	switch ((TextAlign)p_align) {
+		case TEXT_ALIGN_END:
+		case TEXT_ALIGN_RIGHT:
+		case TEXT_ALIGN_WEBKIT_RIGHT:
+			return MAX(0.0f, p_avail - p_used);
+		case TEXT_ALIGN_CENTER:
+		case TEXT_ALIGN_WEBKIT_CENTER:
+			return MAX(0.0f, floor_lu((p_avail - p_used) / 2.0f));
+		default:
+			return 0.0f;
+	}
+}
+
+// The text-align a paragraph of one line is laid out with: the line is the last, so justification does not reach it.
+_FORCE_INLINE_ uint8_t keep_effective_align(const ComputedStyle &p_style) {
+	return p_style.text_align == TEXT_ALIGN_JUSTIFY ? TEXT_ALIGN_START : p_style.text_align;
+}
+
+// The width the line loop gives a line that no float is beside (what it works out from the band's two edges).
+_FORCE_INLINE_ float keep_line_width(FlowCtx &p_ctx, float p_content_left, float p_content_width) {
+	const float band_left = p_ctx.eng.float_origin.x + p_content_left;
+	return MAX(0.0f, (band_left + p_content_width) - band_left);
+}
+
+// Whether the block is a multicol container or is in one: the columns move the lines and fragments of what they hold after it is laid out.
+bool keep_in_columns(FlowCtx &p_ctx, BoxId p_box) {
+	for (BoxId a = p_box; a != INVALID_BOX; a = p_ctx.b(a).parent) {
+		const Box &ab = p_ctx.b(a);
+		if (ab.style && ab.type == BOX_BLOCK_CONTAINER && ab.style->is_multicol()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+_FORCE_INLINE_ bool keep_floats_free(FlowCtx &p_ctx) {
+	return p_ctx.eng.float_ctx == nullptr || p_ctx.eng.float_ctx->floats.is_empty();
+}
+
+// Whether the block has a note of its last layout that could still say its results are the ones to keep: a cheap look before the paragraph is built.
+bool keep_candidate(FlowCtx &p_ctx, BoxId p_root) {
+	if (!p_ctx.tree.paragraph_keep_enabled) {
+		return false;
+	}
+	const ParagraphKeep *rec = p_ctx.tree.paragraph_keeps.getptr(p_root);
+	if (!rec) {
+		return false;
+	}
+	const Box &rb = p_ctx.b(p_root);
+	return rb.style == rec->style && (int)rb.lines.size() == rec->line_count && rb.paragraph.is_valid() && rb.mc_cut == 0 && rb.ruby == 0 && keep_floats_free(p_ctx);
+}
+
+// The paragraph just built, laid out at p_width: when it breaks into the lines it had, they and the fragments in them are moved to where the
+// layout of the block puts them now and nothing is made again. False: lay it out.
+bool keep_paragraph(FlowCtx &p_ctx, BoxId p_root, const Ifc &p_ifc, float p_width) {
+	ParagraphKeep *rec = p_ctx.tree.paragraph_keeps.getptr(p_root);
+	Box &rb = p_ctx.b(p_root);
+	const ComputedStyle &rs = p_ctx.st(p_root);
+	const int n = p_ifc.text.length();
+	if (!rec || n == 0 || p_ifc.rtl || p_ifc.vertical || p_ifc.frame != 0 || p_ifc.has_bidi || p_ifc.plaintext || p_ifc.items.is_empty()) {
+		return false;
+	}
+	int fragments = 0;
+	for (const Item &it : p_ifc.items) {
+		if (it.kind == ITEM_TEXT) {
+			fragments += (int)p_ctx.b(it.box).text_fragments.size();
+		} else if (it.kind == ITEM_OPEN) {
+			fragments += (int)p_ctx.b(it.box).inline_fragments.size();
+		} else if (it.kind != ITEM_CLOSE && it.kind != ITEM_BREAK) {
+			return false;
+		}
+	}
+	if (fragments != rec->fragments || rb.paragraph != p_ifc.para || ifc_signature(p_ctx, p_ifc) != rec->signature) {
+		return false; // (a paragraph with other digits written into it by a text patch is not the one the lines were cut from)
+	}
+	const float content_left = rb.border_rect.position.x + rb.border.left + rb.padding.left;
+	const float content_top = rb.border_rect.position.y + rb.border.top + rb.padding.top;
+	const float indent = rs.text_indent.kind == Length::FIXED ? rs.text_indent.resolve(p_width) : 0.0f;
+	const float full = keep_line_width(p_ctx, content_left, p_width);
+	const float eps = 1.0f / 64.0f;
+	int s = 0;
+	for (int i = 0; i < rec->line_count; i++) {
+		const float avail = MAX(0.0f, full - (i == 0 ? indent : 0.0f));
+		const int e = find_line_end(p_ifc, s, avail);
+		if (e != (i < (int)rec->ends.size() ? rec->ends[i] : n) || line_width(p_ifc, s, e) > avail + eps) {
+			return false;
+		}
+		s = e;
+	}
+	// The same lines: they move by how far the block's content box moved, and the one line by how far its alignment moves it.
+	const Vector2 first = rb.lines[0].rect.position;
+	const float dy = (content_top + rec->top_gap) - first.y;
+	const float dx = content_left - first.x;
+	float offset = rec->offset;
+	if (rec->line_count == 1) {
+		offset = keep_align_offset(rec->align, MAX(0.0f, full - indent), rec->used);
+	}
+	for (int i = 0; i < (int)rb.lines.size(); i++) {
+		LineBox &l = rb.lines.write[i];
+		l.rect.position.x = content_left;
+		l.rect.position.y += dy;
+		l.rect.size.x = p_width;
+		l.baseline += dy;
+	}
+	const Vector2 delta(dx + (offset - rec->offset), dy);
+	if (delta != Vector2()) {
+		// The boxes of the paragraph (text, inline boxes and breaks, as free_ifc_results() walks them), the way shift_subtree() moves a box, except
+		// that one the layout left without a place keeps having none (an empty rectangle and no fragment).
+		LocalVector<BoxId> &stack = p_ctx.eng.shift_stack;
+		stack.clear();
+		for (BoxId c = rb.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+			const BoxType t = p_ctx.b(c).type;
+			if (t == BOX_TEXT || t == BOX_INLINE || t == BOX_LINE_BREAK) {
+				stack.push_back(c);
+			}
+		}
+		while (!stack.is_empty()) {
+			const BoxId id = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			Box &bx = p_ctx.b(id);
+			if (!(bx.border_rect == Rect2() && bx.text_fragments.is_empty() && bx.inline_fragments.is_empty() && bx.hidden_text.is_empty())) {
+				bx.border_rect.position += delta;
+			}
+			bx.anchor += delta;
+			for (int i = 0; i < bx.text_fragments.size(); i++) {
+				TextFragment &f = bx.text_fragments.write[i];
+				f.rect.position += delta;
+				f.baseline += f.baseline_x ? delta.x : delta.y;
+				f.alpha_baseline += f.baseline_x ? delta.x : delta.y;
+			}
+			for (int i = 0; i < bx.hidden_text.size(); i++) {
+				bx.hidden_text.write[i].rect.position += delta;
+			}
+			for (int i = 0; i < bx.inline_fragments.size(); i++) {
+				bx.inline_fragments.write[i].border_rect.position += delta;
+			}
+			for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+				const BoxType t = p_ctx.b(c).type;
+				if (t == BOX_TEXT || t == BOX_INLINE || t == BOX_LINE_BREAK) {
+					stack.push_back(c);
+				}
+			}
+		}
+	}
+	rec->offset = offset;
+	paragraph_cache_release(p_ifc.para); // (the one the build took: the block holds the same paragraph)
+	text_work().paragraphs_kept++;
+	return true;
+}
+
+} // namespace
+
 void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content_height) {
-	free_ifc_results(p_root);
 	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
+	const ComputedStyle &rs = st(p_root);
+	FirstLinePlan first_line_plan;
+	IfcLease ifc_lease(eng);
+	Ifc &ifc = *ifc_lease.ifc;
+	LineLease line_lease(eng);
+	LineScratch &scratch = *line_lease.scratch;
+	ifc.root = p_root;
+	InlineBuilder builder(*this, ifc, BUILD_LAYOUT);
+	bool built = false;
+	if (ts.is_valid() && keep_candidate(*this, p_root)) {
+		// A paragraph that was laid out before and may still break into the same lines (TXT-7): built first, its results still there.
+		build_first_line_plan(*this, p_root, first_line_plan);
+		if (!first_line_plan.active()) {
+			builder.build(p_content_width);
+			built = true;
+			if (keep_paragraph(*this, p_root, ifc, p_content_width)) {
+				return;
+			}
+		}
+	}
+	free_ifc_results(p_root);
+	if (!tree.paragraph_keeps.is_empty()) {
+		tree.paragraph_keeps.erase(p_root);
+	}
 	if (ts.is_null()) {
 		return;
 	}
-	const ComputedStyle &rs = st(p_root);
-	FirstLinePlan first_line_plan;
-	build_first_line_plan(*this, p_root, first_line_plan);
-	Ifc ifc;
-	ifc.root = p_root;
-	if (first_line_plan.active()) {
-		// The first line is broken with the first line's styles on all of the text; once its end is known the paragraph is built again
-		// with those styles on the text before it only (see the line loop).
-		ifc.plan = &first_line_plan;
-		ifc.fl_limit = INT32_MAX;
+	if (!built) {
+		build_first_line_plan(*this, p_root, first_line_plan);
+		if (first_line_plan.active()) {
+			// The first line is broken with the first line's styles on all of the text; once its end is known the paragraph is built again
+			// with those styles on the text before it only (see the line loop).
+			ifc.plan = &first_line_plan;
+			ifc.fl_limit = INT32_MAX;
+		}
+		builder.build(p_content_width);
 	}
-	InlineBuilder builder(*this, ifc, BUILD_LAYOUT);
-	builder.build(p_content_width);
 	b(p_root).paragraph = ifc.para;
+	text_work().paragraphs_broken++;
 
 	int n = ifc.text.length(); // (changes once, when ::first-line's text-transform makes the first line's text another length than the rest's)
 	const bool rtl = ifc.rtl;
@@ -2622,7 +3031,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 
 	// ---- Walk the lines.
 	int item_cursor = 0;
-	LocalVector<BoxId> open_stack;
+	LocalVector<BoxId> &open_stack = scratch.open_stack;
+	open_stack.clear();
 	float y_cursor = content_top;
 	int item_count = ifc.items.size();
 	const float ell_w = (rs.text_overflow == TEXT_OVERFLOW_ELLIPSIS && (rs.overflow_x != OVERFLOW_VISIBLE)) ? [&]() {
@@ -2632,14 +3042,22 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 																											: -1.0f;
 
 	Vector<LineBox> lines_out;
+	// What the paragraph keeps of this layout for the next one (ParagraphKeep, TXT-7): where each line ends, and for one line how it sits.
+	LocalVector<int> &keep_ends = scratch.keep_ends;
+	keep_ends.clear();
+	bool keep_ok = tree.paragraph_keep_enabled;
+	float keep_used = 0.0f, keep_offset = 0.0f, keep_gap = 0.0f, keep_avail = 0.0f;
 	// Boxes whose first fragment must be reported (for union rects).
-	HashMap<BoxId, Rect2> inline_union;
-	HashMap<BoxId, Rect2> text_union;
+	HashMap<BoxId, Rect2> &inline_union = scratch.inline_union;
+	HashMap<BoxId, Rect2> &text_union = scratch.text_union;
+	inline_union.clear();
+	text_union.clear();
 
 	// Floats of this inline formatting context, in order: placed beside the lines as they reach them (CSS 2 section 9.5.1).
 	FloatContext *const fc = eng.float_ctx;
 	const Vector2 flo = eng.float_origin;
-	LocalVector<int> float_items;
+	LocalVector<int> &float_items = scratch.float_items;
+	float_items.clear();
 	for (int i = 0; i < item_count; i++) {
 		if (ifc.items[i].kind == ITEM_FLOAT) {
 			float_items.push_back(i);
@@ -2871,7 +3289,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		if (fl_mode && n > 0 && !UpdateBudget::exceeded()) {
 			// The first line's end is known: build the paragraph again with the first line's styles on the text before it only.
 			paragraph_cache_release(ifc.para);
-			ifc = Ifc();
+			ifc.reset();
 			ifc.root = p_root;
 			ifc.plan = &first_line_plan;
 			ifc.fl_limit = e;
@@ -2901,8 +3319,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 
 		// ---- Pieces of this line.
-		LocalVector<Piece> pieces;
-		LocalVector<BoxId> line_open_at_start;
+		LocalVector<Piece> &pieces = scratch.pieces;
+		LocalVector<BoxId> &line_open_at_start = scratch.line_open_at_start;
+		pieces.clear();
+		line_open_at_start.clear();
 		for (BoxId ob : open_stack) {
 			line_open_at_start.push_back(ob);
 		}
@@ -3583,11 +4003,16 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 
 		// ---- Vertical metrics of the line.
 		bool has_content = false;
-		HashMap<BoxId, bool> active;
-		active[p_root] = true;
+		// The boxes with content on this line, in the order they were found (a box is there with its whole chain of parents to the root).
+		LocalVector<BoxId> &active = scratch.active;
+		active.clear();
+		active.push_back(p_root);
 		auto mark_chain = [&](BoxId p_from) {
 			for (BoxId a = p_from; a != INVALID_BOX && a != p_root; a = b(a).parent) {
-				active[a] = true;
+				if (active.find(a) >= 0) {
+					break; // the rest of the chain is there already
+				}
+				active.push_back(a);
 			}
 		};
 		float top_rel = 0.0f;
@@ -3595,14 +4020,17 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		// The line height quirk (quirks and limited quirks mode): an inline box, the line's own included, counts for the height of the
 		// line only when it holds text of its own on the line or has side padding or border; a line of images is as tall as them.
 		const bool lh_quirk = dom.has_line_height_quirk();
-		HashMap<BoxId, bool> quirk_text; // the boxes with text of their own on this line
+		LocalVector<BoxId> &quirk_text = scratch.quirk_text; // the boxes with text of their own on this line
+		quirk_text.clear();
 		bool quirk_atomic = false;
 		bool quirk_break = false;
 		if (lh_quirk) {
 			for (const Piece &p : pieces) {
 				if (p.kind == PK_TEXT) {
 					if (p.hi > p.lo) {
-						quirk_text[b(p.box).parent] = true;
+						if (quirk_text.find(b(p.box).parent) < 0) {
+							quirk_text.push_back(b(p.box).parent);
+						}
 					}
 				} else if (p.kind == PK_ATOMIC) {
 					quirk_atomic = true;
@@ -3612,7 +4040,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 		}
 		auto quirk_counts = [&](BoxId p_box) {
-			if (!lh_quirk || quirk_text.has(p_box)) {
+			if (!lh_quirk || quirk_text.find(p_box) >= 0) {
 				return true;
 			}
 			const Box &qb = b(p_box);
@@ -3631,15 +4059,11 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			top_rel = 1e30f;
 			bottom_rel = -1e30f;
 		}
-		struct AlignedBox {
-			float height;
-			uint8_t kind;
-			BoxId box;
-			int piece;
-		};
-		LocalVector<AlignedBox> aligned;
+		LocalVector<AlignedBox> &aligned = scratch.aligned;
+		aligned.clear();
 		// Atomic placements need their own shift; keep per piece.
-		LocalVector<float> atomic_shift;
+		LocalVector<float> &atomic_shift = scratch.atomic_shift;
+		atomic_shift.clear();
 		atomic_shift.resize(pieces.size());
 		// The annotations of a line are at one level: from the tallest em box among its ruby bases and the deepest among its annotations, on
 		// each side of the text (Blink, ruby_utils.cc). A column that gets a bigger gap than its own grows by the difference.
@@ -3822,16 +4246,16 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 		}
 		if (has_content) {
-			for (const KeyValue<BoxId, bool> &kv : active) {
-				if (kv.key == p_root || !quirk_counts(kv.key)) {
+			for (const BoxId active_box : active) {
+				if (active_box == p_root || !quirk_counts(active_box)) {
 					continue;
 				}
-				const InlineMetrics &m = get_metrics(kv.key, get_metrics);
+				const InlineMetrics &m = get_metrics(active_box, get_metrics);
 				if (m.align_kind == 0) {
 					top_rel = MIN(top_rel, m.shift - m.asc);
 					bottom_rel = MAX(bottom_rel, m.shift + m.desc);
 				} else {
-					aligned.push_back({ m.asc + m.desc, m.align_kind, kv.key, -1 });
+					aligned.push_back({ m.asc + m.desc, m.align_kind, active_box, -1 });
 				}
 			}
 			if (top_rel > bottom_rel) {
@@ -3921,13 +4345,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		float line_bottom = line_top + line_h;
 
 		// ---- Place the pieces: fragments, atomics, static positions.
-		LocalVector<LineFragmentRec> frag_recs;
-		struct OpenRec {
-			BoxId box;
-			float x0;
-			bool first;
-		};
-		LocalVector<OpenRec> open_recs;
+		LocalVector<LineFragmentRec> &frag_recs = scratch.frag_recs;
+		LocalVector<OpenRec> &open_recs = scratch.open_recs;
+		frag_recs.clear();
+		open_recs.clear();
 		for (BoxId ob : open_stack) {
 			open_recs.push_back({ ob, 0.0f, false });
 		}
@@ -4371,6 +4792,20 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			lb.baseline = baseline_y;
 			lines_out.push_back(lb);
 			y_cursor += line_h;
+			if (li == 0) {
+				keep_used = used;
+				keep_offset = offset;
+				keep_gap = line_top - content_top;
+				keep_avail = line_width_avail;
+			}
+			if (e < n) {
+				keep_ends.push_back(e);
+			}
+			if (ellipsized || justify) {
+				keep_ok = false;
+			}
+		} else {
+			keep_ok = false;
 		}
 		// A <br clear> (a break with `clear`): the next line starts below the floats it names.
 		if (forced_end && fc && !fc->floats.is_empty()) {
@@ -4425,6 +4860,53 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	for (const KeyValue<BoxId, Rect2> &kv : inline_union) {
 		if (establishes_positioned_cb(kv.key) && tree.positioned_children.has(kv.key)) {
 			layout_positioned(kv.key);
+		}
+	}
+	// The note the next layout of this paragraph reads (keep_paragraph()): made only for a paragraph whose lines depend on the width and on
+	// nothing else that changes with it, and that every line of fits in.
+	if (keep_ok && n > 0 && !lines_out.is_empty() && (int)keep_ends.size() + 1 == (int)lines_out.size() && !first_line_plan.active() && !floats_active && keep_floats_free(*this) && clamp_lines == 0 && !rtl && !ifc.vertical && ifc.frame == 0 && !ifc.has_bidi && !ifc.plaintext && b(p_root).ruby == 0 && b(p_root).mc_cut == 0 && !keep_in_columns(*this, p_root) && rs.text_wrap_style == 0 && rs.text_align_last == TEXT_ALIGN_START && !(rs.text_indent.kind == Length::FIXED && rs.text_indent.has_percent()) && b(p_root).text_fragments.is_empty() && b(p_root).inline_fragments.is_empty() && b(p_root).hidden_text.is_empty()) {
+		const bool one_line = lines_out.size() == 1;
+		const uint8_t align = one_line ? keep_effective_align(rs) : (uint8_t)rs.text_align;
+		bool ok = one_line ? Math::abs(keep_align_offset(align, keep_avail, keep_used) - keep_offset) < 0.0001f : (align == TEXT_ALIGN_START || align == TEXT_ALIGN_LEFT || align == TEXT_ALIGN_WEBKIT_LEFT);
+		int fragments = 0;
+		for (const Item &it : ifc.items) {
+			if (!ok) {
+				break;
+			}
+			if (it.kind == ITEM_TEXT) {
+				fragments += (int)b(it.box).text_fragments.size();
+			} else if (it.kind == ITEM_OPEN) {
+				const ComputedStyle &os = st(it.box);
+				fragments += (int)b(it.box).inline_fragments.size();
+				for (int k = 0; k < 4; k++) {
+					ok = ok && !os.margin[k].has_percent() && !os.padding[k].has_percent();
+				}
+				ok = ok && os.position == POSITION_STATIC && b(it.box).ruby == 0;
+			} else if (it.kind != ITEM_CLOSE && it.kind != ITEM_BREAK) {
+				ok = false; // (atomic inlines, floats, positioned boxes and bidi controls are laid out with the paragraph and moved by it)
+			}
+		}
+		if (ok) {
+			// Every line has to fit where it is (an overflowing one is cut, aligned or broken by what the width says).
+			const float full = keep_line_width(*this, content_left, p_content_width);
+			int ls = 0;
+			for (int i = 0; ok && i < (int)lines_out.size(); i++) {
+				const int le = i < (int)keep_ends.size() ? keep_ends[i] : n;
+				ok = line_width(ifc, ls, le) <= MAX(0.0f, full - (i == 0 ? indent : 0.0f)) + 1.0f / 64.0f;
+				ls = le;
+			}
+		}
+		if (ok) {
+			ParagraphKeep &rec = tree.paragraph_keeps[p_root];
+			rec.signature = ifc_signature(*this, ifc);
+			rec.style = b(p_root).style;
+			rec.ends = keep_ends;
+			rec.line_count = (int)lines_out.size();
+			rec.fragments = fragments;
+			rec.top_gap = keep_gap;
+			rec.offset = keep_offset;
+			rec.used = keep_used;
+			rec.align = align;
 		}
 	}
 }

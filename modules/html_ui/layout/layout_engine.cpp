@@ -39,6 +39,10 @@
 
 namespace HtmlUI {
 
+LayoutEngine::~LayoutEngine() {
+	inline_scratch_free(inline_scratch);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Box helpers (the Box struct's own methods live here rather than in layout_tree.cpp so they inline into hot paths).
 
@@ -1842,6 +1846,9 @@ bool inside_multicol(FlowCtx &p_ctx, BoxId p_box) {
 // Frees the text server resources of a box and resets its slot. The slot stays in the array, unused.
 void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 	Box &bx = p_tree.boxes[p_id];
+	if (!p_tree.paragraph_keeps.is_empty()) {
+		p_tree.paragraph_keeps.erase(p_id); // (the note of its layout, task 707)
+	}
 	if (p_ts) {
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
 			if (bx.text_fragments[f].shaped.is_valid()) {
