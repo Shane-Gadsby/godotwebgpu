@@ -216,6 +216,15 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 	return a;
 }
 
+const ComputedStyle *FlowCtx::shared_anonymous_style(const ComputedStyle *p_parent, Display p_display) {
+	if (!shared_anonymous || shared_anonymous_parent != p_parent || shared_anonymous_display != p_display) {
+		shared_anonymous = make_anonymous_style(p_parent, p_display);
+		shared_anonymous_parent = p_parent;
+		shared_anonymous_display = p_display;
+	}
+	return shared_anonymous;
+}
+
 namespace {
 
 bool box_establishes_bfc(const ComputedStyle &p_style, Display p_display, bool p_parent_flex_or_grid) {
@@ -1156,8 +1165,8 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	// list-style-image: the image is the marker when it loads (7 px of padding after it, as Blink's marker has), else the type's.
 	const bool has_marker_content = p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER) && !p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER)->content_none;
 	Vector2 marker_image_size;
-	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL && generated_image_natural(p_ctx, p_li_style->list_style_image.url, p_li_style->list_style_image.image_resolution, marker_image_size)) {
-		const BackgroundLayer &li = p_li_style->list_style_image;
+	if (!has_marker_content && p_li_style->rare().list_style_image.image_kind == BackgroundLayer::IMAGE_URL && generated_image_natural(p_ctx, p_li_style->rare().list_style_image.url, p_li_style->rare().list_style_image.image_resolution, marker_image_size)) {
+		const BackgroundLayer &li = p_li_style->rare().list_style_image;
 		const bool inside = p_li_style->list_style_position == 1;
 		BoxId holder;
 		if (inside) {
@@ -1177,7 +1186,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
-	if (!has_marker_content && (p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT || p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER)) {
+	if (!has_marker_content && (p_li_style->rare().list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT || p_li_style->rare().list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER)) {
 		// A gradient (or a shader()) has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
 		// 8 px for Inter at 16 px and 7 for a font whose ascent rounds to 14), sitting on the baseline with the 7 px after it that an
 		// image marker has. (Probed in Chrome 159 with Inter at 17 sizes from 10 to 64 px: the parity fixture list_style_gradient_sizes.)
@@ -1197,7 +1206,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		}
 		p_ctx.b(holder).marker_announce = "  ";
 		ComputedStyle *st = p_ctx.make_anonymous_style(p_ctx.b(holder).style, DISPLAY_INLINE_BLOCK);
-		st->generated_gradient = p_li_style->list_style_image;
+		st->rare_mut().generated_gradient = p_li_style->rare().list_style_image;
 		st->margin[1] = Length::make_px(7.0f);
 		BoxId id = add_box(p_ctx, BOX_REPLACED, p_li, st, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(id).inline_level = true;
@@ -1216,7 +1225,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	// An image that did not load still makes the marker an image marker in Blink (probed at 10, 16 and 32 px): the type's marker is drawn
 	// as usual, but an inside one has the image marker's margins (none before, 7 px after) in place of its own, so a symbol is
 	// (ascent * 2/3 + 1) / 2 + 2 + 7 wide and a text marker is 7 px wider than the type's. An outside marker is unchanged.
-	const bool failed_image = !has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
+	const bool failed_image = !has_marker_content && p_li_style->rare().list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
 	// disc, circle and square are shapes in Blink (ListMarkerPainter::PaintSymbol), never a glyph: the text box keeps the bullet for the
 	// layout, and paint draws the shape from the font's rounded ascent.
 	const uint8_t symbol_shape = !has_marker_content && p_li_style->list_style_type <= 2 ? (uint8_t)(p_li_style->list_style_type + 1) : 0;
@@ -1862,7 +1871,7 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 			if (p_parent_flex_or_grid) {
 				if (open_run == INVALID_BOX) {
 					const ComputedStyle *parent_style = p_ctx.b(p_parent).style;
-					ComputedStyle *as = p_ctx.make_anonymous_style(parent_style, DISPLAY_BLOCK);
+					const ComputedStyle *as = p_ctx.shared_anonymous_style(parent_style, DISPLAY_BLOCK);
 					open_run = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
 					p_ctx.b(open_run).establishes_bfc = true;
 					p_ctx.b(open_run).has_inline_children = true;
@@ -1920,7 +1929,7 @@ bool is_ignorable_whitespace_box(FlowCtx &p_ctx, BoxId p_box) {
 }
 
 BoxId make_anonymous_table_box(FlowCtx &p_ctx, const ComputedStyle *p_parent_style, Display p_display, const LocalVector<BoxId> &p_children) {
-	ComputedStyle *as = p_ctx.make_anonymous_style(p_parent_style, p_display);
+	const ComputedStyle *as = p_ctx.shared_anonymous_style(p_parent_style, p_display);
 	BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
 	p_ctx.b(anon).establishes_bfc = true;
 	relink_children(p_ctx, anon, p_children);
@@ -2116,7 +2125,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 					run.clear();
 					return;
 				}
-				ComputedStyle *as = p_ctx.make_anonymous_style(p_ctx.b(p_box).style, DISPLAY_BLOCK);
+				const ComputedStyle *as = p_ctx.shared_anonymous_style(p_ctx.b(p_box).style, DISPLAY_BLOCK);
 				BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
 				p_ctx.b(anon).has_inline_children = true;
 				for (BoxId r : run) {

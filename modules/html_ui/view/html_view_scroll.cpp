@@ -236,7 +236,7 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 	r_max = p_view._max_scroll(p_box);
 	float pad[4]; // top, right, bottom, left
 	for (int i = 0; i < 4; i++) {
-		const Length &l = st->scroll_padding[i];
+		const Length &l = st->rare().scroll_padding.v[i];
 		pad[i] = l.kind == Length::AUTO ? 0.0f : l.resolve(i % 2 == 0 ? r_port.y : r_port.x);
 	}
 	const Vector2 origin = p_box == 0 ? Vector2() : tree.boxes[p_box].scrollport_rect().position;
@@ -1592,8 +1592,8 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 			r_source.scroller = nearest_scroller(n);
 			const int a = st.view_timeline_axis;
 			r_source.axis = a == 1 || a == 2 ? 0 : 1;
-			r_source.inset[0] = st.view_timeline_inset[0];
-			r_source.inset[1] = st.view_timeline_inset[1];
+			r_source.inset[0] = st.rare().view_timeline_inset.v[0];
+			r_source.inset[1] = st.rare().view_timeline_inset.v[1];
 			return r_source.scroller != INVALID_BOX;
 		}
 		return false;

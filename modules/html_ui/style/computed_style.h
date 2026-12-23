@@ -1113,7 +1113,61 @@ struct TextDecoration {
 class TextDecorationList : public RefCounted {
 public:
 	LocalVector<TextDecoration> items; // the outermost element's first; never changed once a style holds the list
+	Ref<TextDecorationList> made_from; // the list of the style above, when this one is what css_decorations_for_children() made of it (and the line of the style last in items)
 };
+
+// What almost no element sets, in one record behind a reference (about 3 KB, half of what a ComputedStyle was): clip-path, the mask border,
+// -webkit-box-reflect, border-image, list-style-image, the gradient of a list marker's box, scroll-padding and view-timeline-inset. A style that has none of them keeps no
+// record at all (ComputedStyle::rare_box is null), and copies of a style share the record until one of them writes (rare_mut()).
+struct ScrollPaddingSides { // scroll-padding: top, right, bottom, left
+	Length v[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	bool operator==(const ScrollPaddingSides &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
+};
+struct TimelineInset { // view-timeline-inset: start, end
+	Length v[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	bool operator==(const TimelineInset &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1]; }
+};
+
+struct RareStyle {
+	ScrollPaddingSides scroll_padding;
+	TimelineInset view_timeline_inset;
+	ClipPath clip_path;
+	BackgroundLayer mask_border_source; // mask-border-source (-webkit-mask-box-image-source); image_kind NONE: no mask border
+	BorderImageGeometry mask_border;
+	uint8_t mask_border_mode = 0; // 0 alpha, 1 luminance
+	BoxReflect box_reflect;
+	// border-image (CSS Backgrounds 3): source (image_kind IMAGE_NONE: none), slice, width, outset, repeat (0 stretch, 1 repeat, 2 round, 3 space).
+	BackgroundLayer border_image_source;
+	BorderImageSlice border_image_slice;
+	BorderImageEdges border_image_width = default_border_image_width();
+	BorderImageEdges border_image_outset;
+	uint8_t border_image_repeat_x = 0;
+	uint8_t border_image_repeat_y = 0;
+	BackgroundLayer list_style_image; // list-style-image: none, url() or image-set() (a gradient is kept, and draws as the marker's bullet); inherited
+	BackgroundLayer generated_gradient; // a box made for a gradient in a list marker: it paints this over its content box (image_kind IMAGE_GRADIENT), else none
+};
+
+class RareStyleBox : public RefCounted {
+public:
+	RareStyle style;
+};
+
+// Whether a value is the one a style with no RareStyle reads: writing it into such a style makes no record. A layer or a shape with
+// nothing in it is initial whatever else it holds (nothing reads the rest).
+inline bool rare_value_initial(const BackgroundLayer &p_value, const BackgroundLayer &) {
+	return p_value.image_kind == BackgroundLayer::IMAGE_NONE;
+}
+inline bool rare_value_initial(const ClipPath &p_value, const ClipPath &) {
+	return p_value.kind == ClipPath::NONE;
+}
+inline bool rare_value_initial(const BoxReflect &p_value, const BoxReflect &) {
+	return p_value.none;
+}
+template <typename T>
+inline bool rare_value_initial(const T &p_value, const T &p_default) {
+	return p_value == p_default;
+}
+const RareStyle &rare_style_initial();
 
 struct ComputedStyle {
 	// Box.
@@ -1198,10 +1252,8 @@ struct ComputedStyle {
 	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...; 15 a counter style by name, 16 a string, 17 symbols() (list_style_ref)
 	String list_style_ref; // The name, the string or the symbols() text list_style_type 15, 16 or 17 stands for; empty for a keyword.
 	uint8_t list_style_position = 0; // 0 outside, 1 inside
-	BackgroundLayer list_style_image; // list-style-image: none, url() or image-set() (a gradient is kept, and draws as the marker's bullet)
 	String generated_image_url; // a box made for an image in `content` or a list marker: the file it draws (empty: none)
 	float generated_image_resolution = 1.0f; // its image-set() density
-	BackgroundLayer generated_gradient; // a box made for a gradient in a list marker: it paints this over its content box (image_kind IMAGE_GRADIENT), else none
 	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
 	bool border_collapse = false;
 	float border_spacing_h = 0.0f;
@@ -1270,6 +1322,7 @@ struct ComputedStyle {
 	Color text_decoration_color; // currentColor resolved
 	BorderStyle text_decoration_style = BORDER_SOLID;
 	Ref<TextDecorationList> decorations_above; // what the elements around this one draw on its text; null for none. Not a property: css_style_inherit_from() fills it.
+	mutable Ref<TextDecorationList> decorations_for_children; // what a child gets of it (css_decorations_for_children()): made once, checked against the style when used. Not part of ==.
 	Length text_decoration_thickness = Length::make(Length::AUTO);
 	TextOverflow text_overflow = TEXT_OVERFLOW_CLIP;
 	VerticalAlign vertical_align;
@@ -1303,12 +1356,26 @@ struct ComputedStyle {
 	const MotionStyle &motion() const;
 	// For writing: a box of its own (copied when copies of this style still share it), the initial MotionStyle in it when there was none.
 	MotionStyle &motion_mut();
+	// The members almost nothing sets (RareStyle). Reading never makes the record: a style without one reads the initial values.
+	Ref<RareStyleBox> rare_box;
+	const RareStyle &rare() const;
+	// For writing: a record of its own (copied when copies of this style still share it), the initial values in it when there was none.
+	// Writing a value that is the initial one into a style with no record: do not call this, there is nothing to write.
+	RareStyle &rare_mut();
+	// Writes one member; a value that is the initial one, into a style that has no record, writes nothing (and makes none).
+	template <typename T>
+	void set_rare(T RareStyle::*p_member, const T &p_value) {
+		if (rare_box.is_null() && rare_value_initial(p_value, rare_style_initial().*p_member)) {
+			return;
+		}
+		rare_mut().*p_member = p_value;
+	}
 	bool has_motion_path() const { return motion_box.is_valid() && motion_box->style.path != MotionStyle::PATH_NONE; }
 	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || has_motion_path(); }
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {
-		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty() && clip_path.kind == ClipPath::NONE && !has_mask() && box_reflect.none;
+		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty() && (rare_box.is_null() || (rare_box->style.clip_path.kind == ClipPath::NONE && rare_box->style.box_reflect.none)) && !has_mask();
 	}
 	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
 	// containing block of its absolute and fixed descendants (and a stacking context).
@@ -1318,8 +1385,8 @@ struct ComputedStyle {
 	// What hit testing's pruning reads of a box (LayoutTree::hit_test): where it can be hit differs from where its ink is. The style engine moves
 	// its hit stamp when a style gains or loses this (StyleEngine::get_hit_stamp()), so a change here must be one of the three it looks at.
 	bool hit_special() const { return has_transform_family() || backface_hidden || position == POSITION_FIXED || position == POSITION_STICKY; }
-	// CSS Masking 1: clip-path, the mask-* lists (the layer count is mask_image's; the others cycle over it) and -webkit-box-reflect.
-	ClipPath clip_path;
+	// CSS Masking 1: the mask-* lists (the layer count is mask_image's; the others cycle over it). clip-path, the mask border and
+	// -webkit-box-reflect are in rare().
 	Vector<BackgroundLayer> mask_image; // image_kind NONE is a layer that masks nothing out
 	Vector<MaskPosition> mask_position;
 	Vector<MaskSize> mask_size;
@@ -1329,12 +1396,8 @@ struct ComputedStyle {
 	Vector<uint8_t> mask_composite; // 0 add, 1 subtract, 2 intersect, 3 exclude
 	Vector<uint8_t> mask_mode; // 0 match-source, 1 alpha, 2 luminance
 	uint8_t mask_type = 0; // mask-type on an SVG <mask>: 0 luminance, 1 alpha (read when the element is written out as SVG)
-	BackgroundLayer mask_border_source; // mask-border-source (-webkit-mask-box-image-source); image_kind NONE: no mask border
-	BorderImageGeometry mask_border;
-	uint8_t mask_border_mode = 0; // 0 alpha, 1 luminance
-	BoxReflect box_reflect;
 	bool has_mask() const {
-		if (mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (rare_box.is_valid() && rare_box->style.mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			return true;
 		}
 		for (const BackgroundLayer &l : mask_image) {
@@ -1359,13 +1422,6 @@ struct ComputedStyle {
 	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
 	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };
 
-	// border-image (CSS Backgrounds 3): source (image_kind IMAGE_NONE: none), slice, width, outset, repeat (0 stretch, 1 repeat, 2 round, 3 space).
-	BackgroundLayer border_image_source;
-	BorderImageSlice border_image_slice;
-	BorderImageEdges border_image_width = default_border_image_width();
-	BorderImageEdges border_image_outset;
-	uint8_t border_image_repeat_x = 0;
-	uint8_t border_image_repeat_y = 0;
 	uint8_t box_decoration_break = 0; // 0 slice, 1 clone: what a box cut over lines (or columns) does with its edges
 
 	// Godot resources in CSS: -godot-stylebox (a StyleBox drawn behind the content), -godot-material (a ShaderMaterial on the element
@@ -1529,7 +1585,7 @@ struct ComputedStyle {
 	uint8_t scroll_snap_strict = 0; // scroll-snap-type: 0 proximity, 1 mandatory
 	uint8_t scroll_snap_align[2] = { 0, 0 }; // scroll-snap-align block, inline: 0 none, 1 start, 2 end, 3 center
 	uint8_t scroll_snap_stop = 0; // 0 normal, 1 always
-	Length scroll_padding[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) }; // top, right, bottom, left
+	// scroll-padding (top, right, bottom, left) and view-timeline-inset are in rare().
 	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
 	uint8_t scrollbar_width = 0; // 0 auto, 1 thin, 2 none
 	uint8_t scrollbar_gutter = 0; // SCROLLBAR_GUTTER_* bits
@@ -1540,7 +1596,6 @@ struct ComputedStyle {
 	uint8_t scroll_timeline_axis = 0; // 0 block, 1 inline, 2 x, 3 y
 	StringName view_timeline_name;
 	uint8_t view_timeline_axis = 0;
-	Length view_timeline_inset[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
 	Vector<StringName> timeline_scope; // timeline-scope: the names, or the single name "all"
 	enum ScrollbarGutterBits : uint8_t {
 		SCROLLBAR_GUTTER_STABLE = 1 << 0,

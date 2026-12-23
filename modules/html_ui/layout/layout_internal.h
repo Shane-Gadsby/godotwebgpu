@@ -239,6 +239,9 @@ public:
 	const StyleResult &styles;
 	int quote_depth = 0; // How deep in open-quotes the box tree being built is (open-quote and close-quote count it in document order)
 	CounterScope counters; // The CSS counters in scope at the point of the document the box tree is being built.
+	const ComputedStyle *shared_anonymous_parent = nullptr; // shared_anonymous_style()'s last parent style and display, and what it made
+	Display shared_anonymous_display = DISPLAY_NONE;
+	const ComputedStyle *shared_anonymous = nullptr;
 
 	explicit FlowCtx(LayoutEngine &p_engine) :
 			eng(p_engine), tree(p_engine.get_tree()), dom(p_engine.get_dom()), styles(p_engine.get_styles()) {}
@@ -283,6 +286,9 @@ public:
 	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);
 	void set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children);
 	ComputedStyle *make_anonymous_style(const ComputedStyle *p_parent, Display p_display);
+	// The same, for a box that is given its style as it is: the anonymous boxes made one after another under one parent style share one
+	// (the runs of a block of mixed children). Not for a style that is written to afterwards.
+	const ComputedStyle *shared_anonymous_style(const ComputedStyle *p_parent, Display p_display);
 	// ::first-line: the ::first-line styles that reach the first line of the inline formatting context root p_root, outermost block
 	// first (a block's first line is the first line of the nested block its content starts with), each with the properties its rules declared.
 	struct FirstLineSource {

@@ -60,7 +60,7 @@ void HtmlView::_images_arrived(const Vector<String> &p_keys, bool p_all) {
 		return p_layer.image_kind == BackgroundLayer::IMAGE_URL && names(p_layer.url);
 	};
 	const auto style_uses = [&](const ComputedStyle &p_style, StyleImageUse &r_use) {
-		if (names(p_style.generated_image_url) || layer_uses(p_style.list_style_image)) {
+		if (names(p_style.generated_image_url) || layer_uses(p_style.rare().list_style_image)) {
 			r_use.layout = true;
 		}
 		for (const ContentItem &item : p_style.content_items) {
@@ -68,7 +68,7 @@ void HtmlView::_images_arrived(const Vector<String> &p_keys, bool p_all) {
 				r_use.layout = true;
 			}
 		}
-		if (layer_uses(p_style.border_image_source) || layer_uses(p_style.mask_border_source)) {
+		if (layer_uses(p_style.rare().border_image_source) || layer_uses(p_style.rare().mask_border_source)) {
 			r_use.paint = true;
 		}
 		for (const BackgroundLayer &l : p_style.background_layers) {

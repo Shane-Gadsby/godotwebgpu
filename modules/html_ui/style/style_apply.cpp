@@ -384,17 +384,26 @@ void css_settle_decorations(ComputedStyle &s, bool p_marker) {
 	}
 }
 
-void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
-	s.decorations_above = p.decorations_above;
-	if (p.text_decoration_line != 0) {
-		Ref<TextDecorationList> all;
-		all.instantiate();
-		if (p.decorations_above.is_valid()) {
-			all->items = p.decorations_above->items;
-		}
-		all->items.push_back(css_own_decoration(p));
-		s.decorations_above = all;
+Ref<TextDecorationList> css_decorations_for_children(const ComputedStyle &p_style) {
+	const TextDecoration own = css_own_decoration(p_style);
+	// The lists are never changed once a style holds them, so the list made from the same list above and the same own line is the same.
+	const Ref<TextDecorationList> &kept = p_style.decorations_for_children;
+	if (kept.is_valid() && kept->made_from == p_style.decorations_above && kept->items.size() > 0 && kept->items[kept->items.size() - 1] == own) {
+		return kept;
 	}
+	Ref<TextDecorationList> all;
+	all.instantiate();
+	if (p_style.decorations_above.is_valid()) {
+		all->items = p_style.decorations_above->items;
+	}
+	all->items.push_back(own);
+	all->made_from = p_style.decorations_above;
+	p_style.decorations_for_children = all;
+	return all;
+}
+
+void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
+	s.decorations_above = p.text_decoration_line != 0 ? css_decorations_for_children(p) : p.decorations_above;
 	s.color = p.color;
 	s.font_family = p.font_family;
 	s.font_size = p.font_size;
@@ -436,7 +445,10 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.list_style_type = p.list_style_type;
 	s.list_style_ref = p.list_style_ref;
 	s.list_style_position = p.list_style_position;
-	s.list_style_image = p.list_style_image;
+	// Inherited, and rare: a parent that has none gives none (the child's own is left as it was only when it already has a record).
+	if (p.rare_box.is_valid() || s.rare_box.is_valid()) {
+		s.set_rare(&RareStyle::list_style_image, p.rare().list_style_image);
+	}
 	s.border_collapse = p.border_collapse;
 	s.border_spacing_h = p.border_spacing_h;
 	s.border_spacing_v = p.border_spacing_v;
@@ -643,7 +655,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		return;
 	}
 	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
-		to.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP] = from.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP];
+		ScrollPaddingSides sides = to.rare().scroll_padding;
+		sides.v[p - CSS_PROP_SCROLL_PADDING_TOP] = from.rare().scroll_padding.v[p - CSS_PROP_SCROLL_PADDING_TOP];
+		to.set_rare(&RareStyle::scroll_padding, sides);
 		return;
 	}
 	if (p == CSS_PROP_SCROLL_SNAP_TYPE) {
@@ -668,14 +682,18 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		return;
 	}
 	if (p == CSS_PROP_VIEW_TIMELINE_INSET) {
-		to.view_timeline_inset[0] = from.view_timeline_inset[0];
-		to.view_timeline_inset[1] = from.view_timeline_inset[1];
+		to.set_rare(&RareStyle::view_timeline_inset, from.rare().view_timeline_inset);
 		return;
 	}
 	switch (p) {
 #define CP(prop, field) \
 	case prop: \
 		to.field = from.field; \
+		return;
+// The members that are in RareStyle: a style with no record that is given the initial value stays without one.
+#define RP(prop, field) \
+	case prop: \
+		to.set_rare(&RareStyle::field, from.rare().field); \
 		return;
 		case CSS_PROP_DISPLAY:
 			to.display = from.display;
@@ -761,7 +779,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.list_style_ref = from.list_style_ref;
 			return;
 			CP(CSS_PROP_LIST_STYLE_POSITION, list_style_position)
-			CP(CSS_PROP_LIST_STYLE_IMAGE, list_style_image)
+			RP(CSS_PROP_LIST_STYLE_IMAGE, list_style_image)
 			CP(CSS_PROP_BORDER_COLLAPSE, border_collapse)
 			CP(CSS_PROP_CAPTION_SIDE, caption_bottom)
 			CP(CSS_PROP_TABLE_LAYOUT, table_layout_fixed)
@@ -848,13 +866,13 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_TRANSFORM_STYLE, transform_style_preserve_3d)
 			CP(CSS_PROP_BACKFACE_VISIBILITY, backface_hidden)
 			CP(CSS_PROP_OBJECT_FIT, object_fit)
-			CP(CSS_PROP_BORDER_IMAGE_SOURCE, border_image_source)
-			CP(CSS_PROP_BORDER_IMAGE_SLICE, border_image_slice)
-			CP(CSS_PROP_BORDER_IMAGE_WIDTH, border_image_width)
-			CP(CSS_PROP_BORDER_IMAGE_OUTSET, border_image_outset)
+			RP(CSS_PROP_BORDER_IMAGE_SOURCE, border_image_source)
+			RP(CSS_PROP_BORDER_IMAGE_SLICE, border_image_slice)
+			RP(CSS_PROP_BORDER_IMAGE_WIDTH, border_image_width)
+			RP(CSS_PROP_BORDER_IMAGE_OUTSET, border_image_outset)
 		case CSS_PROP_BORDER_IMAGE_REPEAT:
-			to.border_image_repeat_x = from.border_image_repeat_x;
-			to.border_image_repeat_y = from.border_image_repeat_y;
+			to.set_rare(&RareStyle::border_image_repeat_x, from.rare().border_image_repeat_x);
+			to.set_rare(&RareStyle::border_image_repeat_y, from.rare().border_image_repeat_y);
 			return;
 			CP(CSS_PROP__GODOT_STYLEBOX, godot_stylebox)
 			CP(CSS_PROP_BOX_DECORATION_BREAK, box_decoration_break)
@@ -991,6 +1009,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_VIEW_TIMELINE_AXIS, view_timeline_axis)
 			CP(CSS_PROP_TIMELINE_SCOPE, timeline_scope)
 #undef CP
+#undef RP
 		default:
 			break;
 	}
@@ -2902,7 +2921,7 @@ _NO_INLINE_ int css_apply_longhand_group8(CssProp p, TokenReader &r, const Style
 			if (!css_parse_image(r, ctx, l, true) || !r.at_end()) {
 				return false;
 			}
-			s.list_style_image = l;
+			s.set_rare(&RareStyle::list_style_image, l);
 			return true;
 		}
 		case CSS_PROP_BORDER_COLLAPSE: {
@@ -3537,15 +3556,33 @@ _NO_INLINE_ int css_apply_longhand_group15(CssProp p, TokenReader &r, const Styl
 			if (!css_parse_image(r, ctx, l, true) || !r.at_end()) {
 				return false;
 			}
-			s.border_image_source = l;
+			s.set_rare(&RareStyle::border_image_source, l);
 			return true;
 		}
-		case CSS_PROP_BORDER_IMAGE_SLICE:
-			return parse_bi_slice(r, s.border_image_slice);
-		case CSS_PROP_BORDER_IMAGE_WIDTH:
-			return parse_bi_edges(r, ctx, true, s.border_image_width);
-		case CSS_PROP_BORDER_IMAGE_OUTSET:
-			return parse_bi_edges(r, ctx, false, s.border_image_outset);
+		case CSS_PROP_BORDER_IMAGE_SLICE: {
+			BorderImageSlice bv = s.rare().border_image_slice;
+			if (!parse_bi_slice(r, bv)) {
+				return false;
+			}
+			s.set_rare(&RareStyle::border_image_slice, bv);
+			return true;
+		}
+		case CSS_PROP_BORDER_IMAGE_WIDTH: {
+			BorderImageEdges bv = s.rare().border_image_width;
+			if (!parse_bi_edges(r, ctx, true, bv)) {
+				return false;
+			}
+			s.set_rare(&RareStyle::border_image_width, bv);
+			return true;
+		}
+		case CSS_PROP_BORDER_IMAGE_OUTSET: {
+			BorderImageEdges bv = s.rare().border_image_outset;
+			if (!parse_bi_edges(r, ctx, false, bv)) {
+				return false;
+			}
+			s.set_rare(&RareStyle::border_image_outset, bv);
+			return true;
+		}
 		case CSS_PROP_BORDER_IMAGE_REPEAT: {
 			int a = 0, b = 0;
 			if (!read_kw(r, kw_border_image_repeat, a)) {
@@ -3558,8 +3595,8 @@ _NO_INLINE_ int css_apply_longhand_group15(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end()) {
 				return false;
 			}
-			s.border_image_repeat_x = (uint8_t)a;
-			s.border_image_repeat_y = (uint8_t)b;
+			s.set_rare(&RareStyle::border_image_repeat_x, (uint8_t)a);
+			s.set_rare(&RareStyle::border_image_repeat_y, (uint8_t)b);
 			return true;
 		}
 		default:
@@ -4624,8 +4661,10 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end()) {
 				return false;
 			}
-			s.view_timeline_inset[0] = a;
-			s.view_timeline_inset[1] = b;
+			TimelineInset inset;
+			inset.v[0] = a;
+			inset.v[1] = b;
+			s.set_rare(&RareStyle::view_timeline_inset, inset);
 			return true;
 		}
 		case CSS_PROP_TIMELINE_SCOPE: {
@@ -5080,7 +5119,12 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		return css_parse_length(r, ctx, s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]) && r.at_end();
 	}
 	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
-		return css_parse_length_percentage(r, ctx, s.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP], LP_AUTO | LP_NON_NEGATIVE) && r.at_end();
+		ScrollPaddingSides sides = s.rare().scroll_padding;
+		if (!(css_parse_length_percentage(r, ctx, sides.v[p - CSS_PROP_SCROLL_PADDING_TOP], LP_AUTO | LP_NON_NEGATIVE) && r.at_end())) {
+			return false;
+		}
+		s.set_rare(&RareStyle::scroll_padding, sides);
+		return true;
 	}
 	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
 		if (!kw_only(r, kw_border_style, v)) {
@@ -5801,6 +5845,7 @@ static bool shader_custom_properties_differ(const Ref<CustomPropertyMap> &a, con
 uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_paint_other) {
 	uint8_t d = 0;
 	bool other = false; // a paint change that is not the transform's
+	const bool same_rare = a.rare_box == b.rare_box; // the same record (or neither has one): nothing in it differs
 	if (shader_custom_properties_differ(a.custom_properties, b.custom_properties)) {
 		d |= STYLE_DIFF_PAINT;
 		other = true;
@@ -5903,7 +5948,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	LAYOUT(list_style_type)
 	LAYOUT(list_style_ref)
 	LAYOUT(list_style_position)
-	LAYOUT(list_style_image)
+	if (!same_rare && !eq(a.rare().list_style_image, b.rare().list_style_image)) {
+		d |= STYLE_DIFF_LAYOUT | STYLE_DIFF_LAYOUT_SHAPE;
+	}
 	LAYOUT(border_collapse)
 	LAYOUT(border_spacing_h)
 	LAYOUT(border_spacing_v)
@@ -5997,12 +6044,10 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	LAYOUT(contain_intrinsic[1])
 	PAINT(object_position[0])
 	PAINT(object_position[1])
-	PAINT(border_image_source)
-	PAINT(border_image_slice)
-	PAINT(border_image_width)
-	PAINT(border_image_outset)
-	PAINT(border_image_repeat_x)
-	PAINT(border_image_repeat_y)
+	if (!same_rare && (!eq(a.rare().border_image_source, b.rare().border_image_source) || !eq(a.rare().border_image_slice, b.rare().border_image_slice) || !eq(a.rare().border_image_width, b.rare().border_image_width) || !eq(a.rare().border_image_outset, b.rare().border_image_outset) || !eq(a.rare().border_image_repeat_x, b.rare().border_image_repeat_x) || !eq(a.rare().border_image_repeat_y, b.rare().border_image_repeat_y))) {
+		d |= STYLE_DIFF_PAINT;
+		other = true;
+	}
 	PAINT(godot_stylebox)
 	PAINT(godot_material)
 	PAINT(godot_shader_params)
@@ -6096,7 +6141,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	OTHER(scroll_behavior)
 	for (int i = 0; i < 4; i++) {
 		OTHER(scroll_margin[i])
-		OTHER(scroll_padding[i])
+		if (!same_rare && !eq(a.rare().scroll_padding.v[i], b.rare().scroll_padding.v[i])) {
+			d |= STYLE_DIFF_OTHER;
+		}
 	}
 	OTHER(scroll_snap_axis)
 	OTHER(scroll_snap_strict)
@@ -6114,8 +6161,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	OTHER(scroll_timeline_axis)
 	OTHER(view_timeline_name)
 	OTHER(view_timeline_axis)
-	OTHER(view_timeline_inset[0])
-	OTHER(view_timeline_inset[1])
+	if (!same_rare && !eq(a.rare().view_timeline_inset, b.rare().view_timeline_inset)) {
+		d |= STYLE_DIFF_OTHER;
+	}
 	OTHER(timeline_scope)
 	OTHER(custom_properties)
 #undef LAYOUT

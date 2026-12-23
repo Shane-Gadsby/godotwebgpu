@@ -735,8 +735,8 @@ bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_va
 	if (!css_expand_shorthand(p, p_value, ctx, parts)) {
 		return false;
 	}
+	ComputedStyle s2; // one for all the parts: each longhand is written whole, and a part is valid or not whatever the one before wrote
 	for (const LonghandValue &lv : parts) {
-		ComputedStyle s2;
 		ctx.style = &s2;
 		if (!is_css_wide(lv.value.ptr(), lv.value.size()) && !css_apply_longhand(lv.prop, lv.value.ptr(), lv.value.size(), ctx)) {
 			return false;
@@ -5356,8 +5356,38 @@ void StyleEngine::Impl::mark_viewport_readers(Dom &p_dom, StyleResult &r_result)
 	}
 }
 
+namespace {
+// The styles an update works elements out into: made when the first element needs one and kept for the rest of the update, not made for each
+// element (a whole style is written before it is read, so nothing of the one before is seen). Freed with the update.
+struct RestyleScratch {
+	ComputedStyle *computed = nullptr;
+	ComputedStyle *starting_style = nullptr;
+	ComputedStyle &result() {
+		if (!computed) {
+			computed = memnew(ComputedStyle);
+		}
+		return *computed;
+	}
+	ComputedStyle &starting() {
+		if (!starting_style) {
+			starting_style = memnew(ComputedStyle);
+		}
+		return *starting_style;
+	}
+	~RestyleScratch() {
+		if (computed) {
+			memdelete(computed);
+		}
+		if (starting_style) {
+			memdelete(starting_style);
+		}
+	}
+};
+} // namespace
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
+	RestyleScratch restyle_scratch;
 	Impl::CascadeLease cascade_lease(I);
 	I.forget_destroyed(p_dom);
 	ViewportReadWatch<Impl> viewport_watch(I);
@@ -5632,7 +5662,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			const ComputedStyle *parent_style = parent_slot >= 0 ? &r_result.styles[parent_slot] : nullptr;
 			int parent_kw = parent_slot >= 0 ? (int)r_result.styles.entry(parent_slot).keyword : 3;
 			float old_root_fs = I.root_font_size;
-			ComputedStyle ns;
+			ComputedStyle &ns = restyle_scratch.result(); // (written whole before it is read: compute_style() or take_donor()'s copy; an element that adopts a donor never makes it)
 			int kw = 3;
 			uint64_t share_key = 0;
 			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER) && p_dom.get(child).tag != body_tag; // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
@@ -5864,7 +5894,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const ComputedStyle *prev_old = (!had_old && child < I.prev_index.size()) ? I.prev_pool.get_or_null(I.prev_index[child]) : nullptr;
 				// @starting-style: the first style of an element, and the first one after display: none, is changed from the style the
 				// @starting-style rules give, so a transition runs from it (CSS Transitions 2, section 2.2).
-				ComputedStyle starting_style;
+				ComputedStyle &starting_style = restyle_scratch.starting(); // (compute_style() writes it whole, and it is read only after)
 				bool from_starting = false;
 				if (I.has_starting_rules && !I.suppress_transitions) {
 					const uint64_t once_key = (uint64_t(cn.generation) << 32) | uint64_t(child);

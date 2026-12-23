@@ -609,7 +609,7 @@ void scale_radii(RoundedRect &r_shape) {
 
 bool html_ui_resolve_clip_path(const Box &p_box, const ComputedStyle &p_style, ResolvedClip &r_out) {
 	r_out = ResolvedClip();
-	const ClipPath &cp = p_style.clip_path;
+	const ClipPath &cp = p_style.rare().clip_path;
 	if (cp.kind == ClipPath::NONE || cp.kind == ClipPath::URL) {
 		return false;
 	}

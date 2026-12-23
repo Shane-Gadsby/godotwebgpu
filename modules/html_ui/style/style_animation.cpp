@@ -533,10 +533,10 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			return css_lerp_motion(p, from, to, t, out);
 		case CSS_ANIM_CLIP_PATH: {
 			ClipPath r;
-			if (!css_lerp_clip_path(from.clip_path, to.clip_path, t, r)) {
+			if (!css_lerp_clip_path(from.rare().clip_path, to.rare().clip_path, t, r)) {
 				return discrete();
 			}
-			out.clip_path = r;
+			out.set_rare(&RareStyle::clip_path, r);
 			return true;
 		}
 		case CSS_ANIM_FONT_WEIGHT:
@@ -723,7 +723,7 @@ static const CssSyntax *implicit_shader_syntax(const StringName &p_name, const C
 		css_parse_syntax("<color>", s.list[3]);
 		return s;
 	}();
-	ComputedStyle scratch;
+	ComputedStyle &scratch = style_scratch().shader_syntax_scratch; // only the context's style: nothing is written to it
 	StyleContext ctx;
 	ctx.style = &scratch;
 	ctx.font_basis = &scratch;
@@ -749,7 +749,7 @@ bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const 
 	if (rp && !rp->syntax.universal) {
 		css_syntax_interpolate(rp->syntax, *p_from, *p_to, p_t, p_current, r_out);
 	} else if (const CssSyntax *implicit = rp ? nullptr : implicit_shader_syntax(p_name, *p_from, *p_to)) {
-		ComputedStyle scratch;
+		ComputedStyle &scratch = style_scratch().shader_syntax_scratch;
 		StyleContext ctx;
 		ctx.style = &scratch;
 		ctx.font_basis = &scratch;

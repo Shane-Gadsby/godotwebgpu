@@ -713,7 +713,7 @@ bool transform_plane_may_paint(const LayoutTree &p_tree, BoxId p_box) {
 	if (!st || b.type == BOX_REPLACED || b.type == BOX_TEXT) {
 		return true;
 	}
-	if (st->background_color.a > 0.0f || !st->background_layers.is_empty() || !st->box_shadow.is_empty() || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->has_mask() || !st->box_reflect.none) {
+	if (st->background_color.a > 0.0f || !st->background_layers.is_empty() || !st->box_shadow.is_empty() || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->has_mask() || !st->rare().box_reflect.none) {
 		return true;
 	}
 	if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {

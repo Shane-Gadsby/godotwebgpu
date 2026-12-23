@@ -279,6 +279,7 @@ struct CascadeResult {
 struct StyleScratch {
 	ComputedStyle probe_a, probe_b; // inherited_differs()
 	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
+	ComputedStyle shader_syntax_scratch; // the style a --shader-* value is worked out against (a context for lengths and colours, never written)
 	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place())
 	ComputedStyle script_under, script_from, script_to; // One longhand each: the value under a script animation and the two ends it composites (anim_sample_keyframes())
 };
