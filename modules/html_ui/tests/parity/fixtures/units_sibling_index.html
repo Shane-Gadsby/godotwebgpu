@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>units_sibling_index</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+/* sibling-index() and sibling-count(): the place among the elements of the parent, comments and text not counted */
+#list{width:300px}
+#list>.cell{height:calc(sibling-index() * 10px);width:calc(sibling-count() * 20px);margin-left:calc(sibling-index() * 3px);margin-bottom:2px}
+#list>.cell>i{display:block;height:4px;width:calc(sibling-index() * 5px)}
+/* a custom property keeps the function: the element that reads it counts */
+#vars{--i:sibling-index();--n:sibling-count();width:200px}
+#vars>div{height:calc(var(--i) * 6px);width:calc(var(--n) * 30px)}
+/* an integer property, and calc() with a time */
+#flexed{display:flex;width:300px;height:30px}
+#flexed>b{flex:0 0 auto;width:40px;order:calc(sibling-count() - sibling-index())}
+/* the pseudo-elements count as their element */
+#pseudo>p{margin:0}
+#pseudo>p::before{content:"";display:block;height:calc(sibling-index() * 4px);width:calc(sibling-index() * 7px)}
+/* not valid for a length: the declaration before it stays */
+#bad>div{width:50px;width:sibling-index();height:8px}
+</style>
+</head>
+<body>
+<div id="list">text<div class="cell" id="c1"><i></i>a</div><!--note-->  <div class="cell" id="c2"><i></i><i></i>b</div><div class="cell" id="c3"><i></i>c</div><div class="cell" id="c4"><i></i>d</div></div>
+<div id="vars"><div id="v1"></div><div id="v2"></div><div id="v3"></div></div>
+<div id="flexed"><b id="f1" style="background:#aaa"></b><b id="f2"></b><b id="f3"></b></div>
+<div id="pseudo"><p id="p1"></p><p id="p2"></p><p id="p3"></p></div>
+<div id="bad"><div id="b1"></div><div id="b2"></div></div>
+</body>
+</html>

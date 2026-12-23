@@ -488,6 +488,11 @@ void FormControls::_write_text_value(HtmlView &p_view, NodeId p_node, const Stri
 	} else {
 		write_attr_quiet(p_view, dom, p_node, names().value, p_value);
 	}
+	if (const ComputedStyle *fs = p_view.style_result.get(dom, p_node)) {
+		if (fs->field_sizing_content) {
+			dom.mark_dirty(p_node, DIRTY_LAYOUT); // field-sizing: content: the box is as big as what is typed
+		}
+	}
 	p_view.queue_update();
 }
 

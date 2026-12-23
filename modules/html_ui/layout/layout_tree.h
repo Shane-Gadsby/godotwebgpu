@@ -1108,7 +1108,13 @@ public:
 	void resolve_box_edges(BoxId p_box, float p_cb_width);
 	// Applies min/max-width/height and box-sizing: converts a used width/height of the given kind into a border-box size.
 	float clamp_width(BoxId p_box, float p_border_box_width, float p_cb_width);
-	float clamp_height(BoxId p_box, float p_border_box_height, float p_cb_height);
+	// p_content_border_height: the box's auto height (content and edges), what `size` is in a min-height or max-height calc-size() of a
+	// keyword; -1 where the caller has none (such a min-height or max-height then does nothing, as the keyword alone does).
+	float clamp_height(BoxId p_box, float p_border_box_height, float p_cb_height, float p_content_border_height = -1.0f);
+	// A width, height, min or max with a calc-size() on a keyword (Length::calc on a kind that is not FIXED): the border box size it comes to,
+	// when p_border_size is the border box size the keyword gave (`size` is that size in the box CSS sizes the property by, the border box with
+	// border-box sizing, the content box without) and p_bp the padding and borders. Percentages are of p_cb.
+	static float apply_calc_size(const Length &p_length, float p_border_size, float p_bp, bool p_border_box, float p_cb);
 	float content_to_border_width(BoxId p_box, float p_content_width);
 	float content_to_border_height(BoxId p_box, float p_content_height);
 

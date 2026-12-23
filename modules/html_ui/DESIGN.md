@@ -51,6 +51,11 @@ random pages with sharing on and off and compares every computed value).
    units (a container's size is not in a fingerprint). A fingerprint holds the indexes of the leaves the element matches (a sorted
    list, usually empty), so the number of leaves is not capped (it was 256, past which element sharing went off).
 
+`sibling-index()` and `sibling-count()` (task 639) are the one thing a cascade reads of the tree besides the leaves: the key of a shared style
+(layer 1) adds the numbers a winning declaration reads (the count alone for every item of a list, the place and the count when both are read), and an
+element whose cascade names either is never entered in the fingerprint table (layer 2). A number brought in through `var()` (a custom property that
+holds the function, which every element that reads it counts for itself) makes the element's style its own (`CascadeResult::tree_counts` bit 4).
+
 Both tables are bounded by the page, not by a fixed number, and let go of their oldest entries when full (task 689): `shared_styles` at
 the node count plus 64, `element_shares` at twice that plus 128. An entry carries `stamp`, a tick set when it is made and at each hit; a
 full table drops the entries whose donor is gone, then the oldest (an entry no element is on first among equal ages) down to three
@@ -3984,3 +3989,17 @@ Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log)
 - **Tabs.** `role=tablist` with `role=tab` and `role=tabpanel` (joined by `aria-controls`, `aria-labelledby` or position). `key_down` / `pad_step` (arrows, Home, End), `pad_shoulder` (the shoulder buttons, which `_nav_step` offers before the page scroll), Ctrl+PageUp and PageDown (`key_down`), and `click` (the default action of a click on a tab). `change` is fired on the tab list before anything is applied; a prevented one stops the change. `sync_document` puts a list with no `aria-selected` tab on its first at load (run after the components are expanded, before the first style pass, so the first frame is right).
 - **Splitter.** A focusable `role=separator` between flex children, not a `<ui-split>` element: the ARIA "window splitter" already names every part of it (the role, `aria-controls`, `aria-valuenow/min/max`, `aria-orientation`), a custom element would have to be registered, would hide the flex container from the page's own CSS and could not be written as plain HTML a screen reader understands, and the pane sizes stay ordinary CSS (the engine only writes an inline `flex: 0 1 <percent>` on the primary pane, so `min-width`, `max-width`, `box-sizing` and the other pane's `flex: 1` are the page's). The mouse path (`mouse_press` / `mouse_motion` / `mouse_release`) also serves a touch while Godot makes mouse events of touches; `touch_input` takes the finger itself when it does not. The pad grabs the splitter with accept (`pad_accept`), cancel or a focus change lets it go.
 - **Menus.** `role=menubar`, `role=menu`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, on the popover path: an item with `popovertarget` opens the `role=menu` popover it names (`popover_shown` focuses its first item, `popover_opening` marks a submenu `data-godot-submenu` before it is placed, and `style/ua_stylesheet.css` places a menu below its invoker and a submenu beside it with the implicit anchor), `close_menus` closes the chain on a choice, `tab_pressed` on Tab, and `hover` follows the pointer while any popover is open. Escape and pad B are the popovers' own cancel (one level, the focus back to the item that opened it).
+
+## sibling-index(), interpolate-size, calc-size() and field-sizing (task 639)
+
+- **sibling-index() and sibling-count()** (`style/css_var.cpp`, `style/style_engine.cpp`): replaced by a number token where a value is made for an
+  element, in the pass of `var()` (`VarLookup::tree`, `DomTreeCounts`, memoised per parent so a list of n costs O(n)). Custom properties keep the
+  function as written. `width: sibling-index()` is invalid at parse time (the check uses the number 1). `SiblingReads` has `LATER` for the place
+  and `COUNT` for the count: `Dom::_mark_siblings_for_change()` restyles the elements after a change, or every item of the parent for the count.
+- **calc-size()** (`style/css_value_parse.cpp`): a keyword basis keeps the keyword as `Length::kind` and the sum in `Length::calc` (with
+  `CalcNode::OP_SIZE` leaves); a length or `any` basis is reduced at parse time. `LayoutEngine::apply_calc_size()` works it out where the layout
+  has the size the keyword gave; every other reader of a `Length` sees the keyword alone.
+- **interpolate-size** (`style/style_animation.cpp`, `lerp_size_keywords()`): decided by the element's own style, not by the keyframes, which only
+  hold what they declare.
+- **field-sizing: content**: sized where the intrinsic size of the control is made (`layout/box_tree.cpp`, `layout_replaced_impl()` for a wrapped
+  textarea), and for a select by hiding the sizer part (`FormControls::fit_parts()`). Typing marks the field for layout.

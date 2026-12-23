@@ -2411,7 +2411,7 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 
 	// Size containment: the content does not make the box taller (min-height and max-height still apply).
 	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(container_auto_height(e, id, inner_h + cs.pbv, cs.pbv, p_cb_h))));
 	place_out_of_flow(content_origin);
 	set_baselines();
 	record_used_tracks();
@@ -2552,7 +2552,7 @@ void GridLayout::run_masonry(float p_cb_h) {
 		place_box(e, it.id, Vector2(area.position.x + it.x_off, content_origin.y + top[i] + it.y_off));
 	}
 	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(container_auto_height(e, id, inner_h + cs.pbv, cs.pbv, p_cb_h))));
 	place_out_of_flow(content_origin);
 	set_baselines();
 }
@@ -2694,7 +2694,7 @@ void GridLayout::run_masonry_rows(float p_cb_h) {
 		place_box(e, it.id, Vector2(x, area.position.y + it.y_off));
 	}
 	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(container_auto_height(e, id, inner_h + cs.pbv, cs.pbv, p_cb_h))));
 	place_out_of_flow(content_origin);
 	set_baselines();
 }

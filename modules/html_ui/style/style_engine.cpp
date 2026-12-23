@@ -82,6 +82,76 @@ uint32_t hash_class(const StringName &p_n) {
 	return p_n.hash() ^ 0xC2B2AE35u;
 }
 
+// What sibling-index() and sibling-count() answer for one element: the elements of its parent (not the parts a control made, nor text and
+// comments) counted from 1. `used` says that a value asked, which keeps the style from being shared with another element.
+struct DomTreeCounts : TreeCounts {
+	const Dom *dom;
+	NodeId node;
+	StyleEngine::Impl::TreeCountMemo &memo;
+	uint8_t used = 0; // CSS_TREE_INDEX and CSS_TREE_COUNT, as they were asked
+	DomTreeCounts(const Dom *p_dom, NodeId p_node, StyleEngine::Impl::TreeCountMemo &p_memo) :
+			dom(p_dom), node(p_node), memo(p_memo) {}
+	static bool counts(const Node &p_node) {
+		return p_node.type == NODE_ELEMENT && !p_node.internal;
+	}
+	void sync(NodeId p_parent) {
+		if (memo.dom != dom || memo.version != dom->get_version() || memo.parent != p_parent) {
+			memo.dom = dom;
+			memo.version = dom->get_version();
+			memo.parent = p_parent;
+			memo.count = -1;
+			memo.last = INVALID_NODE;
+			memo.last_index = 0;
+		}
+	}
+	int sibling_index() override {
+		used |= CSS_TREE_INDEX;
+		const Node &n = dom->get(node);
+		if (n.parent == INVALID_NODE || n.internal) {
+			return 1;
+		}
+		sync(n.parent);
+		if (memo.last == node) {
+			return memo.last_index; // asked before for this element
+		}
+		NodeId prev = n.prev_sibling;
+		while (prev != INVALID_NODE && !counts(dom->get(prev))) {
+			prev = dom->get(prev).prev_sibling;
+		}
+		int index = 1;
+		if (prev != INVALID_NODE && memo.last == prev) {
+			index = memo.last_index + 1;
+		} else {
+			for (NodeId c = prev; c != INVALID_NODE; c = dom->get(c).prev_sibling) {
+				if (counts(dom->get(c))) {
+					index++;
+				}
+			}
+		}
+		memo.last = node;
+		memo.last_index = index;
+		return index;
+	}
+	int sibling_count() override {
+		used |= CSS_TREE_COUNT;
+		const Node &n = dom->get(node);
+		if (n.parent == INVALID_NODE || n.internal) {
+			return 1;
+		}
+		sync(n.parent);
+		if (memo.count < 0) {
+			int count = 0;
+			for (NodeId c = dom->get(n.parent).first_child; c != INVALID_NODE; c = dom->get(c).next_sibling) {
+				if (counts(dom->get(c))) {
+					count++;
+				}
+			}
+			memo.count = count;
+		}
+		return memo.count;
+	}
+};
+
 struct CustomLookup : VarLookup {
 	const CustomPropertyMap *map;
 	CustomLookup(const CustomPropertyMap *p_map) :
@@ -657,7 +727,7 @@ bool nested_reads_siblings(const Selector &p_selector) {
 }
 
 // Adds what one selector reads to r_reads: for each compound, the siblings it can be changed by, under the names the compound is found by.
-void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingReads &r_reads) {
+void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingReads &r_reads, uint8_t p_subject_bits = 0) {
 	auto add = [&](const CompoundSelector &p_compound, uint8_t p_bits) {
 		if (p_bits == 0) {
 			return;
@@ -708,6 +778,9 @@ void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingRea
 		add(c, bits);
 		changeable = bits != 0 || (changeable && linked);
 	}
+	if (n > 0) {
+		add(p_selector.compounds[n - 1], p_subject_bits); // (what the declarations of the rule read of the subject: sibling-index() and sibling-count())
+	}
 }
 
 } // namespace
@@ -723,17 +796,26 @@ bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_va
 	if (p == CSS_PROP_INVALID || p_value.is_empty()) {
 		return false;
 	}
-	if (css_has_var(p_value) || is_css_wide(p_value.ptr(), p_value.size())) {
+	if (css_has_var_function(p_value) || is_css_wide(p_value.ptr(), p_value.size())) {
 		return true;
+	}
+	// sibling-index() and sibling-count() are checked as the number 1: what a property takes an integer for, or a calc() of one
+	CssTokenList counted;
+	const CssTokenList *value = &p_value;
+	if (css_tree_functions(p_value) != 0) {
+		if (!css_replace_tree_functions(p_value.ptr(), p_value.size(), 1, 1, counted)) {
+			return false;
+		}
+		value = &counted;
 	}
 	ComputedStyle scratch;
 	StyleContext ctx;
 	ctx.style = &scratch;
 	if (!css_is_shorthand(p)) {
-		return css_apply_longhand(p, p_value.ptr(), p_value.size(), ctx);
+		return css_apply_longhand(p, value->ptr(), value->size(), ctx);
 	}
 	Vector<LonghandValue> parts;
-	if (!css_expand_shorthand(p, p_value, ctx, parts)) {
+	if (!css_expand_shorthand(p, *value, ctx, parts)) {
 		return false;
 	}
 	ComputedStyle s2; // one for all the parts: each longhand is written whole, and a part is valid or not whatever the one before wrote
@@ -1199,7 +1281,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		e.prop = CSS_PROP_CUSTOM;
 		e.custom = d.name;
 		e.value = d.value;
-		e.has_var = css_has_var(d.value);
+		e.has_var = css_has_var_function(d.value); // (sibling-index() stays as written in a custom property: the property that reads it counts)
 		e.var_names = e.has_var ? var_names_bloom(d.value) : 0;
 		e.seq = next_seq++;
 		r_out.push_back(e);
@@ -1209,7 +1291,19 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	if (p == CSS_PROP_INVALID || d.value.is_empty()) {
 		return;
 	}
+	e.tree_counts = css_tree_functions(d.value);
 	bool has_var = css_has_var(d.value);
+	// A value with sibling-index() or sibling-count() and no var() is checked now, as the number 1 (Blink drops `width: sibling-index()`
+	// when it is read, and the declaration before it applies); the numbers are put in for each element when its style is made.
+	const bool var_free = !css_has_var_function(d.value);
+	CssTokenList counted;
+	const CssTokenList *check_value = &d.value;
+	if (e.tree_counts != 0 && var_free && !p_validated) {
+		if (!css_replace_tree_functions(d.value.ptr(), d.value.size(), 1, 1, counted)) {
+			return;
+		}
+		check_value = &counted;
+	}
 	bool wide = is_css_wide(d.value.ptr(), d.value.size());
 	if (p_validated && !css_is_shorthand(p)) {
 		e.prop = p; // (no scratch style to apply it to: the caller did)
@@ -1226,7 +1320,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	StyleContext ctx = make_context(scratch, nullptr, nullptr, INVALID_NODE);
 	ctx.base_path = p_base;
 	if (!css_is_shorthand(p)) {
-		if (!has_var && !wide && !css_apply_longhand(p, d.value.ptr(), d.value.size(), ctx)) {
+		if (var_free && !wide && !css_apply_longhand(p, check_value->ptr(), check_value->size(), ctx)) {
 			return;
 		}
 		e.prop = p;
@@ -1239,6 +1333,18 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	}
 	const CssPropertyInfo &info = css_property_table[p];
 	if (has_var) {
+		if (var_free && !p_validated) {
+			Vector<LonghandValue> checked;
+			if (!css_expand_shorthand(p, *check_value, ctx, checked)) {
+				return;
+			}
+			for (const LonghandValue &lv : checked) {
+				ctx.style = &style_scratch().expand_scratch_part;
+				if (!is_css_wide(lv.value.ptr(), lv.value.size()) && !css_apply_longhand(lv.prop, lv.value.ptr(), lv.value.size(), ctx)) {
+					return;
+				}
+			}
+		}
 		e.prop = p;
 		e.value = d.value;
 		e.has_var = true;
@@ -4183,14 +4289,25 @@ void StyleEngine::Impl::apply_sibling_reads(Dom &p_dom) {
 			if (!R) {
 				continue;
 			}
+			// What a rule's declarations read of where the element stands: a sibling-index() follows what comes before it (the ones after a
+			// change), a sibling-count() every one of the list.
+			LocalVector<uint8_t> set_reads;
+			set_reads.resize(R->sets.size());
+			for (uint32_t i = 0; i < R->sets.size(); i++) {
+				uint8_t bits = 0;
+				for (const ExpandedDecl &d : R->sets[i].decls) {
+					bits |= ((d.tree_counts & CSS_TREE_INDEX) ? SiblingReads::LATER : 0) | ((d.tree_counts & CSS_TREE_COUNT) ? SiblingReads::COUNT : 0);
+				}
+				set_reads[i] = bits;
+			}
 			for (const IndexedSelector &is : R->selectors) {
 				if (is.selector) {
-					collect_sibling_reads(*is.selector, quirks_mode, r);
+					collect_sibling_reads(*is.selector, quirks_mode, r, is.set >= 0 && (uint32_t)is.set < set_reads.size() ? set_reads[is.set] : 0);
 				}
 			}
 		}
 		if (!scopes.is_empty()) {
-			r.unkeyed = SiblingReads::ALL;
+			r.unkeyed |= SiblingReads::ALL;
 		}
 		uint8_t any = r.unkeyed;
 		for (const KeyValue<StringName, uint8_t> &kv : r.tags) {
@@ -4308,6 +4425,7 @@ void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const 
 	if (d.revert_layer) {
 		c.revert_layer_seen = true;
 	}
+	c.tree_counts |= d.tree_counts;
 	if (d.prop == CSS_PROP_CUSTOM) {
 		Winner &w = c.custom[d.custom];
 		if (!w.decl || rank > w.rank) {
@@ -4531,6 +4649,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 void StyleEngine::Impl::apply_plain_declarations(const Vector<CssDeclaration> &p_decls, const String *p_base, ComputedStyle &r_style, const ComputedStyle *p_parent, const Dom *p_dom, NodeId p_node) {
 	StyleContext ctx = make_context(r_style, p_parent, p_dom, p_node);
 	ctx.base_path = p_base ? p_base : &base_path;
+	DomTreeCounts tree_counts(p_dom, p_node, tree_memo);
 	for (const CssDeclaration &d : p_decls) {
 		if (String(d.name).begins_with("--")) {
 			continue;
@@ -4544,6 +4663,7 @@ void StyleEngine::Impl::apply_plain_declarations(const Vector<CssDeclaration> &p
 			CssTokenList out;
 			CustomLookup lk(r_style.custom_properties.ptr());
 			lk.env_vars = &env.env_vars;
+			lk.tree = p_dom && p_node != INVALID_NODE ? &tree_counts : nullptr;
 			if (!css_substitute_var(value.ptr(), value.size(), lk, out)) {
 				continue;
 			}
@@ -4695,6 +4815,10 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 
 	CustomLookup lookup(s.custom_properties.ptr());
 	lookup.env_vars = &env.env_vars;
+	DomTreeCounts tree_counts(&p_dom, p_node, tree_memo);
+	if (p_node != INVALID_NODE) {
+		lookup.tree = &tree_counts; // a pseudo-element counts as the element it belongs to
+	}
 	int count = 0;
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
@@ -4869,6 +4993,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	if (cr.styled_control && s.appearance == 0) {
 		s.appearance = 3; // see author_styled_control(): reads back as auto, but the parts and the native rules take it as none
+	}
+	if (tree_counts.used & ~cr.tree_counts) {
+		cr.tree_counts |= 4; // its value is this element's own (a var() that brought sibling-index() in, which no declaration of the cascade names)
 	}
 	css_style_finalize(s, p_parent, is_root);
 	css_settle_decorations(s, p_pseudo == PSEUDO_ELEMENT_MARKER);
@@ -6182,6 +6309,14 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				// Style sharing: same winners, same parent style class, same root font size: same computed style.
 				if (shareable) {
 					share_key = I.cascade_signature((*I.cascade_ptr), inline_hash) * 0x9E3779B97F4A7C15ull + (uint64_t)r_result.styles.entry(parent_slot).klass * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
+					if ((*I.cascade_ptr).tree_counts & (CSS_TREE_INDEX | CSS_TREE_COUNT)) {
+						// sibling-index() and sibling-count(): two elements share a style when the numbers a declaration reads are the same too (every
+						// item of a list for sibling-count() alone; the items at one place of lists that are alike for sibling-index()).
+						DomTreeCounts counts(&p_dom, child, I.tree_memo);
+						const uint64_t index = ((*I.cascade_ptr).tree_counts & CSS_TREE_INDEX) ? (uint64_t)counts.sibling_index() : 0;
+						const uint64_t count = ((*I.cascade_ptr).tree_counts & CSS_TREE_COUNT) ? (uint64_t)counts.sibling_count() : 0;
+						share_key = (share_key ^ ((index << 32) | count)) * 0xFF51AFD7ED558CCDull + 0x2545F4914F6CDD1Dull;
+					}
 					const int32_t donor = find_donor(share_key);
 					if (donor >= 0) {
 						take_donor(donor);
@@ -6201,6 +6336,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns, kw);
 					}
 					style_class = I.next_style_class++;
+					if ((*I.cascade_ptr).tree_counts & 4) {
+						shareable = false; // a var() brought sibling-index() in: what it gave is this element's
+					}
 					if (shareable) {
 						if (adoptable(ns)) {
 							adopt_possible_for_new = true; // the element's own slot becomes the donor, below
@@ -6454,7 +6592,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					}
 				}
 			}
-			if (fp_active && !took_share) {
+			if (fp_active && !took_share && (*I.cascade_ptr).tree_counts == 0) { // (a style that reads where its element stands is not the one the other elements of its fingerprint have)
 				I.trim_element_shares(r_result.styles, p_dom.size());
 				StyleEngine::Impl::ElementShare &es = I.element_shares[element_key];
 				es.stamp = ++I.share_tick;
