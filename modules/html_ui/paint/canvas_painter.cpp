@@ -3042,6 +3042,12 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		}
 	}
 	if (frag.flow != FRAME_H) {
+		if (p_op.text_msdf && style && !msdf_resolved.has(style)) {
+			// The horizontal path below registers the MSDF fonts the glyphs look up; vertical text needs them too (a twin that was
+			// not made drew bitmap glyphs, or MSDF ones when another text had made it: task 677).
+			msdf_resolved.insert(style);
+			FontResolver::resolve_msdf(*style);
+		}
 		if (style) {
 			for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
 				const Shadow &sh = style->text_shadow[i];

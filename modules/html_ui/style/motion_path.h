@@ -68,4 +68,20 @@ bool css_svg_path_lerp(const String &p_a, const String &p_b, double p_t, String 
 // tools. p_length gets the length of the path (what a percentage of offset-distance is of).
 bool css_motion_point(const ComputedStyle &p_style, const Rect2 &p_border_rect, const MotionBoxes &p_boxes, Vector2 &r_point, double &r_angle, double &r_length);
 
+// What the motion code did, for tests and tuning (task 691): counted only between css_motion_stats_enable(true) and (false), by whoever
+// asks, on one thread.
+struct MotionPathStats {
+	uint64_t queries = 0; // matrices and points asked for
+	uint64_t outline_builds = 0; // a path or shape turned into a flattened outline (a circle has none: it is a formula)
+	uint64_t path_parses = 0; // path data read
+	uint64_t outline_points = 0; // points those outlines were made of
+};
+void css_motion_stats_enable(bool p_enable);
+// For tests and timing: false makes every query read and flatten its path again, and a circle a polygon, as before the outlines were kept.
+void css_motion_optimise_enable(bool p_enable);
+// Frees the outlines kept (at exit).
+void css_motion_cache_clear();
+MotionPathStats css_motion_stats();
+void css_motion_stats_reset();
+
 } // namespace HtmlUI
