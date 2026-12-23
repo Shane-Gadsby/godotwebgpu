@@ -3893,7 +3893,8 @@ void StyleEngine::Impl::ensure_index() {
 	drop_edited_sheets(); // a sheet edited since set_sheets(): the rules the index points into are gone
 	if (!index_valid) {
 		rebuild_index();
-		force_full = true;
+		// (A list that only added rules for elements that are not there yet restyles nothing: see set_sheets_adding_unmatched().)
+		force_full = force_full || quiet_index_serial != style_serial;
 		sibling_reads_valid = false;
 	}
 }
@@ -4624,6 +4625,7 @@ void StyleEngine::set_user_agent_sheet_enabled(bool p_enabled) {
 	if (impl->ua_enabled != p_enabled) {
 		impl->ua_enabled = p_enabled;
 		impl->index_valid = false;
+		impl->quiet_index_serial = 0;
 	}
 }
 
@@ -4643,6 +4645,11 @@ void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	}
 	impl->index_valid = false;
 	impl->style_serial++;
+}
+
+void StyleEngine::set_sheets_adding_unmatched(const Vector<StyleSheetEntry> &p_sheets) {
+	set_sheets(p_sheets);
+	impl->quiet_index_serial = impl->style_serial; // any other change to the sheets or the environment before the index is made bumps it, and restyles as ever
 }
 
 String StyleEngine::register_property(const String &p_name, const String &p_syntax, bool p_inherits, bool p_has_initial, const String &p_initial_value) {
@@ -4774,6 +4781,7 @@ void StyleEngine::set_document_base_path(const String &p_path) {
 	if (impl->base_path != p_path) {
 		impl->base_path = p_path;
 		impl->index_valid = false;
+		impl->quiet_index_serial = 0;
 	}
 }
 
@@ -5347,7 +5355,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			ComputedStyle ns;
 			int kw = 3;
 			uint64_t share_key = 0;
-			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER); // its position is forced
+			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER) && p_dom.get(child).tag != body_tag; // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
 			if (parent_style && p_dom.get(parent_node).tag == SNAME("select") && !p_dom.get(parent_node).internal) {
 				static const StringName option_tag("option"), optgroup_tag("optgroup");
 				const StringName &ct = p_dom.get(child).tag;

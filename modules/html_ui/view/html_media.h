@@ -201,6 +201,7 @@ public:
 	// Statistics (task 719): on-screen tests the Lottie tick made, and Lottie files read from disk (by any view) since startup.
 	uint64_t get_lottie_visibility_tests() const { return lottie_visibility_tests; }
 	static uint64_t get_lottie_file_reads();
+	static uint64_t get_lottie_file_checks(); // times a Lottie file was looked at on disk (exists, open, length, modified time) to read or to see it had not changed
 	bool _lottie_on_screen(NodeId p_node) const;
 
 	// <canvas>
