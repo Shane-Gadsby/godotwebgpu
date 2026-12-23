@@ -12,10 +12,12 @@ env:
 jobs:
   ios-template:
     # From https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job#choosing-github-hosted-runners
-    # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC; switch back once it does.
-    runs-on: macos-15
+    # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC, and macos-15's arm64 pool refused
+    # this job three times on 2026-12-23, so it runs on GitHub's Intel image (the iOS build is cross-compiled either way).
+    # Switch back to an arm64 image once it has room.
+    runs-on: macos-15-intel
     name: Template (target=template_release + template_debug)
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
