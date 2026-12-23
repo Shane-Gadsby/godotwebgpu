@@ -79,9 +79,10 @@ jobs:
     uses: ./.github/workflows/editor_plugins.yml
 
   # Third stage: every build succeeded on main, so draft a release with all their artifacts.
-  # A job with `needs` on this list only runs if every one of them succeeded (the default
-  # behavior without an explicit always()/success() condition), so no extra guard is needed
-  # beyond the branch restriction already enforced upstream via static-checks.
+  # One exception: when GitHub has no macOS machine to give (an Apple job cancelled before any
+  # of its steps ran, "The job was not acquired by Runner of type hosted"), the release is still
+  # drafted without the Apple files, and its notes say so. An Apple job that ran and failed, or
+  # any other failed build, still stops the draft. The first step below tells the two apart.
 
   draft-release:
     name: 📦 Draft release
@@ -94,10 +95,55 @@ jobs:
       - windows-build
       - web-build
       - editor-plugins
+    if: >-
+      always() &&
+      needs.static-checks.result == 'success' &&
+      needs.android-build.result == 'success' &&
+      needs.linux-build.result == 'success' &&
+      needs.windows-build.result == 'success' &&
+      needs.web-build.result == 'success' &&
+      needs.editor-plugins.result == 'success' &&
+      contains(fromJSON('["success", "cancelled"]'), needs.macos-build.result) &&
+      contains(fromJSON('["success", "cancelled"]'), needs.ios-build.result)
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
+      # A cancelled Apple job is accepted only if it never got a machine: no step of it ran.
+      # Anything else that is not a success (a step failed, a timeout, a manual cancel after
+      # it started) stops the draft, as before.
+      - name: Check the Apple builds
+        id: apple
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="$(gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" \
+            --jq '.jobs[] | select(.name | test("^(🍎 macOS|🍏 iOS) /")) | [.name, .conclusion, ([.steps[]? | select(.conclusion == "success" or .conclusion == "failure")] | length)] | @tsv')"
+          missing=""
+          while IFS=$'\t' read -r name conclusion ran; do
+            [[ -z "$name" ]] && continue
+            if [[ "$conclusion" == "success" ]]; then
+              continue
+            elif [[ "$conclusion" == "cancelled" && "$ran" == "0" ]]; then
+              echo "::warning::$name got no machine from GitHub; the release is drafted without it."
+              short="${name#* }"; short="${short%% (*}"  # "🍎 macOS / Editor (target=editor)" -> "macOS / Editor"
+              missing="${missing:+$missing, }${short}"
+            else
+              echo "::error::$name ended '$conclusion' after $ran steps ran: a real failure, so no release is drafted."
+              exit 1
+            fi
+          done <<< "$jobs"
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
+          if [[ -n "$missing" ]]; then
+            {
+              echo 'note<<NOTE_END'
+              echo "**Not in this release: $missing.** GitHub had no macOS machine free to build them when this release was made (a hardware constraint on GitHub's side, not a build failure). Every other platform is here. The missing files come with the next release, or from a rerun of those jobs."
+              echo
+              echo 'NOTE_END'
+            } >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout
         uses: actions/checkout@v7
         # No submodules needed: this job only reads version_fork.py and runs
@@ -159,7 +205,7 @@ jobs:
           name: Godot WebGPU ${{ steps.version.outputs.version }} @ ${{ github.sha }}
           draft: true
           body: |
-            Editors for Linux, macOS (universal) and Windows, the export templates as one `.tpz`
+            ${{ steps.apple.outputs.note }}Editors for Linux, macOS (universal) and Windows, the export templates as one `.tpz`
             (Editor → Manage Export Templates → Install from File), and the braced GDScript editor plugins.
             `linux-double` is a Linux editor built with `precision=double`, for large worlds; such a project
             also needs export templates built with `precision=double`, which this release does not include.
