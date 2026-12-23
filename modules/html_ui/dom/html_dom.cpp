@@ -87,7 +87,10 @@ String normalize_attribute_name(const String &p_name) {
 	return lower;
 }
 
+static thread_local uint64_t g_name_normalisations = 0; // tests: names read for capital letters on this thread (Dom::get_name_normalisation_count())
+
 static StringName _lower_name(const StringName &p_name) {
+	g_name_normalisations++;
 	const char32_t *s = p_name.get_data();
 	for (; *s; s++) {
 		if (*s >= 'A' && *s <= 'Z') {
@@ -910,6 +913,20 @@ const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const 
 	const StringName name = _lower_name(p_name);
 	for (const Attribute &a : nodes[p_node].attributes) {
 		if (a.name == name) {
+			return &a.value;
+		}
+	}
+	return nullptr;
+}
+
+uint64_t Dom::get_name_normalisation_count() {
+	return g_name_normalisations;
+}
+
+const String *Dom::get_attribute_lowered(NodeId p_node, const StringName &p_name) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), nullptr);
+	for (const Attribute &a : nodes[p_node].attributes) {
+		if (a.name == p_name) {
 			return &a.value;
 		}
 	}

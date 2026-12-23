@@ -587,9 +587,12 @@ String list_style_for_type(const String &p_value, bool p_ordered_markers, bool p
 	return String();
 }
 
+static thread_local uint64_t g_ancestor_steps = 0;
+
 // The nearest ancestor with a tag, or INVALID_NODE.
 NodeId ancestor_with_tag(const Dom &p_dom, NodeId p_node, const StringName &p_tag) {
 	for (NodeId p = p_dom.get(p_node).parent; p != INVALID_NODE; p = p_dom.get(p).parent) {
+		g_ancestor_steps++;
 		if (p_dom.get(p).type == NODE_ELEMENT && p_dom.get(p).tag == p_tag) {
 			return p;
 		}
@@ -598,6 +601,10 @@ NodeId ancestor_with_tag(const Dom &p_dom, NodeId p_node, const StringName &p_ta
 }
 
 } // namespace
+
+uint64_t css_presentational_hint_ancestor_steps() {
+	return g_ancestor_steps;
+}
 
 String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 	const Node &node = p_dom.get(p_node);
@@ -608,7 +615,7 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 	if (tag == HT_NONE) {
 		// SVG presentation attributes on <svg> and what is inside it: fill, stroke and stroke-width are CSS properties here.
 		static const StringName svg_tag("svg");
-		if (node.attributes.is_empty() || (node.tag != svg_tag && ancestor_with_tag(p_dom, p_node, svg_tag) == INVALID_NODE)) {
+		if (node.attributes.is_empty()) {
 			return String();
 		}
 		Out svg;
@@ -633,6 +640,9 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 					svg.css += String(a.name) + ": " + number + (unit.is_empty() ? String("px") : unit) + "; ";
 				}
 			}
+		}
+		if (svg.css.is_empty() || (node.tag != svg_tag && ancestor_with_tag(p_dom, p_node, svg_tag) == INVALID_NODE)) {
+			return String(); // (only an element with an attribute an <svg> reads is looked at for one above it)
 		}
 		return svg.css;
 	}

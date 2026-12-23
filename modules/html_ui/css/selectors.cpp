@@ -42,6 +42,9 @@
 // The nesting selector of CSS Nesting 1 is resolved while parsing: '&' becomes :is(<parent selectors>), so nothing
 // downstream needs to know about nesting.
 
+// An attribute name the matcher writes itself (lower case): made once, and not read for capital letters at every test.
+#define SEL_ATTR(m_name) ([]() -> const AttrName & { static const AttrName name(m_name); return name; }())
+
 namespace HtmlUI {
 
 // Owns the SelectorList a SimpleSelector::argument points to.
@@ -1284,7 +1287,7 @@ static bool _is_form_control(const StringName &p_tag) {
 static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
 static String _input_type(const Dom &p_dom, NodeId p_element) {
-	const String *t = p_dom.get_attribute(p_element, "type");
+	const String *t = p_dom.get_attribute(p_element, SEL_ATTR("type"));
 	return t ? t->to_lower() : String("text");
 }
 
@@ -1297,7 +1300,7 @@ static bool _is_validation_candidate(const Dom &p_dom, NodeId p_element) {
 	if (node.tag != "input" && node.tag != "select" && node.tag != "textarea") {
 		return false;
 	}
-	if ((node.state & STATE_DISABLED) || p_dom.has_attribute(p_element, "disabled")) {
+	if ((node.state & STATE_DISABLED) || p_dom.has_attribute(p_element, SEL_ATTR("disabled"))) {
 		return false;
 	}
 	if (node.tag == "input") {
@@ -1305,10 +1308,10 @@ static bool _is_validation_candidate(const Dom &p_dom, NodeId p_element) {
 		if (t == "hidden" || t == "button" || t == "submit" || t == "reset" || t == "image") {
 			return false;
 		}
-		if (p_dom.has_attribute(p_element, "readonly") && t != "checkbox" && t != "radio") {
+		if (p_dom.has_attribute(p_element, SEL_ATTR("readonly")) && t != "checkbox" && t != "radio") {
 			return false;
 		}
-	} else if (node.tag == "textarea" && p_dom.has_attribute(p_element, "readonly")) {
+	} else if (node.tag == "textarea" && p_dom.has_attribute(p_element, SEL_ATTR("readonly"))) {
 		return false;
 	}
 	return true;
@@ -1341,25 +1344,25 @@ static bool _has_range_limits(const Dom &p_dom, NodeId p_element) {
 	if (t != "number" && t != "range" && t != "date" && t != "time" && t != "datetime-local" && t != "month" && t != "week") {
 		return false;
 	}
-	return p_dom.has_attribute(p_element, "min") || p_dom.has_attribute(p_element, "max");
+	return p_dom.has_attribute(p_element, SEL_ATTR("min")) || p_dom.has_attribute(p_element, SEL_ATTR("max"));
 }
 
 static bool _is_read_write(const Dom &p_dom, NodeId p_element) {
 	const Node &node = p_dom.get(p_element);
 	if (node.tag == "textarea") {
-		return !p_dom.has_attribute(p_element, "readonly") && !p_dom.has_attribute(p_element, "disabled");
+		return !p_dom.has_attribute(p_element, SEL_ATTR("readonly")) && !p_dom.has_attribute(p_element, SEL_ATTR("disabled"));
 	}
 	if (node.tag == "input") {
 		const String t = _input_type(p_dom, p_element);
 		static const char *const writable[] = { "text", "search", "url", "tel", "email", "password", "date", "datetime-local", "month", "week", "time", "number" };
 		for (const char *w : writable) {
 			if (t == w) {
-				return !p_dom.has_attribute(p_element, "readonly") && !p_dom.has_attribute(p_element, "disabled");
+				return !p_dom.has_attribute(p_element, SEL_ATTR("readonly")) && !p_dom.has_attribute(p_element, SEL_ATTR("disabled"));
 			}
 		}
 		return false;
 	}
-	const String *ce = p_dom.get_attribute(p_element, "contenteditable");
+	const String *ce = p_dom.get_attribute(p_element, SEL_ATTR("contenteditable"));
 	return ce && (ce->is_empty() || ce->to_lower() == "true");
 }
 
@@ -1381,7 +1384,8 @@ static int _first_strong(const String &p_text) {
 // a direction of its own or is not content (<bdi>, <script>, <style>, <textarea>, an element with dir=ltr|rtl|auto).
 // -1 when it has none.
 static int _auto_direction(const Dom &p_dom, NodeId p_element) {
-	static const StringName dir_name("dir"), bdi_tag("bdi"), script_tag("script"), style_tag("style"), textarea_tag("textarea"), input_tag("input"), value_name("value");
+	static const AttrName dir_name("dir"), value_name("value");
+	static const StringName bdi_tag("bdi"), script_tag("script"), style_tag("style"), textarea_tag("textarea"), input_tag("input");
 	if (p_dom.get(p_element).tag == input_tag) {
 		const String *value = p_dom.get_attribute(p_element, value_name);
 		return value ? _first_strong(*value) : -1;
@@ -1423,7 +1427,8 @@ static int _auto_direction(const Dom &p_dom, NodeId p_element) {
 }
 
 static bool _resolved_direction_is_rtl(const Dom &p_dom, NodeId p_element) {
-	static const StringName dir_name("dir"), bdi_tag("bdi");
+	static const AttrName dir_name("dir");
+	static const StringName bdi_tag("bdi");
 	for (NodeId n = p_element; n != INVALID_NODE; n = p_dom.get(n).parent) {
 		if (p_dom.get(n).type != NODE_ELEMENT) {
 			continue;
@@ -1716,19 +1721,19 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_SELECTED:
 			return node.state & STATE_SELECTED;
 		case PSEUDO_TODAY:
-			return p_dom.has_attribute(p_element, "data-godot-today");
+			return p_dom.has_attribute(p_element, SEL_ATTR("data-godot-today"));
 		case PSEUDO_OUTSIDE:
-			return p_dom.has_attribute(p_element, "data-godot-outside");
+			return p_dom.has_attribute(p_element, SEL_ATTR("data-godot-outside"));
 		case PSEUDO_REQUIRED:
-			return (node.tag == "input" || node.tag == "select" || node.tag == "textarea") && p_dom.has_attribute(p_element, "required");
+			return (node.tag == "input" || node.tag == "select" || node.tag == "textarea") && p_dom.has_attribute(p_element, SEL_ATTR("required"));
 		case PSEUDO_OPTIONAL:
-			return (node.tag == "input" || node.tag == "select" || node.tag == "textarea") && !p_dom.has_attribute(p_element, "required");
+			return (node.tag == "input" || node.tag == "select" || node.tag == "textarea") && !p_dom.has_attribute(p_element, SEL_ATTR("required"));
 		case PSEUDO_READ_WRITE:
 			return _is_read_write(p_dom, p_element);
 		case PSEUDO_READ_ONLY:
 			return !_is_read_write(p_dom, p_element);
 		case PSEUDO_DEFAULT:
-			return (node.tag == "input" && p_dom.has_attribute(p_element, "checked")) || (node.tag == "option" && p_dom.has_attribute(p_element, "selected"));
+			return (node.tag == "input" && p_dom.has_attribute(p_element, SEL_ATTR("checked"))) || (node.tag == "option" && p_dom.has_attribute(p_element, SEL_ATTR("selected")));
 		case PSEUDO_DRAGGING:
 			return node.state & STATE_DRAGGING;
 		case PSEUDO_DROP_TARGET:
@@ -1740,7 +1745,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_HOLDING:
 			return node.state & STATE_HOLDING;
 		case PSEUDO_INERT: {
-			static const StringName inert("inert");
+			static const AttrName inert("inert");
 			for (NodeId n = p_element; n != INVALID_NODE && p_dom.get(n).type == NODE_ELEMENT; n = p_dom.get(n).parent) {
 				if ((p_dom.get(n).state & STATE_INERT) || p_dom.has_attribute(n, inert)) {
 					return true;
@@ -1758,9 +1763,9 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return ((p_simple.value == "keyboard" || p_simple.value == "mouse") && (state & STATE_DEVICE_KEYBOARD)) || (p_simple.value == "gamepad" && (state & STATE_DEVICE_GAMEPAD)) || (p_simple.value == "touch" && (state & STATE_DEVICE_TOUCH)) || (p_simple.value == "xbox" && (state & STATE_FAMILY_XBOX)) || (p_simple.value == "playstation" && (state & STATE_FAMILY_PLAYSTATION)) || (p_simple.value == "switch" && (state & STATE_FAMILY_SWITCH)) || (p_simple.value == "generic" && (state & STATE_DEVICE_GAMEPAD) && !(state & families));
 		}
 		case PSEUDO_DISABLED:
-			return (node.state & STATE_DISABLED) || (_is_form_control(node.tag) && p_dom.has_attribute(p_element, "disabled"));
+			return (node.state & STATE_DISABLED) || (_is_form_control(node.tag) && p_dom.has_attribute(p_element, SEL_ATTR("disabled")));
 		case PSEUDO_ENABLED:
-			return _is_form_control(node.tag) && !(node.state & STATE_DISABLED) && !p_dom.has_attribute(p_element, "disabled");
+			return _is_form_control(node.tag) && !(node.state & STATE_DISABLED) && !p_dom.has_attribute(p_element, SEL_ATTR("disabled"));
 		case PSEUDO_NOT:
 			return !p_simple.argument || !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
 		case PSEUDO_IS:
@@ -1783,21 +1788,21 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return found;
 		}
 		case PSEUDO_LINK:
-			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href");
+			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, SEL_ATTR("href"));
 		case PSEUDO_VISITED:
 			return false;
 		case PSEUDO_PLACEHOLDER_SHOWN: {
 			if (node.tag != "input" && node.tag != "textarea") {
 				return false;
 			}
-			const String *placeholder = p_dom.get_attribute(p_element, "placeholder");
+			const String *placeholder = p_dom.get_attribute(p_element, SEL_ATTR("placeholder"));
 			if (!placeholder || placeholder->is_empty()) {
 				return false;
 			}
 			if (node.tag == "textarea") {
 				return p_dom.get_text_content(p_element).is_empty();
 			}
-			const String *value = p_dom.get_attribute(p_element, "value");
+			const String *value = p_dom.get_attribute(p_element, SEL_ATTR("value"));
 			return !value || value->is_empty();
 		}
 		case PSEUDO_LANG: {
@@ -1805,7 +1810,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 				if (p_dom.get(n).type != NODE_ELEMENT) {
 					continue;
 				}
-				const String *lang = p_dom.get_attribute(n, "lang");
+				const String *lang = p_dom.get_attribute(n, SEL_ATTR("lang"));
 				if (!lang) {
 					continue;
 				}
@@ -1864,7 +1869,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 }
 
 static bool _match_attribute(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element) {
-	const String *actual = p_dom.get_attribute(p_element, p_simple.name);
+	const String *actual = p_dom.get_attribute_lowered(p_element, p_simple.name); // (the parser lowered the name)
 	if (!actual) {
 		return false;
 	}
@@ -1965,7 +1970,7 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 				other = true;
 			}
 		}
-		if (state && !other && !((node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href"))) {
+		if (state && !other && !((node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, SEL_ATTR("href")))) {
 			return false;
 		}
 	}
@@ -2170,31 +2175,52 @@ bool css_parse_selector_list(const String &p_text, SelectorList &r_list) {
 
 // A script that asks for the same few selectors every frame (query_selector(".line") in a _process()) parses each of them once.
 static Mutex g_selector_cache_mutex;
-static HashMap<String, SelectorList> g_selector_cache;
+static HashMap<String, SelectorList> g_selector_caches[2]; // two generations: what was asked for lately, and what was asked for before that
+static int g_selector_cache_current = 0;
+
+static thread_local uint64_t g_selector_cache_parses = 0;
+
+uint64_t css_selector_cache_parse_count() {
+	return g_selector_cache_parses;
+}
 
 bool css_parse_selector_list_cached(const String &p_text, SelectorList &r_list) {
 	{
 		MutexLock lock(g_selector_cache_mutex);
-		HashMap<String, SelectorList>::Iterator it = g_selector_cache.find(p_text);
+		HashMap<String, SelectorList> &current = g_selector_caches[g_selector_cache_current];
+		HashMap<String, SelectorList>::Iterator it = current.find(p_text);
 		if (it) {
 			r_list = it->value;
 			return true;
 		}
+		it = g_selector_caches[1 - g_selector_cache_current].find(p_text);
+		if (it) {
+			r_list = it->value;
+			if (current.size() < 256) {
+				current.insert(p_text, r_list); // asked for again: it stays
+			}
+			return true;
+		}
 	}
+	g_selector_cache_parses++;
 	if (!css_parse_selector_list(p_text, r_list)) {
 		return false;
 	}
 	MutexLock lock(g_selector_cache_mutex);
-	if (g_selector_cache.size() >= 256) {
-		g_selector_cache.clear(); // (selectors built from data: the cache must not grow without end)
+	if (g_selector_caches[g_selector_cache_current].size() >= 256) {
+		// (selectors built from data: the cache must not grow without end) The oldest 256 go, not the lot: a script that cycles through
+		// a few hundred selectors does not parse each of them every time round.
+		g_selector_cache_current = 1 - g_selector_cache_current;
+		g_selector_caches[g_selector_cache_current].clear();
 	}
-	g_selector_cache.insert(p_text, r_list);
+	g_selector_caches[g_selector_cache_current].insert(p_text, r_list);
 	return true;
 }
 
 void css_selector_cache_clear() {
 	MutexLock lock(g_selector_cache_mutex);
-	g_selector_cache.clear();
+	g_selector_caches[0].clear();
+	g_selector_caches[1].clear();
 }
 
 bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope) {

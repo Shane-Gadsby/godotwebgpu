@@ -503,6 +503,8 @@ public:
 	const String *get_attribute(NodeId p_node, const StringName &p_name) const; // nullptr when absent.
 	bool has_attribute(NodeId p_node, const StringName &p_name) const;
 	const String *get_attribute(NodeId p_node, const AttrName &p_name) const;
+	const String *get_attribute_lowered(NodeId p_node, const StringName &p_name) const; // the name is lower case already (a selector's): it is not read for capitals
+	static uint64_t get_name_normalisation_count(); // tests: attribute names read for capital letters on this thread since it began
 	bool has_attribute(NodeId p_node, const AttrName &p_name) const { return get_attribute(p_node, p_name) != nullptr; }
 	void set_attribute(NodeId p_node, const StringName &p_name, const String &p_value);
 	void remove_attribute(NodeId p_node, const StringName &p_name);
