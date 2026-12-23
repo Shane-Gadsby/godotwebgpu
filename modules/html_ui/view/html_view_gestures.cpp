@@ -50,8 +50,8 @@ DomRef make_ref(const Dom &p_dom, NodeId p_node) {
 } // namespace
 
 Ref<HtmlEvent> Pointers::_fire_gesture(HtmlView &p_view, const char *p_type, NodeId p_target, const Vector2 &p_pos, int p_touch_count, bool p_cancelable) {
-	if (p_target == INVALID_NODE || !p_view.dom.is_alive(p_target)) {
-		return Ref<HtmlEvent>();
+	if (p_target == INVALID_NODE || !p_view.dom.is_alive(p_target) || !p_view._event_wanted(StringName(p_type))) {
+		return Ref<HtmlEvent>(); // gone, or nothing listens (a caller reads a null event as not prevented; task 721)
 	}
 	Ref<HtmlEvent> ev = p_view._new_event(p_type, p_target, true, p_cancelable);
 	ev->position = p_pos;
@@ -192,28 +192,32 @@ void Pointers::_update_pinch(HtmlView &p_view) {
 	if (pinch_moving && pinch_scale != pinch_reported) {
 		const float step = pinch_scale / pinch_reported;
 		pinch_reported = pinch_scale;
-		Ref<HtmlEvent> ev = p_view._new_event("-godot-pinch", target, true, true);
-		ev->position = pinch_center;
-		ev->touch_count = 2;
-		ev->pointer_type = "touch";
-		ev->scale = pinch_scale;
-		ev->scale_delta = step;
-		ev->rotation = rotate_total;
-		ev->rotation_delta = 0.0f;
-		p_view.dispatch_event(ev, target);
+		if (p_view._event_wanted(SNAME("-godot-pinch"))) {
+			Ref<HtmlEvent> ev = p_view._new_event("-godot-pinch", target, true, true);
+			ev->position = pinch_center;
+			ev->touch_count = 2;
+			ev->pointer_type = "touch";
+			ev->scale = pinch_scale;
+			ev->scale_delta = step;
+			ev->rotation = rotate_total;
+			ev->rotation_delta = 0.0f;
+			p_view.dispatch_event(ev, target);
+		}
 	}
 	if (rotate_moving && rotate_total != rotate_reported) {
 		const float step = rotate_total - rotate_reported;
 		rotate_reported = rotate_total;
-		Ref<HtmlEvent> ev = p_view._new_event("-godot-rotate", target, true, true);
-		ev->position = pinch_center;
-		ev->touch_count = 2;
-		ev->pointer_type = "touch";
-		ev->scale = pinch_scale;
-		ev->scale_delta = 1.0f;
-		ev->rotation = rotate_total;
-		ev->rotation_delta = step;
-		p_view.dispatch_event(ev, target);
+		if (p_view._event_wanted(SNAME("-godot-rotate"))) {
+			Ref<HtmlEvent> ev = p_view._new_event("-godot-rotate", target, true, true);
+			ev->position = pinch_center;
+			ev->touch_count = 2;
+			ev->pointer_type = "touch";
+			ev->scale = pinch_scale;
+			ev->scale_delta = 1.0f;
+			ev->rotation = rotate_total;
+			ev->rotation_delta = step;
+			p_view.dispatch_event(ev, target);
+		}
 	}
 }
 
@@ -279,14 +283,16 @@ bool Pointers::gesture_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 		if (magnify_moving && magnify_scale != magnify_reported) {
 			const float step = magnify_scale / magnify_reported;
 			magnify_reported = magnify_scale;
-			Ref<HtmlEvent> ev = p_view._new_event("-godot-pinch", gesture_target.id, true, true);
-			ev->position = pos;
-			ev->touch_count = 0;
-			ev->pointer_type = "mouse";
-			ev->scale = magnify_scale;
-			ev->scale_delta = step;
-			ev->input_event = p_event;
-			p_view.dispatch_event(ev, gesture_target.id);
+			if (p_view._event_wanted(SNAME("-godot-pinch"))) {
+				Ref<HtmlEvent> ev = p_view._new_event("-godot-pinch", gesture_target.id, true, true);
+				ev->position = pos;
+				ev->touch_count = 0;
+				ev->pointer_type = "mouse";
+				ev->scale = magnify_scale;
+				ev->scale_delta = step;
+				ev->input_event = p_event;
+				p_view.dispatch_event(ev, gesture_target.id);
+			}
 		}
 		return true;
 	}
@@ -297,14 +303,16 @@ bool Pointers::gesture_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 		if (node == INVALID_NODE) {
 			return false;
 		}
-		Ref<HtmlEvent> ev = p_view._new_event("-godot-pan", node, true, true);
-		ev->position = pos;
-		ev->delta = pg->get_delta();
-		ev->pointer_type = "mouse";
-		ev->input_event = p_event;
-		p_view.dispatch_event(ev, node);
-		if (ev->default_prevented) {
-			return true;
+		if (p_view._event_wanted(SNAME("-godot-pan"))) {
+			Ref<HtmlEvent> ev = p_view._new_event("-godot-pan", node, true, true);
+			ev->position = pos;
+			ev->delta = pg->get_delta();
+			ev->pointer_type = "mouse";
+			ev->input_event = p_event;
+			p_view.dispatch_event(ev, node);
+			if (ev->default_prevented) {
+				return true;
+			}
 		}
 		// The default action scrolls what is under the pointer, as a wheel does.
 		const Vector2 step = pg->get_delta() * 40.0f;

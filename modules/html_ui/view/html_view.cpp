@@ -1267,7 +1267,7 @@ void HtmlView::_frame(double p_delta) {
 		_deliver_animation_event(ev); // finish, cancel and remove belong to the Animation object, not to the document
 	}
 	for (const StyleEvent &ev : style_engine.take_events()) {
-		if (dom.is_alive(ev.node)) {
+		if (dom.is_alive(ev.node) && _event_wanted(ev.type)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
 			e->delta = Vector2((float)ev.elapsed_time, 0);
 			e->key = String(ev.name);
