@@ -211,6 +211,53 @@ struct AnimClock {
 	}
 };
 
+// A computed style that running transitions keep for what they run between. A style change that starts several transitions on an element
+// (`transition: all`) gives them the same two styles, so they share one copy of each (a style is about 4.5 KB, and every property of a
+// card that moves had two of its own).
+class TransitionStyle {
+	struct Block {
+		ComputedStyle style;
+		SafeNumeric<uint32_t> refs;
+	};
+	Block *block = nullptr;
+
+	void release() {
+		if (block && block->refs.decrement() == 0) {
+			memdelete(block);
+		}
+		block = nullptr;
+	}
+
+public:
+	TransitionStyle() {}
+	explicit TransitionStyle(const ComputedStyle &p_style) {
+		block = memnew(Block);
+		block->style = p_style;
+		block->refs.set(1);
+	}
+	TransitionStyle(const TransitionStyle &p_other) :
+			block(p_other.block) {
+		if (block) {
+			block->refs.increment();
+		}
+	}
+	TransitionStyle &operator=(const TransitionStyle &p_other) {
+		if (this != &p_other) {
+			if (p_other.block) {
+				p_other.block->refs.increment();
+			}
+			release();
+			block = p_other.block;
+		}
+		return *this;
+	}
+	~TransitionStyle() { release(); }
+	bool is_valid() const { return block != nullptr; }
+	const ComputedStyle &operator*() const { return block->style; }
+	const ComputedStyle *operator->() const { return &block->style; }
+	const void *identity() const { return block; }
+};
+
 // Running transitions and animations of one element (style_animation.cpp).
 struct RunningTransition {
 	uint32_t uid = 0; // The handle script holds (StyleEngine::get_animations()).
@@ -221,8 +268,8 @@ struct RunningTransition {
 	CssTokenList custom_to;
 	bool custom_has_from = false;
 	bool custom_has_to = false;
-	ComputedStyle from;
-	ComputedStyle to;
+	TransitionStyle from; // the styles the property runs between: not for a custom property (custom_from and custom_to)
+	TransitionStyle to;
 	float duration = 0.0f;
 	float delay = 0.0f;
 	EasingFunction easing;
