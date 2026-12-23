@@ -120,6 +120,13 @@ void ComponentRegistry::unregister(const String &p_tag) {
 	entries().erase(StringName(p_tag.to_lower()));
 }
 
+void ComponentRegistry::clear() {
+	// Lets go of every definition, and so of the Ref<Script> a registration with a script held. Without it the static map
+	// frees them at process exit, after the script languages are gone: a C# script then locks a mutex of a deleted language.
+	entries().clear();
+	scanned = false;
+}
+
 void ComponentRegistry::_scan_folder(const String &p_folder, int p_depth) {
 	Ref<DirAccess> dir = DirAccess::open(p_folder);
 	if (dir.is_null()) {

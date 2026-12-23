@@ -890,8 +890,8 @@ editor, `modules/html_ui/tests/gdextension/run.sh` with godot-cpp built from thi
 - **Names are the C# ones.** Write `{{ Gold }}`, `bind:for="item in Items"`, `on:click="Buy"`, `on:click="Select(item.id)"` and `NotifyChanged("Gold")`: properties need no `[Export]`.
   Only a handler name is also tried in PascalCase (`on:click="buy"` finds `Buy`); `{{ gold }}` and `notify_changed("gold")` do not find `Gold`.
 - **Does not work in C#:** a plain C# object or a `List<T>` as the model or in one: they cannot be a `Variant`, so `Variant.From` throws. Use a `GodotObject`
-  (or a `Godot.Collections.Dictionary`) and `Godot.Collections.Array`. A named receiver (`on:click="gm.load_scene()"`) needs the C# name of the method. A component script
-  stays registered after the view is gone: call `HtmlView.UnregisterComponent(tag)` before a test run quits, or the exit can crash (it did in the C# test).
+  (or a `Godot.Collections.Dictionary`) and `Godot.Collections.Array`. A named receiver (`on:click="gm.load_scene()"`) needs the C# name of the method. A component
+  script may stay registered when the game quits (the registry lets go of it when the module shuts down); `HtmlView.UnregisterComponent(tag)` is only for taking a tag away while running.
 - **GDExtension (C++, godot-cpp):** `memnew(HtmlView)`, `load_html_string`, `set_model(Ref<YourModel>)` and `notify_changed` work; a model's methods and properties are bound with
   `ClassDB::bind_method` and `ADD_PROPERTY` and used by their bound (snake_case) names; a handler may take `HtmlEvent`. A component's script must be a `Script` resource
   (GDScript or C#): a native extension class cannot be one, so put its logic in the model. Generate the bindings from your own build's `--dump-extension-api`,

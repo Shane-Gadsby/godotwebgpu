@@ -90,6 +90,8 @@ public:
 	static void register_path(const String &p_tag, const String &p_html_path, const String &p_script_path);
 	static void register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script);
 	static void unregister(const String &p_tag);
+	// Drops every registration (module shutdown), so no Ref<Script> outlives the script languages.
+	static void clear();
 	// Registers every `<name>.html` under the project setting `html_ui/components/folder` whose name has a hyphen and which
 	// was not registered by hand. Runs once, on first use; rescan() runs it again.
 	static void ensure_scanned();
