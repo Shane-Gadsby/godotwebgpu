@@ -673,7 +673,10 @@ TEST_CASE("[SceneTree][HtmlUI][Pool][Refusals] a view in the middle of an update
 		runner->set_model(m2);
 		runner->set_size(Size2(100, 100));
 		tree_root()->add_child(runner);
+		// This binding has a side effect, which the debug build's detector of unnotified changes (task 654) would run again after the update.
+		ProjectSettings::get_singleton()->set_setting("html_ui/debug/warn_unnotified_changes", false);
 		runner->process_frame_for_test(0.0);
+		ProjectSettings::get_singleton()->set_setting("html_ui/debug/warn_unnotified_changes", true);
 		CHECK_FALSE_MESSAGE(probe_ptr->taken, "a view asked to be taken inside its own update was");
 		CHECK_MESSAGE(runner->get_pool_refusal().is_empty(), "idle again after the update: ", runner->get_pool_refusal());
 		discard(runner);

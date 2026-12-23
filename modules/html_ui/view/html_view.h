@@ -1198,6 +1198,7 @@ public:
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
+	void bound_property_changed(const Variant &p_name, uint64_t p_object); // Its `property_changed(name)` signal (task 654).
 	// Clears focus, hover and the active chain when they sit in the subtree that is about to be detached (not destroyed).
 	void drop_interaction(HtmlUI::NodeId p_root);
 
