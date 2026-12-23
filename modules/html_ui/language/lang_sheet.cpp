@@ -496,12 +496,12 @@ void SheetPass::mark_rule(const CssRule &p_rule) {
 				const CssToken &t = T[prelude_tb];
 				kind.write[prelude_tb] = TOKEN_CSS_AT_NAME;
 				if (t.type == CSS_TOKEN_STRING) {
-					symbol(SYMBOL_KEYFRAMES, ROLE_DECLARATION, SITE_CSS_AT_RULE, p_rule.name, t.span.begin + 1, MAX(t.span.begin + 1, t.span.end - 1), ctx, "@keyframes");
+					symbol(SYMBOL_KEYFRAMES, ROLE_DECLARATION, SITE_CSS_AT_RULE, p_rule.at().name, t.span.begin + 1, MAX(t.span.begin + 1, t.span.end - 1), ctx, "@keyframes");
 				} else {
-					symbol(SYMBOL_KEYFRAMES, ROLE_DECLARATION, SITE_CSS_AT_RULE, p_rule.name, t.span.begin, t.span.end, ctx, "@keyframes");
+					symbol(SYMBOL_KEYFRAMES, ROLE_DECLARATION, SITE_CSS_AT_RULE, p_rule.at().name, t.span.begin, t.span.end, ctx, "@keyframes");
 				}
 			}
-			for (const CssKeyframe &k : p_rule.keyframes) {
+			for (const CssKeyframe &k : p_rule.at().keyframes) {
 				// The selector part: up to the '{'.
 				for (int i = lower_bound(k.span.begin); i < n && T[i].type != CSS_TOKEN_OPEN_CURLY; i++) {
 					if (T[i].type == CSS_TOKEN_IDENT || T[i].type == CSS_TOKEN_PERCENTAGE) {
@@ -520,7 +520,7 @@ void SheetPass::mark_rule(const CssRule &p_rule) {
 			if (prelude_tb < prelude_te) {
 				const CssToken &t = T[prelude_tb];
 				kind.write[prelude_tb] = TOKEN_CSS_AT_NAME;
-				symbol(SYMBOL_CUSTOM_PROPERTY, ROLE_DECLARATION, SITE_CSS_AT_RULE, p_rule.name, t.span.begin, t.span.end, ctx, "@property");
+				symbol(SYMBOL_CUSTOM_PROPERTY, ROLE_DECLARATION, SITE_CSS_AT_RULE, p_rule.at().name, t.span.begin, t.span.end, ctx, "@property");
 			}
 		} break;
 		case CSS_RULE_COUNTER_STYLE:
@@ -537,7 +537,7 @@ void SheetPass::mark_rule(const CssRule &p_rule) {
 			}
 		} break;
 		case CSS_RULE_CONTAINER: {
-			if (!p_rule.name.is_empty() && prelude_tb < prelude_te) {
+			if (!p_rule.at().name.is_empty() && prelude_tb < prelude_te) {
 				kind.write[prelude_tb] = TOKEN_CSS_AT_NAME;
 			}
 			mark_condition(prelude_tb, prelude_te);
@@ -781,7 +781,7 @@ void SheetPass::outline_rule(int p_rule, int p_parent) {
 			break;
 		case CSS_RULE_KEYFRAMES:
 			kind_of = OUTLINE_KEYFRAMES;
-			name = "@keyframes " + r.name;
+			name = "@keyframes " + r.at().name;
 			break;
 		case CSS_RULE_FONT_FACE:
 			kind_of = OUTLINE_FONT_FACE;
@@ -794,11 +794,11 @@ void SheetPass::outline_rule(int p_rule, int p_parent) {
 			break;
 		case CSS_RULE_PROPERTY:
 			kind_of = OUTLINE_PROPERTY;
-			name = "@property " + r.name;
+			name = "@property " + r.at().name;
 			break;
 		default:
 			kind_of = OUTLINE_AT_RULE;
-			name = "@" + String(r.at_name);
+			name = "@" + String(r.at().at_name);
 			if (r.prelude_span.is_valid() && r.prelude_span.end > r.prelude_span.begin) {
 				name += " " + slice(r.prelude_span.begin, r.prelude_span.end).strip_edges();
 			}
@@ -806,7 +806,7 @@ void SheetPass::outline_rule(int p_rule, int p_parent) {
 	}
 	name = name.replace("\n", " ").replace("\t", " ").replace("\r", " ");
 	if (!selection.is_valid()) {
-		selection = g(r.span.begin, MIN(r.span.begin + 1 + String(r.at_name).length(), r.span.end));
+		selection = g(r.span.begin, MIN(r.span.begin + 1 + String(r.at().at_name).length(), r.span.end));
 	}
 	int self = p_parent;
 	if (!synthetic) {
@@ -818,7 +818,7 @@ void SheetPass::outline_rule(int p_rule, int p_parent) {
 			b.add_outline(OUTLINE_CUSTOM_PROPERTY, dn, slice(d.value_span.begin, d.value_span.end).strip_edges(), g(d.span), g(d.span.begin, d.span.begin + dn.length()), self);
 		}
 	}
-	for (int c : r.child_rules) {
+	for (int c : r.at().child_rules) {
 		outline_rule(c, self);
 	}
 	for (int c : r.nested_rules) {

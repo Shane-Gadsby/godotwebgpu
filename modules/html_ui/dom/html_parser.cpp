@@ -374,22 +374,27 @@ struct Converter {
 				attribute.name = *known;
 			}
 			attribute.value = to_string(value, value_length);
+			SourceSpan attribute_span;
+			SourceSpan attribute_value_span;
 			if (in_buffer(a->node.src_begin) && in_buffer(a->node.src_end)) {
 				const size_t name_begin = offset_of(a->node.src_begin);
 				size_t attr_end = offset_of(a->node.src_end);
 				if (in_buffer(a->node.src_aux_begin) && in_buffer(a->node.src_aux_end)) {
 					const size_t value_begin = offset_of(a->node.src_aux_begin);
 					const size_t value_end = offset_of(a->node.src_aux_end);
-					attribute.value_span = span_of(value_begin, value_end);
+					attribute_value_span = span_of(value_begin, value_end);
 					attr_end = value_end;
 					// The closing quote is part of `name="value"` but not of the value.
 					if (value_begin > 0 && (base[value_begin - 1] == '"' || base[value_begin - 1] == '\'') && value_end < length && base[value_end] == base[value_begin - 1]) {
 						attr_end = value_end + 1;
 					}
 				}
-				attribute.span = span_of(name_begin, attr_end);
+				attribute_span = span_of(name_begin, attr_end);
 			}
 			dom.get_mut(id).attributes.push_back(std::move(attribute));
+			if (attribute_span.is_valid() || attribute_value_span.is_valid()) {
+				dom.set_attribute_spans(id, dom.get(id).attributes.size() - 1, attribute_span, attribute_value_span);
+			}
 		}
 		dom.refresh_attribute_caches(id);
 
@@ -409,8 +414,7 @@ struct Converter {
 			r_end_tag_end = _scan_tag_end(base, length, offset_of(p_node->src_aux_end));
 		}
 
-		Node &n = dom.get_mut(id);
-		n.start_tag_span = r_start_tag;
+		dom.set_start_tag_span(id, r_start_tag);
 		return id;
 	}
 
@@ -420,7 +424,7 @@ struct Converter {
 		r_end = -1;
 		if (in_buffer(p_node->src_begin) && in_buffer(p_node->src_end)) {
 			const SourceSpan s = span_of(offset_of(p_node->src_begin), offset_of(p_node->src_end));
-			dom.get_mut(id).span = s;
+			dom.set_span(id, s);
 			r_end = s.end;
 		}
 		return id;
@@ -443,7 +447,7 @@ struct Converter {
 			}
 			const size_t end = _scan_comment_end(base, length, start);
 			const SourceSpan s = span_of(start, end);
-			dom.get_mut(id).span = s;
+			dom.set_span(id, s);
 			r_end = s.end;
 		}
 		return id;
@@ -461,7 +465,7 @@ struct Converter {
 			}
 			span.begin = p_frame.start_tag.begin;
 			span.end = end;
-			dom.get_mut(p_frame.dom_node).span = span;
+			dom.set_span(p_frame.dom_node, span);
 		}
 		r_extent = end;
 	}
@@ -682,6 +686,7 @@ Error html_parse_document(const String &p_source, Dom &r_dom, Vector<String> *r_
 			_collect_errors(parser, converter, p_source, *r_errors);
 		}
 		_report_skipped(converter, r_errors);
+		r_dom.trim_source();
 	}
 
 	lxb_html_document_destroy(document);

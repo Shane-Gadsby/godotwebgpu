@@ -298,7 +298,7 @@ static void _read_animation_keyframes(const StyleEngine &p_engine, AnimationSnap
 	if (!rule) {
 		return;
 	}
-	for (const CssKeyframe &frame : rule->keyframes) {
+	for (const CssKeyframe &frame : rule->at().keyframes) {
 		for (float offset : frame.offsets) {
 			AnimationKeyframeSpec k;
 			k.offset = k.computed_offset = offset;

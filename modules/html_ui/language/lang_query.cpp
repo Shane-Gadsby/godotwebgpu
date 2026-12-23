@@ -444,7 +444,7 @@ void LangDocument::_query_sheet(int p_offset, const LangSheet &p_sheet, LangPosi
 			v.index = i;
 			v.type = r.type;
 			v.at_rule = r.type != CSS_RULE_STYLE;
-			v.at_name = String(r.at_name);
+			v.at_name = String(r.at().at_name);
 			v.span = r.span;
 			v.prelude_span = r.prelude_span;
 			v.block_span = r.block_span;
@@ -532,7 +532,7 @@ void LangDocument::_query_sheet(int p_offset, const LangSheet &p_sheet, LangPosi
 	// Inside the block.
 	if (rv.type == CSS_RULE_KEYFRAMES && !rv.dropped) {
 		const CssKeyframe *inside = nullptr;
-		for (const CssKeyframe &k : rv.rule->keyframes) {
+		for (const CssKeyframe &k : rv.rule->at().keyframes) {
 			if (k.span.begin <= local && local <= k.span.end) {
 				inside = &k;
 			}

@@ -130,6 +130,7 @@ void Dom::clear() {
 	dirty_nodes.clear();
 	moved_nodes.clear();
 	display_cache.clear();
+	_source_clear();
 	_set_dirty(0, DIRTY_ALL_OWN, true);
 	id_index.clear();
 	id_index_dirty = true;
@@ -687,7 +688,7 @@ NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
 		if (type == NODE_TEXT) {
 			const String text = nodes[source].text; // (before the arena can grow)
 			copy = create_text(text);
-			nodes[copy].span = nodes[source].span;
+			set_span(copy, get_span(source));
 		} else if (type == NODE_ELEMENT) {
 			const StringName tag = nodes[source].tag;
 			copy = create_element(tag);
@@ -697,11 +698,11 @@ NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
 			to.id = from.id;
 			to.classes = from.classes;
 			for (Attribute &a : to.attributes) {
-				a.span = SourceSpan(); // (set_attribute() leaves it unset: it is the text of the template's own start tag)
 				if (a.name == src_name) {
 					_note_src(copy, a.value);
 				}
 			}
+			copy_attribute_value_spans(source, copy); // (not the whole attribute's: set_attribute() leaves it unset, it is the text of the template's own start tag)
 			r_pairs.push_back(source);
 			r_pairs.push_back(copy);
 		} else {
@@ -956,6 +957,9 @@ void Dom::destroy_subtree(NodeId p_node) {
 		}
 		const uint32_t generation = nodes[n].generation + 1;
 		const bool listed = nodes[n].in_dirty_list;
+		if (n < source_slot.size() && source_slot[n] != 0) {
+			_source_erase(n, nodes[n].type);
+		}
 		nodes[n] = Node();
 		if (!display_cache.is_empty()) {
 			display_cache.erase(n);
@@ -965,6 +969,258 @@ void Dom::destroy_subtree(NodeId p_node) {
 		free_list.push_back(n);
 	}
 	_bump_unlogged(false); // (remove_child() took the subtree's ids out of the index, and said whether a control went with it)
+}
+
+// ---- Where nodes came from in the parsed text (task 769) ----
+
+// The place in source_pool of a node's record, or UINT32_MAX when it has none and p_make is false. A made record has p_attributes entries
+// for attributes when the node is an element (all of them invalid).
+uint32_t Dom::_source_record(NodeId p_node, bool p_make, int32_t p_attributes) {
+	if (p_node < source_slot.size() && source_slot[p_node] != 0) {
+		return source_slot[p_node] - 1;
+	}
+	if (!p_make) {
+		return UINT32_MAX;
+	}
+	if (p_node >= source_slot.size()) {
+		source_slot.resize_initialized(p_node + 1);
+	}
+	const bool element = nodes[p_node].type == NODE_ELEMENT;
+	if (source_garbage > 4096 && source_garbage * 2 > source_pool.size()) {
+		_source_compact();
+	}
+	const uint32_t at = source_pool.size();
+	const uint32_t size = _source_size(element, element ? p_attributes : 0);
+	source_pool.resize(at + size);
+	for (uint32_t i = 0; i < size; i++) {
+		source_pool[at + i] = -1;
+	}
+	if (element) {
+		source_pool[at + 3] = p_attributes;
+	}
+	source_slot[p_node] = at + 1;
+	return at;
+}
+
+void Dom::_source_erase(NodeId p_node, NodeType p_type) {
+	if (p_node >= source_slot.size() || source_slot[p_node] == 0) {
+		return;
+	}
+	const uint32_t at = source_slot[p_node] - 1;
+	source_slot[p_node] = 0;
+	source_garbage += _source_size(p_type == NODE_ELEMENT, p_type == NODE_ELEMENT ? source_pool[at + 3] : 0);
+	if (p_node + 1 == source_slot.size()) {
+		// The last slot: the table need not reach it.
+		uint32_t keep = source_slot.size() - 1;
+		while (keep > 0 && source_slot[keep - 1] == 0) {
+			keep--;
+		}
+		source_slot.resize(keep);
+	}
+	if (source_slot.is_empty()) {
+		source_pool.clear();
+		source_garbage = 0;
+	}
+}
+
+// Writes the records again one after another, in the order of the nodes, leaving out the holes.
+void Dom::_source_compact() {
+	LocalVector<int32_t> pool;
+	pool.reserve(source_pool.size() - MIN(source_garbage, (uint32_t)source_pool.size()));
+	for (uint32_t id = 0; id < source_slot.size(); id++) {
+		if (source_slot[id] == 0) {
+			continue;
+		}
+		const uint32_t at = source_slot[id] - 1;
+		const bool element = id < nodes.size() && nodes[id].type == NODE_ELEMENT;
+		const uint32_t size = _source_size(element, element ? source_pool[at + 3] : 0);
+		source_slot[id] = pool.size() + 1;
+		for (uint32_t i = 0; i < size; i++) {
+			pool.push_back(source_pool[at + i]);
+		}
+	}
+	source_pool = std::move(pool);
+	source_garbage = 0;
+	LocalVector<uint32_t> slots; // exactly as big as it needs to be: the vector's own growth leaves up to half of it empty
+	slots.reserve(source_slot.size());
+	for (uint32_t i = 0; i < source_slot.size(); i++) {
+		slots.push_back(source_slot[i]);
+	}
+	source_slot = std::move(slots);
+}
+
+// The record of an element: begin, end, the end of the start tag (which begins where the element does), the number of attributes, and 4 for
+// each. A node that is not an element has the first two.
+SourceSpan Dom::get_span(NodeId p_node) const {
+	SourceSpan span;
+	if (p_node < source_slot.size() && source_slot[p_node] != 0) {
+		const int32_t begin = source_pool[source_slot[p_node] - 1];
+		const int32_t end = source_pool[source_slot[p_node]];
+		if (begin >= 0 && end >= 0) {
+			span.begin = begin;
+			span.end = end;
+		}
+	}
+	return span;
+}
+
+SourceSpan Dom::get_start_tag_span(NodeId p_node) const {
+	SourceSpan span;
+	if (p_node < source_slot.size() && source_slot[p_node] != 0 && p_node < nodes.size() && nodes[p_node].type == NODE_ELEMENT) {
+		const int32_t begin = source_pool[source_slot[p_node] - 1];
+		const int32_t end = source_pool[source_slot[p_node] + 1];
+		if (begin >= 0 && end >= 0) {
+			span.begin = begin;
+			span.end = end;
+		}
+	}
+	return span;
+}
+
+SourceSpan Dom::get_attribute_span(NodeId p_node, uint32_t p_index) const {
+	SourceSpan span;
+	if (p_node < source_slot.size() && source_slot[p_node] != 0 && p_node < nodes.size() && nodes[p_node].type == NODE_ELEMENT) {
+		const uint32_t at = source_slot[p_node] - 1;
+		if (p_index < (uint32_t)source_pool[at + 3]) {
+			span.begin = source_pool[at + 4 + 4 * p_index];
+			span.end = source_pool[at + 5 + 4 * p_index];
+		}
+	}
+	return span;
+}
+
+SourceSpan Dom::get_attribute_value_span(NodeId p_node, uint32_t p_index) const {
+	SourceSpan span;
+	if (p_node < source_slot.size() && source_slot[p_node] != 0 && p_node < nodes.size() && nodes[p_node].type == NODE_ELEMENT) {
+		const uint32_t at = source_slot[p_node] - 1;
+		if (p_index < (uint32_t)source_pool[at + 3]) {
+			span.begin = source_pool[at + 6 + 4 * p_index];
+			span.end = source_pool[at + 7 + 4 * p_index];
+		}
+	}
+	return span;
+}
+
+// Drops the spans of attribute p_index (it was removed): the ones after it move up.
+void Dom::_source_remove_attribute(NodeId p_node, uint32_t p_index) {
+	const uint32_t at = _source_record(p_node, false, 0);
+	if (at == UINT32_MAX || nodes[p_node].type != NODE_ELEMENT || p_index >= (uint32_t)source_pool[at + 3]) {
+		return;
+	}
+	const uint32_t count = source_pool[at + 3];
+	for (uint32_t i = p_index + 1; i < count; i++) {
+		for (uint32_t k = 0; k < 4; k++) {
+			source_pool[at + 4 + 4 * (i - 1) + k] = source_pool[at + 4 + 4 * i + k];
+		}
+	}
+	source_pool[at + 3] = count - 1;
+	source_garbage += 4;
+}
+
+void Dom::set_span(NodeId p_node, SourceSpan p_span) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	const bool element = nodes[p_node].type == NODE_ELEMENT;
+	const uint32_t at = _source_record(p_node, p_span.is_valid(), 0);
+	if (at == UINT32_MAX) {
+		return;
+	}
+	if (!p_span.is_valid()) {
+		source_pool[at + 1] = -1;
+		if (!element || source_pool[at + 2] < 0) {
+			source_pool[at] = -1; // (an element's start tag begins where it does: the begin stays while there is a start tag)
+		}
+		return;
+	}
+	ERR_FAIL_COND_MSG(element && source_pool[at + 2] >= 0 && source_pool[at] != p_span.begin, "Dom: an element's span begins where its start tag does.");
+	source_pool[at] = p_span.begin;
+	source_pool[at + 1] = p_span.end;
+}
+
+void Dom::set_start_tag_span(NodeId p_node, SourceSpan p_span) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
+	const uint32_t at = _source_record(p_node, p_span.is_valid(), 0);
+	if (at == UINT32_MAX) {
+		return;
+	}
+	if (!p_span.is_valid()) {
+		source_pool[at + 2] = -1;
+		if (source_pool[at + 1] < 0) {
+			source_pool[at] = -1;
+		}
+		return;
+	}
+	ERR_FAIL_COND_MSG(source_pool[at + 1] >= 0 && source_pool[at] != p_span.begin, "Dom: an element's start tag begins where the element does.");
+	source_pool[at] = p_span.begin;
+	source_pool[at + 2] = p_span.end;
+}
+
+void Dom::reserve_attribute_spans(NodeId p_node, uint32_t p_count) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
+	if (p_count == 0) {
+		return;
+	}
+	const uint32_t at = _source_record(p_node, true, p_count);
+	const uint32_t have = source_pool[at + 3];
+	if (have >= p_count) {
+		return;
+	}
+	// Bigger: a new record, with the old one's entries.
+	const uint32_t was = source_slot[p_node] - 1;
+	const uint32_t was_size = _source_size(true, have);
+	if (was + was_size == source_pool.size()) {
+		// The last record: grown where it is.
+		source_pool.resize(was + _source_size(true, p_count));
+		for (uint32_t i = was_size; i < _source_size(true, p_count); i++) {
+			source_pool[was + i] = -1;
+		}
+		source_pool[was + 3] = p_count;
+		return;
+	}
+	LocalVector<int32_t> old; // (a compaction in the call below would move it)
+	for (uint32_t i = 0; i < was_size; i++) {
+		old.push_back(source_pool[was + i]);
+	}
+	source_garbage += was_size;
+	source_slot[p_node] = 0;
+	const uint32_t made = _source_record(p_node, true, p_count);
+	for (uint32_t i = 0; i < was_size; i++) {
+		source_pool[made + i] = old[i];
+	}
+	source_pool[made + 3] = p_count;
+}
+
+void Dom::set_attribute_spans(NodeId p_node, uint32_t p_index, SourceSpan p_span, SourceSpan p_value_span) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
+	const bool any = p_span.is_valid() || p_value_span.is_valid();
+	uint32_t at = _source_record(p_node, false, 0);
+	if (at == UINT32_MAX || (uint32_t)source_pool[at + 3] <= p_index) {
+		if (!any) {
+			return;
+		}
+		reserve_attribute_spans(p_node, p_index + 1);
+		at = source_slot[p_node] - 1;
+	}
+	source_pool[at + 4 + 4 * p_index] = p_span.begin;
+	source_pool[at + 5 + 4 * p_index] = p_span.end;
+	source_pool[at + 6 + 4 * p_index] = p_value_span.begin;
+	source_pool[at + 7 + 4 * p_index] = p_value_span.end;
+}
+
+void Dom::copy_attribute_value_spans(NodeId p_from, NodeId p_to) {
+	ERR_FAIL_COND(!is_alive(p_from) || !is_alive(p_to));
+	if (p_from >= source_slot.size() || source_slot[p_from] == 0 || nodes[p_from].type != NODE_ELEMENT || nodes[p_to].type != NODE_ELEMENT) {
+		return;
+	}
+	const uint32_t count = MIN((uint32_t)source_pool[source_slot[p_from] + 2], nodes[p_to].attributes.size());
+	for (uint32_t i = 0; i < count; i++) {
+		const SourceSpan value = get_attribute_value_span(p_from, i);
+		if (value.is_valid()) {
+			set_attribute_spans(p_to, i, SourceSpan(), value);
+		}
+	}
 }
 
 // ---- Attributes ----
@@ -1109,11 +1365,10 @@ void Dom::materialize_style_text(NodeId p_node) const {
 	n.style_text_lazy = false; // (before the text is asked for: the engine reads the attribute through the accessors above)
 	static const StringName style_name("style");
 	const String text = style_text_provider ? style_text_provider->style_text_for(p_node) : String();
-	for (Attribute &a : n.attributes) {
-		if (a.name == style_name) {
-			a.value = text;
-			a.span = SourceSpan();
-			a.value_span = SourceSpan();
+	for (uint32_t i = 0; i < n.attributes.size(); i++) {
+		if (n.attributes[i].name == style_name) {
+			n.attributes[i].value = text;
+			const_cast<Dom *>(this)->set_attribute_spans(p_node, i, SourceSpan(), SourceSpan());
 			break;
 		}
 	}
@@ -1149,7 +1404,8 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 	// The text a typed write left unmade is replaced by this one: whatever it says now, the write is a change.
 	const bool replaces_lazy = n.style_text_lazy && name == SNAME("style");
 	n.style_text_lazy = n.style_text_lazy && !replaces_lazy;
-	for (Attribute &a : n.attributes) {
+	for (uint32_t i = 0; i < n.attributes.size(); i++) {
+		Attribute &a = n.attributes[i];
 		if (a.name == name) {
 			found = true;
 			if (a.value == p_value && !replaces_lazy) {
@@ -1157,8 +1413,7 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 			}
 			a.value = p_value;
 			// The text it was parsed from no longer says this.
-			a.span = SourceSpan();
-			a.value_span = SourceSpan();
+			set_attribute_spans(p_node, i, SourceSpan(), SourceSpan());
 			break;
 		}
 	}
@@ -1216,6 +1471,7 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 	for (uint32_t i = 0; i < n.attributes.size(); i++) {
 		if (n.attributes[i].name == name) {
 			n.attributes.remove_at(i);
+			_source_remove_attribute(p_node, i);
 			if (name == id_name) {
 				_log_invalidation(p_node, INVALIDATE_ID, n.id);
 				if (!id_index_dirty && !n.id.is_empty() && is_inclusive_ancestor(0, p_node)) {
@@ -1264,7 +1520,7 @@ void Dom::set_text(NodeId p_node, const String &p_text) {
 	}
 	const bool was_empty = nodes[p_node].text.is_empty();
 	nodes[p_node].text = p_text;
-	nodes[p_node].span = SourceSpan();
+	set_span(p_node, SourceSpan());
 	_mark_dirty_up(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE && was_empty != p_text.is_empty()) {
 		// :empty

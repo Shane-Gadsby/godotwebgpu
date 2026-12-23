@@ -129,7 +129,7 @@ static String compare_sheets(const CssStyleSheetData &p_a, const CssStyleSheetDa
 		if (declarations_text(a.declarations) != declarations_text(b.declarations)) {
 			return where + ": declarations";
 		}
-		if (a.nested_rules != b.nested_rules || a.child_rules != b.child_rules || a.at_name != b.at_name || tokens_text(a.prelude) != tokens_text(b.prelude) || a.layer_names != b.layer_names || list_text(a.scope_start) != list_text(b.scope_start) || list_text(a.scope_end) != list_text(b.scope_end) || a.has_scope_end != b.has_scope_end || a.import_has_layer != b.import_has_layer || a.import_layer != b.import_layer || a.keyframes.size() != b.keyframes.size() || a.name != b.name) {
+		if (a.nested_rules != b.nested_rules || a.at().child_rules != b.at().child_rules || a.at().at_name != b.at().at_name || tokens_text(a.at().prelude) != tokens_text(b.at().prelude) || a.at().layer_names != b.at().layer_names || list_text(a.at().scope_start) != list_text(b.at().scope_start) || list_text(a.at().scope_end) != list_text(b.at().scope_end) || a.at().has_scope_end != b.at().has_scope_end || a.at().import_has_layer != b.at().import_has_layer || a.at().import_layer != b.at().import_layer || a.at().keyframes.size() != b.at().keyframes.size() || a.at().name != b.at().name) {
 			return where + ": at-rule fields";
 		}
 	}
