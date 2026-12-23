@@ -366,7 +366,7 @@ static String generated(HtmlView *p_view) {
 		const Box &b = tree.boxes[id];
 		if (b.type == BOX_TEXT && b.pseudo != PSEUDO_ELEMENT_NONE && !b.text.is_empty()) {
 			const char *kind = b.pseudo == PSEUDO_ELEMENT_MARKER ? "m" : (b.pseudo == PSEUDO_ELEMENT_BEFORE ? "b" : "a");
-			s += (s.is_empty() ? "" : "|") + String(kind) + ":" + (b.marker_symbol.is_empty() ? b.text : b.marker_symbol);
+			s += (s.is_empty() ? "" : "|") + String(kind) + ":" + (b.rare().marker_symbol.is_empty() ? b.text : b.rare().marker_symbol);
 		}
 		LocalVector<BoxId> kids;
 		for (BoxId c = b.first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {

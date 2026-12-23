@@ -458,7 +458,7 @@ static void run_scripted(const Doc &p_doc) {
 		incremental += page.incremental_count - before;
 		if (String(p_doc.name) == "sticky boxes") {
 			for (uint32_t i = 0; i < page.tree.boxes.size(); i++) {
-				shifted += page.tree.boxes[i].sticky_shift != Vector2() ? 1 : 0;
+				shifted += page.tree.boxes[i].rare().sticky_shift != Vector2() ? 1 : 0;
 			}
 		}
 		if (page.incremental_count == before && !OS::get_singleton()->get_environment("HTML_UI_INC_DUMP").is_empty()) {
@@ -583,7 +583,7 @@ static String random_edit(IncPage &p_page, RandomPCG &p_rng, bool p_risky) {
 static const Dom *dump_dom = nullptr;
 
 static String describe_static(const Box &p_b) {
-	return p_b.has_static_area ? TestHtmlUIPerf::describe_rect(p_b.static_area) : String("-");
+	return p_b.has_static_area ? TestHtmlUIPerf::describe_rect(p_b.rare().static_area) : String("-");
 }
 
 static void dump_box(const LayoutTree &p_tree, BoxId p_id, int p_depth, String &r_out) {
@@ -1703,7 +1703,7 @@ static LocalVector<BoxPaintSnap> snapshot_boxes(const LayoutTree &p_tree) {
 		s.scrollbar = b.scrollbar;
 		s.scroll_size = b.scroll_size;
 		s.scroll_min = b.scroll_min;
-		s.sticky_shift = b.sticky_shift;
+		s.sticky_shift = b.rare().sticky_shift;
 		s.contents_skipped = b.contents_skipped;
 		s.position_hidden = b.position_hidden;
 		s.top_layer = b.top_layer;

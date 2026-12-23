@@ -541,4 +541,54 @@ TEST_CASE("[HtmlUI][LoadWork][Footprint][FootprintBench] benchmark: a display li
 	memdelete(busy_view);
 }
 
+// Task 699: a layout box is small, and what few boxes use is in side records. The bytes a page's boxes take: the array of boxes, plus the side
+// records the boxes made, counted per box, for a page of plain blocks, a busy flex page and a page that uses a little of everything.
+static String mixed_page() {
+	String page = "<style>body{margin:0;font:14px sans-serif} .g{display:grid;grid-template-columns:repeat(4,60px);gap:2px} table{border-collapse:collapse} td{border:1px solid #000;padding:2px} .s{position:sticky;top:0} .a{position:absolute;left:3px;top:4px} .m{column-count:2;width:300px} .sc{height:40px;overflow:auto}</style>";
+	for (int i = 0; i < 20; i++) {
+		page += vformat("<ul><li>one %d</li><li>two <b>bold</b> <i>italic</i></li></ul>", i);
+		page += "<div class=g><div>a</div><div>b</div><div>c</div><div>d</div><div>e</div><div>f</div></div>";
+		page += "<table><tr><td>1</td><td>2</td><td>3</td></tr><tr><td>4</td><td>5</td><td>6</td></tr></table>";
+		page += "<div class=m><p>Some words that wrap over the two columns of this block, again and again.</p></div>";
+		page += "<div class=sc><p>scrolled</p><p>text</p><p>more</p></div><div class=s>sticky</div><div style='position:relative;left:2px'>rel<span class=a>abs</span></div>";
+		page += "<ruby>base<rt>ann</rt></ruby> <input value=x> <button>b</button>";
+	}
+	return page;
+}
+
+static String busy_rows_page() {
+	String busy = "<style>body{margin:0;font:14px sans-serif} .row{height:22px;display:flex;gap:4px;background:#223} .row b{width:60px;color:#fc0} .row i{opacity:.8}</style><div id='l'>";
+	for (int i = 0; i < 300; i++) {
+		busy += vformat("<div class='row' id='r%d'><b>%d</b><i>item %d</i><span>score</span></div>", i, i, i);
+	}
+	return busy + "</div>";
+}
+
+static void box_memory(const char *p_name, const String &p_html, int64_t &r_boxes, int64_t &r_bytes_per_box) {
+	HtmlView *v = page_view(p_html);
+	const LayoutTree &tree = v->get_layout_tree();
+	uint64_t bytes = (uint64_t)tree.boxes.get_capacity() * sizeof(Box);
+	for (const Box &b : tree.boxes) {
+		bytes += b.side_bytes();
+	}
+	r_boxes = (int64_t)tree.boxes.size();
+	r_bytes_per_box = r_boxes > 0 ? (int64_t)(bytes / (uint64_t)r_boxes) : 0;
+	print_line(vformat("LOADWORK box memory %s: %d boxes, %d bytes per box (the array of boxes and the side records)", p_name, r_boxes, r_bytes_per_box));
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][LoadWork][BoxSize] a layout box is small") {
+	print_line(vformat("LOADWORK sizeof(Box) %d", (int64_t)sizeof(Box)));
+	int64_t boxes = 0, plain = 0, busy = 0, mixed = 0;
+	box_memory("plain blocks", rows_page(1000), boxes, plain);
+	box_memory("busy flex rows", busy_rows_page(), boxes, busy);
+	box_memory("a little of everything", mixed_page(), boxes, mixed);
+	CHECK(boxes > 500);
+	// Before the change: sizeof(Box) 1144 and about that many bytes per box (the array doubles, so a little more).
+	CHECK_MESSAGE(sizeof(Box) <= 700, "a layout box carries what few boxes use");
+	CHECK_MESSAGE(plain <= 900, "plain blocks take too much");
+	CHECK_MESSAGE(busy <= 1000, "flex rows take too much");
+	CHECK_MESSAGE(mixed <= 1000, "a page of everything takes too much");
+}
+
 } // namespace TestHtmlUILoadWork
