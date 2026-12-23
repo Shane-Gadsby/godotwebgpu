@@ -168,6 +168,11 @@ String attr_or_empty(const Dom &p_dom, NodeId p_node, const char *p_name) {
 	return v ? *v : String();
 }
 
+// field-sizing: content (CSS Forms 1): the width of a text as the line it is on makes it, unrounded (what Chrome sizes the field by).
+float field_text_width(const FontMetricsPx &p_fm, const ComputedStyle &p_style, const String &p_text) {
+	return p_fm.font.is_valid() ? p_fm.font->get_string_size(p_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 1000).x * p_style.font_size / 1000.0f : 0.0f;
+}
+
 bool is_collapsible_whitespace_only(const String &p_text) {
 	for (int i = 0; i < p_text.length(); i++) {
 		char32_t c = p_text[i];
@@ -507,6 +512,16 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 				widest = Math::round(3.3055f * s.font_size);
 			}
 			size = Vector2(Math::ceil(chars * avg + widest - avg), line);
+			if (s.field_sizing_content && (type.is_empty() || type == "text" || type == "search" || type == "url" || type == "tel" || type == "email" || type == "password")) {
+				// field-sizing: content: as wide as the value, or the placeholder while there is none (1px for neither), whatever `size` says.
+				String shown = attr_or_empty(dom, p_node, "value");
+				if (shown.is_empty()) {
+					shown = attr_or_empty(dom, p_node, "placeholder");
+				} else if (type == "password") {
+					shown = String::chr(0x2022).repeat(shown.length());
+				}
+				size.x = shown.is_empty() ? 1.0f : field_text_width(fm, s, shown);
+			}
 		}
 	} else if (tag == SNAME("textarea")) {
 		float cols = 20, rows = 2, v = 0;
@@ -521,7 +536,22 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		float max_em = 0.0f;
 		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * font_control_char_width(avg_em, s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
 		// A row is the line height the textarea has: its own when set, else the font's normal one (LayoutTextControlMultiLine).
-		size = Vector2(cols_w + 15.0f, rows * (s.line_height.kind == LineHeight::NORMAL ? fm.ascent + fm.descent + fm.line_gap : s.computed_line_height()));
+		const float row_h = s.line_height.kind == LineHeight::NORMAL ? fm.ascent + fm.descent + fm.line_gap : s.computed_line_height();
+		size = Vector2(cols_w + 15.0f, rows * row_h);
+		if (s.field_sizing_content) {
+			// field-sizing: content: the longest line by the number of lines of the value (the placeholder while there is none), whatever rows
+			// and cols say. A width that is given makes the lines wrap, and the height follows (layout_replaced_impl()).
+			String shown = dom.get_text_content(p_node);
+			if (shown.is_empty()) {
+				shown = attr_or_empty(dom, p_node, "placeholder");
+			}
+			const Vector<String> lines = shown.replace("\r\n", "\n").split("\n", true);
+			float widest_line = 0.0f;
+			for (const String &line_text : lines) {
+				widest_line = MAX(widest_line, field_text_width(fm, s, line_text));
+			}
+			size = Vector2(shown.is_empty() ? 1.0f : MAX(widest_line, 1.0f), MAX(1, (int)lines.size()) * row_h);
+		}
 	} else if (tag == SNAME("select")) {
 		float w = 0;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
