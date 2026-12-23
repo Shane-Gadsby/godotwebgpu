@@ -30,6 +30,7 @@
 
 #include "../style/css_values.h"
 #include "font_line_gap.h"
+#include "font_stats.h"
 #include "layout_internal.h"
 #include "layout_tree.h"
 #include "paragraph_cache.h"
@@ -87,6 +88,28 @@ struct State {
 	uint32_t release_serial = 0;
 	HashMap<String, Ref<Font>> cache;
 	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
+	// What each style (by address, as a layout pass asks for the same few thousand again and again) resolved to, so that the look-up costs
+	// no hashing of the family names (task 708, TXT-6). An entry holds the style's family list (a copy of the list shares its buffer, and
+	// a change of the style's list makes a buffer of its own), so the buffer's address tells that the list is the same one. Dropped
+	// with fast_cache: whatever empties that, empties this.
+	struct StyleMemo {
+		const ComputedStyle *style = nullptr;
+		Vector<String> family;
+		String variation;
+		StringName lang;
+		int weight = 0;
+		FontStyle font_style = FONT_STYLE_NORMAL;
+		float stretch = 100.0f;
+		Ref<Font> font;
+	};
+	static constexpr int STYLE_MEMO_SIZE = 256;
+	StyleMemo style_memo[STYLE_MEMO_SIZE];
+	void drop_fast() {
+		fast_cache.clear();
+		for (int i = 0; i < STYLE_MEMO_SIZE; i++) {
+			style_memo[i] = StyleMemo();
+		}
+	}
 	HashMap<String, bool> system_family_exists;
 	int system_fonts_mode = -1; // -1: read html_ui/text/system_fonts when first needed, 0 off, 1 on
 	HashMap<uint64_t, Ref<Font>> private_copies; // a font (by instance id) -> its copy without the system fallback, see without_system_fallback()
@@ -121,6 +144,29 @@ struct State {
 	Vector<Registration> held;
 	int held_pos = 0;
 	bool holding = false;
+	HashMap<String, Vector<FaceEntry>> held_faces; // what the list held was made of (kept for stash_resolved(), if it turns out to be set aside for good)
+	HashSet<String> held_ranged;
+
+	// Task 708 (TXT-13): what was resolved against each face list is kept by the list, not thrown away when another view registers a different
+	// one. A list is named by the hash of its registrations (list_key()). The chains of the list in force are in `cache` and `fast_cache`
+	// (and `resolved_for` names the list); those of the lists set aside are here, with the faces they were made from, so that a view whose
+	// faces are not the ones in force puts them back (FontResolver::activate_face_list()) and finds its chains, its font metrics and its
+	// text as they were.
+	struct StashedList {
+		HashMap<String, Vector<FaceEntry>> faces;
+		HashSet<String> ranged_families;
+		Vector<Registration> registered;
+		HashMap<String, Ref<Font>> cache;
+		HashMap<uint64_t, Ref<Font>> fast_cache;
+		uint64_t used = 0;
+	};
+	static constexpr int MAX_STASHED_LISTS = 16;
+	HashMap<uint64_t, StashedList> stash;
+	HashMap<uint64_t, int> list_holders; // the views that noted a list (FontResolver::retain_face_list()): only those are kept when set aside
+	uint32_t system_fonts_serial = 0;
+	uint64_t stash_serial = 0;
+	uint64_t resolved_for = 0; // the key of the list `cache` was resolved against; 0 until settle() has named the list in force
+	bool key_stale = true; // `registered` changed since resolved_for was set
 };
 
 // Never destroyed: Ref<Font> members must not be released after the engine's own teardown. clear_font_faces(true) empties it.
@@ -129,26 +175,113 @@ State &state_raw() {
 	return *s;
 }
 
-void drop_resolved(State &s) {
+// What the fallback fonts, the system fonts and the emoji font changing makes of everything resolved, in every list.
+void drop_all_resolved(State &s) {
 	s.cache.clear();
-	s.fast_cache.clear();
-	s.twin_rids.clear();
-	s.system_family_exists.clear();
+	s.drop_fast();
+	for (KeyValue<uint64_t, State::StashedList> &kv : s.stash) {
+		kv.value.cache.clear();
+		kv.value.fast_cache.clear();
+	}
 	clear_font_metrics_cache();
 }
 
-// Ends a put-off clear_font_faces(): faces that were not registered again are gone, so what was resolved with them goes too.
+uint64_t list_key(const Vector<State::Registration> &p_list) {
+	uint64_t h = 0x4C495354ull;
+	for (const State::Registration &r : p_list) {
+		h = (h ^ (uint64_t)r.family.hash()) * 0x9E3779B97F4A7C15ull;
+		h = (h ^ ((uint64_t)(uint32_t)r.weight << 8 | (uint64_t)r.style)) * 0x9E3779B97F4A7C15ull;
+		h = (h ^ (uint64_t)r.font) * 0x9E3779B97F4A7C15ull;
+		for (const Vector2i &range : r.ranges) {
+			h = (h ^ ((uint64_t)(uint32_t)range.x << 32 | (uint32_t)range.y)) * 0x9E3779B97F4A7C15ull;
+		}
+		h ^= h >> 29;
+	}
+	return h | 1; // never 0
+}
+
+// Puts what was resolved against the list in force aside, under that list's key, with the list (p_faces and the rest are its content:
+// the caller says, because a put-off clear has already emptied the live ones). Only a list some view holds is kept (the view puts it
+// back when it lays out or draws): the faces of a list nobody holds go with it, as they always did.
+void stash_resolved(State &s, const HashMap<String, Vector<FaceEntry>> &p_faces, const HashSet<String> &p_ranged, const Vector<State::Registration> &p_registered) {
+	if (s.resolved_for == 0 || !s.list_holders.has(s.resolved_for)) {
+		s.cache.clear();
+		s.drop_fast();
+		s.resolved_for = 0;
+		clear_font_metrics_cache();
+		return;
+	}
+	{
+		State::StashedList &e = s.stash[s.resolved_for];
+		e.faces = p_faces;
+		e.ranged_families = p_ranged;
+		e.registered = p_registered;
+		e.cache = s.cache;
+		e.fast_cache = s.fast_cache;
+		e.used = ++s.stash_serial;
+		// Too many lists: the one used longest ago goes, with its chains, and so does everything that was measured with them (the
+		// measurements are by the address of a font).
+		bool evicted = false;
+		while (s.stash.size() > State::MAX_STASHED_LISTS) {
+			uint64_t oldest = 0;
+			uint64_t oldest_used = UINT64_MAX;
+			for (const KeyValue<uint64_t, State::StashedList> &kv : s.stash) {
+				if (kv.value.used < oldest_used) {
+					oldest_used = kv.value.used;
+					oldest = kv.key;
+				}
+			}
+			s.stash.erase(oldest);
+			evicted = true;
+		}
+		if (evicted) {
+			s.twin_rids.clear();
+			clear_font_metrics_cache();
+		}
+	}
+	s.cache.clear();
+	s.drop_fast();
+	s.resolved_for = 0;
+}
+
+// Ends a put-off clear_font_faces(): faces that were not registered again are gone from the list in force. What was resolved with the
+// list that was set aside is kept for it, to come back with it if a view registers it again.
 void end_holding(State &s) {
 	if (!s.holding) {
 		return;
 	}
 	const bool all_again = s.held_pos >= s.held.size();
 	s.holding = false;
-	s.held.clear();
-	s.held_pos = 0;
 	if (!all_again) {
-		drop_resolved(s);
+		const bool kept = s.resolved_for != 0 && s.list_holders.has(s.resolved_for);
+		stash_resolved(s, s.held_faces, s.held_ranged, s.held);
+		if (!kept) {
+			s.twin_rids.clear(); // (the pairs of RIDs name the chains of the list that is gone)
+		}
+		s.key_stale = true;
 	}
+	s.held.clear();
+	s.held_faces.clear();
+	s.held_ranged.clear();
+	s.held_pos = 0;
+}
+
+// Names the list in force, and takes what was resolved against it before, if anything was.
+void settle(State &s) {
+	s.key_stale = false;
+	const uint64_t key = list_key(s.registered);
+	if (key == s.resolved_for) {
+		return;
+	}
+	s.cache.clear();
+	s.drop_fast();
+	HashMap<uint64_t, State::StashedList>::Iterator it = s.stash.find(key);
+	if (it) {
+		s.cache = it->value.cache;
+		s.fast_cache = it->value.fast_cache;
+		s.stash.remove(it);
+	}
+	s.resolved_for = key;
 }
 
 // What every reader of the resolver goes through: the faces are settled first.
@@ -156,6 +289,9 @@ State &state() {
 	State &s = state_raw();
 	if (s.holding) {
 		end_holding(s);
+	}
+	if (s.key_stale) {
+		settle(s);
 	}
 	return s;
 }
@@ -389,8 +525,13 @@ void FontResolver::register_font_face(const String &p_family, int p_weight, Font
 		if (again) {
 			s.held_pos++;
 		} else {
-			end_holding(s); // a different list: what was set aside is gone
+			end_holding(s); // a different list: what was set aside is gone from the list in force (what was resolved with it is kept for it)
 		}
+	}
+	if (!again) {
+		// The list in force changes: what was resolved against it waits under its key, for a view whose faces they are.
+		stash_resolved(s, s.faces, s.ranged_families, s.registered);
+		s.key_stale = true;
 	}
 	if (!p_ranges.is_empty()) {
 		s.ranged_families.insert(lower);
@@ -403,11 +544,59 @@ void FontResolver::register_font_face(const String &p_family, int p_weight, Font
 	}
 	s.faces[lower].push_back(e);
 	s.registered.push_back(reg);
-	if (!again) {
-		s.cache.clear();
-		s.fast_cache.clear();
+}
+
+uint64_t FontResolver::get_face_list() {
+	return state().resolved_for;
+}
+
+void FontResolver::retain_face_list(uint64_t p_list) {
+	if (p_list != 0) {
+		state_raw().list_holders[p_list]++;
+	}
+}
+
+void FontResolver::release_face_list(uint64_t p_list) {
+	State &s = state_raw();
+	HashMap<uint64_t, int>::Iterator it = s.list_holders.find(p_list);
+	if (!it || --it->value > 0) {
+		return;
+	}
+	s.list_holders.remove(it);
+	// Nobody holds it any more: what was kept for it goes, and with it the faces nothing else holds.
+	if (s.stash.erase(p_list)) {
+		s.twin_rids.clear();
 		clear_font_metrics_cache();
 	}
+}
+
+uint32_t FontResolver::get_system_fonts_serial() {
+	return state_raw().system_fonts_serial;
+}
+
+bool FontResolver::activate_face_list(uint64_t p_list) {
+	State &s = state();
+	if (p_list == 0) {
+		return false;
+	}
+	if (p_list == s.resolved_for) {
+		return true;
+	}
+	HashMap<uint64_t, State::StashedList>::Iterator it = s.stash.find(p_list);
+	if (!it) {
+		return false; // it was let go (more lists than the table keeps): the view registers its faces again
+	}
+	State::StashedList list = it->value;
+	s.stash.remove(it);
+	stash_resolved(s, s.faces, s.ranged_families, s.registered); // the list in force waits, if it has anything resolved
+	s.faces = list.faces;
+	s.ranged_families = list.ranged_families;
+	s.registered = list.registered;
+	s.cache = list.cache;
+	s.fast_cache = list.fast_cache;
+	s.resolved_for = p_list;
+	s.key_stale = false;
+	return true;
 }
 
 void FontResolver::block_family(const String &p_family, bool p_blocked) {
@@ -456,15 +645,22 @@ void FontResolver::clear_font_faces(bool p_release_twins) {
 	const bool keep_resolved = (!had_faces && small) || hold;
 	if (hold) {
 		s.held = s.registered;
+		s.held_faces = s.faces;
+		s.held_ranged = s.ranged_families;
 		s.held_pos = 0;
 		s.holding = true;
 	}
 	s.registered.clear();
 	s.faces.clear();
 	s.ranged_families.clear();
+	if (p_release_twins) {
+		s.stash.clear();
+	}
 	if (!keep_resolved) {
 		s.cache.clear();
-		s.fast_cache.clear();
+		s.drop_fast();
+		s.resolved_for = 0;
+		s.key_stale = true;
 	}
 	if (p_release_twins) {
 		s.twins.clear();
@@ -713,6 +909,7 @@ Ref<Font> builtin_face(const uint8_t *p_data, int p_size) {
 	f->set_hinting(TextServer::HINTING_NONE);
 	f->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 	f->set_allow_system_fallback(false);
+	f->set_bitmap_scale_by_ppem(true); // html_ui's own face, so it is flagged in place and emoji_sized() makes no second copy of it (task 708, TXT-17)
 	return f;
 }
 #endif
@@ -823,9 +1020,7 @@ void FontResolver::set_fallback_fonts(const Vector<Ref<Font>> &p_fonts, const St
 		f.by_language[normalise_language(p_language)] = list;
 	}
 	State &s = state();
-	s.cache.clear();
-	s.fast_cache.clear();
-	clear_font_metrics_cache();
+	drop_all_resolved(s);
 }
 
 void FontResolver::clear_fallback_fonts() {
@@ -835,9 +1030,7 @@ void FontResolver::clear_fallback_fonts() {
 	f.by_language.clear();
 	f.emoji = builtin_emoji_face(f); // (nothing in a build without html_ui_emoji_font)
 	State &s = state();
-	s.cache.clear();
-	s.fast_cache.clear();
-	clear_font_metrics_cache();
+	drop_all_resolved(s);
 }
 
 void FontResolver::release_all() {
@@ -871,17 +1064,14 @@ void FontResolver::set_emoji_font(const Ref<Font> &p_font) {
 	read_fallback_settings(f);
 	f.emoji = p_font;
 	State &s = state();
-	s.cache.clear();
-	s.fast_cache.clear();
-	clear_font_metrics_cache();
+	drop_all_resolved(s);
 }
 
 void FontResolver::set_system_fonts_enabled(bool p_enabled) {
 	State &s = state();
+	s.system_fonts_serial++;
 	s.system_fonts_mode = p_enabled ? 1 : 0;
-	s.cache.clear();
-	s.fast_cache.clear();
-	clear_font_metrics_cache();
+	drop_all_resolved(s);
 }
 
 bool FontResolver::is_system_fonts_enabled() {
@@ -950,6 +1140,7 @@ void note_font_chain(const Ref<Font> &p_font); // remembers the face behind each
 
 static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_t p_probe = -1) {
 	State &s = state();
+	font_work_counters().chain_lookups.increment();
 	uint64_t fast_key = ((uint64_t)(uint32_t)p_style.font_weight << 8 | (uint64_t)p_style.font_style) * 0x9E3779B97F4A7C15ull;
 	if (p_style.font_stretch != 100.0f) {
 		fast_key = (fast_key ^ (uint64_t)(uint32_t)(p_style.font_stretch * 16.0f)) * 0x9E3779B97F4A7C15ull;
@@ -980,6 +1171,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	} else {
 		p_probe = -1;
 	}
+	font_work_counters().family_name_hashes.add(p_style.font_family.size());
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		fast_key = ((fast_key ^ (uint64_t)p_style.font_family[i].hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 29);
 	}
@@ -1004,6 +1196,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 		return *cached;
 	}
 
+	font_work_counters().chains_built.increment();
 	bool italic = p_style.font_style != FONT_STYLE_NORMAL;
 	const Dictionary variation = parse_variation_settings(p_style.font_variation_settings);
 	LocalVector<Ref<Font>> chain;
@@ -1118,7 +1311,22 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 }
 
 Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
-	return resolve_chain(p_style, false);
+	State &s = state(); // (settles the faces first: a put-off clear that turns out to matter empties the memo)
+	State::StyleMemo &memo = s.style_memo[(((uintptr_t)&p_style) >> 4) & (State::STYLE_MEMO_SIZE - 1)];
+	if (memo.style == &p_style && memo.font.is_valid() && memo.weight == p_style.font_weight && memo.font_style == p_style.font_style && memo.stretch == p_style.font_stretch && memo.family.size() == p_style.font_family.size() && memo.family.ptr() == p_style.font_family.ptr() && memo.lang == p_style.lang && memo.variation == p_style.font_variation_settings) {
+		font_work_counters().chain_lookups.increment();
+		return memo.font;
+	}
+	Ref<Font> font = resolve_chain(p_style, false);
+	memo.style = &p_style;
+	memo.family = p_style.font_family;
+	memo.variation = p_style.font_variation_settings;
+	memo.lang = p_style.lang;
+	memo.weight = p_style.font_weight;
+	memo.font_style = p_style.font_style;
+	memo.stretch = p_style.font_stretch;
+	memo.font = font;
+	return font;
 }
 
 // Pairs the RIDs of a bitmap chain with those of its MSDF chain. Both are built the same way, so their RID lists line up;
@@ -1413,7 +1621,7 @@ VerticalEm font_vertical_em(const Ref<Font> &p_font, int p_face_index) {
 	}
 	VerticalEm out;
 	FontVerticalMetrics vm;
-	if (read_font_vertical_metrics(ff->get_data(), p_face_index, vm)) {
+	if (font_file_vertical_metrics(ff.ptr(), p_face_index, vm)) {
 		out.valid = true;
 		out.ascent = (float)vm.ascender / (float)vm.units_per_em;
 		out.descent = (float)-vm.descender / (float)vm.units_per_em;
@@ -1474,6 +1682,15 @@ void prune_freed_font_ids() {
 		rid_file_map().erase(rid);
 	}
 	LocalVector<ObjectID> dead;
+	for (const KeyValue<ObjectID, VerticalEm> &kv : line_gap_cache()) {
+		if (!ObjectDB::get_instance(kv.key)) {
+			dead.push_back(kv.key);
+		}
+	}
+	for (const ObjectID &id : dead) {
+		line_gap_cache().erase(id);
+	}
+	dead.clear();
 	for (const ObjectID &id : seen_chains()) {
 		if (!ObjectDB::get_instance(id)) {
 			dead.push_back(id);
@@ -1578,9 +1795,47 @@ float measured_cap_top(const MeasuredAtS &p_at, int p_size) {
 	return p_at.cap_top;
 }
 
+// The advance of "0" at p_size. Asking the font for a glyph's advance (Font::get_char_size()) draws the glyph into a texture of the glyph
+// atlas of that size first (shaping does too), which at the measuring size of 1000 px is 2 to 4 MiB of heap per font for one number.
+// An unhinted face with sub-pixel positioning (the faces html_ui loads and makes itself) has an advance that is linear in the size, so it
+// is read at a size that is the em of the font divided by a power of two (2048 units: 128 px), where it is a whole number of 26.6 units, so
+// exact, and the glyph is a few KiB (task 708, TXT-10). Any other font, whose advances the text server rounds to whole pixels at some sizes,
+// is read at p_size as it was.
+static float zero_advance_of(const Ref<Font> &p_font, int p_size) {
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	const TypedArray<RID> rids = p_font->get_rids();
+	if (ts) {
+		for (int i = 0; i < rids.size(); i++) {
+			const RID rid = rids[i];
+			if (!ts->font_has_char(rid, '0')) {
+				continue;
+			}
+			if (ts->font_get_hinting(rid) == TextServer::HINTING_NONE && ts->font_get_subpixel_positioning(rid) != TextServer::SUBPIXEL_POSITIONING_DISABLED && ts->font_get_subpixel_positioning(rid) != TextServer::SUBPIXEL_POSITIONING_AUTO) {
+				const Ref<FontFile> file = font_file_for_rid(p_font, rid);
+				FontVerticalMetrics vm;
+				if (file.is_valid() && font_file_vertical_metrics(file.ptr(), (int)ts->font_get_face_index(rid), vm) && vm.units_per_em >= 16) {
+					int divisor = 1;
+					for (int d : { 16, 8, 4, 2 }) {
+						if (vm.units_per_em % d == 0) {
+							divisor = d;
+							break;
+						}
+					}
+					const int size = vm.units_per_em / divisor;
+					const int32_t glyph = ts->font_get_glyph_index(rid, size, '0', 0);
+					return (float)((double)ts->font_get_glyph_advance(rid, size, glyph).x * (double)p_size / (double)size);
+				}
+			}
+			break; // the face that draws the "0" is this one: Font::get_char_size() takes the same
+		}
+	}
+	return p_font->get_char_size('0', p_size).x;
+}
+
 float measured_zero_width(const MeasuredAtS &p_at, int p_size) {
 	if (!p_at.have_zero_width) {
-		p_at.zero_width = p_at.font->get_char_size('0', p_size).x;
+		font_work_counters().zero_measures.increment();
+		p_at.zero_width = zero_advance_of(p_at.font, p_size);
 		p_at.have_zero_width = true;
 	}
 	return p_at.zero_width;
@@ -1592,7 +1847,8 @@ void clear_font_metrics_cache() {
 	clear_font_control_metrics_cache();
 	metrics_cache().clear();
 	measured_cache().clear();
-	line_gap_cache().clear();
+	// (the metrics read from a font file, line_gap_cache() and font_file_vertical_metrics(), stay: they are facts of the file's bytes, and
+	// reading them again is a whole-file Brotli pass for a WOFF2 file; task 708, TXT-13 and 14)
 	// The faces by RID stay for live fonts: shaped text kept across the clear still names them.
 	prune_freed_font_ids();
 }
@@ -1609,7 +1865,7 @@ bool font_em_split(const Ref<Font> &p_font, RID p_font_rid, float &r_ascent_frac
 	}
 	float fraction = 0.0f;
 	FontVerticalMetrics vm;
-	if (read_font_vertical_metrics(ff->get_data(), 0, vm)) {
+	if (font_file_vertical_metrics(ff.ptr(), 0, vm)) {
 		// Blink: the OS/2 typographic metrics when they hold an ascender, scaled so that they sum to the em; the hhea ones otherwise.
 		int asc = vm.typo_ascender, desc = -vm.typo_descender;
 		if (!(asc > 0 && desc >= 0)) {

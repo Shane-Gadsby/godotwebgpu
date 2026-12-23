@@ -508,7 +508,13 @@ not the numbers.
 11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,
     unicode-range and font object, in the same order) keeps every font the other views resolved. A two-element page made 100 times costs
     0.2 ms a view (7.5 ms before, from the font lookups every view then repeated), and leaves no fonts behind in the long-lived views. A view
-    whose rules differ from the last one registered still starts the font tables over, so pages that share a theme file share the cheap case.
+    whose rules differ from the last one registered no longer makes the others start over: what was resolved against each list of faces is
+    kept for as long as a view holds that list (up to 16 lists), and a view puts its own faces back before it lays out or draws, so two pages
+    with different `@font-face` rules each keep their own fonts, line metrics and shaped text when the other edits its style sheet.
+    A font file is read, hashed and its tables read once, not once per view or per style: the files of sandboxed pages are shared between
+    views by path (checked against the file's date and size), a WOFF2 file's head, hhea and OS/2 tables are read once for the life of the
+    file, the font key hashes each file's bytes once however many chains use it, and a style remembers the font it resolved to.
+    A `ch` length measures the advance of "0" at a small size for a face the page loaded (no 2 to 4 MiB glyph atlas for it).
     A style sheet that is a file (a `<link>` or a `stylesheets` entry) is likewise checked and expanded once for the whole process, not once
     per view: a second view takes the first one's expansion of each rule (`<style>` text and `add_stylesheet_string()` are per view, so a
     theme in a `.css` file is the cheap case here too). Views that link the same files, in the same order, share more than that: the first

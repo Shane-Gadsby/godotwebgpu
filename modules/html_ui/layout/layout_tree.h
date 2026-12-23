@@ -882,9 +882,23 @@ public:
 	// the same weight and style form one composite face (CSS Fonts 4 section 4.5): each character comes from the face that
 	// covers it, the one declared last when several do.
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges = Vector<Vector2i>());
-	// Forgets the registered faces and every cached chain. The MSDF twins of faces still alive stay (see the definition), unless
-	// p_release_twins: the shutdown and the tests that count them.
+	// Forgets the registered faces. What was resolved against the faces that were registered stays with that list (a list is named by
+	// its registrations: get_face_list()), for a view whose faces they are to put back (activate_face_list()). The MSDF twins of faces still
+	// alive stay (see the definition), unless p_release_twins: the shutdown and the tests that count them, which let everything go.
 	static void clear_font_faces(bool p_release_twins = false);
+	// A number that names the faces in force (what the registrations since the last clear_font_faces() add up to). A view notes it after
+	// it registered its @font-face rules, and puts them back before it measures or draws, because the list in force is whichever view
+	// registered last (task 708, TXT-13).
+	static uint64_t get_face_list();
+	// Makes the list a view noted the one in force again, with the fonts that were resolved against it. False when it has been let go (more
+	// lists than the resolver keeps): the view registers its faces again.
+	static bool activate_face_list(uint64_t p_list);
+	// A view holds a list while it uses it: what is resolved against a list nobody holds is let go when another list takes its place.
+	static void retain_face_list(uint64_t p_list);
+	static void release_face_list(uint64_t p_list);
+	// Changes whenever the system fonts are switched on or off: the fonts that a face of a page was set up for (no system fallback) are
+	// not reused after.
+	static uint32_t get_system_fonts_serial();
 	// font-display's block period (view/html_font_display.cpp): while a family is blocked, text whose first family it is is laid out with
 	// the fallback font and not drawn. Counted, so two views waiting for one family release it one by one.
 	static void block_family(const String &p_family, bool p_blocked);

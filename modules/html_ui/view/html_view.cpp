@@ -126,6 +126,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	_note_face_list(0);
 	HtmlUI::html_ui_shader_pictures_release((uint64_t)get_instance_id()); // the pictures of its shader() masks and border images
 	view_transitions.clear(*this);
 	_tooling_exit_tree();
@@ -598,7 +599,25 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 // The text that uses one of these families (lower case) is measured and drawn again: its elements are marked for layout and paint,
 // and nothing else is (the rest of the page keeps its boxes).
+void HtmlView::_note_face_list(uint64_t p_list) {
+	if (p_list == face_list) {
+		return;
+	}
+	FontResolver::retain_face_list(p_list);
+	FontResolver::release_face_list(face_list);
+	face_list = p_list;
+}
+
+void HtmlView::_use_font_faces() {
+	if (face_list != 0 && !FontResolver::activate_face_list(face_list)) {
+		fonts_dirty = true; // (the list was let go: the faces are registered again in the next update)
+	}
+}
+
 bool HtmlView::_tick_fonts(double p_delta) {
+	if (font_display.has_unfinished()) {
+		_use_font_faces(); // (a face that arrives is registered into this view's list)
+	}
 	Vector<String> families;
 	// Another view's block period hid this one's text too: what was drawn meanwhile is drawn again.
 	if (font_release_seen != FontResolver::get_release_serial()) {
@@ -606,6 +625,9 @@ bool HtmlView::_tick_fonts(double p_delta) {
 	}
 	// A face arrived, or a block period ended: the text set in it is measured and drawn again.
 	const bool arrived = font_display.tick(p_delta, &families);
+	if (arrived) {
+		_note_face_list(FontResolver::get_face_list());
+	}
 	font_release_seen = FontResolver::get_release_serial();
 	_console_font_failures();
 	if (!arrived && families.is_empty()) {
@@ -782,6 +804,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	}
 	updating = true;
 	update_queued = false;
+	_use_font_faces();
 	// A frame's update does not wait for pictures; a forced one (update_now()) is the synchronous update and decodes them in place.
 	HtmlUI::ImageDecodeScope image_scope(async_image_decode && !p_force, &image_waits);
 	UpdateBudget::begin(limits.update_budget_ms);
@@ -868,6 +891,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 				// font, not once in the fallback and again when the face arrives (a page with web fonts used to shape twice).
 				font_display.wait_all();
 				font_display.tick(0.0, nullptr);
+				_note_face_list(FontResolver::get_face_list());
 				_console_font_failures();
 				if (first_layout) {
 					// The block periods this ended hid nothing of this view: it has not been laid out yet, so there is no text to draw again.
@@ -2593,6 +2617,10 @@ int HtmlView::_style_element_index(const CssStyleSheetData *p_sheet) const {
 void HtmlView::_register_font_faces() {
 	FontResolver::clear_font_faces();
 	font_display.begin();
+	struct NoteFaceList { // (the faces are all registered, or on their way, when this function ends: whichever way it does)
+		HtmlView &view;
+		~NoteFaceList() { view._note_face_list(FontResolver::get_face_list()); }
+	} note_face_list{ *this };
 	for (const CssRule *rule : style_engine.get_font_face_rules()) {
 		String family, url;
 		FontDisplay::Display display = FontDisplay::AUTO;
