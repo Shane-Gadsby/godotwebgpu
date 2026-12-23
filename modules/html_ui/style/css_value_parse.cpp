@@ -49,6 +49,12 @@ void css_note_viewport_read() {
 	viewport_reads.increment();
 }
 
+static SafeNumeric<uint32_t> font_metric_reads;
+
+uint32_t css_font_metric_read_count() {
+	return font_metric_reads.get();
+}
+
 static SafeNumeric<uint32_t> viewport_height_reads;
 
 uint32_t css_viewport_height_read_count() {
@@ -182,6 +188,7 @@ void css_set_font_metrics_provider(FontMetricsProvider p_provider) {
 }
 
 FontMetrics css_get_font_metrics(const ComputedStyle &p_style, uint32_t p_fields) {
+	font_metric_reads.increment();
 	FontMetrics m;
 	if (font_metrics_provider && font_metrics_provider(p_style, m, p_fields)) {
 		return m;

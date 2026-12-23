@@ -345,6 +345,11 @@ public:
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	// Returns false when nothing changed (the value is the one already written, a value that does not parse, or one taken back that was never set): nothing is marked.
 	bool set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
+	// Whether any style of this engine read a font's own measures (an ex, ch, cap, ic or lh length): the view looks for those only then.
+	bool has_font_metric_readers() const;
+	// A face arrived or was registered: what the engine shares between elements (styles computed once for many) may hold lengths worked out
+	// against the font that was there, so it is let go of. The view marks the elements that read those lengths (ComputedStyle::reads_font_metrics).
+	void note_fonts_changed();
 	// The style attribute of a control's part that is one number (`flex-grow:0.25`), as that number is written.
 	void set_inline_number(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_number);
 	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;

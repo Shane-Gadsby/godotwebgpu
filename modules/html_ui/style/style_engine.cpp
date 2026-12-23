@@ -4304,6 +4304,18 @@ void StyleEngine::Impl::apply_plain_declarations(const Vector<CssDeclaration> &p
 }
 
 void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, PseudoElement p_pseudo, CascadeResult &cr, ComputedStyle &s, int &r_kw) {
+	// Whether a length of this style asked the font for a measure (task 736): the style says so, to be worked out again when a face arrives.
+	struct FontReadNote {
+		ComputedStyle &style;
+		bool &seen;
+		const uint32_t before = css_font_metric_read_count();
+		~FontReadNote() {
+			if (css_font_metric_read_count() != before) {
+				style.reads_font_metrics = true;
+				seen = true;
+			}
+		}
+	} font_read_note{ s, font_readers_seen };
 	s = css_initial_style();
 	bool is_root = !p_parent && p_pseudo == PSEUDO_ELEMENT_NONE;
 	if (p_parent) {
@@ -5802,6 +5814,15 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	I.prev_index.clear();
 	p_dom.note_dirty_cleared();
 	return any_change;
+}
+
+bool StyleEngine::has_font_metric_readers() const {
+	return impl->font_readers_seen;
+}
+
+void StyleEngine::note_fonts_changed() {
+	impl->forget_shared_styles();
+	impl->element_shares.clear();
 }
 
 uint32_t StyleEngine::get_computed_stamp() const {

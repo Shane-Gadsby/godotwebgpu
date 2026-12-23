@@ -680,10 +680,42 @@ void HtmlView::_fonts_arrived(const Vector<String> &p_families) {
 			}
 		}
 	}
+	// A length in ch or ex is the font's own measure: the ones set in a family that arrived are worked out again (and only those).
+	if (_restyle_font_readers(p_families, false)) {
+		any = true;
+	}
 	if (any) {
 		paint_forced = true;
 		queue_update();
 	}
+}
+
+bool HtmlView::_restyle_font_readers(const Vector<String> &p_families, bool p_all) {
+	if (!style_engine.has_font_metric_readers() || dom.size() == 0 || !dom.is_alive(dom.get_document())) {
+		return false;
+	}
+	bool any = false;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		const ComputedStyle *cs = style_result.get(dom, n);
+		if (!cs || !cs->reads_font_metrics) {
+			continue;
+		}
+		bool set_in_family = p_all;
+		for (int i = 0; i < cs->font_family.size() && !set_in_family; i++) {
+			set_in_family = p_families.has(cs->font_family[i].strip_edges().to_lower());
+		}
+		if (set_in_family) {
+			dom.mark_dirty(n, DIRTY_STYLE);
+			any = true;
+		}
+	}
+	if (any) {
+		style_engine.note_fonts_changed();
+	}
+	return any;
 }
 
 void HtmlView::update_now() {
@@ -896,7 +928,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		forms.sync_parts(*this, style_full); // forms
 		video_controls.sync_parts(*this); // <video controls>
 		const bool style_full_before = style_full;
-		const bool changed = style_engine.update(dom, style_result, style_full);
+		bool changed = style_engine.update(dom, style_result, style_full);
 		if (changed || style_full_before || style_engine.get_restyled_element_count() != restyled_before) {
 			cull_cache.invalidate(); // at once: an update that gives up before painting must not leave the next one a stale answer
 		}
@@ -924,6 +956,14 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 					// The block periods this ended hid nothing of this view: it has not been laid out yet, so there is no text to draw again.
 					font_release_seen = FontResolver::get_release_serial();
 				}
+			}
+			// The styles above were worked out before these faces were registered, so a length of the font's own measure (ch, ex) in one of
+			// them is the fallback's: the elements that read one are styled again now (the rest keep what they have), unless the face is
+			// still on its way, in which case its arrival does it (_fonts_arrived()). Task 736.
+			if (!font_display.is_loading() && _restyle_font_readers(Vector<String>(), true)) {
+				changed = style_engine.update(dom, style_result, false) || changed;
+				cull_cache.invalidate();
+				animating = animating || changed;
 			}
 		}
 	}
