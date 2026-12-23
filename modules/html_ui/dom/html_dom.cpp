@@ -601,7 +601,9 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 		_log_invalidation(p_parent, INVALIDATE_TREE, StringName());
 	}
 	_invalidate_dir_auto_from(p_parent);
-	id_index_dirty = true;
+	if (!id_index_dirty && is_inclusive_ancestor(0, p_parent)) {
+		_id_index_add_subtree(p_child);
+	}
 	_bump_unlogged();
 }
 
@@ -613,6 +615,9 @@ void Dom::remove_child(NodeId p_child) {
 	}
 	const bool was_last = nodes[p_child].next_sibling == INVALID_NODE;
 	const NodeId prev = nodes[p_child].prev_sibling;
+	if (!id_index_dirty && is_inclusive_ancestor(0, parent)) {
+		_id_index_remove_subtree(p_child);
+	}
 	_unlink(p_child);
 
 	if (was_last) {
@@ -627,7 +632,6 @@ void Dom::remove_child(NodeId p_child) {
 		_log_invalidation(parent, INVALIDATE_TREE, StringName());
 	}
 	_invalidate_dir_auto_from(parent);
-	id_index_dirty = true;
 	_bump_unlogged();
 }
 
@@ -657,8 +661,7 @@ void Dom::destroy_subtree(NodeId p_node) {
 		nodes[n].in_dirty_list = listed;
 		free_list.push_back(n);
 	}
-	id_index_dirty = true;
-	_bump_unlogged();
+	_bump_unlogged(); // (remove_child() took the subtree's ids out of the index)
 }
 
 // ---- Attributes ----
@@ -701,6 +704,7 @@ void Dom::refresh_attribute_caches(NodeId p_node) {
 	static const StringName class_name("class");
 	static const StringName dir_name("dir");
 	static const StringName src_name("src");
+	const StringName old_id = n.id;
 	n.id = StringName();
 	n.classes.clear();
 	for (const Attribute &a : n.attributes) {
@@ -716,7 +720,12 @@ void Dom::refresh_attribute_caches(NodeId p_node) {
 			_note_attribute_name(a.name);
 		}
 	}
-	id_index_dirty = true;
+	if (!id_index_dirty && old_id != n.id && is_inclusive_ancestor(0, p_node)) {
+		if (!old_id.is_empty()) {
+			_id_index_remove(p_node, old_id);
+		}
+		_id_index_add(p_node);
+	}
 }
 
 const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const {
@@ -779,7 +788,12 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 	}
 	if (name == id_name) {
 		n.id = p_value.is_empty() ? StringName() : StringName(p_value);
-		id_index_dirty = true;
+		if (!id_index_dirty && old_id != n.id && is_inclusive_ancestor(0, p_node)) {
+			if (!old_id.is_empty()) {
+				_id_index_remove(p_node, old_id);
+			}
+			_id_index_add(p_node);
+		}
 		_log_invalidation(p_node, INVALIDATE_ID, old_id);
 		_log_invalidation(p_node, INVALIDATE_ID, n.id);
 	} else if (name == class_name) {
@@ -815,8 +829,10 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 			n.attributes.remove_at(i);
 			if (name == id_name) {
 				_log_invalidation(p_node, INVALIDATE_ID, n.id);
+				if (!id_index_dirty && !n.id.is_empty() && is_inclusive_ancestor(0, p_node)) {
+					_id_index_remove(p_node, n.id);
+				}
 				n.id = StringName();
-				id_index_dirty = true;
 			} else if (name == class_name) {
 				LocalVector<StringName> none;
 				_log_class_difference(p_node, n.classes, none);
@@ -1057,6 +1073,57 @@ void Dom::set_view_transition(bool p_active, const Vector<String> &p_types) {
 
 // ---- Queries and traversal ----
 
+void Dom::_id_index_add(NodeId p_node, bool p_in_tree_order) const {
+	const Node &node = nodes[p_node];
+	if (node.type != NODE_ELEMENT || node.id.is_empty()) {
+		return;
+	}
+	IdEntry &entry = id_index[node.id];
+	entry.nodes.push_back(p_node);
+	if (entry.nodes.size() == 1) {
+		entry.first = p_node;
+	} else if (!p_in_tree_order) {
+		entry.first = INVALID_NODE; // it may come before the one that was first: the next question finds out
+	}
+}
+
+void Dom::_id_index_remove(NodeId p_node, const StringName &p_id) const {
+	HashMap<StringName, IdEntry>::Iterator it = id_index.find(p_id);
+	if (!it) {
+		return;
+	}
+	LocalVector<NodeId> &list = it->value.nodes;
+	for (uint32_t i = 0; i < list.size(); i++) {
+		if (list[i] == p_node) {
+			list.remove_at_unordered(i);
+			break;
+		}
+	}
+	if (list.is_empty()) {
+		id_index.remove(it);
+	} else if (list.size() == 1) {
+		it->value.first = list[0];
+	} else if (it->value.first == p_node) {
+		it->value.first = INVALID_NODE;
+	}
+}
+
+void Dom::_id_index_add_subtree(NodeId p_root) const {
+	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
+		id_index_walk_steps++;
+		_id_index_add(n);
+	}
+}
+
+void Dom::_id_index_remove_subtree(NodeId p_root) const {
+	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
+		id_index_walk_steps++;
+		if (nodes[n].type == NODE_ELEMENT && !nodes[n].id.is_empty()) {
+			_id_index_remove(n, nodes[n].id);
+		}
+	}
+}
+
 NodeId Dom::get_element_by_id(const StringName &p_id) const {
 	if (p_id.is_empty()) {
 		return INVALID_NODE;
@@ -1064,16 +1131,26 @@ NodeId Dom::get_element_by_id(const StringName &p_id) const {
 	if (id_index_dirty) {
 		id_index.clear();
 		for (NodeId n = 0; n != INVALID_NODE; n = next_in_tree_order(n, 0)) {
-			const Node &node = nodes[n];
 			id_index_walk_steps++;
-			if (node.type == NODE_ELEMENT && !node.id.is_empty() && !id_index.has(node.id)) {
-				id_index.insert(node.id, n);
-			}
+			_id_index_add(n, true);
 		}
 		id_index_dirty = false;
 	}
-	const HashMap<StringName, NodeId>::ConstIterator it = id_index.find(p_id);
-	return it ? it->value : INVALID_NODE;
+	HashMap<StringName, IdEntry>::Iterator it = id_index.find(p_id);
+	if (!it) {
+		return INVALID_NODE;
+	}
+	if (it->value.first == INVALID_NODE) {
+		// Several elements have the id, and the set changed since the last question: the first in tree order, by one walk.
+		for (NodeId n = 0; n != INVALID_NODE; n = next_in_tree_order(n, 0)) {
+			id_index_walk_steps++;
+			if (nodes[n].type == NODE_ELEMENT && nodes[n].id == p_id) {
+				it->value.first = n;
+				break;
+			}
+		}
+	}
+	return it->value.first;
 }
 
 NodeId Dom::next_in_tree_order(NodeId p_node, NodeId p_root) const {

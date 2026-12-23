@@ -559,9 +559,8 @@ delete the line when that task lands.
 - **`:has()`** is quadratic in the number of siblings, and its budget of 50,000 selector steps runs out without a warning: the match then
   fails, so `:not(:has(.x))` turns true. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 624.
 - **Big pages** (2,000 rows, a language switch that rewrites everything). The DOM is walked on every change for video controls (when the
-  page has a `video`, `audio`, slot or Lottie picture), slot positions and input prompts. `get_element_by_id()` rebuilds the whole id index
-  after any insert or remove, so do not alternate inserting and looking up in a loop. A running transition keeps two computed styles, about
-  12 KB per property. Write instead: fewer elements (rule 7), and look up once after the batch. Task 624.
+  page has a `video`, `audio`, slot or Lottie picture), slot positions and input prompts. A running transition keeps two computed styles, about
+  12 KB per property. Write instead: fewer elements (rule 7). Task 624.
 - **Making an `HtmlView` during play** (damage numbers, name tags, ghosts). Each new view repeats the parse, DOM, cascade, boxes, display list
   and its own ops texture and materials: 1,310 microseconds on the main thread for Tuckr's flying ghosts against 997 for the same thing in
   Controls (31% behind). Write instead: one view with a `bind:for` row per figure, or keep spare views hidden (`visible = false`, rule 12) and

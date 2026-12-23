@@ -244,8 +244,19 @@ private:
 	LocalVector<NodeId> free_list;
 	LocalVector<NodeId> destroyed_elements; // for the style engine to forget, because their slots are given to new nodes at once (take_destroyed_elements())
 	LocalVector<int32_t> released_styles; // the style slots of destroyed nodes, for the style engine to let go of (take_released_styles())
-	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
-	mutable bool id_index_dirty = true;
+	// Every element of the document that has an id, by id. Built by the first get_element_by_id() and kept up to date by an insert, a
+	// removal and a change of id after that, so the next question does not walk the page again. `first` is the one in tree order (known
+	// at once when the id is on one element, worked out by one walk when several have it and the set changed, INVALID_NODE until then).
+	struct IdEntry {
+		LocalVector<NodeId> nodes;
+		NodeId first = INVALID_NODE;
+	};
+	mutable HashMap<StringName, IdEntry> id_index;
+	mutable bool id_index_dirty = true; // not built (or thrown away): the next question builds it
+	void _id_index_add(NodeId p_node, bool p_in_tree_order = false) const;
+	void _id_index_remove(NodeId p_node, const StringName &p_id) const;
+	void _id_index_add_subtree(NodeId p_root) const;
+	void _id_index_remove_subtree(NodeId p_root) const;
 	uint64_t version = 0; // Bumped by every mutation.
 	uint64_t content_version = 0; // Bumped by every mutation except a change of element state bits (:hover, :active, :focus ...).
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
