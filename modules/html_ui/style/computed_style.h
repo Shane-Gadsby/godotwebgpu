@@ -1780,6 +1780,9 @@ struct StyleResult {
 	bool may_have_text_fx = true;
 	bool may_have_blend = true; // Some style of this result has mix-blend-mode other than normal (Builder::find_isolated_contexts()).
 	bool may_have_backdrop = true; // Some style of this result has a backdrop-filter (Builder::subtree_has_backdrop(): a page without one skips its walks).
+	// Some style of this result has counter-reset, counter-increment or counter-set, or a counter() or counters() in its content: FlowCtx
+	// keeps the counters at every element while it builds the boxes (LayoutTree::counter_states), so that an edit can be laid out in part.
+	bool may_have_counters = true;
 	void note_style(const ComputedStyle &p_style) {
 		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.contain_intrinsic[0].is_auto || p_style.contain_intrinsic[1].is_auto) {
 			may_have_content_visibility = true;
@@ -1798,6 +1801,17 @@ struct StyleResult {
 		}
 		if (!p_style.backdrop_filter.is_empty()) {
 			may_have_backdrop = true;
+		}
+		if (!may_have_counters && (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty() || !p_style.content_items.is_empty())) {
+			for (const ContentItem &item : p_style.content_items) {
+				if (item.kind == ContentItem::COUNTER || item.kind == ContentItem::COUNTERS) {
+					may_have_counters = true;
+					break;
+				}
+			}
+			if (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty()) {
+				may_have_counters = true;
+			}
 		}
 	}
 	// The elements whose slot changed since end_frame(), oldest first: a layout tree re-points the boxes it holds (LayoutTree::sync_styles()).

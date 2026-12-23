@@ -239,6 +239,21 @@ public:
 	const StyleResult &styles;
 	int quote_depth = 0; // How deep in open-quotes the box tree being built is (open-quote and close-quote count it in document order)
 	CounterScope counters; // The CSS counters in scope at the point of the document the box tree is being built.
+	// Task 745: the counters at every element are kept while a page that has counters is built (LayoutTree::counter_states), so that a
+	// subtree rebuilt alone starts where the document stood at it. counters_failed: a rebuild changed what the rest of the page sees of the
+	// counters and something there would read it, or the counters at its start were not known: the page is laid out in full.
+	bool record_counters = false;
+	bool counters_failed = false;
+	HashSet<NodeId> counters_rebuilt; // the elements built again by this pass (their states are the new ones)
+	void counters_record(NodeId p_node, bool p_exit);
+	// Puts the scope where the document stood at p_node, before it applied its own counter properties: what the build left for it, or for
+	// an element that has no box yet (p_inserted) what the element before it left. False: not known.
+	bool counters_seed(NodeId p_node, bool p_inserted);
+	// A subtree that was built again leaves the counters as p_new_exit, where it left p_old_exit: if that is not what the rest of the page
+	// saw, the states of the elements that see it are brought along, or (when one of them would read what changed) the layout fails.
+	void counters_settle(NodeId p_root, const LocalVector<CounterScope::Instance> &p_old_exit, const LocalVector<CounterScope::Instance> &p_new_exit);
+	// An element that goes (display: none) takes what it did to the counters with it.
+	void counters_removed(NodeId p_node);
 
 	explicit FlowCtx(LayoutEngine &p_engine) :
 			eng(p_engine), tree(p_engine.get_tree()), dom(p_engine.get_dom()), styles(p_engine.get_styles()) {}
@@ -279,7 +294,7 @@ public:
 	void find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone);
 	bool can_keep_boxes(NodeId p_node); // see plan_child_rebuild(): CHILD_REBUILD_KEEP
 	bool renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box);
-	BoxId rebuild_child(BoxId p_owner, NodeId p_child);
+	BoxId rebuild_child(BoxId p_owner, NodeId p_child, bool p_inserted = false);
 	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);
 	void set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children);
 	ComputedStyle *make_anonymous_style(const ComputedStyle *p_parent, Display p_display);
