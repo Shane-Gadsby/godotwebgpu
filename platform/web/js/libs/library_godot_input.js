@@ -508,6 +508,11 @@ const GodotInput = {
 		const func = GodotRuntime.get_func(callback);
 		const canvas = GodotConfig.canvas;
 		function move_cb(evt) {
+			// A finger's pointer move is not a mouse move: the touch listeners deliver it as an InputEventScreenDrag, and with
+			// Input.emulate_mouse_from_touch on the engine makes the mouse motion itself (with DEVICE_ID_EMULATION).
+			if (evt.pointerType === 'touch') {
+				return;
+			}
 			const rect = canvas.getBoundingClientRect();
 			const pos = GodotInput.computePosition(evt, rect);
 			// Scale movement
@@ -516,9 +521,8 @@ const GodotInput = {
 			const rel_pos_x = evt.movementX * rw;
 			const rel_pos_y = evt.movementY * rh;
 			const modifiers = GodotInput.getModifiers(evt);
-			// A move that has a button is another button going down or up beside a held one: its own mouse event follows. A touch has its own
-			// `buttons`.
-			if (GodotInput.heldMouseButtons && evt.button === -1 && evt.pointerType !== 'touch') {
+			// A move that has a button is another button going down or up beside a held one: its own mouse event follows.
+			if (GodotInput.heldMouseButtons && evt.button === -1) {
 				GodotInput.releaseLostMouseButtons(evt, pos, modifiers, 0);
 			}
 			func(pos[0], pos[1], rel_pos_x, rel_pos_y, modifiers, evt.pressure);
