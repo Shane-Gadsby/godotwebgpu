@@ -189,6 +189,11 @@ public:
 	// Tests: what a click on the toolbar and in the DOM tree does.
 	void set_visual_editing(bool p_on);
 	void set_snap(bool p_on);
+	Control *get_edit_toggle() const;
+	Control *get_snap_check() const;
+	bool is_visual_editing() const;
+	bool is_snap() const;
+	bool is_write_to_rule() const;
 	bool select_element_by_id(const String &p_id);
 
 	HtmlUIEditorTools(HtmlUIEditor *p_editor);

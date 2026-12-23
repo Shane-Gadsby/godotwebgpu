@@ -386,16 +386,10 @@ void HtmlGoTo::show_files() {
 }
 
 void HtmlGoTo::register_with_editor() {
-	const Ref<Shortcut> symbols = ED_SHORTCUT("html_ui/go_to_symbol", TTRC("Go to HTML/CSS Symbol..."), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | KeyModifierMask::SHIFT | Key::N);
-	// Quick Open (Shift+Alt+O) lists a resource only when it has a UID, which .html and .css files do not.
-	const Ref<Shortcut> files = ED_SHORTCUT("html_ui/go_to_file", TTRC("Go to HTML/CSS File..."), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | KeyModifierMask::SHIFT | Key::O);
-	if (EditorCommandPalette::get_singleton()) {
-		EditorCommandPalette::get_singleton()->add_command(TTR("Go to HTML/CSS Symbol..."), "html_ui/go_to_symbol", callable_mp_static(&HtmlGoTo::show_symbols), symbols);
-		EditorCommandPalette::get_singleton()->add_command(TTR("Go to HTML/CSS File..."), "html_ui/go_to_file", callable_mp_static(&HtmlGoTo::show_files), files);
-	}
+	// The shortcuts and palette entries are the command list's (html_ui_commands.h, which registers them first); this listens for the keys.
 	if (EditorNode::get_singleton()) {
 		HtmlGoToHost *host = memnew(HtmlGoToHost);
-		host->set_shortcuts(symbols, files);
+		host->set_shortcuts(ED_GET_SHORTCUT("html_ui/go_to_symbol"), ED_GET_SHORTCUT("html_ui/go_to_file"));
 		EditorNode::get_singleton()->get_gui_base()->add_child(host);
 	}
 }

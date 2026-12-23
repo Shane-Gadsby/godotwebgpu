@@ -40,6 +40,7 @@
 #include "html_code_snippets.h"
 #include "html_go_to.h"
 #include "html_outline.h"
+#include "html_ui_commands.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -213,14 +214,11 @@ void HtmlCodeEditor::_bind_methods() {
 }
 
 void HtmlCodeEditor::register_with_editor() {
-	HtmlCodeHover::register_shortcut();
+	// Every shortcut and palette entry of the UI screen and the Source view (jump to matching, live templates, go to declaration, quick
+	// documentation, go to symbol, ...) is made once from the command list (html_ui_commands.h, task 729).
+	HtmlUI::HtmlUICommands::register_with_editor();
 	// Behavior > Formatting's .html and .css settings are editor defaults (editor/settings/editor_settings.cpp), for --doctool.
-	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
-	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
-	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);
-	ED_SHORTCUT("html_ui/surround_with_live_template", TTRC("Surround with Live Template"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::T);
 	HtmlCodeSnippets::register_with_editor();
-	HtmlCodeNavigation::register_shortcuts();
 	HtmlCodeNavigation::watch_script_editors(); // The names in scripts and scenes (task 315).
 	if (ScriptEditor::get_singleton()) {
 		Ref<HtmlCodeHighlighter> highlighter;
