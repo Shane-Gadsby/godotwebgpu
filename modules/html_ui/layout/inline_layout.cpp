@@ -1266,6 +1266,7 @@ struct InlineBuilder {
 			FontMetricsPx hfm;
 			bool have_font = false;
 			float hyphen_w = 0.0f;
+			HashMap<char32_t, float> lone_advance; // letter -> its advance shaped alone: the font, size and features are this item's, so it is the same at every break
 			auto hyphen_width = [&]() {
 				if (!have_font) {
 					hfm = ctx.font_metrics(hs);
@@ -1291,16 +1292,23 @@ struct InlineBuilder {
 				if (!have_font || !hfm.font.is_valid() || hs.letter_spacing != 0.0f || p_o < 1 || !ifc.gend[p_o - 1] || !ifc.gend[p_o]) {
 					return 0.0f;
 				}
-				const RID one = ts->create_shaped_text();
-				ts->shaped_text_add_string(one, ifc.text.substr(p_o - 1, 1), hfm.font->get_rids(), hfm.size, parse_features(hs), String(hs.lang).replace("_", "-"));
-				const Glyph *g = ts->shaped_text_get_glyphs(one);
-				const int glyph_count = ts->shaped_text_get_glyph_count(one);
+				const char32_t letter = ifc.text[p_o - 1];
 				float alone = 0.0f;
-				for (int gi = 0; gi < glyph_count; gi++) {
-					alone += g[gi].advance * g[gi].repeat;
+				if (const float *known = lone_advance.getptr(letter)) {
+					alone = *known;
+				} else {
+					Hyphenation::stats().kern_shapings++;
+					const RID one = ts->create_shaped_text();
+					ts->shaped_text_add_string(one, ifc.text.substr(p_o - 1, 1), hfm.font->get_rids(), hfm.size, parse_features(hs), String(hs.lang).replace("_", "-"));
+					const Glyph *g = ts->shaped_text_get_glyphs(one);
+					const int glyph_count = ts->shaped_text_get_glyph_count(one);
+					for (int gi = 0; gi < glyph_count; gi++) {
+						alone += g[gi].advance * g[gi].repeat;
+					}
+					ts->free_rid(one);
+					alone *= Math::floor(hs.font_size * 64.0f + 0.0001f) / 64.0f / (float)hfm.size;
+					lone_advance[letter] = alone;
 				}
-				ts->free_rid(one);
-				alone *= Math::floor(hs.font_size * 64.0f + 0.0001f) / 64.0f / (float)hfm.size;
 				const float kern = alone - ifc.adv[p_o - 1];
 				return Math::abs(kern) < 1.5f ? kern : 0.0f;
 			};
