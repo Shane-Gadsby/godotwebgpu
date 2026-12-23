@@ -57,11 +57,31 @@ struct LangNameInfo {
 	String file; // ... and its file.
 };
 
+// An exported variable of a component's script (`@export var max_hp := 3`): the attribute that sets it, `max-hp` (task 636). Read from the
+// script's text, so the type is what the script says (`int`, `Array[Item]`, an enum's name) and the default is the initialiser as written.
+struct LangComponentExport {
+	String attribute; // "max-hp"
+	String variable; // "max_hp"
+	String type; // "int"; empty when the script's text does not say
+	String default_text; // "3"; empty when there is no initialiser
+	LangRange name_range; // The variable's name in the script
+};
+
 struct LangComponentInfo {
 	String tag; // "inventory-slot"
 	String html_path;
 	String script_path; // "" when the component has none.
-	Vector<String> props; // Attributes the script reads from its host (get_attribute("count"), `name == "count"`).
+	Vector<String> props; // Attributes the script reads from its host (get_attribute("count"), `name == "count"`), then its exported variables as attributes.
+	Vector<LangComponentExport> exports; // The script's exported variables (task 636): attributes set them, typed.
+	const LangComponentExport *find_export(const String &p_attribute) const {
+		const String want = p_attribute.to_lower().replace_char('_', '-');
+		for (const LangComponentExport &e : exports) {
+			if (e.attribute == want) {
+				return &e;
+			}
+		}
+		return nullptr;
+	}
 	Vector<String> slots; // <slot name="x"> names; "" for the default slot.
 	Vector<String> handlers; // The script's funcs: what on:click="" inside the template may name.
 	Vector<String> members; // The script's variables, constants and signals: what bind: may read.

@@ -32,6 +32,7 @@
 
 #include "../dom/html_dom.h"
 #include "css_style_sheet.h"
+#include "html_component_props.h"
 #include "html_console.h"
 #include "html_element.h"
 
@@ -49,7 +50,9 @@ class HtmlElement;
 // gets lifecycle calls. All the work is in this file; HtmlView and HtmlElement only call the hooks listed in DESIGN.md.
 
 // Optional base class for a component's script (`extends HtmlComponent`). A component script may also extend RefCounted:
-// the engine calls `_ready`, `_attribute_changed` and `_removed` by name on whatever the script defines.
+// the engine calls `_ready`, `_attribute_changed` and `_removed` by name on whatever the script defines. The script's exported variables
+// (`@export var max_hp := 3`) are set from the host's same-named attributes (`max-hp="5"`) in the variable's type, before `_ready` and
+// again when the attribute changes; `_attribute_changed` runs after the variable is updated (task 636).
 class HtmlComponent : public RefCounted {
 	GDCLASS(HtmlComponent, RefCounted);
 
@@ -98,6 +101,9 @@ public:
 	static void rescan();
 	static bool is_empty();
 	static const ComponentDefinition *find(const StringName &p_tag);
+	// The script of a registered component (the one given, the one named, or the .gd/.gdb beside the template), or null. The editor reads
+	// its exported variables from it without running anything (task 636).
+	static Ref<Script> load_script(const StringName &p_tag);
 	static Vector<String> get_tags();
 };
 
@@ -108,6 +114,7 @@ class ViewComponents {
 		uint32_t definition_version = 0;
 		Vector<NodeId> nodes; // Detached nodes in the view's own Dom; cloned for every instance.
 		Ref<Script> script;
+		Vector<ComponentExport> exports; // The script's exported variables: attributes set them (task 636).
 		Ref<CssStyleSheet> sheet; // The scoped styles, also listed in `sheets`.
 	};
 
@@ -117,6 +124,7 @@ class ViewComponents {
 		Ref<RefCounted> object; // The script instance, null when the component has no script.
 		bool expanded = false;
 		bool ready = false; // `_ready` has been called.
+		HashMap<StringName, Variant> defaults; // An exported variable's value before an attribute first set it: what removing the attribute restores.
 	};
 
 	HashMap<StringName, Template> templates;
@@ -124,6 +132,7 @@ class ViewComponents {
 	HashMap<NodeId, NodeId> scope_of; // Node cloned from a template -> the host whose template it came from.
 	Vector<Ref<CssStyleSheet>> sheets; // Scoped, one per component used in this view.
 	int depth = 0;
+	bool from_binding = false; // A bind: write is in progress: the variable has its real value already, the attribute's text is not parsed again.
 
 	Template *_get_template(HtmlView &p_view, const StringName &p_tag, const ComponentDefinition &p_def);
 	bool _load_template(HtmlView &p_view, const StringName &p_tag, const ComponentDefinition &p_def, Template &r_template);
@@ -137,6 +146,11 @@ class ViewComponents {
 	NodeId use_site = INVALID_NODE; // the element being expanded, for messages (task 646)
 	void _report(HtmlView &p_view, HtmlConsole::Level p_level, const StringName &p_tag, const String &p_what, const String &p_fix);
 	void _call(HtmlView &p_view, Object *p_object, const StringName &p_method, const Variant *p_args, int p_argc);
+	const Vector<ComponentExport> *_exports_of(NodeId p_node) const;
+	// Sets the exported variable `p_export` of the instance on p_node: from the attribute's text, from a real value, or (both null) back to
+	// its default. A value that does not fit is one console problem at the attribute, and the variable keeps what it had.
+	void _assign_export(HtmlView &p_view, NodeId p_node, const ComponentExport &p_export, const StringName &p_attribute, const String *p_text, const Variant *p_value);
+	void _apply_attributes(HtmlView &p_view, NodeId p_node);
 
 public:
 	// Expands every unexpanded component host in the subtree of p_root (which must be attached to the document), nested
@@ -148,8 +162,31 @@ public:
 	void subtree_removed(HtmlView &p_view, NodeId p_root);
 	// Drops everything (the DOM is about to be replaced); p_notify calls `_removed` first.
 	void clear(HtmlView &p_view, bool p_notify);
-	// `set_attribute`/`remove_attribute` on an expanded host.
-	void attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new);
+	// `set_attribute`/`remove_attribute` on an expanded host. The exported variable of that name is updated, then `_attribute_changed` runs.
+	void attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new, bool p_was_present = true, bool p_is_present = true);
+	// `bind:name="expr"` on a component host: when the component exports a variable of that name, the real value goes to it (an Array, a
+	// Resource, not their text). A value that is not plain text (an Array, Dictionary, Object...) is then not written to the attribute at
+	// all (its text would be a cost and no use) and `_attribute_changed(name, "", "")` is called: BIND_DONE. For any other value the
+	// caller writes the attribute under a BindWrite, which keeps the text from being parsed a second time: BIND_TEXT.
+	enum BindResult {
+		BIND_NONE, // Not an exported variable: the binding writes the attribute as it always did.
+		BIND_TEXT,
+		BIND_DONE,
+	};
+	BindResult bind_value(HtmlView &p_view, NodeId p_node, const String &p_name, const Variant &p_value);
+	struct BindWrite {
+		ViewComponents &components;
+		BindWrite(ViewComponents &p_components, bool p_on) :
+				components(p_components) {
+			components.from_binding = p_on;
+		}
+		~BindWrite() { components.from_binding = false; }
+	};
+	// The exported variables of the component on p_node (empty when it has none or is not one): for the Inspector and tests.
+	Vector<ComponentExport> get_exports(NodeId p_node) const {
+		const Vector<ComponentExport> *e = _exports_of(p_node);
+		return e ? *e : Vector<ComponentExport>();
+	}
 	// The component script object `on:click="method"` on p_node resolves to, or nullptr.
 	Object *find_handler_object(NodeId p_node, const StringName &p_method) const;
 	// The script object of the component whose template made this node, or null (no component, or one with no script).

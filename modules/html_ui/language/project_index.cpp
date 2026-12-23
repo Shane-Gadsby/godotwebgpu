@@ -222,6 +222,21 @@ void ProjectIndexSnapshot::_finish() {
 			const Ref<LangDocument> script = documents[info.script_path];
 			info.props = script->get_script_info().attribute_reads;
 			for (const LangScriptItem &item : script->get_script_info().items) {
+				if (item.kind == LangScriptItem::VAR && item.is_exported && !item.is_static) {
+					LangComponentExport exported;
+					exported.variable = item.name;
+					exported.attribute = item.name.to_snake_case().replace_char('_', '-');
+					exported.type = item.type.begins_with("const:") ? item.type.substr(6) : item.type; // `Color.WHITE` is a Color
+					exported.name_range = item.name_range;
+					const int eq = item.detail.find("=");
+					if (eq >= 0) {
+						exported.default_text = item.detail.substr(eq + 1).strip_edges();
+					}
+					info.exports.push_back(exported);
+					if (!info.props.has(exported.attribute)) {
+						info.props.push_back(exported.attribute);
+					}
+				}
 				if (item.kind == LangScriptItem::FUNC) {
 					info.handlers.push_back(item.name);
 				} else {

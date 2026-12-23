@@ -33,6 +33,7 @@
 // The UI screen's side of the Inspector rows for the selected element (html_ui_element_inspector.h): what the screen tells the Inspector
 // about the element, and the edits it makes when the Inspector sets a row. Every edit is one step of the screen's own undo history.
 
+#include "../view/html_component.h"
 #include "css_source_patcher.h"
 #include "html_source_patcher.h"
 #include "html_ui_editor_plugin.h"
@@ -81,6 +82,16 @@ PackedStringArray HtmlUIEditor::element_attribute_names() const {
 		}
 	}
 	return names;
+}
+
+// A component's script is read for the variables it exports, never run: the same list the page's attributes set when the game runs.
+Vector<ComponentExport> HtmlUIEditor::element_component_exports() const {
+	Vector<ComponentExport> exports;
+	if (selected_node >= 0) {
+		const Ref<Script> script = ComponentRegistry::load_script(StringName(tree.get(selected_node).tag));
+		ComponentProps::collect(script, exports, true);
+	}
+	return exports;
 }
 
 String HtmlUIEditor::element_attribute(const String &p_name) const {

@@ -2541,6 +2541,7 @@ static void set_attribute_noting(HtmlView &p_view, Dom &p_dom, NodeId p_node, co
 	// p_value null removes. The same steps as HtmlElement::set_attribute, so components hear about it.
 	const String *old_ptr = p_dom.get_attribute(p_node, p_name);
 	const String old = old_ptr ? *old_ptr : String();
+	const bool had = old_ptr != nullptr;
 	if (p_value) {
 		p_dom.set_attribute(p_node, p_name, *p_value);
 	} else if (old_ptr) {
@@ -2549,7 +2550,7 @@ static void set_attribute_noting(HtmlView &p_view, Dom &p_dom, NodeId p_node, co
 		return;
 	}
 	p_view.note_node_changed(p_node);
-	p_view.get_components().attribute_changed(p_view, p_node, String(p_name), old, p_value ? *p_value : String());
+	p_view.get_components().attribute_changed(p_view, p_node, String(p_name), old, p_value ? *p_value : String(), had, p_value != nullptr);
 }
 
 static bool set_class_present(Dom &p_dom, NodeId p_node, const String &p_class, bool p_on) {
@@ -2647,6 +2648,17 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			p_view.note_node_changed(node);
 		} break;
 		case K_ATTR: {
+			ViewComponents::BindResult to_component = ViewComponents::BIND_NONE; // a component host's exported variable takes the real value (task 636)
+			if (p_view.get_components().has_instances()) {
+				const Variant::Type vt = p_value.get_type();
+				const bool is_text = vt <= Variant::STRING || vt == Variant::STRING_NAME || vt == Variant::COLOR || vt == Variant::NODE_PATH || (vt >= Variant::VECTOR2 && vt <= Variant::RECT2I);
+				if (!is_text) {
+					if (p_view.get_components().bind_value(p_view, node, String(p_binding.target), p_value) == ViewComponents::BIND_DONE) {
+						stats.dom_writes++;
+						break;
+					}
+				}
+			}
 			const bool remove = p_value.get_type() == Variant::NIL || (p_value.get_type() == Variant::BOOL && !bool(p_value));
 			const String s = p_value.get_type() == Variant::BOOL ? String() : variant_to_text(p_value);
 			const Variant next = remove ? Variant() : Variant(s);
@@ -2656,6 +2668,10 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			p_binding.last = next;
 			p_binding.has_last = true;
 			stats.dom_writes++;
+			if (p_view.get_components().has_instances()) {
+				to_component = p_view.get_components().bind_value(p_view, node, String(p_binding.target), p_value);
+			}
+			ViewComponents::BindWrite writing(p_view.get_components(), to_component != ViewComponents::BIND_NONE);
 			set_attribute_noting(p_view, dom, node, p_binding.target, remove ? nullptr : &s);
 		} break;
 		case K_CLASS_TOGGLE: {
