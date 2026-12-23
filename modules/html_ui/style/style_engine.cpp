@@ -4146,6 +4146,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	I.forget_destroyed(p_dom);
 	ViewportReadWatch<Impl> viewport_watch(I);
 	I.ensure_index();
+	CssSelectorPass selector_pass(p_dom); // what a :has(~ .x) finds out about a row is kept for the rows after it
 	I.picker_parent_select = INVALID_NODE; // the picker style options inherit is made again each update
 	r_result.engine = this;
 	r_result.position_try_rules = &I.position_try;

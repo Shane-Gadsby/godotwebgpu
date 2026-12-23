@@ -1462,6 +1462,24 @@ static thread_local uint32_t g_has_depth = 0; // inside the relative selectors o
 
 static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
+// ---- What a pass keeps about :has(~ ...) (see CssSelectorPass) ----
+
+// For a compound reached through the `~` combinator: the last sibling of a parent that is the compound and has the rest of the
+// relative selector after it, found once by a walk from the end of the list. An anchor has such a sibling after it when that one is
+// after the anchor, so n anchors cost one walk and n comparisons, not n walks.
+struct HasSiblingKey {
+	const CompoundSelector *compound = nullptr;
+	NodeId parent = INVALID_NODE;
+	NodeId scope = INVALID_NODE;
+	uint32_t hash() const { return hash_murmur3_one_32((uint32_t)(((uintptr_t)compound) >> 3), hash_murmur3_one_32(parent, hash_murmur3_one_32(scope))); }
+	bool operator==(const HasSiblingKey &p_other) const { return compound == p_other.compound && parent == p_other.parent && scope == p_other.scope; }
+};
+static thread_local const Dom *g_pass_dom = nullptr;
+static thread_local uint32_t g_pass_depth = 0;
+static thread_local uint64_t g_pass_version = 0;
+static thread_local HashMap<HasSiblingKey, NodeId> g_pass_last_match;
+static bool g_pass_enabled = true;
+
 // The end of an outermost match: when it ran out of steps its answer is not known, so it is not a match, and neither is the negation
 // of what could not be settled (`:not(:has(.x))` was true for an anchor whose :has() was cut short). Said once in the console.
 static bool _finish_match(bool p_result) {
@@ -1503,14 +1521,55 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 			const NodeId next = _next_element(p_dom, p_base);
 			return next != INVALID_NODE && candidate(next);
 		}
-		case COMBINATOR_SUBSEQUENT_SIBLING:
+		case COMBINATOR_SUBSEQUENT_SIBLING: {
 			g_sibling_combinator_steps++;
+			const NodeId parent = p_dom.get(p_base).parent;
+			if (g_pass_enabled && g_pass_dom == &p_dom && parent != INVALID_NODE && !p_dom.get(p_base).internal) {
+				if (g_pass_version != p_dom.get_version()) {
+					g_pass_version = p_dom.get_version(); // the document changed during the pass: what was kept is not to be trusted
+					g_pass_last_match.clear();
+				}
+				HasSiblingKey key;
+				key.compound = &compound;
+				key.parent = parent;
+				key.scope = p_scope;
+				NodeId found = INVALID_NODE;
+				HashMap<HasSiblingKey, NodeId>::Iterator it = g_pass_last_match.find(key);
+				if (it) {
+					found = it->value;
+				} else {
+					// From the end of the list: the first one that is the compound (and has the rest after it) is the last of them.
+					for (NodeId s = p_dom.get(parent).last_child; s != INVALID_NODE; s = p_dom.get(s).prev_sibling) {
+						const Node &sn = p_dom.get(s);
+						if (sn.type != NODE_ELEMENT || sn.internal) {
+							continue;
+						}
+						p_dom.note_sibling_scan(1);
+						if (candidate(s)) {
+							found = s;
+							break;
+						}
+					}
+					if (!g_budget_exhausted) {
+						g_pass_last_match.insert(key, found); // (not when the walk was cut short: that answer is not known)
+					}
+				}
+				if (found == INVALID_NODE) {
+					return false;
+				}
+				int32_t base_start = 0, base_end = 0, last_start = 0, last_end = 0;
+				p_dom.get_element_sibling_position(p_base, base_start, base_end);
+				p_dom.get_element_sibling_position(found, last_start, last_end);
+				return last_start > base_start;
+			}
 			for (NodeId s = _next_element(p_dom, p_base); s != INVALID_NODE; s = _next_element(p_dom, s)) {
+				p_dom.note_sibling_scan(1);
 				if (candidate(s)) {
 					return true;
 				}
 			}
 			return false;
+		}
 		default:
 			for (NodeId n = p_dom.next_in_tree_order(p_base, p_base); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_base)) {
 				if (p_dom.get(n).type == NODE_ELEMENT && candidate(n)) {
@@ -2200,6 +2259,25 @@ uint32_t css_selector_sibling_combinator_steps() {
 
 uint32_t css_selector_has_evaluations() {
 	return g_has_evaluations;
+}
+
+CssSelectorPass::CssSelectorPass(const Dom &p_dom) {
+	if (g_pass_depth++ == 0) {
+		g_pass_dom = &p_dom;
+		g_pass_version = p_dom.get_version();
+		g_pass_last_match.clear();
+	}
+}
+
+CssSelectorPass::~CssSelectorPass() {
+	if (--g_pass_depth == 0) {
+		g_pass_dom = nullptr;
+		g_pass_last_match.clear();
+	}
+}
+
+void css_selector_pass_set_enabled(bool p_enabled) {
+	g_pass_enabled = p_enabled;
 }
 
 uint32_t css_selector_budget_exhaustions() {

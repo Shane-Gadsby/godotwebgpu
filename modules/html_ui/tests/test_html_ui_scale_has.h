@@ -125,4 +125,95 @@ TEST_CASE("[HtmlUI][Scale][Has] the anchors found by the invalidation are the sa
 	}
 }
 
+// ---- Evaluating `:has(~ ...)` ----
+
+// n rows, a few of them `hot` (and a pair `a` then `b` that is next to each other): each row is asked if something after it is hot.
+static String hot_rows(int p_count) {
+	String h = "<ul id='u'>";
+	for (int i = 0; i < p_count; i++) {
+		String cls = "row";
+		if (i == p_count / 4 || i == (p_count * 3) / 5) {
+			cls += " hot";
+		}
+		if (i == p_count / 2) {
+			cls += " a";
+		}
+		if (i == p_count / 2 + 1) {
+			cls += " b";
+		}
+		h += vformat("<li id='i%d' class='%s'><span></span></li>", i, cls);
+	}
+	return h + "</ul>";
+}
+
+static const char *HOT_CSS = "li:has(~ .hot) { opacity: 0.5; } li:has(~ .a + .b) { width: 3px; } li:has(~ .hot > span) { height: 4px; } li:not(:has(~ .hot)) { margin-left: 5px; }";
+
+// Sibling steps of one full cascade of the page, with what a pass keeps or without it.
+static uint64_t hot_steps_for(int p_count, bool p_pass, Rig **r_rig = nullptr) {
+	css_selector_pass_set_enabled(p_pass);
+	Rig *r = memnew(Rig(hot_rows(p_count), HOT_CSS, false));
+	r->update(true);
+	css_selector_pass_set_enabled(true);
+	const uint64_t steps = r->dom.get_sibling_scan_steps();
+	if (r_rig) {
+		*r_rig = r;
+	} else {
+		memdelete(r);
+	}
+	return steps;
+}
+
+TEST_CASE("[HtmlUI][Scale][Has] asking :has(~ .x) of every row of a list scans the list once, not once a row") {
+	const uint64_t small = hot_steps_for(250, true);
+	const uint64_t big = hot_steps_for(2000, true);
+	CHECK_MESSAGE(big <= small * 12, "siblings scanned for 250 rows ", (int)small, ", for 2000 ", (int)big);
+	// What it replaces: without the pass the scans of 8 times the rows cost about 64 times.
+	const uint64_t plain_small = hot_steps_for(250, false);
+	const uint64_t plain_big = hot_steps_for(2000, false);
+	CHECK_MESSAGE(plain_big > plain_small * 30, "without the pass: for 250 rows ", (int)plain_small, ", for 2000 ", (int)plain_big);
+	CHECK(big < plain_big / 4);
+}
+
+TEST_CASE("[HtmlUI][Scale][Has] the answers with the pass are the plain ones") {
+	const int n = 400;
+	Rig *with = nullptr;
+	Rig *without = nullptr;
+	hot_steps_for(n, true, &with);
+	hot_steps_for(n, false, &without);
+	int hot_after = 0;
+	for (int i = 0; i < n; i++) {
+		const String id = vformat("i%d", i);
+		for (const char *p : { "opacity", "width", "height", "margin-left" }) {
+			CHECK_MESSAGE(prop(*with, id, p) == prop(*without, id, p), id, " ", p);
+		}
+		hot_after += prop(*with, id, "opacity") == "0.5" ? 1 : 0;
+	}
+	// The second hot row is at 240 (3/5 of 400): the rows before it see it, the others do not.
+	CHECK(hot_after == 240);
+	CHECK(prop(*with, "i239", "opacity") == "0.5");
+	CHECK(prop(*with, "i240", "opacity") == "1");
+	CHECK(prop(*with, "i240", "margin-left") == "5px");
+	CHECK(prop(*with, "i10", "margin-left") == "0px");
+	CHECK(prop(*with, "i199", "width") == "3px"); // something after it is an .a followed by a .b
+	CHECK(prop(*with, "i200", "width") == "auto");
+	memdelete(with);
+	memdelete(without);
+}
+
+TEST_CASE("[HtmlUI][Scale][Has] a change in the middle of a pass or between two passes is seen") {
+	Rig r(hot_rows(60), "li:has(~ .hot) { opacity: 0.5; }", false);
+	r.update(true);
+	CHECK(prop(r, "i10", "opacity") == "0.5");
+	CHECK(prop(r, "i40", "opacity") == "1"); // the hot rows are 15 and 36
+	r.dom.set_attribute(r.dom.get_element_by_id("i58"), "class", "row hot");
+	r.update();
+	CHECK(prop(r, "i40", "opacity") == "0.5");
+	CHECK(prop(r, "i58", "opacity") == "1");
+	r.dom.set_attribute(r.dom.get_element_by_id("i58"), "class", "row");
+	r.dom.set_attribute(r.dom.get_element_by_id("i36"), "class", "row");
+	r.update();
+	CHECK(prop(r, "i14", "opacity") == "0.5"); // only the hot row at 15 is left
+	CHECK(prop(r, "i20", "opacity") == "1");
+}
+
 } // namespace TestHtmlUIScaleHas

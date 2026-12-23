@@ -386,6 +386,18 @@ uint32_t css_selector_sibling_combinator_steps();
 uint32_t css_selector_has_evaluations();
 // Running count of matches that ran out of their step budget (and so answered false: see MAX_MATCH_STEPS).
 uint32_t css_selector_budget_exhaustions();
+// While one of these lives, what a :has() works out about the siblings after an element is kept for the elements after it
+// (`li:has(~ .hot)` asked of 2,000 rows scans the list once, not once a row), for as long as the document is not changed. The style
+// engine makes one around the cascade of an update; a selector asked outside one is answered the plain way.
+class CssSelectorPass {
+public:
+	explicit CssSelectorPass(const Dom &p_dom);
+	~CssSelectorPass();
+	CssSelectorPass(const CssSelectorPass &) = delete;
+	CssSelectorPass &operator=(const CssSelectorPass &) = delete;
+};
+// For the tests: off, the passes keep nothing (to compare the answers and the work with the plain way).
+void css_selector_pass_set_enabled(bool p_enabled);
 // Whether a :has() relative selector (list) matches with p_anchor as the element it is asked of. For the tests.
 bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope = INVALID_NODE);
 
