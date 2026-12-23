@@ -1080,7 +1080,7 @@ class Builder {
 		if (!st) {
 			return true;
 		}
-		if (st->has_transform_family() || st->perspective > 0.0f || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || !st->godot_material.is_empty() || !st->box_reflect.none || st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->position == POSITION_FIXED || st->position == POSITION_STICKY || st->is_multicol() || st->text_stroke_width > 0.0f || st->border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (st->has_transform_family() || st->perspective > 0.0f || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->has_mask() || st->rare().clip_path.kind != ClipPath::NONE || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || !st->godot_material.is_empty() || !st->rare().box_reflect.none || st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->position == POSITION_FIXED || st->position == POSITION_STICKY || st->is_multicol() || st->text_stroke_width > 0.0f || st->rare().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			return false;
 		}
 		if (st->outline_width + MAX(0.0f, st->outline_offset) > CULL_MAX_INK) {
@@ -1244,7 +1244,7 @@ class Builder {
 			return true;
 		}
 		// clip-path and mask-image: a stacking context each (CSS Masking 1).
-		if (st->clip_path.kind != ClipPath::NONE || st->has_mask() || !st->box_reflect.none) {
+		if (st->rare().clip_path.kind != ClipPath::NONE || st->has_mask() || !st->rare().box_reflect.none) {
 			return true;
 		}
 		if (!st->z_index_auto && parent_is_flex_or_grid(p_id)) {
@@ -2035,7 +2035,7 @@ class Builder {
 
 	// Loads the border image source. False when the element has none, or it does not load (the border-style then draws instead).
 	bool prepare_border_image(const ComputedStyle &p_style, ResolvedImage &r_img) {
-		const BackgroundLayer &src = p_style.border_image_source;
+		const BackgroundLayer &src = p_style.rare().border_image_source;
 		if (src.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
 			return true;
 		}
@@ -2061,7 +2061,7 @@ class Builder {
 	const SvgFile *bi_svg = nullptr; // the SVG prepare_border_image() found, for the emit_border_image() that follows
 
 	void emit_border_image(const Box &p_box, const ComputedStyle &p_style, const ResolvedImage &p_loaded) {
-		const BackgroundLayer &source = p_style.border_image_source;
+		const BackgroundLayer &source = p_style.rare().border_image_source;
 		ResolvedImage p_img = p_loaded;
 		const float bw[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 		// The border image area: the border box grown by border-image-outset (which never moves the layout).
@@ -2099,7 +2099,7 @@ class Builder {
 		const Vector2 isz = has_pixels ? (p_img.css_size.x > 0.0f ? p_img.css_size : p_img.size) : area.size;
 		const Vector2 px_per_css = has_pixels ? p_img.size / isz : Vector2(1, 1);
 		LocalVector<BorderImagePiece> pieces;
-		border_image_pieces(p_style.border_image_slice, p_style.border_image_width, p_style.border_image_repeat_x, p_style.border_image_repeat_y, bw, area, isz, pieces);
+		border_image_pieces(p_style.rare().border_image_slice, p_style.rare().border_image_width, p_style.rare().border_image_repeat_x, p_style.rare().border_image_repeat_y, bw, area, isz, pieces);
 		const bool nearest = p_style.image_rendering >= 3;
 		for (const BorderImagePiece &piece : pieces) {
 			emit_border_image_piece(source, p_img, isz, piece.dest, Rect2(piece.src.position * px_per_css, piece.src.size * px_per_css), piece.clip, nearest);
@@ -2832,13 +2832,13 @@ class Builder {
 			return false;
 		}
 		const ComputedStyle &st = p_style;
-		if ((st.opacity < 1.0f && mode != 2) || st.has_mask() || st.clip_path.kind != ClipPath::NONE || !st.godot_material.is_empty() || st.mix_blend_mode != BLEND_NORMAL || st.isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]) || !st.backdrop_filter.is_empty() || !st.box_reflect.none) {
+		if ((st.opacity < 1.0f && mode != 2) || st.has_mask() || st.rare().clip_path.kind != ClipPath::NONE || !st.godot_material.is_empty() || st.mix_blend_mode != BLEND_NORMAL || st.isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]) || !st.backdrop_filter.is_empty() || !st.rare().box_reflect.none) {
 			return false;
 		}
-		if (st.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || !st.box_shadow.is_empty() || st.background_color.a > 0.0f || !st.background_layers.is_empty() || st.edge_color.a > 0.0f || !st.generated_image_url.is_empty() || st.generated_gradient.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (st.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || !st.box_shadow.is_empty() || st.background_color.a > 0.0f || !st.background_layers.is_empty() || st.edge_color.a > 0.0f || !st.generated_image_url.is_empty() || st.rare().generated_gradient.image_kind != BackgroundLayer::IMAGE_NONE) {
 			return false;
 		}
-		if (p_box.border.top > 0.0f || p_box.border.right > 0.0f || p_box.border.bottom > 0.0f || p_box.border.left > 0.0f || st.border_image_source.image_kind != BackgroundLayer::IMAGE_NONE || (st.outline_style != BORDER_NONE && st.outline_width > 0.0f)) {
+		if (p_box.border.top > 0.0f || p_box.border.right > 0.0f || p_box.border.bottom > 0.0f || p_box.border.left > 0.0f || st.rare().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE || (st.outline_style != BORDER_NONE && st.outline_width > 0.0f)) {
 			return false;
 		}
 		if (make_border_shape(p_box, st).is_rounded()) { // (an <img>'s own overflow clips nothing but what it contains)
@@ -2957,8 +2957,8 @@ class Builder {
 
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
-		if (b.type == BOX_REPLACED && b.style && (b.style->generated_gradient.image_kind == BackgroundLayer::IMAGE_GRADIENT || b.style->generated_gradient.image_kind == BackgroundLayer::IMAGE_SHADER)) {
-			emit_content_gradient(b.style->generated_gradient, p_content, b.style);
+		if (b.type == BOX_REPLACED && b.style && (b.style->rare().generated_gradient.image_kind == BackgroundLayer::IMAGE_GRADIENT || b.style->rare().generated_gradient.image_kind == BackgroundLayer::IMAGE_SHADER)) {
+			emit_content_gradient(b.style->rare().generated_gradient, p_content, b.style);
 			return;
 		}
 		if (b.content_image && b.style) {
@@ -3345,7 +3345,7 @@ class Builder {
 
 	// border-image-outset resolved against the border widths (top, right, bottom, left): how far the image reaches past the border box.
 	static void border_image_outsets(const ComputedStyle &p_style, const EdgeSizes &p_border, float r_outset[4]) {
-		edge_outsets(p_style.border_image_outset, p_border, r_outset);
+		edge_outsets(p_style.rare().border_image_outset, p_border, r_outset);
 	}
 	static void edge_outsets(const BorderImageEdges &p_outset, const EdgeSizes &p_border, float r_outset[4]) {
 		const float bw[4] = { p_border.top, p_border.right, p_border.bottom, p_border.left };
@@ -4189,13 +4189,13 @@ class Builder {
 					Vector<ImgShadowLayer> shadow_layers;
 					if (!st->filter.is_empty() && plan_img_shadows(id, bx, *st, shadow_layers, Transform2D())) {
 						res.overlap = true; // an <img> drawn as its shadows and itself: they overlap, so a fade over it is one group's (task 548)
-					} else if (!st->filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
+					} else if (!st->filter.is_empty() || st->has_mask() || st->rare().clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
 						res.nesting = true;
 					} else if (st->opacity < 1.0f && p_depth < 4 && scan_opacity(id, p_depth + 1).overlap) {
 						res.nesting = true;
 					}
 				}
-				if ((st->clip_path.kind != ClipPath::NONE && (id != p_id || p_own_clip_nests)) || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
+				if ((st->rare().clip_path.kind != ClipPath::NONE && (id != p_id || p_own_clip_nests)) || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
 					res.nesting = true; // (a filter's own rounded clip is the shader's, so it does not count for a filter)
 				}
 				if (st->visibility == VISIBILITY_VISIBLE) {
@@ -4853,10 +4853,10 @@ class Builder {
 			reach = have_reach ? reach.merge(ml.clip.rect) : ml.clip.rect;
 			have_reach = true;
 		}
-		if (ignore_mask_image && !p_clip && !p_clip_ref && p_style.mask_border_source.image_kind == BackgroundLayer::IMAGE_NONE) {
+		if (ignore_mask_image && !p_clip && !p_clip_ref && p_style.rare().mask_border_source.image_kind == BackgroundLayer::IMAGE_NONE) {
 			return -1;
 		}
-		pack_mask_images(spec, mask_sources, (p_style.mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE ? 1 : 0) + (p_clip_ref ? 1 : 0));
+		pack_mask_images(spec, mask_sources, (p_style.rare().mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE ? 1 : 0) + (p_clip_ref ? 1 : 0));
 		// A layer that is not `none` but has nothing to show (an image that does not load, a size of 0) is transparent black: it masks
 		// everything out. Only `none` throughout is no mask.
 		bool any_source = false;
@@ -4864,11 +4864,11 @@ class Builder {
 			any_source = any_source || p_style.mask_image[i].image_kind != BackgroundLayer::IMAGE_NONE;
 		}
 		// mask-border: a layer over the border image area, added to the others (the top of the stack, composite add).
-		if (p_style.mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (p_style.rare().mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			MaskLayerSpec bl;
 			bl.composite = 0;
-			bl.luminance = p_style.mask_border_mode == 1;
-			if (box_image_mask_layer(p_style.mask_border_source, p_style.mask_border, bx, bl)) {
+			bl.luminance = p_style.rare().mask_border_mode == 1;
+			if (box_image_mask_layer(p_style.rare().mask_border_source, p_style.rare().mask_border, bx, bl)) {
 				spec.layers.insert(0, bl);
 				reach = have_reach ? reach.merge(bl.clip.rect) : bl.clip.rect;
 				have_reach = true;
@@ -5040,7 +5040,7 @@ class Builder {
 	// -webkit-box-reflect: the element painted a second time, mirrored beside itself (below, above, left or right, p_offset px away) and
 	// faded by the reflection's mask. The mask is laid over the element as it is, then both are mirrored.
 	void paint_reflection(BoxId p_id, const Box &p_box, const ComputedStyle &p_style) {
-		const BoxReflect &reflect = p_style.box_reflect;
+		const BoxReflect &reflect = p_style.rare().box_reflect;
 		const Rect2 r = p_box.border_rect;
 		const float d = reflect.offset.resolve(reflect.direction == BoxReflect::LEFT || reflect.direction == BoxReflect::RIGHT ? r.size.x : r.size.y);
 		Transform2D flip;
@@ -6036,7 +6036,7 @@ class Builder {
 				return; // content-visibility: auto, and nowhere near the part that can be seen: nothing of it is painted.
 			}
 		}
-		if (st && !st->box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
+		if (st && !st->rare().box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
 			if (cur_chunk) {
 				cur_chunk->sensitive_to_desc_geometry = true;
 			}
@@ -6048,11 +6048,11 @@ class Builder {
 		// is a group that holds a viewport (`outer_mask`, `outer_material`), and the rest of the element is drawn inside that.
 		ResolvedClip path_clip;
 		bool has_path_clip = false;
-		if (st && b.type != BOX_TEXT && !b.anonymous && st->clip_path.kind != ClipPath::NONE) {
+		if (st && b.type != BOX_TEXT && !b.anonymous && st->rare().clip_path.kind != ClipPath::NONE) {
 			has_path_clip = html_ui_resolve_clip_path(b, *st, path_clip);
 		}
 		// clip-path: url(#id): the clip of an SVG <clipPath> is a mask layer (a raster of it), which an element that also has a mask folds in.
-		const bool clip_ref = st && b.type != BOX_TEXT && !b.anonymous && st->clip_path.kind == ClipPath::URL && st->clip_path.url.begins_with("#");
+		const bool clip_ref = st && b.type != BOX_TEXT && !b.anonymous && st->rare().clip_path.kind == ClipPath::URL && st->rare().clip_path.url.begins_with("#");
 		const bool wants_mask = st && (st->has_mask() || clip_ref);
 		const bool plain_box = st && !projected && p_id != root_box && b.type != BOX_TEXT && !b.anonymous;
 		const bool path_group = has_path_clip && (path_clip.kind == ResolvedClip::POLYGON || path_clip.shape.is_rounded());
@@ -6077,7 +6077,7 @@ class Builder {
 		}
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
 		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty() && !img_shadow) ? add_filter(p_id, *st, &own_clip) : -1;
-		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && wants_mask && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr, clip_ref ? &st->clip_path.url : nullptr) : -1;
+		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && wants_mask && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr, clip_ref ? &st->rare().clip_path.url : nullptr) : -1;
 		const bool mask_folds_clip = has_path_clip && mask_index >= 0;
 		int outer_mask = -1;
 		int outer_material = -1;

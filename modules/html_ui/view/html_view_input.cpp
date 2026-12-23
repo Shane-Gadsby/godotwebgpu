@@ -2235,10 +2235,10 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 		const ComputedStyle *container_style = b == 0 ? _style_of(_root_element()) : layout_tree.boxes[b].style;
 		if (container_style) {
 			const float pad[4] = {
-				container_style->scroll_padding[0].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[0].resolve(client.size.y),
-				container_style->scroll_padding[1].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[1].resolve(client.size.x),
-				container_style->scroll_padding[2].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[2].resolve(client.size.y),
-				container_style->scroll_padding[3].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[3].resolve(client.size.x),
+				container_style->rare().scroll_padding.v[0].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[0].resolve(client.size.y),
+				container_style->rare().scroll_padding.v[1].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[1].resolve(client.size.x),
+				container_style->rare().scroll_padding.v[2].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[2].resolve(client.size.y),
+				container_style->rare().scroll_padding.v[3].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[3].resolve(client.size.x),
 			};
 			client.position += Vector2(pad[3], pad[0]);
 			client.size -= Vector2(pad[3] + pad[1], pad[0] + pad[2]);

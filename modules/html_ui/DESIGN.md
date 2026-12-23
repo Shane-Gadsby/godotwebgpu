@@ -766,6 +766,14 @@ views. `MediaProvider` gained `is_lottie`, `get_lottie_texture(node, px)` and `m
 `fit_object` size times `raster_scale`, capped at 8 M px. Cost: +127 KB wasm (55 KB in the zip). Not done: offscreen culling (a
 playing animation redraws while its box exists), dotLottie zips, expressions, text layers.
 
+## The rare record of a computed style (task 682)
+
+`ComputedStyle::rare_box` is a `Ref<RareStyleBox>` holding what almost no element sets: `clip-path`, the mask border, `-webkit-box-reflect`,
+`border-image-*`, `list-style-image` (inherited) and the marker box's `generated_gradient`. It is null while all of them are initial,
+copy-on-write through `rare_mut()`, read through `rare()` (a static default when null), written by `set_rare(&RareStyle::member, value)`
+(an initial value into a style with no record writes nothing, so `border:` and `list-style:` make none). `sizeof(ComputedStyle)` 6,168 to 3,216.
+`css_diff_styles()` skips the record when two styles hold the same one.
+
 ## Motion path and binding leftovers (tasks 250, 251)
 
 `ComputedStyle::motion_box` is a `Ref<MotionStyleBox>`: null when all five offset-* longhands are initial, copy-on-write through

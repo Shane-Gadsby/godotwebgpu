@@ -415,7 +415,14 @@ _NO_INLINE_ bool expand_background(const CssPropertyInfo &info, const Toks &v, S
 		clip.push_back(s_clip);
 		attach.push_back(s_attach);
 	}
-	auto joined = [](const Vector<String> &l) {
+	// A longhand that the one layer left at its initial value is the keyword `initial`, not a list of one: `background: red` (the
+	// commonest one) then makes no layer and no lists to throw away (task 682).
+	auto joined = [](const Vector<String> &l, const char *p_initial) {
+		// (one layer only: with more, the longhand's computed value has an entry for each layer)
+		const bool all_initial = l.size() == 1 && l[0] == p_initial;
+		if (all_initial) {
+			return initial_value();
+		}
 		String s;
 		for (int i = 0; i < l.size(); i++) {
 			s += (i ? ", " : "") + l[i];
@@ -429,28 +436,28 @@ _NO_INLINE_ bool expand_background(const CssPropertyInfo &info, const Toks &v, S
 				put(out, lp, have_color ? color_toks : initial_value());
 				break;
 			case CSS_PROP_BACKGROUND_IMAGE:
-				put(out, lp, joined(image));
+				put(out, lp, joined(image, "none"));
 				break;
 			case CSS_PROP_BACKGROUND_POSITION_X:
-				put(out, lp, joined(px));
+				put(out, lp, joined(px, "0%"));
 				break;
 			case CSS_PROP_BACKGROUND_POSITION_Y:
-				put(out, lp, joined(py));
+				put(out, lp, joined(py, "0%"));
 				break;
 			case CSS_PROP_BACKGROUND_SIZE:
-				put(out, lp, joined(size));
+				put(out, lp, joined(size, "auto"));
 				break;
 			case CSS_PROP_BACKGROUND_REPEAT:
-				put(out, lp, joined(repeat));
+				put(out, lp, joined(repeat, "repeat"));
 				break;
 			case CSS_PROP_BACKGROUND_ORIGIN:
-				put(out, lp, joined(origin));
+				put(out, lp, joined(origin, "padding-box"));
 				break;
 			case CSS_PROP_BACKGROUND_CLIP:
-				put(out, lp, joined(clip));
+				put(out, lp, joined(clip, "border-box"));
 				break;
 			default:
-				put(out, lp, joined(attach));
+				put(out, lp, joined(attach, "scroll"));
 				break;
 		}
 	}
