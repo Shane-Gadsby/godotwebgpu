@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef _3D_DISABLED // a world panel is a 3D node: a build without 3D has none
+
 #include "html_view_3d.h"
 
 #include "scene/3d/camera_3d.h"
@@ -440,3 +442,5 @@ void HtmlView3D::_drag_tick() {
 		_drag_update(id, o, d);
 	}
 }
+
+#endif // _3D_DISABLED

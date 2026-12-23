@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef _3D_DISABLED // a world panel is a 3D node: a build without 3D has none
+
 #include "html_pointer_3d.h"
 
 #include "core/object/class_db.h"
@@ -280,3 +282,5 @@ void HtmlPointer3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "ray_color"), "set_ray_color", "get_ray_color");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ray_width", PROPERTY_HINT_RANGE, "0.0005,0.05,0.0005,suffix:m"), "set_ray_width", "get_ray_width");
 }
+
+#endif // _3D_DISABLED

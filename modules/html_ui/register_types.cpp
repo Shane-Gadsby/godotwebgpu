@@ -48,14 +48,18 @@
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
 #include "view/html_motion.h"
+#ifndef _3D_DISABLED
 #include "view/html_pointer_3d.h"
+#endif
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
 #include "view/html_text_effect.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
+#ifndef _3D_DISABLED
 #include "view/html_view_3d.h"
+#endif
 #include "view/lottie_texture.h"
 
 #include "core/config/project_settings.h"
@@ -143,8 +147,10 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
 	GDREGISTER_INTERNAL_CLASS(HtmlShaderPicture); // A shader() drawn as an image (paint/shader_picture.h).
 	GDREGISTER_CLASS(HtmlView);
+#ifndef _3D_DISABLED
 	GDREGISTER_CLASS(HtmlView3D);
 	GDREGISTER_CLASS(HtmlPointer3D);
+#endif
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
@@ -280,7 +286,9 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::css_selector_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
+#ifndef _3D_DISABLED
 	HtmlView3D::free_shared_shaders();
+#endif
 	HtmlUI::html_ui_clear_image_cache();
 	HtmlUI::html_ui_clear_shader_cache();
 	HtmlUI::html_ui_shader_pictures_clear();

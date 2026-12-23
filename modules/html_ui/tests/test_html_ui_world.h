@@ -30,6 +30,8 @@
 
 #pragma once
 
+#ifndef _3D_DISABLED // a world panel is a 3D node
+
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
 #include "core/object/callable_mp.h"
@@ -747,3 +749,5 @@ TEST_CASE("[HtmlUI][World][SceneTree] an in-world panel's brightness takes paper
 }
 
 } //namespace TestHtmlUIWorld
+
+#endif // _3D_DISABLED
