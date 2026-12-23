@@ -190,7 +190,9 @@ The page root carries `data-mood` and `data-speaker`, so a style can follow them
 - `advance()` at a line; `choose(index)` at choices (returns `false` for a locked or missing one). Neither does anything in the other state.
 - `finish_reason`: `end`, `stopped`, `error`, `unavailable`, `no_line`.
 - `get_problems(check_other_files = true) -> Array` of `{file, line, column, severity, code, message}`; severity is `error`, `warning`
-  or `info`. Codes: `parse.*` (syntax), `line.no_id`, `target.unknown`, `target.file`, `cast.file`, `expr.syntax`, `node.shadowed`.
+  or `info`. Codes: `parse.*` (syntax), `line.no_id` and `speaker.undeclared` and `node.empty` (warnings), `line.id_duplicate` (error), `node.unreachable`
+  and `choice.dead_end` (info), `target.unknown`, `target.file`, `cast.file`, `expr.syntax`, `node.shadowed`. `speaker.undeclared` is silent while a
+  `use cast` file cannot be read (the speaker might be in it).
 - Edit methods take statement numbers (`int`; `0` is the top level). `get_statement(id)` returns a `Dictionary`; `add_statement(parent, block, index, spec)`
   takes the same keys with a `"type"`: `comment`, `use_cast`, `speaker`, `node`, `pool`, `line`, `choices`, `choice`, `if`, `set`, `do`, `cue`,
   `jump`, `call`. `index = -1` is the end. An `if` has its "then" in block 0 and its "else" in block 1.
@@ -217,14 +219,27 @@ A runner does no work while idle. A line costs one `Expression` parse per `{}` a
 load in about the time of its length (the corpus of six files in `modules/dialogue/examples/` parses in under a millisecond each in the
 tests). `changed` is emitted once per stop, not per statement, so a bound page updates once a line.
 
-## 8. The script editor
+## 8. The editor
 
-`.talk` and `.cast` files open in the script editor as text, with highlighting, and the editor lists the problems of the open file (an icon
-in the gutter, and the error and warning counts in the status bar). The problems are the same as `DialogueResource.get_problems()`.
+A `.talk` file opens on its own main screen, **Dialogue**, as text and as a node graph side by side. Both are the same file: an edit on
+either side reaches the other (a typed edit after 0.3 s of rest; a graph edit at once, written into the text by patch, so the cursor and
+the scroll stay). Undo and redo are the editor's, by whole text, so a graph edit and a typed edit undo in one order. `.cast` files open there too (the speakers node and the text). **Node > Open in the script editor** opens the file as plain text there.
 
-## 9. Not built yet (phase 2 and later)
+- **Every kind of statement can be made, wired, edited and deleted from the graph alone**: node, pool, speaker, `use cast`, line (speaker,
+  mood, text), choice (`once`, `if`, `locked` with its reason, `fallback`, cooldown, notes, tags), `if` and `else`, `set`, `do`, `cue`, `jump`,
+  `call`, comment, a node's `when` guard. A wire from a jump or call to a node sets its target. The graph's operations (`DialogueGraphView::op_*`)
+  mutate the tree in place, so they return statement numbers and can be chained in a test. Positions are saved in the `//@layout` footer; a
+  file with none is laid out in columns from `start` and the layout is saved only once a node is moved or **Node > Tidy the graph** runs.
+- **Problems** (tab at the bottom, and a count in the toolbar) are the checker's, with a **Fix** button for an unknown target (makes the
+  node), an undeclared speaker, a missing line ID and a duplicate one. Clicking one moves the text and the graph there.
+- **Play** runs a `DialogueRunner` from the node under the cursor (or the node's own button), with a variables panel (type a value, see the
+  visits). Every `Name.member` the file uses is a mock until the game sets it. The kit's talk box is not drawn in the preview.
+- **Find** searches every `.talk` file in the project, the open one as it is in the editor.
+- **Command line:** `godot --headless --dialogue-check <file or folder>...` checks `.talk` and `.cast` files and prints
+  `file:line:column: severity: message [code]`. Exit code 1 on an error (on a warning too with `--strict`); `--all` shows info, `--json` prints
+  JSON. The same problems as `get_problems()`, with `use cast` and `file:node` resolved from disk.
 
-The node graph editor; translations and voice-over keyed by line id; barks and actors driven by the game; a `--dialogue-check` command
-line tool for continuous integration; checks that a speaker is declared; `[speed]` and multi-line BBCode ranges; other pre-built boxes
-(visual novel, speech bubbles, a wheel). The graph editor will use exactly the edit API of section 5, so a file made from nodes and a file
-made from text are the same file.
+## 9. Not built yet (phase 3 and later)
+
+Translations and voice-over keyed by line id; barks and actors driven by the game; `[speed]` and multi-line BBCode ranges; other
+pre-built boxes (visual novel, speech bubbles, a wheel); the kit's talk box inside the preview.

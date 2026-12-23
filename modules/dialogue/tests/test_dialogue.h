@@ -35,7 +35,9 @@
 #include "core/object/class_db.h"
 #include "core/variant/variant_utility.h"
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
+#include "modules/dialogue/dialogue_check.h"
 #include "modules/dialogue/dialogue_resource.h"
 #include "modules/dialogue/dialogue_runner.h"
 #include "modules/dialogue/dialogue_tree.h"
@@ -978,5 +980,246 @@ TEST_CASE("[Dialogue][HtmlUI] an HtmlView bound to the runner shows the speaker,
 	memdelete(view);
 }
 #endif
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// The checker (task 758)
+
+static Dictionary first_problem(const Ref<DialogueResource> &p_res, const String &p_code) {
+	const Array problems = p_res->get_problems(false);
+	for (int i = 0; i < problems.size(); i++) {
+		if (String(Dictionary(problems[i])["code"]) == p_code) {
+			return problems[i];
+		}
+	}
+	return Dictionary();
+}
+
+TEST_CASE("[Dialogue][Checker] a jump to a node that is not there is an error at the jump, with its line and column") {
+	Ref<DialogueResource> r = from_text(
+			"speaker a \"A\"\n"
+			"node start {\n"
+			"    a: Hi.  #id:a-0001\n"
+			"    -> keeper\n"
+			"}\n");
+	const Dictionary p = first_problem(r, "target.unknown");
+	REQUIRE_FALSE(p.is_empty());
+	CHECK(String(p["severity"]) == "error");
+	CHECK(int(p["line"]) == 4);
+	CHECK(int(p["column"]) == 5);
+	CHECK(String(p["message"]).contains("`keeper`"));
+	// Fixing it (the node exists) takes the error away: the test would pass on a checker that always complains if this were missing.
+	Ref<DialogueResource> fixed = from_text(r->write() + "\nnode keeper {\n    a: Hello.  #id:a-0002\n}\n");
+	CHECK(first_problem(fixed, "target.unknown").is_empty());
+}
+
+TEST_CASE("[Dialogue][Checker] a speaker nobody declared is a warning, and a declared one, or one in a cast file, is not") {
+	Ref<DialogueResource> r = from_text(
+			"speaker a \"A\"\n"
+			"node start {\n"
+			"    a: Hi.  #id:a-0001\n"
+			"    ghost: Boo.  #id:a-0002\n"
+			"}\n");
+	const Dictionary p = first_problem(r, "speaker.undeclared");
+	REQUIRE_FALSE(p.is_empty());
+	CHECK(String(p["severity"]) == "warning");
+	CHECK(int(p["line"]) == 4);
+	CHECK(String(p["message"]).contains("`ghost`"));
+	CHECK(count_problems(r, "warning", "speaker.undeclared") == 1); // only the one
+	// A file that uses a cast file says nothing while it cannot read that file (the speaker may be in it).
+	Ref<DialogueResource> cast = from_text("use cast \"res://nowhere.cast\"\nnode start {\n    ghost: Boo.  #id:a-0001\n}\n");
+	CHECK(count_problems(cast, "warning", "speaker.undeclared") == 0);
+	// Every corpus conversation that has its speakers in the file or in a cast file reads clean of this (marra uses lighthouse.cast, which a check with no provider cannot read).
+	CHECK(count_problems(corpus("keeper_hall.talk"), "warning", "speaker.undeclared") == 0);
+}
+
+TEST_CASE("[Dialogue][Checker] two lines with one ID is an error at the second") {
+	Ref<DialogueResource> r = from_text(
+			"speaker a \"A\"\n"
+			"node start {\n"
+			"    a: One.  #id:a-0001\n"
+			"    a: Two.  #id:a-0001\n"
+			"    - Three.  #id:a-0001 {\n"
+			"    }\n"
+			"}\n");
+	CHECK(count_problems(r, "error", "line.id_duplicate") == 2);
+	const Dictionary p = first_problem(r, "line.id_duplicate");
+	CHECK(int(p["line"]) == 4);
+	CHECK(String(p["message"]).contains("line 3"));
+	// Giving the second its own ID clears it.
+	Ref<DialogueResource> fixed = from_text(
+			"speaker a \"A\"\n"
+			"node start {\n"
+			"    a: One.  #id:a-0001\n"
+			"    a: Two.  #id:a-0002\n"
+			"}\n");
+	CHECK(count_problems(fixed, "error", "line.id_duplicate") == 0);
+}
+
+TEST_CASE("[Dialogue][Checker] a node nothing leads to is information, not an error, and what a jump leads to counts") {
+	Ref<DialogueResource> r = from_text(
+			"speaker a \"A\"\n"
+			"node start {\n"
+			"    a: Hi.  #id:a-0001\n"
+			"    -> middle\n"
+			"}\n"
+			"node middle {\n"
+			"    a: Mid.  #id:a-0002\n"
+			"    call tail\n"
+			"}\n"
+			"node tail {\n"
+			"    a: End.  #id:a-0003\n"
+			"}\n"
+			"node lost {\n"
+			"    a: Nobody comes here.  #id:a-0004\n"
+			"}\n");
+	const Array problems = r->get_problems(false);
+	int found = 0;
+	for (int i = 0; i < problems.size(); i++) {
+		const Dictionary d = problems[i];
+		if (String(d["code"]) == "node.unreachable") {
+			found++;
+			CHECK(String(d["severity"]) == "info");
+			CHECK(String(d["message"]).contains("`lost`"));
+			CHECK(int(d["line"]) == 13);
+		}
+	}
+	CHECK(found == 1);
+	CHECK(r->is_valid());
+}
+
+TEST_CASE("[Dialogue][Checker] an empty node is a warning and a choice that ends the conversation with nothing is information") {
+	Ref<DialogueResource> r = from_text(
+			"speaker a \"A\"\n"
+			"node start {\n"
+			"    a: Hi.  #id:a-0001\n"
+			"    - Leave.  #id:a-0002 {\n"
+			"    }\n"
+			"    - Stay.  #id:a-0003 {\n"
+			"        a: Good.  #id:a-0004\n"
+			"    }\n"
+			"}\n"
+			"node empty {\n"
+			"    // todo\n"
+			"}\n");
+	CHECK(count_problems(r, "warning", "node.empty") == 1);
+	CHECK(int(first_problem(r, "node.empty")["line"]) == 10);
+	CHECK(count_problems(r, "info", "choice.dead_end") == 1);
+	CHECK(int(first_problem(r, "choice.dead_end")["line"]) == 4);
+}
+
+TEST_CASE("[Dialogue][Checker] --dialogue-check reads a folder, says file:line:column, and exits 1 on an error only") {
+	const String dir = TestUtils::get_temp_path("dialogue_check");
+	DirAccess::make_dir_recursive_absolute(dir);
+	const String bad = dir.path_join("bad.talk");
+	const String good = dir.path_join("good.talk");
+	{
+		Ref<FileAccess> f = FileAccess::open(bad, FileAccess::WRITE);
+		f->store_string("speaker a \"A\"\nnode start {\n    a: Hi.  #id:a-0001\n    -> nowhere\n    b: Who?  #id:a-0002\n}\n");
+		f = FileAccess::open(good, FileAccess::WRITE);
+		f->store_string("speaker a \"A\"\nnode start {\n    a: Hi.  #id:a-0001\n}\n");
+	}
+	DialogueCheck::Options options;
+	options.paths.push_back(dir);
+	int files = 0;
+	const Vector<DialogueCheck::Problem> problems = DialogueCheck::check(options, &files);
+	CHECK(files == 2);
+	CHECK(DialogueCheck::count_severity(problems, "error") == 1);
+	CHECK(DialogueCheck::count_severity(problems, "warning") == 1); // the speaker `b`
+	const String text = DialogueCheck::format_text(problems, files);
+	CHECK(text.contains("bad.talk:4:5: error: There is no node or pool called `nowhere` in this file. [target.unknown]"));
+	CHECK_FALSE(text.contains("good.talk:"));
+	// The exit codes: an error fails; a warning fails only with --strict; the clean file passes.
+	List<String> args;
+	args.push_back("--dialogue-check");
+	args.push_back(bad);
+	CHECK(DialogueCheck::run(args) == 1);
+	List<String> clean;
+	clean.push_back("--dialogue-check");
+	clean.push_back(good);
+	CHECK(DialogueCheck::run(clean) == 0);
+	Ref<FileAccess> f = FileAccess::open(good, FileAccess::WRITE);
+	f->store_string("speaker a \"A\"\nnode start {\n    a: Hi.  #id:a-0001\n    b: Who?  #id:a-0002\n}\n");
+	f.unref();
+	CHECK(DialogueCheck::run(clean) == 0);
+	clean.push_back("--strict");
+	CHECK(DialogueCheck::run(clean) == 1);
+}
+
+TEST_CASE("[Dialogue][Layout] write_numbered gives every statement the line it is written on") {
+	Ref<DialogueResource> r = from_text("");
+	r->add_speaker("a", "A");
+	const int n = r->add_node("start");
+	r->add_line(n, "a", "One.");
+	const int choice = r->add_choice(n, "Yes.");
+	r->add_line(choice, "a", "Two.");
+	const String text = r->get_source();
+	const Vector<String> lines = text.split("\n");
+	const Tree &tree = r->get_tree();
+	for (const KeyValue<int, Stmt *> &kv : tree.index) {
+		const Stmt *s = kv.value;
+		if (s->type == ST_CHOICES) {
+			continue;
+		}
+		REQUIRE(s->line >= 1);
+		REQUIRE(s->line <= lines.size());
+		const String written = lines[s->line - 1].strip_edges();
+		switch (s->type) {
+			case ST_NODE:
+				CHECK(written.begins_with("node start"));
+				break;
+			case ST_SPEAKER:
+				CHECK(written.begins_with("speaker a"));
+				break;
+			case ST_CHOICE:
+				CHECK(written.begins_with("- Yes."));
+				break;
+			case ST_LINE:
+				CHECK((written.contains("One.") || written.contains("Two.")));
+				CHECK(s->column == (s->parent->type == ST_NODE ? 5 : 9));
+				break;
+			default:
+				break;
+		}
+	}
+}
+
+TEST_CASE("[Dialogue][Layout] nodes are put in columns from `start`, one below another, and a node that has a position keeps it") {
+	Ref<DialogueResource> r = from_text(
+			"speaker a \"A\"\n"
+			"node start {\n    a: Hi.  #id:a-0001\n    -> b\n    -> c\n}\n"
+			"node b {\n    a: B.  #id:a-0002\n    -> d\n}\n"
+			"node c {\n    a: C.  #id:a-0003\n    -> d\n}\n"
+			"node d {\n    a: D.  #id:a-0004\n}\n"
+			"node loose {\n    a: Alone.  #id:a-0005\n}\n");
+	HashMap<String, Vector2> sizes;
+	const Vector<Tree::LayoutEntry> all = r->get_tree().compute_layout(sizes, true);
+	REQUIRE(all.size() == 5);
+	HashMap<String, Vector2> at;
+	for (const Tree::LayoutEntry &e : all) {
+		at[e.name] = Vector2(e.x, e.y);
+	}
+	CHECK(at["start"].x < at["b"].x);
+	CHECK(at["b"].x == at["c"].x);
+	CHECK(at["b"].y != at["c"].y);
+	CHECK(at["b"].x < at["d"].x);
+	CHECK(at["loose"].x == at["start"].x); // nothing reaches it: it starts a column of its own
+	CHECK(at["loose"].y > at["start"].y);
+	// No two overlap (default size 320x180 with the gaps).
+	for (const Tree::LayoutEntry &e1 : all) {
+		for (const Tree::LayoutEntry &e2 : all) {
+			if (e1.name != e2.name) {
+				CHECK((Math::abs(e1.x - e2.x) >= 320 || Math::abs(e1.y - e2.y) >= 180));
+			}
+		}
+	}
+	// With a position in the file only the others are placed, below it.
+	r->set_node_position("start", Vector2(10, 20));
+	const Vector<Tree::LayoutEntry> rest = r->get_tree().compute_layout(sizes, false);
+	CHECK(rest.size() == 4);
+	for (const Tree::LayoutEntry &e : rest) {
+		CHECK(e.name != "start");
+		CHECK(e.y > 20);
+	}
+}
 
 } // namespace TestDialogue
