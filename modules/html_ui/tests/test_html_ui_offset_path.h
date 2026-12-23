@@ -294,7 +294,7 @@ TEST_CASE("[HtmlUI][OffsetPath] a url(#id) path follows its target's d, display 
 // out again): the origin of the transform of its layer, or the origin when the element has none.
 static bool painted_origin(HtmlView *p_view, const Ref<HtmlElement> &p_element, Vector2 &r_origin) {
 	const LayoutTree &tree = p_view->get_layout_tree();
-	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_element->get_node());
+	NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_element->get_node());
 	if (!it) {
 		return false;
 	}

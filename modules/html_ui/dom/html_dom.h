@@ -138,6 +138,8 @@ struct StyleInvalidation {
 // (`bind:class.isActive` names the class `isActive`, and class names are case-sensitive), and what follows `bind:style.--` (the name of a
 // custom property, `bind:style.--MyColor`).
 String normalize_attribute_name(const String &p_name);
+// An attribute no style code reads, only selectors (title, tabindex, role, aria-*, data-* but the engine's own): see Dom::set_attribute().
+bool attribute_read_by_selectors_only(const StringName &p_name);
 
 struct Attribute {
 	StringName name; // Lower-case for HTML elements (see normalize_attribute_name()).
@@ -155,6 +157,16 @@ struct Node {
 	bool style_inline_only = false; // DIRTY_STYLE is set because a script wrote properties StyleEngine can put into the style it has (StyleEngine::set_inline_property()), and for nothing else
 	bool layout_width_only = false; // DIRTY_LAYOUT_SELF is set because a script wrote another `width` (StyleEngine::update()), and for nothing else
 	bool layout_containing_only = false; // the same, because it started or stopped being a containing block (a transform came or went)
+	// DIRTY_STYLE is set because of a state flip or an attribute write that selectors alone can read, and for nothing else: the style engine
+	// clears it again when no selector reads what changed on this element (Dom::get_style_maybe_nodes()). Any other write of DIRTY_STYLE ends it.
+	bool style_maybe = false;
+	// The node's position among its siblings may have changed (a child came or went beside it, or it was put in): what a structural
+	// selector on an ancestor of a descendant reads. Cleared with the style bits.
+	bool style_structural = false;
+	// The dirty bits an ancestor climb has taken through this node in the epoch `climb_epoch` (Dom::note_dirty_cleared()): a climb that
+	// reaches such a node need not go on (everything above it carries them).
+	uint8_t climbed = 0;
+	uint32_t climb_epoch = 0;
 	uint32_t state = 0;
 	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
 	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
@@ -266,6 +278,7 @@ private:
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	HashSet<StringName> on_attributes; // every `on:<event>` attribute name set on any element since the document was made (lower case): see has_seen_on_attribute()
+	bool form_part_seen = false; // An <input>, <textarea>, <select>, <progress>, <meter> or <form> was created: the form layer has controls to look for (FormControls::sync_parts)
 	bool text_control_seen = false; // An <input>, <textarea> or <select> was created: the form controls look for the boxes of text controls (FormControls::prepare)
 	bool media_slot_seen = false; // A <godot-slot>, <video>, <iframe> or <lottie> was created, or a src names a .json or .lottie file: the view places slots and syncs media (HtmlView::_position_slots)
 	LocalVector<StyleInvalidation> style_invalidations;
@@ -296,11 +309,14 @@ private:
 		note_touched(p_node, p_name);
 	}
 	// A mutation nobody can say a node for (an insertion, a removal, a new node, the top layer): whoever reads the touched list starts over.
-	_FORCE_INLINE_ void _bump_unlogged() {
+	// p_forms_matter false: the change cannot reach a form control (a node made and not yet inserted, a subtree with no control in it put
+	// somewhere no control looks at), so the form layer need not scan the tree for it.
+	_FORCE_INLINE_ void _bump_unlogged(bool p_forms_matter = true) {
 		version++;
 		content_version++;
-		touched_overflowed = true;
+		touched_overflowed = touched_overflowed || p_forms_matter;
 	}
+	bool _structure_matters_to_forms(NodeId p_subtree, NodeId p_parent) const;
 	bool track_tree_changes = false; // log INVALIDATE_TREE on insertions and removals (the style engine turns it on while a :has() selector exists)
 	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
@@ -318,6 +334,7 @@ private:
 	void _sibling_cache_validate() const;
 	// Work counters for the tests that hold a cost flat as a page grows (nodes and siblings visited, not time).
 	mutable uint64_t sibling_scan_steps = 0;
+	uint64_t dirty_ancestor_steps = 0; // ancestors a dirty mark walked up through (a work counter for the tests)
 	mutable uint64_t id_index_walk_steps = 0;
 	mutable uint64_t page_walk_steps = 0;
 
@@ -332,6 +349,7 @@ private:
 		n.dirty |= p_flags;
 		if (p_flags & DIRTY_STYLE) {
 			n.style_inline_only = false; // whoever else asks for the style wants the cascade
+			n.style_maybe = false;
 		}
 		if (p_flags & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) {
 			n.layout_width_only = false;
@@ -347,6 +365,10 @@ private:
 		}
 	}
 	void _mark_dirty_up(NodeId p_node, uint8_t p_flags, bool p_moved_only = false);
+	void _climb_dirty(NodeId p_node, uint8_t p_up);
+	void _mark_style_maybe(NodeId p_node);
+	uint32_t dirty_epoch = 1;
+	LocalVector<NodeId> style_maybe_nodes;
 	void _mark_child_list_dirty(NodeId p_parent);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
 	void _mark_siblings_style_dirty(NodeId p_parent, NodeId p_except);
@@ -372,6 +394,8 @@ public:
 	// Whether the page may hold anything HtmlView::_position_slots() places or syncs. Sticky: never cleared (a page that had one keeps being walked).
 	bool has_seen_media_or_slot() const { return media_slot_seen; }
 	bool has_seen_text_control() const { return text_control_seen; }
+	// Whether a form control or a form was ever made here. Sticky. A page for which this is false has nothing for the form layer to look at.
+	bool has_seen_form_part() const { return form_part_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
 	// Limits. The Dom never fails a create_*() call itself (too much of the view assumes they work); the code that makes nodes
@@ -505,6 +529,7 @@ public:
 	// Cost counters, for the tests: siblings walked to find a position (:nth-child(), :nth-of-type(), :first-of-type ...), nodes walked to
 	// build the id index, and nodes walked by the whole-page scans of the view (slots and media, prompts, video controls).
 	uint64_t get_sibling_scan_steps() const { return sibling_scan_steps; }
+	uint64_t get_dirty_ancestor_steps() const { return dirty_ancestor_steps; }
 	uint64_t get_id_index_walk_steps() const { return id_index_walk_steps; }
 	uint64_t get_page_walk_steps() const { return page_walk_steps; }
 	void note_page_walk(uint64_t p_nodes) const { page_walk_steps += p_nodes; }
@@ -551,7 +576,22 @@ public:
 	void clear_style_invalidations() {
 		style_invalidations.clear();
 		invalidations_overflowed = false;
+		clear_style_maybe_nodes();
 	}
+	// The nodes whose DIRTY_STYLE is there only because of a state flip or a selector-only attribute write (Node::style_maybe): the style
+	// engine takes the bit off the ones no selector reads, then clears the list. (Past MAX_STYLE_MAYBE the writes just mark, as before.)
+	static constexpr uint32_t MAX_STYLE_MAYBE = 1024;
+	const LocalVector<NodeId> &get_style_maybe_nodes() const { return style_maybe_nodes; }
+	void clear_style_maybe_nodes() {
+		for (const NodeId n : style_maybe_nodes) {
+			if (n < nodes.size()) {
+				nodes[n].style_maybe = false;
+			}
+		}
+		style_maybe_nodes.clear();
+	}
+	// A stage cleared dirty bits: the climbs that were recorded as done no longer say what the ancestors carry.
+	void note_dirty_cleared() { dirty_epoch++; }
 	// Which nodes changed since the form controls last looked (FormControls::sync_parts() is the only reader, and clears the list): an
 	// attribute (name = which; removing one too), the text of a text node, or element state bits (name empty). Every other mutation
 	// (nodes made, inserted, removed, the top layer) sets touched_overflow() instead, and so does a list longer than MAX_TOUCHED:

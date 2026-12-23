@@ -141,7 +141,7 @@ static Ref<HtmlElement> el(HtmlView *p_view, const String &p_id) {
 static bool has_shaped_text(HtmlView *p_view, const String &p_id) {
 	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
 	const LayoutTree &tree = p_view->get_layout_tree();
-	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(e->get_node());
+	NodeBoxMap::ConstIterator it = tree.node_to_box.find(e->get_node());
 	return it && tree.boxes[it->value].paragraph.is_valid();
 }
 
@@ -799,7 +799,7 @@ TEST_CASE("[HtmlUI][Forms] value survives layout and is exposed on the handle") 
 static RID paragraph_of(HtmlView *p_view, const String &p_id) {
 	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
 	const LayoutTree &tree = p_view->get_layout_tree();
-	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(e->get_node());
+	NodeBoxMap::ConstIterator it = tree.node_to_box.find(e->get_node());
 	return it ? tree.boxes[it->value].paragraph : RID();
 }
 

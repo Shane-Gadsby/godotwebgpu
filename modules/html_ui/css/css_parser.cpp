@@ -82,6 +82,37 @@ static String _lower_ascii(const String &p_s) {
 	return p_s;
 }
 
+// True when String::to_lower() could change the name: an ASCII capital, or a letter outside ASCII (which may have a lower case form).
+static bool _may_need_lowering(const String &p_s) {
+	const char32_t *s = p_s.get_data();
+	for (int i = 0; i < p_s.length(); i++) {
+		if ((s[i] >= 'A' && s[i] <= 'Z') || s[i] >= 0x80) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The one-character Strings of the ASCII delimiters, made once and shared (a String is copy on write): a delimiter token then
+// allocates nothing.
+struct DelimiterStrings {
+	String chars[128];
+	DelimiterStrings() {
+		for (int i = 0; i < 128; i++) {
+			chars[i] = String::chr((char32_t)i);
+		}
+	}
+};
+
+static const DelimiterStrings &_delimiter_strings() {
+	static const DelimiterStrings table;
+	return table;
+}
+
+static _FORCE_INLINE_ String _delimiter_string(char32_t p_c) {
+	return p_c < 128 ? _delimiter_strings().chars[p_c] : String::chr(p_c);
+}
+
 // Collects "line:col: message" for the stylesheet's error list.
 struct ErrorSink {
 	const char32_t *source = nullptr;
@@ -231,9 +262,12 @@ class Tokenizer {
 		return result;
 	}
 
-	// 4.3.12; returns the number and whether it is an integer, r_repr the text.
-	double consume_number(bool &r_integer, String &r_repr) {
+	// 4.3.12; returns the number and whether it is an integer. The text it was written as is s[r_start, pos), which only a NUMBER
+	// and a PERCENTAGE keep (a dimension throws it away).
+	double consume_number(bool &r_integer, int &r_start) {
 		const int start = pos;
+		r_start = start;
+		bool exponent_seen = false;
 		r_integer = true;
 		if (peek() == '+' || peek() == '-') {
 			pos++;
@@ -253,17 +287,28 @@ class Tokenizer {
 			if (_is_digit(c1) || ((c1 == '+' || c1 == '-') && _is_digit(peek(2)))) {
 				pos += (c1 == '+' || c1 == '-') ? 3 : 2;
 				r_integer = false;
+				exponent_seen = true;
 				while (_is_digit(peek())) {
 					pos++;
 				}
 			}
 		}
-		r_repr = String::utf32(Span(s + start, pos - start));
+		const int length = pos - start;
+		if (!exponent_seen && length < 40) {
+			// The ordinary number: parsed from a copy on the stack, the text String::to_float() would have been given.
+			char32_t text[40];
+			for (int i = 0; i < length; i++) {
+				text[i] = s[start + i];
+			}
+			text[length] = 0;
+			return CLAMP(String::to_float(text), -3.4e38, 3.4e38);
+		}
+		const String repr = String::utf32(Span(s + start, length));
 		// String::to_float() adds up the exponent's digits in an int: `1e777777777` overflowed it. Anything past four digits is
 		// infinity or zero already, so it is cut to four.
-		const int e = MAX(r_repr.find_char('e'), r_repr.find_char('E'));
+		const int e = MAX(repr.find_char('e'), repr.find_char('E'));
 		if (e >= 0) {
-			String exponent = r_repr.substr(e + 1);
+			String exponent = repr.substr(e + 1);
 			const bool negative = exponent.begins_with("-");
 			if (negative || exponent.begins_with("+")) {
 				exponent = exponent.substr(1);
@@ -272,10 +317,10 @@ class Tokenizer {
 				exponent = exponent.substr(1);
 			}
 			if (exponent.length() > 4) {
-				return CLAMP((r_repr.substr(0, e) + (negative ? "e-9999" : "e9999")).to_float(), -3.4e38, 3.4e38);
+				return CLAMP((repr.substr(0, e) + (negative ? "e-9999" : "e9999")).to_float(), -3.4e38, 3.4e38);
 			}
 		}
-		return CLAMP(r_repr.to_float(), -3.4e38, 3.4e38); // 1e400 is infinity to strtod; CSS numbers are floats
+		return CLAMP(repr.to_float(), -3.4e38, 3.4e38); // 1e400 is infinity to strtod; CSS numbers are floats
 	}
 
 	// 4.3.5, after the opening quote has been consumed. Returns false for a bad string.
@@ -412,18 +457,19 @@ class Tokenizer {
 
 	// 4.3.3
 	void consume_numeric(CssToken &r_token) {
-		String repr;
-		r_token.number = consume_number(r_token.number_is_integer, repr);
+		int start = 0;
+		r_token.number = consume_number(r_token.number_is_integer, start);
 		if (would_start_ident(pos)) {
 			r_token.type = CSS_TOKEN_DIMENSION;
 			r_token.value = _lower_ascii(consume_name());
 		} else if (peek() == '%') {
+			const int end = pos;
 			pos++;
 			r_token.type = CSS_TOKEN_PERCENTAGE;
-			r_token.value = repr;
+			r_token.value = String::utf32(Span(s + start, end - start));
 		} else {
 			r_token.type = CSS_TOKEN_NUMBER;
-			r_token.value = repr;
+			r_token.value = String::utf32(Span(s + start, pos - start));
 		}
 	}
 
@@ -469,7 +515,7 @@ class Tokenizer {
 				token.value = consume_name();
 			} else {
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('#');
+				token.value = _delimiter_string('#');
 			}
 		} else if (c == '(') {
 			pos++;
@@ -504,7 +550,7 @@ class Tokenizer {
 			} else {
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr((char32_t)c);
+				token.value = _delimiter_string((char32_t)c);
 			}
 		} else if (c == '-') {
 			if (would_start_number(pos)) {
@@ -517,7 +563,7 @@ class Tokenizer {
 			} else {
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('-');
+				token.value = _delimiter_string('-');
 			}
 		} else if (c == '<') {
 			if (peek(1) == '!' && peek(2) == '-' && peek(3) == '-') {
@@ -526,7 +572,7 @@ class Tokenizer {
 			} else {
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('<');
+				token.value = _delimiter_string('<');
 			}
 		} else if (c == '@') {
 			if (would_start_ident(pos + 1)) {
@@ -536,7 +582,7 @@ class Tokenizer {
 			} else {
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('@');
+				token.value = _delimiter_string('@');
 			}
 		} else if (c == '\\') {
 			if (valid_escape(pos)) {
@@ -545,7 +591,7 @@ class Tokenizer {
 				error(pos, "invalid escape");
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('\\');
+				token.value = _delimiter_string('\\');
 			}
 		} else if (_is_digit(c)) {
 			consume_numeric(token);
@@ -554,10 +600,10 @@ class Tokenizer {
 		} else {
 			pos++;
 			token.type = CSS_TOKEN_DELIM;
-			token.value = String::chr((char32_t)c);
+			token.value = _delimiter_string((char32_t)c);
 		}
 		token.span.end = pos;
-		tokens.push_back(token);
+		tokens.push_back(std::move(token));
 		return true;
 	}
 
@@ -591,6 +637,32 @@ static _FORCE_INLINE_ bool _is_opener(CssTokenType p_type) {
 static _FORCE_INLINE_ bool _is_closer(CssTokenType p_type) {
 	return p_type == CSS_TOKEN_CLOSE_CURLY || p_type == CSS_TOKEN_CLOSE_SQUARE || p_type == CSS_TOKEN_CLOSE_PAREN;
 }
+
+// The closers a scan is waiting for, innermost last. Blocks nest to 32 levels in a stylesheet that is parsed, and almost always to 3 or 4 in a
+// scan: the first 32 live in the object, so a scan makes no heap block (only a deeper one does).
+class CloserStack {
+	CssTokenType inline_items[32];
+	LocalVector<CssTokenType> overflow;
+	uint32_t count = 0;
+
+public:
+	_FORCE_INLINE_ bool is_empty() const { return count == 0; }
+	_FORCE_INLINE_ void push(CssTokenType p_type) {
+		if (count < 32) {
+			inline_items[count] = p_type;
+		} else {
+			overflow.push_back(p_type);
+		}
+		count++;
+	}
+	_FORCE_INLINE_ CssTokenType top() const { return count <= 32 ? inline_items[count - 1] : overflow[count - 33]; }
+	_FORCE_INLINE_ void pop() {
+		if (count > 32) {
+			overflow.resize(count - 33);
+		}
+		count--;
+	}
+};
 
 class StyleSheetParser {
 	CssStyleSheetData &sheet;
@@ -669,14 +741,14 @@ class StyleSheetParser {
 
 	// Index of the token that ends the block opened at p_open, or p_end when the input ends first.
 	int find_block_end(int p_open, int p_end) const {
-		LocalVector<CssTokenType> expected;
-		expected.push_back(_closer_of(T[p_open].type));
+		CloserStack expected;
+		expected.push(_closer_of(T[p_open].type));
 		for (int j = p_open + 1; j < p_end; j++) {
 			const CssTokenType type = T[j].type;
 			if (_is_opener(type)) {
-				expected.push_back(_closer_of(type));
-			} else if (_is_closer(type) && type == expected[expected.size() - 1]) {
-				expected.resize(expected.size() - 1);
+				expected.push(_closer_of(type));
+			} else if (_is_closer(type) && type == expected.top()) {
+				expected.pop();
 				if (expected.is_empty()) {
 					return j;
 				}
@@ -687,7 +759,7 @@ class StyleSheetParser {
 
 	// The first '{' (or, when p_stop_at_semicolon, ';') outside any nested block from i on; p_end if there is none.
 	int scan_prelude(int i, int p_end, bool p_stop_at_semicolon) const {
-		LocalVector<CssTokenType> expected;
+		CloserStack expected;
 		for (int j = i; j < p_end; j++) {
 			const CssTokenType type = T[j].type;
 			if (expected.is_empty()) {
@@ -696,9 +768,9 @@ class StyleSheetParser {
 				}
 			}
 			if (_is_opener(type)) {
-				expected.push_back(_closer_of(type));
-			} else if (_is_closer(type) && !expected.is_empty() && type == expected[expected.size() - 1]) {
-				expected.resize(expected.size() - 1);
+				expected.push(_closer_of(type));
+			} else if (_is_closer(type) && !expected.is_empty() && type == expected.top()) {
+				expected.pop();
 			}
 		}
 		return p_end;
@@ -706,16 +778,16 @@ class StyleSheetParser {
 
 	// The ';' ending a declaration that starts at i, or p_end.
 	int declaration_end(int i, int p_end) const {
-		LocalVector<CssTokenType> expected;
+		CloserStack expected;
 		for (int j = i; j < p_end; j++) {
 			const CssTokenType type = T[j].type;
 			if (expected.is_empty() && type == CSS_TOKEN_SEMICOLON) {
 				return j;
 			}
 			if (_is_opener(type)) {
-				expected.push_back(_closer_of(type));
-			} else if (_is_closer(type) && !expected.is_empty() && type == expected[expected.size() - 1]) {
-				expected.resize(expected.size() - 1);
+				expected.push(_closer_of(type));
+			} else if (_is_closer(type) && !expected.is_empty() && type == expected.top()) {
+				expected.pop();
 			}
 		}
 		return p_end;
@@ -772,14 +844,18 @@ class StyleSheetParser {
 
 		CssDeclaration decl;
 		const bool custom = T[name_token].value.begins_with("--");
-		decl.name = StringName(custom ? T[name_token].value : T[name_token].value.to_lower());
+		decl.name = StringName(custom || !_may_need_lowering(T[name_token].value) ? T[name_token].value : T[name_token].value.to_lower());
 		if (value_begin >= value_end && !custom) {
 			errors.add(begin_of(name_token), "expected a value for '" + String(decl.name) + "'");
 			return false;
 		}
 		decl.important = important;
-		for (int k = value_begin; k < value_end; k++) {
-			decl.value.push_back(T[k]);
+		if (value_end > value_begin) {
+			decl.value.resize(value_end - value_begin); // one block, not one growth per token
+			CssToken *out = decl.value.ptrw();
+			for (int k = value_begin; k < value_end; k++) {
+				out[k - value_begin] = T[k];
+			}
 		}
 		decl.span.begin = begin_of(name_token);
 		if (p_semicolon >= 0) {
@@ -797,7 +873,7 @@ class StyleSheetParser {
 		} else {
 			decl.value_span.begin = decl.value_span.end = end_of(j);
 		}
-		r_out.push_back(decl);
+		r_out.push_back(std::move(decl));
 		return true;
 	}
 
@@ -903,7 +979,7 @@ class StyleSheetParser {
 
 		const int index = new_rule();
 		parse_block_contents(stop + 1, close, rule.declarations, &rule.nested_rules, &rule.selectors);
-		sheet.rules.write[index] = rule;
+		sheet.rules.write[index] = std::move(rule);
 		r_out.push_back(index);
 		return after;
 	}

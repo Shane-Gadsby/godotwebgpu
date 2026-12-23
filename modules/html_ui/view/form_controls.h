@@ -215,9 +215,65 @@ private:
 		Color find_bg = Color(1, 1, 0); // ::search-text and ::search-text:current backgrounds (find in page)
 		Color find_current_bg = Color(1, 0.588f, 0.196f);
 		bool has_selection_fg = false;
+		// StateMap: when something that can write to this state last asked for it, and when prepare() last built it (changed > built: build it).
+		uint64_t changed = 1;
+		uint64_t built = 0;
+		Rect2 built_rect; // the box's border rectangle and style it was built for
+		const ComputedStyle *built_style = nullptr;
 	};
 
-	HashMap<NodeId, State> states;
+	// The states, with a note of which one a caller may have changed since prepare() last worked it out: every access that can write
+	// (getptr(), operator[], a walk that is not const) stamps the state, and prepare() leaves a text control alone when nothing stamped it
+	// (task 726). A read goes through the const overloads or peek(), which stamp nothing.
+	struct StateMap {
+		typedef HashMap<NodeId, State> Map;
+		Map map;
+		uint64_t serial = 1;
+		uint64_t all_changed = 0; // a walk that could write to any of them
+		State *getptr(NodeId p_node) {
+			State *s = map.getptr(p_node);
+			if (s) {
+				s->changed = ++serial;
+			}
+			return s;
+		}
+		const State *getptr(NodeId p_node) const { return map.getptr(p_node); }
+		State *peek(NodeId p_node) { return map.getptr(p_node); }
+		void mark(NodeId p_node) {
+			if (State *s = map.getptr(p_node)) {
+				s->changed = ++serial;
+			}
+		}
+		State &operator[](NodeId p_node) {
+			State &s = map[p_node];
+			s.changed = ++serial;
+			return s;
+		}
+		void built(State &p_state) { p_state.built = ++serial; }
+		bool is_stale(const State &p_state) const { return p_state.changed > p_state.built || all_changed > p_state.built; }
+		bool erase(NodeId p_node) { return map.erase(p_node); }
+		void clear() { map.clear(); }
+		bool is_empty() const { return map.is_empty(); }
+		Map::Iterator begin() {
+			all_changed = ++serial;
+			return map.begin();
+		}
+		Map::Iterator end() { return map.end(); }
+		Map::ConstIterator begin() const { return map.begin(); }
+		Map::ConstIterator end() const { return map.end(); }
+	};
+	StateMap states;
+	// What prepare() worked out its controls from the last time: when none of it changed, a control nothing stamped is left as it is.
+	bool prepared = false;
+	uint64_t prepared_content_version = 0;
+	uint32_t prepared_style_stamp = 0;
+	NodeId prepared_focus = INVALID_NODE;
+	const LayoutTree *prepared_tree = nullptr;
+	// get_validity(): the radio buttons of each (form, name), found by one walk of the document while its content stays as it is.
+	HashMap<String, LocalVector<NodeId>> radio_groups;
+	uint64_t radio_groups_version = UINT64_MAX;
+	const Dom *radio_groups_dom = nullptr;
+	const LocalVector<NodeId> *_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name);
 	// prepare(): the boxes of the text controls (text, textarea, button, select) found when the tree last changed, so a frame with no
 	// layout does not look at every box of the page for them.
 	LocalVector<BoxId> text_boxes;
@@ -257,6 +313,12 @@ private:
 	uint32_t sync_stats_hosts = 0;
 	uint32_t sync_stats_full = 0;
 	uint32_t sync_stats_incremental = 0;
+	// Work counters for the tests (tasks 722 and 726): what the form layer did, so a change shows as a count and not only as a time.
+	struct CostStats {
+		uint32_t validity_refreshes = 0; // refresh_validity() calls (a control's validity and its form's)
+		uint32_t text_builds = 0; // _build_text() runs: a text control's shaping, caret and selection worked out again
+		uint32_t rescans = 0; // _rescan_controls() runs: the whole document walked for controls
+	} cost_stats;
 	static bool _touch_is_local(const Dom &p_dom, const Touch &p_touch, HashSet<NodeId> &r_dirty);
 	void _sync_host(HtmlView &p_view, NodeId p_host);
 	void _rescan_controls(const Dom &p_dom);
@@ -286,6 +348,7 @@ private:
 	bool _text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	bool _undo_redo(HtmlView &p_view, NodeId p_node, State &p_state, bool p_redo);
 	void _touch(HtmlView &p_view, NodeId p_node);
+	void _touch_caret(HtmlView &p_view, NodeId p_node); // only how the caret looks changed (a blink)
 	void _commit_change(HtmlView &p_view, NodeId p_node);
 	void _submit_implicitly(HtmlView &p_view, NodeId p_node);
 	void _update_ime_position(HtmlView &p_view, NodeId p_node, State &p_state);
@@ -452,6 +515,12 @@ public:
 	uint32_t get_sync_hosts() const { return sync_stats_hosts; }
 	uint32_t get_sync_full_count() const { return sync_stats_full; }
 	uint32_t get_sync_incremental_count() const { return sync_stats_incremental; }
+	uint32_t get_validity_refresh_count() const { return cost_stats.validity_refreshes; }
+	uint32_t get_text_build_count() const { return cost_stats.text_builds; }
+	uint32_t get_rescan_count() const { return cost_stats.rescans; }
+	// Process-wide: regular expressions compiled for a `pattern` attribute, and DOM nodes visited looking for the members of a radio group.
+	static uint64_t get_pattern_parse_count();
+	static uint64_t get_radio_visit_count();
 	bool popup_open() const { return popup_node != INVALID_NODE; }
 	// The open picker has a highlighted option to scroll into view, which needs the layout it has now.
 	bool popup_needs_placing() const { return popup_node != INVALID_NODE && popup_scroll_pending; }
@@ -511,7 +580,10 @@ public:
 	void clear();
 	// After layout, before the display list: shapes every text control, caret, selection and scroll. p_layout_fresh is
 	// true when the box tree was rebuilt since the last call.
-	void prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh);
+	// p_style_stamp is StyleEngine::get_computed_stamp(); p_force says the whole display is made again (a new raster scale, a theme).
+	void prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh, uint32_t p_style_stamp = 0, bool p_force = true);
+	// A control's value or attribute was written without the DOM saying so (a typed value): prepare() works its text out again.
+	void note_changed(NodeId p_node) { states.mark(p_node); }
 	// Ops for the content of a replaced form-control box. Returns false when p_box is not one of ours.
 	// p_find: the find in page matches (a text field's matches are painted behind its text, as a text node's are).
 	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops, const FindHighlights *p_find = nullptr) const;

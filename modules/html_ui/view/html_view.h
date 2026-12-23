@@ -65,6 +65,7 @@
 #include "html_view_transition.h" // view transitions
 #include "video_controls.h" // the control bar of <video controls>
 
+#include "core/math/expression.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/variant/typed_array.h"
@@ -210,6 +211,14 @@ private:
 		bool via_model = false; // the method was found on a model (no script of the view's had it): looked for again each time, as models are set later
 		mutable bool warned = false; // The engine's own warning is printed once; the console says it every time.
 		bool target_freed = false; // The object the method was found on has been freed since (the console says so).
+		// What a call works out that is the same for every event (task 721). None of it is part of what the handler is.
+		mutable Ref<Expression> receiver_rest; // `%Name.rest`: `rest` parsed once
+		mutable bool receiver_rest_busy = false; // it is running (a handler that fires the same handler): that one parses its own
+		mutable ObjectID shape_object; // the receiver object `shape_pass_event` was worked out for,
+		mutable const void *shape_script = nullptr; // its script instance,
+		mutable int shape_argc = -1; // the argument count the method had,
+		mutable int shape_literals = -1; // and the arguments written in the attribute
+		mutable bool shape_pass_event = false; // whether the event goes after them
 	};
 
 	// ---- Properties ----
@@ -225,9 +234,15 @@ private:
 	HtmlUI::StyleEngine style_engine;
 	HtmlUI::StyleResult style_result;
 	HtmlUI::LayoutEngine layout_engine;
-	HtmlUI::LayoutEngine measure_engine;
 	HtmlUI::LayoutTree layout_tree;
-	HtmlUI::LayoutTree measure_tree;
+	// The scratch engine and tree that measure the page's minimum size when the main layout cannot answer (a page with other flows, a height that
+	// follows the view's): made by the first such measurement (a page that never needs one carries a pointer, not 1.4 KB and a second tree).
+	struct Measure {
+		HtmlUI::LayoutEngine engine;
+		HtmlUI::LayoutTree tree;
+	};
+	Measure *measure = nullptr;
+	Measure &_measure();
 	HtmlUI::DisplayList display_list;
 	HtmlUI::CullCache cull_cache; // what the display list's culling worked out; reused by an update that only scrolled (display_list_builder.h)
 	HtmlUI::PaintCache paint_cache; // the last display list and what each small box of it was made from, for the next build (display_list_builder.h)
@@ -414,6 +429,9 @@ private:
 	};
 	HashMap<StringName, EventNames> event_names;
 	uint32_t mouse_events_made = 0;
+	LocalVector<HtmlUI::NodeId> hover_old_chain, hover_new_chain; // _set_hover()'s ancestor chains, kept to be reused
+	bool hover_chains_busy = false;
+	mutable uint32_t events_made = 0; // every HtmlEvent built (_new_event), whatever the path
 	const EventNames &_event_names(const StringName &p_type);
 	void _drop_listeners(HtmlUI::NodeId p_node); // the node is gone: its listeners with it
 	bool _event_wanted(const StringName &p_type); // whether anything could see an event of this type: a listener, an on: attribute, a connection to html_event
@@ -655,6 +673,14 @@ private:
 	void _sound_close_behind_back(const NodeRef &p_node);
 	void _sound_close_if_open(HtmlUI::NodeId p_node);
 	const HtmlUI::ComputedStyle *_style_of(HtmlUI::NodeId p_node) const;
+
+public:
+	// Whether this view paints an opaque page over all of p_area (a rectangle in its parent's space): it is upright and not faded (whether it is shown is the caller's),
+	// and its page (html, or body when html has no background) has a solid colour that is not faded or filtered. A HtmlScreenStack hides
+	// the screens under a screen that does.
+	bool covers_opaquely(const Rect2 &p_area) const;
+
+private:
 	bool _spatial_impl(Direction p_direction, bool &r_trapped);
 	HtmlUI::NodeId _wrap_target(HtmlUI::NodeId p_container, HtmlUI::NodeId p_from, Direction p_direction) const;
 	HtmlUI::NodeId _group_of(HtmlUI::NodeId p_node) const; // nearest strict ancestor with -godot-focus-group
@@ -841,12 +867,12 @@ private:
 	String _console_element_label(HtmlUI::NodeId p_node, uint32_t p_generation) const;
 	int _console_attribute_line(HtmlUI::NodeId p_node, const StringName &p_attribute) const;
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
-	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error);
+	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, const Vector<Object *> &p_bases, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
 	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
-	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
+	bool _fire(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE); // built and dispatched only when something could see it (true: not prevented)
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
 	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);
 	void _set_active_chain(HtmlUI::NodeId p_node, bool p_on);
@@ -1362,6 +1388,7 @@ public:
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
+	uint32_t get_a11y_dirty_marks_for_test() const { return a11y.get_dirty_marks_for_test(); } // how often something asked for an accessibility rebuild
 	uint64_t get_display_list_serial_for_test() const { return display_list_serial; } // tests: how many display lists were built (a frame that builds none leaves it)
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
@@ -1455,6 +1482,9 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
+	static uint64_t get_input_action_checks_for_test(); // how often a frame or an event looked the html_ui input actions up (process-wide)
+	uint32_t get_events_made_for_test() const { return events_made; } // every DOM event built so far, by any path (one nothing listens to is not)
+	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
 	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
 	HtmlUI::TouchSelection &touch_selection_for_test() { return touch_selection; }

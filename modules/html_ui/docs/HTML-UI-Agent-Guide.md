@@ -288,6 +288,14 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
+- The editor's UI screen has one command list (`modules/html_ui/editor/html_ui_editor_commands.cpp`, `HtmlUIEditor::build_commands()`): every
+  toolbar button, designer tool, panel tab, element action and Source command is one `EditorCommand` (id `html_ui/...`, name, group, default
+  keys, the contexts the keys work in, an enabled check that returns the reason when it cannot run, a callback). `HtmlUICommands` turns the
+  list into the rebindable shortcuts (Editor Settings > Shortcuts > HTML UI), the command palette entries ("HTML UI" heading) and the
+  right-click menus of the page and the element tree. Add an action there and nowhere else; `[HtmlUI][EditorTools][Commands]` fails when one
+  has no shortcut, palette entry or callback, or shares a default key with another command or with one of Godot's. Keys are Ctrl+Alt+letter
+  (Godot owns Alt+letter for docks); the full table is in the manual page "The UI main screen". Run the windowed check with
+  `modules/html_ui/tests/editor_commands/run.sh`.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
@@ -310,8 +318,16 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `[[children]]` as the internal rows; an Array and a Dictionary open to their entries, a `Vector2` to its components, and an
   `HtmlElement` is the element (a link into Elements). A freed object says it is freed. The one-line preview under the prompt and a live
   expression (the eye) run with const calls only and refuse a script's method (`model.add_gold(5)`), so typing never changes the game;
-  Enter runs it as the game's own code would. It reads: there are no statements, no assignment and no editing of a value in an opened
-  object yet. What the game prints (`print()`, `push_warning()`, `push_error()`) is listed there too with the script and line of the
+  Enter runs it as the game's own code would. Text that is not one Expression is run as statements (GDScript): `model.gold = 500`
+  (the answer is the value assigned), `var n = 3` (a console variable, kept for the next inputs and listed by completion), a `for` loop,
+  `await tree.create_timer(1).timeout` (the answer arrives when the signal does, after 10 seconds at most); the value of the last line is
+  the answer, `$_` the last value, and `$0`..`$4`, `$('sel')` and `$$('sel')` work as in an expression. A compile or run-time error is
+  the red answer with its line. After an input that ran the page is told with `notify_changed()`, so it shows the new values. Enter adds a
+  line when the text is cut short (an open bracket, a trailing operator or the colon of a block). Double-click a value in an opened
+  object to edit it: the typed text is evaluated and written to the property (a whole number to an `int`, a part of a `Vector2` back
+  to its owner, a key added to a Dictionary). Typing `model.` completes the variables, the script's methods and the engine's. When the
+  game is stopped at a breakpoint the locals and members of its top frame are names too, and a member can be changed (a local is a
+  copy). A `func` cannot be defined in the console, and an endless loop typed there freezes the game as it would in a script. What the game prints (`print()`, `push_warning()`, `push_error()`) is listed there too with the script and line of the
   call, from the moment the game starts; a game that prints in a flood shows at most 40 messages a frame and 300 a second, and the
   console says how many it left out.
   Its Animations panel lists the page's CSS animations and transitions (play, pause, seek and slow them down); dragging the ends of an
@@ -458,7 +474,10 @@ not the numbers.
 | Text of one cell while a popover, dialog or tooltip is open, or an anchored box shows | 0.05 to 0.09 ms | |
 
 1. **Give whatever changes at runtime a definite px width and height** (slots, bars, counters, panels). It is the largest single win: 25 times
-   here. Percentages and `auto` do not count. A box without one is not left to the whole page, though: an edit inside a content-sized block
+   here. Percentages and `auto` do not count. An edit inside a fixed-size box that is a flex or grid item (one that scrolls or clips, or a
+   slot) or has `contain: layout` is laid out from the row it is in up to that box and no further, with every other box in it moved, not
+   laid out again, and only what changed is repainted (one row's text in a panel of 150 rows: 2 blocks laid out and 12 boxes damaged, not
+   151 and 912). A box without a definite size is not left to the whole page, though: an edit inside a content-sized block
    lays that block out alone first, and when it comes out the same size, with the same baselines and the same min-content and max-content
    widths, nothing above it is touched (one row's text in a list of 2,000 rows under 8 content-sized wrappers: 1 block laid out, not 11, and
    under a tenth of the time). An edit that changes the size (a text that wraps to another line) climbs to the box above as before, so a
@@ -480,6 +499,12 @@ not the numbers.
    or grid item, not floated) in a parent whose own width does not come from its content, and holds nothing, or one left-aligned line with
    `white-space: nowrap`. With a transition on `width` it is laid out as before.
    The scroll range of the page or panel follows a transform set by a class or a script at once, and an animated one when it ends.
+   What is inside a panel that slides, scales or fades, or inside a scroller that scrolls, is not recorded again: the display list keeps every chunk
+   below the element when nothing in it reads what changed (its place, the class of its matrix, the opacity it passes down), so the frame
+   costs the element's own ops and not the content's (a panel of 12 cells that hold a chunk each: 13 chunks a frame to 1 for a slide, 25 to 1 for a scale or a fade; a scroller of 120 rows that hold chunks: 121 to 1; a culled list of 900 rows: 36 to 5). Content that reads them is recorded as before: a group layer
+   (a `filter`, a `mask`, a blend, an `opacity` over overlapping boxes) inside a fading panel, a shader that reads the pointer, `content-visibility: auto`,
+   a scale that takes text between the bitmap and MSDF drawing, and a box that is culled on a long page and is culled or shown by the move.
+   `get_update_stats().chunks_rebuilt` and `ops_rebuilt` count it. A scroller of plain rows (no chunk of their own) still records its rows each step.
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
@@ -556,8 +581,9 @@ not the numbers.
     against 220 MB for the same game as Controls; 238 MB now). The process pays once for each painter shader: six canvas variants of a long
     fragment program in the driver, about 11 MB of heap for `painter_full`, about 2 MB each for `painter_simple` and the filter shader. Each
     is made by the first run that needs it, so a page of plain boxes and text never pays for `painter_full`, and the first frame with a
-    shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). A view costs about 60 KB for its
-    style engine and what its boxes and text shaped to; shaped paragraphs nobody shows any more are kept for the
+    shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). An empty `HtmlView` holds about 18 KB of heap (it was 75 KB until task 694: its style
+    engine carried 58 KB of scratch styles and a cascade, which the threads share now), and a one-element HUD about 160 KB once it has been
+    updated, most of that its computed styles (about 6 KB each, one per element) and boxes (about 1.1 KB each); shaped paragraphs nobody shows any more are kept for the
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
     Lines cut from a paragraph are kept with it (a layout at another width that breaks in the same places, and every row with the same
@@ -565,7 +591,20 @@ not the numbers.
     icon or other atomic inline is shaped once for every row, whatever the icon's size. `HtmlUI::text_work()` counts the shapings, cut
     lines, in-place digit writes and locale lookups, for a test that must show a page does none of them. (Tasks 706, 707 and 710.)
 
+15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
+    attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,
+    `wheel`, the four focus events, touch pointer events, gestures, `holdprogress`, the typewriter's events, `timeupdate` and the
+    transition and animation events were built and walked through every ancestor on a page that listened for none of them (a scroll box
+    on touch built about two events a step; a hold, one a frame). Now such an event costs a hash look-up. Nothing changes for a page that
+    listens: add the listener, the `on:` attribute or the `html_event` connection and the events come as before, and
+    `HtmlElement.dispatch_event()` always dispatches what you give it. A handler's receiver and arguments (`on:click="pick(item.id, $index)"`)
+    are compiled once per handler and row, not on every event: 100 clicks on one row compiled 400 expressions and now compile the first
+    one's. Each call also works out once, per receiver, whether the event goes after the arguments (it used to read the method's
+    parameter list on every call). A script reloaded with another argument count is seen at once; one reloaded with the same count and a
+    different parameter type is seen when the object's script instance is made again.
+
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
+A class, an id or an attribute change restyles only the elements a selector can reach from that name (Chrome's invalidation sets): with `.dark .card` in a sheet, adding `dark` to an element restyles the `.card` elements below it and nothing else, and with no rule that names `dark` it restyles that one element. A hover, focus or active flip restyles the element only if some rule has that state on a selector that can match it, and a write to `title`, `tabindex`, `role`, `aria-*` or `data-*` (not `data-godot-*`) only if some rule names that attribute. So `restyled_elements` counts elements whose rules were read again, not the subtree under the change. Keep the last compound of a rule that depends on a class or state a class, an id or a tag (`.dark .card`, not `.dark *` or `.dark :not(.x)`): a rule whose last compound names nothing makes every change of the names before it reach every element below. The engine test hooks `get_style_walk_children()` (children whose style the walk read) and `Dom::get_dirty_ancestor_steps()` (steps a dirty mark climbed) count the work.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
@@ -614,8 +653,10 @@ func _ready() -> void:
 func open_shop() -> void:
 	var shop := Shop.new()
 	shop.left_shop.connect(stack.pop.bind("left"))
-	stack.push(shop)  # {"hide_below": true} for a full-screen menu, {"blocks_input": false} for an overlay
+	stack.push(shop)  # {"blocks_input": false} for an overlay; {"hide_below": false} to keep the screens under a full-screen one running
 ```
+
+A screen that takes input and paints an opaque page (`html` or `body` with a solid `background`, not faded, upright) over the whole stack hides the screens under it once its enter transition is over: they are not drawn, updated or ticked (a CSS animation or a timer in a HUD under a full-screen pause menu stops) until it is popped. Say `{"hide_below": false}` when something under it must keep running, or `{"hide_below": true}` to hide below a screen that is not opaque.
 
 Animate them in CSS: `html { transition: opacity 0.2s } html.-godot-screen-entering, html.-godot-screen-leaving { opacity: 0 }`.
 

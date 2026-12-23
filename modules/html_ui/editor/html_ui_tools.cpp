@@ -553,6 +553,26 @@ void HtmlUIEditorTools::set_snap(bool p_on) {
 	snap_check->set_pressed(p_on);
 }
 
+Control *HtmlUIEditorTools::get_edit_toggle() const {
+	return edit_toggle;
+}
+
+Control *HtmlUIEditorTools::get_snap_check() const {
+	return snap_check;
+}
+
+bool HtmlUIEditorTools::is_visual_editing() const {
+	return edit_toggle && edit_toggle->is_pressed();
+}
+
+bool HtmlUIEditorTools::is_snap() const {
+	return snap_check && snap_check->is_pressed();
+}
+
+bool HtmlUIEditorTools::is_write_to_rule() const {
+	return write_target && write_target->get_selected() == 1;
+}
+
 bool HtmlUIEditorTools::select_element_by_id(const String &p_id) {
 	for (int n = 1; n < editor->tree.nodes.size(); n++) {
 		const HtmlUI::HtmlSourceNode &node = editor->tree.get(n);

@@ -182,6 +182,11 @@ struct ViewBindings::Program {
 	LocalVector<uint32_t> slot_chain; // Each distinct path: the index of its first chain.
 };
 
+struct ViewBindings::HandlerProgram {
+	Program program;
+	bool in_use = false;
+};
+
 struct ViewBindings::Row {
 	Variant key;
 	Scope *scope = nullptr; // Null for a conditional <template> (its content shares the binding's scope).
@@ -853,6 +858,7 @@ ViewBindings::~ViewBindings() {
 		if (b->for_state) {
 			for (Row *r : b->for_state->rows) {
 				if (r->scope) {
+					_drop_handler_programs();
 					memdelete(r->scope);
 				}
 				memdelete(r);
@@ -870,6 +876,7 @@ ViewBindings::~ViewBindings() {
 	if (proxy) {
 		memdelete(proxy);
 	}
+	_free_handler_programs();
 }
 
 void ViewBindings::clear(HtmlView &p_view) {
@@ -899,6 +906,7 @@ void ViewBindings::clear(HtmlView &p_view) {
 		if (b->for_state) {
 			for (Row *r : b->for_state->rows) {
 				if (r->scope) {
+					_drop_handler_programs();
 					memdelete(r->scope);
 				}
 				memdelete(r);
@@ -921,6 +929,7 @@ void ViewBindings::clear(HtmlView &p_view) {
 	node_models.clear();
 	anchors.clear();
 	row_scopes.clear();
+	_drop_handler_programs();
 	for (int i = 0; i < 3; i++) {
 		queues[i].clear();
 	}
@@ -2851,7 +2860,7 @@ Vector2 ViewBindings::Slide::get_offset() const {
 }
 
 static bool row_rect(HtmlView &p_view, NodeId p_node, Rect2 &r_rect) {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.get_layout_tree().node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.get_layout_tree().node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -2936,6 +2945,7 @@ bool ViewBindings::_start_leaving(HtmlView &p_view, Row *p_row, double p_duratio
 		return false;
 	}
 	if (p_row->scope) {
+		_drop_handler_programs();
 		memdelete(p_row->scope);
 	}
 	memdelete(p_row);
@@ -3057,6 +3067,7 @@ void ViewBindings::_destroy_row(HtmlView &p_view, Row *p_row) {
 		}
 	}
 	if (p_row->scope) {
+		_drop_handler_programs();
 		memdelete(p_row->scope);
 	}
 	memdelete(p_row);
@@ -3496,6 +3507,7 @@ void ViewBindings::_free_binding(HtmlView &p_view, Binding *p_binding, bool p_de
 				_destroy_row(p_view, r);
 			} else {
 				if (r->scope) {
+					_drop_handler_programs();
 					memdelete(r->scope);
 				}
 				memdelete(r);
@@ -3989,16 +4001,134 @@ Variant ViewBindings::get_variable(HtmlView &p_view, NodeId p_node, const String
 	return Variant();
 }
 
+// Whether what a program found out about global names (an autoload or an engine singleton that is not on the model) still holds.
+bool ViewBindings::_globals_current(const Program &p_program) const {
+	for (const Chain &c : p_program.chains) {
+		if (!c.scope && is_global_name(c.root) != c.global) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void ViewBindings::_free_handler_programs() {
+	for (KeyValue<Scope *, HashMap<String, HandlerProgram *>> &scope_entry : handler_programs) {
+		for (KeyValue<String, HandlerProgram *> &e : scope_entry.value) {
+			memdelete(e.value);
+		}
+	}
+	handler_programs.clear();
+	handler_program_count = 0;
+	handler_programs_stale = false;
+}
+
+// Called before a row scope is deleted, and when the bindings are cleared.
+void ViewBindings::_drop_handler_programs() {
+	if (handler_program_count == 0 && !handler_programs_stale) {
+		return;
+	}
+	if (handler_programs_running > 0) {
+		handler_programs_stale = true; // one is running: it goes when the last one is let go
+		return;
+	}
+	_free_handler_programs();
+}
+
+// The program of this handler text in this row scope, compiled when it is not there yet. Null: use a program of the caller's own (this
+// one is running already, the table is full or being dropped), or, with r_failed, the text does not compile and r_error says why.
+ViewBindings::HandlerProgram *ViewBindings::_lease_handler_program(Scope *p_scope, const String &p_text, String &r_error, bool &r_failed) {
+	r_failed = false;
+	HandlerProgram *entry = nullptr;
+	if (HashMap<Scope *, HashMap<String, HandlerProgram *>>::Iterator sit = handler_programs.find(p_scope)) {
+		if (HashMap<String, HandlerProgram *>::Iterator pit = sit->value.find(p_text)) {
+			entry = pit->value;
+		}
+	}
+	const bool existing = entry != nullptr;
+	if (entry) {
+		if (entry->in_use) {
+			return nullptr;
+		}
+		if (_globals_current(entry->program)) {
+			entry->in_use = true;
+			handler_programs_running++;
+			return entry;
+		}
+	} else {
+		if (handler_program_count >= MAX_HANDLER_PROGRAMS) {
+			_drop_handler_programs(); // a bound, so evaluations typed into a console never grow the table
+			if (handler_programs_stale) {
+				return nullptr;
+			}
+		}
+		entry = memnew(HandlerProgram);
+	}
+	stats.handler_compiles++;
+	if (!_compile(entry->program, p_text, p_scope, r_error, true, false)) {
+		r_failed = true;
+		if (existing) {
+			handler_programs[p_scope].erase(p_text);
+			handler_program_count--;
+		}
+		memdelete(entry);
+		return nullptr;
+	}
+	if (!existing) {
+		handler_programs[p_scope][p_text] = entry;
+		handler_program_count++;
+	}
+	entry->in_use = true;
+	handler_programs_running++;
+	return entry;
+}
+
+void ViewBindings::_release_handler_program(HandlerProgram *p_entry) {
+	p_entry->in_use = false;
+	p_entry->program.event = Variant(); // the event is not kept alive by the table
+	handler_programs_running--;
+	if (handler_programs_running == 0 && handler_programs_stale) {
+		_free_handler_programs();
+	}
+}
+
 bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event, const Vector<Object *> &p_fallback_bases) {
 	r_unavailable = false;
 	if (!p_view.get_dom().is_alive(p_node)) {
 		r_error = "the element is gone.";
 		return false;
 	}
-	Program program;
-	if (!_compile(program, p_text, _scope_at(p_view, p_node), r_error, p_event != nullptr, false)) {
-		return false;
+	Scope *const scope = _scope_at(p_view, p_node);
+	// A handler's receiver and arguments come here for every event: their programs are kept (task 721).
+	struct Lease {
+		ViewBindings *self;
+		HandlerProgram *entry = nullptr;
+		~Lease() {
+			if (entry) {
+				self->_release_handler_program(entry);
+			}
+		}
+	} lease{ this };
+	Program local;
+	Program *program_ptr = &local;
+	if (p_event && !handler_programs_stale) {
+		bool failed = false;
+		lease.entry = _lease_handler_program(scope, p_text, r_error, failed);
+		if (failed) {
+			return false;
+		}
+		if (lease.entry) {
+			program_ptr = &lease.entry->program;
+		}
 	}
+	if (program_ptr == &local) {
+		if (p_event) {
+			stats.handler_compiles++;
+		}
+		if (!_compile(local, p_text, scope, r_error, p_event != nullptr, false)) {
+			return false;
+		}
+	}
+	Program &program = *program_ptr;
 	if (p_event) {
 		program.event = *p_event;
 	}

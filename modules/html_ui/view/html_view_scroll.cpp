@@ -127,7 +127,7 @@ BoxId ScrollController::_box_of(HtmlView &p_view, NodeId p_node) {
 	if (p_node == INVALID_NODE) {
 		return p_view.layout_tree.boxes.is_empty() ? INVALID_BOX : 0;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	return it ? it->value : INVALID_BOX;
 }
 
@@ -187,11 +187,14 @@ void ScrollController::cancel(HtmlView &p_view, BoxId p_box) {
 }
 
 bool ScrollController::_listens(HtmlView &p_view, NodeId p_node, const char *p_type) const {
+	// (only `scrollsnapchanging` is asked about: its names are made once, not from text on each call)
+	static const StringName snap_type("scrollsnapchanging"), snap_attribute("on:scrollsnapchanging");
+	const bool snap = strcmp(p_type, "scrollsnapchanging") == 0;
 	const NodeId n = p_node == INVALID_NODE ? p_view._root_element() : p_node;
 	if (n == INVALID_NODE || !p_view.dom.is_alive(n)) {
 		return false;
 	}
-	const StringName type(p_type);
+	const StringName type = snap ? snap_type : StringName(p_type);
 	if (const Vector<HtmlView::Listener> *l = p_view.listeners.getptr(n)) {
 		for (const HtmlView::Listener &li : *l) {
 			if (li.type == type) {
@@ -199,7 +202,7 @@ bool ScrollController::_listens(HtmlView &p_view, NodeId p_node, const char *p_t
 			}
 		}
 	}
-	return p_view.dom.has_attribute(n, StringName(String("on:") + p_type));
+	return p_view.dom.has_attribute(n, snap ? snap_attribute : StringName(String("on:") + p_type));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -599,7 +602,7 @@ void ScrollController::tick(HtmlView &p_view, double p_delta) {
 			pan.idle += p_delta;
 			if (pan.idle >= 0.06) {
 				pan.active = false;
-				const bool momentum = ProjectSettings::get_singleton() && (bool)GLOBAL_GET("html_ui/scrolling/trackpad_momentum");
+				const bool momentum = ProjectSettings::get_singleton() && (interaction_setting_int("html_ui/scrolling/trackpad_momentum", 0) != 0);
 				if (momentum && pan.velocity.length() > FLING_MIN_SPEED && pan.box < p_view.layout_tree.boxes.size()) {
 					if (!fling(p_view, pan.box, -pan.velocity)) { // a snapping container picks where to land; the rest coasts
 						pan.coasting = true;
@@ -761,7 +764,7 @@ bool ViewScrollbars::classic() const {
 	if (view->scrollbar_style != HtmlView::SCROLLBAR_STYLE_AUTO) {
 		return view->scrollbar_style == HtmlView::SCROLLBAR_STYLE_CLASSIC;
 	}
-	return ProjectSettings::get_singleton() && (int)GLOBAL_GET("html_ui/scrollbars/style") == 1;
+	return interaction_setting_int("html_ui/scrollbars/style", 0) == 1;
 }
 
 bool ViewScrollbars::has_custom_rules() const {
@@ -1556,7 +1559,7 @@ BoxId ViewTimelines::nearest_scroller(NodeId p_node) const {
 	for (NodeId n = p_node == INVALID_NODE ? INVALID_NODE : dom.get(p_node).parent; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
 		const ComputedStyle *st = view->_style_of(n);
 		if (st && st->is_scroll_container() && n != view->_root_element()) {
-			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(n);
+			NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(n);
 			if (it) {
 				return it->value;
 			}
@@ -1571,7 +1574,7 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 	const Dom &dom = view->dom;
 	auto define = [&](NodeId n, const ComputedStyle &st) -> bool {
 		if (st.scroll_timeline_name == p_name) {
-			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(n);
+			NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(n);
 			if (n == view->_root_element()) {
 				r_source.scroller = 0;
 			} else if (it) {
@@ -1628,7 +1631,7 @@ bool ViewTimelines::resolve(NodeId p_subject, const TimelineRef &p_ref, Source &
 			if (p_ref.scroller == 1) {
 				r_source.scroller = 0;
 			} else if (p_ref.scroller == 2) {
-				HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(p_subject);
+				NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_subject);
 				const ComputedStyle *st = view->_style_of(p_subject);
 				if (!it || !st || !st->is_scroll_container()) {
 					return false;
@@ -1668,7 +1671,7 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 	float whole[2] = { 0.0f, max };
 	float cover[2], contain[2], entry[2], exit_range[2], entry_crossing[2], exit_crossing[2];
 	if (src.view) {
-		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(src.subject);
+		NodeBoxMap::ConstIterator it = t.node_to_box.find(src.subject);
 		if (!it) {
 			return false;
 		}

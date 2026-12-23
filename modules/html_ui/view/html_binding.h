@@ -86,6 +86,7 @@ public:
 		uint64_t write_backs = 0; // Form values written into the model.
 		uint64_t errors = 0; // Evaluations that failed (each warns once per binding).
 		uint64_t flushes = 0; // flush() calls that did any work.
+		uint64_t handler_compiles = 0; // on:* receivers and arguments compiled (evaluate_at with an event): one per handler until a row or the page changes (task 721).
 	};
 
 private:
@@ -147,6 +148,7 @@ private:
 	struct InterpState;
 	struct Binding;
 	struct Program;
+	struct HandlerProgram;
 
 	// A path expression found in an expression text, resolved against the scopes in force where the binding sits.
 	struct Chain {
@@ -182,6 +184,20 @@ private:
 	LocalVector<QueueEntry> queues[3];
 	Array scratch_inputs; // The inputs of the Expression being run (one per run, reused: nothing is allocated for them).
 	bool scratch_busy = false; // An Expression run is using it (a getter that evaluates another binding gets an Array of its own).
+	// What an on:* handler's receiver and arguments compile to (evaluate_at with an event), kept per row scope and text so a handler
+	// that fires many times is parsed once (task 721). A program holds pointers to the row scopes it was compiled against, so every
+	// place that deletes a scope drops the whole table first (_drop_handler_programs): a new scope at the same address is then never
+	// met by a program of the old one. One in use is not deleted under the run: the table is dropped when the last one is let go.
+	HashMap<Scope *, HashMap<String, HandlerProgram *>> handler_programs;
+	uint32_t handler_program_count = 0;
+	int handler_programs_running = 0;
+	bool handler_programs_stale = false; // a scope went while a program was running: the table is not used until it is dropped
+	static constexpr uint32_t MAX_HANDLER_PROGRAMS = 256;
+	HandlerProgram *_lease_handler_program(Scope *p_scope, const String &p_text, String &r_error, bool &r_failed);
+	void _release_handler_program(HandlerProgram *p_entry);
+	void _drop_handler_programs();
+	void _free_handler_programs();
+	bool _globals_current(const Program &p_program) const;
 	static constexpr int MAX_FLUSH_ROUNDS = 64; // Rounds of one flush, a round being one pass over the three phases.
 	static constexpr int MAX_FLUSH_PASSES = 64; // Passes over one phase in a round: a bind:for inside a bind:for takes one pass per level.
 
