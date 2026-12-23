@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A standing pool of worktrees (wt-1 .. wt-6) and shared baseline builds. Task 552, process doc "Builds".
+# A standing pool of worktrees (wt-1 .. wt-9) and shared baseline builds. Task 552, process doc "Builds".
 #
 #   worktree_pool.sh take <task> [--base <branch>] [--seed <built tree>] [--slot <n>]
 #       Locks a free slot, creates it on first use, switches it to branch w<task> (a new one from the base, or the one that
@@ -19,7 +19,7 @@
 #   worktree_pool.sh baseline list | prune
 #
 # Environment: WT_ROOT (where the slots live, default the folder that holds the main tree), WT_PREFIX (default wt-),
-# WT_COUNT (6), WT_BASE (webgpu-4.8), WT_POOL_DIR (locks, default $WT_ROOT/.wt-pool),
+# WT_COUNT (9), WT_BASE (webgpu-4.8), WT_POOL_DIR (locks, default $WT_ROOT/.wt-pool),
 # ARTEFACTS_DIR (/mnt/109313D2109313D2/temp/artefacts), ARTEFACTS_KEEP (5).
 # Never builds, merges or pushes. Never deletes a branch or a build.
 
@@ -30,7 +30,7 @@ GIT_COMMON="$(git -C "$SELF_DIR" rev-parse --path-format=absolute --git-common-d
 MAIN_TREE="$(dirname "$GIT_COMMON")"
 WT_ROOT="${WT_ROOT:-$(dirname "$MAIN_TREE")}"
 WT_PREFIX="${WT_PREFIX:-wt-}"
-WT_COUNT="${WT_COUNT:-6}"
+WT_COUNT="${WT_COUNT:-9}"
 WT_BASE="${WT_BASE:-webgpu-4.8}"
 WT_POOL_DIR="${WT_POOL_DIR:-$WT_ROOT/.wt-pool}"
 ARTEFACTS_DIR="${ARTEFACTS_DIR:-/mnt/109313D2109313D2/temp/artefacts}"
