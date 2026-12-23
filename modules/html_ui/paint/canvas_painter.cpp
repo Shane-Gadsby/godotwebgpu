@@ -2287,56 +2287,106 @@ static PackedFloat32Array _filter_lod_variances() {
 	static const float compute_path[8] = { 0.0f, 12.8f, 60.9f, 260.0f, 1049.0f, 4200.0f, 16800.0f, 67000.0f };
 	static const float raster_path[8] = { 0.0f, 3.0f, 13.2f, 41.0f, 204.0f, 860.0f, 3600.0f, 15000.0f };
 	static const bool mobile = RenderingServer::get_singleton() && RenderingServer::get_singleton()->get_current_rendering_method() != "forward_plus";
-	const float *src = mobile ? raster_path : compute_path;
-	PackedFloat32Array a;
-	a.resize(8);
-	for (int i = 0; i < 8; i++) {
-		a.write[i] = src[i];
-	}
-	return a;
+	static const PackedFloat32Array cached = [&]() {
+		const float *src = mobile ? raster_path : compute_path;
+		PackedFloat32Array a;
+		a.resize(8);
+		for (int i = 0; i < 8; i++) {
+			a.write[i] = src[i];
+		}
+		return a;
+	}();
+	return cached; // (shared: a material is given the same eight numbers by every filter, so the array is made once)
 }
 
-// A filter's uniforms and the rect its draw covers: on the group's own item for a filter layer, on the node's second item for a
-// backdrop filter.
-static void apply_filter_uniforms(RenderingServer *rs, const RID &m, const FilterSpec &p_spec) {
-	rs->material_set_param(m, "rect_size", p_spec.rect.size);
-	rs->material_set_param(m, "sigma", p_spec.sigma);
-	rs->material_set_param(m, "pre_count", p_spec.pre_count);
-	rs->material_set_param(m, "post_count", p_spec.post_count);
-	PackedFloat32Array stages;
-	stages.resize(FilterSpec::MAX_STAGES * 5 * 4);
-	for (int i = 0; i < stages.size(); i++) {
-		stages.write[i] = p_spec.stages[i];
+static void apply_filter_uniforms(RenderingServer *rs, const RID &m, const FilterSpec &p_spec, CanvasPainter::FilterSent *p_sent = nullptr, int *r_calls = nullptr) {
+	uint64_t parts[CanvasPainter::FilterSent::PARTS];
+	parts[0] = hbytes(0xF117E7ULL, &p_spec.rect.size, sizeof(Vector2));
+	parts[1] = hfloat(0xF117E8ULL, p_spec.sigma);
+	parts[2] = hmix(hmix(0xF117E9ULL, (uint64_t)p_spec.pre_count), (uint64_t)p_spec.post_count);
+	parts[3] = hbytes(0xF117EAULL, p_spec.stages, sizeof(p_spec.stages));
+	parts[4] = hbytes(hbytes(hmix(0xF117EBULL, (uint64_t)p_spec.shadow_count), p_spec.shadow_params, sizeof(p_spec.shadow_params)), p_spec.shadow_color, sizeof(p_spec.shadow_color));
+	parts[5] = hbytes(hmix(0xF117ECULL, (uint64_t)p_spec.op_count), p_spec.ops, sizeof(p_spec.ops));
+	parts[6] = hfloat(hbytes(hbytes(hbytes(0xF117EDULL, p_spec.radii, sizeof(p_spec.radii)), p_spec.clip_rect, sizeof(p_spec.clip_rect)), p_spec.clip_radii, sizeof(p_spec.clip_radii)), p_spec.strength);
+	for (int i = 0; i < CanvasPainter::FilterSent::PARTS; i++) {
+		parts[i] |= 1ULL; // (never 0, which says "not sent")
 	}
-	rs->material_set_param(m, "stages", stages);
-	rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
-	PackedFloat32Array params;
-	PackedFloat32Array colors;
-	params.resize(FilterSpec::MAX_SHADOWS * 4);
-	colors.resize(FilterSpec::MAX_SHADOWS * 4);
-	for (int i = 0; i < FilterSpec::MAX_SHADOWS; i++) {
-		for (int k = 0; k < 4; k++) {
-			params.write[i * 4 + k] = p_spec.shadow_params[i][k];
+	const bool fresh = !p_sent || p_sent->material != m;
+	auto changed = [&](int p_part) {
+		return fresh || p_sent->parts[p_part] != parts[p_part];
+	};
+	int calls = 0;
+	if (changed(0)) {
+		rs->material_set_param(m, "rect_size", p_spec.rect.size);
+		calls++;
+	}
+	if (changed(1)) {
+		rs->material_set_param(m, "sigma", p_spec.sigma);
+		calls++;
+	}
+	if (changed(2)) {
+		rs->material_set_param(m, "pre_count", p_spec.pre_count);
+		rs->material_set_param(m, "post_count", p_spec.post_count);
+		calls += 2;
+	}
+	if (changed(3)) {
+		PackedFloat32Array stages;
+		stages.resize(FilterSpec::MAX_STAGES * 5 * 4);
+		for (int i = 0; i < stages.size(); i++) {
+			stages.write[i] = p_spec.stages[i];
 		}
-		colors.write[i * 4 + 0] = p_spec.shadow_color[i].r;
-		colors.write[i * 4 + 1] = p_spec.shadow_color[i].g;
-		colors.write[i * 4 + 2] = p_spec.shadow_color[i].b;
-		colors.write[i * 4 + 3] = p_spec.shadow_color[i].a;
+		rs->material_set_param(m, "stages", stages);
+		calls++;
 	}
-	rs->material_set_param(m, "shadow_params", params);
-	rs->material_set_param(m, "shadow_color", colors);
-	rs->material_set_param(m, "op_count", p_spec.op_count);
-	PackedFloat32Array ops;
-	ops.resize(FilterSpec::MAX_OPS);
-	for (int i = 0; i < FilterSpec::MAX_OPS; i++) {
-		ops.write[i] = (float)p_spec.ops[i];
+	if (changed(4)) {
+		rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
+		PackedFloat32Array params;
+		PackedFloat32Array colors;
+		params.resize(FilterSpec::MAX_SHADOWS * 4);
+		colors.resize(FilterSpec::MAX_SHADOWS * 4);
+		for (int i = 0; i < FilterSpec::MAX_SHADOWS; i++) {
+			for (int k = 0; k < 4; k++) {
+				params.write[i * 4 + k] = p_spec.shadow_params[i][k];
+			}
+			colors.write[i * 4 + 0] = p_spec.shadow_color[i].r;
+			colors.write[i * 4 + 1] = p_spec.shadow_color[i].g;
+			colors.write[i * 4 + 2] = p_spec.shadow_color[i].b;
+			colors.write[i * 4 + 3] = p_spec.shadow_color[i].a;
+		}
+		rs->material_set_param(m, "shadow_params", params);
+		rs->material_set_param(m, "shadow_color", colors);
+		calls += 3;
 	}
-	rs->material_set_param(m, "fops", ops);
-	rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
-	rs->material_set_param(m, "strength", p_spec.strength);
-	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
-	rs->material_set_param(m, "clip_rad", Vector4(p_spec.clip_radii[0], p_spec.clip_radii[1], p_spec.clip_radii[2], p_spec.clip_radii[3]));
-	rs->material_set_param(m, "lod_var", _filter_lod_variances());
+	if (changed(5)) {
+		rs->material_set_param(m, "op_count", p_spec.op_count);
+		PackedFloat32Array ops;
+		ops.resize(FilterSpec::MAX_OPS);
+		for (int i = 0; i < FilterSpec::MAX_OPS; i++) {
+			ops.write[i] = (float)p_spec.ops[i];
+		}
+		rs->material_set_param(m, "fops", ops);
+		calls += 2;
+	}
+	if (changed(6)) {
+		rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
+		rs->material_set_param(m, "strength", p_spec.strength);
+		rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
+		rs->material_set_param(m, "clip_rad", Vector4(p_spec.clip_radii[0], p_spec.clip_radii[1], p_spec.clip_radii[2], p_spec.clip_radii[3]));
+		calls += 4;
+	}
+	if (fresh) {
+		rs->material_set_param(m, "lod_var", _filter_lod_variances());
+		calls++;
+	}
+	if (p_sent) {
+		p_sent->material = m;
+		for (int i = 0; i < CanvasPainter::FilterSent::PARTS; i++) {
+			p_sent->parts[i] = parts[i];
+		}
+	}
+	if (r_calls) {
+		*r_calls += calls;
+	}
 }
 
 // A filter layer's material is the pool's: made with the first layer that needs these uniforms, kept while any layer holds it.
@@ -2354,7 +2404,7 @@ void CanvasPainter::_acquire_filter_material(Node *p_node, const FilterSpec &p_s
 		PooledFilter pooled;
 		pooled.material = rs->material_create();
 		rs->material_set_shader(pooled.material, get_filter_shader(false));
-		apply_filter_uniforms(rs, pooled.material, p_spec);
+		apply_filter_uniforms(rs, pooled.material, p_spec, nullptr, &stats.filter_params_set);
 		it = filter_pool.insert(key, pooled);
 	}
 	it->value.refs++;
@@ -2383,7 +2433,7 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 		// layers keep theirs).
 		_acquire_filter_material(p_node, p_spec);
 	} else if (p_node->material.is_valid()) {
-		apply_filter_uniforms(rs, p_node->material, p_spec);
+		apply_filter_uniforms(rs, p_node->material, p_spec, &p_node->filter_sent, &stats.filter_params_set);
 	} else {
 		return;
 	}

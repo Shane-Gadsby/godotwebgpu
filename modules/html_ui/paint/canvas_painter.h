@@ -63,6 +63,13 @@ namespace HtmlUI {
 // painter falls back to the old way: free everything and record the whole list.
 class CanvasPainter {
 public:
+	// What a filter material was last given, by group of uniforms (apply_filter_uniforms()): the next change sends the groups that differ.
+	struct FilterSent {
+		static constexpr int PARTS = 7;
+		RID material;
+		uint64_t parts[PARTS] = {};
+	};
+
 	struct Level {
 		RID item; // The item children attach to.
 		RID run; // Item currently receiving draw commands (a child of `item`, or `item` itself for a clip mask).
@@ -87,6 +94,7 @@ public:
 		float shadow_quad_area = 0.0f; // px^2 the box-shadows recorded by the last replay put on the canvas (each pixel runs the shadow's fragment code)
 		int rows = 0; // rows of the data texture in use
 		int grown_in_place = 0; // times the data texture grew taller without a full replay (_grow_in_place())
+		int filter_params_set = 0; // material_set_param() calls the last replay made for filter uniforms (a changed blur sends its own number, not all of them)
 		int row_scans = 0; // rows of the data texture the last replay looked at while it placed runs (first fit, _alloc_range())
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
@@ -143,6 +151,7 @@ private:
 		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
 		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
 		uint64_t material_hash = 0; // the MaterialSpec::params_hash (or FilterSpec::hash) last applied to it
+		FilterSent filter_sent; // a filter's own material (not a pooled one): the uniforms it holds
 		uint64_t filter_key = 0; // LAYER with a filter: html_ui_filter_material_key() of the pooled material it holds (0: it has none, `material` is its own)
 		LocalVector<StringName> material_params; // the uniforms last set on it
 		Node *parent = nullptr; // parent in the retained painter tree (null for root)

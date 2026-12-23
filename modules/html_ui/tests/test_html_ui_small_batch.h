@@ -337,4 +337,16 @@ TEST_CASE("[HtmlUI][SmallBatch] a list that fills its data texture grows it in p
 	CHECK_MESSAGE(digest_in == digest_out, "the page is the same either way");
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] a filter that changes one number sends that number, not all thirteen (PNT-19)") {
+	HtmlView *view = make_view("<div style='position:relative;width:200px;height:100px;background:linear-gradient(90deg,#f00,#00f)'><div id=f style='position:absolute;left:20px;top:10px;width:100px;height:60px;backdrop-filter:blur(4px)'></div></div>");
+	const int first = view->get_painter().get_stats().filter_params_set;
+	CHECK_MESSAGE(first >= 13, "the first apply sends every group of numbers");
+	view->get_element_by_id("f")->set_style("backdrop-filter", "blur(9px)");
+	view->update_now();
+	const int changed = view->get_painter().get_stats().filter_params_set;
+	CHECK_MESSAGE(changed > 0, "the blur is sent");
+	CHECK_MESSAGE(changed <= 3, "and nothing that did not change");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUISmallBatch
