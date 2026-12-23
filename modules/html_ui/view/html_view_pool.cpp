@@ -431,6 +431,7 @@ bool HtmlView::_pool_reset() {
 		actions_down.clear();
 		tooltips.clear();
 		hit_memo.filled = false;
+		scroll_anchors.clear(); // the scroll anchors a layout chose (task 638): a new view has none
 	}
 	if (step_on(POOL_STEP_SOUND)) {
 		for (const ObjectID id : ui_sound.players) {
