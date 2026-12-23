@@ -1023,7 +1023,7 @@ const String &Dom::get_display_text(NodeId p_text_node) const {
 			n.display_paragraph = paragraph;
 		} else {
 			n.display_text = n.text;
-			n.display_paragraph = false;
+			n.display_paragraph = paragraph; // (a text in a paragraph that has no translation is shown again when its paragraph gets one)
 		}
 	}
 	return n.display_text;

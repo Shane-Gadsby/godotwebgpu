@@ -569,6 +569,9 @@ public:
 	// The computed styles of that document, kept with it: whether the element a url(#id) names is rendered (display) is read from here.
 	const struct StyleResult *styles = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
+	// The ::first-line styles of each block that has them, in anonymous_styles: a layout of the block writes its styles into these again
+	// instead of making new ones (task 707, TXT-15), so a block laid out a thousand times keeps the styles of one layout.
+	HashMap<uint64_t, LocalVector<ComputedStyle *>> first_line_styles; // key: the block's node (its box is made again by an edit of its content), or its box when it has none
 	NodeBoxMap node_to_box; // principal box of each element / text node that generated one (an array by node id: layout/node_box_map.h)
 	// Boxes the box tree builder made and then left out of their parent's list of children (white space between blocks, white space
 	// only items of a flex container), by parent. They keep their node_to_box entry; an incremental rebuild frees them with the parent.

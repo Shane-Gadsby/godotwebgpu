@@ -302,13 +302,13 @@ TEST_CASE("[HtmlUI][TextPatch] a counter in a font whose digits are alike is not
 		FontResolver::register_font_face("PatchOpen", 400, FONT_STYLE_NORMAL, TestHtmlUIFlow::Doc::load_font("OpenSans_SemiBold.woff2"));
 		page.tree.clear();
 		page.update(true);
-		const int64_t before = paragraph_cache_stats().digit_copies;
+		const int64_t before = paragraph_cache_stats().digit_copies + paragraph_cache_stats().digits_in_place;
 		for (const char *text : { "HP 101", "HP 256", "HP 999", "HP 25", "HP 250", "MP 250", "MP 037", "MP  12", "MP 120", "MP 121", "MP  122", "MP \n 203", " MP 204", "MP 205 ", "MP 206", "MP 11", "MP 12" }) {
 			const String d = edit(page, text);
 			CHECK_MESSAGE(d.is_empty(), String(body), " -> ", text, "\n", d);
 		}
 		if (body == bodies[0]) {
-			const int64_t copies = paragraph_cache_stats().digit_copies - before;
+			const int64_t copies = paragraph_cache_stats().digit_copies + paragraph_cache_stats().digits_in_place - before; // (the first change makes a copy, the rest write into it)
 			CHECK_MESSAGE(copies >= 5, copies);
 		}
 	}

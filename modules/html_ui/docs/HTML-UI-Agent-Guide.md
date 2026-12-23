@@ -586,6 +586,10 @@ not the numbers.
     updated, most of that its computed styles (about 6 KB each, one per element) and boxes (about 1.1 KB each); shaped paragraphs nobody shows any more are kept for the
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
+    Lines cut from a paragraph are kept with it (a layout at another width that breaks in the same places, and every row with the same
+    text, cuts none), a counter whose digits change writes them into its own shaped text instead of making a copy, and a text next to an
+    icon or other atomic inline is shaped once for every row, whatever the icon's size. `HtmlUI::text_work()` counts the shapings, cut
+    lines, in-place digit writes and locale lookups, for a test that must show a page does none of them. (Tasks 706, 707 and 710.)
 
 15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
     attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,
