@@ -475,7 +475,7 @@ the viewport).
 `HtmlView` per `<iframe>` capped by `max_iframe_depth`). `paint/svg_raster.{h,cpp}`: SVG info, root rewrite, an LRU raster cache
 keyed on (source, size, view box) bounded by `max_svg_cache_bytes` and shared by all views, the file loader and the inline
 serialiser (inline `<svg>` is written back out with the cascade's `fill`/`stroke`/`stroke-width`/`color` and rasterised by ThorVG
-at box size times the device scale). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
+at box size times the device scale; the text and its hash are kept per element in `PaintCache::svg_texts` until the DOM's content changes or a node at or under the svg is on the dirty list, and not at all for an svg that pulled in something from elsewhere in the document: an unchanged icon is one look-up, task 719). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
 `styles`, `media`, `raster_scale`; `MediaEnvironment.env_vars`, `StyleContext.device_pixel_ratio`, `VarLookup.env_vars`,
 `BackgroundLayer.image_resolution` are new. `HtmlView.device_pixel_ratio` is the raster scale (display or window/canvas scale,
 whichever is larger; `set_raster_scale()` overrides). @font-face `unicode-range` faces of one family/weight/style form a composite

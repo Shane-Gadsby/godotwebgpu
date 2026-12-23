@@ -187,12 +187,23 @@ struct PaintCache {
 	uint32_t fx_boxes_changed = 0; // boxes of the last incremental build whose text effects, find or selection had changed
 	uint32_t isolation_changed = 0; // boxes of the last incremental build whose isolation for a blend had changed
 	uint32_t pointer_chunks_changed = 0; // chunks of the last incremental build painted again because the pointer moved under a shader that reads it (task 711)
+	// The text of each inline <svg> the builds wrote out, with its hash, by element (task 719): good until the DOM's content changes or a
+	// style on the element or under it does (the builder drops what is on the DOM's dirty list), and never for one that pulled in something
+	// from elsewhere in the document.
+	struct SvgText {
+		String text;
+		uint64_t hash = 0;
+		uint64_t content_version = 0; // Dom::get_content_version() when it was written: any change to the DOM's content drops it
+		uint32_t generation = 0;
+	};
+	HashMap<NodeId, SvgText> svg_texts;
 	bool enabled = true; // the tests turn it off to compare against a fresh build
 	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
 	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
 	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
 	uint32_t env_reused = 0; // chunks of the last incremental build kept for an environment other than the one they were built in (task 712)
 	void invalidate() {
+		svg_texts.clear();
 		epoch = 0;
 		prev_focus_key = 0;
 		prev_focus_node = INVALID_NODE;
