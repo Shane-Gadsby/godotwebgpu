@@ -1896,7 +1896,7 @@ public:
 		if (p_style.custom_properties.is_null()) {
 			return nullptr;
 		}
-		return p_style.custom_properties->values.getptr(StringName(p_name));
+		return p_style.custom_properties->get(StringName(p_name));
 	}
 
 	// The StyleBoxFlat properties CSS has no word for, as custom properties: --godot-corner-detail, --godot-anti-aliasing,
@@ -2216,7 +2216,7 @@ public:
 			if (!kind) {
 				continue; // A variable of its own, not an item.
 			}
-			const CssTokenList *tokens = p_style.custom_properties->values.getptr(StringName(name));
+			const CssTokenList *tokens = p_style.custom_properties->get(StringName(name));
 			if (!tokens) {
 				continue;
 			}
@@ -2255,7 +2255,7 @@ public:
 			CssTokenList tokens;
 			bool from_root = false;
 			if (root_style && root_style->custom_properties.is_valid()) {
-				if (const CssTokenList *computed = root_style->custom_properties->values.getptr(StringName(v.name))) {
+				if (const CssTokenList *computed = root_style->custom_properties->get(StringName(v.name))) {
 					tokens = *computed;
 					from_root = true;
 				}

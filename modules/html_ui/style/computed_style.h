@@ -37,6 +37,7 @@
 #include "core/math/transform_2d.h"
 #include "core/object/ref_counted.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 
 // Computed values (CSS Cascade 5 "computed value"): relative units (em, rem, vw, ...) are already absolute px;
 // percentages and auto stay unresolved because they depend on layout. Layout and paint read only this struct.
@@ -1088,11 +1089,68 @@ struct AnimationDef {
 
 // Custom properties: the token lists after var() substitution of their own values. Shared between elements that inherit
 // them unchanged (copy-on-write through Ref).
+//
+// A map is a flat table, or a short chain (task 771): `values` holds the entries this map adds or changes over `parent`, and `hidden` the
+// names of the parent's chain it unsets (a name with no value, a non-inheriting @property back to nothing). An element that declares one
+// property under a page of a hundred theme variables holds that one entry and a reference, not a copy of the hundred. Read through get(),
+// size(), for_each() and flatten(): `values` alone is the whole map only when `parent` is null. A map in a chain is never written once a
+// style holds it (the cascade builds it, then set_canonical() trims it).
 class CustomPropertyMap : public RefCounted {
 	GDCLASS(CustomPropertyMap, RefCounted);
 
 public:
+	static constexpr int MAX_DEPTH = 6; // longer chains are copied flat, so a lookup stays a few hash reads
+
 	HashMap<StringName, CssTokenList> values;
+	HashSet<StringName> hidden;
+	Ref<CustomPropertyMap> parent;
+	uint8_t depth = 0;
+	// What the map says in all, as hashes (set_canonical() makes them, a write undoes them): of every name and value, and of the `--shader-*` ones
+	// alone. Two maps whose hashes differ differ, so comparing styles does not read a hundred entries to find it.
+	uint64_t content_hash = 0;
+	uint64_t shader_hash = 0;
+	bool hashes_valid = false;
+
+	// The value of a name through the chain: null when no map holds it or a nearer one hides it.
+	const CssTokenList *get(const StringName &p_name) const {
+		for (const CustomPropertyMap *m = this; m; m = m->parent.ptr()) {
+			if (const CssTokenList *v = m->values.getptr(p_name)) {
+				return v;
+			}
+			if (!m->hidden.is_empty() && m->hidden.has(p_name)) {
+				return nullptr;
+			}
+		}
+		return nullptr;
+	}
+	bool has(const StringName &p_name) const { return get(p_name) != nullptr; }
+	void set(const StringName &p_name, const CssTokenList &p_value);
+	void erase(const StringName &p_name);
+	bool is_chained() const { return parent.is_valid(); }
+	// Calls p_fn(name, tokens) once for every name that has a value.
+	template <typename F>
+	void for_each(F p_fn) const {
+		for (const CustomPropertyMap *m = this; m; m = m->parent.ptr()) {
+			for (const KeyValue<StringName, CssTokenList> &kv : m->values) {
+				if (m == this || get(kv.key) == &kv.value) {
+					p_fn(kv.key, kv.value);
+				}
+			}
+		}
+	}
+	int size() const;
+	bool is_empty() const { return size() == 0; }
+	void flatten(HashMap<StringName, CssTokenList> &r_out) const;
+	// A map that starts as p_parent's and holds nothing of its own; when p_chain is false (or the chain would be long) a flat copy of it.
+	static Ref<CustomPropertyMap> make_over(const Ref<CustomPropertyMap> &p_parent, bool p_chain);
+	// Drops what the map holds that the parent gives anyway, so equal maps have equal entries, and makes the hashes.
+	void set_canonical();
+	// Whether the map adds nothing to its parent (after set_canonical()).
+	bool adds_nothing() const { return values.is_empty() && hidden.is_empty(); }
+	// The same names with the same values (null is an empty map).
+	static bool equal(const CustomPropertyMap *p_a, const CustomPropertyMap *p_b);
+	// Entries held by this map alone (not the chain's): what the memory is spent on.
+	int own_entries() const { return values.size() + hidden.size(); }
 };
 
 // `flow-tolerance: infinite`, as the fixed length that holds it: no lane is further than this from the best one.

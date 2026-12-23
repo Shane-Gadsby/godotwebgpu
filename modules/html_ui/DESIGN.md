@@ -75,7 +75,14 @@ intrinsic size code).
 Registered custom properties (`@property`) live in `RegisteredProperty` (syntax, inherits, computed initial value) in the
 style engine; `style/css_registered.cpp` parses `syntax` strings and computes and interpolates typed values as token lists.
 Animated custom properties are injected into the cascade through `ElementAnim::custom_applied`, so every `var()` reader and
-inheriting descendant follows them. Counters live in `layout/css_counters.{h,cpp}`, driven by the box-tree build in
+inheriting descendant follows them. `CustomPropertyMap` (the map of custom properties a style holds) is a short chain (task 771): `values` is what the
+map adds or changes over `parent`, `hidden` the names it unsets, `depth` at most `MAX_DEPTH` (past it the map is a flat copy); read it with `get()`,
+`for_each()`, `size()` and `flatten()`, never `values` alone, and `set_canonical()` drops what the parent gives anyway so `equal()` can compare deltas. The
+style walk keeps `Impl::customs_subtree`, per element a bloom of what it and the elements below read of custom properties (`uses_customs`, with
+`CUSTOMS_ANY` for a declared custom property, a pseudo-element style or an animated one), growing until the next full restyle. A customs-only walk
+leaves out a child whose bloom does not meet the changed names (a changed `--shader-*` name meets all of them); the elements below it keep the old
+map until the walk reaches them (an element that declares nothing is given its parent's map when visited: `custom_stale_fixed`), and
+`get_computed_value_text()` of a `--name` climbs to the nearest element that declares customs. Counters live in `layout/css_counters.{h,cpp}`, driven by the box-tree build in
 document order; `ComputedStyle` carries `counter_reset`, `counter_increment`, `counter_set` and `content_items`. A document
 with author counters (`LayoutTree::counters_author`) keeps the counters in scope at every element (`LayoutTree::counter_states`,
 made by the build when `StyleResult::may_have_counters`): a subtree built again starts from them, and the layout stays in part when what

@@ -87,7 +87,7 @@ struct CustomLookup : VarLookup {
 	CustomLookup(const CustomPropertyMap *p_map) :
 			map(p_map) {}
 	const CssTokenList *lookup(const StringName &p_name) override {
-		return map ? map->values.getptr(p_name) : nullptr;
+		return map ? map->get(p_name) : nullptr;
 	}
 };
 
@@ -109,9 +109,9 @@ struct CustomResolver : VarLookup {
 	// The value of a registered property that is not declared, invalid or does not match its syntax.
 	void set_initial(const StringName &p_name, const RegisteredProperty &p_rp) {
 		if (p_rp.has_initial) {
-			out->values[p_name] = p_rp.initial;
+			out->set(p_name, p_rp.initial);
 		} else {
-			out->values.erase(p_name);
+			out->erase(p_name);
 		}
 	}
 
@@ -123,7 +123,7 @@ struct CustomResolver : VarLookup {
 			if (!rp || !css_syntax_compute(rp->syntax, kv.value, *ctx, computed)) {
 				continue;
 			}
-			out->values[kv.key] = computed;
+			out->set(kv.key, computed);
 		}
 	}
 
@@ -135,7 +135,7 @@ struct CustomResolver : VarLookup {
 				return nullptr;
 			}
 		}
-		return out->values.getptr(p_name);
+		return out->get(p_name);
 	}
 
 	void resolve(const StringName &p_name, const Winner &p_winner) {
@@ -168,7 +168,7 @@ struct CustomResolver : VarLookup {
 			if (which == 0) {
 				ok = false; // initial: the guaranteed-invalid value.
 			} else {
-				const CssTokenList *pv = parent ? parent->values.getptr(p_name) : nullptr;
+				const CssTokenList *pv = parent ? parent->get(p_name) : nullptr;
 				if (pv) {
 					value = *pv;
 				} else {
@@ -207,9 +207,9 @@ struct CustomResolver : VarLookup {
 			}
 		}
 		if (ok) {
-			out->values[p_name] = value;
+			out->set(p_name, value);
 		} else {
-			out->values.erase(p_name);
+			out->erase(p_name);
 		}
 	}
 };
@@ -1117,39 +1117,9 @@ static uint16_t var_names_bloom(const CssTokenList &p_tokens) {
 	return bloom != 0 ? bloom : CUSTOMS_ANY;
 }
 
-// The bits of the custom properties whose value differs between two maps (a name in one only counts).
-static uint16_t custom_map_changes(const Ref<CustomPropertyMap> &p_old, const Ref<CustomPropertyMap> &p_new) {
-	if (p_old == p_new) {
-		return 0;
-	}
-	uint16_t bloom = 0;
-	const auto same = [](const CssTokenList &a, const CssTokenList &b) {
-		if (a.size() != b.size()) {
-			return false;
-		}
-		for (int i = 0; i < a.size(); i++) {
-			if (a[i].type != b[i].type || a[i].number != b[i].number || a[i].value != b[i].value) {
-				return false;
-			}
-		}
-		return true;
-	};
-	if (p_old.is_valid()) {
-		for (const KeyValue<StringName, CssTokenList> &kv : p_old->values) {
-			const CssTokenList *other = p_new.is_valid() ? p_new->values.getptr(kv.key) : nullptr;
-			if (!other || !same(kv.value, *other)) {
-				bloom |= custom_name_bit(String(kv.key));
-			}
-		}
-	}
-	if (p_new.is_valid()) {
-		for (const KeyValue<StringName, CssTokenList> &kv : p_new->values) {
-			if (!p_old.is_valid() || !p_old->values.has(kv.key)) {
-				bloom |= custom_name_bit(String(kv.key));
-			}
-		}
-	}
-	return bloom;
+// Whether a transition or an animation gives an element a custom property of its own (its map is then not what it inherits).
+static bool element_animates_customs(const ElementAnim *p_ea) {
+	return p_ea && (!p_ea->custom_applied.is_empty() || !p_ea->base_custom.is_empty() || !p_ea->custom_values.is_empty());
 }
 
 static bool custom_tokens_equal(const CssTokenList &a, const CssTokenList &b) {
@@ -1164,18 +1134,69 @@ static bool custom_tokens_equal(const CssTokenList &a, const CssTokenList &b) {
 	return true;
 }
 
-// Whether two maps hold the same names with the same values (the style sharing compares maps like this too).
-static bool custom_maps_equal(const CustomPropertyMap &a, const CustomPropertyMap &b) {
-	if (a.values.size() != b.values.size()) {
-		return false;
+// The bits of the custom properties whose value differs between two maps (a name in one only counts). A --shader-* name that differs also
+// sets CUSTOMS_ANY: a uniform of a shader on an element below reads it without a var() (task 771), so nothing may skip the elements under it.
+// Two maps over parents: the names they hold themselves are compared, and for the rest what their parents say (one answer for the pair of
+// parents, whatever number of elements ask: a superset, as it also counts the names the maps hold themselves).
+static uint16_t custom_map_changes(const Ref<CustomPropertyMap> &p_old, const Ref<CustomPropertyMap> &p_new, StyleEngine::Impl::CustomChangesMemo &r_memo) {
+	if (p_old == p_new) {
+		return 0;
 	}
-	for (const KeyValue<StringName, CssTokenList> &kv : a.values) {
-		const CssTokenList *o = b.values.getptr(kv.key);
-		if (!o || !custom_tokens_equal(kv.value, *o)) {
-			return false;
+	uint16_t bloom = 0;
+	const auto note = [&](const StringName &p_name) {
+		const String name = p_name;
+		bloom |= custom_name_bit(name);
+		if (name.begins_with("--shader-")) {
+			bloom |= CUSTOMS_ANY;
 		}
+	};
+	const auto compare = [&](const StringName &p_name) {
+		const CssTokenList *was = p_old->get(p_name);
+		const CssTokenList *now = p_new->get(p_name);
+		if (!was != !now || (was && !custom_tokens_equal(*was, *now))) {
+			note(p_name);
+		}
+	};
+	if (p_old.is_valid() && p_new.is_valid() && p_old->parent.is_valid() && p_new->parent.is_valid()) {
+		if (r_memo.from != p_old->parent || r_memo.to != p_new->parent) {
+			const Ref<CustomPropertyMap> from = p_old->parent;
+			const Ref<CustomPropertyMap> to = p_new->parent;
+			const uint16_t parents = custom_map_changes(from, to, r_memo);
+			r_memo.from = from;
+			r_memo.to = to;
+			r_memo.bloom = parents;
+		}
+		bloom = r_memo.bloom;
+		for (const KeyValue<StringName, CssTokenList> &kv : p_old->values) {
+			compare(kv.key);
+		}
+		for (const KeyValue<StringName, CssTokenList> &kv : p_new->values) {
+			compare(kv.key);
+		}
+		for (const StringName &n : p_old->hidden) {
+			compare(n);
+		}
+		for (const StringName &n : p_new->hidden) {
+			compare(n);
+		}
+		return bloom;
 	}
-	return true;
+	if (p_old.is_valid()) {
+		p_old->for_each([&](const StringName &p_name, const CssTokenList &p_value) {
+			const CssTokenList *other = p_new.is_valid() ? p_new->get(p_name) : nullptr;
+			if (!other || !custom_tokens_equal(p_value, *other)) {
+				note(p_name);
+			}
+		});
+	}
+	if (p_new.is_valid()) {
+		p_new->for_each([&](const StringName &p_name, const CssTokenList &) {
+			if (!p_old.is_valid() || !p_old->has(p_name)) {
+				note(p_name);
+			}
+		});
+	}
+	return bloom;
 }
 
 void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated) {
@@ -4639,7 +4660,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			}
 			// A property that does not inherit starts from its initial value in every element. When the parent's map already holds
 			// that for every one of them, the map this element would build is the parent's: it takes the parent's (task 684).
-			const CssTokenList *pv = pm->values.getptr(kv.key);
+			const CssTokenList *pv = pm->get(kv.key);
 			if (kv.value.has_initial ? (!pv || !custom_tokens_equal(*pv, kv.value.initial)) : pv != nullptr) {
 				build_custom = true;
 				break;
@@ -4654,18 +4675,16 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	if (build_custom) {
 		cres.raw = &cr.custom;
 		cres.parent = p_parent && p_parent->custom_properties.is_valid() ? p_parent->custom_properties.ptr() : nullptr;
-		cres.out.instantiate();
+		// Over the parent's map: this element's own entries and nothing copied (a flat copy of it for the control of task 771).
+		cres.out = CustomPropertyMap::make_over(cres.parent ? p_parent->custom_properties : Ref<CustomPropertyMap>(), chained_custom_maps);
 		cres.registered = &registered;
 		cres.ctx = &ctx;
-		if (cres.parent) {
-			cres.out->values = cres.parent->values;
-		}
 		for (const KeyValue<StringName, RegisteredProperty> &kv : registered) {
 			if (!kv.value.inherits) {
-				cres.out->values.erase(kv.key);
+				cres.out->erase(kv.key);
 			}
-			if (kv.value.has_initial && !cres.out->values.has(kv.key) && (!kv.value.inherits || !p_parent || !cres.parent)) {
-				cres.out->values[kv.key] = kv.value.initial;
+			if (kv.value.has_initial && !cres.out->has(kv.key) && (!kv.value.inherits || !p_parent || !cres.parent)) {
+				cres.out->set(kv.key, kv.value.initial);
 			}
 		}
 		for (const KeyValue<StringName, Winner> &kv : cr.custom) {
@@ -4675,14 +4694,15 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			// What the animations give replaces the cascaded value; the cascaded one is what the next style change compares with.
 			inject_base.clear();
 			for (const KeyValue<StringName, CssTokenList> &kv : custom_anim->custom_applied) {
-				const CssTokenList *base = cres.out->values.getptr(kv.key);
+				const CssTokenList *base = cres.out->get(kv.key);
 				if (base) {
 					inject_base[kv.key] = *base;
 				}
-				cres.out->values[kv.key] = kv.value;
+				cres.out->set(kv.key, kv.value);
 			}
 		}
-		if (shared_custom_slots && !custom_anim && cres.parent && cres.font_dependent.is_empty() && custom_maps_equal(*cres.out.ptr(), *cres.parent)) {
+		cres.out->set_canonical();
+		if (shared_custom_slots && !custom_anim && cres.parent && cres.font_dependent.is_empty() && CustomPropertyMap::equal(cres.out.ptr(), cres.parent)) {
 			// Nothing it declared or reset differs from what it inherits: the parent's map, held once. (Not with a font relative
 			// registered value: the font size writes into the element's own map afterwards.)
 			s.custom_properties = p_parent->custom_properties;
@@ -5311,6 +5331,45 @@ StyleEngine::CustomCounts StyleEngine::get_custom_counts() const {
 	return impl->custom_counts;
 }
 
+StyleEngine::CustomMapStats StyleEngine::get_custom_map_stats(const Dom &p_dom, const StyleResult &p_result) const {
+	CustomMapStats stats;
+	HashSet<const CustomPropertyMap *> seen;
+	HashSet<int32_t> slots;
+	for (uint32_t i = 0; i < p_dom.size(); i++) {
+		if (!p_dom.is_alive(i) || p_dom.get(i).style_index < 0 || slots.has(p_dom.get(i).style_index)) {
+			continue;
+		}
+		slots.insert(p_dom.get(i).style_index);
+		const CustomPropertyMap *top = p_result.styles[p_dom.get(i).style_index].custom_properties.ptr();
+		if (top) {
+			stats.resolved += top->size();
+			stats.longest_chain = MAX(stats.longest_chain, int(top->depth) + 1);
+		}
+		for (const CustomPropertyMap *m = top; m && !seen.has(m); m = m->parent.ptr()) {
+			seen.insert(m);
+			stats.maps++;
+			stats.entries += m->own_entries();
+		}
+	}
+	return stats;
+}
+
+void StyleEngine::set_chained_custom_maps_for_test(bool p_on) {
+	impl->chained_custom_maps = p_on;
+}
+
+uint64_t StyleEngine::get_custom_subtrees_skipped() const {
+	return impl->custom_subtrees_skipped;
+}
+
+uint64_t StyleEngine::get_custom_stale_fixed() const {
+	return impl->custom_stale_fixed;
+}
+
+void StyleEngine::set_skip_custom_subtrees_for_test(bool p_on) {
+	impl->skip_custom_subtrees = p_on;
+}
+
 void StyleEngine::set_shared_custom_slots_for_test(bool p_on) {
 	impl->shared_custom_slots = p_on;
 }
@@ -5709,6 +5768,67 @@ struct RestyleScratch {
 };
 } // namespace
 
+// Task 684: an element that reads no custom property takes the map it inherits. The first element on a shared old style makes the copy of the
+// style with that map, the others move to it: U distinct styles stay U, not one per element. Per old slot: the map, the style made for it and
+// that style's class (a slot that has been let go of and made again has another).
+int32_t StyleEngine::Impl::inherit_customs(Dom &p_dom, StyleResult &r_result, NodeId p_node, int32_t p_slot, const Ref<CustomPropertyMap> &p_map) {
+	if (shared_custom_slots) {
+		if (LocalVector<CustomsMove> *moves = customs_moves.getptr(p_slot)) {
+			for (const CustomsMove &m : *moves) {
+				if (m.map == p_map && r_result.styles.has_slot(m.to) && !r_result.styles.entry(m.to).parked && r_result.styles.entry(m.to).klass == m.klass) {
+					r_result.styles.retain(m.to);
+					r_result.move_to_slot(p_dom, p_node, m.to);
+					custom_counts.slot_moves++;
+					return m.to;
+				}
+			}
+		}
+	}
+	const bool shared = r_result.styles.refs(p_slot) > 1 || r_result.styles.is_donor(p_slot);
+	r_result.writable(p_dom, p_node)->custom_properties = p_map;
+	const int32_t slot = p_dom.get(p_node).style_index; // a shared style was copied first
+	r_result.styles.klass(slot) = next_style_class++;
+	if (shared) {
+		custom_counts.slot_copies++;
+		if (shared_custom_slots) {
+			customs_moves[p_slot].push_back({ p_map, slot, r_result.styles.entry(slot).klass });
+		}
+	}
+	return slot;
+}
+
+// Task 771: gives every element left on a map it should not have (below a subtree an update skipped) the map of its parent. Readers of the
+// custom properties of a style by node (get_computed_value_text() and compute_on_demand()) need not call it; tests that compare the styles
+// slot by slot do.
+void StyleEngine::settle_custom_maps(Dom &p_dom, StyleResult &r_result) {
+	Impl &I = *impl;
+	if (I.custom_subtrees_skipped == 0 || !I.customs_subtree_valid || !I.registered.is_empty()) {
+		return;
+	}
+	I.customs_moves.clear();
+	LocalVector<NodeId> order;
+	for (NodeId n = p_dom.get_document(); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, INVALID_NODE)) {
+		order.push_back(n);
+	}
+	for (const NodeId n : order) {
+		const Node &node = p_dom.get(n);
+		if (node.type != NODE_ELEMENT || node.parent == INVALID_NODE || node.parent == p_dom.get_document() || node.style_index < 0 || p_dom.get(node.parent).style_index < 0) {
+			continue;
+		}
+		const int32_t slot = node.style_index;
+		const int32_t parent_slot = p_dom.get(node.parent).style_index;
+		if (!r_result.styles.has_slot(slot) || !r_result.styles.has_slot(parent_slot) || (r_result.styles.entry(slot).uses_customs & CUSTOMS_ANY) || element_animates_customs(I.anims.getptr(n))) {
+			continue;
+		}
+		const Ref<CustomPropertyMap> inherited = r_result.styles[parent_slot].custom_properties;
+		if (r_result.styles[slot].custom_properties != inherited) {
+			I.inherit_customs(p_dom, r_result, n, slot, inherited);
+			I.custom_stale_fixed++;
+		}
+	}
+	I.customs_moves.clear();
+}
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	RestyleScratch restyle_scratch;
@@ -5794,6 +5914,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				}
 			}
 		}
+		I.customs_subtree.clear(); // (every element is styled again below, and adds what it reads)
+		I.customs_subtree_valid = I.skip_custom_subtrees && I.registered.is_empty();
 		r_result.clear_styles(keep_old ? &I.prev_pool : nullptr);
 		r_result.pseudo_styles.clear();
 		r_result.pseudo_index.clear();
@@ -5853,39 +5975,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		uint16_t customs_bloom = 0; // With customs_only: the custom properties (custom_map_changes()) whose value is not what the children's styles were made with.
 	};
 	LocalVector<Frame> stack;
-	// Task 684: elements that read no custom property and sit on one shared style take the same new inherited map. The first makes the
-	// copy of the style with that map, the others move to it: U distinct styles stay U, not one per element. Per old slot: the map, the
-	// style made for it and that style's class (a slot that has been let go of and made again has another).
-	struct CustomsMove {
-		Ref<CustomPropertyMap> map;
-		int32_t to;
-		uint32_t klass;
-	};
-	HashMap<int32_t, LocalVector<CustomsMove>> customs_moves;
+	// Task 684: elements that read no custom property and sit on one shared style take the same new inherited map (Impl::inherit_customs).
+	I.customs_moves.clear();
 	auto inherit_customs = [&](NodeId p_node, int32_t p_slot, const Ref<CustomPropertyMap> &p_map) {
-		if (I.shared_custom_slots) {
-			if (LocalVector<CustomsMove> *moves = customs_moves.getptr(p_slot)) {
-				for (const CustomsMove &m : *moves) {
-					if (m.map == p_map && r_result.styles.has_slot(m.to) && !r_result.styles.entry(m.to).parked && r_result.styles.entry(m.to).klass == m.klass) {
-						r_result.styles.retain(m.to);
-						r_result.move_to_slot(p_dom, p_node, m.to);
-						I.custom_counts.slot_moves++;
-						return m.to;
-					}
-				}
-			}
-		}
-		const bool shared = r_result.styles.refs(p_slot) > 1 || r_result.styles.is_donor(p_slot);
-		r_result.writable(p_dom, p_node)->custom_properties = p_map;
-		const int32_t slot = p_dom.get(p_node).style_index; // a shared style was copied first
-		r_result.styles.klass(slot) = I.next_style_class++;
-		if (shared) {
-			I.custom_counts.slot_copies++;
-			if (I.shared_custom_slots) {
-				customs_moves[p_slot].push_back({ p_map, slot, r_result.styles.entry(slot).klass });
-			}
-		}
-		return slot;
+		return I.inherit_customs(p_dom, r_result, p_node, p_slot, p_map);
 	};
 	auto frame_fp = [&](uint32_t p_frame) {
 		uint32_t known = p_frame;
@@ -5917,6 +6010,40 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 		}
 		return false;
+	};
+	// Task 771: what an element and the ones below it read of the custom properties, kept for every element (I.customs_subtree): what a changed
+	// property can reach is decided from it without visiting them. `note_customs_reads` adds what an element reads to it and to every
+	// element above it (stopping where they have it already: they hold what is below them).
+	const bool track_customs = I.skip_custom_subtrees && I.registered.is_empty();
+	if (!track_customs) {
+		I.customs_subtree_valid = false; // (not kept up to date: nothing is skipped on it until a full restyle makes it again)
+	}
+	const bool can_skip_customs = track_customs && I.customs_subtree_valid;
+	auto customs_bloom_of = [&](NodeId p_node) -> uint16_t {
+		return p_node < I.customs_subtree.size() ? I.customs_subtree[p_node] : uint16_t(0);
+	};
+	auto note_customs_reads = [&](NodeId p_node, uint16_t p_bits) {
+		for (NodeId n = p_node; n != INVALID_NODE && n != p_dom.get_document(); n = p_dom.get(n).parent) {
+			if (n >= I.customs_subtree.size()) {
+				const uint32_t old_size = I.customs_subtree.size();
+				I.customs_subtree.resize(MAX(uint32_t(n) + 1, p_dom.size()));
+				for (uint32_t i = old_size; i < I.customs_subtree.size(); i++) {
+					I.customs_subtree[i] = 0;
+				}
+			}
+			if ((I.customs_subtree[n] & p_bits) == p_bits && n != p_node) {
+				break;
+			}
+			I.customs_subtree[n] |= p_bits;
+		}
+	};
+	// Whether an element's map of custom properties is exactly what it inherits, whatever its parent's map becomes: it declares none, no
+	// custom property is animating on it, and no @property is registered (which gives an element a map of its own).
+	auto inherits_customs_only = [&](NodeId p_node, int32_t p_slot) {
+		if (!track_customs || !r_result.styles.has_slot(p_slot) || (r_result.styles.entry(p_slot).uses_customs & CUSTOMS_ANY)) {
+			return false;
+		}
+		return !element_animates_customs(I.anims.getptr(p_node));
 	};
 	NodeId doc = p_dom.get_document();
 	static const StringName body_tag("body");
@@ -5995,6 +6122,14 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		bool customs_only = false; // This element's children recompute only because of custom properties.
 		uint16_t customs_bloom = 0; // ... and the custom properties that moved.
 		uint8_t patch_diff = 0; // what the inline values written straight into the style changed
+		bool skip_subtree = false; // task 771: nothing below this element reads what changed, so the walk does not go below it
+		if (!need && can_skip_customs && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && inherits_customs_only(child, slot) && r_result.styles[slot].custom_properties != r_result.styles[parent_slot].custom_properties && !has_pseudo_styles(child)) {
+			// A walk went below this element before and left it, and what is below it, on a map its parent has since changed (a subtree no
+			// element of which read what changed was not visited): what it inherits is its parent's map, whatever it was left with. It takes
+			// it now, with the elements below left as they are: each is given its map the same way when the walk reaches it.
+			slot = inherit_customs(child, slot, r_result.styles[parent_slot].custom_properties);
+			I.custom_stale_fixed++;
+		}
 		if (need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && (r_result.styles.entry(slot).uses_customs & (CUSTOMS_ANY | parent_customs_bloom)) == 0 && !has_pseudo_styles(child)) {
 			// The element reads no custom property and its cascade is unchanged: its style differs from before only by the
 			// map of custom properties it inherits.
@@ -6004,6 +6139,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			customs_only = true;
 			customs_bloom = parent_customs_bloom; // (its map is its parent's, so what moved in it is what moved in the parent's)
+			if (can_skip_customs && !(parent_customs_bloom & CUSTOMS_ANY) && !(dirty_bits & STYLE_BITS) && (customs_bloom_of(child) & (CUSTOMS_ANY | parent_customs_bloom)) == 0 && inherits_customs_only(child, slot)) {
+				skip_subtree = true;
+			}
 		} else if (need && !parent_force && cn.style_inline_only && was_styled && parent_slot >= 0 && !(dirty_bits & (DIRTY_SUBTREE_STYLE | DIRTY_CHILDREN_CHANGED)) && I.patch_inline(p_dom, child, &r_result.styles[parent_slot], r_result, patch_diff)) {
 			I.restyled_elements++;
 			I.patched_elements++;
@@ -6249,7 +6387,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(old_style, ds)));
 						inherits_changed = diff != 0 && (inherit_keyword_differs || old_style.display != ds.display || I.inherited_differs(old_style, ds, &only_custom));
 						customs_only = inherits_changed && only_custom && !inherit_keyword_differs;
-						customs_bloom = customs_only ? custom_map_changes(old_style.custom_properties, ds.custom_properties) : 0;
+						customs_bloom = customs_only ? custom_map_changes(old_style.custom_properties, ds.custom_properties, I.custom_changes_memo) : 0;
 						r_result.styles.retain(adopt_slot);
 						r_result.move_to_slot(p_dom, child, adopt_slot);
 						slot = adopt_slot;
@@ -6333,7 +6471,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(r_result.styles[slot], ns)));
 					inherits_changed = diff != 0 && (inherit_keyword_differs || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
 					customs_only = inherits_changed && only_custom && !inherit_keyword_differs;
-					customs_bloom = customs_only ? custom_map_changes(r_result.styles[slot].custom_properties, ns.custom_properties) : 0;
+					customs_bloom = customs_only ? custom_map_changes(r_result.styles[slot].custom_properties, ns.custom_properties, I.custom_changes_memo) : 0;
 					r_result.note_style(ns);
 					if (adopt_possible_for_new && (r_result.styles.refs(slot) > 1 || r_result.styles.is_donor(slot))) {
 						// It becomes the donor, which is never written: a slot the element has to itself and that nobody hands out is
@@ -6495,6 +6633,19 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				I.hit_stamp++;
 			}
 		}
+		if (track_customs) {
+			// What this element reads goes to the elements above it (CUSTOMS_ANY for what a changed property can reach without a var(): a
+			// declared custom property, a pseudo-element's style, a custom property animating).
+			const int32_t reads_slot = p_dom.get(child).style_index;
+			uint16_t reads = r_result.styles.has_slot(reads_slot) ? r_result.styles.entry(reads_slot).uses_customs : uint16_t(CUSTOMS_ANY);
+			if (has_pseudo_styles(child)) {
+				reads |= CUSTOMS_ANY;
+			}
+			if (element_animates_customs(I.anims.getptr(child))) {
+				reads |= CUSTOMS_ANY;
+			}
+			note_customs_reads(child, reads | customs_bloom_of(child));
+		}
 		Node &cn2 = p_dom.get_mut(child);
 		const bool hidden = I.skip_hidden_subtrees && r_result.styles.has_slot(slot) && r_result.styles[slot].display == DISPLAY_NONE;
 		const bool subtree = parent_subtree || (dirty_bits & DIRTY_SUBTREE_STYLE) || container_restyle;
@@ -6514,7 +6665,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			continue;
 		}
-		bool descend = cn2.first_child != INVALID_NODE && (need || child_dirty || parent_force || subtree || root_overflow_flip);
+		if (skip_subtree && cn2.first_child != INVALID_NODE) {
+			I.custom_subtrees_skipped++;
+		}
+		bool descend = !skip_subtree && cn2.first_child != INVALID_NODE && (need || child_dirty || parent_force || subtree || root_overflow_flip);
 		(void)parent_node;
 		(void)changed;
 		if (descend) {
@@ -6541,6 +6695,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	I.prev_pool.clear();
 	I.prev_index.clear();
+	I.customs_moves.clear(); // (the copies it holds the maps of are let go of with them)
 	p_dom.note_dirty_cleared();
 	return any_change;
 }
@@ -7194,7 +7349,7 @@ String StyleEngine::get_property_value_text(const ComputedStyle &p_style, const 
 		if (p_style.custom_properties.is_null()) {
 			return String();
 		}
-		const CssTokenList *v = p_style.custom_properties->values.getptr(p_property);
+		const CssTokenList *v = p_style.custom_properties->get(p_property);
 		return v ? css_serialize_tokens(*v) : String();
 	}
 	CssProp p = css_property_from_name(StringName(name.to_lower()));
@@ -7202,6 +7357,30 @@ String StyleEngine::get_property_value_text(const ComputedStyle &p_style, const 
 		return String();
 	}
 	return css_serialize_property(p, p_style);
+}
+
+// The style whose map of custom properties is the right one for an element (task 771): an update that left out the elements below one, none of
+// which read what changed, did not give them the map it made. An element that declares no custom property has its parent's, so the nearest one
+// above (or the top) that does has it. p_style is the element's own style, which is the answer unless such an update has run.
+const ComputedStyle *StyleEngine::Impl::customs_authority(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const ComputedStyle *p_style) const {
+	if (custom_subtrees_skipped == 0 || !customs_subtree_valid || !registered.is_empty()) {
+		return p_style;
+	}
+	const ComputedStyle *s = p_style;
+	NodeId n = p_node;
+	while (true) {
+		const int32_t slot = p_dom.get(n).style_index;
+		if (slot < 0 || !p_result.styles.has_slot(slot)) {
+			break;
+		}
+		s = &p_result.styles[slot];
+		const NodeId parent = p_dom.get(n).parent;
+		if ((p_result.styles.entry(slot).uses_customs & CUSTOMS_ANY) || element_animates_customs(anims.getptr(n)) || parent == INVALID_NODE || parent == p_dom.get_document() || p_dom.get(parent).type != NODE_ELEMENT || p_dom.get(parent).style_index < 0) {
+			break;
+		}
+		n = parent;
+	}
+	return s;
 }
 
 bool StyleEngine::compute_on_demand(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, ComputedStyle &r_style, PseudoElement p_pseudo, int *r_font_keyword) const {
@@ -7282,10 +7461,17 @@ bool StyleEngine::compute_on_demand(const Dom &p_dom, const StyleResult &p_resul
 	const float saved_root_fs = I.root_font_size;
 	const ComputedStyle *parent_style = nullptr;
 	int parent_kw = 3;
+	ComputedStyle *right_parent = nullptr; // the styled ancestor with the map of custom properties it should have, when an update left it on another
 	if (styled_ancestor != INVALID_NODE) {
 		const int32_t aslot = p_dom.get(styled_ancestor).style_index;
 		parent_style = &p_result.styles[aslot];
 		parent_kw = p_result.styles.entry(aslot).keyword;
+		const ComputedStyle *authority = I.customs_authority(p_dom, p_result, styled_ancestor, parent_style);
+		if (authority->custom_properties != parent_style->custom_properties) {
+			right_parent = memnew(ComputedStyle(*parent_style));
+			right_parent->custom_properties = authority->custom_properties;
+			parent_style = right_parent;
+		}
 	}
 
 	CascadeResult local_cascade;
@@ -7357,7 +7543,7 @@ bool StyleEngine::compute_on_demand(const Dom &p_dom, const StyleResult &p_resul
 				tmp->has_base = true;
 				tmp->scripts = ea->scripts;
 				if (out_buf->custom_properties.is_valid()) {
-					tmp->base_custom = out_buf->custom_properties->values;
+					out_buf->custom_properties->flatten(tmp->base_custom);
 				}
 				I.script_rebuild_keyframes(p_dom, n, *out_buf, eff_parent, *tmp);
 				ComputedStyle *anim_out = memnew(ComputedStyle(*out_buf));
@@ -7375,7 +7561,7 @@ bool StyleEngine::compute_on_demand(const Dom &p_dom, const StyleResult &p_resul
 					Ref<CustomPropertyMap> cmap;
 					cmap.instantiate();
 					if (anim_out->custom_properties.is_valid()) {
-						cmap->values = anim_out->custom_properties->values;
+						anim_out->custom_properties->flatten(cmap->values);
 					}
 					for (const KeyValue<StringName, CssTokenList> &kv : tmp->custom_values) {
 						cmap->values[kv.key] = kv.value;
@@ -7441,6 +7627,9 @@ bool StyleEngine::compute_on_demand(const Dom &p_dom, const StyleResult &p_resul
 	}
 
 	I.root_font_size = saved_root_fs;
+	if (right_parent) {
+		memdelete(right_parent);
+	}
 	if (buf_a) {
 		memdelete(buf_a);
 	}
@@ -7453,6 +7642,9 @@ bool StyleEngine::compute_on_demand(const Dom &p_dom, const StyleResult &p_resul
 String StyleEngine::get_computed_value_text(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const StringName &p_property) const {
 	const ComputedStyle *s = p_result.get(p_dom, p_node);
 	if (s) {
+		if (String(p_property).begins_with("--")) {
+			s = impl->customs_authority(p_dom, p_result, p_node, s);
+		}
 		return get_property_value_text(*s, p_property);
 	}
 	ComputedStyle *on_demand = memnew(ComputedStyle);

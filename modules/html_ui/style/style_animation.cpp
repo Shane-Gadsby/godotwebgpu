@@ -695,9 +695,9 @@ bool custom_maps_equal(const HashMap<StringName, CssTokenList> &p_a, const HashM
 
 // var() inside a keyframe's custom property value reads the element's cascaded values.
 struct MapLookup : VarLookup {
-	const HashMap<StringName, CssTokenList> *map = nullptr;
+	const CustomPropertyMap *map = nullptr;
 	const CssTokenList *lookup(const StringName &p_name) override {
-		return map ? map->getptr(p_name) : nullptr;
+		return map ? map->get(p_name) : nullptr;
 	}
 };
 
@@ -1263,7 +1263,7 @@ void StyleEngine::Impl::anim_build_keyframe(const Dom &p_dom, NodeId p_node, con
 		if (css_has_var(value)) {
 			MapLookup lk;
 			lk.env_vars = &env.env_vars;
-			lk.map = ns.custom_properties.is_valid() ? &ns.custom_properties->values : nullptr;
+			lk.map = ns.custom_properties.ptr();
 			CssTokenList substituted;
 			if (!css_substitute_var(value.ptr(), value.size(), lk, substituted)) {
 				continue;
@@ -1623,7 +1623,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 	ea->base_custom.clear();
 	{
 		auto snapshot = [&](const StringName &p_name) {
-			const CssTokenList *v = ea->custom_applied.has(p_name) ? inject_base.getptr(p_name) : (ns.custom_properties.is_valid() ? ns.custom_properties->values.getptr(p_name) : nullptr);
+			const CssTokenList *v = ea->custom_applied.has(p_name) ? inject_base.getptr(p_name) : (ns.custom_properties.is_valid() ? ns.custom_properties->get(p_name) : nullptr);
 			if (v) {
 				ea->base_custom[p_name] = *v;
 			}
@@ -1664,8 +1664,8 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 				def = &d;
 			}
 		}
-		const CssTokenList *nv = ea.custom_applied.has(name) ? inject_base.getptr(name) : (ns.custom_properties.is_valid() ? ns.custom_properties->values.getptr(name) : nullptr);
-		const CssTokenList *ov = p_existed ? ea.base_custom.getptr(name) : (p_old_displayed && p_old_displayed->custom_properties.is_valid() ? p_old_displayed->custom_properties->values.getptr(name) : nullptr);
+		const CssTokenList *nv = ea.custom_applied.has(name) ? inject_base.getptr(name) : (ns.custom_properties.is_valid() ? ns.custom_properties->get(name) : nullptr);
+		const CssTokenList *ov = p_existed ? ea.base_custom.getptr(name) : (p_old_displayed && p_old_displayed->custom_properties.is_valid() ? p_old_displayed->custom_properties->get(name) : nullptr);
 		int running = -1;
 		for (int i = 0; i < ea.transitions.size(); i++) {
 			if (ea.transitions[i].prop == CSS_PROP_CUSTOM && ea.transitions[i].custom == name && !ea.transitions[i].finished) {
