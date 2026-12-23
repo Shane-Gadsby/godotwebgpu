@@ -1029,7 +1029,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 		accept_event();
 		return;
 	}
-	if (drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
+	if (rare.is_made() && rare->drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
 		accept_event();
 		return;
 	}
@@ -1116,7 +1116,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pressed_target[button] = _ref(node);
 		}
 		_set_active_chain(node, true);
-		drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
+		if (rare.is_made() || HtmlUI::DragDrop::draggable_for(*this, node) != INVALID_NODE) { // (a view that never had a draggable element pressed has no drag state)
+			rare.make().drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
+		}
 		if (ok && button == 0 && focus_on_click) {
 			if (is_inside_tree() && !has_focus() && get_focus_mode() != FOCUS_NONE) { // like any Control: FOCUS_NONE takes clicks and never focus (grab_focus() would print an error)
 				grab_focus();
@@ -1156,7 +1158,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		press_settled_version = dom.get_version();
 		accept_event();
 	} else {
-		if (drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
+		if (rare.is_made() && rare->drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
 			accept_event();
 			return;
 		}
@@ -1375,7 +1377,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
 	// A finger on a selection's handle or its copy bar belongs to the selection: the page and the scroll never see it.
-	if (touch_selection.touch_input(*this, p_event)) {
+	if (rare.is_made() && rare->touch_selection.touch_input(*this, p_event)) {
 		accept_event();
 		return;
 	}
@@ -1400,6 +1402,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	if (t.is_valid()) {
 		if (t->is_pressed()) {
 			update_now();
+			TouchScroll &touch = rare.make().touch;
 			touch.active = true;
 			touch.inertia = false;
 			touch.index = t->get_index();
@@ -1423,7 +1426,8 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				}
 				touch.choose = touch.box != INVALID_BOX; // until the finger moves, the container under it (a lift snaps it)
 			}
-		} else if (touch.active && touch.index == t->get_index()) {
+		} else if (rare.is_made() && rare->touch.active && rare->touch.index == t->get_index()) {
+			TouchScroll &touch = rare->touch;
 			touch.active = false;
 			touch.velocity = touch.release_velocity(t->get_position(), pointers.now(), touch.velocity);
 			touch.inertia = touch.box != INVALID_BOX && touch.velocity.length() > 60.0f;
@@ -1432,7 +1436,8 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				scroller.fling(*this, touch.box, touch.velocity);
 			}
 		}
-	} else if (d.is_valid() && touch.active && touch.index == d->get_index()) {
+	} else if (d.is_valid() && rare.is_made() && rare->touch.active && rare->touch.index == d->get_index()) {
+		TouchScroll &touch = rare->touch;
 		if (touch.box != INVALID_BOX) {
 			const Vector2 move = pointers.scroll_movement(*this, d->get_index(), d->get_relative(), allowed);
 			if (move != Vector2() && touch.choose) {
@@ -2144,14 +2149,18 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		if (hold.active && _alive(hold.node) && hold.node.id == n) {
 			_hold_cancel(false);
 		}
-		group_memory.erase(n);
-		dialog_return_values.erase(n);
+		if (rare.is_made()) {
+			rare->group_memory.erase(n);
+			rare->dialog_return_values.erase(n);
+		}
 		dialog_previous_focus.erase(n);
 		prompt_states.erase(n);
 		_drop_listeners(n);
 		HtmlConsole::detach_handlers(get_instance_id());
 		on_handlers.erase(n);
-		drag_drop.node_removed(*this, n);
+		if (rare.is_made()) {
+			rare->drag_drop.node_removed(*this, n);
+		}
 		pointers.node_removed(*this, n);
 		scroll_positions.erase(n);
 		scroller.node_removed(n);
@@ -2172,13 +2181,17 @@ void HtmlView::_clear_interaction_state() {
 	}
 	hidden_children.clear();
 	forms.clear(); // forms
-	drag_drop.clear(*this);
+	if (rare.is_made()) {
+		rare->drag_drop.clear(*this);
+	}
 	pointers.clear();
 	modals.clear();
 	inert_roots.clear();
 	dialog_previous_focus.clear();
-	dialog_return_values.clear();
-	group_memory.clear();
+	if (rare.is_made()) {
+		rare->dialog_return_values.clear();
+		rare->group_memory.clear();
+	}
 	prompt_states.clear();
 	prompts_seen_version = UINT64_MAX;
 	scroller.clear();
@@ -2522,11 +2535,12 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}
-	if (touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
+	if (rare.is_made() && rare->touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
 		accept_event();
 		return;
 	}
-	if (drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
+	// (a view with no drag state has only the pick up of a focused draggable element to start one)
+	if ((rare.is_made() || (_alive(focused) && HtmlUI::DragDrop::is_pick_up_input(p_event) && HtmlUI::DragDrop::pickable_for(*this, focused.id) != INVALID_NODE)) && rare.make().drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
 		accept_event();
 		return;
 	}

@@ -252,7 +252,6 @@ private:
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::VideoControls video_controls; // view/video_controls.cpp: the control bar of <video controls>
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
-	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
 	HtmlUI::ViewTimelines timelines; // scroll-driven animations
 	bool timelines_dirty = false; // a scroll position or the layout moved: animations on scroll and view timelines apply again
@@ -265,8 +264,6 @@ private:
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
-	HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
-	HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
 	bool title_tooltips = true;
 	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
 	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
@@ -410,12 +407,11 @@ private:
 			sample_count = MIN(sample_count + 1, SAMPLES);
 		}
 		Vector2 release_velocity(const Vector2 &p_pos, double p_time, const Vector2 &p_fallback) const;
-	} touch;
+	};
 
 	// ---- Elements handed to scripts ----
 	HashMap<HtmlUI::NodeId, HtmlElement *> handles;
-	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id ----
-	HashMap<uint32_t, HtmlAnimation *> animation_handles;
+	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id (rare->animation_handles) ----
 	bool anim_dirty = false; // an animation changed since the style last showed it: reading a computed style applies it first
 	TypedArray<HtmlAnimation> _wrap_animations(const Vector<HtmlUI::AnimationHandle> &p_handles);
 	void _deliver_animation_event(const HtmlUI::StyleEvent &p_event);
@@ -497,8 +493,7 @@ private:
 	float raster_scale = 1.0f; // device pixels per CSS px SVG was last rasterised for
 	float raster_scale_override = 0.0f;
 	float _raster_scale() const;
-	// env() (view/html_view_env.cpp): the variables a game sets itself, over the ones the display server gives.
-	HashMap<StringName, String> env_overrides;
+	// env() (view/html_view_env.cpp): the variables a game sets itself (rare->env_overrides), over the ones the display server gives.
 	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env) const;
 	ColorVision color_vision = COLOR_VISION_NONE;
 	bool color_vision_correction = false;
@@ -584,11 +579,10 @@ private:
 		float duration = 0.0f;
 	};
 	Vector<ModalEntry> modals; // showModal() order, the last one is on top
+	// (rare->dialog_return_values and rare->group_memory, the -godot-focus-group's last focused descendant: see Rare)
 	HashMap<HtmlUI::NodeId, NodeRef> dialog_previous_focus; // for dialogs opened with show(): also what says one is open, to sound its close when the page closes it another way
-	HashMap<HtmlUI::NodeId, String> dialog_return_values;
 	LocalVector<NodeRef> inert_roots; // the elements the view marked STATE_INERT
 	bool view_inert = false; // HtmlView.inert: the stack of screens uses it for the screens below the top one
-	HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
 	Hold hold;
 	bool mouse_hold_press = false; // the pressed button went down on a hold-to-confirm element: its release is not a click
 	HashMap<StringName, bool> actions_down;
@@ -742,13 +736,36 @@ private:
 		String text;
 		uint64_t modified = 0;
 	};
-	HashMap<String, SheetOverride> sheet_overrides;
+
+	// ---- What few views use (task 742) ----
+	// A record made on first use (rare.make()), so a view that never needs any of it carries a pointer, not about 1.6 KB: HtmlView is bounded
+	// by the "a view carries what it uses" test (sizeof <= 13,500), and an empty one is counted in its heap line. A field only some views
+	// ever touch goes here, not in HtmlView: a feature that sits idle until a script, a touch or the editor uses it (the typewriter, a
+	// touch selection, a drag, a finger scrolling, the debugger's edits). The rule for a reader is the one the record is for: a code path
+	// every view runs (a frame, an update, a mouse move) asks `rare.is_made()` and reads `rare->x` only then, and never makes the record;
+	// the path that starts the feature makes it with `rare.make()`. A field read every frame by every view stays in HtmlView.
+	struct Rare {
+		HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
+		HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
+		HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
+		TouchScroll touch; // the finger that scrolls a container (and the inertia after it)
+		HashMap<uint32_t, HtmlAnimation *> animation_handles;
+		HashMap<StringName, String> env_overrides;
+		HashMap<HtmlUI::NodeId, String> dialog_return_values;
+		HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
+		HashMap<String, SheetOverride> sheet_overrides;
+		HashSet<String> warned_css; // the lint findings already reported to the debugger
+		// Test seams: stand in for what the display server answers about the IME (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
+		bool ime_test_override = false;
+		String ime_test_text;
+		Vector2i ime_test_selection;
+	};
+	HtmlUI::LazyBox<Rare> rare;
 	String html_source; // the text the DOM was parsed from: node and attribute spans point into it
 	void _tooling_enter_tree();
 	void _tooling_exit_tree();
 	void _tooling_free();
 	void _tooling_warn_css();
-	HashSet<String> warned_css; // the lint findings already reported to the debugger
 	bool css_warnings_quiet = false;
 	void _tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted);
 	void _tooling_tick(double p_delta);
@@ -1150,7 +1167,7 @@ public:
 
 	// Drag and drop (view/html_view_drag.cpp). A pick-up is the keyboard and gamepad way to drag: the element is carried,
 	// focus navigation moves between the targets that accept it, put_down() drops it and cancel_drag() gives it up.
-	bool is_dragging() const { return drag_drop.is_active(); }
+	bool is_dragging() const { return rare.is_made() && rare->drag_drop.is_active(); }
 	void cancel_drag();
 	bool pick_up(const Ref<HtmlElement> &p_element);
 	bool put_down();
@@ -1184,9 +1201,13 @@ public:
 	SoundPreference get_reduced_sound() const { return reduced_sound; }
 	// The typewriter and text effects (view/html_view_text_fx.cpp). register_text_effect() makes `-godot-text-effect: name(args)` run the
 	// effect on every glyph; advance_typewriters() answers the player's accept: it goes on at a wait, or shows what is still being typed.
-	void register_text_effect(const StringName &p_name, const Ref<HtmlTextEffect> &p_effect) { text_fx.register_effect(p_name, p_effect); }
-	void unregister_text_effect(const StringName &p_name) { text_fx.unregister_effect(p_name); }
-	bool advance_typewriters() { return text_fx.advance_all(*this); }
+	void register_text_effect(const StringName &p_name, const Ref<HtmlTextEffect> &p_effect) { rare.make().text_fx.register_effect(p_name, p_effect); }
+	void unregister_text_effect(const StringName &p_name) {
+		if (rare.is_made()) {
+			rare->text_fx.unregister_effect(p_name);
+		}
+	}
+	bool advance_typewriters() { return rare.is_made() && rare->text_fx.advance_all(*this); }
 	// The accept action (ui_accept, a pad's bottom face button, or ui_html_typewriter_accept when the project defines it) answers a running
 	// typewriter on its own, unless the page handled the `action` event: the focused button does not also activate.
 	void set_typewriter_accept(bool p_enabled) { typewriter_accept = p_enabled; }
@@ -1399,7 +1420,9 @@ public:
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }
-	HtmlUI::DragDrop &get_drag_drop() { return drag_drop; }
+	HtmlUI::DragDrop &get_drag_drop() { return rare.make().drag_drop; }
+	bool has_rare_state() const { return rare.is_made(); } // whether the record of rarely used state was made (tests: a plain view must not)
+	HtmlUI::DragDrop *peek_drag_drop() { return rare.is_made() ? &rare->drag_drop : nullptr; } // for what runs for every view: it does not make the drag state
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
@@ -1420,11 +1443,7 @@ public:
 	// Adds an entry about the page itself (a binding that cannot be read, a file that is missing). p_line is 1-based, 0 when not known.
 	void console_page_entry(HtmlUI::HtmlConsole::Level p_level, const String &p_text, const String &p_file = String(), int p_line = 0, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
 
-	// Test seams: stand in for what the display server answers about the IME and the virtual keyboard
-	// (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
-	bool ime_test_override = false;
-	String ime_test_text;
-	Vector2i ime_test_selection;
+	// Test seam: stands in for what the display server answers about the virtual keyboard (the IME ones are in Rare).
 	int vk_height_override = -1;
 
 	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
@@ -1495,7 +1514,7 @@ public:
 	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
 	bool has_point_for_test(const Point2 &p_point) const { return has_point(p_point); } // what Godot asks first to find the Control under the mouse
 	uint64_t get_lottie_visibility_tests_for_test() const { return media.get_lottie_visibility_tests(); }
-	HtmlUI::TouchSelection &touch_selection_for_test() { return touch_selection; }
+	HtmlUI::TouchSelection &touch_selection_for_test() { return rare.make().touch_selection; }
 	void process_frame_for_test(double p_delta) {
 		pointers.advance_test_clock(p_delta);
 		_frame(p_delta);

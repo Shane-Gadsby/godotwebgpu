@@ -84,6 +84,13 @@ bool is_put_down(const Ref<InputEvent> &p_event) {
 }
 } // namespace
 
+bool DragDrop::is_pick_up_input(const Ref<InputEvent> &p_event) {
+	if (Object::cast_to<InputEventMouse>(p_event.ptr()) || Object::cast_to<InputEventScreenTouch>(p_event.ptr()) || Object::cast_to<InputEventScreenDrag>(p_event.ptr()) || !InputMap::get_singleton()) {
+		return false; // (the ones nav_input() leaves alone)
+	}
+	return is_pick_up(p_event);
+}
+
 DragDrop::~DragDrop() {
 	if (ghost_image) {
 		ghost_image->painter.clear();
@@ -100,6 +107,22 @@ NodeId DragDrop::draggable_for(HtmlView &p_view, NodeId p_node) {
 		}
 	}
 	return INVALID_NODE;
+}
+
+// The element itself, else the draggable it sits in, else the first draggable inside it.
+NodeId DragDrop::pickable_for(HtmlView &p_view, NodeId p_node) {
+	NodeId d = draggable_for(p_view, p_node);
+	if (d == INVALID_NODE) {
+		static const AttrName draggable("draggable");
+		for (NodeId n = p_view.dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, p_node)) {
+			const String *a = p_view.dom.get_attribute(n, draggable);
+			if (a && a->strip_edges().to_lower() == "true") {
+				d = n;
+				break;
+			}
+		}
+	}
+	return d;
 }
 
 NodeId DragDrop::_hit(HtmlView &p_view, const Vector2 &p_pos) const {
@@ -1264,18 +1287,7 @@ bool DragDrop::pick_up(HtmlView &p_view, NodeId p_node) {
 	if (phase == PHASE_ACTIVE || p_node == INVALID_NODE || !p_view.dom.is_alive(p_node)) {
 		return false;
 	}
-	// The element itself, else the draggable it sits in, else the first draggable inside it.
-	NodeId d = draggable_for(p_view, p_node);
-	if (d == INVALID_NODE) {
-		static const AttrName draggable("draggable");
-		for (NodeId n = p_view.dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, p_node)) {
-			const String *a = p_view.dom.get_attribute(n, draggable);
-			if (a && a->strip_edges().to_lower() == "true") {
-				d = n;
-				break;
-			}
-		}
-	}
+	const NodeId d = pickable_for(p_view, p_node);
 	if (d == INVALID_NODE) {
 		return false;
 	}
