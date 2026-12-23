@@ -849,6 +849,9 @@ private:
 	void _tooling_free();
 	void _tooling_warn_css();
 	bool css_warnings_quiet = false;
+	// What set_style() refused (an unknown property, a value that does not parse), newest last, one entry per property and value: get_css_warnings()
+	// lists them with the ones of the sheets (task 650). Bounded, so a script that writes a bad value every frame costs nothing more.
+	Vector<Dictionary> script_style_rejections;
 	void _tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted);
 	void _tooling_tick(double p_delta);
 	void _sync_forced_state();
@@ -1240,7 +1243,7 @@ public:
 	// 3 content) and the others nearly gone: the debugger tab's box model diagram under the pointer. -1 draws all four evenly.
 	void set_highlight_layer(int p_layer);
 	int get_highlight_layer() const { return tooling.highlight_layer; }
-	Ref<HtmlElement> get_element_at(const Vector2 &p_point);
+	Ref<HtmlElement> get_element_at(const Vector2 &p_point); // deprecated: the old name of get_element_at_point() (task 650)
 	HtmlUI::NodeId get_node_at(const Vector2 &p_point) const; // The topmost element a click at this point would reach.
 	// For developer tools (view/html_view_devtools.cpp), C++ only: the handlers an element has, the data bindings on it with what each
 	// reads now, and why a click at the element (at p_point, or at the centre of its box) does or does not reach it.

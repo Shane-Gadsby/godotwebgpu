@@ -220,6 +220,12 @@ Array HtmlView::get_css_warnings() {
 			}
 		}
 	}
+	// What set_style() refused: not in a sheet or an attribute, so the loops above never saw it (task 650).
+	for (const Dictionary &rejected : script_style_rejections) {
+		Dictionary w = make_location(base_path, 0, 0);
+		w.merge(rejected, true);
+		result.push_back(w);
+	}
 	return result;
 }
 
@@ -521,10 +527,14 @@ void HtmlView::clear_highlight() {
 	_tooling_draw();
 }
 
-Ref<HtmlElement> HtmlView::get_element_at(const Vector2 &p_point) {
+Ref<HtmlElement> HtmlView::get_element_at_point(const Vector2 &p_point) {
 	update_now();
 	const NodeId n = _node_at(p_point);
 	return n == INVALID_NODE ? Ref<HtmlElement>() : get_element_handle(n);
+}
+
+Ref<HtmlElement> HtmlView::get_element_at(const Vector2 &p_point) {
+	return get_element_at_point(p_point); // the old name, kept for the scripts and plugins that call it
 }
 
 NodeId HtmlView::get_node_at(const Vector2 &p_point) const {

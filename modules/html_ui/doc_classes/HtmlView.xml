@@ -270,7 +270,7 @@
 		<method name="get_css_warnings" experimental="">
 			<return type="Array" />
 			<description>
-				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code], [code]"unknown_media_feature"[/code] (a [code]@media[/code] condition the engine cannot evaluate, so it is never true), [code]"missing-file"[/code] (a [code]&lt;link rel="stylesheet"&gt;[/code] to a file that does not exist: the page is drawn without it) or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect.
+				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code], [code]"unknown_media_feature"[/code] (a [code]@media[/code] condition the engine cannot evaluate, so it is never true), [code]"missing-file"[/code] (a [code]&lt;link rel="stylesheet"&gt;[/code] to a file that does not exist: the page is drawn without it) or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect. The last entries are the writes of [method HtmlElement.set_style] that were refused (an unknown property or a value that does not parse), at most the last 64, each with [code]"source": "script"[/code] and no line or column (both [code]0[/code]), because no text of the page holds them.
 			</description>
 		</method>
 		<method name="get_debug_draw" qualifiers="const" experimental="">
@@ -292,18 +292,18 @@
 				Returns the root element of the page, normally [code]&lt;html&gt;[/code], or [code]null[/code] if the page has none.
 			</description>
 		</method>
-		<method name="get_element_at">
+		<method name="get_element_at" deprecated="Use [method get_element_at_point], which does the same.">
 			<return type="HtmlElement" />
 			<param index="0" name="point" type="Vector2" />
 			<description>
-				The element a click at [param point] (in the view's own coordinates) would reach, or [code]null[/code].
+				The old name of [method get_element_at_point], kept so that scripts that call it go on working. It does exactly what that method does.
 			</description>
 		</method>
-		<method name="get_element_at_point" experimental="">
+		<method name="get_element_at_point">
 			<return type="HtmlElement" />
 			<param index="0" name="point" type="Vector2" />
 			<description>
-				The element under [param point] (in the view's own coordinates, scroll applied), as [code]document.elementFromPoint()[/code] answers, or [code]null[/code] over nothing.
+				The element under [param point] (in the view's own coordinates, scroll applied), as [code]document.elementFromPoint()[/code] answers, or [code]null[/code] over nothing. It is the element a click at [param point] would reach. Applies pending changes to the page first.
 			</description>
 		</method>
 		<method name="get_element_by_id">
@@ -1133,6 +1133,13 @@
 			<param index="1" name="gamepad_family" type="String" />
 			<description>
 				Emitted, while the view updates, when the device in use ([method get_input_device]) or the family of the pad in use ([method get_gamepad_family]) changes: the player picked up the pad, or went back to the keyboard. Not emitted for what the view saw when it started.
+			</description>
+		</signal>
+		<signal name="link_clicked">
+			<param index="0" name="href" type="String" />
+			<param index="1" name="element" type="HtmlElement" />
+			<description>
+				Emitted when the player activates (clicks, or presses accept on) an [code]&lt;a href&gt;[/code] whose [code skip-lint]href[/code] is not a [code]#fragment[/code] and not empty, and nothing prevented the click. [param href] is the attribute as it was written, with no change made to it (a relative path stays relative, [code]mailto:[/code] stays as it is), and [param element] is the [code]&lt;a&gt;[/code]. The engine opens nothing itself: not a page, not a file, not a program, whoever wrote the link, so the game decides what a link means (open the URL with [method OS.shell_open] after checking it, show a tooltip, go to a screen). A link to [code]#fragment[/code] scrolls to its target as it always did and does not emit this.
 			</description>
 		</signal>
 		<signal name="painted" experimental="">

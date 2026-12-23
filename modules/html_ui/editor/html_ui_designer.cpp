@@ -263,7 +263,7 @@ int HtmlUIDesigner::_node_at(const Point2 &p_point) const {
 	if (!hv) {
 		return -1;
 	}
-	Ref<HtmlElement> el = hv->get_element_at(p_point);
+	Ref<HtmlElement> el = hv->get_element_at_point(p_point);
 	if (el.is_null()) {
 		return -1;
 	}

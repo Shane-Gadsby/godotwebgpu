@@ -6608,7 +6608,7 @@ bool StyleEngine::Impl::write_number_in_place(InlineEntry &r_entry, const String
 	return true;
 }
 
-bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value) {
+bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value, bool *r_invalid) {
 	if (!p_dom.is_alive(p_node) || p_dom.get(p_node).type != NODE_ELEMENT) {
 		return false;
 	}
@@ -6686,6 +6686,9 @@ bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 			}
 		}
 		if (!css_declaration_is_valid(StringName(name), toks)) {
+			if (r_invalid) {
+				*r_invalid = true; // the caller says so (HtmlElement::set_style()); the page is left as it was
+			}
 			return false; // Invalid values are ignored, like CSSStyleDeclaration.setProperty.
 		}
 		nd.name = StringName(name);

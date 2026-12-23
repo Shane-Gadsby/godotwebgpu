@@ -371,7 +371,8 @@ public:
 
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	// Returns false when nothing changed (the value is the one already written, a value that does not parse, or one taken back that was never set): nothing is marked.
-	bool set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
+	// r_invalid (task 650), when given, is set to true for the value that does not parse (or a property the engine does not have), and only then.
+	bool set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value, bool *r_invalid = nullptr);
 	// Whether any style of this engine read a font's own measures (an ex, ch, cap, ic or lh length): the view looks for those only then.
 	bool has_font_metric_readers() const;
 	// A face arrived or was registered: what the engine shares between elements (styles computed once for many) may hold lengths worked out

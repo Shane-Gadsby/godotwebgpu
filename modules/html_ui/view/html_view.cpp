@@ -3325,7 +3325,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_debug_draw"), &HtmlView::get_debug_draw);
 	ClassDB::bind_method(D_METHOD("highlight_element", "element", "layer"), &HtmlView::highlight_element, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("clear_highlight"), &HtmlView::clear_highlight);
-	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at);
+	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at); // the old name of get_element_at_point(), kept for scripts (task 650)
+	ClassDB::bind_method(D_METHOD("get_element_at_point", "point"), &HtmlView::get_element_at_point);
 	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_malloc_memory_usage"), &HtmlView::get_malloc_memory_usage);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
@@ -3402,6 +3403,7 @@ void HtmlView::_bind_methods() {
 
 	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
 	ADD_SIGNAL(MethodInfo("find_changed", PropertyInfo(Variant::INT, "index"), PropertyInfo(Variant::INT, "count")));
+	ADD_SIGNAL(MethodInfo("link_clicked", PropertyInfo(Variant::STRING, "href"), PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement")));
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("file_dialog_requested", PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), PropertyInfo(Variant::BOOL, "multiple"), PropertyInfo(Variant::STRING, "accept")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));

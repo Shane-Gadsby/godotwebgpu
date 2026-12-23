@@ -30,6 +30,8 @@
 
 #include "html_screens.h"
 
+#include "html_api_check.h"
+
 #include "core/input/input_map.h"
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
@@ -292,7 +294,14 @@ void HtmlScreenStack::_apply_hide_below() {
 	}
 }
 
+// The keys push() and replace() read from their options (task 650: anything else is a misspelling, and used to be ignored without a word).
+static const Vector<String> &_option_names() {
+	static const Vector<String> names = { "blocks_input", "hide_below" };
+	return names;
+}
+
 HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_options) {
+	HtmlUI::api_check_option_keys("push", p_options, _option_names());
 	_prune(false);
 	HtmlView *view = _make_view(p_screen);
 	ERR_FAIL_NULL_V(view, nullptr);
@@ -387,8 +396,9 @@ HtmlView *HtmlScreenStack::pop(const Variant &p_result) {
 HtmlView *HtmlScreenStack::replace(const Variant &p_screen, const Dictionary &p_options) {
 	_prune(false);
 	if (screens.is_empty()) {
-		return push(p_screen, p_options);
+		return push(p_screen, p_options); // which checks the options
 	}
+	HtmlUI::api_check_option_keys("replace", p_options, _option_names());
 	HtmlView *view = _make_view(p_screen);
 	ERR_FAIL_NULL_V(view, nullptr);
 	const ObjectID view_id = view->get_instance_id();
