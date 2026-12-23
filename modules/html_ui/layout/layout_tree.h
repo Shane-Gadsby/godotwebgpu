@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../style/computed_style.h"
+#include "node_box_map.h"
 
 #include "core/math/rect2.h"
 #include "core/templates/hash_set.h"
@@ -568,7 +569,10 @@ public:
 	// The computed styles of that document, kept with it: whether the element a url(#id) names is rendered (display) is read from here.
 	const struct StyleResult *styles = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
-	HashMap<NodeId, BoxId> node_to_box; // principal box of each element / text node that generated one
+	// The ::first-line styles of each block that has them, in anonymous_styles: a layout of the block writes its styles into these again
+	// instead of making new ones (task 707, TXT-15), so a block laid out a thousand times keeps the styles of one layout.
+	HashMap<uint64_t, LocalVector<ComputedStyle *>> first_line_styles; // key: the block's node (its box is made again by an edit of its content), or its box when it has none
+	NodeBoxMap node_to_box; // principal box of each element / text node that generated one (an array by node id: layout/node_box_map.h)
 	// Boxes the box tree builder made and then left out of their parent's list of children (white space between blocks, white space
 	// only items of a flex container), by parent. They keep their node_to_box entry; an incremental rebuild frees them with the parent.
 	HashMap<BoxId, LocalVector<BoxId>> dropped_children;
@@ -679,6 +683,7 @@ public:
 	HashMap<uint64_t, const ComputedStyle *> frame_views;
 	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.
 	bool soft_regions_enabled = true; // An incremental layout may stop at a box whose size comes from its content when it comes out the size it was (task 623). Kept by clear(), like incremental_enabled; the tests turn it off to count what it saves.
+	bool pass_memo_enabled = true; // A layout from scratch answers a box laid out twice with the same inputs from its first layout in the pass (task 672, LayoutEngine::pass_memo). Kept by clear(); the tests turn it off for a control run.
 	bool region_cache_enabled = true; // An incremental layout of a region of a fixed size answers the boxes inside it that did not change from the layout cache (task 698). Kept by clear(); the tests turn it off to count what it saves.
 	bool retained = false;
 	uint64_t retained_epoch = 0; // StylePool::epoch() at the time: the boxes' style pointers are good while it is the same
@@ -761,6 +766,10 @@ public:
 	// are answered from their cached geometry. cache_pass names that layout, block_hit says whether the layout_block() call
 	// that just returned kept the cached subtree.
 	bool cache_enabled = false;
+	// A layout from scratch (nothing kept from before: every entry was stored in this pass) answers a box from its own layout earlier in
+	// the same pass when the inputs are the same (task 672: the measuring layout of a flex or grid item and the one at its stretched size
+	// ask the boxes below the same thing). No damage, no summaries: only an exact answer of this pass is used.
+	bool pass_memo = false;
 	uint32_t cache_pass = 0;
 	bool block_hit = false;
 	LocalVector<BoxId> summary_boxes; // boxes that answered from cache_prev in this layout (must be asked again with cache_cur's inputs)

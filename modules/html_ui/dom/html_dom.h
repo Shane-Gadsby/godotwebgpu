@@ -298,6 +298,7 @@ private:
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	HashSet<StringName> on_attributes; // every `on:<event>` attribute name set on any element since the document was made (lower case): see has_seen_on_attribute()
+	bool form_part_seen = false; // An <input>, <textarea>, <select>, <progress>, <meter> or <form> was created: the form layer has controls to look for (FormControls::sync_parts)
 	bool text_control_seen = false; // An <input>, <textarea> or <select> was created: the form controls look for the boxes of text controls (FormControls::prepare)
 	bool media_slot_seen = false; // A <godot-slot>, <video>, <iframe> or <lottie> was created, or a src names a .json or .lottie file: the view places slots and syncs media (HtmlView::_position_slots)
 	LocalVector<StyleInvalidation> style_invalidations;
@@ -328,11 +329,14 @@ private:
 		note_touched(p_node, p_name);
 	}
 	// A mutation nobody can say a node for (an insertion, a removal, a new node, the top layer): whoever reads the touched list starts over.
-	_FORCE_INLINE_ void _bump_unlogged() {
+	// p_forms_matter false: the change cannot reach a form control (a node made and not yet inserted, a subtree with no control in it put
+	// somewhere no control looks at), so the form layer need not scan the tree for it.
+	_FORCE_INLINE_ void _bump_unlogged(bool p_forms_matter = true) {
 		version++;
 		content_version++;
-		touched_overflowed = true;
+		touched_overflowed = touched_overflowed || p_forms_matter;
 	}
+	bool _structure_matters_to_forms(NodeId p_subtree, NodeId p_parent) const;
 	bool track_tree_changes = false; // log INVALIDATE_TREE on insertions and removals (the style engine turns it on while a :has() selector exists)
 	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
@@ -415,6 +419,8 @@ public:
 	// Whether the page may hold anything HtmlView::_position_slots() places or syncs. Sticky: never cleared (a page that had one keeps being walked).
 	bool has_seen_media_or_slot() const { return media_slot_seen; }
 	bool has_seen_text_control() const { return text_control_seen; }
+	// Whether a form control or a form was ever made here. Sticky. A page for which this is false has nothing for the form layer to look at.
+	bool has_seen_form_part() const { return form_part_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
 	// Limits. The Dom never fails a create_*() call itself (too much of the view assumes they work); the code that makes nodes

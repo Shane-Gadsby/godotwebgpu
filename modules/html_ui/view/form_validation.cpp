@@ -36,6 +36,7 @@
 #include "html_view.h"
 
 #include "core/os/os.h"
+#include "core/os/spin_lock.h"
 
 namespace HtmlUI {
 
@@ -420,14 +421,45 @@ public:
 };
 
 // Whether p_value matches the whole of p_pattern; true (no constraint) when the pattern cannot be read.
-bool pattern_matches(const String &p_pattern, const String &p_value) {
+uint64_t g_pattern_parses = 0;
+uint64_t g_radio_visits = 0;
+
+// The patterns compiled so far, by their text: a field's pattern is compiled once and not for every key and every blink. A few dozen at
+// most (a page has few patterns); the table starts again when it fills.
+struct CompiledPattern {
+	bool ok = false;
 	Vector<RxSeq> alts;
-	RxParser parser(p_pattern);
-	if (!parser.parse(alts)) {
+};
+
+bool pattern_matches(const String &p_pattern, const String &p_value) {
+	static HashMap<String, CompiledPattern> compiled;
+	static SpinLock lock;
+	CompiledPattern pattern;
+	bool found = false;
+	{
+		lock.lock();
+		if (const CompiledPattern *c = compiled.getptr(p_pattern)) {
+			pattern = *c;
+			found = true;
+		}
+		lock.unlock();
+	}
+	if (!found) {
+		g_pattern_parses++;
+		RxParser parser(p_pattern);
+		pattern.ok = parser.parse(pattern.alts);
+		lock.lock();
+		if (compiled.size() >= 64) {
+			compiled.clear();
+		}
+		compiled[p_pattern] = pattern;
+		lock.unlock();
+	}
+	if (!pattern.ok) {
 		return true;
 	}
 	RxMatcher m(p_value);
-	return m.full_match(alts);
+	return m.full_match(pattern.alts);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -583,6 +615,34 @@ bool is_disabled_node(const Dom &p_dom, NodeId p_node) {
 
 } // namespace
 
+// The radio buttons that share p_name within the form p_form (INVALID_NODE: none), from one walk of the document made again only when its
+// content changed (a name, a type, a form attribute or a node in or out all count as content; what is checked is read when asked).
+const LocalVector<NodeId> *FormControls::_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name) {
+	if (radio_groups_dom != &p_dom || radio_groups_version != p_dom.get_content_version()) {
+		radio_groups.clear();
+		radio_groups_dom = &p_dom;
+		radio_groups_version = p_dom.get_content_version();
+		for (NodeId n = p_dom.next_in_tree_order(p_dom.get_document(), p_dom.get_document()); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_dom.get_document())) {
+			g_radio_visits++;
+			if (p_dom.get(n).tag == SNAME("input") && !p_dom.get(n).internal && input_type(p_dom, n) == "radio") {
+				const String name = attribute_of(p_dom, n, "name");
+				if (!name.is_empty()) {
+					radio_groups[String::num_int64(find_form(p_dom, n)) + "\n" + name].push_back(n);
+				}
+			}
+		}
+	}
+	return radio_groups.getptr(String::num_int64(p_form) + "\n" + p_name);
+}
+
+uint64_t FormControls::get_pattern_parse_count() {
+	return g_pattern_parses;
+}
+
+uint64_t FormControls::get_radio_visit_count() {
+	return g_radio_visits;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Validity
 
@@ -675,8 +735,11 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		bool group_required = required;
 		bool group_checked = false;
 		if (!group.is_empty()) {
-			for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-				if (dom.get(n).tag == SNAME("input") && !dom.get(n).internal && input_type(dom, n) == "radio" && attribute_of(dom, n, "name") == group && find_form(dom, n) == form) {
+			if (const LocalVector<NodeId> *members = _radio_group(dom, form, group)) {
+				for (const NodeId n : *members) {
+					if (!dom.is_alive(n)) {
+						continue;
+					}
 					group_required = group_required || dom.has_attribute(n, SNAME("required"));
 					group_checked = group_checked || get_checked(p_view, n);
 				}
@@ -849,18 +912,20 @@ void FormControls::sync_validity(HtmlView &p_view, const LocalVector<NodeId> &p_
 			update_validity(p_view, n);
 		}
 	}
-	for (NodeId f : p_forms) {
-		if (!dom.is_alive(f)) {
-			continue;
-		}
-		bool invalid = false;
-		for (NodeId n : p_controls) {
-			if (dom.is_alive(n) && find_form(dom, n) == f && (dom.get(n).state & STATE_INVALID)) {
-				invalid = true;
-				break;
+	// The forms that own an invalid control: each control is asked for its form once, not once for every form.
+	HashSet<NodeId> invalid_forms;
+	for (NodeId n : p_controls) {
+		if (dom.is_alive(n) && (dom.get(n).state & STATE_INVALID)) {
+			const NodeId owner = find_form(dom, n);
+			if (owner != INVALID_NODE) {
+				invalid_forms.insert(owner);
 			}
 		}
-		dom.set_state(f, STATE_INVALID, invalid);
+	}
+	for (NodeId f : p_forms) {
+		if (dom.is_alive(f)) {
+			dom.set_state(f, STATE_INVALID, invalid_forms.has(f));
+		}
 	}
 }
 
@@ -884,6 +949,7 @@ void FormControls::note_event(HtmlView &p_view, const String &p_type, NodeId p_n
 
 void FormControls::refresh_validity(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
+	cost_stats.validity_refreshes++;
 	update_validity(p_view, p_node);
 	// The form's state follows its controls.
 	const NodeId form = find_form(dom, p_node);
@@ -1185,7 +1251,7 @@ bool FormControls::place_bubble(HtmlView &p_view) {
 	if (part == INVALID_NODE) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
 	if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 		return false;
 	}

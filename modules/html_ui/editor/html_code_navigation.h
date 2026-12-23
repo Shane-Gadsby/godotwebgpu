@@ -97,8 +97,6 @@ public:
 	static HtmlCodeNavigation *attach_script(CodeEdit *p_edit, const String &p_path);
 	// Attaches to every script and scene text the script editor shows (it tells when its current editor changes). Once at start-up.
 	static void watch_script_editors();
-	// Registers the shortcuts, once when the editor starts.
-	static void register_shortcuts();
 
 	// The commands the keys run, at the caret (line and column -1) or at a position. They return whether there was a name there.
 	bool go_to_declaration(int p_line = -1, int p_column = -1);

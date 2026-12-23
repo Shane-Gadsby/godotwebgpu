@@ -195,6 +195,7 @@ class Accessibility {
 	A11yTree tree;
 	bool tree_valid = false;
 	bool dirty = true;
+	uint32_t dirty_marks = 0;
 	uint64_t built_version = UINT64_MAX;
 	NodeId built_focus = INVALID_NODE;
 	uint64_t last_build_ms = 0;
@@ -235,7 +236,11 @@ public:
 			view(p_view) {}
 
 	// Something the tree reads changed (layout, scroll, focus, environment). A DOM change is noticed by its version.
-	void mark_dirty() { dirty = true; }
+	void mark_dirty() {
+		dirty = true;
+		dirty_marks++;
+	}
+	uint32_t get_dirty_marks_for_test() const { return dirty_marks; } // how many times something asked for a rebuild
 	// Whether the model is out of date (the document, the layout, the scroll or the focus changed since the last build).
 	bool is_stale() const;
 	bool focus_changed() const;

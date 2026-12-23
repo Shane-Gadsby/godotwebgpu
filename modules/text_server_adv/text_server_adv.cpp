@@ -5301,17 +5301,14 @@ bool TextServerAdvanced::_enables_feature(const Dictionary &p_features) {
 	return false;
 }
 
-RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) {
-	_THREAD_SAFE_METHOD_
-
-	const ShapedTextDataAdvanced *sd = shaped_owner.get_or_null(p_shaped);
-	if (!sd) {
-		return RID();
-	}
-	MutexLock lock(sd->mutex);
+// Whether a shaped text can show p_text, which differs from its text in digits alone, by other glyphs for the digits that changed, and
+// which glyphs: nothing is shaped. False when that cannot be said (a digit that is not drawn by a glyph of its own, kerning with a
+// neighbour, features that may tell the digits apart, right-to-left text ...). The caller holds the text server's lock and the text's mutex.
+bool TextServerAdvanced::_digits_changed(const ShapedTextDataAdvanced *sd, const String &p_text, LocalVector<DigitChange> &r_changes) const {
+	r_changes.clear();
 	const int len = p_text.length();
 	if (!sd->valid.is_set() || sd->parent.is_valid() || sd->start != 0 || sd->text.length() != len || sd->orientation != ORIENTATION_HORIZONTAL || sd->para_direction != DIRECTION_LTR || !sd->objects.is_empty() || !sd->bidi_override.is_empty() || sd->justification_ops_valid || sd->text_trimmed || sd->fit_width_minimum_reached) {
-		return RID();
+		return false;
 	}
 	const char32_t *from = sd->text.ptr();
 	const char32_t *to = p_text.ptr();
@@ -5319,22 +5316,22 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 	for (int i = 0; i < len; i++) {
 		if (from[i] != to[i]) {
 			if (!is_digit(from[i]) || !is_digit(to[i])) {
-				return RID();
+				return false;
 			}
 			changed++;
 		}
 		if (to[i] == 0x2044) {
-			return RID(); // The digits beside a fraction slash are shaped as a fraction.
+			return false; // The digits beside a fraction slash are shaped as a fraction.
 		}
 	}
 	for (const ShapedTextDataAdvanced::Span &span : sd->spans) {
 		if (_enables_feature(span.features)) {
-			return RID();
+			return false;
 		}
 	}
 
-	// The glyphs first: nothing is made unless every digit that changed is drawn by a glyph of its own.
-	LocalVector<Glyph> glyphs(sd->glyphs);
+	// The glyphs first: nothing is changed unless every digit that changed is drawn by a glyph of its own.
+	const LocalVector<Glyph> &glyphs = sd->glyphs;
 	struct FontLock {
 		FontAdvanced *fd = nullptr;
 		void set(FontAdvanced *p_fd) {
@@ -5354,9 +5351,9 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 	bool kerned = false;
 	uint32_t touched_before = UINT32_MAX; // The last glyph that changed.
 	for (uint32_t g = 0; g < glyphs.size(); g++) {
-		Glyph &gl = glyphs[g];
+		const Glyph &gl = glyphs[g];
 		if (gl.flags & GRAPHEME_IS_RTL) {
-			return RID();
+			return false;
 		}
 		bool touched = false;
 		for (int i = MAX(0, gl.start); i < MIN(len, gl.end) && !touched; i++) {
@@ -5366,7 +5363,7 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 			continue;
 		}
 		if (gl.end != gl.start + 1 || gl.count != 1 || gl.repeat != 1 || !gl.font_rid.is_valid()) {
-			return RID();
+			return false;
 		}
 		if (gl.font_rid != font || gl.font_size != font_size) {
 			font = gl.font_rid;
@@ -5379,7 +5376,7 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 			kerned = ffsd && ffsd->digits_state == DIGITS_KERNED;
 			if (kerned) {
 				if (sd->run_kinds != 1) {
-					return RID();
+					return false;
 				}
 				if (ffsd->digit_pairs_script != sd->run_script || ffsd->digit_pairs_language != sd->run_language) {
 					ffsd->digit_pairs.clear();
@@ -5390,7 +5387,7 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 		}
 		const int at = gl.start;
 		if (!ffsd || (uint32_t)gl.index != ffsd->digit_glyphs[from[at] - '0']) {
-			return RID();
+			return false;
 		}
 		if (kerned) {
 			// Neither the old digit nor the new one may move, or be moved by, what is next to it.
@@ -5399,24 +5396,40 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 					const Glyph &left = sd->glyphs[g - 1];
 					const Vector2i pair = left.end == at && left.start == at - 1 && left.count == 1 ? _font_get_unkerned_pair(ffsd, font, font_size, text[at - 1], text[at]) : Vector2i();
 					if (pair == Vector2i() || left.index != pair.x) {
-						return RID();
+						return false;
 					}
 				}
 				if (g + 1 < sd->glyphs.size()) {
 					const Glyph &right = sd->glyphs[g + 1];
 					const Vector2i pair = right.start == at + 1 && right.end == at + 2 && right.count == 1 ? _font_get_unkerned_pair(ffsd, font, font_size, text[at], text[at + 1]) : Vector2i();
 					if (pair == Vector2i() || (from[at + 1] == to[at + 1] && right.index != pair.y)) {
-						return RID();
+						return false;
 					}
 				}
 			}
 		}
 		touched_before = g;
-		gl.index = ffsd->digit_glyphs[to[at] - '0'];
+		r_changes.push_back({ g, (int32_t)ffsd->digit_glyphs[to[at] - '0'] });
 		changed--;
 	}
-	if (changed != 0) {
+	return changed == 0;
+}
+
+RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) {
+	_THREAD_SAFE_METHOD_
+
+	const ShapedTextDataAdvanced *sd = shaped_owner.get_or_null(p_shaped);
+	if (!sd) {
 		return RID();
+	}
+	MutexLock lock(sd->mutex);
+	static thread_local LocalVector<DigitChange> changes;
+	if (!_digits_changed(sd, p_text, changes)) {
+		return RID();
+	}
+	LocalVector<Glyph> glyphs(sd->glyphs);
+	for (const DigitChange &c : changes) {
+		glyphs[c.glyph].index = c.index;
 	}
 
 	ShapedTextDataAdvanced *new_sd = memnew(ShapedTextDataAdvanced);
@@ -5452,6 +5465,29 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 	new_sd->run_language = sd->run_language;
 	new_sd->valid.set();
 	return shaped_owner.make_rid(new_sd);
+}
+
+bool TextServerAdvanced::shaped_text_set_digits(const RID &p_shaped, const String &p_text) {
+	_THREAD_SAFE_METHOD_
+
+	ShapedTextDataAdvanced *sd = shaped_owner.get_or_null(p_shaped);
+	if (!sd) {
+		return false;
+	}
+	MutexLock lock(sd->mutex);
+	static thread_local LocalVector<DigitChange> changes;
+	if (!_digits_changed(sd, p_text, changes)) {
+		return false;
+	}
+	for (const DigitChange &c : changes) {
+		sd->glyphs[c.glyph].index = c.index;
+	}
+	sd->text = p_text;
+	sd->utf16 = sd->text.utf16();
+	// The glyphs in logical order were sorted from the old ones.
+	sd->sort_valid = false;
+	sd->glyphs_logical.clear();
+	return true;
 }
 
 void TextServerAdvanced::_shaped_text_set_direction(const RID &p_shaped, TextServer::Direction p_direction) {

@@ -1742,7 +1742,7 @@ void FormControls::_color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, c
 	if (part == INVALID_NODE) {
 		return;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
 	if (!it) {
 		return;
 	}

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- Gradients, borders of every style and a page-size gradient: the pixels that fetch most (task 716). -->
+<style>
+body{margin:0;background:linear-gradient(160deg,#1a2a6c,#b21f1f 50%,#fdbb2d);font:14px/20px sans-serif;color:#fff}
+.g{position:absolute;box-sizing:border-box;padding:10px}
+#a{left:20px;top:20px;width:360px;height:120px;background:linear-gradient(90deg,#000,#fff);border-radius:10px}
+#b{left:410px;top:20px;width:360px;height:120px;background:linear-gradient(90deg,#f00 0,#ff0 20%,#0f0 40%,#0ff 60%,#00f 80%,#f0f 100%)}
+#c{left:20px;top:170px;width:360px;height:120px;background:radial-gradient(circle at 30% 40%,#fff,#06f 60%,#003)}
+#d{left:410px;top:170px;width:360px;height:120px;background:conic-gradient(from 20deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00);border-radius:60px}
+#e{left:20px;top:320px;width:240px;height:100px;border:4px dashed #fff;border-radius:12px}
+#f{left:280px;top:320px;width:240px;height:100px;border:4px dotted #ff0}
+#g{left:540px;top:320px;width:230px;height:100px;border:6px double #0ff;border-left-color:#f0f;border-top-color:#fa0}
+#h{left:20px;top:450px;width:240px;height:100px;border:5px solid;border-color:#f00 #0f0 #00f #ff0;border-radius:20px}
+#i{left:280px;top:450px;width:240px;height:100px;border:6px ridge #ccc;background:repeating-linear-gradient(45deg,#0004 0 10px,#fff2 10px 20px)}
+#j{left:540px;top:450px;width:230px;height:100px;border:6px groove #ccc;background:linear-gradient(#fff8,#0008),#369}
+</style>
+<div class="g" id="a">black to white</div><div class="g" id="b">six stops</div><div class="g" id="c">radial</div><div class="g" id="d">conic</div>
+<div class="g" id="e">dashed</div><div class="g" id="f">dotted</div><div class="g" id="g">double</div>
+<div class="g" id="h">four colours</div><div class="g" id="i">ridge</div><div class="g" id="j">groove</div>

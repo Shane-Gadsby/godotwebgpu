@@ -65,6 +65,7 @@ class ViewLocalization : public TextLocalizer {
 	// The translation of a paragraph element, as the display text of the text nodes in it, kept while the DOM and the locale stay.
 	struct Paragraph {
 		uint64_t version = 0;
+		uint64_t signature = 0; // what the paragraph is made of when it was translated: see _paragraph_signature()
 		uint32_t generation = 0;
 		bool translated = false;
 		HashMap<NodeId, String> texts;
@@ -72,6 +73,7 @@ class ViewLocalization : public TextLocalizer {
 	};
 	HashMap<NodeId, Paragraph> paragraphs;
 	const Paragraph *_paragraph(const Dom &p_dom, NodeId p_root);
+	static uint64_t _paragraph_signature(const Dom &p_dom, NodeId p_root);
 	NodeId _paragraph_root(const Dom &p_dom, NodeId p_text_node) const;
 
 public:

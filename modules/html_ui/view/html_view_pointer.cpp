@@ -35,18 +35,81 @@
 
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
+#include "core/os/spin_lock.h"
 #include "core/os/time.h"
 
 using namespace HtmlUI;
 
 namespace HtmlUI {
 
-float interaction_setting(const char *p_name, float p_default) {
+static uint64_t interaction_reads = 0;
+
+uint64_t interaction_setting_reads_for_test() {
+	return interaction_reads;
+}
+
+namespace {
+// The project settings the gesture, drag and scroll code asks for, read from ProjectSettings once and again when it says something changed
+// (ProjectSettings::get_version() moves on every set): a touch move or a layout used to look three or four of them up by text each time.
+struct SettingCache {
+	struct Entry {
+		CharString name;
+		bool present = false;
+		double value = 0.0;
+	};
+	LocalVector<Entry> entries;
+	uint32_t version = UINT32_MAX;
+	SpinLock lock;
+};
+
+SettingCache &setting_cache() {
+	static SettingCache cache;
+	return cache;
+}
+
+// Whether p_name is a registered numeric setting, and its value.
+bool read_setting(const char *p_name, double &r_value) {
 	ProjectSettings *ps = ProjectSettings::get_singleton();
-	if (ps && ps->has_setting(p_name)) {
-		return (float)(double)ps->get_setting(p_name);
+	if (!ps) {
+		return false;
 	}
-	return p_default;
+	SettingCache &c = setting_cache();
+	c.lock.lock();
+	if (c.version != ps->get_version()) {
+		c.entries.clear();
+		c.version = ps->get_version();
+	}
+	for (const SettingCache::Entry &e : c.entries) {
+		if (strcmp(e.name.get_data(), p_name) == 0) {
+			r_value = e.value;
+			const bool present = e.present;
+			c.lock.unlock();
+			return present;
+		}
+	}
+	c.lock.unlock();
+	interaction_reads++;
+	SettingCache::Entry e;
+	e.name = String(p_name).utf8();
+	e.present = ps->has_setting(p_name);
+	e.value = e.present ? (double)ps->get_setting(p_name) : 0.0;
+	r_value = e.value;
+	const bool present = e.present;
+	c.lock.lock();
+	c.entries.push_back(e);
+	c.lock.unlock();
+	return present;
+}
+} // namespace
+
+float interaction_setting(const char *p_name, float p_default) {
+	double v = 0.0;
+	return read_setting(p_name, v) ? (float)v : p_default;
+}
+
+int interaction_setting_int(const char *p_name, int p_default) {
+	double v = 0.0;
+	return read_setting(p_name, v) ? (int)v : p_default;
 }
 
 } // namespace HtmlUI

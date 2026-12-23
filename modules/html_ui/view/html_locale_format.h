@@ -42,6 +42,9 @@ namespace HtmlUI {
 namespace LocaleFormat {
 
 String format_number(double p_value, int p_decimals = -1, const String &p_locale = String()); // -1: as many as the value has, up to 6
+// The locales the number table has a row for (a test writes the same numbers in every one of them).
+int number_locale_count();
+const char *number_locale_key(int p_index);
 String format_percent(double p_fraction, int p_decimals = 0, const String &p_locale = String()); // 0.256 -> "26%"
 // An amount of money (Intl.NumberFormat with style: "currency"). p_currency is an ISO 4217 code. p_style: "symbol" ($1,234.50; the
 // local symbol where the locale's own currency is meant), "narrow" ($ for every dollar), "code" (USD 1,234.50), "name" (1,234.50 US

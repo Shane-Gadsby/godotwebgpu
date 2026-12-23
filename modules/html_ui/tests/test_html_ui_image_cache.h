@@ -90,7 +90,7 @@ static Size2 box_size(HtmlView *p_view, const String &p_id) {
 	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
 	REQUIRE(e.is_valid());
 	const LayoutTree &tree = p_view->get_layout_tree();
-	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(e->get_node());
+	NodeBoxMap::ConstIterator it = tree.node_to_box.find(e->get_node());
 	REQUIRE(it);
 	return tree.boxes[it->value].border_rect.size;
 }

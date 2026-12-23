@@ -160,6 +160,7 @@ void LayoutTree::clear() {
 		memdelete(s);
 	}
 	anonymous_styles.clear();
+	first_line_styles.clear();
 	node_to_box.clear();
 	dropped_children.clear();
 	layout_stamp++;

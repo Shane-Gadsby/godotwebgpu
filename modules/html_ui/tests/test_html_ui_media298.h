@@ -103,7 +103,7 @@ static Vector<NodeId> part_nodes(HtmlView *p_view, const char *p_part) {
 }
 
 static Rect2 node_rect(HtmlView *p_view, NodeId p_node) {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view->get_layout_tree().node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view->get_layout_tree().node_to_box.find(p_node);
 	return it ? p_view->get_layout_tree().boxes[it->value].border_rect : Rect2(-1, -1, -1, -1);
 }
 

@@ -76,7 +76,7 @@ static Vector<TextFragment> fragments_of(HtmlView *p_view, const String &p_id) {
 	REQUIRE(e.is_valid());
 	const LayoutTree &t = p_view->get_layout_tree();
 	for (NodeId c = p_view->get_dom().get(e->get_node()).first_child; c != INVALID_NODE; c = p_view->get_dom().get(c).next_sibling) {
-		const HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(c);
+		const NodeBoxMap::ConstIterator it = t.node_to_box.find(c);
 		if (it) {
 			for (const TextFragment &f : t.boxes[it->value].text_fragments) {
 				out.push_back(f);

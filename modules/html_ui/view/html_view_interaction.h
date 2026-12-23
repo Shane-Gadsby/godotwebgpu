@@ -54,6 +54,10 @@ namespace HtmlUI {
 
 // A project setting as a float, or the default when it is not registered.
 float interaction_setting(const char *p_name, float p_default);
+// The same for an integer or a flag (an enum setting, a bool): 0 when it is not registered.
+int interaction_setting_int(const char *p_name, int p_default = 0);
+// Tests: how many times a project setting was actually read from ProjectSettings by interaction_setting() and interaction_setting_int().
+uint64_t interaction_setting_reads_for_test();
 
 // A node and the generation it had when it was remembered.
 struct DomRef {
@@ -114,8 +118,19 @@ private:
 
 	// The ghost: a top-level Control in the view's viewport that replays the source's part of the display list.
 	ObjectID ghost_id;
-	CanvasPainter ghost_painter;
-	DisplayList ghost_list;
+	// The snapshot the ghost replays and the painter that draws it (a painter and a display list are over a kilobyte): made when a drag begins,
+	// let go of when it ends, so a view that never drags carries a pointer.
+	struct GhostImage {
+		CanvasPainter painter;
+		DisplayList list;
+	};
+	GhostImage *ghost_image = nullptr;
+	GhostImage &_ghost_image() {
+		if (!ghost_image) {
+			ghost_image = memnew(GhostImage);
+		}
+		return *ghost_image;
+	}
 	RID ghost_holder;
 	Vector2 ghost_offset;
 	Size2 ghost_size;
@@ -195,7 +210,10 @@ public:
 	ObjectID get_control_target() const { return ctrl_target; } // keyboard and gamepad: the Control the drag is over
 	Ref<HtmlDataTransfer> get_transfer() const { return transfer; }
 	int get_ghost_op_count() const { return ghost_ops; } // tests
-	const DisplayList &get_ghost_list() const { return ghost_list; } // tests
+	const DisplayList &get_ghost_list() const { // tests
+		static const DisplayList none;
+		return ghost_image ? ghost_image->list : none;
+	}
 	bool has_ghost() const { return ghost_id.is_valid(); }
 	Control *get_ghost(HtmlView &p_view) const;
 	Control::CursorShape cursor() const { return accepting ? Control::CURSOR_CAN_DROP : Control::CURSOR_FORBIDDEN; }
