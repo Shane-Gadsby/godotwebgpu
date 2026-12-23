@@ -26,6 +26,8 @@ extends EditorPlugin
 #   {"cmd": "add_listener", "selector": "#buy", "type": "click", "capture": false}  adds a listener of the plugin's own to the element
 #   {"cmd": "debug_draw"}                 the preview's debug drawing mode (HtmlView.DebugDraw) and its update statistics
 #   {"cmd": "play"} / {"cmd": "stop"}     the game (game.tscn) is run, in a window of its own, and the stop button
+#   {"cmd": "godot_breakpoint", "path": "res://hero.gd", "line": 12, "on": true}   a click in the gutter of Godot's own script editor (1-based line)
+#   {"cmd": "godot_breakpoints"}          what the Breakpoints list of each debugger tab holds: {"trees": [{path: [lines]}, ...]}
 #   {"cmd": "quit"}
 
 var dir := OS.get_environment("CDP_TEST_DIR")
@@ -157,6 +159,33 @@ func _do(cmd: Dictionary) -> Dictionary:
 		"stop":
 			EditorInterface.stop_playing_scene()
 			return {}
+		"godot_breakpoint":
+			var script := load(cmd.path) as Script
+			EditorInterface.edit_script(script, int(cmd.line))
+			await _frames(6)
+			var edit: CodeEdit = null
+			for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
+				if e.is_visible_in_tree() and e.text.begins_with(script.source_code.substr(0, 40)):
+					edit = e
+			if edit == null:
+				return {"error": "no code editor shows " + str(cmd.path)}
+			edit.set_line_as_breakpoint(int(cmd.line) - 1, bool(cmd.on))
+			await _frames(3)
+			EditorInterface.set_main_screen_editor("UI")
+			return {}
+		"godot_breakpoints":
+			var trees := []
+			for t in _find_all(EditorInterface.get_base_control(), "Tree", []):
+				if t.get_root() == null or t.get_column_title(0) != "Breakpoints":
+					continue
+				var files := {}
+				for file in t.get_root().get_children():
+					var lines := []
+					for item in file.get_children():
+						lines.push_back(int(item.get_meta("line")))
+					files[file.get_text(0)] = lines
+				trees.push_back(files)
+			return {"trees": trees}
 		"click":
 			await _click_at(_element_point(cmd.selector))
 			await get_tree().create_timer(0.3).timeout

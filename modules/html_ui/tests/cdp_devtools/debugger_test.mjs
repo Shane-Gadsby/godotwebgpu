@@ -175,6 +175,33 @@ async function main() {
 	const last = await gameAnswer(gameSend({ cmd: 'gold', n: 1 }));
 	check('the next call runs through', last?.gold === 128 && !ws.events.slice(mark).some((e) => e.method === 'Debugger.paused'));
 
+	// A breakpoint belongs to the DevTools that set it: Godot takes it back when that DevTools closes, unless Godot had it before.
+	const godotLines = async () => ((await editor({ cmd: 'godot_breakpoints' })).trees ?? []).map((t) => t['res://hero.gd'] ?? []);
+	const second = await wsConnect({ id: hud.id });
+	const ws2 = second.ws;
+	await ws2.rpc('Debugger.enable', {});
+	const own = await ws2.rpc('Debugger.setBreakpointByUrl', { lineNumber: body, url: heroUrl, columnNumber: 0, condition: '' });
+	await sleep(400);
+	check('a breakpoint set from DevTools is in Godot\'s Breakpoints list', (await godotLines())[0]?.includes(body + 1), JSON.stringify(await godotLines()));
+	ws2.end();
+	check('and is taken back when that DevTools closes', await until(async () => !(await godotLines())[0]?.includes(body + 1), 4000), JSON.stringify(await godotLines()));
+	mark = ws.events.length;
+	const unstopped = await gameAnswer(gameSend({ cmd: 'gold', n: 1 }));
+	check('so the game does not stop there', unstopped?.gold === 129 && !ws.events.slice(mark).some((e) => e.method === 'Debugger.paused'), JSON.stringify(unstopped));
+	await editor({ cmd: 'godot_breakpoint', path: 'res://hero.gd', line: body + 1, on: true });
+	const third = await wsConnect({ id: hud.id });
+	await third.ws.rpc('Debugger.enable', {});
+	await third.ws.rpc('Debugger.setBreakpointByUrl', { lineNumber: body, url: heroUrl, columnNumber: 0, condition: '' });
+	third.ws.end();
+	await sleep(600);
+	check('a breakpoint Godot already had stays when the DevTools that asked for it closes', (await godotLines())[0]?.includes(body + 1), JSON.stringify(await godotLines()));
+	mark = ws.events.length;
+	const held = gameSend({ cmd: 'gold', n: 1 });
+	check('and still stops the game', !!(await ws.waitEvent('Debugger.paused', 8000, mark)));
+	await editor({ cmd: 'godot_breakpoint', path: 'res://hero.gd', line: body + 1, on: false });
+	await ws.rpc('Debugger.resume', {});
+	check('(and the call finishes)', (await gameAnswer(held))?.gold === 130);
+
 	// A pause asked for: the game stops wherever it is (the test game runs _process every frame).
 	mark = ws.events.length;
 	await ws.rpc('Debugger.pause', {});

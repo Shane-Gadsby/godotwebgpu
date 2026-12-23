@@ -21,6 +21,8 @@
 #   debugger_test.mjs  Sources debugging of a running game (board task 671, the spike): the game's GDScript files as the Debugger domain's scripts, a
 #                 breakpoint by url, the stop with its stack and scopes, step over and out, resume, pause, breakpoints off, the console
 #                 answering while the game is stopped.
+#   debugger_multi_test.mjs  the same with two games run at once (Run Instances): a stop, a step and a resume of each game on its own client, and a
+#                 breakpoint taken back from Godot when the DevTools that set it closes.
 #   screencast_test.mjs  the picture pane (board task 472): Page.startScreencast and its frames (decoded and read pixel by pixel), the
 #                 acknowledgement rule, a page that does not change, Page.captureScreenshot, the pointer and keys the pane sends back, on the
 #                 UI screen's preview and on a game's views under a scale, in a CanvasLayer and in a SubViewport, and a hidden or paused one.
@@ -36,7 +38,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
-PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test debugger_test screencast_test screencast_headless_test}"
+PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test debugger_test debugger_multi_test screencast_test screencast_headless_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
 # The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.
@@ -54,6 +56,17 @@ for PART in $PARTS; do
 	P="$WORK/$PART"
 	mkdir -p "$P/cdp" "$P/home"
 	cp -r "$WORK/master/project" "$P/project"
+	if [[ "$PART" == debugger_multi_test ]]; then
+		# Run Project starts two instances (the Run Instances dialog's own metadata), told apart by their user arguments.
+		mkdir -p "$P/project/.godot/editor"
+		cat > "$P/project/.godot/editor/project_metadata.cfg" <<'META'
+[debug_options]
+
+multiple_instances_enabled=true
+run_instance_count=2
+run_instances_config=[{"override_args": true, "arguments": "-- --slot=1", "override_features": false, "features": ""}, {"override_args": true, "arguments": "-- --slot=2", "override_features": false, "features": ""}]
+META
+	fi
 	(
 		export XDG_CONFIG_HOME="$P/home/config" XDG_DATA_HOME="$P/home/data" XDG_CACHE_HOME="$P/home/cache"
 		export CDP_TEST_DIR="$P/cdp" CDP_TEST_PORT=$((BASE_PORT + N * 10)) CDP_TEST_PROJECT="$P/project"

@@ -125,7 +125,7 @@ void HtmlUICdp::relay_receive(uint32_t p_connection, const String &p_text) {
 				game_sources = memnew(CdpGameDebugger(&server, this));
 			}
 			String forward;
-			if (game_sources->handle(p_connection, parsed, forward)) {
+			if (game_sources->handle(p_connection, c->session, parsed, forward)) {
 				if (forward.is_empty()) {
 					return;
 				}
@@ -186,7 +186,7 @@ void HtmlUICdp::game_views_changed(int p_session, const Array &p_views) {
 
 void HtmlUICdp::game_stopped(int p_session) {
 	if (game_sources) {
-		game_sources->game_stopped();
+		game_sources->game_stopped(p_session);
 	}
 	game_views_changed(p_session, Array());
 	LocalVector<uint32_t> gone;
@@ -197,6 +197,9 @@ void HtmlUICdp::game_stopped(int p_session) {
 	}
 	for (uint32_t connection : gone) {
 		game_connections.erase(connection);
+		if (game_sources) {
+			game_sources->client_closed(connection); // The breakpoints it set go from Godot's debugger with it.
+		}
 		server.relay_close(connection);
 	}
 }

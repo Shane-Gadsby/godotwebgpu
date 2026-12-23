@@ -59,11 +59,13 @@ class CdpGameDebugger : public Object {
 	GDCLASS(CdpGameDebugger, Object);
 
 	struct Client {
+		int session = -1; // The game (the debugger panel's tab) its page is in.
 		bool enabled = false; // Debugger.enable was sent.
 		bool waiting = false; // Page.waitForDebugger came and Runtime.runIfWaitingForDebugger has not: the Debugger.pause of that time is not a pause.
 		bool paused = false; // Told Debugger.paused.
 		HashSet<String> told; // The scripts (res:// paths) it was told of.
 		int64_t this_request = 0; // The id of the question to the game for `this` of each frame, 0 when none is open.
+		LocalVector<String> breakpoints; // The ids of the breakpoints it set: Godot takes them back when it leaves.
 	};
 
 	// What the game's private questions (ids from GAME_ID_BASE up) are for.
@@ -73,34 +75,46 @@ class CdpGameDebugger : public Object {
 		bool is_this = false; // The `this` of each frame, to finish a Debugger.paused; false: a release whose answer is dropped.
 	};
 
+	// A game's stop: the frames of the stack dump and the reason. The variables of a frame stay in the game.
+	struct Stop {
+		ObjectID debugger; // The ScriptEditorDebugger of the game that the signals below were connected to.
+		bool stopped = false;
+		bool has_frames = false;
+		uint32_t serial = 0;
+		String reason;
+		Array frames;
+	};
+
+	// A breakpoint a client set from DevTools.
+	struct Breakpoint {
+		String path;
+		int line = 0; // 1-based, as Godot's.
+		uint32_t connection = 0;
+	};
+
 	CdpServer *server = nullptr;
 	HtmlUICdp *cdp = nullptr;
 	HashMap<uint32_t, Client> clients;
 	HashMap<int64_t, Question> questions;
 	int64_t question_serial = 0;
-	bool connected = false;
+	HashMap<int, Stop> stops; // By game: the debugger panel's tab, the session number of html_ui_debugger.h.
+	uint32_t stop_counter = 0; // The serial of the next stop of any game: a stop's ids are never those of another.
 
-	// The stop: the frames of the stack dump and the reason. The variables of a frame stay in the game.
-	bool stopped = false;
-	bool has_frames = false;
-	uint32_t stop_serial = 0;
-	String stop_reason;
-	Array frames;
-
-	// The breakpoints the clients set: id to [path, line].
-	HashMap<String, Array> breakpoints;
+	HashMap<String, Breakpoint> breakpoints; // By id.
+	HashSet<String> godot_had; // "path:line" of the breakpoints Godot had before a client set them: a client does not take those back.
 	int breakpoint_serial = 0;
 
-	void _connect();
-	void _breaked(bool p_really, bool p_can_debug, const String &p_reason, bool p_has_stackdump);
-	void _end_stop(bool p_game_runs);
-	void _stack_dump(const Array &p_frames);
+	void _connect(int p_session);
+	void _breaked(bool p_really, bool p_can_debug, const String &p_reason, bool p_has_stackdump, int p_session);
+	void _end_stop(int p_session, bool p_game_runs);
+	void _stack_dump(const Array &p_frames, int p_session);
+	void _remove_breakpoint(const String &p_id);
+	void _forget_questions(int p_session);
 
 	void _send(uint32_t p_connection, const Dictionary &p_message);
 	void _result(uint32_t p_connection, int64_t p_id, const Dictionary &p_result = Dictionary());
 	void _error(uint32_t p_connection, int64_t p_id, const String &p_message);
 	void _event(uint32_t p_connection, const String &p_method, const Dictionary &p_params);
-	void _event_all(const String &p_method, const Dictionary &p_params);
 
 	static String _url_of(const String &p_path);
 	static String _path_of(const String &p_url);
@@ -110,11 +124,11 @@ class CdpGameDebugger : public Object {
 	static bool _is_executable_line(const String &p_line);
 	Dictionary _script_parsed(const String &p_path) const;
 	void _tell_script(uint32_t p_connection, Client &r_client, const String &p_path);
-	Dictionary _paused_params(uint32_t p_connection, Client &r_client, const Array &p_this);
+	Dictionary _paused_params(uint32_t p_connection, Client &r_client, const Stop &p_stop, const Array &p_this);
 	void _ask_this(uint32_t p_connection);
 	void _send_paused(uint32_t p_connection, const Array &p_this);
-	// The frame of a call frame id or scope object id of this stop ("godot:<serial>:<frame>"), -1 when it is of another stop.
-	int _frame_of(const String &p_id) const;
+	// The frame of a call frame id or scope object id of the client's game's stop ("godot:<serial>:<frame>"), -1 when it is of another stop.
+	int _frame_of(const Client &p_client, const String &p_id) const;
 	void _to_game(uint32_t p_connection, const Dictionary &p_message);
 
 public:
@@ -123,11 +137,11 @@ public:
 
 	// Takes a message of a client of a game's page. True: answered here, or nothing to send on. r_forward is the text to send to the game when it
 	// is not empty (a message the game answers, rewritten or not).
-	bool handle(uint32_t p_connection, const Dictionary &p_message, String &r_forward);
+	bool handle(uint32_t p_connection, int p_session, const Dictionary &p_message, String &r_forward);
 	// A text the game sent for a client: true when it is the answer to a question this class asked (and so is not for the client).
 	bool take_game_reply(uint32_t p_connection, const String &p_text);
 	void client_closed(uint32_t p_connection);
-	void game_stopped();
+	void game_stopped(int p_session);
 
 	CdpGameDebugger(CdpServer *p_server, HtmlUICdp *p_cdp);
 };

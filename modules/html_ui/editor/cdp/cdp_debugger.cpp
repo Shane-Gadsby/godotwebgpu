@@ -171,18 +171,6 @@ void CdpGameDebugger::_event(uint32_t p_connection, const String &p_method, cons
 	_send(p_connection, d);
 }
 
-void CdpGameDebugger::_event_all(const String &p_method, const Dictionary &p_params) {
-	LocalVector<uint32_t> targets;
-	for (const KeyValue<uint32_t, Client> &kv : clients) {
-		if (kv.value.enabled) {
-			targets.push_back(kv.key);
-		}
-	}
-	for (uint32_t connection : targets) {
-		_event(connection, p_method, p_params);
-	}
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // The editor's debugger
 
@@ -191,15 +179,20 @@ CdpGameDebugger::CdpGameDebugger(CdpServer *p_server, HtmlUICdp *p_cdp) {
 	cdp = p_cdp;
 }
 
-void CdpGameDebugger::_connect() {
-	if (connected || !EditorDebuggerNode::get_singleton()) {
+// The signals of the game's debugger (a tab of the debugger panel, one for each game run from the editor), connected once.
+void CdpGameDebugger::_connect(int p_session) {
+	EditorDebuggerNode *node = EditorDebuggerNode::get_singleton();
+	ScriptEditorDebugger *debugger = node ? node->get_debugger(p_session) : nullptr;
+	if (!debugger) {
 		return;
 	}
-	ScriptEditorDebugger *debugger = EditorDebuggerNode::get_singleton()->get_default_debugger();
-	ERR_FAIL_NULL(debugger);
-	connected = true;
-	debugger->connect("breaked", callable_mp(this, &CdpGameDebugger::_breaked));
-	debugger->connect("stack_dump", callable_mp(this, &CdpGameDebugger::_stack_dump));
+	Stop &stop = stops[p_session];
+	if (stop.debugger == debugger->get_instance_id()) {
+		return;
+	}
+	stop.debugger = debugger->get_instance_id();
+	debugger->connect("breaked", callable_mp(this, &CdpGameDebugger::_breaked).bind(p_session));
+	debugger->connect("stack_dump", callable_mp(this, &CdpGameDebugger::_stack_dump).bind(p_session));
 }
 
 void CdpGameDebugger::_to_game(uint32_t p_connection, const Dictionary &p_message) {
@@ -208,32 +201,55 @@ void CdpGameDebugger::_to_game(uint32_t p_connection, const Dictionary &p_messag
 	}
 }
 
-void CdpGameDebugger::_breaked(bool p_really, bool p_can_debug, const String &p_reason, bool p_has_stackdump) {
+void CdpGameDebugger::_breaked(bool p_really, bool p_can_debug, const String &p_reason, bool p_has_stackdump, int p_session) {
 	if (!p_really) {
-		_end_stop(true); // The game runs again, whichever tool said so.
+		_end_stop(p_session, true); // The game runs again, whichever tool said so.
 		return;
 	}
-	stopped = true;
-	has_frames = false;
-	stop_reason = p_reason;
-	frames = Array();
-	questions.clear();
-	stop_serial++;
+	Stop &stop = stops[p_session];
+	stop.stopped = true;
+	stop.has_frames = false;
+	stop.reason = p_reason;
+	stop.frames = Array();
+	stop.serial = ++stop_counter;
+	_forget_questions(p_session);
 }
 
-void CdpGameDebugger::_end_stop(bool p_game_runs) {
-	const bool was = stopped;
-	stopped = false;
-	has_frames = false;
-	frames = Array();
-	questions.clear();
-	stop_serial++;
+// The questions of a stop that is over have no use.
+void CdpGameDebugger::_forget_questions(int p_session) {
+	LocalVector<int64_t> gone;
+	for (const KeyValue<int64_t, Question> &kv : questions) {
+		const Client *c = clients.getptr(kv.value.connection);
+		if (!c || c->session == p_session) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (int64_t id : gone) {
+		questions.erase(id);
+	}
+}
+
+void CdpGameDebugger::_end_stop(int p_session, bool p_game_runs) {
+	Stop *found = stops.getptr(p_session);
+	if (!found) {
+		return;
+	}
+	Stop &stop = *found;
+	const bool was = stop.stopped;
+	stop.stopped = false;
+	stop.has_frames = false;
+	stop.frames = Array();
+	stop.serial = ++stop_counter;
+	_forget_questions(p_session);
 	if (!was) {
 		return;
 	}
 	LocalVector<uint32_t> told;
 	LocalVector<uint32_t> held;
 	for (KeyValue<uint32_t, Client> &kv : clients) {
+		if (kv.value.session != p_session) {
+			continue;
+		}
 		kv.value.this_request = 0;
 		if (kv.value.paused) {
 			kv.value.paused = false;
@@ -265,15 +281,16 @@ void CdpGameDebugger::_end_stop(bool p_game_runs) {
 	}
 }
 
-void CdpGameDebugger::_stack_dump(const Array &p_frames) {
-	if (!stopped) {
+void CdpGameDebugger::_stack_dump(const Array &p_frames, int p_session) {
+	Stop *found = stops.getptr(p_session);
+	if (!found || !found->stopped) {
 		return;
 	}
-	frames = p_frames;
-	has_frames = true;
+	found->frames = p_frames;
+	found->has_frames = true;
 	LocalVector<uint32_t> targets;
 	for (const KeyValue<uint32_t, Client> &kv : clients) {
-		if (kv.value.enabled) {
+		if (kv.value.enabled && kv.value.session == p_session) {
 			targets.push_back(kv.key);
 		}
 	}
@@ -286,18 +303,19 @@ void CdpGameDebugger::_stack_dump(const Array &p_frames) {
 // stop is told to the client when the game has answered.
 void CdpGameDebugger::_ask_this(uint32_t p_connection) {
 	Client *c = clients.getptr(p_connection);
-	if (!c || !c->enabled || !has_frames) {
+	const Stop *stop = c ? stops.getptr(c->session) : nullptr;
+	if (!c || !stop || !c->enabled || !stop->has_frames) {
 		return;
 	}
 	Question q;
 	q.connection = p_connection;
-	q.serial = stop_serial;
+	q.serial = stop->serial;
 	q.is_this = true;
 	const int64_t id = GAME_ID_BASE + (++question_serial);
 	questions[id] = q;
 	c->this_request = id;
 	Dictionary params;
-	params["frames"] = frames.size();
+	params["frames"] = stop->frames.size();
 	Dictionary m;
 	m["id"] = id;
 	m["method"] = "Godot.frameThis";
@@ -327,25 +345,24 @@ bool CdpGameDebugger::take_game_reply(uint32_t p_connection, const String &p_tex
 	}
 	const Question question = *q;
 	questions.erase(id);
-	if (question.is_this && question.serial == stop_serial && stopped) {
-		Client *c = clients.getptr(question.connection);
-		if (c && c->this_request == id) {
-			c->this_request = 0;
-			Array this_list;
-			if (d.has("result") && Dictionary(d["result"]).has("this")) {
-				this_list = Dictionary(d["result"])["this"];
-			}
-			_send_paused(question.connection, this_list);
+	Client *c = clients.getptr(question.connection);
+	const Stop *stop = c ? stops.getptr(c->session) : nullptr;
+	if (question.is_this && c && stop && stop->stopped && question.serial == stop->serial && c->this_request == id) {
+		c->this_request = 0;
+		Array this_list;
+		if (d.has("result") && Dictionary(d["result"]).has("this")) {
+			this_list = Dictionary(d["result"])["this"];
 		}
+		_send_paused(question.connection, this_list);
 	}
 	return true;
 }
 
-Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_client, const Array &p_this) {
+Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_client, const Stop &p_stop, const Array &p_this) {
 	Array call_frames;
 	Array hits;
-	for (int i = 0; i < frames.size(); i++) {
-		const Dictionary f = frames[i];
+	for (int i = 0; i < p_stop.frames.size(); i++) {
+		const Dictionary f = p_stop.frames[i];
 		const String path = f.get("file", String());
 		const int line = f.get("line", 1);
 		_tell_script(p_connection, r_client, path);
@@ -361,7 +378,7 @@ Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_clie
 			object["type"] = "object";
 			object["className"] = "Object";
 			object["description"] = names[s];
-			object["objectId"] = vformat("godot-scope:%d:%d:%d", stop_serial, i, s);
+			object["objectId"] = vformat("godot-scope:%d:%d:%d", p_stop.serial, i, s);
 			Dictionary scope;
 			scope["type"] = types[s];
 			scope["object"] = object;
@@ -369,7 +386,7 @@ Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_clie
 			scopes.push_back(scope);
 		}
 		Dictionary frame;
-		frame["callFrameId"] = vformat("godot:%d:%d", stop_serial, i);
+		frame["callFrameId"] = vformat("godot:%d:%d", p_stop.serial, i);
 		frame["functionName"] = f.get("function", String());
 		frame["location"] = location;
 		frame["url"] = _url_of(path);
@@ -384,8 +401,8 @@ Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_clie
 		frame["canBeRestarted"] = false;
 		call_frames.push_back(frame);
 		if (i == 0) {
-			for (const KeyValue<String, Array> &kv : breakpoints) {
-				if (String(kv.value[0]) == path && int(kv.value[1]) == line) {
+			for (const KeyValue<String, Breakpoint> &kv : breakpoints) {
+				if (kv.value.path == path && kv.value.line == line) {
 					hits.push_back(kv.key);
 				}
 			}
@@ -395,14 +412,14 @@ Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_clie
 	params["callFrames"] = call_frames;
 	params["hitBreakpoints"] = hits;
 	// The engine's own words for a stop that is no error: a breakpoint, a `breakpoint` statement and a step (which says "Breakpoint" too).
-	if (stop_reason.is_empty() || stop_reason == "Breakpoint" || stop_reason == "Breakpoint Statement") {
+	if (p_stop.reason.is_empty() || p_stop.reason == "Breakpoint" || p_stop.reason == "Breakpoint Statement") {
 		params["reason"] = "other";
 	} else {
 		params["reason"] = "exception";
 		Dictionary data;
 		data["type"] = "object";
 		data["className"] = "Error";
-		data["description"] = stop_reason;
+		data["description"] = p_stop.reason;
 		params["data"] = data;
 	}
 	return params;
@@ -410,26 +427,55 @@ Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_clie
 
 void CdpGameDebugger::_send_paused(uint32_t p_connection, const Array &p_this) {
 	Client *c = clients.getptr(p_connection);
-	if (!c || !c->enabled || !has_frames) {
+	const Stop *stop = c ? stops.getptr(c->session) : nullptr;
+	if (!c || !stop || !c->enabled || !stop->has_frames) {
 		return;
 	}
 	c->paused = true;
-	_event(p_connection, "Debugger.paused", _paused_params(p_connection, *c, p_this));
+	_event(p_connection, "Debugger.paused", _paused_params(p_connection, *c, *stop, p_this));
 }
 
-int CdpGameDebugger::_frame_of(const String &p_id) const {
+int CdpGameDebugger::_frame_of(const Client &p_client, const String &p_id) const {
+	const Stop *stop = stops.getptr(p_client.session);
 	const Vector<String> parts = p_id.split(":");
-	if (parts.size() < 3 || !stopped || parts[1].to_int() != int(stop_serial)) {
+	if (!stop || parts.size() < 3 || !stop->stopped || parts[1].to_int() != int(stop->serial)) {
 		return -1;
 	}
 	const int frame = parts[2].to_int();
-	return frame >= 0 && frame < frames.size() ? frame : -1;
+	return frame >= 0 && frame < stop->frames.size() ? frame : -1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Breakpoints
+
+// A client's breakpoint is gone. The line goes from Godot when no other id is on it and Godot did not have it before a client set it.
+void CdpGameDebugger::_remove_breakpoint(const String &p_id) {
+	const Breakpoint *found = breakpoints.getptr(p_id);
+	if (!found) {
+		return;
+	}
+	const Breakpoint bp = *found;
+	breakpoints.erase(p_id);
+	Client *c = clients.getptr(bp.connection);
+	if (c) {
+		c->breakpoints.erase(p_id);
+	}
+	for (const KeyValue<String, Breakpoint> &kv : breakpoints) {
+		if (kv.value.path == bp.path && kv.value.line == bp.line) {
+			return;
+		}
+	}
+	EditorDebuggerNode *node = EditorDebuggerNode::get_singleton();
+	if (node && !godot_had.has(vformat("%s:%d", bp.path, bp.line))) {
+		node->set_breakpoint(bp.path, bp.line, false);
+	}
+	godot_had.erase(vformat("%s:%d", bp.path, bp.line));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The client's messages
 
-bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message, String &r_forward) {
+bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Dictionary &p_message, String &r_forward) {
 	const String method = p_message.get("method", String());
 	if (!method.begins_with("Debugger.") && !method.begins_with("Page.waitFor") && !method.begins_with("Runtime.runIf") && method != "Runtime.getProperties" && method != "Runtime.releaseObject") {
 		return false;
@@ -437,6 +483,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 	const int64_t id = p_message.get("id", 0);
 	const Dictionary params = p_message.get("params", Dictionary());
 	Client &client = clients[p_connection];
+	client.session = p_session;
 
 	if (method == "Page.waitForDebugger") {
 		client.waiting = true;
@@ -447,7 +494,8 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 		return false;
 	}
 	EditorDebuggerNode *node = EditorDebuggerNode::get_singleton();
-	ScriptEditorDebugger *debugger = node ? node->get_default_debugger() : nullptr;
+	ScriptEditorDebugger *debugger = node ? node->get_debugger(p_session) : nullptr;
+	const Stop *stop = stops.getptr(p_session);
 
 	if (method == "Runtime.getProperties" || method == "Runtime.releaseObject") {
 		const String object_id = params.get("objectId", String());
@@ -458,7 +506,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 			_result(p_connection, id);
 			return true;
 		}
-		const int frame = _frame_of(object_id);
+		const int frame = _frame_of(client, object_id);
 		if (frame < 0) {
 			Dictionary result;
 			result["result"] = Array();
@@ -477,14 +525,15 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 
 	if (method == "Debugger.enable") {
 		client.enabled = true;
-		_connect();
+		_connect(p_session);
+		stop = stops.getptr(p_session);
 		client.told.clear();
 		Vector<String> paths;
 		_list_scripts("res://", paths);
 		for (const String &path : paths) {
 			_tell_script(p_connection, client, path);
 		}
-		if (stopped && has_frames) {
+		if (stop && stop->stopped && stop->has_frames) {
 			_ask_this(p_connection);
 		}
 		return false; // The game answers, and tells of its page's own scripts.
@@ -544,9 +593,20 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 		// one, and the frontend asks again for that line and removes the first): the line stays set until the last of them is removed.
 		const String breakpoint_id = vformat("gd:%d:%s:%d", ++breakpoint_serial, path, line + 1);
 		if (line < limit) {
+			bool taken = false;
+			for (const KeyValue<String, Breakpoint> &kv : breakpoints) {
+				taken = taken || (kv.value.path == path && kv.value.line == line + 1);
+			}
+			if (!taken && node->has_breakpoint(path, line + 1)) {
+				godot_had.insert(vformat("%s:%d", path, line + 1)); // Godot's own: it stays when the client goes.
+			}
 			node->set_breakpoint(path, line + 1, true);
-			Array bp = { path, line + 1 };
+			Breakpoint bp;
+			bp.path = path;
+			bp.line = line + 1;
+			bp.connection = p_connection;
 			breakpoints[breakpoint_id] = bp;
+			client.breakpoints.push_back(breakpoint_id);
 			Dictionary location;
 			location["scriptId"] = _script_id(path);
 			location["lineNumber"] = line;
@@ -564,18 +624,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 		if (!breakpoint_id.begins_with("gd:")) {
 			return false;
 		}
-		const Array *found = breakpoints.getptr(breakpoint_id);
-		if (found && node) {
-			const Array bp = *found;
-			breakpoints.erase(breakpoint_id);
-			bool shared = false;
-			for (const KeyValue<String, Array> &kv : breakpoints) {
-				shared = shared || (String(kv.value[0]) == String(bp[0]) && int(kv.value[1]) == int(bp[1]));
-			}
-			if (!shared) {
-				node->set_breakpoint(String(bp[0]), int(bp[1]), false);
-			}
-		}
+		_remove_breakpoint(breakpoint_id);
 		_result(p_connection, id);
 		return true;
 	}
@@ -611,7 +660,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 	}
 	if (method == "Debugger.evaluateOnCallFrame") {
 		// The game evaluates it with the names of that frame (cdp_evaluate.h): the console's own evaluation, with the frame's number.
-		const int frame = _frame_of(params.get("callFrameId", String()));
+		const int frame = _frame_of(client, params.get("callFrameId", String()));
 		if (frame < 0) {
 			_error(p_connection, id, "The frame is gone: the game runs again.");
 			return true;
@@ -627,7 +676,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 	}
 	if (method == "Debugger.setVariableValue") {
 		// A member of the frame's object is written; a local is a copy and the game says so.
-		const int frame = _frame_of(params.get("callFrameId", String()));
+		const int frame = _frame_of(client, params.get("callFrameId", String()));
 		if (frame < 0) {
 			_error(p_connection, id, "The frame is gone: the game runs again.");
 			return true;
@@ -646,7 +695,17 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 	return false;
 }
 
+// A client left (closed DevTools, or the page was lost): what it set in Godot's debugger goes with it.
 void CdpGameDebugger::client_closed(uint32_t p_connection) {
+	if (Client *c = clients.getptr(p_connection)) {
+		Vector<String> own;
+		for (const String &id : c->breakpoints) {
+			own.push_back(id);
+		}
+		for (const String &id : own) {
+			_remove_breakpoint(id);
+		}
+	}
 	clients.erase(p_connection);
 	LocalVector<int64_t> gone;
 	for (const KeyValue<int64_t, Question> &kv : questions) {
@@ -659,9 +718,9 @@ void CdpGameDebugger::client_closed(uint32_t p_connection) {
 	}
 }
 
-void CdpGameDebugger::game_stopped() {
-	_end_stop(false);
-	breakpoints.clear();
+// The game of a session ended: its stop is over. The breakpoints stay (they are Godot's, and a client set them for the next run too).
+void CdpGameDebugger::game_stopped(int p_session) {
+	_end_stop(p_session, false);
 }
 
 } // namespace HtmlUI
