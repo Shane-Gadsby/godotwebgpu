@@ -385,10 +385,23 @@ static bool is_cache_class(const StringName &p_class) {
 	return false;
 }
 
+// The built-in sheets (standard and quirks) and their indexes are shared by every view and engine, built on first use and kept until
+// StyleEngine::release_shared_sheets() (the module's teardown, and a test of the snapshot). They hold objects of their own (the
+// tooltip's clamp(..., anchor(...), calc(...)) is three CalcNodes), so the first run after they were released would count them as
+// left behind, and whether it did depended on which test had run before it: a replay run alone failed, a full run passed. Build
+// them before the census, so a run is judged by what it leaves and not by when it happened to start.
+static void build_shared_sheets() {
+	for (int quirks = 0; quirks < 2; quirks++) {
+		(void)StyleEngine::get_user_agent_sheet_for_test(quirks != 0);
+		(void)StyleEngine::get_shared_user_agent_index_for_test(quirks != 0);
+	}
+}
+
 // Runs one input through one target. Returns how many objects of the module's own kinds (and any other not in a cache) the run
 // left behind: 0 when it cleaned up after itself.
 static int64_t run_target(Target p_target, const uint8_t *p_data, size_t p_size) {
 	const bool verbose = !OS::get_singleton()->get_environment("HTML_UI_FUZZ_VERBOSE").is_empty();
+	build_shared_sheets();
 	const HashMap<StringName, int> census_before = class_census();
 	const Input in = split_input(p_data, p_size);
 	switch (p_target) {
@@ -498,6 +511,24 @@ TEST_CASE("[HtmlUI][Fuzz] replay the regression corpus: what past fuzzing found 
 		MESSAGE("no corpus at ", corpus_dir("regression").utf8().get_data(), " (run from the repository root)");
 	}
 	CHECK(leaked == 0);
+}
+
+TEST_CASE("[HtmlUI][Fuzz] the shared user-agent sheets built by the first run after they were released are not a leak") {
+	// The replay above passes in a full run only because an earlier test has built the sheets; released first, the same inputs
+	// must still leave nothing, whichever test ran before (task 752).
+	Quiet quiet;
+	const String page = "<div class=a><div class=b></div></div>";
+	const String sheet = ".a{position:absolute;width:50%;height:calc(100% - 9999px)}";
+	const String input = page + String::chr(0x1F) + sheet; // the page, then the sheet
+	const CharString utf8 = input.utf8();
+	for (int t = 0; t < TARGET_COUNT; t++) {
+		StyleEngine::release_shared_sheets();
+		CHECK_MESSAGE(run_target((Target)t, (const uint8_t *)utf8.get_data(), utf8.length()) == 0, target_names[t]);
+	}
+	StyleEngine::release_shared_sheets();
+	const String quirks_page = "<table><tr><td>x</td></tr></table>"; // no doctype: quirks mode
+	const CharString quirks_utf8 = quirks_page.utf8();
+	CHECK(run_target(TARGET_LAYOUT, (const uint8_t *)quirks_utf8.get_data(), quirks_utf8.length()) == 0);
 }
 
 TEST_CASE("[HtmlUI][Fuzz] replay the seed corpus (made from the parity fixtures by tests/fuzz/make_seeds.py) when it is there") {

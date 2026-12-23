@@ -1074,6 +1074,75 @@ void StyleEngine::release_shared_sheets() {
 	}
 }
 
+// Which custom properties a declaration or an element reads, as a small bloom: one bit of seven for a name (a property that moves sets its
+// bit, and an element whose bits do not meet it cannot be reading it), and the eighth for "any": a declaration of a custom property of its
+// own, a name that is not spelled out, env(). 0 on an element: it reads none. (A runtime value of a theme or one rule edit then restyles the
+// elements that read what moved, not every element that reads some custom property, task 688.)
+static constexpr uint16_t CUSTOMS_ANY = 0x8000;
+
+static uint16_t custom_name_bit(const String &p_name) {
+	return uint16_t(1u << (p_name.hash() % 15u));
+}
+
+static uint16_t var_names_bloom(const CssTokenList &p_tokens) {
+	uint16_t bloom = 0;
+	for (int i = 0; i < p_tokens.size(); i++) {
+		const CssToken &t = p_tokens[i];
+		if (t.type != CSS_TOKEN_FUNCTION) {
+			continue;
+		}
+		if (css_ascii_eq(t.value, "var")) {
+			int j = i + 1;
+			while (j < p_tokens.size() && p_tokens[j].type == CSS_TOKEN_WHITESPACE) {
+				j++;
+			}
+			if (j < p_tokens.size() && p_tokens[j].type == CSS_TOKEN_IDENT && p_tokens[j].value.begins_with("--")) {
+				bloom |= custom_name_bit(p_tokens[j].value);
+			} else {
+				bloom |= 0x7FFF;
+			}
+		} else if (css_ascii_eq(t.value, "env")) {
+			bloom |= CUSTOMS_ANY;
+		}
+	}
+	return bloom != 0 ? bloom : CUSTOMS_ANY;
+}
+
+// The bits of the custom properties whose value differs between two maps (a name in one only counts).
+static uint16_t custom_map_changes(const Ref<CustomPropertyMap> &p_old, const Ref<CustomPropertyMap> &p_new) {
+	if (p_old == p_new) {
+		return 0;
+	}
+	uint16_t bloom = 0;
+	const auto same = [](const CssTokenList &a, const CssTokenList &b) {
+		if (a.size() != b.size()) {
+			return false;
+		}
+		for (int i = 0; i < a.size(); i++) {
+			if (a[i].type != b[i].type || a[i].number != b[i].number || a[i].value != b[i].value) {
+				return false;
+			}
+		}
+		return true;
+	};
+	if (p_old.is_valid()) {
+		for (const KeyValue<StringName, CssTokenList> &kv : p_old->values) {
+			const CssTokenList *other = p_new.is_valid() ? p_new->values.getptr(kv.key) : nullptr;
+			if (!other || !same(kv.value, *other)) {
+				bloom |= custom_name_bit(String(kv.key));
+			}
+		}
+	}
+	if (p_new.is_valid()) {
+		for (const KeyValue<StringName, CssTokenList> &kv : p_new->values) {
+			if (!p_old.is_valid() || !p_old->values.has(kv.key)) {
+				bloom |= custom_name_bit(String(kv.key));
+			}
+		}
+	}
+	return bloom;
+}
+
 void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated) {
 	ExpandedDecl e;
 	e.important = d.important;
@@ -1096,6 +1165,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		e.custom = d.name;
 		e.value = d.value;
 		e.has_var = css_has_var(d.value);
+		e.var_names = e.has_var ? var_names_bloom(d.value) : 0;
 		e.seq = next_seq++;
 		r_out.push_back(e);
 		return;
@@ -1110,6 +1180,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		e.prop = p; // (no scratch style to apply it to: the caller did)
 		e.value = d.value;
 		e.has_var = has_var;
+		e.var_names = has_var ? var_names_bloom(d.value) : 0;
 		e.seq = next_seq++;
 		r_out.push_back(e);
 		return;
@@ -1126,6 +1197,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		e.prop = p;
 		e.value = d.value;
 		e.has_var = has_var;
+		e.var_names = has_var ? var_names_bloom(d.value) : 0;
 		e.seq = next_seq++;
 		r_out.push_back(e);
 		return;
@@ -1135,6 +1207,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		e.prop = p;
 		e.value = d.value;
 		e.has_var = true;
+		e.var_names = var_names_bloom(d.value);
 		e.seq = next_seq++;
 		r_out.push_back(e);
 		return;
@@ -1230,6 +1303,10 @@ uint64_t StyleEngine::get_shared_index_hits_for_test() {
 uint32_t StyleEngine::get_shared_index_count_for_test() {
 	MutexLock lock(shared_index_mutex);
 	return shared_indexes.size();
+}
+
+uint32_t StyleEngine::get_index_builds_for_test() const {
+	return impl->index_builds;
 }
 
 uint64_t StyleEngine::get_shared_index_builds_for_test() {
@@ -2980,16 +3057,17 @@ bool StyleEngine::Impl::inherited_differs(const ComputedStyle &p_old, const Comp
 	return true;
 }
 
-static bool cascade_uses_customs(const CascadeResult &c) {
+static uint16_t cascade_uses_customs(const CascadeResult &c) {
+	uint16_t reads = 0;
 	if (!c.custom.is_empty()) {
-		return true;
+		reads |= CUSTOMS_ANY; // it declares custom properties of its own: what it inherits is not all it has
 	}
 	for (uint16_t p : c.touched) {
 		if (c.winners[p].decl && c.winners[p].decl->has_var) {
-			return true;
+			reads |= c.winners[p].decl->var_names != 0 ? c.winners[p].decl->var_names : uint16_t(CUSTOMS_ANY | 0x7FFF);
 		}
 	}
-	return false;
+	return reads;
 }
 
 StyleEngine::Impl::RegistrationError StyleEngine::Impl::make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out) {
@@ -5426,6 +5504,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		r_result.may_have_text_fx = false;
 		r_result.may_have_blend = false;
 		r_result.may_have_backdrop = false;
+		r_result.may_have_counters = false;
 		// The styles of before stay for the pass, so a transition can start from them (Chrome transitions across any restyle).
 		const bool keep_old = !I.suppress_transitions && r_result.styles.used_count() > 0;
 		r_result.clear_styles(keep_old ? &I.prev_pool : nullptr);
@@ -5484,6 +5563,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		bool fp_known;
 		bool pos_changed = false; // The children are forced because the position of parent_node (or of an ancestor of it) among its siblings may have changed.
 		bool siblings_changed = false; // The child list of parent_node changed and a selector counts from its end: the place of every child may be another (the Dom marks only the siblings that read it from the start).
+		uint16_t customs_bloom = 0; // With customs_only: the custom properties (custom_map_changes()) whose value is not what the children's styles were made with.
 	};
 	LocalVector<Frame> stack;
 	auto frame_fp = [&](uint32_t p_frame) {
@@ -5567,6 +5647,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		const bool parent_pos_changed = top.pos_changed;
 		const bool parent_siblings_changed = top.siblings_changed;
 		const bool parent_customs_only = top.customs_only;
+		const uint16_t parent_customs_bloom = top.customs_bloom;
 		const uint32_t parent_frame = stack.size() - 1;
 		const bool fp_enabled = I.sharing_enabled && I.fp_ok;
 		uint32_t child_fp = 0;
@@ -5591,8 +5672,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		const Display old_display = was_styled ? r_result.styles[slot].display : DISPLAY_INLINE;
 		const bool old_hit_special = was_styled && r_result.styles[slot].hit_special(); // (hit testing prunes by it: moves I.hit_stamp below)
 		bool customs_only = false; // This element's children recompute only because of custom properties.
+		uint16_t customs_bloom = 0; // ... and the custom properties that moved.
 		uint8_t patch_diff = 0; // what the inline values written straight into the style changed
-		if (need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && !r_result.styles.entry(slot).uses_customs && !has_pseudo_styles(child)) {
+		if (need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && (r_result.styles.entry(slot).uses_customs & (CUSTOMS_ANY | parent_customs_bloom)) == 0 && !has_pseudo_styles(child)) {
 			// The element reads no custom property and its cascade is unchanged: its style differs from before only by the
 			// map of custom properties it inherits.
 			const Ref<CustomPropertyMap> inherited = r_result.styles[parent_slot].custom_properties;
@@ -5602,6 +5684,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				r_result.styles.klass(slot) = I.next_style_class++;
 			}
 			customs_only = true;
+			customs_bloom = parent_customs_bloom; // (its map is its parent's, so what moved in it is what moved in the parent's)
 		} else if (need && !parent_force && cn.style_inline_only && was_styled && parent_slot >= 0 && !(dirty_bits & (DIRTY_SUBTREE_STYLE | DIRTY_CHILDREN_CHANGED)) && I.patch_inline(p_dom, child, &r_result.styles[parent_slot], r_result, patch_diff)) {
 			I.restyled_elements++;
 			I.patched_elements++;
@@ -5692,7 +5775,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				shareable = !p_dom.has_attribute(child, lang_attribute); // its language is its own
 			}
 			uint32_t style_class = 0;
-			bool uses_customs = false;
+			uint16_t uses_customs = 0; // the custom properties it reads (cascade_uses_customs())
 			bool reads_vp = false; // computing the style read the size of the viewport (the slot says so)
 			// A style the element can take whole, from a donor of the pool, when nothing below would change it: no animation entry
 			// (transitions, animations, script animations, animated custom properties), none declared, not the body (its overflow goes
@@ -5727,7 +5810,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const StylePool::Entry &de = r_result.styles.entry(p_donor);
 				kw = de.keyword;
 				style_class = de.klass;
-				uses_customs = de.uses_customs != 0;
+				uses_customs = de.uses_customs;
 				reads_vp = de.reads_viewport;
 				if (adoptable(*de.style)) {
 					adopt_slot = p_donor;
@@ -5808,7 +5891,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 							const int32_t donor = r_result.styles.add_donor(ns, share_key);
 							r_result.styles.klass(donor) = style_class;
 							r_result.styles.keyword(donor) = (uint8_t)kw;
-							r_result.styles.uses_customs(donor) = uses_customs ? 1 : 0;
+							r_result.styles.uses_customs(donor) = uses_customs;
 							r_result.styles.reads_viewport(donor) = reads_vp;
 							StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
 							entry.slot = donor;
@@ -5846,6 +5929,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(old_style, ds)));
 						inherits_changed = diff != 0 && (inherit_keyword_differs || old_style.display != ds.display || I.inherited_differs(old_style, ds, &only_custom));
 						customs_only = inherits_changed && only_custom && !inherit_keyword_differs;
+						customs_bloom = customs_only ? custom_map_changes(old_style.custom_properties, ds.custom_properties) : 0;
 						r_result.styles.retain(adopt_slot);
 						r_result.move_to_slot(p_dom, child, adopt_slot);
 						slot = adopt_slot;
@@ -5929,6 +6013,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(r_result.styles[slot], ns)));
 					inherits_changed = diff != 0 && (inherit_keyword_differs || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
 					customs_only = inherits_changed && only_custom && !inherit_keyword_differs;
+					customs_bloom = customs_only ? custom_map_changes(r_result.styles[slot].custom_properties, ns.custom_properties) : 0;
 					r_result.note_style(ns);
 					if (adopt_possible_for_new && (r_result.styles.refs(slot) > 1 || r_result.styles.is_donor(slot))) {
 						// It becomes the donor, which is never written: a slot the element has to itself and that nobody hands out is
@@ -5948,7 +6033,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				}
 				r_result.styles.keyword(slot) = (uint8_t)kw;
 				r_result.styles.klass(slot) = style_class;
-				r_result.styles.uses_customs(slot) = uses_customs ? 1 : 0;
+				r_result.styles.uses_customs(slot) = uses_customs;
 				r_result.styles.reads_viewport(slot) = reads_vp;
 				if (reads_vp) {
 					I.has_viewport_readers = true;
@@ -6116,7 +6201,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			for (const StringName &c : cn2.classes) {
 				I.filter.add(hash_class(I.quirk_name(c)));
 			}
-			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only, have_fp ? child_fp : 0u, have_fp || !fp_enabled, position_forces, I.has_structural_from_end && children_changed });
+			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only, have_fp ? child_fp : 0u, have_fp || !fp_enabled, position_forces, I.has_structural_from_end && children_changed, children_customs_only ? customs_bloom : uint16_t(0) });
 		}
 	}
 	if (any_change) {

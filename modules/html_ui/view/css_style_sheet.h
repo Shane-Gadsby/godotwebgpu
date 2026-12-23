@@ -47,6 +47,7 @@ class CssStyleSheet : public Resource {
 	HtmlUI::Limits limits;
 	Ref<RefCounted> theme_cache; // What a Theme made of this sheet last time (theme/theme_stylesheet.cpp), freed with the sheet.
 
+	bool keep_previous = true; // a parse keeps the rules it replaces, for the views that restyle only what the changed rules reach (task 688)
 	void _parse() const;
 
 protected:
@@ -57,6 +58,7 @@ public:
 	void set_source(const String &p_source);
 	void set_limits(const HtmlUI::Limits &p_limits); // Before set_source(): the caps the sheet is parsed under.
 	String get_source() const { return source; }
+	static uint64_t get_parse_count_for_test(); // every parse of any sheet so far (tests count the ones an edit causes)
 
 	// The parsed sheet. The reference stays valid until the source changes (the engine is told through `changed`).
 	const HtmlUI::CssStyleSheetData &get_data() const;

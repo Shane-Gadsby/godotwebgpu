@@ -1669,9 +1669,9 @@ public:
 		uint32_t refs = 0; // elements that point at it
 		uint32_t klass = 0;
 		uint8_t keyword = 3;
-		uint8_t uses_customs = 0;
 		bool reads_viewport = false; // computing the style read the viewport's size (a vw or vh unit, env()): a resize computes it again (task 687)
 		bool donor = false; // the style sharing table hands it out under share_key: it is not written, and it lives while the table keeps it
+		uint16_t uses_customs = 0; // the custom properties the cascade read: a bit for each of 15 groups of names, and 0x8000 for any (declares one, or an unnamed one)
 		uint64_t share_key = 0;
 		bool parked = false; // released, freed when the frame ends
 	};
@@ -1711,7 +1711,7 @@ public:
 	// Per-slot facts the engine keeps (valid until the next add).
 	uint32_t &klass(int32_t p_slot) { return entries[p_slot].klass; }
 	uint8_t &keyword(int32_t p_slot) { return entries[p_slot].keyword; }
-	uint8_t &uses_customs(int32_t p_slot) { return entries[p_slot].uses_customs; }
+	uint16_t &uses_customs(int32_t p_slot) { return entries[p_slot].uses_customs; }
 	bool &reads_viewport(int32_t p_slot) { return entries[p_slot].reads_viewport; }
 
 	// A new slot holding p_style, with one element on it (the caller points one at it). Returns the slot.
@@ -1780,6 +1780,9 @@ struct StyleResult {
 	bool may_have_text_fx = true;
 	bool may_have_blend = true; // Some style of this result has mix-blend-mode other than normal (Builder::find_isolated_contexts()).
 	bool may_have_backdrop = true; // Some style of this result has a backdrop-filter (Builder::subtree_has_backdrop(): a page without one skips its walks).
+	// Some style of this result has counter-reset, counter-increment or counter-set, or a counter() or counters() in its content: FlowCtx
+	// keeps the counters at every element while it builds the boxes (LayoutTree::counter_states), so that an edit can be laid out in part.
+	bool may_have_counters = true;
 	void note_style(const ComputedStyle &p_style) {
 		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.contain_intrinsic[0].is_auto || p_style.contain_intrinsic[1].is_auto) {
 			may_have_content_visibility = true;
@@ -1798,6 +1801,17 @@ struct StyleResult {
 		}
 		if (!p_style.backdrop_filter.is_empty()) {
 			may_have_backdrop = true;
+		}
+		if (!may_have_counters && (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty() || !p_style.content_items.is_empty())) {
+			for (const ContentItem &item : p_style.content_items) {
+				if (item.kind == ContentItem::COUNTER || item.kind == ContentItem::COUNTERS) {
+					may_have_counters = true;
+					break;
+				}
+			}
+			if (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty()) {
+				may_have_counters = true;
+			}
 		}
 	}
 	// The elements whose slot changed since end_frame(), oldest first: a layout tree re-points the boxes it holds (LayoutTree::sync_styles()).

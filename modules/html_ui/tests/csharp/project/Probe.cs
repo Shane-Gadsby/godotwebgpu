@@ -153,8 +153,7 @@ public partial class Probe : Node
 		tester.GetView().Model = model2;
 		Check(tester.Click("#b") && model2.Gold == 80, "HtmlUITester.Click runs a C# handler", model2.Gold.ToString());
 
-		// The registry holds the component's script until it is let go: unregister before the run ends.
-		HtmlView.UnregisterComponent("ui-bar");
+		// "ui-bar" is left registered on purpose: the process must still exit with code 0 (task 751).
 	}
 
 	class PlainObject { public int X = 1; }
