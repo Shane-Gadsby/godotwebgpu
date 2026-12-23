@@ -134,6 +134,88 @@ struct StyleInvalidation {
 	StringName name;
 };
 
+// What the style sheets read of where an element stands among its siblings, so that a child put in or taken out of a list marks only the
+// siblings a selector can see it from (Dom::set_sibling_reads(); the style engine makes it from its rules). The bits say which change
+// to the list the element's style can depend on. Names are the subject of the compound that reads the position: an element is looked at
+// if its id, a class or its tag is named, or if the read has no name (`unkeyed`).
+struct SiblingReads {
+	enum : uint8_t {
+		NEXT = 1, // the element right after the one that came or went (:first-child, +)
+		PREVIOUS = 2, // the element right before it, when it was the last one (:last-child, :only-child)
+		LATER = 4, // every element after it (:nth-child(), :first-of-type, ~)
+		EMPTY = 8, // the parent, when it gained its first child or lost its last (:empty)
+		ALL = NEXT | PREVIOUS | LATER | EMPTY,
+	};
+	uint8_t unkeyed = ALL; // what an element of any kind is read for (everything, until the style engine says otherwise)
+	HashMap<StringName, uint8_t> tags;
+	HashMap<StringName, uint8_t> classes; // lower case when quirks
+	HashMap<StringName, uint8_t> ids; // lower case when quirks
+	bool quirks = false;
+	uint8_t any = ALL; // the union of every entry above
+	const void *owner = nullptr; // whose it is (Dom::set_sibling_reads())
+	uint64_t serial = 0; // which version of the owner's rules
+};
+
+// A value made on first use and copied deep: for tables a view with no rule that needs them should not pay for (an empty one costs its
+// pointer). A copy of a made one is made too.
+template <class T>
+class LazyBox {
+	T *ptr = nullptr;
+
+public:
+	LazyBox() = default;
+	LazyBox(const LazyBox &p_other) {
+		if (p_other.ptr) {
+			ptr = memnew(T(*p_other.ptr));
+		}
+	}
+	LazyBox(LazyBox &&p_other) noexcept :
+			ptr(p_other.ptr) {
+		p_other.ptr = nullptr;
+	}
+	LazyBox &operator=(const LazyBox &p_other) {
+		if (this != &p_other) {
+			T *copy = p_other.ptr ? memnew(T(*p_other.ptr)) : nullptr;
+			if (ptr) {
+				memdelete(ptr);
+			}
+			ptr = copy;
+		}
+		return *this;
+	}
+	LazyBox &operator=(LazyBox &&p_other) noexcept {
+		if (this != &p_other) {
+			if (ptr) {
+				memdelete(ptr);
+			}
+			ptr = p_other.ptr;
+			p_other.ptr = nullptr;
+		}
+		return *this;
+	}
+	~LazyBox() {
+		if (ptr) {
+			memdelete(ptr);
+		}
+	}
+	T &make() { // the value, made now if there is none
+		if (!ptr) {
+			ptr = memnew(T);
+		}
+		return *ptr;
+	}
+	void reset() {
+		if (ptr) {
+			memdelete(ptr);
+			ptr = nullptr;
+		}
+	}
+	bool is_made() const { return ptr != nullptr; }
+	const T *get() const { return ptr; }
+	T *operator->() const { return ptr; }
+	T &operator*() const { return *ptr; }
+};
+
 // The name an attribute is stored and looked up under: lower-case for HTML elements, except what follows `bind:class.`
 // (`bind:class.isActive` names the class `isActive`, and class names are case-sensitive), and what follows `bind:style.--` (the name of a
 // custom property, `bind:style.--MyColor`).
@@ -373,6 +455,10 @@ private:
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
 	void _mark_siblings_style_dirty(NodeId p_parent, NodeId p_except);
 	void _mark_last_element_style_dirty(NodeId p_prev);
+	void _mark_siblings_for_change(NodeId p_parent, NodeId p_prev, NodeId p_next);
+	uint8_t _sibling_reads_of(const Node &p_node) const;
+	LazyBox<SiblingReads> sibling_reads; // made when the style engine gives it (a Dom with no style engine reads every sibling)
+	const SiblingReads &_reads() const;
 	NodeId _alloc_node(NodeType p_type);
 	void _unlink(NodeId p_child);
 	void _link(NodeId p_parent, NodeId p_child, NodeId p_reference);
@@ -484,6 +570,8 @@ public:
 	const String *get_attribute(NodeId p_node, const StringName &p_name) const; // nullptr when absent.
 	bool has_attribute(NodeId p_node, const StringName &p_name) const;
 	const String *get_attribute(NodeId p_node, const AttrName &p_name) const;
+	const String *get_attribute_lowered(NodeId p_node, const StringName &p_name) const; // the name is lower case already (a selector's): it is not read for capitals
+	static uint64_t get_name_normalisation_count(); // tests: attribute names read for capital letters on this thread since it began
 	bool has_attribute(NodeId p_node, const AttrName &p_name) const { return get_attribute(p_node, p_name) != nullptr; }
 	void set_attribute(NodeId p_node, const StringName &p_name, const String &p_value);
 	void remove_attribute(NodeId p_node, const StringName &p_name);
@@ -613,6 +701,16 @@ public:
 		touched_overflowed = false;
 	}
 	void set_track_tree_changes(bool p_track) { track_tree_changes = p_track; }
+	// What the sheets read of an element's place among its siblings: a child put in or taken out marks only the siblings that can see it.
+	// The style engine sets it from its rules at each update (p_owner and p_serial say whose it is and which version of the rules), and
+	// until then every sibling after the change is marked.
+	void set_sibling_reads(const SiblingReads &p_reads, const void *p_owner, uint64_t p_serial) {
+		SiblingReads &r = sibling_reads.make();
+		r = p_reads;
+		r.owner = p_owner;
+		r.serial = p_serial;
+	}
+	bool has_sibling_reads_from(const void *p_owner, uint64_t p_serial) const { return sibling_reads.is_made() && sibling_reads->owner == p_owner && sibling_reads->serial == p_serial; }
 	void mark_all_dirty(uint8_t p_flags);
 
 	// Serialisation (innerHTML/outerHTML): HTML syntax, escaping per the HTML spec's serialisation algorithm.
