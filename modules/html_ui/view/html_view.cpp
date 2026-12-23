@@ -142,9 +142,13 @@ HtmlView::~HtmlView() {
 	view_transitions.clear(*this);
 	_tooling_exit_tree();
 	_tooling_free();
-	touch_selection.free_overlay();
+	if (rare.is_made()) {
+		rare->touch_selection.free_overlay();
+	}
 	_clear_overflow_overlay();
-	drag_drop.clear(*this);
+	if (rare.is_made()) {
+		rare->drag_drop.clear(*this);
+	}
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
@@ -393,14 +397,14 @@ void HtmlView::_collect_document_sheets() {
 				report_problem(HtmlConsole::LEVEL_ERROR, String(), link_line, link_column, n, link_subject, vformat("the style sheet '%s' could not be loaded, so the page is drawn without it.", path), "Check that it is a plain .css file (a sandboxed page loads nothing else) and that Godot can read it.");
 				continue;
 			}
-			HashMap<String, SheetOverride>::Iterator edited = sheet_overrides.find(path);
+			HashMap<String, SheetOverride>::Iterator edited = rare.is_made() ? rare->sheet_overrides.find(path) : HashMap<String, SheetOverride>::Iterator();
 			if (edited) {
 				if (FileAccess::get_modified_time(path) == edited->value.modified) {
 					if (sheet->get_source() != edited->value.text) {
 						sheet->set_source(edited->value.text); // before it is connected: this is not a change to react to
 					}
 				} else {
-					sheet_overrides.remove(edited); // the file changed on disk since: its text wins
+					rare->sheet_overrides.remove(edited); // the file changed on disk since: its text wins
 				}
 			}
 			_connect_sheet(sheet);
@@ -473,8 +477,8 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	epoch++;
 	image_waits.clear(); // the pictures the old page was waiting for are nothing to this one
 	gate.reset();
-	if (!suppress_navigation_transition) {
-		sheet_overrides.clear(); // another page: the edits were to this one
+	if (!suppress_navigation_transition && rare.is_made()) {
+		rare->sheet_overrides.clear(); // another page: the edits were to this one
 	}
 	update_suspended = false;
 	warned_budget = false;
@@ -503,7 +507,9 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	handles.clear();
 	scroll_positions.clear();
 	document_scroll = Vector2();
-	touch = TouchScroll();
+	if (rare.is_made()) {
+		rare->touch = TouchScroll();
+	}
 	html_source = p_html;
 	has_pending_fragment = false;
 	pending_fragment = String();
@@ -702,10 +708,42 @@ void HtmlView::_fonts_arrived(const Vector<String> &p_families) {
 			}
 		}
 	}
+	// A length in ch or ex is the font's own measure: the ones set in a family that arrived are worked out again (and only those).
+	if (_restyle_font_readers(p_families, false)) {
+		any = true;
+	}
 	if (any) {
 		paint_forced = true;
 		queue_update();
 	}
+}
+
+bool HtmlView::_restyle_font_readers(const Vector<String> &p_families, bool p_all) {
+	if (!style_engine.has_font_metric_readers() || dom.size() == 0 || !dom.is_alive(dom.get_document())) {
+		return false;
+	}
+	bool any = false;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		const ComputedStyle *cs = style_result.get(dom, n);
+		if (!cs || !cs->reads_font_metrics) {
+			continue;
+		}
+		bool set_in_family = p_all;
+		for (int i = 0; i < cs->font_family.size() && !set_in_family; i++) {
+			set_in_family = p_families.has(cs->font_family[i].strip_edges().to_lower());
+		}
+		if (set_in_family) {
+			dom.mark_dirty(n, DIRTY_STYLE);
+			any = true;
+		}
+	}
+	if (any) {
+		style_engine.note_fonts_changed();
+	}
+	return any;
 }
 
 void HtmlView::update_now() {
@@ -918,7 +956,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		forms.sync_parts(*this, style_full); // forms
 		video_controls.sync_parts(*this); // <video controls>
 		const bool style_full_before = style_full;
-		const bool changed = style_engine.update(dom, style_result, style_full);
+		bool changed = style_engine.update(dom, style_result, style_full);
 		if (changed || style_full_before || style_engine.get_restyled_element_count() != restyled_before) {
 			cull_cache.invalidate(); // at once: an update that gives up before painting must not leave the next one a stale answer
 		}
@@ -946,6 +984,14 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 					// The block periods this ended hid nothing of this view: it has not been laid out yet, so there is no text to draw again.
 					font_release_seen = FontResolver::get_release_serial();
 				}
+			}
+			// The styles above were worked out before these faces were registered, so a length of the font's own measure (ch, ex) in one of
+			// them is the fallback's: the elements that read one are styled again now (the rest keep what they have), unless the face is
+			// still on its way, in which case its arrival does it (_fonts_arrived()). Task 736.
+			if (!font_display.is_loading() && _restyle_font_readers(Vector<String>(), true)) {
+				changed = style_engine.update(dom, style_result, false) || changed;
+				cull_cache.invalidate();
+				animating = animating || changed;
 			}
 		}
 	}
@@ -1122,14 +1168,18 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out, style_engine.get_computed_stamp(), paint_forced); // forms
-		ctx.text_fx = text_fx.sync(*this, laid_out, paint_forced || flags != 0); // the typewriter and text effects (view/html_view_text_fx.cpp)
+		if (rare.is_made() || style_result.may_have_text_fx) { // (a page with no effect and no typewriter has none to find, and the view never made the state)
+			ctx.text_fx = rare.make().text_fx.sync(*this, laid_out, paint_forced || flags != 0); // the typewriter and text effects (view/html_view_text_fx.cpp)
+		}
 		if (find.active) {
 			if (laid_out) {
 				_find_rebuild(true); // the page changed under the matches: look again
 			}
 			ctx.find = &find.highlights;
 		}
-		ctx.selection = touch_selection.get_highlights(*this); // the text selected by touch
+		if (rare.is_made()) {
+			ctx.selection = rare->touch_selection.get_highlights(*this); // the text selected by touch
+		}
 		ctx.cull_cache = &cull_cache;
 		if (repaint_all || paint_forced) {
 			paint_cache.invalidate(); // fonts, sheets, a viewport or something else the keys cannot see: nothing of the last list is taken
@@ -1257,21 +1307,23 @@ void HtmlView::set_touch_text_selection(bool p_enabled) {
 		return;
 	}
 	touch_text_selection = p_enabled;
-	if (!p_enabled) {
-		touch_selection.clear(*this);
+	if (!p_enabled && rare.is_made()) {
+		rare->touch_selection.clear(*this);
 	}
 }
 
 String HtmlView::get_selected_text() {
-	return touch_selection.get_text(*this);
+	return rare.is_made() ? rare->touch_selection.get_text(*this) : String();
 }
 
 void HtmlView::clear_selection() {
-	touch_selection.clear(*this);
+	if (rare.is_made()) {
+		rare->touch_selection.clear(*this);
+	}
 }
 
 void HtmlView::select_all_text() {
-	touch_selection.select_all(*this);
+	rare.make().touch_selection.select_all(*this);
 }
 
 void HtmlView::set_title_tooltips(bool p_enabled) {
@@ -1289,7 +1341,8 @@ void HtmlView::_frame(double p_delta) {
 	tooltips.tick(*this, p_delta);
 	_tick_fonts(p_delta);
 	_images_poll(false);
-	if (touch.inertia && !touch.active) {
+	if (rare.is_made() && rare->touch.inertia && !rare->touch.active) {
+		TouchScroll &touch = rare->touch;
 		// Inertial scrolling: the release velocity decays exponentially.
 		const Vector2 step = touch.velocity * (float)p_delta;
 		const bool moved = _scroll_box_by(touch.box, -step);
@@ -1322,13 +1375,18 @@ void HtmlView::_frame(double p_delta) {
 	forms.tick(*this, p_delta); // forms: caret blink
 	video_controls.tick(*this, p_delta); // <video controls>: time, timeline, auto-hide
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
-	touch_selection.tick(*this, p_delta); // the handles, the bar, scrolling while a handle is dragged near an edge
-	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
+	if (rare.is_made()) {
+		rare->touch_selection.tick(*this, p_delta); // the handles, the bar, scrolling while a handle is dragged near an edge
+		rare->drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
+	}
+	_nav_repeat_tick(p_delta); // a pad's D-pad or stick held down: the step repeats
 	if (HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale()) {
 		queue_update(); // another view saw the player switch device, or an action a prompt shows was remapped
 	}
 	_hold_tick(p_delta);
-	text_fx.tick(*this, p_delta); // the typewriter and -godot-text-effect (what it changes is painted by the update below)
+	if (rare.is_made()) {
+		rare->text_fx.tick(*this, p_delta); // the typewriter and -godot-text-effect (what it changes is painted by the update below)
+	}
 	_tick_scroll_comfort(p_delta);
 	scroller.tick(*this, p_delta);
 	_tick_virtual_cursor(p_delta);
@@ -1338,7 +1396,9 @@ void HtmlView::_frame(double p_delta) {
 		bindings.tick(*this); // binding: poll mode compares every binding
 		_update(false);
 	}
-	text_fx.flush_events(*this);
+	if (rare.is_made()) {
+		rare->text_fx.flush_events(*this);
+	}
 	view_transitions.tick(*this);
 	_tooling_tick(p_delta);
 	_a11y_frame();
@@ -1869,7 +1929,9 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
-			touch_selection.exit_tree(*this);
+			if (rare.is_made()) {
+				rare->touch_selection.exit_tree(*this);
+			}
 			_tooling_exit_tree();
 			if (ThemeDB *db = ThemeDB::get_singleton()) {
 				if (db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
@@ -1948,6 +2010,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_FOCUS_EXIT: {
+			_nav_reset();
 			if (_alive(focused)) {
 				remembered_focus = focused;
 				_set_focus(INVALID_NODE, false);
@@ -1981,10 +2044,14 @@ void HtmlView::_notification(int p_what) {
 			}
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
 			video_controls.pointer_over(*this, INVALID_NODE);
-			drag_drop.mouse_exit(*this);
+			if (rare.is_made()) {
+				rare->drag_drop.mouse_exit(*this);
+			}
 		} break;
 		case NOTIFICATION_DRAG_END: {
-			drag_drop.notification(*this, p_what);
+			if (rare.is_made()) {
+				rare->drag_drop.notification(*this, p_what);
+			}
 		} break;
 		case NOTIFICATION_WM_GO_BACK_REQUEST: {
 			if (!external_action_routing && (has_focus() || _alive(focused))) {
@@ -2053,8 +2120,8 @@ static Control::CursorShape cursor_for_keyword(int p_index, bool p_over_link) {
 }
 
 Control::CursorShape HtmlView::get_cursor_shape(const Point2 &p_pos) const {
-	if (drag_drop.is_active() && !drag_drop.is_foreign() && drag_drop.get_kind() != HtmlUI::DragDrop::KIND_KEYBOARD) {
-		return drag_drop.cursor();
+	if (rare.is_made() && rare->drag_drop.is_active() && !rare->drag_drop.is_foreign() && rare->drag_drop.get_kind() != HtmlUI::DragDrop::KIND_KEYBOARD) {
+		return rare->drag_drop.cursor();
 	}
 	const NodeId node = _node_at(p_pos);
 	if (node == INVALID_NODE) {
@@ -2220,30 +2287,32 @@ Ref<HtmlElement> HtmlView::get_focused_element() {
 }
 
 void HtmlView::cancel_drag() {
-	drag_drop.cancel(*this);
+	if (rare.is_made()) {
+		rare->drag_drop.cancel(*this);
+	}
 }
 
 bool HtmlView::pick_up(const Ref<HtmlElement> &p_element) {
 	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), false, HTML_ELEMENT_NOT_VALID("pick_up"));
-	return drag_drop.pick_up(*this, p_element->get_node());
+	return rare.make().drag_drop.pick_up(*this, p_element->get_node());
 }
 
 bool HtmlView::put_down() {
-	return drag_drop.put_down(*this);
+	return rare.is_made() && rare->drag_drop.put_down(*this);
 }
 
 // A drag from a Control (or one of this page's, handed to Godot's drag and drop when it left the view) is over the page.
 bool HtmlView::can_drop_data(const Point2 &p_point, const Variant &p_data) const {
 	HtmlView *self = const_cast<HtmlView *>(this);
-	if (self->drag_drop.can_drop(*self, p_point, p_data)) {
+	if (self->rare.make().drag_drop.can_drop(*self, p_point, p_data)) {
 		return true;
 	}
 	return Control::can_drop_data(p_point, p_data);
 }
 
 void HtmlView::drop_data(const Point2 &p_point, const Variant &p_data) {
-	if (drag_drop.is_active() && drag_drop.is_accepting()) {
-		drag_drop.drop(*this, p_point, p_data);
+	if (rare.is_made() && rare->drag_drop.is_active() && rare->drag_drop.is_accepting()) {
+		rare->drag_drop.drop(*this, p_point, p_data);
 		return;
 	}
 	Control::drop_data(p_point, p_data);
@@ -2959,17 +3028,19 @@ void HtmlView::_set_text(const String &p_text, bool p_emit_signal) {
 }
 
 void HtmlView::_ime_test_set(const String &p_text, int p_clause_start, int p_clause_length) {
-	ime_test_override = true;
-	ime_test_text = p_text;
-	ime_test_selection = Vector2i(p_clause_start, p_clause_length);
+	Rare &r = rare.make();
+	r.ime_test_override = true;
+	r.ime_test_text = p_text;
+	r.ime_test_selection = Vector2i(p_clause_start, p_clause_length);
 	notification(MainLoop::NOTIFICATION_OS_IME_UPDATE);
 	update_now();
 }
 
 void HtmlView::_ime_test_end() {
-	ime_test_override = true; // the display server's answer stays played: nothing is being composed
-	ime_test_text = String();
-	ime_test_selection = Vector2i();
+	Rare &r = rare.make();
+	r.ime_test_override = true; // the display server's answer stays played: nothing is being composed
+	r.ime_test_text = String();
+	r.ime_test_selection = Vector2i();
 	notification(MainLoop::NOTIFICATION_OS_IME_UPDATE);
 	update_now();
 }

@@ -40,7 +40,7 @@
 // bilinear read at its border sees its own colour, as a texture of its own would clamp), into a shared page, and the cache holds an
 // AtlasTexture of its region. The pages are uploaded once per tick() of the decoder, not once per picture. Only what asks for it
 // (an <img>) gets the AtlasTexture; shader pictures, masks and border images are handed a texture of their own, made from the page.
-// Off unless the project setting html_ui/images/atlas is on (GODOT_HTML_UI_ATLAS=0 or 1 overrides it, for A/B runs).
+// Off unless the project setting html_ui/images/atlas is on (GODOT_HTML_UI_ATLAS=0 or 1 overrides it, for A/B runs, in the editor and debug templates only).
 namespace HtmlUI {
 namespace ImageAtlas {
 

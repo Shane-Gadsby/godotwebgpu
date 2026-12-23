@@ -175,7 +175,7 @@ public:
 
 private:
 	HtmlUIEditor *editor = nullptr;
-	CheckButton *toggle = nullptr;
+	Button *toggle = nullptr; // An icon tool of the bar (toggle mode), with its key in the tooltip.
 	HtmlUIDesignOverlay *overlay = nullptr;
 	HtmlUIDesignPane *pane = nullptr;
 	bool active = false;

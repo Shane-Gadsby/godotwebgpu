@@ -529,7 +529,7 @@ bool ScrollController::_busy(HtmlView &p_view, NodeId p_node, BoxId p_box) const
 	if (animating(p_node)) {
 		return true;
 	}
-	if (p_view.touch.box == p_box && (p_view.touch.active || p_view.touch.inertia)) {
+	if (p_view.rare.is_made() && p_view.rare->touch.box == p_box && (p_view.rare->touch.active || p_view.rare->touch.inertia)) {
 		return true;
 	}
 	return (drag.active || drag.repeating) && drag.box == p_box;

@@ -1242,40 +1242,56 @@ void HtmlElement::_bind_text_fx_methods() {
 
 bool HtmlElement::typewriter_restart() {
 	HtmlView *v = _view();
-	return v && v->text_fx.restart(*v, node);
+	if (!v) {
+		return false;
+	}
+	v->update_now(); // makes the state when the page has a typewriter or an effect
+	return v->rare.is_made() && v->rare->text_fx.restart(*v, node);
 }
 
 bool HtmlElement::typewriter_skip() {
 	HtmlView *v = _view();
-	return v && v->text_fx.skip(*v, node);
+	if (!v) {
+		return false;
+	}
+	v->update_now(); // makes the state when the page has a typewriter or an effect
+	return v->rare.is_made() && v->rare->text_fx.skip(*v, node);
 }
 
 bool HtmlElement::typewriter_continue() {
 	HtmlView *v = _view();
-	return v && v->text_fx.continue_reveal(*v, node);
+	if (!v) {
+		return false;
+	}
+	v->update_now(); // makes the state when the page has a typewriter or an effect
+	return v->rare.is_made() && v->rare->text_fx.continue_reveal(*v, node);
 }
 
 bool HtmlElement::typewriter_advance() {
 	HtmlView *v = _view();
-	return v && v->text_fx.advance(*v, node);
+	if (!v) {
+		return false;
+	}
+	v->update_now(); // makes the state when the page has a typewriter or an effect
+	return v->rare.is_made() && v->rare->text_fx.advance(*v, node);
 }
 
 bool HtmlElement::is_typewriter_running() const {
 	HtmlView *v = _view();
-	return v && v->text_fx.is_running(*v, node);
+	return v && v->rare.is_made() && v->rare->text_fx.is_running(*v, node);
 }
 
 bool HtmlElement::is_typewriter_waiting() const {
 	HtmlView *v = _view();
-	return v && v->text_fx.is_waiting(*v, node);
+	return v && v->rare.is_made() && v->rare->text_fx.is_waiting(*v, node);
 }
 
 int HtmlElement::get_typewriter_revealed() const {
 	HtmlView *v = _view();
-	return v ? v->text_fx.get_revealed(*v, node) : 0;
+	return v && v->rare.is_made() ? v->rare->text_fx.get_revealed(*v, node) : 0;
 }
 
 int HtmlElement::get_typewriter_count() const {
 	HtmlView *v = _view();
-	return v ? v->text_fx.get_count(*v, node) : 0;
+	return v && v->rare.is_made() ? v->rare->text_fx.get_count(*v, node) : 0;
 }

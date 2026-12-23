@@ -284,15 +284,16 @@ void HtmlView3D::_drag_leave_targets(DragRoute &p_route) {
 
 void HtmlView3D::_drag_update(int p_id, const Vector3 &p_origin, const Vector3 &p_direction) {
 	Pointer *p = pointers.getptr(p_id);
-	DragDrop &dd = view->get_drag_drop();
+	DragDrop *drag = view->peek_drag_drop(); // (every ray motion comes here: a view that never had a drag has no state to make)
 	DragRoute *route = drag_routes.getptr(p_id);
-	const bool carrying = p && p->inside && (p->buttons & LEFT_BUTTON_BIT) && dd.is_pointer_drag();
+	const bool carrying = drag && p && p->inside && (p->buttons & LEFT_BUTTON_BIT) && drag->is_pointer_drag();
 	if (!carrying) {
 		if (route) {
 			_drag_abort(p_id);
 		}
 		return;
 	}
+	DragDrop &dd = *drag;
 	if (p->on_surface) {
 		// Over its own page again: the page's own targets decide, and the Viewport's drag of this page carries on as before.
 		if (route) {

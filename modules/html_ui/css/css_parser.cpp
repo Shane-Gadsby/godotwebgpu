@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../dom/html_limits.h"
+#include "css_stats.h"
 #include "css_types.h"
 #include "selector_parser.h"
 
@@ -44,6 +45,8 @@
 // "\r\n" as one newline and NUL themselves.
 
 namespace HtmlUI {
+
+CssWorkCounters g_css_work;
 
 namespace {
 
@@ -294,6 +297,7 @@ class Tokenizer {
 			}
 		}
 		const int length = pos - start;
+		css_work_add(g_css_work.number_parses);
 		if (!exponent_seen && length < 40) {
 			// The ordinary number: parsed from a copy on the stack, the text String::to_float() would have been given.
 			char32_t text[40];
@@ -612,8 +616,11 @@ public:
 			s(p_source.get_data()), n(p_source.length()), tokens(r_tokens), errors(p_errors) {}
 
 	void run() {
+		const int before = tokens.size();
 		while (consume_token()) {
 		}
+		css_work_add(g_css_work.tokenize_runs);
+		css_work_add(g_css_work.tokens_made, (uint64_t)(tokens.size() - before));
 	}
 };
 

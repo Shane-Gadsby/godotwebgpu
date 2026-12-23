@@ -259,6 +259,11 @@ webgpu_tests/text_atlas_staging/run.sh
 # Threaded loads with sub-threads load each sub-resource once (headless, ~20 s, TASKS.md 4.125):
 webgpu_tests/resource_subthreads/run.sh
 
+# SceneTree.transition_to_scene() always finishes (tasks 600, 604, 608): 30 starts each of a change that loads a prefab on the main
+# thread (blocking, and load_threaded_request) while the new scene's script preloads it, 8 processes at a time, headless, ~10 s.
+# The editor of 22 December (e9c203c08) hangs in every one, the fix (cec7761980c, ResourceLoader waits give up the unlockable locks) in none:
+webgpu_tests/scene_transition_threads/run.sh [godot binary]
+
 # VRAM-compressed textures (2D, normal, HDR, array, cubemap, 3D) still load from a Web preset that exports no VRAM format
 # (TextureFormatExportPlugin): exports run on lavapipe under Xvfb, no GPU, ~30 s (TASKS.md 4.132):
 webgpu_tests/texture_compression_fallback/run.sh
@@ -291,6 +296,13 @@ webgpu_tests/audio_rays/run.sh
 # Vulkan/Compatibility, stock WebGL 4.7.2, WebGPU Mobile/Forward+ and Firefox (~63 min, needs an idle real GPU), then
 # regenerate the table between README.md's perf-table markers (never hand-edit it):
 cd webgpu_tests/benchmark && ./run_ramp.sh && python3 readme_perf_table.py results_ramp/<date> --write
+
+# Release preflight, once before a pull request to main (task 666; building.md "Release preflight"): in pool worktrees through bq on
+# CHI, the CI builds this machine can make and their tests: a release template with the whole unit suite, the double precision editor,
+# the template without 3D, the minimal template, the GCC sanitizer editor's link, and the Mono editor's --doctool check plus a clang
+# -Wconditional-uninitialized pass over the files changed since origin/main (MSVC's C4701). One summary line and one log per build;
+# about 40 minutes warm, over an hour cold (WT_PREFIX=pf- WT_COUNT=6 for a pool of its own when the standing slots are taken):
+webgpu_tests/release_preflight.sh --task <board id>
 
 # Full local CI (rebuilds engine + runs everything, mirrors CI):
 ./webgpu_tests/local_ci.sh                 # rebuild + re-export + full suite

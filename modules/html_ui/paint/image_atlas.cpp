@@ -82,8 +82,11 @@ State &state() {
 bool enabled() {
 	static int env = -2; // (an int, not a Ref: nothing here is kept in a static)
 	if (env == -2) {
+		env = -1;
+#ifdef DEBUG_ENABLED // An A/B switch for tests: a release template never reads the environment (task 743).
 		const String v = OS::get_singleton()->get_environment("GODOT_HTML_UI_ATLAS");
 		env = v.is_empty() ? -1 : (v == "0" ? 0 : 1);
+#endif
 	}
 	if (env >= 0) {
 		return env == 1;

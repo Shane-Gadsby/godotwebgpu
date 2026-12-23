@@ -5807,6 +5807,11 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	}
 #define LAYOUT(f) \
 	if (!eq(a.f, b.f)) { \
+		d |= STYLE_DIFF_LAYOUT | STYLE_DIFF_LAYOUT_SHAPE; \
+	}
+// A layout change that moves a size and nothing the boxes are made from (task 696): the list is css_property_is_geometry()'s.
+#define GEOMETRY(f) \
+	if (!eq(a.f, b.f)) { \
 		d |= STYLE_DIFF_LAYOUT; \
 	}
 #define PAINT(f) \
@@ -5827,19 +5832,19 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	LAYOUT(box_sizing)
 	for (int i = 0; i < 4; i++) {
 		LAYOUT(inset[i])
-		LAYOUT(margin[i])
-		LAYOUT(padding[i])
-		LAYOUT(border_width[i])
+		GEOMETRY(margin[i])
+		GEOMETRY(padding[i])
+		GEOMETRY(border_width[i])
 		PAINT(border_style[i])
 		PAINT(border_color[i])
 		PAINT(border_radius[i])
 	}
-	LAYOUT(width)
-	LAYOUT(height)
-	LAYOUT(min_width)
-	LAYOUT(min_height)
-	LAYOUT(max_width)
-	LAYOUT(max_height)
+	GEOMETRY(width)
+	GEOMETRY(height)
+	GEOMETRY(min_width)
+	GEOMETRY(min_height)
+	GEOMETRY(max_width)
+	GEOMETRY(max_height)
 	LAYOUT(aspect_ratio)
 	LAYOUT(aspect_ratio_auto)
 	PAINT(outline_width)
@@ -6010,9 +6015,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	LAYOUT(box_orient)
 	LAYOUT(flex_direction)
 	LAYOUT(flex_wrap)
-	LAYOUT(flex_grow)
-	LAYOUT(flex_shrink)
-	LAYOUT(flex_basis)
+	GEOMETRY(flex_grow)
+	GEOMETRY(flex_shrink)
+	GEOMETRY(flex_basis)
 	LAYOUT(order)
 	LAYOUT(justify_content)
 	LAYOUT(align_content)
@@ -6020,8 +6025,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	LAYOUT(align_self)
 	LAYOUT(justify_items)
 	LAYOUT(justify_self)
-	LAYOUT(row_gap)
-	LAYOUT(column_gap)
+	GEOMETRY(row_gap)
+	GEOMETRY(column_gap)
 	LAYOUT(column_count)
 	LAYOUT(column_width)
 	LAYOUT(column_fill)
@@ -6114,6 +6119,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	OTHER(timeline_scope)
 	OTHER(custom_properties)
 #undef LAYOUT
+#undef GEOMETRY
 #undef MOVED
 #undef PAINT
 #undef OTHER
@@ -6242,6 +6248,37 @@ bool css_property_may_make_containing_block(CssProp p) {
 	return p == CSS_PROP_TRANSFORM || p == CSS_PROP_TRANSLATE || p == CSS_PROP_ROTATE || p == CSS_PROP_SCALE || p == CSS_PROP_FILTER || p == CSS_PROP_BACKDROP_FILTER;
 }
 
+bool css_property_is_geometry(CssProp p) {
+	switch (p) {
+		case CSS_PROP_WIDTH:
+		case CSS_PROP_HEIGHT:
+		case CSS_PROP_MIN_WIDTH:
+		case CSS_PROP_MIN_HEIGHT:
+		case CSS_PROP_MAX_WIDTH:
+		case CSS_PROP_MAX_HEIGHT:
+		case CSS_PROP_MARGIN_TOP:
+		case CSS_PROP_MARGIN_RIGHT:
+		case CSS_PROP_MARGIN_BOTTOM:
+		case CSS_PROP_MARGIN_LEFT:
+		case CSS_PROP_PADDING_TOP:
+		case CSS_PROP_PADDING_RIGHT:
+		case CSS_PROP_PADDING_BOTTOM:
+		case CSS_PROP_PADDING_LEFT:
+		case CSS_PROP_BORDER_TOP_WIDTH:
+		case CSS_PROP_BORDER_RIGHT_WIDTH:
+		case CSS_PROP_BORDER_BOTTOM_WIDTH:
+		case CSS_PROP_BORDER_LEFT_WIDTH:
+		case CSS_PROP_ROW_GAP:
+		case CSS_PROP_COLUMN_GAP:
+		case CSS_PROP_FLEX_GROW:
+		case CSS_PROP_FLEX_SHRINK:
+		case CSS_PROP_FLEX_BASIS:
+			return true;
+		default:
+			return false;
+	}
+}
+
 uint8_t css_diff_animated_property(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
 	const InPlaceEntry &e = in_place_table()[p];
 	bool same = true;
@@ -6289,7 +6326,7 @@ uint8_t css_diff_animated_property(CssProp p, const ComputedStyle &a, const Comp
 			same = eq(a.text_shadow, b.text_shadow);
 			break;
 		default:
-			ERR_FAIL_V_MSG(STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT, "css_diff_animated_property() on a longhand that does not animate in place.");
+			ERR_FAIL_V_MSG(STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT, "css_diff_animated_property() on a longhand that does not animate in place.");
 	}
 	return same ? 0 : e.diff;
 }
@@ -6385,7 +6422,7 @@ bool css_patch_property(CssProp p_prop, const CssToken *p_tokens, int p_count, S
 			*length = old;
 			return false;
 		}
-		r_diff |= eq(old, *length) ? 0 : STYLE_DIFF_LAYOUT;
+		r_diff |= eq(old, *length) ? (uint8_t)0 : (css_property_is_geometry(p_prop) ? (uint8_t)STYLE_DIFF_LAYOUT : STYLE_DIFF_LAYOUT_BOXES);
 		return true;
 	}
 	if (float *number = css_float_field(p_prop, s)) {
@@ -6394,7 +6431,7 @@ bool css_patch_property(CssProp p_prop, const CssToken *p_tokens, int p_count, S
 			*number = old;
 			return false;
 		}
-		r_diff |= eq(old, *number) ? 0 : (p_prop == CSS_PROP_OPACITY ? STYLE_DIFF_PAINT : STYLE_DIFF_LAYOUT);
+		r_diff |= eq(old, *number) ? (uint8_t)0 : (p_prop == CSS_PROP_OPACITY ? (uint8_t)STYLE_DIFF_PAINT : (css_property_is_geometry(p_prop) ? (uint8_t)STYLE_DIFF_LAYOUT : STYLE_DIFF_LAYOUT_BOXES));
 		return true;
 	}
 	return false;

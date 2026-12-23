@@ -38,6 +38,14 @@
 
 namespace HtmlUI {
 
+static bool animation_legacy = false;
+void html_ui_set_animation_legacy_for_test(bool p_legacy) {
+	animation_legacy = p_legacy;
+}
+bool html_ui_animation_legacy_for_test() {
+	return animation_legacy;
+}
+
 // ---- Interpolation ----
 
 namespace {
@@ -637,7 +645,10 @@ namespace {
 
 // Whether a longhand has the same value in both styles: a typed comparison where the field is easy to reach (colours,
 // lengths, numbers), the serialised values otherwise.
-bool property_values_equal(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
+bool property_values_equal(CssProp p, const ComputedStyle &a, const ComputedStyle &b, StyleEngine::AnimationTickStats *p_stats = nullptr) {
+	if (p_stats) {
+		p_stats->change_longhand_compares++;
+	}
 	ComputedStyle &ma = const_cast<ComputedStyle &>(a);
 	ComputedStyle &mb = const_cast<ComputedStyle &>(b);
 	if (const Color *ca = css_color_field(p, ma)) {
@@ -648,6 +659,15 @@ bool property_values_equal(CssProp p, const ComputedStyle &a, const ComputedStyl
 	}
 	if (const float *fa = css_float_field(p, ma)) {
 		return *fa == *css_float_field(p, mb);
+	}
+	// The lists and the property-like fields that animate in place (transform, filter, shadows, radii) have a typed comparison: equal
+	// there means the same text, so it settles the common answer, "unchanged". A difference still goes to the text, which is what said
+	// "equal" for two values that print the same.
+	if (!animation_legacy && css_property_animates_in_place(p) && css_diff_animated_property(p, a, b) == 0) {
+		return true;
+	}
+	if (p_stats) {
+		p_stats->change_text_compares++;
 	}
 	return css_styles_equal_property(p, a, b);
 }
@@ -747,48 +767,63 @@ bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const 
 // effect's own easing) into r_out. p_script is a Web Animations effect: a keyframe carries its composite operation (p_composite is the
 // effect's), an implicit end keyframe is the value underneath (r_out as the earlier effects left it), and a progress outside 0..1
 // extrapolates the first or last interval.
-void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite) {
+void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite, bool p_in_place) {
 	const AnimationDef &def = p_ra.def;
 	const double progress = p_progress;
+	if (animation_legacy) {
+		p_ra.forget_tracks(); // (built again for every tick, as it was)
+	}
+	if (!p_ra.tracks_valid) {
+		// Per animated longhand, the keyframes that declare it (they are sorted by offset) and, when the first starts after 0 or the last
+		// ends before 1, an implicit end that stands for the underlying value. Built again only when the keyframes are.
+		anim_stats.segment_builds += p_ra.props.size();
+		p_ra.tracks.clear();
+		for (uint16_t prop : p_ra.props) {
+			RunningAnimation::PropertyTrack track;
+			track.prop = prop;
+			for (int ki = 0; ki < p_ra.keyframes.size(); ki++) {
+				const KeyframeStyle &k = p_ra.keyframes[ki];
+				bool has = false;
+				for (uint16_t kp : k.props) {
+					if (kp == prop) {
+						has = true;
+						break;
+					}
+				}
+				if (has) {
+					track.segments.push_back({ k.offset, ki });
+				}
+			}
+			if (track.segments.is_empty()) {
+				continue;
+			}
+			if (track.segments[0].offset > 0.0) {
+				track.segments.insert(0, { 0.0, -1 });
+			}
+			if (track.segments[track.segments.size() - 1].offset < 1.0) {
+				track.segments.push_back({ 1.0, -1 });
+			}
+			p_ra.tracks.push_back(track);
+		}
+		p_ra.tracks_valid = true;
+	}
 	ComputedStyle *under = nullptr;
 	ComputedStyle *tmp_from = nullptr;
 	ComputedStyle *tmp_to = nullptr;
-	for (uint16_t prop : p_ra.props) {
-		// Keyframes that declare this property, with implicit ends from the base style.
-		struct Seg {
-			double offset;
-			const ComputedStyle *style;
-			const EasingFunction *easing;
-			int composite;
-		};
-		LocalVector<Seg> segs;
-		for (const KeyframeStyle &k : p_ra.keyframes) {
-			bool has = false;
-			for (uint16_t kp : k.props) {
-				if (kp == prop) {
-					has = true;
-					break;
-				}
-			}
-			if (has) {
-				segs.push_back({ k.offset, &k.style, k.has_easing ? &k.easing : &def.easing, k.composite >= 0 ? k.composite : p_composite });
-			}
-		}
-		if (segs.is_empty()) {
-			continue;
-		}
+	for (const RunningAnimation::PropertyTrack &track : p_ra.tracks) {
+		const uint16_t prop = track.prop;
+		const LocalVector<RunningAnimation::TrackSegment> &segs = track.segments;
 		const ComputedStyle *implicit = &p_ea.base;
 		if (p_script) {
-			if (!under) {
+			if (p_in_place) {
+				// Only this longhand is read from the underlying value, so a style that holds it is enough: no copy of the whole style.
+				StyleScratch &sc = style_scratch();
+				css_copy_property((CssProp)prop, r_out, sc.script_under);
+				under = &sc.script_under;
+			} else if (!under) {
 				under = memnew(ComputedStyle(r_out));
 			}
 			implicit = under;
-		}
-		if (segs[0].offset > 0.0) {
-			segs.insert(0, { 0.0, implicit, &def.easing, 0 });
-		}
-		if (segs[segs.size() - 1].offset < 1.0) {
-			segs.push_back({ 1.0, implicit, &def.easing, 0 });
 		}
 		int seg = 0;
 		for (uint32_t i = 0; i + 1 < segs.size(); i++) {
@@ -796,33 +831,54 @@ void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAni
 				seg = i;
 			}
 		}
-		double span = segs[seg + 1].offset - segs[seg].offset;
-		double seg_t = span > 0.0 ? (progress - segs[seg].offset) / span : 1.0;
+		const RunningAnimation::TrackSegment &s0 = segs[seg];
+		const RunningAnimation::TrackSegment &s1 = segs[seg + 1];
+		const KeyframeStyle *k0 = s0.keyframe >= 0 ? &p_ra.keyframes[s0.keyframe] : nullptr;
+		const KeyframeStyle *k1 = s1.keyframe >= 0 ? &p_ra.keyframes[s1.keyframe] : nullptr;
+		const EasingFunction *easing = k0 && k0->has_easing ? &k0->easing : &def.easing;
+		const int composite0 = k0 ? (k0->composite >= 0 ? k0->composite : p_composite) : 0;
+		const int composite1 = k1 ? (k1->composite >= 0 ? k1->composite : p_composite) : 0;
+		double span = s1.offset - s0.offset;
+		double seg_t = span > 0.0 ? (progress - s0.offset) / span : 1.0;
 		if (!p_script || (seg_t >= 0.0 && seg_t <= 1.0)) {
 			seg_t = CLAMP(seg_t, 0.0, 1.0);
 		}
-		double eased = css_easing_eval(*segs[seg].easing, (float)seg_t);
-		const ComputedStyle *from = segs[seg].style;
-		const ComputedStyle *to = segs[seg + 1].style;
-		if (p_script && segs[seg].composite > 0 && from != under) {
-			if (!tmp_from) {
-				tmp_from = memnew(ComputedStyle(*under));
+		double eased = css_easing_eval(*easing, (float)seg_t);
+		const ComputedStyle *from = k0 ? &k0->style : implicit;
+		const ComputedStyle *to = k1 ? &k1->style : implicit;
+		if (p_script && composite0 > 0 && from != under) {
+			if (p_in_place) {
+				StyleScratch &sc = style_scratch();
+				css_copy_property((CssProp)prop, *under, sc.script_from);
+				css_composite_property((CssProp)prop, *under, *from, composite0 == 2, sc.script_from);
+				from = &sc.script_from;
+			} else {
+				if (!tmp_from) {
+					tmp_from = memnew(ComputedStyle(*under));
+				}
+				*tmp_from = *under;
+				css_composite_property((CssProp)prop, *under, *from, composite0 == 2, *tmp_from);
+				from = tmp_from;
 			}
-			*tmp_from = *under;
-			css_composite_property((CssProp)prop, *under, *from, segs[seg].composite == 2, *tmp_from);
-			from = tmp_from;
 		}
-		if (p_script && segs[seg + 1].composite > 0 && to != under) {
-			if (!tmp_to) {
-				tmp_to = memnew(ComputedStyle(*under));
+		if (p_script && composite1 > 0 && to != under) {
+			if (p_in_place) {
+				StyleScratch &sc = style_scratch();
+				css_copy_property((CssProp)prop, *under, sc.script_to);
+				css_composite_property((CssProp)prop, *under, *to, composite1 == 2, sc.script_to);
+				to = &sc.script_to;
+			} else {
+				if (!tmp_to) {
+					tmp_to = memnew(ComputedStyle(*under));
+				}
+				*tmp_to = *under;
+				css_composite_property((CssProp)prop, *under, *to, composite1 == 2, *tmp_to);
+				to = tmp_to;
 			}
-			*tmp_to = *under;
-			css_composite_property((CssProp)prop, *under, *to, segs[seg + 1].composite == 2, *tmp_to);
-			to = tmp_to;
 		}
 		css_interpolate_property((CssProp)prop, *from, *to, eased, r_out);
 	}
-	if (under) {
+	if (under && !p_in_place) {
 		memdelete(under);
 	}
 	if (tmp_from) {
@@ -871,7 +927,7 @@ void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAni
 }
 
 bool StyleEngine::Impl::anim_collect_props(const ElementAnim &p_anim, LocalVector<uint16_t> &r_props) const {
-	bool simple = p_anim.scripts.is_empty();
+	bool simple = !animation_legacy || p_anim.scripts.is_empty(); // (before task 686 a script animation was always the whole style's)
 	auto add = [&](uint16_t p_prop) {
 		if (p_prop >= CSS_PROP_LONGHAND_COUNT || !css_property_animates_in_place((CssProp)p_prop)) {
 			simple = false;
@@ -889,6 +945,19 @@ bool StyleEngine::Impl::anim_collect_props(const ElementAnim &p_anim, LocalVecto
 			simple = false;
 		}
 		for (uint16_t prop : ra.props) {
+			add(prop);
+		}
+	}
+	// A script animation writes the longhands of its keyframes the same way (it is applied on top of the CSS ones). One that has
+	// no keyframe styles yet writes nothing: they come with the style change that follows its creation.
+	for (const ScriptAnimation &sa : p_anim.scripts) {
+		if (sa.removed) {
+			continue;
+		}
+		if (!sa.ra.custom_props.is_empty()) {
+			simple = false;
+		}
+		for (uint16_t prop : sa.ra.props) {
 			add(prop);
 		}
 	}
@@ -1023,7 +1092,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 		}
 		anim_sample_keyframes(ra, ea, out, progress, false, 0);
 	}
-	script_apply(p_node, ea, out);
+	script_apply(p_node, ea, out, p_in_place);
 	// Transitions override animations.
 	for (RunningTransition &rt : ea.transitions) {
 		if (rt.finished) {
@@ -1080,9 +1149,67 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 	}
 }
 
+// Whether declarations read nothing of the element they are computed for (task 686, VAL-6): numbers, lengths in px, angles and times,
+// percentages, hex colours, and the few keywords and functions below. Anything else (em, rem, vw, calc(), var(), currentcolor, inherit,
+// a custom property, a system colour) is read in the context of the element, so the keyframes made from it are made again when the
+// element's style changes.
+bool keyframe_declarations_context_free(const Vector<CssDeclaration> &p_decls) {
+	static const char *const keywords[] = { "none", "auto", "normal", "hidden", "visible", "transparent", "initial", "ease", "ease-in", "ease-out", "ease-in-out", "linear", "step-start", "step-end", "black", "white", "red", "green", "blue", "yellow", "orange", "purple", "gray", "grey", "cyan", "magenta", "pink", "brown", "start", "end", "jump-start", "jump-end", "jump-none", "jump-both", "inset", nullptr };
+	static const char *const functions[] = { "translate", "translatex", "translatey", "translatez", "translate3d", "scale", "scalex", "scaley", "scalez", "scale3d", "rotate", "rotatex", "rotatey", "rotatez", "rotate3d", "skew", "skewx", "skewy", "matrix", "matrix3d", "rgb", "rgba", "hsl", "hsla", "cubic-bezier", "steps", "blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia", nullptr };
+	static const char *const units[] = { "px", "deg", "rad", "grad", "turn", "s", "ms", nullptr };
+	auto listed = [](const char *const *p_list, const String &p_text) {
+		for (int i = 0; p_list[i]; i++) {
+			if (p_text == p_list[i]) {
+				return true;
+			}
+		}
+		return false;
+	};
+	for (const CssDeclaration &d : p_decls) {
+		if (String(d.name).begins_with("--")) {
+			return false;
+		}
+		for (const CssToken &t : d.value) {
+			switch (t.type) {
+				case CSS_TOKEN_NUMBER:
+				case CSS_TOKEN_PERCENTAGE:
+				case CSS_TOKEN_WHITESPACE:
+				case CSS_TOKEN_COMMA:
+				case CSS_TOKEN_CLOSE_PAREN:
+				case CSS_TOKEN_HASH:
+					break;
+				case CSS_TOKEN_DIMENSION:
+					if (!listed(units, t.value.to_lower())) {
+						return false;
+					}
+					break;
+				case CSS_TOKEN_FUNCTION:
+					if (!listed(functions, t.value.to_lower())) {
+						return false;
+					}
+					break;
+				case CSS_TOKEN_IDENT:
+					if (!listed(keywords, t.value.to_lower())) {
+						return false;
+					}
+					break;
+				case CSS_TOKEN_DELIM:
+					if (t.value != "/") {
+						return false;
+					}
+					break;
+				default:
+					return false;
+			}
+		}
+	}
+	return true;
+}
+
 // Computes the style of one keyframe from its declarations (the cascade result p_base with the declarations on top), and adds the
 // longhands and custom properties it animates to p_ra.
 void StyleEngine::Impl::anim_build_keyframe(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks) {
+	anim_stats.keyframe_builds++;
 	const String *base = &base_path;
 	LocalVector<uint16_t> props;
 	for (const CssDeclaration &d : p_decls) {
@@ -1201,20 +1328,93 @@ void StyleEngine::Impl::cancel_css_animations(NodeId p_node, ElementAnim &r_ea, 
 	}
 }
 
+// The transition entry of every longhand, the way match_transition() finds it (the last entry that names it wins), in one pass over the
+// entries. A longhand with none stays null.
+static void fill_transition_defs(const ComputedStyle &p_style, const TransitionDef *(&r_defs)[CSS_PROP_LONGHAND_COUNT]) {
+	static const StringName all_name("all");
+	for (const TransitionDef &d : p_style.transitions) {
+		if (d.property == all_name) {
+			for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
+				r_defs[pi] = &d;
+			}
+			continue;
+		}
+		const CssProp dp = css_property_from_name(d.property);
+		if (dp == CSS_PROP_INVALID) {
+			continue;
+		}
+		if (css_is_shorthand(dp)) {
+			const CssPropertyInfo &info = css_property_table[dp];
+			for (int i = 0; i < info.longhand_count; i++) {
+				r_defs[css_shorthand_longhands[info.longhand_start + i]] = &d;
+			}
+		} else if (dp < CSS_PROP_LONGHAND_COUNT) {
+			r_defs[dp] = &d;
+		}
+	}
+}
+
+bool StyleEngine::Impl::anim_change_may_start(const ComputedStyle *p_old, const ComputedStyle &p_new) {
+	for (const AnimationDef &def : p_new.animations) {
+		if (def.name != StringName() && keyframes.has(def.name)) {
+			return true;
+		}
+	}
+	if (p_new.transitions.is_empty() || !p_old || suppress_transitions) {
+		return false;
+	}
+	// Transitions of custom properties: the ones named, or `all` with registered properties to take it up.
+	static const StringName all_name("all");
+	bool all = false;
+	for (const TransitionDef &d : p_new.transitions) {
+		if (d.property == all_name) {
+			all = true;
+		} else if (String(d.property).begins_with("--")) {
+			return true;
+		}
+	}
+	if (all && !registered.is_empty()) {
+		return true;
+	}
+	if (css_diff_styles(*p_old, p_new) == 0) {
+		return false; // nothing changed that a style shows
+	}
+	const TransitionDef *defs[CSS_PROP_LONGHAND_COUNT] = {};
+	fill_transition_defs(p_new, defs);
+	for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
+		const TransitionDef *def = defs[pi];
+		if (!def || MAX(def->duration, 0.0f) + def->delay <= 0.0f || !css_property_is_animatable((CssProp)pi, def->allow_discrete)) {
+			continue;
+		}
+		if (!property_values_equal((CssProp)pi, *p_old, p_new, &anim_stats)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &ns, bool p_had_old) {
 	ElementAnim *ea = anims.getptr(p_node);
 	bool existed = ea != nullptr && ea->has_base; // an entry script made before the first style has no base to compare with
 	if (!ea && ns.transitions.is_empty() && ns.animations.is_empty()) {
 		return;
 	}
+	// An element with no entry (and none made by script, which always has one) whose change starts nothing: no entry is made to be
+	// taken away again, no style copied to compare with.
+	if (!ea && !animation_legacy && !anim_change_may_start(p_had_old ? p_old_displayed : nullptr, ns)) {
+		return;
+	}
 	// (An element with a script animation always has an entry: HtmlElement.animate() makes it.)
 	ComputedStyle old_base;
+	anim_stats.change_style_copies++;
 	bool have_old = false;
 	if (existed) {
 		old_base = ea->base;
+		anim_stats.change_style_copies++;
 		have_old = true;
 	} else if (p_had_old && p_old_displayed) {
 		old_base = *p_old_displayed;
+		anim_stats.change_style_copies++;
 		have_old = true;
 	}
 	if (suppress_transitions) {
@@ -1229,9 +1429,13 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			return;
 		}
 		ea = &anims[p_node];
+		anim_stats.change_entries_made++;
+		anim_stats.change_style_copies++; // (the entry's own base, constructed)
 	}
 	ea->base = ns;
+	anim_stats.change_style_copies++;
 	ea->has_base = true;
+	ea->settled = false;
 
 	// Transitions: compare before-change and after-change styles. Nothing can start when nothing changed.
 	const bool unchanged = have_old && ea->transitions.is_empty() && css_diff_styles(old_base, ns) == 0;
@@ -1241,26 +1445,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 	if (have_old && !unchanged && !animation_driven) {
 		// The transition entry of every longhand, the way match_transition() finds it, in one pass over the entries.
 		const TransitionDef *defs[CSS_PROP_LONGHAND_COUNT] = {};
-		for (const TransitionDef &d : ns.transitions) {
-			if (String(d.property) == "all") {
-				for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
-					defs[pi] = &d;
-				}
-				continue;
-			}
-			const CssProp dp = css_property_from_name(d.property);
-			if (dp == CSS_PROP_INVALID) {
-				continue;
-			}
-			if (css_is_shorthand(dp)) {
-				const CssPropertyInfo &info = css_property_table[dp];
-				for (int i = 0; i < info.longhand_count; i++) {
-					defs[css_shorthand_longhands[info.longhand_start + i]] = &d;
-				}
-			} else if (dp < CSS_PROP_LONGHAND_COUNT) {
-				defs[dp] = &d;
-			}
-		}
+		fill_transition_defs(ns, defs);
 		TransitionStyle shared_from, shared_to; // made for the first transition this change starts, held by all of them
 		for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
 			CssProp p = (CssProp)pi;
@@ -1271,8 +1456,8 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				}
 			}
 			const TransitionDef *def = defs[p];
-			if (running < 0 && (!def || property_values_equal(p, old_base, ns))) {
-				continue; // Not transitioning, or not changing.
+			if (running < 0 && (!def || (!animation_legacy && !css_property_is_animatable(p, def->allow_discrete)) || property_values_equal(p, old_base, ns, &anim_stats))) {
+				continue; // Not transitioning, cannot, or not changing (the table test first: it is a lookup, the other is a comparison).
 			}
 			if (!def) {
 				if (running >= 0) {
@@ -1284,10 +1469,10 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				continue;
 			}
 			if (running >= 0) {
-				if (property_values_equal(p, *ea->transitions[running].to, ns)) {
+				if (property_values_equal(p, *ea->transitions[running].to, ns, &anim_stats)) {
 					continue; // Still heading for the same value.
 				}
-			} else if (property_values_equal(p, old_base, ns)) {
+			} else if (property_values_equal(p, old_base, ns, &anim_stats)) {
 				continue;
 			}
 			float combined = MAX(def->duration, 0.0f) + def->delay;
@@ -1312,7 +1497,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			nt.easing = def->easing;
 			if (running >= 0) {
 				const RunningTransition &rt = ea->transitions[running];
-				if (property_values_equal(p, *rt.from, ns) && rt.duration > 0.0f) {
+				if (property_values_equal(p, *rt.from, ns, &anim_stats) && rt.duration > 0.0f) {
 					// Reversing: shorten by how far the old transition got (CSS Transitions 1 section 3).
 					double active = MAX(0.0, rt.clock.elapsed(now) - rt.delay);
 					double progress = CLAMP(active / rt.duration, 0.0, 1.0);
@@ -1393,9 +1578,18 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				}
 			}
 			ra.def = def;
+			if (found && !animation_legacy && ra.context_free && ra.rule == rule && ra.epoch == keyframes_epoch && !ra.keyframes.is_empty()) {
+				// Made from declarations that read nothing of the element, from this very rule: what the style change was cannot
+				// have changed them (task 686, VAL-6).
+				next.push_back(ra);
+				continue;
+			}
 			ra.keyframes.clear();
 			ra.props.clear();
+			ra.forget_tracks();
+			bool context_free = true;
 			for (const CssKeyframe &kf : rule->keyframes) {
+				context_free = context_free && keyframe_declarations_context_free(kf.declarations);
 				for (float offset : kf.offsets) {
 					KeyframeStyle ks;
 					ks.offset = offset;
@@ -1409,6 +1603,12 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 					SWAP(ra.keyframes.write[j - 1], ra.keyframes.write[j]);
 				}
 			}
+			for (uint16_t prop : ra.props) {
+				context_free = context_free && prop < CSS_PROP_LONGHAND_COUNT && css_property_animates_in_place((CssProp)prop);
+			}
+			ra.context_free = context_free && ra.custom_props.is_empty();
+			ra.rule = rule;
+			ra.epoch = keyframes_epoch;
 			next.push_back(ra);
 		}
 		ea->animations = next;
@@ -1598,11 +1798,12 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 		diff |= STYLE_DIFF_CONTAINING;
 	}
 	ea.moved = ea.moved || (diff & STYLE_DIFF_MOVED);
+	ea.tick_changed = diff != 0;
 	if (diff) {
 		// (No note_style(): it looks at fields none of these longhands is.)
 		r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
-			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+			p_dom.mark_layout_dirty(p_node, !(diff & STYLE_DIFF_LAYOUT_SHAPE));
 		} else if (diff & STYLE_DIFF_CONTAINING) {
 			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {
@@ -1625,7 +1826,25 @@ void StyleEngine::Impl::anim_settle_moved(Dom &p_dom, NodeId p_node, ElementAnim
 	}
 }
 
+// After a tick: whether the element can be left alone until something reaches it (task 686, VAL-12). Only when the tick found nothing
+// running and changed nothing, and the element has nothing that moves without time passing (a script animation, which Animation objects
+// reach, an animated custom property, a scroll or view timeline).
+void StyleEngine::Impl::anim_note_settled(ElementAnim &r_ea, bool p_running) {
+	bool settle = !animation_legacy && !p_running && !r_ea.tick_changed && r_ea.has_base && r_ea.scripts.is_empty() && r_ea.custom_values.is_empty() && r_ea.custom_applied.is_empty();
+	if (settle) {
+		for (const RunningAnimation &ra : r_ea.animations) {
+			if (ra.def.timeline.kind != TimelineRef::AUTO) {
+				settle = false;
+				break;
+			}
+		}
+	}
+	r_ea.settled = settle;
+}
+
 bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea, LocalVector<NodeId> *r_deferred_anim_erase) {
+	anim_stats.entries_ticked++;
+	ea.tick_changed = false;
 	int32_t slot = p_dom.is_alive(p_node) ? p_dom.get(p_node).style_index : -1;
 	if (!r_result.styles.has_slot(slot)) {
 		// Hidden descendants hold no style slot, but script Web Animations still advance and finish (Web Animations 1).
@@ -1651,9 +1870,11 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		script_cleanup(p_node, ea);
 		running = running || script_running(ea);
 		anim_settle_moved(p_dom, p_node, ea, running);
+		anim_note_settled(ea, running);
 		return running;
 	}
 	anim_stats.ticks_whole_style++;
+	bool other_change = false; // something besides the style that a next tick must follow up: display flips, a custom property
 	const Display old_display = r_result.styles[slot].display;
 	anim_stats.style_constructions++;
 	ComputedStyle displayed;
@@ -1671,6 +1892,7 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		note_container(p_node, displayed);
 		clear_pseudo_styles(r_result, p_node);
 		clear_hidden_subtree(p_dom, r_result, p_node, false, r_deferred_anim_erase);
+		other_change = true;
 		if (ea.transitions.is_empty() && ea.animations.is_empty() && ea.scripts.is_empty() && r_deferred_anim_erase) {
 			r_deferred_anim_erase->push_back(p_node);
 		}
@@ -1678,12 +1900,14 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		// A delayed allow-discrete enter transition just became visible: the next update() must style pseudos and descendants.
 		note_container(p_node, displayed);
 		p_dom.mark_dirty(p_node, DIRTY_STYLE | DIRTY_CHILD_STYLE | DIRTY_LAYOUT | DIRTY_PAINT);
+		other_change = true;
 	}
 	if (!custom_maps_equal(ea.custom_values, ea.custom_applied)) {
 		// An animated custom property moved: the element (and what inherits it) computes its style again.
 		ea.custom_applied = ea.custom_values;
 		ea.custom_restyle = true;
 		p_dom.mark_dirty(p_node, DIRTY_STYLE);
+		other_change = true;
 	}
 	anim_stats.style_diffs++;
 	bool paint_other = false;
@@ -1696,7 +1920,7 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		slot = p_dom.get(p_node).style_index; // a shared style was copied first
 		r_result.styles.klass(slot) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
-			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+			p_dom.mark_layout_dirty(p_node, !(diff & STYLE_DIFF_LAYOUT_SHAPE));
 		} else if (diff & STYLE_DIFF_CONTAINING) {
 			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {
@@ -1716,6 +1940,8 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	script_cleanup(p_node, ea);
 	running = running || script_running(ea);
 	anim_settle_moved(p_dom, p_node, ea, running);
+	ea.tick_changed = diff != 0 || other_change;
+	anim_note_settled(ea, running);
 	return running;
 }
 
@@ -1843,15 +2069,20 @@ bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 	Impl &I = *impl;
 	I.forget_destroyed(p_dom);
 	I.now = p_time;
-	if (!I.anims.is_empty()) {
-		I.computed_stamp++; // an animation may change anything that is read from a computed style
-	}
+	bool stamped = false;
 	bool running = false;
 	LocalVector<NodeId> remove;
 	for (KeyValue<NodeId, ElementAnim> &kv : I.anims) {
 		if (!p_dom.is_alive(kv.key)) {
 			remove.push_back(kv.key);
 			continue;
+		}
+		if (kv.value.settled) {
+			continue; // it showed what it shows when it last ticked, and nothing has touched it since
+		}
+		if (!stamped) {
+			stamped = true;
+			I.computed_stamp++; // an animation may change anything that is read from a computed style
 		}
 		// An animation moves a transform's value every frame; it is only when the element gains or loses one that hit testing's pruning changes.
 		const int32_t slot_before = p_dom.is_alive(kv.key) ? p_dom.get(kv.key).style_index : -1;

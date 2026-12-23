@@ -769,6 +769,7 @@ struct Serializer {
 			out += " xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
 		}
 		const Color current = cs ? cs->color : Color(0, 0, 0, 1);
+		dom.materialize_style_text(p_node);
 		for (const Attribute &a : n.attributes) {
 			const String name = String(a.name);
 			if (is_resolved_property(name) || name == "xmlns" || (p_root && name == "xmlns:xlink") || (name == "color" && lower == "use" && cs)) {

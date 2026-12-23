@@ -36,6 +36,10 @@ func _find_all(node: Node, cls: String, out: Array) -> Array:
 		out.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, out)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, out)
+		_find_all(node.get_styles_dock(), cls, out)
 	return out
 
 
@@ -101,7 +105,25 @@ func _click_at(point: Vector2) -> void:
 
 
 func _click_control(control: Control) -> void:
+	await _scroll_to(control)
 	await _click_at(control.get_global_rect().get_center())
+
+
+# The box model is the top of the Layout tab: a user scrolls back up to it.
+func _scroll_cascade_to_top() -> void:
+	for sc in editor.get_tabs().find_children("*", "ScrollContainer", true, false):
+		sc.scroll_vertical = 0
+	await _frames(4)
+
+
+# The cascade is in the bottom panel (task 733), a strip that scrolls: bring a control into it, as a user would.
+func _scroll_to(control: Control) -> void:
+	var holder: Node = control.get_parent()
+	while holder != null and not holder is ScrollContainer:
+		holder = holder.get_parent()
+	if holder != null:
+		holder.ensure_control_visible(control)
+		await _frames(4)
 
 
 func _element_point(selector: String, corner := false) -> Vector2:
@@ -143,6 +165,7 @@ func _escape() -> void:
 
 # Types into a field of the box model as a user does: a click opens it, the text replaces what is there, Enter writes it.
 func _edit_field(property: String, text: String, commit := true) -> void:
+	await _scroll_cascade_to_top()
 	var centers: Dictionary = _state()["field_centers"]
 	if not centers.has(property):
 		push_error("no field " + property)
@@ -161,11 +184,19 @@ func _source() -> String:
 
 
 func _tabs() -> TabContainer:
-	for t in _find_all(editor, "TabContainer", []):
-		for i in t.get_tab_count():
-			if t.get_tab_title(i) == "Layout":
-				return t
-	return null
+	# The cascade is the Styles dock of the bottom panel (task 733).
+	editor.show_styles(true)
+	_tall_bottom_panel()
+	return editor.get_tabs()
+
+
+# The bottom panel opens at a strip: the box model and the container rows are looked at in a taller one, as a user would drag it.
+func _tall_bottom_panel() -> void:
+	var node: Node = editor.get_styles_dock().get_parent()
+	while node != null and not node is SplitContainer:
+		node = node.get_parent()
+	if node != null:
+		node.split_offset = -460
 
 
 func _show_tab(title: String) -> void:
@@ -217,9 +248,10 @@ func _run() -> void:
 	if spins.size() >= 2:
 		spins[0].value = 760
 		spins[1].value = 760
-	var source_toggle = _find_in(editor, "CheckButton", "Source")
-	if source_toggle != null and OS.get_environment("LH_SHOW_SOURCE") != "1":
-		source_toggle.button_pressed = false # The page is what is looked at: it gets the room.
+	if OS.get_environment("LH_SHOW_SOURCE") == "1":
+		editor.show_source(true)
+	else:
+		editor.show_source(false) # The page is what is looked at: it gets the room.
 	await _seconds(1.0)
 	await _test_containers()
 	await _test_grid_overlay()

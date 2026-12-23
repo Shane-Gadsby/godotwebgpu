@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlUsagesPanel" inherits="EditorDock" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The bottom panel that lists where a name is used in the project's HTML and CSS, grouped by file.
+		The bottom panel that lists where a name is used in the project's HTML and CSS, grouped by file. Editor only, internal.
 	</brief_description>
 	<description>
 		Shows the places that use a name, found by Find Usages, in a [Tree] with one branch per file. Selecting a place opens its file at that position. It is used internally by the editor.

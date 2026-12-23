@@ -130,6 +130,9 @@ void HtmlCss::set_value(const String &p_property, const Variant &p_value) {
 	ERR_FAIL_COND_MSG(element.is_null() || !element->is_valid(), "HtmlCss: the element is no longer valid.");
 	const StringName name = html_css_property_name(p_property);
 	ERR_FAIL_COND_MSG(!String(name).begins_with("--") && !css_is_supported_property(name), vformat("HtmlCss: '%s' is not a CSS property this view supports.", p_property));
+	if (element->set_style_typed(name, p_value)) {
+		return; // the value went into the style as it is: no text, no tokens
+	}
 	element->set_style(name, html_css_value_text(name, p_value));
 }
 

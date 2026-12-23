@@ -2745,13 +2745,16 @@ class Builder {
 	Vector2 text_shadow_shift;
 	Color text_shadow_color;
 
-	// GODOT_HTML_UI_IMG_SHADOW (an <img> and, since task 560, text): `0` keeps every filter a group (what the pixel tests compare against), `img` leaves text boxes their group (the <img> shortcut only, as before task 560), `force` takes the shortcut on elements
+	// GODOT_HTML_UI_IMG_SHADOW (read by the editor and debug templates only; an <img> and, since task 560, text): `0` keeps every filter a group (what the pixel tests compare against), `img` leaves text boxes their group (the <img> shortcut only, as before task 560), `force` takes the shortcut on elements
 	// that must keep their group too (a blur, a fade, a translucent later shadow), which is how a test proves it can fail.
 	static int img_shadow_mode() {
 		static int mode = -1;
 		if (mode < 0) {
+			mode = 1;
+#ifdef DEBUG_ENABLED // A test switch: a release template never reads the environment (task 743).
 			const String v = OS::get_singleton()->get_environment("GODOT_HTML_UI_IMG_SHADOW");
 			mode = v == "0" ? 0 : (v == "force" ? 2 : (v == "img" ? 3 : 1));
+#endif
 		}
 		return mode;
 	}
@@ -6498,6 +6501,16 @@ class Builder {
 		}
 	}
 
+	// The size of the viewport the list was built for: the layout's, which a page in a vertical flow keeps in its own axes.
+	// A size in whole pixels fits one word; another one is never the same as the last, so the root is built again for it (a small chunk).
+	uint32_t viewport_now() const {
+		const Vector2 v(tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x, tree.viewport_height > 0.0f ? tree.viewport_height : ctx.viewport_size.y);
+		if (v.x < 0.0f || v.y < 0.0f || v.x > 65534.0f || v.y > 65534.0f || v.x != Math::floor(v.x) || v.y != Math::floor(v.y)) {
+			return 0xFFFFFFFF;
+		}
+		return (uint32_t(v.x) << 16) | uint32_t(v.y);
+	}
+
 	bool cull_should_run() const {
 		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom) {
 			return false;
@@ -7729,6 +7742,11 @@ class Builder {
 			}
 		};
 
+		// The canvas is as big as the viewport, and so is the part that can be seen: the root's own ops (the canvas background) and what the
+		// chunks below read of the visible rectangle (can_reuse_chunk()) are the builds that a resize changes.
+		if (pc->prev_viewport_key != viewport_now() || pc->prev_viewport_key == 0xFFFFFFFF) {
+			dirty_self.insert(0);
+		}
 		// 1. LayoutTree::damage (skipped when test_ignore_sig is set, so geometry test checks can fail).
 		if (!pc->test_ignore_sig) {
 			if (tree.damage.document_scroll_changed) {
@@ -8346,6 +8364,7 @@ class Builder {
 			out.ensure_flat();
 		}
 
+		pc->prev_viewport_key = viewport_now();
 		pc->prev_focus_key = ctx.focus_key;
 		pc->prev_focus_node = cur_focus_node;
 		pc->prev_pointer_valid = ctx.pointer_valid;
@@ -8446,6 +8465,7 @@ class Builder {
 		}
 		if (pc) {
 			pc->epoch = cache_epoch;
+			pc->prev_viewport_key = viewport_now();
 			pc->prev_focus_key = ctx.focus_key;
 			pc->prev_focus_node = ctx.focus_key ? (NodeId)((ctx.focus_key & 0xFFFFFFFFULL) - 1) : INVALID_NODE;
 			pc->prev_pointer_valid = ctx.pointer_valid;
@@ -8474,8 +8494,10 @@ public:
 		if (ctx.paint_cache && ctx.paint_cache->enabled && dom) {
 			pc = ctx.paint_cache;
 			uint64_t e = sig_mix(0xC0FFEE11ULL, (uint64_t)ctx.text_rendering.mode | ((uint64_t)(uint32_t)ctx.text_rendering.msdf_min_size << 8));
-			e = sig_mix(e, sig_float(ctx.raster_scale) | (sig_float(ctx.viewport_size.x) << 32));
-			e = sig_mix(e, sig_float(ctx.viewport_size.y) | ((uint64_t)tree.full_layouts << 32));
+			// (Not the viewport's size, which only the root's own ops and the visible rectangle read: a resize keeps the chunks that do not read
+			// the rectangle, task 687. The root is built again, see try_incremental_build().)
+			e = sig_mix(e, sig_float(ctx.raster_scale) | (pc->test_viewport_epoch ? sig_float(ctx.viewport_size.x) << 32 : 0));
+			e = sig_mix(e, (pc->test_viewport_epoch ? sig_float(ctx.viewport_size.y) : 0) | ((uint64_t)tree.full_layouts << 32));
 			e = sig_mix(e, ctx.base_path.hash());
 			e = sig_mix(e, (ctx.forms ? 1ULL : 0ULL) | ((uint64_t)ctx.cull_min_boxes << 8));
 			e = sig_mix(e, html_ui_stylebox_serial());

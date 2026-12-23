@@ -381,7 +381,7 @@
 			<return type="String" />
 			<param index="0" name="property" type="String" />
 			<description>
-				Returns an inline style property.
+				Returns the inline style property [param property] as it was written by [method set_style] or the [code]style[/code] attribute, or an empty string if the element's own [code]style[/code] does not set it (it says nothing about the cascade: use [method get_computed_style] for what applies).
 			</description>
 		</method>
 		<method name="get_tag_name" qualifiers="const">
@@ -818,7 +818,7 @@
 			<param index="0" name="property" type="String" />
 			<param index="1" name="value" type="String" />
 			<description>
-				Sets an inline style property; an empty value removes it.
+				Sets an inline style property, spelled as in CSS ([code]"background-color"[/code], or a custom property such as [code]"--hp"[/code]); an empty [param value] removes it. [param value] is a CSS value as text ([code]"40%"[/code], [code]"rgb(255 0 0 / 50%)"[/code]); a number needs its unit, so [code]"40"[/code] is not a width. A value the property cannot parse is ignored, with no error and no entry in [method HtmlView.get_css_warnings]: the style keeps what it had. Reading it back with [method get_style] answers what was written, and [method get_computed_style] what the cascade made of it.
 			</description>
 		</method>
 		<method name="set_volume">

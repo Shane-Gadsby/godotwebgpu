@@ -32,10 +32,12 @@
 
 #include "core/config/project_settings.h"
 #include "core/crypto/crypto_core.h"
+#include "core/io/file_access_memory.h"
 #include "core/io/image.h"
 #include "core/io/marshalls.h"
 #include "core/os/os.h"
 #include "scene/resources/atlas_texture.h"
+#include "scene/resources/compressed_texture.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_tree.h"
@@ -556,6 +558,219 @@ TEST_CASE("[HtmlUI][ImageDecode] the browser decodes a web picture only where it
 	}
 	REQUIRE(found);
 	CHECK_FALSE(ImageDecode::browser_matches_engine(cmyk, "image/jpeg"));
+}
+
+// Task 741: an imported picture (.ctex) goes to the browser too. These build .ctex files as the importer writes them
+// (ResourceImporterTexture::save_to_ctex_format) and check what goes to the browser and that putting its pixels together gives what
+// CompressedTexture2D::load_image_from_file() gives.
+
+enum CtexKind {
+	CTEX_LOSSLESS_WEBP,
+	CTEX_LOSSLESS_PNG,
+	CTEX_LOSSY_WEBP,
+};
+
+static Ref<Image> ctex_test_picture(int p_w, int p_h, Image::Format p_format, bool p_mipmaps) {
+	Ref<Image> img = Image::create_empty(p_w, p_h, false, Image::FORMAT_RGBA8);
+	uint32_t seed = 12345;
+	for (int y = 0; y < p_h; y++) {
+		for (int x = 0; x < p_w; x++) {
+			seed = seed * 1664525u + 1013904223u;
+			const float a = (seed >> 24) % 5 == 0 ? 0.0f : ((seed >> 16) & 255) / 255.0f;
+			img->set_pixel(x, y, Color(x / (float)p_w, y / (float)p_h, ((seed >> 8) & 255) / 255.0f, a));
+		}
+	}
+	if (p_format != Image::FORMAT_RGBA8) {
+		img->convert(p_format);
+	}
+	if (p_mipmaps) {
+		img->generate_mipmaps();
+	}
+	return img;
+}
+
+static void put32(Vector<uint8_t> &r_out, uint32_t p_v) {
+	for (int i = 0; i < 4; i++) {
+		r_out.push_back((p_v >> (8 * i)) & 255);
+	}
+}
+
+// The file the importer writes: the 36 byte file header, the 16 byte stream header, then a length and a stream for each mipmap level.
+static Vector<uint8_t> make_ctex(const Ref<Image> &p_image, CtexKind p_kind) {
+	Vector<uint8_t> out;
+	for (const char c : { 'G', 'S', 'T', '2' }) {
+		out.push_back(c);
+	}
+	put32(out, CompressedTexture2D::FORMAT_VERSION);
+	put32(out, p_image->get_width());
+	put32(out, p_image->get_height());
+	put32(out, p_image->has_mipmaps() ? CompressedTexture2D::FORMAT_BIT_HAS_MIPMAPS : 0);
+	put32(out, (uint32_t)-1);
+	put32(out, 0);
+	put32(out, 0);
+	put32(out, 0);
+	put32(out, p_kind == CTEX_LOSSLESS_PNG ? CompressedTexture2D::DATA_FORMAT_PNG : CompressedTexture2D::DATA_FORMAT_WEBP);
+	out.push_back(p_image->get_width() & 255);
+	out.push_back(p_image->get_width() >> 8);
+	out.push_back(p_image->get_height() & 255);
+	out.push_back(p_image->get_height() >> 8);
+	put32(out, p_image->get_mipmap_count());
+	put32(out, p_image->get_format());
+	for (int i = 0; i < p_image->get_mipmap_count() + 1; i++) {
+		const Ref<Image> level = i ? p_image->get_image_from_mipmap(i) : p_image;
+		Vector<uint8_t> data;
+		if (p_kind == CTEX_LOSSLESS_PNG) {
+			data = Image::png_packer(level);
+		} else if (p_kind == CTEX_LOSSLESS_WEBP) {
+			data = Image::webp_lossless_packer(level);
+		} else {
+			data = Image::webp_lossy_packer(level, 0.7f);
+		}
+		put32(out, data.size());
+		out.append_array(data);
+	}
+	return out;
+}
+
+// What the engine makes of the file: its own loader on the stream part.
+static Ref<Image> ctex_by_engine(const Vector<uint8_t> &p_file) {
+	Ref<FileAccessMemory> f;
+	f.instantiate();
+	REQUIRE(f->open_custom(p_file.ptr(), p_file.size()) == OK);
+	f->seek(36);
+	return CompressedTexture2D::load_image_from_file(f);
+}
+
+// What the browser's job gives for the streams: each as 8 bits RGBA, not premultiplied, the levels one after the other as an Image with
+// mipmaps holds them. (The engine's decoder with the result turned to RGBA8, which is what the browser's pixels are: all 133 streams of
+// a set of imported pictures were compared byte for byte in Chrome, the web check.)
+static Ref<Image> ctex_as_browser(const Vector<uint8_t> &p_file, const ImageDecode::CtexPlan &p_plan) {
+	Vector<uint8_t> data;
+	for (int i = 0; i < p_plan.sizes.size(); i++) {
+		const Vector<uint8_t> stream = p_file.slice(p_plan.offsets[i], p_plan.offsets[i] + p_plan.sizes[i]);
+		Ref<Image> img;
+		img.instantiate();
+		REQUIRE((p_plan.mime == "image/png" ? img->load_png_from_buffer(stream) : img->load_webp_from_buffer(stream)) == OK);
+		img->convert(Image::FORMAT_RGBA8);
+		data.append_array(img->get_data());
+	}
+	return Image::create_from_data(p_plan.width, p_plan.height, p_plan.sizes.size() > 1, Image::FORMAT_RGBA8, data);
+}
+
+TEST_CASE("[HtmlUI][ImageDecode][Ctex] the pixels of the streams go together as the engine's loader makes them") {
+	REQUIRE(Image::webp_lossless_packer != nullptr);
+	REQUIRE(Image::png_packer != nullptr);
+	for (const CtexKind kind : { CTEX_LOSSLESS_WEBP, CTEX_LOSSLESS_PNG, CTEX_LOSSY_WEBP }) {
+		for (const Image::Format format : { Image::FORMAT_L8, Image::FORMAT_LA8, Image::FORMAT_RGB8, Image::FORMAT_RGBA8 }) {
+			for (const bool mipmaps : { false, true }) {
+				for (const Vector2i size : { Vector2i(37, 21), Vector2i(1, 1), Vector2i(64, 64) }) {
+					CAPTURE((int)kind);
+					CAPTURE((int)format);
+					CAPTURE(mipmaps);
+					CAPTURE(size);
+					const Vector<uint8_t> file = make_ctex(ctex_test_picture(size.x, size.y, format, mipmaps), kind);
+					ImageDecode::CtexPlan plan;
+					REQUIRE(ImageDecode::ctex_browser_plan(file, plan));
+					CHECK(plan.format == format);
+					CHECK(plan.width == size.x);
+					CHECK(plan.height == size.y);
+					CHECK(plan.sizes.size() == (mipmaps ? Image::get_image_required_mipmaps(size.x, size.y, format) + 1 : 1));
+					const Ref<Image> expected = ctex_by_engine(file);
+					REQUIRE(expected.is_valid());
+					const Ref<Image> got = ImageDecode::ctex_finish(plan, ctex_as_browser(file, plan));
+					REQUIRE(got.is_valid());
+					CHECK(got->get_format() == expected->get_format());
+					CHECK(got->get_width() == expected->get_width());
+					CHECK(got->get_height() == expected->get_height());
+					CHECK(got->has_mipmaps() == expected->has_mipmaps());
+					CHECK(got->get_mipmap_count() == expected->get_mipmap_count());
+					CHECK(got->get_data() == expected->get_data());
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][ImageDecode][Ctex] only a .ctex of picture streams the browser can decode goes to it") {
+	REQUIRE(Image::webp_lossless_packer != nullptr);
+	ImageDecode::CtexPlan plan;
+	const Vector<uint8_t> good = make_ctex(ctex_test_picture(16, 16, Image::FORMAT_RGBA8, true), CTEX_LOSSLESS_WEBP);
+	REQUIRE(ImageDecode::ctex_browser_plan(good, plan));
+
+	// Not picture streams: VRAM uncompressed or compressed (the data format is a raw image or one the GPU reads), Basis Universal.
+	for (const uint32_t other : { (uint32_t)CompressedTexture2D::DATA_FORMAT_IMAGE, (uint32_t)CompressedTexture2D::DATA_FORMAT_BASIS_UNIVERSAL, 9u }) {
+		Vector<uint8_t> f = good;
+		f.write[36] = other;
+		CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+	}
+	// A file that is not one, is too new, or ends early.
+	Vector<uint8_t> f = good;
+	f.write[0] = 'X';
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+	f = good;
+	f.write[4] = CompressedTexture2D::FORMAT_VERSION + 1;
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(Vector<uint8_t>(), plan));
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(good.slice(0, 51), plan));
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(good.slice(0, good.size() - 1), plan));
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(good.slice(0, 54), plan));
+	// An empty stream.
+	f = good;
+	for (int i = 52; i < 56; i++) {
+		f.write[i] = 0;
+	}
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+	// A header that disagrees with itself: the size, the mipmap count, a texture size the streams may not have.
+	f = good;
+	f.write[8] = 15;
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan)); // (the original size, which the texture reports, is not the stream header's)
+	f = good;
+	f.write[44] = 2;
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan)); // (not the count of levels a picture of that size has)
+	f = good;
+	f.write[40] = 0;
+	f.write[8] = 0;
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+	// An image format the browser's pixels do not give back by dropping channels: 16 bit, float, 4 bit, packed.
+	for (const Image::Format other : { Image::FORMAT_R8, Image::FORMAT_RG8, Image::FORMAT_RGBA4444, Image::FORMAT_RGB565, Image::FORMAT_RF, Image::FORMAT_RGBAH, Image::FORMAT_DXT5 }) {
+		f = good;
+		f.write[48] = (uint8_t)other;
+		CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+	}
+	// A stream the browser would not decode as the engine does: a png with 16 bits a channel, a stream that is not what the data format says.
+	Vector<uint8_t> png = make_ctex(ctex_test_picture(16, 16, Image::FORMAT_RGBA8, false), CTEX_LOSSLESS_PNG);
+	REQUIRE(ImageDecode::ctex_browser_plan(png, plan));
+	f = png;
+	f.write[56 + 4 + 24] = 16;
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+	f = png;
+	f.write[56] = 'X'; // (no "PNG " in front: the engine's unpacker refuses it)
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+	f = png;
+	f.write[36] = CompressedTexture2D::DATA_FORMAT_WEBP;
+	CHECK_FALSE(ImageDecode::ctex_browser_plan(f, plan));
+}
+
+TEST_CASE("[HtmlUI][ImageDecode][Ctex] pixels that are not the picture the header describes are left to the engine") {
+	REQUIRE(Image::webp_lossless_packer != nullptr);
+	const Vector<uint8_t> file = make_ctex(ctex_test_picture(16, 8, Image::FORMAT_LA8, true), CTEX_LOSSLESS_WEBP);
+	ImageDecode::CtexPlan plan;
+	REQUIRE(ImageDecode::ctex_browser_plan(file, plan));
+	CHECK(ImageDecode::ctex_finish(plan, ctex_as_browser(file, plan)).is_valid());
+
+	CHECK(ImageDecode::ctex_finish(plan, Ref<Image>()).is_null());
+	CHECK(ImageDecode::ctex_finish(plan, Image::create_empty(16, 8, false, Image::FORMAT_RGBA8)).is_null()); // (the levels the header has are missing)
+	CHECK(ImageDecode::ctex_finish(plan, Image::create_empty(16, 16, true, Image::FORMAT_RGBA8)).is_null()); // (a different size)
+	CHECK(ImageDecode::ctex_finish(plan, Image::create_empty(8, 4, true, Image::FORMAT_RGBA8)).is_null());
+	CHECK(ImageDecode::ctex_finish(plan, Image::create_empty(16, 8, true, Image::FORMAT_RGB8)).is_null()); // (not what the browser gives)
+	CHECK(ImageDecode::ctex_finish(plan, Image::create_empty(16, 8, true, Image::FORMAT_RGBA8)).is_valid());
+
+	// A picture with no levels where the header has none: one stream.
+	const Vector<uint8_t> single = make_ctex(ctex_test_picture(16, 8, Image::FORMAT_RGB8, false), CTEX_LOSSY_WEBP);
+	REQUIRE(ImageDecode::ctex_browser_plan(single, plan));
+	CHECK(plan.sizes.size() == 1);
+	CHECK(ImageDecode::ctex_finish(plan, Image::create_empty(16, 8, true, Image::FORMAT_RGBA8)).is_null()); // (levels it has not)
+	CHECK(ImageDecode::ctex_finish(plan, Image::create_empty(16, 8, false, Image::FORMAT_RGBA8)).is_valid());
 }
 
 } // namespace TestHtmlUIImageDecode

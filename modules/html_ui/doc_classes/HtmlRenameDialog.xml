@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlRenameDialog" inherits="ConfirmationDialog" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The dialog that renames a name in the project's HTML and CSS, with a preview of every change.
+		The dialog that renames a name in the project's HTML and CSS, with a preview of every change. Editor only, internal.
 	</brief_description>
 	<description>
 		Lists every place a name is used in the project, each with a check box, and renames the checked ones when confirmed. It reports why a new name is not valid, and when the rename also moves a file. It is used internally by the editor.

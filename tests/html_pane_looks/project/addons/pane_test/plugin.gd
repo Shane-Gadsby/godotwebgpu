@@ -46,6 +46,10 @@ func _find_all(node: Node, cls: String, found: Array) -> Array:
 		found.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, found)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, found)
+		_find_all(node.get_styles_dock(), cls, found)
 	return found
 
 
@@ -86,7 +90,8 @@ func _dismiss_dialogs() -> void:
 
 
 func _show_tab(title: String) -> void:
-	for tabs in _find_all(_find("HtmlUIEditor"), "TabContainer", []):
+	_find("HtmlUIEditor").show_styles(true)
+	for tabs in _find_all(_find("HtmlUIEditor").get_styles_dock(), "TabContainer", []):
 		for i in tabs.get_tab_count():
 			if tabs.get_tab_title(i) == title:
 				tabs.current_tab = i
@@ -229,7 +234,8 @@ func _forced_state(view: Control) -> void:
 	_check(element.get_computed_style("color") != before and element.get_computed_style("color") == "rgb(0, 170, 102)", "#hero is green while :hover is held (%s, was %s)" % [element.get_computed_style("color"), before])
 	await _shot("forced_hover")
 	# Selecting another element lets go.
-	for t in _find_all(_find("HtmlUIEditor"), "Tree", []):
+	# The element tree is a dock below Scene (task 730): the screen knows it.
+	for t in [_find("HtmlUIEditor").get_dom_tree()]:
 		var item: TreeItem = t.get_root().get_first_child() if t.get_root() else null
 		if item != null and item.get_text(0) == "html":
 			item.select(0)
@@ -442,7 +448,7 @@ func _inline_source() -> void:
 	await _dismiss_dialogs()
 	await _wait(0.5)
 	var editor = _find("HtmlUIEditor")
-	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
+	var code: CodeEdit = _source_edit(editor)
 	_check(code.text.contains("Inline source"), "the Source view shows the resource's text")
 	code.set_caret_line(1)
 	code.set_caret_column(0)
@@ -461,7 +467,7 @@ func _quick_fix() -> void:
 	await _wait(0.3)
 	await _dismiss_dialogs()
 	var editor = _find("HtmlUIEditor")
-	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
+	var code: CodeEdit = _source_edit(editor)
 	var line := -1
 	for i in code.get_line_count():
 		if code.get_line(i).contains("opcity"):
@@ -527,7 +533,7 @@ func _inline_sheet() -> void:
 	await _dismiss_dialogs()
 	await _wait(0.5)
 	var editor = _find("HtmlUIEditor")
-	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
+	var code: CodeEdit = _source_edit(editor)
 	_check(code.text.contains("outline: 3px"), "the Source view shows the inline sheet's text")
 	var state: Dictionary = editor.get_preview_state()
 	_check(state.get("role") == "stylesheet" and str(state.get("code_path")).ends_with("inline.css"), "the UI screen shows it as the style sheet inline.css (%s)" % state.get("code_path"))
@@ -558,7 +564,7 @@ func _quick_fix_linked() -> void:
 	EditorInterface.set_main_screen_editor("UI")
 	await _wait(0.3)
 	var editor = _find("HtmlUIEditor")
-	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
+	var code: CodeEdit = _source_edit(editor)
 	var line := -1
 	for i in code.get_line_count():
 		if code.get_line(i).contains("class=\"" + misspelt + "\""):
@@ -586,3 +592,15 @@ func _quick_fix_linked() -> void:
 		menu.id_pressed.emit(fix_id)
 		await _wait(0.5)
 		_check(FileAccess.get_file_as_string("res://quickfix.css").contains("." + misspelt), "choosing it writes the rule to quickfix.css")
+
+
+# Source is a tab of the bottom panel (task 733): the tests that type in it show it first.
+func _show_source_dock() -> void:
+	var a: Array = _find_all(EditorInterface.get_base_control(), "HtmlUIEditor", [])
+	if not a.is_empty():
+		a[0].show_source(true)
+
+
+func _source_edit(editor: Node) -> CodeEdit:
+	editor.show_source(true)
+	return _find_all(editor.get_source_dock(), "CodeEdit", [])[0]

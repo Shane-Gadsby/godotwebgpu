@@ -280,7 +280,9 @@ struct StyleScratch {
 	ComputedStyle probe_a, probe_b; // inherited_differs()
 	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
 	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place())
+	ComputedStyle script_under, script_from, script_to; // One longhand each: the value under a script animation and the two ends it composites (anim_sample_keyframes())
 };
+bool keyframe_declarations_context_free(const Vector<CssDeclaration> &p_decls); // style_animation.cpp
 StyleScratch &style_scratch(); // this thread's, made on first use
 CascadeResult *cascade_scratch_take(); // a CascadeResult of this thread's pool, empty
 void cascade_scratch_give(CascadeResult *p_cascade);
@@ -415,6 +417,29 @@ struct RunningAnimation {
 	Vector<KeyframeStyle> keyframes; // Sorted by offset, with implicit 0 and 1 keyframes.
 	LocalVector<uint16_t> props; // Union of animated longhands.
 	Vector<StringName> custom_props; // Union of animated custom properties.
+	// What a tick samples, per animated longhand, built from `keyframes` when the first tick needs it (task 686, VAL-8): the keyframes
+	// that declare the property in offset order, with the implicit ends. A segment names its keyframe by index (-1: the underlying
+	// value), so a copy of the animation stays right. Anything that changes `keyframes` or `props` calls forget_tracks().
+	struct TrackSegment {
+		double offset = 0.0;
+		int32_t keyframe = -1; // index into `keyframes`; -1 the underlying value (the base, or for a script animation what is under it)
+	};
+	struct PropertyTrack {
+		uint16_t prop = 0;
+		LocalVector<TrackSegment> segments;
+	};
+	LocalVector<PropertyTrack> tracks;
+	bool tracks_valid = false;
+	void forget_tracks() {
+		tracks.clear();
+		tracks_valid = false;
+	}
+	// Whether the keyframes were built from declarations that read nothing of the element's style (task 686, VAL-6): plain numbers,
+	// px, deg, s, ms and % lengths, colours and keywords, and only longhands that animate in place. Then a style change that is not
+	// to the @keyframes rule leaves them as they are. `rule` and `epoch` say which rule they came from.
+	bool context_free = false;
+	const void *rule = nullptr;
+	uint32_t epoch = 0;
 };
 
 // The timing of one effect, in seconds (Web Animations 1 section 3).
@@ -502,13 +527,19 @@ struct ElementAnim {
 	LocalVector<uint16_t> applied_props;
 	bool applied_in_place = false;
 	bool moved = false; // a tick changed the transform since the scroll range around the element was last settled (when the animation ends)
+	// Task 686 (VAL-12): the last tick found nothing running, nothing changed and nothing to follow (no script animation, no custom
+	// property, no scroll or view timeline), so ticking it again can only do the same: animate() skips it. A style change of the
+	// element, and every call that reaches the animations from script, take it back (anim_style_changed(), script_find_target()).
+	bool settled = false;
+	bool tick_changed = false; // what the last tick did changed the style (or marked the element for another style pass)
 };
 
-struct StyleEngine::Impl {
+struct StyleEngine::Impl : public StyleTextProvider {
 	Impl() = default;
 	Impl(const Impl &) = delete;
 	Impl &operator=(const Impl &) = delete;
 	~Impl() {
+		release_lazy_dom();
 		drop_shared_index();
 		if (rollback_cascade_ptr) {
 			memdelete(rollback_cascade_ptr);
@@ -611,6 +642,23 @@ struct StyleEngine::Impl {
 	// ... and the index itself (a media query, not a value that only gets checked): a resize then builds it again. While false, a
 	// resize that restyles keeps the index.
 	bool index_viewport_dependent = false;
+	// Task 687: what a resize needs, part by part. A media query that reads the size is checked again with the new size (media_checks: its
+	// prelude and what it said when the index was made); only when one of them flips is the index made again. A style that read the size
+	// while it was computed says so in its slot (StylePool::Entry::reads_viewport): a resize marks the elements on those slots and restyles
+	// just them. viewport_dependent stays for what could not be told apart (a read where no element's style is being computed).
+	struct MediaCheck {
+		CssTokenList prelude;
+		bool result = false;
+	};
+	LocalVector<MediaCheck> media_checks;
+	mutable uint32_t media_reads_of_index = 0; // the reads the media queries of the last index build made
+	bool media_viewport_dependent = false; // some media query of the index reads the size
+	bool has_viewport_readers = false; // some style computed since the last full restyle read the size
+	bool pending_viewport_restyle = false; // the size changed: the next update() restyles the readers
+	uint32_t tracked_viewport_reads = 0; // reads that ElementReadScope and an index build accounted for (ViewportReadWatch)
+	uint32_t viewport_restyled_marks = 0; // elements a resize marked for restyle because their style read the size (tests)
+	void mark_viewport_readers(Dom &p_dom, StyleResult &r_result);
+	bool resize_selective = true; // (tests) false: a resize that reads the size restyles every element, as it did
 	uint32_t index_builds = 0; // (tests)
 	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
@@ -628,6 +676,7 @@ struct StyleEngine::Impl {
 	LocalVector<int> scope_stack;
 	int starting_depth = 0;
 	bool has_starting_rules = false;
+	bool has_author_starting_rules = false; // @starting-style in a sheet that is not the built-in one (which has them for the media controls' parts only)
 	int layer_find_or_add(int p_parent, const StringName &p_name);
 	int layer_path(int p_parent, const String &p_dotted);
 	void compute_layer_ranks();
@@ -805,6 +854,7 @@ struct StyleEngine::Impl {
 	// (probe_a, probe_b, expand_scratch, expand_scratch_part and anim_old_values are style_scratch()'s)
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
+	uint32_t keyframes_epoch = 1; // changes whenever the set of @keyframes rules does (RunningAnimation::epoch)
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
 	CounterStyles counter_styles; // The author's @counter-style rules (the predefined styles sit behind them).
 	Vector<const CssRule *> font_faces;
@@ -821,6 +871,14 @@ struct StyleEngine::Impl {
 		LocalVector<uint16_t> patched; // longhands written since the last update that go into the style without a cascade (Node::style_inline_only)
 	};
 	HashMap<NodeId, InlineEntry> inline_cache;
+	bool font_readers_seen = false; // a style was worked out from a font's own measures (ComputedStyle::reads_font_metrics)
+	// Typed writes leave a node's style attribute text unmade (Node::style_text_lazy): the entry above is what the attribute says until it is read.
+	Dom *lazy_dom = nullptr; // the Dom whose nodes may be that way (its style text provider is this)
+	String style_text_for(NodeId p_node) override;
+	void dom_gone(Dom *p_dom) override;
+	void flush_lazy_style_text(); // every such node's text is made (the cache is about to be emptied)
+	void release_lazy_dom();
+	bool inline_entry_current(const Dom &p_dom, NodeId p_node, const InlineEntry &p_entry) const;
 	static bool write_number_in_place(InlineEntry &r_entry, const String &p_attribute, const StringName &p_property, const String &p_value, bool &r_changed);
 	void begin_inline_write(const Dom &p_dom, NodeId p_node, bool &r_only);
 	void end_inline_write(Dom &p_dom, NodeId p_node, bool p_only, const CssDeclaration &p_decl);
@@ -993,6 +1051,7 @@ struct StyleEngine::Impl {
 		uint8_t inherit_known = 0;
 		bool has_attr_function = false;
 		bool has_starting_rules = false;
+		bool has_author_starting_rules = false;
 		bool has_cq_units = false;
 		bool custom_cq = false;
 		uint32_t next_seq = 0;
@@ -1091,6 +1150,7 @@ struct StyleEngine::Impl {
 		uint8_t inherit_known = 0;
 		bool has_attr_function = false;
 		bool has_starting_rules = false;
+		bool has_author_starting_rules = false;
 		bool has_cq_units = false;
 		bool custom_cq = false;
 		uint32_t next_seq = 0;
@@ -1139,6 +1199,7 @@ struct StyleEngine::Impl {
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports = nullptr);
 	bool import_conditions_match(const CssRule &p_import) const;
+	bool media_matches(const CssTokenList &p_prelude) const; // css_media_query_matches() against the environment, kept when it reads the size
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
 	enum RegistrationError {
 		REG_OK,
@@ -1175,6 +1236,11 @@ struct StyleEngine::Impl {
 
 	// ---- animation (style_animation.cpp) ----
 	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
+	// Whether a style change of an element that has no animation entry can start anything: a transition or a keyframe animation (or a
+	// custom property one, which this answers yes to when it cannot tell). False means anim_style_changed() would leave no trace, so an
+	// element that declares transitions and nothing runs costs a comparison, and can share its style with the others at rest.
+	// p_old is the style the element showed before the change (null: none), p_new its style after.
+	bool anim_change_may_start(const ComputedStyle *p_old, const ComputedStyle &p_new);
 	// p_in_place: r_out already holds the displayed style with the animated longhands reset to the base's (anim_update_in_place()).
 	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out, bool p_in_place = false);
 	// The longhands the animations and transitions of p_anim write into a style, appended to r_props without repeats. False when one of
@@ -1183,10 +1249,13 @@ struct StyleEngine::Impl {
 	// One tick of an element whose animations all animate in place: only the animated fields of its style are written and compared.
 	// False, with nothing done, when the element has to take the whole-style path.
 	bool anim_update_in_place(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, int32_t p_slot);
+	void anim_note_settled(ElementAnim &r_ea, bool p_running);
 	void anim_build_keyframe(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
-	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite);
+	// p_in_place: r_out is the displayed style of an element that animates in place, so what a script animation needs of the style under
+	// it is the one longhand it is sampling, not a copy of the whole style.
+	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite, bool p_in_place = false);
 	// Script animations (style_script_animation.cpp).
-	void script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	void script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out, bool p_in_place = false);
 	void script_update_finished(NodeId p_node, ElementAnim &r_anim);
 	void script_rebuild_keyframes(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim);
 	void script_tick(ElementAnim &r_anim); // gives the animations waiting for a start time one
