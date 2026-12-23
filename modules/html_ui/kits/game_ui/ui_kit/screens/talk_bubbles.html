@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Talk: speech bubbles</title>
+	<link rel="stylesheet" href="../dialogue/base.css">
+	<link rel="stylesheet" href="../dialogue/bubbles.css">
+</head>
+<body>
+	<!-- Template 2, speech bubbles. #bubble follows the speaker (talk_bubbles.gd: anchor_speaker("marra", node)); #replies follow the player's
+	     anchor, or sit at the foot of the screen. With a bare runner as the model the bubble sits at the top centre. -->
+	<main class="dlg dlg-bubbles" bind:show="active" bind:attr.data-mood="mood" bind:attr.data-speaker="speaker_id" bind:class.has-choices="has_choices">
+		<div id="bubble" class="dlg-bubble" data-free bind:show="plain != ''">
+			<h1 id="speaker" class="dlg-name" bind:style.color="color" bind:text="speaker"></h1>
+			<p id="text" class="dlg-text" aria-hidden="true" bind:html="html" on:click="advance()"></p>
+			<button id="advance" class="dlg-advance dlg-more" aria-label="Continue" bind:show="can_advance" on:click="advance()"></button>
+			<span class="dlg-tail" aria-hidden="true"></span>
+		</div>
+		<div id="replies" class="dlg-replies" bind:show="has_choices">
+			<ul id="choices" class="dlg-choices" aria-label="Replies">
+				<template bind:for="c in choices" bind:key="c.index">
+					<li>
+						<button class="dlg-choice" bind:class.locked="c.locked" bind:attr.aria-disabled="'true' if c.locked else false" on:click="choose(c.index)">
+							<span class="dlg-n" aria-hidden="true" bind:text="c.index + 1"></span>
+							<span class="dlg-choice-text" bind:html="c.html"></span>
+							<small class="dlg-reason" bind:if="c.reason != ''" bind:text="c.reason"></small>
+						</button>
+					</li>
+				</template>
+			</ul>
+			<div class="dlg-timer" aria-hidden="true"><div id="timer" class="dlg-timer-fill"></div></div>
+		</div>
+		<p id="said" class="dlg-sr" aria-live="polite" bind:text="speaker + ': ' + plain"></p>
+	</main>
+</body>
+</html>

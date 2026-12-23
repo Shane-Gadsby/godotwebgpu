@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueStaging" inherits="Node" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Default staging for a conversation: actors that face each other, a camera that goes to the speaker, a simple shot list, all driven by [code]cue[/code] lines.
+	</brief_description>
+	<description>
+		Add a [DialogueStaging] to the scene, set [member runner] to a [DialogueRunner] and the cues below do something. Nothing here is on until the node is added, and every part is replaceable: set [member builtin_cues] to [code]false[/code] to take every cue yourself, set a handler for one cue with [method set_cue_handler], or override [method _handle_cue] in a script.
+		[b]Cues.[/b] A [code].talk[/code] file asks with an ordinary [code]cue[/code] line, in text and in the graph editor alike; the names of actors are [member DialogueActor.speaker_id]s, and [code]speaker[/code] and [code]listener[/code] stand for the person talking now and the person they talk to.
+		[codeblock lang=text]
+		cue face_each_other marra hero        # both turn to the other; with more names, everyone turns to the first
+		cue look_at hero camera               # one actor turns to another actor, or to the camera
+		cue camera close_up marra hero 0.8    # the camera goes to a framing of marra, hero being the other party, in 0.8 s
+		cue camera medium hero cut            # `cut` is no time at all; no actor means the speaker
+		cue camera auto                       # follow the speaker again (see auto_camera)
+		cue shot interrogation                # play the steps of shots["interrogation"]
+		cue camera_reset                      # the camera goes back to where it was when the conversation began
+		[/codeblock]
+		[b]Framings.[/b] [code]wide[/code], [code]medium[/code], [code]close_up[/code], [code]over_shoulder[/code] (behind the other party, looking past them) and [code]two_shot[/code] (to the side of both). A framing is a [Dictionary] ([code]mode[/code], [code]distance[/code], [code]height[/code], [code]side[/code], [code]look_height[/code], [code]fov[/code] for 3D; [code]zoom[/code] and [code]offset[/code] for a [Camera2D]); [member framings] changes one by name or adds one, and the keys it leaves out keep their default. A camera stands on the line from the speaker to the other party, so the speaker looks toward the person they talk to.
+		[b]The camera.[/b] The 3D camera is [member camera_3d], or the viewport's current [Camera3D]; a 2D game uses [member camera_2d] or the current [Camera2D]. The node moves the camera itself (ease in and out over [member camera_time]) and remembers where it was, so the camera goes home when the conversation ends ([member restore_camera]).
+		[b]Automatic staging.[/b] [member auto_face] turns everyone who has spoken in the conversation toward whoever speaks. [member auto_camera] moves the camera to [member auto_framing] on the speaker at every line. An explicit [code]cue camera[/code] or [code]cue shot[/code] takes the camera over until [code]cue camera auto[/code], so a file can mix both.
+		[b]Shots.[/b] [member shots] maps a name to a list of steps, each a [Dictionary] of [code]preset[/code], [code]actor[/code], [code]other[/code], [code]time[/code] (or [code]cut[/code]: [code]true[/code]) and [code]hold[/code] (seconds to stay, 2 by default). [code]cue shot name[/code] plays them one after another. An actor or camera that is missing skips the step with a warning, never an error.
+		Facing uses [method DialogueActor.face_toward], so a 3D actor turns around the Y axis at its [member DialogueActor.face_speed], and a 2D game hears [signal DialogueActor.facing_changed].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="_handle_cue" qualifiers="virtual">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="args" type="Array" />
+			<description>
+				Called for every cue before the built-in handlers. Override it in a script and return [code]true[/code] for a cue you handled; return [code]false[/code] to let the built-in one run.
+			</description>
+		</method>
+		<method name="advance">
+			<return type="void" />
+			<param index="0" name="delta" type="float" />
+			<description>
+				Moves a camera move and a shot forward by [param delta] seconds. The node does this every frame; call it yourself in a test or a paused scene.
+			</description>
+		</method>
+		<method name="attach">
+			<return type="void" />
+			<param index="0" name="runner" type="DialogueRunner" />
+			<description>
+				Listens to [param runner] (its [signal DialogueRunner.cue], [signal DialogueRunner.line_started] and [signal DialogueRunner.finished]) instead of the node [member runner] names.
+			</description>
+		</method>
+		<method name="clear_cue_handler">
+			<return type="void" />
+			<param index="0" name="cue" type="String" />
+			<description>
+				Removes the handler set for [param cue], so the built-in one runs again.
+			</description>
+		</method>
+		<method name="face_each_other">
+			<return type="void" />
+			<param index="0" name="who" type="PackedStringArray" />
+			<description>
+				Makes the first actor face the second and everyone else face the first. [param who] are speaker ids.
+			</description>
+		</method>
+		<method name="get_builtin_cues" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the cues this node handles.
+			</description>
+		</method>
+		<method name="get_current_shot" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the name of the shot that is playing, or an empty string.
+			</description>
+		</method>
+		<method name="get_framing_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the framings: the built-in ones and the ones in [member framings].
+			</description>
+		</method>
+		<method name="get_framing_transform" qualifiers="const">
+			<return type="Transform3D" />
+			<param index="0" name="framing" type="String" />
+			<param index="1" name="actor" type="String" />
+			<param index="2" name="other" type="String" default="&quot;&quot;" />
+			<description>
+				Returns where the 3D camera would stand for [param framing] on [param actor] with [param other] as the other party, without moving it. Returns an identity transform, and says why, for an unknown framing or actor. Useful for a game's own camera.
+			</description>
+		</method>
+		<method name="get_listener" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the speaker id of the person the speaker is talking to (the one who spoke before), or an empty string.
+			</description>
+		</method>
+		<method name="get_participants" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the speaker ids that have spoken in the conversation so far.
+			</description>
+		</method>
+		<method name="get_speaker" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the speaker id of the line that was said last.
+			</description>
+		</method>
+		<method name="handle_builtin_cue">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="args" type="Array" />
+			<description>
+				Runs the built-in handler for the cue [param name] with [param args] and returns [code]true[/code] if there is one. A handler or [method _handle_cue] that wants the normal behaviour as well can call it.
+			</description>
+		</method>
+		<method name="has_cue_handler" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="cue" type="String" />
+			<description>
+				Returns [code]true[/code] when a handler is set for [param cue].
+			</description>
+		</method>
+		<method name="is_camera_moving" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the camera is on its way to a framing.
+			</description>
+		</method>
+		<method name="is_shot_playing" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a shot is playing.
+			</description>
+		</method>
+		<method name="look_at">
+			<return type="void" />
+			<param index="0" name="who" type="String" />
+			<param index="1" name="what" type="String" />
+			<description>
+				Turns the actor [param who] toward [param what]: an actor's speaker id, [code]speaker[/code], [code]listener[/code] or [code]camera[/code].
+			</description>
+		</method>
+		<method name="move_camera">
+			<return type="bool" />
+			<param index="0" name="framing" type="String" />
+			<param index="1" name="actor" type="String" default="&quot;speaker&quot;" />
+			<param index="2" name="other" type="String" default="&quot;&quot;" />
+			<param index="3" name="time" type="float" default="-1.0" />
+			<description>
+				Moves the camera to [param framing] on [param actor] ([code]"speaker"[/code] by default) with [param other] as the other party, in [param time] seconds ([member camera_time] when negative, a cut when [code]0[/code]). Returns [code]false[/code] when the actor, the framing or the camera is missing.
+			</description>
+		</method>
+		<method name="play_shot">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Plays the shot named [param name] from [member shots]. Returns [code]false[/code] for an unknown one.
+			</description>
+		</method>
+		<method name="reset_camera">
+			<return type="void" />
+			<param index="0" name="time" type="float" default="-1.0" />
+			<description>
+				Moves the camera back to where it was when the conversation began, in [param time] seconds ([member camera_time] when negative), and stops a shot.
+			</description>
+		</method>
+		<method name="reset_conversation">
+			<return type="void" />
+			<description>
+				Forgets who has spoken, and lets the automatic camera take over again.
+			</description>
+		</method>
+		<method name="set_cue_handler">
+			<return type="void" />
+			<param index="0" name="cue" type="String" />
+			<param index="1" name="handler" type="Callable" />
+			<description>
+				Sets [param handler] to run instead of the built-in handler for [param cue]. It is called with the cue's arguments as an [Array] of [String]s. [signal cue_handled] is emitted with [code]builtin[/code] [code]false[/code].
+			</description>
+		</method>
+		<method name="stop_shot">
+			<return type="void" />
+			<description>
+				Stops the shot that is playing and leaves the camera where it is.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="auto_camera" type="bool" setter="set_auto_camera" getter="get_auto_camera" default="false">
+			If [code]true[/code], the camera moves to [member auto_framing] on the speaker at every line, unless a [code]cue camera[/code] or [code]cue shot[/code] has taken it over.
+		</member>
+		<member name="auto_face" type="bool" setter="set_auto_face" getter="get_auto_face" default="false">
+			If [code]true[/code], everyone who has spoken in the conversation turns toward whoever speaks now, and the speaker toward the person they talk to.
+		</member>
+		<member name="auto_framing" type="String" setter="set_auto_framing" getter="get_auto_framing" default="&quot;medium&quot;">
+			The framing [member auto_camera] uses.
+		</member>
+		<member name="builtin_cues" type="bool" setter="set_builtin_cues" getter="get_builtin_cues_enabled" default="true">
+			If [code]false[/code], the built-in cues and the automatic staging do nothing, and every cue is left to your handlers and [method _handle_cue].
+		</member>
+		<member name="camera_2d" type="NodePath" setter="set_camera_2d" getter="get_camera_2d" default="NodePath(&quot;&quot;)">
+			The [Camera2D] to move. Empty means the viewport's current one.
+		</member>
+		<member name="camera_3d" type="NodePath" setter="set_camera_3d" getter="get_camera_3d" default="NodePath(&quot;&quot;)">
+			The [Camera3D] to move. Empty means the viewport's current one.
+		</member>
+		<member name="camera_time" type="float" setter="set_camera_time" getter="get_camera_time" default="0.5">
+			How long a camera move takes, in seconds. [code]0[/code] cuts.
+		</member>
+		<member name="framings" type="Dictionary" setter="set_framings" getter="get_framings" default="{}">
+			Framings that change or add to the built-in ones, by name. See the class description for the keys.
+		</member>
+		<member name="restore_camera" type="bool" setter="set_restore_camera" getter="get_restore_camera" default="true">
+			If [code]true[/code], the camera goes back to where it was when the conversation ends.
+		</member>
+		<member name="runner" type="NodePath" setter="set_runner" getter="get_runner" default="NodePath(&quot;&quot;)">
+			The [DialogueRunner] whose cues and lines to follow.
+		</member>
+		<member name="shots" type="Dictionary" setter="set_shots" getter="get_shots" default="{}">
+			Shot lists: a name, then an [Array] of steps (or one step). A step is a [Dictionary] with [code]preset[/code], [code]actor[/code], [code]other[/code], [code]time[/code] or [code]cut[/code], and [code]hold[/code].
+		</member>
+	</members>
+	<signals>
+		<signal name="camera_arrived">
+			<description>
+				Emitted when the camera has reached its framing.
+			</description>
+		</signal>
+		<signal name="camera_moved">
+			<param index="0" name="framing" type="String" />
+			<param index="1" name="speaker_id" type="String" />
+			<description>
+				Emitted when the camera starts moving to a framing of [param speaker_id].
+			</description>
+		</signal>
+		<signal name="cue_handled">
+			<param index="0" name="name" type="String" />
+			<param index="1" name="args" type="Array" />
+			<param index="2" name="builtin" type="bool" />
+			<description>
+				Emitted after a cue was handled, by a built-in handler ([param builtin] [code]true[/code]) or by yours.
+			</description>
+		</signal>
+		<signal name="shot_finished">
+			<param index="0" name="name" type="String" />
+			<description>
+				Emitted when a shot has played its last step or was stopped.
+			</description>
+		</signal>
+		<signal name="shot_started">
+			<param index="0" name="name" type="String" />
+			<description>
+				Emitted when a shot starts.
+			</description>
+		</signal>
+	</signals>
+</class>

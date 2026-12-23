@@ -64,6 +64,7 @@ static HtmlView *make(const String &p_html, bool p_shared) {
 	view->set_content_minimum_size(false);
 	view->set_size(Size2(800, 600));
 	view->get_style_engine().set_shared_custom_slots_for_test(p_shared);
+	view->get_style_engine().set_skip_custom_subtrees_for_test(false); // (this case is about the styles the elements move to: every element is visited)
 	view->load_html_string(p_html);
 	view->update_now();
 	return view;

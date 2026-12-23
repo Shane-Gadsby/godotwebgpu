@@ -506,6 +506,27 @@ public:
 	};
 	CustomCounts get_custom_counts() const;
 	void set_shared_custom_slots_for_test(bool p_on);
+	// Task 771: the maps of custom properties the page's styles hold, as the memory they take: `maps` is every distinct map (a style's own
+	// and the ones a chain reaches), `entries` what they hold between them (a chained map holds only what it adds over its parent's),
+	// `resolved` what the maps of the styles say in all (the entries a flat copy for every style would hold), `longest_chain` the most
+	// maps a lookup passes.
+	struct CustomMapStats {
+		uint64_t maps = 0;
+		uint64_t entries = 0;
+		uint64_t resolved = 0;
+		int longest_chain = 0;
+	};
+	CustomMapStats get_custom_map_stats(const Dom &p_dom, const StyleResult &p_result) const;
+	void set_chained_custom_maps_for_test(bool p_on); // false: every map is a flat copy of its parent's, as before task 771
+	// Task 771: the elements below one a changed custom property reaches are not visited when none of them reads it (a bloom of what the
+	// elements below each element read). `custom_subtrees_skipped` counts the subtrees left out of a walk, `custom_stale_fixed` the elements
+	// below a skipped one that a later walk through them gave the map they should have had. `set_skip_custom_subtrees_for_test(false)` is the control.
+	uint64_t get_custom_subtrees_skipped() const;
+	uint64_t get_custom_stale_fixed() const;
+	void set_skip_custom_subtrees_for_test(bool p_on);
+	// Gives the elements an update left on an old map of custom properties (below a subtree it skipped) the one their parent has, so a comparison of
+	// styles slot by slot sees what a full restyle gives. Nothing in the engine or the view needs it.
+	void settle_custom_maps(Dom &p_dom, StyleResult &r_result);
 	// What the rule matcher did since the engine was made (work counters for the tests, task 681): elements cascaded, selectors looked at
 	// in the buckets and in the universal one, calls of the selector matcher, and the ones for a pseudo-element.
 	struct MatchStats {

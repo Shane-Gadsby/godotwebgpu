@@ -85,7 +85,8 @@ They are registered by `kit.start()`.
 | Settings | `screens/settings.gd` | `closed`; `show_tab("controls")` |
 | HUD | `screens/hud.gd` | `set_meter`, `set_objective`, `set_ammo`, `notify`, `show_interact`, `set_hotbar` |
 | Inventory | `screens/inventory.gd` | `set_items`, `set_gold`; `item_used`, `item_equipped`, `item_dropped` |
-| Dialogue | `screens/dialogue.gd` | `start(lines)`; `choice_made`, `finished` |
+| Dialogue (a list of lines in code) | `screens/dialogue.gd` | `start(lines)`; `choice_made`, `finished` |
+| Talk, six templates that play a `.talk` file (box, bubbles, visual novel, choice wheel, subtitles, chat log) | `screens/talk.gd`, `talk_bubbles.gd`, `talk_novel.gd`, `talk_wheel.gd`, `talk_subtitles.gd`, `talk_chat.gd` | `play(resource, node, context)`, `stop()`, `dialogue_theme`; `finished`, `cue`, `line_started`, `choice_made`. Parts, variables, themes and how to build your own: `dialogue/CUSTOMISING.md` |
 | Shop | `screens/shop.gd` | `open(data)`; `bought`, `sold` |
 | Loading | `screens/loading.gd` | `set_progress(fraction, text)`, `set_tips(list)`, `game_name`, `wait_for_input`; `finished` |
 | Save slots | `screens/save_slots.gd` | `open("save" or "load", saves, capacity)`; `save_requested(id)`, `load_requested(id)`, `delete_requested(id)`, `closed` |

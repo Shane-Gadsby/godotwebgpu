@@ -1117,6 +1117,7 @@ TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {
 		// Transitions that started are run to their end, so the styles on show are the computed ones.
 		clock += 100.0;
 		page.engine.animate(page.dom, page.result, clock);
+		page.engine.settle_custom_maps(page.dom, page.result); // (the elements below a subtree no element of which read a changed custom property keep the old map until a walk reaches them)
 		// A second engine restyles the same DOM from scratch; the DOM's dirty bits it touches are put back afterwards.
 		StyleEngine fresh_engine;
 		StyleResult fresh;

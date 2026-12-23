@@ -731,6 +731,28 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	uint64_t walk_children = 0; // children update()'s walk read, for tests.
 	StyleEngine::CustomCounts custom_counts; // task 684
 	bool shared_custom_slots = true; // task 684: tests turn it off for the control
+	bool chained_custom_maps = true; // task 771: a map holds what it adds over its parent's, not a copy of it (tests turn it off for the control)
+	bool skip_custom_subtrees = true; // task 771: the walk leaves out the elements below one that read none of what changed (tests turn it off for the control)
+	// What the elements below each element read of the custom properties (NodeId -> bloom of the style's uses_customs, CUSTOMS_ANY when one declares
+	// custom properties, has a pseudo-element or is animating one), the elements' own included. Only ever grows until the next full restyle,
+	// so it can say "may read" and never "reads none" wrongly; each element the walk visits adds its own and its subtree's to its ancestors'.
+	LocalVector<uint16_t> customs_subtree;
+	struct CustomChangesMemo { // what custom_map_changes() answered for the last pair of parent maps (the elements of a card list ask it once each)
+		Ref<CustomPropertyMap> from;
+		Ref<CustomPropertyMap> to;
+		uint16_t bloom = 0;
+	} custom_changes_memo;
+	struct CustomsMove {
+		Ref<CustomPropertyMap> map;
+		int32_t to;
+		uint32_t klass;
+	};
+	HashMap<int32_t, LocalVector<CustomsMove>> customs_moves; // one update's (or one settle_custom_maps()'s)
+	int32_t inherit_customs(Dom &p_dom, StyleResult &r_result, NodeId p_node, int32_t p_slot, const Ref<CustomPropertyMap> &p_map);
+	const ComputedStyle *customs_authority(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const ComputedStyle *p_style) const;
+	bool customs_subtree_valid = false; // customs_subtree has been kept since a full restyle
+	uint64_t custom_subtrees_skipped = 0;
+	uint64_t custom_stale_fixed = 0;
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
 	struct MatchScratch { // made by the first cascade: a view that has not been styled has none
 		StyleEngine::MatchStats stats; // work counters of each_match(), for tests (task 681)

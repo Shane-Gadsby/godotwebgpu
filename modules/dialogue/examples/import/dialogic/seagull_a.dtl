@@ -1,0 +1,56 @@
+label intro
+set {mood} = "hungry|full"
+character_narrator: It has been smooth sailing thus far, but now you face one of the most dangerous situations you've ever encountered.
+character_narrator: A seagull nesting ground lies ahead, and all attempts to pass have been met with vicious nips and pecks. And what they've done to the poop deck has given it an entirely new meaning!
+character_narrator: (It may never be clean again...)
+if {mood}==hungry character_tell: They look like they haven't seen a tourist in weeks.
+if {mood}==full character_tell: They've clearly had chips already today. You can tell by the belching.
+if {party}==yes character_narrator: They've noticed that you've packed nothing but food. Word is getting around.
+character_narrator: Think! Surely you have something onboard that can help?
+[signal arg_type="dict" arg="{"event_name":"show item selection"}"]
+
+label rumour
+character_narrator: Squawking on the wind, and a smell.
+
+label scout
+character_narrator: Steve looks at the horizon, then at your lunch, then hides your lunch.
+
+label use box_of_chips great, fine if {mood}==full
+character_narrator: You throw the [color=green]{picked_item_name}[/color].
+character_narrator: The seagulls stop still for a second, before erupting in a raucous cacophony.
+character_narrator: They dart as one towards where it landed and break out into a fight that I'm sure their grandchildren will hear squawk of!
+character_narrator: You leave hastily while the brawl continues.
+if {grade}==fine character_narrator: Half of them are too full to join in, and see you off personally.
+
+label use sandwich fine, great if {mood}==full
+character_narrator: You lob the [color=green]{picked_item_name}[/color]. The gulls stop dead. Is that... pickle?
+if {grade}==great character_narrator: After a week of nothing but chips it brings a tear to their eyes. They wave you through like royalty.
+if {grade}==fine character_narrator: It takes them four seconds to finish it, and you five to get past. Close enough.
+
+label use bucket_of_fish fine
+character_narrator: You tip out the [color=green]{picked_item_name}[/color]. They live in the sea's biggest fish shop, but free is free.
+
+label use packet_of_chips bad
+character_narrator: One [color=red]{picked_item_name}[/color]. Forty gulls. You watch them do the maths, then come for the rest of you.
+
+label use juicy_fish fine
+character_narrator: A gull takes the [color=green]{picked_item_name}[/color]. The rest take the gull. In the confusion you slip past, feeling complicit.
+
+label use shovel hilarious
+character_narrator: You swing the [color=red]{picked_item_name}[/color] heroically. A gull lands on it, and is now being carried around like royalty.
+
+label use beach_ball hilarious
+character_narrator: The gulls pop the [color=red]{picked_item_name}[/color], and the bang frightens them far less than it frightens your crew.
+
+label use spare_sail bad
+character_narrator: You throw the [color=red]{picked_item_name}[/color] over the flock. You now have one very large, very angry, flying sail.
+
+label talk bad
+character_narrator: You ask to speak to whoever is in charge. They all are.
+character_narrator: They discuss your request on the poop deck, at length.
+
+label use @any bad
+character_narrator: You attempt to throw the [color=red]{picked_item_name}[/color] towards the swarm, but it lands on one of the crew's helmets.
+character_narrator: The gulls now focus on the poor soul, and launch another attack.
+character_narrator: You decide to hell with it and raise the main sails to full, fleeing the scene, but not before your crew member loses an eye to those monsters.
+character_narrator: You continue your journey, but the atmosphere on the ship has soured considerably...

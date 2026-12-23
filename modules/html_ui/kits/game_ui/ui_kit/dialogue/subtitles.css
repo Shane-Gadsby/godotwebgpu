@@ -1,0 +1,43 @@
+/*
+ * Template 5, subtitles and a cinematic bar: for barks and cutscenes. A letterbox top and bottom (set --dlg-sub-bar-height to 0 for none),
+ * the speaker and the line centred above the bottom bar, and, when a conversation does ask something, the replies in a row under it with a
+ * timer. Lines go on by themselves once read (auto is on); accept skips one.
+ * Parts: .dlg-bar (.dlg-bar-top, .dlg-bar-bottom), .dlg-caption (.dlg-name .dlg-text), .dlg-replies > .dlg-choices, .dlg-timer.
+ * Its own variables: --dlg-sub-bar-height, --dlg-sub-bar-bg, --dlg-sub-size (the caption's text size), --dlg-sub-fg (the caption's text colour: white, whatever the theme, as it sits on a picture), --dlg-sub-bg (the band behind the
+ * caption), --dlg-sub-outline (the text shadow that keeps a caption readable on any picture).
+ */
+.dlg-subtitles { padding: 0; justify-content: flex-end; position: relative; }
+.dlg-subtitles .dlg-bar { position: absolute; left: 0; right: 0; height: var(--dlg-sub-bar-height, 9vh); background: var(--dlg-sub-bar-bg, #000); pointer-events: none; }
+.dlg-subtitles .dlg-bar-top { top: 0; }
+.dlg-subtitles .dlg-bar-bottom { bottom: 0; }
+.dlg-subtitles .dlg-stack { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.9rem; padding: 0 4rem calc(var(--dlg-sub-bar-height, 9vh) + 1.6rem); }
+.dlg-subtitles .dlg-caption {
+	box-sizing: border-box;
+	max-width: var(--dlg-max-width, 52rem);
+	padding: 0.3rem 1.2rem;
+	background: var(--dlg-sub-bg, rgb(0 0 0 / 0.55));
+	border-radius: var(--dlg-radius, 0.5rem);
+	color: var(--dlg-sub-fg, #fff);
+	text-align: center;
+	cursor: pointer;
+}
+.dlg-subtitles .dlg-name { display: inline; margin: 0 0.6rem 0 0; font-size: calc(var(--dlg-sub-size, 1.5rem) * 0.7); text-shadow: var(--dlg-sub-outline, 0 1px 3px #000, 0 0 8px #000); }
+.dlg-subtitles .dlg-text {
+	display: inline;
+	min-height: 0;
+	font-size: var(--dlg-sub-size, 1.5rem);
+	-godot-typewriter: none;
+	text-shadow: var(--dlg-sub-outline, 0 1px 3px #000, 0 0 8px #000);
+	text-wrap: balance;
+}
+.dlg-subtitles .dlg-caption:has(.dlg-text:empty) { display: none; }
+.dlg-subtitles .dlg-replies { width: min(46rem, 90%); }
+.dlg-subtitles .dlg-choices { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+.dlg-subtitles .dlg-choices > li { flex: 0 1 auto; }
+.dlg-subtitles .dlg-choice { width: auto; justify-content: center; background: color-mix(in srgb, var(--dlg-choice-bg, var(--ui-button-background)) 80%, transparent); }
+.dlg-subtitles .dlg-reason { margin-left: 0; }
+
+@media (max-width: 820px), (orientation: portrait) {
+	.dlg-subtitles .dlg-stack { padding: 0 0.8rem calc(var(--dlg-sub-bar-height, 9vh) + 1rem); }
+	.dlg-subtitles .dlg-name, .dlg-subtitles .dlg-text { font-size: calc(var(--dlg-sub-size, 1.5rem) * 0.85); }
+}

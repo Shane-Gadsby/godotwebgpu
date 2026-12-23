@@ -1,0 +1,37 @@
+/* Parchment: warm paper, brown ink, a serif face and a heavy rule. */
+:root {
+	--dlg-bg: linear-gradient(160deg, #f1e4c3 0%, #e6d4a8 100%);
+	--dlg-fg: #3a2a18;
+	--dlg-muted: #7c6644;
+	--dlg-accent: #9a4f1a;
+	--dlg-border: #7b5a2e;
+	--dlg-scrim: rgba(40, 26, 10, 0.62);
+	--dlg-name-fg: #8a3d12;
+	--dlg-focus: #b4531a;
+	--dlg-choice-bg: #ecdcb4;
+	--dlg-choice-fg: #3a2a18;
+	--dlg-choice-hover-bg: #f6e9c6;
+	--dlg-choice-border: #a98852;
+	--dlg-choice-radius: 6px;
+	--dlg-radius: 8px;
+	--dlg-border-width: 3px;
+	--dlg-shadow: 0 8px 24px rgba(40, 26, 10, 0.45);
+	--dlg-clip: none;
+	--dlg-font: "Georgia", "Noto Serif", "DejaVu Serif", serif;
+	--dlg-name-font: "Georgia", "Noto Serif", "DejaVu Serif", serif;
+	--dlg-name-transform: uppercase;
+	--dlg-text-size: 1.25rem;
+	--dlg-portrait-shape: 4px;
+	--dlg-bubble-bg: #f4e8c8;
+	--dlg-bubble-fg: #3a2a18;
+	--dlg-bubble-radius: 10px;
+	--dlg-bubble-reply-bg: #e8d4a0;
+	--dlg-bubble-reply-fg: #3a2a18;
+	--dlg-vn-band-bg: linear-gradient(to bottom, transparent, rgba(240, 226, 190, 0.94) 30%);
+	--dlg-chat-me-bg: #9a4f1a;
+	--dlg-chat-them-bg: #e3d1a3;
+	--dlg-chat-them-fg: #3a2a18;
+	--dlg-sub-bar-bg: #20150a;
+	--dlg-wheel-item-radius: 10px;
+	--dlg-vn-choice-radius: 10px;
+}

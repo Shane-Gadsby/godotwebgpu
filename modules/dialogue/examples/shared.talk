@@ -1,0 +1,5 @@
+// res://dialogue/shared.talk
+// Pieces other conversations call.
+node crew_groan {
+    narrator: The crew groan, all together, like a door.  #id:sha-0001
+}

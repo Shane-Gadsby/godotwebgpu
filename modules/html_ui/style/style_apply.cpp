@@ -5852,34 +5852,11 @@ bool eq(const LineHeight &a, const LineHeight &b) {
 bool eq(const AlignValue &a, const AlignValue &b) {
 	return a.value == b.value && a.safe == b.safe && a.unsafe == b.unsafe && a.legacy == b.legacy;
 }
-bool tokens_equal(const CssTokenList &a, const CssTokenList &b) {
-	if (a.size() != b.size()) {
-		return false;
-	}
-	for (int i = 0; i < a.size(); i++) {
-		if (a[i].type != b[i].type || a[i].number != b[i].number || a[i].value != b[i].value) {
-			return false;
-		}
-	}
-	return true;
-}
 bool eq(const Ref<CustomPropertyMap> &a, const Ref<CustomPropertyMap> &b) {
 	if (a == b) {
 		return true;
 	}
-	if (a.is_null() || b.is_null()) {
-		return (a.is_null() || a->values.is_empty()) && (b.is_null() || b->values.is_empty());
-	}
-	if (a->values.size() != b->values.size()) {
-		return false;
-	}
-	for (const KeyValue<StringName, CssTokenList> &kv : a->values) {
-		const CssTokenList *o = b->values.getptr(kv.key);
-		if (!o || !tokens_equal(kv.value, *o)) {
-			return false;
-		}
-	}
-	return true;
+	return CustomPropertyMap::equal(a.ptr(), b.ptr());
 }
 
 template <typename T>
@@ -5902,23 +5879,30 @@ static bool shader_custom_properties_differ(const Ref<CustomPropertyMap> &a, con
 	if (a == b) {
 		return false;
 	}
+	if (a.is_valid() && b.is_valid() && a->hashes_valid && b->hashes_valid) {
+		return a->shader_hash != b->shader_hash; // (the hash of the --shader-* names and values alone)
+	}
 	int in_a = 0, in_b = 0;
+	bool differ = false;
 	if (a.is_valid()) {
-		for (const KeyValue<StringName, CssTokenList> &kv : a->values) {
-			if (!String(kv.key).begins_with("--shader-")) {
-				continue;
+		a->for_each([&](const StringName &p_name, const CssTokenList &p_value) {
+			if (differ || !String(p_name).begins_with("--shader-")) {
+				return;
 			}
 			in_a++;
-			const CssTokenList *other = b.is_valid() ? b->values.getptr(kv.key) : nullptr;
-			if (!other || css_serialize_tokens(kv.value) != css_serialize_tokens(*other)) {
-				return true;
+			const CssTokenList *other = b.is_valid() ? b->get(p_name) : nullptr;
+			if (!other || css_serialize_tokens(p_value) != css_serialize_tokens(*other)) {
+				differ = true;
 			}
-		}
+		});
+	}
+	if (differ) {
+		return true;
 	}
 	if (b.is_valid()) {
-		for (const KeyValue<StringName, CssTokenList> &kv : b->values) {
-			in_b += String(kv.key).begins_with("--shader-") ? 1 : 0;
-		}
+		b->for_each([&](const StringName &p_name, const CssTokenList &) {
+			in_b += String(p_name).begins_with("--shader-") ? 1 : 0;
+		});
 	}
 	return in_a != in_b;
 }

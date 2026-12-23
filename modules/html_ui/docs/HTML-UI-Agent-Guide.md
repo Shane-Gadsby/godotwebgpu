@@ -43,6 +43,7 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 | A Godot Control or 3D view in the page | `<godot-slot name="x">` and a child Control named `x` | positioning it by script |
 | A page in the 3D world | `HtmlView3D` | a SubViewport of your own |
 | Whole ready-made game screens | the UI kit: Project > Tools > Add UI Kit..., source `modules/html_ui/kits/game_ui`. Twelve screens: main menu, pause, settings, HUD, inventory, dialogue, shop, loading, save slots, credits, game over, leaderboard. Its pages are written the way this guide says (the script is the model, `bind:` and `on:` everywhere, no `inner_html`), so read one before writing the same kind of screen | starting from nothing |
+| A conversation (a `.talk` file) on screen | one of the kit's six dialogue templates (section 7, "Dialogue templates") | a box of your own bound by hand |
 
 ## 2. The loop: write, check, test, look
 
@@ -185,7 +186,7 @@ Editing a style sheet is not a new page. A `CssStyleSheet.source` that changes, 
 runtime (`ThemeDB.set_style_variable()`, a Theme's variable override) parse only the sheet that changed and restyle only the elements the changed rules
 can reach: the rules at the front and at the back of the sheet that are the same text are the same, and the elements the ones between match (old
 rules and new) restyle, with what they pass on to their children. A custom property that moved restyles only the elements that read that name with `var()`,
-and a value no rule or markup of the page names costs the root. The elements below that read no custom property stay on the styles they shared (one copy per distinct style, not one per element), and an element that declares nothing different from what it inherits holds its parent's map of custom properties, not its own. The whole page restyles, as before, when the edit adds, removes or moves a sheet
+and a value no rule or markup of the page names costs the root. The elements below that read no custom property stay on the styles they shared (one copy per distinct style, not one per element), and an element that declares nothing different from what it inherits holds its parent's map of custom properties, not its own. An element that declares a custom property holds only what it adds or changes, over a reference to its parent's map (a chain of at most six, then a flat copy), so a hundred theme variables are held once and not once per element that declares one. A subtree in which no element reads the changed name (no `var()` of it, no custom property declared, no `::before` or `::after`, none animating; a `--shader-*` name is always walked all the way down, its uniforms are read without a `var()`) is not visited at all: the walk is the cost of the elements down to the readers, not of the whole page, and an element below it that is looked at later (a class, a child added) is given the map it should have on the way down. `getComputedStyle()` of a name starting `--` is right for every element either way. The whole page restyles, as before, when the edit adds, removes or moves a sheet
 (a new `<style>`, `add_stylesheet_string()`, another `<link>`), when a rule that changed is an at-rule (`@media`, `@keyframes`, `@font-face`, `@layer`,
 `@container`...) or has rules nested in it, when it styles a `::-webkit-scrollbar` part, when more than 256 rules differ, or when a sheet was edited twice
 between two updates. Put the rules a script will change at run time in a sheet of their own, outside `@media`, and the edit stays small. `get_update_stats()`
@@ -1157,6 +1158,17 @@ stops short of the view's bottom edge. A view that a container sizes to its mini
 - gets one console entry for each blocked call or file, naming it and why; the page carries on without it.
 
 **Player text.** Use `{{ }}`, `bind:text` or `text_content`. Never join it into `inner_html` or `load_html_string()`.
+
+**Dialogue templates.** The kit has six pages that play a `DialogueRunner` (a `.talk` file; `docs/agents/Dialogue-Agent-Guide.md`): the classic box, speech bubbles, a
+visual novel, a choice wheel, subtitles and a chat log (`ui_kit/screens/talk*.html`, with `talk_base.gd` under their scripts and `ui_kit/dialogue/` for their CSS, four themes and
+`CUSTOMISING.md`). Each is bound to the runner as the page's model, so the page needs no script to show a conversation: `view.model = runner`, with `advance()` and
+`choose(index)` as the handlers. The looks are `--dlg-*` custom properties (one vocabulary for all six, falling back to the kit's `--ui-*` tokens); a theme is a sheet of
+them on `:root` added to `view.stylesheets` (`dialogue_theme = "parchment"`), because a sheet the page links beats the view's, so `:root { --dlg-x }` in a linked sheet would
+hide a theme. Patterns they use that fit other pages: a part with a model of its own (`element.model = {"entries": history}`, then `notify_list_changed("entries")`: the log
+and the backlog); a list laid out from a table when the stylesheet has no `sin()` (the wheel: `data-n` on the list, `li:nth-of-type(k)` rules, since a `<template>` is a child
+too); a log that follows the newest row unless the reader scrolled up (`get_scroll_position()`, `get_scroll_size()`, `scroll_to()`); `follow()` for a bubble over a `Node2D` or
+`Node3D`; a locked choice that stays focusable (`aria-disabled`, not `disabled`) so a pad and a screen reader can read why; the whole line in a `.dlg-sr` element for a
+screen reader while the visible copy types itself out and is `aria-hidden`.
 
 ### From C# and GDExtension
 
