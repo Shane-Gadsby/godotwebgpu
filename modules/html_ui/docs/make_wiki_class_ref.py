@@ -162,7 +162,7 @@ def bbcode(text, cls):
             blocks.append(f"```{m.group(1) or ''}\n{body}\n```")
             continue
         items = []
-        for line in (l.strip() for l in part.split("\n")):
+        for line in (raw.strip() for raw in part.split("\n")):
             if not line:
                 continue
             if line.startswith("- ") and items and items[-1].startswith("- "):
