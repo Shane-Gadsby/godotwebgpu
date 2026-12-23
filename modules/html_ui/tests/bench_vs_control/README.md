@@ -1,6 +1,6 @@
 # Control vs HtmlView benchmark
 
-The same seven screens built twice, once from `Control` nodes styled by a `Theme` (`project/screens/*.gd`, `build_control`)
+The same nine screens built twice, once from `Control` nodes styled by a `Theme` (`project/screens/*.gd`, `build_control`)
 and once from HTML and CSS in an `HtmlView` (`build_html`), with the same palette, text sizes and rectangles, measured side
 by side in one process. `project/bench.gd` is the harness, `run.py` (through `run.sh`) the runner.
 
@@ -13,6 +13,8 @@ by side in one process. `project/bench.gd` is the harness, `run.py` (through `ru
 | `settings` | about 45 widgets (sliders, check boxes, drop-downs, text fields, key buttons); three sliders move |
 | `transitions` | 60 cards that move, shrink, fade and change colour every 0.7 s: CSS transitions against one parallel `Tween`. Both sides fade each card as a group: CSS `opacity` composites the card (box, border, text) as one picture and then fades it, so each Control card is a `CanvasGroup` (positioned at the card's centre, so scaling it scales about the centre like `transform`) whose `self_modulate` is tweened (its `modulate` would also fade every node inside the group). Fading every node with its own `modulate` draws a different picture (each part blended on its own) and is cheaper, so it is not what this compares |
 | `tooltips` | 300 cells and a pointer that moves one cell per frame: `:hover .tip { display: block }` against `mouse_entered`/`mouse_exited` signals driving one shared tooltip panel |
+| `dialogue` | a dialogue box on a HUD of 300 static chips: a typewriter line that types itself (a new line every 240 frames), four choices numbered by CSS counters, an input prompt and a glow that blends: `-godot-typewriter`, `counter()`, `<godot-input>` and `mix-blend-mode: screen` against a Label's `visible_characters`, written numbers, a Label and an additive `CanvasItemMaterial` (task 627: the page features the first seven screens leave out) |
+| `deep_nesting` | 40 panels one inside the other and a six-level row, card, row menu; the innermost value changes every frame with its width, so the change climbs out of the nest (task 627) |
 
 ## Running it
 
@@ -26,6 +28,13 @@ run.sh --web                                       # a web export in headed syst
 run.sh --check                                     # exit 1 when HtmlView regressed against baseline.json
 run.sh --update-baseline                           # store this run as the baseline for this platform and renderer
 ```
+
+**Timing through the build queue** (`pb proc media-bench`, task 627): `bq_job.sh <editor before> <editor after> <out dir> [screens] [task]` copies
+each editor binary beside the imported project and writes `<out dir>/job.json`, a bench job of the HtmlView side of the screens named (default
+`dialogue,deep_nesting`, the two for what the other seven cannot see), the number being the geometric mean of `frame.update_ms`. Then
+`bq submit <out dir>/job.json --project godotwebgpu --task <id>` and `bq wait <id>` in the background. The queue picks the media server
+(a GTX 1080) and holds its clocks; `run.sh --check` itself needs the card and a quiet machine, so CI does not run it (the work counts of the
+same features are in the unit tests: `[HtmlUI][Scale][Guard]`).
 
 It needs `bin/godot.linuxbsd.editor.x86_64` (`EDITOR_BIN`) and, for `--web`, a nothreads release web template
 (`TEMPLATE_ZIP`, default `bin/godot.web.template_release.wasm32.nothreads.zip`), built in the tree and never installed:
