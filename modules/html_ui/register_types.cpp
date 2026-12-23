@@ -51,16 +51,18 @@
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
 #include "view/html_motion.h"
-#ifndef _3D_DISABLED
+#if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED) // html_ui_3d=no leaves the world panel out of an export template (task 626)
 #include "view/html_pointer_3d.h"
 #endif
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
 #include "view/html_text_effect.h"
 #include "view/html_ui_resource_format.h"
+#ifndef HTML_UI_TESTER_DISABLED // html_ui_tester=no leaves HtmlUITester out of an export template (task 626)
 #include "view/html_ui_tester.h"
+#endif
 #include "view/html_view.h"
-#ifndef _3D_DISABLED
+#if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED)
 #include "view/html_view_3d.h"
 #endif
 #include "view/lottie_texture.h"
@@ -151,7 +153,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
 	GDREGISTER_INTERNAL_CLASS(HtmlShaderPicture); // A shader() drawn as an image (paint/shader_picture.h).
 	GDREGISTER_CLASS(HtmlView);
-#ifndef _3D_DISABLED
+#if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED)
 	GDREGISTER_CLASS(HtmlView3D);
 	GDREGISTER_CLASS(HtmlPointer3D);
 #endif
@@ -162,7 +164,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlTextEffect);
 	GDREGISTER_CLASS(LottieTexture);
 	GDREGISTER_CLASS(HtmlScreenStack);
+#ifndef HTML_UI_TESTER_DISABLED
 	GDREGISTER_CLASS(HtmlUITester);
+#endif
 	HtmlUI::html_debugger_initialize();
 	HtmlUI::ThemeStylesheet::install();
 	ThemeDB::page_variants_collector = &HtmlView::collect_page_theme_variants;
@@ -311,7 +315,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::css_motion_cache_clear();
 	HtmlUI::css_text_effects_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
-#ifndef _3D_DISABLED
+#if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED)
 	HtmlView3D::free_shared_shaders();
 #endif
 	HtmlUI::html_ui_clear_image_cache();

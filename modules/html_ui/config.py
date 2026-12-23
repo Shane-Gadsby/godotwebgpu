@@ -26,6 +26,31 @@ def get_opts(platform):
             "first update that compiles less. No effect on any other build",
             True,
         ),
+        BoolVariable(
+            "html_ui_tester",
+            "Build HtmlUITester, the class that drives a view the way a player does for a game's own tests. Off in an export template, a "
+            "script that names HtmlUITester fails to parse (editor builds ignore this)",
+            True,
+        ),
+        BoolVariable(
+            "html_ui_3d",
+            "Build HtmlView3D and HtmlPointer3D, a page on a quad in the 3D world. Off in an export template, a scene that holds one "
+            "loads it as a missing node (a game with no world panels needs neither; editor builds ignore this)",
+            True,
+        ),
+        BoolVariable(
+            "html_ui_video_controls",
+            "Build the control bar of <video controls> (Chrome's, drawn from parts). Off, a video with `controls` plays and draws its picture "
+            "with no bar, and the view says so once in the console (editor builds ignore this)",
+            True,
+        ),
+        BoolVariable(
+            "html_ui_hyphenation",
+            "Bundle the built-in English hyphenation patterns that `hyphens: auto` uses (about 0.1 MB of data). Off, `hyphens: auto` "
+            "breaks no word unless the project registers patterns for the page's language, and the view says so once (editor builds "
+            "ignore this)",
+            True,
+        ),
         (
             "html_ui_emoji_font",
             "Build a colour emoji face into HtmlView's fallback fonts (about 10 MB, so off by default): yes (Noto Color Emoji, the bitmap build a distribution installs), a path to one, or no. html_ui/text/emoji_font and HtmlView.set_emoji_font() still win",

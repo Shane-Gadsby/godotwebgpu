@@ -27,6 +27,8 @@ const SCREENS := {
 	"settings": preload("res://screens/settings.gd"),
 	"transitions": preload("res://screens/transitions.gd"),
 	"tooltips": preload("res://screens/tooltips.gd"),
+	"dialogue": preload("res://screens/dialogue.gd"),
+	"deep_nesting": preload("res://screens/deep_nesting.gd"),
 }
 
 var cfg := {"frames": 240, "warmup": 40, "rounds": 3, "clicks": 20, "only": [], "impls": ["control", "html"], "shots": ""}
