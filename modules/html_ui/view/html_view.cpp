@@ -1361,6 +1361,7 @@ void HtmlView::_position_slots() {
 	media.begin_sync();
 	// (A page that never had a slot or a media element has nothing to walk for: most of them.)
 	for (NodeId n = dom.has_seen_media_or_slot() ? dom.next_in_tree_order(dom.get_document(), dom.get_document()) : INVALID_NODE; n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		dom.note_page_walk(1);
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.type == NODE_ELEMENT && media.wants_sync(n)) {
 			media.sync_node(n);

@@ -1130,6 +1130,7 @@ void HtmlView::_sync_prompts() {
 	const String family = HtmlInputDevice::family_name(HtmlInputDevice::get_family());
 	LocalVector<NodeId> prompts;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		dom.note_page_walk(1);
 		if (dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == sn().godot_input) {
 			prompts.push_back(n);
 		}

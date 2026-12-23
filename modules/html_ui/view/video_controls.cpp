@@ -270,6 +270,7 @@ void VideoControls::sync_parts(HtmlView &p_view) {
 	}
 	LocalVector<NodeId> videos;
 	for (NodeId i = 1; i < dom.size(); i++) {
+		dom.note_page_walk(1);
 		if (dom.is_alive(i) && has_controls(dom, i)) {
 			videos.push_back(i);
 		}

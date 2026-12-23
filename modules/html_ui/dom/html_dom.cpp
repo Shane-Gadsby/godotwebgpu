@@ -969,6 +969,7 @@ void Dom::get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int
 	if (sibling_cache_position[p_node] == 0) {
 		int32_t count = 0;
 		for (NodeId c = nodes[parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+			sibling_scan_steps++;
 			if (nodes[c].type == NODE_ELEMENT) {
 				sibling_cache_position[c] = ++count;
 			}
@@ -1024,6 +1025,7 @@ NodeId Dom::get_element_by_id(const StringName &p_id) const {
 		id_index.clear();
 		for (NodeId n = 0; n != INVALID_NODE; n = next_in_tree_order(n, 0)) {
 			const Node &node = nodes[n];
+			id_index_walk_steps++;
 			if (node.type == NODE_ELEMENT && !node.id.is_empty() && !id_index.has(node.id)) {
 				id_index.insert(node.id, n);
 			}

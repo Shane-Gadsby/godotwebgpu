@@ -287,6 +287,10 @@ private:
 	mutable uint64_t sibling_cache_version = UINT64_MAX;
 	mutable LocalVector<int32_t> sibling_cache_position;
 	mutable LocalVector<int32_t> sibling_cache_total;
+	// Work counters for the tests that hold a cost flat as a page grows (nodes and siblings visited, not time).
+	mutable uint64_t sibling_scan_steps = 0;
+	mutable uint64_t id_index_walk_steps = 0;
+	mutable uint64_t page_walk_steps = 0;
 
 	// The nodes that have a dirty byte: every write of one goes through _set_dirty(), which lists the node the first time its byte is not
 	// zero, so the stages that read dirty bits look at this list and not at the whole document (the cost of a frame follows what changed,
@@ -458,6 +462,13 @@ public:
 	NodeId get_element_by_id(const StringName &p_id) const;
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.
 	void get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
+	// Cost counters, for the tests: siblings walked to find a position (:nth-child(), :nth-of-type(), :first-of-type ...), nodes walked to
+	// build the id index, and nodes walked by the whole-page scans of the view (slots and media, prompts, video controls).
+	uint64_t get_sibling_scan_steps() const { return sibling_scan_steps; }
+	uint64_t get_id_index_walk_steps() const { return id_index_walk_steps; }
+	uint64_t get_page_walk_steps() const { return page_walk_steps; }
+	void note_page_walk(uint64_t p_nodes) const { page_walk_steps += p_nodes; }
+	void note_sibling_scan(uint64_t p_steps) const { sibling_scan_steps += p_steps; }
 
 	// Tree-order traversal helpers. p_root bounds the walk; INVALID_NODE when done.
 	NodeId next_in_tree_order(NodeId p_node, NodeId p_root) const;

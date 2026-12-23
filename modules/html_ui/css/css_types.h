@@ -384,6 +384,8 @@ bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_do
 uint32_t css_selector_sibling_combinator_steps();
 // Running count of :has() evaluations (each asks about the element's descendants or following siblings).
 uint32_t css_selector_has_evaluations();
+// Running count of matches that ran out of their step budget (and so answered false: see MAX_MATCH_STEPS).
+uint32_t css_selector_budget_exhaustions();
 // Whether a :has() relative selector (list) matches with p_anchor as the element it is asked of. For the tests.
 bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope = INVALID_NODE);
 

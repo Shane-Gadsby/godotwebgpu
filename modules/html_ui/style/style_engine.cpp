@@ -1591,8 +1591,12 @@ void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_
 	}
 }
 
+// Work done by the :has() invalidation (anchors looked at, marked, compared), for the tests that hold it linear in the siblings.
+static uint64_t g_has_invalidation_steps = 0;
+
 // Marks what a changed :has() result of p_anchor restyles: the anchor, and what the enclosing selector reads from it.
 void StyleEngine::Impl::mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry) {
+	g_has_invalidation_steps++;
 	const Node &an = p_dom.get(p_anchor);
 	if (an.type != NODE_ELEMENT || !state_set_key_matches(an, p_entry.key_type, p_entry.key_name, quirks_mode)) {
 		return;
@@ -1631,6 +1635,7 @@ static bool has_compound_reads(const StyleEngine::Impl::HasCompound &p_compound,
 
 static void has_add_unique(LocalVector<NodeId> &r_set, NodeId p_node) {
 	for (NodeId n : r_set) {
+		g_has_invalidation_steps++;
 		if (n == p_node) {
 			return;
 		}
@@ -1650,6 +1655,7 @@ static void has_step_back(const Dom &p_dom, NodeId p_from, uint8_t p_combinator,
 		case COMBINATOR_NEXT_SIBLING:
 		case COMBINATOR_SUBSEQUENT_SIBLING:
 			for (NodeId s = p_dom.get(p_from).prev_sibling; s != INVALID_NODE; s = p_dom.get(s).prev_sibling) {
+				g_has_invalidation_steps++;
 				if (p_dom.get(s).type == NODE_ELEMENT) {
 					has_add_unique(r_out, s);
 					if (p_combinator == COMBINATOR_NEXT_SIBLING) {
@@ -3872,6 +3878,10 @@ Vector<NodeId> StyleEngine::get_query_containers() const {
 		out.push_back(kv.key);
 	}
 	return out;
+}
+
+uint64_t StyleEngine::get_has_invalidation_steps() const {
+	return g_has_invalidation_steps;
 }
 
 uint64_t StyleEngine::get_restyled_element_count() const {

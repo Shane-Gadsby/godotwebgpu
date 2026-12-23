@@ -1455,6 +1455,7 @@ static thread_local uint32_t g_has_evaluations = 0;
 // The step budget of one match (see _matches_selector()): :has() walks descendants and siblings, so it spends it too.
 static constexpr uint32_t MAX_MATCH_STEPS = 50000;
 static thread_local uint32_t g_match_steps = 0;
+static thread_local uint32_t g_budget_exhaustions = 0;
 static thread_local uint32_t g_match_depth = 0;
 static thread_local uint32_t g_has_depth = 0; // inside the relative selectors of a :has(), whose compounds are not subject to the :hover and :active quirk
 
@@ -1539,6 +1540,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			const bool after = p_simple.pseudo != PSEUDO_FIRST_OF_TYPE;
 			if (before) {
 				for (NodeId n = _prev_element(p_dom, p_element); n != INVALID_NODE; n = _prev_element(p_dom, n)) {
+					p_dom.note_sibling_scan(1);
 					if (p_dom.get(n).tag == node.tag) {
 						return false;
 					}
@@ -1546,6 +1548,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			}
 			if (after) {
 				for (NodeId n = _next_element(p_dom, p_element); n != INVALID_NODE; n = _next_element(p_dom, n)) {
+					p_dom.note_sibling_scan(1);
 					if (p_dom.get(n).tag == node.tag) {
 						return false;
 					}
@@ -1570,6 +1573,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			}
 			int32_t position = 1;
 			for (NodeId n = from_end ? _next_element(p_dom, p_element) : _prev_element(p_dom, p_element); n != INVALID_NODE; n = from_end ? _next_element(p_dom, n) : _prev_element(p_dom, n)) {
+				p_dom.note_sibling_scan(1);
 				if (of_type && p_dom.get(n).tag != node.tag) {
 					continue;
 				}
@@ -2159,6 +2163,10 @@ uint32_t css_selector_sibling_combinator_steps() {
 
 uint32_t css_selector_has_evaluations() {
 	return g_has_evaluations;
+}
+
+uint32_t css_selector_budget_exhaustions() {
+	return g_budget_exhaustions;
 }
 
 bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope) {
