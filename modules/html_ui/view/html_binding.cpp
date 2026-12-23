@@ -171,6 +171,15 @@ struct ViewBindings::Program {
 	Vector<String> input_names;
 	LocalVector<Input> inputs;
 	LocalVector<Chain> chains;
+	// The fast form (task 725): every path of the text is read once by _run and handed to `expr` as an input, so the Expression
+	// holds no property reads of its own. `expr` is then that rewritten text; `legacy` is the original text, parsed the first time
+	// a path does not resolve (an untaken side of a conditional may be one) so that every error is the one the original gives.
+	bool fast = false;
+	bool uses_format = false; // The text names a locale helper: a bare call goes through the proxy even when the model is an Object.
+	String legacy_text;
+	Ref<Expression> legacy;
+	LocalVector<uint32_t> fast_inputs; // The scope variables the rewritten text may still name: indexes into `inputs`.
+	LocalVector<uint32_t> slot_chain; // Each distinct path: the index of its first chain.
 };
 
 struct ViewBindings::Row {
@@ -285,6 +294,8 @@ struct RawChain {
 	String root;
 	Vector<BindSeg> segs;
 	bool whole = false;
+	int begin = 0; // The chain's first and one past its last character in the scanned text (the segments the scanner took).
+	int end = 0;
 };
 
 static int skip_space(const String &p_s, int p_i) {
@@ -366,6 +377,7 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 		RawChain ch;
 		ch.root = id;
 		int end = i;
+		int taken = i; // Where the chain ends in the text, whatever follows it (a call, an index that is not a literal).
 		bool whole = true;
 		while (true) {
 			const int k = skip_space(p_s, end);
@@ -387,6 +399,7 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 					seg.name = StringName(p_s.substr(m, e - m));
 					ch.segs.push_back(seg);
 					end = e;
+					taken = e;
 					continue;
 				}
 				whole = false;
@@ -435,6 +448,7 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 				}
 				ch.segs.push_back(seg);
 				end = close + 1;
+				taken = end;
 				continue;
 			}
 			break;
@@ -443,6 +457,8 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 			i = end;
 		}
 		ch.whole = whole && end >= 0 && start == first_sig && end == last_sig;
+		ch.begin = start;
+		ch.end = taken;
 		r_chains.push_back(ch);
 	}
 }
@@ -643,9 +659,10 @@ static String substitute_event_name(const String &p_text) {
 	return out;
 }
 
-bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope *p_scope, String &r_error, bool p_with_event) {
+bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope *p_scope, String &r_error, bool p_with_event, bool p_fast) {
 	r_program = Program();
 	r_program.text = p_original;
+	r_program.uses_format = p_original.find("format_") >= 0;
 	const String p_text = substitute_row_names(p_with_event ? substitute_event_name(p_original) : p_original, p_scope);
 	if (p_text.strip_edges().is_empty()) {
 		r_error = "the expression is empty";
@@ -722,6 +739,45 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 		return true;
 	}
 	r_program.expr.instantiate();
+	if (p_fast && !p_with_event && !raw.is_empty()) {
+		// Each distinct path becomes an input of the Expression, read once by _run: `hp + hp * 2` is `__html_p0__ + __html_p0__ * 2`.
+		Vector<String> names;
+		for (uint32_t i = 0; i < r_program.inputs.size(); i++) {
+			if (r_program.inputs[i].global == StringName()) {
+				names.push_back(r_program.input_names[i]);
+				r_program.fast_inputs.push_back(i);
+			}
+		}
+		HashMap<String, int> slot_of;
+		String rewritten;
+		int pos = 0;
+		for (uint32_t i = 0; i < raw.size(); i++) {
+			const RawChain &rc = raw[i];
+			String key = rc.root;
+			for (const BindSeg &seg : rc.segs) {
+				key += seg.is_index ? vformat("[%d]", (int64_t)seg.index) : vformat(".%s", String(seg.name));
+			}
+			HashMap<String, int>::Iterator it = slot_of.find(key);
+			if (!it) {
+				it = slot_of.insert(key, (int)r_program.slot_chain.size());
+				r_program.slot_chain.push_back(i);
+				names.push_back(vformat("__html_p%d__", it->value));
+			}
+			rewritten += p_text.substr(pos, rc.begin - pos);
+			rewritten += vformat("__html_p%d__", it->value);
+			pos = rc.end;
+		}
+		rewritten += p_text.substr(pos);
+		if (r_program.expr->parse(rewritten, names) == OK) {
+			r_program.fast = true;
+			r_program.legacy_text = p_text;
+			r_program.ok = true;
+			return true;
+		}
+		// Whatever the original text says about it is what the author is told.
+		r_program.slot_chain.clear();
+		r_program.fast_inputs.clear();
+	}
 	const Error err = r_program.expr->parse(p_text, r_program.input_names);
 	if (err != OK) {
 		r_error = r_program.expr->get_error_text();
@@ -1875,6 +1931,9 @@ Variant ViewBindings::_get_model(HtmlView &p_view, NodeId p_root) {
 
 void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id) {
 	const ObjectID oid = p_object->get_instance_id();
+	if (p_binding_id < slots.size() && slots[p_binding_id] && slots[p_binding_id]->observed_objects.find(oid) >= 0) {
+		return; // this binding already watches it: a path read again on every evaluation costs one look at a short list
+	}
 	HashMap<ObjectID, Observed>::Iterator it = observed.find(oid);
 	if (!it) {
 		Observed ob;
@@ -2088,6 +2147,34 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 	return ST_OK;
 }
 
+// The Expression of a program that did not take the fast form, or the original text of one that did.
+Expression *ViewBindings::_legacy_expression(Program &p_program) {
+	if (!p_program.fast) {
+		return p_program.expr.ptr();
+	}
+	if (p_program.legacy.is_null()) {
+		p_program.legacy.instantiate();
+		p_program.legacy->parse(p_program.legacy_text, p_program.input_names);
+	}
+	return p_program.legacy.ptr();
+}
+
+// The base instance of an Expression: the model, or the proxy that forwards to it when the model is not an Object (or the text calls a locale helper).
+Object *ViewBindings::_expression_base(const Program &p_program, const Variant &p_model) {
+	Object *base = p_model.get_validated_object();
+	if (base && p_program.uses_format) {
+		base = nullptr; // an expression that calls a locale helper goes through the proxy, which forwards to the model
+	}
+	if (!base) {
+		if (!proxy) {
+			proxy = memnew(HtmlBindProxy);
+		}
+		proxy->set_target(p_model);
+		base = proxy;
+	}
+	return base;
+}
+
 ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls) {
 	if (p_program.whole) {
 		return _resolve_chain(p_view, p_program.chains[0], p_root, r_value, r_error, p_observe, p_binding_id);
@@ -2099,30 +2186,78 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 		if (m.get_type() == Variant::NIL) {
 			return ST_UNAVAILABLE;
 		}
-		base = m.get_validated_object();
-		if (base && p_program.text.find("format_") >= 0) {
-			base = nullptr; // an expression that calls a locale helper goes through the proxy, which forwards to the model
-		}
-		if (!base) {
-			if (!proxy) {
-				proxy = memnew(HtmlBindProxy);
-			}
-			proxy->set_target(m);
-			base = proxy;
-		}
+		base = _expression_base(p_program, m);
 	}
+	bool observe_walk = p_observe; // the legacy run's own walk of every path
+	if (p_program.fast && p_const_calls) {
+		// Every path is read once, here, and handed to the Expression as an input: a getter on the model runs once, and the
+		// walk that observes the objects on the way is the walk that reads them.
+		Array local;
+		const bool own = !scratch_busy;
+		Array &inputs = own ? scratch_inputs : local;
+		scratch_busy = true;
+		const uint32_t fixed = p_program.fast_inputs.size();
+		inputs.resize(fixed + p_program.slot_chain.size());
+		for (uint32_t i = 0; i < fixed; i++) {
+			const Program::Input &in = p_program.inputs[p_program.fast_inputs[i]];
+			inputs[i] = in.is_event ? p_program.event : (in.is_index ? Variant(in.scope->index) : in.scope->item);
+		}
+		if (p_observe && m.get_type() != Variant::NIL) {
+			_observe_value(p_view, m, p_binding_id);
+		}
+		bool resolved = true;
+		bool unavailable = false;
+		for (uint32_t i = 0; i < p_program.slot_chain.size(); i++) {
+			Variant v;
+			String ignored_error;
+			const Status st = _resolve_chain(p_view, p_program.chains[p_program.slot_chain[i]], p_root, v, ignored_error, p_observe, p_binding_id);
+			if (st == ST_UNAVAILABLE) {
+				unavailable = true;
+				break;
+			}
+			if (st == ST_ERROR) {
+				resolved = false; // not on the model, or the side of a conditional that is not taken: the text says which
+				continue;
+			}
+			inputs[fixed + i] = v;
+		}
+		if (resolved && !unavailable) {
+			p_program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
+			r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
+		}
+		const bool failed = resolved && !unavailable && p_program.expr->has_execute_failed();
+		if (failed) {
+			r_error = p_program.expr->get_error_text();
+		}
+		for (int i = 0; i < inputs.size(); i++) {
+			inputs[i] = Variant(); // a scratch must not keep the page's objects alive
+		}
+		if (own) {
+			scratch_busy = false;
+		}
+		if (unavailable) {
+			return ST_UNAVAILABLE;
+		}
+		if (resolved) {
+			return failed ? ST_ERROR : ST_OK;
+		}
+		// A path did not resolve: run the original text, which reads only what it takes and says what is wrong. Every path was
+		// walked above, observing what it reached, so the walk after the run is not made again.
+		observe_walk = false;
+	}
+	Expression *expr = _legacy_expression(p_program);
 	Array inputs;
 	if (!_fill_inputs(p_view, p_program, p_root, inputs)) {
 		return ST_UNAVAILABLE; // an autoload the expression reads is not there (the editor's preview)
 	}
 	// A binding only reads: it may call const methods. A handler's argument is an action, which may call any.
-	p_program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
-	r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
-	if (p_program.expr->has_execute_failed()) {
-		r_error = p_program.expr->get_error_text();
+	expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
+	r_value = expr->execute(inputs, base, false, p_const_calls);
+	if (expr->has_execute_failed()) {
+		r_error = expr->get_error_text();
 		return ST_ERROR;
 	}
-	if (p_observe) {
+	if (observe_walk) {
 		if (m.get_type() != Variant::NIL) {
 			_observe_value(p_view, m, p_binding_id);
 		}
@@ -3860,7 +3995,7 @@ bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_
 		return false;
 	}
 	Program program;
-	if (!_compile(program, p_text, _scope_at(p_view, p_node), r_error, p_event != nullptr)) {
+	if (!_compile(program, p_text, _scope_at(p_view, p_node), r_error, p_event != nullptr, false)) {
 		return false;
 	}
 	if (p_event) {
