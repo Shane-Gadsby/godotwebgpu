@@ -2718,7 +2718,7 @@ void HtmlView::_apply_autofocus() {
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		if (dom.get(n).type == NODE_ELEMENT && dom.has_attribute(n, autofocus) && _is_focusable(n)) {
 			_set_focus(n, keyboard_modality);
-			if (is_inside_tree() && focus_on_click && !has_focus()) {
+			if (is_inside_tree() && focus_on_click && !has_focus() && get_focus_mode() != FOCUS_NONE) {
 				grab_focus();
 			}
 			return;

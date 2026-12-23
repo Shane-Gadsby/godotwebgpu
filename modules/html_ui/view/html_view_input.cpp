@@ -1003,7 +1003,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		_set_active_chain(node, true);
 		drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
 		if (ok && button == 0 && focus_on_click) {
-			if (is_inside_tree() && !has_focus()) {
+			if (is_inside_tree() && !has_focus() && get_focus_mode() != FOCUS_NONE) { // like any Control: FOCUS_NONE takes clicks and never focus (grab_focus() would print an error)
 				grab_focus();
 			}
 			const NodeId f = _focusable_ancestor(node);
@@ -1755,7 +1755,7 @@ void HtmlView::_focus_node(NodeId p_node, bool p_focus_visible, bool p_update) {
 	// Like Chrome: what takes keyboard input (a text field, a select) shows its ring however it was focused; a button or a link only after a key.
 	const bool focus_visible = p_focus_visible || keyboard_modality || _is_text_input(p_node) || (dom.is_alive(p_node) && dom.get(p_node).tag == names().select);
 	_set_focus(p_node, focus_visible);
-	if (!has_focus() && is_inside_tree() && focus_on_click) {
+	if (!has_focus() && is_inside_tree() && focus_on_click && get_focus_mode() != FOCUS_NONE) {
 		grab_focus();
 	}
 }
