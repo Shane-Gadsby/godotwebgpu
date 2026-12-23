@@ -61,6 +61,13 @@ webgpu_tests/doc_xml/run.sh
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
 
+# Chrome DevTools on the UI main screen and on a running game (modules/html_ui/editor/cdp), a raw CDP client in Node against windowed
+# editors under Xvfb, one part per area at the same time (PARTS="mcp_test" runs one; KEEP=1 keeps the scratch copies). mcp_test.mjs is
+# the browser endpoint (/devtools/browser/<id>: Target.*, flattened sessions, auto-attach, discovery events) by hand and then a real
+# chrome-devtools-mcp (--browserUrl: list_pages, take_snapshot, evaluate_script as a clear error, list_console_messages,
+# take_screenshot); it needs chrome-devtools-mcp in the npx cache or MCP_SERVER=<its bin js>, else only the by-hand half runs (~1 min):
+modules/html_ui/tests/cdp_devtools/run.sh
+
 # The HTML UI main screen's live preview and picking both ways in a windowed editor under Xvfb (clicks, caret, typing into the
 # source and a style sheet, the layout with the Styles pane open; SHOTS=/VIDEO= for looks):
 tests/html_ui_live_preview/run.sh

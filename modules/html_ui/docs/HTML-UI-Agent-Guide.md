@@ -77,11 +77,19 @@ Then, in order of cost:
   `network/html_ui_devtools/enable`, port 9333; section 4 lists what it answers) speaks the Chrome DevTools Protocol, so Chrome's own DevTools
   (`chrome://inspect`, configure `localhost:9333`) and any client that opens a page's `/devtools/page/<id>` from `/json/list` work, such as the
   raw client of `tests/cdp_devtools/cdp_client.mjs`. There is no JavaScript in a page: `Runtime.evaluate` takes a few DOM queries, and in a game
-  Godot expressions (`model.gold * 2`, `$0.text_content`). **A stock chrome-devtools MCP server (`chrome-devtools-mcp --browserUrl`) cannot
-  attach yet** (measured with 1.17.0: it needs the browser-level endpoint, `webSocketDebuggerUrl` in `/json/version` and the Target domain on it,
-  and the listener has per-page endpoints only: "Could not connect to Chrome"); `tests/cdp_devtools/mcp_test.mjs` probes it and runs the whole
-  path the day the listener has one. Until then an agent checks a game with `--html-check`, an `HtmlUITester` script and pictures from
-  `HtmlUITester.capture()`.
+  Godot expressions (`model.gold * 2`, `$0.text_content`).
+  **Attaching an MCP server** (a stock `chrome-devtools-mcp`, measured with 1.17.0, or any Puppeteer client): point it at the listener's
+  browser URL, which has the browser-level endpoint (`webSocketDebuggerUrl` in `/json/version`, `/devtools/browser/<id>`, the Target domain
+  with flattened sessions, discovery events and auto-attach). With the listener on (the game run from the editor, setting
+  `network/html_ui_devtools/enable`), add the server to the agent's MCP configuration:
+  `{"mcpServers": {"godot-ui": {"command": "npx", "args": ["-y", "chrome-devtools-mcp@latest", "--browserUrl", "http://127.0.0.1:9333"]}}}`
+  (Claude Code: `claude mcp add godot-ui -- npx -y chrome-devtools-mcp@latest --browserUrl http://127.0.0.1:9333`). Its `list_pages`
+  lists the UI screen's page and the game's views; `take_snapshot` (the accessibility tree), `list_console_messages`, `take_screenshot`
+  and the DOM, CSS and input tools work on them. **`evaluate_script` is an error that says a page runs no JavaScript** (it sends a JavaScript
+  function): read the page with `take_snapshot`, or in a game send a Godot expression through `Runtime.evaluate` from a raw client.
+  `new_page` and `close_page` are refused too: the listener serves the pages that are open and opens no others. The listener is on 127.0.0.1
+  only and refuses a request with a foreign Host or Origin, so an MCP server on the same PC is what can attach.
+  `tests/cdp_devtools/mcp_test.mjs` runs this path against the real server.
 - **Format**: `godot --headless --html-format <paths>` formats `.html` and `.css`. `--html-language-server` is an LSP server on stdio.
 - **The dialect as data** (every Godot-only element, attribute, property and pseudo-class, plus the project's components):
   `godot --headless --no-header --path <project> --html-ui-web-types -` prints JSON. Use it rather than guess a `-godot-*` name.
