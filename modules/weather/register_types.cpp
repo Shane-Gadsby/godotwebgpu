@@ -30,9 +30,11 @@
 
 #include "register_types.h"
 
+#include "weather_preset.h"
+#ifndef _3D_DISABLED
 #include "vehicle_spray_3d.h"
 #include "weather_3d.h"
-#include "weather_preset.h"
+#endif // _3D_DISABLED
 
 #include "core/object/class_db.h"
 #include "servers/rendering/rendering_server.h"
@@ -40,6 +42,7 @@
 void initialize_weather_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(WeatherPreset);
+#ifndef _3D_DISABLED
 		GDREGISTER_CLASS(Weather3D);
 		GDREGISTER_CLASS(VehicleSpray3D);
 		// The weather as global shader parameters, so a game's own shaders (a vegetation sway, a wet decal) can read it:
@@ -50,11 +53,14 @@ void initialize_weather_module(ModuleInitializationLevel p_level) {
 			RS::get_singleton()->global_shader_parameter_add("weather_wetness", RSE::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
 			Weather3D::globals_registered = true;
 		}
+#endif // _3D_DISABLED
 	}
 }
 
 void uninitialize_weather_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+#ifndef _3D_DISABLED
 		Weather3D::globals_registered = false;
+#endif // _3D_DISABLED
 	}
 }

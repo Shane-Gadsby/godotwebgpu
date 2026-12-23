@@ -123,6 +123,14 @@ jobs:
             bin: ./bin/godot.linuxbsd.template_release.x86_64
             artifact: true
 
+          # Every fork module stays on, so a module that calls the 3D scene without guarding it with _3D_DISABLED fails here.
+          # The minimal template above turns the modules off and cannot catch that. Ships nothing.
+          - name: Template debug without 3D (target=template_debug, disable_3d=yes)
+            cache-name: linux-template-debug-no-3d
+            target: template_debug
+            scons-flags: disable_3d=yes
+            bin: ./bin/godot.linuxbsd.template_debug.x86_64
+
     steps: &linux-build-steps
       - name: Checkout
         uses: actions/checkout@v7

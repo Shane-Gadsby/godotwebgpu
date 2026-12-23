@@ -33,15 +33,19 @@
 #include "buoyancy_3d.h"
 #include "sand_material_3d.h"
 #include "ship_propulsion_3d.h"
+#ifndef _3D_DISABLED
 #include "swimmer_3d.h"
 #include "water_surface_3d.h"
+#endif // _3D_DISABLED
 
 #include "core/object/class_db.h"
 #include "servers/rendering/rendering_server.h"
 
 void initialize_water_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+#ifndef _3D_DISABLED
 		GDREGISTER_CLASS(WaterSurface3D);
+#endif // _3D_DISABLED
 		GDREGISTER_CLASS(SandMaterial3D);
 		// The shore's data for materials that are not the water (a beach), as global shader parameters: a material that
 		// says `global uniform sampler2D water_shore_swash;` finds them whether or not a WaterSurface3D has started yet.
@@ -51,7 +55,9 @@ void initialize_water_module(ModuleInitializationLevel p_level) {
 			RS::get_singleton()->global_shader_parameter_add("water_shore_swash", RSE::GLOBAL_VAR_TYPE_SAMPLER2D, RID());
 			RS::get_singleton()->global_shader_parameter_add("water_sea_level", RSE::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
 		}
+#ifndef _3D_DISABLED
 		GDREGISTER_CLASS(Swimmer3D);
+#endif // _3D_DISABLED
 #ifndef PHYSICS_3D_DISABLED
 		GDREGISTER_CLASS(Buoyancy3D);
 		GDREGISTER_CLASS(ShipPropulsion3D);
@@ -61,7 +67,9 @@ void initialize_water_module(ModuleInitializationLevel p_level) {
 
 void uninitialize_water_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+#ifndef _3D_DISABLED
 		WaterSurface3D::cleanup_statics();
+#endif // _3D_DISABLED
 		SandMaterial3D::cleanup_statics();
 	}
 }

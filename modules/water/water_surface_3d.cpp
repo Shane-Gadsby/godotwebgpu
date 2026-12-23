@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef _3D_DISABLED // the water surface is a 3D node and follows the 3D camera: a build without 3D has none
+
 #include "water_surface_3d.h"
 
 #include "core/config/project_settings.h"
@@ -1561,3 +1563,5 @@ void WaterSurface3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(SEA_STATE_STORM);
 	BIND_ENUM_CONSTANT(SEA_STATE_CUSTOM);
 }
+
+#endif // _3D_DISABLED

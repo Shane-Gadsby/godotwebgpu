@@ -298,6 +298,7 @@ TEST_CASE("[HtmlUI][StyleVariables][SceneTree] linking from script: nodes, resou
 }
 #endif // _3D_DISABLED
 
+#ifndef _3D_DISABLED
 static LinkKind kind_of(const Object *p_object, const String &p_property) {
 	List<PropertyInfo> list;
 	p_object->get_property_list(&list);
@@ -309,7 +310,6 @@ static LinkKind kind_of(const Object *p_object, const String &p_property) {
 	return LINK_NONE;
 }
 
-#ifndef _3D_DISABLED
 TEST_CASE("[HtmlUI][StyleVariables][SceneTree] the inspector offers a link on the rows of colours, lights, materials, particles and shaders") {
 	// The inspector decorates every row whose property takes a kind of value (StylesheetLinkEditor::_decorate): these are the kinds.
 	Sprite2D *sprite = memnew(Sprite2D);
