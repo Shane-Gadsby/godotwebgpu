@@ -74,6 +74,7 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] a built-in Html
 	doc->call("set_source", "<!DOCTYPE html>\n<html><body><p id=\"one\" style=\"margin: 3px\">Hello</p></body></html>\n");
 	HtmlUIEditor *editor = memnew(HtmlUIEditor);
 	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->test_attach_docks();
 	editor->set_size(Size2(1200, 800));
 	editor->edit_document(doc);
 	REQUIRE(editor->is_inline_document());
@@ -104,6 +105,7 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] a built-in Html
 	CHECK(node_with_id(editor, "two") > 0);
 	CHECK(node_with_id(editor, "one") < 0);
 	editor->clear_document();
+	editor->test_detach_docks();
 	SceneTree::get_singleton()->get_root()->remove_child(editor);
 	memdelete(editor);
 }
@@ -125,6 +127,7 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] a built-in CssS
 	sheet->call("set_source", "#one { color: red; }\n");
 	HtmlUIEditor *editor = memnew(HtmlUIEditor);
 	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->test_attach_docks();
 	editor->set_size(Size2(1200, 800));
 	Vector<String> pages;
 	pages.push_back(page_path);
@@ -159,6 +162,7 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] a built-in CssS
 	CHECK(editor->get_code_edit()->get_text() == "#one { color: blue; }\n");
 	editor->clear_document();
 	CHECK(view->get("stylesheets").operator Array().is_empty());
+	editor->test_detach_docks();
 	SceneTree::get_singleton()->get_root()->remove_child(editor);
 	memdelete(editor);
 }
@@ -193,6 +197,7 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] an inline sheet
 	card->set("document", page);
 	HtmlUIEditor *editor = memnew(HtmlUIEditor);
 	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->test_attach_docks();
 	editor->set_size(Size2(1200, 800));
 	editor->test_set_scene_root(root);
 	editor->edit_document(sheet);
@@ -218,6 +223,7 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] an inline sheet
 	CHECK(String(sheet->call("get_source")).contains("margin-top: 7px"));
 	CHECK(String(sheet->call("get_source")).contains("color: red"));
 	editor->clear_document();
+	editor->test_detach_docks();
 	SceneTree::get_singleton()->get_root()->remove_child(editor);
 	memdelete(editor);
 	memdelete(root);

@@ -4,7 +4,9 @@
 # some shortcuts press through, the right-click menus open and run a command, and the palette and Editor Settings list the commands. Also
 # (task 730) the element tree dock: it is a tab with FileSystem below Scene, choosing in it and in the page moves the other, the filter, closing and opening
 # it, the screen left and come back to, and the Add Element menu. The window is 1920x1080: with the tree in a dock the page needs no 2560 px.
-# Prints "[CMD-TEST] PASS|FAIL ..." per check and exits with the number that failed.
+# (task 733) Source and the cascade as two docks of the bottom panel: tabs beside Output, closed by default, brought up by the commands that need
+# them, Source floated beside the page and put back, the page the whole width of the screen. Prints "[CMD-TEST] PASS|FAIL ..." per check and
+# exits with the number that failed.
 #
 #   run.sh [editor binary]        SHOTS=<dir> saves screenshots (menus, palette, shortcuts list); KEEP=1 keeps the scratch copy and log.
 #                                 SIZE=2560x1440 changes the window (default 1920x1080). LOOK=1 also saves the Styles pane's looks (task 732), with

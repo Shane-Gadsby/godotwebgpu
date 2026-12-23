@@ -2,7 +2,8 @@
 extends EditorPlugin
 
 # Opens pages in the UI screen of a real, windowed editor at several window sizes and checks the screen always fits the room it is given
-# (tests/editor_fit/README in run.sh). FIT_TEST=1 runs the checks and quits with the number that failed. FIT_SIZES is a comma list of
+# (tests/editor_fit/README in run.sh), that the page has the whole screen (Source and the cascade are tabs of the bottom panel, task 733),
+# and that every tab shows its page. FIT_TEST=1 runs the checks and quits with the number that failed. FIT_SIZES is a comma list of
 # WxH the window is set to in turn (the first is the size it starts at), FIT_PAGES a comma list of res:// pages, FIT_SHOTS a folder for
 # screenshots. Lines: "[FIT-TEST] PASS|FAIL <name> <detail>".
 
@@ -34,11 +35,24 @@ func ui() -> Control:
 	var a := base.find_children("*", "HtmlUIEditor", true, false)
 	return a[0] if a.size() > 0 else null
 
+# The cascade's tabs are in the Styles dock of the bottom panel (task 733), not inside the UI screen.
 func find_tabs() -> TabContainer:
-	for c in ui().find_children("*", "TabContainer", true, false):
-		if c.get_tab_count() >= 8:
-			return c
-	return null
+	if not ui().has_method("get_tabs"):
+		# A build from before task 733 (the checks below then say what is missing): the tabs are inside the screen.
+		for c in ui().find_children("*", "TabContainer", true, false):
+			if c.get_tab_count() >= 8:
+				return c
+		return null
+	return ui().get_tabs()
+
+# Source and the cascade are docks of the bottom panel since task 733; before it these do nothing.
+func show_source(on: bool) -> void:
+	if ui().has_method("show_source"):
+		ui().show_source(on)
+
+func show_styles(on: bool) -> void:
+	if ui().has_method("show_styles"):
+		ui().show_styles(on)
 
 # The element tree is in a dock below Scene (task 730), not inside the UI screen.
 func find_dom_tree() -> Tree:
@@ -74,6 +88,12 @@ func fits() -> Dictionary:
 	if base.size.x > win.x + 0.5 or base.size.y > win.y + 0.5:
 		problems.append("editor is %dx%d in a %dx%d window" % [base.size.x, base.size.y, win.x, win.y])
 	return {"ok": problems.is_empty(), "text": "; ".join(problems) if not problems.is_empty() else "min %dx%d slot %dx%d" % [min.x, min.y, slot.size.x, slot.size.y]}
+
+# The page view's size at this window size (the numbers task 733 reports before and after): the scroll area the page is drawn in.
+func page_size(label: String) -> Rect2:
+	var r: Rect2 = ui().get_preview_state()["preview_rect"]
+	log_("PAGE %s page view %dx%d of a %dx%d window (%d%% of the window's area)" % [label, r.size.x, r.size.y, get_window().size.x, get_window().size.y, roundi(100.0 * r.get_area() / (get_window().size.x * get_window().size.y))])
+	return r
 
 func walk(item: TreeItem, out: Array) -> void:
 	while item:
@@ -119,16 +139,20 @@ func select_all(label: String) -> void:
 				first_bad = "%s: %s" % [it.get_text(0), f["text"]]
 	check(label + " fits with every element selected", bad == 0, "%d elements, %d did not fit, widest min %d%s" % [items.size(), bad, widest, ("; first: " + first_bad) if bad > 0 else ""])
 
-# The right panel keeps one width across its tabs.
-func tab_widths(label: String) -> void:
+# Every tab of the cascade shows its page in the Styles dock of the bottom panel, and the dock keeps one size across its tabs.
+func tab_pages(label: String) -> void:
+	show_styles(true)
+	await frames(4)
 	var t := find_tabs()
-	var widths: Array = []
+	var sizes: Array = []
 	var empty: Array = []
 	var cur := t.current_tab
 	for i in t.get_tab_count():
+		if t.is_tab_hidden(i):
+			continue
 		t.current_tab = i
 		await frames(3)
-		widths.append(int(t.size.x))
+		sizes.append(Vector2i(t.size))
 		# The page is shown: it is visible and has room (a page the scroll container hid would leave the tab blank).
 		var page: Control = t.get_tab_control(i).get_child(0, false)
 		if not page.is_visible_in_tree() or page.size.x < 40 or page.size.y < 40:
@@ -136,11 +160,14 @@ func tab_widths(label: String) -> void:
 	check(label + " every tab shows its page", empty.is_empty(), str(empty))
 	t.current_tab = cur
 	await frames(3)
-	var lo: int = widths.min()
-	var hi: int = widths.max()
-	check(label + " right panel keeps one width across tabs", hi - lo <= 1, str(widths))
+	var same := true
+	for sz in sizes:
+		same = same and sz == sizes[0]
+	check(label + " the Styles dock keeps one size across its tabs", same, str(sizes))
 	var f := fits()
 	check(label + " fits after visiting every tab", f["ok"], f["text"])
+	show_styles(false)
+	await frames(4)
 
 # Debugging aid (FIT_DUMP=1): the controls under a node that ask for at least 250 px, deepest last.
 func mins(root: Node, depth := 0, max_depth := 9) -> String:
@@ -174,42 +201,62 @@ func mouse(pos: Vector2, pressed: bool, motion := false) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
-func panels_split() -> SplitContainer:
-	return find_tabs().get_parent() as SplitContainer
-
-# The right panel is dragged wider with the mouse; every tab then has that width, a page opened again has it, and it is the project's.
-func splitter_is_remembered(page: String) -> void:
-	await set_window(Vector2i(1920, 1080))
-	await open(page)
-	await select_matching("button.toggle")
-	var t := find_tabs()
-	var before := t.size.x
-	var grab: Control = panels_split().get_drag_area_controls()[0]
-	var from := grab.get_global_rect().get_center()
-	if OS.get_environment("FIT_DUMP") == "1":
-		print("drag from ", from, " offsets ", panels_split().split_offsets, " tabs ", t.get_global_rect())
-	await mouse(from, false, true)
-	await mouse(from, true)
-	await mouse(from + Vector2(-40, 0), true, true)
-	if OS.get_environment("FIT_DUMP") == "1":
-		print("after -40: offsets ", panels_split().split_offsets, " tabs ", t.get_global_rect(), " pref ", EditorInterface.get_editor_settings().get_project_metadata("html_ui", "panels_width", 0))
-	await mouse(from + Vector2(-100, 0), true, true)
-	if OS.get_environment("FIT_DUMP") == "1":
-		print("after -100: offsets ", panels_split().split_offsets, " tabs ", t.get_global_rect(), " pref ", EditorInterface.get_editor_settings().get_project_metadata("html_ui", "panels_width", 0))
-	await mouse(from + Vector2(-100, 0), false)
-	await frames(6)
-	var after := t.size.x
-	check("dragging the splitter makes the right panel wider", absf(after - before - 100.0) <= 2.0, "%d -> %d" % [before, after])
-	var stored = EditorInterface.get_editor_settings().get_project_metadata("html_ui", "panels_width", 0)
-	check("the dragged width is remembered for the project", absf(float(stored) - after) <= 2.0, "stored %s, panel %d" % [str(stored), after])
-	await tab_widths("dragged")
-	await open("res://screens/menu.html")
-	await select_matching("button")
-	await open(page)
-	check("the width is the same on another page and back", absf(find_tabs().size.x - after) <= 2.0, "%d" % find_tabs().size.x)
+# The page has the screen: its size with the bottom panel closed, with Source open and with Styles open, at this window size. The page is the
+# whole width under the toolbar whatever is open below it; opening a tab takes height and never width.
+func page_has_the_screen(label: String) -> void:
+	var u := ui()
+	show_source(false)
+	show_styles(false)
+	await frames(8)
+	var screen := u.get_global_rect()
+	var closed := page_size(label + " bottom panel closed")
+	check(label + " the page is the whole width of the screen", closed.size.x >= screen.size.x - 2, "page %s screen %s" % [closed, screen])
+	check(label + " the page has all the height under the toolbar and over the status line", closed.size.y >= screen.size.y - 110, "page %s screen %s" % [closed, screen])
+	check(label + " nothing is beside or under the page but the toolbar and the status line", u.has_method("get_tabs") and find_tabs().get_parent().get_parent() != u and u.get_source_dock().get_parent() != u)
+	show_source(true)
+	await frames(8)
+	var with_source := page_size(label + " Source open")
+	check(label + " opening Source keeps the page's width", absf(with_source.size.x - closed.size.x) <= 1.0, "%s -> %s" % [closed, with_source])
 	var f := fits()
-	check("the screen still fits with the wider panel", f["ok"], f["text"])
-	await shot("dragged_1920x1080")
+	check(label + " fits with Source open", f["ok"], f["text"])
+	show_styles(true)
+	await frames(8)
+	var with_styles := page_size(label + " Styles open")
+	check(label + " opening Styles keeps the page's width", absf(with_styles.size.x - closed.size.x) <= 1.0, "%s -> %s" % [closed, with_styles])
+	check(label + " the page keeps at least 160 px of height with Styles open", with_styles.size.y >= 160, "%s" % with_styles)
+	f = fits()
+	check(label + " fits with Styles open", f["ok"], f["text"])
+	await shot("%s_styles_open" % label.replace(" ", "_"))
+	show_source(true)
+	await frames(6)
+	await shot("%s_source_open" % label.replace(" ", "_"))
+	show_source(false)
+	await frames(6)
+
+# Godot's layout memory is what keeps the docks: closed and opened again, or floated and put back, each is where it was.
+func docks_are_remembered() -> void:
+	var u := ui()
+	if not u.has_method("get_source_dock"):
+		check("Source and Styles are docks of the bottom panel", false, "this build has them inside the UI screen")
+		return
+	var src: Control = u.get_source_dock()
+	var panel: Node = src.get_parent()
+	check("Source and Styles are in the bottom panel by default", panel is TabContainer and u.get_styles_dock().get_parent() == panel, panel.get_class())
+	src.close()
+	await frames(4)
+	src.make_visible()
+	await frames(6)
+	check("a Source dock closed and opened again is in the bottom panel", src.get_parent() == panel and src.is_visible_in_tree())
+	check("Float Source runs", u.run_command("html_ui/source_beside_preview"))
+	await frames(8)
+	check("Source floats beside the page", u.is_source_floating())
+	var f := fits()
+	check("the screen fits with Source floating", f["ok"], f["text"])
+	u.run_command("html_ui/source_beside_preview")
+	await frames(8)
+	check("Source is put back in the bottom panel", not u.is_source_floating() and src.get_parent() == panel)
+	show_source(false)
+	await frames(4)
 
 func _run() -> void:
 	await get_tree().create_timer(4.0).timeout
@@ -223,6 +270,7 @@ func _run() -> void:
 			await set_window(Vector2i(int(parts[0]), int(parts[1])))
 			var f := fits()
 			check(label + " fits with nothing selected", f["ok"], f["text"])
+			page_size(label + " nothing selected")
 			if OS.get_environment("FIT_DUMP") == "1":
 				print(mins(ui()))
 				var tt := find_tabs()
@@ -242,9 +290,10 @@ func _run() -> void:
 				await frames(10)
 			await shot("%s_%s_0" % [page.get_file().get_basename(), s])
 			await select_all(label)
-			await tab_widths(label)
+			await tab_pages(label)
+			await page_has_the_screen(label)
 			await select_matching("button.toggle")
 			await shot("%s_%s_1" % [page.get_file().get_basename(), s])
-	await splitter_is_remembered(pages[0])
+	await docks_are_remembered()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])
 	get_tree().quit(failures)

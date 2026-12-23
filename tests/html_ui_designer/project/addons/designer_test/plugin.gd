@@ -50,6 +50,10 @@ func _find_all(node: Node, cls: String, found: Array) -> Array:
 		found.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, found)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, found)
+		_find_all(node.get_styles_dock(), cls, found)
 	return found
 
 
@@ -233,15 +237,16 @@ func _run() -> void:
 func _scenario() -> void:
 	css_original = _css()
 	html_original = _html()
-	var toggle: CheckButton = null
-	for b in _find_all(_editor(), "CheckButton", []):
-		if b.text == "Design":
+	var toggle: Button = null
+	for b in _find_all(_editor(), "Button", []):
+		if b.name == "DesignTool":
 			toggle = b
 	_check(toggle != null, "the toolbar has a Design switch")
 	# A preview of 640 x 480 at 100%, with the source out of the way: the drags are on whole pixels.
-	for b in _find_all(_editor(), "CheckButton", []):
-		if b.text == "Source":
-			b.button_pressed = false
+	_editor().show_source(false)
+	_editor().show_styles(false)
+	for i in 4:
+		await get_tree().process_frame
 	for sb in _find_all(_editor(), "SpinBox", []):
 		if sb.value == 1280:
 			sb.value = 640
@@ -439,6 +444,13 @@ func _insert() -> void:
 	_check(tree != null, "the Design tab has the palette")
 	if tree == null:
 		return
+	# The Design tab is in the bottom panel (task 733), a strip that scrolls: bring the palette into it.
+	var holder: Node = tree.get_parent()
+	while holder != null and not holder is ScrollContainer:
+		holder = holder.get_parent()
+	if holder != null:
+		holder.ensure_control_visible(tree)
+		await _frames(4)
 	var item := tree.get_root().get_first_child().get_first_child()
 	_check(item != null and item.get_text(0) == "div", "its first element is a div")
 	var rect := tree.get_item_area_rect(item)
