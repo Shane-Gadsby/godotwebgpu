@@ -1456,21 +1456,36 @@ static thread_local uint32_t g_has_evaluations = 0;
 static constexpr uint32_t MAX_MATCH_STEPS = 50000;
 static thread_local uint32_t g_match_steps = 0;
 static thread_local uint32_t g_budget_exhaustions = 0;
+static thread_local bool g_budget_exhausted = false; // the match in progress ran out of steps: its answer is not known
 static thread_local uint32_t g_match_depth = 0;
 static thread_local uint32_t g_has_depth = 0; // inside the relative selectors of a :has(), whose compounds are not subject to the :hover and :active quirk
 
 static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
+// The end of an outermost match: when it ran out of steps its answer is not known, so it is not a match, and neither is the negation
+// of what could not be settled (`:not(:has(.x))` was true for an anchor whose :has() was cut short). Said once in the console.
+static bool _finish_match(bool p_result) {
+	if (!g_budget_exhausted) {
+		return p_result;
+	}
+	g_budget_exhausted = false;
+	g_budget_exhaustions++;
+	WARN_PRINT_ONCE(vformat("HtmlView: a selector took more than %d steps to match (a :has() over a very large subtree, or a long chain of descendant selectors) and is treated as not matching. Put a class on the elements where the data is known and select on that.", (int)MAX_MATCH_STEPS));
+	return false;
+}
+
 // Whether compound p_index of the relative selector matches below or beside p_base (through its combinator) and the rest of the
 // selector matches from there on (:has() looks forward from the anchor, the reverse of every other selector).
 static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_base, NodeId p_scope) {
 	if (++g_match_steps > MAX_MATCH_STEPS) {
+		g_budget_exhausted = true;
 		return false;
 	}
 	const CompoundSelector &compound = p_selector.compounds[p_index];
 	const bool last = p_index == p_selector.compounds.size() - 1;
 	auto candidate = [&](NodeId p_node) {
 		if (++g_match_steps > MAX_MATCH_STEPS) {
+			g_budget_exhausted = true;
 			return false; // a walk below an anchor with thousands of descendants
 		}
 		return _match_compound(compound, p_dom, p_node, p_scope) && (last || _has_match_from(p_selector, p_index + 1, p_dom, p_node, p_scope));
@@ -1963,6 +1978,7 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 
 static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	if (++g_match_steps > MAX_MATCH_STEPS) {
+		g_budget_exhausted = true;
 		return false;
 	}
 	const CompoundSelector &compound = p_selector.compounds[p_index];
@@ -2140,11 +2156,16 @@ bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p
 			return false;
 		}
 	}
-	if (g_match_depth++ == 0) {
+	const bool outermost = g_match_depth++ == 0;
+	if (outermost) {
 		g_match_steps = 0;
+		g_budget_exhausted = false;
 	}
-	const bool result = _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+	bool result = _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
 	g_match_depth--;
+	if (outermost) {
+		result = _finish_match(result);
+	}
 	return result;
 }
 
@@ -2156,11 +2177,16 @@ bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_do
 		case SEL_ATTRIBUTE:
 			return _match_attribute(p_simple, p_dom, p_element);
 		case SEL_PSEUDO_CLASS: {
-			if (g_match_depth++ == 0) {
+			const bool outermost = g_match_depth++ == 0;
+			if (outermost) {
 				g_match_steps = 0;
+				g_budget_exhausted = false;
 			}
-			const bool result = _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+			bool result = _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
 			g_match_depth--;
+			if (outermost) {
+				result = _finish_match(result);
+			}
 			return result;
 		}
 		default:
@@ -2184,8 +2210,10 @@ bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, Node
 	if (!p_dom.is_alive(p_anchor) || p_dom.get(p_anchor).type != NODE_ELEMENT) {
 		return false;
 	}
-	if (g_match_depth++ == 0) {
+	const bool outermost = g_match_depth++ == 0;
+	if (outermost) {
 		g_match_steps = 0;
+		g_budget_exhausted = false;
 	}
 	bool found = false;
 	g_has_depth++;
@@ -2197,7 +2225,7 @@ bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, Node
 	}
 	g_has_depth--;
 	g_match_depth--;
-	return found;
+	return outermost ? _finish_match(found) : found;
 }
 
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
