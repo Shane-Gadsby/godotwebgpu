@@ -3172,6 +3172,7 @@ _NO_INLINE_ int css_apply_longhand_group11(CssProp p, TokenReader &r, const Styl
 		case CSS_PROP_VERTICAL_ALIGN: {
 			if (read_kw(r, kw_vertical_align, v)) {
 				s.vertical_align.kind = (VerticalAlign::Kind)v;
+				s.vertical_align.length = Length(); // (a keyword leaves no length behind: the copy of a typed value and a parse of it are the same style)
 				return r.at_end();
 			}
 			Length l;
