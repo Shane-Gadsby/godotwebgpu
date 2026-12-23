@@ -366,6 +366,12 @@ struct Box {
 	// Intrinsic size cache (cleared when the box is marked dirty).
 	float cached_min_content = -1.0f;
 	float cached_max_content = -1.0f;
+	// The last min-content and max-content width worked out for the box (-1: none yet). Unlike the two above they are not cleared when the box
+	// is marked dirty: the incremental layout that stops at a box compares them with the new ones, since what a box's parents read of it
+	// is that, its size and its baselines (task 623).
+	float seen_min_content = -1.0f;
+	float seen_max_content = -1.0f;
+	uint8_t soft_misses = 0; // times in a row that laying the box out alone came out another size: the next edits skip it for a while (task 623)
 
 	// Imposed by a flex or grid container on its items (flexgrid package): the border-box size the item must get instead
 	// of the one its width/height properties would give (flexed main size, stretched cross size, grid area). -1 = none.
@@ -672,6 +678,7 @@ public:
 	// The physical style seen from a frame (key: style pointer + frame), made by relabel_style(). The copies are owned by anonymous_styles.
 	HashMap<uint64_t, const ComputedStyle *> frame_views;
 	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.
+	bool soft_regions_enabled = true; // An incremental layout may stop at a box whose size comes from its content when it comes out the size it was (task 623). Kept by clear(), like incremental_enabled; the tests turn it off to count what it saves.
 	bool retained = false;
 	uint64_t retained_epoch = 0; // StylePool::epoch() at the time: the boxes' style pointers are good while it is the same
 	// Which of StyleResult::moves this tree has re-pointed its boxes for (absolute numbers), and the pool epoch they were counted in.
@@ -681,6 +688,8 @@ public:
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
 	uint32_t region_layouts = 0; // Statistics: confined regions laid out alone by incremental layouts (the page around them kept). Not reset by clear().
+	uint32_t soft_region_layouts = 0; // ... of which regions whose size comes from their content: laid out again, found the same size, intrinsic widths and baselines, and nothing above was touched (task 623). Not reset by clear().
+	uint32_t soft_region_climbs = 0; // Statistics: such a region that came out another size, so the layout went on to the box above. Not reset by clear().
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
 	uint32_t text_patches = 0; // Statistics: texts swapped in their line without a layout (FlowCtx::patch_text()). Not reset by clear().
 	uint32_t width_patches = 0; // Statistics: boxes a script gave another width with nothing laid out (patch_width()). Not reset by clear().

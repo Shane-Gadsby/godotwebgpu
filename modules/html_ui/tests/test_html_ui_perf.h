@@ -531,7 +531,7 @@ static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
 			return where + ": border_rect " + describe_rect(x.border_rect) + " vs " + describe_rect(y.border_rect);
 		}
 		if (!same_float(x.margin.top, y.margin.top) || !same_float(x.margin.left, y.margin.left) || !same_float(x.padding.top, y.padding.top) || !same_float(x.padding.left, y.padding.left) || !same_float(x.border.top, y.border.top)) {
-			return where + ": edges differ";
+			return where + vformat(": edges differ, margin (%f, %f) vs (%f, %f), padding (%f, %f) vs (%f, %f), border top %f vs %f", x.margin.top, x.margin.left, y.margin.top, y.margin.left, x.padding.top, x.padding.left, y.padding.top, y.padding.left, x.border.top, y.border.top);
 		}
 		if (!same_float(x.first_baseline, y.first_baseline) || !same_float(x.last_baseline, y.last_baseline)) {
 			return where + vformat(": baseline %f/%f vs %f/%f", x.first_baseline, x.last_baseline, y.first_baseline, y.last_baseline);

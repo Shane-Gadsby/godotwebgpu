@@ -443,7 +443,12 @@ not the numbers.
 | Text of one cell while a popover, dialog or tooltip is open, or an anchored box shows | 0.05 to 0.09 ms | |
 
 1. **Give whatever changes at runtime a definite px width and height** (slots, bars, counters, panels). It is the largest single win: 25 times
-   here. Percentages and `auto` do not count.
+   here. Percentages and `auto` do not count. A box without one is not left to the whole page, though: an edit inside a content-sized block
+   lays that block out alone first, and when it comes out the same size, with the same baselines and the same min-content and max-content
+   widths, nothing above it is touched (one row's text in a list of 2,000 rows under 8 content-sized wrappers: 1 block laid out, not 11, and
+   under a tenth of the time). An edit that changes the size (a text that wraps to another line) climbs to the box above as before, so a
+   definite size stays the cheapest. It does not apply to a box that floats, sits beside a float, is a table or in columns, or has an
+   absolutely positioned box in it, or to a page with sticky, anchored or top-layer boxes.
 2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass. When nothing is pending they run none, so reading a
    rectangle every frame (a marker that follows an element) costs the read and no update; before, each read forced a full one on an idle view,
    359 updates in 360 frames on Tuckr's inventory bar.
@@ -535,7 +540,7 @@ not the numbers.
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
 
-Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why.
+Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
