@@ -203,6 +203,8 @@ public:
 	virtual bool get_new_rule_sheet(String &r_key) override;
 	virtual void force_pseudo_state(HtmlUI::NodeId p_node, bool p_hover, bool p_active, bool p_focus) override;
 
+	// False in a one-shot command-line run (--import, --export-* ...): nobody can attach to it, so it opens no listener.
+	static bool listener_allowed();
 	// Starts, restarts or stops the listener to match the editor settings.
 	void settings_changed();
 	bool is_listening() const { return server.is_listening(); }

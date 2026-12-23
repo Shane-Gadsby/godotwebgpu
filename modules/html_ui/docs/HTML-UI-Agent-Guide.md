@@ -285,7 +285,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
-  setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game). In a game the
+  setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
+  command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
   entries are titled `Game: hud.html (/root/Main/Hud)`, scripts and handlers run, it answers while paused or stopped at a breakpoint,
   a style sheet rule edited there is also written to its file, and edits of elements, attributes, text and `element.style` live in the
   game only. Besides the Elements, Styles and Console, its Accessibility pane and
