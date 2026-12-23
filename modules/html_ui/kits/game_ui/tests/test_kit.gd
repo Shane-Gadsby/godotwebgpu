@@ -6,7 +6,7 @@ extends RefCounted
 ## engine (AudioServer, InputMap, TranslationServer, ProjectSettings) and against the files they save.
 
 const UiKit := preload("res://ui_kit/kit.gd")
-const SCREENS := ["main_menu", "pause_menu", "settings", "hud", "inventory", "dialogue", "shop"]
+const SCREENS := ["main_menu", "pause_menu", "settings", "hud", "inventory", "dialogue", "shop", "loading", "save_slots", "credits", "game_over", "leaderboard"]
 const STYLES := ["clean", "scifi", "fantasy", "neutral"]
 
 var failures: PackedStringArray = []
@@ -193,6 +193,7 @@ func test_every_screen_loads_with_no_warnings_in_every_style() -> void:
 	var expect := {
 		"main_menu": "#continue", "pause_menu": "#resume", "settings": "#panel-video", "hud": "#health",
 		"inventory": "#slots", "dialogue": "#text", "shop": "#stock",
+		"loading": "#status", "save_slots": "#slots", "credits": "#scroller", "game_over": "#retry", "leaderboard": "#board",
 	}
 	for style in STYLES:
 		_kit.set_style(style)
@@ -712,7 +713,7 @@ func _kit_messages() -> Dictionary:
 	var found := {}
 	var tags := RegEx.create_from_string("<[^>]*>")
 	var comments := RegEx.create_from_string("(?s)<!--.*?-->")
-	var attrs := RegEx.create_from_string("(?:aria-label|title|alt|placeholder|label)=\"([^\"]+)\"")
+	var attrs := RegEx.create_from_string("(?<![.\\w-])(?:aria-label|title|alt|placeholder|label)=\"([^\"]+)\"")
 	var calls := RegEx.create_from_string("\\btr\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)")
 	for dir in ["screens", "components"]:
 		for file in DirAccess.get_files_at("res://ui_kit/" + dir):
@@ -723,6 +724,7 @@ func _kit_messages() -> Dictionary:
 				for m in attrs.search_all(text):
 					found[m.get_string(1)] = path
 				text = RegEx.create_from_string("(?s)<title>.*?</title>").sub(text, "", true)
+				text = RegEx.create_from_string("(?s)<style>.*?</style>").sub(text, "", true)
 				text = text.replace("<dialog", "\n<dialog")
 				var plain := tags.sub(text, "\n", true)
 				for line in plain.split("\n"):
@@ -756,6 +758,8 @@ func test_screens_show_the_translations() -> void:
 		for screen in SCREENS:
 			var view := await _open(screen)
 			var ui := _tester(view)
+			if screen == "hud":
+				view.set_objective("Find the lantern")  # with no objective the box is not shown
 			var checked := 0
 			for tab in (["video", "audio", "gameplay", "controls", "access", "language"] if screen == "settings" else [""]):
 				if screen == "settings":
@@ -780,7 +784,9 @@ func test_screens_show_the_translations() -> void:
 
 ## Words that are the same in every language the kit ships (names, numbers, symbols).
 func _is_language_neutral(text: String) -> bool:
-	var plain := RegEx.create_from_string("^[\\d\\s/%.:x\u00d7+\u2212\u21ba\\-]*$")
+	if text.contains("{{"):
+		return true  # a binding shows what a script gives it; the script's own tr() calls are scanned
+	var plain := RegEx.create_from_string("^[\\d\\s/%.:x\u00d7+\u2212\u21ba\u2715\\-]*$")
 	return text in ["A", "M", "S", "FXAA", "TAA", "MSAA 2x", "MSAA 4x", "MSAA 8x", "1920 x 1080", "Orrin's Goods", "Marra"] or plain.search(text) != null
 
 
@@ -867,27 +873,31 @@ func test_hud_shows_what_the_game_tells_it_and_never_takes_input() -> void:
 	view.set_objective("Reach the lighthouse")
 	_check(ui.assert_shown_text("#objective", "Reach the lighthouse"), "objective")
 	view.set_ammo(7, 42)
+	ui.settle()
 	_check(ui.assert_text("#ammo", "7") and ui.assert_text("#reserve", "/ 42"), "ammo")
 	view.show_interact("interact", "Open the door")
 	_check(ui.assert_visible("#interact"), "the interact prompt is not showing")
 	view.hide_interact()
 	_check(ui.assert_visible("#interact", false), "the interact prompt did not hide")
 	view.set_hotbar([{"icon": "S", "name": "Sword"}, {"icon": "P", "count": 3}], 1)
+	ui.settle()
 	_eq(ui.query_all("#hotbar li").size(), 2, "hotbar slots")
-	_check(ui.query("#hotbar li:nth-child(2)").has_class("-selected"), "the selected slot")
+	_check(ui.query("#hotbar li:nth-of-type(2)").has_class("-selected"), "the selected slot")
 	# An icon that is a path is an image (and its name is only what the game gives), a letter stays text.
 	view.set_hotbar([{"icon": "res://tests/art/icon.svg", "name": "Axe"}, {"icon": "S"}, {"icon": "res://tests/art/icon.svg"}], 0)
-	_eq(ui.query_all("#hotbar li img").size(), 2, "hotbar images")
-	_eq(ui.query("#hotbar li:nth-child(1)").get_attribute("aria-label"), "Axe", "the image slot's name")
-	_eq(ui.query("#hotbar li:nth-child(2)").get_attribute("aria-label"), "S", "a text icon names itself")
-	_eq(ui.query("#hotbar li:nth-child(3)").get_attribute("aria-label"), "", "an image with no name has none")
 	ui.settle()
-	_check(ui.query("#hotbar li:nth-child(1) img").get_bounding_rect().size.x > 10.0, "the hotbar image has no size: it did not load")
+	_eq(ui.query_all("#hotbar li img").size(), 2, "hotbar images")
+	_eq(ui.query("#hotbar li:nth-of-type(1)").get_attribute("aria-label"), "Axe", "the image slot's name")
+	_eq(ui.query("#hotbar li:nth-of-type(2)").get_attribute("aria-label"), "S", "a text icon names itself")
+	_eq(ui.query("#hotbar li:nth-of-type(3)").get_attribute("aria-label"), "", "an image with no name has none")
+	ui.settle()
+	_check(ui.query("#hotbar li:nth-of-type(1) img").get_bounding_rect().size.x > 10.0, "the hotbar image has no size: it did not load")
 	# Notifications expire and the oldest goes when there are too many.
 	for i in 6:
 		view.notify("Line %d" % i)
 	_eq(view.get_notification_count(), view.MAX_NOTIFICATIONS, "notifications kept")
 	view._process(view.NOTIFICATION_SECONDS + 1.0)
+	ui.settle()
 	_eq(view.get_notification_count(), 0, "notifications after they expire")
 	_eq(ui.query_all("#feed li").size(), 0, "feed items after they expire")
 	_drain(ui)
@@ -1044,6 +1054,259 @@ func test_shop_buys_sells_and_refuses_what_cannot_be_afforded() -> void:
 	ui.click("#plus")
 	ui.click("#confirm-yes")
 	_check(not ui.exists("[data-mode=sell][data-id=pelt]"), "a sold-out item is still listed")
+	_drain(ui)
+
+
+func test_loading_shows_progress_rotates_tips_and_finishes() -> void:
+	var view := await _open("loading")
+	var ui := _tester(view)
+	var done := [0]
+	view.finished.connect(func(): done[0] += 1)
+	view.game_name = "Lantern Run"
+	view.set_tips(["First tip", "Second tip", "Third tip"])
+	view.set_progress(0.4, "Lighting the lanterns")
+	ui.settle()
+	_check(ui.assert_text("#status", "Lighting the lanterns"), "the status line")
+	_check(ui.assert_text("#tip", "First tip"), "the first tip")
+	var track := ui.get_rect(".ui-progress").size.x - 2.0
+	_check(absf(ui.get_rect(".ui-progress .fill").size.x / track - 0.4) < 0.03, "the bar is not 40%% full: %s" % str(ui.get_rect(".ui-progress .fill")))
+	_eq(ui.query(".ui-progress").get_attribute("aria-valuenow"), "40", "the bar's value for a screen reader")
+	_eq(ui.query("main").get_attribute("aria-busy"), "true", "the page says it is busy")
+	_check(ui.assert_visible("#continue", false), "Continue shows before the end")
+	# A tip changes every few seconds, and not at all under reduced motion.
+	view._process(view.TIP_SECONDS + 0.1)
+	ui.settle()
+	_check(ui.assert_text("#tip", "Second tip"), "the next tip")
+	_kit.settings.set_value("access/reduced_motion", 2)
+	view._process(view.TIP_SECONDS + 0.1)
+	ui.settle()
+	_check(ui.assert_text("#tip", "Second tip"), "a tip changed under reduced motion")
+	_kit.settings.set_value("access/reduced_motion", 0)
+	# At 1 it is finished, once, and says so.
+	view.set_progress(1.0)
+	ui.settle()
+	_eq(done[0], 1, "finished at 100%")
+	view.set_progress(1.0)
+	_eq(done[0], 1, "finished more than once")
+	_eq(ui.query("main").get_attribute("aria-busy"), "false", "the page is still busy")
+	_drain(ui)
+	_runner.host.remove_child(view)
+	view.queue_free()
+	# With wait_for_input it stops at 1 and waits for Continue, which has the focus.
+	var waiting := await _open("loading")
+	var ui2 := _tester(waiting)
+	var done2 := [0]
+	waiting.finished.connect(func(): done2[0] += 1)
+	waiting.wait_for_input = true
+	waiting.set_progress(1.0, "Ready")
+	ui2.settle()
+	_eq(done2[0], 0, "finished before Continue")
+	_check(ui2.assert_visible("#continue"), "no Continue button")
+	_check(ui2.assert_focused("#continue"), "Continue has no focus")
+	ui2.press_action("ui_accept")
+	_eq(done2[0], 1, "accept on Continue did not finish")
+	_drain(ui2)
+
+
+func _saves() -> Array:
+	return [
+		{"id": "auto", "name": "Autosave", "location": "Hollow Gate", "playtime": 8040, "saved_at": 1797100800, "auto": true},
+		{"id": "s1", "name": "Before the bridge <b>", "location": "The Fen", "playtime": 1500, "saved_at": 1797000000, "thumbnail": "res://tests/art/icon.svg"},
+	]
+
+
+func test_save_slots_load_save_overwrite_and_delete() -> void:
+	# Load: an empty slot cannot be chosen, a save emits load_requested.
+	var view := await _open("save_slots")
+	var ui := _tester(view)
+	var loaded: Array = []
+	var saved: Array = []
+	var deleted: Array = []
+	view.load_requested.connect(func(id): loaded.append(id))
+	view.save_requested.connect(func(id): saved.append(id))
+	view.delete_requested.connect(func(id): deleted.append(id))
+	view.open("load", _saves(), 4)
+	ui.settle()
+	_eq(ui.query_all(".ui-save").size(), 4, "slots drawn")
+	_check(ui.assert_text("h1", "Load game"), "the load heading")
+	_check(ui.query("[data-id=slot3]").has_attribute("disabled"), "an empty slot can be loaded")
+	_check(ui.assert_focused("[data-id=auto]"), "the first save has no focus: " + str(ui.get_focused()))
+	_check(ui.query("[data-id=s1] .name").text_content == "Before the bridge <b>", "a name with markup in it is not shown as typed")
+	_eq(ui.query_all("[data-id=s1] b").size(), 1, "a save name became markup")  # the <b> that holds the name itself, and no more
+	_eq(ui.query_all("[data-id=s1] img").size(), 1, "the thumbnail is not an image")
+	ui.click("[data-id=s1]")
+	_eq(loaded, ["s1"], "load_requested")
+	# Delete asks first; the row goes and the signal follows the answer.
+	var delete_buttons := ui.query_all(".ui-save-delete")
+	_eq(delete_buttons.size(), 2, "delete buttons (one for each save)")
+	ui.click("#slots li:nth-of-type(2) .ui-save-delete")
+	_check(ui.assert_visible("#confirm"), "no confirmation to delete")
+	ui.click("#confirm-no")
+	_eq(deleted, [], "deleted without agreeing")
+	ui.click("#slots li:nth-of-type(2) .ui-save-delete")
+	ui.click("#confirm-yes")
+	_eq(deleted, ["s1"], "delete_requested")
+	ui.settle()
+	_check(not ui.exists("[data-id=s1]"), "the deleted save is still listed")
+	_eq(ui.query_all(".ui-save").size(), 4, "the list went short: an empty slot fills in")
+	_drain(ui)
+	_runner.host.remove_child(view)
+	view.queue_free()
+	# Save: an empty slot saves at once, an occupied one asks, the autosave cannot be saved over.
+	var view2 := await _open("save_slots")
+	var ui2 := _tester(view2)
+	view2.save_requested.connect(func(id): saved.append(id))
+	view2.open("save", _saves(), 4)
+	ui2.settle()
+	_check(ui2.assert_text("h1", "Save game"), "the save heading")
+	_check(ui2.query("[data-id=auto]").has_attribute("disabled"), "the autosave can be saved over")
+	ui2.click("[data-id=slot3]")
+	_eq(saved, ["slot3"], "an empty slot did not save")
+	ui2.click("[data-id=s1]")
+	_check(ui2.assert_visible("#confirm"), "no overwrite question")
+	_eq(saved, ["slot3"], "saved over a slot before asking")
+	ui2.click("#confirm-yes")
+	_eq(saved, ["slot3", "s1"], "the overwrite")
+	_drain(ui2)
+
+
+func _credits() -> Array:
+	var people: Array = []
+	for i in 40:
+		people.append({"role": "Role %d" % i, "name": "Person %d" % i})
+	return [
+		{"title": "Design", "people": people},
+		{"title": "Thanks", "people": [{"role": "Fonts", "name": "Inter", "url": "https://rsms.me/inter/"}, {"role": "Odd", "name": "Local", "url": "file:///etc/passwd"}, "A plain name"]},
+	]
+
+
+func test_credits_roll_pause_and_hand_links_to_the_game() -> void:
+	var view := await _open("credits")
+	var ui := _tester(view)
+	var links: Array = []
+	var ended := [0]
+	view.link_requested.connect(func(url): links.append(url))
+	view.finished.connect(func(): ended[0] += 1)
+	view.set_sections(_credits())
+	ui.settle()
+	var scroller := ui.query("#scroller")
+	_check(scroller.get_scroll_size().y > scroller.get_client_size().y * 2.0, "the credits do not need scrolling: the test has nothing to roll")
+	# It rolls by itself.
+	for i in 30:
+		view._process(0.1)
+	var rolled := scroller.get_scroll_position().y
+	_check(rolled > 100.0, "the credits did not roll (at %f)" % rolled)
+	# Accept pauses it, and accept again lets it go on.
+	ui.press_action("ui_accept")
+	_check(view.is_paused(), "accept did not pause")
+	for i in 30:
+		view._process(0.1)
+	_eq(scroller.get_scroll_position().y, rolled, "the roll moved while paused")
+	ui.press_action("ui_accept")
+	_check(not view.is_paused(), "accept again did not go on")
+	# Reduced motion rolls nothing: the player reads at their own pace.
+	_kit.settings.set_value("access/reduced_motion", 2)
+	for i in 30:
+		view._process(0.1)
+	_eq(scroller.get_scroll_position().y, rolled, "the roll moved under reduced motion")
+	_kit.settings.set_value("access/reduced_motion", 0)
+	# A link passes on a web address and nothing else, and the engine opens nothing itself.
+	_eq(ui.query_all("a").size(), 1, "links drawn (the file: address is plain text)")
+	ui.click("a")
+	_eq(links, ["https://rsms.me/inter/"], "link_requested")
+	_check(ui.assert_text("#scroller section:nth-of-type(2) li:nth-of-type(3) .name", "A plain name"), "a person given as a string")
+	# At the end it waits a moment, then says so once.
+	scroller.scroll_to(Vector2(0.0, 100000.0))
+	for i in 80:  # the hold after the click (3 s), then the pause at the end (2.5 s)
+		view._process(0.1)
+	_eq(ended[0], 1, "finished at the end of the roll")
+	_drain(ui)
+
+
+func test_game_over_offers_what_can_be_done_and_says_what_was_chosen() -> void:
+	var view := await _open("game_over")
+	var ui := _tester(view)
+	var log: Array = []
+	view.retry_requested.connect(func(): log.append("retry"))
+	view.load_requested.connect(func(): log.append("load"))
+	view.menu_requested.connect(func(): log.append("menu"))
+	view.show_result({"heading": "You fell", "reason": "The light went out.", "stats": {"Distance": "4.2 km", "Time": "12 min"}, "can_load": true})
+	ui.settle()
+	_check(ui.assert_text("h1", "You fell"), "the heading")
+	_check(ui.assert_text("#reason", "The light went out."), "the reason")
+	_eq(ui.query_all("#stats li").size(), 2, "stats")
+	_check(ui.assert_shown_text("#stats li", "Distance4.2 km"), "a stat")
+	_check(ui.query("main").has_class("defeat"), "a defeat is not marked")
+	_check(ui.assert_focused("#retry"), "Try again has no focus")
+	_check(ui.assert_visible("#load"), "Load a save is hidden although the game can load")
+	ui.click("#retry")
+	ui.click("#load")
+	ui.click("#menu")
+	_eq(log, ["retry", "load", "menu"], "the three choices")
+	# A win is marked as one, a game that cannot load or retry hides those, and the focus goes to the first button left.
+	view.show_result({"kind": "victory", "heading": "The lighthouse is lit", "can_retry": false})
+	ui.settle()
+	_check(ui.query("main").has_class("victory") and not ui.query("main").has_class("defeat"), "a victory is not marked")
+	_check(ui.assert_visible("#retry", false) and ui.assert_visible("#load", false), "hidden choices show")
+	_check(ui.assert_focused("#menu"), "the focus did not go to the first choice left")
+	# What the game says is text, never markup.
+	view.show_result({"heading": "<b>bold</b>", "reason": "<img src=x>", "stats": [{"name": "<i>a</i>", "value": "<u>b</u>"}]})
+	ui.settle()
+	_eq(ui.query_all("h1 b, #reason img, #stats i, #stats u").size(), 0, "the game's text became markup")
+	_drain(ui)
+
+
+func _scores(n: int) -> Array:
+	var list: Array = []
+	for i in n:
+		list.append({"name": "Player %d" % i, "score": 100000 - i * 7, "me": i == n * 3 / 4})
+	return list
+
+
+func test_leaderboard_builds_only_the_rows_in_view_finds_the_player_and_changes_scope() -> void:
+	var view := await _open("leaderboard")
+	var ui := _tester(view)
+	var scopes: Array = []
+	view.scope_changed.connect(func(id): scopes.append(id))
+	view.set_scopes([{"id": "world", "label": "World"}, {"id": "friends", "label": "Friends"}])
+	view.set_loading()
+	ui.settle()
+	_eq(view.get_state(), "loading", "state")
+	_check(ui.assert_shown_text("#board-note", "Loading scores..."), "the loading note")
+	_check(ui.query("#jump").has_attribute("disabled"), "Find me is on with no scores")
+	view.set_entries(_scores(20000))
+	ui.settle()
+	var board := ui.query("#board")
+	var range := board.get_virtual_range()
+	_check(range.y - range.x > 5 and range.y - range.x < 40, "a list of 20,000 built %d rows" % (range.y - range.x))
+	_check(ui.query_all(".ui-board-row").size() < 40, "rows in the page: %d" % ui.query_all(".ui-board-row").size())
+	_check(ui.assert_shown_text("#board .ui-board-row", "1Player 0100,000"), "the first row is written with the number format")
+	_check(ui.assert_visible("#board-note", false), "the note shows with scores")
+	_check(not ui.query("#jump").has_attribute("disabled"), "Find me is off though the player is on the list")
+	# Find me scrolls to the player's row and marks it.
+	ui.click("#jump")
+	ui.settle()
+	var mine := board.get_virtual_row(15000)
+	_check(mine != null and mine.has_class("-me"), "the player's row is not built after Find me")
+	_check(mine != null and mine.get_bounding_rect().intersects(board.get_bounding_rect()), "the player's row is not in view")
+	# A tab asks for other scores.
+	_eq(ui.query_all("[role=tab]").size(), 2, "scope tabs")
+	_eq(ui.query("[data-scope=world]").get_attribute("aria-selected"), "true", "the first scope is not the selected tab")
+	ui.click("[data-scope=friends]")
+	_eq(scopes, ["friends"], "scope_changed")
+	_eq(ui.query("[data-scope=friends]").get_attribute("aria-selected"), "true", "the chosen scope's tab is not selected")
+	_eq(ui.query("[data-scope=world]").get_attribute("aria-selected"), "false", "the old scope's tab is still selected")
+	# Nothing, and an error, say so in words.
+	view.set_entries([])
+	ui.settle()
+	_check(ui.assert_shown_text("#board-note", "No scores yet."), "the empty note")
+	view.set_error("The score server did not answer.")
+	ui.settle()
+	_check(ui.assert_shown_text("#board-note", "The score server did not answer."), "the error note")
+	# A name is text.
+	view.set_entries([{"name": "<img src=x>", "score": 1}])
+	ui.settle()
+	_eq(ui.query_all(".ui-board-row img").size(), 0, "a player name became markup")
 	_drain(ui)
 
 
@@ -1433,6 +1696,52 @@ func test_the_demo_reaches_every_screen_from_the_main_menu() -> void:
 	_drain(ui)
 
 
+## The demo's glue for the five newer screens: Continue picks a save and loads, F5 saves, L and C open the leaderboard and the credits, and no health is game over.
+func test_the_demo_reaches_the_loading_save_credits_leaderboard_and_game_over_screens() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var demo: Control = load("res://demo/demo.tscn").instantiate()
+	_runner.host.add_child(demo)
+	await _frames(4)
+	var stack: HtmlScreenStack = demo.stack
+	# Continue asks which save, and choosing one shows the loading screen, which waits for Continue.
+	var ui := _tester(stack.get_top())
+	ui.click("#continue")
+	await _wait(0.45)
+	ui = _tester(stack.get_top())
+	_check(ui.exists("#slots") and ui.assert_text("h1", "Load game"), "Continue did not open the save slots")
+	ui.click("[data-id=slot1]")
+	await _wait(0.45)
+	ui = _tester(stack.get_top())
+	_check(ui.exists("#status") and not demo.playing, "choosing a save did not show the loading screen")
+	await _wait(2.4)
+	ui.settle()
+	_check(ui.assert_visible("#continue"), "the loading screen did not offer Continue at 100%")
+	ui.click("#continue")
+	await _wait(0.45)
+	_check(demo.playing and stack.get_depth() == 0, "Continue after loading did not start the game")
+	# F5, L and C open a screen each and back closes it.
+	for spec in [[KEY_F5, "#slots", "Save game"], [KEY_L, "#board", "Leaderboard"], [KEY_C, "#scroller", "Credits"]]:
+		_push(_key_event(spec[0]))
+		await _wait(0.45)
+		_eq(stack.get_depth(), 1, "key %s did not open its screen" % OS.get_keycode_string(spec[0]))
+		ui = _tester(stack.get_top())
+		_check(ui.exists(spec[1]) and ui.assert_text("h1", spec[2]), "the screen for %s is not %s" % [OS.get_keycode_string(spec[0]), spec[2]])
+		stack.back()
+		await _wait(0.45)
+		_eq(stack.get_depth(), 0, "back did not close %s" % spec[2])
+	# Health to 0 is game over, and Main menu goes back to the menu.
+	for i in 4:
+		_push(_key_event(KEY_H))
+		await _frames(2)
+	await _wait(0.45)
+	ui = _tester(stack.get_top())
+	_check(ui.exists("#retry"), "no game over at 0 health")
+	ui.click("#menu")
+	await _wait(0.45)
+	_check(not demo.playing and stack.get_top().document.resource_path.ends_with("main_menu.html"), "Main menu on the game over screen did not return to the main menu")
+	_drain(ui)
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Pictures (a window: --pictures)
 
@@ -1442,7 +1751,8 @@ func test_the_demo_reaches_every_screen_from_the_main_menu() -> void:
 func test_picture_every_screen_in_every_style() -> void:
 	_kit.settings.set_value("gameplay/text_speed", 3)
 	var states := ["main_menu", "pause_menu", "settings_video", "settings_audio", "settings_gameplay", "settings_controls", "settings_access", "settings_language",
-			"settings_capture", "settings_conflict", "hud", "inventory", "dialogue", "shop", "shop_buy"]
+			"settings_capture", "settings_conflict", "hud", "inventory", "dialogue", "shop", "shop_buy",
+			"loading", "save_slots", "credits", "game_over", "leaderboard"]
 	var bad := 0
 	for style in STYLES:
 		_kit.set_style(style)
@@ -1452,6 +1762,8 @@ func test_picture_every_screen_in_every_style() -> void:
 				screen = state
 			elif state.begins_with("shop"):
 				screen = "shop"
+			elif SCREENS.has(state):
+				screen = state
 			var view := await _open(screen)
 			var ui := _tester(view)
 			match state:
@@ -1476,6 +1788,25 @@ func test_picture_every_screen_in_every_style() -> void:
 						"inventory": [{"id": "pelt", "name": "Wolf pelt", "price": 8, "count": 4}]})
 					if state == "shop_buy":
 						view.begin_deal("buy", "potion")
+				"loading":
+					view.game_name = "Lantern Run"
+					view.set_tips(["A lantern burns longer when you walk slowly."])
+					view.set_progress(0.62, "Lighting the lanterns")
+				"save_slots":
+					view.open("load", [
+						{"id": "auto", "name": "Autosave", "location": "Hollow Gate", "playtime": 8040, "saved_at": 1797100800, "auto": true},
+						{"id": "s1", "name": "Before the bridge", "location": "The Fen", "playtime": 1500, "saved_at": 1797000000},
+					], 4)
+				"credits":
+					view.game_name = "Lantern Run"
+					view.set_sections([{"title": "Design", "people": [{"role": "Director", "name": "Ada Marsh"}, {"role": "Level design", "name": "Joss Reed"}]},
+						{"title": "Thanks", "people": [{"role": "Fonts", "name": "Inter", "url": "https://rsms.me/inter/"}]}])
+					view.speed = 0.0
+				"game_over":
+					view.show_result({"heading": "You fell", "reason": "The light went out in the Hollow.", "stats": {"Distance": "4.2 km", "Time": "12 min"}, "can_load": true})
+				"leaderboard":
+					view.set_scopes([{"id": "world", "label": "World"}, {"id": "friends", "label": "Friends"}])
+					view.set_entries([{"name": "Ada Marsh", "score": 12400}, {"name": "Joss Reed", "score": 11950}, {"name": "You", "score": 9800, "me": true}, {"name": "Mika Tran", "score": 9100}, {"name": "Orrin", "score": 7300}])
 				"settings_capture":
 					view.show_tab("controls")
 					_kit.input.begin_capture("jump", "keyboard")

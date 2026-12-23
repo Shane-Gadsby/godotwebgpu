@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Loading</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
+</head>
+<body>
+	<main class="ui-screen ui-screen--solid ui-loading" aria-labelledby="title" bind:attr.aria-busy="busy">
+		<header>
+			<p class="ui-eyebrow">{{ game_name }}</p>
+			<h1 id="title" class="ui-title ui-title--hero">Loading</h1>
+		</header>
+
+		<section class="ui-loading-body">
+			<p id="status" class="ui-subtitle" role="status">{{ status }}</p>
+			<div class="ui-progress" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" bind:attr.aria-valuenow="percent"><div class="fill" bind:style.width.%="percent"></div></div>
+			<p class="ui-value">{{ percent }}%</p>
+			<p id="tip" class="ui-tip">{{ tip }}</p>
+		</section>
+
+		<footer class="ui-actionbar">
+			<span class="spacer"></span>
+			<button id="continue" class="primary" bind:attr.hidden="not can_continue" hidden on:click="_continue"><godot-input action="ui_accept"></godot-input> Continue</button>
+		</footer>
+	</main>
+</body>
+</html>

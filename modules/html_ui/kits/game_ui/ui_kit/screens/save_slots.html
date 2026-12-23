@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Save slots</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
+</head>
+<body>
+	<main class="ui-screen" aria-labelledby="title">
+		<header class="ui-header">
+			<h1 id="title" class="ui-title">{{ heading }}</h1>
+			<p class="ui-subtitle">{{ hint }}</p>
+		</header>
+
+		<section class="ui-panel ui-saves" aria-label="Save slots">
+			<ul id="slots" class="ui-save-list">
+				<template bind:for="slot in rows" bind:key="slot.id">
+					<li class="ui-save" bind:class.-empty="slot.empty">
+						<button class="ui-save-main" bind:attr.data-id="slot.id" bind:attr.aria-label="slot.label" bind:attr.disabled="slot.locked" on:click="_choose(slot.id)">
+							<span class="thumb"><img bind:if="slot.has_thumbnail" bind:attr.src="slot.thumbnail" alt=""><span bind:if="not slot.has_thumbnail">{{ slot.number }}</span></span>
+							<span class="info"><b class="name">{{ slot.name }}</b><span class="meta">{{ slot.detail }}</span><span class="meta">{{ slot.when }}</span></span>
+						</button>
+						<button class="ui-save-delete ghost" bind:if="slot.can_delete" aria-label="Delete this save" on:click="_ask_delete(slot.id)">&#10005;</button>
+					</li>
+				</template>
+			</ul>
+		</section>
+
+		<footer class="ui-actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Choose</span>
+			<span class="item"><godot-input action="ui_cancel"></godot-input> Back</span>
+			<span class="spacer"></span>
+			<button id="back" class="primary" on:click="_on_back">Back</button>
+		</footer>
+	</main>
+
+	<dialog id="confirm" aria-labelledby="confirm-title">
+		<h2 id="confirm-title" translate="no">{{ confirm_title }}</h2>
+		<p id="confirm-text" translate="no">{{ confirm_text }}</p>
+		<div class="buttons">
+			<button id="confirm-no" autofocus on:click="_cancel_confirm">Cancel</button>
+			<button id="confirm-yes" class="danger" on:click="_confirm">{{ confirm_verb }}</button>
+		</div>
+	</dialog>
+</body>
+</html>

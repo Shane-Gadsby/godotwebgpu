@@ -117,25 +117,43 @@ func _load_sheets() -> void:
 	_rules = load(_dir.path_join("kit.css")) as CssStyleSheet
 
 
-## The sheets a screen takes, in order: tokens, then rules.
+## The sheets of a view of your own that is not one of the kit's pages (a page of the kit links them itself): tokens, then rules.
 func get_sheets() -> Array[CssStyleSheet]:
 	if _rules == null:
 		_load_sheets()
 	return [_tokens, _rules] as Array[CssStyleSheet]
 
 
-## Gives an HtmlView the kit's sheets and keeps them current when the style changes (the kit only holds a weak reference).
+## Gives an HtmlView the look of the current style and keeps it current when the style changes (the kit only holds a weak reference).
+## A page of the kit links tokens.css and kit.css itself, so `godot --html-check` and the editor's preview see its real look, and a preset
+## is one more style sheet on top of them (`add_stylesheet_string()` wins over a `<link>`). A page that links neither is given the two sheets
+## as the view's own `stylesheets`, and a preset replaces the tokens there. Call this when the view's document is known.
 func prepare_view(view: HtmlView) -> void:
-	view.stylesheets = get_sheets()
 	_views = _views.filter(func(r: WeakRef): return r.get_ref() != null)
-	_views.append(weakref(view))
+	if not _views.any(func(r: WeakRef): return r.get_ref() == view):
+		_views.append(weakref(view))
+	_apply_style(view)
+
+
+func _links_sheets(view: HtmlView) -> bool:
+	return view.document != null and view.document.source.contains("kit.css")
+
+
+func _apply_style(view: HtmlView) -> void:
+	view.clear_stylesheet_strings()
+	if _links_sheets(view):
+		view.stylesheets = [] as Array[CssStyleSheet]
+		if not style.is_empty():
+			view.add_stylesheet_string((_tokens as CssStyleSheet).source)
+	else:
+		view.stylesheets = get_sheets()
 
 
 func _restyle_views() -> void:
 	for r in _views:
 		var view := r.get_ref() as HtmlView
 		if view:
-			view.stylesheets = get_sheets()
+			_apply_style(view)
 
 
 ## Switches to a preset ("clean", "scifi", "fantasy", "neutral") or back to the project's own tokens ("").

@@ -32,25 +32,37 @@ func _attribute_changed(_name: String, _old: String, _new: String) -> void:
 	_refresh()
 
 
+# The template calls these (a binding in a component's template finds a method of the component's script).
+func label_text() -> String:
+	return tr(label)
+
+
+func shown_value() -> int:
+	return roundi(maxf(value, 0.0))
+
+
+func shown_max() -> int:
+	return roundi(_maximum())
+
+
+func numbers() -> String:
+	return "%d / %d" % [shown_value(), shown_max()]
+
+
+func percent() -> float:
+	return snappedf(_fraction() * 100.0, 0.1)
+
+
+func _maximum() -> float:
+	return maxf(float(host.get_attribute("max") if host != null and host.has_attribute("max") else "100"), 1.0)
+
+
+func _fraction() -> float:
+	return clampf(maxf(value, 0.0) / _maximum(), 0.0, 1.0)
+
+
 func _refresh() -> void:
 	if host == null or not host.is_valid():
 		return
-	var current := maxf(value, 0.0)
-	var maximum := maxf(float(host.get_attribute("max") if host.has_attribute("max") else "100"), 1.0)
-	var fraction := clampf(current / maximum, 0.0, 1.0)
-	var label_element := host.query_selector(".ui-meter-label")
-	var numbers := host.query_selector(".ui-meter-numbers")
-	var track := host.query_selector(".ui-meter-track")
-	var fill := host.query_selector(".ui-meter-fill")
-	if label_element:
-		label_element.text_content = tr(label)
-	if numbers:
-		numbers.text_content = "%d / %d" % [roundi(current), roundi(maximum)]
-	if track:
-		track.set_attribute("aria-valuenow", str(roundi(current)))
-		track.set_attribute("aria-valuemin", "0")
-		track.set_attribute("aria-valuemax", str(roundi(maximum)))
-		track.set_attribute("aria-label", tr(label))
-	if fill:
-		fill.set_style("width", "%s%%" % snappedf(fraction * 100.0, 0.1))
-	host.toggle_class("-low", fraction < 0.25)
+	host.notify_changed("")
+	host.toggle_class("-low", _fraction() < 0.25)

@@ -12,12 +12,25 @@ extends "ui_screen.gd"
 const NOTIFICATION_SECONDS := 4.0
 const MAX_NOTIFICATIONS := 4
 
-var _toasts: Array[Dictionary] = []
+# What the page shows. The page reads these; the calls below change them and say which one changed.
+var meters := {
+	"health": {"value": 100.0, "max": 100.0}, "stamina": {"value": 100.0, "max": 100.0}, "mana": {"value": 100.0, "max": 100.0},
+}
+var objective := ""
+var ammo := 0
+var ammo_reserve := 0
+var interact_action := "interact"
+var interact_text := ""
+var interact_shown := false
+var hotbar: Array[Dictionary] = []
+var feed: Array[Dictionary] = []   # {id, text, kind, left}
+var _next_toast := 0
 
 
 func _init() -> void:
 	super()
 	document = preload("hud.html")
+	model = self
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	focus_mode = Control.FOCUS_NONE
 
@@ -27,74 +40,74 @@ func _ready() -> void:
 
 
 func set_meter(id: String, value: float, maximum: float = 100.0) -> void:
-	var meter := el(id)
-	if meter == null:
+	if not meters.has(id):
 		return
-	meter.set_attribute("value", str(value))
-	meter.set_attribute("max", str(maximum))
+	meters[id] = {"value": value, "max": maximum}
+	notify_changed("meters.%s" % id)
 
 
 func set_objective(text: String) -> void:
-	el("objective").text_content = text
-	var box := el("objective").get_parent()
-	if text.is_empty():
-		box.set_attribute("hidden", "")
-	else:
-		box.remove_attribute("hidden")
+	objective = text
+	notify_changed("objective")
 
 
 func set_ammo(current: int, reserve: int) -> void:
-	el("ammo").text_content = str(current)
-	el("reserve").text_content = "/ %d" % reserve
+	ammo = current
+	ammo_reserve = reserve
+	notify_changed("ammo")
+	notify_changed("ammo_reserve")
 
 
 ## A line in the corner feed; it leaves by itself after a few seconds, and the oldest goes when there are too many.
 func notify(text: String, kind: String = "") -> void:
-	var item := create_element("li")
-	item.text_content = text
-	if not kind.is_empty():
-		item.add_class(kind)
-	el("feed").append_child(item)
-	_toasts.append({"element": item, "left": NOTIFICATION_SECONDS})
-	while _toasts.size() > MAX_NOTIFICATIONS:
-		var old: Dictionary = _toasts.pop_front()
-		old.element.remove()
+	feed.append({"id": _next_toast, "text": text, "kind": kind, "left": NOTIFICATION_SECONDS})
+	_next_toast += 1
+	while feed.size() > MAX_NOTIFICATIONS:
+		feed.pop_front()
+	notify_list_changed("feed")
 
 
 func get_notification_count() -> int:
-	return _toasts.size()
+	return feed.size()
 
 
 func show_interact(action: String, text: String) -> void:
-	el("interact-key").set_attribute("action", action)
-	el("interact-text").text_content = text
-	el("interact").remove_attribute("hidden")
+	interact_action = action
+	interact_text = text
+	interact_shown = true
+	notify_changed("interact_action")
+	notify_changed("interact_text")
+	notify_changed("interact_shown")
 
 
 func hide_interact() -> void:
-	el("interact").set_attribute("hidden", "")
+	interact_shown = false
+	notify_changed("interact_shown")
 
 
 ## slots: [{"icon": "S", "count": 3}, ...]; the number key's glyph (action "slot_<n>") is shown when the project has the action.
 ## `icon` is an image path (anything with a "/" in it, `res://`, `uid://` or `user://`), or a short text when the game has no art yet;
 ## `name` is what a screen reader says (the icon's text when it is a letter).
 func set_hotbar(slots: Array, selected: int = 0) -> void:
-	var html := ""
+	hotbar = []
 	for i in slots.size():
 		var slot: Dictionary = slots[i]
-		var action := "hotbar_%d" % (i + 1)
-		var key := "<span class=\"key\">%d</span>" % (i + 1)
-		var count := "<span class=\"qty\">%d</span>" % slot.count if int(slot.get("count", 0)) > 1 else ""
 		var icon := String(slot.get("icon", ""))
-		var glyph := "<img src=\"%s\" alt=\"\">" % icon.xml_escape(true) if icon.contains("/") else icon.xml_escape()
-		var label := String(slot.get("name", "" if icon.contains("/") else icon))
-		html += "<li class=\"%s\" aria-label=\"%s\">%s%s%s</li>" % ["-selected" if i == selected else "", label.xml_escape(true), key, glyph, count]
-	el("hotbar").inner_html = html
+		var is_image := icon.contains("/")
+		hotbar.append({
+			"number": i + 1, "selected": i == selected, "count": int(slot.get("count", 0)), "is_image": is_image,
+			"icon": icon if is_image else "", "glyph": "" if is_image else icon,
+			"label": String(slot.get("name", "" if is_image else icon)),
+		})
+	notify_changed("hotbar")
 
 
 func _process(delta: float) -> void:
-	for i in range(_toasts.size() - 1, -1, -1):
-		_toasts[i].left -= delta
-		if _toasts[i].left <= 0.0:
-			_toasts[i].element.remove()
-			_toasts.remove_at(i)
+	var expired := false
+	for i in range(feed.size() - 1, -1, -1):
+		feed[i].left -= delta
+		if feed[i].left <= 0.0:
+			feed.remove_at(i)
+			expired = true
+	if expired:
+		notify_list_changed("feed")
