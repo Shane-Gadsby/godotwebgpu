@@ -496,6 +496,10 @@ private:
 	uint64_t image_changed_seen = HtmlUI::ImageDecode::invalidation_serial(); // the pictures dropped from the cache since (reload_image(), a file that changed)
 	void _images_poll(bool p_wait);
 	void _images_arrived(const Vector<String> &p_keys, bool p_all = false);
+
+public:
+	static uint64_t get_image_key_builds_for_test(); // cache keys built while marking what an arrived picture is used by
+private:
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
@@ -507,7 +511,19 @@ private:
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
 
 	// ---- Accessibility ----
-	HtmlUI::Accessibility a11y{ this };
+	// Made when a screen reader asks (_a11y_frame) or a script reads the tree: a view nobody reads aloud carries a pointer, not the tree, its
+	// lookup tables and the record of what was sent. Until it is made nothing needs telling: the first build is from scratch anyway.
+	HtmlUI::LazyBox<HtmlUI::Accessibility> a11y_box;
+	HtmlUI::Accessibility &a11y_made() {
+		HtmlUI::Accessibility &a = a11y_box.make();
+		a.set_view(this);
+		return a;
+	}
+	void a11y_mark_dirty() {
+		if (a11y_box.is_made()) {
+			a11y_box->mark_dirty();
+		}
+	}
 	ColorScheme color_scheme = COLOR_SCHEME_AUTO;
 	MotionPreference reduced_motion = MOTION_AUTO;
 	ContrastPreference contrast = CONTRAST_AUTO;
@@ -1052,6 +1068,7 @@ public:
 	void reload_image(const String &p_url);
 	void set_font_load_delay(float p_seconds);
 	float get_font_load_delay() const { return font_display.get_load_delay(); }
+	uint32_t get_font_faces_held_for_test() const { return font_display.get_held_count(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).
 	void set_picture_in_picture_enabled(bool p_enabled) { picture_in_picture_enabled = p_enabled; }
 	bool is_picture_in_picture_enabled() const { return picture_in_picture_enabled; }
@@ -1449,7 +1466,8 @@ public:
 	Dictionary get_accessibility_tree();
 	String get_accessibility_tree_text();
 	void announce(const String &p_text, bool p_assertive = false);
-	HtmlUI::Accessibility &get_accessibility() { return a11y; }
+	HtmlUI::Accessibility &get_accessibility() { return a11y_made(); }
+	bool has_accessibility_state() const { return a11y_box.is_made(); } // tests: a view no screen reader reads never makes it
 	// What a screen reader asked an element to do (the callable behind each accessibility action).
 	void _accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action);
 
@@ -1465,7 +1483,7 @@ public:
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
-	uint32_t get_a11y_dirty_marks_for_test() const { return a11y.get_dirty_marks_for_test(); } // how often something asked for an accessibility rebuild
+	uint32_t get_a11y_dirty_marks_for_test() const { return a11y_box.is_made() ? a11y_box->get_dirty_marks_for_test() : 0; } // how often something asked for an accessibility rebuild
 	const HtmlUI::ViewTransitions &view_transitions_for_test() const { return view_transitions; }
 	HtmlUI::ViewTransitions &view_transitions_for_test() { return view_transitions; }
 	uint64_t get_display_list_serial_for_test() const { return display_list_serial; } // tests: how many display lists were built (a frame that builds none leaves it)

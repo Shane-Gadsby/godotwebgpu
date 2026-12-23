@@ -147,6 +147,7 @@ public:
 	// Waits for every face on its way (their arrival still follows the clock and the debug delay: call tick() after).
 	void wait_all();
 	bool is_waiting() const { return !pending.is_empty(); }
+	uint32_t get_held_count() const { return pending.size(); } // the faces still kept (tests: a face that is done is not)
 	bool is_loading() const;
 	// Whether a face of this set is yet to be registered (tick() registers it into the list in force: the view puts its own back first).
 	bool has_unfinished() const;
