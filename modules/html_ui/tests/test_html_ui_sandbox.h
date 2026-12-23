@@ -364,7 +364,7 @@ static PackedStringArray default_types() {
 // An autoload stand-in: an engine singleton (a script on an Object) the page can name, as `SbxState`.
 struct SbxSingleton {
 	Object *object = nullptr;
-	explicit SbxSingleton(const String &p_source = "extends Object\nvar coins = 0\nfunc add_coins(n): coins += n\nfunc spend(n): coins -= n\n") {
+	explicit SbxSingleton(const String &p_source = "extends Object\nvar coins = 0\nvar callable_seen = false\nfunc add_coins(n):\n\tif n is Callable:\n\t\tcallable_seen = true\n\telif n is int:\n\t\tcoins += n\nfunc spend(n): coins -= n\n") {
 		Ref<GDScript> script;
 		script.instantiate();
 		script->set_source_code(p_source);
@@ -420,6 +420,8 @@ TEST_CASE("[HtmlUI][Sandbox] sandbox_allowed_calls: a listed autoload method or 
 			const int before = state.coins();
 			view->get_element_by_id("cb")->click(); // a Callable never goes in as an argument, listed or not
 			CHECK_MESSAGE(state.coins() == before, c.label << ": a Callable argument");
+			// The script ignores a Callable itself (a release build does not check `coins += callable`), so what proves the refusal is that it never arrived.
+			CHECK_MESSAGE(bool(state.object->get("callable_seen")) == !c.sandbox, c.label << ": the Callable argument " << (c.sandbox ? "did not reach the script" : "reached the script (the control)"));
 			view->get_element_by_id("os")->click();
 			CHECK_MESSAGE(OS::get_singleton()->get_environment("HTMLUI_SBX_LIST").is_empty() == c.sandbox, c.label << ": OS");
 			if (c.sandbox) {

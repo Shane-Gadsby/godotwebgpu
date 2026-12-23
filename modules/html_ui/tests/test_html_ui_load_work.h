@@ -287,10 +287,21 @@ TEST_CASE("[HtmlUI][LoadWork] a view carries what it uses") {
 	memdelete(first);
 	// Before the change: sizeof(HtmlView) 15,648, sizeof(StyleEngine::Impl) 58,416, 75,106 bytes of heap for an empty view and 217,535 for the HUD.
 	CHECK_MESSAGE(sizeof(StyleEngine::Impl) <= 6000, "the style engine carries scratch");
-	CHECK_MESSAGE(sizeof(HtmlView) <= 13500, "the view carries sub-systems it does not use");
+	// A double precision build (precision=double) holds 64-bit reals in styles, boxes and ops, so it has its own bounds: each is its measured
+	// figure (14,336; 19,858; 151,706) with the headroom the float bound has over its figure (13,392; 18,858; 146,596).
+#ifdef REAL_T_IS_DOUBLE
+	const size_t view_bound = 14450;
+	const int64_t empty_bound = 20000;
+	const int64_t hud_bound = 181000;
+#else
+	const size_t view_bound = 13500;
+	const int64_t empty_bound = 19000;
+	const int64_t hud_bound = 175000;
+#endif
+	CHECK_MESSAGE(sizeof(HtmlView) <= view_bound, "the view carries sub-systems it does not use");
 	if (h0 != 0) {
-		CHECK_MESSAGE(per_empty <= 19000, "an empty view carries too much");
-		CHECK_MESSAGE(per_hud <= 175000, "a simple view carries too much");
+		CHECK_MESSAGE(per_empty <= empty_bound, "an empty view carries too much");
+		CHECK_MESSAGE(per_hud <= hud_bound, "a simple view carries too much");
 	}
 }
 
@@ -423,10 +434,18 @@ TEST_CASE("[HtmlUI][LoadWork][Footprint] a display item is slim and a display li
 	print_line(vformat("FOOTPRINT sizeof(PaintOp) %d sizeof(DisplayChunk) %d sizeof(ChunkItem) %d", (int64_t)sizeof(PaintOp), (int64_t)sizeof(DisplayChunk), (int64_t)sizeof(ChunkItem)));
 	print_line(vformat("FOOTPRINT list of %d ops: %d bytes, %d blocks, %d chunks; %d chunks: %d bytes, %d blocks (%.2f blocks a chunk)", (int64_t)list.ops, (int64_t)list.bytes, (int64_t)list.blocks, (int64_t)list.chunks, (int64_t)many.chunks, (int64_t)many.bytes, (int64_t)many.blocks, per_chunk));
 	// Before the change: sizeof(PaintOp) 360, a list of 2,001 ops 952,264 bytes, 5.19 heap blocks a chunk.
-	CHECK_MESSAGE(sizeof(PaintOp) <= 240, "a display item carries what only some kinds use");
+	// Double precision: sizeof(PaintOp) 296 and 399 bytes an op (float: 232 and 322), with the float bounds' headroom.
+#ifdef REAL_T_IS_DOUBLE
+	const size_t op_bound = 306;
+	const uint64_t list_bytes_per_op = 421;
+#else
+	const size_t op_bound = 240;
+	const uint64_t list_bytes_per_op = 340;
+#endif
+	CHECK_MESSAGE(sizeof(PaintOp) <= op_bound, "a display item carries what only some kinds use");
 	if (Memory::get_mem_usage() != 0) {
 		CHECK_MESSAGE(list.ops >= 2000, "the page makes at least 2,000 items");
-		CHECK_MESSAGE(list.bytes <= (uint64_t)list.ops * 340, "a display list is too large");
+		CHECK_MESSAGE(list.bytes <= (uint64_t)list.ops * list_bytes_per_op, "a display list is too large");
 		CHECK_MESSAGE(per_chunk <= 2.5, "a chunk takes too many heap blocks");
 	}
 }
