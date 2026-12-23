@@ -2317,4 +2317,291 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] a replay that finds the page as it was 
 	memdelete(view);
 }
 
+// Task 712 (item 35 of the first-principles review): a scroll, a moving panel and a fade change the layer above a chunk, and what is below it
+// is kept. Each step is compared with a view that has the cache off (the list) and with a fresh replay (the painter's digest). Each case runs
+// twice: with PaintCache::test_exact_env_only (a chunk is kept only for the exact layers it was built in, as before) and without.
+// Rows that are chunks (positioned) or are not, and that hold a flex box (a chunk of its own) or only text.
+static String scroll_rows_html(int p_rows, bool p_flex_child, bool p_rows_are_chunks = true) {
+	String html = "<style>body{margin:0;font:12px sans-serif}#sc{width:400px;height:300px;overflow-y:auto;background:#111}"
+				  ".row{height:24px;background:#234;color:#eee;border-bottom:1px solid #456}"
+				  ".cell{display:flex;gap:4px}.cell b{width:60px;background:#468}.cell i{width:30px;background:#864}</style><div id='sc'>";
+	if (p_rows_are_chunks) {
+		html = html.replace(".row{height:24px", ".row{position:relative;height:24px");
+	}
+	for (int i = 0; i < p_rows; i++) {
+		if (p_flex_child) {
+			html += vformat("<div class='row' id='r%d'><div class='cell' id='c%d'><b>%d</b><i></i><span>row %d</span></div></div>", i, i, i, i);
+		} else {
+			html += vformat("<div class='row' id='r%d'><span>row %d</span></div>", i, i);
+		}
+	}
+	return html + "</div>";
+}
+
+// Cells that hold a chunk of their own (a flex box in a flex box), so that the chunks of the panel have chunks below them. Nothing in a cell
+// paints over anything else, so a fade of the panel is a plain modulate and not a group (a group over 64 things that paint, scan_opacity()).
+static String panel_html(int p_cells) {
+	String html = "<style>body{margin:0;font:12px sans-serif}#panel{width:300px;padding:4px}"
+				  ".cell{display:flex;height:16px;line-height:14px}.in{display:flex;gap:4px}.in b{width:60px;background:#468}.in i{width:30px;background:#864}</style>"
+				  "<div id='panel'>";
+	for (int i = 0; i < p_cells; i++) {
+		html += vformat("<div class='cell' id='k%d'><div class='in'><b></b><i></i><span>cell %d</span></div></div>", i, i);
+	}
+	return html + "</div><div id='after'>after</div>";
+}
+
+struct LayerStepper {
+	HtmlView *inc = nullptr;
+	HtmlView *fresh = nullptr;
+	int worst_chunks = 0;
+	int worst_ops = 0;
+	int reused = 0;
+	bool painter_check = true;
+	LayerStepper(const String &p_html, const Size2 &p_size, bool p_exact_only, bool p_painter_check = true) {
+		painter_check = p_painter_check;
+		inc = memnew(HtmlView);
+		inc->set_content_minimum_size(false);
+		inc->set_size(p_size);
+		inc->set_manual_clock(true);
+		inc->set_update_budget_ms(0);
+		inc->get_painter().set_record_digest(true);
+		inc->get_painter().set_hot_cuts(false);
+		inc->get_paint_cache_mut().test_exact_env_only = p_exact_only;
+		inc->load_html_string(p_html);
+		inc->update_now();
+		fresh = make_fx_view(p_html, false, p_size);
+		inc->process_frame_for_test(0.016);
+		fresh->process_frame_for_test(0.016);
+	}
+	~LayerStepper() {
+		memdelete(fresh);
+		memdelete(inc);
+	}
+	const PaintCache &pc() const { return inc->get_paint_cache(); }
+	void step(const String &p_label, const std::function<void(HtmlView *)> &p_edit) {
+		p_edit(inc);
+		p_edit(fresh);
+		inc->process_frame_for_test(0.016);
+		fresh->process_frame_for_test(0.016);
+		if (painter_check) {
+			check_painter_equiv(inc, p_label);
+		}
+		check_equiv(inc, fresh, p_label);
+	}
+	// A step whose cost is counted: the worst of the steps since reset().
+	void counted(const String &p_label, const std::function<void(HtmlView *)> &p_edit) {
+		step(p_label, p_edit);
+		CHECK_FALSE_MESSAGE(pc().full_rebuild, p_label);
+		worst_chunks = MAX(worst_chunks, (int)pc().chunks_rebuilt);
+		worst_ops = MAX(worst_ops, (int)pc().ops_rebuilt);
+		reused += (int)pc().env_reused;
+	}
+	void reset() {
+		worst_chunks = 0;
+		worst_ops = 0;
+		reused = 0;
+	}
+};
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a scroll step keeps the rows, also the rows that hold chunks, and equals a fresh build") {
+	int worst[3][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 } }; // [rows of text that are chunks, rows that hold a chunk, rows that are not chunks][exact only]
+	for (int cfg = 0; cfg < 3; cfg++) {
+		const bool flex = cfg == 1;
+		for (int exact = 1; exact >= 0; exact--) {
+			LayerStepper s(scroll_rows_html(flex ? 120 : 300, flex, cfg != 2), Size2(420, 320), exact == 1);
+			if (cfg != 2) {
+				REQUIRE(s.pc().chunks_total >= (flex ? 120 : 300));
+			}
+			for (int i = 1; i <= 12; i++) {
+				s.counted(vformat("scroll %d cfg=%d exact=%d", i, cfg, exact), [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, i * 24.0f + (i % 3) * 5)); });
+			}
+			worst[cfg][exact] = s.worst_chunks;
+			MESSAGE("scroll rows cfg=", cfg, " exact=", exact, ": most chunks rebuilt a step ", s.worst_chunks, ", most ops ", s.worst_ops, ", kept for another layer ", s.reused, ", chunks ", s.pc().chunks_total);
+			if (exact == 0 && cfg != 2) {
+				CHECK_MESSAGE(s.worst_chunks <= 1, "chunks rebuilt by a scroll step: ", s.worst_chunks, " (cfg=", cfg, ")");
+				CHECK_MESSAGE(s.worst_ops <= 40, "ops rebuilt by a scroll step: ", s.worst_ops, " (cfg=", cfg, ")");
+			}
+			// A row edited after the scroll is rebuilt with the layers it is in as they are now, and so is one below a row.
+			s.step("edit after scroll", [&](HtmlView *v) { v->get_element_by_id("r20")->set_style("background", "#a33"); });
+			CHECK_MESSAGE(s.pc().chunks_rebuilt <= 3, "an edit after a scroll rebuilt ", s.pc().chunks_rebuilt);
+			s.step("edit inside a row", [&](HtmlView *v) { v->get_element_by_id(flex ? "c21" : "r21")->set_style("background", "#3a3"); });
+			s.step("scroll after edit", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 400)); });
+			s.step("a row grows", [&](HtmlView *v) { v->get_element_by_id("r30")->set_style("height", "60px"); });
+			s.step("scroll after growth", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 90)); });
+			s.step("back", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 0)); });
+		}
+	}
+	// Proof that the count can fail: the rows that hold chunks were all built again by a step before.
+	CHECK_MESSAGE(worst[1][1] >= 100, "rows that hold chunks, exact environment only: ", worst[1][1]);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a long list that culls keeps its rows across a scroll and equals a fresh build") {
+	int worst[2] = { 0, 0 };
+	for (int exact = 1; exact >= 0; exact--) {
+		LayerStepper s(scroll_rows_html(900, true), Size2(420, 320), exact == 1);
+		REQUIRE(s.pc().chunks_total >= 20);
+		for (int i = 1; i <= 16; i++) {
+			s.counted(vformat("cull scroll %d exact=%d", i, exact), [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, i * 24.0f)); });
+		}
+		worst[exact] = s.worst_chunks;
+		MESSAGE("culling scroll exact=", exact, ": most chunks rebuilt a step ", s.worst_chunks, ", most ops ", s.worst_ops, ", kept for another layer ", s.reused, " of ", s.pc().chunks_total);
+		s.step("edit in the window", [&](HtmlView *v) { v->get_element_by_id("r22")->set_style("background", "#a33"); });
+		s.step("far", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 15000)); });
+		s.step("a row there", [&](HtmlView *v) { v->get_element_by_id("r640")->set_style("background", "#3a3"); });
+		s.step("near", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 300)); });
+		s.step("back", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 0)); });
+	}
+	CHECK_MESSAGE(worst[0] <= worst[1], "a culled list rebuilds no more than it did: ", worst[0], " against ", worst[1]);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a panel that slides, scales or fades keeps the chunks inside it and equals a fresh build") {
+	int slide[2] = { 0, 0 };
+	int scale[2] = { 0, 0 };
+	int fade[2] = { 0, 0 };
+	for (int exact = 1; exact >= 0; exact--) {
+		LayerStepper s(panel_html(12), Size2(420, 900), exact == 1);
+		REQUIRE(s.pc().chunks_total >= 24);
+		auto set = [](const char *p_prop, const String &p_value) {
+			return [=](HtmlView *v) { v->get_element_by_id("panel")->set_style(p_prop, p_value); };
+		};
+		// 1. A slide: the first transform makes the layer, the rest move it.
+		s.step("slide first", set("transform", "translate(3px, 0px)"));
+		s.reset();
+		for (int i = 0; i < 8; i++) {
+			s.counted(vformat("slide %d", i), set("transform", vformat("translate(%d.5px, %dpx)", 4 + i, i)));
+		}
+		slide[exact] = s.worst_chunks;
+		MESSAGE("slide exact=", exact, ": most chunks rebuilt ", s.worst_chunks, ", ops ", s.worst_ops, ", kept for another layer ", s.reused);
+		if (exact == 0) {
+			CHECK_MESSAGE(s.worst_ops <= 40, "ops rebuilt by a frame of a slide: ", s.worst_ops);
+		}
+		// 2. A scale: the cells keep their chunks while the scale stays in its class.
+		s.step("scale first", set("transform", "scale(1.05)"));
+		s.reset();
+		for (int i = 0; i < 8; i++) {
+			s.counted(vformat("scale %d", i), set("transform", vformat("scale(%s)", String::num(1.06 + i * 0.02))));
+		}
+		scale[exact] = s.worst_chunks;
+		MESSAGE("scale exact=", exact, ": most chunks rebuilt ", s.worst_chunks, ", ops ", s.worst_ops, ", kept for another layer ", s.reused);
+		if (exact == 0) {
+			CHECK_MESSAGE(s.worst_ops <= 40, "ops rebuilt by a frame of a scale: ", s.worst_ops);
+		}
+		// 3. Across the scale where the class changes (translation to scale and back, a rotation) the text is made again, and equals a fresh build.
+		s.step("back to nothing", set("transform", "none"));
+		s.step("scale up", set("transform", "scale(2.5)"));
+		s.step("scale up more", set("transform", "scale(3)"));
+		s.step("rotate", set("transform", "rotate(10deg)"));
+		s.step("rotate more", set("transform", "rotate(12deg)"));
+		s.step("a scale that is a translation to a thousandth", set("transform", "scale(1.0004)"));
+		s.step("and a little more", set("transform", "scale(1.0006)"));
+		s.step("none again", set("transform", "none"));
+		// 4. A fade: a plain modulate, one number a frame.
+		s.step("fade first", set("opacity", "0.9"));
+		s.reset();
+		for (int i = 0; i < 8; i++) {
+			s.counted(vformat("fade %d", i), set("opacity", String::num(0.85 - i * 0.08)));
+		}
+		fade[exact] = s.worst_chunks;
+		MESSAGE("fade exact=", exact, ": most chunks rebuilt ", s.worst_chunks, ", ops ", s.worst_ops, ", kept for another layer ", s.reused);
+		if (exact == 0) {
+			CHECK_MESSAGE(s.worst_ops <= 40, "ops rebuilt by a frame of a fade: ", s.worst_ops);
+		}
+		s.step("fade gone", set("opacity", "1"));
+		// 5. Opacity and a transform together, and a cell edited inside a moved panel.
+		s.step("both", [&](HtmlView *v) {
+			v->get_element_by_id("panel")->set_style("opacity", "0.7");
+			v->get_element_by_id("panel")->set_style("transform", "translate(5px, 5px) scale(1.1)");
+		});
+		s.step("both again", [&](HtmlView *v) {
+			v->get_element_by_id("panel")->set_style("opacity", "0.6");
+			v->get_element_by_id("panel")->set_style("transform", "translate(6px, 5px) scale(1.12)");
+		});
+		s.step("an edit inside", [&](HtmlView *v) { v->get_element_by_id("panel")->set_style("background", "#335"); });
+		s.step("slide after", set("transform", "translate(9px, 5px) scale(1.12)"));
+		s.step("an edit in a cell", [&](HtmlView *v) { v->get_element_by_id("k10")->set_style("background", "#a33"); });
+		s.step("a cell grows", [&](HtmlView *v) { v->get_element_by_id("k11")->set_style("height", "30px"); });
+		s.step("slide after the edit", set("transform", "translate(11px, 5px) scale(1.13)"));
+		s.step("fade after the edit", set("opacity", "0.5"));
+		// 6. What a cell reads is learnt when it is built again: it was kept before, and is not now. (The painter's digest of a page with a filter group in
+		// it differs from a fresh replay's with or without this change.)
+		s.painter_check = false;
+		s.step("clear", [&](HtmlView *v) {
+			v->get_element_by_id("panel")->set_style("opacity", "1");
+			v->get_element_by_id("panel")->set_style("background", "transparent");
+			v->get_element_by_id("panel")->set_style("transform", "none");
+		});
+		s.step("a cell turns into a filter group", [&](HtmlView *v) { v->get_element_by_id("k5")->set_style("filter", "blur(1px)"); });
+		s.step("fade over the group", set("opacity", "0.6"));
+		s.step("fade more", set("opacity", "0.5"));
+		s.step("a cell shows content-visibility: auto", [&](HtmlView *v) { v->get_element_by_id("k7")->set_style("content-visibility", "auto"); });
+		s.step("slide", set("transform", "translate(20px, 30px)"));
+		s.step("slide more", set("transform", "translate(21px, 31px)"));
+		s.step("a cell is rotated", [&](HtmlView *v) { v->get_element_by_id("k9")->set_style("transform", "rotate(4deg)"); });
+		s.step("scale over it", set("transform", "translate(21px, 31px) scale(1.5)"));
+		s.step("scale over it more", set("transform", "translate(21px, 31px) scale(1.55)"));
+		s.step("the cell leaves", [&](HtmlView *v) { v->get_element_by_id("k9")->set_style("display", "none"); });
+		s.step("scale after it", set("transform", "translate(21px, 31px) scale(1.6)"));
+	}
+	CHECK_MESSAGE(slide[0] <= 1, "chunks rebuilt by a frame of a slide: ", slide[0]);
+	CHECK_MESSAGE(scale[0] <= 1, "chunks rebuilt by a frame of a scale: ", scale[0]);
+	CHECK_MESSAGE(fade[0] <= 1, "chunks rebuilt by a frame of a fade: ", fade[0]);
+	// Proof that the counts can fail: with the exact environment only, all of what is below the panel was built again.
+	CHECK_MESSAGE(slide[1] >= 10, "a slide, exact environment only: ", slide[1]);
+	CHECK_MESSAGE(scale[1] >= 10, "a scale, exact environment only: ", scale[1]);
+	CHECK_MESSAGE(fade[1] >= 10, "a fade, exact environment only: ", fade[1]);
+}
+
+// A panel full of what reads the layers it is in: a group layer (opacity over overlapping boxes, a filter, a mask), a clip, a layer of its own, a
+// blend, content-visibility, a sticky and an absolute box. Whatever the panel is put through, the list equals a fresh one.
+static String awkward_html() {
+	String html = "<style>body{margin:0;font:12px sans-serif}#sc{width:400px;height:240px;overflow-y:auto;background:#111}#panel{width:340px;padding:4px}"
+				  ".c{position:relative;height:30px;margin:2px 0;display:flex}.c>*{margin-right:6px}"
+				  ".half{opacity:.5;background:#468;width:40px}.blur{filter:blur(1px);background:#864;width:40px}"
+				  ".clip{overflow:hidden;border-radius:8px;background:#386;width:40px}.clip i{display:block;width:60px;height:10px;background:#fc0}"
+				  ".mv{transform:rotate(3deg);background:#a64;width:40px}.bl{mix-blend-mode:multiply;background:#4a8;width:40px}"
+				  ".cv{content-visibility:auto;contain-intrinsic-size:auto 20px;background:#555;width:40px}"
+				  ".st{position:sticky;top:0;background:#c33;width:40px}.ab{position:absolute;right:4px;top:2px;width:20px;height:20px;background:#3cf;z-index:2}"
+				  ".mk{-webkit-mask-image:linear-gradient(#000,transparent);background:#fa0;width:40px}</style><div id='sc'><div id='panel'>";
+	for (int i = 0; i < 40; i++) {
+		html += vformat("<div class='c' id='c%d'><span>%d</span><b class='half'>a</b><b class='blur'>b</b><b class='clip'><i></i></b><b class='mv'>c</b><b class='bl'>d</b><b class='cv'>e</b><b class='st'>f</b><b class='mk'>g</b><b class='ab'></b></div>", i, i);
+	}
+	return html + "</div></div>";
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a panel with group layers, clips, blends and sticky boxes in it equals a fresh build through slides, scales, fades and scrolls") {
+	for (int exact = 1; exact >= 0; exact--) {
+		// (The painter's digest of a page with groups and blends in it differs from a fresh replay's with or without this change.)
+		LayerStepper s(awkward_html(), Size2(420, 300), exact == 1, false);
+		REQUIRE(s.pc().chunks_total >= 40);
+		auto panel = [](const char *p_prop, const String &p_value) {
+			return [=](HtmlView *v) { v->get_element_by_id("panel")->set_style(p_prop, p_value); };
+		};
+		for (int i = 0; i < 6; i++) {
+			s.step(vformat("slide %d", i), panel("transform", vformat("translate(%d.5px, %dpx)", i, i * 2)));
+		}
+		for (int i = 0; i < 5; i++) {
+			s.step(vformat("scale %d", i), panel("transform", vformat("scale(%s)", String::num(1.1 + i * 0.05))));
+		}
+		s.step("scale back", panel("transform", "none"));
+		for (int i = 0; i < 5; i++) {
+			s.step(vformat("fade %d", i), panel("opacity", String::num(0.9 - i * 0.1)));
+		}
+		s.step("fade gone", panel("opacity", "1"));
+		for (int i = 0; i < 8; i++) {
+			s.step(vformat("scroll %d", i), [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, i * 37.0f)); });
+		}
+		s.step("both", [&](HtmlView *v) {
+			v->get_element_by_id("panel")->set_style("opacity", "0.7");
+			v->get_element_by_id("panel")->set_style("transform", "translate(5px, 5px) scale(1.2)");
+			v->get_element_by_id("sc")->scroll_to(Vector2(0, 55));
+		});
+		s.step("an edit in a cell", [&](HtmlView *v) { v->get_element_by_id("c12")->set_style("background", "#a33"); });
+		s.step("slide after the edit", panel("transform", "translate(9px, 5px) scale(1.2)"));
+		s.step("scroll after the edit", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 120)); });
+		s.step("the container fades", [&](HtmlView *v) { v->get_element_by_id("sc")->set_style("opacity", "0.6"); });
+		s.step("and slides", [&](HtmlView *v) { v->get_element_by_id("sc")->set_style("transform", "translate(4px, 3px)"); });
+		s.step("and scrolls", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 200)); });
+	}
+}
+
 } // namespace TestHtmlUIPaintChunks

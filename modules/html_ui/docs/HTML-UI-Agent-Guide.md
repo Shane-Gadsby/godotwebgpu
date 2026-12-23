@@ -467,6 +467,12 @@ not the numbers.
    or grid item, not floated) in a parent whose own width does not come from its content, and holds nothing, or one left-aligned line with
    `white-space: nowrap`. With a transition on `width` it is laid out as before.
    The scroll range of the page or panel follows a transform set by a class or a script at once, and an animated one when it ends.
+   What is inside a panel that slides, scales or fades, or inside a scroller that scrolls, is not recorded again: the display list keeps every chunk
+   below the element when nothing in it reads what changed (its place, the class of its matrix, the opacity it passes down), so the frame
+   costs the element's own ops and not the content's (a panel of 12 cells that hold a chunk each: 13 chunks a frame to 1 for a slide, 25 to 1 for a scale or a fade; a scroller of 120 rows that hold chunks: 121 to 1; a culled list of 900 rows: 36 to 5). Content that reads them is recorded as before: a group layer
+   (a `filter`, a `mask`, a blend, an `opacity` over overlapping boxes) inside a fading panel, a shader that reads the pointer, `content-visibility: auto`,
+   a scale that takes text between the bitmap and MSDF drawing, and a box that is culled on a long page and is culled or shown by the move.
+   `get_update_stats().chunks_rebuilt` and `ops_rebuilt` count it. A scroller of plain rows (no chunk of their own) still records its rows each step.
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
