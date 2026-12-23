@@ -381,6 +381,22 @@ void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	}
 }
 
+bool HtmlElement::set_style_typed(const StringName &p_property, const Variant &p_value) {
+	HtmlView *view = _view();
+	if (!view) {
+		return false;
+	}
+	StyleEngine::InlineTypedValue typed;
+	if (!html_css_typed_value(p_property, p_value, typed)) {
+		return false;
+	}
+	bool handled = false;
+	if (view->style_engine.set_inline_typed(view->dom, node, p_property, typed, handled)) {
+		view->queue_update();
+	}
+	return handled;
+}
+
 // A uniform of the element's -godot-material set from script. It wins over -godot-shader-params; a null value takes it back.
 void HtmlElement::set_shader_parameter(const String &p_name, const Variant &p_value) {
 	ELEMENT_VIEW_QUIET();

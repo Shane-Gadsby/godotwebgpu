@@ -44,6 +44,9 @@ namespace HtmlUI {
 // the width, the height, the aspect ratio or the orientation). A style engine that sees this count move while it styles knows its
 // styles depend on the viewport's size; one that never does can take a resize without restyling anything.
 uint32_t css_viewport_read_count();
+// Reads of the font's own measures (ex, ch, cap, ic and lh lengths) while a style is worked out: the style engine compares it before and
+// after one, and a style that read any is marked (ComputedStyle::reads_font_metrics) so a face that arrives later restyles it.
+uint32_t css_font_metric_read_count();
 void css_note_viewport_read();
 // The same for the viewport's height alone (a vh, vb, vmin or vmax unit, cqh with no container, a media feature on the height, the aspect
 // ratio or the orientation): an HtmlView whose styles read it has no content height of its own to give as a minimum, or its minimum would
@@ -294,6 +297,9 @@ struct StyleContext {
 // ---- Numbers, lengths, angles, times ----
 
 String css_format_number(double p_value); // Up to 6 significant digits, no trailing zeros, "-0" -> "0".
+// The number a script's double is once it has been written as CSS text and read back (css_format_number() then the tokenizer), made without the
+// text: the 6 significant digits, whether the text would have had a decimal point. False for NaN and infinity, which have no number.
+bool css_round_number(double p_value, double &r_number, bool &r_integer);
 
 enum LengthFlags : uint32_t {
 	LP_AUTO = 1 << 0,

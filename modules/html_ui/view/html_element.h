@@ -129,6 +129,9 @@ public:
 	TypedArray<HtmlAnimation> get_animations(bool p_subtree = false) const;
 
 	void set_style(const String &p_property, const String &p_value);
+	// A script's number, colour or pair written as the value it is (html_css_typed_value(), StyleEngine::set_inline_typed()): true when it
+	// went in with no text made. False: nothing was touched, and the caller writes the value as text with set_style().
+	bool set_style_typed(const StringName &p_property, const Variant &p_value);
 	String get_style(const String &p_property) const;
 	void set_shader_parameter(const String &p_name, const Variant &p_value);
 	Variant get_shader_parameter(const String &p_name) const;

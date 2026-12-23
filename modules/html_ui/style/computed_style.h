@@ -1519,6 +1519,9 @@ struct ComputedStyle {
 	uint8_t position_visibility = POSITION_VISIBILITY_ANCHORS_VISIBLE;
 	// The inset or size of this box is an anchor() / anchor-size() expression (set by the parse of those properties).
 	bool uses_anchor_functions = false;
+	// A length of this style was worked out from the font's own measures (ex, ch, cap, ic, lh): a face that arrives after it restyles the
+	// element, and nothing else (a style that read none keeps what it has). Not inherited; no part of what styles compare equal by.
+	bool reads_font_metrics = false;
 	bool uses_anchor_positioning() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED ? (uses_anchor_functions || position_area.is_set || !position_try_fallbacks.is_empty() || position_anchor_none || !position_anchor.is_empty() || position_anchor_auto || justify_self.value == ALIGN_ANCHOR_CENTER || align_self.value == ALIGN_ANCHOR_CENTER) : false; }
 
 	// Scroll snapping, overscroll, scrollbars and scroll timelines (view/html_view_scroll.cpp).

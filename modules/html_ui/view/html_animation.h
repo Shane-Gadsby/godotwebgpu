@@ -107,6 +107,10 @@ namespace HtmlUI {
 // A script value as the text of a CSS value for a property: strings as they are, numbers as a number or (for a property that takes
 // lengths) as px or (for an angle) deg, a Color as rgba(), a Vector2 as a pair, anything else as str(). Empty for null.
 String html_css_value_text(const StringName &p_property, const Variant &p_value);
+// The same value as the typed value a style write takes (StyleEngine::set_inline_typed()), for a property whose answer to a number is the
+// same for every number of its kind (a length, an opacity, an order), without making the text. False when html_css_value_text() would be
+// needed: a string, a property that checks ranges, a value the property drops, a NaN.
+bool html_css_typed_value(const StringName &p_property, const Variant &p_value, StyleEngine::InlineTypedValue &r_out);
 // A computed value as the script type that fits it: a length or a number a float (px), a colour a Color, a pair of lengths a
 // Vector2, anything else the text.
 Variant html_css_value_variant(const String &p_text);

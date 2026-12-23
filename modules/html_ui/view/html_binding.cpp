@@ -1928,6 +1928,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		}
 		Vector<Attribute> attrs;
 		Vector<Attribute> interpolated;
+		dom.materialize_style_text(n);
 		for (const Attribute &a : dom.get(n).attributes) {
 			if (a.name.string().begins_with("bind:")) {
 				attrs.push_back(a);
@@ -2905,6 +2906,7 @@ NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p
 	}
 	const StringName tag = dom.get(p_source).tag;
 	const NodeId clone = dom.create_element(tag);
+	dom.materialize_style_text(p_source);
 	for (uint32_t i = 0; i < dom.get(p_source).attributes.size(); i++) {
 		const Attribute a = dom.get(p_source).attributes[i];
 		dom.set_attribute(clone, a.name, a.value);

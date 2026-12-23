@@ -117,6 +117,7 @@ void CdpViewPage::_take_snapshot(Vector<NodeSnapshot> &r_snapshot) {
 		if (node.type == NODE_TEXT || node.type == NODE_COMMENT) {
 			n.text = node.text;
 		} else if (node.type == NODE_ELEMENT) {
+			dom.materialize_style_text(i);
 			for (const Attribute &a : node.attributes) {
 				if (String(a.name) == SOURCE_MARK) {
 					continue;

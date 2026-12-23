@@ -474,6 +474,9 @@ private:
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
+	// The elements whose style read a font's own measures (ch, ex, cap, ic, lh lengths) and that are set in one of these families (all of them
+	// when p_all) are marked for a restyle, and what the engine shares between elements is let go of. True when any was marked (task 736).
+	bool _restyle_font_readers(const Vector<String> &p_families, bool p_all);
 	void _apply_autofocus();
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs

@@ -108,6 +108,7 @@ Dictionary HtmlView::_locate(const CssStyleSheetData *p_data, int p_offset) cons
 Dictionary HtmlView::_locate_inline(NodeId p_node, int p_offset) const {
 	static const StringName style_attr("style");
 	if (p_node != INVALID_NODE && dom.is_alive(p_node)) {
+		dom.materialize_style_text(p_node);
 		for (const Attribute &a : dom.get(p_node).attributes) {
 			if (a.name == style_attr && a.value_span.is_valid()) {
 				int line = 1, column = 1;
@@ -171,6 +172,7 @@ Array HtmlView::get_css_warnings() {
 		if (node.type != NODE_ELEMENT) {
 			continue;
 		}
+		dom.materialize_style_text(n);
 		for (const Attribute &a : node.attributes) {
 			if (a.name != style_attr || a.value.is_empty()) {
 				continue;
