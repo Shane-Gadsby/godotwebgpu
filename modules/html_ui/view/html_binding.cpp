@@ -4105,7 +4105,7 @@ void ViewBindings::_apply_for_virtual(HtmlView &p_view, Binding &p_binding, cons
 	if (structure_changed || !inserted.is_empty()) {
 		stats.dom_writes++;
 		_refresh_selects(p_view, tmpl);
-		p_view.a11y.mark_dirty(); // the positions the rows report moved
+		p_view.a11y_mark_dirty(); // the positions the rows report moved
 		p_view.queue_update();
 	}
 }

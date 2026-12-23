@@ -5279,7 +5279,7 @@ int CanvasPainter::_wants_ambient(const Node *p_parent, const Spec &p_spec) cons
 		// (twice the coverage on the rim where they overlap). An overflow clip is a clip of each draw in Chrome too.
 		if (op.box != INVALID_BOX && tree && (uint32_t)op.box < tree->boxes.size()) {
 			const Box &box = tree->boxes[op.box];
-			if (box.style && box.style->clip_path.kind != ClipPath::NONE) {
+			if (box.style && box.style->rare().clip_path.kind != ClipPath::NONE) {
 				return 0;
 			}
 		}
