@@ -204,6 +204,17 @@ void StylePool::clear() {
 	epoch_value++;
 }
 
+void StylePool::move_all_to(StylePool &r_other) {
+	r_other.clear();
+	r_other.entries = std::move(entries);
+	r_other.free_ids = std::move(free_ids);
+	r_other.parked_ids = std::move(parked_ids);
+	entries.clear();
+	free_ids.clear();
+	parked_ids.clear();
+	epoch_value++;
+}
+
 // ---- Writes and moves ----
 
 static void _log_move(StyleResult &p_result, NodeId p_node, const ComputedStyle *p_from) {
@@ -262,8 +273,12 @@ ComputedStyle *StyleResult::writable(Dom &p_dom, NodeId p_node) {
 	return &styles.write(copy);
 }
 
-void StyleResult::clear_styles() {
-	styles.clear();
+void StyleResult::clear_styles(StylePool *r_keep_old) {
+	if (r_keep_old) {
+		styles.move_all_to(*r_keep_old);
+	} else {
+		styles.clear();
+	}
 	moves_base += moves.size();
 	moves.clear();
 }

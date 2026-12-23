@@ -504,6 +504,21 @@ void RendererCanvasCull::_cull_canvas_item(Item *p_canvas_item, const Transform2
 	}
 }
 
+bool RendererCanvasCull::_canvas_has_sdf_occluders(const Canvas *p_canvas) {
+	for (const RendererCanvasRender::LightOccluderInstance *occluder : p_canvas->occluders) {
+		if (occluder->enabled && occluder->sdf_collision && occluder->polygon.is_valid()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool RendererCanvasCull::canvas_has_sdf_occluders(RID p_canvas) const {
+	const Canvas *canvas = canvas_owner.get_or_null(p_canvas);
+	ERR_FAIL_NULL_V(canvas, false);
+	return _canvas_has_sdf_occluders(canvas);
+}
+
 void RendererCanvasCull::render_canvas(RID p_render_target, Canvas *p_canvas, const Transform2D &p_transform, RendererCanvasRender::Light *p_lights, RendererCanvasRender::Light *p_directional_lights, const Rect2 &p_clip_rect, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_transforms_to_pixel, bool p_snap_2d_vertices_to_pixel, uint32_t canvas_cull_mask, RenderingServerTypes::RenderInfo *r_render_info) {
 	sdf_used = false;
 	snapping_2d_transforms_to_pixel = p_snap_2d_transforms_to_pixel;
@@ -515,6 +530,10 @@ void RendererCanvasCull::render_canvas(RID p_render_target, Canvas *p_canvas, co
 
 	int l = p_canvas->child_items.size();
 	Canvas::ChildItem *ci = p_canvas->child_items.ptrw();
+
+	// LightingEnvironment2D's ambient occlusion only darkens a canvas that holds occluders the SDF is made from (board task 602): a
+	// HUD on its own CanvasLayer would otherwise take the world's corner shadows. Looked for only while the effect is on.
+	RSG::canvas_render->set_canvas_has_sdf_occluders(!RSG::canvas_render->get_lighting_environment().ambient_occlusion || _canvas_has_sdf_occluders(p_canvas));
 
 	_render_canvas_item_tree(p_render_target, ci, l, p_transform, p_clip_rect, p_canvas->modulate, p_lights, p_directional_lights, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel, canvas_cull_mask, r_render_info);
 }

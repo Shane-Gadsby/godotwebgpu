@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef _3D_DISABLED // the spray is a 3D particle node: a build without 3D has none
+
 #include "vehicle_spray_3d.h"
 
 #include "weather_shaders.h"
@@ -286,3 +288,5 @@ VehicleSpray3D::VehicleSpray3D() {
 	set_visibility_aabb(AABB(Vector3(-25, -3, -25), Vector3(50, 14, 50)));
 	set_emitting(false);
 }
+
+#endif // _3D_DISABLED

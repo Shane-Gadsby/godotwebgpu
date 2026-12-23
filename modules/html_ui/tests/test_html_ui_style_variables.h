@@ -33,12 +33,18 @@
 #include "core/object/message_queue.h"
 #include "scene/2d/cpu_particles_2d.h"
 #include "scene/2d/sprite_2d.h"
+#ifndef _3D_DISABLED
 #include "scene/3d/light_3d.h"
+#endif
+#ifndef _3D_DISABLED
 #include "scene/3d/mesh_instance_3d.h"
+#endif
 #include "scene/gui/button.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#ifndef _3D_DISABLED
 #include "scene/resources/3d/primitive_meshes.h"
+#endif
 #include "scene/resources/material.h"
 #include "scene/resources/particle_process_material.h"
 #include "scene/resources/shader.h"
@@ -214,6 +220,7 @@ TEST_CASE("[HtmlUI][StyleVariables][SceneTree] a node sees the value of the them
 	memdelete(parent);
 }
 
+#ifndef _3D_DISABLED
 TEST_CASE("[HtmlUI][StyleVariables][SceneTree] linking from script: nodes, resources, components, and what is refused") {
 	Ref<Theme> project = make_theme(":root { --accent: #3366ff; --glow: 3; --alpha: 0.25; }\n");
 	Scope scope(project);
@@ -289,7 +296,9 @@ TEST_CASE("[HtmlUI][StyleVariables][SceneTree] linking from script: nodes, resou
 	memdelete(light);
 	memdelete(mesh);
 }
+#endif // _3D_DISABLED
 
+#ifndef _3D_DISABLED
 static LinkKind kind_of(const Object *p_object, const String &p_property) {
 	List<PropertyInfo> list;
 	p_object->get_property_list(&list);
@@ -341,6 +350,7 @@ TEST_CASE("[HtmlUI][StyleVariables][SceneTree] the inspector offers a link on th
 	memdelete(light);
 	memdelete(particles);
 }
+#endif // _3D_DISABLED
 
 static String computed(const Ref<HtmlElement> &p_element, const String &p_property) {
 	return p_element->get_computed_style(p_property);

@@ -171,6 +171,10 @@ dialog:not([open]) { opacity: 0; }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 ```
 
+A transition starts on any restyle, as in Chrome, including the whole-page ones: swapping or editing a style sheet (a theme change), a window
+resize that flips an `@media` rule or a `vw` value, `register_property()`. A theme swap can fade, and a panel can ease on a resize. The first style of a
+page starts none, and neither does a restyle that changes nothing.
+
 Script: change data, announce the narrowest path. No element lookups except to open the dialog.
 
 ```gdscript res://ui/shop.gd
@@ -285,7 +289,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
-  setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game). In a game the
+  setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
+  command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
   entries are titled `Game: hud.html (/root/Main/Hud)`, scripts and handlers run, it answers while paused or stopped at a breakpoint,
   a style sheet rule edited there is also written to its file, and edits of elements, attributes, text and `element.style` live in the
   game only. Besides the Elements, Styles and Console, its Accessibility pane and
@@ -311,6 +316,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
   breakpoint.
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
+  A handler may rebuild the page it is called from (remove its own row, add new elements): the event goes on along the path it had when
+  it started, an element removed on the way hears nothing more and an element made in the handler never hears this event. `focus()` on
+  another element inside a `blur` or `focusout` handler wins over the focus change that was under way (as in Chrome).
 - A disabled button, input, select or textarea (or one in a disabled `fieldset`) gets no `mousedown`, `mouseup` or `click`, and nothing above
   it does either: no check in the handler is needed. Pointer and hover events still come.
 
@@ -349,6 +357,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - Choose between two values with `a if x else b` or `x ? a : b`: `bind:text="'On' if music else 'Off'"`. Only the chosen side is evaluated, so `item.name if item else ''` is safe when `item` is null. `and` and `or` evaluate both sides.
 - The model can be an Object, Resource, Dictionary or Array. A `Resource` that calls `emit_changed()` needs no `notify_changed()`.
 - `notify_changed("items[3].count")` runs the bindings that read that path, anything under it or over it. `notify_changed("")` runs all.
+- Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
 - Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
 - Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
 
@@ -367,10 +376,12 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - `text-decoration` also draws on the text of the elements inside, but not on floats, absolutely positioned boxes or inline-blocks. `text-decoration: none` on a child does not remove it.
 - Check boxes and radio buttons are drawn as Chrome draws them: the mark is a share of the box and grows with `width` and `height`, and a box that is not square gets a square of its shorter side, centred. A `<button>` whose height comes from `min-height` centres its text in it. `outline: none` and `outline: 0` draw no focus ring (an unstyled control keeps the default one).
 - Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
+  A running typewriter or text effect, a find, a touch selection and `mix-blend-mode` repaint only the boxes whose picture changed, so they cost what they cost on a small page. Text an effect moves is never culled on a long page (it can move further than the margin).
 - Big text: from `html_ui/text/msdf_min_size` (64 px) up, and for scaled text, glyphs come from MSDF atlases (`-godot-text-rendering: auto`); smaller text from hinted bitmaps. MSDF edges are only as good as the font module's field: a pixel level with the tangent of a very sharp serif tip used to read "inside" by rounding noise and drew specks around the letters (task 581, fixed in the text server; a Label with an MSDF font had them too), and past such a tip the extension of its edge drew a faint hairline across empty ground (through the bowl of an 'a', grey dots by its foot; task 589, fixed there too: a pixel whose true distance puts it well outside gets that distance). If a font still shows stray marks at big sizes, `-godot-text-rendering: bitmap` on that text is the fallback; there is no automatic one.
 - Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
 - Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
 - An image can be any texture resource: `<img src="res://icon.tres">`, `url(res://icon.tres)`. An AtlasTexture draws its region; for a packed sheet turn on its `filter_clip`, or neighbouring sprites can show at its edges.
+- Run-time pictures (a save thumbnail or avatar in `user://`, mod art): a picture file that changes on disk is read again by itself (its modified time or length is looked at about once a second; one that was missing is tried again when the file turns up), and every view that uses it lays out and paints again. A file rewritten at the same length inside one second is not seen: call `view.reload_image("user://thumb.png")`. Pictures nothing draws any more are dropped, least recently used first, once the cache is over `html_ui/images/cache_megabytes` (64; a picture a view draws is never dropped), so a page that is shown again after a long session may load its pictures again.
 - Sound and rumble: `-godot-sound-hover` (and `-press`, `-focus`, `-open`, `-close`, `-change`) names a cue of an `HtmlSoundTheme`; `-godot-haptic: light`.
 - Theme: `var(--theme-Button-font_color)` reads the Godot theme; `Theme.stylesheet` goes the other way.
 - Translation is on by default: static page text is a message. `translate="no"` opts out, `data-tr="KEY"` names the key, `bind:text` is not translated.
@@ -403,6 +414,13 @@ Does not, and is dropped with a warning:
 
 Instead: scale with `transform`; reset properties by name; pass an index as a custom property; give a panel that opens a fixed height to
 animate to. HTML's `command` and `commandfor` do nothing either: use `popovertarget`, or `on:click` with `show_modal()`.
+
+Fixed limits (not settings) that a generated sheet can hit, each with one warning in the console, none a crash: a grid keeps 10000 tracks (so
+`repeat(10000, ...)` written twice is 10000, not 20000) and clamps line numbers and spans to +-10000, as Chrome does; a table has 1000 columns;
+a condition in `@media`, `@container` or `@supports` nests 32 parentheses deep, past which it is never true; custom properties refer to each
+other 256 deep, past which the chain is invalid; a value made by `var()` has at most 65536 tokens, past which it is invalid; all the sheets
+`@import`ed by a page load at most 256 sheets; a `bind:for` reads at most `max_dom_nodes` items. An `an+b` number past the int range counts as
+the largest int.
 
 Cascade order, weakest first: the engine's defaults, `HtmlView.stylesheets`, the page's `<link>` and `<style>`, `add_stylesheet_string()`. So
 shared sheets in `stylesheets` lose to the page at equal specificity.
@@ -522,6 +540,31 @@ Measure with `view.get_update_stats()`: `total` and the stage times are microsec
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
+### Known cliffs (not fixed yet)
+
+Each costs nothing on the 1,000-cell pages measured above and a lot on the page that hits it. Each names the board task that fixes it:
+delete the line when that task lands.
+
+- **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
+  made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
+  `bind:for` with `item, i in list`) on any page that changes while it is shown. Task 630.
+- **`:has()`** is quadratic in the number of siblings, and its budget of 50,000 selector steps runs out without a warning: the match then
+  fails, so `:not(:has(.x))` turns true. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 624.
+- **`:nth-of-type`, `:nth-child` and the other position selectors** walk the siblings of every element they test. Fine on a menu, slow
+  on 2,000 rows. Write instead: a class per row, or let the model say which row is which. Task 624.
+- **Big pages** (2,000 rows, a language switch that rewrites everything). The DOM is walked on every change for video controls (when the
+  page has a `video`, `audio`, slot or Lottie picture), slot positions and input prompts. `get_element_by_id()` rebuilds the whole id index
+  after any insert or remove, so do not alternate inserting and looking up in a loop. A running transition keeps two computed styles, about
+  12 KB per property. Write instead: fewer elements (rule 7), and look up once after the batch. Task 624.
+- **Making an `HtmlView` during play** (damage numbers, name tags, ghosts). Each new view repeats the parse, DOM, cascade, boxes, display list
+  and its own ops texture and materials: 1,310 microseconds on the main thread for Tuckr's flying ghosts against 997 for the same thing in
+  Controls (31% behind). Write instead: one view with a `bind:for` row per figure, or keep spare views hidden (`visible = false`, rule 12) and
+  reuse them. Task 625.
+- **A list of thousands of rows.** Every row is a DOM node (about 14 KB each, 200,000 at most). `content-visibility: auto` skips the layout and
+  paint of rows off screen but they still exist. Write instead: page the list or keep what is shown to a few hundred rows. Task 631.
+- **Content-sized things that change** (rule 1): a size change climbs the tree until a box with a definite px size stops it; Control stops at
+  the first parent whose size did not change. Rule 1 stays until task 623 lands.
+
 ## 7. Recipes
 
 **Screens.** The stack handles focus memory, inert layers below and back (Escape, pad B, Android back). The stack itself takes no mouse input
@@ -551,6 +594,10 @@ func open_shop() -> void:
 ```
 
 Animate them in CSS: `html { transition: opacity 0.2s } html.-godot-screen-entering, html.-godot-screen-leaving { opacity: 0 }`.
+
+A screen is an ordinary node: `stack.get_top().free()` (or `queue_free()`) takes it off the stack with no `screen_popped`, and the screen under
+it is the top and active again next frame. A handler may `push`, `pop`, `clear` or free screens while the stack is routing an action or firing
+`screen-leave`, `screen-enter` or `screen_removed`; the stack goes on with the screens that are left.
 
 **Tooltip or menu at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
 `#m { position-anchor: --m; position-area: bottom; position-try-fallbacks: flip-block; margin: 0 }`. From script: `el.show_popover(source)`.
@@ -626,7 +673,10 @@ Containers that cover the screen need `pointer-events: none`, and their controls
 **View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
 grows to what it needs at that size, not at 0 x 0.
 
-**Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading.
+**Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading. A sandboxed page:
+- reads only inside its roots, and only **plain files**, as bytes, never as Godot resources (a `.tres` can carry a script): images `png jpg jpeg webp bmp svg`, fonts `ttf otf woff woff2`, sounds `wav ogg mp3`, video `ogv`, style sheets `css`, frames `html htm`. No `uid://`, no `.import`/`.remap`, no imported `.ctex`: a mod ships its source files, in `user://` or beside the game. `-godot-stylebox`, `-godot-material` and `shader()` are off.
+- cannot name an autoload or engine singleton (`OS`, `Input`, `Engine`, `PlayerSettings`) in a handler or binding, cannot use `%Name`, and may call only methods its own view, component or model **script** defines (not `call()`, `set()`, `queue_free()`, `get_tree()`), the methods of its own `HtmlEvent` and `HtmlElement`, and those of plain values (`name.to_upper()`). A method of any other object is refused, and so is a `Callable` or `Signal` argument. To let a mod do more, add a method to the model that does exactly that: `func buy(id): shop.buy(id)`.
+- gets one console entry for each blocked call or file, naming it and why; the page carries on without it.
 
 **Player text.** Use `{{ }}`, `bind:text` or `text_content`. Never join it into `inner_html` or `load_html_string()`.
 
@@ -722,6 +772,9 @@ Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examp
 ## 11. Keeping this file true
 
 Any change to `modules/html_ui` that a page or script author could notice (an API, attribute, CSS property or value, a default, an input or
-focus rule, a performance rule, a trap) updates this file in the same commit, next to the class docs and the wiki. Then run
+focus rule, a performance rule, a trap) updates this file in the same commit, next to the class docs and the wiki. The wiki's class
+pages (`HTML-CSS-UI-Class-*.md`) are generated from `doc_classes/*.xml`: after a class XML change run
+`python3 modules/html_ui/docs/make_wiki_class_ref.py` (writes into `../godotwebgpu.wiki`) and commit the wiki, never edit those pages by
+hand, and `make_wiki_class_ref.py --check` exits 1 when the wiki's pages are not what the XML gives. Then run
 `modules/html_ui/tests/agent_guide/run.sh` (headless, seconds). It fails when a snippet breaks, a name is gone, a "works" item stops
 working, or a "does not" item starts to. Prefer replacing a line to adding one: this guide is read whole, so it stays short.

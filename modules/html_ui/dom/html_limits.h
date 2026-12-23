@@ -72,9 +72,29 @@ class ResourceGate {
 	const Limits *limits = nullptr;
 	mutable HashSet<String> images_seen;
 	mutable HashSet<String> warned;
+	void (*reporter)(void *, const String &) = nullptr;
+	void *reporter_user = nullptr;
 
 public:
+	// The kinds of file a page names. A sandboxed page may load only plain files of these kinds, read as bytes and decoded by us,
+	// never through ResourceLoader (a .tres or .tscn named as an image can carry a script that runs on load, and a .import or
+	// .remap file can send the loader to any resource).
+	enum FileKind : uint8_t {
+		FILE_IMAGE, // png, jpg, jpeg, webp, bmp, svg
+		FILE_FONT, // ttf, otf, woff, woff2
+		FILE_SOUND, // wav, ogg, mp3
+		FILE_VIDEO, // ogv
+		FILE_STYLE, // css
+		FILE_DOCUMENT, // html, htm
+	};
+
 	void set_limits(const Limits *p_limits) { limits = p_limits; }
+	// Where a block is told to besides the log: the view's console (HtmlView sets it), called once per kind and file.
+	void set_reporter(void (*p_reporter)(void *, const String &), void *p_user) {
+		reporter = p_reporter;
+		reporter_user = p_user;
+	}
+	bool is_sandboxed() const { return limits && limits->sandbox; }
 	const Limits *get_limits() const { return limits; }
 	void reset() {
 		images_seen.clear();
@@ -86,6 +106,13 @@ public:
 	bool allows_path(const String &p_path) const;
 	// Warns once per (kind, what), so a page that names the same bad file a thousand times costs one line.
 	void warn_once(const String &p_key, const String &p_message) const;
+	// What a sandbox refuses: once per key, to the reporter (the view's console) when there is one, else as a warning.
+	void blocked_once(const String &p_key, const String &p_message) const;
+	// Whether the file may be loaded as a p_kind of file. Always true unless sandboxed; a sandboxed page gets only the plain file
+	// types of the kind (see FileKind), and a refused file is told once. The path itself is checked by allows_path().
+	bool allows_file_kind(FileKind p_kind, const String &p_path) const;
+	static bool plain_file_ok(FileKind p_kind, const String &p_path);
+	static String plain_file_types(FileKind p_kind);
 	// Called with each image the page asks for: false when it is a new one and the page already uses max_images.
 	bool count_image(const String &p_path) const;
 	// p_check_pixels is false for a vector image, whose declared size is not what is allocated (it is rasterised at the box it fills).

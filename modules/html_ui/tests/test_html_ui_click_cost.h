@@ -31,7 +31,10 @@
 #pragma once
 
 #include "core/input/input_event.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "tests/test_macros.h"
+#include "tests/test_tools.h"
 
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_event.h"
@@ -384,6 +387,26 @@ TEST_CASE("[HtmlUI][Dom][MediaSeen] a page with no slot or media element is not 
 	CHECK_FALSE(view->get_dom().has_seen_media_or_slot());
 	view->get_element_by_id("d")->set_inner_html("<godot-slot name='s'></godot-slot>");
 	CHECK(view->get_dom().has_seen_media_or_slot());
+	memdelete(view);
+}
+
+// A view with FOCUS_NONE (a HUD) takes clicks quietly, like every other Control: grab_focus() on it prints an error.
+TEST_CASE("[HtmlUI][Input][SceneTree] a click on a FOCUS_NONE view prints nothing and still fires its handlers") {
+	HtmlView *view = make_view();
+	view->set_focus_mode(Control::FOCUS_NONE);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	Clicked clicked;
+	view->get_element_by_id("b")->add_event_listener("click", callable_mp(&clicked, &Clicked::on));
+	const Vector2 pos(60, 40);
+	move_to(view, pos);
+	{
+		ErrorDetector errors;
+		view->gui_input(button(pos, true));
+		view->gui_input(button(pos, false));
+		CHECK_FALSE(errors.has_error);
+	}
+	CHECK(clicked.count == 1);
+	CHECK_FALSE(view->has_focus());
 	memdelete(view);
 }
 

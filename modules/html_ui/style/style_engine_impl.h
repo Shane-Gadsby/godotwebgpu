@@ -473,6 +473,10 @@ struct StyleEngine::Impl {
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
+	// A full restyle starts again with no styles, but a transition starts from the style of before: the old pool is kept until the pass
+	// ends, and prev_index[node] is the slot an element had in it (-1: none).
+	StylePool prev_pool;
+	LocalVector<int32_t> prev_index;
 	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
 	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
 	bool container_condition_matches(const ContainerCondition &p_cond, const ContainerInfo &p_info, float p_width, float p_height) const;
@@ -841,6 +845,9 @@ struct StyleEngine::Impl {
 	void adopt_ua_index(const UaIndex &p_index);
 
 	void ensure_index();
+	// Drops the entries whose sheet was parsed again since set_sheets() (and those with `@import` rules, which point into sheets that
+	// may be the edited one), so the index never reads rules that were freed. The view sets the sheets again at its next update.
+	void drop_edited_sheets();
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports = nullptr);
 	bool import_conditions_match(const CssRule &p_import) const;

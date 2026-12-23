@@ -37,6 +37,7 @@
 
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
+#include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "scene/gui/video_stream_player.h"
 #include "scene/main/viewport.h"
@@ -351,9 +352,20 @@ VideoStreamPlayer *MediaHost::_player(NodeId p_node) const {
 Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn) {
 	Ref<VideoStream> stream;
 	const String path = _resolve(p_src);
-	if (!path.is_empty() && ResourceLoader::exists(path)) {
+	if (!path.is_empty() && view->gate.is_sandboxed()) {
+		// A sandboxed page gets an Ogg Theora file played as it is: ResourceLoader would load a .tres named as a video, scripts and all.
+		if (view->gate.allows_file_kind(ResourceGate::FILE_VIDEO, path) && FileAccess::exists(path)) {
+			Ref<VideoStream> theora = Ref<VideoStream>(Object::cast_to<VideoStream>(ClassDB::instantiate("VideoStreamTheora")));
+			if (theora.is_valid()) {
+				theora->set_file(path);
+				stream = theora;
+			}
+		}
+	} else if (!path.is_empty() && ResourceLoader::exists(path)) {
 		stream = ResourceLoader::load(path, "VideoStream");
-		if (stream.is_null() && p_warn) {
+	}
+	if (stream.is_null() && !path.is_empty() && !view->gate.is_sandboxed() && ResourceLoader::exists(path)) {
+		if (p_warn) {
 			view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<video src='%s'> is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src), path);
 			WARN_PRINT(vformat("HtmlView: <video src='%s' is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src));
 		}
@@ -1341,8 +1353,12 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		if (!srcdoc.is_empty()) {
 			child->load_html_string(srcdoc, view->_document_path());
 		} else if (!path.is_empty()) {
-			Ref<HtmlDocument> doc = ResourceLoader::exists(path) ? Ref<HtmlDocument>(ResourceLoader::load(path, "HtmlDocument")) : Ref<HtmlDocument>();
-			if (doc.is_valid()) {
+			const bool plain = child->limits.sandbox; // a sandboxed frame reads the file's text: never ResourceLoader (scripts in a .tres)
+			Ref<HtmlDocument> doc = !plain && ResourceLoader::exists(path) ? Ref<HtmlDocument>(ResourceLoader::load(path, "HtmlDocument")) : Ref<HtmlDocument>();
+			if (plain && !ResourceGate::plain_file_ok(ResourceGate::FILE_DOCUMENT, path)) {
+				view->gate.blocked_once("kind:" + path, vformat("HtmlView: <iframe src='%s'> is not loaded: a sandboxed frame may only load plain %s files, because other files are loaded as Godot resources, which can run scripts.", src, ResourceGate::plain_file_types(ResourceGate::FILE_DOCUMENT)));
+				child->load_html_string("", String());
+			} else if (doc.is_valid()) {
 				child->set_document(doc);
 			} else if (FileAccess::exists(path)) {
 				child->load_html_string(FileAccess::get_file_as_string(path), path);

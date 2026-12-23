@@ -41,7 +41,9 @@
 #include "modules/html_ui/paint/css_shader.h"
 #include "modules/html_ui/tests/test_html_ui_style.h"
 #include "modules/html_ui/view/html_view.h"
+#ifndef _3D_DISABLED
 #include "modules/html_ui/view/html_view_3d.h"
+#endif
 
 // Godot shaders in CSS (task 291): shader() as a background image and a filter, `--shader-*` custom properties as uniforms, the
 // html_* uniforms, animation of a uniform, the sandbox and the fallbacks.
@@ -559,6 +561,7 @@ TEST_CASE("[HtmlUI][ShaderCss] an animating uniform reaches the shader every fra
 	memdelete(view);
 }
 
+#ifndef _3D_DISABLED
 // A world panel draws only when its page painted: a shader that reads TIME has to keep it drawing, a still one must not.
 static uint64_t panel_redraws_over_frames(const String &p_shader_path) {
 	HtmlView3D *panel = memnew(HtmlView3D);
@@ -591,5 +594,6 @@ TEST_CASE("[HtmlUI][ShaderCss][World][SceneTree] a world panel keeps redrawing f
 	CHECK(panel_redraws_over_frames(moving) >= 8);
 	CHECK(panel_redraws_over_frames(still) == 0);
 }
+#endif // _3D_DISABLED
 
 } // namespace TestHtmlUIShaderCss

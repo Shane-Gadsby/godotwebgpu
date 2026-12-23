@@ -48,13 +48,13 @@ struct StyleImageUse {
 
 // The elements that use one of the pictures that has just arrived are marked for layout and paint, and nothing else is: the <img>,
 // image input and video poster by their attributes, every element by the urls in its style (and its pseudo-element styles).
-void HtmlView::_images_arrived(const Vector<String> &p_keys) {
+void HtmlView::_images_arrived(const Vector<String> &p_keys, bool p_all) {
 	HashSet<String> keys;
 	for (const String &k : p_keys) {
 		keys.insert(k);
 	}
 	const auto names = [&](const String &p_url) {
-		return !p_url.is_empty() && keys.has(ImageDecode::key_for(p_url, base_path));
+		return !p_url.is_empty() && (p_all || keys.has(ImageDecode::key_for(p_url, base_path)));
 	};
 	const auto layer_uses = [&](const BackgroundLayer &p_layer) {
 		return p_layer.image_kind == BackgroundLayer::IMAGE_URL && names(p_layer.url);

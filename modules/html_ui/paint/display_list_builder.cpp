@@ -49,8 +49,10 @@
 #include "svg_raster.h"
 #include "text_fx_frame.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/io/resource_importer.h"
 #include "core/io/resource_loader.h"
 #include "core/os/os.h"
 #include "core/templates/hash_set.h"
@@ -122,6 +124,31 @@ static HashMap<String, Vector2i> &oversized_images() {
 	return sizes;
 }
 
+namespace {
+struct ImageMeta {
+	uint64_t used = 0; // the use clock at the last look-up
+	uint64_t signature = 0; // what the file was when it was loaded (modified times and length), 0 when there was none
+	uint64_t checked = 0; // OS ticks (msec) of the last look at the file
+	bool file = false; // a file, watched for changes (a data: URL is not)
+};
+} // namespace
+
+static HashMap<String, ImageMeta> &image_meta() {
+	static HashMap<String, ImageMeta> meta;
+	return meta;
+}
+
+static uint64_t image_use_clock = 0;
+static int64_t image_budget_override = -1; // bytes; below zero: the project setting
+static uint64_t image_recheck_msec = 1000;
+static uint64_t image_sweep_at = 0;
+
+// Paths whose file changed since they were loaded: the resource loader may still hold the old picture for them.
+static HashSet<String> &fresh_images() {
+	static HashSet<String> paths;
+	return paths;
+}
+
 static HashMap<String, Ref<Texture2D>> &region_cache();
 static HashMap<String, Ref<Texture2D>> &atlas_cache();
 static HashMap<uint64_t, Ref<ImageTexture>> &mask_border_cache();
@@ -136,6 +163,11 @@ void html_ui_clear_image_cache() {
 	atlas_cache().clear();
 	ImageAtlas::clear();
 	oversized_images().clear();
+	image_meta().clear();
+	fresh_images().clear();
+	image_budget_override = -1;
+	image_recheck_msec = 1000;
+	image_sweep_at = 0;
 	stylebox_cache().clear();
 	material_cache().clear();
 	region_cache().clear();
@@ -151,11 +183,196 @@ static HashSet<String> &registered_image_urls() {
 void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture) {
 	if (p_texture.is_null()) {
 		image_cache().erase(p_url);
+		image_meta().erase(p_url);
 		registered_image_urls().erase(p_url);
 	} else {
 		image_cache()[p_url] = p_texture;
 		registered_image_urls().insert(p_url);
 	}
+}
+
+// ---- Cache bookkeeping ----
+// The image cache keeps a picture for the life of the process unless it is told otherwise (task 617): a file that changes on disk
+// (a save thumbnail in user://, an avatar, mod art, an edit in the editor) is loaded again, a picture that was missing is tried again
+// when the file turns up, a picture that no view draws any more is dropped once the cache is over its byte budget (least recently
+// used first), and the script can name one to be loaded again (HtmlView.reload_image()). A picture a view draws is never dropped: its
+// display list holds a reference to the texture (cur_textures()), so the cache is the only holder of the ones that can go.
+static uint64_t image_file_signature(const String &p_path) {
+	uint64_t sig = FileAccess::get_modified_time(p_path);
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	if (f.is_valid()) {
+		sig = sig * 1000003ULL + f->get_length();
+	}
+	if (p_path.begins_with("res://")) {
+		// An imported picture: what the game loads is the imported file, which the importer rewrites.
+		const String imported = ResourceFormatImporter::get_singleton()->get_internal_resource_path(p_path);
+		if (!imported.is_empty() && imported != p_path) {
+			sig = sig * 1000003ULL + FileAccess::get_modified_time(imported);
+			Ref<FileAccess> g = FileAccess::open(imported, FileAccess::READ);
+			if (g.is_valid()) {
+				sig = sig * 1000003ULL + g->get_length();
+			}
+		}
+	}
+	return sig;
+}
+
+// A file is about to be read: what it is now is what the cached picture will show.
+static void image_begin_load(const String &p_path) {
+	ImageMeta &m = image_meta()[p_path];
+	m.used = ++image_use_clock;
+	m.file = true;
+	m.signature = image_file_signature(p_path);
+	m.checked = OS::get_singleton()->get_ticks_msec();
+}
+
+static void image_touch(const String &p_key) {
+	ImageMeta &m = image_meta()[p_key];
+	m.used = ++image_use_clock;
+}
+
+static void image_drop(const String &p_key) {
+	image_cache().erase(p_key);
+	atlas_cache().erase(p_key);
+	oversized_images().erase(p_key);
+	image_meta().erase(p_key);
+}
+
+// Whether the file of a cached picture is not the one that was read, looking at most once in image_recheck_msec.
+static bool image_changed_on_disk(const String &p_path) {
+	ImageMeta *m = image_meta().getptr(p_path);
+	if (!m || !m->file || image_recheck_msec == UINT64_MAX) {
+		return false;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	if (m->checked != 0 && now - m->checked < image_recheck_msec) {
+		return false;
+	}
+	m->checked = now;
+	return image_file_signature(p_path) != m->signature;
+}
+
+void html_ui_forget_image(const String &p_key) {
+	if (p_key.is_empty() || registered_image_urls().has(p_key)) {
+		return; // (a glyph registered by the view is not a file)
+	}
+	const ImageMeta *known = image_meta().getptr(p_key);
+	const bool file = known && known->file;
+	image_drop(p_key);
+	if (file) {
+		fresh_images().insert(p_key);
+	}
+	ImageDecode::note_invalidated(p_key);
+}
+
+static bool take_fresh_image(const String &p_path) {
+	return fresh_images().erase(p_path);
+}
+
+static uint64_t image_cache_budget() {
+	if (image_budget_override >= 0) {
+		return (uint64_t)image_budget_override;
+	}
+	const int64_t mb = ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/images/cache_megabytes") ? (int64_t)GLOBAL_GET("html_ui/images/cache_megabytes") : 64;
+	return (uint64_t)MAX((int64_t)0, mb) * 1024ULL * 1024ULL;
+}
+
+static uint64_t image_texture_bytes(const Ref<Texture2D> &p_texture) {
+	return p_texture.is_valid() ? (uint64_t)MAX(0, p_texture->get_width()) * (uint64_t)MAX(0, p_texture->get_height()) * 4ULL : 0;
+}
+
+namespace {
+struct EvictCandidate {
+	String key;
+	uint64_t used = 0;
+	uint64_t bytes = 0;
+	bool operator<(const EvictCandidate &p_other) const { return used < p_other.used; }
+};
+} // namespace
+
+// Drops pictures nothing draws, least recently used first, until the cache is within its byte budget. A picture something holds (a
+// view's display list) stays whatever the budget: the cache is not the one keeping it alive.
+static void enforce_image_budget() {
+	const uint64_t budget = image_cache_budget();
+	uint64_t total = 0;
+	LocalVector<EvictCandidate> candidates;
+	for (const KeyValue<String, Ref<Texture2D>> &kv : image_cache()) {
+		if (kv.value.is_null()) {
+			continue;
+		}
+		const uint64_t bytes = image_texture_bytes(kv.value);
+		total += bytes;
+		if (kv.value->get_reference_count() == 1 && !registered_image_urls().has(kv.key)) {
+			EvictCandidate c;
+			c.key = kv.key;
+			c.bytes = bytes;
+			const ImageMeta *m = image_meta().getptr(kv.key);
+			c.used = m ? m->used : 0;
+			candidates.push_back(c);
+		}
+	}
+	if (total <= budget) {
+		return;
+	}
+	candidates.sort();
+	for (const EvictCandidate &c : candidates) {
+		if (total <= budget) {
+			break;
+		}
+		image_cache().erase(c.key);
+		image_meta().erase(c.key);
+		total -= c.bytes;
+	}
+}
+
+void html_ui_images_refresh() {
+	if (image_recheck_msec == UINT64_MAX) {
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	if (now - image_sweep_at < image_recheck_msec / 4) {
+		return;
+	}
+	image_sweep_at = now;
+	// The files that are due a look, a few at a time: a game with hundreds of pictures does not stat them all in one frame.
+	static constexpr int MAX_LOOKS = 32;
+	LocalVector<String> due;
+	for (const KeyValue<String, ImageMeta> &kv : image_meta()) {
+		if (kv.value.file && (kv.value.checked == 0 || now - kv.value.checked >= image_recheck_msec) && !ImageDecode::is_pending(kv.key)) {
+			due.push_back(kv.key);
+			if ((int)due.size() >= MAX_LOOKS) {
+				break;
+			}
+		}
+	}
+	for (const String &key : due) {
+		if (image_changed_on_disk(key)) {
+			html_ui_forget_image(key);
+		}
+	}
+}
+
+void html_ui_set_image_cache_budget(int64_t p_bytes) {
+	image_budget_override = p_bytes;
+}
+
+void html_ui_set_image_recheck_msec(int64_t p_msec) {
+	image_recheck_msec = p_msec < 0 ? UINT64_MAX : (uint64_t)p_msec;
+}
+
+void html_ui_image_cache_stats(int &r_pictures, uint64_t &r_bytes) {
+	r_pictures = 0;
+	r_bytes = 0;
+	for (const KeyValue<String, Ref<Texture2D>> &kv : image_cache()) {
+		if (kv.value.is_valid()) {
+			r_pictures++;
+			r_bytes += image_texture_bytes(kv.value);
+		}
+	}
+}
+
+bool html_ui_image_is_cached(const String &p_key) {
+	return image_cache().has(p_key) || atlas_cache().has(p_key);
 }
 
 static String resolve_url(const String &p_url, const String &p_base_path) {
@@ -192,13 +409,16 @@ static void store_decoded_image(const String &p_key, const Ref<Texture2D> &p_res
 		Ref<Texture2D> placed = ImageAtlas::add(image);
 		if (placed.is_valid()) {
 			atlas_cache()[p_key] = placed;
+			image_touch(p_key);
 			return;
 		}
 		if (tex.is_null()) {
 			tex = ImageTexture::create_from_image(image);
 		}
 	}
-	image_cache()[p_key] = tex; // (a failed decode is cached as null: the file is not read again)
+	image_cache()[p_key] = tex; // (a failed decode is cached as null: the file is not read again, until the file changes)
+	image_touch(p_key);
+	enforce_image_budget();
 }
 
 // The cached picture for a key: a texture of its own, or (for a caller that can draw a region of a page) the region of the atlas it
@@ -208,18 +428,21 @@ static bool cached_image(const String &p_key, bool p_atlas_ok, Ref<Texture2D> &r
 	HashMap<String, Ref<Texture2D>>::Iterator it = cache.find(p_key);
 	if (it) {
 		r_texture = it->value;
+		image_touch(p_key);
 		return true;
 	}
 	HashMap<String, Ref<Texture2D>>::Iterator at = atlas_cache().find(p_key);
 	if (!at) {
 		return false;
 	}
+	image_touch(p_key);
 	if (p_atlas_ok) {
 		r_texture = at->value;
 		return true;
 	}
 	r_texture = ImageAtlas::make_whole(at->value);
 	cache[p_key] = r_texture;
+	enforce_image_budget();
 	return true;
 }
 
@@ -311,6 +534,8 @@ static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_
 			}
 		}
 		cache[key] = tex;
+		image_touch(key);
+		enforce_image_budget();
 		if (p_gate && tex.is_valid() && !p_gate->image_size_ok(String("data:image"), tex->get_width(), tex->get_height())) {
 			return Ref<Texture2D>();
 		}
@@ -326,9 +551,15 @@ static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_
 			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
 			return Ref<Texture2D>();
 		}
+		if (!p_gate->allows_file_kind(ResourceGate::FILE_IMAGE, path)) {
+			return Ref<Texture2D>(); // a sandboxed page decodes plain image files only, never a Godot resource
+		}
 		if (!p_gate->count_image(path)) {
 			return Ref<Texture2D>();
 		}
+	}
+	if (!registered_image_urls().has(path) && !ImageDecode::is_pending(path) && image_changed_on_disk(path)) {
+		html_ui_forget_image(path); // the file is not the one that was read: it is read again below
 	}
 	if (p_gate) {
 		if (Vector2i *known = oversized_images().getptr(path)) {
@@ -358,31 +589,39 @@ static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_
 		Vector2i declared;
 		if (!p_gate->image_file_header_ok(path, &declared)) {
 			oversized_images()[path] = declared;
+			image_begin_load(path); // (looked at again: a file replaced by a smaller picture is let through)
 			return Ref<Texture2D>();
 		}
 	}
 	if (ImageDecodeScope::is_async() && !registered_image_urls().has(path)) {
 		if (!ResourceLoader::exists(path) && !FileAccess::exists(path)) {
+			image_begin_load(path); // (looked at again: the file may turn up)
 			cache[path] = Ref<Texture2D>(); // nothing to wait for: it is broken at once
 			return Ref<Texture2D>();
 		}
-		ImageDecode::start_file(path, path);
+		image_begin_load(path);
+		ImageDecode::start_file(path, path, p_gate && p_gate->is_sandboxed(), take_fresh_image(path));
 		ImageDecodeScope::note_pending(path);
 		r_pending = true;
 		return Ref<Texture2D>();
 	}
 	Ref<Texture2D> tex;
-	if (ResourceLoader::exists(path)) {
-		tex = ResourceLoader::load(path, "Texture2D");
+	image_begin_load(path);
+	const bool plain = p_gate && p_gate->is_sandboxed() && !registered_image_urls().has(path);
+	const bool fresh = take_fresh_image(path);
+	if (!plain && ResourceLoader::exists(path)) {
+		tex = ResourceLoader::load(path, "Texture2D", fresh ? ResourceLoader::CACHE_MODE_IGNORE : ResourceLoader::CACHE_MODE_REUSE);
 	}
 	if (tex.is_null()) {
 		// Unimported image files next to the document (or no resource loader for the path): read the bytes directly.
-		Ref<Image> img = Image::load_from_file(path);
+		// (A sandboxed page gets only this: ImageLoader reads the file by its extension and never runs anything in it.)
+		Ref<Image> img = plain ? ImageDecode::load_plain(path) : Image::load_from_file(path);
 		if (img.is_valid() && !img->is_empty()) {
 			tex = ImageTexture::create_from_image(img);
 		}
 	}
-	cache[path] = tex; // A failed load is cached as null so a missing file does not hit the disk every repaint.
+	cache[path] = tex; // A failed load is cached as null so a missing file does not hit the disk every repaint (it is looked at again when the file changes).
+	enforce_image_budget();
 	if (p_gate && tex.is_valid() && !p_gate->image_size_ok(path, tex->get_width(), tex->get_height())) {
 		return Ref<Texture2D>();
 	}
@@ -496,7 +735,20 @@ Ref<Texture2D> html_ui_region_texture(const Ref<Texture2D> &p_texture, const Rec
 			out = ImageTexture::create_from_image(img->get_region(clipped));
 		}
 	}
-	region_cache()[key] = out;
+	HashMap<String, Ref<Texture2D>> &regions = region_cache();
+	if (regions.size() >= 256) {
+		// The pieces nothing draws any more (a picture that was loaded again is another texture, with pieces of its own).
+		LocalVector<String> unused;
+		for (const KeyValue<String, Ref<Texture2D>> &kv : regions) {
+			if (kv.value.is_null() || kv.value->get_reference_count() == 1) {
+				unused.push_back(kv.key);
+			}
+		}
+		for (const String &k : unused) {
+			regions.erase(k);
+		}
+	}
+	regions[key] = out;
 	return out;
 }
 
@@ -628,6 +880,13 @@ static void text_stroke_glyph_runs(const RID &p_shaped, float p_stroke_width, fl
 	}
 }
 
+// How many follow-up rounds an incremental pass runs (tests make it fewer, to reach the fall-back to a full record).
+static int follow_up_round_limit = 3;
+
+void html_ui_set_follow_up_rounds_for_test(int p_rounds) {
+	follow_up_round_limit = p_rounds;
+}
+
 class Builder {
 	const LayoutTree &tree;
 	const DisplayListContext &ctx;
@@ -699,6 +958,12 @@ class Builder {
 	// is more than painting: slots, pictures, text effects). A plain box whose rectangle is outside the visible part is not painted.
 	bool cull_on = false;
 	bool cull_cache_was_valid = false;
+	// The typewriter, text effects, find and a touch selection (task 622). fx_sig holds a signature of what this build shows in each text box:
+	// the next build paints again the boxes whose signature is not the same, and nothing else for these. fx_nonplain are the text boxes a text
+	// effect moves the glyphs of: culling does not trust their rectangles.
+	HashMap<BoxId, uint64_t> fx_sig;
+	HashSet<BoxId> fx_nonplain;
+	uint64_t fx_plain_hash = 0;
 	LocalVector<Rect2> own_cull_extent; // used when the context has no cache
 	LocalVector<uint8_t> own_cull_plain;
 	LocalVector<Rect2> &cull_extent;
@@ -736,7 +1001,10 @@ class Builder {
 		return check_culled(p_id);
 	}
 
-	bool cull_own_plain(const Box &p_box) const {
+	bool cull_own_plain(BoxId p_id, const Box &p_box) const {
+		if (!fx_nonplain.is_empty() && fx_nonplain.has(p_id)) {
+			return false; // a text effect moves its glyphs, by as much as the effect says
+		}
 		const ComputedStyle *st = p_box.style;
 		if (p_box.position_hidden || p_box.top_layer || p_box.type == BOX_REPLACED || p_box.type == BOX_LINE_BREAK || !p_box.block_fragments.is_empty()) {
 			return false;
@@ -781,7 +1049,7 @@ class Builder {
 			ctx.cull_cache->valid = false;
 			ctx.cull_cache->reused = false;
 		}
-		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find || ctx.selection) {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom) {
 			return;
 		}
 		// A page that is no more than the margin taller or wider than the window and has nothing in it that scrolls has no box far from the
@@ -825,7 +1093,7 @@ class Builder {
 				}
 				continue;
 			}
-			bool plain = (f.id == 0 || skip_children) ? false : cull_own_plain(b);
+			bool plain = (f.id == 0 || skip_children) ? false : cull_own_plain(f.id, b);
 			Rect2 ext = b.border_rect;
 			bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
 			auto merge = [&](const Rect2 &p_r) {
@@ -1011,6 +1279,16 @@ class Builder {
 	}
 	Vector<MaterialSpec> &cur_materials() { return cur_chunk->ensure_tables().materials; }
 	Vector<Ref<Texture2D>> &cur_textures() { return cur_chunk->ensure_tables().textures; }
+	// The display list holds the texture a drawn picture reads (its ops name only the RID): the image cache may drop what no list holds.
+	void keep_texture(const Ref<Texture2D> &p_texture) {
+		if (p_texture.is_null()) {
+			return;
+		}
+		Vector<Ref<Texture2D>> &kept = cur_textures();
+		if (kept.is_empty() || kept[kept.size() - 1] != p_texture) {
+			kept.push_back(p_texture);
+		}
+	}
 	Vector<FilterSpec> &cur_filters() { return cur_chunk->ensure_tables().filters; }
 	Vector<ViewportSpec> &cur_viewports() { return cur_chunk->ensure_tables().viewports; }
 	Vector<GlyphFx> &cur_glyph_fx() { return cur_chunk->ensure_tables().glyph_fx; }
@@ -1228,6 +1506,7 @@ class Builder {
 		if (vis.size.x <= 0.0f || vis.size.y <= 0.0f) {
 			return;
 		}
+		keep_texture(p_img.texture);
 		const Vector2 k = dest.size / src.size;
 		PaintOp op;
 		op.type = PAINT_IMAGE;
@@ -2408,15 +2687,18 @@ class Builder {
 
 	// A block container that holds nothing but text a plain fill draws: every child a text run of a visible, opaque colour, no
 	// text-shadow, decoration, emphasis, stroke, ellipsis, clamped line, first-line style or per-glyph effect (what the shifted copies of
-	// the text would have to repeat), no overflow clip, and no find or selection highlight on the page (task 560).
+	// the text would have to repeat), no overflow clip, and no find or selection highlight or text effect in it (task 560).
 	bool plain_text_content(BoxId p_id, const Box &p_box, const ComputedStyle &p_style) {
-		if (ctx.text_fx || ctx.find || ctx.selection || clips(p_id) || p_style.is_multicol() || p_box.first_child == INVALID_BOX) {
+		if (clips(p_id) || p_style.is_multicol() || p_box.first_child == INVALID_BOX) {
 			return false;
 		}
 		bool any = false;
 		for (BoxId c = p_box.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
 			const Box &cb = box(c);
 			const ComputedStyle *cs = cb.style;
+			if ((ctx.text_fx && ctx.text_fx->boxes.has(c)) || (ctx.find && ctx.find->boxes.has(c)) || (ctx.selection && ctx.selection->boxes.has(c))) {
+				return false; // (only the text a highlight or an effect is in, not every text on the page)
+			}
 			if (cb.type != BOX_TEXT || !cs || cb.marker_shape != 0 || cb.pseudo != PSEUDO_ELEMENT_NONE) {
 				return false;
 			}
@@ -4017,6 +4299,7 @@ class Builder {
 		}
 		if (whole) {
 			// The image stretched over the box: the plain layer.
+			keep_texture(img.texture);
 			r_layer.kind = MaskLayerSpec::IMAGE;
 			r_layer.texture = img.rid;
 			r_layer.image_size = img.size;
@@ -4287,6 +4570,7 @@ class Builder {
 				}
 				ml.kind = MaskLayerSpec::IMAGE;
 				ml.texture = ref.rid;
+				keep_texture(ref.texture);
 				mask_sources[ref.rid.get_id()] = ref.texture;
 				ml.image_size = ref.size;
 				ml.image_offset = ref.offset;
@@ -4380,6 +4664,7 @@ class Builder {
 				}
 				ml.kind = MaskLayerSpec::IMAGE;
 				ml.texture = img.rid;
+				keep_texture(img.texture);
 				mask_sources[img.rid.get_id()] = img.texture;
 				ml.image_size = img.size;
 				ml.image_offset = img.offset;
@@ -4424,6 +4709,7 @@ class Builder {
 			MaskLayerSpec cl;
 			cl.kind = MaskLayerSpec::IMAGE;
 			cl.composite = 2;
+			keep_texture(clip_ref.texture);
 			cl.texture = clip_ref.rid;
 			cl.image_size = clip_ref.size;
 			cl.image_offset = clip_ref.offset;
@@ -5780,7 +6066,7 @@ class Builder {
 	}
 
 	bool cull_should_run() const {
-		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find || ctx.selection) {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom) {
 			return false;
 		}
 		const float view_w = tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x;
@@ -5795,7 +6081,7 @@ class Builder {
 	bool update_cull_box(BoxId p_id) {
 		const Box &b = box(p_id);
 		const bool skip_children = b.contents_skipped || (b.style && b.style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN);
-		bool plain = (p_id == 0 || skip_children) ? false : cull_own_plain(b);
+		bool plain = (p_id == 0 || skip_children) ? false : cull_own_plain(p_id, b);
 		Rect2 ext = b.border_rect;
 		bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
 		auto merge = [&](const Rect2 &p_r) {
@@ -6313,6 +6599,106 @@ class Builder {
 		return true;
 	}
 
+	static uint64_t color_sig(const Color &p_c) {
+		return (uint64_t)p_c.to_rgba32();
+	}
+
+	void note_fx_sig(BoxId p_box, uint64_t p_value) {
+		HashMap<BoxId, uint64_t>::Iterator it = fx_sig.find(p_box);
+		if (it) {
+			it->value = sig_mix(it->value, p_value);
+		} else {
+			fx_sig.insert(p_box, sig_mix(0x51C0DEULL, p_value));
+		}
+	}
+
+	// A signature of what each text box shows of the typewriter, the text effects, find and the touch selection: everything the painting of
+	// the box reads from them, and nothing that moves without changing what is drawn (the time of an effect that has settled, a typewriter
+	// that has finished).
+	void compute_fx_state() {
+		fx_sig.clear();
+		fx_nonplain.clear();
+		fx_plain_hash = 0;
+		static uint64_t script_nonce = 0;
+		if (ctx.text_fx) {
+			const TextFxFrame &frame = *ctx.text_fx;
+			LocalVector<uint64_t> root_sig;
+			LocalVector<uint8_t> root_moves;
+			root_sig.resize(frame.roots.size());
+			root_moves.resize(frame.roots.size());
+			for (int i = 0; i < frame.roots.size(); i++) {
+				const TextFxRoot &r = frame.roots[i];
+				uint64_t h = sig_mix(0x7F0ULL, (uint64_t)r.typewriter);
+				h = sig_mix(h, (uint64_t)r.revealed);
+				h = sig_mix(h, (uint64_t)r.char_count);
+				h = sig_mix(h, (uint64_t)r.word_count);
+				for (const Vector2i &run : r.runs) {
+					h = sig_mix(h, (uint64_t)(uint32_t)run.x | ((uint64_t)(uint32_t)run.y << 32));
+				}
+				root_moves[i] = 0;
+				if (r.program.is_valid()) {
+					root_moves[i] = 1;
+					h = sig_mix(h, (uint64_t)r.program->source.hash());
+					if (r.program->has_script) {
+						h = sig_mix(h, ++script_nonce); // a script effect may read anything: it is run again whenever the list is built
+					} else if (r.program->uses_elapsed) {
+						h = sig_mix(h, r.settled ? 1ULL : (2ULL + (sig_float(r.elapsed) << 2)));
+					}
+				}
+				root_sig[i] = h;
+			}
+			for (const KeyValue<BoxId, TextFxBox> &kv : frame.boxes) {
+				uint64_t h = sig_mix(0x7B0ULL, (uint64_t)frame.reduced_motion);
+				bool moves = false;
+				for (const TextFxBoxLink &link : kv.value.links) {
+					if (link.root < 0 || (uint32_t)link.root >= root_sig.size()) {
+						continue;
+					}
+					h = sig_mix(h, root_sig[link.root]);
+					h = sig_mix(h, (uint64_t)(uint32_t)link.base_char | ((uint64_t)(uint32_t)link.base_word << 32));
+					moves = moves || root_moves[link.root];
+				}
+				note_fx_sig(kv.key, h);
+				if (moves) {
+					fx_nonplain.insert(kv.key);
+					fx_plain_hash += sig_mix(0xC011ULL, (uint64_t)kv.key);
+				}
+			}
+		}
+		// Highlights: where they are, and the colours the page gives them (what the painting of the box reads besides).
+		auto note_ranges = [&](const FindHighlights &p_hl, bool p_find) {
+			for (const KeyValue<BoxId, Vector<FindRange>> &kv : p_hl.boxes) {
+				uint64_t h = p_find ? 0xF1D0ULL : 0x5E1EULL;
+				const NodeId element = (dom && kv.key < tree.boxes.size() && box(kv.key).node != INVALID_NODE && dom->is_alive(box(kv.key).node)) ? dom->get(box(kv.key).node).parent : INVALID_NODE;
+				for (const FindRange &fr : kv.value) {
+					h = sig_mix(h, (uint64_t)(uint32_t)fr.start | ((uint64_t)(uint32_t)fr.end << 32));
+					h = sig_mix(h, (uint64_t)fr.current);
+					if (p_find) {
+						h = sig_mix(h, color_sig(find_match_background(ctx.styles, element, fr.current)));
+						Color match_color;
+						if (dom && element != INVALID_NODE && find_match_color(*dom, ctx.styles, element, fr.current, match_color)) {
+							h = sig_mix(h, color_sig(match_color) | (1ULL << 40));
+						}
+					} else if (ctx.styles && dom && element != INVALID_NODE) {
+						const ComputedStyle *sel = ctx.styles->get_pseudo(element, PSEUDO_ELEMENT_SELECTION);
+						h = sig_mix(h, sel ? color_sig(sel->background_color) : 0ULL);
+					}
+				}
+				note_fx_sig(kv.key, h);
+			}
+		};
+		if (ctx.find) {
+			note_ranges(*ctx.find, true);
+		}
+		if (ctx.selection) {
+			note_ranges(*ctx.selection, false);
+		}
+		if (ctx.cull_cache && ctx.cull_cache->fx_hash != fx_plain_hash) {
+			ctx.cull_cache->fx_hash = fx_plain_hash;
+			cull_cache_was_valid = false; // which boxes are plain changed: the answer kept is not the one to take
+		}
+	}
+
 	bool try_incremental_build() {
 		if (!out.chunks_valid || out.chunks.is_empty() || !out.chunks[0]) {
 			return false;
@@ -6323,7 +6709,7 @@ class Builder {
 		if (tree.damage.full || pc->epoch != cache_epoch) {
 			return false;
 		}
-		if (ctx.find || ctx.selection || ctx.text_fx || (ctx.font_size_animating && !ctx.font_size_animating->is_empty())) {
+		if (ctx.font_size_animating && !ctx.font_size_animating->is_empty()) {
 			return false;
 		}
 		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer()) {
@@ -6334,11 +6720,6 @@ class Builder {
 		}
 		const bool want_cull = cull_should_run();
 		if (want_cull != out.prev_cull_on) {
-			return false;
-		}
-		const bool cur_has_blend = ctx.styles && ctx.styles->may_have_blend;
-		const bool has_non_scroll_changes = !tree.damage.is_empty() || !dom->get_dirty_nodes().is_empty() || ctx.focus_key != pc->prev_focus_key;
-		if ((out.prev_had_blend || cur_has_blend) && has_non_scroll_changes) {
 			return false;
 		}
 
@@ -6564,6 +6945,53 @@ class Builder {
 				}
 			}
 		}
+
+		// 4b. Text boxes whose typewriter, text effects, find or selection changed since the last build (task 622): painted again, alone.
+		pc->fx_boxes_changed = 0;
+		if (!fx_sig.is_empty() || !pc->prev_fx_sig.is_empty()) {
+			for (const KeyValue<BoxId, uint64_t> &kv : fx_sig) {
+				HashMap<BoxId, uint64_t>::ConstIterator it = pc->prev_fx_sig.find(kv.key);
+				if (!it || it->value != kv.value) {
+					mark_paint_box(kv.key);
+					pc->fx_boxes_changed++;
+				}
+			}
+			for (const KeyValue<BoxId, uint64_t> &kv : pc->prev_fx_sig) {
+				if (!fx_sig.has(kv.key)) {
+					mark_paint_box(kv.key);
+					pc->fx_boxes_changed++;
+				}
+			}
+		}
+
+		// 4c. A blend isolates the stacking contexts above it: the boxes whose isolation changed are painted again (task 622). What is
+		// isolated is worked out from the boxes' styles, after what marked boxes above has reset what is known of their stacking contexts.
+		pc->isolation_changed = 0;
+		find_isolated_contexts();
+		{
+			LocalVector<BoxId> now_isolated;
+			for (uint32_t i = 0; i < isolate_needed.size(); i++) {
+				if (isolate_needed[i]) {
+					now_isolated.push_back(i);
+				}
+			}
+			uint32_t a = 0, b = 0;
+			const LocalVector<BoxId> &before = pc->prev_isolated;
+			while (a < before.size() || b < now_isolated.size()) {
+				if (b >= now_isolated.size() || (a < before.size() && before[a] < now_isolated[b])) {
+					mark_paint_box(before[a++]);
+					pc->isolation_changed++;
+				} else if (a >= before.size() || now_isolated[b] < before[a]) {
+					mark_paint_box(now_isolated[b++]);
+					pc->isolation_changed++;
+				} else {
+					a++;
+					b++;
+				}
+			}
+			pc->prev_isolated = now_isolated;
+		}
+		pc->prev_fx_sig = fx_sig;
 
 		struct MovedPatch {
 			BoxId box;
@@ -6856,7 +7284,7 @@ class Builder {
 			rebuild_chunk_in_place(w.id);
 		}
 		// Follow-up pass (e.g. escaped outlines changed, backdrop-filter entered rounded clip, or fixed list changed).
-		for (int round = 0; round < 3 && !follow_up_dirty_self.is_empty() && !UpdateBudget::exceeded() && !incremental_abort; round++) {
+		for (int round = 0; round < follow_up_round_limit && !follow_up_dirty_self.is_empty() && !UpdateBudget::exceeded() && !incremental_abort; round++) {
 			dirty_subtree.clear();
 			dirty_self.clear();
 			for (BoxId c : follow_up_dirty_self) {
@@ -6875,6 +7303,11 @@ class Builder {
 			}
 		}
 
+		// Chunks still waiting for a follow-up after the last round (a change that kept moving what it reached up the tree) were never
+		// rebuilt: the patched list would be stale. The caller records the whole list again instead of reporting a pass that is not done.
+		if (!follow_up_dirty_self.is_empty() && !UpdateBudget::exceeded()) {
+			incremental_abort = true;
+		}
 		incremental_mode = false;
 		if (incremental_abort) {
 			return false;
@@ -6932,6 +7365,15 @@ class Builder {
 			ctx.cull_cache->stacking_valid = true;
 		}
 		find_isolated_contexts();
+		if (pc) {
+			pc->prev_isolated.clear();
+			for (uint32_t i = 0; i < isolate_needed.size(); i++) {
+				if (isolate_needed[i]) {
+					pc->prev_isolated.push_back(i);
+				}
+			}
+			pc->prev_fx_sig = fx_sig;
+		}
 		prepare_cull();
 
 		incremental_mode = false;
@@ -7022,6 +7464,7 @@ public:
 			return;
 		}
 		root_box = tree.root();
+		compute_fx_state();
 		if (try_incremental_build()) {
 			out.build_serial++;
 			return;

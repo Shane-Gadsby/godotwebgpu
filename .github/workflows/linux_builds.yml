@@ -123,6 +123,14 @@ jobs:
             bin: ./bin/godot.linuxbsd.template_release.x86_64
             artifact: true
 
+          # Every fork module stays on, so a module that calls the 3D scene without guarding it with _3D_DISABLED fails here.
+          # The minimal template above turns the modules off and cannot catch that. Ships nothing.
+          - name: Template debug without 3D (target=template_debug, disable_3d=yes)
+            cache-name: linux-template-debug-no-3d
+            target: template_debug
+            scons-flags: disable_3d=yes
+            bin: ./bin/godot.linuxbsd.template_debug.x86_64
+
     steps: &linux-build-steps
       - name: Checkout
         uses: actions/checkout@v7
@@ -365,6 +373,16 @@ jobs:
             # linker=lld, not mold: this fork's extra static content (SPIR-V-Tools, Box3D, the WebGPU
             # driver) pushes this scu_build+double+asan+ubsan binary's .eh_frame past what mold's PC32
             # relocations can address ("relocation ... out of range"); lld handles binaries this large.
+            # --param=asan-globals=0: with -O0, UBSan emits a data record per check and ASan then
+            # registers each one as an instrumented global (a descriptor plus redzone padding).
+            # Measured on the linked binary, that is about 12 million globals: a 773 MB .ldata of
+            # descriptors and a .data of 817 MB, so the image from the first .text to the last
+            # .lbss reached 2.45 GB and the PC-relative references to the sanitizer runtime and
+            # .lbss ("relocation R_X86_64_PC32 out of range") no longer fit in 2 GB. Without
+            # global instrumentation .ldata shrinks to 0.5 MB, .data halves and the span is 1.35 GB.
+            # Stack and heap checking in ASan and every UBSan check stay on; only global-buffer-overflow
+            # and init-order detection on static variables are given up (the clang sanitizer job below
+            # still covers them).
             scons-flags: >-
               dev_build=yes
               scu_build=yes
@@ -373,6 +391,7 @@ jobs:
               use_asan=yes
               use_ubsan=yes
               linker=lld
+              ccflags=--param=asan-globals=0
             bin: ./bin/godot.linuxbsd.editor.dev.double.x86_64.san
             install-mold: true
             proj-test: true

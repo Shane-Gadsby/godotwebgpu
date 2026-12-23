@@ -10,14 +10,15 @@
 		- [b]Volumetric beams[/b] let a [PointLight2D] draw its light as a beam over the scene, see [member PointLight2D.volumetric_intensity].
 		Each viewport uses one environment: the first one in the tree. A second one in the same viewport has no effect and shows a configuration warning. Nothing is drawn, sampled or compiled for an effect that is off, so a scene without this node renders exactly as before.
 		All of it works with the Forward+, Mobile and Compatibility renderers, and in web exports, except global illumination: it needs Forward+ or Mobile and does nothing on [b]Compatibility[/b] (it prints one warning).
-		[b]Note:[/b] Ambient occlusion multiplies the [CanvasModulate] term, and a canvas without a [CanvasModulate] has a white one, so with ambient occlusion on, everything near an occluder darkens by it. That is why it is off by default.
+		[b]Note:[/b] Ambient occlusion multiplies the [CanvasModulate] term, and a canvas without a [CanvasModulate] has a white one, so with ambient occlusion on, everything of a canvas with occluders near an occluder darkens by it. That is why it is off by default.
+		[b]Note:[/b] Ambient occlusion only applies to a canvas that holds occluders of its own: the viewport's canvas and each [CanvasLayer] are separate canvases. A HUD on its own [CanvasLayer] with no [LightOccluder2D] on it takes none, however the world behind it is occluded. A [CanvasLayer] that holds both the occluders and the items they should darken (a world on its own layer) takes it as usual. Only enabled occluders with [member LightOccluder2D.sdf_collision] count.
 	</description>
 	<tutorials>
 		<link title="2D lights and shadows">$DOCS_URL/tutorials/2d/2d_lights_and_shadows.html</link>
 	</tutorials>
 	<members>
 		<member name="ambient_occlusion_enabled" type="bool" setter="set_ambient_occlusion_enabled" getter="is_ambient_occlusion_enabled" default="false">
-			If [code]true[/code], the ambient term (the [CanvasModulate] color) is darkened near occluders. Items that are [constant CanvasItemMaterial.LIGHT_MODE_UNSHADED] are not. The viewport's 2D signed distance field is kept rendered while this is on, at the size [member ProjectSettings.rendering/2d/sdf/scale] says.
+			If [code]true[/code], the ambient term (the [CanvasModulate] color) is darkened near occluders. Items that are [constant CanvasItemMaterial.LIGHT_MODE_UNSHADED] are not, and neither are items on a [CanvasLayer] that has no occluder of its own. The viewport's 2D signed distance field is kept rendered while this is on, at the size [member ProjectSettings.rendering/2d/sdf/scale] says.
 		</member>
 		<member name="ambient_occlusion_intensity" type="float" setter="set_ambient_occlusion_intensity" getter="get_ambient_occlusion_intensity" default="0.6">
 			How much of the darkening applies, from [code]0.0[/code] (none) to [code]1.0[/code] (the ambient term goes to black against an occluder). At a distance [code]d[/code] outside an occluder the ambient term is multiplied by [code]mix(1, pow(smoothstep(0, radius, d), power), intensity)[/code]. Inside an occluder nothing is darkened.

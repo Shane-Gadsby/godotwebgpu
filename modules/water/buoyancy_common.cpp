@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef _3D_DISABLED // it finds a WaterSurface3D, a 3D node: a build without 3D has none
+
 #include "buoyancy_common.h"
 
 #include "core/os/os.h"
@@ -88,3 +90,5 @@ Vector3 BuoyancyCommon::get_center_of_mass_world(RigidBody3D *p_body) {
 	return p_body->to_global(p_body->get_center_of_mass());
 }
 #endif
+
+#endif // _3D_DISABLED

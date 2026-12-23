@@ -79,6 +79,7 @@ protected:
 
 public:
 	void set_target(const Variant &p_target) { target = p_target; }
+	Object *get_target_object() const { return target.get_validated_object(); }
 
 	// The locale helpers a binding expression can call next to the model's own members: `format_number(score)`,
 	// `format_percent(hp / max_hp)`, `format_date(stamp, "long")`, `format_currency(price, "EUR")`, `format_relative_time(-3, "day")`.
@@ -110,6 +111,29 @@ public:
 		return Object::call_const(p_method, p_args, p_argcount, r_error);
 	}
 };
+
+// The call check of a sandboxed page's expressions (HtmlView::sandbox_allows_call): every method an expression calls goes through
+// Expression's call filter, which is how a page cannot name a call path that skips it. A bare name is called on the base: the model
+// itself, or the proxy that forwards to it, whose locale helpers (format_number() and the like) are the page's own.
+static bool binding_call_filter(void *p_view, const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_base, String &r_reason) {
+	const HtmlView *view = static_cast<const HtmlView *>(p_view);
+	if (!view->get_sandbox()) {
+		return true;
+	}
+	if (HtmlBindProxy *proxy = Object::cast_to<HtmlBindProxy>(p_base)) {
+		if (p_receiver.get_validated_object() == proxy) {
+			if (String(p_method).begins_with("format_")) {
+				return true;
+			}
+			Object *target = proxy->get_target_object();
+			if (!target) {
+				return true; // a Dictionary model has no methods: the call fails by itself
+			}
+			return view->sandbox_allows_call(Variant(target), p_method, p_args, p_argc, target, r_reason);
+		}
+	}
+	return view->sandbox_allows_call(p_receiver, p_method, p_args, p_argc, p_base, r_reason);
+}
 
 } // namespace HtmlUI
 
@@ -1977,6 +2001,15 @@ bool ViewBindings::get_global(const StringName &p_name, Variant &r_value) {
 	return false;
 }
 
+// An autoload or engine singleton for a page: none for a sandboxed one, which reads only its own model (the console says so once).
+bool ViewBindings::_get_global_for(HtmlView &p_view, const StringName &p_name, Variant &r_value) {
+	if (p_view.get_sandbox()) {
+		p_view.sandbox_blocked("global:" + String(p_name), vformat("'%s' is an autoload or engine singleton, which a sandboxed page may not read or call: it may read only its own model.", String(p_name)));
+		return false;
+	}
+	return get_global(p_name, r_value);
+}
+
 bool ViewBindings::_fill_inputs(HtmlView &p_view, const Program &p_program, NodeId p_root, Array &r_inputs) {
 	r_inputs.resize(p_program.inputs.size());
 	Variant m;
@@ -1989,7 +2022,7 @@ bool ViewBindings::_fill_inputs(HtmlView &p_view, const Program &p_program, Node
 				have_model = true;
 			}
 			Variant v;
-			if (!read_member(m, in.global, v) && !get_global(in.global, v)) {
+			if (!read_member(m, in.global, v) && !_get_global_for(p_view, in.global, v)) {
 				return false;
 			}
 			r_inputs[i] = v;
@@ -2015,7 +2048,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 		}
 		if (!valid && p_chain.global) {
 			// An autoload or engine singleton; a model member of the same name wins, as above.
-			if (!get_global(p_chain.root, cur)) {
+			if (!_get_global_for(p_view, p_chain.root, cur)) {
 				return ST_UNAVAILABLE; // an autoload outside the running game (the editor's preview)
 			}
 			valid = true;
@@ -2083,6 +2116,7 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 		return ST_UNAVAILABLE; // an autoload the expression reads is not there (the editor's preview)
 	}
 	// A binding only reads: it may call const methods. A handler's argument is an action, which may call any.
+	p_program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
 	r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
 	if (p_program.expr->has_execute_failed()) {
 		r_error = p_program.expr->get_error_text();
@@ -2101,8 +2135,8 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 	return ST_OK;
 }
 
-void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p_message) {
-	if (p_binding.warned) {
+void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p_message, bool p_force) {
+	if (p_binding.warned && !p_force) {
 		return;
 	}
 	p_binding.warned = true;
@@ -2995,7 +3029,14 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		Variant iter;
 		bool valid = true;
 		if (p_source.iter_init(iter, valid)) {
+			// No more rows can be made than the page has room for nodes (a row is at least one), so no more are read: a count
+			// of 2000000000 would otherwise be a list of that many Variants before max_dom_nodes was ever asked.
+			const int32_t room = dom.get_max_nodes();
 			do {
+				if ((int32_t)items.size() >= room) {
+					WARN_PRINT_ONCE(vformat("HtmlView: a bind:for source has more than %d items (html_ui/limits/max_dom_nodes); only that many are read.", room));
+					break;
+				}
 				items.push_back(p_source.iter_get(iter, valid));
 			} while (valid && p_source.iter_next(iter, valid));
 		}
@@ -3485,25 +3526,22 @@ void ViewBindings::flush(HtmlView &p_view) {
 	}
 	flushing = true;
 	stats.flushes++;
+	// A cycle is a binding (or a method it calls) that marks what it reads dirty again, round after round or pass after pass.
+	// Both counts are capped; at the cap the rest is dropped and the first binding left over is named, once per view.
 	int rounds = 0;
-	while (has_pending()) {
-		if (++rounds > 64) {
-			if (!settled_warned) {
-				settled_warned = true;
-				WARN_PRINT("HtmlView: the data bindings did not settle after 64 rounds (a binding keeps changing what another one reads); the rest wait for the next change.");
-			}
-			for (int phase = 0; phase < 3; phase++) {
-				for (const QueueEntry &e : queues[phase]) {
-					if (Binding *b = _get(e.id, e.serial)) {
-						b->dirty = false;
-					}
-				}
-				queues[phase].clear();
-			}
+	bool unsettled = false;
+	while (has_pending() && !unsettled) {
+		if (++rounds > MAX_FLUSH_ROUNDS) {
+			unsettled = true;
 			break;
 		}
-		for (int phase = 0; phase < 3; phase++) {
+		for (int phase = 0; phase < 3 && !unsettled; phase++) {
+			int passes = 0;
 			while (!queues[phase].is_empty()) {
+				if (++passes > MAX_FLUSH_PASSES) {
+					unsettled = true;
+					break;
+				}
 				LocalVector<QueueEntry> work;
 				work = queues[phase];
 				queues[phase].clear();
@@ -3517,6 +3555,34 @@ void ViewBindings::flush(HtmlView &p_view) {
 					break;
 				}
 			}
+		}
+	}
+	if (unsettled) {
+		Binding *culprit = nullptr;
+		for (int phase = 0; phase < 3 && !culprit; phase++) {
+			for (const QueueEntry &e : queues[phase]) {
+				if (Binding *b = _get(e.id, e.serial)) {
+					culprit = b;
+					break;
+				}
+			}
+		}
+		if (!settled_warned) {
+			settled_warned = true;
+			const String message = "the data bindings did not settle: this binding, or a method it calls, keeps changing what it reads (a notify_changed() inside something a binding reads?), so the rest of the update was dropped";
+			if (culprit) {
+				_report(p_view, *culprit, message, true);
+			} else {
+				WARN_PRINT("HtmlView: " + message);
+			}
+		}
+		for (int phase = 0; phase < 3; phase++) {
+			for (const QueueEntry &e : queues[phase]) {
+				if (Binding *b = _get(e.id, e.serial)) {
+					b->dirty = false;
+				}
+			}
+			queues[phase].clear();
 		}
 	}
 	flushing = false;
@@ -3844,6 +3910,7 @@ bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_
 			if (!base) {
 				continue;
 			}
+			program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
 			const Variant v = program.expr->execute(inputs, base, false, false);
 			if (!program.expr->has_execute_failed()) {
 				r_value = v;

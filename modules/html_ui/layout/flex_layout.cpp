@@ -797,7 +797,12 @@ void FlexLayout::finish_items() {
 			fh = it.target;
 		}
 		if (fw != it.laid_w || fh != it.laid_h) {
-			layout_item(it, fw, fh);
+			if (row && fw == it.laid_w && it.laid_h == -1.0f && fh >= 0.0f && e.retarget_item_height(it.id, fw, fh, cs.content_w, cs.content_h)) {
+				// Measured at its width and an auto height, and nothing inside reads the height it is stretched to: only the box grows.
+				it.laid_h = fh;
+			} else {
+				layout_item(it, fw, fh);
+			}
 		}
 		const float om = outer_main(it, it.target);
 		const float oc = outer_cross(it);

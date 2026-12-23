@@ -58,7 +58,17 @@ static ScriptEditorBase *find_open_editor(const String &p_path) {
 	return nullptr;
 }
 
+HashMap<String, String> &HtmlUIStyleFiles::test_unsaved_buffers() {
+	static HashMap<String, String> buffers;
+	return buffers;
+}
+
 bool HtmlUIStyleFiles::get_unsaved_buffer(const String &p_path, String &r_text) {
+	const HashMap<String, String>::ConstIterator test_buffer = test_unsaved_buffers().find(p_path);
+	if (test_buffer) {
+		r_text = test_buffer->value;
+		return true;
+	}
 	ScriptEditorBase *seb = find_open_editor(p_path);
 	if (!seb || !seb->is_unsaved()) {
 		return false;
@@ -105,6 +115,12 @@ bool HtmlUIStyleFiles::write_text(const String &p_path, const String &p_text, bo
 		if (ur && ur->get_history_id_for_object(built_in.ptr()) != EditorUndoRedoManager::INVALID_HISTORY) {
 			ur->set_history_as_unsaved(ur->get_history_id_for_object(built_in.ptr()));
 		}
+		return true;
+	}
+	const HashMap<String, String>::Iterator test_buffer = test_unsaved_buffers().find(p_path);
+	if (test_buffer) {
+		test_buffer->value = p_text;
+		r_buffer_only = true;
 		return true;
 	}
 	ScriptEditorBase *seb = find_open_editor(p_path);

@@ -46,12 +46,17 @@ Tri tri_not(Tri t) {
 	return t == T_UNKNOWN ? T_UNKNOWN : (t == T_TRUE ? T_FALSE : T_TRUE);
 }
 
+// How deep a media, container or supports condition may nest. Real ones go three or four deep; every level is a recursive call,
+// and 200000 opening parentheses overflowed the stack.
+static constexpr int MAX_CONDITION_DEPTH = 32;
+
 struct MediaEval {
 	const MediaEnvironment &env;
 	StyleContext ctx; // For length units: em = 16px, viewport from the environment.
 	ComputedStyle style;
 	const ContainerQueryInput *cq = nullptr; // Set when evaluating a container query: the features are the container's.
 	Vector<CssMediaProblem> *problems = nullptr; // Set by css_media_query_problems(): where a condition the engine cannot read is noted.
+	int depth = 0; // How many parentheses of a condition are open: past MAX_CONDITION_DEPTH the condition is unknown (and not recursed into).
 
 	MediaEval(const MediaEnvironment &p_env) :
 			env(p_env) {
@@ -583,8 +588,14 @@ Tri eval_in_parens(TokenReader &r, MediaEval &me) {
 		r.enter_block(inner);
 		// A nested condition starts with `not` or another parenthesis.
 		if (inner.peek_ident("not") || inner.peek_type(CSS_TOKEN_OPEN_PAREN)) {
+			if (me.depth >= MAX_CONDITION_DEPTH) {
+				WARN_PRINT_ONCE(vformat("HtmlView: a media, container or supports condition nests parentheses more than %d deep; it is never true.", MAX_CONDITION_DEPTH));
+				return T_UNKNOWN;
+			}
 			TokenReader copy = inner;
+			me.depth++;
 			Tri t = eval_condition(copy, me, true);
+			me.depth--;
 			if (copy.at_end()) {
 				return t;
 			}
@@ -777,6 +788,8 @@ bool css_container_query_matches(const CssTokenList &p_prelude, bool p_has_name,
 
 static Tri supports_in_parens(TokenReader &r);
 
+static thread_local int g_supports_depth = 0; // open parentheses of the @supports condition being read (MAX_CONDITION_DEPTH)
+
 static Tri supports_condition(TokenReader &r) {
 	if (r.accept_ident("not")) {
 		return tri_not(supports_in_parens(r));
@@ -831,8 +844,14 @@ static Tri supports_in_parens(TokenReader &r) {
 	TokenReader inner;
 	r.enter_block(inner);
 	if (inner.peek_ident("not") || inner.peek_type(CSS_TOKEN_OPEN_PAREN)) {
+		if (g_supports_depth >= MAX_CONDITION_DEPTH) {
+			WARN_PRINT_ONCE(vformat("HtmlView: a media, container or supports condition nests parentheses more than %d deep; it is never true.", MAX_CONDITION_DEPTH));
+			return T_FALSE;
+		}
 		TokenReader copy = inner;
+		g_supports_depth++;
 		Tri t = supports_condition(copy);
+		g_supports_depth--;
 		if (copy.at_end()) {
 			return t;
 		}

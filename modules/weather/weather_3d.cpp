@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef _3D_DISABLED // the weather is a 3D node and follows the 3D camera: a build without 3D has none
+
 #include "weather_3d.h"
 
 #include "weather_shaders.h"
@@ -737,3 +739,5 @@ Weather3D::Weather3D() {
 
 Weather3D::~Weather3D() {
 }
+
+#endif // _3D_DISABLED

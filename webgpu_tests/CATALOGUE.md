@@ -65,6 +65,11 @@ webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
 # source and a style sheet, the layout with the Styles pane open; SHOTS=/VIDEO= for looks):
 tests/html_ui_live_preview/run.sh
 
+# The UI main screen loses no work (undo with typing in the Source view, a write while another program changed the file, Save
+# writing typing at once, the clash dialog), real undo history and Save, windowed under Xvfb (SHOTS=<folder> screenshots; EDITOR_BIN
+# must be a build with task 618):
+tests/html_ui_data_loss/run.sh
+
 # More of the UI main screen in a windowed editor under Xvfb, each on a scratch copy (OUT=<folder> screenshots, VIDEO=<file> a clip):
 # go to declaration, find usages and rename by keys and clicks; the status bar's problem counts and list; the Styles and
 # Computed panes; the visual page designer by real mouse drags (group resize, arrow keys, Alt-copy); inspector rows linked to
@@ -109,6 +114,11 @@ webgpu_tests/html_view_3d/run.sh
 # HtmlPointer3D with OpenXR actions and a hand-tracking pinch against Monado's simulated devices, no headset (build_monado.sh once into
 # applications/monado; Vulkan under Xvfb, ~30 s; --mutants cuts each wire and expects the check to fail; TASKS.md 4.151):
 webgpu_tests/html_pointer_3d_xr/run.sh
+
+# Web touch and mouse (task 605): CDP touch drags on a nothreads dlink release export in headed Chrome under Xvfb; a finger gives screen
+# drags and no mouse motion with emulate_mouse_from_touch off, only device -1 motions with it on, and a real mouse still moves (~1 min;
+# CONTROL=1 cuts the fix out of the exported JS and expects failures):
+webgpu_tests/web_touch_mouse/run.sh
 
 # Node2D width, height, the align button and anchor presets (TASKS.md 4.135): real clicks and a handle drag in a windowed editor under Xvfb
 # (SHOTS=<dir> screenshots, ~20 s); the rules are in the [Node2D] unit tests:

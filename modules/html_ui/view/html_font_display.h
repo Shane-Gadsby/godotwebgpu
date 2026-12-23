@@ -101,6 +101,7 @@ private:
 		double arrival = -1.0; // when the font is there to use (-1: still loading)
 		bool blocked = false; // the family is counted as blocked
 		bool as_resource = false; // loaded by ResourceLoader's threaded request (else `job`)
+		bool plain = false; // a sandboxed page's: the file is read as a font file, never by ResourceLoader or taken from its cache
 		Job *job = nullptr;
 		int64_t task = -1;
 		bool done = false; // registered, or given up
@@ -138,7 +139,7 @@ public:
 	// A new set of faces: what was waiting is forgotten, and the families it blocked are free.
 	void begin();
 	// One face of the page: registered at once when its file was loaded before, else loaded off the main thread.
-	void add(const String &p_family, int p_weight, FontStyle p_style, const String &p_path, const Vector<Vector2i> &p_ranges, Display p_display, const String &p_sheet = String(), int p_line = 0);
+	void add(const String &p_family, int p_weight, FontStyle p_style, const String &p_path, const Vector<Vector2i> &p_ranges, Display p_display, const String &p_sheet = String(), int p_line = 0, bool p_plain = false);
 	// Moves the clock and takes what has loaded. r_families gets the (lower case) families whose text must be measured or drawn again:
 	// a face arrived, or a block period ended. True when there are any.
 	bool tick(double p_delta, Vector<String> *r_families = nullptr);

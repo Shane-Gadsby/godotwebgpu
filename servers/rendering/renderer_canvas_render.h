@@ -565,12 +565,20 @@ public:
 	void set_lighting_environment(const CanvasLightingEnvironment2D &p_environment) { lighting_environment = p_environment; }
 	const CanvasLightingEnvironment2D &get_lighting_environment() const { return lighting_environment; }
 
+	// Ambient occlusion belongs to the canvases that hold the occluders it is made from (board task 602): the cull sets this before each
+	// canvas it renders, and a canvas with no SDF occluder of its own (a HUD on its own CanvasLayer) takes none. Defaults to true, so a
+	// caller that never sets it draws as before.
+	void set_canvas_has_sdf_occluders(bool p_has) { canvas_has_sdf_occluders = p_has; }
+	// Whether the canvas being rendered takes the viewport's LightingEnvironment2D ambient occlusion.
+	bool is_ambient_occlusion_active() const { return lighting_environment.ambient_occlusion && canvas_has_sdf_occluders; }
+
 	// 2D global illumination of a render target (board task 545): what the last frame's passes made, for tests and debugging (the
 	// keys are in RenderingServer.viewport_get_canvas_gi_info()). Empty when the renderer has none or no GI ran.
 	virtual Dictionary canvas_gi_get_info(RID p_render_target) { return Dictionary(); }
 
 private:
 	CanvasLightingEnvironment2D lighting_environment;
+	bool canvas_has_sdf_occluders = true;
 
 public:
 	virtual bool free(RID p_rid) = 0;

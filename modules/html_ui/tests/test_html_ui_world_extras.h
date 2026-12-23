@@ -30,6 +30,8 @@
 
 #pragma once
 
+#ifndef _3D_DISABLED // a world panel is a 3D node
+
 #include "scene/gui/color_rect.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -132,3 +134,5 @@ TEST_CASE("[SceneTree][HtmlUI][World] a Control in a slot is scaled by paper whi
 }
 
 } // namespace TestHtmlUIWorldExtras
+
+#endif // _3D_DISABLED

@@ -144,6 +144,8 @@ class TextFx : public TextFxScriptHost {
 	HashMap<NodeId, LocalVector<BoxId>> before_boxes; // the ::before and ::after boxes of the elements, for the walk of a root's text
 	HashMap<NodeId, LocalVector<BoxId>> after_boxes;
 	HashMap<NodeId, BoxId> pseudo_box; // the box of each pseudo-element root (by its key), found by sync()
+	Vector<NodeId> found_roots; // the roots sync() found on its last look through the boxes
+	bool found_valid = false; // found_roots is what the boxes say
 
 	const ComputedStyle *_style_of_root(HtmlView &p_view, NodeId p_key) const;
 	bool _alive(const HtmlView &p_view, NodeId p_key, uint32_t p_generation) const;
@@ -167,7 +169,9 @@ public:
 	// Before the display list is built: finds the elements that have a typewriter or effects, (re)builds what is known of their text
 	// when layout ran or the set changed, and brings the state the builder reads up to date. Returns the frame, or null when no
 	// element has either.
-	const TextFxFrame *sync(HtmlView &p_view, bool p_laid_out);
+	// p_changed: the page changed since the last call (a layout, a dirty node, a forced paint); a tick of the clock alone is not one, and
+	// the boxes are not looked through again for it (the set of roots cannot have changed).
+	const TextFxFrame *sync(HtmlView &p_view, bool p_laid_out, bool p_changed = true);
 	void tick(HtmlView &p_view, double p_delta);
 	void flush_events(HtmlView &p_view);
 	void clear();

@@ -35,12 +35,18 @@ TEST_FORCE_LINK(test_lighting_environment_2d)
 #include "core/object/class_db.h"
 #include "scene/2d/light_2d.h"
 #include "scene/2d/light_beam_2d.h"
+#include "scene/2d/light_occluder_2d.h"
 #include "scene/2d/lighting_environment_2d.h"
 #include "scene/2d/node_2d.h"
+#include "scene/main/canvas_layer.h"
 #include "scene/main/scene_tree.h"
+#include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "servers/rendering/canvas_lighting_2d.h"
 #include "servers/rendering/canvas_lighting_environment_2d.h"
+#include "servers/rendering/renderer_canvas_cull.h"
+#include "servers/rendering/rendering_server.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 namespace TestLightingEnvironment2D {
 
@@ -275,6 +281,62 @@ TEST_CASE("[SceneTree][LightingEnvironment2D] A PointLight2D's beam follows its 
 	light->set("volumetric_use_energy", false);
 	CHECK_FALSE(light->get_volumetric_use_energy());
 	memdelete(light);
+}
+
+// Ambient occlusion belongs to the canvases that hold occluders (board task 602): the cull asks each canvas before it renders it, so a
+// HUD on its own CanvasLayer takes none. The pixels are checked by webgpu_tests/lighting_2d (ao_hud); this is the question the cull asks.
+TEST_CASE("[SceneTree][LightingEnvironment2D] A canvas takes ambient occlusion only with an enabled SDF occluder of its own") {
+	Window *root = SceneTree::get_singleton()->get_root();
+
+	auto make_occluder = [](bool p_sdf_collision) {
+		LightOccluder2D *occluder = memnew(LightOccluder2D);
+		Ref<OccluderPolygon2D> polygon;
+		polygon.instantiate();
+		Vector<Vector2> points;
+		points.push_back(Vector2(0, 0));
+		points.push_back(Vector2(16, 0));
+		points.push_back(Vector2(16, 16));
+		polygon->set_polygon(points);
+		occluder->set_occluder_polygon(polygon);
+		occluder->set_as_sdf_collision(p_sdf_collision);
+		return occluder;
+	};
+
+	// The world's occluder is on the viewport's own canvas, the HUD is a CanvasLayer with a canvas of its own.
+	LightOccluder2D *world_occluder = make_occluder(true);
+	root->add_child(world_occluder);
+	CanvasLayer *hud = memnew(CanvasLayer);
+	hud->set_layer(1);
+	root->add_child(hud);
+	Node2D *hud_item = memnew(Node2D);
+	hud->add_child(hud_item);
+
+	const RID world_canvas = world_occluder->get_canvas();
+	const RID hud_canvas = hud->get_canvas();
+	CHECK(world_canvas != hud_canvas);
+	CHECK_MESSAGE(RSG::canvas->canvas_has_sdf_occluders(world_canvas), "The canvas of the occluder takes it.");
+	CHECK_MESSAGE(!RSG::canvas->canvas_has_sdf_occluders(hud_canvas), "A HUD layer with no occluder takes no ambient occlusion.");
+
+	// An occluder that is not in the SDF does not count.
+	LightOccluder2D *light_only = make_occluder(false);
+	hud->add_child(light_only);
+	CHECK_MESSAGE(!RSG::canvas->canvas_has_sdf_occluders(hud_canvas), "An occluder with sdf_collision off does not make the layer take it.");
+
+	// A hidden occluder is disabled and does not count either.
+	LightOccluder2D *hud_occluder = make_occluder(true);
+	hud->add_child(hud_occluder);
+	CHECK_MESSAGE(RSG::canvas->canvas_has_sdf_occluders(hud_canvas), "A layer with an occluder in the SDF takes it.");
+	hud_occluder->hide();
+	CHECK_MESSAGE(!RSG::canvas->canvas_has_sdf_occluders(hud_canvas), "A disabled occluder does not make the layer take it.");
+	hud_occluder->show();
+	CHECK(RSG::canvas->canvas_has_sdf_occluders(hud_canvas));
+	hud_occluder->set_as_sdf_collision(false);
+	CHECK_MESSAGE(!RSG::canvas->canvas_has_sdf_occluders(hud_canvas), "Turning sdf_collision off takes it away again.");
+
+	root->remove_child(world_occluder);
+	root->remove_child(hud);
+	memdelete(world_occluder);
+	memdelete(hud);
 }
 
 } // namespace TestLightingEnvironment2D

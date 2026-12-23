@@ -180,6 +180,8 @@ private:
 	HashMap<NodeId, uint32_t> anchors; // a hidden bind:if element's placeholder comment -> its binding
 	HashMap<NodeId, Scope *> row_scopes; // a row's top-level node -> the scope of its variables
 	LocalVector<QueueEntry> queues[3];
+	static constexpr int MAX_FLUSH_ROUNDS = 64; // Rounds of one flush, a round being one pass over the three phases.
+	static constexpr int MAX_FLUSH_PASSES = 64; // Passes over one phase in a round: a bind:for inside a bind:for takes one pass per level.
 
 	Variant model;
 	bool poll = false;
@@ -226,7 +228,7 @@ private:
 	void _apply_value(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
 	void _apply_html(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
 	void _process_interpolation(HtmlView &p_view, Binding &p_binding);
-	void _report(HtmlView &p_view, Binding &p_binding, const String &p_message);
+	void _report(HtmlView &p_view, Binding &p_binding, const String &p_message, bool p_force = false);
 
 	// ---- Rows ----
 	Row *_create_row(HtmlView &p_view, Binding &p_binding, const Variant &p_item, int p_index, const Variant &p_key);
@@ -305,6 +307,7 @@ public:
 	static bool is_global_name(const StringName &p_name);
 	// The autoload node or engine singleton named p_name, when it exists now (autoloads are only in the tree when the game runs).
 	static bool get_global(const StringName &p_name, Variant &r_value);
+	static bool _get_global_for(HtmlView &p_view, const StringName &p_name, Variant &r_value);
 	// The object of the nearest model (a model set on an element around p_node, then the view's) that has a method of that name, for an
 	// on:* handler the view's script and its scene owner do not have. Null when none does.
 	Object *find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method);

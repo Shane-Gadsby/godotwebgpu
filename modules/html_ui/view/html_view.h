@@ -35,6 +35,7 @@
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/image_decode.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
 #include "../style/stylesheet_variables.h"
@@ -275,6 +276,9 @@ private:
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
 	String _resolve_sheet_path(const String &p_href, const String &p_from_path) const;
+	// A style sheet file the page names (<link>, @import): ResourceLoader's for a page the game wrote, the plain text of a .css file
+	// for a sandboxed one. Null when it cannot be loaded.
+	Ref<CssStyleSheet> _load_sheet_file(const String &p_path);
 	static void _bind_limits_methods();
 
 	// ---- Test support (view/html_view_test_support.cpp; HtmlUITester) ----
@@ -295,6 +299,9 @@ private:
 	void _layout_main(const Size2 &p_size);
 	bool picture_in_picture_enabled = false;
 	bool paint_forced = true;
+	// The display list is built again (it takes the changes of what the typewriter, text effects, find and a touch selection show), but the
+	// cache of the last list stays: they name what changed themselves (task 622). paint_forced is for what the cache cannot see.
+	bool paint_soft = false;
 	LocalVector<HtmlUI::BoxId> scrolled_boxes; // scroll containers whose scroll offset or scrollbar visual changed since the last build
 	void _mark_scrolled_box(HtmlUI::BoxId p_box) {
 		if (p_box != HtmlUI::INVALID_BOX && !scrolled_boxes.has(p_box)) {
@@ -442,8 +449,9 @@ private:
 	bool async_image_decode = true;
 	HashSet<String> image_waits;
 	uint64_t image_serial_seen = 0;
+	uint64_t image_changed_seen = HtmlUI::ImageDecode::invalidation_serial(); // the pictures dropped from the cache since (reload_image(), a file that changed)
 	void _images_poll(bool p_wait);
-	void _images_arrived(const Vector<String> &p_keys);
+	void _images_arrived(const Vector<String> &p_keys, bool p_all = false);
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
@@ -831,7 +839,7 @@ private:
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
 	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
-	void _invoke_node_listeners(HtmlUI::NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
+	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
 	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
@@ -939,6 +947,7 @@ public:
 	bool get_async_image_decode() const { return async_image_decode; }
 	// Pictures this view is still waiting for (tests).
 	int get_pending_image_count() const { return image_waits.size(); }
+	void reload_image(const String &p_url);
 	void set_font_load_delay(float p_seconds);
 	float get_font_load_delay() const { return font_display.get_load_delay(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).
@@ -1264,6 +1273,14 @@ public:
 #undef HTML_VIEW_LIMIT_ACCESSORS
 	void set_sandbox(bool p_sandbox);
 	bool get_sandbox() const { return limits.sandbox; }
+	// The sandbox's call check (DESIGN.md "Limits and sandbox"): whether a page expression or an on:* handler may call p_method on
+	// p_receiver. A sandboxed page may call methods its own view, component or model scripts define (on p_instance, the object a bare
+	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods
+	// of plain values (a String, an Array); never a method of another object (an engine singleton, an autoload, a node), and never
+	// with a Callable or Signal as argument, or on one. Always true when the view is not sandboxed.
+	bool sandbox_allows_call(const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_instance, String &r_reason) const;
+	// Tells the console, once per key, what a sandboxed page asked for that was refused and why.
+	void sandbox_blocked(const String &p_key, const String &p_text);
 	void set_allowed_roots(const PackedStringArray &p_roots);
 	PackedStringArray get_allowed_roots() const;
 	const HtmlUI::Limits &get_limits() const { return limits; }

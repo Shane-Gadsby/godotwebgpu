@@ -38,6 +38,7 @@
 
 #include "core/config/project_settings.h"
 #include "editor/settings/editor_settings.h"
+#include "main/main.h"
 #include "scene/gui/button.h"
 
 using namespace HtmlUI;
@@ -328,7 +329,15 @@ void HtmlUICdp::document_reloaded() {
 
 // ---- The listener ----
 
+bool HtmlUICdp::listener_allowed() {
+	return !Main::is_cmdline_tool();
+}
+
 void HtmlUICdp::settings_changed() {
+	// A one-shot command-line run (--import, --export-* and the like) has no one to attach: its listener would only hold the port an editor opened next wants, or warn when an editor already has it.
+	if (!listener_allowed()) {
+		return;
+	}
 	EditorSettings *settings = EditorSettings::get_singleton();
 	if (!settings) {
 		return;

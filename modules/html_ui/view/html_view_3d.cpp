@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef _3D_DISABLED // a world panel is a 3D node: a build without 3D has none
+
 #include "html_view_3d.h"
 
 #include "core/config/project_settings.h"
@@ -1635,3 +1637,5 @@ void HtmlView3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(ANISOTROPY_8X);
 	BIND_ENUM_CONSTANT(ANISOTROPY_16X);
 }
+
+#endif // _3D_DISABLED

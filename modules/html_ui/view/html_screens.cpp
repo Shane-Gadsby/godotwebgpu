@@ -148,6 +148,59 @@ HtmlView *HtmlScreenStack::_make_view(const Variant &p_screen) {
 	return view;
 }
 
+bool HtmlScreenStack::_is_live(const Screen &p_screen) const {
+	HtmlView *view = p_screen.view();
+	return view && !view->is_queued_for_deletion() && view->get_parent() == this;
+}
+
+int HtmlScreenStack::_find_screen(ObjectID p_id) const {
+	for (int i = 0; i < screens.size(); i++) {
+		if (screens[i].id == p_id) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// The game owns the screens' nodes: it may free one (`stack.get_top().free()`), queue it for deletion or take it out of the stack, with
+// no word to the stack. A screen is gone for the stack as soon as that has happened; the screen under a top that went gets the focus
+// and the input back (p_activate: not for a call that is about to cover it anyway).
+void HtmlScreenStack::_prune(bool p_activate) {
+	bool top_lost = !screens.is_empty() && !_is_live(screens[screens.size() - 1]);
+	bool changed = top_lost;
+	for (int i = 0; i < screens.size() && !changed; i++) {
+		changed = !_is_live(screens[i]);
+	}
+	if (changed) {
+		Vector<Screen> kept;
+		for (const Screen &s : screens) {
+			if (_is_live(s)) {
+				kept.push_back(s);
+			}
+		}
+		screens = kept;
+	}
+	bool leaving_changed = false;
+	for (int i = 0; i < leaving.size() && !leaving_changed; i++) {
+		leaving_changed = !_is_live(leaving[i]);
+	}
+	if (leaving_changed) {
+		Vector<Screen> kept;
+		for (const Screen &s : leaving) {
+			if (_is_live(s)) {
+				kept.push_back(s);
+			}
+		}
+		leaving = kept;
+	}
+	if (changed) {
+		_apply_hide_below();
+		if (top_lost && p_activate) {
+			_activate_top();
+		}
+	}
+}
+
 void HtmlScreenStack::_fire(HtmlView *p_view, const String &p_type) {
 	Ref<HtmlElement> root = p_view->get_document_element();
 	if (root.is_valid()) {
@@ -158,7 +211,11 @@ void HtmlScreenStack::_fire(HtmlView *p_view, const String &p_type) {
 
 void HtmlScreenStack::_set_state(Screen &p_screen, State p_state) {
 	p_screen.state = p_state;
-	Ref<HtmlElement> root = p_screen.view->get_document_element();
+	HtmlView *view = p_screen.view();
+	if (!view) {
+		return;
+	}
+	Ref<HtmlElement> root = view->get_document_element();
 	if (root.is_null()) {
 		return;
 	}
@@ -171,21 +228,36 @@ void HtmlScreenStack::_set_state(Screen &p_screen, State p_state) {
 	root->set_attribute("data-state", state_names[p_state]);
 }
 
-// Makes the top screen the active one: input and focus come back to it, and it hears `screen-enter`.
+// Makes the top screen the active one: input and focus come back to it, and it hears `screen-enter`. Each step can run a handler of the
+// page (focus events, `screen-enter`) that frees or pushes screens, so the screen is looked up again after each.
 void HtmlScreenStack::_activate_top() {
 	if (screens.is_empty()) {
 		return;
 	}
-	Screen &top = screens.write[screens.size() - 1];
-	top.view->set_inert(false);
-	if (top.state != STATE_ENTERING) {
-		_set_state(top, STATE_ACTIVE);
+	const ObjectID id = screens[screens.size() - 1].id;
+	HtmlView *view = nullptr;
+	{
+		Screen &top = screens.write[screens.size() - 1];
+		view = top.view();
+		ERR_FAIL_NULL(view);
+		view->set_inert(false);
+		if (top.state != STATE_ENTERING) {
+			_set_state(top, STATE_ACTIVE);
+		}
 	}
-	if (top.view->is_inside_tree() && !top.view->has_focus()) {
-		top.view->grab_focus();
+	if (view->is_inside_tree() && !view->has_focus()) {
+		view->grab_focus();
 	}
-	top.view->focus_first(HtmlInputDevice::get_device() != HtmlInputDevice::DEVICE_KEYBOARD);
-	_fire(top.view, "screen-enter");
+	view = ObjectDB::get_instance<HtmlView>(id);
+	if (!view) {
+		return;
+	}
+	view->focus_first(HtmlInputDevice::get_device() != HtmlInputDevice::DEVICE_KEYBOARD);
+	view = ObjectDB::get_instance<HtmlView>(id);
+	if (!view) {
+		return;
+	}
+	_fire(view, "screen-enter");
 }
 
 // The screens under the topmost one that is past its enter transition and `hide_below` are hidden (not drawn, not updated); the others show.
@@ -201,25 +273,45 @@ void HtmlScreenStack::_apply_hide_below() {
 		const bool hide = i < cover;
 		if (hide != s.hidden) {
 			s.hidden = hide;
-			s.view->set_visible(!hide);
+			if (HtmlView *view = s.view()) {
+				view->set_visible(!hide);
+			}
 		}
 	}
 }
 
 HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_options) {
+	_prune(false);
 	HtmlView *view = _make_view(p_screen);
 	ERR_FAIL_NULL_V(view, nullptr);
+	const ObjectID view_id = view->get_instance_id();
 	const bool blocks = p_options.get("blocks_input", true);
 	if (!screens.is_empty()) {
-		Screen &below = screens.write[screens.size() - 1];
-		_fire(below.view, "screen-leave");
-		if (below.state != STATE_ENTERING) {
-			_set_state(below, STATE_INACTIVE);
+		const ObjectID below_id = screens[screens.size() - 1].id;
+		if (HtmlView *below_view = ObjectDB::get_instance<HtmlView>(below_id)) {
+			_fire(below_view, "screen-leave"); // the page's handler may push, pop, clear or free: the screen is found again by its id
 		}
-		if (blocks) {
-			below.view->set_inert(true);
+		// Everything from the screen that was the top (a handler of its `screen-leave` may have pushed more) is covered now. If the handler
+		// took that screen off, the top there is now is the one covered.
+		_prune(false);
+		int from = _find_screen(below_id);
+		if (from < 0) {
+			from = MAX(screens.size() - 1, 0);
+		}
+		for (int i = from; i < screens.size(); i++) {
+			Screen &covered = screens.write[i];
+			if (covered.state != STATE_ENTERING) {
+				_set_state(covered, STATE_INACTIVE);
+			}
+			if (blocks) {
+				if (HtmlView *covered_view = covered.view()) {
+					covered_view->set_inert(true);
+				}
+			}
 		}
 	}
+	view = ObjectDB::get_instance<HtmlView>(view_id);
+	ERR_FAIL_NULL_V(view, nullptr);
 	if (view->get_parent() != this) {
 		if (view->get_parent()) {
 			view->get_parent()->remove_child(view);
@@ -228,49 +320,71 @@ HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_opt
 	}
 	view->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
 	Screen s;
-	s.view = view;
+	s.id = view_id;
 	s.blocks_input = blocks;
 	s.hides_below = p_options.get("hide_below", false);
 	screens.push_back(s);
 	_set_state(screens.write[screens.size() - 1], STATE_ENTERING);
 	view->update_now(); // the entering style is computed before the active one replaces it, so the transition has a start
 	_activate_top();
-	emit_signal(SNAME("screen_pushed"), view);
-	return view;
+	view = ObjectDB::get_instance<HtmlView>(view_id);
+	if (view) {
+		emit_signal(SNAME("screen_pushed"), view);
+	}
+	return ObjectDB::get_instance<HtmlView>(view_id);
 }
 
 void HtmlScreenStack::_begin_leave(Screen p_screen, const Variant &p_result) {
-	_fire(p_screen.view, "screen-leave");
-	p_screen.view->set_inert(true);
-	p_screen.view->set_mouse_filter(MOUSE_FILTER_IGNORE); // it is on top until its transition ends, and must not eat the clicks meant for what is under it
+	HtmlView *view = p_screen.view();
+	if (!view) {
+		return;
+	}
+	_fire(view, "screen-leave");
+	view = p_screen.view(); // the handler may have freed it
+	if (!view) {
+		return;
+	}
+	view->set_inert(true);
+	view->set_mouse_filter(MOUSE_FILTER_IGNORE); // it is on top until its transition ends, and must not eat the clicks meant for what is under it
 	_set_state(p_screen, STATE_LEAVING);
-	p_screen.view->update_now();
+	view->update_now();
+	if (!p_screen.view()) {
+		return;
+	}
 	p_screen.frames = 0;
 	p_screen.time = 0.0f;
 	p_screen.result = p_result;
 	leaving.push_back(p_screen);
-	emit_signal(SNAME("screen_popped"), p_screen.view, p_result);
+	view = p_screen.view();
+	if (view) {
+		emit_signal(SNAME("screen_popped"), view, p_result);
+	}
 }
 
 HtmlView *HtmlScreenStack::pop(const Variant &p_result) {
+	_prune(false);
 	ERR_FAIL_COND_V(screens.is_empty(), nullptr);
 	const Screen top = screens[screens.size() - 1];
 	screens.remove_at(screens.size() - 1);
 	_begin_leave(top, p_result);
 	_activate_top();
 	_apply_hide_below(); // what the leaving screen covered shows again under it
-	return top.view;
+	return top.view();
 }
 
 HtmlView *HtmlScreenStack::replace(const Variant &p_screen, const Dictionary &p_options) {
+	_prune(false);
 	if (screens.is_empty()) {
 		return push(p_screen, p_options);
 	}
 	HtmlView *view = _make_view(p_screen);
 	ERR_FAIL_NULL_V(view, nullptr);
+	const ObjectID view_id = view->get_instance_id();
 	const Screen top = screens[screens.size() - 1];
 	screens.remove_at(screens.size() - 1);
 	_begin_leave(top, Variant());
+	view = ObjectDB::get_instance<HtmlView>(view_id);
+	ERR_FAIL_NULL_V(view, nullptr);
 	if (view->get_parent() != this) {
 		if (view->get_parent()) {
 			view->get_parent()->remove_child(view);
@@ -279,27 +393,39 @@ HtmlView *HtmlScreenStack::replace(const Variant &p_screen, const Dictionary &p_
 	}
 	view->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
 	Screen s;
-	s.view = view;
+	s.id = view_id;
 	s.blocks_input = p_options.get("blocks_input", true);
 	s.hides_below = p_options.get("hide_below", false);
 	screens.push_back(s);
 	_set_state(screens.write[screens.size() - 1], STATE_ENTERING);
 	view->update_now();
 	_activate_top();
-	emit_signal(SNAME("screen_pushed"), view);
-	return view;
+	view = ObjectDB::get_instance<HtmlView>(view_id);
+	if (view) {
+		emit_signal(SNAME("screen_pushed"), view);
+	}
+	return ObjectDB::get_instance<HtmlView>(view_id);
 }
 
 bool HtmlScreenStack::back() {
+	_prune(true);
 	if (screens.is_empty()) {
 		return false;
 	}
-	HtmlView *top = screens[screens.size() - 1].view;
+	const ObjectID top_id = screens[screens.size() - 1].id;
+	HtmlView *top = ObjectDB::get_instance<HtmlView>(top_id);
+	ERR_FAIL_NULL_V(top, false);
 	if (top->request_cancel()) {
 		return true; // a modal dialog took it, or the screen handles `cancel` itself
 	}
+	if (screens.is_empty() || screens[screens.size() - 1].id != top_id) {
+		return true; // its `cancel` handler already did something to the stack (popped the screen, replaced it, freed it): not a second pop
+	}
 	if (screens.size() <= 1 && !allow_pop_root) {
-		emit_signal(SNAME("back_requested"), top);
+		top = ObjectDB::get_instance<HtmlView>(top_id);
+		if (top) {
+			emit_signal(SNAME("back_requested"), top);
+		}
 		return false;
 	}
 	pop();
@@ -322,42 +448,66 @@ static void _dispose_screen(HtmlView *p_view) {
 }
 
 void HtmlScreenStack::clear() {
-	for (const Screen &s : screens) {
-		if (s.view->get_parent() == this) {
-			remove_child(s.view);
-		}
-		_dispose_screen(s.view);
-	}
+	// The lists are emptied first: taking a child out runs the page's exit handlers, which may call the stack again.
+	const Vector<Screen> gone = screens;
+	const Vector<Screen> gone_leaving = leaving;
 	screens.clear();
-	for (const Screen &s : leaving) {
-		if (s.view->get_parent() == this) {
-			remove_child(s.view);
-		}
-		_dispose_screen(s.view);
-	}
 	leaving.clear();
+	for (const Vector<Screen> *list : { &gone, &gone_leaving }) {
+		for (const Screen &s : *list) {
+			HtmlView *view = s.view();
+			if (!view) {
+				continue;
+			}
+			if (view->get_parent() == this) {
+				remove_child(view);
+			}
+			_dispose_screen(view);
+		}
+	}
 }
 
 HtmlView *HtmlScreenStack::get_top() const {
-	return screens.is_empty() ? nullptr : screens[screens.size() - 1].view;
+	for (int i = screens.size() - 1; i >= 0; i--) {
+		if (_is_live(screens[i])) {
+			return screens[i].view();
+		}
+	}
+	return nullptr;
+}
+
+int HtmlScreenStack::get_depth() const {
+	int depth = 0;
+	for (const Screen &s : screens) {
+		if (_is_live(s)) {
+			depth++;
+		}
+	}
+	return depth;
 }
 
 TypedArray<HtmlView> HtmlScreenStack::get_screens() const {
 	TypedArray<HtmlView> r;
 	for (const Screen &s : screens) {
-		r.push_back(s.view);
+		if (_is_live(s)) {
+			r.push_back(s.view());
+		}
 	}
 	return r;
 }
 
 HtmlScreenStack::State HtmlScreenStack::get_screen_state(HtmlView *p_view) const {
+	if (!p_view) {
+		return STATE_INACTIVE;
+	}
+	const ObjectID id = p_view->get_instance_id();
 	for (const Screen &s : screens) {
-		if (s.view == p_view) {
+		if (s.id == id) {
 			return s.state;
 		}
 	}
 	for (const Screen &s : leaving) {
-		if (s.view == p_view) {
+		if (s.id == id) {
 			return s.state;
 		}
 	}
@@ -375,46 +525,81 @@ void HtmlScreenStack::_tick_entering() {
 }
 
 void HtmlScreenStack::step_states_for_test() {
+	_prune(true);
 	_tick_entering();
 }
 
 void HtmlScreenStack::_tick(double p_delta) {
+	_prune(true);
 	_tick_entering();
+	// What is done leaving comes off the list first: `screen_removed` is a signal, and its handler may push, pop or clear.
+	Vector<ObjectID> done;
 	for (int i = leaving.size() - 1; i >= 0; i--) {
 		Screen &s = leaving.write[i];
+		HtmlView *view = s.view();
+		if (!view) {
+			leaving.remove_at(i);
+			continue;
+		}
 		s.time += (float)p_delta;
 		s.frames++;
-		if ((s.frames >= 2 && !s.view->is_animating()) || s.time >= transition_timeout) {
-			HtmlView *view = s.view;
+		if ((s.frames >= 2 && !view->is_animating()) || s.time >= transition_timeout) {
+			done.push_back(s.id);
 			leaving.remove_at(i);
-			emit_signal(SNAME("screen_removed"), view);
-			if (view->get_parent() == this) {
-				remove_child(view);
-			}
-			if (view->is_inside_tree()) {
-				view->queue_free();
-			} else {
-				memdelete(view);
-			}
+		}
+	}
+	for (const ObjectID &id : done) {
+		HtmlView *view = ObjectDB::get_instance<HtmlView>(id);
+		if (!view) {
+			continue;
+		}
+		emit_signal(SNAME("screen_removed"), view);
+		view = ObjectDB::get_instance<HtmlView>(id);
+		if (!view) {
+			continue; // the handler freed it, or `clear()` did
+		}
+		if (view->get_parent() == this) {
+			remove_child(view);
+		}
+		if (view->is_inside_tree()) {
+			view->queue_free();
+		} else {
+			memdelete(view);
 		}
 	}
 }
 
 void HtmlScreenStack::process_for_test(double p_delta) {
+	Vector<ObjectID> ids;
 	for (const Screen &s : screens) {
-		s.view->process_frame_for_test(p_delta);
+		ids.push_back(s.id);
 	}
 	for (const Screen &s : leaving) {
-		s.view->process_frame_for_test(p_delta);
+		ids.push_back(s.id);
+	}
+	for (const ObjectID &id : ids) {
+		if (HtmlView *view = ObjectDB::get_instance<HtmlView>(id)) {
+			view->process_frame_for_test(p_delta);
+		}
 	}
 	_tick(p_delta);
 }
 
 // Actions go to the top screen first and then down through the screens that are still active (a screen that blocks input leaves
-// the ones below inert), until a handler stops one. What nobody took and is ui_cancel goes back.
+// the ones below inert), until a handler stops one. What nobody took and is ui_cancel goes back. A handler may change the stack (a
+// click that starts the game clears it): the screens are the ones there were when the action came, and one that has left the stack
+// since is not asked.
 bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event) {
+	_prune(true);
+	Vector<ObjectID> order;
 	for (int i = screens.size() - 1; i >= 0; i--) {
-		HtmlView *view = screens[i].view;
+		order.push_back(screens[i].id);
+	}
+	for (const ObjectID &id : order) {
+		HtmlView *view = _find_screen(id) >= 0 ? ObjectDB::get_instance<HtmlView>(id) : nullptr;
+		if (!view) {
+			continue;
+		}
 		if (view->is_inert()) {
 			break;
 		}
@@ -432,6 +617,7 @@ void HtmlScreenStack::input(const Ref<InputEvent> &p_event) {
 	if (p_event.is_null()) {
 		return;
 	}
+	_prune(true);
 	InputMap *map = InputMap::get_singleton();
 	const bool relevant = p_event->is_class("InputEventKey") || p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion") || p_event->is_class("InputEventMouseButton") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventAction");
 	if (screens.is_empty() || !is_visible_in_tree()) {
@@ -449,8 +635,14 @@ void HtmlScreenStack::input(const Ref<InputEvent> &p_event) {
 		}
 		return;
 	}
+	Vector<ObjectID> ids;
 	for (const Screen &s : screens) {
-		s.view->note_input_event(p_event);
+		ids.push_back(s.id);
+	}
+	for (const ObjectID &id : ids) {
+		if (HtmlView *view = ObjectDB::get_instance<HtmlView>(id)) {
+			view->note_input_event(p_event);
+		}
 	}
 	if (!map || !relevant) {
 		return;

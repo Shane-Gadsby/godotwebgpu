@@ -48,14 +48,18 @@
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
 #include "view/html_motion.h"
+#ifndef _3D_DISABLED
 #include "view/html_pointer_3d.h"
+#endif
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
 #include "view/html_text_effect.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
+#ifndef _3D_DISABLED
 #include "view/html_view_3d.h"
+#endif
 #include "view/lottie_texture.h"
 
 #include "core/config/project_settings.h"
@@ -143,8 +147,10 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
 	GDREGISTER_INTERNAL_CLASS(HtmlShaderPicture); // A shader() drawn as an image (paint/shader_picture.h).
 	GDREGISTER_CLASS(HtmlView);
+#ifndef _3D_DISABLED
 	GDREGISTER_CLASS(HtmlView3D);
 	GDREGISTER_CLASS(HtmlPointer3D);
+#endif
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
@@ -188,6 +194,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/images/async_decode", true);
 	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default.
 	GLOBAL_DEF("html_ui/images/atlas", false);
+	// Megabytes of pictures the cache keeps for pages that no longer draw them: over it, the least recently used are dropped (a picture a view
+	// draws is never dropped). 0 keeps nothing a view is not drawing. A picture whose file changed is loaded again whatever this says.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/images/cache_megabytes", PROPERTY_HINT_RANGE, "0,4096,1,or_greater,suffix:MB"), 64);
 	// Seconds every picture takes to arrive, to see the pending state on a machine whose files load at once.
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/image_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
@@ -280,7 +289,9 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::css_selector_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
+#ifndef _3D_DISABLED
 	HtmlView3D::free_shared_shaders();
+#endif
 	HtmlUI::html_ui_clear_image_cache();
 	HtmlUI::html_ui_clear_shader_cache();
 	HtmlUI::html_ui_shader_pictures_clear();

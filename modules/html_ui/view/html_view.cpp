@@ -89,6 +89,12 @@ HtmlView::HtmlView() {
 	style_engine.set_user_agent_sheet_enabled(true);
 	limits = Limits::from_project_settings();
 	gate.set_limits(&limits);
+	gate.set_reporter(
+			[](void *p_view, const String &p_text) {
+				// What a sandbox refused goes to the view's console as well as the log.
+				static_cast<HtmlView *>(p_view)->console_page_entry(HtmlUI::HtmlConsole::LEVEL_WARNING, p_text.begins_with("HtmlView: ") ? p_text.substr(10) : p_text);
+			},
+			this);
 	layout_engine.gate = &gate;
 	measure_engine.gate = &gate;
 	layout_engine.media = &media;
@@ -352,7 +358,7 @@ void HtmlView::_collect_document_sheets() {
 				gate.warn_once("path:" + path, vformat("HtmlView: <link href> '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
 				continue;
 			}
-			Ref<CssStyleSheet> sheet = ResourceLoader::load(path, "CssStyleSheet");
+			Ref<CssStyleSheet> sheet = _load_sheet_file(path);
 			if (sheet.is_null()) {
 				print_verbose(vformat("HtmlView: stylesheet '%s' could not be loaded.", path));
 				continue;
@@ -771,7 +777,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		localization_seen = localization.get_signature();
 	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
-	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && scrolled_boxes.is_empty() && !style_full && (!p_force || _is_settled(p_measure_only))) {
+	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !paint_soft && scrolled_boxes.is_empty() && !style_full && (!p_force || _is_settled(p_measure_only))) {
 		return;
 	}
 	updating = true;
@@ -1012,7 +1018,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			paint_forced = true;
 		}
 	}
-	if (root != INVALID_NODE && (laid_out || paint_forced || !scrolled_boxes.is_empty() || (flags & DIRTY_PAINT))) {
+	if (root != INVALID_NODE && (laid_out || paint_forced || paint_soft || !scrolled_boxes.is_empty() || (flags & DIRTY_PAINT))) {
 		DisplayListContext ctx;
 		ctx.dom = &dom;
 		ctx.base_path = _document_path();
@@ -1041,7 +1047,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
-		ctx.text_fx = text_fx.sync(*this, laid_out); // the typewriter and text effects (view/html_view_text_fx.cpp)
+		ctx.text_fx = text_fx.sync(*this, laid_out, paint_forced || flags != 0); // the typewriter and text effects (view/html_view_text_fx.cpp)
 		if (find.active) {
 			if (laid_out) {
 				_find_rebuild(true); // the page changed under the matches: look again
@@ -1076,6 +1082,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
+		paint_soft = false;
 		painted = true;
 		painted_changed = !painter.get_stats().untouched;
 	}
@@ -2664,19 +2671,32 @@ void HtmlView::_register_font_faces() {
 		}
 		// The file loads off the main thread (view/html_font_display.h): through the resource loader when it knows the file (an exported
 		// project holds the imported .fontdata, not the source .woff2/.ttf), else by reading it on a worker.
-		font_display.add(family, weight, fstyle, path, ranges, display, sheet_file, sheet_line);
+		if (!gate.allows_file_kind(ResourceGate::FILE_FONT, path)) {
+			continue; // a sandboxed page loads font files only
+		}
+		font_display.add(family, weight, fstyle, path, ranges, display, sheet_file, sheet_line, gate.is_sandboxed());
 	}
 }
 
 // Takes the pictures that have been decoded (the ones any view is waiting for are made into textures here, within a time budget a
 // frame), and marks what this view lays out and paints from them. p_wait: this view's own pending pictures are waited for first.
 void HtmlView::_images_poll(bool p_wait) {
+	HtmlUI::html_ui_images_refresh(); // (throttled: a file that changed on disk is forgotten here, and every view hears of it below)
 	if (p_wait) {
 		for (const String &key : image_waits) {
 			HtmlUI::ImageDecode::wait_for(key);
 		}
 	} else {
 		HtmlUI::ImageDecode::tick();
+	}
+	const uint64_t changed = HtmlUI::ImageDecode::invalidation_serial();
+	if (changed != image_changed_seen) {
+		// Pictures dropped from the cache (a file that changed, reload_image()): whatever uses one is laid out and painted again, and
+		// loads it afresh. A view that was not polled for long (hidden) may have missed more than the log holds: every picture then.
+		Vector<String> dropped;
+		const bool reaches = HtmlUI::ImageDecode::invalidations_since(image_changed_seen, dropped);
+		image_changed_seen = changed;
+		_images_arrived(dropped, !reaches);
 	}
 	const uint64_t serial = HtmlUI::ImageDecode::serial();
 	if (serial == image_serial_seen) {
@@ -2706,6 +2726,15 @@ void HtmlView::_images_poll(bool p_wait) {
 	}
 }
 
+// Drops a picture from the image cache, so the next layout loads it again from its file: for a file the game rewrote in the same second and
+// at the same length, which the cache's own look at the file cannot tell from the one it read. A relative url is taken against the page.
+void HtmlView::reload_image(const String &p_url) {
+	const String key = HtmlUI::ImageDecode::key_for(p_url, base_path);
+	if (!key.is_empty()) {
+		HtmlUI::html_ui_forget_image(key);
+	}
+}
+
 void HtmlView::set_font_load_delay(float p_seconds) {
 	font_display.set_load_delay(MAX(0.0f, p_seconds));
 	fonts_dirty = true;
@@ -2718,7 +2747,7 @@ void HtmlView::_apply_autofocus() {
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		if (dom.get(n).type == NODE_ELEMENT && dom.has_attribute(n, autofocus) && _is_focusable(n)) {
 			_set_focus(n, keyboard_modality);
-			if (is_inside_tree() && focus_on_click && !has_focus()) {
+			if (is_inside_tree() && focus_on_click && !has_focus() && get_focus_mode() != FOCUS_NONE) {
 				grab_focus();
 			}
 			return;
@@ -2836,6 +2865,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("set_picture_in_picture_enabled", "enabled"), &HtmlView::set_picture_in_picture_enabled);
 	ClassDB::bind_method(D_METHOD("is_picture_in_picture_enabled"), &HtmlView::is_picture_in_picture_enabled);
+	ClassDB::bind_method(D_METHOD("reload_image", "url"), &HtmlView::reload_image);
 	ClassDB::bind_method(D_METHOD("set_async_image_decode", "enabled"), &HtmlView::set_async_image_decode);
 	ClassDB::bind_method(D_METHOD("get_async_image_decode"), &HtmlView::get_async_image_decode);
 	ClassDB::bind_method(D_METHOD("set_font_load_delay", "seconds"), &HtmlView::set_font_load_delay);

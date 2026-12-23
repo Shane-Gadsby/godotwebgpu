@@ -506,7 +506,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				// This is not the most optimal thing to do, but it is safe. Either the
 				// dependency will complete soon, or will block soon when we can safely
 				// yield.
+				// A thread that is in the middle of something it holds a lock for (the GDScript cache while it
+				// analyses a script that preloads this resource) lets the lock go for the wait: the thread loading
+				// the resource may need that same lock, and then neither would ever finish.
+				WorkerThreadPool::thread_unlock_unlockable_mutexes();
 				OS::get_singleton()->delay_usec(1000);
+				WorkerThreadPool::thread_relock_unlockable_mutexes();
 			}
 		} while (wait && status == THREAD_LOAD_IN_PROGRESS && !cleaning_tasks);
 
@@ -1112,10 +1117,17 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 					load_task.cond_var = memnew(ConditionVariable);
 				}
 				load_task.awaiters_count++;
+				// Same as the wait in _run_load_task(): the main or user thread loading this may need a lock this
+				// thread holds for something it is doing around the load (the GDScript cache).
+				WorkerThreadPool::thread_unlock_unlockable_mutexes();
 				do {
 					load_task.cond_var->wait(p_thread_load_lock);
 					DEV_ASSERT(thread_load_tasks.has(p_load_token.local_path) && p_load_token.get_reference_count());
 				} while (load_task.need_wait);
+				// Taking a lock back can wait, and must not do that with this one held: the other order is the usual one.
+				p_thread_load_lock.temp_unlock();
+				WorkerThreadPool::thread_relock_unlockable_mutexes();
+				p_thread_load_lock.temp_relock();
 				load_task.awaiters_count--;
 				if (load_task.awaiters_count == 0) {
 					memdelete(load_task.cond_var);

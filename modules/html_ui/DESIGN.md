@@ -360,9 +360,23 @@ and `user://`, sandboxed pages set their own and lose `-godot-stylebox`/`-godot-
 style, layout, inline layout and paint: a stage that sees it exceeded returns early and the view suspends the update,
 keeping the last frame, until something changes. New loops over the page must poll it. Fixed caps: CSS blocks 32 deep,
 selector match 50000 steps, font-size 16384 px, lengths 2^25 px, numbers clamped to float range (`Length::resolve` maps NaN
-to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fuzzing:
+to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fixed limits that are not
+settings (task 613; each warns once, tests in `test_html_ui_limits.h`): 10000 grid tracks per list and grid lines clamped to +-10000
+(`css_grid_values.cpp`; the occupancy table in `grid_layout.cpp` stops at 16M cells), 1000 table columns (`table_layout.cpp`), 32
+nested parentheses in a media, container or supports condition (`style_media.cpp`), 256 chained custom properties and 65536 tokens in a
+substituted value (`css_values.h`), 256 sheets loaded by `@import` (`html_view_limits.cpp`), `bind:for` reads `max_dom_nodes` items,
+An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fuzzing:
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
+
+The sandbox (tasks 611 and 612) has two gates. Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
+as `allows_path()` (extension allow list per `FileKind`, no `uid://`), and every loader then reads the file as bytes and decodes
+it itself (`ImageDecode::load_plain`, `FontDisplay` with `plain`, `HtmlView::_load_sheet_file`, `load_plain_sound`, a
+`VideoStreamTheora` made with `set_file`, an `<iframe>`'s text) and never calls `ResourceLoader`: a new loader for a page-named
+file must do the same when `gate.is_sandboxed()`. Calls: every expression runs with `Expression::set_call_filter()`
+(`binding_call_filter` in `view/html_binding.cpp`), every on:* handler passes `HtmlView::sandbox_allows_call()` in
+`_call_on_handler` before `callp`, and `ViewBindings::_get_global_for()` refuses autoloads and singletons, so there is no path
+that names a method without being checked. What is refused is told once with `HtmlView::sandbox_blocked()` (the console).
 
 ## Filters and blending (task 179)
 
@@ -1042,8 +1056,8 @@ serialised source), `text_fx_eval()` (one glyph, all effects), `text_fx_settle_t
 
 `view/html_view_text_fx.{h,cpp}` (`HtmlUI::TextFx`, a friend of `HtmlView`, member `text_fx`): `sync()` (in `_update`, before the display
 list is built: finds the elements with either property from the boxes, rebuilds the graphemes of each root's text when layout ran or the
-set changed, writes the per-root state into a `TextFxFrame`), `tick()` (in `_frame`: advances `elapsed` and the typewriter, forces a
-paint while anything changes), `flush_events()` (after `_update`). State is per root element (a `HashMap<NodeId, Root>` checked by node
+set changed, writes the per-root state into a `TextFxFrame`; the boxes are looked through again only when layout ran or something was dirty,
+not for a tick of the clock), `tick()` (in `_frame`: advances `elapsed` and the typewriter, sets `paint_soft` while anything changes), `flush_events()` (after `_update`). State is per root element (a `HashMap<NodeId, Root>` checked by node
 generation); a root without a box is forgotten, so it starts again when it comes back. Text identity is a hash of the boxes' text: a
 change restarts a typewriter. `HtmlView::advance_typewriters()`, `register_text_effect()`, `HtmlElement::typewriter_*` are the API;
 `view/html_text_effect.{h,cpp}` are `HtmlTextEffect` and `HtmlGlyphFx`.
@@ -2848,6 +2862,12 @@ to what changed rather than walking the whole page.
   changed from ancestor `DIRTY_PAINT` bubbles so paint-only edits do not invalidate ancestor boxes. `StyleResult::may_have_blend`
   lets `find_isolated_contexts()` short-circuit when no box uses `mix-blend-mode`. `LayoutTree::damage_tracking = false` disables
   recording for tests.
+- **Text effects, find, selection and blend in the incremental pass (task 622).** `HtmlView::paint_soft` asks for a display list build
+  without dropping the paint cache (`paint_forced` drops it). The builder keeps in `PaintCache::prev_fx_sig` a signature per text box of what
+  the typewriter, the text effects, find and the touch selection show in it (`compute_fx_state()`: a settled effect, a finished typewriter
+  and a time that moves nothing do not change it; a script effect always does), and in `prev_isolated` the boxes `find_isolated_contexts()`
+  isolated. `try_incremental_build()` paints again the owning chunk of each box whose signature or isolation differs (steps 4b and 4c)
+  and nothing else for these. Text boxes a text effect moves are not plain for culling (`fx_nonplain`, `CullCache::fx_hash`).
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`

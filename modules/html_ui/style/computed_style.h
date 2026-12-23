@@ -1726,6 +1726,9 @@ public:
 	void end_frame();
 	// Frees everything at once (nothing may hold a slot's address any more: the layout tree is cleared first, or goes full).
 	void clear();
+	// Hands every slot to r_other (which lets go of its own first) and leaves this pool empty, as clear() does (a new epoch). The styles
+	// keep their addresses: a full restyle reads the styles of before from r_other while it fills this pool again.
+	void move_all_to(StylePool &r_other);
 	// Changes only in clear(): what retained pointers into the pool were made against.
 	uint64_t epoch() const { return epoch_value; }
 };
@@ -1801,7 +1804,8 @@ struct StyleResult {
 	// The frame is over: layout and paint have used the log and the parked slots.
 	void end_frame();
 	// Every style goes at once (a full restyle, a new document): nothing may hold a slot's address any more, or it goes through a full layout.
-	void clear_styles();
+	// p_keep_old takes the styles that went (StylePool::move_all_to()), for a restyle that compares with them.
+	void clear_styles(StylePool *r_keep_old = nullptr);
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 	// The style whose overflow (and scrollbar properties) the viewport uses: the root's, or the body's when it passed its own up

@@ -120,6 +120,7 @@ struct CullCache {
 	bool valid = false; // extent and plain hold the last build's answer for this tree
 	bool stacking_valid = false;
 	bool reused = false; // the last build took what the cache held instead of working it out (for the tests)
+	uint64_t fx_hash = 0; // which boxes' text a text effect moves (those are not plain for culling): what the arrays above were worked out with
 	// The tree or a style changed: nothing kept is true any more. The view calls this where it changes them, so a layout whose display list
 	// was never built (an update that ran out of budget) cannot leave a stale answer for the next one.
 	void invalidate() {
@@ -179,6 +180,12 @@ struct PaintCache {
 	uint32_t chunks_kept = 0; // chunks kept without rebuilding on the last build
 	uint32_t ops_rebuilt = 0; // PaintOps emitted by rebuilt chunks on the last build
 	bool full_rebuild = true; // whether the last build took the full chunk-tree path
+	// What the last build showed of the typewriter, the text effects, find and a touch selection in each text box (a signature of it), and the
+	// boxes it isolated for a blending descendant: the next build paints again the boxes whose answer is not the same (task 622).
+	HashMap<BoxId, uint64_t> prev_fx_sig;
+	LocalVector<BoxId> prev_isolated;
+	uint32_t fx_boxes_changed = 0; // boxes of the last incremental build whose text effects, find or selection had changed
+	uint32_t isolation_changed = 0; // boxes of the last incremental build whose isolation for a blend had changed
 	bool enabled = true; // the tests turn it off to compare against a fresh build
 	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
 	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
@@ -202,6 +209,20 @@ Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p
 // (paint/image_atlas.h); every other caller gets a texture of the picture alone.
 Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr, enum ImageState *p_state = nullptr, bool p_atlas_ok = false);
 void html_ui_clear_image_cache();
+// Tests: how many follow-up rounds an incremental paint pass runs before it gives up and records the whole list (3 by default).
+void html_ui_set_follow_up_rounds_for_test(int p_rounds);
+// The image cache (task 617). A picture is loaded again when its file changed on disk (looked at once a second, the file's modified
+// times and length), and one that was missing when the file turns up. A picture no view draws any more is dropped, least recently used
+// first, once the cached pictures are over html_ui/images/cache_megabytes. html_ui_forget_image() drops one by its cache key
+// (ImageDecode::key_for()): every view that uses it lays out and paints it again, loading the file afresh.
+void html_ui_forget_image(const String &p_key);
+// Looks at a few of the files the cache holds (a throttled sweep, from the frame of each view): the changed ones are forgotten.
+void html_ui_images_refresh();
+// Tests: the byte budget (below zero: the project setting), how often a file is looked at (msec; below zero: never), and what is cached.
+void html_ui_set_image_cache_budget(int64_t p_bytes);
+void html_ui_set_image_recheck_msec(int64_t p_msec);
+void html_ui_image_cache_stats(int &r_pictures, uint64_t &r_bytes);
+bool html_ui_image_is_cached(const String &p_key);
 // Makes an `src` / url() of the form `scheme://name` (one that contains "://") resolve to p_texture, for images that are not
 // files (input glyphs). A null texture forgets the url.
 void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture);

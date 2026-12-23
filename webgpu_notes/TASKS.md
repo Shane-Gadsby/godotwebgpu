@@ -15510,3 +15510,625 @@ into the `Light` struct's padding, or packing it into one word, is the next step
 `lighting_2d_gi/run.sh` 9 of 9; converter_smoke SMOKE OK (326 modules, interface references unchanged); bake_key reference refreshed
 (the toolchain hash changed) and passing. The masks check can fail through the new flag: an editor with `item_checks` forced false
 fails `masks_tiled` (the red light tints sprite A, the blue light tints sprite C) and passes with the commit.
+### 4.187 Task 597: web against native on the TileMapLayer occluder run (December 2026) *(board task 597)*
+
+## What was wrong
+
+`consume_wall_tiles` differed from native by 4/255 on the web (15 receiver pixels), every other consume run by 0. Reading the capture
+back on both sides showed the tile wall's texels were `(0.1, 0, 0.1, 1)` on the web and `(0, 0, 0, 1)` natively: the tiles' own colour
+in the capture was magenta, times the occluder bounce of 0.1. Nothing in the GI shaders, the WGSL conversion, precision or sampling was
+involved; the tiles were drawing with the engine's magenta placeholder texture.
+
+Cause: `TileSetAtlasSource` draws from a padded copy of its atlas texture, built by `_create_padded_image_texture()` from
+`Texture2D::get_image()`. An `ImageTexture` made at run time (the fixture's black tile atlas) is read back from the GPU, and on the web a
+synchronous read-back returns nothing (CLAUDE.md, "empty until the readback has arrived"). The code then made an empty `ImageTexture`
+as the padded copy, which draws as the placeholder. Textures loaded from a file (`CompressedTexture2D`) reload their image from disk on
+the web (a fork patch), so ordinary projects were not hit; a tile set built from a texture made in code was, in the normal picture too,
+not only in GI. Test with the same atlas and `use_texture_padding = false`, a `Sprite2D` and a plain rect: all 0 on the web.
+
+## Fix
+
+`modules/tilemap/tile_set.cpp`/`.h`: when the padded copy cannot be made (no readable image), `padding_unavailable` is set, the padded
+texture is dropped, and `get_runtime_texture()` and `get_runtime_tile_texture_region()` use the unpadded texture and region together
+(`_is_padding_used()`). The tiles draw as they should, without the one-pixel padding (so the edge-seam protection is off for that
+source). A real padded copy on the web would need an asynchronous read-back (`get_image_async`) and a rebuild when it arrives; not done.
+
+## Numbers (web, real GPU Chrome, `lighting_2d_gi/run_web.sh`)
+
+| | before | after |
+|---|---|---|
+| web pixels against native, consume runs | largest 4.0 of 255 (limit 3), FAIL | largest 0.0 of 255, PASS |
+| `consume_wall_tiles` capture texel inside a tile | (0.1, 0, 0.1, 1) | (0, 0, 0, 1), as native |
+| probe channels | 0.00 % mean | 0.00 % mean |
+| checks | 55 of 55 | 55 of 55 |
+
+The fixture's limit (3 of 255) was never loosened; it stays.
+
+## Tests
+
+- New `[TileSet][Padding]` cases in `modules/tilemap/tests/test_tile_set_atlas_padding.h`: a readable texture is padded (control), a texture
+  with no readable image (`PlaceholderTexture2D`) is drawn as is. The second fails without the fix (region (1, 1) against (0, 0)).
+- `[TileMapLayer]`, `[TileSet]`, `[Padding]`: 5 cases pass.
+- Web: `run_web.sh` as above.
+
+## Docs
+
+Class XML (`TileSetAtlasSource.get_runtime_texture`, `get_runtime_tile_texture_region`) updated in the same commit. Docs site: nothing
+beyond the class page regeneration (`./godot-webgpu-site.sh classes`). Worth a line on the differences page: on the web an `ImageTexture`
+made at run time cannot be read back synchronously, so a `TileSetAtlasSource` using one draws without texture padding.
+
+## Left
+
+No werror build was run for this change (the edit is a lambda and a bool, in one file); the lead's end-of-round werror build covers it.
+
+### 4.188 598: a click on an HtmlView with FOCUS_NONE printed a warning (December 2026) *(board task 598)*
+
+Wrong: the press path (`html_view_input.cpp`, in `_mouse_button()` and `_focus_node()`) and `_apply_autofocus()` called `grab_focus()` whenever `focus_on_click` was on, without looking at `focus_mode`. A `Control` with `FOCUS_NONE` prints "This control can't grab focus" for that, twice per click here.
+
+Fix: all three calls also ask `get_focus_mode() != FOCUS_NONE`. The page still takes the click (handlers fire, the element is focused inside the page); the view just never takes Godot focus, as with every other Control. `HtmlScreenStack` still calls `grab_focus()` explicitly on a screen it activates (an explicit call, so left alone), and HtmlView3D has its own focus code (untouched).
+
+Test: `[HtmlUI][Input][SceneTree] a click on a FOCUS_NONE view prints nothing and still fires its handlers` in `test_html_ui_click_cost.h`. It failed before the fix (ErrorDetector saw the warning) and passes after.
+
+Docs: `HtmlView.focus_on_click` in the class XML says a FOCUS_NONE view never takes focus. Docs site: same sentence in the HtmlView class page (regenerated from the XML).
+
+### 4.189 Task 599: no DevTools listener in one-shot runs, no second error from the editor log (December 2026) *(board task 599)*
+
+## What was wrong
+
+A headless `--import` or `--export-release` started the HTML UI screen's Chrome DevTools listener (editor setting
+`network/html_ui_devtools/enable`) on 127.0.0.1:9333. Nobody can attach to such a run, and with an editor already holding the port
+it printed a warning from `HtmlUICdp::settings_changed()`. `EditorLog` then passed its theme icon, still null before the theme is
+loaded, to `RichTextLabel::add_image()`, which printed a second error (`p_image.is_null()`) about printing the warning.
+
+## The fix
+
+- `HtmlUICdp::listener_allowed()` (new, `Main::is_cmdline_tool()`) is checked first in `settings_changed()`: `--import`,
+  `--export-*`, `--doctool` and the other command-line tool runs open no listener. A plain `--editor --headless` run is
+  not a tool run and still listens (the headless DevTools tests rely on it).
+- `EditorLog::_add_log_line()` adds the error or warning image only when the icon is valid.
+
+## Tests
+
+- `tests/editor/test_editor_log.cpp` (`[EditorLog]`): an error and a warning printed to an `EditorLog` with no theme add no image and
+  print no error.
+- Repro in the scratch folder: hold 9333, run `--headless --import` in a scratch project, before and after (see the commit message
+  and report).
+- `Main::is_cmdline_tool()` is false under `--test`, so the listener check itself is covered by the repro, not a unit test.
+
+## Docs
+
+- Class XML (`EditorSettings` `network/html_ui_devtools/enable`) and the HTML UI agent guide say a one-shot command-line run
+  opens no listener. Docs site: the manual page for the editor setting, if it lists when the listener runs, wants the same sentence.
+
+Lead at merge (2026-12-23): the unit test tests/editor/test_editor_log.cpp was taken out after the merge. It passes, but making a whole EditorLog in the test runner aborts the process at exit (SIGABRT, exit 134, with that test alone; other [Editor] tests exit 0), which would fail CI's test step. The null icon guard is two lines; the worker's repro covers both halves.
+
+### 4.190 Tasks 600 and 604: threaded scene loads that fail with "Could not resolve class", "Could not preload" and "Bug in ResourceLoader logic" (December 2026) *(board task 600, with 604)*
+
+Both reports are one bug, a deadlock, and the errors are what the engine prints when it is shut down with the load still stuck.
+
+## What was wrong
+
+A script that preloads a scene is analysed under the GDScript cache's lock (`GDScriptCache::get_full_script()`, inside an unlock
+allowance zone). The preload asks ResourceLoader for the scene. If another thread is already loading that scene (the pool task a
+`load_threaded_request()` made, or the main thread's own `load()`), the first thread waits for it, and while waiting it still held the
+cache lock. The loading thread loads the scene's script, which needs the cache lock. Neither can go on.
+
+The unlock allowance zone was meant to prevent exactly this, but it only lets go of the lock inside the worker pool's own waits
+(`wait_for_task_completion()`, `yield()`). ResourceLoader's two waits for a load running on another thread never did:
+the 1 ms spin in `_run_load_task()` (the load runs in a pool task) and the condition variable in `_load_complete_inner()` (the load
+runs on the main or a user thread).
+
+How it looked: the scene change never finishes. A script that quits when the scene has not arrived (the Dark Escape bot, the play
+test) shuts the engine down with the load stuck, and `cleaning_tasks` then fails every task: preloads return null ("Could not preload
+resource file", "Could not resolve class", the dependants of a failed script), and `clear_thread_load_tasks()` empties the task map
+under tokens still in use ("Bug in ResourceLoader logic" at `_load_complete_inner`, "referenced non-existent resource"). Those
+errors are the shutdown, not a second fault. Task 600's "4 of 4 runs" and 604's "9 of 20" are the same hang at different odds; the
+hang needs the scene thread and another thread to ask for the same scene at once, which a busy machine makes likely.
+
+Reproduced from a copy of Dark Escape (headless, no changes to the game's scripts except the help screen calling `load()` on
+`hud.gdb` as in task 600): a stack dump of a hung process showed one pool thread in `_run_load_task()`'s wait under
+`GDScriptAnalyzer::reduce_preload()` and another blocked in `SafeBinaryMutex::lock()` in `GDScriptCache::get_full_script()`.
+
+## The fix
+
+`WorkerThreadPool::thread_unlock_unlockable_mutexes()` and `thread_relock_unlockable_mutexes()` are now public (the private
+`_lock_unlockable_mutexes()` and `_unlock_unlockable_mutexes()` call them). ResourceLoader gives its zone locks up around the two
+waits above and takes them back after (for the condition variable, with `thread_load_mutex` released first, so the order stays
+cache lock then ResourceLoader lock).
+
+Upstream has no fix. Its answer to this class of bug is the open PR #124242 (GDScript: Rework ownership of external parsers),
+which is large and risky; this change is small and independent of it.
+
+## Numbers (headless Dark Escape copy, N processes started at the same moment, 60 to 120 s limit)
+
+Before: a threaded request of `game.tscn` alone, 8 at once, 4 of 8 hung; 20 at once, 14 of 20 finished (the other 6 hung);
+with `hud.gdb` loaded first, 13 of 20; with the main thread loading `floors.gdb` and the menu meanwhile, 19 of 20. The
+menu, help screen, `playAlone()` flow, 8 at once: 3 of 48 failed.
+After: the same four cases 20 of 20, 20 of 20, 20 of 20 and 96 of 96.
+
+## Tests
+
+`tests/core/io/test_resource_loader_threads.cpp`, tag `[ResourceLoader][Threads]`: a thread holds a lock registered with an
+unlock allowance zone, then loads a resource another thread (a pool task, or a plain thread) is loading, and that load wants the
+lock. Both cases fail before the fix (the lock is never given up, the loader times out after 3 s) and pass after, in 0.2 s.
+Also run and passing: `[WorkerThreadPool]`, `[Resource]`, `[Modules][GDScript]`, `webgpu_tests/resource_subthreads/run.sh`.
+
+## Docs
+
+Nothing user-visible: no class XML, manual, wiki or migration page changes.
+
+## Left
+
+Task 604's second note, a crash (signal 11) in a thread once or twice in 100 runs, with "The caller thread can't call
+function propagate_notification() on this node" just before it, is not this bug and was not reproduced. It looks like a node
+touched from a loading thread; it needs its own task if it comes back.
+Another thread entering a script that a waiting thread has half analysed (the zone lets go of the lock in the middle of
+`reload()`) is still the design upstream accepted; this change makes it happen at more wait points, but only where the thread
+would otherwise be stuck.
+
+### 4.191 601: dangling function in function_list after a compile error (December 2026) *(board task 601)*
+
+## What was wrong
+
+`--check-only` on a script that failed to compile ended with "GDScript bug (please report): Dangling function in
+function_list after language shutdown." The compiler finishes a lambda as its own function before the function that
+contains it is done, and only hands it over in `GDScriptByteCodeGenerator::write_end()`. Until then the lambda lives only
+in the generator's `lambdas_map` (and in the script's `lambda_info`). When a compile error came later in the same
+function (the repro: an autoload name the compiler cannot resolve under `--check-only`), the generator's destructor freed
+the unfinished function but not the lambdas written so far, so they stayed in `GDScriptLanguage::function_list` until
+shutdown. Plain `.gd` scripts are affected the same way; `.gdb` shares the compiler. Upstream master (checked 2026-12-23)
+has the same destructor, so there is no upstream fix to prefer.
+
+## The fix
+
+`GDScriptByteCodeGenerator::~GDScriptByteCodeGenerator()` frees the lambdas of an unfinished function, and
+`_forget_lambda()` drops them (and the lambdas inside them) from the script's `lambda_info` first, so no stale pointers
+stay behind. `GDScript` gets a `friend class GDScriptByteCodeGenerator`.
+
+## Tests
+
+`[Modules][GDScript] A compile error after a lambda leaves no function behind`
+(`modules/gdscript/tests/gdscript_test_runner_suite.h`): compiles a script with three lambdas followed by an autoload the
+compiler cannot resolve, and counts live functions through `profiling_get_accumulated_data()`. Before the fix: 3 left
+behind (the test failed, and the list destructor asserted at exit). After: passes. All 25 `[GDScript]` cases pass.
+
+## Docs
+
+None: no user-visible behaviour except the removed error line.
+
+### 4.192 Task 602: 2D ambient occlusion darkened other CanvasLayers (December 2026) *(board task 602)*
+
+## What was wrong
+
+`LightingEnvironment2D` ambient occlusion multiplies each item's colour by a factor read from the viewport's signed distance field
+(`canvas.glsl`, `ambient_occlusion_factor`, and the same in the Compatibility shader). The field holds the occluders of every canvas of the
+viewport, and the shader specialisation was switched on for every `canvas_render_items()` call, so an item on a HUD `CanvasLayer` with no
+`CanvasModulate` was darkened wherever a wall of the world lay behind it on the screen. Dark Escape saw its mana bar fade to a third.
+
+## The fix
+
+Ambient occlusion now applies only to a canvas that holds an enabled `LightOccluder2D` with `sdf_collision` and a polygon of its own.
+`RendererCanvasCull::render_canvas()` asks (only while the effect is on, and the loop stops at the first occluder found) and tells the canvas
+renderer with `RendererCanvasRender::set_canvas_has_sdf_occluders()`. Both renderers read `is_ambient_occlusion_active()` where they used to
+read `get_lighting_environment().ambient_occlusion`: `renderer_canvas_render_rd.cpp` (the pipeline specialisation `use_ambient_occlusion`) and
+`rasterizer_canvas_gles3.cpp` (`USE_AMBIENT_OCCLUSION`). The shaders themselves are unchanged, so the baked shader caches and the web path
+only differ in which specialisation a canvas picks. The GI capture pass stays excluded as before.
+
+A design choice to mention: the rule is "the canvas the occluders are on", not a layer range like `Light2D.range_layer_min/max`, and a canvas
+with its own `CanvasModulate` and no occluders gets no occlusion either (the task text offered both). It needs no new property. If a game puts
+the world's occluders on one layer and its sprites on another, it moves the occluders to the sprites' layer.
+
+## Tests
+
+- `[LightingEnvironment2D]` doctest "A canvas takes ambient occlusion only with an enabled SDF occluder of its own" (tests/scene): asks
+  `RendererCanvasCull::canvas_has_sdf_occluders()` for the world canvas and a HUD layer (none, sdf_collision off, hidden, on). It cannot draw
+  (the dummy rasteriser has no render targets), so the pixels are checked by the fixture:
+- `webgpu_tests/lighting_2d` run `ao_hud` plus a check: a flat grey HUD panel over the square occluder stays flat (153) while the world
+  around it is the same as `ao_on`. Before the fix: the panel varied by 153 and averaged 110.1. After: 0 and 153.0, on Forward+, Mobile and
+  Compatibility; references `refs/<renderer>/ao_hud.png` added. The other AO runs (ao_on, ao_zoom, ao_lit, ao_two, ao_two_removed,
+  ao_subviewport, env_off, env_base, lit) still match their references with max difference 0.
+
+## Docs
+
+Done in this commit: class XML `LightingEnvironment2D` (description note and `ambient_occlusion_enabled`), `docs/agents/2D-Lighting-Agent-Guide.md`.
+For the lead: the docs site manual page for 2D lights and the differences page, and the wiki Engine Additions 2D lighting page, should say that
+ambient occlusion only applies to canvases that hold occluders (a HUD CanvasLayer is left alone). `./godot-webgpu-site.sh all` after the XML
+is committed. Dark Escape can turn ambient occlusion back on (`scripts/dungeon/dungeon_view.gdb`, `applyQuality`).
+
+## Web
+
+No shader or WGSL change, so no re-bake. The web template compiles the same canvas code; one specialisation bit is now chosen per canvas.
+Not built or run on the web here: worth one run of `webgpu_tests/lighting_2d/run_web.sh` (ao_hud among the runs) when a template is built.
+
+### 4.193 603: the HTML UI module did not compile with disable_3d=yes (December 2026) *(board task 603)*
+
+Wrong: `view/html_view_3d.cpp`, `html_view_3d_drag.cpp` and `html_pointer_3d.cpp` (HtmlView3D and HtmlPointer3D, both 3D nodes) use `SubViewport::set_disable_3d()` and `Viewport::get_camera_3d()`, which a build without 3D does not have. The minimal template in `linux_builds.yml` has no html_ui, so CI never built it.
+
+Fix: the three files are wrapped in `#ifndef _3D_DISABLED`, and so are their includes, `GDREGISTER_CLASS` calls and `HtmlView3D::free_shared_shaders()` in `register_types.cpp`. The `#ifndef` lines are outside every macro's arguments (MSVC). Tests that need 3D are guarded too: `test_html_ui_world.h`, `_world_drag.h` and `_world_extras.h` as whole files, and single cases in `test_html_ui_shader_css.h` (with its helper), `_stylesheet_links.h` and `_style_variables.h`.
+
+Checked with `scons platform=linuxbsd target=template_debug tests=yes disable_3d=yes module_water_enabled=no module_weather_enabled=no`: it builds and links, and `--test --test-case="*[HtmlUI]*"` passes (1791 cases). Left out `water` and `weather` because they do not build without 3D either (`Viewport::get_camera_3d()` in `water_surface_3d.cpp` and `weather_3d.cpp`): not part of this task, worth a board task if a 2D template with default modules is wanted.
+
+For the lead: a CI job that builds html_ui with `disable_3d=yes` (the web templates of Dark Escape and Ocean Trail do) would keep this from coming back. The HtmlView3D and HtmlPointer3D class XML stays listed in `config.py`; a build without 3D has no such classes (only the editor reads those docs, and the editor needs 3D).
+
+### 4.194 605: web, a finger's move also arrived as a real mouse move (December 2026) *(board task 605)*
+
+## What was wrong
+
+`godot_js_input_mouse_move_cb` (`platform/web/js/libs/library_godot_input.js`) listens for `pointermove` on the window and
+passed every one on, touches included. A browser fires `pointermove` for a finger whatever a `touchstart` handler does with
+`preventDefault()` (that only stops the compatibility mouse events, and the touch listeners already did that). So each finger
+move gave the game an `InputEventScreenDrag` and also an `InputEventMouseMotion` with an ordinary device id, with
+`Input.emulate_mouse_from_touch` off, and a second one beside the engine's own emulated motion (`DEVICE_ID_EMULATION`) with it
+on. Stock Godot has the same listener, so this is not a regression from upstream.
+
+## The fix
+
+`move_cb` returns early when `evt.pointerType === 'touch'`. The touch listeners deliver the finger, and the engine's emulation
+(`Input`, when `emulate_mouse_from_touch` is on) is the only touch-derived mouse source. The `pointerType !== 'touch'` clause in
+the lost-button check below it (task 501) became dead and went. Pens are left as mice (a pen has no touch listener path of its own
+on desktop browsers).
+
+## Test
+
+`webgpu_tests/web_touch_mouse/run.sh` (README 20b): exports a small project with the nothreads dlink release template, drives
+`Input.dispatchTouchEvent` in headed Chrome on Xvfb. Off: 3 screen drags, no mouse event. On: the mouse events are all
+`DEVICE_ID_EMULATION`, one motion per move. A real mouse move still gives a mouse motion. `CONTROL=1` serves the export with the
+guard cut out: the first two scenarios fail (before the fix an on-run showed two motions per move, device 32 and -1).
+Run on 2026-12-23: all pass with the fix, two fail in the control.
+
+## For the docs site and wiki
+
+Nothing to change in the manual: no setting or API moved. `about/differences_from_official_godot.rst` could get a line that the
+web export no longer sends a mouse motion for each finger move (stock Godot still does).
+
+## Left
+
+Games that worked around it (Dark Escape's `scripts/touch.gdb`, ignoring mouse moves for 0.8 s after a touch) can drop the
+workaround once they use an engine with this commit.
+
+### 4.195 Task 610: water and weather build with disable_3d=yes (December 2026) *(board task 610)*
+
+## What was wrong
+
+`scons platform=linuxbsd target=template_debug tests=yes disable_3d=yes` failed in two files: `water_surface_3d.cpp` and
+`weather_3d.cpp` call `Viewport::get_camera_3d()`, which a build without 3D does not have. No other module failed (the
+`html_ui` ones were fixed in task 603). Buoyancy3D and ShipPropulsion3D were already behind `PHYSICS_3D_DISABLED`.
+
+## The fix
+
+Everything that is a 3D node, or reads one, is left out of a build without 3D with `#ifndef _3D_DISABLED`:
+
+- water: `water_surface_3d.cpp`, `swimmer_3d.cpp` and `buoyancy_common.cpp` (it finds a `WaterSurface3D`) are wrapped whole;
+  `register_types.cpp` leaves out the includes, the `WaterSurface3D` and `Swimmer3D` registration and `cleanup_statics()`.
+  `SandMaterial3D` is a material, not a node, so it stays, and so do the shore global shader parameters it reads.
+- weather: `weather_3d.cpp` and `vehicle_spray_3d.cpp` are wrapped whole; `register_types.cpp` registers only `WeatherPreset`
+  (a resource) and skips the weather global shader parameters, which only a `Weather3D` writes.
+- No `#ifdef` sits inside a macro's arguments (MSVC rejects that).
+- Neither module has C++ unit tests, so there were none to guard.
+
+## Tests
+
+- `disable_3d=yes` template_debug, `tests=yes`, every module on: builds and links; `--headless --test` passes (3303 cases).
+- It failed before the fix with the two errors above.
+- Editor `dev_build=yes tests=yes` still builds.
+
+## CI (cost of a disable_3d=yes job)
+
+One more matrix entry in `build-linux`: a `template_debug` build, `disable_3d=yes`, the fork's modules all on, the unit tests the
+job already runs. That is one more runner of the same size as "Template debug" (about the cost of that job, a cold build is the
+longest part, a warm ccache cuts it to minutes). It ships nothing (no `artifact`). Added as a separate commit. The existing
+"Minimal template" entry turns the modules off (`modules_enabled_by_default=no`), so it could not catch this.
+
+## Docs
+
+Nothing for the site or wiki beyond a line in the build-flags page if one lists `disable_3d`: with it, `WaterSurface3D`,
+`Swimmer3D`, `Weather3D` and `VehicleSpray3D` do not exist.
+
+## Found on the way
+
+CI builds with `dev_mode=yes` (`werror`). Under `disable_3d=yes` that failed on task 603's guards: `kind_of()` in
+`modules/html_ui/tests/test_html_ui_style_variables.h` was left outside the 3D guard and unused. It is inside now. The
+`disable_3d=yes dev_mode=yes module_text_server_fb_enabled=yes` template_debug build (the flags the new CI job uses) is clean and
+its 3303 test cases pass. A cold build of it took about ten minutes on 4 cores here.
+
+### 4.196 Task 613: one line of CSS can crash or freeze the game (December 2026) *(board task 613)*
+
+## What was wrong
+
+Six inputs that the module's limits did not catch (reproduced with the audit's scripts on the unfixed build: four crashed, one took 2.5 s and 178 MB):
+
+- `li:nth-child(-n-2147483647)`: `position - b` overflowed an int and `INT_MIN % -1` trapped (SIGFPE). Numbers past the int range were also cast from double (undefined).
+- `grid-row: 65536; grid-column: 65536`: the occupancy table's cell count wrapped (a 32-bit product) and the table was indexed out of range.
+- 200000 nested parentheses in `@media` (and `@supports`): one recursive call per level, stack overflow.
+- A chain of 60000 `--a: var(--b)` custom properties: one recursive `resolve` per link, stack overflow.
+- 609 bytes of nested `var()` (ten references per level, five levels): a million tokens, 0.76 s and 178 MB; each level more is ten times worse.
+- Read from the code, then reproduced by tests: `repeat()` totals and `colspan` totals unbounded, `@import` fan-out bounded in depth only, `bind:for="i in 2000000000"` building the whole list of Variants before any limit is asked.
+
+## The fix
+
+- `css/selectors.cpp`: An+B numbers are clamped to +-INT32_MAX when parsed (`_anb_clamp`), and `_anb_matches` works in 64 bits. Same answer as Chrome (which saturates), where the answer is defined.
+- `style/css_grid_values.cpp`: a grid line number or span is clamped to +-10000 (Chrome's `kGridMaxTracks`); a track list keeps at most 10000 tracks (extra `repeat()` iterations and tracks are left out; I am not sure whether Chrome clamps or drops the declaration there). `layout/grid_layout.cpp`: the occupancy table is not made past 16M cells (one `WARN_PRINT_ONCE`; auto-placement then loses its overlap check for items outside the table), and `mark()` clips to the table.
+- `layout/table_layout.cpp`: a table has at most 1000 columns (Chrome's `kMaxColumns`): a cell starting past the last stacks on it, a colspan stops at it.
+- `style/style_media.cpp`: a condition nests at most 32 parentheses (media and container conditions: unknown, so never true; supports: false), one console warning.
+- `style/style_engine.cpp`: custom properties chain at most 256 deep (`CSS_MAX_VAR_CHAIN`); the link past it and everything above it is invalid at computed-value time.
+- `style/css_var.cpp`: a value made by `var()` has at most 65536 tokens (`CSS_MAX_SUBSTITUTED_TOKENS`), else invalid at computed-value time (CSS Variables 1 allows such a limit; I do not know Chrome's exact figure).
+- `view/html_view_limits.cpp`: the @imports of a page load at most 256 sheets in all (`gate.warn_once("import_count")`).
+- `view/html_binding.cpp`: `bind:for` reads at most `max_dom_nodes` items (a row is at least one node), one warning.
+
+None of these is a new project setting or HtmlView property: they are fixed limits, listed in the agent guide (section 5) and `DESIGN.md`.
+The warnings from `WARN_PRINT_ONCE` come once per process, not once per view.
+
+## Tests
+
+- `test_html_ui_limits.h` (`[HtmlUI][Limits]`): nine new cases, one per input. On the unfixed build: An+B SIGFPE, grid SIGILL, parentheses and var chain SIGSEGV, bind:for and @import fan-out hang (killed at 60 s), repeat, colspan and var bomb fail their checks. All pass with the fix.
+- Fuzz regression corpus (`tests/fuzz/corpus/regression`, made by `make_pathological.py`): `css_nth_int_edge`, `grid_line_65536`, `grid_repeat_totals`, `table_colspan_totals`, `css_paren_nest_30000`, `css_var_chain_5000`, `css_var_bomb`. The module has no seed corpus of its own beyond the parity fixtures, so these are the seeds.
+
+## For the docs site and wiki
+
+The HTML and CSS UI wiki pages could say that the limits above exist (a short "Fixed limits" paragraph under the limits section); nothing changes for pages that stay inside them. Nothing differs from official Godot (it has no HtmlView).
+
+## Left
+
+- A table with many cells that each span many rows still does rows x columns work per cell (rowspan is bounded by the rows that exist, columns by 1000 now).
+- The inner track list of a `repeat()` is not capped beyond what the sheet size allows.
+
+### 4.197 Task 614: a binding that notifies what it reads hung the game (December 2026) *(board task 614)*
+
+## What was wrong
+
+`ViewBindings::flush()` capped its outer rounds at 64, but the phase-0 queue (`bind:for`, `bind:if`) was drained by an inner
+`while (!queues[0].is_empty())` loop with no count. A method used by `bind:if="shown() and n >= 0"` that called
+`notify_changed("n")` marked its own binding dirty again on every evaluation, so the inner loop never ended: the game froze with
+nothing in the log.
+
+## The fix
+
+`modules/html_ui/view/html_binding.cpp`, `flush()`: the passes over one phase in a round are counted too (`MAX_FLUSH_PASSES`, 64;
+a `bind:for` inside a `bind:for` takes one pass per level, so real pages stay far below it). At either cap the rest of the update
+is dropped, and the first binding still queued is reported once per view through `_report()` (new `p_force` argument), which
+writes the log warning and an HtmlView console warning naming the binding (`bind:if="shown() and n >= 0"`), the page file and
+line and the element path. A model that changes another value once and notifies it is not a cycle and still updates what reads it.
+
+## Tests
+
+`[HtmlUI][Binding][Console]` "a binding whose method notifies what it reads stops, and is named once" (the method stops
+notifying after 2000 evaluations only so that a build without the fix finishes instead of hanging), and "a method that changes
+another value once ... still updates". Existing `[HtmlUI][Binding]` cases rerun.
+
+## Docs
+
+Agent guide: a bullet in the bindings section. Docs site and wiki (HTML and CSS UI, data binding page): add the same note, that a
+`notify_changed()` inside something a binding reads is a cycle, is cut at 64 passes and is reported once in the console.
+
+### 4.198 Task 615: HTML UI lifetime and re-entrancy (December 2026) *(board task 615)*
+
+## What was wrong
+
+Eight cases, all of them the game author's ordinary code meeting an assumption inside the module.
+
+1. **A freed screen left a dangling pointer in `HtmlScreenStack`.** `stack.get_top().free()` left the raw `HtmlView *` in the
+   stack's lists, and the next frame (or `pop()`, `get_depth()`, routing) read freed memory. Reproduced by the lead's `stack_proof.gd`.
+2. **A handler that pops or clears the stack while an action is routed.** `_route()` walked `screens[i]` by index while the
+   handler shrank the vector: an out-of-range read (a crash in a dev build).
+3. **A `screen_removed` handler that clears the stack.** `_tick()` removed finished screens from `leaving` by index and emitted the
+   signal in the middle of the loop: the next index read past an emptied vector (a crash).
+4. **`push()` and `_begin_leave()` kept a `Screen &` across the `screen-leave` event.** A handler that pushed another screen grew
+   the vector and left the reference dangling (an ASan finding, not visible in a normal build), and the screen the handler pushed was
+   never made inert under the new top.
+5. **A handler that removes its row and makes new elements.** The event path was a list of node ids. Freed slots are reused, so the
+   bubble reached an element made in the handler (it heard a click that was never on it). Test log before the fix: `rebuild,NEW,list`.
+6. **`focus()` inside a `blur` handler** left two elements `:focus` (the outer focus change went on after the handler's own).
+7. **A style sheet edited between two updates.** `CssStyleSheet::set_source` parses in place and frees the old rules, which the
+   engine's index points into until the view's next update. The engine read freed rules when anything asked for a scrollbar part's
+   style in between (the test shows the old index still answering).
+8. **An incremental paint pass that ran out of follow-up rounds** (3) reported success with the chunks it had not rebuilt still stale.
+   Within three rounds it does not happen on any page I could build (the follow-ups settle in two), so it is defensive; a test hook
+   (`html_ui_set_follow_up_rounds_for_test`) lets the test run it with no round to spare, where the old code kept a list that
+   differed from a fresh record (7 ops against 8, and so on).
+
+## The fix
+
+- `html_screens.*`: a `Screen` holds an `ObjectID` (`view()` looks it up), so the stack never holds a pointer to a node the game
+  may free. A screen is "live" while its view exists, is not queued for deletion and is still a child of the stack. Public
+  methods and the per-frame tick prune the dead ones first (the screen under a freed top becomes the active top at the next tick,
+  with `screen-enter`); `get_depth`, `get_top` and `get_screens` skip them at once. `_route`, `_tick`, `clear`,
+  `process_for_test` and `input` work from a snapshot of ids and look each screen up again after calling out; `_tick` takes the
+  finished screens off `leaving` before it emits `screen_removed`; `clear()` empties its lists before it removes a child. After a
+  `screen-leave` handler, everything from the screen that was the top up to the new top is covered (inactive, inert).
+  `back()` returns true without a pop when the `cancel` handler already changed the stack itself (it used to pop a second screen).
+- `html_view_input.cpp`: the event path is a list of `NodeRef` (id and generation), and `_invoke_node_listeners` takes one, so a
+  removed element hears nothing more and a new element in its slot hears nothing either. `_set_focus` drops the focus change that was
+  under way when a `blur` or `focusout` handler focused something itself, as Chrome does (`Document::SetFocusedElement` blocks the
+  change in the same case): the element the handler chose keeps the focus.
+- `style_engine.*`: a `StyleSheetEntry` remembers the sheet's revision when `set_sheets()` took it, and `ensure_index()` drops the
+  entries whose sheet was parsed again since (and those with `@import` rules, which point into sheets) before it reads the index. The
+  view hands the sheets over again at its next update (it already marks them dirty on `changed`). An edited sheet's rules are
+  therefore absent, not freed, until then.
+- `display_list_builder.cpp`: when the follow-up rounds end with chunks still waiting, the incremental pass reports "not done" and the
+  caller records the whole list.
+
+## Tests (`modules/html_ui/tests/test_html_ui_lifetime.h`, tag `[Lifetime]`)
+
+Each was run before the fix. Results then: freed top, freed leaving screen (crash, SIGSEGV), pop in an action handler (crash,
+index out of bounds), `screen_removed` clearing (crash, index out of bounds), `screen-leave` pushing (fails: the pushed screen is
+not inert), removed row (fails), blur focus (fails), style sheet (fails), incremental follow-up (fails with 0 rounds). After the
+fix all pass. The `Screen &` dangling case would only show under ASan; the test pins the behaviour (the pushed screen is covered).
+No ASan build was made.
+
+## Docs
+
+Class XML (`HtmlScreenStack`, "Freeing screens") and the agent guide (the screen stack section) say it. For the docs site, the
+`HtmlScreenStack` manual page can say the same: freeing or `queue_free()`-ing a screen takes it off the stack, handlers may change
+the stack.
+
+## Left / not done
+
+- `CssStyleSheet::set_limits()` clears `data_valid` without telling anyone, so the next `get_data()` parses again and frees the old
+  rules the same way. The engine's revision check covers the index now, but animations or the devtools `SheetOrigin` that keep a
+  `const CssRule *` across the parse would still be stale. Not reproduced.
+- Chrome behaviour followed: a handler that moves focus in `blur` wins; a removed element is not in the rest of the event's path.
+  A handler that replaces the page does not stop the rest of the event's handlers (as in Chrome); only removed elements are skipped.
+
+## One existing test changed
+
+`[SharedSheets] a sheet that changes is not served from the index made of its old text` asserted that a view that was not told its
+sheet changed stays on the old shared index (that index points into the freed rules). It now asserts the view reads no rules from it
+until it is told (its own rule count is 0), and keeps the styles it had computed.
+
+## Checks run
+
+`[HtmlUI]` whole module before the last test-only edits: 2352 of 2354 passed, the 2 failures being my own test's wrong expectation and
+the shared-sheets test above, both fixed and re-run green. Re-run after: `*Lifetime*`, `*SharedSheets*`, `*Screens*`, `*TopLayer*`,
+`*Tester*`, `*Paint*Chunks*`, `*Scroll*`, `*Cascade*`, `modules/html_ui/tests/agent_guide/run.sh`. The five changed sources and
+`tests/test_main.cpp` compile with `warnings=extra werror=yes`.
+
+### 4.199 Task 616: transitions start across a full restyle (December 2026) *(board task 616)*
+
+## What was wrong
+
+`StyleEngine::update()` on a full pass (a sheet added or edited, `register_property`, an `@media` rule or `vw` value flipped by a viewport
+change, more than 1,024 invalidations in a frame) cleared the style pool and set every `style_index` to -1 before restyling. An
+element with no running transition or animation has no `ElementAnim` entry (it is erased when nothing runs), so it had no before-change
+style, and `anim_style_changed()` was called with no old style: no transition started. Chrome transitions in all of these cases.
+
+## The fix
+
+- `StylePool::move_all_to()` and `StyleResult::clear_styles(StylePool *)`: a full pass hands the old pool to `Impl::prev_pool` (the styles
+  keep their addresses, nothing is copied) and records each element's old slot in `Impl::prev_index`.
+- The per-element restyle reads the old style from there when the element has none in the new pool, for the transition comparison and for
+  the `@starting-style` / display: none test, so a transition starts exactly as on an incremental restyle (it runs from the style shown,
+  so a running one carries on). The old pool is freed at the end of the update.
+- Nothing is kept when `suppress_transitions` is set (the first container restyle), and the first style of a page has no old pool, so a
+  page load still starts no transition. A full restyle that changes nothing finds no difference and starts none.
+
+## Tests
+
+`tests/test_html_ui_transition_restyle.h` (`[HtmlUI][Transition]`): a sheet change starts the fade; nothing changed starts none; a
+sheet adding transition and change together starts it; an untransitioned property changes at once; an `@media` flip by
+`set_environment()` starts it and a resize flipping nothing does not; a running transition carries on across a full pass.
+
+## For the docs site and wiki
+
+HTML and CSS UI page on CSS support / transitions: transitions now start on whole-page restyles (theme swap, resize across a media
+query). The agent guide has a paragraph already.
+
+## Left
+
+Pseudo-element (`::before`, `::after`) transitions across a full pass are not covered (their styles are rebuilt without a before-change style).
+
+### 4.200 Task 628: known performance cliffs in the HTML UI agent guide (December 2026) *(board task 628)*
+
+The guide's section 6 did not warn about the cliffs the 2026-12-23 audit found, so pages written from it walked straight into them. I added a
+"Known cliffs (not fixed yet)" subsection at the end of section 6 of `modules/html_ui/docs/HTML-UI-Agent-Guide.md`. Each entry says what
+triggers the cliff, the measured cost, what to write instead, and the board task that fixes it, so the entry can be deleted when that task lands.
+
+Entries and their tasks:
+
+- Nested flex with a block between the levels: 621. I re-ran the task's `flex_count.gd` on the current editor: 17, 317 and 5,117 block layouts
+  at 2, 6 and 10 levels, matching the task. I also measured the workaround: `align-items: flex-start` or a definite `height` on each row gives 8,
+  20 and 32 at the same depths, and a flex card (flex directly in flex) 23, 135 and 343. That workaround is in the guide.
+- Typewriter, text effects, selection and find, and `mix-blend-mode`: 622 (numbers from the worker's probe in the task).
+- CSS counters: 622 and 630 (8,008 blocks against 10, from the probe).
+- `:has()` budget and quadratic invalidation, `:nth-of-type` and friends, whole-page walks, id index rebuild, running transitions: 624.
+- Views made during play: 625 (1,310 against 997 microseconds).
+- Long lists: 631.
+- Rule 1 (fixed px sizes) is noted as a workaround until 623.
+
+Not in the guide: 626 (web download size) and 630's other four ideas, because they are not something a page author writes around.
+
+Not measured by me: every number except the nested flex rows comes from the board tasks. The "put it in a small view of its own" advice for
+typewriter and blend pages is an inference from the bail-out being per view; it has no count behind it yet. The `bind:for` index form for
+counters (`item, i in list`) is in the guide's binding table but I did not run it in a page.
+
+Tests: `modules/html_ui/tests/agent_guide/run.sh` passes (three checks ok). No engine code changed.
+
+Docs site and wiki: nothing for the manual; the wiki HTML UI page could carry the same list if the lead wants it there.
+Remove each entry when its task merges (the lead's merge note for 621, 622, 624, 625, 631, 623 should say so).
+
+### 4.201 GCC sanitizer editor: the link ran out of 2 GB of PC-relative reach (December 2026) *(board task 409)*
+
+## What was wrong
+
+CI job "Editor with doubles and GCC sanitizers" (`dev_build=yes scu_build=yes precision=double use_asan=yes use_ubsan=yes
+linker=lld`, GCC 13.3, lld 18.1.3, `-mcmodel=medium`) failed at the link with `relocation R_X86_64_PC32 out of range:
+2453888023` against `__asan_option_detect_stack_use_after_return` and `__ubsan_vptr_type_cache`. lld stops at 20 errors, so
+the log shows one object only.
+
+I reproduced it with the CI flags and the same toolchain in a worktree (compile 36 minutes at -j6, then the link in 10 s,
+so link experiments are cheap). The local link failed the same way, with different first victims (basisu code referencing
+`.lbss`), which is what a bigger-than-2 GB image does. Linked with `--noinhibit-exec`, the layout was:
+
+| section | size |
+|---|---|
+| `.text` | 854 MB |
+| `.data` | 817 MB |
+| `.ldata` | 773 MB |
+| `.lbss` | 80 MB |
+| `.rela.dyn` | 1.4 GB |
+
+First `.text` byte to the end of `.lbss` is 2.45 GB, the CI figure exactly. `.ldata` is the ASan global descriptor table
+(`.LASAN0`, 1083 of them, the biggest 30 MB). At -O0 UBSan emits a data record per check, and ASan instruments each record as
+a global: a descriptor, a relocation and redzone padding. About 12 million globals. Nothing in the code model fixes this:
+`-mcmodel=medium` already moves objects over 64 KB out of reach, and everything left (`.text`, `.data`, `.bss`) plus the
+large sections must still sit within 2 GB of the code for references the compiler could not know were large.
+
+## The fix
+
+`ccflags=--param=asan-globals=0` on that one job in `.github/workflows/linux_builds.yml` (GCC only; the other jobs are
+unchanged). Rebuilt everything with it:
+
+| | before | after |
+|---|---|---|
+| binary | 4.4 GB | 1.9 GB |
+| `.data` | 817 MB | 405 MB |
+| `.ldata` | 773 MB | 0.5 MB |
+| `.rela.dyn` | 1.4 GB | 0.54 GB |
+| first `.text` to end of `.lbss` | 2.45 GB | 1.35 GB |
+
+The link succeeds with no errors. The editor starts and `--test --test-case="*[String]*"` passes (98 cases). A small
+program built with the same flags still reports heap and stack buffer overflows from ASan, and UBSan's `bounds` still
+reports an out-of-range index into a global array.
+
+## Trade-off
+
+Given up, in this job only: ASan's global-buffer-overflow detection through pointers, and the init-order check on static
+variables. Everything else in ASan (heap, stack, use-after-free, leaks) and every UBSan check stay on. The clang sanitizer
+job still instruments globals.
+
+Other options weighed: dropping `-mcmodel=medium` (makes it worse, the whole image must then be within 2 GB); reordering
+`.ldata` after `.lbss` (needs a linker script, lld 18 has no `-z lrodata-after-bss`, and it leaves a 200 MB margin); dropping
+UBSan checks such as `vptr`, `null` or `pointer-overflow` (loses more bug-finding than the globals do); `-O1` (the job
+runs under `werror`, and GCC's flow-dependent warnings at -O1 would be a separate round of CI fixes).
+
+## Residual risk
+
+The margin is now about 800 MB under the 2 GiB limit, and the span grows with the code. The local binary was built from
+`ff4b3547910`, not the exact commit CI failed on. The run on GitHub is the final check. If it grows again, the next step
+is the linker script or dropping a UBSan check, and `ldata`/`data` are the sections to watch (`readelf -SW`).
+
+## Docs
+
+Nothing for the docs site or wiki.
+
+### 4.202 Wiki class reference generator (board task 172) (December 2026) *(board task 172)*
+
+`modules/html_ui/docs/make_wiki_class_ref.py` rewrote text it should not have touched, because the wiki pages had been edited by hand and the generator lost information. It now reproduces the wiki pages from the class XML, and `--check` says when they drift.
+
+What was wrong in the generator:
+
+- Code blocks lost their indentation (every line was stripped), so GDScript examples came out flat.
+- Every line of a description ran into the next one as one Markdown paragraph, and a list had no blank line before it or after it. Each line is a paragraph now, a run of `- ` lines is a list.
+- `[kbd]` was left as text; `[member ProjectSettings.html_ui/...]` (a slash) was not recognised.
+- A link in the text of another link (`[url=..]Foo[/url]`) and class names inside `[code]` were turned into class links again, which made `` `Array[HtmlElement](HTML-CSS-UI-Class-HtmlElement)` ``.
+- `[enum Key]`, `[enum Error]` and `[constant ERR_PARSE_ERROR]` (engine names) became links to anchors that do not exist on the page; they are code now. Constants inside an enum had no anchor, so `[constant X]` into an enum was broken: they have one now.
+- An enum of an engine class (`Control.FocusMode`, `Control.MouseFilter`) was printed as code; it links to the engine class reference now (the wiki had that by hand for `mouse_filter` only).
+- `overrides=` members came out as "No description." (doctool keeps no text on them). They say which class they override. The mouse input text that had been typed in by hand under `HtmlScreenStack.mouse_filter` is in the class description in the XML (task 593), so the page has it there.
+- The `experimental` flag on classes, methods, properties, signals and constants was dropped; the pages say so now (one line per member).
+- Raw `<tag>` and `&entity;` in the text outside code would have been read as HTML by Markdown; they are escaped.
+- `get_selected_text() const` in the wiki was a hand edit: the XML (and the C++, `String HtmlView::get_selected_text()`) has no `const`.
+
+New: `python3 modules/html_ui/docs/make_wiki_class_ref.py --check [wiki folder]` prints what differs (or is missing or stale) and exits 1; the run also fails on a link in the pages to an anchor no page has. The wiki folder defaults to `../godotwebgpu.wiki`. The agent guide (section 11) and `modules/html_ui/CLAUDE.md` mention it.
+
+For the lead: after the merge, `--check` in the main tree must pass against the wiki; run it again after any class XML change. Worth adding to CI/the merge checklist if the wiki is checked out there.
+
+If the "Experimental" lines on the wiki pages are not wanted, drop the `experimental()` calls and the two constant lines in `write_class`.

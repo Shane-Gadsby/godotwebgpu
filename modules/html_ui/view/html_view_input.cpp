@@ -444,6 +444,11 @@ Vector<Object *> HtmlView::_handler_fallback_bases() {
 bool HtmlView::_resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error) {
 	const String &text = p_handler.receiver;
 	if (text.begins_with("%")) {
+		if (limits.sandbox) {
+			sandbox_blocked("node:" + text, vformat("'%s' names a node of the game's scene, which a sandboxed page may not reach.", text));
+			r_error = "a sandboxed page may not reach the game's scene.";
+			return false;
+		}
 		int end = 1;
 		while (end < text.length() && (is_unicode_identifier_continue(text[end]))) {
 			end++;
@@ -567,6 +572,16 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	for (int i = 0; i < values.size(); i++) {
 		ptrs.push_back(&values[i]);
 	}
+	if (limits.sandbox) {
+		// The one place every on:* call is made: what a sandboxed page may call is decided here, whichever way the receiver was found.
+		String reason;
+		Object *instance = p_handler.receiver.is_empty() ? receiver.get_validated_object() : nullptr; // a bare name: the object that was found
+		if (!sandbox_allows_call(receiver, p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), instance, reason)) {
+			const String text = vformat("%s=\"%s\" was not run: %s", String(p_handler.attribute), p_handler.method.strip_edges(), reason);
+			sandbox_blocked("call:" + String(p_handler.attribute) + ":" + p_handler.method, text);
+			return;
+		}
+	}
 	Callable::CallError ce;
 	Variant ret;
 	receiver.callp(p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), ret, ce);
@@ -582,12 +597,16 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	}
 }
 
-void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase) {
-	if (!dom.is_alive(p_node)) {
+void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase) {
+	// The path was made when the event started. A handler may remove an element and make new ones: the freed slots are reused, so
+	// a slot is the same element only while its generation is the one the path saw (the removed one gets no event, the new one at its
+	// place gets none either).
+	if (!_alive(p_target)) {
 		return;
 	}
+	const NodeId p_node = p_target.id;
 	p_event->current_target = p_node;
-	p_event->current_target_generation = dom.get(p_node).generation;
+	p_event->current_target_generation = p_target.generation;
 	const StringName &type = p_type;
 
 	// p_phase: 1 = capture listeners only, 2 = at target (capture, then the rest), 3 = bubble (the rest).
@@ -606,7 +625,7 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 				OnHandler *h = _get_on_handler(p_node, p_on_attr, *method);
 				if (h && (h->callable.is_valid() || !h->receiver.is_empty())) {
 					_call_on_handler(*h, p_event);
-					if (p_event->immediate_propagation_stopped) {
+					if (p_event->immediate_propagation_stopped || !_alive(p_target)) {
 						return;
 					}
 				} else if (h) {
@@ -621,7 +640,7 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 					OnHandler *h = _get_on_handler(p_node, dotted, *action_method);
 					if (h && (h->callable.is_valid() || !h->receiver.is_empty())) {
 						_call_on_handler(*h, p_event);
-						if (p_event->immediate_propagation_stopped) {
+						if (p_event->immediate_propagation_stopped || !_alive(p_target)) {
 							return;
 						}
 					} else if (h) {
@@ -646,7 +665,7 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 			if (p_event->immediate_propagation_stopped) {
 				return;
 			}
-			if (!dom.is_alive(p_node)) {
+			if (!_alive(p_target)) {
 				return;
 			}
 		}
@@ -709,9 +728,9 @@ bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId 
 	ev.dispatched = true;
 
 	// The event path: the target up to the document.
-	LocalVector<NodeId> path;
+	LocalVector<NodeRef> path;
 	for (NodeId n = p_target; n != INVALID_NODE && n != p_stop; n = dom.get(n).parent) {
-		path.push_back(n);
+		path.push_back(_ref(n));
 	}
 	if (path.is_empty()) {
 		return true; // a part of the disabled control itself
@@ -740,7 +759,7 @@ bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId 
 	const bool stopped = ev.propagation_stopped;
 	ev.event_phase = HtmlEvent::PHASE_NONE;
 	ev.current_target = INVALID_NODE;
-	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target)) {
+	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target, ev.target_generation)) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::BINDING, nullptr);
 		bindings.form_event(*this, p_target); // binding: bind:value / bind:checked write the control's value into the model
 	}
@@ -1003,7 +1022,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		_set_active_chain(node, true);
 		drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
 		if (ok && button == 0 && focus_on_click) {
-			if (is_inside_tree() && !has_focus()) {
+			if (is_inside_tree() && !has_focus() && get_focus_mode() != FOCUS_NONE) { // like any Control: FOCUS_NONE takes clicks and never focus (grab_focus() would print an error)
 				grab_focus();
 			}
 			const NodeId f = _focusable_ancestor(node);
@@ -1683,6 +1702,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 	if (p_node != INVALID_NODE && (!dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT)) {
 		return;
 	}
+	const NodeRef target = _ref(p_node);
 	const NodeId old = _alive(focused) ? focused.id : INVALID_NODE;
 	if (old == p_node) {
 		if (p_node != INVALID_NODE) {
@@ -1711,8 +1731,14 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		focused = NodeRef();
 		_fire("blur", old, false, false, p_node);
 		_fire("focusout", old, true, false, p_node);
+		if (_alive(focused)) {
+			// A `blur` or `focusout` handler gave the focus to an element itself (and that was a whole focus change, with its own events).
+			// Like Chrome the change that was under way is dropped: the element the handler focused keeps the focus, and this one does
+			// not take it as well (two elements would both be `:focus`).
+			return;
+		}
 	}
-	if (p_node != INVALID_NODE && dom.is_alive(p_node)) {
+	if (p_node != INVALID_NODE && _alive(target)) {
 		LocalVector<NodeId> chain;
 		ancestor_chain(dom, p_node, chain);
 		focused = _ref(p_node);
@@ -1755,7 +1781,7 @@ void HtmlView::_focus_node(NodeId p_node, bool p_focus_visible, bool p_update) {
 	// Like Chrome: what takes keyboard input (a text field, a select) shows its ring however it was focused; a button or a link only after a key.
 	const bool focus_visible = p_focus_visible || keyboard_modality || _is_text_input(p_node) || (dom.is_alive(p_node) && dom.get(p_node).tag == names().select);
 	_set_focus(p_node, focus_visible);
-	if (!has_focus() && is_inside_tree() && focus_on_click) {
+	if (!has_focus() && is_inside_tree() && focus_on_click && get_focus_mode() != FOCUS_NONE) {
 		grab_focus();
 	}
 }

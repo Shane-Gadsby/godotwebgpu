@@ -626,6 +626,14 @@
 				Makes [code]-godot-text-effect: [/code][param name][code](1, 2)[/code] run [param effect] on every glyph of the element's text, every frame. The numbers are given to the effect as [member HtmlGlyphFx.args]. A null [param effect] removes it. Effects are per view.
 			</description>
 		</method>
+		<method name="reload_image" experimental="">
+			<return type="void" />
+			<param index="0" name="url" type="String" />
+			<description>
+				Drops the cached picture of [param url] (as an [code]&lt;img src&gt;[/code] or [code skip-lint]url()[/code] names it, relative to the page) so that every view that uses it lays it out and paints it again, reading the file afresh. A picture file that changes on disk is picked up by itself, within about a second, when its modified time or its length changes; call this for one rewritten at the same length within the same second, or one that is not a file the engine can look at.
+				The pictures are cached across pages: one that no view draws any more is dropped once the cached pictures are over the project setting [code]html_ui/images/cache_megabytes[/code] (64 by default; [code]0[/code] keeps nothing a view is not drawing), least recently used first. A picture a view draws is never dropped.
+			</description>
+		</method>
 		<method name="request_cancel" experimental="">
 			<return type="bool" />
 			<description>
@@ -872,7 +880,7 @@
 		</member>
 		<member name="focus_mode" type="int" setter="set_focus_mode" getter="get_focus_mode" overrides="Control" enum="Control.FocusMode" default="2" />
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
-			Whether clicking an element takes Godot focus for the view.
+			Whether clicking an element takes Godot focus for the view. A view whose [member Control.focus_mode] is [constant Control.FOCUS_NONE] never takes it: its elements still get the click, quietly, as with any other [Control] (a HUD of buttons that must not take the keyboard).
 		</member>
 		<member name="font_load_delay" type="float" setter="set_font_load_delay" getter="get_font_load_delay" default="0.0" experimental="">
 			Seconds every [code]@font-face[/code] font is held back (a debug setting). Faces load off the main thread ([ResourceLoader] threaded loads, else a worker task) and the text that uses one is measured and drawn again when it arrives, and no other text is; at [code]0[/code] that is as soon as the file is read, which on a local disk is a frame or two, and [method update_now] waits for it. With a delay (a slow disk, or a test, or the project setting [code]html_ui/debug/font_load_delay[/code]) the periods run as in Chrome: text set in a face that is not there is invisible for [code]font-display: block[/code] (and [code]auto[/code]) for 3 s and for [code]fallback[/code] and [code]optional[/code] for 100 ms, in the fallback font after that and with [code]swap[/code] from the start; the font swaps in when it arrives, except for [code]fallback[/code] after 3 s and [code]optional[/code] after 100 ms.
@@ -951,7 +959,10 @@
 			When [code]true[/code], every box whose text does not fit (see [method find_text_overflows]) gets a red outline, and a warning lists them when the set changes. For checking a layout against pseudolocalized or long translations.
 		</member>
 		<member name="sandbox" type="bool" setter="set_sandbox" getter="get_sandbox" default="false" experimental="">
-			For pages the game did not write (mods, downloads). The page may read only inside [member allowed_roots]: a relative path with no document to be relative to is refused, and [code]-godot-stylebox[/code], [code]-godot-material[/code] and [code]shader()[/code], which load any resource of the class (shader code included), are off. Set [member allowed_roots] to the mod's own folder.
+			For pages the game did not write (mods, downloads). Set [member allowed_roots] to the mod's own folder.
+			[b]Files.[/b] The page may read only inside [member allowed_roots]: a relative path with no document to be relative to is refused, and [code]-godot-stylebox[/code], [code]-godot-material[/code] and [code]shader()[/code], which load any resource of the class (shader code included), are off. A file it names ([code]&lt;img&gt;[/code], [code]url()[/code], [code]&lt;link&gt;[/code], [code]@import[/code], [code]&lt;iframe&gt;[/code], [code]&lt;video&gt;[/code], sounds, [code]@font-face[/code]) is read as plain bytes and decoded, never loaded as a Godot resource (a [code].tres[/code] or [code].tscn[/code] can carry a script that runs when it loads), and only of these types: images [code]png jpg jpeg webp bmp svg[/code], fonts [code]ttf otf woff woff2[/code], sounds [code]wav ogg mp3[/code], video [code]ogv[/code], style sheets [code]css[/code], documents [code]html htm[/code]. A [code]uid://[/code] path, and a file that is only an import ([code].import[/code], [code].remap[/code], imported [code].ctex[/code] or [code].fontdata[/code]), is not followed: ship the source files of a mod, in [code]user://[/code] or a folder next to the game.
+			[b]Calls.[/b] A handler ([code]on:click="..."[/code]) or binding ([code]{{ }}[/code], [code]bind:*[/code]) of a sandboxed page cannot name an autoload or an engine singleton ([code skip-lint]OS[/code], [code skip-lint]Input[/code], [code skip-lint]Engine[/code]), cannot reach the game's scene with [code]%Name[/code], and may call only methods that its own view, component or model [i]script[/i] defines (the engine's own methods of those objects, such as [code]call()[/code], [code]set()[/code], [code]queue_free()[/code] or [code]get_tree()[/code], are not the page's), the methods of its own [HtmlEvent] and [HtmlElement] objects, and the methods of plain values ([code]name.to_upper()[/code], [code]items.size()[/code]). It cannot call a method of any other object (give the page a method on its model that does what it needs), and it cannot pass a [Callable] or [Signal] to a call. The page can still read properties and the members of its model.
+			A call or file that is refused is reported once in the view's console (the Console panel of the DevTools) naming what was blocked and why, and the page carries on without it.
 		</member>
 		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
 			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.

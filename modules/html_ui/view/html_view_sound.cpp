@@ -31,6 +31,7 @@
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_uid.h"
 #include "core/math/math_funcs.h"
@@ -38,6 +39,7 @@
 #include "core/os/os.h"
 #include "scene/audio/audio_stream_player.h"
 #include "scene/main/scene_tree.h"
+#include "scene/resources/audio/audio_stream_wav.h"
 #include "servers/audio/audio_server.h"
 
 using namespace HtmlUI;
@@ -95,6 +97,30 @@ StringName HtmlView::get_ui_sound_bus() const {
 	return SNAME("Master");
 }
 
+// The sound of a plain .wav, .ogg or .mp3 file, read as bytes and decoded by the stream class itself, never by ResourceLoader: what a
+// sandboxed page may play. Null for anything else.
+static Ref<AudioStream> load_plain_sound(const String &p_path) {
+	const String ext = p_path.get_extension().to_lower();
+	const Vector<uint8_t> bytes = FileAccess::get_file_as_bytes(p_path);
+	if (bytes.is_empty()) {
+		return Ref<AudioStream>();
+	}
+	if (ext == "wav") {
+		return AudioStreamWAV::load_from_buffer(bytes, Dictionary());
+	}
+	// The decoders of the vorbis and mp3 modules, by name, so a build without one simply cannot play that kind.
+	const StringName decoder = ext == "ogg" ? StringName("AudioStreamOggVorbis") : (ext == "mp3" ? StringName("AudioStreamMP3") : StringName());
+	const MethodBind *load = decoder == StringName() ? nullptr : ClassDB::get_method(decoder, "load_from_buffer");
+	if (!load) {
+		return Ref<AudioStream>();
+	}
+	const Variant data = bytes;
+	const Variant *args[1] = { &data };
+	Callable::CallError ce;
+	const Variant result = load->call(nullptr, args, 1, ce);
+	return ce.error == Callable::CallError::CALL_OK ? Ref<AudioStream>(result) : Ref<AudioStream>();
+}
+
 Ref<AudioStream> HtmlView::_ui_sound_stream(const String &p_key) {
 	if (p_key.contains("://")) {
 		// A file the page (or a script) names goes through the same gate as every other file a page reads, before the cache: a page
@@ -104,12 +130,17 @@ Ref<AudioStream> HtmlView::_ui_sound_stream(const String &p_key) {
 			gate.warn_once("sound:" + path, vformat("HtmlView: the UI sound '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
 			return Ref<AudioStream>();
 		}
+		if (!gate.allows_file_kind(ResourceGate::FILE_SOUND, path)) {
+			return Ref<AudioStream>();
+		}
 		HashMap<String, Ref<AudioStream>>::Iterator it = ui_sound.streams.find(path);
 		if (it) {
 			return it->value;
 		}
 		Ref<AudioStream> stream;
-		if (ResourceLoader::exists(path)) {
+		if (gate.is_sandboxed()) {
+			stream = load_plain_sound(path);
+		} else if (ResourceLoader::exists(path)) {
 			stream = ResourceLoader::load(path, "AudioStream");
 		}
 		if (stream.is_null()) {
