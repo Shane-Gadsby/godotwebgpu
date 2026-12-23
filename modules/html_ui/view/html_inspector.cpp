@@ -144,6 +144,7 @@ Dictionary Inspector::serialize_element(HtmlView *p_view, NodeId p_node) {
 	p_view->update_now();
 	Dom &dom = p_view->get_dom();
 	ERR_FAIL_COND_V(p_node == INVALID_NODE || !dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT, d);
+	dom.materialize_style_text(p_node);
 	const Node &node = dom.get(p_node);
 	d["view"] = (int64_t)view_id(p_view);
 	d["node"] = (int64_t)p_node;

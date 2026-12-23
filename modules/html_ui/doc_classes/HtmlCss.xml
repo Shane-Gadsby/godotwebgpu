@@ -36,7 +36,8 @@
 			<param index="0" name="property" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Writes one property.
+				Writes one property. A [String] is the CSS text of the value. A number is a length in px, an angle in deg or a bare number, whichever the property takes ([code]width[/code] 120, [code]opacity[/code] 0.5, [code]rotate[/code] 30); a [Color] is [code]rgba()[/code]; a [Vector2] is a pair ([code]translate[/code], [code]scale[/code]).
+				A number, a [Color] or a [Vector2] written to a property the element's own style already has in that form (written before from script, or in its [code]style[/code] attribute as a number with the same unit, [code]rgba(r, g, b, a)[/code] or a pair) goes into the style as the value it is: no CSS text is made of it and none is parsed, and the text of the [code]style[/code] attribute is only made when something reads it ([method HtmlElement.get_attribute], [method HtmlElement.get_style], [code]outer_html[/code], a selector such as [code][style*="..."][/code]). The first write of a property, or one that changes its form (a [code]0[/code] after a length, a [code]rgb()[/code] colour), goes through the text. What reads back is the same either way.
 			</description>
 		</method>
 	</methods>

@@ -236,6 +236,9 @@ struct Node {
 	bool in_dirty_list = false; // Dom::dirty_nodes holds this node's slot (kept across a free: the slot's entry is still there); only Dom writes it
 	bool dirty_paint_self = false; // This node's own paint changed (set only on the node marked DIRTY_PAINT, not propagated to ancestors).
 	bool paint_moved_only = false; // dirty_paint_self is set because the node's transform (or what it is worked out with) changed, and for nothing else (Dom::mark_paint_moved()); the display list builder then moves the recorded layer instead of recording the element again
+	// The `style` attribute's text is not made yet: a script's typed write (StyleEngine::set_inline_typed()) changed the declarations the style
+	// engine holds for this element, and the attribute is written from them when something reads it (Dom::materialize_style_text()).
+	bool style_text_lazy = false;
 	bool style_inline_only = false; // DIRTY_STYLE is set because a script wrote properties StyleEngine can put into the style it has (StyleEngine::set_inline_property()), and for nothing else
 	bool layout_width_only = false; // DIRTY_LAYOUT_SELF is set because a script wrote another `width` (StyleEngine::update()), and for nothing else
 	bool layout_containing_only = false; // the same, because it started or stopped being a containing block (a transform came or went)
@@ -329,6 +332,14 @@ public:
 	virtual bool localize_order(const Dom &p_dom, NodeId p_container, LocalVector<NodeId> &r_elements) { return false; }
 };
 
+// What makes the text of a `style` attribute that was left unwritten (Node::style_text_lazy): the style engine, from the declarations it holds.
+class StyleTextProvider {
+public:
+	virtual ~StyleTextProvider() {}
+	virtual String style_text_for(NodeId p_node) = 0;
+	virtual void dom_gone(class Dom *p_dom) = 0; // the Dom is destroyed: forget it
+};
+
 class Dom {
 public:
 	// The document's compatibility mode, which the parser sets from its doctype (HTML "quirks mode").
@@ -341,6 +352,7 @@ public:
 private:
 	LocalVector<Node> nodes;
 	TextLocalizer *localizer = nullptr;
+	StyleTextProvider *style_text_provider = nullptr;
 	Vector<String> view_transition_types; // set_view_transition()
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
 	LocalVector<NodeId> free_list;
@@ -471,6 +483,7 @@ private:
 public:
 	// Node 0 is the document. After parsing, the document's element child is <html>, with <head> and <body>.
 	Dom();
+	~Dom();
 
 	void clear();
 	uint64_t get_version() const { return version; }
@@ -579,6 +592,14 @@ public:
 	bool has_attribute(NodeId p_node, const AttrName &p_name) const { return get_attribute(p_node, p_name) != nullptr; }
 	void set_attribute(NodeId p_node, const StringName &p_name, const String &p_value);
 	void remove_attribute(NodeId p_node, const StringName &p_name);
+	// The `style` attribute written from script as typed values (StyleEngine::set_inline_typed()) is not turned into text until it is read:
+	// every accessor above does that for the node asked about, and so must a reader that walks Node::attributes itself
+	// (materialize_style_text()). note_style_text_written() is the rest of what set_attribute("style") does (the invalidation, the dirty
+	// bits, the touched log), and leaves the old text where it is.
+	void set_style_text_provider(StyleTextProvider *p_provider) { style_text_provider = p_provider; }
+	bool is_style_text_lazy(NodeId p_node) const { return is_alive(p_node) && nodes[p_node].style_text_lazy; }
+	void note_style_text_written(NodeId p_node);
+	void materialize_style_text(NodeId p_node) const;
 	bool has_class(NodeId p_node, const StringName &p_class) const;
 	// Recomputes Node::id and Node::classes from the attributes. For code (the parser) that fills Node::attributes
 	// directly; set_attribute()/remove_attribute() already keep them in step.

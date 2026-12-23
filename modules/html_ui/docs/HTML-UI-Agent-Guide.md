@@ -628,7 +628,17 @@ not the numbers.
     importer stores it as lossless WebP; ship a picture a page shows with the `Keep` importer (or from `user://`) to have the browser
     decode it. A synchronous request (`update_now()`) cannot wait for the worker, so it decodes that picture itself.
 
-17. A length in `ch`, `ex` or `cap` is the font's own measure, so it follows the font that is really used (task 736). A page whose `@font-face` face arrives
+17. Write numbers, colours and pairs as values, not as text (task 690): `el.css.set_value("width", 120.0)`, `el.css:opacity = 0.5` and a Tween on
+    `"css:width"`, `"css:opacity"`, `"css:translate"` or `"css:background-color"` hand the engine the number, the `Color` or the `Vector2`. Where the
+    element's `style` already has that property in that form (a number with the unit the property takes, `rgba(r, g, b, a)`, a pair of px), the number
+    goes into the style as it is: no CSS text is made of it, none is tokenised, and the text of the `style` attribute is made only when something reads
+    it (`get_attribute("style")`, `get_style()`, `outer_html`, a rule such as `[style*="..."]`, devtools). A write of 30 widths made 90 tokeniser runs,
+    180 tokens, 60 validity checks and 30 style texts; it now makes none. The first write of a property, or one that changes its form (a `0` after a
+    length, `rgb()` or a name for a colour, an `!important`), is made through text as before, and so is `set_style("width", "120px")`; both give the same
+    style, text and picture. Write in one form (`px` numbers, `rgba` colours): author the starting value in the page's `style` in the same form
+    (`style="width:10px"`, `style="color:rgba(0, 0, 0, 1)"`). A number is rounded to 6 significant digits, as its text always was.
+
+18. A length in `ch`, `ex` or `cap` is the font's own measure, so it follows the font that is really used (task 736). A page whose `@font-face` face arrives
     after its first style (or in the first update, where the style is worked out before the faces are registered) gets those lengths again from the face
     that arrived: only the elements whose style read such a unit are restyled (`get_update_stats()["restyled_elements"]`), the rest of the page keeps its
     styles. `ic` is the font size here, whatever the font, so it never changes.

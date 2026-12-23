@@ -151,6 +151,54 @@ bool TokenReader::split_comma(TokenReader &r_part) {
 	return true;
 }
 
+// The text css_format_number() gives, in a buffer of 64 characters. False for NaN and infinity (which it spells out in words).
+static bool format_number_into(double p_value, char *r_buf, size_t p_size) {
+	if (Math::is_nan(p_value) || Math::is_inf(p_value)) {
+		return false;
+	}
+	const double r = Math::round(p_value);
+	if (Math::abs(p_value - r) < 1e-9 && Math::abs(r) < 1e15) {
+		snprintf(r_buf, p_size, "%lld", (long long)(int64_t)r);
+		return true;
+	}
+	snprintf(r_buf, p_size, "%.6g", p_value);
+	if (strchr(r_buf, 'e')) {
+		snprintf(r_buf, p_size, "%.6f", p_value);
+		if (strchr(r_buf, '.')) {
+			size_t n = strlen(r_buf);
+			while (n > 0 && r_buf[n - 1] == '0') {
+				r_buf[--n] = 0;
+			}
+			if (n > 0 && r_buf[n - 1] == '.') {
+				r_buf[--n] = 0;
+			}
+		}
+	}
+	if (strcmp(r_buf, "-0") == 0) {
+		strcpy(r_buf, "0");
+	}
+	return true;
+}
+
+bool css_round_number(double p_value, double &r_number, bool &r_integer) {
+	char buf[64];
+	if (!format_number_into(p_value, buf, sizeof(buf))) {
+		return false;
+	}
+	char32_t wide[64];
+	size_t n = 0;
+	r_integer = true;
+	for (; buf[n]; n++) {
+		wide[n] = (char32_t)buf[n];
+		if (buf[n] == '.' || buf[n] == 'e') {
+			r_integer = false;
+		}
+	}
+	wide[n] = 0;
+	r_number = CLAMP(String::to_float(wide), -3.4e38, 3.4e38); // (what the tokenizer reads a number with)
+	return true;
+}
+
 String css_format_number(double p_value) {
 	if (Math::is_nan(p_value)) {
 		return "NaN";
@@ -158,25 +206,9 @@ String css_format_number(double p_value) {
 	if (Math::is_inf(p_value)) {
 		return p_value < 0 ? "-infinity" : "infinity";
 	}
-	double r = Math::round(p_value);
-	if (Math::abs(p_value - r) < 1e-9 && Math::abs(r) < 1e15) {
-		int64_t v = (int64_t)r;
-		return String::num_int64(v);
-	}
 	char buf[64];
-	snprintf(buf, sizeof(buf), "%.6g", p_value);
-	String s = buf;
-	if (s.contains("e")) {
-		snprintf(buf, sizeof(buf), "%.6f", p_value);
-		s = buf;
-		if (s.contains(".")) {
-			s = s.rstrip("0").rstrip(".");
-		}
-	}
-	if (s == "-0") {
-		s = "0";
-	}
-	return s;
+	format_number_into(p_value, buf, sizeof(buf));
+	return String(buf);
 }
 
 // ---- Font metrics ----

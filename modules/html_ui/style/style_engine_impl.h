@@ -402,11 +402,12 @@ struct ElementAnim {
 	bool moved = false; // a tick changed the transform since the scroll range around the element was last settled (when the animation ends)
 };
 
-struct StyleEngine::Impl {
+struct StyleEngine::Impl : public StyleTextProvider {
 	Impl() = default;
 	Impl(const Impl &) = delete;
 	Impl &operator=(const Impl &) = delete;
 	~Impl() {
+		release_lazy_dom();
 		drop_shared_index();
 		if (rollback_cascade_ptr) {
 			memdelete(rollback_cascade_ptr);
@@ -707,6 +708,13 @@ struct StyleEngine::Impl {
 	};
 	HashMap<NodeId, InlineEntry> inline_cache;
 	bool font_readers_seen = false; // a style was worked out from a font's own measures (ComputedStyle::reads_font_metrics)
+	// Typed writes leave a node's style attribute text unmade (Node::style_text_lazy): the entry above is what the attribute says until it is read.
+	Dom *lazy_dom = nullptr; // the Dom whose nodes may be that way (its style text provider is this)
+	String style_text_for(NodeId p_node) override;
+	void dom_gone(Dom *p_dom) override;
+	void flush_lazy_style_text(); // every such node's text is made (the cache is about to be emptied)
+	void release_lazy_dom();
+	bool inline_entry_current(const Dom &p_dom, NodeId p_node, const InlineEntry &p_entry) const;
 	static bool write_number_in_place(InlineEntry &r_entry, const String &p_attribute, const StringName &p_property, const String &p_value, bool &r_changed);
 	void begin_inline_write(const Dom &p_dom, NodeId p_node, bool &r_only);
 	void end_inline_write(Dom &p_dom, NodeId p_node, bool p_only, const CssDeclaration &p_decl);

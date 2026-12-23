@@ -350,6 +350,24 @@ public:
 	// A face arrived or was registered: what the engine shares between elements (styles computed once for many) may hold lengths worked out
 	// against the font that was there, so it is let go of. The view marks the elements that read those lengths (ComputedStyle::reads_font_metrics).
 	void note_fonts_changed();
+	// A script's number, length, angle, pair or colour written as the value it is (task 690): the number goes into the token of the
+	// declaration the element already has, with no text made of it, no tokens made from that text and no attribute text made until the
+	// attribute is read (Dom::materialize_style_text()). The answer is the one set_inline_property() gives for the same value as text.
+	// r_handled false: the element's declaration is not in the shape that allows it (it has none, another unit, an !important, a
+	// shorthand or another declaration that reaches the same property after it); nothing was touched and the caller writes the text.
+	struct InlineTypedValue {
+		enum Kind : uint8_t {
+			NUMBER, // 0.5, one number
+			LENGTH_PX, // 12px
+			ANGLE_DEG, // 30deg
+			PAIR_PX, // 4px 8px (translate)
+			PAIR_NUMBER, // 2 3 (scale)
+			COLOR, // rgba(r, g, b, a): v[0..2] the channels 0 to 255 rounded, v[3] the alpha
+		};
+		Kind kind = NUMBER;
+		double v[4] = { 0.0, 0.0, 0.0, 0.0 };
+	};
+	bool set_inline_typed(Dom &p_dom, NodeId p_node, const StringName &p_property, const InlineTypedValue &p_value, bool &r_handled);
 	// The style attribute of a control's part that is one number (`flex-grow:0.25`), as that number is written.
 	void set_inline_number(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_number);
 	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;

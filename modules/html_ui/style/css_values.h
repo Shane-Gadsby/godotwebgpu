@@ -297,6 +297,9 @@ struct StyleContext {
 // ---- Numbers, lengths, angles, times ----
 
 String css_format_number(double p_value); // Up to 6 significant digits, no trailing zeros, "-0" -> "0".
+// The number a script's double is once it has been written as CSS text and read back (css_format_number() then the tokenizer), made without the
+// text: the 6 significant digits, whether the text would have had a decimal point. False for NaN and infinity, which have no number.
+bool css_round_number(double p_value, double &r_number, bool &r_integer);
 
 enum LengthFlags : uint32_t {
 	LP_AUTO = 1 << 0,
