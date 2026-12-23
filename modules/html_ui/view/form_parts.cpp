@@ -388,6 +388,7 @@ void FormControls::_sync_host(HtmlView &p_view, NodeId p_host) {
 }
 
 void FormControls::_rescan_controls(const Dom &p_dom) {
+	cost_stats.rescans++;
 	hosts_cache.clear();
 	controls_cache.clear();
 	forms_cache.clear();
@@ -436,7 +437,14 @@ void FormControls::sync_parts(HtmlView &p_view, bool p_full) {
 		}
 	}
 	sync_stats_hosts = 0;
-	if (full) {
+	if (full && !dom.has_seen_form_part()) {
+		// A page that never made a control or a form has none to find: nothing to scan, however the tree changes.
+		hosts_cache.clear();
+		controls_cache.clear();
+		forms_cache.clear();
+		select_hosts.clear();
+		list_hosts.clear();
+	} else if (full) {
 		_rescan_controls(dom);
 		select_hosts.clear();
 		list_hosts.clear();

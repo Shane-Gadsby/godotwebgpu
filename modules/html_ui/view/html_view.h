@@ -1382,6 +1382,7 @@ public:
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
 	Size2 measure_min_size_for_test() {
 		_update_min_size(false);
+	uint32_t get_a11y_dirty_marks_for_test() const { return a11y.get_dirty_marks_for_test(); } // how often something asked for an accessibility rebuild
 		return min_size_cache;
 	} // measured by a second layout whatever the width (test seam)
 	uint32_t get_min_size_derived_count() const { return min_size_derived; } // measurements taken from the main layout instead of a second one (test seam)

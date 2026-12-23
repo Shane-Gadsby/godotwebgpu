@@ -1070,7 +1070,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		ctx.pointer_valid = pointer_inside;
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
-		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
+		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out, style_engine.get_computed_stamp(), paint_forced); // forms
 		ctx.text_fx = text_fx.sync(*this, laid_out, paint_forced || flags != 0); // the typewriter and text effects (view/html_view_text_fx.cpp)
 		if (find.active) {
 			if (laid_out) {

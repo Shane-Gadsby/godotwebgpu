@@ -197,6 +197,7 @@ void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringN
 			a.value = p_value;
 			a.span = SourceSpan();
 			a.value_span = SourceSpan();
+			p_view.get_forms().note_changed(p_node); // prepare() works its text out again
 			p_dom.note_touched(p_node, p_name); // sync_parts() looks at this control with the next change
 			p_dom.mark_dirty(p_node, DIRTY_PAINT);
 			p_view.queue_update();
@@ -437,6 +438,7 @@ void FormControls::_write_text_value(HtmlView &p_view, NodeId p_node, const Stri
 		const NodeId text = first_text_child(dom, p_node, only);
 		if (only && !toggles) {
 			dom.get_mut(text).text = p_value;
+			states.mark(p_node);
 			dom.mark_dirty(p_node, DIRTY_PAINT);
 		} else {
 			dom.set_text_content(p_node, p_value);
@@ -460,7 +462,14 @@ String FormControls::_display_string(const Dom &p_dom, NodeId p_node, const Stri
 	return p_value;
 }
 
+// The caret appeared or went (a blink): nothing of the control's value, validity or accessibility changed, only the paint of it.
+void FormControls::_touch_caret(HtmlView &p_view, NodeId p_node) {
+	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
+	p_view.queue_update();
+}
+
 void FormControls::_touch(HtmlView &p_view, NodeId p_node) {
+	states.mark(p_node);
 	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
 	p_view.queue_update();
 	p_view.a11y.mark_dirty(); // the caret and the selection are in the accessibility tree
@@ -1646,7 +1655,8 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 	}
 	// Events fired below run script, which may add states: walk a copy of the keys.
 	LocalVector<NodeId> active;
-	for (const KeyValue<NodeId, State> &kv : states) {
+	const StateMap &const_states = states; // (a walk that writes nothing stamps no state)
+	for (const KeyValue<NodeId, State> &kv : const_states) {
 		if (kv.value.dragging || kv.value.range_dragging) {
 			active.push_back(kv.key);
 		}
@@ -2136,7 +2146,7 @@ void FormControls::tick(HtmlView &p_view, double p_delta) {
 	if (!is_text_field(p_view.dom, node)) {
 		return;
 	}
-	State *st = states.getptr(node);
+	State *st = states.peek(node); // (the blink and the IME position are not what prepare() works the text out from)
 	if (!st || st->generation != p_view.dom.get(node).generation) {
 		return;
 	}
@@ -2145,13 +2155,13 @@ void FormControls::tick(HtmlView &p_view, double p_delta) {
 		st->blink = 0.0;
 		if (!st->caret_on) {
 			st->caret_on = true;
-			_touch(p_view, node);
+			_touch_caret(p_view, node);
 		}
 	} else if (st->blink >= CARET_BLINK_HALF_PERIOD) {
 		st->blink = Math::fmod(st->blink, (double)CARET_BLINK_HALF_PERIOD);
 		st->caret_on = !st->caret_on;
 		if (st->anchor == st->caret) {
-			_touch(p_view, node);
+			_touch_caret(p_view, node); // a blink repaints the field: no validity, no accessibility tree
 		}
 	}
 	if (!_is_editable(p_view.dom, node)) {
@@ -2320,16 +2330,24 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 // ---------------------------------------------------------------------------------------------------------------------
 // prepare(): shape text, place the caret, the selection and the scroll
 
-void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh) {
-	// Forget the state of elements that are gone.
-	LocalVector<NodeId> dead;
-	for (const KeyValue<NodeId, State> &kv : states) {
-		if (!p_dom.is_alive(kv.key, kv.value.generation)) {
-			dead.push_back(kv.key);
+void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh, uint32_t p_style_stamp, bool p_force) {
+	// Whether anything a control's text is worked out from may have changed since the last time: the layout, the document's content (a
+	// value or placeholder written by a script, an option), a computed style, which control has the focus, or a new tree. When none did,
+	// only a control something stamped (the user typed in it, moved its caret, scrolled it) or whose box moved is worked out again.
+	const bool stable = prepared && !p_force && !p_layout_fresh && prepared_tree == &p_tree && text_boxes_tree == &p_tree && prepared_content_version == p_dom.get_content_version() && prepared_style_stamp == p_style_stamp && prepared_focus == p_focused;
+	prepared = false;
+	// Forget the state of elements that are gone (only a change of the document can make one).
+	if (!stable) {
+		LocalVector<NodeId> dead;
+		const StateMap &const_states = states;
+		for (const KeyValue<NodeId, State> &kv : const_states) {
+			if (!p_dom.is_alive(kv.key, kv.value.generation)) {
+				dead.push_back(kv.key);
+			}
 		}
-	}
-	for (NodeId n : dead) {
-		states.erase(n);
+		for (NodeId n : dead) {
+			states.erase(n);
+		}
 	}
 	if (!TextServerManager::get_singleton() || TextServerManager::get_singleton()->get_primary_interface().is_null()) {
 		return;
@@ -2357,10 +2375,24 @@ void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, Layout
 		if (box.type != BOX_REPLACED || box.node == INVALID_NODE || !p_dom.is_alive(box.node)) {
 			continue;
 		}
+		if (stable) {
+			const State *known = states.peek(box.node);
+			if (known && known->generation == p_dom.get(box.node).generation && !states.is_stale(*known) && known->built_style == box.style && known->built_rect == box.border_rect && box.text_fragments.size() >= known->lines.size() && (known->shaped_ok || !box.style)) {
+				continue; // as it was built: the text, the caret and the selection are what they were
+			}
+		}
 		const Kind kind = kind_of(p_dom, box.node);
 		State &st = _state(p_dom, box.node);
 		_build_text(p_dom, p_styles, p_tree, b, box.node, kind, st, p_focused);
+		st.built_style = box.style;
+		st.built_rect = box.border_rect;
+		states.built(st);
 	}
+	prepared = true;
+	prepared_tree = &p_tree;
+	prepared_content_version = p_dom.get_content_version();
+	prepared_style_stamp = p_style_stamp;
+	prepared_focus = p_focused;
 }
 
 // The grapheme boundaries of a shaped line, as x offsets from its visual left edge (0 first, the width last).
@@ -2460,6 +2492,7 @@ void FormControls::_apply_ellipsis(Box &p_box, State &p_state, const ComputedSty
 }
 
 void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused) {
+	cost_stats.text_builds++;
 	Box &box = p_tree.boxes[p_box];
 	const ComputedStyle *style = box.style;
 	TextServer *ts = TS.ptr();
