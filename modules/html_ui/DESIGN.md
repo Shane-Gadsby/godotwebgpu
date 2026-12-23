@@ -48,7 +48,17 @@ random pages with sharing on and off and compares every computed value).
    sibling combinator (`+`, `~`) reads of the previous siblings: a cascade that walked one is never taken as a donor
    (`css_selector_sibling_combinator_steps()`), so such an element always matches. Not shared at all: elements with an inline
    style, any element when a declaration uses `attr()` in an element rule, when the stylesheets have container queries or `cq`
-   units (a container's size is not in a fingerprint), or when they have more than 256 leaves (layer 1 still applies).
+   units (a container's size is not in a fingerprint). A fingerprint holds the indexes of the leaves the element matches (a sorted
+   list, usually empty), so the number of leaves is not capped (it was 256, past which element sharing went off).
+
+Both tables are bounded by the page, not by a fixed number, and let go of their oldest entries when full (task 689): `shared_styles` at
+the node count plus 64, `element_shares` at twice that plus 128. An entry carries `stamp`, a tick set when it is made and at each hit; a
+full table drops the entries whose donor is gone, then the oldest (an entry no element is on first among equal ages) down to three
+quarters of its bound, and the donors it lets go of are freed at the frame's end as before. The tables used to empty whole at 4,096 and
+8,192 entries, live ones with the dead (every live element then ran the cascade again in a burst), and the stale donors kept in between
+could push the pool past the compaction rule (a full restyle at twice the node count). A full restyle moves the pool of before aside for
+the transition comparisons; `StylePool::release()` on each element's old slot as the walk leaves it (`prev_index`) frees the old styles
+as the new ones fill, so the peak is about one pool, not two (`SharingStats::peak_styles`).
 
 `StyleEngine::set_style_sharing_enabled()` and `get_sharing_stats()` exist for the tests and the benchmarks.
 `HtmlView.get_update_timings()` says where the last update spent its time (stylesheets, style, layout, display list, paint).

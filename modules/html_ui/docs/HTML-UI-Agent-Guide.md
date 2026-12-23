@@ -623,7 +623,9 @@ not the numbers.
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
-   with `set_style()` has a style of its own.
+   with `set_style()` has a style of its own. Sharing has no size cliff: any number of attribute selectors or distinct styles keeps it on (a
+   sheet of 300 `[data-k]` rules shares like one of 3), and a full restyle holds one pool of styles, not two (604 distinct styles: 605 alive at
+   the peak, 1,208 before).
 6. An open popover, tooltip (`title` included) or dialog, or an anchored box, costs nothing extra while the edits elsewhere are inside boxes with
    a definite size (rule 1). An edit that is not, or one inside the popover or its anchor, is a full layout: 7 ms for 1,000 cells, 35 ms for 4,000.
 7. Long lists: fixed-height rows with `content-visibility: auto` and `contain-intrinsic-size`.

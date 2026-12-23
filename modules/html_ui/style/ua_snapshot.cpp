@@ -934,7 +934,7 @@ void ser_index(Ar<W> &ar, Index &u, const IndexContext &c, const Index *p_base) 
 void schema(uint32_t (&r_words)[3]) {
 	r_words[0] = CSS_PROP_COUNT;
 	r_words[1] = PSEUDO_ELEMENT_COUNT;
-	r_words[2] = Impl::FP_MAX_LEAVES;
+	r_words[2] = 256; // (the cap on fingerprint leaves there was: kept so a snapshot made with it still reads)
 }
 
 void put32(LocalVector<uint8_t> &r_out, uint32_t v) {
