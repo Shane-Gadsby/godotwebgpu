@@ -73,6 +73,14 @@ varying flat vec4 v_b4;
 // The half size of the part of a box that is its plain background: more than the largest radius and border width from every edge. A pixel
 // inside it needs no signed distances. Negative for anything that is not a box.
 varying flat vec2 v_ih;
+//@FULL_BEGIN
+// The op's kind, and for a shadow (kind 1) the slots of its row that the box does not use: its first five go in v_b0 to v_b4, read once
+// per vertex too, so a shadow's pixel fetches nothing (it was 33 texels).
+varying flat float v_kind;
+varying flat vec4 v_s5;
+varying flat vec4 v_s6;
+varying flat vec4 v_s7;
+//@FULL_END
 
 float fl(ivec2 b, int i) {
 	uvec4 t = uvec4(texelFetch(ops, b + ivec2(i, 0), 0) * 255.0 + vec4(0.5));
@@ -93,11 +101,29 @@ void vertex() {
 	v_b3 = vec4(0.0);
 	v_b4 = vec4(0.0);
 	v_ih = vec2(-1.0);
+//@FULL_BEGIN
+	v_kind = 0.0;
+	v_s5 = vec4(0.0);
+	v_s6 = vec4(0.0);
+	v_s7 = vec4(0.0);
+//@FULL_END
 	if (UV.x >= 2.0) {
 		ivec2 sz = textureSize(ops, 0);
 		ivec2 b = ivec2(floor((UV - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
 //@FULL_BEGIN
-		if (int(fl(b, 60) + 0.5) == 0)
+		int kind = int(fl(b, 60) + 0.5);
+		v_kind = float(kind);
+		if (kind == 1) {
+			v_b0 = f(b, 0);
+			v_b1 = f(b, 1);
+			v_b2 = f(b, 2);
+			v_b3 = f(b, 3);
+			v_b4 = f(b, 4);
+			v_s5 = f(b, 5);
+			v_s6 = f(b, 6);
+			v_s7 = f(b, 7);
+		}
+		if (kind == 0)
 //@FULL_END
 		{
 			v_b0 = f(b, 0);
@@ -536,7 +562,7 @@ vec4 draw_box(ivec2 b, float aa) {
 			float w = comp(bw, side);
 			float along = (side == 0 || side == 2) ? v_pos.x - tl.x : v_pos.y - tl.y;
 			vec4 bc = f(b, 5 + side);
-			int st = int(comp(f(b, 9), side) + 0.5);
+			int st = int(fl(b, 36 + side) + 0.5);
 			float sc = 1.0;
 //@FULL_BEGIN
 			if (st == 3 || st == 4) {
@@ -598,15 +624,15 @@ vec4 draw_box(ivec2 b, float aa) {
 }
 
 //@FULL_BEGIN
-vec4 draw_shadow(ivec2 b, float aa) {
-	vec4 s0 = f(b, 0);
-	vec4 r1 = f(b, 1);
-	vec4 r2 = f(b, 2);
-	vec4 c = f(b, 3);
-	vec4 prm = f(b, 4);
-	vec4 s1 = f(b, 5);
-	vec4 q1 = f(b, 6);
-	vec4 q2 = f(b, 7);
+vec4 draw_shadow(float aa) {
+	vec4 s0 = v_b0;
+	vec4 r1 = v_b1;
+	vec4 r2 = v_b2;
+	vec4 c = v_b3;
+	vec4 prm = v_b4;
+	vec4 s1 = v_s5;
+	vec4 q1 = v_s6;
+	vec4 q2 = v_s7;
 	float sigma = max(prm.x, aa * 0.5);
 	float d0 = shape_sd_exact(v_pos, s0, r1, r2);
 	float g = 1.0 / (1.0 + exp(clamp(1.702 * d0 / sigma, -30.0, 30.0)));
@@ -624,7 +650,7 @@ vec4 stop_color(ivec2 b, int i) {
 }
 
 float stop_pos(ivec2 b, int i) {
-	return comp(f(b, 7 + i / 4), i - (i / 4) * 4);
+	return fl(b, (7 + i / 4) * 4 + (i - (i / 4) * 4));
 }
 
 vec4 gradient_at(ivec2 b, float t, int n) {
@@ -666,8 +692,8 @@ vec4 draw_gradient(ivec2 b, float aa) {
 	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
 	// A colour under the gradient (a rounded box's background colour) shares its coverage: Blink clips the colour and the bottom layer
 	// together, once, so the colour does not show through the edge pixels a second time.
-	vec4 under = vec4(f(b, 15).yzw, hd.w);
-	vec4 per = f(b, 11); // the distance between repeated tiles when it is not the tile's size (mask-repeat: space); 0 where it is
+	vec4 under = vec4(fl(b, 61), fl(b, 62), fl(b, 63), hd.w);
+	vec2 per = vec2(fl(b, 44), fl(b, 45)); // the distance between repeated tiles when it is not the tile's size (mask-repeat: space); 0 where it is
 	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
 	vec2 lp = v_pos - tile.xy;
 	if (rp.x > 0.5) {
@@ -711,11 +737,11 @@ void fragment() {
 		float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
 		vec4 res;
 //@FULL_BEGIN
-		int kind = int(fl(b, 60) + 0.5);
+		int kind = int(v_kind + 0.5);
 		if (kind == 0) {
 			res = draw_box(b, aa);
 		} else if (kind == 1) {
-			res = draw_shadow(b, aa);
+			res = draw_shadow(aa);
 		} else {
 			res = draw_gradient(b, aa);
 		}
@@ -1558,6 +1584,58 @@ void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_i
 	_draw_quad(_run(), empty ? Rect2(shape.rect.position, Vector2()) : shape.rect.grow(1.0f), row);
 }
 
+// p_outer without p_hole, as up to four rectangles that share the hole's edges exactly (top, bottom, left, right). The hole is cut to
+// p_outer first; with nothing left of it the strip is p_outer itself.
+int CanvasPainter::_frame_strips(const Rect2 &p_outer, const Rect2 &p_hole, Rect2 *r_strips) {
+	const Rect2 hole = p_hole.intersection(p_outer);
+	if (hole.size.x <= 0.0f || hole.size.y <= 0.0f) {
+		r_strips[0] = p_outer;
+		return 1;
+	}
+	int n = 0;
+	const Vector2 o0 = p_outer.position;
+	const Vector2 o1 = p_outer.get_end();
+	const Vector2 i0 = hole.position;
+	const Vector2 i1 = hole.get_end();
+	if (i0.y > o0.y) {
+		r_strips[n++] = Rect2(o0.x, o0.y, o1.x - o0.x, i0.y - o0.y);
+	}
+	if (o1.y > i1.y) {
+		r_strips[n++] = Rect2(o0.x, i1.y, o1.x - o0.x, o1.y - i1.y);
+	}
+	if (i0.x > o0.x) {
+		r_strips[n++] = Rect2(o0.x, i0.y, i0.x - o0.x, i1.y - i0.y);
+	}
+	if (o1.x > i1.x) {
+		r_strips[n++] = Rect2(i1.x, i0.y, o1.x - i1.x, i1.y - i0.y);
+	}
+	return n;
+}
+
+// The part of a box that hides its own outer shadow: a pixel there has the box's coverage 1, so the shadow's alpha is exactly 0 and the
+// quad's fragment code (33 texel fetches, an exp and two shape distances) runs for nothing. It is the box less its corners' curves
+// (where a corner's point lies 0.29 of the radius in from both edges) and four pixels more, which is more than the edge's anti-aliasing
+// reaches for any scale the shadow can be seen at. False when it is too small to be worth four more quads.
+bool CanvasPainter::_shadow_hole(const RoundedRect &p_box, Rect2 &r_hole) const {
+	static const float K = 0.2929f;
+	static const float MARGIN = 4.0f;
+	static const float MIN_AREA = 1600.0f;
+	const Vector2 *rad = p_box.radii; // top left, top right, bottom right, bottom left
+	const float left = MARGIN + K * MAX(rad[0].x, rad[3].x);
+	const float top = MARGIN + K * MAX(rad[0].y, rad[1].y);
+	const float right = MARGIN + K * MAX(rad[1].x, rad[2].x);
+	const float bottom = MARGIN + K * MAX(rad[2].y, rad[3].y);
+	// A radius longer than the side (a lone large corner's arc runs past the middle) leaves nothing to hide: the same rule, in full.
+	const float w = p_box.rect.size.x, h = p_box.rect.size.y;
+	for (int i = 0; i < 4; i++) {
+		if (rad[i].x > w * 0.5f + 0.01f || rad[i].y > h * 0.5f + 0.01f) {
+			return false;
+		}
+	}
+	r_hole = Rect2(p_box.rect.position.x + left, p_box.rect.position.y + top, w - left - right, h - top - bottom);
+	return r_hole.size.x > 0.0f && r_hole.size.y > 0.0f && r_hole.get_area() >= MIN_AREA;
+}
+
 // The ring of a box: p_outer (the box's quad, a pixel bigger than the box) without p_interior, as up to four rectangles that share the edges of
 // the interior exactly. None where the interior is the box itself.
 int CanvasPainter::_ring_strips(const Rect2 &p_outer, const Rect2 &p_interior, Rect2 *r_strips) {
@@ -1766,6 +1844,22 @@ void CanvasPainter::_draw_shadow(const PaintOp &p_op) {
 	put4(f, 4, sigma, sh.inset ? 1.0f : 0.0f, 0, 0);
 	put_shape(f, 5, box);
 	put4(f, 15, 1, 0, 0, 0);
+	Rect2 hole;
+	if (!sh.inset && shadow_rings && _shadow_hole(box, hole)) {
+		// The box hides the middle of its own shadow: only the frame around it is drawn.
+		Rect2 strips[4];
+		const int n = _frame_strips(quad, hole, strips);
+		for (int i = 0; i < n; i++) {
+			if (!rows_only) {
+				stats.shadow_quad_area += strips[i].get_area();
+			}
+			_draw_quad(_run(), strips[i], row);
+		}
+		return;
+	}
+	if (!rows_only) {
+		stats.shadow_quad_area += quad.get_area();
+	}
 	_draw_quad(_run(), quad, row);
 }
 
@@ -3437,6 +3531,7 @@ uint64_t CanvasPainter::_hash_op_commands(const PaintOp &p_op, uint64_t p_full, 
 			// The row exists, and the quad has its size, as the shadow's colour is visible and its shape and offsets say.
 			const Shadow &sh = p_op.shadow;
 			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			h = hbytes(h, p_op.shape.radii, 4 * sizeof(Vector2)); // the frame an outer shadow is drawn as depends on them (_shadow_hole())
 			h = hmix(h, (sh.color.a > 0.0f ? 1 : 0) | (sh.inset ? 2 : 0));
 			h = hfloat(hfloat(hfloat(hfloat(h, sh.offset_x), sh.offset_y), sh.blur), sh.spread);
 			return h;

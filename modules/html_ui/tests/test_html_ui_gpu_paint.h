@@ -211,4 +211,105 @@ TEST_CASE("[HtmlUI][Paint][Order][Atlas] icons from the atlas are one texture: n
 	ImageAtlas::clear();
 }
 
+// ---- Task 716: pixels
+
+static const char *SHADOW_PAGE = "<style>body{margin:0;background:#cde}.c{position:absolute;left:40px;top:30px;width:300px;height:200px;background:#fff;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.4)}"
+								 ".d{position:absolute;left:40px;top:260px;width:300px;height:200px;background:#fff;box-shadow:0 20px 3px rgba(0,0,0,.4)}.s{position:absolute;left:380px;top:30px;width:30px;height:20px;background:#fff;box-shadow:0 1px 4px #000}"
+								 ".i{position:absolute;left:380px;top:80px;width:200px;height:100px;background:#fff;box-shadow:inset 0 0 10px #000}</style><div class='c'></div><div class='d'></div><div class='s'></div><div class='i'></div>";
+
+TEST_CASE("[HtmlUI][Paint][ShadowRing] an outer shadow puts its pixels around its box, not under it") {
+	HtmlView *whole = make_view(SHADOW_PAGE, Switches{ true, false, true }, Size2(640, 480));
+	HtmlView *ring = make_view(SHADOW_PAGE, Switches(), Size2(640, 480));
+	const float whole_area = whole->get_painter().get_stats().shadow_quad_area;
+	const float ring_area = ring->get_painter().get_stats().shadow_quad_area;
+	MESSAGE("shadow quad area: whole ", whole_area, " px2, as frames ", ring_area, " px2");
+	CHECK(whole_area > 0.0f);
+	CHECK(ring_area < whole_area * 0.55f); // the two 300 x 200 boxes' shadows lose their middle; the small and the inset one are as they were
+	check_equiv(ring, "rings", Switches());
+	memdelete(whole);
+	memdelete(ring);
+}
+
+TEST_CASE("[HtmlUI][Paint][ShadowRing] a radius that changes redraws the frame of a shadow") {
+	HtmlView *view = make_view(SHADOW_PAGE, Switches(), Size2(640, 480));
+	check_equiv(view, "initial");
+	const float first = view->get_painter().get_stats().shadow_quad_area;
+	CHECK(first > 0.0f);
+	// A box that is all corner has no middle to hide: the quad is whole.
+	Ref<HtmlElement> box = view->query_selector(".c");
+	REQUIRE(box.is_valid());
+	box->set_style("border-radius", "100px");
+	view->update_now();
+	check_equiv(view, "round");
+	memdelete(view);
+}
+
+// Texel fetches in the text of a shader function: `fl(` reads one texel, `f(` four, and a call of another function of the shader what that does.
+static int fetch_cost(const String &p_code, const String &p_function, int p_depth = 0) {
+	const int def = p_code.find(" " + p_function + "(");
+	if (def < 0 || p_depth > 4) {
+		return 0;
+	}
+	const int open = p_code.find("{", def);
+	int depth = 0;
+	int end = open;
+	for (int i = open; i < p_code.length(); i++) {
+		if (p_code[i] == '{') {
+			depth++;
+		} else if (p_code[i] == '}') {
+			depth--;
+			if (depth == 0) {
+				end = i;
+				break;
+			}
+		}
+	}
+	const String body = p_code.substr(open, end - open);
+	auto is_ident = [](char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+	int cost = 0;
+	const char *callee[] = { "fl(", "f(", "stop_pos(", "stop_color(", "gradient_at(" };
+	for (const char *name : callee) {
+		const String token = name;
+		int at = 0;
+		while ((at = body.find(token, at)) >= 0) {
+			if (at == 0 || !is_ident(body[at - 1])) {
+				if (token == "fl(") {
+					cost += 1;
+				} else if (token == "f(") {
+					cost += 4;
+				} else {
+					cost += fetch_cost(p_code, token.trim_suffix("("), p_depth + 1);
+				}
+			}
+			at += token.length();
+		}
+	}
+	return cost;
+}
+
+static String painter_shader() {
+	Vector<Pair<String, String>> codes;
+	CanvasPainter::get_shader_codes(codes);
+	for (const Pair<String, String> &p : codes) {
+		if (p.first == "html_ui_painter_full") {
+			return p.second;
+		}
+	}
+	return String();
+}
+
+TEST_CASE("[HtmlUI][Paint][ShaderFetch] the painter's shader reads few texels in the pixels of a shadow, a border and a gradient") {
+	const String code = painter_shader();
+	REQUIRE_FALSE(code.is_empty());
+	const int shadow = fetch_cost(code, "draw_shadow");
+	const int border = fetch_cost(code, "draw_box");
+	const int stop = fetch_cost(code, "stop_pos");
+	const int gradient = fetch_cost(code, "draw_gradient");
+	MESSAGE("texel fetches in the text of: draw_shadow ", shadow, ", draw_box ", border, ", stop_pos ", stop, ", draw_gradient ", gradient);
+	CHECK(shadow == 0); // its numbers come in flat varyings, read once for each vertex
+	CHECK(stop == 1); // one float of the stop's four, not all four to take one of them
+	CHECK(border <= 5); // the colour of the side (four floats) and its style (one)
+	CHECK(gradient <= 70);
+}
+
 } // namespace TestHtmlUIGpuPaint
