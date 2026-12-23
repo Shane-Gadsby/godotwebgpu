@@ -59,6 +59,22 @@ public:
 		}
 		return true;
 	}
+	virtual bool lookup_speakers(const String &p_from_path, const String &p_cast, HashSet<String> &r_speakers) override {
+		const String path = DialogueResource::resolve_path(p_from_path, p_cast);
+		if (path.is_empty()) {
+			return false;
+		}
+		Ref<DialogueResource> other = ResourceLoader::load(path, "DialogueResource");
+		if (other.is_null()) {
+			return false;
+		}
+		const Dictionary speakers = other->get_speakers();
+		const Array keys = speakers.keys();
+		for (int i = 0; i < keys.size(); i++) {
+			r_speakers.insert(String(keys[i]));
+		}
+		return true;
+	}
 };
 
 } // namespace
@@ -127,7 +143,7 @@ void DialogueResource::set_source(const String &p_source) {
 
 String DialogueResource::get_source() {
 	if (tree_newer) {
-		source_text = tree.write();
+		source_text = tree.write_numbered();
 		tree_newer = false;
 	}
 	return source_text;

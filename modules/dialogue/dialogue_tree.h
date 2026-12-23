@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/vector2.h"
 #include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -133,6 +134,11 @@ public:
 	virtual ~FileInfoProvider() {}
 	// Finds the file a jump or call names from the file at p_from_path. Returns false when it cannot be found.
 	virtual bool lookup(const String &p_from_path, const String &p_file, String &r_path, HashSet<String> &r_nodes) = 0;
+	// The speakers a cast file declares (p_cast is the path as `use cast` wrote it). Returns false when it cannot be found or read; the
+	// checker then says nothing about undeclared speakers, since any of them might be in that file.
+	virtual bool lookup_speakers(const String &p_from_path, const String &p_cast, HashSet<String> &r_speakers) {
+		return false;
+	}
 };
 
 class Tree {
@@ -163,6 +169,11 @@ public:
 	// Text. parse() replaces the content; the diagnostics are the parse problems.
 	void parse(const String &p_text, Vector<Diagnostic> &r_diagnostics);
 	String write() const;
+	// The same text, and every statement's line and column set to where it was written: what an editor needs after it changed the
+	// tree without text.
+	String write_numbered();
+	// One statement (and what is inside it) as text, from its own indentation level: a graph keeps what did not change by comparing it.
+	String write_statement(const Stmt *p_stmt) const;
 	// The tree the other one has, ignoring where each was read from and the statement numbers.
 	bool equals(const Tree &p_other) const;
 	void copy_from(const Tree &p_other);
@@ -187,9 +198,20 @@ public:
 	// Renames a node and every jump and call in this file that names it. Returns how many targets changed.
 	int rename_target(const String &p_old, const String &p_new);
 
-	// Problems that need no other file: a line without an ID, a jump to a node this file has not got, an expression that does not
-	// parse, a second node of the same name that can never start. p_provider (may be null) answers for jumps into other files.
+	// Problems that need no other file: a line without an ID or with one another line has, a jump to a node this file has not got, an
+	// expression that does not parse, a second node of the same name that can never start, a speaker nobody declared, a node nothing in
+	// this file leads to, a node or a choice that says nothing. p_provider (may be null) answers for jumps into other files.
 	void check(const String &p_path, FileInfoProvider *p_provider, Vector<Diagnostic> &r_diagnostics) const;
+
+	// The nodes and pools at the top level, in file order, with the name each has in a graph and in the `//@layout` footer: the name,
+	// and `name#2`, `name#3` for the later nodes that share it (a `when` guard makes that normal).
+	Vector<Stmt *> get_entries_in_order(Vector<String> *r_keys = nullptr) const;
+	// The nodes a node's body jumps or calls to in this file (names; a name that is no node of this file is left out).
+	void get_local_targets(const Stmt *p_entry, Vector<String> &r_targets) const;
+	// Positions for a graph: a column for each step away from `start` (or from the first node when there is none), the nodes of a
+	// column stacked. p_sizes gives a node's size by key (a default is used for the rest). Without p_all only the nodes with no
+	// `//@layout` entry (and are not in p_placed, positions a graph chose and has not saved) get one, placed below what is already there.
+	Vector<LayoutEntry> compute_layout(const HashMap<String, Vector2> &p_sizes, bool p_all, const HashMap<String, Vector2> *p_placed = nullptr) const;
 };
 
 // Helpers shared with the runner and the editor.
@@ -203,6 +225,10 @@ void split_target(const String &p_target, String &r_file, String &r_node);
 double parse_duration(const String &p_text);
 String format_duration(double p_seconds);
 bool is_identifier(const String &p_text);
+// Words split at white space, a double quote keeping white space inside a word (the cue arguments' form), and the inverse.
+Vector<String> split_words(const String &p_text);
+String join_words(const Vector<String> &p_words);
+String quote_word(const String &p_word);
 // Line text with `{expr}` markers: the expression texts and where each one is in the text.
 struct Interpolation {
 	int start = 0;

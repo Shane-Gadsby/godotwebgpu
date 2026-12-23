@@ -124,6 +124,27 @@ static String _word_out(const String &p_text) {
 	return needs ? _quote(p_text) : p_text;
 }
 
+Vector<String> split_words(const String &p_text) {
+	Vector<String> out;
+	const Vector<Word> words = _split_words(p_text);
+	for (int i = 0; i < words.size(); i++) {
+		out.push_back(words[i].text);
+	}
+	return out;
+}
+
+String quote_word(const String &p_word) {
+	return _word_out(p_word);
+}
+
+String join_words(const Vector<String> &p_words) {
+	String out;
+	for (int i = 0; i < p_words.size(); i++) {
+		out += (i ? " " : "") + _word_out(p_words[i]);
+	}
+	return out;
+}
+
 double parse_duration(const String &p_text) {
 	const String t = p_text.strip_edges().to_lower();
 	if (t.is_empty()) {
@@ -1449,8 +1470,33 @@ void highlight_line(const String &p_line, Vector<HighlightSpan> &r_spans) {
 
 namespace {
 
+struct Pair2 {
+	int line = 0;
+	int column = 0;
+};
+
 struct Writer {
 	StringBuilder out;
+	int line_no = 1; // the line the next character goes on
+	HashMap<const Stmt *, Pair2> *lines = nullptr; // where each statement was written, when asked for
+
+	void emit(const String &p_text) {
+		out.append(p_text);
+		for (int i = 0; i < p_text.length(); i++) {
+			if (p_text[i] == '\n') {
+				line_no++;
+			}
+		}
+	}
+
+	void note_place(const Stmt *p_s, int p_depth) {
+		if (lines) {
+			Pair2 p;
+			p.line = line_no;
+			p.column = p_depth * 4 + 1;
+			(*lines)[p_s] = p;
+		}
+	}
 
 	static String indent(int p_depth) {
 		return String("    ").repeat(p_depth);
@@ -1496,7 +1542,7 @@ struct Writer {
 
 	void blank(const Stmt *p_s, bool p_first) {
 		if (p_s->blank_before && !p_first) {
-			out.append("\n");
+			emit("\n");
 		}
 	}
 
@@ -1508,7 +1554,8 @@ struct Writer {
 
 	void write_if(const Stmt *p_s, int p_depth, bool p_elif) {
 		const String ind = indent(p_depth);
-		out.append(ind + (p_elif ? "} else if " : "if ") + p_s->expr + " {\n");
+		note_place(p_s, p_depth);
+		emit(ind + (p_elif ? "} else if " : "if ") + p_s->expr + " {\n");
 		write_block(p_s->blocks[0], p_depth + 1);
 		if (p_s->blocks.size() > 1) {
 			const Stmt::Block &e = p_s->blocks[1];
@@ -1516,10 +1563,10 @@ struct Writer {
 				write_if(e[0], p_depth, true);
 				return;
 			}
-			out.append(ind + "} else {\n");
+			emit(ind + "} else {\n");
 			write_block(e, p_depth + 1);
 		}
-		out.append(ind + "}\n");
+		emit(ind + "}\n");
 	}
 
 	void write_stmt(const Stmt *p_s, int p_depth, bool p_first) {
@@ -1528,14 +1575,17 @@ struct Writer {
 			blank(p_s, p_first);
 		}
 		for (int i = 0; i < p_s->notes.size(); i++) {
-			out.append(ind + "//:" + p_s->notes[i] + "\n");
+			emit(ind + "//:" + p_s->notes[i] + "\n");
+		}
+		if (p_s->type != ST_IF) {
+			note_place(p_s, p_depth);
 		}
 		switch (p_s->type) {
 			case ST_COMMENT: {
-				out.append(ind + (p_s->is_note ? "//:" : "//") + p_s->text + "\n");
+				emit(ind + (p_s->is_note ? "//:" : "//") + p_s->text + "\n");
 			} break;
 			case ST_USE_CAST: {
-				out.append(ind + "use cast " + _quote(p_s->name) + "\n");
+				emit(ind + "use cast " + _quote(p_s->name) + "\n");
 			} break;
 			case ST_SPEAKER: {
 				String l = ind + "speaker " + p_s->name;
@@ -1545,7 +1595,7 @@ struct Writer {
 				for (int i = 0; i < p_s->props.size(); i++) {
 					l += " " + p_s->props[i].key + ":" + _word_out(p_s->props[i].value);
 				}
-				out.append(l + "\n");
+				emit(l + "\n");
 			} break;
 			case ST_NODE:
 			case ST_POOL: {
@@ -1557,11 +1607,11 @@ struct Writer {
 				if (!mods.is_empty()) {
 					l += "  " + mods;
 				}
-				out.append(l + " {\n");
+				emit(l + " {\n");
 				if (!p_s->blocks.is_empty()) {
 					write_block(p_s->blocks[0], p_depth + 1);
 				}
-				out.append(ind + "}\n");
+				emit(ind + "}\n");
 			} break;
 			case ST_LINE: {
 				String head = p_s->speaker;
@@ -1569,11 +1619,11 @@ struct Writer {
 					head += " (" + p_s->mood + ")";
 				}
 				const String t = tail(p_s, true, p_s->text);
-				out.append(ind + head + ":" + (t.is_empty() ? String() : " " + t) + "\n");
+				emit(ind + head + ":" + (t.is_empty() ? String() : " " + t) + "\n");
 			} break;
 			case ST_CHOICES: {
 				if (p_s->blank_before && !p_first) {
-					out.append("\n");
+					emit("\n");
 				}
 				if (!p_s->blocks.is_empty()) {
 					write_block(p_s->blocks[0], p_depth);
@@ -1581,35 +1631,35 @@ struct Writer {
 			} break;
 			case ST_CHOICE: {
 				const String t = tail(p_s, true, p_s->text);
-				out.append(ind + "-" + (t.is_empty() ? String() : " " + t) + (p_s->braced ? " {" : "") + "\n");
+				emit(ind + "-" + (t.is_empty() ? String() : " " + t) + (p_s->braced ? " {" : "") + "\n");
 				if (p_s->braced) {
 					if (!p_s->blocks.is_empty()) {
 						write_block(p_s->blocks[0], p_depth + 1);
 					}
-					out.append(ind + "}\n");
+					emit(ind + "}\n");
 				}
 			} break;
 			case ST_IF: {
 				write_if(p_s, p_depth, false);
 			} break;
 			case ST_SET: {
-				out.append(ind + "set " + p_s->name + " " + (p_s->op.is_empty() ? String("=") : p_s->op) + " " + p_s->expr + "\n");
+				emit(ind + "set " + p_s->name + " " + (p_s->op.is_empty() ? String("=") : p_s->op) + " " + p_s->expr + "\n");
 			} break;
 			case ST_DO: {
-				out.append(ind + "do " + p_s->expr + "\n");
+				emit(ind + "do " + p_s->expr + "\n");
 			} break;
 			case ST_CUE: {
 				String l = ind + "cue " + _word_out(p_s->name);
 				for (int i = 0; i < p_s->args.size(); i++) {
 					l += " " + _word_out(p_s->args[i]);
 				}
-				out.append(l + "\n");
+				emit(l + "\n");
 			} break;
 			case ST_JUMP: {
-				out.append(ind + "-> " + p_s->target + "\n");
+				emit(ind + "-> " + p_s->target + "\n");
 			} break;
 			case ST_CALL: {
-				out.append(ind + "call " + p_s->target + "\n");
+				emit(ind + "call " + p_s->target + "\n");
 			} break;
 			default:
 				break;
@@ -1633,6 +1683,36 @@ String Tree::write() const {
 			w.out.append("//@next-id " + itos(next_line_id) + "\n");
 		}
 	}
+	return w.out.as_string();
+}
+
+String Tree::write_numbered() {
+	Writer w;
+	HashMap<const Stmt *, Pair2> lines;
+	w.lines = &lines;
+	w.write_block(root, 0);
+	if (!layout.is_empty() || next_line_id > 0) {
+		if (!root.is_empty()) {
+			w.emit("\n");
+		}
+		for (int i = 0; i < layout.size(); i++) {
+			w.emit("//@layout " + _word_out(layout[i].name) + " " + _layout_number(layout[i].x) + " " + _layout_number(layout[i].y) + "\n");
+		}
+		if (next_line_id > 0) {
+			w.emit("//@next-id " + itos(next_line_id) + "\n");
+		}
+	}
+	for (KeyValue<const Stmt *, Pair2> &kv : lines) {
+		Stmt *s = const_cast<Stmt *>(kv.key);
+		s->line = kv.value.line;
+		s->column = kv.value.column;
+	}
+	return w.out.as_string();
+}
+
+String Tree::write_statement(const Stmt *p_stmt) const {
+	Writer w;
+	w.write_stmt(p_stmt, 0, true);
 	return w.out.as_string();
 }
 
@@ -2005,6 +2085,9 @@ struct Checker {
 	Vector<Diagnostic> &out;
 	HashSet<String> node_names;
 	HashSet<String> pool_names;
+	HashSet<String> declared_speakers;
+	HashMap<String, int> id_lines; // line ID -> the line it was first seen at
+	bool speakers_known = true; // every cast file was read: a speaker that is not declared really is missing
 
 	Checker(const Tree &p_tree, const String &p_path, FileInfoProvider *p_provider, Vector<Diagnostic> &p_out) :
 			tree(p_tree), path(p_path), provider(p_provider), out(p_out) {}
@@ -2065,6 +2148,78 @@ struct Checker {
 		}
 	}
 
+	void check_duplicate_id(const Stmt *p_s) {
+		const String id = p_s->get_tag("id");
+		HashMap<String, int>::Iterator it = id_lines.find(id);
+		if (it) {
+			add(p_s, Diagnostic::SEV_ERROR, "line.id_duplicate", "The ID `" + id + "` is also used" + (it->value > 0 ? " at line " + itos(it->value) : String()) + ". Translations and voice-over are keyed by it, so each line needs its own: remove this `#id:` and run Add line IDs.");
+		} else {
+			id_lines[id] = p_s->line;
+		}
+	}
+
+	void check_flow() {
+		// Nodes nothing in this file leads to.
+		Vector<String> keys;
+		const Vector<Stmt *> entries = tree.get_entries_in_order(&keys);
+		if (entries.size() < 2) {
+			return;
+		}
+		HashMap<String, int> by_name; // name -> the first entry of it
+		for (int i = 0; i < entries.size(); i++) {
+			if (!by_name.has(entries[i]->name)) {
+				by_name[entries[i]->name] = i;
+			}
+		}
+		HashSet<String> reached;
+		Vector<String> queue;
+		const String root = by_name.has("start") ? String("start") : entries[0]->name;
+		queue.push_back(root);
+		reached.insert(root);
+		for (int q = 0; q < queue.size(); q++) {
+			// Every node of this name is entered by it (a `when` picks one at run time).
+			for (int i = 0; i < entries.size(); i++) {
+				if (entries[i]->name != queue[q]) {
+					continue;
+				}
+				Vector<String> targets;
+				tree.get_local_targets(entries[i], targets);
+				for (const String &t : targets) {
+					if (!reached.has(t)) {
+						reached.insert(t);
+						queue.push_back(t);
+					}
+				}
+			}
+		}
+		for (int i = 0; i < entries.size(); i++) {
+			if (!reached.has(entries[i]->name)) {
+				add(entries[i], Diagnostic::SEV_INFO, "node.unreachable", "Nothing in this file jumps or calls to `" + entries[i]->name + "`, and it is not where the conversation starts (`" + root + "`). That is fine if the game starts it by name.");
+			}
+		}
+	}
+
+	static bool only_comments(const Stmt::Block &p_block) {
+		for (uint32_t i = 0; i < p_block.size(); i++) {
+			if (p_block[i]->type != ST_COMMENT) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// A choice with nothing in it ends the conversation when it is picked. That is allowed (a "Leave." choice), so it is information.
+	void check_empty_choices() {
+		const Vector<Stmt *> choices = tree.find_all(ST_CHOICE);
+		for (int i = 0; i < choices.size(); i++) {
+			const Stmt *c = choices[i];
+			if (c->fallback || !c->braced || c->blocks.is_empty() || !only_comments(c->blocks[0])) {
+				continue;
+			}
+			add(c, Diagnostic::SEV_INFO, "choice.dead_end", "Picking this choice leads nowhere: it has no line, no jump and no set, so the conversation ends. Add a reply or `-> END` if that is on purpose.");
+		}
+	}
+
 	void walk(const Stmt::Block &p_block) {
 		for (uint32_t i = 0; i < p_block.size(); i++) {
 			const Stmt *s = p_block[i];
@@ -2072,6 +2227,11 @@ struct Checker {
 				case ST_LINE: {
 					if (s->get_tag("id").is_empty()) {
 						add(s, Diagnostic::SEV_WARNING, "line.no_id", "This line has no `#id:` yet. Line IDs are what translations and voice-over are keyed by.");
+					} else {
+						check_duplicate_id(s);
+					}
+					if (!s->speaker.is_empty() && speakers_known && !declared_speakers.has(s->speaker)) {
+						add(s, Diagnostic::SEV_WARNING, "speaker.undeclared", "The speaker `" + s->speaker + "` is not declared. Add `speaker " + s->speaker + " \"Name\"` or a cast file that has it.");
 					}
 					check_expression(s, s->cond, "condition");
 					check_text(s);
@@ -2079,6 +2239,8 @@ struct Checker {
 				case ST_CHOICE: {
 					if (s->get_tag("id").is_empty() && !s->text.is_empty()) {
 						add(s, Diagnostic::SEV_WARNING, "line.no_id", "This choice has no `#id:` yet. Line IDs are what translations and voice-over are keyed by.");
+					} else if (!s->get_tag("id").is_empty()) {
+						check_duplicate_id(s);
 					}
 					check_expression(s, s->cond, "condition");
 					check_text(s);
@@ -2102,6 +2264,9 @@ struct Checker {
 				case ST_NODE:
 				case ST_POOL: {
 					check_expression(s, s->expr, "`when` condition");
+					if (!s->blocks.is_empty() && only_comments(s->blocks[0])) {
+						add(s, Diagnostic::SEV_WARNING, "node.empty", "`" + s->name + "` has nothing in it, so starting it ends the conversation at once. Add a line or a jump.");
+					}
 				} break;
 				default:
 					break;
@@ -2134,7 +2299,22 @@ struct Checker {
 				}
 			}
 		}
+		// Speakers: declared here, or in a cast file that could be read.
+		for (const Stmt *sp : tree.find_all(ST_SPEAKER)) {
+			declared_speakers.insert(sp->name);
+		}
+		for (uint32_t i = 0; i < tree.root.size(); i++) {
+			const Stmt *s = tree.root[i];
+			if (s->type != ST_USE_CAST) {
+				continue;
+			}
+			if (!provider || !provider->lookup_speakers(path, s->name, declared_speakers)) {
+				speakers_known = false;
+			}
+		}
 		walk(tree.root);
+		check_flow();
+		check_empty_choices();
 	}
 };
 
@@ -2143,6 +2323,169 @@ struct Checker {
 void Tree::check(const String &p_path, FileInfoProvider *p_provider, Vector<Diagnostic> &r_diagnostics) const {
 	Checker c(*this, p_path, p_provider, r_diagnostics);
 	c.run();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// The nodes of a graph: their keys, what they lead to, and where to put them
+
+Vector<Stmt *> Tree::get_entries_in_order(Vector<String> *r_keys) const {
+	Vector<Stmt *> out;
+	HashMap<String, int> seen;
+	for (uint32_t i = 0; i < root.size(); i++) {
+		Stmt *s = root[i];
+		if (s->type != ST_NODE && s->type != ST_POOL) {
+			continue;
+		}
+		out.push_back(s);
+		if (r_keys) {
+			const int n = ++seen[s->name];
+			r_keys->push_back(n == 1 ? s->name : s->name + "#" + itos(n));
+		}
+	}
+	return out;
+}
+
+static void _collect_targets(const Stmt::Block &p_block, const HashSet<String> &p_names, Vector<String> &r_out) {
+	for (uint32_t i = 0; i < p_block.size(); i++) {
+		const Stmt *s = p_block[i];
+		if (s->type == ST_JUMP || s->type == ST_CALL) {
+			String file, node;
+			split_target(s->target, file, node);
+			if (file.is_empty() && p_names.has(node) && !r_out.has(node)) {
+				r_out.push_back(node);
+			}
+		}
+		for (uint32_t b = 0; b < s->blocks.size(); b++) {
+			_collect_targets(s->blocks[b], p_names, r_out);
+		}
+	}
+}
+
+void Tree::get_local_targets(const Stmt *p_entry, Vector<String> &r_targets) const {
+	HashSet<String> names;
+	for (uint32_t i = 0; i < root.size(); i++) {
+		if (root[i]->type == ST_NODE || root[i]->type == ST_POOL) {
+			names.insert(root[i]->name);
+		}
+	}
+	if (p_entry && !p_entry->blocks.is_empty()) {
+		_collect_targets(p_entry->blocks[0], names, r_targets);
+	}
+}
+
+Vector<Tree::LayoutEntry> Tree::compute_layout(const HashMap<String, Vector2> &p_sizes, bool p_all, const HashMap<String, Vector2> *p_placed) const {
+	Vector<String> keys;
+	const Vector<Stmt *> entries = get_entries_in_order(&keys);
+	const int n = entries.size();
+	HashMap<String, int> first_of; // name -> index of the first entry of it
+	for (int i = 0; i < n; i++) {
+		if (!first_of.has(entries[i]->name)) {
+			first_of[entries[i]->name] = i;
+		}
+	}
+	// Layers: steps away from `start` (or the first node); a node nothing reaches starts a layer 0 of its own, after the others.
+	Vector<int> layer;
+	layer.resize(n);
+	for (int i = 0; i < n; i++) {
+		layer.write[i] = -1;
+	}
+	Vector<int> roots;
+	if (first_of.has("start")) {
+		roots.push_back(first_of["start"]);
+	}
+	for (int i = 0; i < n; i++) {
+		if (!roots.has(i)) {
+			roots.push_back(i); // tried in file order; one already reached is skipped below
+		}
+	}
+	Vector<Vector<int>> columns;
+	for (int r = 0; r < roots.size(); r++) {
+		if (layer[roots[r]] >= 0) {
+			continue;
+		}
+		Vector<int> queue;
+		layer.write[roots[r]] = 0;
+		queue.push_back(roots[r]);
+		for (int q = 0; q < queue.size(); q++) {
+			Vector<String> targets;
+			get_local_targets(entries[queue[q]], targets);
+			for (const String &t : targets) {
+				HashMap<String, int>::ConstIterator it = first_of.find(t);
+				if (it && layer[it->value] < 0) {
+					layer.write[it->value] = layer[queue[q]] + 1;
+					queue.push_back(it->value);
+				}
+			}
+		}
+	}
+	int max_layer = 0;
+	for (int i = 0; i < n; i++) {
+		max_layer = MAX(max_layer, layer[i]);
+	}
+	columns.resize(max_layer + 1);
+	for (int i = 0; i < n; i++) {
+		columns.write[layer[i]].push_back(i);
+	}
+	const Vector2 default_size(320, 180);
+	const double gap_x = 90.0;
+	const double gap_y = 40.0;
+	Vector<LayoutEntry> out;
+	double x = 0.0;
+	for (int c = 0; c < columns.size(); c++) {
+		double y = 0.0;
+		double width = 0.0;
+		for (int k = 0; k < columns[c].size(); k++) {
+			const int i = columns[c][k];
+			HashMap<String, Vector2>::ConstIterator sz = p_sizes.find(keys[i]);
+			const Vector2 size = sz ? sz->value : default_size;
+			width = MAX(width, (double)size.x);
+			double have_x = 0.0, have_y = 0.0;
+			bool found = false;
+			get_layout(keys[i], have_x, have_y, found);
+			if (!found && p_placed && p_placed->has(keys[i])) {
+				found = true;
+			}
+			if (found && !p_all) {
+				continue;
+			}
+			LayoutEntry e;
+			e.name = keys[i];
+			e.x = x;
+			e.y = y;
+			out.push_back(e);
+			y += size.y + gap_y;
+		}
+		x += width + gap_x;
+	}
+	if (!p_all && !out.is_empty()) {
+		// Nodes added next to a graph that already has positions go below it, not on top of it.
+		double lowest = 0.0;
+		bool any = false;
+		for (int i = 0; i < n; i++) {
+			double hx = 0.0, hy = 0.0;
+			bool found = false;
+			get_layout(keys[i], hx, hy, found);
+			if (!found && p_placed) {
+				HashMap<String, Vector2>::ConstIterator pl = p_placed->find(keys[i]);
+				if (pl) {
+					hx = pl->value.x;
+					hy = pl->value.y;
+					found = true;
+				}
+			}
+			if (found) {
+				HashMap<String, Vector2>::ConstIterator sz = p_sizes.find(keys[i]);
+				lowest = MAX(lowest, hy + (sz ? sz->value.y : default_size.y));
+				any = true;
+			}
+		}
+		if (any) {
+			for (int i = 0; i < out.size(); i++) {
+				out.write[i].y += lowest + gap_y;
+			}
+		}
+	}
+	return out;
 }
 
 } // namespace DialogueTalk
