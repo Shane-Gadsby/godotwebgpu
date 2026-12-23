@@ -1207,6 +1207,7 @@ void CanvasPainter::_clear_tree() {
 		row_used[i] = 0;
 	}
 	row_hint = 0;
+	fit_hint.clear();
 	rows_used_count = 0;
 	chunk_map_valid = false;
 	chunk_buckets.clear();
@@ -1301,6 +1302,7 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 		row_used[i] = 0;
 	}
 	row_hint = 0;
+	fit_hint.clear();
 	rows_used_count = 0;
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	ops_texture = rs->texture_2d_create(img);
@@ -1316,14 +1318,27 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	}
 }
 
-// First fit over the rows of the texture; -1 when no run of p_count free rows is left.
+// First fit over the rows of the texture; -1 when no run of p_count free rows is left. The scan starts where a run of this size (or any
+// larger one) can first be: `fit_hint` says, for each size class, that no free run of that many rows or more starts before it. An
+// allocation that finds its run raises the hints of its class and the larger ones to where it found it, a request that finds none raises
+// them to the end, a free lowers them to the start of the free run it makes (task 720, PNT-23): in a texture with holes a run of 130 rows
+// no longer walks past every hole a run of 3 filled.
 int CanvasPainter::_alloc_range(int p_count) {
 	if (p_count <= 0) {
 		return 0;
 	}
 	const int total = (int)row_used.size();
+	const int cls = MIN(p_count, FIT_CLASSES) - 1;
+	if (fit_hint.size() != (uint32_t)FIT_CLASSES) {
+		fit_hint.resize(FIT_CLASSES);
+		for (int c = 0; c < FIT_CLASSES; c++) {
+			fit_hint[c] = 0;
+		}
+	}
 	int run = 0;
-	for (int i = row_hint; i < total; i++) {
+	int scanned = 0;
+	for (int i = fit_hints ? MAX(row_hint, fit_hint[cls]) : row_hint; i < total; i++) {
+		scanned++;
 		if (row_used[i]) {
 			run = 0;
 			continue;
@@ -1338,9 +1353,17 @@ int CanvasPainter::_alloc_range(int p_count) {
 			while (row_hint < total && row_used[row_hint]) {
 				row_hint++;
 			}
+			for (int c = cls; c < FIT_CLASSES; c++) {
+				fit_hint[c] = MAX(fit_hint[c], start);
+			}
+			stats.row_scans += scanned;
 			return start;
 		}
 	}
+	for (int c = cls; c < FIT_CLASSES; c++) {
+		fit_hint[c] = total;
+	}
+	stats.row_scans += scanned;
 	return -1;
 }
 
@@ -1355,6 +1378,14 @@ void CanvasPainter::_free_range(int p_start, int p_count) {
 	}
 	if (p_count > 0) {
 		row_hint = MIN(row_hint, p_start);
+		int run_start = MIN(p_start, (int)row_used.size());
+		while (run_start > 0 && !row_used[run_start - 1]) {
+			run_start--; // the rows freed may join the free rows before them into a longer run
+		}
+		for (uint32_t c = 0; c < fit_hint.size(); c++) {
+			fit_hint[c] = MIN(fit_hint[c], run_start);
+		}
+		row_hint = MIN(row_hint, run_start);
 	}
 }
 
@@ -2750,6 +2781,9 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 						const Glyph *vg = TS->shaped_text_get_glyphs(one);
 						origin = TS->shaped_text_get_glyph_count(one) > 0 && vg ? Vector2(vg[0].x_off, vg[0].y_off) : Vector2(-g.advance / 2.0f, g.font_size * 0.88f);
 						TS->free_rid(one);
+						if (upright_origins.size() >= UPRIGHT_ORIGINS_MAX) {
+							upright_origins.clear(); // (a page that sets many fonts and sizes in turn: what it holds is not worth keeping)
+						}
 						upright_origins[key] = origin;
 					}
 					// A glyph from another face than the line's own (a fallback for the CJK in Latin text) stands on the central baseline of its
@@ -3566,7 +3600,7 @@ void CanvasPainter::_track_ops() {
 	if (!hot_cuts_enabled || !root) {
 		return; // the first replay of a page records everything anyway: what it would remember of every op is not worth its time
 	}
-	if ((int)op_track.size() > n * 4 + 4096) {
+	if ((int)op_track.size() > n * 2 + 1024) { // (an entry for each op it saw change, so about one per op: twice that is churn)
 		op_track.clear(); // the page moved on: what it remembers is not worth keeping
 	}
 	uint64_t prev_base = 0;

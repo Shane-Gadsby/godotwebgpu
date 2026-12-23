@@ -251,4 +251,48 @@ TEST_CASE("[HtmlUI][SmallBatch] StyleBoxCss builds the meshes of a size once and
 	rs->free_rid(item);
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] the allocator of the data texture's rows skips what no run of its size can use (PNT-23)") {
+	auto run = [](bool p_hints, int &r_scanned) {
+		CanvasPainter painter;
+		painter.test_set_fit_hints(p_hints);
+		painter.test_reserve_rows(4096);
+		LocalVector<Vector2i> held;
+		for (int i = 0; i < 400; i++) { // small runs, then every other one let go: holes of 1 to 4 rows
+			const int n = 1 + (i % 4);
+			const int at = painter.test_alloc_rows(n);
+			REQUIRE(at >= 0);
+			held.push_back(Vector2i(at, n));
+		}
+		for (uint32_t i = 0; i < held.size(); i += 2) {
+			painter.test_free_rows(held[i].x, held[i].y);
+		}
+		const int before = painter.get_stats().row_scans;
+		LocalVector<bool> used;
+		used.resize(4096);
+		for (uint32_t i = 0; i < used.size(); i++) {
+			used[i] = false;
+		}
+		for (uint32_t i = 1; i < held.size(); i += 2) {
+			for (int r = 0; r < held[i].y; r++) {
+				used[held[i].x + r] = true;
+			}
+		}
+		for (int i = 0; i < 60; i++) { // runs of 6 to 9 rows do not fit a hole: each of them used to walk past every one
+			const int n = 6 + (i % 4);
+			const int at = painter.test_alloc_rows(n);
+			REQUIRE(at >= 0);
+			for (int r = 0; r < n; r++) {
+				REQUIRE_MESSAGE(!used[at + r], "a placed run overlaps one that is held");
+				used[at + r] = true;
+			}
+		}
+		r_scanned = painter.get_stats().row_scans - before;
+	};
+	int with = 0, without = 0;
+	run(true, with);
+	run(false, without);
+	MESSAGE(vformat("rows scanned for 60 runs of 6 to 9 rows in a texture with 200 holes: %d with the hints, %d without", with, without));
+	CHECK(with * 4 < without);
+}
+
 } // namespace TestHtmlUISmallBatch

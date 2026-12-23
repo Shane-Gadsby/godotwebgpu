@@ -86,6 +86,7 @@ public:
 		int run_batches_paint_order = 0; // the same runs counted as if their commands were in paint order (what run_batches is with _plan_run() off)
 		float shadow_quad_area = 0.0f; // px^2 the box-shadows recorded by the last replay put on the canvas (each pixel runs the shadow's fragment code)
 		int rows = 0; // rows of the data texture in use
+		int row_scans = 0; // rows of the data texture the last replay looked at while it placed runs (first fit, _alloc_range())
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
 		bool full = false; // the last replay recorded everything
@@ -292,6 +293,10 @@ private:
 	Vector<uint8_t> ops_bytes; // RGBA8 image data of the whole data texture.
 	LocalVector<uint8_t> row_used; // one flag per row of the texture
 	int row_hint = 0; // no free row below this one
+	static constexpr int FIT_CLASSES = 16; // _alloc_range(): the size classes of the start hints (1 row, 2, ... 15, 16 or more)
+	bool fit_hints = true; // tests: _alloc_range() without its start hints
+	LocalVector<int> fit_hint; // by size class: no free run of that many rows (or more) starts before this row
+	static constexpr uint32_t UPRIGHT_ORIGINS_MAX = 8192;
 	int rows_used_count = 0; // maintained incrementally by _alloc_range/_free_range
 	int next_row = 0; // rows handed out to the node being recorded (page-major: page = row / tex_rows)
 	int row_limit = 0;
@@ -549,6 +554,11 @@ public:
 		order_by_texture = p_enabled;
 		chunk_map_valid = false;
 	}
+	// Tests: the allocator of the data texture's rows on its own (the rows scanned are in get_stats().row_scans).
+	void test_reserve_rows(int p_rows) { _ensure_capacity(p_rows); }
+	int test_alloc_rows(int p_count) { return _alloc_range(p_count); }
+	void test_free_rows(int p_start, int p_count) { _free_range(p_start, p_count); }
+	void test_set_fit_hints(bool p_enabled) { fit_hints = p_enabled; }
 	void set_shadow_rings(bool p_enabled) {
 		shadow_rings = p_enabled;
 		chunk_map_valid = false;
