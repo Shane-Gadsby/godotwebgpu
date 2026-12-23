@@ -32,6 +32,7 @@
 #include "../html_ui_debugger.h"
 #include "../html_ui_editor_plugin.h"
 #include "cdp_console.h"
+#include "cdp_debugger.h"
 #include "game_devtools.h"
 #include "html_ui_cdp.h"
 
@@ -60,6 +61,10 @@ HtmlUICdp::HtmlUICdp(HtmlUIEditor *p_editor) {
 
 HtmlUICdp::~HtmlUICdp() {
 	server.stop(); // While the page can still hear of the sessions that end.
+	if (game_sources) {
+		memdelete(game_sources);
+		game_sources = nullptr;
+	}
 	if (cdp_singleton == this) {
 		cdp_singleton = nullptr;
 	}
@@ -111,10 +116,57 @@ void HtmlUICdp::relay_receive(uint32_t p_connection, const String &p_text) {
 	if (!c) {
 		return;
 	}
+	String text = p_text;
+	// The Debugger domain of a game's scripts is the editor's (cdp_debugger.h); the rest goes to the game.
+	if (p_text.contains("Debugger.") || p_text.contains("waitForDebugger") || p_text.contains("runIfWaitingForDebugger") || p_text.contains("godot-scope:")) {
+		Variant parsed = JSON::parse_string(p_text);
+		if (parsed.get_type() == Variant::DICTIONARY) {
+			if (!game_sources) {
+				game_sources = memnew(CdpGameDebugger(&server, this));
+			}
+			String forward;
+			if (game_sources->handle(p_connection, c->session, parsed, forward)) {
+				if (forward.is_empty()) {
+					return;
+				}
+				text = forward;
+			}
+		}
+	}
+	Array args;
+	args.push_back((int64_t)p_connection);
+	args.push_back(text);
+	_game_send(c->session, "cdp_in", args);
+}
+
+void HtmlUICdp::game_relay(uint32_t p_connection, const String &p_text) {
+	const GameConnection *c = game_connections.getptr(p_connection);
+	if (!c) {
+		return;
+	}
 	Array args;
 	args.push_back((int64_t)p_connection);
 	args.push_back(p_text);
 	_game_send(c->session, "cdp_in", args);
+}
+
+void HtmlUICdp::game_table(const Array &p_table, int p_session) {
+	HashSet<int> sessions;
+	if (p_session >= 0) {
+		sessions.insert(p_session);
+	} else {
+		for (const GameView &v : game_views) {
+			sessions.insert(v.session);
+		}
+		for (const KeyValue<uint32_t, GameConnection> &kv : game_connections) {
+			sessions.insert(kv.value.session);
+		}
+	}
+	Array args;
+	args.push_back(p_table);
+	for (int session : sessions) {
+		_game_send(session, "cdp_breakpoints", args);
+	}
 }
 
 void HtmlUICdp::relay_closed(uint32_t p_connection) {
@@ -124,6 +176,9 @@ void HtmlUICdp::relay_closed(uint32_t p_connection) {
 	}
 	const int session = c->session;
 	game_connections.erase(p_connection);
+	if (game_sources) {
+		game_sources->client_closed(p_connection);
+	}
 	Array args;
 	args.push_back((int64_t)p_connection);
 	_game_send(session, "cdp_close", args);
@@ -146,9 +201,15 @@ void HtmlUICdp::game_views_changed(int p_session, const Array &p_views) {
 		}
 	}
 	// A client whose view is gone stays: the view may come back at the same path (the scene is loaded again), and the game tells it.
+	if (game_sources && !p_views.is_empty()) {
+		game_sources->send_table(p_session); // A game that started after the breakpoints were set knows their conditions now.
+	}
 }
 
 void HtmlUICdp::game_stopped(int p_session) {
+	if (game_sources) {
+		game_sources->game_stopped(p_session);
+	}
 	game_views_changed(p_session, Array());
 	LocalVector<uint32_t> gone;
 	for (const KeyValue<uint32_t, GameConnection> &kv : game_connections) {
@@ -158,6 +219,9 @@ void HtmlUICdp::game_stopped(int p_session) {
 	}
 	for (uint32_t connection : gone) {
 		game_connections.erase(connection);
+		if (game_sources) {
+			game_sources->client_closed(connection); // The breakpoints it set go from Godot's debugger with it.
+		}
 		server.relay_close(connection);
 	}
 }
@@ -186,6 +250,9 @@ bool HtmlUICdp::game_message(int p_session, const String &p_message, const Array
 			} else {
 				const String text = c->partial + String(piece[1]);
 				c->partial = String();
+				if (game_sources && game_sources->take_game_reply(connection, text)) {
+					continue; // The answer to a question of the debugger's own.
+				}
 				server.relay_text(connection, text);
 			}
 		}

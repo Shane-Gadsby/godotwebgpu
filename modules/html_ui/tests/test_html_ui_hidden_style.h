@@ -83,8 +83,8 @@ static String display_list_signature(const HtmlView &p_view) {
 				op.shape.rect.position.x, op.shape.rect.position.y, op.shape.rect.size.x, op.shape.rect.size.y,
 				op.color.to_html(true),
 				op.border_widths[0], op.border_widths[1], op.border_widths[2], op.border_widths[3],
-				op.opacity, op.mask_index >= 0 ? 1 : 0, op.filter_index >= 0 ? 1 : 0,
-				op.viewport_index >= 0 ? 1 : 0, op.polygon_index >= 0 ? 1 : 0, text);
+				op.x().opacity, op.x().mask_index >= 0 ? 1 : 0, op.x().filter_index >= 0 ? 1 : 0,
+				op.x().viewport_index >= 0 ? 1 : 0, op.x().polygon_index >= 0 ? 1 : 0, text);
 	}
 	return out;
 }

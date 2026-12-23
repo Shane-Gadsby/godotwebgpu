@@ -41,12 +41,9 @@ func find_tabs() -> TabContainer:
 			return c
 	return null
 
+# The element tree is in a dock below Scene (task 730), not inside the UI screen.
 func find_dom_tree() -> Tree:
-	for c in ui().find_children("*", "Tree", true, false):
-		var p := c.get_parent()
-		if p and p.get_child_count() > 1 and p.get_child(0) is Label and (p.get_child(0) as Label).text == "DOM":
-			return c
-	return null
+	return ui().get_dom_tree()
 
 func code_edit() -> CodeEdit:
 	for c in ui().find_children("*", "CodeEdit", true, false):
@@ -208,6 +205,8 @@ func run_menu_checks(u: Control) -> void:
 		check("an element is picked in the tree for the menu", false)
 		return
 	# The element tree's menu: right click on a row.
+	tree.scroll_to_item(item)
+	await frames(3)
 	var rect: Rect2 = tree.get_item_area_rect(item, 0)
 	var at: Vector2 = tree.get_global_position() + rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.5)
 	await click(at, MOUSE_BUTTON_RIGHT)
@@ -258,13 +257,531 @@ func run_menu_checks(u: Control) -> void:
 		menu.hide()
 		await frames(3)
 
+# Where the element tree is: a dock below Scene, with FileSystem (task 730), reached by every way the user has to select, kept across leaving the screen.
+func run_dock_checks(u: Control) -> void:
+	var dock: Control = u.get_elements_dock()
+	var tree: Tree = u.get_dom_tree()
+	check("the element tree has a dock of its own", dock != null and tree != null)
+	if dock == null or tree == null:
+		return
+	check("the tree is in the dock and not on the UI screen", dock.is_ancestor_of(tree) and not u.is_ancestor_of(tree))
+	# Below Scene: the same tab container as the FileSystem dock, and its tab is the one showing when the UI screen is open.
+	var scene_tabs: TabContainer = dock.get_parent() as TabContainer
+	var titles: Array = []
+	if scene_tabs:
+		for i in scene_tabs.get_tab_count():
+			titles.append(scene_tabs.get_tab_title(i))
+	check("the dock is a tab with FileSystem, below Scene", scene_tabs != null and "FileSystem" in titles and "HTML" in titles and not ("Scene" in titles), str(titles))
+	await frames(6)
+	check("the dock is on screen with the UI screen open", dock.is_visible_in_tree() and tree.is_visible_in_tree() and u.get_preview_state()["dom_shown"])
+	await shot("dock_below_scene")
+	# The page keeps its room: at this window width the preview is beside the source with the Styles pane (no 2560 px needed).
+	var st: Dictionary = u.get_preview_state()
+	check("the preview has room beside the dock at %d px: source beside the preview, Styles pane beside both" % get_window().size.x, st["source_beside"] and st["panels_beside"], "%s" % st["preview_rect"])
+	check("the preview is at least 480 px wide", st["preview_rect"].size.x >= 480, "%s" % st["preview_rect"])
+	check("the screen fits the window (nothing is wider than it)", u.get_global_rect().end.x <= get_window().size.x + 1, "%s" % u.get_global_rect())
+
+	# Dock to designer.
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button"):
+			item = it
+			break
+	check("the tree lists the page's elements", item != null)
+	if item == null:
+		return
+	item.select(0)
+	await frames(6)
+	var chosen: String = u.get_preview_state()["selected_tag"]
+	check("choosing an element in the dock selects it in the designer", chosen == "button", chosen)
+	await shot("dock_select_from_tree")
+	# Designer to dock: Select Parent from the designer's side, and a click on the page (the right click that opens the page menu selects
+	# the element under the pointer).
+	check("Select Parent runs", u.run_command("html_ui/select_parent"))
+	await frames(6)
+	var parent_tag: String = u.get_preview_state()["selected_tag"]
+	check("a selection made in the designer moves the dock's", tree.get_selected() != null and tree.get_selected().get_text(0).begins_with(parent_tag) and parent_tag != "button", "designer %s, dock %s" % [parent_tag, tree.get_selected().get_text(0) if tree.get_selected() else "none"])
+	var view_rect: Rect2 = u.get_preview_state()["preview_rect"]
+	await click(view_rect.position + view_rect.size * 0.5, MOUSE_BUTTON_RIGHT)
+	await frames(6)
+	var after: TreeItem = tree.get_selected()
+	var page_selected: String = u.get_preview_state()["selected_tag"]
+	check("clicking the page selects that element in the dock too", after != null and after.get_text(0).begins_with(page_selected), "dock %s, designer %s" % [after.get_text(0) if after else "none", page_selected])
+	await shot("dock_select_from_page")
+	var page_menu: PopupMenu = u.get_context_menu()
+	if page_menu:
+		page_menu.hide()
+	await frames(3)
+
+	# The filter.
+	var filter: LineEdit = u.get_dom_filter()
+	filter.text = "button"
+	filter.text_changed.emit("button")
+	await frames(4)
+	var shown := 0
+	var hidden := 0
+	for it in items():
+		if it.is_visible():
+			shown += 1
+		else:
+			hidden += 1
+	check("the filter hides what does not match", shown > 0 and hidden > 0, "%d shown, %d hidden" % [shown, hidden])
+	await shot("dock_filter")
+	filter.text = ""
+	filter.text_changed.emit("")
+	await frames(3)
+
+	# Closed and opened again: the dock keeps the selection, the filter and its place.
+	var slot_before: int = dock.get_current_slot() if dock.has_method("get_current_slot") else -1
+	var picked_text: String = tree.get_selected().get_text(0) if tree.get_selected() else ""
+	dock.close()
+	await frames(4)
+	check("a closed dock is gone from the tab", not dock.is_visible_in_tree())
+	dock.make_visible() # Opens it (as the Editor menu's Docks entry does) and brings its tab up.
+	await frames(6)
+	check("opened again it is back below Scene", dock.get_parent() == scene_tabs, "parent %s" % dock.get_parent())
+	check("opened again it keeps the selection", tree.get_selected() != null and tree.get_selected().get_text(0) == picked_text, picked_text)
+	# Leaving the UI screen and coming back.
+	EditorInterface.set_main_screen_editor("2D")
+	await frames(10)
+	check("the dock is still there on another screen", dock.is_visible_in_tree() and tree.get_selected() != null)
+	await shot("dock_on_2d_screen")
+	if tree.get_selected() != null:
+		var other: TreeItem = tree.get_selected().get_next_in_tree()
+		if other:
+			other.select(0)
+			await frames(8)
+			check("choosing an element in the dock from another screen shows the UI screen", u.is_visible_in_tree())
+	EditorInterface.set_main_screen_editor("UI")
+	await frames(10)
+	check("back on the UI screen the selection is still the dock's", tree.get_selected() != null and u.get_preview_state()["selected_node"] == tree.get_selected().get_metadata(0))
+
+	# Add Element Inside Selection...: one command that asks, in a menu with the twelve elements.
+	u.run_command("html_ui/add_element")
+	await frames(6)
+	var menu: PopupMenu = u.get_context_menu()
+	check("Add Element Inside Selection... asks which element in a menu", menu != null and menu.visible and menu.item_count == 12, "%d items" % (menu.item_count if menu else -1))
+	await shot("add_element_menu")
+	if menu:
+		menu.hide()
+	await frames(3)
+
+# ---- The selected element in Godot's own Inspector (task 731) ----
+
+func prop_editor(path: String) -> Control:
+	for ep in EditorInterface.get_inspector().find_children("*", "EditorProperty", true, false):
+		if String(ep.get_edited_property()) == path:
+			return ep
+	return null
+
+func first_of(node: Node, cls: String) -> Node:
+	var found: Array = node.find_children("*", cls, true, false)
+	return found[0] if found.size() > 0 else null
+
+func page_source() -> String:
+	var ce: CodeEdit = code_edit()
+	return ce.text if ce else ""
+
+func run_inspector_checks(u: Control) -> void:
+	var props = u.get_element_properties()
+	check("the screen has an object for the Inspector", props != null)
+	if props == null:
+		return
+	var insp = EditorInterface.get_inspector()
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button"):
+			item = it
+			break
+	check("the tree has a button to select", item != null)
+	if item == null:
+		return
+	item.select(0)
+	await frames(10)
+	check("selecting an element in the dock shows it in the Inspector", insp.get_edited_object() == props, str(insp.get_edited_object()))
+	check("the Inspector's title is the element", str(props.call("_get_editor_name")).begins_with("button"), str(props.call("_get_editor_name")))
+	var paths: Array = []
+	for p in props.get_property_list():
+		if p.usage & PROPERTY_USAGE_EDITOR and not (p.usage & PROPERTY_USAGE_CATEGORY):
+			paths.append(p.name)
+	check("it has the groups of a beginner and the raw list", "element/id" in paths and "text/color" in paths and "box/width" in paths and "layout/display" in paths and "look/background_color" in paths and "raw_attributes/_add" in paths, str(paths.size()))
+	await shot("inspector_element")
+	check("the Inspector has built an editor for a row of each group", prop_editor("element/id") != null and prop_editor("text/color") != null and prop_editor("box/width") != null and prop_editor("layout/display") != null and prop_editor("look/background_color") != null)
+	var tabs: TabContainer = find_tabs()
+	var attributes_hidden := false
+	for i in tabs.get_tab_count():
+		if tabs.get_tab_title(i) == "Attributes":
+			attributes_hidden = tabs.is_tab_hidden(i)
+	check("the old Attributes tab is hidden, the Inspector has what it had", attributes_hidden)
+
+	# A colour edit: one undo step, undo restores it.
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var before: String = page_source()
+	var v0: int = hist.get_version()
+	var ed: Control = prop_editor("look/background_color")
+	var line: LineEdit = first_of(ed, "LineEdit") as LineEdit
+	check("the colour row has a text field and a picker", line != null and first_of(ed, "ColorPickerButton") != null)
+	if line == null:
+		return
+	line.text = "#336699"
+	line.text_submitted.emit("#336699")
+	await frames(10)
+	check("a colour typed in the Inspector is in the page's source", page_source().contains("background-color: #336699"), page_source().substr(0, 0))
+	check("the edit is one undo step with a name a person reads", hist.get_version() == v0 + 1 and hist.get_current_action_name() == "Set Background", "%d -> %d, '%s'" % [v0, hist.get_version(), hist.get_current_action_name()])
+	insp.scroll_vertical = 100000
+	await frames(4)
+	await shot("inspector_color_edit")
+	insp.scroll_vertical = 0
+	var undone_ok: bool = hist.undo()
+	await frames(8)
+	check("undo restores the source as it was", page_source() == before and hist.get_version() == v0, "undo %s, version %d" % [undone_ok, hist.get_version()])
+	check("undo with the Inspector open leaves it on the same element", insp.get_edited_object() == props and str(props.get("look/background_color")) != "#336699")
+	hist.redo()
+	await frames(8)
+	check("redo writes it again", page_source().contains("background-color: #336699"))
+	hist.undo()
+	await frames(6)
+
+	# The picker itself: open it, choose, close it.
+	var picker: ColorPickerButton = first_of(prop_editor("text/color"), "ColorPickerButton") as ColorPickerButton
+	if picker:
+		var v1: int = hist.get_version()
+		await click(picker.get_global_rect().get_center())
+		await frames(6)
+		check("the colour picker opens", picker.get_popup().visible)
+		await shot("inspector_color_picker")
+		var chosen := Color(1, 0.5, 0)
+		picker.get_picker().color = chosen
+		picker.get_picker().color_changed.emit(chosen)
+		await frames(3)
+		check("nothing is written while the picker is open", hist.get_version() == v1)
+		picker.get_popup().hide()
+		await frames(8)
+		check("choosing in the colour picker writes the page once, when it closes", hist.get_version() == v1 + 1 and page_source().contains("color: #ff8000"), "%d -> %d" % [v1, hist.get_version()])
+		hist.undo()
+		await frames(6)
+
+	# A number with its unit, and a dropdown.
+	var width: Control = prop_editor("box/padding_top")
+	var unit: OptionButton = first_of(width, "OptionButton") as OptionButton
+	var slider: Control = first_of(width, "EditorSpinSlider") as Control
+	check("a length is a number and a unit dropdown", unit != null and slider != null)
+	if unit and slider:
+		var v2: int = hist.get_version()
+		slider.set_value(240.0)
+		await frames(8)
+		check("a length typed as a number is written with its unit", hist.get_version() == v2 + 1 and page_source().contains("padding-top: 240px"), "%d -> %d" % [v2, hist.get_version()])
+		unit.select(1)
+		unit.item_selected.emit(1)
+		await frames(8)
+		check("changing the unit rewrites the length", page_source().contains("padding-top: 240%"), "")
+		hist.undo()
+		hist.undo()
+		await frames(8)
+	var display: OptionButton = first_of(prop_editor("layout/display"), "OptionButton") as OptionButton
+	if display:
+		var v3: int = hist.get_version()
+		var flex_index := -1
+		for i in display.item_count:
+			if display.get_item_text(i) == "flex":
+				flex_index = i
+		display.select(flex_index)
+		display.item_selected.emit(flex_index)
+		await frames(8)
+		check("an enum is a dropdown of words", flex_index >= 0 and hist.get_version() == v3 + 1 and page_source().contains("display: flex"), "%d" % flex_index)
+		hist.undo()
+		await frames(6)
+
+	# The raw attributes: add, edit, remove.
+	var add_row: Control = prop_editor("raw_attributes/_add")
+	check("the raw list has an Add Attribute row", add_row != null)
+	if add_row:
+		var lines: Array = add_row.find_children("*", "LineEdit", true, false)
+		var add_button: Button = first_of(add_row, "Button") as Button
+		var v4: int = hist.get_version()
+		lines[0].text = "data-test"
+		lines[1].text = "42"
+		add_button.pressed.emit()
+		await frames(10)
+		check("adding a raw attribute writes it, one undo step", page_source().contains('data-test="42"') and hist.get_version() == v4 + 1, "%d -> %d" % [v4, hist.get_version()])
+		var raw: Control = prop_editor("raw_attributes/data-test")
+		check("the new attribute is a row with its own name", raw != null)
+		props.open_section("raw_attributes", true)
+		await frames(6)
+		insp.scroll_vertical = 100000
+		await frames(4)
+		await shot("inspector_raw_attributes")
+		props.open_section("raw_attributes", false)
+		insp.scroll_vertical = 0
+		raw = prop_editor("raw_attributes/data-test") # The rows were built again when the group was opened.
+		if raw:
+			var raw_line: LineEdit = first_of(raw, "LineEdit") as LineEdit
+			raw_line.text = "43"
+			raw_line.text_submitted.emit("43")
+			await frames(8)
+			check("editing a raw attribute writes it", page_source().contains('data-test="43"'))
+			raw = prop_editor("raw_attributes/data-test")
+			var remove: Button = first_of(raw, "Button") as Button
+			remove.pressed.emit()
+			await frames(10)
+			check("removing a raw attribute takes it out of the page and the list", not page_source().contains("data-test") and prop_editor("raw_attributes/data-test") == null)
+			hist.undo()
+			hist.undo()
+			hist.undo()
+			await frames(8)
+	check("everything undone leaves the page as it was", page_source() == before)
+
+	# Add Class... asks in the Inspector.
+	check("Add Class runs", u.run_command("html_ui/add_class"))
+	await frames(10)
+	var class_row: Control = prop_editor("element/class")
+	var class_line: LineEdit = first_of(class_row, "LineEdit") as LineEdit
+	check("Add Class... puts the caret in the Inspector's Classes field", class_line != null and class_line.has_focus(), str(get_viewport().gui_get_focus_owner()))
+	await shot("inspector_add_class")
+	class_row.get_viewport().gui_release_focus()
+	# Selecting by another way (Select Parent) moves the Inspector too.
+	var tag_before: String = u.get_preview_state()["selected_tag"]
+	u.run_command("html_ui/select_parent")
+	await frames(10)
+	check("selecting another element changes what the Inspector shows", str(props.call("_get_editor_name")).begins_with(u.get_preview_state()["selected_tag"]) and not str(props.call("_get_editor_name")).begins_with(tag_before) and insp.get_edited_object() == props, str(props.call("_get_editor_name")))
+	# Show Attributes in the Inspector.
+	EditorInterface.inspect_object(EditorInterface.get_editor_settings(), "", true)
+	await frames(4)
+	u.run_command("html_ui/show_attributes")
+	await frames(8)
+	check("Show Attributes brings the element back to the Inspector", insp.get_edited_object() == props)
+
+# ---- The Styles pane as the dev tools have it (task 732) ----
+
+func styles_pane() -> Control:
+	for c in ui().find_children("*", "HtmlUIStylesPane", true, false):
+		return c
+	return null
+
+# The CheckBox, name field and value field of the first row of the pane that shows `property` in a rule with `selector`.
+func style_row(pane: Control, selector: String, property: String) -> Dictionary:
+	var lines: Array = pane.find_children("*", "HBoxContainer", true, false)
+	for line in lines:
+		var fields: Array = []
+		var check: CheckBox = null
+		for ch in line.get_children():
+			if ch is CheckBox:
+				check = ch
+			elif ch.get_class() == "HtmlUIStyleField":
+				fields.append(ch)
+		if check == null or fields.size() != 2 or fields[0].text != property:
+			continue
+		# The selector of the block this row is in: the Label in the block's heading.
+		var block: Node = line.get_parent().get_parent()
+		var found_selector := ""
+		for b in block.get_children():
+			if b is HBoxContainer:
+				for l in b.get_children():
+					if l is Label and found_selector == "":
+						found_selector = l.text
+				break
+		if selector == "" or found_selector == selector:
+			return {"check": check, "name": fields[0], "value": fields[1], "selector": found_selector}
+	return {}
+
+func the_file_text(path: String) -> String:
+	return FileAccess.get_file_as_string(path)
+
+func run_styles_checks(u: Control) -> void:
+	var pane: Control = styles_pane()
+	check("the screen has a Styles pane", pane != null)
+	if pane == null:
+		return
+	var tabs: TabContainer = find_tabs()
+	for i in tabs.get_tab_count():
+		if tabs.get_tab_title(i) == "Styles":
+			tabs.current_tab = i
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button"):
+			item = it
+			break
+	if item == null:
+		check("a button to select for the Styles checks", false)
+		return
+	item.select(0)
+	await frames(10)
+	var rules: Array = pane.describe_rules()
+	check("element.style comes first, then the rules in cascade order", rules.size() > 2 and str(rules[0]).begins_with("element.style"), str(rules.slice(0, 3)))
+	var rows: Array = pane.describe_rows()
+	var struck := false
+	var inherited := false
+	for r in rules:
+		inherited = inherited or str(r).ends_with(" inherited")
+	for r in rows:
+		struck = struck or str(r).contains("| struck")
+	check("overridden declarations are struck and inherited rules are listed", struck and inherited, "struck %s, inherited %s" % [struck, inherited])
+	await shot("styles_pane")
+
+	# A declaration of a rule in a style sheet: pick the first plain one of an author rule.
+	var target_selector := ""
+	var target_prop := ""
+	var target_file := ""
+	var sections: Array = pane.get_sections()
+	for section in sections:
+		if section.get("inherited", false):
+			continue
+		for rule in section["rules"]:
+			if rule["kind"] != "link" or not rule.get("editable", false):
+				continue
+			var decls: Array = rule["decls"]
+			for i in range(decls.size() - 1):
+				var d: Dictionary = decls[i]
+				if target_prop == "" and not d["disabled"] and not d["overridden"] and not d["invalid"] and not str(d["value"]).contains("var("):
+					target_selector = rule["selector"]
+					target_prop = d["property"]
+					target_file = rule["file"]
+	check("the page has a plain declaration in a style sheet to edit", target_prop != "", target_selector + " " + target_prop)
+	if target_prop == "":
+		return
+	var row: Dictionary = style_row(pane, target_selector, target_prop)
+	check("its row has a switch, a name and a value", row.has("check"), str(row.keys()))
+	if not row.has("check"):
+		return
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var before: String = the_file_text(target_file)
+	var v0: int = hist.get_version()
+	# The switch: the declaration is commented out in the sheet, one undo step, undo puts it back.
+	row["check"].button_pressed = false
+	await frames(10)
+	var after: String = the_file_text(target_file)
+	check("switching a declaration off comments it out in its sheet", after != before and after.contains("/* " + target_prop), after.substr(0, 0))
+	check("that is one undo step", hist.get_version() == v0 + 1, "%d -> %d" % [v0, hist.get_version()])
+	hist.undo()
+	await frames(8)
+	check("undo puts the declaration back", the_file_text(target_file) == before, "")
+	hist.redo()
+	await frames(8)
+	check("redo switches it off again", the_file_text(target_file) == after)
+	hist.undo()
+	await frames(8)
+
+	# Typing a value: the list offers words, Down and Enter take one, the sheet has it, one undo step.
+	row = style_row(pane, target_selector, target_prop)
+	var vf: LineEdit = row["value"]
+	vf.grab_focus()
+	await frames(3)
+	var v1: int = hist.get_version()
+	vf.text = "in"
+	vf.caret_column = 2
+	vf.text_changed.emit("in")
+	await frames(3)
+	var list: Control = pane.find_child("Suggestions", true, false)
+	check("typing in a value opens the list of suggestions", list != null and list.visible, "")
+	await shot("styles_suggestions")
+	var offered: String = ""
+	if list != null:
+		for t in list.find_children("*", "Tree", true, false):
+			var it2: TreeItem = t.get_root().get_first_child()
+			while it2:
+				offered += it2.get_text(0) + " "
+				it2 = it2.get_next()
+	await press(KEY_ENTER)
+	await frames(8)
+	var changed: String = the_file_text(target_file)
+	var first_word: String = offered.split(" ")[0]
+	check("Enter takes the first suggestion and writes the declaration", first_word != "" and changed.contains(target_prop + ": " + first_word) and hist.get_version() == v1 + 1, offered.substr(0, 60))
+	hist.undo()
+	await frames(8)
+	check("undo restores the value", the_file_text(target_file) == before)
+
+	# Tab: from the value to the next declaration's name.
+	row = style_row(pane, target_selector, target_prop)
+	row["value"].grab_focus()
+	await frames(3)
+	await press(KEY_TAB)
+	var focus_text: String = pane.get_focused_field()
+	check("Tab goes from a value to the next declaration's name", focus_text.ends_with("| name"), focus_text)
+	await press(KEY_TAB)
+	check("and from a name to its value", pane.get_focused_field().ends_with("| value"), pane.get_focused_field())
+	await press(KEY_TAB, false, false, true)
+	check("Shift+Tab goes back", pane.get_focused_field().ends_with("| name"), pane.get_focused_field())
+	await press(KEY_ESCAPE)
+	check("nothing was written by walking", the_file_text(target_file) == before)
+	if OS.get_environment("CMD_LOOK") == "1":
+		await run_styles_looks(u, pane)
+
+# The pane (and a list hanging from it) as a picture of its own, for putting beside the dev tools' Styles pane.
+func pane_shot(pane: Control, name: String) -> void:
+	var dir: String = OS.get_environment("CMD_SHOTS")
+	if dir == "":
+		return
+	await frames(4)
+	var rect: Rect2 = find_tabs().get_global_rect()
+	var list: Control = pane.find_child("Suggestions", true, false)
+	if list != null and list.visible:
+		rect = rect.merge(list.get_global_rect())
+	var img: Image = base.get_viewport().get_texture().get_image()
+	img.get_region(Rect2i(rect.grow(4).intersection(Rect2(Vector2.ZERO, Vector2(img.get_size()))))).save_png(dir.path_join(name + ".png"))
+
+func type_into(field: LineEdit, text: String) -> void:
+	field.grab_focus()
+	await frames(2)
+	field.text = text
+	field.caret_column = text.length()
+	field.text_changed.emit(text)
+	await frames(4)
+
+func run_styles_looks(u: Control, pane: Control) -> void:
+	var tabs: TabContainer = find_tabs()
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button.btn"):
+			item = it
+			break
+	if item == null:
+		return
+	item.select(0)
+	await frames(10)
+	# The right panel as wide as a person would drag it, so a rule's file:line link and its closing brace are in view.
+	var node: Node = tabs
+	while node != null and not (node is SplitContainer and not node.vertical):
+		node = node.get_parent()
+	if node != null:
+		node.split_offset -= 300
+		await frames(8)
+	await pane_shot(pane, "look_styles_overview")
+	var row: Dictionary = style_row(pane, ".btn", "font-weight")
+	if row.has("name"):
+		await type_into(row["name"], "dis")
+		await pane_shot(pane, "look_suggest_name")
+		await press(KEY_ESCAPE)
+		await press(KEY_ESCAPE)
+	row = style_row(pane, ".btn", "color")
+	if row.has("value"):
+		await type_into(row["value"], "var(--")
+		await pane_shot(pane, "look_suggest_var")
+		await press(KEY_ESCAPE)
+		await press(KEY_ESCAPE)
+	row = style_row(pane, ".btn", "cursor")
+	if row.has("value"):
+		await type_into(row["value"], "c")
+		await pane_shot(pane, "look_suggest_value")
+		await press(KEY_ESCAPE)
+		await press(KEY_ESCAPE)
+	row = style_row(pane, ".btn", "padding")
+	if row.has("check"):
+		row["check"].button_pressed = false
+		await frames(8)
+		await pane_shot(pane, "look_switched_off")
+		row = style_row(pane, ".btn", "padding")
+		row["check"].button_pressed = true
+		await frames(8)
+
 func run_palette_and_settings() -> void:
 	var pal = EditorInterface.get_command_palette()
 	pal.popup_centered_clamped(Vector2i(640, 520))
 	await frames(4)
 	for c in pal.find_children("*", "LineEdit", true, false):
-		c.text = "html_ui"
-		c.text_changed.emit("html_ui")
+		c.text = "html ui"
+		c.text_changed.emit("html ui")
 		break
 	await frames(6)
 	var tree: Tree = null
@@ -329,6 +846,18 @@ func run_palette_and_settings() -> void:
 		shortcuts_tree.scroll_to_item(c, true)
 		await frames(3)
 	check("Editor Settings > Shortcuts lists the section as HTML UI", section == "HTML UI", section)
+	# The twelve "Add <tag> Inside Selection" rows are not in the list: one command, "Add Element Inside Selection...", asks which.
+	var add_rows: Array = []
+	if shortcuts_tree:
+		var sec: TreeItem = shortcuts_tree.get_root().get_first_child()
+		while sec and sec.get_text(0) != "HTML UI":
+			sec = sec.get_next()
+		var row: TreeItem = sec.get_first_child() if sec else null
+		while row:
+			if row.get_text(0).begins_with("Add "):
+				add_rows.append(row.get_text(0))
+			row = row.get_next()
+	check("Shortcuts has one Add Element command, not one for each element", add_rows == ["Add Element Inside Selection...", "Add Class..."] or add_rows == ["Add Class...", "Add Element Inside Selection..."], str(add_rows))
 	await shot("shortcuts")
 
 func _run() -> void:
@@ -340,6 +869,9 @@ func _run() -> void:
 	var u: Control = ui()
 	run_list_checks(u)
 	await run_key_checks(u)
+	await run_dock_checks(u)
+	await run_inspector_checks(u)
+	await run_styles_checks(u)
 	await run_menu_checks(u)
 	await run_palette_and_settings()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])

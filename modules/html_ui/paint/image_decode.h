@@ -82,6 +82,12 @@ String key_for(const String &p_url, const String &p_base_path);
 // it is not one of those. A sandboxed page's files are loaded only this way.
 Ref<Image> load_plain(const String &p_path);
 
+// Whether the browser's decoder (the web export's, task 740) would give the pixels the engine's decoders give for these bytes of
+// p_mime (image/png, image/jpeg or image/webp): not for a file that is not what its type says (the engine's loader is picked by the
+// extension and refuses it), a CMYK jpeg (the engine refuses it), a picture with an EXIF orientation (the browser turns it, the
+// engine does not), or a 16-bit png (the two round to 8 bits differently). The web build asks before it hands a file to the browser; it is plain C++ so a native test can ask too.
+bool browser_matches_engine(const Vector<uint8_t> &p_bytes, const String &p_mime);
+
 // Whether a job for p_key is running (or finished and waiting for tick() to take it).
 bool is_pending(const String &p_key);
 int pending_count();

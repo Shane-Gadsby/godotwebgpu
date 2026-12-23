@@ -54,6 +54,7 @@
 #include "scene/gui/tree.h"
 #include "scene/main/viewport.h"
 #include "scene/scene_string_names.h"
+#include "servers/display/display_server.h"
 
 using HtmlUI::EditorCommand;
 using HtmlUI::HtmlSourceNode;
@@ -84,7 +85,7 @@ String HtmlUIEditor::_why_no_element(const HtmlUIEditor *p_editor) {
 	if (!page.is_empty()) {
 		return page;
 	}
-	return p_editor->selected_node < 0 ? TTR("Select an element first: click it in the page or in the DOM list.") : String();
+	return p_editor->selected_node < 0 ? TTR("Select an element first: click it in the page or in the HTML dock.") : String();
 }
 
 String HtmlUIEditor::_why_no_source(const HtmlUIEditor *p_editor) {
@@ -136,13 +137,9 @@ void HtmlUIEditor::_cmd_add_class() {
 	if (selected_node < 0) {
 		return;
 	}
-	show_tab_of(new_attribute_name);
-	const HtmlSourceNode::Attr *classes = tree.get(selected_node).find_attribute("class");
-	const String existing = classes ? classes->value.strip_edges() : String();
-	new_attribute_name->set_text("class");
-	new_attribute_value->set_text(existing.is_empty() ? String() : existing + " ");
-	new_attribute_value->grab_focus();
-	new_attribute_value->set_caret_column(new_attribute_value->get_text().length());
+	// The class field of the Inspector: the Attributes tab it came from is hidden now (task 731).
+	_show_element_in_inspector(true);
+	element_properties->focus_property("element/class");
 	_show_status(TTR("Type the class name and press Enter."));
 }
 
@@ -205,6 +202,11 @@ void HtmlUIEditor::_cmd_choose_device(int p_index) {
 
 void HtmlUIEditor::_cmd_show_tab(int p_index) {
 	if (p_index >= 0 && p_index < tabs->get_tab_count()) {
+		if (tabs->is_tab_hidden(p_index)) {
+			// The Attributes panel is in the Inspector now.
+			_show_element_in_inspector(true);
+			return;
+		}
 		tabs->set_current_tab(p_index);
 	}
 }
@@ -264,6 +266,9 @@ Dictionary HtmlUIEditor::get_command_report() const {
 	for (int i = 0; i < list.size(); i++) {
 		const EditorCommand &c = list[i];
 		ids.push_back(c.id);
+		if (c.menu_only) {
+			continue; // Only a menu has it: no shortcut, no palette entry.
+		}
 		const String shortcut_id = c.shortcut_path.is_empty() ? c.id : c.shortcut_path;
 		if (!EditorSettings::get_singleton() || !EditorSettings::get_singleton()->has_shortcut(shortcut_id)) {
 			without_shortcut.push_back(c.id);
@@ -311,6 +316,15 @@ void HtmlUIEditor::open_context_menu(int p_menu, const Point2 &p_screen_position
 	context_menu->set_position(p_screen_position);
 	context_menu->reset_size();
 	context_menu->popup();
+}
+
+// "Add Element Inside Selection...": the elements of the Elements list as a menu, where the pointer is (the + button of the dock, or the key).
+void HtmlUIEditor::_cmd_ask_element() {
+	Point2 at;
+	if (DisplayServer::get_singleton()) {
+		at = DisplayServer::get_singleton()->mouse_get_position();
+	}
+	open_context_menu(EditorCommand::ADD_MENU, at);
 }
 
 void HtmlUIEditor::open_page_context_menu(const Point2 &p_point, Control *p_from) {
@@ -449,7 +463,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		{ "show_computed", "Show Computed Panel" },
 		{ "show_layout", "Show Layout Panel" },
 		{ "show_changes", "Show Changes Panel" },
-		{ "show_attributes", "Show Attributes Panel" },
+		{ "show_attributes", "Show Attributes in the Inspector" },
 		{ "show_events", "Show Events Panel" },
 		{ "show_warnings", "Show Warnings Panel" },
 		{ "show_animations", "Show Animations Panel" },
@@ -462,7 +476,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 	}
 	r_list.push_back(add("check_accessibility", TTR("Check Accessibility"), "Panels", 0, SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_audit(); }, page_needed));
 
-	// ---- Elements: the DOM list, the page and their right-click menus ----
+	// ---- Elements: the element tree (the HTML dock), the page and their right-click menus ----
 	r_list.push_back(add("duplicate_element", TTR("Duplicate Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::D), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_duplicate_selected(); }, element_needed));
 	{
 		EditorCommand c = add("delete_element", TTR("Delete Element"), "Element", int(Key::KEY_DELETE), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_delete_selected(); }, element_needed);
@@ -486,11 +500,15 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 			return why;
 		}
 		return e->code_role == CODE_PAGE ? String() : TTR("The Source shows a style sheet. Choose the page in the file menu first."); }));
-	// The element list: an element goes inside the selected one (or into the body when nothing is selected).
+	// Add an element inside the selected one (or into the body when nothing is selected). One command asks which, in a menu at the pointer;
+	// the twelve it offers are menu-only, in the right-click menus' "Add Element Inside" and in that one, so the shortcuts and the command
+	// palette have one entry for them and not twelve.
+	r_list.push_back(add("add_element", TTR("Add Element Inside Selection..."), "Add", int(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::A), SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_ask_element(); }, page_needed));
 	for (int i = 0; i < get_palette_size(); i++) {
-		EditorCommand c = add(vformat("add_element_%d", i), vformat(TTR("Add %s Inside Selection"), get_palette_label(i)), "Add", 0, SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int p_arg) { e->_cmd_insert_element(p_arg, true); }, page_needed, i);
+		EditorCommand c = add(vformat("add_element_%d", i), vformat(TTR("Add %s Inside Selection"), get_palette_label(i)), "Add", 0, SCREEN, PAGE | TREE_ | EditorCommand::ADD_MENU, [](HtmlUIEditor *e, int p_arg) { e->_cmd_insert_element(p_arg, true); }, page_needed, i);
 		c.submenu = TTR("Add Element Inside");
 		c.menu_label = get_palette_label(i);
+		c.menu_only = true;
 		r_list.push_back(c);
 	}
 	r_list.push_back(add("insert_chosen_inside", TTR("Insert Chosen Element Inside"), "Add", 0, SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_insert_element(-1, true); }, [](const HtmlUIEditor *e, int) {

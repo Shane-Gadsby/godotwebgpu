@@ -117,7 +117,11 @@ void MediaHost::clear() {
 	pending_events.clear();
 }
 
+// Each sync pass of a view starts a batch: a Lottie file looked at on disk in a batch is not looked at again in it (task 739).
+static uint64_t lottie_sync_batch = 1;
+
 void MediaHost::begin_sync() {
+	lottie_sync_batch++;
 	for (KeyValue<NodeId, Video> &kv : videos) {
 		kv.value.seen = false;
 	}
@@ -738,6 +742,7 @@ static bool _flag_attribute(const Dom &p_dom, NodeId p_node, const char *p_name,
 
 namespace {
 uint64_t lottie_file_reads = 0; // Lottie files read from disk since startup (task 719)
+uint64_t lottie_file_checks = 0; // Lottie files looked at on disk, to read or to see they had not changed (task 739)
 
 // What was read out of a Lottie file, kept for the next element that names the same path (a spinner in each of a list's rows reads and
 // unzips its file once). Good while the file's modified time and length are the ones it was read at; a packed file has none and does not change.
@@ -748,6 +753,7 @@ struct LottieFile {
 	bool zipped = false;
 	Error zip_err = OK;
 	DotLottie::Info info; // of a dotLottie
+	uint64_t checked = 0; // the sync batch it was last looked at (or read) in: the file is not asked about again within one
 };
 constexpr int64_t LOTTIE_FILES_BUDGET = 64 * 1024 * 1024;
 HashMap<String, LottieFile> &lottie_files(int64_t **r_bytes) {
@@ -760,6 +766,10 @@ HashMap<String, LottieFile> &lottie_files(int64_t **r_bytes) {
 
 uint64_t MediaHost::get_lottie_file_reads() {
 	return lottie_file_reads;
+}
+
+uint64_t MediaHost::get_lottie_file_checks() {
+	return lottie_file_checks;
 }
 
 void MediaHost::_sync_lottie(NodeId p_node) {
@@ -802,25 +812,36 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		if (!want.is_empty()) {
 			const String path = _resolve(want);
 			if (!path.is_empty() && view->gate.count_image(path)) {
-				if (FileAccess::exists(path)) {
+				int64_t *kept_bytes = nullptr;
+				HashMap<String, LottieFile> &files = lottie_files(&kept_bytes);
+				// A file looked at in this batch (an earlier element of the page named it) is what it was a moment ago: no look at the disk
+				// (exists, open, length, modified time), which costs about what reading a small file does.
+				HashMap<String, LottieFile>::Iterator in_batch = files.find(path);
+				const bool seen_in_batch = in_batch && in_batch->value.checked == lottie_sync_batch;
+				if (seen_in_batch || FileAccess::exists(path)) {
 					Vector<uint8_t> bytes;
 					bool zipped = false;
 					Error zip_err = OK;
 					bool have_bytes = false;
-					int64_t *kept_bytes = nullptr;
-					HashMap<String, LottieFile> &files = lottie_files(&kept_bytes);
-					Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
-					const int64_t size = file.is_valid() ? (int64_t)file->get_length() : 0;
-					const uint64_t modified = FileAccess::get_modified_time(path);
-					if (file.is_null()) {
+					Ref<FileAccess> file;
+					int64_t size = 0;
+					uint64_t modified = 0;
+					if (!seen_in_batch) {
+						lottie_file_checks++;
+						file = FileAccess::open(path, FileAccess::READ);
+						size = file.is_valid() ? (int64_t)file->get_length() : 0;
+						modified = FileAccess::get_modified_time(path);
+					}
+					if (!seen_in_batch && file.is_null()) {
 						err = ERR_FILE_CANT_OPEN;
 					} else if (size > MAX_FILE_BYTES) {
 						view->gate.warn_once("lottie_size:" + path, vformat("HtmlView: '%s' is over %d MB, too big to be a Lottie animation the page may play.", path, MAX_FILE_BYTES / (1024 * 1024)));
 						err = ERR_INVALID_DATA;
 					} else {
 						HashMap<String, LottieFile>::Iterator known = files.find(path);
-						if (known && known->value.modified == modified && known->value.length == size) {
+						if (known && (seen_in_batch || (known->value.modified == modified && known->value.length == size))) {
 							// Read already, by this view or another: what the file gave then is what it gives now.
+							known->value.checked = lottie_sync_batch;
 							bytes = known->value.bytes;
 							zipped = known->value.zipped;
 							zip_err = known->value.zip_err;
@@ -847,6 +868,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 							LottieFile entry;
 							entry.modified = modified;
 							entry.length = size;
+							entry.checked = lottie_sync_batch;
 							entry.bytes = bytes;
 							entry.zipped = zipped;
 							entry.zip_err = zip_err;

@@ -37,6 +37,7 @@
 #include "media_provider.h"
 
 #include "core/io/resource_loader.h"
+#include "core/os/mutex.h"
 #include "scene/resources/texture.h"
 
 #include <cmath>
@@ -178,6 +179,29 @@ bool is_collapsible_whitespace_only(const String &p_text) {
 }
 
 } // namespace
+
+namespace {
+Mutex icb_style_mutex;
+ComputedStyle *icb_style_shared = nullptr;
+} // namespace
+
+const ComputedStyle *shared_icb_style() {
+	MutexLock lock(icb_style_mutex);
+	if (!icb_style_shared) {
+		icb_style_shared = memnew(ComputedStyle);
+		icb_style_shared->display = DISPLAY_BLOCK;
+		css_settle_decorations(*icb_style_shared, false);
+	}
+	return icb_style_shared;
+}
+
+void release_shared_icb_style() {
+	MutexLock lock(icb_style_mutex);
+	if (icb_style_shared) {
+		memdelete(icb_style_shared);
+	}
+	icb_style_shared = nullptr;
+}
 
 ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Display p_display) {
 	// CSS 2 section 9.2.1.1: anonymous boxes inherit, and get initial values for the rest. Were anything else of the parent here, it would be
@@ -2498,7 +2522,7 @@ void FlowCtx::build() {
 	tree.node_to_box.clear();
 	tree.positioned_children.clear();
 	// The initial containing block.
-	ComputedStyle *icb_style = make_anonymous_style(nullptr, DISPLAY_BLOCK);
+	const ComputedStyle *icb_style = shared_icb_style();
 	BoxId icb = add_box(*this, BOX_BLOCK_CONTAINER, INVALID_NODE, icb_style, PSEUDO_ELEMENT_NONE, true);
 	b(icb).establishes_bfc = true;
 	b(icb).border_rect = Rect2(0, 0, tree.viewport_width, tree.viewport_height);

@@ -66,7 +66,7 @@ static String id_at(HtmlView *p_view, const Vector2 &p_point) {
 static int count_projected(const DisplayList &p_list) {
 	int n = 0;
 	for (const PaintOp &op : p_list.ops) {
-		n += (op.type == PAINT_PUSH_LAYER && op.viewport_index >= 0 && p_list.viewports[op.viewport_index].projected) ? 1 : 0;
+		n += (op.type == PAINT_PUSH_LAYER && op.x().viewport_index >= 0 && p_list.viewports[op.x().viewport_index].projected) ? 1 : 0;
 	}
 	return n;
 }

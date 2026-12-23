@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- Layers drawn through a viewport of their own (mix-blend-mode, isolation) over a page that stands still (task 720, PNT-7): a quiet one is rendered once, not every frame. -->
+<style>
+body{margin:0;background:linear-gradient(110deg,#2c3e50,#4ca1af 50%,#c4e0e5);font:15px/22px sans-serif;color:#fff;height:600px;overflow:hidden}
+.l{position:absolute;box-sizing:border-box;padding:12px;width:230px;height:120px;border-radius:10px}
+#a{left:30px;top:30px;background:#ff9800;mix-blend-mode:multiply}
+#b{left:300px;top:50px;background:#e91e63;mix-blend-mode:screen}
+#c{left:560px;top:30px;background:rgba(255,255,255,.3);isolation:isolate;border:2px solid #fff}
+#c i{display:block;margin-top:8px;height:40px;background:#3f51b5;mix-blend-mode:difference}
+#d{left:100px;top:250px;background:#8bc34a;mix-blend-mode:overlay}
+#e{left:400px;top:280px;background:#9c27b0;mix-blend-mode:hard-light}
+</style>
+<div class="l" id="a">multiply</div>
+<div class="l" id="b">screen</div>
+<div class="l" id="c">isolated<i></i></div>
+<div class="l" id="d">overlay</div>
+<div class="l" id="e">hard light</div>

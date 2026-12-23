@@ -295,7 +295,40 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   right-click menus of the page and the element tree. Add an action there and nowhere else; `[HtmlUI][EditorTools][Commands]` fails when one
   has no shortcut, palette entry or callback, or shares a default key with another command or with one of Godot's. Keys are Ctrl+Alt+letter
   (Godot owns Alt+letter for docks); the full table is in the manual page "The UI main screen". Run the windowed check with
-  `modules/html_ui/tests/editor_commands/run.sh`.
+  `modules/html_ui/tests/editor_commands/run.sh`. A command only a menu needs (`EditorCommand::menu_only`, the twelve "Add <tag> Inside
+  Selection" rows) has no shortcut and no palette entry; one command that asks (`html_ui/add_element`) is the way in from the keys and the
+  palette, so a list of near-identical rows never fills Editor Settings or the palette.
+- The element tree is not on the UI screen: it is in the **HTML dock**, an `EditorDock` (`editor/html_ui_elements_dock.h`) in the lower left slot, below Scene, with FileSystem
+  that holds the filter, the tree, its Delete, Duplicate, Up and Down buttons and the Elements list. The screen builds what is inside it
+  (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
+  dock system places, floats, closes and remembers it (Editor > Editor Layout). The screen's width now counts no room for it
+  (`PreviewLayout::compute` is called with `p_prefer_dom` false). A new tree action is a command in the table, never a handler of its own.
+- The selected element is shown in Godot's own **Inspector**, as a selected node is (`editor/html_ui_element_inspector.h`, `HtmlUIElementProperties`,
+  an `Object` the screen keeps for its life and pushes with `EditorInterface::inspect_object(..., inspector_only)` in `_select_node`). Its
+  properties are made from the selected element: `element/id` and `element/class`, `text/content` (only on an element that holds just text),
+  the beginner's groups `text/`, `box/`, `layout/` and `look/` (the `STYLE_SPECS` table in `html_ui_element_inspector.cpp`: a plain label, the
+  computed property it reads, the style property it writes, and the editor kind: text, length with its unit, colour, enum dropdown, number) and
+  `raw_attributes/<name>` for every other attribute plus an `_add` row. A style row shows the element's own `style` attribute when it says that
+  property and the computed value otherwise; setting it writes one declaration into the `style` attribute (the Styles pane's `StylePatch`),
+  an empty value takes it out (the revert arrow). The object is `_dont_undo_redo`: the Inspector sets the property and the screen's own
+  `_commit_step` makes the one undo step, so outside-change handling is unchanged. The editors commit when Enter is pressed, a field is left, a
+  dropdown is chosen, a slider is let go or a colour picker closes, never per keystroke. The screen's side is `html_ui_editor_inspector.cpp`
+  (`HtmlUIElementHost`). The old Attributes tab is hidden (its controls remain); `html_ui/show_attributes` and Add Class... go to the Inspector.
+  A new property is one row of `STYLE_SPECS`.
+- The **Styles pane** (`editor/html_ui_styles_pane.h`, `HtmlUIStylesPane`) is built to work like the Elements > Styles pane of Chrome DevTools, and
+  every edit is still a `style_op` the host turns into one `StylePatch` text patch and one undo step. Rows: `element.style` first, then every
+  matching rule strongest first with its file:line link, the at-rules it sits in (`conditions` in the rule dictionary, from `CssRule::child_rules`
+  of the parsed sheet: `@media (min-width: 640px)`, `@supports ...`, shown above the selector), overridden declarations struck through,
+  `Inherited from div#outer.wrap` sections, a checkbox that comments a declaration out. A name or a value is edited in place: Enter commits, Esc
+  puts back, **Tab** commits and moves name -> value -> the next declaration's name, after the last value of a rule it opens a blank declaration,
+  **Shift+Tab** goes back; Up and Down step the number at the caret. Typing in a field opens the **suggestion list**
+  (`editor/style_complete.h`, `StyleComplete::for_name` and `for_value`): it asks the language service (`lang_complete`) for the same words the Source
+  view offers at that place (property names, a property's keywords, functions, `var(--name)` with the variable's value and a colour swatch), so the two
+  cannot disagree; Up, Down and Page Up/Down move, Tab or Enter takes the selected word, Esc closes, Ctrl+Space opens it without typing. The list is a
+  `PanelContainer` of the pane (not a window) that hangs under the field; the fields keep the focus. Colour swatches open the picker, `+ New rule` adds a
+  rule for the element's selector, the filter box hides what does not match, and `:hov` holds `:hover`, `:active` or `:focus` on the element. The
+  pane sits in the UI screen's right-hand tab for now; Source and the cascade move to the bottom panel in task 733 (A5), and the pane is one self-contained
+  widget (`set_sections()` in, `style_op` and `source_requested` out) so the move is one `add_child`. The conditions are read for rules in `<style>` elements as for `.css` files. Not done: a `.cls` class toggler.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
@@ -304,6 +337,13 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   game only. Besides the Elements, Styles and Console, its Accessibility pane and
   "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
   files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
+  For a game run from the editor Sources also lists the project's `.gd` and `.gdb` files: a breakpoint set there stops the game, the stop shows
+  the stack and the scopes of each frame (objects, arrays and `this` open in the Scope pane, Watch and the Console use the selected frame), and
+  resume, step over, step into, step out and pause go to the editor's own debugger, so Godot's Debugger panel and Chrome show the same stop. Breakpoints
+  can be conditional (a Godot expression of the frame's names) or logpoints, "Pause on exceptions" is Godot's ignore-errors switch, several games run at
+  once each have their own stop, and a breakpoint set in Chrome goes from Godot when that DevTools closes (and shows in the script editor's gutter).
+  Limits: no hover popover inside function bodies (Chrome reads the file as JavaScript), no colours of its own, no await stacks, and a local cannot be
+  edited (a member can).
   The Elements panel's Event Listeners pane lists an element's `on:*` attributes (with the line of the page that writes them) and the
   listeners a script added (with the script and line of the method). The Properties pane and, in the Console, `$0.listeners`, `$0.bindings` and `$0.pointer` (also on
   `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
@@ -531,6 +571,9 @@ not the numbers.
    An outer `box-shadow` is drawn as the frame around the part of its box that hides it, not as a quad under the whole box (the test page of cards with `0 2px 8px` shades 35% of the pixels it did), and the shader
    reads its numbers once a vertex. A `backdrop-filter` or `mix-blend-mode` layer copies its own rectangle of the render target (grown by the blur's reach), not the whole target: three frosted panels no longer
    copy and blur three screens. `GODOT_HTML_UI_SHADOW_RING=0` and `GODOT_HTML_UI_COPY_RECT=0` turn those two off.
+   A layer drawn through a viewport of its own (`mix-blend-mode`, `isolation`, a group over a projected plane) whose content has no `shader()`, Lottie, canvas, video or other moving part renders once, then only when something inside it changes
+   (a change beside it renders it no more: `viewport_renders_armed` in the painter's stats), and the data texture of a list that outgrows its rows grows in place instead of recording the whole page again. `GODOT_HTML_UI_QUIET_LAYERS=0` and
+   `GODOT_HTML_UI_GROW=0` turn those two off (A/B runs and the pixel tests).
    An `<img>` whose `filter` is only `drop-shadow()`s with no blur (the 1 px or 2 px icon outline: four shadows) needs no group at all: it draws as
    the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
    batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or
@@ -593,8 +636,10 @@ not the numbers.
     fragment program in the driver, about 11 MB of heap for `painter_full`, about 2 MB each for `painter_simple` and the filter shader. Each
     is made by the first run that needs it, so a page of plain boxes and text never pays for `painter_full`, and the first frame with a
     shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). An empty `HtmlView` holds about 18 KB of heap (it was 75 KB until task 694: its style
-    engine carried 58 KB of scratch styles and a cascade, which the threads share now), and a one-element HUD about 160 KB once it has been
-    updated, most of that its computed styles (about 6 KB each, one per element) and boxes (about 1.1 KB each); shaped paragraphs nobody shows any more are kept for the
+    engine carried 58 KB of scratch styles and a cascade, which the threads share now), and a one-element HUD about 140 KB once it has been
+    updated (it was 160 KB until task 738: the body no longer keeps a second copy of its style for siblings it cannot have, and the layout trees share one
+    initial containing block style), most of that its computed styles (about 6 KB each, one per element), boxes (about 1.1 KB each), and the painter's 16 KB
+    texture of ops; a display item is 232 bytes, and a chunk of a few ops is two heap blocks (task 714); shaped paragraphs nobody shows any more are kept for the
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
     Lines cut from a paragraph are kept with it (a layout at another width that breaks in the same places, and every row with the same
@@ -614,8 +659,19 @@ not the numbers.
     parameter list on every call). A script reloaded with another argument count is seen at once; one reloaded with the same count and a
     different parameter type is seen when the object's script instance is made again.
 
-Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), `shift_calls_total` and `shift_boxes_total` count the moves that place boxes and the boxes they visited (a box is visited once for each ancestor that places it), `boxes_built_total` and `boxes_dropped_total` count the boxes the builder made (and made, then dropped) since the view was made, `white_space_skipped_total` the white space between tags that got no box, `geometry_keeps` the elements that kept their boxes for a change of size, margin, padding, border width, gap or flex factor, and `child_batches` the parents whose several changed children were each handled alone. and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
+16. Pictures on the web without threads (task 740): a web export without thread support has no worker threads, so the engine decoded each
+    `png`, `jpg` and `webp` of a page on the main thread, in 2 ms slices. A page of 40 pictures (10 of them 1024 x 1024) spent about
+    100 ms of its first frames on that. Now the browser decodes them: the file's bytes go to a worker, `createImageBitmap` decodes them on
+    the browser's threads, WebGL hands the pixels back unpremultiplied, and the main thread only copies them in (the pixels are exactly the
+    engine decoder's, translucent ones included). Nothing changes in how a page is written; `html_ui/images/web_decode` (on) turns it off.
+    A picture the engine imports (a `.ctex`: every `res://` picture that has an `.import` file) is still decoded by the engine, because the
+    importer stores it as lossless WebP; ship a picture a page shows with the `Keep` importer (or from `user://`) to have the browser
+    decode it. A synchronous request (`update_now()`) cannot wait for the worker, so it decodes that picture itself.
+
+Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), `shift_calls_total` and `shift_boxes_total` count the moves that place boxes and the boxes they visited (a box is visited once for each ancestor that places it), `restyled_elements_total` the elements restyled, `sheet_rebuilds` the times the page's style sheets were collected again (each restyles every element: a view transition no longer causes one), `boxes_built_total` and `boxes_dropped_total` count the boxes the builder made (and made, then dropped) since the view was made, `white_space_skipped_total` the white space between tags that got no box, `geometry_keeps` the elements that kept their boxes for a change of size, margin, padding, border width, gap or flex factor, and `child_batches` the parents whose several changed children were each handled alone. and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
 A class, an id or an attribute change restyles only the elements a selector can reach from that name (Chrome's invalidation sets): with `.dark .card` in a sheet, adding `dark` to an element restyles the `.card` elements below it and nothing else, and with no rule that names `dark` it restyles that one element. A hover, focus or active flip restyles the element only if some rule has that state on a selector that can match it, and a write to `title`, `tabindex`, `role`, `aria-*` or `data-*` (not `data-godot-*`) only if some rule names that attribute. So `restyled_elements` counts elements whose rules were read again, not the subtree under the change. Keep the last compound of a rule that depends on a class or state a class, an id or a tag (`.dark .card`, not `.dark *` or `.dark :not(.x)`): a rule whose last compound names nothing makes every change of the names before it reach every element below. The engine test hooks `get_style_walk_children()` (children whose style the walk read) and `Dom::get_dirty_ancestor_steps()` (steps a dirty mark climbed) count the work.
+Putting a child into a list or taking one out restyles only the siblings a rule can see that from: `:first-child` and `+` the next one, `:last-child` and `:only-child` the one before, `:nth-child()`, `:first-of-type` and `~` the ones after it (and only those the rule's last compound names: `li:nth-child(odd)` leaves a `<p>` alone), `:empty` the parent. A sheet with no such rule restyles none of them: taking the first of 500 rows out restyles 0 of the other 499 (it was 499), and 200 rows of 4 elements added in one frame restyle the new elements and not the page. Rules that count from the end (`:nth-last-child()`, `:last-of-type`) still restyle every child of that list. An element you build (`create_element` and its attributes) logs nothing for the style engine until it is in the page.
+Rule matching tries a rule only on the elements it can match: a rule whose last compound is `:is(.a, .b)`, a nested `&:hover` or `[hidden]` is found by the names it needs, and an element no `::before`, `::after`, `::first-line` or other pseudo-element rule can name is not cascaded for them (a page of plain `div`s and `span`s tries about 2 rules per element from the built-in sheet where it tried 20, and none for a pseudo-element where it tried 8 to 30).
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
@@ -747,7 +803,11 @@ and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_sig
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
 
 **View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
-grows to what it needs at that size, not at 0 x 0.
+grows to what it needs at that size, not at 0 x 0. The minimum height is the content's height at the minimum width in a layout 0 px tall, so it costs a second
+layout of the page after each layout, in a tree of the view's own: skipped (and the tree let go of) when the view is exactly as wide as its content needs
+and no box in the page reads the height of the view (no percentage height or `min-height`, no positioned box, no table, no multicol), or its content
+stops short of the view's bottom edge. A view that a container sizes to its minimum is the first case when its content's widths are whole pixels
+(fixed widths): a HUD panel of fixed columns pays no second layout (and keeps no second box tree), one of text-sized columns pays it every frame.
 
 **Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading. `sandbox` is off by default and stays off for the game's own pages. A sandboxed page:
 - reads only inside its roots, and only **plain files**, as bytes, never as Godot resources (a `.tres` can carry a script), of the types in `sandbox_file_types`: by default images `png jpg jpeg webp bmp svg`, fonts `ttf otf woff woff2`, sounds `wav ogg mp3`, video `ogv`, style sheets `css`, frames `html htm`. The game narrows or widens that list (`view.sandbox_file_types = PackedStringArray(["png", "css"])`, or add `"tga"`); a listed type is still only read as bytes and decoded, so listing `tres` makes nothing run. No `uid://`, no `.import`/`.remap`, no imported `.ctex`: a mod ships its source files, in `user://` or beside the game. `-godot-stylebox`, `-godot-material` and `shader()` are off.
