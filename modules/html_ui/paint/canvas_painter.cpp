@@ -73,6 +73,25 @@ varying flat vec4 v_b4;
 // The half size of the part of a box that is its plain background: more than the largest radius and border width from every edge. A pixel
 // inside it needs no signed distances. Negative for anything that is not a box.
 varying flat vec2 v_ih;
+//@AMB_BEGIN
+// What a run gets from the layer or clip it is under, when that is drawn here and not as a canvas group (task 717). A rounded clip:
+// the pixel is taken to the clip's own space (the vertex does it: the item's world transform, then the inverse of the clip's), and
+// the picture is multiplied by the clip's coverage. A colour-only filter: the colour goes through the filter's matrix. Both are
+// the same maths as the group's mask draw and the filter's shader, on the colour the run made, so nothing is drawn offscreen.
+uniform vec2 clip_a;
+uniform vec2 clip_b;
+uniform vec2 clip_o;
+uniform vec4 clip_s;
+uniform vec4 clip_r1;
+uniform vec4 clip_r2;
+uniform float clip_on;
+uniform vec4 cm_r0;
+uniform vec4 cm_r1;
+uniform vec4 cm_r2;
+uniform vec4 cm_o;
+uniform float cm_on;
+varying vec2 v_clip;
+//@AMB_END
 //@FULL_BEGIN
 // The op's kind, and for a shadow (kind 1) the slots of its row that the box does not use: its first five go in v_b0 to v_b4, read once
 // per vertex too, so a shadow's pixel fetches nothing (it was 33 texels).
@@ -101,6 +120,10 @@ void vertex() {
 	v_b3 = vec4(0.0);
 	v_b4 = vec4(0.0);
 	v_ih = vec2(-1.0);
+//@AMB_BEGIN
+	vec2 amb_world = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+	v_clip = clip_a * amb_world.x + clip_b * amb_world.y + clip_o;
+//@AMB_END
 //@FULL_BEGIN
 	v_kind = 0.0;
 	v_s5 = vec4(0.0);
@@ -752,8 +775,37 @@ void fragment() {
 		// An image drawn as a silhouette (a drop-shadow of an <img> without a canvas group): the picture's alpha, in the colour of the item.
 		COLOR = vec4(v_mod.rgb, textureLod(TEXTURE, UV, 0.0).a * -v_mod.a);
 	}
+//@AMB_BEGIN
+	if (cm_on > 0.5) {
+		vec3 amb_c = COLOR.rgb;
+		COLOR.rgb = clamp(vec3(dot(cm_r0.xyz, amb_c), dot(cm_r1.xyz, amb_c), dot(cm_r2.xyz, amb_c)) + cm_o.xyz, 0.0, 1.0);
+	}
+	if (clip_on > 0.5) {
+		float amb_aa = max(0.5 * (length(dFdx(v_clip)) + length(dFdy(v_clip))), 0.0001);
+		COLOR.a *= cov(shape_sd(v_clip, clip_s, clip_r1, clip_r2), amb_aa);
+	}
+//@AMB_END
 }
 )";
+
+// PAINTER_SHADER without (or with) what it marks //@AMB_BEGIN..//@AMB_END: the clip and colour matrix a run takes from the layer or clip it is
+// under (task 717). Every shader built from it but the two ambient variants is without.
+static String painter_shader_text(bool p_ambient) {
+	const Vector<String> lines = String(PAINTER_SHADER).split("\n");
+	String out;
+	bool skipping = false;
+	for (const String &line : lines) {
+		if (line.begins_with("//@AMB_BEGIN")) {
+			skipping = !p_ambient;
+		} else if (line.begins_with("//@AMB_END")) {
+			skipping = false;
+		} else if (!skipping) {
+			out += line;
+			out += "\n";
+		}
+	}
+	return out;
+}
 
 // The shader of a rounded clip's mask item. A canvas group in CLIP_ONLY mode composites its children through the OWNER's draw:
 // with no material the engine uses its own clip shader (the owner's alpha masks the group's picture), but a custom material
@@ -811,7 +863,7 @@ vec4 draw_polygon(ivec2 b, float aa) {
 )";
 
 static String mask_shader_code() {
-	String code = PAINTER_SHADER;
+	String code = painter_shader_text(false);
 	code = code.replace("uniform sampler2D ops : filter_nearest, repeat_disable;", "uniform sampler2D ops : filter_nearest, repeat_disable;\nuniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;");
 	// The group's picture is premultiplied: a child that draws nothing there (a transparent button) stays transparent instead of black.
 	code = code.replace("COLOR = res * v_mod;", "vec4 group_pic = textureLod(screen_texture, SCREEN_UV, 0.0);\n\tif (group_pic.a > 0.0001) {\n\t\tgroup_pic.rgb /= group_pic.a;\n\t}\n\tCOLOR = vec4(group_pic.rgb, group_pic.a * res.a);");
@@ -945,7 +997,7 @@ void fragment() {
 )";
 
 static String mask_layer_shader_code() {
-	String code = PAINTER_SHADER;
+	String code = painter_shader_text(false);
 	const int at = code.find("void fragment() {");
 	return code.substr(0, at) + POLYGON_SHADER_CODE + MASK_LAYER_SHADER_CODE;
 }
@@ -955,8 +1007,8 @@ static String mask_layer_shader_code() {
 // of boxes whose borders are none or solid, text and images runs it. The full shader is one big fragment program whose register use
 // holds its occupancy down for every pixel, whatever the pixel draws (compiling the three kinds out measured 22% of the GPU time of the
 // inventory screen and 29% of the tooltips'). It is made when the first such run is recorded and shared like the full one.
-static String simple_shader_code() {
-	const Vector<String> lines = String(PAINTER_SHADER).split("\n");
+static String simple_shader_code(bool p_ambient) {
+	const Vector<String> lines = painter_shader_text(p_ambient).split("\n");
 	String out;
 	bool skipping = false;
 	for (const String &line : lines) {
@@ -985,19 +1037,25 @@ enum SharedShader {
 	PS_PROJECTION_BLEND, // ... blending with the target behind it (mix-blend-mode)
 	PS_FILTER, // filter_effects.cpp: the group variant
 	PS_FILTER_BACKDROP, // ... the backdrop one
+	PS_FULL_AMBIENT, // PS_FULL with the clip and colour matrix of the layer or clip it is under (task 717)
+	PS_SIMPLE_AMBIENT, // PS_SIMPLE with the same; a run of plain rectangles takes this one too
 	PS_MAX
 };
 
 static const char *const SHARED_SHADER_NAMES[PS_MAX] = {
-	"painter_full", "painter_simple", "painter_mask", "painter_mask_layer", "blend", "picture", "projection", "projection_blend", "filter", "filter_backdrop"
+	"painter_full", "painter_simple", "painter_mask", "painter_mask_layer", "blend", "picture", "projection", "projection_blend", "filter", "filter_backdrop", "painter_full_ambient", "painter_simple_ambient"
 };
 
 static String shared_shader_code(SharedShader p_kind) {
 	switch (p_kind) {
 		case PS_FULL:
-			return PAINTER_SHADER;
+			return painter_shader_text(false);
 		case PS_SIMPLE:
-			return simple_shader_code();
+			return simple_shader_code(false);
+		case PS_FULL_AMBIENT:
+			return painter_shader_text(true);
+		case PS_SIMPLE_AMBIENT:
+			return simple_shader_code(true);
 		case PS_MASK:
 			return mask_shader_code();
 		case PS_MASK_LAYER:
@@ -1053,6 +1111,10 @@ static RID get_shared_shader() {
 
 static RID get_simple_shader() {
 	return get_shared_shader_rid(PS_SIMPLE);
+}
+
+static RID get_ambient_shader(bool p_simple) {
+	return get_shared_shader_rid(p_simple ? PS_SIMPLE_AMBIENT : PS_FULL_AMBIENT);
 }
 
 static RID get_mask_layer_shader() {
@@ -1195,6 +1257,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 		rs->free_rid(p_node->extra_material);
 	}
 	_free_range(p_node->row_start, p_node->row_count);
+	if (p_node->amb) {
+		_release_ambient(p_node);
+	}
 	memdelete(p_node);
 }
 
@@ -1203,6 +1268,7 @@ void CanvasPainter::_clear_tree() {
 		_free_node(root);
 		root = nullptr;
 	}
+	ambients.clear();
 	for (uint32_t i = 0; i < row_used.size(); i++) {
 		row_used[i] = 0;
 	}
@@ -1352,6 +1418,13 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	}
 	if (simple_material.is_valid()) {
 		rs->material_set_param(simple_material, "ops", ops_texture);
+	}
+	for (Node *n : ambients) {
+		for (RID &m : n->amb->materials) {
+			if (m.is_valid()) {
+				rs->material_set_param(m, "ops", ops_texture);
+			}
+		}
 	}
 }
 
@@ -4411,7 +4484,13 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 			_apply_clip(p_node, op);
 			return;
 		}
+		if (const int kind = _wants_ambient(p_node->parent, p_spec)) {
+			// Nothing but runs inside: no group. The item draws nothing; its runs' shader clips them (PNT-4).
+			_setup_ambient(p_node, p_spec, kind);
+			return;
+		}
 		// A rounded clip: the item draws the shape itself and, as a clip-only canvas group, masks its children with it.
+		p_node->is_group = true;
 		if (!mask_material.is_valid()) {
 			mask_material = rs->material_create();
 			rs->material_set_shader(mask_material, get_shared_mask_shader());
@@ -4445,6 +4524,7 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 	}
 	if (op.x().mask_index >= 0 && op.x().mask_index < _masks().size()) {
 		// mask-image: a transparent canvas group whose own draw, a quad over what the mask lets through, runs the mask shader over the picture.
+		p_node->is_group = true;
 		rs->canvas_item_set_transform(p_node->item, op.x().transform);
 		p_node->material = rs->material_create();
 		rs->material_set_shader(p_node->material, get_mask_layer_shader());
@@ -4469,6 +4549,14 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	if (op.x().filter_index >= 0 && op.x().filter_index < _filters().size()) {
+		if (const int kind = _wants_ambient(p_node->parent, p_spec)) {
+			// A filter of colour functions that the runs below it can apply themselves, with nothing else inside: a plain layer (PNT-16).
+			_apply_layer(p_node, op);
+			_setup_ambient(p_node, p_spec, kind);
+			p_node->material_hash = _filters()[op.x().filter_index].hash;
+			return;
+		}
+		p_node->is_group = true;
 		rs->canvas_item_set_transform(p_node->item, op.x().transform);
 		// filter: a canvas group whose own draw runs the filter shader over the picture of the element and what is inside it. The
 		// group's region is the layer's rect plus what the blur reaches past it, so the mip levels the taps read are made.
@@ -4488,6 +4576,7 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 	}
 	if (op.resource_index >= 0 && op.resource_index < _materials().size() && _materials()[op.resource_index].material.is_valid() && _materials()[op.resource_index].material->get_shader().is_valid()) {
 		rs->canvas_item_set_transform(p_node->item, op.x().transform);
+		p_node->is_group = true;
 		// -godot-material: a canvas group whose own draw (a rect over the box and the margin round it) runs the user's shader, which
 		// reads the group's picture as screen_texture. Opacity rides on the group's modulate.
 		const MaterialSpec &spec = _materials()[op.resource_index];
@@ -4539,7 +4628,9 @@ uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
 // Sets a layer item's transform and group opacity (whether it is a group at all is part of its key).
 void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 	RenderingServer *rs = RenderingServer::get_singleton();
+	p_node->is_group = p_op.group_opacity;
 	if (p_op.x().mask_index >= 0 && list && p_op.x().mask_index < _masks().size()) {
+		p_node->is_group = true;
 		rs->canvas_item_set_transform(p_node->item, p_op.x().transform);
 		p_node->layer_xform_sent = false; // not tracked on this branch: the next plain call sends its own
 		p_node->layer_mode = 0;
@@ -4556,6 +4647,7 @@ void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 		stats.layer_item_calls++;
 		p_node->layer_xform = p_op.x().transform;
 		p_node->layer_xform_sent = true;
+		ambient_dirty = ambient_dirty || !ambients.is_empty(); // a clip below it (or beside it, in the page) is placed by the layers above
 	}
 	if (p_op.x().opacity < 1.0f && p_op.group_opacity) {
 		// A real group: the subtree is drawn into the group's picture, which fades as one (items that overlap composite before they fade).
@@ -5070,11 +5162,330 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	return node;
 }
 
+// ---- Clips and colour filters drawn by their runs' shader (task 717, PNT-4 and PNT-16)
+
+// A rounded clip is a canvas group in the engine (an offscreen pass, a mask draw and a copy for each clip, in every frame), and a filter of
+// colour functions only (brightness, grayscale, saturate, contrast, invert on a hover or disabled state) is a canvas group too. When all that
+// is inside one is runs (boxes, text, images: what the painter's shader draws) and plain layers, the group is not made: the runs go through
+// the ambient variants of the shader, which put the clip's coverage on the colour (the maths of the group's mask draw, on the colour the run
+// made) and take the colour through the filter's matrix. The node owns an Ambient, which holds the numbers the runs' materials are given.
+//
+// A pixel is taken to the clip's space in the vertex shader: the item's world transform (MODEL_MATRIX, which has every transform of the
+// item's parents and the draw's own, a stretched text's) and then the inverse of the clip's world transform, which this class works out
+// from the view's (set_world()) and the layers between (_refresh_ambients()). So a scroll layer inside the clip costs nothing: the world
+// transform of what is drawn moves, the clip does not.
+
+// The clip's colour filter folded into one matrix, when that gives the pixels the group would. The group applies each stage to the whole
+// picture and clamps it; a colour matrix is affine and the over operator is a mix, so applying the matrix to each run first gives the same
+// pixel as long as no stage clamps: the stages are tried on the corners of the colour cube (an affine map is extreme there) and a stage
+// whose output leaves 0..1 means the group stays. Alpha must pass through (an opacity() stage fades a group as one, not each run).
+bool CanvasPainter::_filter_folds(const FilterSpec &p_filter, float r_matrix[16]) const {
+	if (p_filter.backdrop || p_filter.sigma > 0.0f || p_filter.shadow_count > 0 || p_filter.post_count != 0 || p_filter.pre_count <= 0 || p_filter.clip_rect[2] > 0.0f) {
+		return false;
+	}
+	float m[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+	float o[3] = { 0, 0, 0 };
+	for (int st = 0; st < p_filter.pre_count && st < FilterSpec::MAX_STAGES; st++) {
+		const float *s = p_filter.stages + st * 20;
+		if (s[12] != 0.0f || s[13] != 0.0f || s[14] != 0.0f || s[15] != 1.0f || s[19] != 0.0f || s[3] != 0.0f || s[7] != 0.0f || s[11] != 0.0f) {
+			return false;
+		}
+		float n[9];
+		float no[3];
+		for (int r = 0; r < 3; r++) {
+			for (int c = 0; c < 3; c++) {
+				n[r * 3 + c] = s[r * 4] * m[c] + s[r * 4 + 1] * m[3 + c] + s[r * 4 + 2] * m[6 + c];
+			}
+			no[r] = s[r * 4] * o[0] + s[r * 4 + 1] * o[1] + s[r * 4 + 2] * o[2] + s[16 + r];
+		}
+		for (int i = 0; i < 9; i++) {
+			m[i] = n[i];
+		}
+		for (int i = 0; i < 3; i++) {
+			o[i] = no[i];
+		}
+		for (int corner = 0; corner < 8; corner++) {
+			const float x[3] = { (float)(corner & 1), (float)((corner >> 1) & 1), (float)((corner >> 2) & 1) };
+			for (int r = 0; r < 3; r++) {
+				const float y = m[r * 3] * x[0] + m[r * 3 + 1] * x[1] + m[r * 3 + 2] * x[2] + o[r];
+				if (y < -0.0001f || y > 1.0001f) {
+					return false;
+				}
+			}
+		}
+	}
+	for (int r = 0; r < 3; r++) {
+		r_matrix[r * 4] = m[r * 3];
+		r_matrix[r * 4 + 1] = m[r * 3 + 1];
+		r_matrix[r * 4 + 2] = m[r * 3 + 2];
+		r_matrix[r * 4 + 3] = 0.0f;
+	}
+	r_matrix[12] = o[0];
+	r_matrix[13] = o[1];
+	r_matrix[14] = o[2];
+	r_matrix[15] = 0.0f;
+	return true;
+}
+
+// The digest of what an ambient holds (only with record_digest): a filter's matrix sent again in place changes it, as recording it again would.
+static uint64_t ambient_digest(const float *p_shape, const float *p_matrix) {
+	return hbytes(hbytes(0xA3B1E27ULL, p_shape, sizeof(float) * 12), p_matrix, sizeof(float) * 16);
+}
+
+// Nothing below p_spec but runs, plain layers and scissor clips: what a run's shader can draw in place of the group.
+bool CanvasPainter::_subtree_is_runs(const Spec &p_spec) const {
+	for (int s = p_spec.first_child; s >= 0; s = specs[s].next) {
+		const Spec &c = specs[s];
+		switch (c.kind) {
+			case Node::RUN:
+				break;
+			case Node::CLIP: {
+				_select_tables(c.op_begin);
+				if (!_clip_is_scissor(_op_at(c.op_begin), c.square)) {
+					return false;
+				}
+			} break;
+			case Node::LAYER: {
+				_select_tables(c.op_begin);
+				const PaintOp &op = _op_at(c.op_begin);
+				if (op.x().viewport_index >= 0 || op.x().filter_index >= 0 || op.x().mask_index >= 0 || op.resource_index >= 0 || op.group_opacity) {
+					return false;
+				}
+			} break;
+			default:
+				return false;
+		}
+		if (!_subtree_is_runs(c)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// 0 for a group as before, else an Ambient::Kind + 1: this clip or filter layer is drawn by its runs' shader. Only outside every other
+// canvas group (the world transform of what is drawn in a group is not the page's) and every other ambient (a run takes one set of numbers).
+int CanvasPainter::_wants_ambient(const Node *p_parent, const Spec &p_spec) const {
+	if (!list || (p_spec.kind != Node::CLIP && p_spec.kind != Node::LAYER)) {
+		return 0;
+	}
+	_select_tables(p_spec.op_begin);
+	const PaintOp &op = _op_at(p_spec.op_begin);
+	int kind = 0;
+	if (p_spec.kind == Node::CLIP) {
+		if (!shader_clips || !world_valid || _clip_is_scissor(op, p_spec.square) || op.force_mask || op.x().polygon_index >= 0 || !op.shape.is_rounded()) {
+			return 0;
+		}
+		// A clip-path masks the element's picture once, the element's own background and border included; a shader would clip each of them
+		// (twice the coverage on the rim where they overlap). An overflow clip is a clip of each draw in Chrome too.
+		if (op.box != INVALID_BOX && tree && (uint32_t)op.box < tree->boxes.size()) {
+			const Box &box = tree->boxes[op.box];
+			if (box.style && box.style->clip_path.kind != ClipPath::NONE) {
+				return 0;
+			}
+		}
+		kind = Ambient::CLIP + 1;
+	} else {
+		if (!fold_filters || op.x().filter_index < 0 || op.x().filter_index >= _filters().size() || op.x().viewport_index >= 0 || op.x().mask_index >= 0 || op.resource_index >= 0 || op.group_opacity || op.x().opacity < 1.0f || op.x().ancestor_alpha < 1.0f) {
+			return 0;
+		}
+		float matrix[16];
+		if (!_filter_folds(_filters()[op.x().filter_index], matrix)) {
+			return 0;
+		}
+		kind = Ambient::COLOR + 1;
+	}
+	for (const Node *n = p_parent; n; n = n->parent) {
+		if (n->amb || n->is_group || n->kind == Node::VIEWPORT) {
+			return 0;
+		}
+	}
+	return _subtree_is_runs(p_spec) ? kind : 0;
+}
+
+CanvasPainter::Node *CanvasPainter::_ambient_of(Node *p_node) const {
+	for (Node *n = p_node; n; n = n->parent) {
+		if (n->amb) {
+			return n;
+		}
+	}
+	return nullptr;
+}
+
+void CanvasPainter::_setup_ambient(Node *p_node, const Spec &p_spec, int p_kind) {
+	_select_tables(p_spec.op_begin);
+	const PaintOp &op = _op_at(p_spec.op_begin);
+	Ambient *amb = memnew(Ambient);
+	amb->kind = (Ambient::Kind)(p_kind - 1);
+	if (amb->kind == Ambient::CLIP) {
+		const Vector2 hs = op.shape.rect.size * 0.5f;
+		const Vector2 c = op.shape.rect.position + hs;
+		const float shape[12] = { c.x, c.y, hs.x, hs.y, op.shape.radii[0].x, op.shape.radii[0].y, op.shape.radii[1].x, op.shape.radii[1].y, op.shape.radii[2].x, op.shape.radii[2].y, op.shape.radii[3].x, op.shape.radii[3].y };
+		memcpy(amb->shape, shape, sizeof(shape));
+		stats.shader_clips++;
+	} else {
+		_filter_folds(_filters()[op.x().filter_index], amb->matrix);
+		stats.folded_filters++;
+	}
+	p_node->amb = amb;
+	ambients.push_back(p_node);
+	ambient_dirty = true;
+	if (record_digest) {
+		p_node->digest = ambient_digest(amb->shape, amb->matrix);
+	}
+}
+
+void CanvasPainter::_release_ambient(Node *p_node) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (RID &m : p_node->amb->materials) {
+		if (rs && m.is_valid()) {
+			rs->free_rid(m);
+		}
+	}
+	for (uint32_t i = 0; i < ambients.size(); i++) {
+		if (ambients[i] == p_node) {
+			ambients.remove_at_unordered(i);
+			break;
+		}
+	}
+	memdelete(p_node->amb);
+	p_node->amb = nullptr;
+}
+
+// Gives a material the numbers an Ambient holds. (The colour matrix and the clip's shape are set once, the clip's transform when it moves.)
+void CanvasPainter::_send_ambient(const Ambient &p_amb, RID p_material) const {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (p_amb.kind == Ambient::CLIP) {
+		const float *s = p_amb.shape;
+		rs->material_set_param(p_material, "clip_s", Vector4(s[0], s[1], s[2], s[3]));
+		rs->material_set_param(p_material, "clip_r1", Vector4(s[4], s[5], s[6], s[7]));
+		rs->material_set_param(p_material, "clip_r2", Vector4(s[8], s[9], s[10], s[11]));
+		rs->material_set_param(p_material, "clip_on", 1.0f);
+		rs->material_set_param(p_material, "clip_a", p_amb.to_clip.columns[0]);
+		rs->material_set_param(p_material, "clip_b", p_amb.to_clip.columns[1]);
+		rs->material_set_param(p_material, "clip_o", p_amb.to_clip.columns[2]);
+	} else {
+		const float *m = p_amb.matrix;
+		rs->material_set_param(p_material, "cm_r0", Vector4(m[0], m[1], m[2], 0));
+		rs->material_set_param(p_material, "cm_r1", Vector4(m[4], m[5], m[6], 0));
+		rs->material_set_param(p_material, "cm_r2", Vector4(m[8], m[9], m[10], 0));
+		rs->material_set_param(p_material, "cm_o", Vector4(m[12], m[13], m[14], 0));
+		rs->material_set_param(p_material, "cm_on", 1.0f);
+	}
+}
+
+RID CanvasPainter::_ambient_material(Node *p_provider, bool p_simple) {
+	Ambient &amb = *p_provider->amb;
+	RID &mat = amb.materials[p_simple ? 1 : 0];
+	if (!mat.is_valid()) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		mat = rs->material_create();
+		rs->material_set_shader(mat, get_ambient_shader(p_simple));
+		if (ops_texture.is_valid()) {
+			rs->material_set_param(mat, "ops", ops_texture);
+		}
+		_send_ambient(amb, mat);
+	}
+	return mat;
+}
+
+// A layer moved, or the view did: each clip's transform from the world to its own space is worked out again and the materials told when it
+// is not what they hold. The world transform of a clip is the view's, then every layer between (a plain layer's item transform).
+void CanvasPainter::_refresh_ambients() {
+	ambient_dirty = false;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (Node *node : ambients) {
+		Ambient &amb = *node->amb;
+		if (amb.kind != Ambient::CLIP) {
+			continue;
+		}
+		Transform2D chain;
+		for (const Node *n = node->parent; n; n = n->parent) {
+			if (n->kind == Node::LAYER && n->layer_xform_sent) {
+				chain = n->layer_xform * chain;
+			}
+		}
+		const Transform2D at = world * chain;
+		Transform2D inverse;
+		const float det = at.determinant();
+		if (Math::abs(det) < 1e-12f) {
+			inverse = Transform2D(0, 0, 0, 0, 1.0e9f, 1.0e9f); // collapsed: nothing of it is inside the clip
+		} else {
+			inverse = at.affine_inverse();
+		}
+		if (amb.sent && amb.to_clip == inverse) {
+			continue;
+		}
+		amb.to_clip = inverse;
+		amb.sent = true;
+		for (RID &m : amb.materials) {
+			if (m.is_valid()) {
+				rs->material_set_param(m, "clip_a", inverse.columns[0]);
+				rs->material_set_param(m, "clip_b", inverse.columns[1]);
+				rs->material_set_param(m, "clip_o", inverse.columns[2]);
+			}
+		}
+	}
+}
+
+void CanvasPainter::set_world(const Transform2D &p_world, bool p_valid) {
+	if (p_valid != world_valid) {
+		world_valid = p_valid;
+		world = p_world;
+		if (root) {
+			clear(); // what was drawn as groups or by shader was decided for the other
+		}
+		return;
+	}
+	if (world != p_world) {
+		world = p_world;
+		if (!ambients.is_empty()) {
+			_refresh_ambients();
+		}
+	}
+}
+
+void CanvasPainter::count_groups(int &r_clip_groups, int &r_filter_groups, int &r_other_groups, int &r_viewports, int &r_shader_clips, int &r_folded_filters) const {
+	r_clip_groups = r_filter_groups = r_other_groups = r_viewports = r_shader_clips = r_folded_filters = 0;
+	LocalVector<const Node *> todo;
+	if (root) {
+		todo.push_back(root);
+	}
+	while (!todo.is_empty()) {
+		const Node *n = todo[todo.size() - 1];
+		todo.remove_at(todo.size() - 1);
+		if (n->amb) {
+			(n->amb->kind == Ambient::CLIP ? r_shader_clips : r_folded_filters)++;
+		} else if (n->kind == Node::VIEWPORT) {
+			r_viewports++;
+		} else if (n->is_group) {
+			if (n->kind == Node::CLIP) {
+				r_clip_groups++;
+			} else if (n->filter_key != 0 || n->material.is_valid()) {
+				r_filter_groups++;
+			} else {
+				r_other_groups++;
+			}
+		}
+		for (const Node *c : n->children) {
+			todo.push_back(c);
+		}
+		for (const Node *c : n->chain) {
+			todo.push_back(c);
+		}
+	}
+}
+
 // Gives a run's item its material and filter and records the run into it (an item that is new, or one that was cleared).
 void CanvasPainter::_setup_run(Node *p_node, const Spec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	RID want; // a run of plain rectangles takes the engine's own shader
-	if (!p_spec.fill) {
+	if (Node *provider = _ambient_of(p_node->parent)) {
+		// Under a clip or a colour filter that is drawn by the runs' shader: the variant that has its numbers (a plain rectangle takes the simple one).
+		want = _ambient_material(provider, p_spec.fill || p_spec.simple);
+		if (!p_spec.fill && p_spec.simple) {
+			stats.simple_runs++;
+		}
+	} else if (!p_spec.fill) {
 		if (p_spec.simple) {
 			if (!simple_material.is_valid()) {
 				simple_material = rs->material_create();
@@ -5312,6 +5723,11 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 	for (uint32_t k = 0; k < matched.size(); k++) {
 		Node *node = matched[k];
 		const Spec &spec = specs[spec_of[k]];
+		if (node && (spec.kind == Node::CLIP || spec.kind == Node::LAYER) && node->content != spec.content && (_wants_ambient(p_node, spec) != 0) != (node->amb != nullptr)) {
+			// What is inside a clip, or the filter's numbers, no longer let the runs draw it (or now do): the node is made again, as the other kind.
+			_free_node(node);
+			node = nullptr;
+		}
 		if (node) {
 			if (spec.kind == Node::LAYER && node->params != spec.params) {
 				_select_tables(spec.op_begin);
@@ -5344,6 +5760,23 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 					}
 					if (push.x().viewport_index >= 0 && push.x().viewport_index < _viewports().size() && node->material_hash != _viewport_hash(_viewports()[push.x().viewport_index])) {
 						_apply_viewport(node, _viewports()[push.x().viewport_index]);
+					}
+				}
+				if (node->amb && node->amb->kind == Ambient::COLOR) {
+					_select_tables(spec.op_begin);
+					const PaintOp &push = _op_at(spec.op_begin);
+					if (push.x().filter_index >= 0 && push.x().filter_index < _filters().size() && node->material_hash != _filters()[push.x().filter_index].hash) {
+						// A filter that moves its numbers (a hover fading in): the matrix is sent again, nothing is recorded.
+						_filter_folds(_filters()[push.x().filter_index], node->amb->matrix);
+						node->material_hash = _filters()[push.x().filter_index].hash;
+						if (record_digest) {
+							node->digest = ambient_digest(node->amb->shape, node->amb->matrix);
+						}
+						for (RID &m : node->amb->materials) {
+							if (m.is_valid()) {
+								_send_ambient(*node->amb, m);
+							}
+						}
 					}
 				}
 				if ((node->kind == Node::LAYER || node->kind == Node::BACKDROP || node->kind == Node::SHADER) && node->material.is_valid()) {
@@ -7247,6 +7680,9 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 	stats.layers_patched = layers_patched;
 	stats.untouched = dirty_buckets.is_empty() && dirty_clips.is_empty() && layers_patched == 0;
 	stats.rows = _count_rows_used();
+	if (ambient_dirty) {
+		_refresh_ambients();
+	}
 	if (rows_dirty) {
 		_upload();
 	}
@@ -7397,6 +7833,9 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	stack.clear();
 	_relink_shared();
 	stats.rows = _count_rows_used();
+	if (ambient_dirty) {
+		_refresh_ambients();
+	}
 	if (rows_dirty) {
 		_upload();
 	}
