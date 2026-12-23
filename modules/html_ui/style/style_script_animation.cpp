@@ -528,6 +528,7 @@ AnimTarget script_find_target(HashMap<NodeId, ElementAnim> &p_anims, NodeId p_no
 	if (!ea) {
 		return t;
 	}
+	ea->settled = false; // whatever the caller does to the animation, the next tick looks at it
 	t.ea = ea;
 	for (RunningTransition &rt : ea->transitions) {
 		if (rt.uid == p_uid && !rt.finished) {
@@ -639,6 +640,7 @@ uint32_t StyleEngine::create_script_animation(Dom &p_dom, NodeId p_node, const V
 	sa.ra.def.easing.kind = EasingFunction::LINEAR;
 	I.forget_destroyed(p_dom);
 	ElementAnim &ea = I.anims[p_node];
+	ea.settled = false;
 	ea.had_scripts = true;
 	ea.scripts.push_back(sa);
 	p_dom.mark_dirty(p_node, DIRTY_STYLE);
@@ -649,9 +651,14 @@ uint32_t StyleEngine::create_script_animation(Dom &p_dom, NodeId p_node, const V
 
 void StyleEngine::Impl::script_rebuild_keyframes(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim) {
 	for (ScriptAnimation &sa : r_anim.scripts) {
+		if (!sa.keyframes_dirty && !html_ui_animation_legacy_for_test() && sa.ra.context_free && !sa.ra.keyframes.is_empty()) {
+			continue; // made from declarations that read nothing of the element: its style changing leaves them as they are (task 686)
+		}
 		sa.ra.keyframes.clear();
 		sa.ra.props.clear();
 		sa.ra.custom_props.clear();
+		sa.ra.forget_tracks();
+		bool context_free = true;
 		for (const ScriptKeyframe &k : sa.source) {
 			KeyframeStyle ks;
 			ks.offset = (float)k.offset;
@@ -660,7 +667,12 @@ void StyleEngine::Impl::script_rebuild_keyframes(const Dom &p_dom, NodeId p_node
 			ks.has_easing = true;
 			ks.composite = k.composite;
 			sa.ra.keyframes.push_back(ks);
+			context_free = context_free && keyframe_declarations_context_free(k.decls);
 		}
+		for (uint16_t prop : sa.ra.props) {
+			context_free = context_free && prop < CSS_PROP_LONGHAND_COUNT && css_property_animates_in_place((CssProp)prop);
+		}
+		sa.ra.context_free = context_free && sa.ra.custom_props.is_empty();
 		sa.keyframes_dirty = false;
 	}
 }
@@ -693,7 +705,7 @@ void StyleEngine::Impl::script_update_finished(NodeId p_node, ElementAnim &r_ani
 	}
 }
 
-void StyleEngine::Impl::script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out) {
+void StyleEngine::Impl::script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out, bool p_in_place) {
 	script_update_finished(p_node, r_anim);
 	for (ScriptAnimation &sa : r_anim.scripts) {
 		if (sa.idle || sa.removed) {
@@ -704,7 +716,7 @@ void StyleEngine::Impl::script_apply(NodeId p_node, ElementAnim &r_anim, Compute
 		if (!er.has_progress || sa.ra.keyframes.is_empty()) {
 			continue;
 		}
-		anim_sample_keyframes(sa.ra, r_anim, r_out, er.progress, true, sa.composite);
+		anim_sample_keyframes(sa.ra, r_anim, r_out, er.progress, true, sa.composite, p_in_place);
 	}
 }
 
@@ -924,6 +936,7 @@ Vector<AnimationHandle> StyleEngine::get_animations(const Dom &p_dom, NodeId p_n
 		if (!ea) {
 			continue;
 		}
+		ea->settled = false;
 		auto relevant = [&](const AnimTarget &t) {
 			if (target_idle(t)) {
 				return false;
