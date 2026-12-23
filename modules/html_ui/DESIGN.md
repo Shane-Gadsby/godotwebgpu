@@ -2138,6 +2138,14 @@ plane distance turned to the camera, with the point the pointer holds on the ray
 map); a D-pad direction or stick tilt held while a keyboard or gamepad drag is carried repeats after `html_ui/drag/pad_repeat_delay`
 (0.4 s) every `html_ui/drag/pad_repeat_interval` (0.18 s), until it is let go (`_pad_repeat`; keys keep using their own echoes).
 
+**Held pad directions** (`HtmlView::_handle_nav_action`, `_nav_step`, `_nav_repeat_tick`; task 607): a D-pad button or stick tilt that presses
+`ui_up/down/left/right` steps once (`nav_held` has a bit per direction: the stream of motion events a held stick sends is swallowed
+until an event releases that action), then repeats `_nav_step` with the first event after `html_ui/input/pad_repeat_delay` (0.4 s)
+every `html_ui/input/pad_repeat_interval` (0.14 s); `_nav_release` lets go on an event that releases the action, and the per-frame tick
+asks `Input::is_action_pressed` as well (focus lost, no release event). Keys keep their own echoes. A focused range (the directions along its
+track) or closed drop-down select (left and right) takes the step as the matching key through `FormControls::pad_step` before the focus
+moves; up and down on a horizontal range, a list box and everything else still move the focus.
+
 **Custom meshes.** A held pointer that leaves a `SHAPE_CUSTOM` surface carries on in the plane of the last triangle it was over
 (`Pointer::last_tri`, `_raycast_local(..., p_tri_hint)`), the triangle's UV mapping continued linearly, so the page position keeps
 moving instead of freezing at the edge.

@@ -1304,6 +1304,7 @@ void HtmlView::_frame(double p_delta) {
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
 	touch_selection.tick(*this, p_delta); // the handles, the bar, scrolling while a handle is dragged near an edge
 	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
+	_nav_repeat_tick(p_delta); // a pad's D-pad or stick held down: the step repeats
 	if (HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale()) {
 		queue_update(); // another view saw the player switch device, or an action a prompt shows was remapped
 	}
@@ -1929,6 +1930,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_FOCUS_EXIT: {
+			_nav_reset();
 			if (_alive(focused)) {
 				remembered_focus = focused;
 				_set_focus(INVALID_NODE, false);

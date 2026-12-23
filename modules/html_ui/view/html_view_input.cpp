@@ -2450,6 +2450,82 @@ static bool _is_joy_accept(const Ref<InputEvent> &p_event) {
 	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
 }
 
+// The four directions a pad can hold: the action, the way the focus moves and the key a form control gets for it.
+static const struct {
+	const char *action;
+	HtmlView::Direction direction;
+	Key key;
+} NAV_DIRS[4] = {
+	{ "ui_up", HtmlView::DIR_UP, Key::UP },
+	{ "ui_down", HtmlView::DIR_DOWN, Key::DOWN },
+	{ "ui_left", HtmlView::DIR_LEFT, Key::LEFT },
+	{ "ui_right", HtmlView::DIR_RIGHT, Key::RIGHT },
+};
+
+// 0 to 3 (up, down, left, right) when the event is a D-pad button or stick tilt that presses a direction, else -1. Keys echo by themselves.
+int HtmlView::_pad_direction_of(const Ref<InputEvent> &p_event) const {
+	if (!p_event->is_class("InputEventJoypadButton") && !p_event->is_class("InputEventJoypadMotion")) {
+		return -1;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (p_event->is_action_pressed(NAV_DIRS[i].action, true)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void HtmlView::_nav_reset() {
+	nav_held = 0;
+	nav_repeat_dir = -1;
+	nav_repeat_event.unref();
+}
+
+// A pad event that lets a held direction go (the button up, or the stick back under its dead zone or across to the other side).
+void HtmlView::_nav_release(const Ref<InputEvent> &p_event) {
+	if (!nav_held) {
+		return;
+	}
+	for (int i = 0; i < 4; i++) {
+		if ((nav_held & (1 << i)) && p_event->is_action_released(NAV_DIRS[i].action)) {
+			nav_held &= ~(1 << i);
+			if (nav_repeat_dir == i) {
+				nav_repeat_dir = -1;
+				nav_repeat_event.unref();
+			}
+		}
+	}
+}
+
+// A stick sends a stream of motion events while it is held over: the step is made on the first, then repeats on a timer (the same rate
+// as a drag's, html_ui/input/pad_repeat_*), until the direction is let go. What no event reports (focus lost, the view hidden) is
+// caught by asking the input map whether the action is still down.
+void HtmlView::_nav_repeat_tick(double p_delta) {
+	if (!nav_held) {
+		return;
+	}
+	Input *input = Input::get_singleton();
+	for (int i = 0; i < 4; i++) {
+		if ((nav_held & (1 << i)) && (view_inert || !input || !input->is_action_pressed(NAV_DIRS[i].action))) {
+			nav_held &= ~(1 << i);
+			if (nav_repeat_dir == i) {
+				nav_repeat_dir = -1;
+				nav_repeat_event.unref();
+			}
+		}
+	}
+	if (nav_repeat_dir < 0 || nav_repeat_event.is_null()) {
+		return;
+	}
+	nav_repeat_wait -= p_delta;
+	if (nav_repeat_wait <= 0.0) {
+		const double interval = interaction_setting("html_ui/input/pad_repeat_interval", 0.14f);
+		nav_repeat_wait = MAX(nav_repeat_wait + interval, 0.0);
+		const Ref<InputEvent> event = nav_repeat_event; // the step may run script that lets go
+		_nav_step(event, nav_repeat_dir);
+	}
+}
+
 bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key) {
 	if ((!p_allow_key && p_event->is_class("InputEventKey")) || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		return false;
@@ -2458,54 +2534,72 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 	if (released.is_valid() && !released->is_pressed() && released->get_button_index() == JoyButton::A) {
 		_hold_release(false, StringName(ACTION_ACCEPT_NAME));
 	}
+	_nav_release(p_event);
 	if (!p_event->is_pressed() || !InputMap::get_singleton()) {
 		return false;
 	}
-	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
+	ensure_input_actions();
+	const int pad_dir = _pad_direction_of(p_event);
+	if (pad_dir >= 0) {
+		if (nav_held & (1 << pad_dir)) {
+			accept_event(); // the stick is still over: this is one more of its stream of motion events, not another push
+			return true;
+		}
+		// The left stick moves the virtual cursor, not the focus: nothing to repeat.
+		Ref<InputEventJoypadMotion> jm = p_event;
+		if (!(virtual_cursor_enabled && jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y))) {
+			nav_held |= 1 << pad_dir;
+			nav_repeat_dir = pad_dir;
+			nav_repeat_event = p_event;
+			nav_repeat_wait = interaction_setting("html_ui/input/pad_repeat_delay", 0.4f);
+		}
+	}
+	if (_nav_step(p_event, pad_dir)) {
 		accept_event();
+		return true;
+	}
+	return false; // nothing further that way: Godot's own focus navigation may move on to the next Control
+}
+
+bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
+	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
 		return true;
 	}
 	if (virtual_cursor_enabled) {
 		// The left stick moves the virtual cursor, not the focus.
 		Ref<InputEventJoypadMotion> jm = p_event;
 		if (jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y)) {
-			accept_event();
 			return true;
 		}
 	}
-	ensure_input_actions();
 	if (p_event->is_action_pressed("html_ui_page_previous", true) || p_event->is_action_pressed("html_ui_page_next", true)) {
-		if (_page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1)) {
-			accept_event();
-			return true;
+		return _page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1);
+	}
+	int dir = p_direction;
+	if (dir < 0) { // a key (its own echoes repeat it)
+		for (int i = 0; i < 4 && dir < 0; i++) {
+			if (p_event->is_action_pressed(NAV_DIRS[i].action, true)) {
+				dir = i;
+			}
+		}
+	}
+	if (dir < 0) {
+		if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
+			if (_alive(focused)) {
+				_activate(focused.id, true);
+				return true;
+			}
 		}
 		return false;
 	}
-	Direction d;
-	if (p_event->is_action_pressed("ui_up", true)) {
-		d = DIR_UP;
-	} else if (p_event->is_action_pressed("ui_down", true)) {
-		d = DIR_DOWN;
-	} else if (p_event->is_action_pressed("ui_left", true)) {
-		d = DIR_LEFT;
-	} else if (p_event->is_action_pressed("ui_right", true)) {
-		d = DIR_RIGHT;
-	} else if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
-		if (_alive(focused)) {
-			_activate(focused.id, true);
-			accept_event();
+	// A range slider and a drop-down select own the directions their keys use: the pad changes the value instead of leaving.
+	if (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion")) {
+		if (_alive(focused) && forms.pad_step(*this, focused.id, NAV_DIRS[dir].key)) {
 			return true;
 		}
-		return false;
-	} else {
-		return false;
 	}
 	bool trapped = false;
-	if (_spatial_impl(d, trapped) || trapped) {
-		accept_event();
-		return true;
-	}
-	return false; // nothing further that way: Godot's own focus navigation may move on to the next Control
+	return _spatial_impl(NAV_DIRS[dir].direction, trapped) || trapped;
 }
 
 void HtmlView::gui_input(const Ref<InputEvent> &p_event) {

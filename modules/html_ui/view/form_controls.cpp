@@ -1408,6 +1408,37 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 	}
 }
 
+bool FormControls::pad_step(HtmlView &p_view, NodeId p_node, Key p_key) {
+	Dom &dom = p_view.dom;
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || is_disabled(dom, p_node) || popup_node == p_node) {
+		return false;
+	}
+	const bool sideways = p_key == Key::LEFT || p_key == Key::RIGHT;
+	bool owns = false;
+	switch (kind_of(dom, p_node)) {
+		case KIND_RANGE: {
+			NodeBoxMap::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
+			const bool vertical = fit && frame_vertical(p_view.layout_tree.boxes[fit->value].frame);
+			owns = vertical ? !sideways : sideways;
+		} break;
+		case KIND_SELECT: {
+			const String *size = dom.get_attribute(p_node, SNAME("size"));
+			const bool list = dom.has_attribute(p_node, SNAME("multiple")) || (size && size->strip_edges().is_valid_int() && size->strip_edges().to_int() > 1);
+			owns = sideways && !list;
+		} break;
+		default:
+			break;
+	}
+	if (!owns) {
+		return false;
+	}
+	Ref<InputEventKey> key;
+	key.instantiate();
+	key->set_keycode(p_key);
+	key->set_pressed(true);
+	return key_down(p_view, p_node, key);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Pointer
 
