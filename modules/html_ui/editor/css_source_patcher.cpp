@@ -262,7 +262,7 @@ struct CssScan {
 			r.span = { p_begin, end };
 			r.prelude_span = { pb, pe };
 			r.block_span = { p_brace, end };
-			r.at_name = StringName(at_name);
+			r.at_mut().at_name = StringName(at_name);
 		}
 		if (at_name.is_empty()) {
 			sheet.rules.write[index].type = CSS_RULE_STYLE;
@@ -282,7 +282,7 @@ struct CssScan {
 				if (child < 0) {
 					break;
 				}
-				sheet.rules.write[index].child_rules.push_back(child);
+				sheet.rules.write[index].at_mut().child_rules.push_back(child);
 				i = MAX(sheet.rules[child].span.end, i + 1);
 			}
 		} else if (at_name == "font-face" || at_name == "property" || at_name == "page") {
@@ -291,7 +291,7 @@ struct CssScan {
 			parse_block_items(p_brace + 1, index);
 		} else if (at_name == "keyframes" || at_name.ends_with("-keyframes")) {
 			sheet.rules.write[index].type = CSS_RULE_KEYFRAMES;
-			sheet.rules.write[index].name = src.substr(pb, pe - pb);
+			sheet.rules.write[index].at_mut().name = src.substr(pb, pe - pb);
 		} else {
 			sheet.rules.write[index].type = CSS_RULE_UNKNOWN_AT;
 		}
@@ -324,7 +324,7 @@ struct CssScan {
 			trim_range(src, pb, pe);
 			CssRule &r = sheet.rules.write[index];
 			r.type = at_name == "import" ? CSS_RULE_IMPORT : CSS_RULE_UNKNOWN_AT;
-			r.at_name = StringName(at_name);
+			r.at_mut().at_name = StringName(at_name);
 			r.span = { i, j + 1 };
 			r.prelude_span = { pb, pe };
 			return index;

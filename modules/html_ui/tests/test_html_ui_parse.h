@@ -1046,25 +1046,25 @@ TEST_CASE("[HtmlUI][Parse] CSS: conditional group rules") {
 
 	const CssRule &media = sheet.rules[sheet.top_level[0]];
 	CHECK(media.type == CSS_RULE_MEDIA);
-	CHECK(media.at_name == "media");
+	CHECK(media.at().at_name == "media");
 	CHECK(sub(src, media.prelude_span) == "(min-width: 600px) and (orientation: landscape)");
-	CHECK(media.prelude.size() > 5);
-	REQUIRE(media.child_rules.size() == 2);
-	CHECK(sheet.rules[media.child_rules[0]].type == CSS_RULE_STYLE);
-	CHECK(sub(src, sheet.rules[media.child_rules[0]].span) == "a { x: y }");
-	const CssRule &inner = sheet.rules[media.child_rules[1]];
+	CHECK(media.at().prelude.size() > 5);
+	REQUIRE(media.at().child_rules.size() == 2);
+	CHECK(sheet.rules[media.at().child_rules[0]].type == CSS_RULE_STYLE);
+	CHECK(sub(src, sheet.rules[media.at().child_rules[0]].span) == "a { x: y }");
+	const CssRule &inner = sheet.rules[media.at().child_rules[1]];
 	CHECK(inner.type == CSS_RULE_MEDIA);
-	CHECK(sheet.rules[inner.child_rules[0]].selectors.selectors.size() == 1);
+	CHECK(sheet.rules[inner.at().child_rules[0]].selectors.selectors.size() == 1);
 	CHECK(sub(src, media.block_span).begins_with("{ a { x: y }"));
 	CHECK(sub(src, media.span).ends_with("} }"));
 
 	CHECK(sheet.rules[sheet.top_level[1]].type == CSS_RULE_SUPPORTS);
-	CHECK(sheet.rules[sheet.top_level[1]].child_rules.size() == 1);
+	CHECK(sheet.rules[sheet.top_level[1]].at().child_rules.size() == 1);
 	CHECK(sheet.rules[sheet.top_level[2]].type == CSS_RULE_CONTAINER);
-	CHECK(sheet.rules[sheet.top_level[2]].name == "sidebar");
-	CHECK(sheet.rules[sheet.top_level[3]].name == "");
-	CHECK(sheet.rules[sheet.top_level[4]].name == ""); // "not" is a keyword, not a name.
-	CHECK(sheet.rules[sheet.top_level[4]].child_rules.size() == 1);
+	CHECK(sheet.rules[sheet.top_level[2]].at().name == "sidebar");
+	CHECK(sheet.rules[sheet.top_level[3]].at().name == "");
+	CHECK(sheet.rules[sheet.top_level[4]].at().name == ""); // "not" is a keyword, not a name.
+	CHECK(sheet.rules[sheet.top_level[4]].at().child_rules.size() == 1);
 }
 
 TEST_CASE("[HtmlUI][Parse] CSS: keyframes, font-face, import, property and unknown at-rules") {
@@ -1085,16 +1085,16 @@ TEST_CASE("[HtmlUI][Parse] CSS: keyframes, font-face, import, property and unkno
 
 	const CssRule &kf = sheet.rules[sheet.top_level[3]];
 	CHECK(kf.type == CSS_RULE_KEYFRAMES);
-	CHECK(kf.name == "spin");
-	REQUIRE(kf.keyframes.size() == 3); // `bad` is not a keyframe selector.
-	CHECK(kf.keyframes[0].offsets.size() == 1);
-	CHECK(kf.keyframes[0].offsets[0] == 0.0f);
-	CHECK(kf.keyframes[1].offsets.size() == 2);
-	CHECK(kf.keyframes[1].offsets[0] == doctest::Approx(0.5f));
-	CHECK(kf.keyframes[1].offsets[1] == doctest::Approx(0.75f));
-	CHECK(kf.keyframes[2].offsets[0] == 1.0f);
-	CHECK(kf.keyframes[1].declarations[0].name == "opacity");
-	CHECK(sub(src, kf.keyframes[1].span) == "50%, 75% { opacity: .5 }");
+	CHECK(kf.at().name == "spin");
+	REQUIRE(kf.at().keyframes.size() == 3); // `bad` is not a keyframe selector.
+	CHECK(kf.at().keyframes[0].offsets.size() == 1);
+	CHECK(kf.at().keyframes[0].offsets[0] == 0.0f);
+	CHECK(kf.at().keyframes[1].offsets.size() == 2);
+	CHECK(kf.at().keyframes[1].offsets[0] == doctest::Approx(0.5f));
+	CHECK(kf.at().keyframes[1].offsets[1] == doctest::Approx(0.75f));
+	CHECK(kf.at().keyframes[2].offsets[0] == 1.0f);
+	CHECK(kf.at().keyframes[1].declarations[0].name == "opacity");
+	CHECK(sub(src, kf.at().keyframes[1].span) == "50%, 75% { opacity: .5 }");
 	CHECK(sheet.errors.size() == 1);
 
 	const CssRule &ff = sheet.rules[sheet.top_level[4]];
@@ -1103,26 +1103,26 @@ TEST_CASE("[HtmlUI][Parse] CSS: keyframes, font-face, import, property and unkno
 	CHECK(ff.declarations[0].name == "font-family");
 
 	CHECK(sheet.rules[sheet.top_level[0]].type == CSS_RULE_IMPORT);
-	CHECK(sheet.rules[sheet.top_level[0]].name == "a.css");
+	CHECK(sheet.rules[sheet.top_level[0]].at().name == "a.css");
 	CHECK(sub(src, sheet.rules[sheet.top_level[0]].span) == "@import url(\"a.css\") screen;");
 	CHECK(sub(src, sheet.rules[sheet.top_level[0]].prelude_span) == "url(\"a.css\") screen");
-	CHECK(sheet.rules[sheet.top_level[1]].name == "b.css");
-	CHECK(sheet.rules[sheet.top_level[2]].name == "c.css");
+	CHECK(sheet.rules[sheet.top_level[1]].at().name == "b.css");
+	CHECK(sheet.rules[sheet.top_level[2]].at().name == "c.css");
 
 	const CssRule &prop = sheet.rules[sheet.top_level[5]];
 	CHECK(prop.type == CSS_RULE_PROPERTY);
-	CHECK(prop.name == "--angle");
+	CHECK(prop.at().name == "--angle");
 	CHECK(prop.declarations.size() == 3);
 	CHECK(prop.declarations[1].name == "inherits");
 
 	CHECK(sheet.rules[sheet.top_level[6]].type == CSS_RULE_UNKNOWN_AT);
-	CHECK(sheet.rules[sheet.top_level[6]].at_name == "charset");
+	CHECK(sheet.rules[sheet.top_level[6]].at().at_name == "charset");
 	CHECK(sub(src, sheet.rules[sheet.top_level[6]].span) == "@charset \"utf-8\";");
 	CHECK(sheet.rules[sheet.top_level[7]].type == CSS_RULE_UNKNOWN_AT);
-	CHECK(sheet.rules[sheet.top_level[7]].at_name == "foo");
+	CHECK(sheet.rules[sheet.top_level[7]].at().at_name == "foo");
 	CHECK(sub(src, sheet.rules[sheet.top_level[7]].span) == "@foo bar { baz { qux } }");
 	CHECK(sheet.rules[sheet.top_level[8]].type == CSS_RULE_LAYER);
-	CHECK(sheet.rules[sheet.top_level[8]].child_rules.size() == 1);
+	CHECK(sheet.rules[sheet.top_level[8]].at().child_rules.size() == 1);
 	CHECK(sheet.rules[sheet.top_level[9]].type == CSS_RULE_STYLE);
 }
 
@@ -1141,8 +1141,8 @@ TEST_CASE("[HtmlUI][Parse] CSS: nesting") {
 	CHECK(sub(src, sheet.rules[card.nested_rules[2]].span) == "> p { x: 3 }");
 	const CssRule &media = sheet.rules[card.nested_rules[4]];
 	CHECK(media.type == CSS_RULE_MEDIA);
-	REQUIRE(media.child_rules.size() == 1);
-	const CssRule &media_body = sheet.rules[media.child_rules[0]];
+	REQUIRE(media.at().child_rules.size() == 1);
+	const CssRule &media_body = sheet.rules[media.at().child_rules[0]];
 	CHECK(media_body.type == CSS_RULE_STYLE);
 	CHECK(media_body.declarations.size() == 1);
 	CHECK(media_body.declarations[0].name == "color");

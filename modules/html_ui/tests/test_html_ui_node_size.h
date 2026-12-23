@@ -59,6 +59,45 @@ TEST_CASE("[HtmlUI][LoadWork][NodeSize] a node and a selector carry what they us
 	CHECK_MESSAGE(sizeof(HtmlUI::Node) <= 128, "a node carries what only some kinds use");
 	// Before the change: sizeof(Selector) 40 (four hashes of the ancestors that nothing read).
 	CHECK_MESSAGE(sizeof(Selector) <= 24, "a selector carries what nothing reads");
+	// Before task 769: sizeof(CssRule) 232 (every style rule held the at-rule's name, prelude, child list, layer names, two scope selector lists, import
+	// layer and keyframes).
+	CHECK_MESSAGE(sizeof(CssRule) <= 104, "a style rule carries what only an at-rule uses");
+}
+
+// An at-rule keeps its fields in a block the rule owns (task 769): a style rule holds none, and a copy of a sheet (the style engine keeps the
+// old parse of an edited one) owns its own.
+TEST_CASE("[HtmlUI][LoadWork][NodeSize] an at-rule's fields are the rule's own, and a style rule has none") {
+	const String src = "@import url(a.css) layer(lib);\na { color: red }\n@media (min-width: 10px) { b { color: blue } }\n@keyframes spin { from { opacity: 0 } to { opacity: 1 } }\n"
+					   "@layer base, theme;\n@scope (.x) to (.y) { c { color: red } }\n";
+	CssStyleSheetData sheet;
+	css_parse_stylesheet(src, sheet);
+	REQUIRE(sheet.top_level.size() == 6);
+	const CssRule &style = sheet.rules[sheet.top_level[1]];
+	CHECK(style.at().at_name == StringName());
+	CHECK(style.at().child_rules.is_empty());
+	CHECK(style.at().keyframes.is_empty());
+	const CssRule &media = sheet.rules[sheet.top_level[2]];
+	CHECK(media.at().at_name == "media");
+	CHECK(media.at().child_rules.size() == 1);
+	const CssRule &kf = sheet.rules[sheet.top_level[3]];
+	CHECK(kf.at().name == "spin");
+	CHECK(kf.at().keyframes.size() == 2);
+	CHECK(sheet.rules[sheet.top_level[4]].at().layer_names.size() == 2);
+	CHECK(sheet.rules[sheet.top_level[0]].at().import_has_layer);
+	CHECK(sheet.rules[sheet.top_level[5]].at().has_scope_end);
+
+	// A copy owns its own: changing the copy leaves the first alone, and the other way round.
+	CssStyleSheetData copy = sheet;
+	copy.rules.write[sheet.top_level[3]].at_mut().name = "other";
+	copy.rules.write[sheet.top_level[2]].at_mut().child_rules.clear();
+	CHECK(copy.rules[sheet.top_level[3]].at().name == "other");
+	CHECK(sheet.rules[sheet.top_level[3]].at().name == "spin");
+	CHECK(sheet.rules[sheet.top_level[2]].at().child_rules.size() == 1);
+	CHECK(copy.rules[sheet.top_level[3]].at().keyframes.size() == 2);
+	// Writing a style rule's at-rule data makes it; reading never did.
+	copy.rules.write[sheet.top_level[1]].at_mut().name = "x";
+	CHECK(copy.rules[sheet.top_level[1]].at().name == "x");
+	CHECK(sheet.rules[sheet.top_level[1]].at().name.is_empty());
 }
 
 // The text of a built-in sheet is made when a tool asks, and the sheet keeps none.

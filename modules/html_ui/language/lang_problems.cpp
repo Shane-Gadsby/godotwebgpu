@@ -296,7 +296,7 @@ void Finder::collect() {
 					declaration_scopes[d.span.begin + sheet.base] = LangRange(d.span.begin + sheet.base, d.span.end + sheet.base);
 				}
 			}
-			for (const CssKeyframe &k : rule.keyframes) {
+			for (const CssKeyframe &k : rule.at().keyframes) {
 				for (const CssDeclaration &d : k.declarations) {
 					if (d.span.is_valid()) {
 						declaration_scopes[d.span.begin + sheet.base] = LangRange(d.span.begin + sheet.base, d.span.end + sheet.base);

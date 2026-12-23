@@ -86,12 +86,12 @@ void KeyframesSource::scan(const String &p_css, Vector<KeyframesRule> &r_rules) 
 			continue;
 		}
 		KeyframesRule kr;
-		kr.name = rule.name;
+		kr.name = rule.at().name;
 		kr.span = rule.span;
 		int line = 1, column = 1;
 		css_offset_to_line_column(p_css, rule.span.begin, line, column);
 		kr.line = line;
-		for (const CssKeyframe &frame : rule.keyframes) {
+		for (const CssKeyframe &frame : rule.at().keyframes) {
 			KeyframeBlock block;
 			block.span = frame.span;
 			block.offsets = frame.offsets;

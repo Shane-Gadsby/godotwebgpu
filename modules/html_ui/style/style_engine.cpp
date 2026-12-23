@@ -809,7 +809,7 @@ bool StyleEngine::Impl::container_condition_matches(const ContainerCondition &p_
 	in.side = p_info.side;
 	in.corner = p_info.corner;
 	in.writing = p_info.writing;
-	return css_container_query_matches(p_cond.rule->prelude, !p_cond.rule->name.is_empty(), in, env, root_font_size);
+	return css_container_query_matches(p_cond.rule->at().prelude, !p_cond.rule->at().name.is_empty(), in, env, root_font_size);
 }
 
 bool StyleEngine::Impl::container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const {
@@ -3176,29 +3176,29 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			break;
 		case CSS_RULE_MEDIA:
 			index_saw_media = true;
-			if (media_matches(r.prelude)) {
-				for (int c : r.child_rules) {
+			if (media_matches(r.at().prelude)) {
+				for (int c : r.at().child_rules) {
 					walk_rule(p_sheet, c, p_origin, p_depth + 1);
 				}
 			}
 			break;
 		case CSS_RULE_SUPPORTS:
-			if (css_supports_condition_matches(r.prelude)) {
-				for (int c : r.child_rules) {
+			if (css_supports_condition_matches(r.at().prelude)) {
+				for (int c : r.at().child_rules) {
 					walk_rule(p_sheet, c, p_origin, p_depth + 1);
 				}
 			}
 			break;
 		case CSS_RULE_LAYER: {
-			if (!r.layer_names.is_empty()) {
-				for (const String &name : r.layer_names) {
+			if (!r.at().layer_names.is_empty()) {
+				for (const String &name : r.at().layer_names) {
 					layer_path(current_layer, name); // A statement only says where each layer sits in the order.
 				}
 				break;
 			}
 			const int saved = current_layer;
-			current_layer = r.name.is_empty() ? layer_find_or_add(current_layer, StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(current_layer, r.name);
-			for (int c : r.child_rules) {
+			current_layer = r.at().name.is_empty() ? layer_find_or_add(current_layer, StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(current_layer, r.at().name);
+			for (int c : r.at().child_rules) {
 				walk_rule(p_sheet, c, p_origin, p_depth + 1);
 			}
 			current_layer = saved;
@@ -3206,8 +3206,8 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		}
 		case CSS_RULE_SCOPE: {
 			ScopeInfo info;
-			info.start = r.scope_start.selectors.is_empty() ? nullptr : &r.scope_start;
-			info.end = r.has_scope_end ? &r.scope_end : nullptr;
+			info.start = r.at().scope_start.selectors.is_empty() ? nullptr : &r.at().scope_start;
+			info.end = r.at().has_scope_end ? &r.at().scope_end : nullptr;
 			for (const SelectorList *list : { info.start, info.end }) {
 				if (!list) {
 					continue;
@@ -3228,7 +3228,7 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			const int index = scopes.size();
 			scopes.push_back(info);
 			scope_stack.push_back(index);
-			for (int c : r.child_rules) {
+			for (int c : r.at().child_rules) {
 				walk_rule(p_sheet, c, p_origin, p_depth + 1);
 			}
 			scope_stack.resize(scope_stack.size() - 1);
@@ -3236,7 +3236,7 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		}
 		case CSS_RULE_STARTING_STYLE:
 			starting_depth++;
-			for (int c : r.child_rules) {
+			for (int c : r.at().child_rules) {
 				walk_rule(p_sheet, c, p_origin, p_depth + 1);
 			}
 			starting_depth--;
@@ -3246,13 +3246,13 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			// below carry it (DeclSet::container_conds) and each_match() evaluates it per element.
 			ContainerCondition cond;
 			cond.rule = &r;
-			cond.name = StringName(r.name);
-			cond.axes = css_container_query_axes(r.prelude, !r.name.is_empty());
+			cond.name = StringName(r.at().name);
+			cond.axes = css_container_query_axes(r.at().prelude, !r.at().name.is_empty());
 			const int index = container_conditions.size();
 			container_conditions.push_back(cond);
 			container_stack.push_back(index);
 			has_container_rules = true;
-			for (int c : r.child_rules) {
+			for (int c : r.at().child_rules) {
 				walk_rule(p_sheet, c, p_origin, p_depth + 1);
 			}
 			container_stack.resize(container_stack.size() - 1);
@@ -3278,10 +3278,10 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			}
 			break;
 		case CSS_RULE_KEYFRAMES:
-			keyframes[StringName(r.name)] = &r;
+			keyframes[StringName(r.at().name)] = &r;
 			break;
 		case CSS_RULE_POSITION_TRY:
-			position_try[StringName(r.name)] = &r;
+			position_try[StringName(r.at().name)] = &r;
 			break;
 		case CSS_RULE_COUNTER_STYLE:
 			counter_styles.add_rule(r);
@@ -3318,7 +3318,7 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			if (!has_syntax || !has_inherits || make_registration(syntax, inherits, has_initial, initial, rp) != REG_OK) {
 				return;
 			}
-			registered[StringName(r.name)] = rp;
+			registered[StringName(r.at().name)] = rp;
 			break;
 		}
 		default:
@@ -3329,7 +3329,7 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 // Whether the conditions after the url of an @import hold: `@import url(x.css) layer(a) supports(display: grid) screen and (min-width: 600px)`.
 // The layer is not a condition. supports() takes a condition or one declaration; what follows is a media query list.
 bool StyleEngine::Impl::import_conditions_match(const CssRule &p_import) const {
-	const CssTokenList &t = p_import.prelude;
+	const CssTokenList &t = p_import.at().prelude;
 	const int n = t.size();
 	auto skip_args = [&](int p_open) { // the index after the matching close paren of the function at p_open
 		int depth = 0;

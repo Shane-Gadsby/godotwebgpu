@@ -1060,7 +1060,7 @@ public:
 		const CssRule &rule = p_data.rules[p_rule];
 		bool conditional = p_conditional;
 		if (rule.type == CSS_RULE_MEDIA) {
-			conditional = media_variants(rule.prelude, r_names) || conditional;
+			conditional = media_variants(rule.at().prelude, r_names) || conditional;
 		} else if (rule.type == CSS_RULE_STYLE) {
 			conditional = selector_variants(rule.selectors, r_names) || conditional;
 			if (conditional && r_vars) {
@@ -1071,7 +1071,7 @@ public:
 				}
 			}
 		}
-		for (int child : rule.child_rules) {
+		for (int child : rule.at().child_rules) {
 			if (child >= 0 && child < p_data.rules.size() && child != p_rule) {
 				collect_variants_in(p_data, child, conditional, r_names, r_vars);
 			}
@@ -2624,7 +2624,7 @@ String resolve_import_path(const String &p_href, const String &p_base_path) {
 // the rule that says the same thing; the one cascade then treats it as it treats a page's @import, and the media queries are asked
 // of the variant in force each time the sheet resolves. Nothing is wrapped for an import with no condition.
 void import_wrapper(const CssRule &p_import, const String &p_source, String &r_open, int &r_closes) {
-	const CssTokenList &t = p_import.prelude;
+	const CssTokenList &t = p_import.at().prelude;
 	const int n = t.size();
 	auto skip_args = [&](int p_open) {
 		int depth = 0;
@@ -2660,8 +2660,8 @@ void import_wrapper(const CssRule &p_import, const String &p_source, String &r_o
 		return p_source.substr(from, to - from);
 	};
 	int k = skip_space(n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1);
-	if (p_import.import_has_layer) {
-		r_open += p_import.import_layer.is_empty() ? String("@layer {") : "@layer " + p_import.import_layer + " {";
+	if (p_import.at().import_has_layer) {
+		r_open += p_import.at().import_layer.is_empty() ? String("@layer {") : "@layer " + p_import.at().import_layer + " {";
 		r_closes++;
 		if (k < n && t[k].type == CSS_TOKEN_IDENT && t[k].value.to_lower() == "layer") {
 			k = skip_space(k + 1);
@@ -2694,12 +2694,12 @@ void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<Strin
 	const CssStyleSheetData &data = p_sheet->get_data();
 	for (const int top : data.top_level) {
 		const CssRule &rule = data.rules[top];
-		if (rule.type != CSS_RULE_IMPORT || rule.name.strip_edges().is_empty()) {
+		if (rule.type != CSS_RULE_IMPORT || rule.at().name.strip_edges().is_empty()) {
 			continue;
 		}
-		const String path = resolve_import_path(rule.name, p_sheet->get_path());
+		const String path = resolve_import_path(rule.at().name, p_sheet->get_path());
 		if (p_depth >= MAX_THEME_IMPORT_DEPTH) {
-			r_warnings.push_back(vformat("%s: @import '%s' goes more than %d levels deep and is skipped", p_sheet->get_path(), rule.name, MAX_THEME_IMPORT_DEPTH));
+			r_warnings.push_back(vformat("%s: @import '%s' goes more than %d levels deep and is skipped", p_sheet->get_path(), rule.at().name, MAX_THEME_IMPORT_DEPTH));
 			continue;
 		}
 		if (r_stack.has(path)) {

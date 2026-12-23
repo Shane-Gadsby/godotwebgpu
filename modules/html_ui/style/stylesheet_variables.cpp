@@ -87,16 +87,16 @@ void scan_sheet(const CssStyleSheetData &sheet, int p_base, const LineTable &p_l
 		if (rule.type == CSS_RULE_PROPERTY) {
 			// `@property --name { initial-value: ... }`: the variable's default, listed with the rule's own selector.
 			for (const CssDeclaration &decl : rule.declarations) {
-				if (decl.name != SNAME("initial-value") || !String(rule.name).begins_with("--") || rule.name.length() <= 2) {
+				if (decl.name != SNAME("initial-value") || !String(rule.at().name).begins_with("--") || rule.at().name.length() <= 2) {
 					continue;
 				}
 				StylesheetVariable v;
-				v.name = rule.name;
+				v.name = rule.at().name;
 				v.file = p_path;
 				v.offset = p_base + MAX(0, decl.span.begin);
 				v.end_offset = p_base + MAX(0, decl.span.end);
 				p_lines.locate(v.offset, v.line, v.column);
-				v.selector = "@property " + rule.name;
+				v.selector = "@property " + rule.at().name;
 				v.rule = rule_id;
 				v.initial_value = true;
 				v.tokens = decl.value;

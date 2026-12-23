@@ -294,6 +294,25 @@ struct CssKeyframe {
 	SourceSpan span;
 };
 
+// What only an at-rule carries (task 769). A style rule is most of every sheet and holds none of this, so it holds a pointer that is null
+// for it: CssRule went from 232 bytes to a fraction of that. Read through CssRule::at() (an empty one for a style rule), write through at_mut().
+struct CssAtRuleFields {
+	StringName at_name; // "media", "keyframes", ...
+	CssTokenList prelude; // Raw prelude tokens (media query list, keyframes name, container query, import url...).
+	Vector<int> child_rules; // @media/@container/@supports/@layer/@scope/@starting-style bodies: indices into CssStyleSheetData::rules.
+	Vector<String> layer_names; // CSS_RULE_LAYER statement (`@layer a, b.c;`): the dotted names, in order.
+	SelectorList scope_start; // CSS_RULE_SCOPE: the scoping root selector; empty without a prelude (the document element).
+	SelectorList scope_end; // ... and the scoping limit (`to (...)`).
+	String import_layer;
+	Vector<CssKeyframe> keyframes; // @keyframes.
+	String name; // @keyframes / @container name, @property name, @position-try name, @counter-style name.
+	bool has_scope_end = false;
+	bool import_has_layer = false; // CSS_RULE_IMPORT with layer or layer(name): the imported sheet goes into a layer (name, "" = anonymous).
+};
+
+// The empty fields a style rule reads (CssRule::at()).
+const CssAtRuleFields &css_empty_at_rule();
+
 struct CssRule {
 	CssRuleType type = CSS_RULE_STYLE;
 	SourceSpan span; // Whole rule.
@@ -305,18 +324,10 @@ struct CssRule {
 	Vector<CssDeclaration> declarations;
 	Vector<int> nested_rules; // Indices into CssStyleSheetData::rules (CSS nesting, '&').
 
-	// At-rules.
-	StringName at_name; // "media", "keyframes", ...
-	CssTokenList prelude; // Raw prelude tokens (media query list, keyframes name, container query, import url...).
-	Vector<int> child_rules; // @media/@container/@supports/@layer/@scope/@starting-style bodies: indices into CssStyleSheetData::rules.
-	Vector<String> layer_names; // CSS_RULE_LAYER statement (`@layer a, b.c;`): the dotted names, in order.
-	SelectorList scope_start; // CSS_RULE_SCOPE: the scoping root selector; empty without a prelude (the document element).
-	SelectorList scope_end; // ... and the scoping limit (`to (...)`).
-	bool has_scope_end = false;
-	bool import_has_layer = false; // CSS_RULE_IMPORT with layer or layer(name): the imported sheet goes into a layer (name, "" = anonymous).
-	String import_layer;
-	Vector<CssKeyframe> keyframes; // @keyframes.
-	String name; // @keyframes / @container name, @property name, @position-try name, @counter-style name.
+	// At-rules: the fields of CssAtRuleFields, made on the first write.
+	LazyBox<CssAtRuleFields> at_box;
+	const CssAtRuleFields &at() const { return at_box.get() ? *at_box.get() : css_empty_at_rule(); }
+	CssAtRuleFields &at_mut() { return at_box.make(); }
 };
 
 // A rule the parser rejected (an invalid selector, an at-rule that needs a block it has none of, ...): not in `rules`, so the

@@ -175,7 +175,7 @@ Array conditions_of_rule(const String &p_css, const CssStyleSheetData &p_sheet, 
 	for (int guard = 0; guard < 16; guard++) {
 		int parent = -1;
 		for (int i = 0; i < p_sheet.rules.size() && parent < 0; i++) {
-			if (p_sheet.rules[i].child_rules.has(current)) {
+			if (p_sheet.rules[i].at().child_rules.has(current)) {
 				parent = i;
 			}
 		}
@@ -183,7 +183,7 @@ Array conditions_of_rule(const String &p_css, const CssStyleSheetData &p_sheet, 
 			break;
 		}
 		const CssRule &pr = p_sheet.rules[parent];
-		const String name = pr.at_name;
+		const String name = pr.at().at_name;
 		if (!name.is_empty() && pr.prelude_span.is_valid() && pr.prelude_span.end <= p_css.length()) {
 			const String prelude = p_css.substr(pr.prelude_span.begin, pr.prelude_span.end - pr.prelude_span.begin).strip_edges().replace("\n", " ");
 			out.push_front(("@" + name + " " + prelude).strip_edges());

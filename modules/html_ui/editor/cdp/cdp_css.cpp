@@ -273,7 +273,7 @@ static Dictionary _keyframe_style(const String &p_sheet_id, SheetSet::Scan &p_sc
 		d.begin += p_block.content_begin;
 		d.end += p_block.content_begin;
 	}
-	return cdp_build_style(p_sheet_id, p_scan.index, p_block.content_begin, p_block.content_end, p_scan.keyframe_data.rules[p_block.rule].keyframes[p_block.frame].declarations, disabled);
+	return cdp_build_style(p_sheet_id, p_scan.index, p_block.content_begin, p_block.content_end, p_scan.keyframe_data.rules[p_block.rule].at().keyframes[p_block.frame].declarations, disabled);
 }
 
 static Dictionary _value_of(const CdpTextIndex &p_index, const SourceSpan &p_span) {
@@ -286,7 +286,7 @@ static Dictionary _value_of(const CdpTextIndex &p_index, const SourceSpan &p_spa
 // The @keyframes rule (CSSKeyframesRule) the rule of a sheet is.
 static Dictionary _build_keyframes_rule(const String &p_sheet_id, SheetSet::Scan &p_scan, int p_rule) {
 	Dictionary name;
-	name["text"] = String(p_scan.keyframe_data.rules[p_rule].name);
+	name["text"] = String(p_scan.keyframe_data.rules[p_rule].at().name);
 	Array frames;
 	for (const CdpKeyframeBlock &b : p_scan.keyframes) {
 		if (b.rule != p_rule) {
@@ -330,7 +330,7 @@ static Array _keyframes_rules_for(CdpSession &p_session, SheetSet &p_sheets, Nod
 			SheetSet::Scan &scan = p_sheets.scan(i);
 			int found = -1;
 			for (int r = scan.keyframe_data.rules.size() - 1; r >= 0; r--) {
-				if (scan.keyframe_data.rules[r].type == CSS_RULE_KEYFRAMES && String(scan.keyframe_data.rules[r].name) == name) {
+				if (scan.keyframe_data.rules[r].type == CSS_RULE_KEYFRAMES && String(scan.keyframe_data.rules[r].at().name) == name) {
 					found = r;
 					break;
 				}

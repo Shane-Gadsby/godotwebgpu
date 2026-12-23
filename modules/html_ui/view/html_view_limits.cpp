@@ -294,27 +294,27 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 		const CssRule &rule = sheet_data.rules[top];
 		if (rule.type == CSS_RULE_IMPORT) {
 			seen_import = true;
-		} else if (rule.type == CSS_RULE_LAYER && !rule.layer_names.is_empty() && !seen_import) {
-			for (const String &name : rule.layer_names) {
+		} else if (rule.type == CSS_RULE_LAYER && !rule.at().layer_names.is_empty() && !seen_import) {
+			for (const String &name : rule.at().layer_names) {
 				declared.push_back(p_in_layer && !p_layer.is_empty() ? p_layer + "." + name : name);
 			}
 		}
 	}
 	for (const int top : sheet_data.top_level) {
 		const CssRule &rule = sheet_data.rules[top];
-		if (rule.type != CSS_RULE_IMPORT || rule.name.strip_edges().is_empty() || _is_remote_href(rule.name)) {
+		if (rule.type != CSS_RULE_IMPORT || rule.at().name.strip_edges().is_empty() || _is_remote_href(rule.at().name)) {
 			continue;
 		}
 		if (p_import_depth >= limits.max_import_depth) {
-			gate.warn_once("import_depth", vformat("HtmlView: @import goes more than max_import_depth (%d) levels deep; '%s' and the imports below it are skipped.", limits.max_import_depth, rule.name));
+			gate.warn_once("import_depth", vformat("HtmlView: @import goes more than max_import_depth (%d) levels deep; '%s' and the imports below it are skipped.", limits.max_import_depth, rule.at().name));
 			continue;
 		}
 		if (import_sheets.size() >= MAX_IMPORTED_SHEETS) {
 			// Depth alone does not bound it: ten sheets that each import the same ten, eight levels down, is 10^8 loads.
-			gate.warn_once("import_count", vformat("HtmlView: the page's stylesheets @import more than %d sheets in all; '%s' and the imports after it are skipped.", MAX_IMPORTED_SHEETS, rule.name));
+			gate.warn_once("import_count", vformat("HtmlView: the page's stylesheets @import more than %d sheets in all; '%s' and the imports after it are skipped.", MAX_IMPORTED_SHEETS, rule.at().name));
 			break;
 		}
-		const String path = _resolve_sheet_path(rule.name.strip_edges(), sheet_data.source_path);
+		const String path = _resolve_sheet_path(rule.at().name.strip_edges(), sheet_data.source_path);
 		if (!gate.allows_path(path)) {
 			gate.warn_once("path:" + path, vformat("HtmlView: @import '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			continue;
@@ -324,7 +324,7 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 			continue;
 		}
 		const Dictionary import_at = _locate(&sheet_data, MAX(rule.span.begin, 0));
-		const String import_subject = vformat("@import '%s'", rule.name.strip_edges());
+		const String import_subject = vformat("@import '%s'", rule.at().name.strip_edges());
 		if (!FileAccess::exists(path) && !ResourceLoader::exists(path)) {
 			report_problem(HtmlConsole::LEVEL_ERROR, import_at["file"], import_at["line"], import_at["column"], INVALID_NODE, import_subject, vformat("the style sheet '%s' does not exist, so its rules are missing.", path), "Check the path: an @import is relative to the style sheet that has it.");
 			continue;
@@ -339,9 +339,9 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 		r_import_stack.push_back(path);
 		bool layered = p_in_layer;
 		String layer = p_layer;
-		if (rule.import_has_layer) {
+		if (rule.at().import_has_layer) {
 			layered = true;
-			layer = rule.import_layer.is_empty() ? String() : (p_in_layer && !p_layer.is_empty() ? p_layer + "." + rule.import_layer : rule.import_layer);
+			layer = rule.at().import_layer.is_empty() ? String() : (p_in_layer && !p_layer.is_empty() ? p_layer + "." + rule.at().import_layer : rule.at().import_layer);
 		}
 		Vector<const HtmlUI::CssRule *> import_rules = p_import_rules;
 		import_rules.push_back(&rule);

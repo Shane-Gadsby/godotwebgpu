@@ -1588,7 +1588,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			ra.props.clear();
 			ra.forget_tracks();
 			bool context_free = true;
-			for (const CssKeyframe &kf : rule->keyframes) {
+			for (const CssKeyframe &kf : rule->at().keyframes) {
 				context_free = context_free && keyframe_declarations_context_free(kf.declarations);
 				for (float offset : kf.offsets) {
 					KeyframeStyle ks;

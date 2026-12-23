@@ -81,9 +81,9 @@ static String ints(const Vector<int> &p_list) {
 static String sheet_dump(const CssStyleSheetData &p_sheet) {
 	String out;
 	for (const CssRule &r : p_sheet.rules) {
-		out += vformat("R%d %d..%d %d..%d %d..%d sel%d n=%s at=%s", (int)r.type, r.span.begin, r.span.end, r.prelude_span.begin, r.prelude_span.end, r.block_span.begin, r.block_span.end, r.selectors.selectors.size(), r.name, String(r.at_name));
-		out += " children=" + ints(r.child_rules) + " nested=" + ints(r.nested_rules);
-		out += " prelude=" + token_dump(r.prelude) + "\n";
+		out += vformat("R%d %d..%d %d..%d %d..%d sel%d n=%s at=%s", (int)r.type, r.span.begin, r.span.end, r.prelude_span.begin, r.prelude_span.end, r.block_span.begin, r.block_span.end, r.selectors.selectors.size(), r.at().name, String(r.at().at_name));
+		out += " children=" + ints(r.at().child_rules) + " nested=" + ints(r.nested_rules);
+		out += " prelude=" + token_dump(r.at().prelude) + "\n";
 		for (const CssDeclaration &d : r.declarations) {
 			out += vformat("  D %s %s %d..%d %d..%d ", String(d.name), d.important ? "!" : "-", d.span.begin, d.span.end, d.value_span.begin, d.value_span.end) + token_dump(d.value) + "\n";
 		}

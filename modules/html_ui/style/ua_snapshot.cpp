@@ -457,7 +457,8 @@ template <bool W>
 void ser_rule(Ar<W> &ar, CssRule &r) {
 	bool plain = false;
 	if constexpr (W) {
-		plain = r.type == CSS_RULE_STYLE && r.nested_rules.is_empty() && r.at_name == StringName() && r.prelude.is_empty() && r.child_rules.is_empty() && r.layer_names.is_empty() && r.scope_start.selectors.is_empty() && r.scope_end.selectors.is_empty() && !r.scope_start.scope_root && !r.scope_end.scope_root && !r.has_scope_end && !r.import_has_layer && r.import_layer.is_empty() && r.keyframes.is_empty() && r.name.is_empty();
+		const CssAtRuleFields &c = r.at();
+		plain = r.type == CSS_RULE_STYLE && r.nested_rules.is_empty() && c.at_name == StringName() && c.prelude.is_empty() && c.child_rules.is_empty() && c.layer_names.is_empty() && c.scope_start.selectors.is_empty() && c.scope_end.selectors.is_empty() && !c.scope_start.scope_root && !c.scope_end.scope_root && !c.has_scope_end && !c.import_has_layer && c.import_layer.is_empty() && c.keyframes.is_empty() && c.name.is_empty();
 	}
 	ar.flag(plain);
 	ar.en(r.type);
@@ -470,16 +471,17 @@ void ser_rule(Ar<W> &ar, CssRule &r) {
 		return;
 	}
 	int_vec(ar, r.nested_rules);
-	ar.name(r.at_name);
-	ser_tokens(ar, r.prelude);
-	int_vec(ar, r.child_rules);
-	vec(ar, r.layer_names, [&](String &s) { ar.str(s); });
-	ser_selector_list(ar, r.scope_start);
-	ser_selector_list(ar, r.scope_end);
-	ar.flag(r.has_scope_end);
-	ar.flag(r.import_has_layer);
-	ar.str(r.import_layer);
-	vec(ar, r.keyframes, [&](CssKeyframe &k) {
+	CssAtRuleFields &a = r.at_mut();
+	ar.name(a.at_name);
+	ser_tokens(ar, a.prelude);
+	int_vec(ar, a.child_rules);
+	vec(ar, a.layer_names, [&](String &s) { ar.str(s); });
+	ser_selector_list(ar, a.scope_start);
+	ser_selector_list(ar, a.scope_end);
+	ar.flag(a.has_scope_end);
+	ar.flag(a.import_has_layer);
+	ar.str(a.import_layer);
+	vec(ar, a.keyframes, [&](CssKeyframe &k) {
 		vec(ar, k.offsets, [&](float &f) {
 			uint32_t bits = 0;
 			if constexpr (W) {
@@ -493,7 +495,7 @@ void ser_rule(Ar<W> &ar, CssRule &r) {
 		vec(ar, k.declarations, [&](CssDeclaration &d) { ser_declaration(ar, d); });
 		ar.span(k.span);
 	});
-	ar.str(r.name);
+	ar.str(a.name);
 }
 
 template <bool W>
@@ -548,8 +550,8 @@ struct Pointers {
 	void add(const CssStyleSheetData &p_sheet) {
 		for (const CssRule &r : p_sheet.rules) {
 			add(r.selectors);
-			add(r.scope_start);
-			add(r.scope_end);
+			add(r.at().scope_start);
+			add(r.at().scope_end);
 		}
 	}
 };
