@@ -1391,8 +1391,8 @@ void FormControls::_dl_set_highlight(HtmlView &p_view, NodeId p_row) {
 		dom.set_state(p_row, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
 		// Into view in the list, from the layout the rows have now.
 		const NodeId picker = dom.get(p_row).parent;
-		HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
-		HashMap<NodeId, BoxId>::ConstIterator rit = p_view.layout_tree.node_to_box.find(p_row);
+		NodeBoxMap::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
+		NodeBoxMap::ConstIterator rit = p_view.layout_tree.node_to_box.find(p_row);
 		if (pit && rit) {
 			const Box &pb = p_view.layout_tree.boxes[pit->value];
 			const Rect2 view_rect = pb.scrollport_rect();
@@ -1513,7 +1513,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 		if (!lt.last_layout_regional) {
 			return false;
 		}
-		const HashMap<NodeId, BoxId>::ConstIterator own = lt.node_to_box.find(p_select);
+		const NodeBoxMap::ConstIterator own = lt.node_to_box.find(p_select);
 		if (!own) {
 			return false;
 		}
@@ -1537,7 +1537,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 			continue;
 		}
 		const NodeId sizer = _find_part(dom, select, "select-sizer");
-		HashMap<NodeId, BoxId>::ConstIterator it = sizer != INVALID_NODE ? p_view.layout_tree.node_to_box.find(sizer) : HashMap<NodeId, BoxId>::ConstIterator();
+		NodeBoxMap::ConstIterator it = sizer != INVALID_NODE ? p_view.layout_tree.node_to_box.find(sizer) : NodeBoxMap::ConstIterator();
 		if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 			continue;
 		}
@@ -1585,7 +1585,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 				row = Math::round(1.2f * sst->font_size) + 1.0f;
 			}
 		} else {
-			HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(options[0]);
+			NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(options[0]);
 			if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 				continue;
 			}
@@ -1665,7 +1665,7 @@ bool FormControls::place_resizers(HtmlView &p_view) {
 			changed = true; // laid out again at once, with the corner in place
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(host);
+		NodeBoxMap::ConstIterator it = tree.node_to_box.find(host);
 		if (!it) {
 			continue;
 		}
@@ -1701,7 +1701,7 @@ bool FormControls::place_resizers(HtmlView &p_view) {
 }
 
 bool FormControls::_start_resize(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -1717,7 +1717,7 @@ void FormControls::_resize_to(HtmlView &p_view, const Vector2 &p_pos) {
 		resize_node = INVALID_NODE;
 		return;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(resize_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(resize_node);
 	const ComputedStyle *st = p_view.style_result.get(dom, resize_node);
 	if (!it || !st) {
 		return;
@@ -1755,7 +1755,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	if (picker == INVALID_NODE) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
+	NodeBoxMap::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
 	if (!pit || pit->value >= p_view.layout_tree.boxes.size()) {
 		return false;
 	}
@@ -1769,7 +1769,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	// A base select that runs down the page opens its picker beside it (a classic select's menu is a horizontal native one, below it), on the side its blocks stack towards (the left of a vertical-rl select, the
 	// right of a vertical-lr and a sideways-lr one), as long as the picker's blocks fit there and there is no more room on the other side,
 	// from where the line starts (the top; the bottom of a sideways-lr one, or of a right-to-left line) and at least as long as the select.
-	HashMap<NodeId, BoxId>::ConstIterator hit = p_view.layout_tree.node_to_box.find(popup_node);
+	NodeBoxMap::ConstIterator hit = p_view.layout_tree.node_to_box.find(popup_node);
 	const Box *host_box = hit && hit->value < p_view.layout_tree.boxes.size() ? &p_view.layout_tree.boxes[hit->value] : nullptr;
 	if (host_box && host_box->node == popup_node && dom.get(popup_node).tag == tag_select() && frame_vertical(host_box->frame) && host_box->style && host_box->style->appearance == 2) {
 		const bool blocks_to_left = host_box->frame == FRAME_RL;
@@ -1829,7 +1829,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 					continue;
 				}
 				if (dom.get(c).tag == SNAME("-godot-pe-time-column")) {
-					HashMap<NodeId, BoxId>::ConstIterator cit = p_view.layout_tree.node_to_box.find(c);
+					NodeBoxMap::ConstIterator cit = p_view.layout_tree.node_to_box.find(c);
 					if (!cit) {
 						continue;
 					}
@@ -1837,7 +1837,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 						if (!dom.has_attribute(cell, SNAME("data-godot-current"))) {
 							continue;
 						}
-						HashMap<NodeId, BoxId>::ConstIterator kit = p_view.layout_tree.node_to_box.find(cell);
+						NodeBoxMap::ConstIterator kit = p_view.layout_tree.node_to_box.find(cell);
 						if (!kit) {
 							break;
 						}
@@ -1855,7 +1855,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	}
 	if (popup_scroll_pending && !changed) {
 		popup_scroll_pending = false;
-		HashMap<NodeId, BoxId>::ConstIterator oit = popup_highlight != INVALID_NODE ? p_view.layout_tree.node_to_box.find(popup_highlight) : HashMap<NodeId, BoxId>::ConstIterator();
+		NodeBoxMap::ConstIterator oit = popup_highlight != INVALID_NODE ? p_view.layout_tree.node_to_box.find(popup_highlight) : NodeBoxMap::ConstIterator();
 		if (oit && oit->value < p_view.layout_tree.boxes.size()) {
 			const Box &ob = p_view.layout_tree.boxes[oit->value];
 			const Rect2 client = pb.padding_rect();

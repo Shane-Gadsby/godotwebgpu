@@ -125,9 +125,41 @@ static void _print_handler(void *p_userdata, const String &p_text, bool p_error,
 	game_log->add(p_error ? CdpOutputLog::LEVEL_ERROR : CdpOutputLog::LEVEL_LOG, p_text, function, file, line);
 }
 
+static CdpErrorCapture *active_capture = nullptr;
+
+static void _capture_handler(void *p_userdata, const char *p_function, const char *p_file, int p_line, const char *p_error, const char *p_message, bool p_editor_notify, ErrorHandlerType p_type) {
+	CdpErrorCapture *capture = static_cast<CdpErrorCapture *>(p_userdata);
+	if (p_type != ERR_HANDLER_SCRIPT || !Thread::is_main_thread() || capture->errors.size() >= 20) {
+		return;
+	}
+	const String error = String::utf8(p_error ? p_error : "");
+	const String message = String::utf8(p_message ? p_message : "");
+	CdpErrorCapture::Error e;
+	e.text = message.is_empty() ? error : message;
+	e.file = String::utf8(p_file ? p_file : "");
+	e.line = p_line;
+	capture->errors.push_back(e);
+}
+
+CdpErrorCapture::CdpErrorCapture() {
+	list.errfunc = _capture_handler;
+	list.userdata = this;
+	add_error_handler(&list);
+	previous = active_capture;
+	active_capture = this;
+}
+
+CdpErrorCapture::~CdpErrorCapture() {
+	active_capture = previous;
+	remove_error_handler(&list);
+}
+
 static void _error_handler(void *p_userdata, const char *p_function, const char *p_file, int p_line, const char *p_error, const char *p_message, bool p_editor_notify, ErrorHandlerType p_type) {
 	if (!game_log || HtmlConsole::in_handler()) {
 		return; // A page's handler failed: the page's console has it, with its element.
+	}
+	if (active_capture && p_type == ERR_HANDLER_SCRIPT && Thread::is_main_thread()) {
+		return; // The answer to a console input.
 	}
 	const String error = String::utf8(p_error ? p_error : "");
 	const String message = String::utf8(p_message ? p_message : "");

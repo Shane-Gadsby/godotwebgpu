@@ -127,7 +127,7 @@ BoxId ScrollController::_box_of(HtmlView &p_view, NodeId p_node) {
 	if (p_node == INVALID_NODE) {
 		return p_view.layout_tree.boxes.is_empty() ? INVALID_BOX : 0;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	return it ? it->value : INVALID_BOX;
 }
 
@@ -1559,7 +1559,7 @@ BoxId ViewTimelines::nearest_scroller(NodeId p_node) const {
 	for (NodeId n = p_node == INVALID_NODE ? INVALID_NODE : dom.get(p_node).parent; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
 		const ComputedStyle *st = view->_style_of(n);
 		if (st && st->is_scroll_container() && n != view->_root_element()) {
-			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(n);
+			NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(n);
 			if (it) {
 				return it->value;
 			}
@@ -1574,7 +1574,7 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 	const Dom &dom = view->dom;
 	auto define = [&](NodeId n, const ComputedStyle &st) -> bool {
 		if (st.scroll_timeline_name == p_name) {
-			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(n);
+			NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(n);
 			if (n == view->_root_element()) {
 				r_source.scroller = 0;
 			} else if (it) {
@@ -1631,7 +1631,7 @@ bool ViewTimelines::resolve(NodeId p_subject, const TimelineRef &p_ref, Source &
 			if (p_ref.scroller == 1) {
 				r_source.scroller = 0;
 			} else if (p_ref.scroller == 2) {
-				HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(p_subject);
+				NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_subject);
 				const ComputedStyle *st = view->_style_of(p_subject);
 				if (!it || !st || !st->is_scroll_container()) {
 					return false;
@@ -1671,7 +1671,7 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 	float whole[2] = { 0.0f, max };
 	float cover[2], contain[2], entry[2], exit_range[2], entry_crossing[2], exit_crossing[2];
 	if (src.view) {
-		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(src.subject);
+		NodeBoxMap::ConstIterator it = t.node_to_box.find(src.subject);
 		if (!it) {
 			return false;
 		}

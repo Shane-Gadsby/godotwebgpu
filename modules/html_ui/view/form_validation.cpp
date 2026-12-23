@@ -1251,7 +1251,7 @@ bool FormControls::place_bubble(HtmlView &p_view) {
 	if (part == INVALID_NODE) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
 	if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 		return false;
 	}

@@ -140,7 +140,7 @@ const TouchSelection::Runs &TouchSelection::_runs(HtmlView &p_view) {
 			}
 		} else if (node.type == NODE_TEXT && node.parent != INVALID_NODE) {
 			const ComputedStyle *ps = p_view._style_of(node.parent);
-			HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(n);
+			NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(n);
 			if (ps && ps->visibility == VISIBILITY_VISIBLE && it && it->value < p_view.layout_tree.boxes.size()) {
 				const Box &box = p_view.layout_tree.boxes[it->value];
 				if (box.type == BOX_TEXT && !box.text_fragments.is_empty() && box.text.length() > 0) {
@@ -226,7 +226,7 @@ bool TouchSelection::_run_offset(HtmlView &p_view, NodeId p_text, Vector2 &r_off
 		r_offset = Vector2();
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(element);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(element);
 	const Rect2 border = p_view.layout_tree.boxes[it->value].border_rect;
 	r_offset = q[0] - border.position;
 	const Vector2 expected[4] = { border.position, border.position + Vector2(border.size.x, 0), border.position + border.size, border.position + Vector2(0, border.size.y) };

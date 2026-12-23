@@ -454,7 +454,7 @@ static Rect2 part_rect(HtmlView *p_view, const char *p_part) {
 	Dom &dom = p_view->get_dom();
 	for (NodeId n = 1; n < dom.size(); n++) {
 		if (dom.is_alive(n) && dom.get(n).internal && dom.get(n).tag == tag) {
-			HashMap<NodeId, BoxId>::ConstIterator it = p_view->get_layout_tree().node_to_box.find(n);
+			NodeBoxMap::ConstIterator it = p_view->get_layout_tree().node_to_box.find(n);
 			if (it) {
 				return p_view->get_layout_tree().boxes[it->value].border_rect;
 			}

@@ -112,7 +112,7 @@ String GamePage::get_page_title() const {
 }
 
 String GamePage::get_console_notice() {
-	return "This is the page of the running game: its scripts run, and what fails in a handler is listed here. A change to a rule of a style sheet is also written to its file (the editor's undo takes it back there). A change to elements, attributes, text or element.style is made in the game only and is gone when the page is loaded again. Type an expression to read the game: model.gold * 2, view.get_element_by_id('gold').text_content, an autoload's name, $0 (the selected element), $_ (the last result) and $('selector'). What the game prints is listed here too.";
+	return "This is the page of the running game: its scripts run, and what fails in a handler is listed here. A change to a rule of a style sheet is also written to its file (the editor's undo takes it back there). A change to elements, attributes, text or element.style is made in the game only and is gone when the page is loaded again. Type an expression to read the game: model.gold * 2, view.get_element_by_id('gold').text_content, an autoload's name, $0 (the selected element), $_ (the last result) and $('selector'). Statements change it: model.gold = 500, or var x = 3 to keep a variable. Double-click a value in an opened object to edit it. What the game prints is listed here too.";
 }
 
 CdpOutputLog *GamePage::get_output_log() {

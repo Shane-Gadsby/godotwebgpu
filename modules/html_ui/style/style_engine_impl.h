@@ -170,6 +170,20 @@ struct CascadeResult {
 	}
 };
 
+// Scratch that one call at a time needs (the styles a value is checked against, the two sides of a comparison, the winners of one element's
+// cascade): kept per thread and shared by every engine on it, not carried by each view (58 KB of them in a view's engine). The style
+// engine is entered by one call at a time on a thread, and none of these is held across a call into another engine; the cascade is leased
+// (CascadeLease) because an update holds it while it styles element after element.
+struct StyleScratch {
+	ComputedStyle probe_a, probe_b; // inherited_differs()
+	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
+	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place())
+};
+StyleScratch &style_scratch(); // this thread's, made on first use
+CascadeResult *cascade_scratch_take(); // a CascadeResult of this thread's pool, empty
+void cascade_scratch_give(CascadeResult *p_cascade);
+void style_scratch_release(); // frees this thread's scratch (the module's shutdown, before the StringName table goes)
+
 // A valid @property registration (CSS Properties and Values API Level 1). `initial` is already a computed value.
 struct RegisteredProperty {
 	bool inherits = true;
@@ -400,6 +414,7 @@ struct StyleEngine::Impl {
 		if (starting_cascade_ptr) {
 			memdelete(starting_cascade_ptr);
 		}
+		memdelete(picker_parent_style_ptr);
 	}
 	bool ua_enabled = true;
 	Vector<StyleSheetEntry> sheets;
@@ -517,6 +532,7 @@ struct StyleEngine::Impl {
 	// The first size of a container restyles what the first pass styled without it: that is a correction before anything was
 	// shown, not a style change, so the next update() starts no transitions.
 	bool initial_container_restyle = false;
+	uint64_t walk_children = 0; // children update()'s walk read, for tests.
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
@@ -538,7 +554,35 @@ struct StyleEngine::Impl {
 	enum : uint8_t {
 		INV_DESCENDANTS = 1,
 		INV_SIBLINGS = 2,
+		INV_SIBLING_DESCENDANTS = 4, // (keyed entries only) the subject can be below a following sibling
 	};
+	// A name that a selector reads from an element that is not its subject, with what the subject is: a change of the name on an element
+	// restyles the elements below it, after it, or below what is after it (flags) that are the subject's id, class or tag, instead of every
+	// one of them (Blink's invalidation sets). The names whose subject has none of the three are in the flag maps above, which restyle all.
+	struct InvKey {
+		SimpleSelectorType type = SEL_UNIVERSAL;
+		StringName name; // lower-cased in quirks mode
+		uint8_t flags = 0;
+	};
+	// What a selector reads of the element that is its subject: the states and attribute names it names there, with the id, class or tag the
+	// subject requires (SEL_UNIVERSAL: none, any element). A state flip or an attribute write on an element none of these can match restyles
+	// nothing of that element (the rules that read it from further up are the invalidation sets').
+	struct ReadKey {
+		SimpleSelectorType type = SEL_UNIVERSAL;
+		StringName name;
+		uint32_t bits = 0; // the state bits (states only)
+	};
+	struct StyleReads {
+		HashMap<StringName, LocalVector<ReadKey>> attrs;
+		LocalVector<ReadKey> states;
+		void clear() {
+			attrs.clear();
+			states.clear();
+		}
+	};
+	bool inv_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name) const;
+	bool style_read_by_change(const Dom &p_dom, const StyleInvalidation &p_entry) const;
+	void apply_inv_keys(Dom &p_dom, NodeId p_node, const LocalVector<InvKey> &p_keys);
 	uint8_t inv_class_union = 0; // every flag of inv_class (and of inv_id), for a document that matches names without regard to case
 	uint8_t inv_id_union = 0;
 	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
@@ -597,13 +641,12 @@ struct StyleEngine::Impl {
 	void register_has_selector(const Selector &p_selector, uint8_t p_outer_flags);
 	void apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry);
 	void mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry);
-	void register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed = false);
-	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags);
+	void register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed = false, const InvKey *p_key = nullptr);
+	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags, const InvKey *p_key = nullptr, bool p_state_indexed = false);
 	uint8_t invalidation_flags(const StyleInvalidation &p_entry) const;
 	void apply_invalidations(Dom &p_dom);
 	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom = nullptr);
-	ComputedStyle probe_a, probe_b;
-	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
+	// (probe_a, probe_b, expand_scratch, expand_scratch_part and anim_old_values are style_scratch()'s)
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
@@ -707,7 +750,13 @@ struct StyleEngine::Impl {
 	NodeId picker_parent_select = INVALID_NODE;
 	uint32_t picker_parent_class = 0;
 	bool picker_parent_used = false; // the picker is base-select: the options inherit from it
-	ComputedStyle picker_parent_style;
+	ComputedStyle *picker_parent_style_ptr = nullptr; // made with the first picker that is base-select (a view without one never has it)
+	ComputedStyle &picker_parent_style_ref() {
+		if (!picker_parent_style_ptr) {
+			picker_parent_style_ptr = memnew(ComputedStyle);
+		}
+		return *picker_parent_style_ptr;
+	}
 	int picker_parent_kw = 3;
 	HashMap<uint64_t, ElementShare> element_shares; // (fingerprint id << 32 | parent style class) -> the donor's share_key.
 	StyleEngine::SharingStats sharing_stats;
@@ -724,7 +773,6 @@ struct StyleEngine::Impl {
 	void forget_destroyed(Dom &p_dom);
 	bool animate_in_place = true; // StyleEngine::set_animate_in_place()
 	StyleEngine::AnimationTickStats anim_stats;
-	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place()).
 	LocalVector<uint16_t> anim_props; // Scratch of anim_update_in_place().
 	int32_t max_animations = 0; // Elements animating at once (dom/html_limits.h); 0: no limit.
 	bool warned_animations = false;
@@ -732,8 +780,25 @@ struct StyleEngine::Impl {
 	Vector<StyleEvent> anim_events; // finish, cancel and remove of Animation objects (uid set)
 	double now = 0.0;
 
-	// Scratch.
-	CascadeResult cascade;
+	// Scratch: the cascade of the element being styled, leased from the thread's pool by update() and compute_part_style() for as long as they run
+	// (an engine at rest holds none: 17 KB).
+	CascadeResult *cascade_ptr = nullptr;
+	struct CascadeLease {
+		Impl &impl;
+		const bool owns;
+		explicit CascadeLease(Impl &p_impl) :
+				impl(p_impl), owns(p_impl.cascade_ptr == nullptr) {
+			if (owns) {
+				impl.cascade_ptr = cascade_scratch_take();
+			}
+		}
+		~CascadeLease() {
+			if (owns) {
+				cascade_scratch_give(impl.cascade_ptr);
+				impl.cascade_ptr = nullptr;
+			}
+		}
+	};
 	// Two more cascades, 17 KB each (the winners of every longhand, twice), that a page seldom needs: made with the first `revert-layer` or
 	// @starting-style element, not with every view (task 526).
 	CascadeResult *rollback_cascade_ptr = nullptr; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
@@ -795,6 +860,7 @@ struct StyleEngine::Impl {
 		LocalVector<StateInvalidationSet> state_sets;
 		LocalVector<HasEntry> has_entries;
 		bool has_has_selectors = false;
+		StyleReads reads; // what its selectors read of their subjects: made from `rules` when the index is shared (shared_ua_index()), not part of the snapshot
 	};
 	// The tables a view reads to find the rules that match an element, to decide whether two elements can share a style and to know what a
 	// change restyles: the author's rule index and the sharing leaves and invalidation sets of every sheet (the user-agent sheet's too).
@@ -812,9 +878,17 @@ struct StyleEngine::Impl {
 		HashMap<StringName, uint8_t> inv_class;
 		HashMap<StringName, uint8_t> inv_id;
 		HashMap<StringName, uint8_t> inv_attr;
+		HashMap<StringName, LocalVector<InvKey>> inv_class_keys; // the same names, with what their subject is (see InvKey)
+		HashMap<StringName, LocalVector<InvKey>> inv_id_keys;
+		HashMap<StringName, LocalVector<InvKey>> inv_attr_keys;
+		StyleReads reads;
 		LocalVector<StateInvalidationSet> state_sets;
 		LocalVector<HasEntry> has_entries;
 		void clear() {
+			inv_class_keys.clear();
+			inv_id_keys.clear();
+			inv_attr_keys.clear();
+			reads.clear();
 			rules.clear();
 			fp_classes.clear();
 			fp_ids.clear();

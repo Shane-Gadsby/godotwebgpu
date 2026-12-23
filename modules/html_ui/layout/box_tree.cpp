@@ -199,14 +199,17 @@ bool box_establishes_bfc(const ComputedStyle &p_style, Display p_display, bool p
 }
 
 BoxId add_box(FlowCtx &p_ctx, BoxType p_type, NodeId p_node, const ComputedStyle *p_style, PseudoElement p_pseudo, bool p_anonymous) {
-	Box nb;
+	// Made in its place in the array: the box (over a kilobyte) is written once, not built on the stack and copied.
+	LocalVector<Box> &boxes = p_ctx.tree.boxes;
+	const uint32_t index = boxes.size();
+	boxes.resize(index + 1);
+	Box &nb = boxes[index];
 	nb.type = p_type;
 	nb.node = p_node;
 	nb.style = p_style;
 	nb.pseudo = p_pseudo;
 	nb.anonymous = p_anonymous;
-	p_ctx.tree.boxes.push_back(nb);
-	return p_ctx.tree.boxes.size() - 1;
+	return index;
 }
 
 void append_child_box(FlowCtx &p_ctx, BoxId p_parent, BoxId p_child) {
@@ -776,7 +779,7 @@ bool counters_contained(const ComputedStyle &p_style) {
 // counter-increment and counter-set change the counters outside it (Chrome 159, probed: the subtree has a scope of its own).
 void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element, bool p_contained = false) {
 	const Dom &dom = p_ctx.dom;
-	const StringName list_item("list-item");
+	const StringName &list_item = SNAME("list-item");
 	if (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty()) {
 		p_ctx.tree.counters_author = true;
 	}
@@ -2230,6 +2233,16 @@ void FlowCtx::first_line_sources(BoxId p_root, LocalVector<FirstLineSource> &r_o
 
 namespace {
 
+// Whether any element has a ::first-letter style in this result (first_part_style() finds nothing otherwise).
+bool result_has_first_letter(const StyleResult &p_styles) {
+	for (const StyleResult::PseudoStyle &ps : p_styles.pseudo_styles) {
+		if (ps.which == PSEUDO_ELEMENT_FIRST_LETTER) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void apply_first_letter(FlowCtx &p_ctx, BoxId p_root) {
 	{
 		const Box &rb = p_ctx.b(p_root);
@@ -2369,7 +2382,7 @@ static void build_top_layer(FlowCtx &p_ctx, BoxId p_icb) {
 	tree.top_layer_nodes.clear();
 	for (NodeId n : p_ctx.dom.get_top_layer()) {
 		tree.top_layer_nodes.push_back(n);
-		const HashMap<NodeId, BoxId>::Iterator it = tree.node_to_box.find(n);
+		const NodeBoxMap::ConstIterator it = tree.node_to_box.find(n);
 		if (!it) {
 			continue;
 		}
@@ -2392,6 +2405,15 @@ static void build_top_layer(FlowCtx &p_ctx, BoxId p_icb) {
 void FlowCtx::build() {
 	// Reset.
 	tree.boxes.clear();
+	{
+		// A box for about every node (a few more for anonymous and pseudo-element ones): one block for the array, not a growth by half at a time.
+		// (A small page is left to grow by itself: a few boxes cost less than the room for a handful too many.)
+		const uint32_t live = dom.get_live_node_count();
+		const uint32_t wanted = live + live / 8;
+		if (live > 64 && tree.boxes.get_capacity() < wanted) {
+			tree.boxes.reserve(wanted);
+		}
+	}
 	tree.node_to_box.clear();
 	tree.positioned_children.clear();
 	// The initial containing block.
@@ -2423,8 +2445,10 @@ void FlowCtx::build() {
 		fix_up_container(*this, i);
 	}
 	count = tree.boxes.size();
-	for (uint32_t i = 0; i < count; i++) {
-		apply_first_letter(*this, i); // after every inline formatting context root is known
+	if (result_has_first_letter(styles)) { // (a page with no ::first-letter rule skips the pass over every box)
+		for (uint32_t i = 0; i < count; i++) {
+			apply_first_letter(*this, i); // after every inline formatting context root is known
+		}
 	}
 
 	build_top_layer(*this, icb);
@@ -2627,7 +2651,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		}
 	}
 	// What it is now.
-	const HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_child);
+	const NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_child);
 	bool old_box = false;
 	if (it) {
 		const Box &old = b(it->value);

@@ -39,10 +39,9 @@
 
 // The console's evaluator and object model (DESIGN.md, "Values in the console"): what Runtime.evaluate does with an expression that is
 // not one of the five queries, the remote objects it answers with, and what Runtime.getProperties lists under them. The language is
-// Godot's own Expression, with the names of CdpScope in scope. It is the one place a later phase puts statements, console variables and
-// the setting of a value (the next phase of the console): cdp_evaluate_expression() is where a statement route plugs in, next to the
-// Expression one, and a held object has room for the object and the property it came from (Held::owner, Held::key) for the write that
-// edits it.
+// Godot's own Expression, with the names of CdpScope in scope; an input that is not one Expression is statements (cdp_snippet.h), with
+// console variables kept per client. A held object knows where it was read from (Held::owner and Held::key, or Held::parent and key), which
+// is the write behind an edit of a value in an opened object (Runtime.callFunctionOn).
 
 namespace HtmlUI {
 
@@ -55,12 +54,17 @@ struct CdpEvalState {
 	static constexpr int MAX_HELD = 512; // Objects a client can hold; the oldest is forgotten first.
 	static constexpr int MAX_LISTED = 2000; // Entries of an Array or a Dictionary Runtime.getProperties lists.
 	static constexpr int MAX_SELECTED = 5; // $0 to $4.
+	static constexpr int MAX_VARS = 100; // Console variables.
+	static constexpr int MAX_AWAITS = 8; // Inputs waiting at once.
+	static constexpr double AWAIT_SECONDS = 10.0; // How long an input waits for its signal.
 
 	struct Held {
 		Variant value;
 		String group; // The objectGroup it was made in ("console", "completion", "live-expression" or none).
-		// Where it was read from: the object and the property name, for the edit of a value in place (phase 2).
+		// Where it was read from, for the edit of a value in place: the object and the property name, or the held list or object and the
+		// name of the row. A value of a built-in type (a Vector2) is written back there after one of its parts is changed.
 		ObjectID owner;
+		String parent; // The id of the held value this was a row of.
 		String key;
 	};
 	HashMap<String, Held> held; // "obj:N"
@@ -69,6 +73,9 @@ struct CdpEvalState {
 	Variant last_result; // $_
 	Vector<int64_t> selected; // The protocol ids of the elements selected in Elements before the current one, most recent first: $1 to $4.
 	ObjectID scope; // The CdpScope that is the base of every expression, made when first needed.
+	Dictionary vars; // The console's variables (`var x = 5` at the top of an input): name -> value, bounded.
+	Vector<ObjectID> awaits; // The inputs that wait for a signal (CdpAwait).
+	double await_seconds = AWAIT_SECONDS; // A test makes it short.
 
 	~CdpEvalState();
 };
@@ -86,7 +93,9 @@ void cdp_evaluate_note_selection(CdpSession &p_session, int64_t p_node_id);
 // A value as the protocol's remote object. p_group: the objectGroup to hold it in. p_preview: with a preview of its first members.
 Dictionary cdp_remote_object(CdpSession &p_session, const Variant &p_value, const String &p_group, bool p_preview);
 // The error answer of an evaluation: the result is the error, and exceptionDetails says it was thrown.
-void cdp_evaluate_throws(CdpResponse &r_response, const String &p_class, const String &p_message);
+void cdp_evaluate_throws(CdpResponse &r_response, const String &p_class, const String &p_message, int p_line = 0, int p_column = 0);
+// Once a frame while a client is listening: the inputs that wait for a signal and have waited too long are answered.
+void cdp_evaluate_tick(CdpSession &p_session);
 
 // Runtime.compileScript, Runtime.globalLexicalScopeNames, Runtime.callFunctionOn.
 void cdp_register_evaluate(CdpMethodTable &r_methods);

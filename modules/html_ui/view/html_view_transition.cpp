@@ -259,7 +259,7 @@ void ViewTransitions::_extract(HtmlView &p_view, const LocalVector<Named> &p_nam
 	r_out.clear();
 	BoxId overlay_box = INVALID_BOX;
 	if (overlay_root != INVALID_NODE) {
-		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(overlay_root);
+		NodeBoxMap::ConstIterator it = tree.node_to_box.find(overlay_root);
 		overlay_box = it ? it->value : INVALID_BOX;
 	}
 	LocalVector<bool> included;
@@ -611,7 +611,7 @@ void ViewTransitions::_sync_visuals(HtmlView &p_view) {
 		if (p_node == INVALID_NODE) {
 			return nullptr;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_node);
+		NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_node);
 		return it && it->value < tree.boxes.size() ? &tree.boxes[it->value] : nullptr;
 	};
 	for (Entry &e : entries) {

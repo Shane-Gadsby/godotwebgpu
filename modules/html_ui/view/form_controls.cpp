@@ -1233,7 +1233,7 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	const bool rtl = rs && rs->direction == DIRECTION_RTL;
 	// A vertical slider (Chrome 159): Down moves along a track that runs down the page and Up along one that runs up it; Right adds and Left
 	// subtracts, the other way round in sideways-lr, whatever the direction.
-	HashMap<NodeId, BoxId>::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
 	const uint8_t frame = fit ? p_view.layout_tree.boxes[fit->value].frame : (uint8_t)FRAME_H;
 	const bool vertical = frame_vertical(frame);
 	const bool down = range_runs_down(rs, frame);
@@ -1278,7 +1278,7 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 
 bool FormControls::_set_range_from_point(HtmlView &p_view, NodeId p_node, Vector2 p_point, bool p_fire) {
 	Dom &dom = p_view.dom;
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -1289,11 +1289,11 @@ bool FormControls::_set_range_from_point(HtmlView &p_view, NodeId p_node, Vector
 	float thumb_w = 16.0f;
 	const NodeId track = _find_part(dom, p_node, "slider-track");
 	const NodeId thumb = _find_part(dom, p_node, "slider-thumb");
-	HashMap<NodeId, BoxId>::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : HashMap<NodeId, BoxId>::ConstIterator();
+	NodeBoxMap::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : NodeBoxMap::ConstIterator();
 	if (tit) {
 		c = p_view.layout_tree.boxes[tit->value].content_rect(); // the thumb travels inside the track's border
 	}
-	HashMap<NodeId, BoxId>::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : HashMap<NodeId, BoxId>::ConstIterator();
+	NodeBoxMap::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : NodeBoxMap::ConstIterator();
 	if (hit) {
 		const Box &tb = p_view.layout_tree.boxes[hit->value];
 		// the margin box: Chrome's thumb overhangs the track (and its border) by two pixels at each end
@@ -1432,7 +1432,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	if (kind == KIND_NONE || is_disabled(dom, node)) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
 	if (!it) {
 		return false;
 	}
@@ -1585,8 +1585,8 @@ bool FormControls::_switch_press(HtmlView &p_view, NodeId p_node, const Vector2 
 	if (track == INVALID_NODE || thumb == INVALID_NODE || is_disabled(dom, p_node)) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator tr = p_view.layout_tree.node_to_box.find(track);
-	HashMap<NodeId, BoxId>::ConstIterator th = p_view.layout_tree.node_to_box.find(thumb);
+	NodeBoxMap::ConstIterator tr = p_view.layout_tree.node_to_box.find(track);
+	NodeBoxMap::ConstIterator th = p_view.layout_tree.node_to_box.find(thumb);
 	if (!tr || !th) {
 		return false;
 	}
@@ -1672,7 +1672,7 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 			st.range_dragging = false;
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
+		NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
 		if (!it) {
 			continue;
 		}
@@ -1739,7 +1739,7 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 		const NodeId node = cancel_node;
 		const NodeId part = cancel_part;
 		cancel_node = cancel_part = INVALID_NODE;
-		HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(part);
+		NodeBoxMap::ConstIterator pit = p_view.layout_tree.node_to_box.find(part);
 		if (dom.is_alive(node) && pit && p_view.layout_tree.boxes[pit->value].border_rect.has_point(p_event->get_position() + p_view._scroll_of_ancestors(pit->value)) && !_get_text_value(dom, node).is_empty()) {
 			State &cst = _state(dom, node);
 			_write_text_value(p_view, node, String());
@@ -2089,7 +2089,7 @@ bool FormControls::_spin_press(HtmlView &p_view, NodeId p_control, NodeId p_part
 
 // -1 for the lower half of the spin button (down), 1 for the upper (up), 0 when the part has no box.
 int FormControls::_spin_half(HtmlView &p_view, NodeId p_part, const Vector2 &p_pos) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_part);
 	if (!it) {
 		return 0;
 	}
@@ -2115,7 +2115,7 @@ void FormControls::hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p
 		dom.remove_attribute(spin_hover_part, half_attr);
 	}
 	spin_hover_part = part;
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
 	const Vector2 pos = it ? p_pos + p_view._scroll_of_ancestors(it->value) : p_pos;
 	const String want = _spin_half(p_view, part, pos) > 0 ? "up" : "down";
 	const String *cur = dom.get_attribute(part, half_attr);
@@ -2571,7 +2571,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			if (t != SNAME("-godot-pe-inner-spin-button") && t != SNAME("-godot-pe-search-cancel-button") && t != SNAME("-godot-pe-calendar-picker-indicator")) {
 				continue;
 			}
-			HashMap<NodeId, BoxId>::ConstIterator pit = p_tree.node_to_box.find(c);
+			NodeBoxMap::ConstIterator pit = p_tree.node_to_box.find(c);
 			if (!pit) {
 				continue;
 			}
