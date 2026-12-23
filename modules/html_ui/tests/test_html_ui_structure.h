@@ -567,7 +567,7 @@ static String big_page(int p_elements) {
 	return out + "</body></html>\n";
 }
 
-TEST_CASE("[HtmlUI][Structure][Perf] the outline costs next to nothing on a 3,000 line sheet and a 9,000 element page") {
+TEST_CASE_TIMING("[HtmlUI][Structure][Perf] the outline costs next to nothing on a 3,000 line sheet and a 9,000 element page") {
 	const String sheet = big_sheet(1000); // About 3,000 lines.
 	const String page = big_page(9000);
 	const Ref<LangDocument> css = LangDocument::analyse("res://big.css", sheet);

@@ -269,6 +269,9 @@ public:
 	// Changes whenever a computed style may have changed, animations included (the style serial leaves those out): what a cache of
 	// something read from the styles (a hit test's list of boxes with transforms) is keyed on.
 	uint32_t get_computed_stamp() const;
+	// What LayoutTree::hit_test() is keyed on: moves when an element gains or loses a transform, backface-visibility: hidden, or position: fixed or
+	// sticky (also on a pseudo-element), and not with a style that only changed a value.
+	uint32_t get_hit_stamp() const;
 	bool has_pseudo_rules_for(PseudoElement p_pseudo);
 	bool compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style);
 

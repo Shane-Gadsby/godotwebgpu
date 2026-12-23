@@ -1904,7 +1904,7 @@ class Builder {
 		}
 
 		if (svg) {
-			Ref<Texture2D> tex = raster_svg(svg->source, tile, Vector2(-1, -1));
+			Ref<Texture2D> tex = raster_svg(svg->source, tile, Vector2(-1, -1), svg->hash);
 			if (tex.is_null()) {
 				return;
 			}
@@ -2078,7 +2078,7 @@ class Builder {
 				return;
 			}
 			const Vector2 natural = svg_natural_size(bi_svg->info, area.size);
-			p_img = html_ui_resolve_image(raster_svg(bi_svg->source, natural, Vector2(-1, -1)));
+			p_img = html_ui_resolve_image(raster_svg(bi_svg->source, natural, Vector2(-1, -1), bi_svg->hash));
 			if (!p_img.is_valid()) {
 				return;
 			}
@@ -2564,13 +2564,13 @@ class Builder {
 	}
 
 	// p_source rasterised for a box of p_css_size CSS px at the view's device scale; null when it does not rasterise.
-	Ref<Texture2D> raster_svg(const String &p_source, const Vector2 &p_css_size, const Vector2 &p_view_box_size) {
+	Ref<Texture2D> raster_svg(const String &p_source, const Vector2 &p_css_size, const Vector2 &p_view_box_size, uint64_t p_source_hash = 0) {
 		const float scale = MAX(0.01f, ctx.raster_scale) * layer_raster_factor();
 		const Vector2i px((int)Math::ceil(p_css_size.x * scale), (int)Math::ceil(p_css_size.y * scale));
 		const Limits *limits = ctx.gate ? ctx.gate->get_limits() : nullptr;
 		const int max_dim = limits ? limits->max_image_dimension : 8192;
 		const int64_t budget = limits ? limits->max_svg_cache_bytes : 32 * 1024 * 1024;
-		Ref<Texture2D> tex = svg_raster_texture(p_source, px, p_view_box_size, max_dim, budget);
+		Ref<Texture2D> tex = svg_raster_texture(p_source, px, p_view_box_size, max_dim, budget, p_source_hash);
 		if (tex.is_valid()) {
 			cur_textures().push_back(tex);
 		}
@@ -2601,7 +2601,7 @@ class Builder {
 		const Vector2 natural = svg_natural_size(p_file.info, c.size);
 		Vector2 ds, dp;
 		fit_object(p_style, c, natural, ds, dp);
-		Ref<Texture2D> tex = raster_svg(p_file.source, ds, Vector2(-1, -1));
+		Ref<Texture2D> tex = raster_svg(p_file.source, ds, Vector2(-1, -1), p_file.hash);
 		if (tex.is_null()) {
 			return;
 		}
@@ -3033,8 +3033,31 @@ class Builder {
 				return;
 			}
 			// The inline <svg> as text with the CSS it was given, rasterised at its box's device size.
-			const String text = svg_serialize_inline(*dom, b.node, *ctx.styles);
-			Ref<Texture2D> tex = raster_svg(text, c.size, c.size);
+			// Written out once: the text and its hash are kept until the svg or something under it changes (sync_svg_texts()).
+			String text_made;
+			const String *text = &text_made;
+			uint64_t text_hash = 0;
+			PaintCache::SvgText *kept = pc ? pc->svg_texts.getptr(b.node) : nullptr;
+			if (kept && kept->generation == node.generation && kept->content_version == dom->get_content_version()) {
+				text = &kept->text;
+				text_hash = kept->hash;
+			} else {
+				bool self_contained = false;
+				text_made = svg_serialize_inline(*dom, b.node, *ctx.styles, &self_contained);
+				if (pc && self_contained) {
+					if (pc->svg_texts.size() >= 4096) {
+						pc->svg_texts.clear();
+					}
+					PaintCache::SvgText &entry = pc->svg_texts[b.node];
+					entry.text = text_made;
+					entry.hash = svg_source_hash(text_made);
+					entry.generation = node.generation;
+					entry.content_version = dom->get_content_version();
+					text = &entry.text;
+					text_hash = entry.hash;
+				}
+			}
+			Ref<Texture2D> tex = raster_svg(*text, c.size, c.size, text_hash);
 			if (tex.is_valid()) {
 				emit_image(html_ui_resolve_image(tex), snap_box_rect(c), Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
 			}
@@ -7078,6 +7101,28 @@ class Builder {
 		}
 	}
 
+	// The text kept for each inline <svg> is good while nothing in it or under it changed. A change to the DOM's content moves the content
+	// version (checked where the text is used); a style that differs, whether it came from a rule, a state, an inherited value or an
+	// animation, leaves the node on the dirty list (Dom::mark_dirty() lists every node it sets a bit on): so every node on the list, and what
+	// it is inside, forgets its text. (The text of an svg that pulled in something from elsewhere in the document is never kept.)
+	void sync_svg_texts() {
+		if (!pc || !dom || pc->svg_texts.is_empty()) {
+			return;
+		}
+		if (pc->test_ignore_dirty) {
+			pc->svg_texts.clear();
+			return;
+		}
+		for (const NodeId nid : dom->get_dirty_nodes()) {
+			if (!dom->is_alive(nid) || dom->get(nid).dirty == 0) {
+				continue;
+			}
+			for (NodeId n = nid; n != INVALID_NODE && dom->is_alive(n); n = dom->get(n).parent) {
+				pc->svg_texts.erase(n);
+			}
+		}
+	}
+
 	// ---- Task 713: the ops of a few boxes of a chunk, or its scroll offset, set in place ----
 	//
 	// A chunk of a plain block list holds every row, and a scroller holds its rows and its scroll layer. A paint change to one row, or a scroll
@@ -8347,6 +8392,7 @@ public:
 		build_clock = out.build_serial + 1;
 		dirty_ancestors.clear();
 		compute_fx_state();
+		sync_svg_texts();
 		if (try_incremental_build()) {
 			out.build_serial++;
 			return;

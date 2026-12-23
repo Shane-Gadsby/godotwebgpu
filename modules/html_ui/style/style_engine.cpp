@@ -4815,6 +4815,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		int32_t slot = cn.style_index;
 		const bool was_styled = r_result.styles.has_slot(slot);
 		const Display old_display = was_styled ? r_result.styles[slot].display : DISPLAY_INLINE;
+		const bool old_hit_special = was_styled && r_result.styles[slot].hit_special(); // (hit testing prunes by it: moves I.hit_stamp below)
 		bool customs_only = false; // This element's children recompute only because of custom properties.
 		uint8_t patch_diff = 0; // what the inline values written straight into the style changed
 		if (need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && !r_result.styles.entry(slot).uses_customs && !has_pseudo_styles(child)) {
@@ -5159,6 +5160,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			if (I.skip_hidden_subtrees && r_result.styles[slot].display == DISPLAY_NONE) {
 				if (I.clear_pseudo_styles(r_result, child)) {
 					diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					I.hit_stamp++; // (a pseudo-element's box had a style: it may have been one hit testing prunes by)
 				}
 			} else {
 				for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
@@ -5182,6 +5184,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 								if (existing && r_result.pseudo_styles[*existing].style_index >= 0) {
 									r_result.pseudo_styles.write[*existing].declared = (*I.cascade_ptr).touched;
 									int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
+									if (r_result.styles[ps_slot].hit_special() != ps.hit_special()) {
+										I.hit_stamp++;
+									}
 									diff |= css_diff_styles(r_result.styles[ps_slot], ps);
 									r_result.note_style(ps);
 									r_result.styles.write(ps_slot) = ps;
@@ -5189,6 +5194,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 									r_result.styles.uses_customs(ps_slot) = 0;
 								} else {
 									r_result.note_style(ps);
+									if (ps.hit_special()) {
+										I.hit_stamp++;
+									}
 									const int32_t ps_slot = r_result.styles.add(ps);
 									r_result.styles.keyword(ps_slot) = (uint8_t)pkw;
 									r_result.styles.klass(ps_slot) = I.next_style_class++;
@@ -5211,6 +5219,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						}
 					}
 					if (!present && existing && r_result.pseudo_styles[*existing].style_index >= 0) {
+						if (r_result.styles[r_result.pseudo_styles[*existing].style_index].hit_special()) {
+							I.hit_stamp++;
+						}
 						r_result.styles.release(r_result.pseudo_styles[*existing].style_index);
 						r_result.pseudo_styles.write[*existing].style_index = -1;
 						diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
@@ -5239,6 +5250,12 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			changed = diff != 0;
 			any_change = any_change || changed;
+		}
+		{
+			const int32_t now_slot = p_dom.get(child).style_index;
+			if (old_hit_special != (r_result.styles.has_slot(now_slot) && r_result.styles[now_slot].hit_special())) {
+				I.hit_stamp++;
+			}
 		}
 		Node &cn2 = p_dom.get_mut(child);
 		const bool hidden = I.skip_hidden_subtrees && r_result.styles.has_slot(slot) && r_result.styles[slot].display == DISPLAY_NONE;
@@ -5292,6 +5309,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 
 uint32_t StyleEngine::get_computed_stamp() const {
 	return impl->computed_stamp;
+}
+
+uint32_t StyleEngine::get_hit_stamp() const {
+	return impl->hit_stamp;
 }
 
 uint32_t StyleEngine::get_style_serial() const {

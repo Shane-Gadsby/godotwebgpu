@@ -1489,6 +1489,8 @@ public:
 	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
 	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
+	bool has_point_for_test(const Point2 &p_point) const { return has_point(p_point); } // what Godot asks first to find the Control under the mouse
+	uint64_t get_lottie_visibility_tests_for_test() const { return media.get_lottie_visibility_tests(); }
 	HtmlUI::TouchSelection &touch_selection_for_test() { return touch_selection; }
 	void process_frame_for_test(double p_delta) {
 		pointers.advance_test_clock(p_delta);
