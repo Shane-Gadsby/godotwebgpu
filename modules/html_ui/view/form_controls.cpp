@@ -1329,6 +1329,9 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || is_disabled(dom, p_node)) {
 		return false;
 	}
+	if (p_view.rare.is_made() && p_view.rare->context_menu.field != INVALID_NODE && _menu_key(p_view, p_event)) {
+		return true; // the context menu of a text field is open: it takes the arrows, Enter and Escape
+	}
 	const Kind key_kind = kind_of(dom, p_node);
 	if (popup_node == p_node && (key_kind == KIND_DATETIME || key_kind == KIND_COLOR)) {
 		return _picker_key(p_view, p_node, p_event);
@@ -1446,6 +1449,9 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	Dom &dom = p_view.dom;
 	if (p_event->get_button_index() != MouseButton::LEFT) {
 		return false;
+	}
+	if (context_menu_press(p_view, p_hit)) {
+		return true; // an item of the context menu of a text field
 	}
 	// The resize corner of a textarea or a scrollable box: the drag starts on the part's host.
 	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == SNAME("-godot-pe-resizer") && dom.get(p_node).parent != INVALID_NODE) {
@@ -1961,6 +1967,9 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 	if (popup_node != INVALID_NODE && p_new != popup_node) {
 		close_popup(p_view);
 	}
+	if (p_view.rare.is_made() && p_view.rare->context_menu.field != INVALID_NODE && p_new != p_view.rare->context_menu.field) {
+		context_menu_close(p_view);
+	}
 	for (const NodeId n : { p_old, p_new }) {
 		if (n != INVALID_NODE && dom.is_alive(n) && kind_of(dom, n) == KIND_DATETIME) {
 			_state(dom, n).dt_typed = String();
@@ -2157,6 +2166,9 @@ void FormControls::hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p
 }
 
 void FormControls::tick(HtmlView &p_view, double p_delta) {
+	if (p_view.rare.is_made() && p_view.rare->context_menu.paste_field != INVALID_NODE) {
+		_paste_poll(p_view); // a paste from the context menu that waits for the clipboard (the web)
+	}
 	if (spin_node != INVALID_NODE) {
 		if (!p_view.dom.is_alive(spin_node)) {
 			spin_node = INVALID_NODE;

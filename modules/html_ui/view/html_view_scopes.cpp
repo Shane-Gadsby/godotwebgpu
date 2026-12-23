@@ -1362,7 +1362,9 @@ void HtmlView::_fire_context_menu_from_input() {
 	ev->position = position;
 	ev->button = 2;
 	ev->pointer_type = gamepad ? "gamepad" : "keyboard";
-	dispatch_event(ev, target);
+	if (dispatch_event(ev, target)) {
+		forms.context_menu_show(*this, target, position, ev->pointer_type); // the default action: a text field's menu
+	}
 }
 
 static bool actions_exist(const StringName *p_names, int p_count) {

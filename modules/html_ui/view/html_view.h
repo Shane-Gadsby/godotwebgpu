@@ -755,6 +755,7 @@ private:
 		HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
 		HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
 		HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
+		HtmlUI::ContextMenuState context_menu; // the right-click menu of a text field, and a paste it waits for: view/form_context_menu.cpp
 		TouchScroll touch; // the finger that scrolls a container (and the inertia after it)
 		HashMap<uint32_t, HtmlAnimation *> animation_handles;
 		HashMap<StringName, String> env_overrides;
