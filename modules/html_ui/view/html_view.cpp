@@ -731,6 +731,7 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 	if (p_clear) {
 		dom.clear_moved_nodes();
 		dom.compact_dirty_nodes();
+		dom.note_dirty_cleared(); // (what the climbs recorded no longer says what the ancestors carry)
 	}
 	r_flags = flags;
 }
