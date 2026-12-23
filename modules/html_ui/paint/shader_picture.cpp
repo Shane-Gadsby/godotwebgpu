@@ -50,8 +50,16 @@ static HashMap<uint64_t, PictureEntry> &picture_registry() {
 
 static uint64_t picture_generation = 0;
 
-static uint64_t picture_key(uint64_t p_slot, const Vector2i &p_px) {
-	return (p_slot * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)p_px.x << 20) ^ ((uint64_t)p_px.y << 4) ^ 0x51C7ULL;
+static uint64_t picture_creates = 0;
+
+// By place only: a new size resizes the picture's viewport (HtmlShaderPicture::resize()), where a key with the size in it made a viewport,
+// canvas, item and material for every pixel size an animated box passed through (task 720, PNT-22).
+static uint64_t picture_key(uint64_t p_slot) {
+	return (p_slot * 0x9E3779B97F4A7C15ULL) ^ 0x51C7ULL;
+}
+
+uint64_t html_ui_shader_picture_creates() {
+	return picture_creates;
 }
 
 static Vector2i picture_pixels(const Vector2 &p_css_size, float p_scale) {
@@ -124,6 +132,23 @@ void HtmlShaderPicture::_apply(const MaterialSpec &p_spec) {
 	}
 }
 
+// The same place at another size: the viewport changes size and the shader's rectangle is drawn over the new one. The picture draws again
+// (its hash is forgotten), the texture's RID is the viewport's and stays.
+void HtmlShaderPicture::resize(const Vector2 &p_css_size, float p_scale) {
+	const Vector2i now = picture_pixels(p_css_size, p_scale);
+	if (now == px && p_css_size == css_size) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	px = now;
+	css_size = p_css_size;
+	rs->viewport_set_size(viewport, px.x, px.y);
+	rs->canvas_item_set_transform(item, Transform2D().scaled(Vector2((float)px.x / MAX(css_size.x, 0.0001f), (float)px.y / MAX(css_size.y, 0.0001f))));
+	rs->canvas_item_clear(item);
+	rs->canvas_item_add_rect(item, Rect2(Vector2(), css_size), Color(1, 1, 1, 1));
+	applied_hash = 0;
+}
+
 void HtmlShaderPicture::update(const MaterialSpec &p_spec, bool p_animated) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	const uint64_t hash = MAX(p_spec.params_hash, (uint64_t)1);
@@ -156,15 +181,17 @@ Ref<Texture2D> html_ui_shader_picture(uint64_t p_owner, uint64_t p_slot, const V
 	if (px.x > 8192 || px.y > 8192) {
 		return Ref<Texture2D>();
 	}
-	const uint64_t key = picture_key(p_owner * 0xD6E8FEB86659FD93ULL + p_slot, px);
+	const uint64_t key = picture_key(p_owner * 0xD6E8FEB86659FD93ULL + p_slot);
 	HashMap<uint64_t, PictureEntry> &registry = picture_registry();
 	HashMap<uint64_t, PictureEntry>::Iterator it = registry.find(key);
 	// Another shader in the same place (the stylesheet changed) is a picture of its own.
 	if (it && it->value.picture.is_valid() && it->value.picture->get_shader_id() == (uint64_t)p_spec.material->get_shader()->get_instance_id()) {
 		it->value.stamp = picture_generation;
+		it->value.picture->resize(p_css_size, p_scale);
 		it->value.picture->update(p_spec, p_animated);
 		return Ref<Texture2D>(it->value.picture);
 	}
+	picture_creates++;
 	PictureEntry entry;
 	entry.picture.instantiate(p_slot, p_css_size, p_scale, p_spec, p_animated, p_parent_viewport);
 	entry.owner = p_owner;

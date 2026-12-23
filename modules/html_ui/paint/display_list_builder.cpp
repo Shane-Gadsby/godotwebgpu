@@ -823,6 +823,64 @@ Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p
 
 // ---- The builder ----
 
+// The box around a glyph's outline in its own coordinates, by (font, size, glyph): the same glyph is asked for on every build of every chunk
+// that holds the text, and the text server hands its contours back as a Dictionary of arrays each time (task 720, DL-26). A font RID is
+// never given out twice, so an entry cannot be taken for another font's.
+struct GlyphOutlineBox {
+	Rect2 box;
+	bool has_box = false;
+};
+
+static HashMap<uint64_t, GlyphOutlineBox> &glyph_outline_cache() {
+	static HashMap<uint64_t, GlyphOutlineBox> cache;
+	return cache;
+}
+
+static uint64_t glyph_contour_fetches = 0;
+static bool glyph_outline_cache_on = true;
+
+uint64_t html_ui_glyph_contour_fetches() {
+	return glyph_contour_fetches;
+}
+
+void html_ui_set_glyph_outline_cache_for_test(bool p_enabled) {
+	glyph_outline_cache_on = p_enabled;
+	glyph_outline_cache().clear();
+}
+
+static bool glyph_outline_box(const RID &p_font, int p_size, int32_t p_index, Rect2 &r_box) {
+	const uint64_t key = ((uint64_t)p_font.get_id() * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)(uint32_t)p_size << 40) ^ (uint64_t)(uint32_t)p_index;
+	if (glyph_outline_cache_on) {
+		if (const GlyphOutlineBox *found = glyph_outline_cache().getptr(key)) {
+			r_box = found->box;
+			return found->has_box;
+		}
+	}
+	glyph_contour_fetches++;
+	GlyphOutlineBox made;
+	const Dictionary contours = TS->font_get_glyph_contours(p_font, p_size, p_index);
+	if (contours.has("points")) {
+		const PackedVector3Array points = contours["points"];
+		for (int k = 0; k < points.size(); k++) {
+			const Vector2 pt = Vector2(points[k].x, points[k].y);
+			if (made.has_box) {
+				made.box.expand_to(pt);
+			} else {
+				made.box = Rect2(pt, Vector2());
+				made.has_box = true;
+			}
+		}
+	}
+	if (glyph_outline_cache_on) {
+		if (glyph_outline_cache().size() >= 16384) {
+			glyph_outline_cache().clear();
+		}
+		glyph_outline_cache().insert(key, made);
+	}
+	r_box = made.box;
+	return made.has_box;
+}
+
 // A translucent text stroke blends once where one glyph's own outline overlaps itself (it is one path) but twice where two glyphs' strokes
 // overlap (Chrome strokes each glyph on its own). The glyphs of a shaped text, in runs that go in one canvas group each: a glyph starts a
 // new run when the ink of its stroke (the glyph's outline box grown by half the stroke, and a little more for the miter tips) meets that
@@ -846,19 +904,7 @@ static void text_stroke_glyph_runs(const RID &p_shaped, float p_stroke_width, fl
 		Rect2 box;
 		bool has_box = false;
 		if (drawn && g.font_rid.is_valid()) {
-			const Dictionary contours = TS->font_get_glyph_contours(g.font_rid, g.font_size, g.index);
-			if (contours.has("points")) {
-				const PackedVector3Array points = contours["points"];
-				for (int k = 0; k < points.size(); k++) {
-					const Vector2 pt = Vector2(points[k].x, points[k].y);
-					if (has_box) {
-						box.expand_to(pt);
-					} else {
-						box = Rect2(pt, Vector2());
-						has_box = true;
-					}
-				}
-			}
+			has_box = glyph_outline_box(g.font_rid, g.font_size, g.index, box);
 			if (has_box) {
 				box.position += Vector2(pen + g.x_off, g.y_off);
 				box = box.grow(reach);
@@ -1027,14 +1073,8 @@ class Builder {
 		}
 		if (p_box.node != INVALID_NODE && dom) {
 			const Node &n = dom->get(p_box.node);
-			static const StringName special[] = { "input", "select", "textarea", "progress", "meter", "details", "summary", "video", "audio", "canvas", "iframe", "object", "embed", "svg", "img", "picture", "dialog", "marquee", "label" };
-			if (n.internal) {
+			if (n.internal || n.special_paint) {
 				return false;
-			}
-			for (const StringName &t : special) {
-				if (n.tag == t) {
-					return false;
-				}
 			}
 		}
 		if (!st) {
@@ -5544,6 +5584,29 @@ class Builder {
 		}
 	}
 
+	// What a chunk gives the view to watch (its styleboxes and shaders), as a number the chunks of a list add up (task 720, DL-25): a chunk
+	// rebuilt with the same resources adds and takes away the same number, so the list's sum stays and the view does not look again.
+	static uint64_t watch_fingerprint(const DisplayChunk *p_c) {
+		uint64_t sum = 0;
+		if (!p_c->tables || !(p_c->has_shaders || p_c->has_styleboxes)) {
+			return sum;
+		}
+		auto mix = [](const void *p_ptr, uint64_t p_salt) {
+			uint64_t x = (uint64_t)(uintptr_t)p_ptr * 0x9E3779B97F4A7C15ULL + p_salt;
+			x ^= x >> 31;
+			x *= 0xBF58476D1CE4E5B9ULL;
+			x ^= x >> 29;
+			return x;
+		};
+		for (const Ref<StyleBox> &sb : p_c->tables->styleboxes) {
+			sum += mix(sb.ptr(), 1);
+		}
+		for (const Ref<Shader> &sh : p_c->tables->shaders) {
+			sum += mix(sh.ptr(), 2);
+		}
+		return sum;
+	}
+
 	void account_chunk_add(const DisplayChunk *p_c) {
 		out.chunks_total++;
 		if (p_c->uses_time) {
@@ -5558,6 +5621,7 @@ class Builder {
 		if (p_c->has_styleboxes) {
 			out.chunks_with_styleboxes++;
 		}
+		out.watch_serial += watch_fingerprint(p_c);
 		if (p_c->has_shader_pictures) {
 			out.has_shader_pictures = true;
 		}
@@ -5579,6 +5643,7 @@ class Builder {
 		if (p_c->has_styleboxes && out.chunks_with_styleboxes > 0) {
 			out.chunks_with_styleboxes--;
 		}
+		out.watch_serial -= watch_fingerprint(p_c);
 	}
 
 	void unmount_chunk_subtree(BoxId p_root) {
@@ -6316,7 +6381,10 @@ class Builder {
 				real_depth--;
 			}
 		}
-		if (projected && viewport_index >= 0 && dynamic_marks == dynamic_before) {
+		// A layer drawn through a viewport whose painting leaves it as it was (nothing inside plays a video or a Lottie, shows a canvas, or runs a
+		// shader that reads TIME or the pointer) is static, a projected plane or not (task 720, PNT-7): the painter renders its picture once
+		// per change of what is in it, not every frame.
+		if (viewport_index >= 0 && dynamic_marks == dynamic_before) {
 			ViewportSpec &vs = cur_viewports().write[viewport_index];
 			vs.is_static = true;
 			vs.hash = html_ui_hash_viewport_spec(vs);
@@ -8408,6 +8476,7 @@ DisplayList &DisplayList::operator=(const DisplayList &p_other) {
 	chunks_using_pointer = p_other.chunks_using_pointer;
 	chunks_with_shaders = p_other.chunks_with_shaders;
 	chunks_with_styleboxes = p_other.chunks_with_styleboxes;
+	watch_serial = p_other.watch_serial;
 	has_shader_pictures = p_other.has_shader_pictures;
 	prev_had_blend = p_other.prev_had_blend;
 	prev_cull_on = p_other.prev_cull_on;
@@ -8461,6 +8530,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	chunks_using_pointer = p_other.chunks_using_pointer;
 	chunks_with_shaders = p_other.chunks_with_shaders;
 	chunks_with_styleboxes = p_other.chunks_with_styleboxes;
+	watch_serial = p_other.watch_serial;
 	has_shader_pictures = p_other.has_shader_pictures;
 	prev_had_blend = p_other.prev_had_blend;
 	prev_cull_on = p_other.prev_cull_on;
@@ -8479,6 +8549,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	p_other.chunks_using_pointer = 0;
 	p_other.chunks_with_shaders = 0;
 	p_other.chunks_with_styleboxes = 0;
+	p_other.watch_serial = 0;
 	return *this;
 }
 
@@ -8643,6 +8714,12 @@ void DisplayList::_materialize_flat() {
 	flat_dirty = false;
 }
 
+static uint64_t collect_walk_count = 0;
+
+uint64_t html_ui_collect_walks() {
+	return collect_walk_count;
+}
+
 void DisplayList::collect_shaders(Vector<Ref<Shader>> &r_out) const {
 	r_out.clear();
 	if (!chunks_valid) {
@@ -8652,6 +8729,7 @@ void DisplayList::collect_shaders(Vector<Ref<Shader>> &r_out) const {
 	if (chunks_with_shaders == 0 || chunks.is_empty() || !chunks[0]) {
 		return;
 	}
+	collect_walk_count++;
 	LocalVector<const DisplayChunk *> stack;
 	stack.push_back(chunks[0]);
 	while (!stack.is_empty()) {
@@ -8681,6 +8759,7 @@ void DisplayList::collect_styleboxes(Vector<Ref<StyleBox>> &r_out) const {
 	if (chunks_with_styleboxes == 0 || chunks.is_empty() || !chunks[0]) {
 		return;
 	}
+	collect_walk_count++;
 	LocalVector<const DisplayChunk *> stack;
 	stack.push_back(chunks[0]);
 	while (!stack.is_empty()) {

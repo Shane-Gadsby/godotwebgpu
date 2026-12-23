@@ -755,6 +755,9 @@ struct DisplayList {
 	uint32_t chunks_using_pointer = 0;
 	uint32_t chunks_with_shaders = 0;
 	uint32_t chunks_with_styleboxes = 0;
+	// The sum of what the chunks that hold styleboxes or shaders give the view to watch (task 720, DL-25): the view looks for the ones to
+	// watch only when this is not what it saw last, not after every build.
+	uint64_t watch_serial = 0;
 	bool has_shader_pictures = false;
 	bool prev_had_blend = false;
 	bool prev_cull_on = false;
@@ -808,6 +811,7 @@ struct DisplayList {
 		chunks_using_pointer = 0;
 		chunks_with_shaders = 0;
 		chunks_with_styleboxes = 0;
+		watch_serial = 0;
 		has_shader_pictures = false;
 		prev_had_blend = false;
 		prev_cull_on = false;

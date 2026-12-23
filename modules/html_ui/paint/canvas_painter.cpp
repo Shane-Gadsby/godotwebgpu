@@ -1207,6 +1207,7 @@ void CanvasPainter::_clear_tree() {
 		row_used[i] = 0;
 	}
 	row_hint = 0;
+	fit_hint.clear();
 	rows_used_count = 0;
 	chunk_map_valid = false;
 	chunk_buckets.clear();
@@ -1276,6 +1277,43 @@ RID CanvasPainter::_run() {
 	return lv.run;
 }
 
+// A texture of one page (up to 4096 rows, 64 texels wide) grows taller without re-recording anything (task 720, PNT-14): a row's address is
+// (page 0, its number), the quads hold the width (4 x width is what marks an op) and the height is only what the engine divides by when it
+// turns the address into a UV each frame, so the same texture, now taller, keeps every recorded quad valid. The rows already written stay
+// where they are (the bytes are row after row), the new ones are free. False when it takes more than one page (the width changes, and
+// with it every quad) or there is no texture yet: the caller records everything again then, as before.
+bool CanvasPainter::_grow_in_place(int p_rows) {
+	p_rows = MAX(p_rows, 1);
+	if (!grow_in_place || !ops_texture.is_valid() || tex_pages != 1 || p_rows > 4096) {
+		return false;
+	}
+	if (p_rows <= tex_rows) {
+		return true;
+	}
+	int rows = tex_rows;
+	while (rows < p_rows) {
+		rows *= 2;
+	}
+	rows = MIN(rows, 4096);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const int width = 64;
+	const int64_t old_bytes = (int64_t)width * tex_rows * 4;
+	ops_bytes.resize((int64_t)width * rows * 4);
+	memset(ops_bytes.ptrw() + old_bytes, 0, (size_t)((int64_t)width * rows * 4 - old_bytes));
+	const uint32_t old_rows = row_used.size();
+	row_used.resize((uint32_t)rows);
+	for (uint32_t i = old_rows; i < row_used.size(); i++) {
+		row_used[i] = 0;
+	}
+	fit_hint.clear(); // (a run of free rows at the end of the old texture reaches into the new ones)
+	tex_rows = rows;
+	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
+	rs->texture_replace(ops_texture, rs->texture_2d_create(img)); // the same RID: every material and quad keeps pointing at it
+	dirty_rows.clear(); // (the new texture holds every row as it stands)
+	stats.grown_in_place++;
+	return true;
+}
+
 void CanvasPainter::_ensure_capacity(int p_rows) {
 	p_rows = MAX(p_rows, 1);
 	if (ops_texture.is_valid() && p_rows <= tex_rows * tex_pages) {
@@ -1301,6 +1339,7 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 		row_used[i] = 0;
 	}
 	row_hint = 0;
+	fit_hint.clear();
 	rows_used_count = 0;
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	ops_texture = rs->texture_2d_create(img);
@@ -1316,14 +1355,27 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	}
 }
 
-// First fit over the rows of the texture; -1 when no run of p_count free rows is left.
+// First fit over the rows of the texture; -1 when no run of p_count free rows is left. The scan starts where a run of this size (or any
+// larger one) can first be: `fit_hint` says, for each size class, that no free run of that many rows or more starts before it. An
+// allocation that finds its run raises the hints of its class and the larger ones to where it found it, a request that finds none raises
+// them to the end, a free lowers them to the start of the free run it makes (task 720, PNT-23): in a texture with holes a run of 130 rows
+// no longer walks past every hole a run of 3 filled.
 int CanvasPainter::_alloc_range(int p_count) {
 	if (p_count <= 0) {
 		return 0;
 	}
 	const int total = (int)row_used.size();
+	const int cls = MIN(p_count, FIT_CLASSES) - 1;
+	if (fit_hint.size() != (uint32_t)FIT_CLASSES) {
+		fit_hint.resize(FIT_CLASSES);
+		for (int c = 0; c < FIT_CLASSES; c++) {
+			fit_hint[c] = 0;
+		}
+	}
 	int run = 0;
-	for (int i = row_hint; i < total; i++) {
+	int scanned = 0;
+	for (int i = fit_hints ? MAX(row_hint, fit_hint[cls]) : row_hint; i < total; i++) {
+		scanned++;
 		if (row_used[i]) {
 			run = 0;
 			continue;
@@ -1338,9 +1390,17 @@ int CanvasPainter::_alloc_range(int p_count) {
 			while (row_hint < total && row_used[row_hint]) {
 				row_hint++;
 			}
+			for (int c = cls; c < FIT_CLASSES; c++) {
+				fit_hint[c] = MAX(fit_hint[c], start);
+			}
+			stats.row_scans += scanned;
 			return start;
 		}
 	}
+	for (int c = cls; c < FIT_CLASSES; c++) {
+		fit_hint[c] = total;
+	}
+	stats.row_scans += scanned;
 	return -1;
 }
 
@@ -1355,6 +1415,14 @@ void CanvasPainter::_free_range(int p_start, int p_count) {
 	}
 	if (p_count > 0) {
 		row_hint = MIN(row_hint, p_start);
+		int run_start = MIN(p_start, (int)row_used.size());
+		while (run_start > 0 && !row_used[run_start - 1]) {
+			run_start--; // the rows freed may join the free rows before them into a longer run
+		}
+		for (uint32_t c = 0; c < fit_hint.size(); c++) {
+			fit_hint[c] = MIN(fit_hint[c], run_start);
+		}
+		row_hint = MIN(row_hint, run_start);
 	}
 }
 
@@ -2219,56 +2287,106 @@ static PackedFloat32Array _filter_lod_variances() {
 	static const float compute_path[8] = { 0.0f, 12.8f, 60.9f, 260.0f, 1049.0f, 4200.0f, 16800.0f, 67000.0f };
 	static const float raster_path[8] = { 0.0f, 3.0f, 13.2f, 41.0f, 204.0f, 860.0f, 3600.0f, 15000.0f };
 	static const bool mobile = RenderingServer::get_singleton() && RenderingServer::get_singleton()->get_current_rendering_method() != "forward_plus";
-	const float *src = mobile ? raster_path : compute_path;
-	PackedFloat32Array a;
-	a.resize(8);
-	for (int i = 0; i < 8; i++) {
-		a.write[i] = src[i];
-	}
-	return a;
+	static const PackedFloat32Array cached = [&]() {
+		const float *src = mobile ? raster_path : compute_path;
+		PackedFloat32Array a;
+		a.resize(8);
+		for (int i = 0; i < 8; i++) {
+			a.write[i] = src[i];
+		}
+		return a;
+	}();
+	return cached; // (shared: a material is given the same eight numbers by every filter, so the array is made once)
 }
 
-// A filter's uniforms and the rect its draw covers: on the group's own item for a filter layer, on the node's second item for a
-// backdrop filter.
-static void apply_filter_uniforms(RenderingServer *rs, const RID &m, const FilterSpec &p_spec) {
-	rs->material_set_param(m, "rect_size", p_spec.rect.size);
-	rs->material_set_param(m, "sigma", p_spec.sigma);
-	rs->material_set_param(m, "pre_count", p_spec.pre_count);
-	rs->material_set_param(m, "post_count", p_spec.post_count);
-	PackedFloat32Array stages;
-	stages.resize(FilterSpec::MAX_STAGES * 5 * 4);
-	for (int i = 0; i < stages.size(); i++) {
-		stages.write[i] = p_spec.stages[i];
+static void apply_filter_uniforms(RenderingServer *rs, const RID &m, const FilterSpec &p_spec, CanvasPainter::FilterSent *p_sent = nullptr, int *r_calls = nullptr) {
+	uint64_t parts[CanvasPainter::FilterSent::PARTS];
+	parts[0] = hbytes(0xF117E7ULL, &p_spec.rect.size, sizeof(Vector2));
+	parts[1] = hfloat(0xF117E8ULL, p_spec.sigma);
+	parts[2] = hmix(hmix(0xF117E9ULL, (uint64_t)p_spec.pre_count), (uint64_t)p_spec.post_count);
+	parts[3] = hbytes(0xF117EAULL, p_spec.stages, sizeof(p_spec.stages));
+	parts[4] = hbytes(hbytes(hmix(0xF117EBULL, (uint64_t)p_spec.shadow_count), p_spec.shadow_params, sizeof(p_spec.shadow_params)), p_spec.shadow_color, sizeof(p_spec.shadow_color));
+	parts[5] = hbytes(hmix(0xF117ECULL, (uint64_t)p_spec.op_count), p_spec.ops, sizeof(p_spec.ops));
+	parts[6] = hfloat(hbytes(hbytes(hbytes(0xF117EDULL, p_spec.radii, sizeof(p_spec.radii)), p_spec.clip_rect, sizeof(p_spec.clip_rect)), p_spec.clip_radii, sizeof(p_spec.clip_radii)), p_spec.strength);
+	for (int i = 0; i < CanvasPainter::FilterSent::PARTS; i++) {
+		parts[i] |= 1ULL; // (never 0, which says "not sent")
 	}
-	rs->material_set_param(m, "stages", stages);
-	rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
-	PackedFloat32Array params;
-	PackedFloat32Array colors;
-	params.resize(FilterSpec::MAX_SHADOWS * 4);
-	colors.resize(FilterSpec::MAX_SHADOWS * 4);
-	for (int i = 0; i < FilterSpec::MAX_SHADOWS; i++) {
-		for (int k = 0; k < 4; k++) {
-			params.write[i * 4 + k] = p_spec.shadow_params[i][k];
+	const bool fresh = !p_sent || p_sent->material != m;
+	auto changed = [&](int p_part) {
+		return fresh || p_sent->parts[p_part] != parts[p_part];
+	};
+	int calls = 0;
+	if (changed(0)) {
+		rs->material_set_param(m, "rect_size", p_spec.rect.size);
+		calls++;
+	}
+	if (changed(1)) {
+		rs->material_set_param(m, "sigma", p_spec.sigma);
+		calls++;
+	}
+	if (changed(2)) {
+		rs->material_set_param(m, "pre_count", p_spec.pre_count);
+		rs->material_set_param(m, "post_count", p_spec.post_count);
+		calls += 2;
+	}
+	if (changed(3)) {
+		PackedFloat32Array stages;
+		stages.resize(FilterSpec::MAX_STAGES * 5 * 4);
+		for (int i = 0; i < stages.size(); i++) {
+			stages.write[i] = p_spec.stages[i];
 		}
-		colors.write[i * 4 + 0] = p_spec.shadow_color[i].r;
-		colors.write[i * 4 + 1] = p_spec.shadow_color[i].g;
-		colors.write[i * 4 + 2] = p_spec.shadow_color[i].b;
-		colors.write[i * 4 + 3] = p_spec.shadow_color[i].a;
+		rs->material_set_param(m, "stages", stages);
+		calls++;
 	}
-	rs->material_set_param(m, "shadow_params", params);
-	rs->material_set_param(m, "shadow_color", colors);
-	rs->material_set_param(m, "op_count", p_spec.op_count);
-	PackedFloat32Array ops;
-	ops.resize(FilterSpec::MAX_OPS);
-	for (int i = 0; i < FilterSpec::MAX_OPS; i++) {
-		ops.write[i] = (float)p_spec.ops[i];
+	if (changed(4)) {
+		rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
+		PackedFloat32Array params;
+		PackedFloat32Array colors;
+		params.resize(FilterSpec::MAX_SHADOWS * 4);
+		colors.resize(FilterSpec::MAX_SHADOWS * 4);
+		for (int i = 0; i < FilterSpec::MAX_SHADOWS; i++) {
+			for (int k = 0; k < 4; k++) {
+				params.write[i * 4 + k] = p_spec.shadow_params[i][k];
+			}
+			colors.write[i * 4 + 0] = p_spec.shadow_color[i].r;
+			colors.write[i * 4 + 1] = p_spec.shadow_color[i].g;
+			colors.write[i * 4 + 2] = p_spec.shadow_color[i].b;
+			colors.write[i * 4 + 3] = p_spec.shadow_color[i].a;
+		}
+		rs->material_set_param(m, "shadow_params", params);
+		rs->material_set_param(m, "shadow_color", colors);
+		calls += 3;
 	}
-	rs->material_set_param(m, "fops", ops);
-	rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
-	rs->material_set_param(m, "strength", p_spec.strength);
-	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
-	rs->material_set_param(m, "clip_rad", Vector4(p_spec.clip_radii[0], p_spec.clip_radii[1], p_spec.clip_radii[2], p_spec.clip_radii[3]));
-	rs->material_set_param(m, "lod_var", _filter_lod_variances());
+	if (changed(5)) {
+		rs->material_set_param(m, "op_count", p_spec.op_count);
+		PackedFloat32Array ops;
+		ops.resize(FilterSpec::MAX_OPS);
+		for (int i = 0; i < FilterSpec::MAX_OPS; i++) {
+			ops.write[i] = (float)p_spec.ops[i];
+		}
+		rs->material_set_param(m, "fops", ops);
+		calls += 2;
+	}
+	if (changed(6)) {
+		rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
+		rs->material_set_param(m, "strength", p_spec.strength);
+		rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
+		rs->material_set_param(m, "clip_rad", Vector4(p_spec.clip_radii[0], p_spec.clip_radii[1], p_spec.clip_radii[2], p_spec.clip_radii[3]));
+		calls += 4;
+	}
+	if (fresh) {
+		rs->material_set_param(m, "lod_var", _filter_lod_variances());
+		calls++;
+	}
+	if (p_sent) {
+		p_sent->material = m;
+		for (int i = 0; i < CanvasPainter::FilterSent::PARTS; i++) {
+			p_sent->parts[i] = parts[i];
+		}
+	}
+	if (r_calls) {
+		*r_calls += calls;
+	}
 }
 
 // A filter layer's material is the pool's: made with the first layer that needs these uniforms, kept while any layer holds it.
@@ -2286,7 +2404,7 @@ void CanvasPainter::_acquire_filter_material(Node *p_node, const FilterSpec &p_s
 		PooledFilter pooled;
 		pooled.material = rs->material_create();
 		rs->material_set_shader(pooled.material, get_filter_shader(false));
-		apply_filter_uniforms(rs, pooled.material, p_spec);
+		apply_filter_uniforms(rs, pooled.material, p_spec, nullptr, &stats.filter_params_set);
 		it = filter_pool.insert(key, pooled);
 	}
 	it->value.refs++;
@@ -2315,7 +2433,7 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 		// layers keep theirs).
 		_acquire_filter_material(p_node, p_spec);
 	} else if (p_node->material.is_valid()) {
-		apply_filter_uniforms(rs, p_node->material, p_spec);
+		apply_filter_uniforms(rs, p_node->material, p_spec, &p_node->filter_sent, &stats.filter_params_set);
 	} else {
 		return;
 	}
@@ -2750,6 +2868,9 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 						const Glyph *vg = TS->shaped_text_get_glyphs(one);
 						origin = TS->shaped_text_get_glyph_count(one) > 0 && vg ? Vector2(vg[0].x_off, vg[0].y_off) : Vector2(-g.advance / 2.0f, g.font_size * 0.88f);
 						TS->free_rid(one);
+						if (upright_origins.size() >= UPRIGHT_ORIGINS_MAX) {
+							upright_origins.clear(); // (a page that sets many fonts and sizes in turn: what it holds is not worth keeping)
+						}
 						upright_origins[key] = origin;
 					}
 					// A glyph from another face than the line's own (a fallback for the CJK in Latin text) stands on the central baseline of its
@@ -3572,7 +3693,7 @@ void CanvasPainter::_track_ops() {
 	if (!hot_cuts_enabled || !root) {
 		return; // the first replay of a page records everything anyway: what it would remember of every op is not worth its time
 	}
-	if ((int)op_track.size() > n * 4 + 4096) {
+	if ((int)op_track.size() > n * 2 + 1024) { // (an entry for each op it saw change, so about one per op: twice that is churn)
 		op_track.clear(); // the page moved on: what it remembers is not worth keeping
 	}
 	uint64_t prev_base = 0;
@@ -4778,6 +4899,26 @@ void CanvasPainter::_relink_shared() {
 	}
 }
 
+// How often a layer's viewport is rendered: every frame its picture is seen (WHEN_VISIBLE), or once for each change of what is in it
+// (ONCE: a new size, or a node below it that changed, which re-arms it in _reconcile() and _invalidate_ancestors_and_viewports()).
+// With p_guard_nesting, a layer that sits in another one's picture, or holds one, stays on every frame: the engine does not say which of
+// two nested viewports is rendered first, and a picture taken once from one that was not yet drawn would stay stale (task 720, PNT-7).
+void CanvasPainter::_set_viewport_update(Node *p_node, bool p_static, int p_width, int p_height, bool p_guard_nesting) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const bool once = p_static && !(p_guard_nesting && (p_node->in_viewport || p_node->nested_viewport));
+	if (!once) {
+		if (p_node->vp_static || p_node->vp_width == 0) {
+			rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+		}
+	} else if (!p_node->vp_static || p_node->vp_width != p_width || p_node->vp_height != p_height) {
+		rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+		stats.viewport_renders_armed++;
+	}
+	p_node->vp_static = once;
+	p_node->vp_width = p_width;
+	p_node->vp_height = p_height;
+}
+
 void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!p_node->viewport.is_valid() && !p_node->shared_user) {
@@ -4796,14 +4937,7 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 			rs->viewport_set_size(p_node->viewport, width, height);
 			// A static plane's picture is rendered when it is new or has a new size (an empty texture); the changes of what is in it are
 			// caught where the node is matched. Any other plane's picture is rendered every frame it is seen.
-			if (!p_spec.is_static) {
-				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
-			} else if (!p_node->vp_static || p_node->vp_width != width || p_node->vp_height != height) {
-				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
-			}
-			p_node->vp_static = p_spec.is_static;
-			p_node->vp_width = width;
-			p_node->vp_height = height;
+			_set_viewport_update(p_node, p_spec.is_static, width, height, false);
 			rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
 			if (p_spec.share_id != 0) {
 				p_node->share_id = p_spec.share_id;
@@ -4835,7 +4969,10 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 		return;
 	}
 	const float scale = MAX(render_scale, 0.1f);
-	rs->viewport_set_size(p_node->viewport, MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale)), MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale)));
+	const int vp_w = MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale));
+	const int vp_h = MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale));
+	rs->viewport_set_size(p_node->viewport, vp_w, vp_h);
+	_set_viewport_update(p_node, p_spec.is_static && quiet_layers, vp_w, vp_h, true);
 	// Page coordinates to viewport pixels: the rect's corner to the origin, then the scale.
 	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
 	rs->canvas_item_set_transform(p_node->item, p_spec.transform);
@@ -4885,6 +5022,18 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->params = spec.params;
 	node->loose = spec.loose;
 	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
+	if (spec.kind == Node::VIEWPORT && node->in_viewport) {
+		// A layer below a layer: the one above it renders every frame from now on (see _set_viewport_update()).
+		for (Node *a = p_parent; a; a = a->parent) {
+			if (a->kind == Node::VIEWPORT && !a->nested_viewport) {
+				a->nested_viewport = true;
+				if (a->vp_static && a->viewport.is_valid()) {
+					RenderingServer::get_singleton()->viewport_set_update_mode(a->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+					a->vp_static = false;
+				}
+			}
+		}
+	}
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
 	stats.created++;
 	if (spec.kind == Node::RUN) {
@@ -5167,8 +5316,9 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 					if (node->kids != spec.kids) {
 						node->kids = spec.kids;
 						// What is drawn into a static plane's picture changed: render it again (once more).
-						if (node->viewport.is_valid() && push.x().viewport_index >= 0 && push.x().viewport_index < _viewports().size() && _viewports()[push.x().viewport_index].projected && _viewports()[push.x().viewport_index].is_static) {
+						if (node->viewport.is_valid() && node->vp_static) {
 							rs->viewport_set_update_mode(node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+							stats.viewport_renders_armed++;
 						}
 					}
 					if (push.x().viewport_index >= 0 && push.x().viewport_index < _viewports().size() && node->material_hash != _viewport_hash(_viewports()[push.x().viewport_index])) {
@@ -6421,6 +6571,7 @@ void CanvasPainter::_invalidate_ancestors_and_viewports(Node *p_parent) {
 			a->kids = 0;
 			if (rs && a->viewport.is_valid() && a->vp_static) {
 				rs->viewport_set_update_mode(a->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+				stats.viewport_renders_armed++;
 			}
 		}
 	}
@@ -7126,6 +7277,22 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			stats.rows = _count_rows_used(); // Nothing changed: no item is touched, nothing is uploaded.
 			stats.untouched = true;
 			return;
+		}
+		// A page near the end of its data texture grows the texture before the replay places anything, so a list that fills up does not
+		// cross its capacity in the middle of a replay and record every item again (PNT-14).
+		if (grow_in_place && rows_used_count * 4 > tex_rows * tex_pages * 3) {
+			int rows = 1;
+			for (const Spec &spec : specs) {
+				if (spec.kind == Node::RUN) {
+					rows += spec.fill ? 0 : _run_rows(spec.op_begin, spec.op_end);
+				} else if (spec.kind == Node::CLIP) {
+					_select_tables(spec.op_begin);
+					rows += _clip_rows(_op_at(spec.op_begin));
+				} else {
+					rows += _layer_rows(spec);
+				}
+			}
+			_grow_in_place(rows + rows / 4 + 16);
 		}
 		_reconcile(root, 0);
 		root->content = specs[0].content;
