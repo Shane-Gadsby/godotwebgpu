@@ -11,7 +11,7 @@ G="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"
 cd "$HERE/.."
 if [[ " $* " == *" --pictures "* || " $* " == *" --update-goldens "* ]]; then
 	SILENT=/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh
-	[[ -x "$SILENT" ]] || SILENT=""
+	{ [[ -x "$SILENT" ]] && pactl info >/dev/null 2>&1; } || SILENT="" # no PulseAudio server in a build-queue job (task 768)
 	exec $SILENT xvfb-run -a -s "-screen 0 1920x1080x24" "$G" --path . --resolution 1280x720 --rendering-driver vulkan -s res://tests/run_tests.gd -- "$@"
 fi
 exec "$G" --headless --path . -s res://tests/run_tests.gd -- "$@"
