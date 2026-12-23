@@ -425,16 +425,44 @@ bool css_parse_align_value(TokenReader &r_reader, AlignValue &r_out, int p_kind)
 
 // ---- Custom properties and var() ----
 
-// True when the token list contains var() (at any depth).
+// True when the token list contains var(), env(), sibling-index() or sibling-count() (at any depth): a value that is made for each element
+// it reaches.
 bool css_has_var(const CssTokenList &p_tokens);
 bool css_has_var(const CssToken *p_tokens, int p_count);
+// The same without the tree counting functions: var() or env(), which only the cascade can answer.
+bool css_has_var_function(const CssToken *p_tokens, int p_count);
+inline bool css_has_var_function(const CssTokenList &p_tokens) {
+	return css_has_var_function(p_tokens.ptr(), p_tokens.size());
+}
+// Which of the tree counting functions the token list has (CSS_TREE_INDEX: sibling-index(), CSS_TREE_COUNT: sibling-count()), 0 for none.
+enum : uint8_t {
+	CSS_TREE_INDEX = 1,
+	CSS_TREE_COUNT = 2,
+};
+uint8_t css_tree_functions(const CssToken *p_tokens, int p_count);
+inline uint8_t css_tree_functions(const CssTokenList &p_tokens) {
+	return css_tree_functions(p_tokens.ptr(), p_tokens.size());
+}
+// What sibling-index() and sibling-count() answer for the element a value is made for (CSS Values 5, section 8.2): the place of the
+// element among the elements of its parent, counted from 1, and how many there are.
+struct TreeCounts {
+	virtual int sibling_index() = 0;
+	virtual int sibling_count() = 0;
+	virtual ~TreeCounts() {}
+};
 // Where var() looks custom properties up. lookup() returns null for a missing or invalid (guaranteed-invalid) property.
 struct VarLookup {
 	// The environment variables env() reads (MediaEnvironment::env_vars), as CSS text; null when there are none.
 	const HashMap<StringName, String> *env_vars = nullptr;
+	// The element's place among its siblings. Null for the value of a custom property (which keeps sibling-index() as it is, to be
+	// worked out where a property uses it) and wherever there is no element: a function left in a value is then invalid.
+	TreeCounts *tree = nullptr;
 	virtual const CssTokenList *lookup(const StringName &p_name) = 0;
 	virtual ~VarLookup() {}
 };
+// A copy of the tokens with sibling-index() and sibling-count() replaced by their number, for the check of a declaration before there is
+// an element to ask (1 for both). False when a function is written with arguments.
+bool css_replace_tree_functions(const CssToken *p_tokens, int p_count, int p_index, int p_count_value, CssTokenList &r_out);
 // The most tokens a value made by var() substitution may have, and the longest chain of custom properties that refer to the next.
 static constexpr int CSS_MAX_SUBSTITUTED_TOKENS = 65536;
 static constexpr int CSS_MAX_VAR_CHAIN = 256;

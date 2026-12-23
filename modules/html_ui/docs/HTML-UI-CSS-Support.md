@@ -229,7 +229,7 @@ palette and spacing scale of the whole UI.
 | Grid | `fr` |
 | Angles | `deg`, `rad`, `grad`, `turn` |
 | Time | `s`, `ms` |
-| Functions | `calc()`, `min()`, `max()`, `clamp()`, `round()`, `var()`, `url()`, `env()`, `attr()` in `content` |
+| Functions | `calc()`, `min()`, `max()`, `clamp()`, `round()`, `var()`, `url()`, `env()`, `attr()` in `content`, `sibling-index()` and `sibling-count()` (as a number in `calc()` or where a number is taken) |
 | Colours | `#rgb`, `#rrggbb`, `#rrggbbaa`, named colours, `transparent`, `currentColor`, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color-mix()`, `light-dark()` |
 | Global keywords | `inherit`, `initial`, `unset` |
 
@@ -425,7 +425,7 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | `text-rendering`, `clip`, `empty-cells`, `image-orientation`, `font-variant-alternates`, `font-variant-emoji`, `print-color-adjust`, `scroll-initial-target`, `overlay`, `text-size-adjust`, `-webkit-font-smoothing`, `-webkit-tap-highlight-color`, `-webkit-overflow-scrolling` | Nothing: the engine decides, or the property is for a browser feature this engine does not have. |
 | SVG-only properties (`flood-color`, `lighting-color`, `stop-color`, `dominant-baseline`, `text-anchor`, ...) | They are not CSS properties of an HTML page. An inline `<svg>` is drawn with its own attributes. |
 | `height: stretch`, `width: stretch` | Use a flex or grid layout. |
-| `if()`, `sibling-index()`, `sibling-count()`, `random()` | Pass an index as a custom property. |
+| `if()`, `random()` | Pass the value as a custom property. |
 | `sin()`, `cos()`, `abs()`, `sign()`, `mod()`, `pow()`, `hypot()` and the other math functions beyond `calc()`, `min()`, `max()`, `clamp()` and `round()` | Compute the value in script. |
 | Relative colour syntax (`rgb(from red r g b)`) and `contrast-color()` | Use `color-mix()`. |
 | `attr()` outside `content` | Use a custom property. |

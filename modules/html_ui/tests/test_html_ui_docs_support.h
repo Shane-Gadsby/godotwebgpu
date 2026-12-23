@@ -107,6 +107,8 @@ TEST_CASE("[HtmlUI][EditorTools][Hover][Support] every function row says what th
 		{ "env", "width: env(safe-area-inset-top, 0px)" },
 		{ "url", "background-image: url(a.png)" },
 		{ "attr", "content: attr(title)" },
+		{ "sibling-index", "order: sibling-index()" },
+		{ "sibling-count", "order: sibling-count()" },
 		{ "counter", "content: counter(c)" },
 		{ "counters", "content: counters(c, \".\")" },
 		{ "rgb", "color: rgb(1 2 3)" },

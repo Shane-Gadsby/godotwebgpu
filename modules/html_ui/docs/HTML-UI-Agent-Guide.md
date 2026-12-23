@@ -584,20 +584,26 @@ Works, so use it:
 `text-wrap: balance`, `line-clamp: 2`, `scroll-snap-type: x mandatory`, `content-visibility: auto`, `contain-intrinsic-size: auto 40px`,
 `image-rendering: pixelated`, `user-select: none`, `writing-mode: vertical-rl`, `scrollbar-width: thin`, `padding: env(safe-area-inset-top)`,
 `translate: 4px`, `scale: 1.1`, `rotate: 4deg`, `-godot-focus-group: group up down`, `-godot-focus-wrap: wrap`, `-godot-hold-duration: 0.8s`, `nav-down: #quit`,
-`overflow-anchor: none`, `-godot-scroll-follow: end`,
+`overflow-anchor: none`, `-godot-scroll-follow: end`, `margin-left: calc(sibling-index() * 8px)`, `transition-delay: calc(sibling-index() * 50ms)`, `order: calc(sibling-count() - sibling-index())`,
 `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf`, `-godot-haptic: light`
 
 Also: `:has()`, `:is()`, `:where()`, nesting, `@layer`, `@scope`, `@container`, `@property`, `@starting-style`, `@supports`, `@font-face`, `calc()` and `clamp()`.
+
+`sibling-index()` and `sibling-count()` give an element its place among the elements of its parent (from 1; text and comments do not count) and
+how many there are, so one rule staggers a list: `.card { transition-delay: calc(sibling-index() * 50ms) }`. They stand where a number or a
+`calc()` of one does (`order`, `z-index`, `animation-delay`, `width: calc(sibling-index() * 8px)`, `width: calc(100% / sibling-count())`);
+`width: sibling-index()` is no length and the declaration is dropped, as in Chrome. In a custom property they stay as written and the element
+that reads it through `var()` counts, so `--i: sibling-index()` on a list is read by each item as its own place. A pseudo-element counts as its
+element. Putting an item in or taking one out restyles the items after it (all of them for `sibling-count()`).
 
 Does not, and is dropped with a warning:
 
 <!-- check:unsupported -->
 `zoom: 2`, `all: unset`, `will-change: transform`, `interpolate-size: allow-keywords`, `width: calc-size(auto, size)`, `field-sizing: content`, `text-box-trim: both`,
 `corner-shape: squircle`, `shape-outside: circle(50%)`, `initial-letter: 2`, `height: stretch`, `width: if(style(--a: 1): 1px; else: 2px)`,
-`width: sibling-index()`, `width: random(1px, 2px)`
+`width: random(1px, 2px)`
 
-Instead: scale with `transform`; reset properties by name; pass an index as a custom property; give a panel that opens a fixed height to
-animate to. HTML's `command` and `commandfor` do nothing either: use `popovertarget`, or `on:click` with `show_modal()`.
+Instead: scale with `transform`; reset properties by name; give a panel that opens a fixed height to animate to. HTML's `command` and `commandfor` do nothing either: use `popovertarget`, or `on:click` with `show_modal()`.
 
 Fixed limits (not settings) that a generated sheet can hit, each with one warning in the console, none a crash: a grid keeps 10000 tracks (so
 `repeat(10000, ...)` written twice is 10000, not 20000) and clamps line numbers and spans to +-10000, as Chrome does; a table has 1000 columns;

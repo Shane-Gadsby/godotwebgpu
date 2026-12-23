@@ -1237,6 +1237,8 @@ static const NameRow function_rows[] = {
 	{ "clamp", "clamp(<min>, <preferred>, <max>)", "The preferred value, kept between a minimum and a maximum.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "var", "var(<custom-property-name>, <fallback>?)", "The value of a custom property, or the fallback when it is not set.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "env", "env(<name>, <fallback>?)", "A value the environment gives, such as a safe area inset.", LANG_SUPPORT_SUPPORTED, "" },
+	{ "sibling-index", "sibling-index()", "The place of the element among the elements of its parent, counted from 1: a whole number for `calc()` and for the properties that take one. Staggers a list from one rule.", LANG_SUPPORT_SUPPORTED, "" },
+	{ "sibling-count", "sibling-count()", "How many elements there are in the parent of the element: a whole number for `calc()` and for the properties that take one.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "url", "url(<string>)", "A file or address: an image, a font, a shader, a `StyleBox` or a sound, as `res://...` or relative to the file.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "attr", "attr(<name> <type>?, <fallback>?)", "The value of an attribute of the element, used in `content`.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "counter", "counter(<name>, <style>?)", "The value of a counter, in `content`.", LANG_SUPPORT_SUPPORTED, "" },

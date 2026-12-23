@@ -22,7 +22,7 @@ func _run() -> void:
 	for edit: String in ["text", "same text", "paint class", "transform class", "scale class, scale kept", "inline transform", "width", "text of all", "write and read x10", "write x10, read x10"]:
 		_measure("fixed cells", edit)
 		_measure("content-sized cells", edit)
-	for state: String in ["closed popover", "open popover", "open dialog", "title tooltip", "one anchored box", "inline style per cell", "same inline style", "page that fits", "page 200 px taller than the view", "page 300 px taller than the view", "edited cell out of view"]:
+	for state: String in ["closed popover", "open popover", "open dialog", "title tooltip", "one anchored box", "inline style per cell", "same inline style", "sibling-index per cell", "page that fits", "page 200 px taller than the view", "page 300 px taller than the view", "edited cell out of view"]:
 		_measure(state, "text")
 	quit()
 
@@ -57,8 +57,9 @@ func _measure(p_state: String, p_edit: String) -> void:
 		body { margin: 0 }
 		#grid { display: grid; grid-template-columns: repeat(25, auto); gap: 2px; justify-content: start }
 		.c { %s background: #333 }
+		%s
 		.paint { background: #f80 } .move { transform: translateX(4px) } .keep { scale: 1 } .grow { scale: 1.1 } .wide { padding-left: 3px }
-		</style><div id=grid>%s</div>%s""" % ["" if p_state == "content-sized cells" else "width: 44px; height: 20px;", rows, after])
+		</style><div id=grid>%s</div>%s""" % ["" if p_state == "content-sized cells" else "width: 44px; height: 20px;", ".c { padding-left: calc(sibling-index() * 0.01px) }" if p_state == "sibling-index per cell" else "", rows, after])
 	var start := Time.get_ticks_usec()
 	view.update_now()
 	var first := Time.get_ticks_usec() - start

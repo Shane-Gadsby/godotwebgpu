@@ -145,6 +145,7 @@ struct SiblingReads {
 		LATER = 4, // every element after it (:nth-child(), :first-of-type, ~)
 		EMPTY = 8, // the parent, when it gained its first child or lost its last (:empty)
 		ALL = NEXT | PREVIOUS | LATER | EMPTY,
+		COUNT = 16, // every element of the list (sibling-count()): not part of ALL, which the lookups take as "no need to look at the names"
 	};
 	uint8_t unkeyed = ALL; // what an element of any kind is read for (everything, until the style engine says otherwise)
 	HashMap<StringName, uint8_t> tags;
