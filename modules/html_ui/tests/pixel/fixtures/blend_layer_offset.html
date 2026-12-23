@@ -1,0 +1,18 @@
+<!doctype html><html><head><style>
+/* mix-blend-mode on a layer (a gradient background, a border-radius, a rotation) inside a container that has a place and a picture of its
+   own (task 748): on Compatibility the layer's copy of what is behind it was asked for in the layer's own coordinates, not the screen's,
+   so it copied the wrong part of the picture and the blend came out unblended. */
+body{margin:0;background:#fff}
+.s{position:absolute;left:0;top:0;width:400px;height:300px;background:repeating-linear-gradient(90deg,#c62828 0 14px,#fdd835 14px 28px,#2e7d32 28px 42px,#1565c0 42px 56px)}
+.c{position:absolute;left:40px;top:130px;width:330px;height:140px;isolation:isolate;background:#37474f}
+.b{position:absolute;top:25px;width:80px;height:80px;mix-blend-mode:multiply}
+</style></head><body>
+<div class=s></div>
+<div class=c>
+<div class=b style="left:15px;background:#ff9800;border-radius:30px"></div>
+<div class=b style="left:125px;background:linear-gradient(135deg,#ffffff,#00bcd4)"></div>
+<div class=b style="left:235px;background:#ab47bc;transform:rotate(20deg)"></div>
+</div>
+<div class=b style="left:40px;top:20px;background:linear-gradient(#fff,#e91e63)"></div>
+<div class=b style="left:170px;top:20px;background:#00acc1;border-radius:40px"></div>
+</body></html>

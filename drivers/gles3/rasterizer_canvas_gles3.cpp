@@ -448,7 +448,12 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			if (ci->copy_back_buffer->full) {
 				back_buffer_rect = Rect2();
 			} else {
-				back_buffer_rect = ci->copy_back_buffer->rect;
+				// The rectangle in the render target's pixels (the item's own transform and the canvas' applied, and cut to what is visible),
+				// as the RenderingDevice renderer takes it: the rectangle the item was given is in its own space (task 748).
+				const Rect2 &screen = ci->copy_back_buffer->screen_rect;
+				const Point2i from = Point2i(Math::floor(screen.position.x), Math::floor(screen.position.y));
+				const Point2i to = Point2i(Math::ceil(screen.position.x + screen.size.x), Math::ceil(screen.position.y + screen.size.y));
+				back_buffer_rect = Rect2(from, Size2i(MAX(to.x - from.x, 1), MAX(to.y - from.y, 1)));
 			}
 		}
 
