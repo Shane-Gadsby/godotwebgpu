@@ -285,12 +285,23 @@ public:
 
 	void set_active(bool p_active);
 	bool is_active() const { return active; }
+	Control *get_toggle() const;
 
 	// The overlay's events.
 	void press_event(const Point2 &p_point, const Keys &p_keys);
 	void motion_event(const Point2 &p_point, const Keys &p_keys, bool p_pressed);
 	void release_event(const Point2 &p_point, const Keys &p_keys);
+	// A key pressed over the canvas: the command list's keys of the canvas (html_ui_commands.h). True when one ran.
 	bool key_event(const Ref<InputEvent> &p_event);
+	// What those keys do (the command list calls them).
+	bool nudge_selection(const Vector2 &p_delta, bool p_far) { return _nudge(p_delta, p_far); }
+	void align_selection(int p_mode) { _align(p_mode); }
+	void distribute_selection(int p_mode) { _distribute(p_mode); }
+	bool is_gesture_running() const { return gesture != G_NONE; }
+	// Escape: ends the drag that is running, else clears the selection. False when there was neither.
+	bool escape();
+	// A right click on the canvas at p_point: the page's right-click menu (html_ui_commands.h).
+	void open_context_menu(const Point2 &p_point);
 	void cancel_gesture();
 	void draw(Control *p_overlay);
 	Control::CursorShape get_cursor() const;

@@ -66,12 +66,6 @@ void HtmlCodeNavigation::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("choose", "index"), &HtmlCodeNavigation::choose);
 }
 
-void HtmlCodeNavigation::register_shortcuts() {
-	ED_SHORTCUT_ARRAY("html_ui/go_to_declaration", TTRC("Go to Declaration (HTML and CSS)"), { int32_t(KeyModifierMask::CMD_OR_CTRL | Key::B) });
-	ED_SHORTCUT_ARRAY("html_ui/find_usages", TTRC("Find Usages (HTML and CSS)"), { int32_t(KeyModifierMask::ALT | Key::F7) });
-	ED_SHORTCUT_ARRAY("html_ui/rename", TTRC("Rename (HTML and CSS)"), { int32_t(KeyModifierMask::SHIFT | Key::F6) });
-}
-
 HtmlCodeNavigation *HtmlCodeNavigation::get_for(const CodeEdit *p_edit) {
 	if (!p_edit) {
 		return nullptr;

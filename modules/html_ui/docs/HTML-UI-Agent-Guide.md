@@ -288,6 +288,14 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
+- The editor's UI screen has one command list (`modules/html_ui/editor/html_ui_editor_commands.cpp`, `HtmlUIEditor::build_commands()`): every
+  toolbar button, designer tool, panel tab, element action and Source command is one `EditorCommand` (id `html_ui/...`, name, group, default
+  keys, the contexts the keys work in, an enabled check that returns the reason when it cannot run, a callback). `HtmlUICommands` turns the
+  list into the rebindable shortcuts (Editor Settings > Shortcuts > HTML UI), the command palette entries ("HTML UI" heading) and the
+  right-click menus of the page and the element tree. Add an action there and nowhere else; `[HtmlUI][EditorTools][Commands]` fails when one
+  has no shortcut, palette entry or callback, or shares a default key with another command or with one of Godot's. Keys are Ctrl+Alt+letter
+  (Godot owns Alt+letter for docks); the full table is in the manual page "The UI main screen". Run the windowed check with
+  `modules/html_ui/tests/editor_commands/run.sh`.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
