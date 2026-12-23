@@ -709,6 +709,8 @@ public:
 	uint32_t child_rebuilds = 0; // Statistics: owners whose changed children were rebuilt alone / all of whose children were rebuilt. Not reset by clear().
 	uint32_t owner_rebuilds = 0;
 	uint32_t overflow_boxes = 0; // Statistics: boxes whose overflow the last layout worked out (a subtree the cache kept is not walked again, so this is far below the box count)
+	uint32_t shift_calls = 0; // Statistics: shift_subtree() calls that moved something, and the boxes they visited (placing a box walks everything in it). Not reset by clear().
+	uint32_t shift_boxes = 0;
 	uint32_t blocks_laid_out = 0; // Statistics: boxes whose own layout ran (block, flex, grid and replaced boxes the cache did not answer for). Not reset by clear().
 	uint32_t child_kind_counts[3] = { 0, 0, 0 }; // ... of which children replaced, removed (display: none) and inserted (shown)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
@@ -777,6 +779,7 @@ public:
 	bool pass_memo = false;
 	uint32_t cache_pass = 0;
 	bool block_hit = false;
+	LocalVector<BoxId> shift_stack; // FlowCtx::shift_subtree()'s work list, kept so a move allocates nothing
 	LocalVector<BoxId> summary_boxes; // boxes that answered from cache_prev in this layout (must be asked again with cache_cur's inputs)
 	struct Step5Hit {
 		BoxId box = INVALID_BOX;
