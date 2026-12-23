@@ -2101,8 +2101,8 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 	return ST_OK;
 }
 
-void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p_message) {
-	if (p_binding.warned) {
+void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p_message, bool p_force) {
+	if (p_binding.warned && !p_force) {
 		return;
 	}
 	p_binding.warned = true;
@@ -3485,25 +3485,22 @@ void ViewBindings::flush(HtmlView &p_view) {
 	}
 	flushing = true;
 	stats.flushes++;
+	// A cycle is a binding (or a method it calls) that marks what it reads dirty again, round after round or pass after pass.
+	// Both counts are capped; at the cap the rest is dropped and the first binding left over is named, once per view.
 	int rounds = 0;
-	while (has_pending()) {
-		if (++rounds > 64) {
-			if (!settled_warned) {
-				settled_warned = true;
-				WARN_PRINT("HtmlView: the data bindings did not settle after 64 rounds (a binding keeps changing what another one reads); the rest wait for the next change.");
-			}
-			for (int phase = 0; phase < 3; phase++) {
-				for (const QueueEntry &e : queues[phase]) {
-					if (Binding *b = _get(e.id, e.serial)) {
-						b->dirty = false;
-					}
-				}
-				queues[phase].clear();
-			}
+	bool unsettled = false;
+	while (has_pending() && !unsettled) {
+		if (++rounds > MAX_FLUSH_ROUNDS) {
+			unsettled = true;
 			break;
 		}
-		for (int phase = 0; phase < 3; phase++) {
+		for (int phase = 0; phase < 3 && !unsettled; phase++) {
+			int passes = 0;
 			while (!queues[phase].is_empty()) {
+				if (++passes > MAX_FLUSH_PASSES) {
+					unsettled = true;
+					break;
+				}
 				LocalVector<QueueEntry> work;
 				work = queues[phase];
 				queues[phase].clear();
@@ -3517,6 +3514,34 @@ void ViewBindings::flush(HtmlView &p_view) {
 					break;
 				}
 			}
+		}
+	}
+	if (unsettled) {
+		Binding *culprit = nullptr;
+		for (int phase = 0; phase < 3 && !culprit; phase++) {
+			for (const QueueEntry &e : queues[phase]) {
+				if (Binding *b = _get(e.id, e.serial)) {
+					culprit = b;
+					break;
+				}
+			}
+		}
+		if (!settled_warned) {
+			settled_warned = true;
+			const String message = "the data bindings did not settle: this binding, or a method it calls, keeps changing what it reads (a notify_changed() inside something a binding reads?), so the rest of the update was dropped";
+			if (culprit) {
+				_report(p_view, *culprit, message, true);
+			} else {
+				WARN_PRINT("HtmlView: " + message);
+			}
+		}
+		for (int phase = 0; phase < 3; phase++) {
+			for (const QueueEntry &e : queues[phase]) {
+				if (Binding *b = _get(e.id, e.serial)) {
+					b->dirty = false;
+				}
+			}
+			queues[phase].clear();
 		}
 	}
 	flushing = false;

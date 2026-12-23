@@ -350,6 +350,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - Choose between two values with `a if x else b` or `x ? a : b`: `bind:text="'On' if music else 'Off'"`. Only the chosen side is evaluated, so `item.name if item else ''` is safe when `item` is null. `and` and `or` evaluate both sides.
 - The model can be an Object, Resource, Dictionary or Array. A `Resource` that calls `emit_changed()` needs no `notify_changed()`.
 - `notify_changed("items[3].count")` runs the bindings that read that path, anything under it or over it. `notify_changed("")` runs all.
+- Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
 - Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
 - Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
 

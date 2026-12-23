@@ -180,6 +180,8 @@ private:
 	HashMap<NodeId, uint32_t> anchors; // a hidden bind:if element's placeholder comment -> its binding
 	HashMap<NodeId, Scope *> row_scopes; // a row's top-level node -> the scope of its variables
 	LocalVector<QueueEntry> queues[3];
+	static constexpr int MAX_FLUSH_ROUNDS = 64; // Rounds of one flush, a round being one pass over the three phases.
+	static constexpr int MAX_FLUSH_PASSES = 64; // Passes over one phase in a round: a bind:for inside a bind:for takes one pass per level.
 
 	Variant model;
 	bool poll = false;
@@ -226,7 +228,7 @@ private:
 	void _apply_value(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
 	void _apply_html(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
 	void _process_interpolation(HtmlView &p_view, Binding &p_binding);
-	void _report(HtmlView &p_view, Binding &p_binding, const String &p_message);
+	void _report(HtmlView &p_view, Binding &p_binding, const String &p_message, bool p_force = false);
 
 	// ---- Rows ----
 	Row *_create_row(HtmlView &p_view, Binding &p_binding, const Variant &p_item, int p_index, const Variant &p_key);

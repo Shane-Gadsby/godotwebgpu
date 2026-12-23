@@ -750,6 +750,72 @@ TEST_CASE("[HtmlUI][Binding] notify_changed re-evaluates only the bindings that 
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Binding][Console] a binding whose method notifies what it reads stops, and is named once (task 614)") {
+	ScriptingOn scripting;
+	// The method stops notifying after 2000 evaluations only so that a build without the fix ends the test instead of hanging.
+	Variant model = make_object(
+			"extends RefCounted\n"
+			"var view\n"
+			"var n = 0\n"
+			"func shown():\n"
+			"	n += 1\n"
+			"	if n < 2000:\n"
+			"		view.notify_changed('n')\n"
+			"	return true\n");
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	Object *model_object = model;
+	model_object->set("view", Variant((Object *)view));
+	view->set_model(model);
+	{
+		MessageCounter messages; // the engine's warning is expected
+		view->load_html_string("<!DOCTYPE html><p id='p' bind:if=\"shown() and n >= 0\">x</p>");
+		view->update_now();
+		CHECK(messages.warnings == 1);
+	}
+	const int64_t evaluations = model_object->get("n");
+	CHECK(evaluations < 200); // cut off at the cap, not run to the end
+	REQUIRE(view->get_console().get_entries().size() == 1);
+	const HtmlConsole::Entry &entry = view->get_console().get_entries()[0];
+	CHECK(entry.level == HtmlConsole::LEVEL_WARNING);
+	CHECK(entry.text.contains("did not settle"));
+	CHECK(entry.text.contains("shown() and n >= 0")); // the binding
+	CHECK(entry.element.contains("p")); // and its element
+
+	// Asking again runs the loop again but says nothing more.
+	view->notify_changed("n");
+	view->update_now();
+	CHECK(view->get_console().get_entries().size() == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] a method that changes another value once, and tells the view, still updates what reads it (task 614)") {
+	ScriptingOn scripting;
+	Variant model = make_object(
+			"extends RefCounted\n"
+			"var view\n"
+			"var m = 0\n"
+			"var done = false\n"
+			"func shown():\n"
+			"	if not done:\n"
+			"		done = true\n"
+			"		m = 5\n"
+			"		view.notify_changed('m')\n"
+			"	return true\n");
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	Object *model_object = model;
+	model_object->set("view", Variant((Object *)view));
+	view->set_model(model);
+	MessageCounter messages;
+	view->load_html_string("<body><p bind:if='shown()'>x</p><b id='t' bind:text='m'></b></body>");
+	view->update_now();
+	CHECK(messages.warnings == 0);
+	CHECK(view->get_console().get_entries().size() == 0);
+	CHECK(text_of(view, "t") == "5");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding] a change to one row's field wakes that row only") {
 	Array items;
 	for (int i = 0; i < 5; i++) {
