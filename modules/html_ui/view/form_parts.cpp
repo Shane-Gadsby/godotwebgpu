@@ -1770,8 +1770,10 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	if (pb.node != picker) {
 		return false;
 	}
-	const Rect2 host = p_view._rect_of(popup_node, true);
-	const Size2 view = p_view.get_size();
+	const Rect2 area = p_view._popup_area(picker); // the view, or the viewport when the picker is laid out there (task 632): left and top count from its corner
+	Rect2 host = p_view._rect_of(popup_node, true);
+	host.position -= area.position;
+	const Size2 view = area.size;
 	const float gap = 0.0f;
 	// A base select that runs down the page opens its picker beside it (a classic select's menu is a horizontal native one, below it), on the side its blocks stack towards (the left of a vertical-rl select, the
 	// right of a vertical-lr and a sideways-lr one), as long as the picker's blocks fit there and there is no more room on the other side,

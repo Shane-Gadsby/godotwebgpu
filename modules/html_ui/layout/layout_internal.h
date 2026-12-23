@@ -398,6 +398,7 @@ public:
 	// p_from_recorded_static: the box is laid out alone, so the static position is the one its last layout recorded (Box::abspos_static).
 	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect, bool p_from_recorded_static = false);
 	Rect2 positioned_cb_rect(BoxId p_cb); // the padding box of the containing block of the boxes in positioned_children[p_cb]
+	Rect2 positioned_cb_rect_for(BoxId p_box, BoxId p_cb); // the same for one box: the viewport layer's rectangle when it is in that layer (LayoutTree::layer_rect)
 
 	// ---- ruby_layout.cpp ----
 	BlockMargins layout_ruby_column(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);

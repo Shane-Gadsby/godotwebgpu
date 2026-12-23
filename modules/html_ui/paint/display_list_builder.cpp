@@ -6969,6 +6969,14 @@ class Builder {
 
 		visible.rect = Rect2(Vector2(), viewport);
 		visible.valid = true;
+		// A popup in the viewport layer is drawn over what is outside the view, and the view clips nothing then: the page is clipped here
+		// (the top layer, painted last, is not, and nor is the box drawn over it).
+		const bool layer_clip = tree.layer_active;
+		if (layer_clip) {
+			RoundedRect view_clip;
+			view_clip.rect = Rect2(Vector2(), viewport);
+			push_clip(view_clip, INVALID_BOX);
+		}
 		const bool scrolled = icb.scroll_position() != Vector2();
 		if (scrolled) {
 			push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_position()));
@@ -7004,6 +7012,12 @@ class Builder {
 		for (uint32_t i = 0; i < active_fixed.size(); i++) {
 			paint_atomic(active_fixed[i]);
 		}
+		Rect2 page_visible = visible.rect;
+		if (layer_clip) {
+			emit_simple(PAINT_POP_CLIP, INVALID_BOX);
+			page_visible = visible.rect;
+			visible.rect = visible.rect.merge(tree.layer_rect); // what the layer shows is not only what the view does
+		}
 		// The top layer, back to front, above everything: an element and its ::backdrop box behind it. Each is its own
 		// stacking context, outside its ancestors' clips, transforms and opacity.
 		for (const LayoutTree::TopLayerEntry &e : tree.top_layer) {
@@ -7014,6 +7028,13 @@ class Builder {
 				}
 				const ComputedStyle *ts = style(id);
 				const bool scrolls = scrolled && ts && ts->position != POSITION_FIXED;
+				// What stays in the view is cut off at its edge, as it is when the view clips: only the viewport layer goes past it.
+				const bool cut = layer_clip && !(dom && tree.in_viewport_layer(*dom, id));
+				if (cut) {
+					RoundedRect view_clip;
+					view_clip.rect = Rect2(Vector2(), viewport);
+					push_clip(view_clip, INVALID_BOX);
+				}
 				if (scrolls) {
 					push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_position()));
 				}
@@ -7021,12 +7042,24 @@ class Builder {
 				if (scrolls) {
 					emit_simple(PAINT_POP_LAYER, 0);
 				}
+				if (cut) {
+					emit_simple(PAINT_POP_CLIP, INVALID_BOX);
+				}
 			}
+		}
+		visible.rect = page_visible;
+		if (layer_clip) {
+			RoundedRect view_clip;
+			view_clip.rect = Rect2(Vector2(), viewport);
+			push_clip(view_clip, INVALID_BOX); // the scrollbars are the page's
 		}
 		const ComputedStyle *root_style = style(root_box);
 		const ComputedStyle *viewport_style = root_style && dom && ctx.styles ? ctx.styles->viewport_style(*dom) : root_style; // the root's, or the body's it came from
 		if (root_style && viewport_style->specified_overflow_y() != OVERFLOW_HIDDEN && viewport_style->specified_overflow_y() != OVERFLOW_CLIP && !emit_scrollbars(0)) {
 			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, viewport_style->specified_overflow_x() != OVERFLOW_HIDDEN && viewport_style->specified_overflow_x() != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
+		}
+		if (layer_clip) {
+			emit_simple(PAINT_POP_CLIP, INVALID_BOX);
 		}
 		flush_cur_ops();
 		ch->subtree_ops += ch->ops.size();
@@ -7950,7 +7983,7 @@ class Builder {
 		if (ctx.font_size_animating && !ctx.font_size_animating->is_empty()) {
 			return false;
 		}
-		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer()) {
+		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer() || tree.layer_active != out.prev_layer_active) {
 			return false;
 		}
 		// A pointer that moved changes what the shaders that read it are given: the chunks they are in are painted again (step 4d), the rest of
@@ -8731,6 +8764,7 @@ class Builder {
 		out.prev_cull_on = cull_on;
 		out.prev_had_blend = (ctx.styles && ctx.styles->may_have_blend) || !isolate_needed.is_empty();
 		record_top_layer();
+		out.prev_layer_active = tree.layer_active;
 
 		build_root_chunk();
 		html_ui_shader_pictures_end(ctx.picture_slot);
@@ -8851,6 +8885,7 @@ DisplayList &DisplayList::operator=(const DisplayList &p_other) {
 	prev_propagated_bg_box = p_other.prev_propagated_bg_box;
 	prev_fixed_list = p_other.prev_fixed_list;
 	prev_top_layer = p_other.prev_top_layer;
+	prev_layer_active = p_other.prev_layer_active;
 	extra_node_chunks = p_other.extra_node_chunks;
 	flat_dirty = p_other.flat_dirty;
 	chunks.resize(p_other.chunks.size());
@@ -8905,6 +8940,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	prev_propagated_bg_box = p_other.prev_propagated_bg_box;
 	prev_fixed_list = std::move(p_other.prev_fixed_list);
 	prev_top_layer = std::move(p_other.prev_top_layer);
+	prev_layer_active = p_other.prev_layer_active;
 	extra_node_chunks = std::move(p_other.extra_node_chunks);
 	flat_dirty = p_other.flat_dirty;
 

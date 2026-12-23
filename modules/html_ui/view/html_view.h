@@ -268,6 +268,8 @@ private:
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
 	bool title_tooltips = true;
+	bool popups_leave_view = true; // a popup of the top layer (a picker, a menu, a tooltip, an anchored popover) may be drawn past the view (view/html_view_popup_layer.cpp, task 632)
+	bool clip_released_for_layer = false; // the view's own clip is off because the page is clipped by the paint while such a popup is open
 	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
 	bool mouse_text_selection = false; // dragging the mouse over page text selects it (project setting html_ui/gestures/mouse_text_selection)
 	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
@@ -1132,6 +1134,15 @@ public:
 	static String format_relative_time(double p_value, const String &p_unit, const String &p_style = "long", const String &p_numeric = "always", const String &p_locale = String());
 	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
 	void set_title_tooltips(bool p_enabled);
+	void set_popups_leave_view(bool p_enabled);
+	bool get_popups_leave_view() const { return popups_leave_view; }
+	// The viewport layer (view/html_view_popup_layer.cpp): the rectangle of the viewport in the view's own coordinates, and whether there is one.
+	Rect2 _popup_layer_rect(bool &r_available) const;
+	void _popup_layer_prepare(); // before a layout: tells the layout tree the rectangle (and lays the popups out again when it moved)
+	void _popup_layer_sync(); // after a layout: whether a popup is in the layer, and with it who clips the page
+	void _popup_layer_frame(); // every frame while a popup is in the layer: the view moved, or the viewport changed size
+	Rect2 _popup_area(HtmlUI::NodeId p_part) const; // where a popup part is placed: the viewport layer's rectangle, or the view's
+	void _popup_layer_outside_press(const Ref<InputEvent> &p_event);
 	bool get_title_tooltips() const { return title_tooltips; }
 	void set_tooltip_delay(float p_seconds) { tooltip_delay = MAX(0.0f, p_seconds); }
 	float get_tooltip_delay() const { return tooltip_delay; }

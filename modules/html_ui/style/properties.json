@@ -270,6 +270,7 @@
 {"name": "-godot-edge-color", "inherited": 0, "initial": "transparent", "anim": "discrete"},
 {"name": "-godot-focus-wrap", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "-godot-focus-group", "inherited": 0, "initial": "none", "anim": "discrete"},
+{"name": "-godot-layer", "inherited": 0, "initial": "auto", "anim": "discrete"},
 {"name": "nav-up", "inherited": 0, "initial": "auto", "anim": "discrete"},
 {"name": "nav-down", "inherited": 0, "initial": "auto", "anim": "discrete"},
 {"name": "nav-left", "inherited": 0, "initial": "auto", "anim": "discrete"},

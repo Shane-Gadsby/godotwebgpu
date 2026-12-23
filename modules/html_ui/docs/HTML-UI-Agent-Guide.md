@@ -584,7 +584,7 @@ Works, so use it:
 `text-wrap: balance`, `line-clamp: 2`, `scroll-snap-type: x mandatory`, `content-visibility: auto`, `contain-intrinsic-size: auto 40px`,
 `image-rendering: pixelated`, `user-select: none`, `writing-mode: vertical-rl`, `scrollbar-width: thin`, `padding: env(safe-area-inset-top)`,
 `translate: 4px`, `scale: 1.1`, `rotate: 4deg`, `-godot-focus-group: group up down`, `-godot-focus-wrap: wrap`, `-godot-hold-duration: 0.8s`, `nav-down: #quit`,
-`overflow-anchor: none`, `-godot-scroll-follow: end`,
+`overflow-anchor: none`, `-godot-scroll-follow: end`, `-godot-layer: viewport`,
 `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf`, `-godot-haptic: light`
 
 Also: `:has()`, `:is()`, `:where()`, nesting, `@layer`, `@scope`, `@container`, `@property`, `@starting-style`, `@supports`, `@font-face`, `calc()` and `clamp()`.
@@ -913,6 +913,16 @@ it is the top and active again next frame. A handler may `push`, `pop`, `clear` 
 **Tooltip or popup at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
 `#m { position-anchor: --m; position-area: bottom; position-try-fallbacks: flip-block; margin: 0 }`. From script: `el.show_popover(source)`.
 
+**A popup that is bigger than its view.** A small HUD view or a view in a layout does not cut its popups off: the list of a `<select>`, a date or colour picker, the
+validation bubble, the context menu of a field, a `title` tooltip and any `popover` with `position-anchor` or `position-area` (every menu of section 7) are laid out
+against the viewport the view is in (the window, or the `SubViewport`; never less than the view itself) instead of the view, and flip and clamp at the screen's edge. Write nothing for it.
+`-godot-layer: viewport | view | auto` on an element decides for that one (`auto`, the default, is the rule above; a `dialog`, a popover with no anchor and a
+fullscreen element stay in the view, as `view` does); `HtmlView.popups_leave_view = false` keeps all of them in the view. While one is open the view's own clip is off and the
+page is clipped to the view by the paint; the pointer reaches the view over the popup (`has_point()` is true there, in the view's own coordinates), and a press elsewhere on the
+game closes the popups. An ancestor `Control` that clips (a `ScrollContainer`) still cuts the popup, a turned or skewed view keeps its popups inside, and a view in a `SubViewport`
+(an `HtmlView3D`'s too) has that for its viewport. The accessibility tree holds the popup as before, with bounds past the view's edge. Moving the view or resizing the viewport
+while a popup is open lays the popup out again, a full layout of the page: leave the view still while it is open when the page is big.
+
 **Tabs, split panes and menus: write the roles, write no script.** The engine gives them the keyboard, pad and pointer rules of the ARIA authoring
 practices and keeps the attributes in step; a page restyles them with the attribute selectors it already has (`[aria-selected=true]`,
 `[aria-checked=true]`, `[role=separator]:focus-visible`).
@@ -1136,7 +1146,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
 - `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
 - `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `painted`
-- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
+- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `popups_leave_view` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
 - `HtmlElement` content: `text_content` `inner_html` `insert_adjacent_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
 - `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `scroll_to_index` `get_virtual_range` `get_virtual_row` `typewriter_skip` `typewriter_advance`
@@ -1168,6 +1178,7 @@ Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examp
 | Text blurry when scaled | `-godot-text-rendering: msdf` |
 | Big text is a staircase in a pixel art project | The project default filter is Nearest and MSDF glyphs follow it: set `texture_filter = TEXTURE_FILTER_LINEAR` on the view |
 | A bar or number is always 0 | Integer division in the binding |
+| A popup is cut off at the edge of a small view | `popups_leave_view` is off, or it is a `dialog` or a popover with no anchor (`-godot-layer: viewport`), or a `Control` above the view clips |
 
 ## 11. Keeping this file true
 

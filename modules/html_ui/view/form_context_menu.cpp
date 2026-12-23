@@ -505,21 +505,23 @@ bool FormControls::place_context_menu(HtmlView &p_view) {
 		return false;
 	}
 	const Size2 size = p_view.layout_tree.boxes[it->value].border_rect.size;
-	const Size2 view = p_view.get_size();
-	float left = m.anchor.x;
-	float top = m.anchor.y;
+	const Rect2 area = p_view._popup_area(part); // the view, or the viewport when the menu is laid out there (task 632): left and top count from its corner
+	const Size2 view = area.size;
+	const Vector2 at = m.anchor - area.position;
+	float left = at.x;
+	float top = at.y;
 	if (m.pointer == "touch") {
-		left = m.anchor.x - size.x * 0.5f;
-		top = m.anchor.y - size.y - 48.0f;
+		left = at.x - size.x * 0.5f;
+		top = at.y - size.y - 48.0f;
 		if (top < 0.0f) {
-			top = m.anchor.y + 48.0f;
+			top = at.y + 48.0f;
 		}
 	} else {
 		if (left + size.x > view.x) {
-			left = m.anchor.x - size.x;
+			left = at.x - size.x;
 		}
 		if (top + size.y > view.y) {
-			top = m.anchor.y - size.y;
+			top = at.y - size.y;
 		}
 	}
 	left = CLAMP(left, 0.0f, MAX(0.0f, view.x - size.x));

@@ -126,6 +126,7 @@ static const CssKeyword kw_appearance[] = { { "auto", 0 }, { "none", 1 }, { "bas
 static const CssKeyword kw_resize[] = { { "none", 0 }, { "both", 1 }, { "horizontal", 2 }, { "vertical", 3 }, { "block", 3 }, { "inline", 2 } };
 static const CssKeyword kw_text_rendering[] = { { "auto", 0 }, { "bitmap", 1 }, { "msdf", 2 } };
 static const CssKeyword kw_focus_wrap[] = { { "none", 0 }, { "wrap", 1 } };
+static const CssKeyword kw_godot_layer[] = { { "auto", 0 }, { "view", 1 }, { "viewport", 2 } };
 static const CssKeyword kw_haptic[] = { { "none", 0 }, { "tick", 1 }, { "light", 2 }, { "medium", 3 }, { "heavy", 4 }, { "rumble", 5 } };
 static const CssKeyword kw_scroll_behavior[] = { { "auto", 0 }, { "smooth", 1 } };
 // Scroll snapping, overscroll, scrollbars and scroll timelines.
