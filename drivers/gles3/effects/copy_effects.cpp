@@ -273,11 +273,18 @@ void CopyEffects::gaussian_blur(GLuint p_source_texture, int p_mipmap_count, con
 	normalized_source_region.size = normalized_source_region.size / float_size;
 	Rect2 normalized_dest_region = Rect2(p_region);
 	for (int i = 1; i < p_mipmap_count; i++) {
+		// Round outwards (as the RenderingDevice back buffer does): the texels of this level that cover any pixel of the region, and six more
+		// all round, as far as the 13 taps of the blur reach. Without them each level read the one before it past the edge of its region, where
+		// an earlier use of the back buffer (another group's levels) had left its picture, and a large blur showed bands of it.
+		const Point2i region_end = Point2i((dest_region.position.x + dest_region.size.x + 1) >> 1, (dest_region.position.y + dest_region.size.y + 1) >> 1);
 		dest_region.position.x >>= 1;
 		dest_region.position.y >>= 1;
-		dest_region.size = Size2i(dest_region.size.x >> 1, dest_region.size.y >> 1).maxi(1);
+		dest_region.size = Size2i(region_end.x - dest_region.position.x, region_end.y - dest_region.position.y).maxi(1);
+		dest_region = dest_region.grow(6);
 		base_size.x >>= 1;
 		base_size.y >>= 1;
+		base_size = base_size.maxi(1);
+		dest_region = dest_region.intersection(Rect2i(Point2i(), base_size));
 
 		glBindTexture(GL_TEXTURE_2D, p_source_texture);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, i - 1);
@@ -300,6 +307,8 @@ void CopyEffects::gaussian_blur(GLuint p_source_texture, int p_mipmap_count, con
 		float_size = Size2(base_size);
 		normalized_dest_region.position = Size2(dest_region.position) / float_size;
 		normalized_dest_region.size = Size2(dest_region.size) / float_size;
+		// Each texel of the quad reads the previous level at its own place: the source section is the quad's own, in the same fractions.
+		normalized_source_region = normalized_dest_region;
 
 		copy.shader.version_set_uniform(CopyShaderGLES3::COPY_SECTION, normalized_dest_region.position.x, normalized_dest_region.position.y, normalized_dest_region.size.x, normalized_dest_region.size.y, copy.shader_version, CopyShaderGLES3::MODE_GAUSSIAN_BLUR);
 		copy.shader.version_set_uniform(CopyShaderGLES3::SOURCE_SECTION, normalized_source_region.position.x, normalized_source_region.position.y, normalized_source_region.size.x, normalized_source_region.size.y, copy.shader_version, CopyShaderGLES3::MODE_GAUSSIAN_BLUR);
