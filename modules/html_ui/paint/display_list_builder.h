@@ -202,6 +202,8 @@ Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p
 // (paint/image_atlas.h); every other caller gets a texture of the picture alone.
 Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr, enum ImageState *p_state = nullptr, bool p_atlas_ok = false);
 void html_ui_clear_image_cache();
+// Tests: how many follow-up rounds an incremental paint pass runs before it gives up and records the whole list (3 by default).
+void html_ui_set_follow_up_rounds_for_test(int p_rounds);
 // Makes an `src` / url() of the form `scheme://name` (one that contains "://") resolve to p_texture, for images that are not
 // files (input glyphs). A null texture forgets the url.
 void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture);

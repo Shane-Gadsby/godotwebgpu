@@ -628,6 +628,13 @@ static void text_stroke_glyph_runs(const RID &p_shaped, float p_stroke_width, fl
 	}
 }
 
+// How many follow-up rounds an incremental pass runs (tests make it fewer, to reach the fall-back to a full record).
+static int follow_up_round_limit = 3;
+
+void html_ui_set_follow_up_rounds_for_test(int p_rounds) {
+	follow_up_round_limit = p_rounds;
+}
+
 class Builder {
 	const LayoutTree &tree;
 	const DisplayListContext &ctx;
@@ -6856,7 +6863,7 @@ class Builder {
 			rebuild_chunk_in_place(w.id);
 		}
 		// Follow-up pass (e.g. escaped outlines changed, backdrop-filter entered rounded clip, or fixed list changed).
-		for (int round = 0; round < 3 && !follow_up_dirty_self.is_empty() && !UpdateBudget::exceeded() && !incremental_abort; round++) {
+		for (int round = 0; round < follow_up_round_limit && !follow_up_dirty_self.is_empty() && !UpdateBudget::exceeded() && !incremental_abort; round++) {
 			dirty_subtree.clear();
 			dirty_self.clear();
 			for (BoxId c : follow_up_dirty_self) {
@@ -6875,6 +6882,11 @@ class Builder {
 			}
 		}
 
+		// Chunks still waiting for a follow-up after the last round (a change that kept moving what it reached up the tree) were never
+		// rebuilt: the patched list would be stale. The caller records the whole list again instead of reporting a pass that is not done.
+		if (!follow_up_dirty_self.is_empty() && !UpdateBudget::exceeded()) {
+			incremental_abort = true;
+		}
 		incremental_mode = false;
 		if (incremental_abort) {
 			return false;

@@ -330,9 +330,11 @@ TEST_CASE("[HtmlUI][SharedSheets] a sheet that changes is not served from the in
 	first.update();
 	CHECK_MESSAGE(first.style("p")->color.to_html(false) == "222222", "the view that held the old index: ", first.style("p")->color.to_html(false));
 	CHECK(first.engine.get_shared_index_for_test() == third.engine.get_shared_index_for_test());
-	// ... and one that was not told keeps what it had until it is (it holds the old index alive).
+	// ... and one that was not told keeps the styles it computed until it is, but is not on the old index any more (the edit freed the
+	// rules that index points into: the engine drops that sheet, and reads nothing from the old index) and not on the new one either.
 	CHECK(second.style("p")->color.to_html(false) == "111111");
-	CHECK(second.engine.get_shared_index_for_test() == old_index);
+	CHECK(second.engine.get_own_rule_count_for_test() == 0); // (reading the index drops the edited sheet; the old index may be freed and its address used again, so the pointer says nothing)
+	CHECK(second.engine.get_shared_index_for_test() != first.engine.get_shared_index_for_test());
 
 	// Another edit, and again.
 	sheet->set_source("p { color: #333333 }");

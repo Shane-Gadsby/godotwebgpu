@@ -3021,7 +3021,31 @@ const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quir
 	return ua_index_shared[slot];
 }
 
+void StyleEngine::Impl::drop_edited_sheets() {
+	bool edited = false;
+	for (const StyleSheetEntry &e : sheets) {
+		edited = edited || (e.sheet && e.revision != 0 && e.sheet->revision != e.revision);
+	}
+	if (!edited) {
+		return;
+	}
+	Vector<StyleSheetEntry> kept;
+	for (const StyleSheetEntry &e : sheets) {
+		if (e.sheet && e.revision != 0 && e.sheet->revision != e.revision) {
+			continue;
+		}
+		if (!e.import_rules.is_empty()) {
+			continue;
+		}
+		kept.push_back(e);
+	}
+	sheets = kept;
+	index_valid = false;
+	style_serial++;
+}
+
 void StyleEngine::Impl::ensure_index() {
+	drop_edited_sheets(); // a sheet edited since set_sheets(): the rules the index points into are gone
 	if (!index_valid) {
 		rebuild_index();
 		force_full = true;
@@ -3662,6 +3686,10 @@ void StyleEngine::set_quirks_mode(bool p_quirks) {
 
 void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	impl->sheets = p_sheets;
+	for (int i = 0; i < impl->sheets.size(); i++) {
+		StyleSheetEntry &e = impl->sheets.write[i];
+		e.revision = e.sheet ? e.sheet->revision : 0;
+	}
 	impl->index_valid = false;
 	impl->style_serial++;
 }
