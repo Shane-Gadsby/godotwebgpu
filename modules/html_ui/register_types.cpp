@@ -35,6 +35,7 @@
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
+#include "paint/element_draw.h"
 #include "paint/shader_picture.h"
 #include "style/motion_path.h"
 #include "style/style_engine.h"
@@ -151,6 +152,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlEvent);
 	GDREGISTER_CLASS(HtmlDataTransfer);
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
+	GDREGISTER_CLASS(HtmlDrawContext); // The argument of the callback of HtmlElement.on_draw().
+	GDREGISTER_INTERNAL_CLASS(HtmlElementDraw); // What on_draw() holds (paint/element_draw.h).
 	GDREGISTER_INTERNAL_CLASS(HtmlShaderPicture); // A shader() drawn as an image (paint/shader_picture.h).
 	GDREGISTER_CLASS(HtmlView);
 #if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED)

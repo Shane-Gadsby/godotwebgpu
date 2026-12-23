@@ -35,6 +35,7 @@
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/element_draw.h"
 #include "../paint/image_decode.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
@@ -363,6 +364,8 @@ private:
 	bool _find_reveal(int p_index); // opens what hides the match's text (beforematch, <details>, content-visibility: auto); true when something changed
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
 	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
+	// HtmlElement.on_draw: what a script draws inside an element (paint/element_draw.h), by element. An entry whose element is gone is not drawn.
+	HashMap<HtmlUI::NodeId, Ref<HtmlElementDraw>> element_draws;
 	bool update_queued = false;
 	bool updating = false;
 	struct UpdateTimings {

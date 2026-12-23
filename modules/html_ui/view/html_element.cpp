@@ -502,6 +502,46 @@ void HtmlElement::set_shader_parameter(const String &p_name, const Variant &p_va
 	view->queue_update();
 }
 
+// What the script draws in the element (task 641). The element's own paint is what changed, so its chunk is painted again and nothing else.
+void HtmlElement::on_draw(const Callable &p_callback) {
+	ELEMENT_VIEW_VOID();
+	if (p_callback.is_null()) {
+		view->element_draws.erase(node);
+	} else {
+		// (A box of an element that is gone holds its callback: they are let go of when another element takes a callback.)
+		if (!view->element_draws.has(node)) {
+			Vector<NodeId> dead;
+			for (const KeyValue<NodeId, Ref<HtmlElementDraw>> &kv : view->element_draws) {
+				if (!view->dom.is_alive(kv.key, kv.value->node_generation)) {
+					dead.push_back(kv.key);
+				}
+			}
+			for (const NodeId &d : dead) {
+				view->element_draws.erase(d);
+			}
+		}
+		Ref<HtmlElementDraw> &box = view->element_draws[node];
+		if (box.is_null()) {
+			box.instantiate();
+		}
+		box->node_generation = view->dom.get(node).generation;
+		box->set_callback(p_callback);
+	}
+	view->dom.mark_dirty(node, DIRTY_PAINT);
+	view->queue_update();
+}
+
+void HtmlElement::queue_draw() {
+	ELEMENT_VIEW_QUIET();
+	const Ref<HtmlElementDraw> *box = view->element_draws.getptr(node);
+	if (!box || box->is_null()) {
+		return;
+	}
+	(*box)->invalidate();
+	view->dom.mark_dirty(node, DIRTY_PAINT);
+	view->queue_update();
+}
+
 Variant HtmlElement::get_shader_parameter(const String &p_name) const {
 	ELEMENT_VIEW(Variant());
 	const HashMap<StringName, Variant> *params = view->script_shader_params.getptr(node);
@@ -1366,6 +1406,8 @@ void HtmlElement::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_style", "property", "value"), &HtmlElement::set_style);
 	ClassDB::bind_method(D_METHOD("set_shader_parameter", "name", "value"), &HtmlElement::set_shader_parameter);
+	ClassDB::bind_method(D_METHOD("on_draw", "callback"), &HtmlElement::on_draw);
+	ClassDB::bind_method(D_METHOD("queue_draw"), &HtmlElement::queue_draw);
 	ClassDB::bind_method(D_METHOD("get_shader_parameter", "name"), &HtmlElement::get_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_style", "property"), &HtmlElement::get_style);
 	ClassDB::bind_method(D_METHOD("get_computed_style", "property"), &HtmlElement::get_computed_style);
