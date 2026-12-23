@@ -33,6 +33,7 @@
 #include "../layout/layout_frame.h"
 #include "../style/css_values.h"
 #include "display_list_builder.h"
+#include "element_draw.h"
 #include "filter_effects.h"
 #include "paint_debug.h"
 #include "projection_layer.h"
@@ -2304,13 +2305,20 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 	}
 }
 
+// HtmlElement.on_draw()'s box is a StyleBox whose script may draw something else each time: queue_draw() raises its serial, which the hash
+// of the op and the digest of what it drew take in. 0 for any other StyleBox.
+static uint64_t _element_draw_serial(const StyleBox *p_box) {
+	const HtmlElementDraw *draw = Object::cast_to<HtmlElementDraw>(p_box);
+	return draw ? draw->get_serial() : 0;
+}
+
 void CanvasPainter::_draw_stylebox(const PaintOp &p_op) {
 	if (!list || p_op.resource_index < 0 || p_op.resource_index >= _styleboxes().size() || _styleboxes()[p_op.resource_index].is_null()) {
 		return;
 	}
 	_styleboxes()[p_op.resource_index]->draw(_run(), p_op.shape.rect);
 	if (record_digest) {
-		cur_digest = hbytes(hmix(hmix(cur_digest, (uint64_t)_styleboxes()[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial()), &p_op.shape.rect, sizeof(Rect2));
+		cur_digest = hbytes(hmix(hmix(cur_digest, (uint64_t)_styleboxes()[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial() + _element_draw_serial(_styleboxes()[p_op.resource_index].ptr())), &p_op.shape.rect, sizeof(Rect2));
 	}
 }
 
@@ -3554,7 +3562,7 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 		case PAINT_STYLEBOX:
 			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
 			if (list && p_op.resource_index >= 0 && p_op.resource_index < _styleboxes().size() && _styleboxes()[p_op.resource_index].is_valid()) {
-				h = hmix(hmix(h, (uint64_t)_styleboxes()[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial());
+				h = hmix(hmix(h, (uint64_t)_styleboxes()[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial() + _element_draw_serial(_styleboxes()[p_op.resource_index].ptr()));
 			}
 			break;
 		case PAINT_TEXT: {

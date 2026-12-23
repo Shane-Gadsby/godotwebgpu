@@ -69,6 +69,7 @@ struct Probe : public Object {
 	bool taken = true;
 	void on_event(const Ref<HtmlEvent> &p_event) {}
 	void nothing() {}
+	void on_draw(const Ref<HtmlDrawContext> &p_context) {}
 	bool release() {
 		taken = view->release_to_pool();
 		return taken;
@@ -555,6 +556,7 @@ static Vector<Refusal> refusals() {
 					 e->add_event_listener("click", callable_mp(probe_ptr, &Probe::on_event));
 				 } });
 	r.push_back({ "SHEETS", [](HtmlView *v) { v->add_stylesheet_string(".x { color: red; }"); } });
+	r.push_back({ "SHEETS", [](HtmlView *v) { v->query_selector(".title")->on_draw(callable_mp(probe_ptr, &Probe::on_draw)); } });
 	r.push_back({ "FOCUS", [](HtmlView *v) { v->query_selector(".btn")->focus(); } });
 	r.push_back({ "SCROLL", [](HtmlView *v) {
 					 v->query_selector(".scroller")->scroll_to(Vector2(0, 10));

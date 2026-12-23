@@ -3984,3 +3984,27 @@ Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log)
 - **Tabs.** `role=tablist` with `role=tab` and `role=tabpanel` (joined by `aria-controls`, `aria-labelledby` or position). `key_down` / `pad_step` (arrows, Home, End), `pad_shoulder` (the shoulder buttons, which `_nav_step` offers before the page scroll), Ctrl+PageUp and PageDown (`key_down`), and `click` (the default action of a click on a tab). `change` is fired on the tab list before anything is applied; a prevented one stops the change. `sync_document` puts a list with no `aria-selected` tab on its first at load (run after the components are expanded, before the first style pass, so the first frame is right).
 - **Splitter.** A focusable `role=separator` between flex children, not a `<ui-split>` element: the ARIA "window splitter" already names every part of it (the role, `aria-controls`, `aria-valuenow/min/max`, `aria-orientation`), a custom element would have to be registered, would hide the flex container from the page's own CSS and could not be written as plain HTML a screen reader understands, and the pane sizes stay ordinary CSS (the engine only writes an inline `flex: 0 1 <percent>` on the primary pane, so `min-width`, `max-width`, `box-sizing` and the other pane's `flex: 1` are the page's). The mouse path (`mouse_press` / `mouse_motion` / `mouse_release`) also serves a touch while Godot makes mouse events of touches; `touch_input` takes the finger itself when it does not. The pad grabs the splitter with accept (`pad_accept`), cancel or a focus change lets it go.
 - **Menus.** `role=menubar`, `role=menu`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, on the popover path: an item with `popovertarget` opens the `role=menu` popover it names (`popover_shown` focuses its first item, `popover_opening` marks a submenu `data-godot-submenu` before it is placed, and `style/ua_stylesheet.css` places a menu below its invoker and a submenu beside it with the implicit anchor), `close_menus` closes the chain on a choice, `tab_pressed` on Tab, and `hover` follows the pointer while any popover is open. Escape and pad B are the popovers' own cancel (one level, the focus back to the item that opened it).
+
+## Drawing inside an element (task 641)
+
+`HtmlElement::on_draw(callable)` and `queue_draw()` (`view/html_element.cpp`) give an element a script callback that draws with `CanvasItem`'s calls.
+It is the part of a Control's `_draw()` that a `<godot-slot>` cannot give: the drawing is in the page's own z-order and clips.
+
+- **The callback rides on a StyleBox.** `paint/element_draw.{h,cpp}`: `HtmlElementDraw` is a `StyleBox` (internal class) that holds the Callable, and
+  `HtmlView::element_draws` (`NodeId` to box, with the element's generation) holds the boxes. `build_display_list()` (`DisplayListContext::element_draws`)
+  emits a `PAINT_STYLEBOX` op for the element's box, after the `-godot-stylebox` op if there is one and before the inset shadows and the border, so it is over
+  the background, under the border, the text and the children, and everything the stylebox op already does (chunks, clips, layers, ambient clip coverage
+  on the run, the watch of the view) applies with no new op type. A box with an element draw never takes the one-op fast path of background and border.
+  An element that clips (`clips()`) emits the op inside its own clip instead (`emit_element_draw_in_clip()`, after the `PAINT_PUSH_CLIP` and before the
+  scroll layer and the children), so a rounded `overflow: hidden` cuts its own drawing and a scrolled container's drawing does not scroll.
+- **When it is called.** `CanvasPainter::_draw_stylebox()` calls `StyleBox::draw(run, rect)`; `HtmlElementDraw::draw()` hands the callback an
+  `HtmlDrawContext` (`RefCounted`, one per box, live only inside the call) on the painter's run item, and sets the draw transform to the border box's corner,
+  so the origin of the script's drawing is that corner. It puts the transform back to identity after the call. A call on the context outside the callback
+  errors. The draw is skipped when the painter asks with no item (`rows_only`), for an empty rectangle and for an element whose generation changed.
+- **When it is called again.** `queue_draw()` raises `HtmlElementDraw::serial` and marks the node `DIRTY_PAINT` (the chunk of its boxes is painted again, nothing
+  else: the same path as `set_shader_parameter()`; an in-flow block has no chunk of its own, so the chunk that owns it is built again, and the painter
+  records the neighbours of its bucket with it). The serial is part of `_hash_op_compute()` of the op and of the digest `_draw_stylebox()` records, so the
+  painter does not take the new picture for the old one. `on_draw()` itself raises it too (a new callback), and an empty Callable erases the entry.
+- **Pool.** `element_draws` is a REFUSED member of `HtmlView` (rule SHEETS of `get_pool_refusal()`): the Callable belongs to the script that set it.
+- **Tests.** `tests/test_html_ui_element_draw.h` (op order, calls, queue_draw, taking it away, pool); `tests/pixel/on_draw_run.sh` runs
+  `on_draw_check.gd` on forward_plus, mobile and gl_compatibility (z-order, rounded clip, opacity, rotation, children, queue_draw).

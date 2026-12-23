@@ -1202,6 +1202,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		}
 		ctx.font_size_animating = &font_size_animating;
 		ctx.script_shader_params = &script_shader_params;
+		ctx.element_draws = &element_draws;
 		ctx.gate = &gate;
 		ctx.styles = &style_result;
 		ctx.media = &media;

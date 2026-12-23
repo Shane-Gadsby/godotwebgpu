@@ -40,6 +40,7 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 | Menu, then settings, then back | `HtmlScreenStack` | `visible` on several views |
 | Buttons shown as key or pad glyphs | `<godot-input action="jump">` | images and device checks |
 | A Godot Control or 3D view in the page | `<godot-slot name="x">` and a child Control named `x` | positioning it by script |
+| A graph, meter or minimap drawn in the page | `element.on_draw(func(d): d.draw_arc(...))`, then `queue_draw()` (section 7) | a `<godot-slot>` Control that draws, or a `<canvas>` you repaint |
 | A page in the 3D world | `HtmlView3D` | a SubViewport of your own |
 | Whole ready-made game screens | the UI kit: Project > Tools > Add UI Kit..., source `modules/html_ui/kits/game_ui` | starting from nothing |
 
@@ -538,6 +539,9 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - `<godot-input action="x">`: glyph of the key or button on the device in use. An action bound to a physical key shows that key's name on the player's layout; a display server with no layout (the web, headless) shows the physical key's own name, and the prompt asks nothing there, so the console stays quiet. A prompt is redone only when what its glyphs came from changed (device, family, layout, bindings), not on every page change. `<lottie src>`; `<img>`, `<svg>`, `<video>`, `<audio>`, `<canvas>` and `<iframe src>` work.
 - `<godot-slot name="x">`: the child Control named `x` follows this box. It draws over the page whatever the `z-index` and is not clipped by
   `border-radius`. A child Control that no slot names is hidden, with a warning.
+- `element.on_draw(callback)` (a graph, a radial meter, a minimap): drawing with `CanvasItem`'s calls that sits in the page. Unlike a slot's Control it is in the
+  page's own z-order (over the element's background, under its border, text and children, under a later `z-index`), inside the rounded `overflow: hidden`
+  clip and the opacity, transform and filter around it. See Recipes.
 - Device and state: `:-godot-device(gamepad)` as an ancestor (`:-godot-device(touch) .hint`), `:-godot-gamepad` on the focused element,
   `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
 - Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
@@ -568,6 +572,7 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
   A running typewriter or text effect, a find, a touch selection and `mix-blend-mode` repaint only the boxes whose picture changed, so they cost what they cost on a small page. Text an effect moves is never culled on a long page (it can move further than the margin).
   A `-godot-text-effect` declaration is read into one program that every element with the same text shares (not if it uses `em`, `rem`, viewport units or a colour that is not `#hex`, which read the element's own style), so fifty labels with `wave` cost one parse, and an expression's constants are folded and its repeated parts worked out once. An `offset-path` is read and flattened once and kept (the 24 last used): animating `offset-distance` along a `path()`, `polygon()`, `inset()` or an ellipse is a bisection a frame, a `circle()` is a formula, and no outline is made again until the path, its box or the element's place changes.
+- `on_draw`: `queue_draw()` repaints that element's chunk only (nothing else of the page), and costs the callback plus recording its draw calls (every call is a canvas command, so draw only what shows). It makes the chunk a stylebox chunk, which the incremental paths that skip a moving element (a transform-only patch) do not take.
 - Live things on a big page: a `<canvas>` drawn in place every frame (`update_canvas()` after the same-size pixels change) builds no display list, `HtmlElement.set_shader_parameter()` repaints that element's chunk only, and a pointer moving over a shader that reads `html_pointer` or `html_hover` repaints the chunks of those shaders only. A canvas whose image changed size, a shader used as a mask or border image (`has_shader_pictures`) and the rarer events (fonts or images arriving, a new scale, the view becoming visible) still rebuild the page once.
 - Big text: from `html_ui/text/msdf_min_size` (64 px) up, and for scaled text, glyphs come from MSDF atlases (`-godot-text-rendering: auto`); smaller text from hinted bitmaps. MSDF edges are only as good as the font module's field: a pixel level with the tangent of a very sharp serif tip used to read "inside" by rounding noise and drew specks around the letters (task 581, fixed in the text server; a Label with an MSDF font had them too), and past such a tip the extension of its edge drew a faint hairline across empty ground (through the bowl of an 'a', grey dots by its foot; task 589, fixed there too: a pixel whose true distance puts it well outside gets that distance). If a font still shows stray marks at big sizes, `-godot-text-rendering: bitmap` on that text is the fallback; there is no automatic one.
 - Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
@@ -921,6 +926,26 @@ A screen is an ordinary node: `stack.get_top().free()` (or `queue_free()`) takes
 it is the top and active again next frame. A handler may `push`, `pop`, `clear` or free screens while the stack is routing an action or firing
 `screen-leave`, `screen-enter` or `screen_removed`; the stack goes on with the screens that are left.
 
+**Drawing in an element** (a graph, a radial meter, a minimap, a cooldown sweep). `element.on_draw(callable)` gives the element a callback that is called with an
+`HtmlDrawContext`, which has `CanvasItem`'s calls (`draw_line` `draw_polyline` `draw_arc` `draw_circle` `draw_rect` `draw_colored_polygon` `draw_texture`
+`draw_string` `draw_set_transform` and more). The origin is the top left of the element's border box and `d.get_size()` is its size, so draw from that, not from
+numbers. The drawing is over the element's background and under its border, text and children, in the page's own order, so a later `z-index` covers it and a
+rounded `overflow: hidden` around it cuts it. When your state changes call `element.queue_draw()`: only that element is built again (the painter may call a neighbour's callback in the same pass, so a callback draws the same picture for the same state). The callback must draw
+what the state is and change nothing in the page (as `_draw()` does). A `<godot-slot>` is still the way to put a whole Control (a viewport, a 3D view) in the page.
+
+```gdscript
+func _ready() -> void:
+	meter = view.get_element_by_id("meter")  # <div id="meter" style="width:96px; height:96px"></div>
+	meter.on_draw(func(d: HtmlDrawContext) -> void:
+		var c := d.get_size() / 2.0
+		d.draw_arc(c, 40.0, 0.0, TAU, 48, Color(1, 1, 1, 0.2), 8.0, true)
+		d.draw_arc(c, 40.0, -PI / 2, -PI / 2 + TAU * fill, 48, Color.ORANGE, 8.0, true))
+
+func set_fill(v: float) -> void:
+	fill = v
+	meter.queue_draw()
+```
+
 **Tooltip or popup at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
 `#m { position-anchor: --m; position-area: bottom; position-try-fallbacks: flip-block; margin: 0 }`. From script: `el.show_popover(source)`.
 
@@ -1168,7 +1193,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlElement` content: `text_content` `inner_html` `insert_adjacent_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
 - `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `scroll_to_index` `get_virtual_range` `get_virtual_row` `typewriter_skip` `typewriter_advance`
-- `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`
+- `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `on_draw` `queue_draw` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`
 - `HtmlEvent`: `type` `target` `current_target` `related_target` `position` `button` `key` `code` `keycode` `shift_key` `ctrl_key` `delta` `data_transfer` `action` `progress` `direction` `prevent_default` `stop_propagation` `create`
 - `HtmlAnimation`: `finished` `play` `pause` `reverse` `finish` `cancel` `commit_styles` `playback_rate` `play_state`
 - `HtmlScreenStack`: `push` `pop` `replace` `back` `clear` `get_top` `get_depth` `stylesheets` `transition_timeout` `allow_pop_root` `screen_pushed` `screen_popped` `screen_removed` `back_requested`
@@ -1186,6 +1211,7 @@ Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examp
 | A style has no effect | It was dropped: `get_css_warnings()`. Not listed? Another rule wins: `get_matched_declarations()` |
 | Data changed, page did not | No `notify_changed()`, or the wrong path |
 | Typed text or focus lost when a list updates | `bind:for` without `bind:key` |
+| `on_draw` draws nothing, or the old picture | The callback draws from the context `d` it is given (a kept one refuses to draw), and `queue_draw()` was not called after the state changed. A view with an `on_draw` is not taken back by the pool |
 | A component shows but does nothing | Its script failed to load (often a second `var host`); see the warning |
 | A component has no size | Custom tags are `display: inline`: set `:host { display: block }` |
 | An `<a href="https://...">` does nothing | The engine follows no link but a `#fragment`: connect `view.link_clicked(href, element)` and decide (`OS.shell_open()` after checking the address) |

@@ -245,8 +245,8 @@ String HtmlView::_pool_refusal() const {
 	if (rule_on(POOL_RULE_LISTENER) && !listeners.is_empty()) {
 		return "a script added an event listener";
 	}
-	if (rule_on(POOL_RULE_SHEETS) && (!stylesheets.is_empty() || !string_sheets.is_empty() || !script_shader_params.is_empty())) {
-		return "a script added a style sheet or a shader parameter";
+	if (rule_on(POOL_RULE_SHEETS) && (!stylesheets.is_empty() || !string_sheets.is_empty() || !script_shader_params.is_empty() || !element_draws.is_empty())) {
+		return "a script added a style sheet, a shader parameter or a draw callback";
 	}
 	if (rule_on(POOL_RULE_HANDLE) && !handles.is_empty()) {
 		return "a script holds an element of the page";
