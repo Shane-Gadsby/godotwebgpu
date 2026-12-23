@@ -61,6 +61,8 @@ RoundedRect html_ui_make_border_shape(const Box &p_box, const ComputedStyle &p_s
 // The same for a rectangle whose radii are resolved and scaled against p_radius_size: what is painted is the pixel-snapped box, and Blink
 // takes percentages and the overflow scale from the snapped size (a 21.25 px circle is drawn 21 px wide with a radius of 10.5).
 RoundedRect html_ui_make_border_shape(const Rect2 &p_rect, const Vector2 &p_radius_size, const ComputedStyle &p_style);
+// How many border shapes had a radius to resolve (a box with none is the plain rectangle at once), for tests.
+uint64_t html_ui_border_radius_resolves();
 RoundedRect html_ui_inset_shape(const RoundedRect &p_shape, const EdgeSizes &p_edges);
 
 // The clip-path of a box. False (r_out.kind NONE) when there is none or it clips nothing.

@@ -96,4 +96,31 @@ TEST_CASE("[HtmlUI][SmallBatch] a path() is parsed and flattened once for each t
 	CHECK_FALSE(html_ui_flatten_svg_path("M0 0 L10", Vector2(), bad)); // a text that fails is remembered as failing
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] a box with no radius resolves none, one with a radius resolves it as before (DL-22)") {
+	HtmlView *view = make_view("<div id=a style='width:60px;height:30px;background:#357'></div>");
+	const uint64_t after_square = html_ui_border_radius_resolves();
+	view->get_element_by_id("a")->set_style("background", "#753");
+	view->update_now();
+	CHECK_MESSAGE(html_ui_border_radius_resolves() == after_square, "square boxes painted again: no radius length resolved");
+	view->get_element_by_id("a")->set_style("border-radius", "50% 10px 4px 8px");
+	view->update_now();
+	CHECK_MESSAGE(html_ui_border_radius_resolves() > after_square, "a rounded box resolves its radii");
+	// The shape: percentages against the box, and an overflowing sum scaled down together.
+	ComputedStyle style;
+	style.border_radius[0].horizontal = Length::make_percent(50.0f);
+	style.border_radius[0].vertical = Length::make_px(100.0f);
+	style.border_radius[1].horizontal = Length::make_px(40.0f);
+	const RoundedRect shape = html_ui_make_border_shape(Rect2(0, 0, 80, 40), Vector2(80, 40), style);
+	CHECK(shape.radii[0].x == doctest::Approx(16.0f)); // top: 40 + 40 = 80 fits; left: 100 + 0 over a 40 high box scales everything by 0.4
+	CHECK(shape.radii[0].y == doctest::Approx(40.0f));
+	ComputedStyle none;
+	const RoundedRect plain = html_ui_make_border_shape(Rect2(3, 4, 80, 40), Vector2(80, 40), none);
+	CHECK(plain.rect == Rect2(3, 4, 80, 40));
+	for (int i = 0; i < 4; i++) {
+		CHECK(plain.radii[i] == Vector2());
+	}
+	CHECK_FALSE(plain.is_rounded());
+	memdelete(view);
+}
+
 } // namespace TestHtmlUISmallBatch

@@ -102,9 +102,29 @@ RoundedRect html_ui_make_border_shape(const Box &p_box, const ComputedStyle &p_s
 	return html_ui_make_border_shape(p_box.border_rect, p_box.border_rect.size, p_style);
 }
 
+static uint64_t border_radius_resolves = 0;
+
+// A length that resolves to 0 whatever it is resolved against (what almost every border-radius is).
+static _FORCE_INLINE_ bool length_is_zero(const Length &p_length) {
+	return p_length.kind != Length::FIXED || (p_length.px == 0.0f && p_length.percent == 0.0f && p_length.calc.is_null());
+}
+
+uint64_t html_ui_border_radius_resolves() {
+	return border_radius_resolves;
+}
+
 RoundedRect html_ui_make_border_shape(const Rect2 &p_rect, const Vector2 &p_radius_size, const ComputedStyle &p_style) {
 	RoundedRect shape;
 	shape.rect = p_rect;
+	// A box with no radius (most of them) is the plain rectangle: no length to resolve, nothing to scale (task 720, DL-22).
+	bool any_radius = false;
+	for (int i = 0; i < 4 && !any_radius; i++) {
+		any_radius = !length_is_zero(p_style.border_radius[i].horizontal) || !length_is_zero(p_style.border_radius[i].vertical);
+	}
+	if (!any_radius) {
+		return shape;
+	}
+	border_radius_resolves++;
 	const float w = p_radius_size.x, h = p_radius_size.y;
 	for (int i = 0; i < 4; i++) {
 		shape.radii[i] = Vector2(MAX(p_style.border_radius[i].horizontal.resolve(w), 0.0f), MAX(p_style.border_radius[i].vertical.resolve(h), 0.0f));
