@@ -1194,6 +1194,10 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 		accept_event();
 		return;
 	}
+	if (rare.is_made() && rare->widgets.mouse_motion(*this, p_event)) { // a splitter is being dragged
+		accept_event();
+		return;
+	}
 	NodeId node = _node_at(last_mouse_pos);
 	if (node != INVALID_NODE && _is_inert(node)) {
 		_set_hover(INVALID_NODE, p_event);
@@ -1204,13 +1208,20 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_set_hover(node, p_event);
 	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
+	forms.context_menu_hover(*this, node); // forms: so is the item of a text field's context menu
 	forms.hover_parts(*this, node, p_event->get_position()); // forms: the spin button's half under the pointer
+	if (!popovers.is_empty()) {
+		HtmlUI::Widgets::hover(*this, node); // a menu item under the pointer takes the focus, its submenu opens
+	}
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
 		_fire_mouse(SNAME("pointermove"), target, true, false, p_event, 0);
 	}
 	_fire_mouse(SNAME("mousemove"), target, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
+	if (mouse_text_selection && rare.is_made()) {
+		rare->touch_selection.mouse_motion(*this, p_event); // a drag that began on page text selects it
+	}
 	video_controls.pointer_over(*this, node);
 	video_controls.mouse_motion(*this, p_event); // <video controls>: the timeline and volume are dragged
 }
@@ -1256,6 +1267,14 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			// that shows a menu at the new place is not undone by the release.
 			_popover_hide_all_until(_nearest_open_popover(node), false);
 		}
+		if (forms.context_menu_is_open(*this) && !forms.context_menu_owns(*this, node)) {
+			// Light dismiss, as for a picker: a press outside the menu closes it, and a left press is not the press of what is underneath.
+			forms.context_menu_close(*this);
+			if (button == 0) {
+				accept_event();
+				return;
+			}
+		}
 		if (button == 0 && forms.popup_open() && !forms.popup_owns(dom, node)) {
 			// Light dismiss: a press outside the open picker closes it and is not the press of whatever is underneath.
 			forms.close_popup(*this);
@@ -1280,6 +1299,10 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		if (rare.is_made() || HtmlUI::DragDrop::draggable_for(*this, node) != INVALID_NODE) { // (a view that never had a draggable element pressed has no drag state)
 			rare.make().drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
 		}
+		if (ok && button == 0 && mouse_text_selection && !emulated) {
+			// Page text is selected by the mouse (opt-in, task 638) unless the page took the press: a drag, a double click for a word, a triple click for a block.
+			rare.make().touch_selection.mouse_press(*this, p_event);
+		}
 		if (ok && button == 0 && focus_on_click) {
 			if (is_inside_tree() && !has_focus() && get_focus_mode() != FOCUS_NONE) { // like any Control: FOCUS_NONE takes clicks and never focus (grab_focus() would print an error)
 				grab_focus();
@@ -1295,6 +1318,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		if (ok && button == 0) {
 			forms.mouse_press(*this, node, node, p_event); // forms: caret, range thumb, select popup
+			HtmlUI::Widgets::mouse_press(*this, node, p_event); // a splitter's drag starts
 			video_controls.mouse_press(*this, node, p_event); // <video controls>
 		}
 		if (ok && button == 0) {
@@ -1313,8 +1337,8 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			}
 			_haptic_for(node);
 		}
-		if (button == 2) {
-			_fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button);
+		if (button == 2 && _fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button)) {
+			forms.context_menu_show(*this, node, p_event->get_position(), "mouse"); // the default action of a contextmenu nobody cancelled
 		}
 		press_settled_version = dom.get_version();
 		accept_event();
@@ -1332,6 +1356,10 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
 		}
 		forms.mouse_release(*this, p_event); // forms
+		if (rare.is_made()) {
+			rare->touch_selection.mouse_release(*this, p_event); // the end of a drag over page text
+			rare->widgets.mouse_release(*this, p_event); // a splitter's drag ends
+		}
 		video_controls.mouse_release(*this, p_event); // <video controls>
 		if (button == 0) {
 			_popover_pointer_up(node); // light dismiss
@@ -1425,7 +1453,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 	if (target == cur) {
 		return false;
 	}
-	a11y.mark_dirty(); // accessibility bounds follow the scroll
+	a11y_mark_dirty(); // accessibility bounds follow the scroll
 	NodeId event_node = INVALID_NODE;
 	if (p_box == 0) {
 		document_scroll = target;
@@ -1539,6 +1567,10 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenDrag> d = p_event;
 	// A finger on a selection's handle or its copy bar belongs to the selection: the page and the scroll never see it.
 	if (rare.is_made() && rare->touch_selection.touch_input(*this, p_event)) {
+		accept_event();
+		return;
+	}
+	if (HtmlUI::Widgets::touch_input(*this, p_event)) { // a finger on a splitter (where Godot makes no mouse events of touches)
 		accept_event();
 		return;
 	}
@@ -1977,6 +2009,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		return;
 	}
 	if (old != INVALID_NODE) {
+		HtmlUI::Widgets::focus_left(*this, old); // a splitter the pad had hold of is let go
 		forms.ime_commit(*this, old); // a composition in progress becomes text before `change` is decided (LineEdit::unedit)
 		// An input's `change` fires when it loses focus with an edited value.
 		if (_is_text_input(old)) {
@@ -2235,10 +2268,10 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 		const ComputedStyle *container_style = b == 0 ? _style_of(_root_element()) : layout_tree.boxes[b].style;
 		if (container_style) {
 			const float pad[4] = {
-				container_style->scroll_padding[0].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[0].resolve(client.size.y),
-				container_style->scroll_padding[1].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[1].resolve(client.size.x),
-				container_style->scroll_padding[2].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[2].resolve(client.size.y),
-				container_style->scroll_padding[3].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[3].resolve(client.size.x),
+				container_style->rare().scroll_padding.v[0].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[0].resolve(client.size.y),
+				container_style->rare().scroll_padding.v[1].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[1].resolve(client.size.x),
+				container_style->rare().scroll_padding.v[2].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[2].resolve(client.size.y),
+				container_style->rare().scroll_padding.v[3].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[3].resolve(client.size.x),
 			};
 			client.position += Vector2(pad[3], pad[0]);
 			client.size -= Vector2(pad[3] + pad[1], pad[0] + pad[2]);
@@ -2344,6 +2377,7 @@ void HtmlView::_clear_interaction_state() {
 	forms.clear(); // forms
 	if (rare.is_made()) {
 		rare->drag_drop.clear(*this);
+		rare->widgets.clear();
 	}
 	pointers.clear();
 	modals.clear();
@@ -2411,6 +2445,9 @@ void HtmlView::_default_click_action(NodeId p_node) {
 		const HtmlUI::Node &node = dom.get(n);
 		if (dom.has_attribute(n, names().disabled) || _is_disabled_control(n)) {
 			return;
+		}
+		if (HtmlUI::Widgets::click(*this, n)) {
+			return; // a tab selects, a menu item chooses (view/html_view_widgets.cpp)
 		}
 		if (node.tag == names().button || node.tag == names().input) {
 			_popover_invoker_activate(n); // popovertarget; a button that also submits a form still does
@@ -2537,6 +2574,72 @@ void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Keyboard, gamepad and the entry point
 
+// accesskey (HTML): Alt plus the key the attribute names, as Chrome does on Linux and Windows (Ctrl+Alt on macOS, where Alt types
+// symbols). The element takes focus and, unless it is something typed into, is clicked; several with one key take turns. A page's own
+// keydown listener has seen the key first and can prevent it.
+bool HtmlView::_access_key(const Ref<InputEventKey> &p_event) {
+	if (p_event->is_echo() || !p_event->is_alt_pressed() || p_event->is_meta_pressed()) {
+		return false;
+	}
+#ifdef MACOS_ENABLED
+	if (!p_event->is_ctrl_pressed()) {
+		return false;
+	}
+#else
+	if (p_event->is_ctrl_pressed()) { // Ctrl+Alt is AltGr on many layouts: it types
+		return false;
+	}
+#endif
+	const int code = (int)p_event->get_keycode();
+	if (code < 0x21 || code > 0x7E) {
+		return false;
+	}
+	const char32_t wanted = String::char_lowercase((char32_t)code);
+	static const AttrName accesskey("accesskey");
+	LocalVector<NodeId> matches;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		const String *keys = dom.get_attribute(n, accesskey);
+		if (!keys) {
+			continue;
+		}
+		bool named = false;
+		for (const String &k : keys->split_spaces()) {
+			if (k.length() == 1 && String::char_lowercase(k[0]) == wanted) {
+				named = true;
+				break;
+			}
+		}
+		// What can be pressed: focusable, or (a label, a div with a click listener) drawn, not inert and not disabled.
+		if (named && !_is_inert(n) && !_is_disabled_control(n) && layout_tree.node_to_box.has(n)) {
+			matches.push_back(n);
+		}
+	}
+	if (matches.is_empty()) {
+		return false;
+	}
+	NodeId target = matches[0];
+	if (_alive(focused)) {
+		for (uint32_t i = 0; i < matches.size(); i++) {
+			if (matches[i] == focused.id) {
+				target = matches[(i + 1) % matches.size()];
+				break;
+			}
+		}
+	}
+	keyboard_modality = true;
+	const bool typed = _is_text_input(target) || dom.get(target).tag == names().select || (dom.get(target).tag == names().input && dom.get_attribute(target, names().type) && dom.get_attribute(target, names().type)->to_lower() == "range");
+	if (_is_focusable(target)) {
+		_focus_node(target, true, true);
+	}
+	if (!typed) {
+		_activate(target, true);
+	}
+	return true;
+}
+
 void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	_update_if_pending(); // (not update_now(): a key press is no reason to run the whole pass again)
 	keyboard_modality = true;
@@ -2561,7 +2664,12 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	const Key kc = p_event->get_keycode();
 	const NodeId f = _alive(focused) ? focused.id : INVALID_NODE;
 	if (p_event->is_pressed()) {
+		if (_access_key(p_event)) {
+			accept_event();
+			return;
+		}
 		if (kc == Key::TAB) {
+			HtmlUI::Widgets::tab_pressed(*this); // a menu the focus is in closes first
 			if (navigate_tab(p_event->is_shift_pressed())) {
 				accept_event();
 			}
@@ -2575,6 +2683,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			accept_event();
 			return;
 		}
+		if (f != INVALID_NODE && HtmlUI::Widgets::key_down(*this, f, p_event)) { // tabs, menus and splitters (view/html_view_widgets.cpp)
+			accept_event();
+			return;
+		}
 		if (kc == Key::ESCAPE && !p_event->is_echo() && cancel_handled_event != p_event.ptr() && _popover_cancel_target() != INVALID_NODE) {
 			request_cancel(); // the top modal dialog gets `cancel` and closes unless the page prevents it
 			accept_event();
@@ -2585,6 +2697,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			if (!(p_event->is_ctrl_pressed() || p_event->is_meta_pressed())) {
 				accept_event();
 			}
+			return;
+		}
+		if (rare.is_made() && rare->touch_selection.copy_key(*this, p_event)) { // Ctrl+C with page text selected
+			accept_event();
 			return;
 		}
 		if ((kc == Key::ENTER || kc == Key::KP_ENTER) && f != INVALID_NODE) {
@@ -2622,6 +2738,11 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 static bool _is_joy_accept(const Ref<InputEvent> &p_event) {
 	Ref<InputEventJoypadButton> jb = p_event;
 	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
+}
+
+static bool _is_joy_back(const Ref<InputEvent> &p_event) {
+	Ref<InputEventJoypadButton> jb = p_event;
+	return jb.is_valid() && jb->is_pressed() && !jb->is_echo() && jb->get_button_index() == JoyButton::B;
 }
 
 // The four directions a pad can hold: the action, the way the focus moves and the key a form control gets for it.
@@ -2736,7 +2857,7 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 }
 
 bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
-	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
+	if (forms.context_menu_nav(*this, p_event) || forms.popup_nav(*this, p_event)) { // forms: the open context menu or select picker owns up, down, accept and cancel
 		return true;
 	}
 	if (virtual_cursor_enabled) {
@@ -2746,7 +2867,13 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 			return true;
 		}
 	}
+	if (_is_joy_back(p_event) && (HtmlUI::Widgets::pad_cancel(*this) || HtmlUI::Widgets::pad_back(*this))) {
+		return true; // B lets a grabbed splitter go, or closes a menu
+	}
 	if (p_event->is_action_pressed("html_ui_page_previous", true) || p_event->is_action_pressed("html_ui_page_next", true)) {
+		if (HtmlUI::Widgets::pad_shoulder(*this, p_event->is_action_pressed("html_ui_page_next", true))) {
+			return true; // the shoulder buttons change tab where there is a tab list
+		}
 		return _page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1);
 	}
 	int dir = p_direction;
@@ -2760,6 +2887,9 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 	if (dir < 0) {
 		if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
 			if (_alive(focused)) {
+				if (HtmlUI::Widgets::pad_accept(*this, focused.id)) {
+					return true; // a splitter is grabbed, or let go
+				}
 				_activate(focused.id, true);
 				return true;
 			}
@@ -2768,7 +2898,7 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 	}
 	// A range slider and a drop-down select own the directions their keys use: the pad changes the value instead of leaving.
 	if (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion")) {
-		if (_alive(focused) && forms.pad_step(*this, focused.id, NAV_DIRS[dir].key)) {
+		if (_alive(focused) && (forms.pad_step(*this, focused.id, NAV_DIRS[dir].key) || HtmlUI::Widgets::pad_step(*this, focused.id, NAV_DIRS[dir].key))) {
 			return true;
 		}
 	}

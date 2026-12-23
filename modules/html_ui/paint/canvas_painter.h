@@ -100,6 +100,8 @@ public:
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		int layer_item_calls = 0; // RenderingServer calls _apply_layer() made for plain layers (transform, group mode, modulate): a changed number sends its own call only
 		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
+		int shader_clips = 0; // of the nodes recorded by the last replay, the rounded clips drawn by their runs' shader (task 717, PNT-4): no canvas group, no offscreen pass
+		int folded_filters = 0; // of the nodes recorded by the last replay, the colour-only filters folded into their runs' shader (task 717, PNT-16): no canvas group
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
 		int uploaded_rows = 0; // rows of the texture it uploaded
@@ -110,6 +112,21 @@ public:
 	};
 
 private:
+	// What a run takes from the clip or the colour-only filter it is under when the group is not made (task 717): the uniforms of the two
+	// ambient shaders, kept on the node that owns them (a rounded clip's, a folded filter layer's) and sent to the materials its runs use.
+	struct Ambient {
+		enum Kind : uint8_t {
+			CLIP,
+			COLOR,
+		};
+		Kind kind = CLIP;
+		bool sent = false; // the materials hold to_clip below (CLIP)
+		float shape[12] = {}; // CLIP: the clip's shape in its own space, as the ops texture holds a shape (centre and half size, then the four radii)
+		float matrix[16] = {}; // COLOR: three rows and the offset of the filter's colour matrix
+		Transform2D to_clip; // CLIP: world space to the clip's space, as last sent
+		RID materials[2]; // the full shader's and the simple shader's material (the second also draws the plain rectangles)
+	};
+
 	struct Node {
 		enum Kind : uint8_t {
 			ROOT,
@@ -162,6 +179,8 @@ private:
 		uint64_t filter_key = 0; // LAYER with a filter: html_ui_filter_material_key() of the pooled material it holds (0: it has none, `material` is its own)
 		LocalVector<StringName> material_params; // the uniforms last set on it
 		Node *parent = nullptr; // parent in the retained painter tree (null for root)
+		Ambient *amb = nullptr; // CLIP drawn by its runs' shader, LAYER with a colour-only filter folded into them (the runs under it use its materials)
+		bool is_group = false; // a canvas group: a clip's mask, a filter, a material, a mask or a faded layer (what is in it is not drawn in the world's space)
 		LocalVector<Node *> children;
 		LocalVector<Node *> chain; // VIEWPORT with stages: the viewports of every step but the last (each with the group of its step in it)
 	};
@@ -329,6 +348,21 @@ private:
 	bool order_by_texture = _env_on("GODOT_HTML_UI_ORDER"); // _plan_run(): a run draws its ops grouped by texture where their ink does not overlap
 	bool shadow_rings = _env_on("GODOT_HTML_UI_SHADOW_RING"); // _draw_shadow(): an outer shadow is drawn as the frame around the part of its box that hides it
 	bool quiet_layers = _env_on("GODOT_HTML_UI_QUIET_LAYERS"); // _set_viewport_update(): a layer whose content stands still renders once per change, not every frame
+	bool shader_clips = _env_on("GODOT_HTML_UI_SHADER_CLIP"); // _wants_ambient(): a rounded clip with only runs in it is drawn by their shader, not as a canvas group (PNT-4)
+	bool fold_filters = _env_on("GODOT_HTML_UI_FOLD_FILTER"); // _wants_ambient(): a colour-only filter on runs is folded into their shader (PNT-16)
+	Transform2D world; // where the view's canvas item is in its canvas: a clip drawn by shader is placed by it (set_world())
+	bool world_valid = false; // false for a painter whose parent item is not the view's own (a transition's snapshot, a drag ghost): it draws every clip as a group
+	LocalVector<Node *> ambients; // the nodes that have an Ambient
+	bool ambient_dirty = false; // a layer moved, or the world: the clips' transforms are worked out again (_refresh_ambients())
+	int _wants_ambient(const Node *p_parent, const Spec &p_spec) const; // an Ambient::Kind + 1, or 0
+	bool _subtree_is_runs(const Spec &p_spec) const;
+	bool _filter_folds(const FilterSpec &p_filter, float r_matrix[16]) const;
+	void _setup_ambient(Node *p_node, const Spec &p_spec, int p_kind);
+	RID _ambient_material(Node *p_provider, bool p_simple);
+	Node *_ambient_of(Node *p_node) const;
+	void _send_ambient(const Ambient &p_amb, RID p_material) const;
+	void _refresh_ambients();
+	void _release_ambient(Node *p_node);
 	bool copy_rects = _env_on("GODOT_HTML_UI_COPY_RECT"); // _record_backdrop(), _apply_viewport(): a backdrop copy is the element's rectangle, not the whole render target
 	// What the painter has seen change, by op (_track_ops()): the runs are cut around ops that changed lately so that one changing text
 	// does not record its neighbours again. The key is the op's box, type, fragment and place among the ops of the same three.
@@ -548,6 +582,22 @@ public:
 	void clear();
 	// Where the page is drawn: the viewport (so the viewports of blend layers are rendered first) and its scale to the screen.
 	void set_environment(RID p_parent_viewport, float p_scale);
+	// Where the view's canvas item is in its canvas (Control::get_global_transform()), and whether the painter draws straight under it. A rounded
+	// clip that is drawn by its runs' shader is placed in that space; with p_valid false every clip is a canvas group. A change of the transform
+	// needs no replay: only the clips' uniforms are sent again.
+	void set_world(const Transform2D &p_world, bool p_valid);
+	// Tests and A/B runs (GODOT_HTML_UI_SHADER_CLIP=0, GODOT_HTML_UI_FOLD_FILTER=0): set them before the first replay.
+	void set_shader_clips(bool p_enabled) {
+		shader_clips = p_enabled;
+		chunk_map_valid = false;
+	}
+	void set_fold_filters(bool p_enabled) {
+		fold_filters = p_enabled;
+		chunk_map_valid = false;
+	}
+	// Canvas groups and viewports the retained tree holds now: each is an offscreen pass in every frame it is drawn (a quiet layer's viewport
+	// renders once, so it is counted apart). r_clip_groups: the rounded clips that are groups; r_shader_clips and r_folded_filters: the ones that are not.
+	void count_groups(int &r_clip_groups, int &r_filter_groups, int &r_other_groups, int &r_viewports, int &r_shader_clips, int &r_folded_filters) const;
 	// Scales the colour of everything the page draws (HDR UI brightness, view/html_view_hdr.cpp): the root item's modulate.
 	// 1 is the page as authored, and is what an SDR display always gets.
 	void set_brightness(float p_brightness);
@@ -565,6 +615,10 @@ public:
 	void match_buckets(const CanvasPainter &p_other) {
 		small_buckets = p_other.small_buckets;
 		structure_churn = p_other.structure_churn;
+		world = p_other.world; // and the clips and filters it draws by shader (task 717)
+		world_valid = p_other.world_valid;
+		shader_clips = p_other.shader_clips;
+		fold_filters = p_other.fold_filters;
 	}
 	void set_hot_cuts(bool p_enabled) {
 		hot_cuts_enabled = p_enabled;

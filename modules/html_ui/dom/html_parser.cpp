@@ -290,6 +290,40 @@ struct Converter {
 		return p_data ? String::utf8(reinterpret_cast<const char *>(p_data), p_length) : String();
 	}
 
+	// The text of the white space between tags, which is one of a handful of strings in a page indented by hand ("\n\t\t"): the nodes
+	// of equal white space share one buffer (a String copy shares), where each held a block of its own (task 693).
+	LocalVector<String> blank_texts;
+
+	String text_string(const lxb_char_t *p_data, size_t p_length) {
+		if (!p_data || p_length == 0 || p_length > 64) {
+			return to_string(p_data, p_length);
+		}
+		for (size_t i = 0; i < p_length; i++) {
+			const lxb_char_t c = p_data[i];
+			if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f') {
+				return to_string(p_data, p_length);
+			}
+		}
+		for (const String &known : blank_texts) {
+			if ((size_t)known.length() != p_length) {
+				continue;
+			}
+			const char32_t *k = known.ptr();
+			size_t i = 0;
+			while (i < p_length && k[i] == (char32_t)p_data[i]) {
+				i++;
+			}
+			if (i == p_length) {
+				return known;
+			}
+		}
+		String made = to_string(p_data, p_length);
+		if (blank_texts.size() < 32) {
+			blank_texts.push_back(made);
+		}
+		return made;
+	}
+
 	struct Frame {
 		lxb_dom_node_t *iterator = nullptr; // The next lexbor child to convert.
 		lxb_dom_node_t *lexbor_node = nullptr; // The element the frame is the children of; null for the base frame.
@@ -382,7 +416,7 @@ struct Converter {
 
 	NodeId make_text(lxb_dom_node_t *p_node, int32_t &r_end) {
 		lxb_dom_character_data_t *data = lxb_dom_interface_character_data(p_node);
-		const NodeId id = dom.create_text(to_string(data->data.data, data->data.length));
+		const NodeId id = dom.create_text(text_string(data->data.data, data->data.length));
 		r_end = -1;
 		if (in_buffer(p_node->src_begin) && in_buffer(p_node->src_end)) {
 			const SourceSpan s = span_of(offset_of(p_node->src_begin), offset_of(p_node->src_end));

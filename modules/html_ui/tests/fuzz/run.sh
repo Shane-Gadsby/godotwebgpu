@@ -4,8 +4,8 @@
 #   modules/html_ui/tests/fuzz/run.sh <editor binary built with html_ui_fuzz=yes> [seconds [target ...]]
 #
 # The binary comes from `scons platform=linuxbsd target=editor tests=yes use_llvm=yes use_asan=yes use_ubsan=yes html_ui_fuzz=yes`
-# (see README.md). Targets are html, css, cascade, layout (all four by default), run at the same time, one process each, so
-# four cores. The working corpus of each lives in <scratch>/<target> (default $TMPDIR/html_ui_fuzz): start it from the seeds,
+# (see README.md). Targets are html, css, cascade, layout, text (all five by default), run at the same time, one process each, so
+# five cores. The working corpus of each lives in <scratch>/<target> (default $TMPDIR/html_ui_fuzz): start it from the seeds,
 # keep it between runs. A crash leaves crash-*/timeout-*/leak-* in the working directory of that target.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,7 +14,7 @@ binary="${1:?editor binary built with html_ui_fuzz=yes}"
 seconds="${2:-600}"
 shift $(( $# > 1 ? 2 : 1 ))
 targets=("$@")
-[ ${#targets[@]} -eq 0 ] && targets=(html css cascade layout)
+[ ${#targets[@]} -eq 0 ] && targets=(html css cascade layout text)
 scratch="${HTML_UI_FUZZ_SCRATCH:-${TMPDIR:-/tmp}/html_ui_fuzz}"
 python3 "$here/make_seeds.py" "$scratch/seed" >/dev/null
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:abort_on_error=0:handle_abort=1:allocator_may_return_null=1}"

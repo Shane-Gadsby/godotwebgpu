@@ -370,4 +370,225 @@ TEST_CASE("[HtmlUI][Components] reloading the document drops the old instances")
 	GDScriptLanguage::get_singleton()->finish();
 }
 
+// ---- Exported variables as attributes (task 636) ----
+
+static const char *EXPORTS_SCRIPT =
+		"extends HtmlComponent\n"
+		"enum Mode { SMALL, BIG }\n"
+		"@export var max_hp: int = 3\n"
+		"@export var ratio: float = 0.5\n"
+		"@export var enabled: bool = false\n"
+		"@export var label: String = \"none\"\n"
+		"@export var tint: Color = Color.WHITE\n"
+		"@export var mode: Mode = Mode.SMALL\n"
+		"@export var offset: Vector2 = Vector2.ZERO\n"
+		"@export var items: Array = []\n"
+		"@export var data: Resource\n"
+		"@export var table: Dictionary = {}\n"
+		"var private_state = 7\n"
+		"var log = []\n"
+		"func _ready(_h):\n"
+		"\tlog.append('ready:%d' % max_hp)\n"
+		"func _attribute_changed(n, o, v):\n"
+		"\tlog.append('%s:%s:%s:%d' % [n, o, v, max_hp])\n";
+
+TEST_CASE("[HtmlUI][Components] exported script variables receive the host's same-named attributes, typed, before _ready (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("stat-bar", "<b></b>", make_script(EXPORTS_SCRIPT));
+		HtmlView *view = make_view("<body><stat-bar id='a' max-hp='5' ratio='0.25' enabled label='hi there' tint='#ff0000' mode='big' offset='3 4.5' private-state='9'></stat-bar><stat-bar id='d'></stat-bar><stat-bar id='u' MAX_HP='7'></stat-bar></body>");
+		Ref<RefCounted> c = view->get_element_by_id("a")->get_component();
+		REQUIRE(c.is_valid());
+		CHECK(int(c->get("max_hp")) == 5);
+		CHECK(double(c->get("ratio")) == doctest::Approx(0.25));
+		CHECK(bool(c->get("enabled")) == true);
+		CHECK(String(c->get("label")) == "hi there");
+		CHECK(Color(c->get("tint")) == Color(1, 0, 0));
+		CHECK(int(c->get("mode")) == 1); // the enum, by name
+		CHECK(Vector2(c->get("offset")) == Vector2(3, 4.5));
+		CHECK(int(c->get("private_state")) == 7); // not exported: a page cannot reach it
+		CHECK(Array(c->get("log"))[0] == Variant("ready:5")); // set before _ready
+		// An element with no attributes keeps the script's own values.
+		Ref<RefCounted> d = view->get_element_by_id("d")->get_component();
+		CHECK(int(d->get("max_hp")) == 3);
+		CHECK(String(d->get("label")) == "none");
+		CHECK(int(view->get_element_by_id("u")->get_component()->get("max_hp")) == 7); // any spelling of the name
+		CHECK(view->get_console().get_entries().size() == 0);
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components] an attribute changed later updates the variable, then calls _attribute_changed; removing it restores the default (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("stat-bar", "<b></b>", make_script(EXPORTS_SCRIPT));
+		HtmlView *view = make_view("<body><stat-bar id='a' max-hp='5'></stat-bar></body>");
+		Ref<HtmlElement> host = view->get_element_by_id("a");
+		Ref<RefCounted> c = host->get_component();
+		host->set_attribute("max-hp", "8");
+		CHECK(int(c->get("max_hp")) == 8);
+		host->set_attribute("enabled", ""); // a flag
+		CHECK(bool(c->get("enabled")) == true);
+		host->remove_attribute("enabled");
+		CHECK(bool(c->get("enabled")) == false);
+		host->remove_attribute("max-hp");
+		CHECK(int(c->get("max_hp")) == 3); // the script's default is back
+		// The hook saw the new value of the variable, and the old string arguments are as before.
+		const Array log = c->get("log");
+		CHECK(log[1] == Variant("max-hp:5:8:8"));
+		CHECK(log[2] == Variant("enabled:::8"));
+		CHECK(log[3] == Variant("enabled:::8"));
+		CHECK(log[4] == Variant("max-hp:8::3"));
+		CHECK(view->get_console().get_entries().size() == 0);
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components] a value that does not fit the variable is one problem at the attribute, not a crash (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("stat-bar", "<b></b>", make_script(EXPORTS_SCRIPT));
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		ERR_PRINT_OFF; // the engine prints each problem too
+		view->load_html_string("<body>\n<stat-bar id='a' max-hp='lots' offset='1 2 3'></stat-bar></body>", "res://ui/bars.html");
+		view->update_now();
+		Ref<RefCounted> c = view->get_element_by_id("a")->get_component();
+		REQUIRE(c.is_valid());
+		CHECK(int(c->get("max_hp")) == 3); // kept
+		CHECK(Vector2(c->get("offset")) == Vector2());
+		REQUIRE(view->get_console().get_entries().size() == 2);
+		const HtmlConsole::Entry &entry = view->get_console().get_entries()[0];
+		CHECK(entry.level == HtmlConsole::LEVEL_WARNING);
+		CHECK(entry.text.contains("\"lots\" is not an int"));
+		CHECK(entry.text.contains("Write a whole number")); // what to write instead
+		CHECK(entry.element.contains("stat-bar"));
+		// Where: the attribute, line 2 of the page.
+		REQUIRE(!entry.stack.is_empty());
+		CHECK(entry.stack[0].file == "res://ui/bars.html");
+		CHECK(entry.stack[0].line == 2);
+
+		// A later bad value too, and an enum name that does not exist.
+		Ref<HtmlElement> host = view->get_element_by_id("a");
+		host->set_attribute("mode", "huge");
+		CHECK(int(c->get("mode")) == 0);
+		CHECK(view->get_console().get_entries().size() == 3);
+		CHECK(view->get_console().get_entries()[2].text.contains("Small, Big")); // the names as GDScript lists them
+		ERR_PRINT_ON;
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components][Binding] bind:attr.<name> hands an exported variable the real Variant, not its text (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("stat-bar", "<b></b>", make_script(EXPORTS_SCRIPT));
+		Ref<GDScript> model_script = make_script(
+				"extends RefCounted\n"
+				"var things = [1, 'two', {'k': 3}]\n"
+				"var res = Resource.new()\n"
+				"var table = {'a': [1, 2]}\n"
+				"var hp = 12\n");
+		Ref<RefCounted> model;
+		model.instantiate();
+		model->set_script(model_script);
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->set_model(model);
+		view->load_html_string("<body><stat-bar id='a' bind:attr.items='things' bind:attr.data='res' bind:attr.table='table' bind:attr.max-hp='hp' bind:attr.enabled='hp > 10'></stat-bar></body>");
+		view->update_now();
+		Ref<RefCounted> c = view->get_element_by_id("a")->get_component();
+		REQUIRE(c.is_valid());
+		const Array items = c->get("items");
+		REQUIRE(items.size() == 3);
+		CHECK(items[1] == Variant("two"));
+		CHECK(Dictionary(items[2])["k"] == Variant(3)); // a real Dictionary inside the real Array, not text
+		CHECK(c->get("data") == model->get("res")); // the very same Resource
+		CHECK(Dictionary(c->get("table")).has("a"));
+		CHECK(int(c->get("max_hp")) == 12);
+		CHECK(bool(c->get("enabled")) == true);
+		// An Array is not written to the page as text.
+		CHECK_FALSE(view->get_element_by_id("a")->has_attribute("items"));
+
+		// The model changes: the component hears of it.
+		model->set("hp", 4);
+		view->notify_changed("hp");
+		view->update_now();
+		CHECK(int(c->get("max_hp")) == 4);
+		CHECK(bool(c->get("enabled")) == false);
+		model->set("things", Array({ 7 }));
+		view->notify_changed("things");
+		view->update_now();
+		CHECK(Array(c->get("items")).size() == 1);
+		CHECK(view->get_console().get_entries().size() == 0);
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components] a component whose script exports nothing and reads attributes by hand works as before (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		Ref<GDScript> script = make_script(
+				"extends RefCounted\n"
+				"var count = 0\n"
+				"var seen = []\n"
+				"func _ready(host):\n"
+				"\tcount = int(host.get_attribute('count'))\n"
+				"func _attribute_changed(name, old_value, new_value):\n"
+				"\tif name == 'count':\n"
+				"\t\tcount = int(new_value)\n"
+				"\tseen.append(name)\n");
+		reg.add("old-style", "<b></b>", script);
+		HtmlView *view = make_view("<body><old-style id='a' count='2'></old-style></body>");
+		Ref<HtmlElement> host = view->get_element_by_id("a");
+		Ref<RefCounted> c = host->get_component();
+		CHECK(int(c->get("count")) == 2);
+		host->set_attribute("count", "6");
+		CHECK(int(c->get("count")) == 6);
+		CHECK(c->get("seen") == Variant(Array({ "count" })));
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components] the exported variables of a script, listed by the shared reader (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Ref<GDScript> script = make_script(EXPORTS_SCRIPT);
+		Vector<ComponentExport> exports;
+		ComponentProps::collect(script, exports);
+		Vector<String> names;
+		for (const ComponentExport &e : exports) {
+			names.push_back(e.attribute);
+		}
+		CHECK(names == Vector<String>({ "max-hp", "ratio", "enabled", "label", "tint", "mode", "offset", "items", "data", "table" }));
+		CHECK(ComponentProps::attribute_for("MaxHp") == "max-hp");
+		const ComponentExport *mode = ComponentProps::find(exports, "Mode");
+		REQUIRE(mode != nullptr);
+		Variant value;
+		String what, fix;
+		CHECK(ComponentProps::from_text(*mode, "BIG", value, what, fix));
+		CHECK(int(value) == 1);
+		CHECK(ComponentProps::to_text(*mode, 1) == "Big");
+		const ComponentExport *tint = ComponentProps::find(exports, "tint");
+		REQUIRE(tint != nullptr);
+		CHECK(ComponentProps::to_text(*tint, Color(1, 0, 0)) == "#ff0000");
+		const ComponentExport *offset = ComponentProps::find(exports, "offset");
+		REQUIRE(offset != nullptr);
+		CHECK(ComponentProps::to_text(*offset, Vector2(3, 4.5)) == "3 4.5");
+		CHECK_FALSE(ComponentProps::from_text(*offset, "3", value, what, fix));
+		CHECK(what.contains("is not a Vector2"));
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
 } // namespace TestHtmlUIComponents

@@ -302,29 +302,69 @@ FormControls::Kind FormControls::kind_of(const Dom &p_dom, NodeId p_node) {
 	const Names &n = names();
 	if (tag == n.input) {
 		const String *t = p_dom.get_attribute(p_node, n.type);
-		const String type = t ? t->strip_edges().to_lower() : String();
-		if (type.is_empty() || type == "text" || type == "password" || type == "number" || type == "email" || type == "search" || type == "url" || type == "tel") {
+		if (!t) {
 			return KIND_TEXT;
 		}
-		if (type == "checkbox") {
+		// The type is the attribute's text with the white space around it taken off and in lower case. kind_of() is asked every frame
+		// a field has the focus and in paint and key handling, so an ASCII type (every one there is) is compared where it stands, with
+		// no string made; one with other characters in it takes the slow way, as it always did.
+		const char32_t *c = t->ptr();
+		int from = 0, to = t->length();
+		while (from < to && c[from] <= 32) {
+			from++;
+		}
+		while (to > from && c[to - 1] <= 32) {
+			to--;
+		}
+		bool ascii = true;
+		for (int i = from; i < to; i++) {
+			if (c[i] > 127) {
+				ascii = false;
+				break;
+			}
+		}
+		String slow;
+		if (!ascii) {
+			slow = t->strip_edges().to_lower();
+		}
+		const auto is = [&](const char *p_name) {
+			if (!ascii) {
+				return slow == p_name;
+			}
+			int i = from;
+			for (; i < to && *p_name; i++, p_name++) {
+				char32_t ch = c[i];
+				if (ch >= 'A' && ch <= 'Z') {
+					ch += 'a' - 'A';
+				}
+				if (ch != (char32_t)*p_name) {
+					return false;
+				}
+			}
+			return i == to && !*p_name;
+		};
+		if (from == to || is("text") || is("password") || is("number") || is("email") || is("search") || is("url") || is("tel")) {
+			return KIND_TEXT;
+		}
+		if (is("checkbox")) {
 			return KIND_CHECKBOX;
 		}
-		if (type == "radio") {
+		if (is("radio")) {
 			return KIND_RADIO;
 		}
-		if (type == "range") {
+		if (is("range")) {
 			return KIND_RANGE;
 		}
-		if (type == "button" || type == "submit" || type == "reset") {
+		if (is("button") || is("submit") || is("reset")) {
 			return KIND_BUTTON;
 		}
-		if (type == "date" || type == "time" || type == "datetime-local" || type == "month" || type == "week") {
+		if (is("date") || is("time") || is("datetime-local") || is("month") || is("week")) {
 			return KIND_DATETIME;
 		}
-		if (type == "color") {
+		if (is("color")) {
 			return KIND_COLOR;
 		}
-		if (type == "file") {
+		if (is("file")) {
 			return KIND_FILE;
 		}
 		return KIND_NONE;
@@ -472,7 +512,7 @@ void FormControls::_touch(HtmlView &p_view, NodeId p_node) {
 	states.mark(p_node);
 	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
 	p_view.queue_update();
-	p_view.a11y.mark_dirty(); // the caret and the selection are in the accessibility tree
+	p_view.a11y_mark_dirty(); // the caret and the selection are in the accessibility tree
 	if (will_validate(p_view.dom, p_node)) {
 		refresh_validity(p_view, p_node);
 	}
@@ -552,7 +592,7 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 			parts_wanted = true; // The next update places the thumb. No value of a range is invalid.
 			dom.mark_dirty(p_node, DIRTY_PAINT);
 			p_view.queue_update();
-			p_view.a11y.mark_dirty();
+			p_view.a11y_mark_dirty();
 		} break;
 		case KIND_SELECT: {
 			LocalVector<NodeId> options;
@@ -1287,8 +1327,8 @@ bool FormControls::_set_range_from_point(HtmlView &p_view, NodeId p_node, Vector
 	// The thumb travels the track less its own width: where the pointer puts its centre is the value.
 	Rect2 c = p_view.layout_tree.boxes[it->value].content_rect();
 	float thumb_w = 16.0f;
-	const NodeId track = _find_part(dom, p_node, "slider-track");
-	const NodeId thumb = _find_part(dom, p_node, "slider-thumb");
+	const NodeId track = _find_part(dom, p_node, HTML_FORM_PART("slider-track"));
+	const NodeId thumb = _find_part(dom, p_node, HTML_FORM_PART("slider-thumb"));
 	NodeBoxMap::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : NodeBoxMap::ConstIterator();
 	if (tit) {
 		c = p_view.layout_tree.boxes[tit->value].content_rect(); // the thumb travels inside the track's border
@@ -1328,6 +1368,9 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 	Dom &dom = p_view.dom;
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || is_disabled(dom, p_node)) {
 		return false;
+	}
+	if (p_view.rare.is_made() && p_view.rare->context_menu.field != INVALID_NODE && _menu_key(p_view, p_event)) {
+		return true; // the context menu of a text field is open: it takes the arrows, Enter and Escape
 	}
 	const Kind key_kind = kind_of(dom, p_node);
 	if (popup_node == p_node && (key_kind == KIND_DATETIME || key_kind == KIND_COLOR)) {
@@ -1446,6 +1489,9 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	Dom &dom = p_view.dom;
 	if (p_event->get_button_index() != MouseButton::LEFT) {
 		return false;
+	}
+	if (context_menu_press(p_view, p_hit)) {
+		return true; // an item of the context menu of a text field
 	}
 	// The resize corner of a textarea or a scrollable box: the drag starts on the part's host.
 	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == SNAME("-godot-pe-resizer") && dom.get(p_node).parent != INVALID_NODE) {
@@ -1611,8 +1657,8 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 
 bool FormControls::_switch_press(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
 	Dom &dom = p_view.dom;
-	const NodeId track = _find_part(dom, p_node, "switch-track");
-	const NodeId thumb = _find_part(dom, p_node, "switch-thumb");
+	const NodeId track = _find_part(dom, p_node, HTML_FORM_PART("switch-track"));
+	const NodeId thumb = _find_part(dom, p_node, HTML_FORM_PART("switch-thumb"));
 	if (track == INVALID_NODE || thumb == INVALID_NODE || is_disabled(dom, p_node)) {
 		return false;
 	}
@@ -1647,7 +1693,7 @@ void FormControls::_switch_drag(HtmlView &p_view, const Vector2 &p_pos) {
 	const ComputedStyle *st = p_view.style_result.get(dom, switch_node);
 	const bool rtl = st && st->direction == DIRECTION_RTL;
 	switch_offset = CLAMP(switch_start + (rtl ? -dx : dx), 0.0f, switch_travel);
-	const NodeId thumb = _find_part(dom, switch_node, "switch-thumb");
+	const NodeId thumb = _find_part(dom, switch_node, HTML_FORM_PART("switch-thumb"));
 	if (thumb != INVALID_NODE) {
 		_set_part_style(p_view, thumb, vformat("transition:none;transform:translateX(%spx)", String::num((rtl ? -switch_offset : switch_offset), 2)));
 	}
@@ -1753,7 +1799,7 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 		switch_node = INVALID_NODE;
 		if (switch_moved && dom.is_alive(node)) {
 			const bool want = switch_offset > switch_travel / 2.0f;
-			const NodeId thumb = _find_part(dom, node, "switch-thumb");
+			const NodeId thumb = _find_part(dom, node, HTML_FORM_PART("switch-thumb"));
 			if (thumb != INVALID_NODE) {
 				_set_part_style(p_view, thumb, String()); // back to the style sheet's position: the thumb slides on from where it was let go
 			}
@@ -1961,6 +2007,9 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 	if (popup_node != INVALID_NODE && p_new != popup_node) {
 		close_popup(p_view);
 	}
+	if (p_view.rare.is_made() && p_view.rare->context_menu.field != INVALID_NODE && p_new != p_view.rare->context_menu.field) {
+		context_menu_close(p_view);
+	}
 	for (const NodeId n : { p_old, p_new }) {
 		if (n != INVALID_NODE && dom.is_alive(n) && kind_of(dom, n) == KIND_DATETIME) {
 			_state(dom, n).dt_typed = String();
@@ -2157,6 +2206,9 @@ void FormControls::hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p
 }
 
 void FormControls::tick(HtmlView &p_view, double p_delta) {
+	if (p_view.rare.is_made() && p_view.rare->context_menu.paste_field != INVALID_NODE) {
+		_paste_poll(p_view); // a paste from the context menu that waits for the clipboard (the web)
+	}
 	if (spin_node != INVALID_NODE) {
 		if (!p_view.dom.is_alive(spin_node)) {
 			spin_node = INVALID_NODE;

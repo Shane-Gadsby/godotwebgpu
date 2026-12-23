@@ -905,6 +905,57 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Completion] timing: a key in a 3000 
 	}
 }
 
+TEST_CASE("[HtmlUI][EditorTools][Completion] a component's exported variables are its typed attributes, and bind:attr. offers them too (task 636)") {
+	Ref<ProjectIndex> index;
+	index.instantiate();
+	index->update_file("res://components/stat-bar.html", "<b></b>");
+	index->update_file("res://components/stat-bar.gd",
+			"extends HtmlComponent\n"
+			"@export var max_hp: int = 3\n"
+			"@export var tint := Color.WHITE\n"
+			"@export var enabled: bool = false\n"
+			"@export_range(0, 1) var ratio: float = 0.5\n"
+			"var private_state = 1\n"
+			"func _ready(host):\n\tvar x = host.get_attribute(\"legacy\")\n");
+	index->update_file("res://pages/main.html", "<stat-bar></stat-bar>\n");
+	const Ref<ProjectIndexSnapshot> snapshot = index->get_snapshot();
+	const LangComponentInfo *info = snapshot->find_component("stat-bar");
+	REQUIRE(info != nullptr);
+	REQUIRE_EQ(info->exports.size(), 4);
+	CHECK_EQ(info->exports[0].attribute, String("max-hp"));
+	CHECK_EQ(info->exports[0].variable, String("max_hp"));
+	CHECK_EQ(info->exports[0].type, String("int"));
+	CHECK_EQ(info->exports[0].default_text, String("3"));
+	CHECK_EQ(info->exports[1].type, String("Color")); // inferred from the initialiser
+	CHECK_EQ(info->exports[3].type, String("float"));
+	CHECK_FALSE(info->props.has("private-state"));
+	CHECK(info->props.has("legacy")); // what the script reads by hand stays
+
+	const auto complete_in = [&](const String &p_marked) {
+		const int caret = p_marked.find("|");
+		const Ref<LangDocument> doc = LangDocument::analyse("res://pages/main.html", p_marked.replace("|", ""));
+		return lang_complete(**doc, caret, snapshot, make_env(), false);
+	};
+	const LangCompletionResult attributes = complete_in("<stat-bar ma|></stat-bar>");
+	const LangCompletionItem *max_hp = item_of(attributes, "max-hp");
+	REQUIRE(max_hp != nullptr);
+	CHECK(max_hp->detail.contains("int")); // the type is in the list
+	CHECK(max_hp->documentation.contains("max_hp: int"));
+	CHECK(max_hp->documentation.contains("default `3`"));
+	CHECK(has(attributes, "tint"));
+	CHECK(has(attributes, "legacy"));
+	CHECK_EQ(item_of(complete_in("<stat-bar ena|></stat-bar>"), "enabled")->insert, String("enabled")); // a bool is a flag
+	CHECK_EQ(max_hp->insert, String("max-hp=\"\""));
+	// bind:attr. on that element lists the exported variables, with their types, besides the global attributes.
+	const LangCompletionResult bound = complete_in("<stat-bar bind:attr.|></stat-bar>");
+	const LangCompletionItem *bound_hp = item_of(bound, "max-hp");
+	REQUIRE(bound_hp != nullptr);
+	CHECK(bound_hp->detail.contains("int"));
+	CHECK(has(bound, "title"));
+	// Another element offers none of them.
+	CHECK_FALSE(has(complete_in("<div bind:attr.|></div>"), "max-hp"));
+}
+
 } // namespace TestHtmlUICompletion
 
 #endif // TOOLS_ENABLED

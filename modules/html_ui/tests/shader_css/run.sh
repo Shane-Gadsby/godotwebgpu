@@ -39,7 +39,8 @@ fi
 for f in ${fixtures[@]+"${fixtures[@]}"}; do rm -f "$out/$f.png"; done
 [ ${#fixtures[@]} -eq 0 ] && rm -f "$out"/*.png
 silent=/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh
-[ -x "$silent" ] || silent=""
+# The wrapper needs a PulseAudio server; a build-queue job has none (PULSE_SERVER=unix:/nonexistent), so run without it there (task 768).
+{ [ -x "$silent" ] && pactl info >/dev/null 2>&1; } || silent=""
 log="$here/results/$method.log"
 $silent xvfb-run -a -s "-screen 0 800x600x24" timeout 300 "$binary" --path "$here" --rendering-driver "$driver" --rendering-method "$method" \
 	-s res://shot.gd -- --out "$out" ${fixtures[@]+"${fixtures[@]}"} 2>&1 | tee "$log" | grep -E "^  |shot:|SHADER ERROR|ERROR" || true

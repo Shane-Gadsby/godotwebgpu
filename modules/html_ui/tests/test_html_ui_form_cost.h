@@ -100,6 +100,7 @@ TEST_CASE("[HtmlUI][FormCost] a blinking caret repaints and does no validity, ac
 	HtmlView *view = make_view("<style>#a{caret-color:rgb(255,0,0)}</style><form id='f'>" + text_inputs(20) + "<input id='a' type='text' required pattern='[a-z]+' value='abc'></form>");
 	FormControls &forms = view->get_forms();
 	view->get_element_by_id("a")->focus();
+	view->get_accessibility(); // (made now, so the marks counted below are the ones a view with a screen reader gets: task 727 makes it on first use)
 	view->process_frame_for_test(0.016);
 	const Color red(1, 0, 0, 1);
 	const bool shaped = has_text_server();

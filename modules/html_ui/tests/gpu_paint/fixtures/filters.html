@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- Filters of colour functions only on flat colour, text and pictures (task 717, PNT-16): a disabled button, a dimmed panel, a washed-out card. Each was a canvas group; the colour goes through the filter's matrix in the runs' shader. brightness(1.4) and hue-rotate clamp, so those two stay groups. -->
+<style>
+body{margin:0;background:#2b2d42;font:16px/24px sans-serif;color:#fff;height:600px;overflow:hidden}
+.b{position:absolute;box-sizing:border-box;width:180px;height:50px;padding:12px 18px;border-radius:12px;background:#ef233c;border:2px solid #d90429;font-weight:bold}
+#g{left:20px;top:20px;filter:grayscale(1)}
+#d{left:220px;top:20px;filter:brightness(.55)}
+#s{left:420px;top:20px;filter:saturate(.3)}
+#c{left:620px;top:20px;filter:contrast(.6)}
+#i{left:20px;top:100px;filter:invert(1)}
+#m{left:220px;top:100px;filter:grayscale(.7) brightness(.8)}
+#x{left:420px;top:100px;filter:brightness(1.4)}
+#h{left:620px;top:100px;filter:hue-rotate(90deg)}
+.p{position:absolute;left:20px;top:200px;width:360px;height:260px;border-radius:16px;background:linear-gradient(160deg,#8d99ae,#edf2f4);color:#2b2d42;padding:16px;box-sizing:border-box;filter:grayscale(1) brightness(.9)}
+.p img{width:96px;height:64px;display:block;margin-top:12px}
+.q{position:absolute;left:420px;top:200px;width:300px;height:180px;background:#06d6a0;color:#073b4c;padding:16px;box-sizing:border-box;filter:saturate(.5)}
+.q u{display:block;margin-top:10px;width:120px;height:60px;background:#ffd166;box-shadow:6px 6px 0 #118ab2}
+</style>
+<div class="b" id="g">grayscale</div>
+<div class="b" id="d">brightness</div>
+<div class="b" id="s">saturate</div>
+<div class="b" id="c">contrast</div>
+<div class="b" id="i">invert</div>
+<div class="b" id="m">two stages</div>
+<div class="b" id="x">brightness 1.4</div>
+<div class="b" id="h">hue-rotate</div>
+<div class="p">A panel with a gradient, text and a picture.<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAYAAADlNHIOAAAA8klEQVR4nO3ZW0oDQRBA0VLbTc4Cs0398YUmBJyPK/Y5EGgmqRC4NATqYeZ4eZyZp7fXz/Nx4/n7+fJxPjv/9fnZ+c/z+fnrv+t389+/a80aQgLEBIgJEBMgJkBMgNiaddz5yOXO++bPzLsBMQFiAsQEiAkQEyAmQGzN+tv/k//7vBsQEyAmQEyA2Jrn+ifszQ2ICRCzD7AP2JsAMQFiAsQEiAkQEyBmH2AfsDcBYgLEBIgJEBMgJkDMPsA+YG+W8jE3ICZATICYADEBYvYB9gF7EyAmQEyAmAAxAWICxOwD7AP2JkBMgJgAMQFiAsQs5WOvHrEzr3I5LLIAAAAASUVORK5CYII="></div>
+<div class="q">Flat colour and a shadow<u></u></div>

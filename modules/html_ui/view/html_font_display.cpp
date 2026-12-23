@@ -395,6 +395,17 @@ bool FontDisplay::tick(double p_delta, Vector<String> *r_families) {
 			}
 		}
 	}
+	// What is done is let go of: the loop above skipped it every frame for the life of the view, and it kept the face, its ranges and its names.
+	uint32_t kept = 0;
+	for (uint32_t i = 0; i < pending.size(); i++) {
+		if (!pending[i].done) {
+			if (kept != i) {
+				pending[kept] = std::move(pending[i]);
+			}
+			kept++;
+		}
+	}
+	pending.resize(kept);
 	return changed;
 }
 

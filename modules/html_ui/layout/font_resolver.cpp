@@ -1914,9 +1914,10 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	}
 	// The text server's ascent and descent are whole units at the 1000 px measuring size, which puts a descent of 3.4976 px at 3.509 and
 	// rounds it up (Inter at 14.5 px: Chrome's line is 17 px, not 18). The font's own hhea numbers give the exact values, as Skia reads
-	// them, when they agree with the text server's to a unit (they do not for a font the server reads other numbers from).
+	// them, when they agree with the text server's to a unit (they do not for a font the server reads other numbers from). Not at font-size 0:
+	// k is 0 there and a / k was a division by zero that UBSan reported (the test came out false for it anyway).
 	const VerticalEm &vertical = at.vertical;
-	if (vertical.valid && vertical.ascent + vertical.descent > 0.0f && Math::abs(vertical.ascent * S - a / k) < 1.0f && Math::abs(vertical.descent * S - d / k) < 1.0f) {
+	if (vertical.valid && k > 0.0f && vertical.ascent + vertical.descent > 0.0f && Math::abs(vertical.ascent * S - a / k) < 1.0f && Math::abs(vertical.descent * S - d / k) < 1.0f) {
 		a = vertical.ascent * fs;
 		d = vertical.descent * fs;
 	}

@@ -73,6 +73,9 @@ void Tooltips::tick(HtmlView &p_view, double p_delta) {
 			owner = INVALID_NODE;
 			return;
 		}
+		if (dom.get_version() == checked_version && dom.get_localization_generation() == checked_language) {
+			return; // nothing in the page or the language changed since the title was read: it is still the one showing
+		}
 		const String now = dom.get_display_attribute(owner, SNAME("title"));
 		if (now.strip_edges().is_empty()) {
 			_hide(p_view);
@@ -81,6 +84,9 @@ void Tooltips::tick(HtmlView &p_view, double p_delta) {
 			_hide(p_view);
 			waiting = true;
 			waited = p_view.tooltip_delay; // its words changed under the pointer: show the new ones at once
+		} else {
+			checked_version = dom.get_version();
+			checked_language = dom.get_localization_generation();
 		}
 		return;
 	}
@@ -121,6 +127,7 @@ void Tooltips::_show(HtmlView &p_view) {
 	part = tip;
 	part_generation = dom.get(tip).generation;
 	shown_title = title;
+	checked_version = UINT64_MAX;
 	side = 255;
 	p_view.queue_update();
 }
@@ -134,6 +141,7 @@ void Tooltips::_hide(HtmlView &p_view) {
 	const NodeId tip = part;
 	part = INVALID_NODE;
 	shown_title = String();
+	checked_version = UINT64_MAX;
 	if (dom.is_alive(tip, part_generation)) {
 		p_view.notify_subtree_removed(tip);
 		dom.destroy_subtree(tip);

@@ -13,13 +13,13 @@
 
 		<div class="ui-split">
 			<section class="ui-panel grow">
-				<div class="ui-tabs" role="tablist" aria-label="Item categories">
+				<div id="categories" class="ui-tabs" role="tablist" aria-label="Item categories">
 					<button role="tab" data-category="" aria-selected="true">All</button>
 					<button role="tab" data-category="weapon" aria-selected="false">Weapons</button>
 					<button role="tab" data-category="consumable" aria-selected="false">Consumables</button>
 					<button role="tab" data-category="material" aria-selected="false">Materials</button>
 				</div>
-				<ul id="slots" class="ui-slots" role="listbox" aria-label="Items"></ul>
+				<ul id="slots" class="ui-slots" role="listbox" aria-label="Items" on:action.ui_right="_on_slots_right"></ul>
 				<p id="empty" class="ui-note" hidden>Nothing here.</p>
 			</section>
 

@@ -88,7 +88,9 @@ void Pointers::_long_press(HtmlView &p_view, Touch &p_touch) {
 	Ref<HtmlEvent> menu = _make(p_view, "contextmenu", target, 2 + copy.index, "touch", copy.start, 0.5f, copy.primary, true, true);
 	menu->buttons = 1;
 	menu->button = 2;
-	p_view.dispatch_event(menu, target);
+	if (p_view.dispatch_event(menu, target) && p_view.dom.is_alive(target)) {
+		p_view.forms.context_menu_show(p_view, target, copy.start, "touch"); // the default action: Cut, Copy, Paste and Select All over a text field
+	}
 }
 
 // A browser follows a tap with the mouse events it stands for: mousedown, mouseup and click, with focus and a form control's press.

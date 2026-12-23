@@ -17,6 +17,16 @@ runs:
         unzip 4.0.zip
         mv "regression-test-project-4.0" "test_project"
 
+    # The project calls every method of every Node and RefCounted class with made-up arguments. For an argument of an abstract class it
+    # asserts that a child class exists to build one from (ValueCreator.get_object); HtmlElement and HtmlCss are abstract, made by an
+    # HtmlView, and have no child, so each method taking one failed that assert (exit 55, CI run 51337748500). The project's own
+    # list of classes it leaves alone takes them.
+    - name: Leave out the abstract HTML UI classes
+      shell: sh
+      run: |
+        sed -i 's/^var disabled_classes: Array = \[/&\n\t"HtmlElement",\n\t"HtmlCss",/' test_project/AutomaticBugs/BasicData.gd
+        grep -q '"HtmlCss",' test_project/AutomaticBugs/BasicData.gd
+
     # Editor is quite complicated piece of software, so it is easy to introduce bug here.
 
     - name: Open and close editor (Headless)

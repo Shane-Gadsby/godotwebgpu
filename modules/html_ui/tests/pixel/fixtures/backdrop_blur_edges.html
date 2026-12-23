@@ -1,0 +1,15 @@
+<!doctype html><html><head><style>
+/* A backdrop-filter panel per blur radius over a page that is black left of x = 200 and white right of it (task 619): the edge seen through each
+   panel is a Gaussian whose variance is the radius squared in Chrome; tests/blur_table/edges.py reports how far each renderer's is from it. */
+body{margin:0;background:#fff}
+.k{position:absolute;left:0;top:0;width:200px;height:300px;background:#000}
+.p{position:absolute;left:20px;width:360px;height:30px}
+</style></head><body>
+<div class=k></div>
+<div class=p style="top:10px;backdrop-filter:blur(1.5px)"></div>
+<div class=p style="top:56px;backdrop-filter:blur(3px)"></div>
+<div class=p style="top:102px;backdrop-filter:blur(5px)"></div>
+<div class=p style="top:148px;backdrop-filter:blur(8px)"></div>
+<div class=p style="top:194px;backdrop-filter:blur(12px)"></div>
+<div class=p style="top:240px;backdrop-filter:blur(20px)"></div>
+</body></html>

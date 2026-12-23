@@ -12,7 +12,8 @@ if [ "${1:-}" = "--binary" ]; then binary="$2"; shift 2; fi
 scratch="${SCRATCH:-$(mktemp -d /tmp/t3d_bench.XXXXXX)}"
 cp -r "$here/project.godot" "$here/bench.tscn" "$here/bench.gd" "$scratch/"
 silent=/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh
-[ -x "$silent" ] || silent=""
+# The wrapper needs a PulseAudio server; a build-queue job has none (PULSE_SERVER=unix:/nonexistent), so run without it there (task 768).
+{ [ -x "$silent" ] && pactl info >/dev/null 2>&1; } || silent=""
 $silent xvfb-run -a -s "-screen 0 1920x1080x24" timeout 600 "$binary" --path "$scratch" --rendering-driver vulkan --rendering-method forward_plus --import >/dev/null 2>&1 || true
 $silent xvfb-run -a -s "-screen 0 1920x1080x24" timeout 600 "$binary" --path "$scratch" --rendering-driver vulkan --rendering-method forward_plus -- "$@" 2>&1 | grep -E "^RESULT|ERROR|SHADER" | grep -v leaked || true
 echo "scratch: $scratch" >&2

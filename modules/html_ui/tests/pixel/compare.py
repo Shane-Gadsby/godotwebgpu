@@ -30,7 +30,7 @@ def load(path):
     return np.asarray(Image.alpha_composite(bg, img).convert("RGB"), dtype=np.int16)
 
 
-def load_tolerances():
+def load_tolerances(renderer=None):
     with open(os.path.join(HERE, "tolerances.json")) as f:
         tol = json.load(f)
     folder = os.path.join(HERE, "tolerances")
@@ -38,6 +38,20 @@ def load_tolerances():
         if name.endswith(".json"):
             with open(os.path.join(folder, name)) as f:
                 tol[name[:-5]] = json.load(f)
+    # --renderer mobile|gl_compatibility (task 619): tolerances_<renderer>.json holds the overrides that renderer is judged by (a fixture
+    # name or a `prefix*`, as in tolerances.json), laid over what the shared numbers say; the file says why each one differs.
+    if renderer:
+        path = os.path.join(HERE, f"tolerances_{renderer}.json")
+        if os.path.exists(path):
+            with open(path) as f:
+                over = json.load(f)
+            for key, val in over.items():
+                if key == "_known":
+                    tol.setdefault("_known", {}).update(val)
+                    continue
+                if key.startswith("_"):
+                    continue
+                tol[key] = {**tol.get(key, {}), **val} if key != "default" else {**tol["default"], **val}
     return tol
 
 
@@ -53,6 +67,7 @@ def main(argv):
     godot_dir = os.path.join(HERE, "results", "godot")
     diff_dir = os.path.join(HERE, "results", "diff")
     as_json = False
+    renderer = None
     names = []
     i = 0
     while i < len(argv):
@@ -63,6 +78,9 @@ def main(argv):
         elif a == "--godot":
             i += 1
             godot_dir = argv[i]
+        elif a == "--renderer":
+            i += 1
+            renderer = argv[i]
         elif a == "--diff":
             i += 1
             diff_dir = argv[i]
@@ -71,7 +89,8 @@ def main(argv):
         else:
             names.append(a.removesuffix(".html").removesuffix(".png"))
         i += 1
-    tol = load_tolerances()
+    tol = load_tolerances(renderer)
+    known = tol.pop("_known", {})
     if not names:
         names = sorted(n[:-5] for n in os.listdir(os.path.join(HERE, "fixtures")) if n.endswith(".html"))
     os.makedirs(diff_dir, exist_ok=True)
@@ -113,10 +132,23 @@ def main(argv):
         # "worst": the largest difference any channel of any pixel may have (for pictures that are a few flat pixels: a bar's arrow, drawn in
         # one colour or another, must not hide in a mean).
         ok = off_share <= t["off"] and mean <= t["mean"] and int(d.max()) <= t.get("worst", 255)
+        # "_known": {fixture: why}: a difference that is a defect found and not yet fixed (a board task says where). It is listed, not failed;
+        # and when the fixture passes again the entry is a failure of its own: it has to come out.
+        reason = known.get(n)
+        status = None
+        if reason is not None:
+            if ok:
+                ok = False
+                status = "STALE"
+            else:
+                ok = True
+                status = "KNOWN"
         failed += 0 if ok else 1
         results.append({
             "fixture": n,
             "pass": ok,
+            "status": status,
+            "reason": reason,
             "off": round(off_share, 5),
             "mean": round(mean, 4),
             "max": int(d.max()),
@@ -132,12 +164,17 @@ def main(argv):
             if "error" in r:
                 print("FAIL {}  {}".format(r["fixture"], r["error"]))
             else:
-                verdict = "PASS" if r["pass"] else "FAIL"
+                verdict = r.get("status") or ("PASS" if r["pass"] else "FAIL")
                 tol_r = r["tolerance"]
                 print(
                     f"{verdict} {r['fixture']}  off {r['off'] * 100:.3f}% (max {tol_r['off'] * 100:.3f}%)"
                     f"  mean {r['mean']:.3f} (max {tol_r['mean']:.3f})  worst channel diff {r['max']}"
                 )
+        for r in results:
+            if r.get("status") == "KNOWN":
+                print(f"  known: {r['fixture']}: {r['reason']}")
+            elif r.get("status") == "STALE":
+                print(f'  {r["fixture"]} passes now: take it out of "_known" ({r["reason"]})')
         print(f"{len(results) - failed}/{len(results)} fixtures within tolerance")
     return 1 if failed else 0
 

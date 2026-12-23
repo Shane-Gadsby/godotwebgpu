@@ -456,6 +456,7 @@ void HtmlView::_a11y_frame() {
 	if (!is_inside_tree() || !get_tree()->is_accessibility_enabled() || !is_visible_in_tree()) {
 		return;
 	}
+	HtmlUI::Accessibility &a11y = a11y_made();
 	{
 		ServerSink sink(this);
 		a11y.release_speech(sink);
@@ -485,6 +486,7 @@ void HtmlView::_a11y_frame() {
 void HtmlView::_a11y_notification_update() {
 	RID ae = get_accessibility_element();
 	ERR_FAIL_COND(ae.is_null());
+	HtmlUI::Accessibility &a11y = a11y_made();
 	ServerSink sink(this);
 	const A11yTree &t = a11y.peek_tree();
 	if (!t.nodes.is_empty()) {
@@ -495,25 +497,25 @@ void HtmlView::_a11y_notification_update() {
 }
 
 void HtmlView::_accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action) {
-	a11y.perform_action((NodeId)p_node, (uint32_t)p_generation, p_action, p_data);
+	a11y_made().perform_action((NodeId)p_node, (uint32_t)p_generation, p_action, p_data);
 	update_now();
 }
 
 RID HtmlView::get_focused_accessibility_element() const {
-	const RID r = a11y.focus_rid();
+	const RID r = a11y_box.is_made() ? a11y_box->focus_rid() : RID();
 	return r.is_valid() ? r : Control::get_focused_accessibility_element();
 }
 
 Dictionary HtmlView::get_accessibility_tree() {
-	return a11y.get_tree(true).to_dictionary();
+	return a11y_made().get_tree(true).to_dictionary();
 }
 
 String HtmlView::get_accessibility_tree_text() {
-	return a11y.get_tree(true).to_text();
+	return a11y_made().get_tree(true).to_text();
 }
 
 Array HtmlView::audit_accessibility() {
-	return a11y.audit();
+	return a11y_made().audit();
 }
 
 void HtmlView::announce(const String &p_text, bool p_assertive) {
@@ -524,7 +526,7 @@ void HtmlView::announce(const String &p_text, bool p_assertive) {
 	if (is_inside_tree() && get_tree()->is_accessibility_enabled()) {
 		// A live element of the view's own, made for this text and freed once it was heard: the window's single announcement element
 		// says nothing when the same text comes twice and, being a Label, was given a name the AT-SPI adapter does not read (task 218).
-		a11y.queue_speech(p_text, p_assertive);
+		a11y_made().queue_speech(p_text, p_assertive);
 		queue_accessibility_update();
 	}
 }

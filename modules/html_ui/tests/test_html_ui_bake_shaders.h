@@ -46,8 +46,8 @@ namespace TestHtmlUIBakeShaders {
 TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader is listed once, with its text") {
 	Vector<Pair<String, String>> canvas, spatial;
 	HtmlUIExportPlugin::get_bakeable_shader_codes(canvas, spatial);
-	// The painter's ten, the transitions' two, and the four of the 3D quad.
-	CHECK(canvas.size() == 12);
+	// The painter's twelve (two of them the ambient variants of task 717), the transitions' two, and the four of the 3D quad.
+	CHECK(canvas.size() == 14);
 	CHECK(spatial.size() == 4);
 	HashSet<String> names;
 	HashSet<String> texts;

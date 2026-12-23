@@ -1099,7 +1099,10 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] cost: a 3000 line page is a
 	// half of an analysis (the worker analysing the last one shares the machine with it), so one analysis has room for the noise.
 	const double analysis_ms = TestHtmlUITiming::median(analyse_runs);
 	CHECK_MESSAGE(typing_ms[typing_ms.size() / 2] < analysis_ms * 0.8, vformat("a keystroke took %.2f ms (median) beside %.2f ms for the analysis it must not wait for", typing_ms[typing_ms.size() / 2], analysis_ms));
-	for (int i = 0; i < 400 && !editor->is_document_current(); i++) {
+	// Up to 30 s by the clock, not 400 turns of the loop: the last analysis takes about 0.75 s in a ThreadSanitizer build, which is
+	// longer than 400 turns of 2 ms (CI run 51337748500).
+	const uint64_t give_up = OS::get_singleton()->get_ticks_msec() + 30000;
+	while (!editor->is_document_current() && OS::get_singleton()->get_ticks_msec() < give_up) {
 		MessageQueue::get_singleton()->flush();
 		OS::get_singleton()->delay_usec(2000);
 	}

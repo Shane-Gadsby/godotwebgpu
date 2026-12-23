@@ -392,29 +392,6 @@ bool tokens_equal(const CssTokenList &p_a, const CssTokenList &p_b) {
 template <bool W>
 void ser_selector_list(Ar<W> &ar, SelectorList &l);
 
-// Four hashes of which the last ones are often not used: how many are written, then those.
-template <bool W>
-void ser_hashes(Ar<W> &ar, uint32_t (&h)[4]) {
-	uint8_t n = 0;
-	if constexpr (W) {
-		for (int i = 0; i < 4; i++) {
-			n = h[i] ? i + 1 : n;
-		}
-	}
-	ar.u8(n);
-	if (n > 4) {
-		ar.ok = false;
-		return;
-	}
-	for (int i = 0; i < 4; i++) {
-		if (i < n) {
-			ar.fixed32(h[i]);
-		} else if constexpr (!W) {
-			h[i] = 0;
-		}
-	}
-}
-
 template <bool W>
 void ser_simple(Ar<W> &ar, SimpleSelector &s) {
 	ar.en(s.type);
@@ -457,7 +434,6 @@ void ser_selector(Ar<W> &ar, Selector &s) {
 	});
 	ar.u32(s.specificity);
 	ar.en(s.pseudo_element);
-	ser_hashes(ar, s.ancestor_hashes);
 }
 
 template <bool W>
@@ -934,7 +910,7 @@ void ser_index(Ar<W> &ar, Index &u, const IndexContext &c, const Index *p_base) 
 void schema(uint32_t (&r_words)[3]) {
 	r_words[0] = CSS_PROP_COUNT;
 	r_words[1] = PSEUDO_ELEMENT_COUNT;
-	r_words[2] = Impl::FP_MAX_LEAVES;
+	r_words[2] = 256; // (the cap on fingerprint leaves there was: kept so a snapshot made with it still reads)
 }
 
 void put32(LocalVector<uint8_t> &r_out, uint32_t v) {

@@ -658,6 +658,30 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] almost every keyword the engine takes fo
 	CHECK(card.description.contains("north and south"));
 }
 
+TEST_CASE("[HtmlUI][EditorTools][Hover] an attribute that sets a component's exported variable shows the variable's type and default (task 636)") {
+	HashMap<String, String> files;
+	files["res://components/stat-bar.html"] = "<b></b>\n";
+	files["res://components/stat-bar.gd"] = "extends HtmlComponent\n@export var max_hp: int = 3\n@export var tint := Color.WHITE\n";
+	files["res://page.html"] = "<stat-bar max-hp=\"5\" tint=\"red\" other=\"1\"></stat-bar>\n";
+	Ref<ProjectIndex> index;
+	const LangHoverContext context = context_of(files, index);
+	const String html = files["res://page.html"];
+	const LangHoverCard card = hover("res://page.html", html, "max-hp", 0, 0, context);
+	REQUIRE_EQ(card.kind, LANG_HOVER_ATTRIBUTE);
+	CHECK_EQ(card.kind_label, String("Component property"));
+	CHECK_EQ(card.get_fact("Type"), String("int"));
+	CHECK_EQ(card.get_fact("Default"), String("3"));
+	CHECK_EQ(card.get_fact("Script"), String("res://components/stat-bar.gd"));
+	CHECK(card.description.contains("max_hp"));
+	CHECK_EQ(hover("res://page.html", html, "tint", 0, 0, context).get_fact("Type"), String("Color"));
+	// An attribute the script does not export is as it was.
+	CHECK_NE(hover("res://page.html", html, "other", 0, 0, context).kind_label, String("Component property"));
+	// The component's own card lists the attributes with their types.
+	const LangHoverCard component = hover("res://page.html", html, "stat-bar", 0, 0, context);
+	REQUIRE_EQ(component.kind, LANG_HOVER_COMPONENT);
+	CHECK(component.get_fact("Attributes").contains("max-hp: int"));
+}
+
 } // namespace TestHtmlUIHover
 
 #endif // TOOLS_ENABLED

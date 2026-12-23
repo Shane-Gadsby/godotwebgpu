@@ -71,18 +71,25 @@ bool is_disabled_node(const Dom &p_dom, NodeId p_node) {
 	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, attr_disabled());
 }
 
-String attr_text(const Dom &p_dom, NodeId p_node, const char *p_name) {
-	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+String attr_text(const Dom &p_dom, NodeId p_node, const StringName &p_name) {
+	const String *v = p_dom.get_attribute(p_node, p_name);
 	return v ? *v : String();
 }
 
-double attr_number(const Dom &p_dom, NodeId p_node, const char *p_name, double p_default) {
-	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+double attr_number(const Dom &p_dom, NodeId p_node, const StringName &p_name, double p_default) {
+	const String *v = p_dom.get_attribute(p_node, p_name);
 	if (!v) {
 		return p_default;
 	}
 	const String s = v->strip_edges();
 	return s.is_valid_float() ? s.to_float() : p_default;
+}
+
+// The parts a control makes while it shows them (the validation bubble, the context menu of a text field): not among the parts the
+// control is made of, so syncing those leaves them alone.
+static bool is_overlay_part(const StringName &p_tag) {
+	static const StringName bubble("-godot-pe-validation-bubble"), menu("-godot-pe-context-menu");
+	return p_tag == bubble || p_tag == menu;
 }
 
 StringName part_tag(const char *p_name) {
@@ -160,8 +167,8 @@ String percent_text(double p_fraction) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Parts
 
-NodeId FormControls::_find_part(const Dom &p_dom, NodeId p_host, const char *p_name) {
-	const StringName tag = part_tag(p_name);
+NodeId FormControls::_find_part(const Dom &p_dom, NodeId p_host, const StringName &p_tag) {
+	const StringName &tag = p_tag;
 	LocalVector<NodeId> queue;
 	queue.push_back(p_host);
 	for (uint32_t i = 0; i < queue.size(); i++) {
@@ -184,7 +191,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	// The parts are nearly always there, in order: walked without keeping a list of them.
 	{
 		auto next_part = [&](NodeId p_from) {
-			while (p_from != INVALID_NODE && (!dom.get(p_from).internal || dom.get(p_from).type != NODE_ELEMENT || dom.get(p_from).tag == SNAME("-godot-pe-validation-bubble"))) {
+			while (p_from != INVALID_NODE && (!dom.get(p_from).internal || dom.get(p_from).type != NODE_ELEMENT || is_overlay_part(dom.get(p_from).tag))) {
 				p_from = dom.get(p_from).next_sibling;
 			}
 			return p_from;
@@ -214,7 +221,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	auto push_children = [&](NodeId p_parent) {
 		LocalVector<NodeId> kids;
 		for (NodeId c = dom.get(p_parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag != SNAME("-godot-pe-validation-bubble")) {
+			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && !is_overlay_part(dom.get(c).tag)) {
 				kids.push_back(c);
 			}
 		}
@@ -244,7 +251,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	// Remove every part of the host and make them again.
 	LocalVector<NodeId> doomed;
 	for (NodeId c = dom.get(p_host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		if (dom.get(c).internal && dom.get(c).tag != SNAME("-godot-pe-validation-bubble")) {
+		if (dom.get(c).internal && !is_overlay_part(dom.get(c).tag)) {
 			doomed.push_back(c);
 		}
 	}
@@ -541,7 +548,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			// ::-webkit-search-cancel-button), which the text field's layout leaves room for, and the list indicator and the suggestions
 			// of a field with a <datalist> (::-webkit-calendar-picker-indicator).
 			const bool text = kind_of(dom, p_node) == KIND_TEXT;
-			const String type = text ? attr_text(dom, p_node, "type").strip_edges().to_lower() : String();
+			const String type = text ? attr_text(dom, p_node, SNAME("type")).strip_edges().to_lower() : String();
 			const char *want = type == "number" ? "inner-spin-button" : (type == "search" ? "search-cancel-button" : nullptr);
 			const bool listed = text && _datalist_of(dom, p_node) != INVALID_NODE;
 			if (want || listed) {
@@ -558,7 +565,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 				_ensure_parts(p_view, p_node, specs, count, ids);
 				if (type == "search") {
 					// The cancel button shows only over text (`[data-godot-filled]`).
-					const bool filled = !attr_text(dom, p_node, "value").is_empty();
+					const bool filled = !attr_text(dom, p_node, SNAME("value")).is_empty();
 					if (dom.has_attribute(ids[0], SNAME("data-godot-filled")) != filled) {
 						if (filled) {
 							dom.set_attribute(ids[0], SNAME("data-godot-filled"), String());
@@ -574,7 +581,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			}
 			bool has_parts = false;
 			for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !has_parts; c = dom.get(c).next_sibling) {
-				has_parts = dom.get(c).internal && dom.get(c).tag != SNAME("-godot-pe-validation-bubble");
+				has_parts = dom.get(c).internal && !is_overlay_part(dom.get(c).tag);
 			}
 			if (has_parts) {
 				LocalVector<NodeId> none;
@@ -589,10 +596,10 @@ void FormControls::_sync_progress(HtmlView &p_view, NodeId p_node) {
 	static const PartSpec specs[] = { { "progress-bar", -1 }, { "progress-value", 0 } };
 	LocalVector<NodeId> ids;
 	_ensure_parts(p_view, p_node, specs, 2, ids);
-	const double max = MAX(0.0001, attr_number(dom, p_node, "max", 1.0));
-	const bool determinate = dom.has_attribute(p_node, SNAME("value")) && attr_text(dom, p_node, "value").strip_edges().is_valid_float();
+	const double max = MAX(0.0001, attr_number(dom, p_node, SNAME("max"), 1.0));
+	const bool determinate = dom.has_attribute(p_node, SNAME("value")) && attr_text(dom, p_node, SNAME("value")).strip_edges().is_valid_float();
 	if (determinate) {
-		const double v = CLAMP(attr_number(dom, p_node, "value", 0.0) / max, 0.0, 1.0);
+		const double v = CLAMP(attr_number(dom, p_node, SNAME("value"), 0.0) / max, 0.0, 1.0);
 		_set_part_style(p_view, ids[1], "inline-size:" + percent_text(v));
 	} else {
 		_set_part_style(p_view, ids[1], "inline-size:25%");
@@ -604,12 +611,12 @@ void FormControls::_sync_progress(HtmlView &p_view, NodeId p_node) {
 
 void FormControls::_sync_meter(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
-	const double mn = attr_number(dom, p_node, "min", 0.0);
-	const double mx = MAX(mn, attr_number(dom, p_node, "max", 1.0));
-	const double v = CLAMP(attr_number(dom, p_node, "value", 0.0), mn, mx);
-	const double low = CLAMP(attr_number(dom, p_node, "low", mn), mn, mx);
-	const double high = CLAMP(attr_number(dom, p_node, "high", mx), low, mx);
-	const double opt = CLAMP(attr_number(dom, p_node, "optimum", (mn + mx) * 0.5), mn, mx);
+	const double mn = attr_number(dom, p_node, SNAME("min"), 0.0);
+	const double mx = MAX(mn, attr_number(dom, p_node, SNAME("max"), 1.0));
+	const double v = CLAMP(attr_number(dom, p_node, SNAME("value"), 0.0), mn, mx);
+	const double low = CLAMP(attr_number(dom, p_node, SNAME("low"), mn), mn, mx);
+	const double high = CLAMP(attr_number(dom, p_node, SNAME("high"), mx), low, mx);
+	const double opt = CLAMP(attr_number(dom, p_node, SNAME("optimum"), (mn + mx) * 0.5), mn, mx);
 	// HTML 4.10.14: the region of the value against the region of the optimum.
 	const int region = v < low ? 0 : (v > high ? 2 : 1);
 	const int opt_region = opt < low ? 0 : (opt > high ? 2 : 1);
@@ -746,7 +753,7 @@ void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node, bool p_by
 	p_view._ui_sound(ComputedStyle::SOUND_OPEN, p_node);
 	type_buffer = String();
 	dom.set_state(p_node, STATE_OPEN, true);
-	const NodeId picker = _find_part(dom, p_node, "picker");
+	const NodeId picker = _find_part(dom, p_node, HTML_FORM_PART("picker"));
 	if (picker != INVALID_NODE) {
 		set_picker_open(dom, picker, true);
 	}
@@ -791,7 +798,7 @@ void FormControls::close_popup(HtmlView &p_view) {
 	if (alive) {
 		p_view._ui_sound(ComputedStyle::SOUND_CLOSE, node);
 		dom.set_state(node, STATE_OPEN, false);
-		const NodeId picker = _find_part(dom, node, "picker");
+		const NodeId picker = _find_part(dom, node, HTML_FORM_PART("picker"));
 		if (picker != INVALID_NODE) {
 			set_picker_open(dom, picker, false);
 		}
@@ -1313,7 +1320,7 @@ NodeId FormControls::_dl_row_of(const Dom &p_dom, NodeId p_node) const {
 // Shows the suggestions for what is typed (or all of them): the rows are made again for the matches. No match closes it.
 void FormControls::_dl_show(HtmlView &p_view, NodeId p_field, bool p_all) {
 	Dom &dom = p_view.dom;
-	const NodeId picker = _find_part(dom, p_field, "picker");
+	const NodeId picker = _find_part(dom, p_field, HTML_FORM_PART("picker"));
 	if (picker == INVALID_NODE || is_disabled_node(dom, p_field) || dom.has_attribute(p_field, SNAME("readonly"))) {
 		return;
 	}
@@ -1438,7 +1445,7 @@ bool FormControls::_dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEven
 		if (kc == Key::DOWN && !p_event->is_shift_pressed()) {
 			_dl_show(p_view, p_field, false);
 			if (popup_node == p_field) {
-				const NodeId picker = _find_part(dom, p_field, "picker");
+				const NodeId picker = _find_part(dom, p_field, HTML_FORM_PART("picker"));
 				if (picker != INVALID_NODE && dom.get(picker).first_child != INVALID_NODE) {
 					_dl_set_highlight(p_view, dom.get(picker).first_child);
 				}
@@ -1447,7 +1454,7 @@ bool FormControls::_dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEven
 		}
 		return false;
 	}
-	const NodeId picker = _find_part(dom, p_field, "picker");
+	const NodeId picker = _find_part(dom, p_field, HTML_FORM_PART("picker"));
 	if (picker == INVALID_NODE) {
 		return false;
 	}
@@ -1536,7 +1543,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 		if (!dom.is_alive(select) || untouched(select)) {
 			continue;
 		}
-		const NodeId sizer = _find_part(dom, select, "select-sizer");
+		const NodeId sizer = _find_part(dom, select, HTML_FORM_PART("select-sizer"));
 		NodeBoxMap::ConstIterator it = sizer != INVALID_NODE ? p_view.layout_tree.node_to_box.find(sizer) : NodeBoxMap::ConstIterator();
 		if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 			continue;
@@ -1572,7 +1579,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 		if (!dom.is_alive(select)) {
 			continue;
 		}
-		const NodeId list = _find_part(dom, select, "select-list");
+		const NodeId list = _find_part(dom, select, HTML_FORM_PART("select-list"));
 		LocalVector<NodeId> options;
 		collect_options(dom, select, options);
 		if (list == INVALID_NODE) {
@@ -1751,7 +1758,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 		popup_node = INVALID_NODE;
 		return false;
 	}
-	const NodeId picker = _find_part(dom, popup_node, "picker");
+	const NodeId picker = _find_part(dom, popup_node, HTML_FORM_PART("picker"));
 	if (picker == INVALID_NODE) {
 		return false;
 	}

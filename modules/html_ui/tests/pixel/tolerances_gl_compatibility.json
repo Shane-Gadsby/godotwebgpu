@@ -1,0 +1,96 @@
+{
+ "_known": {
+  "backdrop_blur": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "backdrop_shapes": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "blur_edges": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "drop_shadow_many": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "filter_blur": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "filter_dropshadow": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "filter_nested": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "img_shadow": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "t3d_layers": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
+  "background_blend_mode": "mix-blend-mode and background-blend-mode on an element that draws as a viewport layer (gradient or border-radius) are drawn unblended on Compatibility (board task 748)",
+  "background_blend_rounded": "mix-blend-mode and background-blend-mode on an element that draws as a viewport layer (gradient or border-radius) are drawn unblended on Compatibility (board task 748)",
+  "blend_alpha_context": "mix-blend-mode and background-blend-mode on an element that draws as a viewport layer (gradient or border-radius) are drawn unblended on Compatibility (board task 748)",
+  "blend_context": "mix-blend-mode and background-blend-mode on an element that draws as a viewport layer (gradient or border-radius) are drawn unblended on Compatibility (board task 748)",
+  "blend_modes": "mix-blend-mode and background-blend-mode on an element that draws as a viewport layer (gradient or border-radius) are drawn unblended on Compatibility (board task 748)",
+  "backdrop_in_clip": "backdrop-filter inside an overflow clip or a canvas group draws a flat patch on Compatibility, where the back buffer holds the group and not the picture behind it (board task 749)",
+  "backdrop_in_group": "backdrop-filter inside an overflow clip or a canvas group draws a flat patch on Compatibility, where the back buffer holds the group and not the picture behind it (board task 749)",
+  "image_rendering_nearest": "0.26% of the pixels differ (nearest-neighbour cells at a border); the cause is not found on Compatibility (listed so it is looked at, not hidden)"
+ },
+ "tooltip_tail_above": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_below": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_beside_left": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_beside_right": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_shifted_below": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_shifted_beside": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_shifted_left": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_shifted_right": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_corner_bottom_left": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_corner_near_x": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_corner_near_y": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_corner_tie": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_vertical_corner": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_vertical_flipped": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ },
+ "tooltip_tail_vertical_right": {
+  "off": 0.0012,
+  "mean": 0.17,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+ }
+}

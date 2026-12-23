@@ -582,8 +582,8 @@ String input_type(const Dom &p_dom, NodeId p_node) {
 	return type.is_empty() ? String("text") : type;
 }
 
-String attribute_of(const Dom &p_dom, NodeId p_node, const char *p_name) {
-	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+String attribute_of(const Dom &p_dom, NodeId p_node, const StringName &p_name) {
+	const String *v = p_dom.get_attribute(p_node, p_name);
 	return v ? *v : String();
 }
 
@@ -625,7 +625,7 @@ const LocalVector<NodeId> *FormControls::_radio_group(const Dom &p_dom, NodeId p
 		for (NodeId n = p_dom.next_in_tree_order(p_dom.get_document(), p_dom.get_document()); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_dom.get_document())) {
 			g_radio_visits++;
 			if (p_dom.get(n).tag == SNAME("input") && !p_dom.get(n).internal && input_type(p_dom, n) == "radio") {
-				const String name = attribute_of(p_dom, n, "name");
+				const String name = attribute_of(p_dom, n, SNAME("name"));
 				if (!name.is_empty()) {
 					radio_groups[String::num_int64(find_form(p_dom, n)) + "\n" + name].push_back(n);
 				}
@@ -713,8 +713,8 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 	if (tag == SNAME("textarea")) {
 		const String value = get_value(p_view, p_node);
 		v.value_missing = required && value.is_empty();
-		const int min = attribute_of(dom, p_node, "minlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "minlength").strip_edges().to_int() : -1;
-		const int max = attribute_of(dom, p_node, "maxlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "maxlength").strip_edges().to_int() : -1;
+		const int min = attribute_of(dom, p_node, SNAME("minlength")).strip_edges().is_valid_int() ? attribute_of(dom, p_node, SNAME("minlength")).strip_edges().to_int() : -1;
+		const int max = attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().is_valid_int() ? attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().to_int() : -1;
 		v.too_short = min > 0 && !value.is_empty() && value.length() < min;
 		v.too_long = max >= 0 && value.length() > max;
 		return v;
@@ -730,7 +730,7 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 			return v;
 		}
 		// Required on any member of the group, and none of the group checked.
-		const String group = attribute_of(dom, p_node, "name");
+		const String group = attribute_of(dom, p_node, SNAME("name"));
 		const NodeId form = find_form(dom, p_node);
 		bool group_required = required;
 		bool group_checked = false;
@@ -756,8 +756,8 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		return v;
 	}
 	v.value_missing = required && value.is_empty();
-	const int min_len = attribute_of(dom, p_node, "minlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "minlength").strip_edges().to_int() : -1;
-	const int max_len = attribute_of(dom, p_node, "maxlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "maxlength").strip_edges().to_int() : -1;
+	const int min_len = attribute_of(dom, p_node, SNAME("minlength")).strip_edges().is_valid_int() ? attribute_of(dom, p_node, SNAME("minlength")).strip_edges().to_int() : -1;
+	const int max_len = attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().is_valid_int() ? attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().to_int() : -1;
 	const bool texty = type == "text" || type == "search" || type == "url" || type == "tel" || type == "email" || type == "password";
 	if (texty) {
 		v.too_short = min_len > 0 && !value.is_empty() && value.length() < min_len;
@@ -767,7 +767,7 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		return v;
 	}
 	if (texty) {
-		const String pattern = attribute_of(dom, p_node, "pattern");
+		const String pattern = attribute_of(dom, p_node, SNAME("pattern"));
 		if (!pattern.is_empty() && type != "email" ? !pattern_matches(pattern, value) : (!pattern.is_empty() && !pattern_matches(pattern, value))) {
 			v.pattern_mismatch = true;
 		}
@@ -787,13 +787,13 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 			v.bad_input = true;
 		} else {
 			const double n = value.strip_edges().to_float();
-			const String mn = attribute_of(dom, p_node, "min"), mx = attribute_of(dom, p_node, "max");
+			const String mn = attribute_of(dom, p_node, SNAME("min")), mx = attribute_of(dom, p_node, SNAME("max"));
 			v.range_underflow = is_number_text(mn) && n < mn.strip_edges().to_float();
 			v.range_overflow = is_number_text(mx) && n > mx.strip_edges().to_float();
-			const String step = attribute_of(dom, p_node, "step").strip_edges().to_lower();
+			const String step = attribute_of(dom, p_node, SNAME("step")).strip_edges().to_lower();
 			if (step != "any") {
 				const double s = is_number_text(step) && step.to_float() > 0.0 ? step.to_float() : 1.0;
-				const double base = is_number_text(mn) ? mn.strip_edges().to_float() : (is_number_text(attribute_of(dom, p_node, "value")) ? attribute_of(dom, p_node, "value").strip_edges().to_float() : 0.0);
+				const double base = is_number_text(mn) ? mn.strip_edges().to_float() : (is_number_text(attribute_of(dom, p_node, SNAME("value"))) ? attribute_of(dom, p_node, SNAME("value")).strip_edges().to_float() : 0.0);
 				const double q = (n - base) / s;
 				v.step_mismatch = Math::abs(q - Math::round(q)) > 1e-7;
 			}
@@ -804,7 +804,7 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 			v.bad_input = true;
 		} else {
 			// The ISO forms of one type order as strings.
-			const String mn = attribute_of(dom, p_node, "min"), mx = attribute_of(dom, p_node, "max");
+			const String mn = attribute_of(dom, p_node, SNAME("min")), mx = attribute_of(dom, p_node, SNAME("max"));
 			const String norm = value.replace(" ", "T");
 			v.range_underflow = !mn.is_empty() && norm < mn.replace(" ", "T");
 			v.range_overflow = !mx.is_empty() && norm > mx.replace(" ", "T");
@@ -844,29 +844,29 @@ String FormControls::validation_message(HtmlView &p_view, NodeId p_node) {
 		return type == "email" ? "Please enter an email address." : "Please enter a URL.";
 	}
 	if (v.pattern_mismatch) {
-		const String title = attribute_of(dom, p_node, "title");
+		const String title = attribute_of(dom, p_node, SNAME("title"));
 		return title.is_empty() ? String("Please match the requested format.") : "Please match the requested format: " + title;
 	}
 	if (v.too_short) {
-		const int n = attribute_of(dom, p_node, "minlength").strip_edges().to_int();
+		const int n = attribute_of(dom, p_node, SNAME("minlength")).strip_edges().to_int();
 		return vformat("Please lengthen this text to %d characters or more (you are currently using %d character%s).", n, value.length(), value.length() == 1 ? "" : "s");
 	}
 	if (v.too_long) {
-		const int n = attribute_of(dom, p_node, "maxlength").strip_edges().to_int();
+		const int n = attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().to_int();
 		return vformat("Please shorten this text to %d characters or less (you are currently using %d characters).", n, value.length());
 	}
 	if (v.bad_input) {
 		return type == "number" ? "Please enter a number." : "Please enter a valid value.";
 	}
 	if (v.range_underflow) {
-		return "Value must be greater than or equal to " + attribute_of(dom, p_node, "min").strip_edges() + ".";
+		return "Value must be greater than or equal to " + attribute_of(dom, p_node, SNAME("min")).strip_edges() + ".";
 	}
 	if (v.range_overflow) {
-		return "Value must be less than or equal to " + attribute_of(dom, p_node, "max").strip_edges() + ".";
+		return "Value must be less than or equal to " + attribute_of(dom, p_node, SNAME("max")).strip_edges() + ".";
 	}
 	if (v.step_mismatch) {
-		const String mn = attribute_of(dom, p_node, "min");
-		const double s = is_number_text(attribute_of(dom, p_node, "step")) ? attribute_of(dom, p_node, "step").strip_edges().to_float() : 1.0;
+		const String mn = attribute_of(dom, p_node, SNAME("min"));
+		const double s = is_number_text(attribute_of(dom, p_node, SNAME("step"))) ? attribute_of(dom, p_node, SNAME("step")).strip_edges().to_float() : 1.0;
 		const double base = is_number_text(mn) ? mn.strip_edges().to_float() : 0.0;
 		const double n = value.strip_edges().to_float();
 		const double low = base + Math::floor((n - base) / s) * s;
@@ -1163,7 +1163,7 @@ void FormControls::_remember_defaults(const Dom &p_dom, NodeId p_node) {
 	} else if (tag == SNAME("textarea")) {
 		d.value = p_dom.get_text_content(p_node);
 	} else {
-		d.value = attribute_of(p_dom, p_node, "value");
+		d.value = attribute_of(p_dom, p_node, SNAME("value"));
 		d.checked = p_dom.has_attribute(p_node, SNAME("checked"));
 	}
 	defaults[p_node] = d;

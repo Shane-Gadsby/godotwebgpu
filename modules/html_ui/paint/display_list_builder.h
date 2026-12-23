@@ -208,6 +208,19 @@ struct PaintCache {
 	uint32_t env_reused = 0; // chunks of the last incremental build kept for an environment other than the one they were built in (task 712)
 	static inline uint32_t backdrop_walks = 0; // subtree_has_backdrop() walks of boxes since the cache was made (a page with no backdrop-filter makes none)
 	static inline bool test_old_moved_patch = false; // tests only: patch the layer of a moved element only when it is a leaf box on a page that does not cull, as before task 724 (DL-7)
+	// Task 712 (DL-11): the scans of the boxes below an element (opacity, ink bounds, backdrop) are kept with its chunk. `subtree_scans` counts the walks made
+	// and `scan_hits` the questions answered from what was kept; the switches below are for the tests (the old way asks again every time; the check
+	// works the answer out again on each hit and counts the ones that differ, which must stay 0). `box_visits` counts the boxes those walks looked at,
+	// `collect_visits` those of the walks that find the positioned boxes of a stacking context or a clip (DL-17).
+	static inline uint32_t subtree_scans = 0;
+	static inline uint32_t scan_hits = 0;
+	static inline uint32_t scan_box_visits = 0;
+	static inline uint32_t scan_mismatches = 0;
+	static inline uint32_t collect_visits = 0;
+	static inline bool test_no_scan_cache = false;
+	static inline bool test_check_scans = false;
+	static inline bool test_no_scan_drop = false; // tests only: what is kept is never dropped, to show that the tests see a stale answer
+	static inline bool test_old_collect = false; // tests only: every clip's region is walked by the owners above it, as before task 712 (DL-17)
 	uint32_t box_patches = 0; // chunks of the last incremental build whose ops of a few boxes were set in place (task 713)
 	uint32_t scroll_patches = 0; // chunks of the last incremental build whose scroll layer and scrollbars were set in place (task 713)
 	uint32_t ops_patched = 0; // PaintOps emitted again by those patches

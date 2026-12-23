@@ -92,6 +92,31 @@ webgpu_tests/html_rider_format/run.sh
 # (windowed under Xvfb, ~1 min; after any change to html_ui's painter, incremental layout or inline styles):
 modules/html_ui/tests/live_pixels/run.sh
 
+# The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
+# (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
+# judged by the same Chrome shots with the numbers of tolerances.json plus tolerances_<renderer>.json (each override says why it is right) and the
+# differences that are defects not yet fixed (tolerances.json "_known" and the renderer's own: listed, not failed, and a failure when one passes
+# again). ~1 min a renderer; run after any change to the painter, its shaders or the engine's canvas renderers:
+modules/html_ui/tests/pixel/run.sh --renderer mobile
+modules/html_ui/tests/pixel/run.sh --renderer gl_compatibility
+# The painter's speed-ups and filter groups on the other renderers too (the pictures; the pass and copy counts only the RenderingDevice
+# renderers log): gpu_paint, filter_group_run, img_shadow_run and text_shadow_run take the renderer as a second argument (or RENDERER=), live_pixels
+# runs forward_plus, mobile and gl_compatibility:
+modules/html_ui/tests/gpu_paint/run.sh bin/godot.linuxbsd.editor.x86_64 gl_compatibility
+# Blur radii on each renderer (task 619): the table of mip variances in paint/canvas_painter.cpp against what the engine's back buffer mips measure,
+# and blur() and backdrop-filter blur() of 1.5 to 20 px against the radius squared as Chrome draws it (fails on Compatibility without the
+# region fix of drivers/gles3/effects/copy_effects.cpp; MUTATE=1 proves both checks can fail):
+modules/html_ui/tests/blur_table/run.sh
+# The same fixtures exported to the web and shown in headed Chrome on the real card, compared with the Chrome shots (WebGPU is Forward+, WebGL 2 is
+# Compatibility; needs the web templates of the tree, bin/godot.web.template_release.wasm32.nothreads.dlink[.webgl].zip; MUTATE=1 proves the
+# comparison can fail; ~20 s a renderer after the export):
+modules/html_ui/tests/pixel_web/run.sh --renderer webgpu
+modules/html_ui/tests/pixel_web/run.sh --renderer webgl
+# The editor's text tools (completion, hover, Reformat Code, Emmet, typing, Enter, Comment, rename, the pane patchers) on half-typed text: the
+# `text` fuzz target, with 64 seeded runs and the regression corpus with random edits in the test suite (no crash, no leaked object, every range
+# and edit inside the text and apart, Reformat Code white space only and stable); under libFuzzer with tests/fuzz/run.sh <binary> 600 text:
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI][Fuzz]*"
+
 # Filtered elements drawn in canvas group runs (hoisted past the items between them) give the same pixels as one group each,
 # in fewer passes (Vulkan under Xvfb; MUTATE=1 proves the picture check, GODOT_NO_CANVAS_GROUP_HOIST=1 the pass count):
 modules/html_ui/tests/filter_group_run/run.sh

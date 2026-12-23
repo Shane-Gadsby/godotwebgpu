@@ -98,7 +98,7 @@ Dictionary HtmlView::_locate(const CssStyleSheetData *p_data, int p_offset) cons
 		css_offset_to_line_column(html_source, origin->text_offset + p_offset, line, column);
 		return make_location(origin->file, line, column);
 	}
-	css_offset_to_line_column(p_data->source, p_offset, line, column);
+	css_offset_to_line_column(p_data->get_source(), p_offset, line, column);
 	String file = origin ? origin->file : p_data->source_path;
 	if (file.is_empty()) {
 		file = base_path;

@@ -431,7 +431,16 @@ public:
 	struct SharingStats {
 		uint32_t shared = 0;
 		uint32_t cascaded = 0;
+		uint32_t table_drops = 0; // sharing tables emptied whole because they were full (a cliff: every live entry went with the dead ones)
+		uint32_t evicted = 0; // entries the tables let go of one by one, the oldest first
+		uint32_t peak_styles = 0; // most styles alive at once (this pool and the one a full restyle compares with) at an element of a full restyle
 	};
+	// The fingerprint leaves the rule index holds (attribute selectors and tree-reading pseudo-classes) and whether element sharing is on.
+	int32_t get_fingerprint_leaf_count() const;
+	bool is_fingerprint_sharing_on() const;
+	// The entries of the two sharing tables now.
+	int32_t get_share_table_size() const;
+	int32_t get_element_share_table_size() const;
 	void set_style_sharing_enabled(bool p_enabled);
 	bool is_style_sharing_enabled() const;
 	// Pooled styles (DESIGN.md "Pooled styles"; never changes a result): elements the sharing above finds equal are on one slot of the

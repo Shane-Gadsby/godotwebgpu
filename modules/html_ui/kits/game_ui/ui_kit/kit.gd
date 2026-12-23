@@ -90,7 +90,8 @@ func register_components() -> void:
 
 ## The token sheet of a style: the project's tokens.css for "", styles/<name>.css for a preset.
 ## The two actions the kit's screens use to change section (settings tabs, inventory categories), added to the InputMap when the
-## project has no action of the name: Page Up and Page Down, and the shoulder buttons.
+## project has no action of the name: Ctrl+Page Up and Ctrl+Page Down, and the shoulder buttons. The tab lists themselves are the engine's (role=tablist);
+## the actions are here for the footer's button hints and for a game that wants to show them.
 func _ensure_actions() -> void:
 	for spec in [["ui_kit_tab_prev", KEY_PAGEUP, JOY_BUTTON_LEFT_SHOULDER], ["ui_kit_tab_next", KEY_PAGEDOWN, JOY_BUTTON_RIGHT_SHOULDER]]:
 		if InputMap.has_action(spec[0]):
@@ -98,6 +99,7 @@ func _ensure_actions() -> void:
 		InputMap.add_action(spec[0])
 		var key := InputEventKey.new()
 		key.keycode = spec[1]
+		key.ctrl_pressed = true
 		InputMap.action_add_event(spec[0], key)
 		var button := InputEventJoypadButton.new()
 		button.button_index = spec[2]

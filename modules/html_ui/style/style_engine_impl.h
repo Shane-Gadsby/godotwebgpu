@@ -280,6 +280,7 @@ struct CascadeResult {
 struct StyleScratch {
 	ComputedStyle probe_a, probe_b; // inherited_differs()
 	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
+	ComputedStyle shader_syntax_scratch; // the style a --shader-* value is worked out against (a context for lengths and colours, never written)
 	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place())
 	ComputedStyle script_under, script_from, script_to; // One longhand each: the value under a script animation and the two ends it composites (anim_sample_keyframes())
 };
@@ -898,8 +899,17 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	struct SharedStyle {
 		int32_t slot = -1; // a donor of the result's pool (StylePool::is_donor_for(slot, key))
 		uint64_t epoch = 0; // of that pool
+		uint64_t stamp = 0; // share_tick when it was made or last handed out: the oldest go first when the table is full
 	};
 	HashMap<uint64_t, SharedStyle> shared_styles;
+	uint64_t share_tick = 0; // counts the entries made and hits of both sharing tables
+	// A table that has grown past its bound lets go of the entries whose donor is gone, then the oldest, down to three quarters of the bound
+	// (never the whole table: the entries elements are using are the youngest). The bounds follow the page: a donor kept is a style kept.
+	static uint32_t shared_styles_bound(uint32_t p_nodes) { return p_nodes + 64; }
+	static uint32_t element_shares_bound(uint32_t p_nodes) { return 2 * p_nodes + 128; }
+	void trim_shared_styles(StylePool &r_pool, uint32_t p_nodes);
+	void trim_element_shares(const StylePool &r_pool, uint32_t p_nodes);
+	bool shared_style_alive(const StylePool &r_pool, uint64_t p_key) const;
 	// Keys of styles with a `style` attribute in them that one element had: the second one with the same key is made the donor. Most
 	// such styles are of one element only (a `left` written per item), and a donor would keep a style nobody else asks for.
 	HashSet<uint64_t> inline_share_seen;
@@ -928,8 +938,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	// a share (css_selector_sibling_combinator_steps()). So such an element takes the style of an earlier one of the same
 	// fingerprint and the same parent style without matching a selector at all. The fingerprints of the chain are interned
 	// (exact comparison, no hash trust) as FpNode ids.
-	static constexpr int FP_MAX_LEAVES = 256;
-	static constexpr int FP_WORDS = FP_MAX_LEAVES / 64;
+	// (There is no cap on the leaves: an element's fingerprint holds the indexes of the leaves it matches, which are few.)
 	struct FpLeaf {
 		const SimpleSelector *simple = nullptr;
 		StringName tag; // The compound the leaf sits in demands this tag, id and these classes: elsewhere its result cannot matter.
@@ -945,10 +954,10 @@ struct StyleEngine::Impl : public StyleTextProvider {
 		uint32_t state = 0;
 		bool is_root = false;
 		uint32_t hints = 0; // The presentational hints the element's attributes (and a table's or body's above it) ask for: an id of their text, 0 for none.
-		uint64_t sig[FP_WORDS] = {};
+		LocalVector<uint32_t> sig; // The leaves the element matches (indexes into the index's fp_leaves), ascending.
 	};
 	bool sharing_enabled = true;
-	bool fp_ok = true; // false: more leaves than fit; element sharing is off, the cascade-signature sharing still works.
+	bool fp_ok = true; // false: element sharing is off (the leaves could not be made), the cascade-signature sharing still works.
 	uint32_t fp_state_mask = 0;
 	FpNode fp_tmp;
 	LocalVector<FpNode> fp_nodes; // Index 0: the document.
@@ -959,6 +968,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 		float root_font_size = 0.0f;
 		uint8_t parent_kw = 0;
 		bool sibling_dependent = false;
+		uint64_t stamp = 0; // share_tick, as in SharedStyle
 	};
 	// The options of a customizable select inherit from its ::picker(select), a part that is no ancestor of theirs in the DOM: the style of
 	// that part, made once for the options that follow, is the parent style they are cascaded under (style_engine.cpp, update()).

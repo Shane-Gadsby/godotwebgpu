@@ -38,9 +38,11 @@
 #include "core/os/os.h"
 #include "tests/test_macros.h"
 
+#include "modules/gdscript/gdscript.h"
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
 #include "modules/html_ui/editor/html_ui_element_inspector.h"
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
+#include "modules/html_ui/view/html_component.h"
 #include "modules/html_ui/view/html_view.h"
 
 // The selected element as an object for Godot's Inspector (task 731): selecting an element fills it, a set on one of its properties writes
@@ -58,14 +60,14 @@ static const char *PAGE = "<!DOCTYPE html>\n"
 						  "</body>\n"
 						  "</html>\n";
 
-static HtmlUIEditor *open_page() {
+static HtmlUIEditor *open_page(const char *p_page = PAGE) {
 	TestHtmlUIUserDir::ensure();
 	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_inspector"));
 	const String page_path = "user://html_ui_inspector/inspector_page.html";
 	{
 		Ref<FileAccess> f = FileAccess::open(page_path, FileAccess::WRITE);
 		REQUIRE(f.is_valid());
-		f->store_string(PAGE);
+		f->store_string(p_page);
 	}
 	HtmlUIEditor *editor = memnew(HtmlUIEditor);
 	Ref<Resource> doc;
@@ -229,6 +231,83 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][ElementInspector] the raw attribute 
 	props->add_attribute("  ", "x");
 	CHECK(editor->get_source() == before);
 	memdelete(editor);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][ElementInspector] a component's exported variables are rows of the Inspector, typed, and writing one writes the attribute (task 636)") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Ref<GDScript> script;
+		script.instantiate();
+		script->set_source_code(
+				"extends HtmlComponent\n"
+				"enum Mode { SMALL, BIG }\n"
+				"@export var max_hp: int = 3\n"
+				"@export var enabled: bool = false\n"
+				"@export var tint: Color = Color.WHITE\n"
+				"@export var mode: Mode = Mode.SMALL\n"
+				"@export var title_text: String = \"none\"\n"
+				"@export var data: Resource\n"
+				"var private_state = 1\n");
+		REQUIRE(script->reload() == OK);
+		HtmlView::register_component_source("stat-bar", "<b></b>", script);
+		HtmlUIEditor *editor = open_page("<!DOCTYPE html>\n<html>\n<body>\n\t<stat-bar id=\"s\" max-hp=\"5\" tint=\"red\"></stat-bar>\n\t<div id=\"plain\">x</div>\n</body>\n</html>\n");
+		HtmlUIElementProperties *props = editor->get_element_properties();
+		editor->test_select_node(node_with_id(editor, "s"));
+		const PackedStringArray paths = props->get_property_paths();
+		for (const char *path : { "component/max_hp", "component/enabled", "component/tint", "component/mode", "component/title_text" }) {
+			CHECK_MESSAGE(has_path(paths, path), path);
+		}
+		CHECK_FALSE(has_path(paths, "component/data")); // an Object is not text: bind:attr passes it
+		CHECK_FALSE(has_path(paths, "component/private_state"));
+		CHECK(paths.find("element/class") < paths.find("component/max_hp"));
+		// Typed values, as the page says them; the script's default where it says nothing.
+		CHECK(props->get("component/max_hp").get_type() == Variant::INT);
+		CHECK(int(props->get("component/max_hp")) == 5);
+		CHECK(Color(props->get("component/tint")) == Color(1, 0, 0));
+		CHECK(bool(props->get("component/enabled")) == false);
+		CHECK(String(props->get("component/title_text")) == "none");
+		CHECK(props->property_can_revert("component/max_hp"));
+		CHECK_FALSE(props->property_can_revert("component/enabled"));
+		// The row for an enum is a dropdown of the script's names.
+		bool found_enum = false;
+		List<PropertyInfo> list;
+		props->get_property_list(&list);
+		for (const PropertyInfo &p : list) {
+			if (p.name == "component/mode") {
+				found_enum = true;
+				CHECK(p.type == Variant::INT);
+				CHECK(p.hint == PROPERTY_HINT_ENUM);
+				CHECK(p.hint_string.contains("Big"));
+			}
+		}
+		CHECK(found_enum);
+
+		// A set writes the attribute, as the source says it.
+		props->set("component/max_hp", 9);
+		CHECK(editor->get_source().contains("max-hp=\"9\""));
+		props->set("component/enabled", true);
+		CHECK(editor->get_source().contains("enabled=\"true\""));
+		props->set("component/mode", 1);
+		CHECK(editor->get_source().contains("mode=\"Big\""));
+		props->set("component/tint", Color(0, 1, 0));
+		CHECK(editor->get_source().contains("tint=\"#00ff00\""));
+		CHECK(Color(props->get("component/tint")) == Color(0, 1, 0));
+		// Setting the default takes the attribute out.
+		props->set("component/max_hp", 3);
+		CHECK_FALSE(editor->get_source().contains("max-hp"));
+		props->set("component/enabled", false);
+		CHECK_FALSE(editor->get_source().contains("enabled="));
+
+		// An element that is not a component has none of these rows.
+		editor->test_select_node(node_with_id(editor, "plain"));
+		CHECK_FALSE(has_path(props->get_property_paths(), "component/max_hp"));
+		memdelete(editor);
+		HtmlView::unregister_component("stat-bar");
+	}
+	GDScriptLanguage::get_singleton()->finish();
 }
 
 } // namespace TestHtmlUIElementInspector

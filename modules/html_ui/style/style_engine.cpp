@@ -38,6 +38,7 @@
 #include "ua_stylesheet.gen.h"
 
 #include "core/templates/safe_refcount.h"
+#include "core/templates/sort_array.h"
 
 // The cascade (CSS Cascade 5), selector matching through a rule index, inheritance and incremental restyle.
 
@@ -735,8 +736,8 @@ bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_va
 	if (!css_expand_shorthand(p, p_value, ctx, parts)) {
 		return false;
 	}
+	ComputedStyle s2; // one for all the parts: each longhand is written whole, and a part is valid or not whatever the one before wrote
 	for (const LonghandValue &lv : parts) {
-		ComputedStyle s2;
 		ctx.style = &s2;
 		if (!is_css_wide(lv.value.ptr(), lv.value.size()) && !css_apply_longhand(lv.prop, lv.value.ptr(), lv.value.size(), ctx)) {
 			return false;
@@ -955,10 +956,10 @@ const CssStyleSheetData *shared_ua_sheet(bool p_quirks) {
 		bool loaded = false;
 		if (css_ua_snapshot_size > 0 && !ua_snapshot_disabled) {
 			if (!p_quirks) {
-				loaded = UaSnapshot::read_standard(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, ua_sheet_source(false), *sheet, ua_snapshot_index[0]);
+				loaded = UaSnapshot::read_standard(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, String(), *sheet, ua_snapshot_index[0]);
 			} else {
 				const CssStyleSheetData *standard = shared_ua_sheet(false);
-				loaded = ua_snapshot_standard && UaSnapshot::read_quirks(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, ua_sheet_source(true), *standard, *ua_snapshot_standard, *sheet, ua_snapshot_index[1]);
+				loaded = ua_snapshot_standard && UaSnapshot::read_quirks(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, String(), *standard, *ua_snapshot_standard, *sheet, ua_snapshot_index[1]);
 			}
 			ua_snapshot_loaded[p_quirks ? 1 : 0] = loaded;
 			if (loaded && !p_quirks) {
@@ -971,6 +972,10 @@ const CssStyleSheetData *shared_ua_sheet(bool p_quirks) {
 		if (!loaded) {
 			css_parse_stylesheet(ua_sheet_source(p_quirks), *sheet);
 		}
+		// The text is made again when a tool asks for it (CssStyleSheetData::get_source()): the sheet is shared by every view, and its text,
+		// widened to four bytes a character, was 340 KB of heap that no game reads.
+		sheet->source = String();
+		sheet->ua_source = p_quirks ? 2 : 1;
 	}
 	return sheet;
 }
@@ -981,6 +986,10 @@ bool is_shared_ua_sheet(const CssStyleSheetData *p_sheet) {
 }
 
 } // namespace
+
+String css_user_agent_source(bool p_quirks) {
+	return ua_sheet_source(p_quirks);
+}
 
 const CssStyleSheetData *StyleEngine::get_user_agent_sheet_for_test(bool p_quirks) {
 	return shared_ua_sheet(p_quirks);
@@ -2779,10 +2788,6 @@ void StyleEngine::Impl::fp_add_leaf(const SimpleSelector &p_simple, const Compou
 	if (ix.fp_leaf_index.has(key)) {
 		return;
 	}
-	if (ix.fp_leaves.size() >= FP_MAX_LEAVES) {
-		fp_ok = false;
-		return;
-	}
 	const int index = ix.fp_leaves.size();
 	ix.fp_leaf_index[key] = index;
 	if (p_simple.type == SEL_ATTRIBUTE) {
@@ -2938,9 +2943,7 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 			t.hints = *id;
 		}
 	}
-	for (int i = 0; i < FP_WORDS; i++) {
-		t.sig[i] = 0;
-	}
+	t.sig.clear();
 	auto eval_leaves = [&](const LocalVector<int> &p_list) {
 		for (int li : p_list) {
 			const FpLeaf &leaf = tix().fp_leaves[li];
@@ -2958,7 +2961,7 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 			}
 			const bool lm = ok && css_simple_selector_matches(*leaf.simple, p_dom, p_node);
 			if (lm) {
-				t.sig[li >> 6] |= uint64_t(1) << (li & 63);
+				t.sig.push_back((uint32_t)li);
 			}
 		}
 	};
@@ -2975,6 +2978,18 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 			}
 		}
 	}
+	// The lists of leaves are by tag, by attribute and for any tag: put in order, the same set is always the same list.
+	if (t.sig.size() > 1) {
+		SortArray<uint32_t> sorter;
+		sorter.sort(t.sig.ptr(), t.sig.size());
+		uint32_t kept = 1;
+		for (uint32_t i = 1; i < t.sig.size(); i++) {
+			if (t.sig[i] != t.sig[kept - 1]) {
+				t.sig[kept++] = t.sig[i];
+			}
+		}
+		t.sig.resize(kept);
+	}
 	uint64_t h = fp_mix(p_parent_fp, t.tag.hash());
 	h = fp_mix(h, t.id.hash());
 	for (const StringName &c : t.classes) {
@@ -2982,8 +2997,8 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	}
 	h = fp_mix(h, ((uint64_t)t.state << 1) | (t.is_root ? 1 : 0));
 	h = fp_mix(h, t.hints);
-	for (int i = 0; i < FP_WORDS; i++) {
-		h = fp_mix(h, t.sig[i]);
+	for (const uint32_t leaf : t.sig) {
+		h = fp_mix(h, leaf + 1);
 	}
 	uint32_t *head = fp_head.getptr(h);
 	if (head) {
@@ -2994,7 +3009,8 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 				for (uint32_t k = 0; k < t.classes.size() && same; k++) {
 					same = o.classes[k] == t.classes[k];
 				}
-				for (int k = 0; k < FP_WORDS && same; k++) {
+				same = same && o.sig.size() == t.sig.size();
+				for (uint32_t k = 0; k < t.sig.size() && same; k++) {
 					same = o.sig[k] == t.sig[k];
 				}
 				if (same) {
@@ -5028,6 +5044,90 @@ void StyleEngine::Impl::forget_shared_styles() {
 	shared_styles.clear();
 }
 
+// Whether the table's entry for p_key still names a donor of the pool.
+bool StyleEngine::Impl::shared_style_alive(const StylePool &r_pool, uint64_t p_key) const {
+	const SharedStyle *hit = shared_styles.getptr(p_key);
+	return hit && hit->epoch == r_pool.epoch() && r_pool.is_donor_for(hit->slot, p_key);
+}
+
+void StyleEngine::Impl::trim_shared_styles(StylePool &r_pool, uint32_t p_nodes) {
+	const uint32_t bound = shared_styles_bound(p_nodes);
+	if (shared_styles.size() <= bound) {
+		return;
+	}
+	struct Candidate {
+		uint64_t age_key; // the stamp, an entry no element is on first among equals
+		uint64_t key;
+	};
+	LocalVector<Candidate> candidates;
+	LocalVector<uint64_t> gone;
+	const uint64_t epoch = r_pool.epoch();
+	for (const KeyValue<uint64_t, SharedStyle> &kv : shared_styles) {
+		if (kv.value.epoch != epoch || !r_pool.is_donor_for(kv.value.slot, kv.key)) {
+			gone.push_back(kv.key); // the pool went on without it
+			continue;
+		}
+		candidates.push_back({ (kv.value.stamp << 1) | (r_pool.refs(kv.value.slot) > 0 ? 1 : 0), kv.key });
+	}
+	for (const uint64_t key : gone) {
+		shared_styles.erase(key);
+	}
+	const uint32_t keep = bound * 3 / 4;
+	if (candidates.size() <= keep) {
+		return;
+	}
+	const uint32_t evict = candidates.size() - keep;
+	struct OlderFirst {
+		bool operator()(const Candidate &a, const Candidate &b) const { return a.age_key < b.age_key; }
+	};
+	SortArray<Candidate, OlderFirst> sorter;
+	sorter.nth_element(0, candidates.size(), evict, candidates.ptr());
+	for (uint32_t i = 0; i < evict; i++) {
+		const SharedStyle *hit = shared_styles.getptr(candidates[i].key);
+		r_pool.drop_donor(hit->slot);
+		shared_styles.erase(candidates[i].key);
+	}
+	sharing_stats.evicted += evict;
+}
+
+void StyleEngine::Impl::trim_element_shares(const StylePool &r_pool, uint32_t p_nodes) {
+	const uint32_t bound = element_shares_bound(p_nodes);
+	if (element_shares.size() <= bound) {
+		return;
+	}
+	struct Candidate {
+		uint64_t stamp;
+		uint64_t key;
+	};
+	LocalVector<Candidate> candidates;
+	LocalVector<uint64_t> gone;
+	for (const KeyValue<uint64_t, ElementShare> &kv : element_shares) {
+		if (!shared_style_alive(r_pool, kv.value.share_key)) {
+			gone.push_back(kv.key); // its donor was let go of: the entry could not be used
+			continue;
+		}
+		candidates.push_back({ kv.value.stamp, kv.key });
+	}
+	for (const uint64_t key : gone) {
+		element_shares.erase(key);
+	}
+	sharing_stats.evicted += gone.size();
+	const uint32_t keep = bound * 3 / 4;
+	if (candidates.size() <= keep) {
+		return;
+	}
+	const uint32_t evict = candidates.size() - keep;
+	struct OlderFirst {
+		bool operator()(const Candidate &a, const Candidate &b) const { return a.stamp < b.stamp; }
+	};
+	SortArray<Candidate, OlderFirst> sorter;
+	sorter.nth_element(0, candidates.size(), evict, candidates.ptr());
+	for (uint32_t i = 0; i < evict; i++) {
+		element_shares.erase(candidates[i].key);
+	}
+	sharing_stats.evicted += evict;
+}
+
 StyleEngine::StyleCounts StyleEngine::count_styles(const Dom &p_dom, const StyleResult &p_result) const {
 	StyleCounts c;
 	c.result_slots = p_result.styles.live_count() - p_result.styles.orphan_count();
@@ -5060,6 +5160,22 @@ bool StyleEngine::is_style_sharing_enabled() const {
 
 StyleEngine::SharingStats StyleEngine::get_sharing_stats() const {
 	return impl->sharing_stats;
+}
+
+int32_t StyleEngine::get_fingerprint_leaf_count() const {
+	return impl->tix().fp_leaves.size();
+}
+
+bool StyleEngine::is_fingerprint_sharing_on() const {
+	return impl->fp_ok;
+}
+
+int32_t StyleEngine::get_share_table_size() const {
+	return impl->shared_styles.size();
+}
+
+int32_t StyleEngine::get_element_share_table_size() const {
+	return impl->element_shares.size();
 }
 
 void StyleEngine::reset_sharing_stats() {
@@ -5508,8 +5624,38 @@ void StyleEngine::Impl::mark_viewport_readers(Dom &p_dom, StyleResult &r_result)
 	}
 }
 
+namespace {
+// The styles an update works elements out into: made when the first element needs one and kept for the rest of the update, not made for each
+// element (a whole style is written before it is read, so nothing of the one before is seen). Freed with the update.
+struct RestyleScratch {
+	ComputedStyle *computed = nullptr;
+	ComputedStyle *starting_style = nullptr;
+	ComputedStyle &result() {
+		if (!computed) {
+			computed = memnew(ComputedStyle);
+		}
+		return *computed;
+	}
+	ComputedStyle &starting() {
+		if (!starting_style) {
+			starting_style = memnew(ComputedStyle);
+		}
+		return *starting_style;
+	}
+	~RestyleScratch() {
+		if (computed) {
+			memdelete(computed);
+		}
+		if (starting_style) {
+			memdelete(starting_style);
+		}
+	}
+};
+} // namespace
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
+	RestyleScratch restyle_scratch;
 	Impl::CascadeLease cascade_lease(I);
 	I.forget_destroyed(p_dom);
 	if (!I.first_style_pending.is_empty()) {
@@ -5574,16 +5720,24 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	if (full) {
 		I.has_viewport_readers = false; // (the styles that read the size are made again below, and say so)
 		I.pending_viewport_restyle = false;
-		I.shared_styles.clear(); // its donors go with the pool
+		drop_shared_table(); // its donors are let go of, so the pool the styles of before move to frees them as the walk is done with them
 		r_result.may_have_content_visibility = false;
 		r_result.may_have_flows = false;
 		r_result.may_have_resize = false;
 		r_result.may_have_text_fx = false;
 		r_result.may_have_blend = false;
 		r_result.may_have_backdrop = false;
+		r_result.may_have_abspos = false;
 		r_result.may_have_counters = false;
 		// The styles of before stay for the pass, so a transition can start from them (Chrome transitions across any restyle).
 		const bool keep_old = !I.suppress_transitions && r_result.styles.used_count() > 0;
+		if (keep_old) {
+			for (const StyleResult::PseudoStyle &ps : r_result.pseudo_styles) {
+				if (ps.style_index >= 0 && r_result.styles.has_slot(ps.style_index) && r_result.styles.refs(ps.style_index) > 0) {
+					r_result.styles.release(ps.style_index); // nothing compares with a pseudo-element's style of before
+				}
+			}
+		}
 		r_result.clear_styles(keep_old ? &I.prev_pool : nullptr);
 		r_result.pseudo_styles.clear();
 		r_result.pseudo_index.clear();
@@ -5792,7 +5946,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			const ComputedStyle *parent_style = parent_slot >= 0 ? &r_result.styles[parent_slot] : nullptr;
 			int parent_kw = parent_slot >= 0 ? (int)r_result.styles.entry(parent_slot).keyword : 3;
 			float old_root_fs = I.root_font_size;
-			ComputedStyle ns;
+			ComputedStyle &ns = restyle_scratch.result(); // (written whole before it is read: compute_style() or take_donor()'s copy; an element that adopts a donor never makes it)
 			int kw = 3;
 			uint64_t share_key = 0;
 			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER) && p_dom.get(child).tag != body_tag; // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
@@ -5877,8 +6031,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			};
 			// A hit of the sharing table: the donor's slot, when the entry is still true.
 			auto find_donor = [&](uint64_t p_key) -> int32_t {
-				const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(p_key);
+				StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(p_key);
 				if (hit && hit->epoch == r_result.styles.epoch() && r_result.styles.is_donor_for(hit->slot, p_key)) {
+					hit->stamp = ++I.share_tick;
 					return hit->slot;
 				}
 				return -1;
@@ -5903,10 +6058,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			bool took_share = false;
 			if (fp_active) {
 				element_key = (uint64_t(get_fp()) << 32) | uint64_t(r_result.styles.entry(parent_slot).klass);
-				const StyleEngine::Impl::ElementShare *es = I.element_shares.getptr(element_key);
+				StyleEngine::Impl::ElementShare *es = I.element_shares.getptr(element_key);
 				if (es && !es->sibling_dependent && es->root_font_size == I.root_font_size && es->parent_kw == parent_kw) {
 					const int32_t donor = find_donor(es->share_key);
 					if (donor >= 0) {
+						es->stamp = ++I.share_tick;
 						take_donor(donor);
 						took_share = true;
 						I.sharing_stats.shared++;
@@ -5962,9 +6118,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 							adopt_possible_for_new = true; // the element's own slot becomes the donor, below
 						} else {
 							// Its style is changed from here on (an animation, the body's overflow): the siblings take this one.
-							if (I.shared_styles.size() > 4096) {
-								drop_shared_table();
-							}
+							I.trim_shared_styles(r_result.styles, p_dom.size());
 							const int32_t donor = r_result.styles.add_donor(ns, share_key);
 							r_result.styles.klass(donor) = style_class;
 							r_result.styles.keyword(donor) = (uint8_t)kw;
@@ -5973,6 +6127,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 							StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
 							entry.slot = donor;
 							entry.epoch = r_result.styles.epoch();
+							entry.stamp = ++I.share_tick;
 						}
 					}
 				}
@@ -6025,7 +6180,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const ComputedStyle *prev_old = (!had_old && child < I.prev_index.size()) ? I.prev_pool.get_or_null(I.prev_index[child]) : nullptr;
 				// @starting-style: the first style of an element, and the first one after display: none, is changed from the style the
 				// @starting-style rules give, so a transition runs from it (CSS Transitions 2, section 2.2).
-				ComputedStyle starting_style;
+				ComputedStyle &starting_style = restyle_scratch.starting(); // (compute_style() writes it whole, and it is read only after)
 				bool from_starting = false;
 				if (I.has_starting_rules && !I.suppress_transitions) {
 					const uint64_t once_key = (uint64_t(cn.generation) << 32) | uint64_t(child);
@@ -6116,13 +6271,12 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					I.has_viewport_readers = true;
 				}
 				if (adopt_possible_for_new) {
-					if (I.shared_styles.size() > 4096) {
-						drop_shared_table();
-					}
+					I.trim_shared_styles(r_result.styles, p_dom.size());
 					r_result.styles.make_donor(slot, share_key);
 					StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
 					entry.slot = slot;
 					entry.epoch = r_result.styles.epoch();
+					entry.stamp = ++I.share_tick;
 				}
 			}
 			// Pseudo-elements: skipped on display: none elements (they generate no boxes; on-demand readers compute them if asked).
@@ -6213,10 +6367,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				}
 			}
 			if (fp_active && !took_share) {
-				if (I.element_shares.size() > 8192) {
-					I.element_shares.clear();
-				}
+				I.trim_element_shares(r_result.styles, p_dom.size());
 				StyleEngine::Impl::ElementShare &es = I.element_shares[element_key];
+				es.stamp = ++I.share_tick;
 				es.share_key = share_key;
 				es.root_font_size = I.root_font_size;
 				es.parent_kw = (uint8_t)parent_kw;
@@ -6234,6 +6387,19 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			changed = diff != 0;
 			any_change = any_change || changed;
+		}
+		if (!I.prev_index.is_empty()) {
+			// The style this element had before the full restyle is done with: nothing reads it after its own transition comparison. The
+			// slot goes when the last element on it has been here, so the old pool shrinks as the new one fills (the peak is about one pool
+			// and not two). Nothing outside this update() reads the old styles: the boxes are made again after a full restyle.
+			I.sharing_stats.peak_styles = MAX(I.sharing_stats.peak_styles, (uint32_t)(r_result.styles.live_count() + I.prev_pool.live_count()));
+			if (child < I.prev_index.size() && I.prev_index[child] >= 0) {
+				if (I.prev_pool.has_slot(I.prev_index[child])) {
+					I.prev_pool.release(I.prev_index[child]);
+					I.prev_pool.end_frame();
+				}
+				I.prev_index[child] = -1;
+			}
 		}
 		{
 			const int32_t now_slot = p_dom.get(child).style_index;

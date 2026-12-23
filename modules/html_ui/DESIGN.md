@@ -48,7 +48,17 @@ random pages with sharing on and off and compares every computed value).
    sibling combinator (`+`, `~`) reads of the previous siblings: a cascade that walked one is never taken as a donor
    (`css_selector_sibling_combinator_steps()`), so such an element always matches. Not shared at all: elements with an inline
    style, any element when a declaration uses `attr()` in an element rule, when the stylesheets have container queries or `cq`
-   units (a container's size is not in a fingerprint), or when they have more than 256 leaves (layer 1 still applies).
+   units (a container's size is not in a fingerprint). A fingerprint holds the indexes of the leaves the element matches (a sorted
+   list, usually empty), so the number of leaves is not capped (it was 256, past which element sharing went off).
+
+Both tables are bounded by the page, not by a fixed number, and let go of their oldest entries when full (task 689): `shared_styles` at
+the node count plus 64, `element_shares` at twice that plus 128. An entry carries `stamp`, a tick set when it is made and at each hit; a
+full table drops the entries whose donor is gone, then the oldest (an entry no element is on first among equal ages) down to three
+quarters of its bound, and the donors it lets go of are freed at the frame's end as before. The tables used to empty whole at 4,096 and
+8,192 entries, live ones with the dead (every live element then ran the cascade again in a burst), and the stale donors kept in between
+could push the pool past the compaction rule (a full restyle at twice the node count). A full restyle moves the pool of before aside for
+the transition comparisons; `StylePool::release()` on each element's old slot as the walk leaves it (`prev_index`) frees the old styles
+as the new ones fill, so the peak is about one pool, not two (`SharingStats::peak_styles`).
 
 `StyleEngine::set_style_sharing_enabled()` and `get_sharing_stats()` exist for the tests and the benchmarks.
 `HtmlView.get_update_timings()` says where the last update spent its time (stylesheets, style, layout, display list, paint).
@@ -766,6 +776,14 @@ views. `MediaProvider` gained `is_lottie`, `get_lottie_texture(node, px)` and `m
 `fit_object` size times `raster_scale`, capped at 8 M px. Cost: +127 KB wasm (55 KB in the zip). Not done: offscreen culling (a
 playing animation redraws while its box exists), dotLottie zips, expressions, text layers.
 
+## The rare record of a computed style (task 682)
+
+`ComputedStyle::rare_box` is a `Ref<RareStyleBox>` holding what almost no element sets: `clip-path`, the mask border, `-webkit-box-reflect`,
+`border-image-*`, `list-style-image` (inherited) and the marker box's `generated_gradient`. It is null while all of them are initial,
+copy-on-write through `rare_mut()`, read through `rare()` (a static default when null), written by `set_rare(&RareStyle::member, value)`
+(an initial value into a style with no record writes nothing, so `border:` and `list-style:` make none). `sizeof(ComputedStyle)` 6,168 to 3,216.
+`css_diff_styles()` skips the record when two styles hold the same one.
+
 ## Motion path and binding leftovers (tasks 250, 251)
 
 `ComputedStyle::motion_box` is a `Ref<MotionStyleBox>`: null when all five offset-* longhands are initial, copy-on-write through
@@ -1222,6 +1240,10 @@ Painted canvas items name an MSDF twin's glyph pages by RID and are not redrawn 
 ## A bind:if on a bind:for row's root keeps its row (task 507)
 
 A hidden `bind:if` element is out of the tree (its parent is `INVALID_NODE`) and a comment placeholder stands in its place (`IfState::anchor`). `_apply_for()` keeps an old row only if every node it recorded is still under the list's parent, so a row whose root `bind:if` was false looked dead: it was destroyed and made again at every flush (Tuckr's cookbook: 16 rows a money change, 47 a page turn). `ViewBindings::_placed()` now names the placeholder for such a node, and the alive check, the end-of-list reference, the moves and the insert reference use it, so the placeholder moves with its row and the row is kept. Tests: `[HtmlUI][Binding]` "a bind:if on the root of a bind:for row keeps its row while hidden".
+
+## Virtual lists: bind:virtual (task 631)
+
+`bind:virtual="48px"` (with `bind:overscan="4"`) beside `bind:for` makes `ViewBindings::_apply_for_virtual()` build only the window of rows the scrollport of the template's parent shows, plus the overscan. `ForState` holds the row height, the window (`first`, `rows`), the item count and two spacer `div`s (`data-virtual-spacer`, `aria-hidden`, their heights set with `set_inline_property`) that stand for the rows before and after it, so the container's scroll size is the whole list's. Items are read by index (`Variant::get_indexed`) from an Array or packed array, or counted (an int): nothing is read for the rest. Keys are worked out for the window only. A row whose key leaves the window is a spare: it is rebound to an item that has no row (scope `item` and `index` changed, the bindings in `item_users` and `index_users` marked, `rows_recycled` counted) and moved with the same longest-increasing-run placement as a plain list; a row that holds the focus is destroyed instead. What follows the scroll: `HtmlView::_mark_scrolled_box()` calls `ViewBindings::virtual_scrolled()` for a container in `Rare::virtual_lists` (made on first use, container node to binding id), which marks the list when the window for the new offset differs from the one asked for; `after_layout()` does the same after every layout (a first build, a resize, a clamped offset) and returns true, so the update runs once more before the frame is drawn. The scroll offset is read from `scroll_positions` and the scrollport height from the last layout (the view's height before there is one, and never more than the view's, or four times it after a layout, with a warning for a container that tall: a `height: auto` container). The window is `floor(scroll / h) - overscan` to `floor(scroll / h) + ceil(port / h) + 1 + overscan`: the same count at every offset, so a one-row scroll recycles one row and creates or destroys none. `_mark_path()` finds the row for item `i` at `rows[i - first]` and wakes nothing for an item with no row. Screen readers: `get_virtual_position()` and `get_virtual_count()` give the accessibility builder the real `list_index` and `list_count`. Script API: `HtmlElement.scroll_to_index()`, `get_virtual_range()`, `get_virtual_row()` (on the container). Not done: rows of different heights (`HtmlUI` pending note 631 says how), a grid of rows, `bind:move` and `bind:leave` on a virtual list.
 
 ## A dirty node outside the document does not make the layout a full one (task 525)
 
@@ -2927,6 +2949,22 @@ to what changed rather than walking the whole page.
   records the whole list. `PaintCache::test_exact_env_only` gives the old rule for tests, `PaintCache::env_reused` counts the chunks kept
   for another environment. Not done: a scroller still builds its own chunk for each step (an unculled walk of its rows and two passes over
   them, DL-6), and an element that moved but has chunks below it is built again (its own ops only, DL-7).
+- **The scans of an element's subtree are kept with its chunk, and a collect does not walk the clips that cannot give it a box (task 712, DL-11 and
+  DL-17).** `scan_opacity()` (does a fade need a group), `ink_rect()` (how far a filter, mask or viewport reaches) and `subtree_has_backdrop()` (a rounded
+  clip) walked the boxes below an element again whenever its chunk was built, every frame of its own opacity animation among them. Each now splits the
+  question into the box's own part (worked out each time: its own fill, border, shadows, clip) and the part of the boxes below it, which is kept in
+  `DisplayChunk::scan` (`SubtreeScan`: the rectangles of the opacity scan, the union of the ink, the backdrop answer). `scan_kept()` hands it out
+  only for the box of the chunk being built, never for a box with a perspective, and drops it when the box's `visibility` changed (the text below
+  inherits it). What cannot be kept is not: a filter below it (the shadow plan reads the layers around the box), a transform, a perspective or a
+  plane of a 3D context below it (for the ink). It is dropped where the incremental pass learns of a change: `drop_scans_above()` for every box of
+  the layout damage and for the boxes above a node with a paint change (its own box keeps it, unless a pseudo-element of it is below, `own_dirty_ok`),
+  and for the whole subtree of a box laid out again; a full build makes the chunks new. `PaintCache::test_no_scan_cache` is the old way,
+  `test_check_scans` works every kept answer out again and counts the differences (`scan_mismatches`, which must stay 0), `test_no_scan_drop` keeps
+  stale answers to show that the check sees them, and `subtree_scans`, `scan_hits` and `scan_box_visits` count the walks, the answers kept and the
+  boxes looked at. DL-17: `_collect_rec()` goes into a clip only where a fixed or absolutely positioned box could be taken by an owner above it
+  (`clip_region_escapes()`, one walk of each clip's region a build, none on a page whose styles have no absolute or fixed box,
+  `StyleResult::may_have_abspos`); inside a clip every other positioned box and stacking context is claimed by the clip (`clip_claims()`), so a
+  box nested in d clips is no longer visited d + 1 times (`PaintCache::test_old_collect`, `collect_visits`).
 - **A paint change to a row of a plain block list and a scroll step are set in place (task 713, DL-5 and DL-6).** A chunk that records at least
   `patch_min_ops` (24) ops keeps `ChunkPatchData` (`display_list.h`): the op range each box it walks itself wrote per phase (`BoxOpsRange`:
   own, text, decoration, first line, and whether an outline followed), the builder state before its scroll layer (`ChunkInner`), the index of
@@ -3813,7 +3851,7 @@ the frame evaluation in `cdp_evaluate.cpp`, the conditions in the game (`cdp_set
 `HtmlView.touch_text_selection` (default: project setting `html_ui/gestures/touch_text_selection`, off) lets a long press select the
 word under the finger. Until it, nothing in the view selected page text at all (only form fields select, in `FormControls`), so
 there was no mouse selection to reuse: `HtmlUI::TouchSelection` (`view/html_view_touch_selection.{h,cpp}`) is the page-text model,
-and a mouse selection can use it later. It is a friend of `HtmlView`, owned as `touch_selection`, and called from five places:
+and the mouse selection (task 638, below) uses it. It is a friend of `HtmlView`, owned as `touch_selection`, and called from five places:
 `Pointers::_long_press()` (begin), `HtmlView::_touch_event()` (a touch on a handle or the bar), `HtmlView::gui_input()` (the mouse
 events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_update_once()` (`get_highlights()` for the painter).
 
@@ -3836,6 +3874,13 @@ events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_updat
   is cancelled (`Pointers::cancel_pointer()`: `pointercancel`, no `pointerup`). Chrome fires `contextmenu` and `selectionchange` on
   Android; a game has no use for either, and `-godot-long-press` already says it happened. No event announces the selection: ask
   `get_selected_text()`.
+- **Fields have a menu of their own (task 633).** Text selected by touch leaves fields alone (above); a long press on an `<input>` or `<textarea>`
+  fires `contextmenu` as before, and its default action (`FormControls::context_menu_show()`, `view/form_context_menu.cpp`) opens the field's
+  context menu as a `touch` bar of what can be done (Paste on an empty field), whether or not `touch_text_selection` is on. The same default action
+  follows a right click (`mouse`), the Menu key and Shift+F10 (`keyboard`) and pad Y (`gamepad`). The menu is a part of the field in the top layer
+  (`-godot-pe-context-menu`, rows `-godot-pe-context-item`, `-godot-pe-context-separator`, kept out of the sync of the field's own parts like
+  the validation bubble), made when it opens and gone when it closes; state in `HtmlView::Rare::context_menu`. A web paste waits for the
+  asynchronous clipboard (`_paste_poll()`).
 - **Fingers.** `touch_input()` runs before the scrollbar and the pointers: a press on a handle (a 48 px square around its circle,
   nearest wins) or on the bar is consumed, so the page sees no pointer event and nothing scrolls; the emulated mouse press that comes
   before the touch (Godot sends it first) is judged by position in `swallows_mouse()`, and its motion and release are swallowed with it.
@@ -3859,6 +3904,70 @@ events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_updat
 - Tests: `tests/test_html_ui_touch_selection.h`, each proven to fail without its code (a temporary `TS_MUTATE` switch per branch).
   The device kit's step 10 (`tests/html_ui_device_checks`) is the hand check on a phone.
 
+## Selecting page text with the mouse (task 638)
+
+`HtmlView.mouse_text_selection` (default: project setting `html_ui/gestures/mouse_text_selection`, off) makes a press and a drag on page text select
+it, with the model, hit test, copy and highlight of `TouchSelection`. **Why it is off:** a game's interface is mostly not text to read. A press and a
+drag on a label, a panel or a HUD means a button, a slider or something to pick up, and a highlight there is a bug, so a view says it is a document,
+a log or a chat. (Touch has its own option for the same reason.) With the option off every entry point returns at once and nothing is made
+(`Rare` is not, and `ctx.selection` stays null).
+
+- **Entry points.** `HtmlView::_mouse_button()` calls `mouse_press()` after the page has had `pointerdown` and `mousedown` and neither was cancelled (a
+  cancelled press selects nothing, as in a browser), only for a real mouse (an emulated one is a finger: the touch path has it); `_mouse_motion()`
+  calls `mouse_motion()` after `mousemove`; the release calls `mouse_release()`; `_key_event()` calls `copy_key()` after a focused text field has had its
+  chance (Ctrl+C or Cmd+C with text selected writes `get_text()` with `clipboard_write()`). The page's mouse events are raised as ever: `click` also
+  follows a drag, as in a browser.
+- **Press.** `_hit()` without `p_nearest` (a fragment of a text, 4 px of slack, and the element under the pointer is the text's own or inside it)
+  decides whether it is on text. A link, a `summary` or a `[draggable]` element is left to its own press (the press ends a selection). A press that is
+  not on text ends the selection unless Shift is held. A press counts clicks by `MULTI_CLICK_TIME` (0.5 s) and `MULTI_CLICK_DISTANCE` (4 px), up to
+  three: one makes `DRAG_MOUSE_PENDING` (nothing is selected until the pointer is `MOUSE_DRAG_SLOP`, 3 px, away, so a click selects nothing), two select
+  the word (`_word_at()`), three the block: every run on either side with the same block container (`_block_at()`), the text of a paragraph or list
+  item. Shift+click with a selection keeps `anchor` and moves `focus` to the click by character.
+- **Drag.** `granularity` (`BY_CHAR`, `BY_WORD`, `BY_BLOCK`) is what the press began with, and the press's own unit is kept in `word_lo` and `word_hi`: the
+  pointer's position (nearest fragment, as for a handle) is turned into the unit under it (`_range_at()`), and the selection is that unit joined to
+  the origin unit, the far end of the origin staying (`_apply_mouse_target()`). So a word drag selects whole words both ends, a block drag whole blocks.
+  Near the edge of a scroll container `_autoscroll()` and `tick()` scroll it as they do for a handle (`finger` is the pointer).
+- **user-select.** `_runs()` no longer stops at an element with `user-select: none`: it skips the texts whose own parent's computed value is `none`, so a
+  child that says `text` is selectable again (`user-select` is inherited, so `none` reaches the children that say nothing). `all` (`_all_extent()`):
+  the outermost element with `all` around the position; a click on it selects its whole text, and a drag that reaches into it takes all of it
+  (`_range_at()` widens the unit to it). `contain` is `text`. This holds for the touch path too.
+- **No handles, no bar.** `by_mouse` is true for a selection the mouse made (and for `select_all()` on a view that has the mouse option and not the touch one,
+  where there is no finger for them): `_geometry()` returns before it places them, so `_draw()` draws nothing, `touch_input()` finds nothing to take
+  and the highlight is the whole of it. A selection ends (`tick()`) when the option for the way it was made is turned off.
+- **Not done:** the I-beam over text (a page gives its body text `cursor: text`: the hit test is not cheap enough for `get_cursor_shape()`, which runs on
+  every pointer move), Ctrl+A, selection across iframes, and a selection that follows a text edited under it (the touch rule: it ends).
+- Tests: `tests/test_html_ui_mouse_selection.h`.
+
+## Scroll anchoring and following the end (task 638)
+
+`overflow-anchor` (`auto`, the default; `none`) and `-godot-scroll-follow` (`none`; `end`) are `ComputedStyle::overflow_anchor` and `scroll_follow`;
+`HtmlView::_scroll_keep_arm()`, `_scroll_keep()` and `_scroll_pick_anchor()` (`view/html_view_scroll_keep.{h,cpp}`) are all of it. Both move a
+container's scroll offset (`scroll_positions`, or `document_scroll` for the page) inside `_apply_scroll_offsets()`, before the clamp, and both are
+vertical only.
+
+- **Following.** A container with `scroll_follow` (or the page: the root's or the body's) keeps a `ScrollFollowState` in `Rare::scroll_follow` (made by the first
+  pass that sees the property; dropped when it goes). `pinned` starts true; each pass compares the stored offset with `last_set` (what the previous pass
+  left): a different one was set by the user, the bar, a script or a gesture, and `pinned` becomes `offset >= last_max - 1`, so scrolling to the end
+  pins again. A pinned container is set to `_max_scroll().y`. `scroll_follow` changes are a `LAYOUT` style difference, so setting it runs a pass.
+- **Anchoring.** Before the first `_layout_main()` of an update (`_update_once()`), `_scroll_keep_arm()` notes for each scrolled container (offset past
+  0.5 px, `overflow-anchor: auto`, not pinned) the box it keeps still in `HtmlView::scroll_anchors` (`ScrollAnchor`: node, generation, and the box's top in
+  the container's content). An anchor is kept while it still intersects the view, so on a log of 5,000 lines the arming is one box; when there is
+  none, `_scroll_pick_anchor()` takes the first box in view among the children (skipping text, inline boxes, boxes with `overflow-anchor: none`,
+  out of flow and positioned ones) and descends into one that is only partly in view (not into scroll containers, transformed boxes, lines of text, or
+  skipped content), as Chrome does. After the layout the offset moves by how far the top of the anchor moved. A container at its start is not anchored.
+- **The `scroll` event** is raised for a container the layout moved, once the update is over (`_fire_layout_scrolls()`, after `updating = false`): the
+  handlers may change the page. A pass that left the offset where it was raises none.
+- **Not done:** the horizontal axis, anchoring that is suppressed by changes to `top`/`left`/`transform` (Chrome's suppression triggers), and following `start`.
+
+## insert_adjacent_html (task 638)
+
+`HtmlElement.insert_adjacent_html(position, html)` (`beforebegin`, `afterbegin`, `beforeend`, `afterend`, in any case) parses `html` with
+`html_parse_fragment()` using the element the fragment goes into as the context (so a `<tr>` works in a `<tbody>`), puts the nodes at the place with
+`Dom::append_child()` or `Dom::insert_before()` (public siblings: internal parts of the page are not counted) and calls `note_node_changed()`, component
+expansion and the binding scan **on the new nodes only**. `set_inner_html()` scans the whole parent after it (it rebuilds the parent), and that is the
+point: a log line costs what the fragment costs. `tests/test_html_ui_scroll_keep.h` holds the counts (`[Scale][Guard][ScrollKeep]`: a log of 250 and of
+5,000 lines, appended to one line, followed, anchored and at the top).
+
 ## GPU side of painting (tasks 715, 716, 717)
 
 Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log), speed-ups after; `tests/test_html_ui_gpu_paint.h` holds the counts and `tests/gpu_paint/run.sh` the pictures (each speed-up off and on, and the build before).
@@ -3868,3 +3977,10 @@ Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log)
 **Pixels (716).** An outer box-shadow is the frame around `_shadow_hole()` (the box less the curves of its corners and four pixels: where its own coverage is 1 and the shadow's alpha exactly 0), up to four quads of the one row (`Stats::shadow_quad_area`: 161,397 px2 for the test page against 55,688); the hash of a shadow's commands includes the radii for that reason. A shadow's eight slots are read once per vertex into flat varyings (`v_b0` to `v_b4` as the box has them, `v_s5` to `v_s7`), so a shadow's pixel fetches nothing (33 texels before); `stop_pos()` reads one float, not four to take one; a border's style one float and a gradient's `under` and `per` what they use. `GODOT_HTML_UI_SHADOW_RING=0` turns the frame off. Not done: an RGBA32F data texture (one fetch for a slot), which needs `texture_2d_update_rows()` widened and a check that the web driver binds a float texture to a `sampler2D` with `texelFetch`; the lighter blur kernel (PNT-9) changes the blur's profile.
 
 **Copies of the render target (717).** A backdrop-filter or blend layer asks the engine for a copy of the target behind it (`canvas_item_set_copy_to_backbuffer`); `_set_copy_rect()` gives the element's rectangle grown by the blur's reach (6 + 6 sigma, at most 406 px, plus the drop-shadow offsets) instead of an empty rectangle (the whole target). The engine used `copy_back_buffer->rect` as pixels, though the cull makes `screen_rect` (the rectangle through the item's transform and the canvas', cut to the clip): `renderer_canvas_render_rd.cpp` now rounds that outwards. A later item that reads the screen texture takes the copy only when it lies inside the rectangle copied (`screen_texture_region`), else it asks for the whole target as before. `GODOT_HTML_UI_COPY_RECT=0` asks for the whole target again; `get_backdrop_copies()` counts the copies of each kind; the engine's verbose log has a `Back buffer copies: N, P pixels` line for each frame that copied. An empty `PUSH_CLIP`/`POP_CLIP` pair inside a chunk (an `<img>` leaves one after its picture) no longer makes the chunk unbucketable, which is what let the chunks of a list share a run at all. A bucket is at most eight chunks and 32 ops, so the grouping reaches that far. Not done: PNT-4 (a rounded clip in the fragment shader), PNT-7 (a quiet blend or isolation layer rendered once) and PNT-16 (a colour-only filter folded into the colours).
+
+## Tabs, splitters and menus (task 634)
+
+`view/html_view_widgets.{h,cpp}` (`HtmlUI::Widgets`, a friend of `HtmlView`) gives three compound widgets as behaviour of ARIA roles, so plain HTML works with no script. It is a set of hooks, called from the view's input handlers at the points a form control's are; each one reads the role of the node it was given and does nothing for a page without these roles. What it keeps is in `HtmlView::Rare` (`rare->widgets`: a splitter drag or grab, the menu type-ahead buffer, a collapsed splitter's old size); everything else is in the DOM (`aria-selected`, `tabindex`, `hidden`, `aria-checked`, `aria-valuenow`, the open popovers).
+- **Tabs.** `role=tablist` with `role=tab` and `role=tabpanel` (joined by `aria-controls`, `aria-labelledby` or position). `key_down` / `pad_step` (arrows, Home, End), `pad_shoulder` (the shoulder buttons, which `_nav_step` offers before the page scroll), Ctrl+PageUp and PageDown (`key_down`), and `click` (the default action of a click on a tab). `change` is fired on the tab list before anything is applied; a prevented one stops the change. `sync_document` puts a list with no `aria-selected` tab on its first at load (run after the components are expanded, before the first style pass, so the first frame is right).
+- **Splitter.** A focusable `role=separator` between flex children, not a `<ui-split>` element: the ARIA "window splitter" already names every part of it (the role, `aria-controls`, `aria-valuenow/min/max`, `aria-orientation`), a custom element would have to be registered, would hide the flex container from the page's own CSS and could not be written as plain HTML a screen reader understands, and the pane sizes stay ordinary CSS (the engine only writes an inline `flex: 0 1 <percent>` on the primary pane, so `min-width`, `max-width`, `box-sizing` and the other pane's `flex: 1` are the page's). The mouse path (`mouse_press` / `mouse_motion` / `mouse_release`) also serves a touch while Godot makes mouse events of touches; `touch_input` takes the finger itself when it does not. The pad grabs the splitter with accept (`pad_accept`), cancel or a focus change lets it go.
+- **Menus.** `role=menubar`, `role=menu`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, on the popover path: an item with `popovertarget` opens the `role=menu` popover it names (`popover_shown` focuses its first item, `popover_opening` marks a submenu `data-godot-submenu` before it is placed, and `style/ua_stylesheet.css` places a menu below its invoker and a submenu beside it with the implicit anchor), `close_menus` closes the chain on a choice, `tab_pressed` on Tab, and `hover` follows the pointer while any popover is open. Escape and pad B are the popovers' own cancel (one level, the focus back to the item that opened it).

@@ -166,8 +166,8 @@ TEST_CASE("[HtmlUI][ShaderCss] bad shader() values are dropped, and only an imag
 	CHECK(p.style("b").background_layers.is_empty());
 	CHECK(p.style("c").background_layers.is_empty());
 	// A picture-only place takes one as well: its pixels are drawn by the shader into a picture (paint/shader_picture.h, task 363).
-	CHECK(p.style("d").border_image_source.image_kind == BackgroundLayer::IMAGE_SHADER);
-	CHECK(p.style("d").list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER);
+	CHECK(p.style("d").rare().border_image_source.image_kind == BackgroundLayer::IMAGE_SHADER);
+	CHECK(p.style("d").rare().list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER);
 	REQUIRE(p.style("d").mask_image.size() == 2);
 	CHECK(p.style("d").mask_image[0].image_kind == BackgroundLayer::IMAGE_SHADER);
 	CHECK(p.style("d").mask_image[1].image_kind == BackgroundLayer::IMAGE_NONE);

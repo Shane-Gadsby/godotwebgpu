@@ -83,6 +83,7 @@ public:
 		uint64_t rows_created = 0;
 		uint64_t rows_removed = 0;
 		uint64_t rows_moved = 0;
+		uint64_t rows_recycled = 0; // Rows of a bind:virtual list rebound to another item instead of being destroyed and made again (task 631).
 		uint64_t write_backs = 0; // Form values written into the model.
 		uint64_t errors = 0; // Evaluations that failed (each warns once per binding).
 		uint64_t flushes = 0; // flush() calls that did any work.
@@ -283,6 +284,17 @@ private:
 	NodeId _clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p_like);
 	void _refresh_selects(HtmlView &p_view, NodeId p_from);
 	void _suspend_subtree(HtmlView &p_view, NodeId p_root, int p_delta, uint32_t p_except);
+	void _expand_inserted(HtmlView &p_view, const LocalVector<NodeId> &p_inserted);
+
+	// ---- Virtual lists (bind:virtual, task 631) ----
+	void _apply_for_virtual(HtmlView &p_view, Binding &p_binding, const Variant &p_source);
+	// The scroll offset and the height of the scrollport of the list's container, from the last layout (the view's size and offset 0 before there is one).
+	void _virtual_viewport(HtmlView &p_view, const ForState &p_state, NodeId p_container, float &r_scroll, float &r_height, bool *r_laid_out = nullptr, float *r_raw_height = nullptr) const;
+	// The rows [r_first, r_last) a scrollport at p_scroll and p_height needs of a list of p_count (the rows in view and the overscan).
+	static void _virtual_window(const ForState &p_state, int p_count, float p_scroll, float p_height, int &r_first, int &r_last);
+	void _virtual_set_spacer(HtmlView &p_view, NodeId p_spacer, float &r_last, float p_height);
+	bool _virtual_after_layout(HtmlView &p_view);
+	Binding *_virtual_binding(const HtmlView &p_view, NodeId p_container) const;
 
 	// ---- Dirty tracking ----
 	void _mark(Binding &p_binding);
@@ -324,6 +336,15 @@ public:
 	int get_binding_count() const { return live_count; }
 
 	void clear(HtmlView &p_view);
+	// A scroll container's offset or scrollbar changed (HtmlView::_mark_scrolled_box): a bind:virtual list in it follows the scroll.
+	void virtual_scrolled(HtmlView &p_view, NodeId p_container);
+	// What a screen reader is told about a row of a bind:virtual list (the real position and size of the list, not the built rows') and about its container.
+	bool get_virtual_position(NodeId p_row_node, int &r_position, int &r_count) const;
+	bool get_virtual_count(const HtmlView &p_view, NodeId p_container, int &r_count) const;
+	// Scripts: scroll a bind:virtual list so that item p_index is in view (p_align: "start", "center", "end" or "nearest"), the rows built, and the node of a built row.
+	bool virtual_scroll_to(HtmlView &p_view, NodeId p_container, int p_index, const String &p_align);
+	bool get_virtual_range(const HtmlView &p_view, NodeId p_container, int &r_first, int &r_last) const;
+	NodeId get_virtual_row(const HtmlView &p_view, NodeId p_container, int p_index) const;
 	// Registers the bind:* attributes of p_root and its descendants (skipping the content of <template>), once per attribute.
 	void scan(HtmlView &p_view, NodeId p_root);
 	void subtree_removed(HtmlView &p_view, NodeId p_root);

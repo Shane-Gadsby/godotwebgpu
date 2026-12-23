@@ -59,10 +59,12 @@
 #include "html_view_find.h" // find in page
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
+#include "html_view_scroll_keep.h" // scroll anchoring and following the end of a container
 #include "html_view_text_fx.h" // the typewriter and text effects
 #include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_touch_selection.h" // selecting page text by touch
 #include "html_view_transition.h" // view transitions
+#include "html_view_widgets.h" // tabs, splitters and menus
 #include "video_controls.h" // the control bar of <video controls>
 
 #include "core/math/expression.h"
@@ -179,6 +181,7 @@ private:
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
 	friend class HtmlUI::TouchSelection; // view/html_view_touch_selection.cpp
+	friend class HtmlUI::Widgets; // view/html_view_widgets.cpp
 	friend class HtmlUI::TextFx; // view/html_view_text_fx.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ElementMotions; // view/html_motion.cpp
@@ -266,6 +269,7 @@ private:
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
 	bool title_tooltips = true;
 	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
+	bool mouse_text_selection = false; // dragging the mouse over page text selects it (project setting html_ui/gestures/mouse_text_selection)
 	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
@@ -343,6 +347,9 @@ private:
 	bool paint_soft = false;
 	LocalVector<HtmlUI::BoxId> scrolled_boxes; // scroll containers whose scroll offset or scrollbar visual changed since the last build
 	void _mark_scrolled_box(HtmlUI::BoxId p_box) {
+		if (unlikely(rare.is_made() && !rare->virtual_lists.is_empty() && p_box < layout_tree.boxes.size())) {
+			bindings.virtual_scrolled(*this, layout_tree.boxes[p_box].node); // a bind:virtual list builds the rows the new offset shows
+		}
 		if (p_box != HtmlUI::INVALID_BOX && !scrolled_boxes.has(p_box)) {
 			scrolled_boxes.push_back(p_box);
 		}
@@ -499,6 +506,10 @@ private:
 	uint64_t image_changed_seen = HtmlUI::ImageDecode::invalidation_serial(); // the pictures dropped from the cache since (reload_image(), a file that changed)
 	void _images_poll(bool p_wait);
 	void _images_arrived(const Vector<String> &p_keys, bool p_all = false);
+
+public:
+	static uint64_t get_image_key_builds_for_test(); // cache keys built while marking what an arrived picture is used by
+private:
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
@@ -510,7 +521,19 @@ private:
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
 
 	// ---- Accessibility ----
-	HtmlUI::Accessibility a11y{ this };
+	// Made when a screen reader asks (_a11y_frame) or a script reads the tree: a view nobody reads aloud carries a pointer, not the tree, its
+	// lookup tables and the record of what was sent. Until it is made nothing needs telling: the first build is from scratch anyway.
+	HtmlUI::LazyBox<HtmlUI::Accessibility> a11y_box;
+	HtmlUI::Accessibility &a11y_made() {
+		HtmlUI::Accessibility &a = a11y_box.make();
+		a.set_view(this);
+		return a;
+	}
+	void a11y_mark_dirty() {
+		if (a11y_box.is_made()) {
+			a11y_box->mark_dirty();
+		}
+	}
 	ColorScheme color_scheme = COLOR_SCHEME_AUTO;
 	MotionPreference reduced_motion = MOTION_AUTO;
 	ContrastPreference contrast = CONTRAST_AUTO;
@@ -719,6 +742,9 @@ private:
 	HtmlUI::NodeId _entry_redirect(HtmlUI::NodeId p_from, HtmlUI::NodeId p_to) const;
 	void _remember_group_focus(HtmlUI::NodeId p_node);
 	bool _route_input_actions(const Ref<InputEvent> &p_event);
+	bool _action_can_be_shortcut(const StringName &p_action, const Ref<InputEvent> &p_event) const; // data-shortcut
+	bool _access_key(const Ref<InputEventKey> &p_event); // accesskey: Alt+key (Ctrl+Alt on macOS)
+	void _focus_on_entry(); // focus arrived from a Control: the autofocus element, else the first one
 	bool _is_typewriter_accept(const StringName &p_action) const;
 	bool _cursor_joy_click(const Ref<InputEvent> &p_event);
 	bool _on_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
@@ -799,11 +825,15 @@ private:
 		HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
 		HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
 		HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
+		HtmlUI::ContextMenuState context_menu; // the right-click menu of a text field, and a paste it waits for: view/form_context_menu.cpp
+		HtmlUI::Widgets widgets; // a splitter being dragged or grabbed, menu type-ahead: view/html_view_widgets.cpp
 		TouchScroll touch; // the finger that scrolls a container (and the inertia after it)
 		HashMap<uint32_t, HtmlAnimation *> animation_handles;
 		HashMap<StringName, String> env_overrides;
 		HashMap<HtmlUI::NodeId, String> dialog_return_values;
 		HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
+		HashMap<HtmlUI::NodeId, HtmlUI::ScrollFollowState> scroll_follow; // -godot-scroll-follow: end (view/html_view_scroll_keep.cpp)
+		HashMap<HtmlUI::NodeId, uint32_t> virtual_lists; // the scroll container of a bind:virtual list -> its bind:for binding (view/html_binding.cpp, task 631)
 		HashMap<String, SheetOverride> sheet_overrides;
 		HashSet<String> warned_css; // the lint findings already reported to the debugger
 		HashSet<String> reported_handlers; // the on:* handlers the load check found no method for, by attribute, method and place (task 637): told once
@@ -890,6 +920,18 @@ private:
 	void _measure_min_size_only();
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
+	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
+	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
+	bool _scroll_keep(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, bool p_follow, bool p_anchor, Vector2 &r_pos); // after it: the offset it asks for (true: changed)
+	HtmlUI::NodeId _scroll_pick_anchor(HtmlUI::BoxId p_box, float p_top, float p_height, float &r_y) const;
+	void _scroll_keep_arm_one(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, const Vector2 &p_pos);
+	HashMap<HtmlUI::NodeId, HtmlUI::ScrollAnchor> scroll_anchors;
+	struct ScrollMoved {
+		NodeRef node;
+		bool document = false;
+	};
+	LocalVector<ScrollMoved> scroll_moved_by_layout; // containers a layout moved (the anchor or the end): `scroll` is raised once the update is over
+	void _fire_layout_scrolls();
 	// content-visibility: auto (view/html_view_content_visibility.cpp)
 	bool _cv_on_screen(HtmlUI::BoxId p_box, const Vector2 &p_margin) const;
 	bool _sync_content_visibility(bool p_only_add);
@@ -1071,6 +1113,7 @@ public:
 	void reload_image(const String &p_url);
 	void set_font_load_delay(float p_seconds);
 	float get_font_load_delay() const { return font_display.get_load_delay(); }
+	uint32_t get_font_faces_held_for_test() const { return font_display.get_held_count(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).
 	void set_picture_in_picture_enabled(bool p_enabled) { picture_in_picture_enabled = p_enabled; }
 	bool is_picture_in_picture_enabled() const { return picture_in_picture_enabled; }
@@ -1128,6 +1171,8 @@ public:
 	float get_tooltip_delay() const { return tooltip_delay; }
 	void set_touch_text_selection(bool p_enabled);
 	bool get_touch_text_selection() const { return touch_text_selection; }
+	void set_mouse_text_selection(bool p_enabled);
+	bool get_mouse_text_selection() const { return mouse_text_selection; }
 	String get_selected_text();
 	void clear_selection();
 	void select_all_text();
@@ -1483,7 +1528,8 @@ public:
 	Dictionary get_accessibility_tree();
 	String get_accessibility_tree_text();
 	void announce(const String &p_text, bool p_assertive = false);
-	HtmlUI::Accessibility &get_accessibility() { return a11y; }
+	HtmlUI::Accessibility &get_accessibility() { return a11y_made(); }
+	bool has_accessibility_state() const { return a11y_box.is_made(); } // tests: a view no screen reader reads never makes it
 	// What a screen reader asked an element to do (the callable behind each accessibility action).
 	void _accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action);
 
@@ -1499,7 +1545,7 @@ public:
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
-	uint32_t get_a11y_dirty_marks_for_test() const { return a11y.get_dirty_marks_for_test(); } // how often something asked for an accessibility rebuild
+	uint32_t get_a11y_dirty_marks_for_test() const { return a11y_box.is_made() ? a11y_box->get_dirty_marks_for_test() : 0; } // how often something asked for an accessibility rebuild
 	const HtmlUI::ViewTransitions &view_transitions_for_test() const { return view_transitions; }
 	HtmlUI::ViewTransitions &view_transitions_for_test() { return view_transitions; }
 	uint64_t get_display_list_serial_for_test() const { return display_list_serial; } // tests: how many display lists were built (a frame that builds none leaves it)
