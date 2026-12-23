@@ -256,7 +256,9 @@ LangFormatResult lang_format(const LangDocument &p_doc, const LangFormatOptions 
 	} else if (options.final_newline == 1) {
 		final_newline = true;
 	}
-	if (final_newline && !out.is_empty()) {
+	// (A text that ends inside a comment with no end is written as it is, line break and all: the file already ends in one then, and adding
+	// another made every Reformat Code add a blank line at the end; found by the text tools fuzz target, task 619.)
+	if (final_newline && !out.is_empty() && !out.ends_with("\n")) {
 		out += options.eol;
 	}
 
