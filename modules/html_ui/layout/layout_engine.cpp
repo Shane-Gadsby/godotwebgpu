@@ -837,19 +837,48 @@ bool same_available_space(const AvailableSpace &p_a, const AvailableSpace &p_b) 
 
 namespace {
 
-bool keys_match(const LayoutCacheKey &p_key, const Box &p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, uint32_t p_plan) {
-	return p_key.plan == p_plan && p_key.style == p_box.style && p_key.cb_width == p_cb_width && p_key.cb_height == p_cb_height && p_key.forced_width == p_box.forced_width && p_key.forced_height == p_box.forced_height && same_available_space(p_key.space, p_space);
+// Whether what a box lays out from its inputs reads the height of its containing block (and the available height, which the block flow
+// sets to the same number): a percentage in its own height, min-height or max-height does, as do the insets of a positioned box, a
+// table and multicol and aspect-ratio. Below it the boxes see its own height (a definite one it was given, or none), never the one above
+// it, except in quirks mode (a percentage under an auto-height block resolves against the nearest ancestor that has a height) and with
+// vertical flows (layout_frame.cpp). A box that does not read it is asked the same thing whether its parent has a height yet or not
+// (task 672: a stretched item laid out first with an auto height and then with the height it is stretched to).
+bool reads_cb_height(LayoutEngine &p_eng, const Box &p_box) {
+	if (!p_box.style || p_eng.get_tree().has_flows || p_eng.get_dom().is_quirks_mode() || p_box.mc_cut != 0 || p_box.orthogonal) {
+		return true;
+	}
+	return style_reads_block_size(*p_box.style) || p_box.style->contains_layout();
+}
+
+bool keys_match(LayoutEngine &p_eng, const LayoutCacheKey &p_key, const Box &p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, uint32_t p_plan) {
+	if (p_key.plan != p_plan || p_key.style != p_box.style || p_key.cb_width != p_cb_width || p_key.forced_width != p_box.forced_width || p_key.forced_height != p_box.forced_height) {
+		return false;
+	}
+	if (p_key.cb_height == p_cb_height && same_available_space(p_key.space, p_space)) {
+		return true;
+	}
+	if (reads_cb_height(p_eng, p_box)) {
+		return false;
+	}
+	// The same but for the height of the containing block, which this box does not read.
+	AvailableSpace a = p_key.space;
+	AvailableSpace b = p_space;
+	a.height = b.height = 0.0f;
+	return same_available_space(a, b);
 }
 
 } // namespace
 
 FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
-	if (!eng.cache_enabled) {
+	if (!eng.cache_enabled && !eng.pass_memo) {
 		return CACHE_MISS;
 	}
 	const Box &bx = b(p_box);
 	if (!bx.cache_cur.valid || bx.leak_pass == eng.cache_pass || bx.cache_cur.float_dependent) {
 		return CACHE_MISS;
+	}
+	if (!eng.cache_enabled && bx.laid_pass != eng.cache_pass) {
+		return CACHE_MISS; // (the memo of a layout from scratch: only what this pass laid out)
 	}
 	const uint32_t plan = mc_plan_key(p_box);
 	// (An out-of-flow box answers too, task 398: the flow overwrites its rectangle with the static position before it is placed, but
@@ -866,10 +895,10 @@ FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_
 			return CACHE_MISS;
 		}
 	}
-	if (keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
+	if (keys_match(eng, bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
 		return CACHE_HIT;
 	}
-	if (bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
+	if (eng.cache_enabled && bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(eng, bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
 		return CACHE_SUMMARY;
 	}
 	return CACHE_MISS;
@@ -902,7 +931,7 @@ void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb
 		e.margins[3] = p_margins->bottom.neg;
 		e.through = p_margins->through;
 	}
-	if (bx.cache_cur.valid && !keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, e.key.plan)) {
+	if (bx.cache_cur.valid && !keys_match(eng, bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, e.key.plan)) {
 		bx.cache_prev = bx.cache_cur; // what the call before this one gave: a parent that asks twice asks the same twice next time
 	}
 	bx.cache_cur = e;
@@ -1307,6 +1336,10 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scroll
 
 } // namespace
 
+namespace {
+void mark_leaking_boxes(FlowCtx &p_ctx, const LayoutTree &p_tree, uint32_t p_pass);
+} // namespace
+
 void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	tree.viewport_width = p_viewport.x;
 	tree.viewport_height = p_viewport.y;
@@ -1317,6 +1350,11 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	}
 	eng.phys_viewport = p_viewport;
 	assign_frames(); // vertical writing modes: every box gets its frame and the style it is seen with (layout_frame.cpp)
+	// (Not with vertical flows or boxes that wait for their anchors: their geometry is turned or placed after the layout.)
+	eng.pass_memo = eng.pass_memo && !tree.has_flows && tree.anchored.is_empty();
+	if (eng.pass_memo) {
+		mark_leaking_boxes(*this, tree, eng.cache_pass); // the subtree of a positioned box's containing block above it cannot be answered
+	}
 	layout_root(p_viewport);
 }
 
@@ -3322,6 +3360,7 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	const bool incremental = r_tree.incremental_enabled;
 	const bool soft_regions = r_tree.soft_regions_enabled;
 	const bool region_cache = r_tree.region_cache_enabled;
+	const bool memo = r_tree.pass_memo_enabled;
 	const uint32_t inc_count = r_tree.incremental_layouts, full_count = r_tree.full_layouts + 1;
 	r_tree.clear();
 	r_tree.incremental_layouts = inc_count;
@@ -3329,10 +3368,13 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	r_tree.incremental_enabled = incremental;
 	r_tree.soft_regions_enabled = soft_regions;
 	r_tree.region_cache_enabled = region_cache;
+	r_tree.pass_memo_enabled = memo;
 	attach(r_tree, p_dom, p_styles);
 	height_memo.clear();
 	FlowCtx ctx(*this);
+	pass_memo = memo; // (every entry of this pass: a box laid out twice with the same inputs is answered the second time)
 	ctx.layout_everything(p_viewport);
+	pass_memo = false;
 	r_tree.retained = incremental;
 	r_tree.retained_epoch = p_styles.styles.epoch();
 	r_tree.style_sync_epoch = p_styles.styles.epoch(); // the boxes were made from the styles as they are: the moves so far are in them
