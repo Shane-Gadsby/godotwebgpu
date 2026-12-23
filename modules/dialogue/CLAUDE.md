@@ -10,9 +10,10 @@ The dialogue system: `.talk` and `.cast` files, `DialogueResource`, `DialogueRun
 - `dialogue_resource.{h,cpp}`: `DialogueResource` (a `Tree` plus its text), the edit API, `ResourceFormatLoaderDialogue` and the saver.
 - `dialogue_runner.{h,cpp}`: `DialogueRunner` (a frame stack over the tree) and `DialogueScope`, the base instance of every `Expression`.
 - `dialogue_check.{h,cpp}`: `--dialogue-check` (the command line checker; also built in editor builds only).
+- `dialogue_import*.{h,cpp}`: `DialogueImporter` and `--dialogue-import`: `dialogue_import.cpp` (report, tokenizer, `Out` builder, API, CLI) and one file per format (`_dialogic`, `_yarn`, `_ink`, `_articy`). Design: `webgpu_notes/pending/766.md`.
 - `editor/`: the highlighter and problems gutter (`dialogue_editor`), the Dialogue main screen (`dialogue_editor_dock`: text, graph, problems, play, find), the graph
   (`dialogue_graph_view`: every `op_*` is one edit, and the text and the tree are checked equal after it) and the preview (`dialogue_preview`). Editor build only.
-- `examples/`: the six corpus files and the cast files they use. The tests read them from here.
+- `examples/`: the six corpus files and the cast files they use. The tests read them from here. `examples/import/` is the importers' corpus (one folder a format), outside the six.
 - `tests/test_dialogue.h`, `tests/test_dialogue_graph.h` (`[EditorTools]`): every `[Dialogue]` test. `modules/SCsub` collects them.
 
 ## Rules

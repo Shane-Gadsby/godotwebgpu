@@ -5,10 +5,10 @@ from code, show one in an `HtmlView`, or build an editor or tool that edits dial
 
 - **Scope:** the dialogue module (`modules/dialogue/`): `.talk` and `.cast` files, `DialogueResource`, `DialogueRunner`, the script
   editor support and the kit's `talk` screen (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`). Phases 1 to 3: the format and the
-  runner, the graph editor and checker, and translations, voice-over and their exports (section 9). Barks driven by the game are
-  not built yet (section 10).
-- **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`, `DialogueVoiceBank`, `DialogueLocalisation`). Design:
-  `webgpu_notes/pending/757.md`, `758.md` and `759.md` until they are folded in.
+  runner, the graph editor and checker, and translations, voice-over and their exports (section 9), and importers for Dialogic, Yarn,
+  Ink and articy:draft files (section 10). Barks driven by the game are not built yet (section 11).
+- **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`, `DialogueVoiceBank`, `DialogueLocalisation`, `DialogueImporter`). Design:
+  `webgpu_notes/pending/757.md`, `758.md`, `759.md` and `766.md` until they are folded in.
 - **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`, the kit's `talk` test
   (`modules/html_ui/kits/game_ui/tests/run.sh --only=talk`), and this guide's checker
   (`docs/agents/tests/check_engine_guides.sh` with `GUIDES=Dialogue-Agent-Guide.md`).
@@ -181,6 +181,7 @@ The page root carries `data-mood` and `data-speaker`, so a style can follow them
 ## 5. The exact API
 
 <!-- check:api -->
+`DialogueImporter` `get_formats` `get_format_for_path` `convert` `convert_file` `format_report`
 `DialogueLocalisation` `get_lines` `fill_line_ids` `get_id_clashes` `translate_line` `has_translation` `get_translation_locales` `pseudo_localise` `make_pot` `make_csv` `make_recording_script` `save_recording_scripts` `make_snapshot` `get_missing_translations` `get_missing_voice` `PSEUDO_OFF` `PSEUDO_ACCENTS` `PSEUDO_LONG` `PSEUDO_BOTH`
 `DialogueVoiceBank` `get_stream` `get_stream_path` `has_stream` `set_stream` `get_locales` `get_locale_chain` `clear_cache` `folder` `fallback_locale` `extensions` `streams`
 `DialogueRunner` `stop_voice` `get_voice_stream` `is_voice_playing` `voice_started` `voice_missing` `voice_finished` `use_translations` `pseudo_localisation` `voice_bank` `voice_locale` `voice_auto_play` `voice_cut_on_advance` `voice_bus`
@@ -349,7 +350,107 @@ func _initialize() -> void:
   Preview's text menu in the editor) shows every line accented and about 40% longer, wrapped in `«` `»`, with BBCode and `{expressions}`
   intact. If the closing mark is missing on screen, the box clips a long translation.
 
-## 10. Not built yet
+## 10. Importing from Dialogic, Yarn Spinner, Ink and articy:draft
+
+`DialogueImporter` reads another tool's files and writes `.talk` through the edit API, so what it writes is what the writer writes. The formats:
+`dialogic` (`.dtl` timelines, Dialogic 2), `yarn` (`.yarn`), `ink` (Ink **source**, `.ink`; the compiled `.json` is not read) and `articy` (articy:draft's
+JSON export). Three ways in: the Dialogue screen's **Node > Import dialogue...** (or the button on its start page; each chosen file becomes
+`res://dialogue/<name>.talk`, nothing is overwritten, and the report opens in a window), `godot --headless --dialogue-import <format> <in> [out]`, and
+`DialogueImporter.convert()` / `convert_file()` from code.
+
+**The report is the point.** Each importer returns a list of items `{file, line, severity, code, what, todo}`: the line is the source's (0 when the source
+has none, as in articy's JSON), `what` says what it was and what became of it, `todo` what a person should do. `error` means the result is not a valid file
+(nothing is written), `warning` means the meaning may differ or the game must provide something, `info` is a note. Nothing is dropped without an item: what has
+no equivalent is kept as a comment or a `cue` where that keeps the information. The importer also writes the result, reads it back and runs the checker over it:
+an expression that does not parse or a jump to a node that is not there is an item at the source line it came from, and so is a line whose last words the
+reader would take for a tag (`#word`) or a modifier. **Read the warnings before you play the result.**
+
+```text
+godot --headless --dialogue-import yarn story.yarn res://dialogue/story.talk --all
+story.yarn:6: info: `<<declare $coins = 3>>` has no equivalent: ... What to do: Set the variable's starting value in the game ... [yarn.declare]
+story.yarn:27: warning: There is no node or pool called `Shared` in this file. (line 30 of the converted file) What to do: ... [check.target.unknown]
+0 error(s), 1 warning(s), 5 note(s).
+```
+
+`--all` adds the notes, `--json` prints JSON, `--strict` fails the run on a warning, `--no-ids` leaves lines without an ID, `--id-prefix abc` sets the prefix of new IDs,
+`--option key=value` sets an option (`variable_scope=Vars`). A folder as `<in>` converts every file of the format in it, into the folder `<out>`.
+
+**What is kept, and how.**
+
+- **Line IDs.** Yarn `#line:abc` and a Dialogic `#id:abc` are `#id:abc`; an articy object's ID is its line's ID (`#id:0x0100000000000A6E`; a choice's menu text is
+  `<id>_menu`). Lines without one get IDs as `assign_line_ids()` makes them, unless `assign_ids` is `false`. An ID the source uses twice is kept once and reported.
+- **Variables and conditions** are Godot Expressions. Dialogic `{coins} > 2` is `coins > 2`; Yarn `$coins` is `coins`, `visited("N")` is `(seen("N") > 0)`,
+  `random()` is `randf()`, `dice(6)` is `randi_range(1, 6)`; an Ink knot's name in an expression is `seen("knot")` and `RANDOM(a, b)` is `randi_range(a, b)`;
+  articy's script `Quest.coins -= 3;` is `set Quest.coins -= 3`. A name is a conversation local first, then the context or an autoload: **declare the starting values in
+  the game** (the report lists them: Yarn `<<declare>>`, Ink `VAR`, articy's `GlobalVariables`). The option `variable_scope=Vars` puts every variable in an object, `Vars.coins`.
+- **Speakers** are `speaker` lines: a Dialogic character's `.dch` file beside the timeline gives the name and colour; text with no speaker is the narrator
+  (`speaker narrator`, option `narrator`).
+
+**Per format.**
+
+- **Dialogic.** A `label` is a node (the events before the first are `start`); `jump label` is `-> label`, `jump timeline/label` is `-> timeline:label`; `if`/`elif`/`else`,
+  `- choices` with `| [if cond] [else="disable" alt_text="..."]` (shown locked with the reason), `set`, `[end_timeline]` is `-> END`. Everything else (`[signal]`, `[wait]`,
+  `[background]`, `[music]`, `join`, `leave`, `[voice]`...) is a `cue` for the game's handler, reported (`[call_node]` and `[voice]` as warnings: write `do Autoload.f()`, and
+  name recordings after line IDs). `[pause=1.5]` (seconds) becomes `[pause=1500]`. A label falls into the next in Dialogic, so a node that does not end in a jump ends with one
+  to the next (option `fall_through`). The Unleashed jam's game writes more than Dialogic does: `if {grade}==great speaker: text` (a condition and an event on one line) and labels of
+  several words, `label use shovel great, fine if {mood}==full` (an action, an item, the grades it works for, a condition for one of them), which become `node use_shovel  when
+  grade == "great" or (grade == "fine" and mood == "full")`; `set {mood} = "a|b"` becomes `["a", "b"].pick_random()`; a bare word after a comparison is a string. They apply when the file has
+  such a label (option `label_words`), and a bare word is reported once.
+- **Yarn.** Nodes by `title:` (a `.` becomes `_`), `position:` is the node's graph position, `when:` is the node's `when`, other headers are comments. `-> option` is a choice with the
+  indented lines as its body, `<<if $x>>` at the end of a line or option is `[if x]`, `<<once>>` on an option is `[once]`. `<<jump>>`, `<<detour>>` (`call`), `<<stop>>`, `<<set $x to ...>>`.
+  Any other `<<command args>>` is `cue command args`. Not converted (reported): `<<once>>` blocks, `<<enum>>`, `<<jump {$x}>>`, `[select]`/`[plural]` markup, `<<declare>>`.
+- **Ink.** Top-level text is `start` (with `VAR` and `CONST` as `set` lines at its top); a knot is a node, a stitch `knot_stitch`; a labelled gather at the top of a knot is a node
+  `knot_label`. `*` is `[once]`, `+` is sticky; `* text [only the choice] after` is a choice whose body starts with `player: text after` (option `player`); `{cond}` before a choice
+  is `[if]`; `* ->` is `[fallback]`; `**` is a choice inside the body. `-> k ->` is `call`, `-> END` and `-> DONE` are `-> END`. `{c: a | b}` as a line is an `if`; `{ c: ... - else: ... }`
+  and the `{ - c1: ... - c2: ... }` forms are `if`/`else if`/`else`. `Name: text` is spoken by `name` (option `speaker_lines`). Not converted (reported): functions, `LIST`, threads
+  `<-`, knot parameters, `INCLUDE` (convert each file), sequences `{a|b|c}` and conditions inside a line (read as the first text), labels on choices.
+- **articy:draft.** From `Packages[].Models[]`: entities are speakers, a dialogue or flow fragment is a node, a dialogue fragment is a line (its `MenuText` makes it a choice whose
+  body is its `Text`), a hub is a way out with several branches, a condition is an `if` (or the `[if]` of an option), an instruction is `set`/`do`, a jump is `-> node`. A merge (an
+  object more than one connection leads to) or an object a jump names is a node of its own, so the graph is cut at the places it cannot be written as a tree. Stage directions are
+  comments. **This follows articy's documented export; try it on a real export of your project and read the report.**
+
+**Traps.** The importers convert *syntax*; they do not know your game. `cue` names are the source's (`background`, `join`...), so the game needs handlers. `seen("node")` counts
+visits to a node, as Yarn's `visited` and Ink's read counts do, but only inside one runner. A converted file is a starting point: run `--dialogue-check` over it.
+
+```gdscript res://run/dialogue_import.gd
+extends SceneTree
+
+var failures := 0
+
+
+func check(ok: bool, what: String) -> void:
+	print(("ok   " if ok else "FAIL ") + what)
+	if not ok:
+		failures += 1
+
+
+func _initialize() -> void:
+	var yarn := "\n".join([
+		"title: Start",
+		"---",
+		"Marra: The lantern is failing. #line:mar-0001",
+		"-> I will. <<if $coins >= 3>>",
+		"    <<set $coins -= 3>>",
+		"    <<jump Done>>",
+		"<<detour Elsewhere>>",
+		"===",
+		"title: Done",
+		"---",
+		"Marra: Thank you.",
+		"===",
+	])
+	var result := DialogueImporter.convert("yarn", yarn)
+	check(result.ok, "it converted")
+	check(result.source.contains("#id:mar-0001"), "the line ID was kept")
+	check(result.source.contains("[if coins >= 3]") and result.source.contains("set coins -= 3"), "variables are names")
+	check(result.resource.has_node("Start") and result.resource.has_node("Done"), "a node for each title")
+	var unknown: Array = result.report.filter(func(i): return i.code == "check.target.unknown")
+	check(unknown.size() == 1 and unknown[0].line == 7, "the detour to a node the file lacks is reported, at the Yarn line")
+	print(DialogueImporter.format_report(result.report, false))
+	quit(1 if failures > 0 else 0)
+```
+
+## 11. Not built yet
 
 Barks and actors driven by the game; `[speed]` and multi-line BBCode ranges; other pre-built boxes (visual novel, speech bubbles, a wheel);
 the kit's talk box inside the preview; lip sync; voice for choices played by the runner; per-locale recording status stored in the editor.
