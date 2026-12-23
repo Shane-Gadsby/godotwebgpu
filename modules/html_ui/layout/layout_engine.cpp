@@ -654,6 +654,10 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 				break;
 			}
 			tree->blocks_laid_out++;
+			// A container cut over the columns of a multicol container (block_fragments, its rectangle the union of them) that is laid out
+			// again begins as a new box does: the pieces of the placement before are not the pieces of this one (a block container clears
+			// them in layout_block(); task 737).
+			bx.block_fragments.clear();
 			if (bx.laid_pass != cache_pass) {
 				// The first time in this layout the container is laid out: its out-of-flow children have the rectangle a new box has
 				// (the algorithms leave it as it is when they have no static position to give, and a later call sees the earlier one's).
