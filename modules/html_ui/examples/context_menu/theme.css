@@ -120,6 +120,7 @@ kbd {
 .menu {
 	/* Opens below and to the right of the point; when that leaves the view it flips: to the left, then upwards, then both. */
 	position-anchor: --pointer;
+	position-area: none; /* the menu opens at the pointer, not below an item (the built-in placement of a role=menu popover) */
 	inset: auto;
 	top: anchor(bottom);
 	left: anchor(right);

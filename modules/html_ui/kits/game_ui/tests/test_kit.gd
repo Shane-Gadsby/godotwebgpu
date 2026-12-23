@@ -150,6 +150,11 @@ func _reach(ui: HtmlUITester, view: HtmlView, reset: Callable = Callable()) -> D
 	queue.append(start)
 	var i := 0
 	while i < queue.size():
+		if not by_key.has(queue[i]): # a control that only the state turned on (the Equip of a selected item)
+			if reset.is_valid():
+				reset.call()
+			for e in _focusables(view):
+				by_key[_key(e)] = e
 		var element: HtmlElement = by_key.get(queue[i])
 		i += 1
 		if element == null:
@@ -594,9 +599,9 @@ func test_navigation_reaches_every_control_pause_menu() -> void:
 
 func test_navigation_reaches_every_control_inventory() -> void:
 	await _assert_reaches_all("inventory", func(v: HtmlView): v.set_items([
-		{"id": "a", "name": "A", "category": "weapon", "count": 1, "equippable": true},
+		{"id": "c", "name": "C", "category": "material", "count": 1},
 		{"id": "b", "name": "B", "category": "consumable", "count": 2, "usable": true},
-		{"id": "c", "name": "C", "category": "material", "count": 1}]),
+		{"id": "a", "name": "A", "category": "weapon", "count": 1, "equippable": true}]),
 		func(v: HtmlView): v.select("a"))
 
 

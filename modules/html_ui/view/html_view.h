@@ -64,6 +64,7 @@
 #include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_touch_selection.h" // selecting page text by touch
 #include "html_view_transition.h" // view transitions
+#include "html_view_widgets.h" // tabs, splitters and menus
 #include "video_controls.h" // the control bar of <video controls>
 
 #include "core/math/expression.h"
@@ -180,6 +181,7 @@ private:
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
 	friend class HtmlUI::TouchSelection; // view/html_view_touch_selection.cpp
+	friend class HtmlUI::Widgets; // view/html_view_widgets.cpp
 	friend class HtmlUI::TextFx; // view/html_view_text_fx.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ElementMotions; // view/html_motion.cpp
@@ -802,6 +804,7 @@ private:
 		HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
 		HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 		HtmlUI::ContextMenuState context_menu; // the right-click menu of a text field, and a paste it waits for: view/form_context_menu.cpp
+		HtmlUI::Widgets widgets; // a splitter being dragged or grabbed, menu type-ahead: view/html_view_widgets.cpp
 		TouchScroll touch; // the finger that scrolls a container (and the inertia after it)
 		HashMap<uint32_t, HtmlAnimation *> animation_handles;
 		HashMap<StringName, String> env_overrides;

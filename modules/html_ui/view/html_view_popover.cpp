@@ -254,11 +254,13 @@ bool HtmlView::popover_show(NodeId p_popover, NodeId p_invoker) {
 	if (entry.invoker.id != INVALID_NODE) {
 		dom.set_implicit_anchor(p_popover, entry.invoker.id);
 	}
+	Widgets::popover_opening(*this, p_popover); // a submenu is marked before it is placed
 	queue_update();
 	update_now();
 	_ui_sound(ComputedStyle::SOUND_OPEN, p_popover);
 	ui_sound.quiet_focus = true;
 	_popover_focus_into(p_popover);
+	Widgets::popover_shown(*this, p_popover); // a menu focuses its first item
 	ui_sound.quiet_focus = false;
 	PendingToggle t;
 	t.node = entry.node;
