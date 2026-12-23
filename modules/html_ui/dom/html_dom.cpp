@@ -49,6 +49,20 @@ static bool _attribute_affects_only_style(const StringName &p_name) {
 	return s.begins_with("data-") || s.begins_with("aria-");
 }
 
+// An attribute that no style code reads but a selector can: a write marks the element for a restyle only when a selector reads it from
+// that element (Dom::_mark_style_maybe()). The attributes the engine itself gives a meaning (data-godot-*, data-vt-*, data-tr*) stay out.
+bool attribute_read_by_selectors_only(const StringName &p_name) {
+	static const StringName title_name("title"), tabindex_name("tabindex"), role_name("role");
+	if (p_name == title_name || p_name == tabindex_name || p_name == role_name) {
+		return true;
+	}
+	const String s = p_name;
+	if (s.begins_with("aria-")) {
+		return true;
+	}
+	return s.begins_with("data-") && !s.begins_with("data-godot-") && !s.begins_with("data-vt") && !s.begins_with("data-tr");
+}
+
 // An attribute that decides whether, and how, the text below an element is translated.
 static bool _attribute_affects_localization(const StringName &p_name) {
 	static const StringName translate_name("translate");
@@ -269,8 +283,51 @@ void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags, bool p_moved_only) {
 	if (!up) {
 		return;
 	}
-	for (NodeId p = nodes[p_node].parent; p != INVALID_NODE; p = nodes[p].parent) {
-		_set_dirty(p, up);
+	_climb_dirty(p_node, up);
+}
+
+// Gives every ancestor of p_node the bits p_up. A climb stops at an ancestor that an earlier climb of this epoch took the same bits through
+// (and that still carries them): what is above it has them already, so a thousand marks under one parent walk the path once. Anything that
+// clears dirty bits ends the epoch (note_dirty_cleared()).
+void Dom::_climb_dirty(NodeId p_node, uint8_t p_up) {
+	Node &self = nodes[p_node];
+	if (self.climb_epoch == dirty_epoch && (self.climbed & p_up) == p_up && (self.dirty & p_up) == p_up) {
+		return;
+	}
+	if (self.climb_epoch != dirty_epoch) {
+		self.climb_epoch = dirty_epoch;
+		self.climbed = 0;
+	}
+	self.climbed |= p_up;
+	for (NodeId p = self.parent; p != INVALID_NODE; p = nodes[p].parent) {
+		Node &a = nodes[p];
+		if (a.climb_epoch == dirty_epoch && (a.climbed & p_up) == p_up && (a.dirty & p_up) == p_up) {
+			break;
+		}
+		dirty_ancestor_steps++;
+		_set_dirty(p, p_up);
+		if (a.climb_epoch != dirty_epoch) {
+			a.climb_epoch = dirty_epoch;
+			a.climbed = 0;
+		}
+		a.climbed |= p_up;
+	}
+}
+
+// A state flip or an attribute write that only selectors can read: the node restyles (DIRTY_STYLE, as for any write) unless the style engine
+// finds that no selector reads it from this element (it then takes the bit off again: Node::style_maybe).
+void Dom::_mark_style_maybe(NodeId p_node) {
+	if (!is_alive(p_node)) {
+		return;
+	}
+	const bool was_dirty = (nodes[p_node].dirty & DIRTY_STYLE) != 0;
+	const bool was_maybe = nodes[p_node].style_maybe;
+	_mark_dirty_up(p_node, DIRTY_STYLE); // (ends style_maybe, as every other write of DIRTY_STYLE does)
+	if (was_maybe) {
+		nodes[p_node].style_maybe = true; // another flip or write of the same kind
+	} else if (!was_dirty && style_maybe_nodes.size() < MAX_STYLE_MAYBE) {
+		nodes[p_node].style_maybe = true;
+		style_maybe_nodes.push_back(p_node);
 	}
 }
 
@@ -282,9 +339,7 @@ void Dom::_mark_child_list_dirty(NodeId p_parent) {
 	}
 	constexpr uint8_t up = DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE;
 	_set_dirty(p_parent, up | DIRTY_CHILD_LIST, true);
-	for (NodeId p = nodes[p_parent].parent; p != INVALID_NODE; p = nodes[p].parent) {
-		_set_dirty(p, up);
-	}
+	_climb_dirty(p_parent, up);
 }
 
 void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
@@ -299,6 +354,7 @@ void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
 void Dom::_mark_last_element_style_dirty(NodeId p_prev) {
 	for (NodeId n = p_prev; n != INVALID_NODE; n = nodes[n].prev_sibling) {
 		_set_dirty(n, DIRTY_STYLE);
+		nodes[n].style_structural = true;
 		if (nodes[n].type == NODE_ELEMENT && !nodes[n].internal) {
 			break;
 		}
@@ -310,6 +366,7 @@ void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
 	for (NodeId c = nodes[p_parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
 		if (c != p_except) {
 			_set_dirty(c, DIRTY_STYLE);
+			nodes[c].style_structural = true;
 		}
 	}
 	_set_dirty(p_parent, DIRTY_CHILD_STYLE);
@@ -326,6 +383,7 @@ void Dom::mark_all_dirty(uint8_t p_flags) {
 }
 
 void Dom::compact_dirty_nodes() {
+	dirty_epoch++; // (whoever compacts has cleared bits: what the climbs recorded no longer says what the ancestors carry)
 	uint32_t kept = 0;
 	for (uint32_t i = 0; i < dirty_nodes.size(); i++) {
 		const NodeId id = dirty_nodes[i];
@@ -522,6 +580,7 @@ void Dom::_link(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	Node &parent = nodes[p_parent];
 	Node &child = nodes[p_child];
 	child.parent = p_parent;
+	child.climb_epoch = 0; // (what is above it is another path now)
 	if (p_reference == INVALID_NODE) {
 		child.prev_sibling = parent.last_child;
 		child.next_sibling = INVALID_NODE;
@@ -596,6 +655,7 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 
 	// The inserted subtree has no valid style (and may carry the old one from another position): all of it restyles.
 	_mark_subtree_dirty(p_child, DIRTY_ALL_OWN);
+	nodes[p_child].style_structural = true;
 	if (appended) {
 		// Only the neighbour changes (:last-child, +), and what reads the position from the end (the engine knows which).
 		_mark_last_element_style_dirty(prev);
@@ -831,7 +891,11 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 			_note_attribute_name(name);
 		}
 	}
-	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+	if (attribute_read_by_selectors_only(name)) {
+		_mark_style_maybe(p_node);
+	} else {
+		_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+	}
 	if (localizer && _attribute_affects_localization(name)) {
 		localization_generation++;
 		_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
@@ -862,7 +926,11 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 			} else {
 				_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 			}
-			_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+			if (attribute_read_by_selectors_only(name)) {
+				_mark_style_maybe(p_node);
+			} else {
+				_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);
+			}
 			if (localizer && _attribute_affects_localization(name)) {
 				localization_generation++;
 				_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
@@ -898,6 +966,7 @@ void Dom::set_text(NodeId p_node, const String &p_text) {
 	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE && was_empty != p_text.is_empty()) {
 		// :empty
 		_mark_dirty_up(nodes[p_node].parent, DIRTY_STYLE);
+		nodes[nodes[p_node].parent].style_structural = true;
 	}
 	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE) {
 		_invalidate_dir_auto_from(nodes[p_node].parent);
@@ -1072,7 +1141,7 @@ void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 	_log_invalidation(p_node, INVALIDATE_STATE, StringName(), n.state ^ next);
 	n.state = next;
 	// Selectors read state; whether it changes a box or only paint is for the style engine to say after it recomputes.
-	_mark_dirty_up(p_node, DIRTY_STYLE);
+	_mark_style_maybe(p_node);
 	version++; // not content_version: only what a selector reads changed
 	note_touched(p_node, StringName());
 }

@@ -86,6 +86,9 @@ bool HtmlView::sandbox_allows_call(const Variant &p_receiver, const StringName &
 			if (Object::cast_to<HtmlEvent>(o) || Object::cast_to<HtmlElement>(o)) {
 				return true; // the page's own event and elements
 			}
+			if (_sandbox_call_listed(o, p_method)) {
+				return true; // the game's own allow list (sandbox_allowed_calls)
+			}
 			if (o == p_instance || o == this || o == get_owner()) {
 				ScriptInstance *si = o->get_script_instance();
 				if (si && si->has_method(p_method)) {
@@ -94,12 +97,38 @@ bool HtmlView::sandbox_allows_call(const Variant &p_receiver, const StringName &
 				r_reason = vformat("'%s' is not a method of the %s's script: a sandboxed page may call only the methods its own view, component or model scripts define, not the engine's.", String(p_method), o->get_class());
 				return false;
 			}
-			r_reason = vformat("a sandboxed page may not call '%s' on a %s: it may call only the methods its own view, component or model scripts define (give the page a method on its model that does what it needs).", String(p_method), o->get_class());
+			r_reason = vformat("a sandboxed page may not call '%s' on a %s: it may call only the methods its own view, component or model scripts define, and the autoload methods the game lists in sandbox_allowed_calls (give the page a method on its model that does what it needs).", String(p_method), o->get_class());
 			return false;
 		}
 		default:
 			return true; // a String, an Array, a Vector2: nothing in them reaches outside the page
 	}
+}
+
+// An entry is "Name" (every method of the autoload or singleton Name) or "Name.method". The object is looked up now, so an autoload
+// that is not in the tree (outside the running game) is never listed, and a node of the same name elsewhere is not it.
+bool HtmlView::_sandbox_call_listed(Object *p_object, const StringName &p_method) const {
+	for (const String &entry : limits.sandbox_allowed_calls) {
+		const int dot = entry.find_char('.');
+		if (dot >= 0 && entry.substr(dot + 1) != String(p_method)) {
+			continue;
+		}
+		Variant global;
+		if (ViewBindings::get_global(StringName(dot < 0 ? entry : entry.substr(0, dot)), global) && global.get_validated_object() == p_object) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool HtmlView::sandbox_lists_global(const StringName &p_name) const {
+	const String name = p_name;
+	for (const String &entry : limits.sandbox_allowed_calls) {
+		if (entry == name || entry.begins_with(name + ".")) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void HtmlView::sandbox_blocked(const String &p_key, const String &p_text) {
@@ -133,6 +162,42 @@ void HtmlView::set_allowed_roots(const PackedStringArray &p_roots) {
 		limits.allowed_roots.push_back(ResourceGate::normalise_root(r));
 	}
 	_limits_changed();
+}
+
+void HtmlView::set_sandbox_file_types(const PackedStringArray &p_types) {
+	Vector<String> types;
+	for (const String &t : p_types) {
+		types.push_back(t);
+	}
+	limits.sandbox_file_types = Limits::normalise_file_types(types);
+	_limits_changed();
+}
+
+PackedStringArray HtmlView::get_sandbox_file_types() const {
+	PackedStringArray types;
+	for (const String &t : limits.sandbox_file_types) {
+		types.push_back(t);
+	}
+	return types;
+}
+
+void HtmlView::set_sandbox_allowed_calls(const PackedStringArray &p_calls) {
+	limits.sandbox_allowed_calls.clear();
+	for (const String &c : p_calls) {
+		const String entry = c.strip_edges();
+		if (!entry.is_empty() && !limits.sandbox_allowed_calls.has(entry)) {
+			limits.sandbox_allowed_calls.push_back(entry);
+		}
+	}
+	_limits_changed();
+}
+
+PackedStringArray HtmlView::get_sandbox_allowed_calls() const {
+	PackedStringArray calls;
+	for (const String &c : limits.sandbox_allowed_calls) {
+		calls.push_back(c);
+	}
+	return calls;
 }
 
 PackedStringArray HtmlView::get_allowed_roots() const {
@@ -316,9 +381,15 @@ void HtmlView::_bind_limits_methods() {
 	ClassDB::bind_method(D_METHOD("get_sandbox"), &HtmlView::get_sandbox);
 	ClassDB::bind_method(D_METHOD("set_allowed_roots", "roots"), &HtmlView::set_allowed_roots);
 	ClassDB::bind_method(D_METHOD("get_allowed_roots"), &HtmlView::get_allowed_roots);
+	ClassDB::bind_method(D_METHOD("set_sandbox_file_types", "types"), &HtmlView::set_sandbox_file_types);
+	ClassDB::bind_method(D_METHOD("get_sandbox_file_types"), &HtmlView::get_sandbox_file_types);
+	ClassDB::bind_method(D_METHOD("set_sandbox_allowed_calls", "calls"), &HtmlView::set_sandbox_allowed_calls);
+	ClassDB::bind_method(D_METHOD("get_sandbox_allowed_calls"), &HtmlView::get_sandbox_allowed_calls);
 	ClassDB::bind_method(D_METHOD("is_update_suspended"), &HtmlView::is_update_suspended);
 	ADD_GROUP("Sandbox", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sandbox"), "set_sandbox", "get_sandbox");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "allowed_roots"), "set_allowed_roots", "get_allowed_roots");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "sandbox_file_types"), "set_sandbox_file_types", "get_sandbox_file_types");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "sandbox_allowed_calls"), "set_sandbox_allowed_calls", "get_sandbox_allowed_calls");
 	ADD_GROUP("", "");
 }

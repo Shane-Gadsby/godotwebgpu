@@ -59,6 +59,9 @@ struct CdpResponse {
 	Dictionary result;
 	int error_code = 0;
 	String error_message;
+	// The command answers later (an `await` in the console): nothing is sent when the handler returns, and CdpSession::send_response()
+	// sends the answer to the message with CdpSession::get_current_id() when it is there.
+	bool deferred = false;
 
 	bool is_error() const { return error_code != 0; }
 	void fail(int p_code, const String &p_message) {

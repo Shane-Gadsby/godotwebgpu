@@ -65,6 +65,7 @@
 #include "html_view_transition.h" // view transitions
 #include "video_controls.h" // the control bar of <video controls>
 
+#include "core/math/expression.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/variant/typed_array.h"
@@ -210,6 +211,14 @@ private:
 		bool via_model = false; // the method was found on a model (no script of the view's had it): looked for again each time, as models are set later
 		mutable bool warned = false; // The engine's own warning is printed once; the console says it every time.
 		bool target_freed = false; // The object the method was found on has been freed since (the console says so).
+		// What a call works out that is the same for every event (task 721). None of it is part of what the handler is.
+		mutable Ref<Expression> receiver_rest; // `%Name.rest`: `rest` parsed once
+		mutable bool receiver_rest_busy = false; // it is running (a handler that fires the same handler): that one parses its own
+		mutable ObjectID shape_object; // the receiver object `shape_pass_event` was worked out for,
+		mutable const void *shape_script = nullptr; // its script instance,
+		mutable int shape_argc = -1; // the argument count the method had,
+		mutable int shape_literals = -1; // and the arguments written in the attribute
+		mutable bool shape_pass_event = false; // whether the event goes after them
 	};
 
 	// ---- Properties ----
@@ -278,6 +287,7 @@ private:
 	Size2 suspended_size;
 	bool warned_budget = false;
 	void _limits_changed();
+	bool _sandbox_call_listed(Object *p_object, const StringName &p_method) const;
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
@@ -419,6 +429,7 @@ private:
 	};
 	HashMap<StringName, EventNames> event_names;
 	uint32_t mouse_events_made = 0;
+	mutable uint32_t events_made = 0; // every HtmlEvent built (_new_event), whatever the path
 	const EventNames &_event_names(const StringName &p_type);
 	void _drop_listeners(HtmlUI::NodeId p_node); // the node is gone: its listeners with it
 	bool _event_wanted(const StringName &p_type); // whether anything could see an event of this type: a listener, an on: attribute, a connection to html_event
@@ -846,12 +857,12 @@ private:
 	String _console_element_label(HtmlUI::NodeId p_node, uint32_t p_generation) const;
 	int _console_attribute_line(HtmlUI::NodeId p_node, const StringName &p_attribute) const;
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
-	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error);
+	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, const Vector<Object *> &p_bases, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
 	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
-	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
+	bool _fire(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE); // built and dispatched only when something could see it (true: not prevented)
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
 	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);
 	void _set_active_chain(HtmlUI::NodeId p_node, bool p_on);
@@ -1292,6 +1303,15 @@ public:
 	void sandbox_blocked(const String &p_key, const String &p_text);
 	void set_allowed_roots(const PackedStringArray &p_roots);
 	PackedStringArray get_allowed_roots() const;
+	// The sandbox's allow lists (DESIGN.md "Limits and sandbox"): the file types a sandboxed page may load (png, css, ...) and the
+	// extra calls it may make ("GameState", "GameState.add_coins": an autoload or engine singleton, whole or one method).
+	void set_sandbox_file_types(const PackedStringArray &p_types);
+	PackedStringArray get_sandbox_file_types() const;
+	void set_sandbox_allowed_calls(const PackedStringArray &p_calls);
+	PackedStringArray get_sandbox_allowed_calls() const;
+	// Whether sandbox_allowed_calls names the autoload or engine singleton p_name (whole, or one of its methods): a sandboxed page
+	// may then read it by name. A name that is not there, or not listed, stays refused.
+	bool sandbox_lists_global(const StringName &p_name) const;
 	const HtmlUI::Limits &get_limits() const { return limits; }
 	const HtmlUI::ResourceGate &get_resource_gate() const { return gate; }
 	// The element under a point of the view (elementFromPoint), null over nothing.
@@ -1451,6 +1471,8 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
+	uint32_t get_events_made_for_test() const { return events_made; } // every DOM event built so far, by any path (one nothing listens to is not)
+	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
 	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
 	HtmlUI::TouchSelection &touch_selection_for_test() { return touch_selection; }

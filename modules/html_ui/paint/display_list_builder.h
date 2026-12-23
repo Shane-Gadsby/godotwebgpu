@@ -190,6 +190,8 @@ struct PaintCache {
 	bool enabled = true; // the tests turn it off to compare against a fresh build
 	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
 	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
+	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
+	uint32_t env_reused = 0; // chunks of the last incremental build kept for an environment other than the one they were built in (task 712)
 	void invalidate() {
 		epoch = 0;
 		prev_focus_key = 0;

@@ -259,6 +259,12 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/update_budget_ms", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 1000);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/security/sandbox"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/security/allowed_roots"), PackedStringArray({ "res://", "user://" }));
+	PackedStringArray default_sandbox_file_types;
+	for (const String &t : HtmlUI::Limits::default_sandbox_file_types()) {
+		default_sandbox_file_types.push_back(t);
+	}
+	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/security/sandbox_file_types"), default_sandbox_file_types);
+	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/security/sandbox_allowed_calls"), PackedStringArray());
 
 	resource_loader_html_ui.instantiate();
 	ResourceLoader::add_resource_format_loader(resource_loader_html_ui);

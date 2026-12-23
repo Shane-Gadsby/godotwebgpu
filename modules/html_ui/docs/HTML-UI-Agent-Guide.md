@@ -310,8 +310,16 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `[[children]]` as the internal rows; an Array and a Dictionary open to their entries, a `Vector2` to its components, and an
   `HtmlElement` is the element (a link into Elements). A freed object says it is freed. The one-line preview under the prompt and a live
   expression (the eye) run with const calls only and refuse a script's method (`model.add_gold(5)`), so typing never changes the game;
-  Enter runs it as the game's own code would. It reads: there are no statements, no assignment and no editing of a value in an opened
-  object yet. What the game prints (`print()`, `push_warning()`, `push_error()`) is listed there too with the script and line of the
+  Enter runs it as the game's own code would. Text that is not one Expression is run as statements (GDScript): `model.gold = 500`
+  (the answer is the value assigned), `var n = 3` (a console variable, kept for the next inputs and listed by completion), a `for` loop,
+  `await tree.create_timer(1).timeout` (the answer arrives when the signal does, after 10 seconds at most); the value of the last line is
+  the answer, `$_` the last value, and `$0`..`$4`, `$('sel')` and `$$('sel')` work as in an expression. A compile or run-time error is
+  the red answer with its line. After an input that ran the page is told with `notify_changed()`, so it shows the new values. Enter adds a
+  line when the text is cut short (an open bracket, a trailing operator or the colon of a block). Double-click a value in an opened
+  object to edit it: the typed text is evaluated and written to the property (a whole number to an `int`, a part of a `Vector2` back
+  to its owner, a key added to a Dictionary). Typing `model.` completes the variables, the script's methods and the engine's. When the
+  game is stopped at a breakpoint the locals and members of its top frame are names too, and a member can be changed (a local is a
+  copy). A `func` cannot be defined in the console, and an endless loop typed there freezes the game as it would in a script. What the game prints (`print()`, `push_warning()`, `push_error()`) is listed there too with the script and line of the
   call, from the moment the game starts; a game that prints in a flood shows at most 40 messages a frame and 300 a second, and the
   console says how many it left out.
   Its Animations panel lists the page's CSS animations and transitions (play, pause, seek and slow them down); dragging the ends of an
@@ -458,7 +466,10 @@ not the numbers.
 | Text of one cell while a popover, dialog or tooltip is open, or an anchored box shows | 0.05 to 0.09 ms | |
 
 1. **Give whatever changes at runtime a definite px width and height** (slots, bars, counters, panels). It is the largest single win: 25 times
-   here. Percentages and `auto` do not count. A box without one is not left to the whole page, though: an edit inside a content-sized block
+   here. Percentages and `auto` do not count. An edit inside a fixed-size box that is a flex or grid item (one that scrolls or clips, or a
+   slot) or has `contain: layout` is laid out from the row it is in up to that box and no further, with every other box in it moved, not
+   laid out again, and only what changed is repainted (one row's text in a panel of 150 rows: 2 blocks laid out and 12 boxes damaged, not
+   151 and 912). A box without a definite size is not left to the whole page, though: an edit inside a content-sized block
    lays that block out alone first, and when it comes out the same size, with the same baselines and the same min-content and max-content
    widths, nothing above it is touched (one row's text in a list of 2,000 rows under 8 content-sized wrappers: 1 block laid out, not 11, and
    under a tenth of the time). An edit that changes the size (a text that wraps to another line) climbs to the box above as before, so a
@@ -480,6 +491,12 @@ not the numbers.
    or grid item, not floated) in a parent whose own width does not come from its content, and holds nothing, or one left-aligned line with
    `white-space: nowrap`. With a transition on `width` it is laid out as before.
    The scroll range of the page or panel follows a transform set by a class or a script at once, and an animated one when it ends.
+   What is inside a panel that slides, scales or fades, or inside a scroller that scrolls, is not recorded again: the display list keeps every chunk
+   below the element when nothing in it reads what changed (its place, the class of its matrix, the opacity it passes down), so the frame
+   costs the element's own ops and not the content's (a panel of 12 cells that hold a chunk each: 13 chunks a frame to 1 for a slide, 25 to 1 for a scale or a fade; a scroller of 120 rows that hold chunks: 121 to 1; a culled list of 900 rows: 36 to 5). Content that reads them is recorded as before: a group layer
+   (a `filter`, a `mask`, a blend, an `opacity` over overlapping boxes) inside a fading panel, a shader that reads the pointer, `content-visibility: auto`,
+   a scale that takes text between the bitmap and MSDF drawing, and a box that is culled on a long page and is culled or shown by the move.
+   `get_update_stats().chunks_rebuilt` and `ops_rebuilt` count it. A scroller of plain rows (no chunk of their own) still records its rows each step.
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
@@ -562,7 +579,20 @@ not the numbers.
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
 
+15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
+    attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,
+    `wheel`, the four focus events, touch pointer events, gestures, `holdprogress`, the typewriter's events, `timeupdate` and the
+    transition and animation events were built and walked through every ancestor on a page that listened for none of them (a scroll box
+    on touch built about two events a step; a hold, one a frame). Now such an event costs a hash look-up. Nothing changes for a page that
+    listens: add the listener, the `on:` attribute or the `html_event` connection and the events come as before, and
+    `HtmlElement.dispatch_event()` always dispatches what you give it. A handler's receiver and arguments (`on:click="pick(item.id, $index)"`)
+    are compiled once per handler and row, not on every event: 100 clicks on one row compiled 400 expressions and now compile the first
+    one's. Each call also works out once, per receiver, whether the event goes after the arguments (it used to read the method's
+    parameter list on every call). A script reloaded with another argument count is seen at once; one reloaded with the same count and a
+    different parameter type is seen when the object's script instance is made again.
+
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
+A class, an id or an attribute change restyles only the elements a selector can reach from that name (Chrome's invalidation sets): with `.dark .card` in a sheet, adding `dark` to an element restyles the `.card` elements below it and nothing else, and with no rule that names `dark` it restyles that one element. A hover, focus or active flip restyles the element only if some rule has that state on a selector that can match it, and a write to `title`, `tabindex`, `role`, `aria-*` or `data-*` (not `data-godot-*`) only if some rule names that attribute. So `restyled_elements` counts elements whose rules were read again, not the subtree under the change. Keep the last compound of a rule that depends on a class or state a class, an id or a tag (`.dark .card`, not `.dark *` or `.dark :not(.x)`): a rule whose last compound names nothing makes every change of the names before it reach every element below. The engine test hooks `get_style_walk_children()` (children whose style the walk read) and `Dom::get_dirty_ancestor_steps()` (steps a dirty mark climbed) count the work.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
@@ -694,9 +724,9 @@ Containers that cover the screen need `pointer-events: none`, and their controls
 **View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
 grows to what it needs at that size, not at 0 x 0.
 
-**Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading. A sandboxed page:
-- reads only inside its roots, and only **plain files**, as bytes, never as Godot resources (a `.tres` can carry a script): images `png jpg jpeg webp bmp svg`, fonts `ttf otf woff woff2`, sounds `wav ogg mp3`, video `ogv`, style sheets `css`, frames `html htm`. No `uid://`, no `.import`/`.remap`, no imported `.ctex`: a mod ships its source files, in `user://` or beside the game. `-godot-stylebox`, `-godot-material` and `shader()` are off.
-- cannot name an autoload or engine singleton (`OS`, `Input`, `Engine`, `PlayerSettings`) in a handler or binding, cannot use `%Name`, and may call only methods its own view, component or model **script** defines (not `call()`, `set()`, `queue_free()`, `get_tree()`), the methods of its own `HtmlEvent` and `HtmlElement`, and those of plain values (`name.to_upper()`). A method of any other object is refused, and so is a `Callable` or `Signal` argument. To let a mod do more, add a method to the model that does exactly that: `func buy(id): shop.buy(id)`.
+**Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading. `sandbox` is off by default and stays off for the game's own pages. A sandboxed page:
+- reads only inside its roots, and only **plain files**, as bytes, never as Godot resources (a `.tres` can carry a script), of the types in `sandbox_file_types`: by default images `png jpg jpeg webp bmp svg`, fonts `ttf otf woff woff2`, sounds `wav ogg mp3`, video `ogv`, style sheets `css`, frames `html htm`. The game narrows or widens that list (`view.sandbox_file_types = PackedStringArray(["png", "css"])`, or add `"tga"`); a listed type is still only read as bytes and decoded, so listing `tres` makes nothing run. No `uid://`, no `.import`/`.remap`, no imported `.ctex`: a mod ships its source files, in `user://` or beside the game. `-godot-stylebox`, `-godot-material` and `shader()` are off.
+- cannot name an autoload or engine singleton (`OS`, `Input`, `Engine`, `PlayerSettings`) in a handler or binding, cannot use `%Name`, and may call only methods its own view, component or model **script** defines (not `call()`, `set()`, `queue_free()`, `get_tree()`), the methods of its own `HtmlEvent` and `HtmlElement`, and those of plain values (`name.to_upper()`). A method of any other object is refused, and so is a `Callable` or `Signal` argument. To let a mod do more, add a method to the model that does exactly that: `func buy(id): shop.buy(id)`, or list an autoload's method in `sandbox_allowed_calls` (empty by default): `view.sandbox_allowed_calls = PackedStringArray(["GameState.add_coins"])` lets `on:click="GameState.add_coins(5)"` run, and `"GameState"` lets the page call every method of that autoload or singleton. Prefer one method over a whole object, never list `OS`, `Engine` or `Input` for a mod, and know that a listed object can also be read by name. An object a listed method returns is not listed, a `Callable` or `Signal` argument is still refused, and `%Name` still reaches nothing. Both lists are also project settings (`html_ui/security/sandbox_file_types`, `html_ui/security/sandbox_allowed_calls`).
 - gets one console entry for each blocked call or file, naming it and why; the page carries on without it.
 
 **Player text.** Use `{{ }}`, `bind:text` or `text_content`. Never join it into `inner_html` or `load_html_string()`.
@@ -757,7 +787,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
 - `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
 - `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `painted`
-- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `update_budget_ms` `inert`
+- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
 - `HtmlElement` content: `text_content` `inner_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
 - `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `typewriter_skip` `typewriter_advance`
