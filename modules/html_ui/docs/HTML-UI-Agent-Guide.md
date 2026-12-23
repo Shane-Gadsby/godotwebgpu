@@ -301,6 +301,19 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
   not reach it (what covers it, `pointer-events: none`, `inert`, `disabled`, an `overflow` that cuts it). The preview (not a game) does not run handlers
   and binds the page's `html-sample-model`, so the values there are the sample's.
+  The Console of a **game's** page reads the game (the preview does not run expressions): type a Godot `Expression` such as
+  `model.gold * 2`, `view.get_element_by_id('gold').text_content`, `Stats.level` (an autoload), `Engine.get_frames_drawn()` or
+  `tree.current_scene.name`. The names are `view` (the page's `HtmlView`), `model` (its model), `tree`, `root`, `scene`, the autoloads, the
+  engine singletons and the global classes; `$0` to `$4` are the elements last selected in Elements, `$_` is the last result and
+  `$('sel')` / `$$('sel')` work inside a longer expression. A result is shown as the value, or as an object that opens: an Object's
+  script variables first, then its engine properties and the script's methods, and `[[script]]`, `[[class]]`, `[[parent]]` and
+  `[[children]]` as the internal rows; an Array and a Dictionary open to their entries, a `Vector2` to its components, and an
+  `HtmlElement` is the element (a link into Elements). A freed object says it is freed. The one-line preview under the prompt and a live
+  expression (the eye) run with const calls only and refuse a script's method (`model.add_gold(5)`), so typing never changes the game;
+  Enter runs it as the game's own code would. It reads: there are no statements, no assignment and no editing of a value in an opened
+  object yet. What the game prints (`print()`, `push_warning()`, `push_error()`) is listed there too with the script and line of the
+  call, from the moment the game starts; a game that prints in a flood shows at most 40 messages a frame and 300 a second, and the
+  console says how many it left out.
   Its Animations panel lists the page's CSS animations and transitions (play, pause, seek and slow them down); dragging the ends of an
   animation's bar writes `animation-duration` / `animation-delay` (or `transition-*`) into the style sheet that declares them, and the
   Styles pane lists the element's `@keyframes` rules, whose keyframe keys and declarations can be edited there (a list of animations,

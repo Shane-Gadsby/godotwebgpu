@@ -31,6 +31,7 @@
 #include "../../view/html_inspector.h"
 #include "../../view/html_view.h"
 #include "cdp_domains.h"
+#include "cdp_evaluate.h"
 #include "cdp_page.h"
 #include "cdp_server.h"
 #include "cdp_session.h"
@@ -335,6 +336,7 @@ static void _dom_set_inspected_node(CdpSession &p_session, const Dictionary &p_p
 	}
 	// The element the Elements panel selected is the one the main screen shows.
 	if (_dom_of(p_session)->get(node).type == NODE_ELEMENT) {
+		cdp_evaluate_note_selection(p_session, p_session.get_page()->node_to_id(node)); // what $0 was is $1 now
 		p_session.get_page()->select_node(node);
 	}
 }

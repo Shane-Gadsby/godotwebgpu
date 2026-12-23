@@ -36,6 +36,7 @@
 #include "html_view.h"
 
 #ifdef TOOLS_ENABLED
+#include "../editor/cdp/cdp_output.h"
 #include "../editor/cdp/game_devtools.h"
 #endif
 
@@ -241,9 +242,17 @@ void html_debugger_initialize() {
 	GDREGISTER_INTERNAL_CLASS(GameDevTools);
 #endif
 	EngineDebugger::register_message_capture("html_ui", EngineDebugger::Capture(nullptr, &capture));
+#ifdef TOOLS_ENABLED
+	if (EngineDebugger::is_active()) {
+		cdp_output_install(); // A game run from the editor keeps what it prints, for DevTools' console to show.
+	}
+#endif
 }
 
 void html_debugger_deinitialize() {
+#ifdef TOOLS_ENABLED
+	cdp_output_uninstall();
+#endif
 	EngineDebugger::unregister_message_capture("html_ui");
 }
 

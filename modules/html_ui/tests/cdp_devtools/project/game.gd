@@ -9,6 +9,7 @@ var clicks := 0
 var last_seq := -1
 var hits := {} # the clicks each element made with the id of `paint` has had
 var keys: Array = [] # the keydown events the button #use has had
+var hero: Hero # the model of the HUD: what the console reads (board task 669)
 
 
 func _ready() -> void:
@@ -18,6 +19,9 @@ func _ready() -> void:
 	$Menu.load_html_string(FileAccess.get_file_as_string("res://menu.html"), "res://menu.html")
 	$Hud.query_selector("#use").add_event_listener("click", func(_e): clicks += 1)
 	$Hud.query_selector("#use").add_event_listener("keydown", func(e): keys.append(e.get_key()))
+	hero = Hero.new()
+	$Hud.model = hero
+	print("game ready ", scenes)
 
 
 # A view of the page of menu.html made now, in the scene tree wherever `parent` is (the picture pane's tests make one in a CanvasLayer and one in a
@@ -94,6 +98,27 @@ func _process(_delta: float) -> void:
 			view.query_selector("body").append_child(box)
 		"set":
 			get_node(cmd.get("view", "Hud")).set(cmd.prop, _vec(cmd.value))
+		"say":
+			match cmd.get("kind", "print"):
+				"warn":
+					push_warning(cmd.text)
+				"error":
+					push_error(cmd.text)
+				"printerr":
+					printerr(cmd.text)
+				_:
+					print(cmd.text)
+		"flood":
+			for i in int(cmd.n):
+				print("flood ", i)
+		"hero":
+			out["gold"] = hero.gold
+		"temp":
+			var n := Node.new()
+			n.name = "Temp"
+			add_child(n)
+		"temp_free":
+			$Temp.free()
 		"layer":
 			var layer := CanvasLayer.new()
 			layer.name = "Layer"
