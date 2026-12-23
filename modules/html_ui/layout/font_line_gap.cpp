@@ -30,7 +30,13 @@
 
 #include "font_line_gap.h"
 
+#include "font_stats.h"
+
 #include "core/io/compression.h"
+#include "core/object/object.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
+#include "scene/resources/font.h"
 
 namespace HtmlUI {
 
@@ -187,6 +193,8 @@ bool woff2_tables(const uint8_t *p_d, size_t p_n, Tables &r_t, Vector<uint8_t> &
 		return false;
 	}
 	r_keep.resize(total);
+	font_work_counters().brotli_inflates.increment();
+	font_work_counters().brotli_bytes.add((int64_t)total);
 	if (Compression::decompress(r_keep.ptrw(), total, p_d + pos, compressed, Compression::MODE_BROTLI) != (int64_t)total) {
 		return false;
 	}
@@ -198,9 +206,25 @@ bool woff2_tables(const uint8_t *p_d, size_t p_n, Tables &r_t, Vector<uint8_t> &
 	return true;
 }
 
-} // namespace
+// The three tables, copied out of the file (the bytes they were found in may be a temporary inflated stream). The sizes are the tables' own
+// (the readers check them); only the first MAX_* bytes of each are kept: every field read lies within.
+struct SmallTables {
+	static constexpr size_t MAX_HEAD = 56, MAX_HHEA = 40, MAX_OS2 = 96;
+	enum Format : uint8_t { NONE,
+		SFNT,
+		WOFF,
+		WOFF2,
+		WOFF2_COLLECTION };
+	Format format = NONE;
+	uint8_t head[MAX_HEAD] = {};
+	uint8_t hhea[MAX_HHEA] = {};
+	uint8_t os2[MAX_OS2] = {};
+	size_t head_size = 0, hhea_size = 0, os2_size = 0;
+	bool has_head = false, has_hhea = false, has_os2 = false;
+};
 
-bool read_font_vertical_metrics(const PackedByteArray &p_data, int p_face_index, FontVerticalMetrics &r_metrics) {
+bool extract_tables(const PackedByteArray &p_data, int p_face_index, SmallTables &r_out) {
+	font_work_counters().table_reads.increment();
 	const uint8_t *d = p_data.ptr();
 	const size_t n = p_data.size();
 	if (n < 12) {
@@ -213,33 +237,135 @@ bool read_font_vertical_metrics(const PackedByteArray &p_data, int p_face_index,
 	bool ok = false;
 	if (sig == tag('w', 'O', 'F', '2')) {
 		ok = woff2_tables(d, n, t, keep_woff2);
+		r_out.format = n >= 8 && be32(d + 4) == tag('t', 't', 'c', 'f') ? SmallTables::WOFF2_COLLECTION : SmallTables::WOFF2;
 	} else if (sig == tag('w', 'O', 'F', 'F')) {
 		ok = woff_tables(d, n, t, keep_woff);
+		r_out.format = SmallTables::WOFF;
 	} else if (sig == tag('t', 't', 'c', 'f')) {
 		const uint32_t faces = n >= 12 ? be32(d + 8) : 0;
 		const uint32_t face = (uint32_t)p_face_index < faces ? (uint32_t)p_face_index : 0;
 		ok = 12 + 4 * (size_t)face + 4 <= n && sfnt_tables(d, n, be32(d + 12 + 4 * (size_t)face), t);
+		r_out.format = SmallTables::SFNT;
 	} else if (sig == 0x00010000 || sig == tag('O', 'T', 'T', 'O') || sig == tag('t', 'r', 'u', 'e')) {
 		ok = sfnt_tables(d, n, 0, t);
+		r_out.format = SmallTables::SFNT;
 	}
-	if (!ok || !t.head || t.head_size < 20 || !t.hhea || t.hhea_size < 10) {
+	if (!ok) {
+		r_out.format = SmallTables::NONE;
+		return false;
+	}
+	if (t.head) {
+		r_out.has_head = true;
+		r_out.head_size = t.head_size;
+		memcpy(r_out.head, t.head, MIN(t.head_size, SmallTables::MAX_HEAD));
+	}
+	if (t.hhea) {
+		r_out.has_hhea = true;
+		r_out.hhea_size = t.hhea_size;
+		memcpy(r_out.hhea, t.hhea, MIN(t.hhea_size, SmallTables::MAX_HHEA));
+	}
+	if (t.os2) {
+		r_out.has_os2 = true;
+		r_out.os2_size = t.os2_size;
+		memcpy(r_out.os2, t.os2, MIN(t.os2_size, SmallTables::MAX_OS2));
+	}
+	return true;
+}
+
+bool vertical_from_tables(const SmallTables &t, FontVerticalMetrics &r_metrics) {
+	if (t.format == SmallTables::NONE || !t.has_head || t.head_size < 20 || !t.has_hhea || t.hhea_size < 10) {
 		return false;
 	}
 	r_metrics.units_per_em = be16(t.head + 18);
 	r_metrics.ascender = (int16_t)be16(t.hhea + 4);
 	r_metrics.descender = (int16_t)be16(t.hhea + 6);
 	r_metrics.line_gap = (int16_t)be16(t.hhea + 8);
-	if (t.os2 && t.os2_size >= 72) {
+	if (t.has_os2 && t.os2_size >= 72) {
 		r_metrics.typo_ascender = (int16_t)be16(t.os2 + 68);
 		r_metrics.typo_descender = (int16_t)be16(t.os2 + 70);
 	}
-	if (r_metrics.ascender == 0 && r_metrics.descender == 0 && t.os2 && t.os2_size >= 74) {
+	if (r_metrics.ascender == 0 && r_metrics.descender == 0 && t.has_os2 && t.os2_size >= 74) {
 		// FreeType: a font with no horizontal ascent and descent takes the typographic ones.
 		r_metrics.ascender = (int16_t)be16(t.os2 + 68);
 		r_metrics.descender = (int16_t)be16(t.os2 + 70);
 		r_metrics.line_gap = (int16_t)be16(t.os2 + 72);
 	}
 	return r_metrics.units_per_em > 0;
+}
+
+// Blink's text controls (LayoutTextControl::GetAvgCharWidth and LayoutTextControlSingleLine::PreferredContentLogicalWidth): the OS/2
+// table's xAvgCharWidth and the head table's bounding box width, in em. A WOFF (1) and a WOFF2 collection are not read (the caller
+// estimates).
+bool control_from_tables(const SmallTables &t, float &r_avg_em, float &r_max_em) {
+	if ((t.format != SmallTables::SFNT && t.format != SmallTables::WOFF2) || !t.has_head || !t.has_os2 || t.head_size < 44 || t.os2_size < 4) {
+		return false;
+	}
+	const uint16_t upm = be16(t.head + 18);
+	if (upm == 0) {
+		return false;
+	}
+	const int16_t x_min = (int16_t)be16(t.head + 36);
+	const int16_t x_max = (int16_t)be16(t.head + 40);
+	const int16_t avg = (int16_t)be16(t.os2 + 2);
+	r_avg_em = (float)avg / (float)upm;
+	r_max_em = (float)(x_max - x_min) / (float)upm;
+	return avg != 0 && x_max > x_min;
+}
+
+struct FileTables {
+	int face = 0;
+	SmallTables tables;
+};
+
+// By the file's instance id, which is never given out twice: what is kept is a fact of the file's bytes.
+HashMap<ObjectID, LocalVector<FileTables>> &file_tables() {
+	static HashMap<ObjectID, LocalVector<FileTables>> *c = memnew((HashMap<ObjectID, LocalVector<FileTables>>));
+	return *c;
+}
+
+const SmallTables &tables_of(FontFile *p_file, int p_face_index) {
+	static uint32_t prune_at = 256;
+	HashMap<ObjectID, LocalVector<FileTables>> &all = file_tables();
+	if (all.size() >= prune_at) {
+		LocalVector<ObjectID> gone;
+		for (const KeyValue<ObjectID, LocalVector<FileTables>> &kv : all) {
+			if (!ObjectDB::get_instance(kv.key)) {
+				gone.push_back(kv.key);
+			}
+		}
+		for (const ObjectID &id : gone) {
+			all.erase(id);
+		}
+		prune_at = MAX(256u, (uint32_t)all.size() * 2);
+	}
+	LocalVector<FileTables> &faces = all[p_file->get_instance_id()];
+	for (const FileTables &f : faces) {
+		if (f.face == p_face_index) {
+			return f.tables;
+		}
+	}
+	FileTables entry;
+	entry.face = p_face_index;
+	extract_tables(p_file->get_data(), p_face_index, entry.tables);
+	faces.push_back(entry);
+	return faces[faces.size() - 1].tables;
+}
+
+} // namespace
+
+bool read_font_vertical_metrics(const PackedByteArray &p_data, int p_face_index, FontVerticalMetrics &r_metrics) {
+	SmallTables t;
+	return extract_tables(p_data, p_face_index, t) && vertical_from_tables(t, r_metrics);
+}
+
+bool font_file_vertical_metrics(FontFile *p_file, int p_face_index, FontVerticalMetrics &r_metrics) {
+	ERR_FAIL_NULL_V(p_file, false);
+	return vertical_from_tables(tables_of(p_file, p_face_index), r_metrics);
+}
+
+bool font_file_control_widths(FontFile *p_file, float &r_avg_em, float &r_max_em) {
+	ERR_FAIL_NULL_V(p_file, false);
+	return control_from_tables(tables_of(p_file, 0), r_avg_em, r_max_em);
 }
 
 } // namespace HtmlUI

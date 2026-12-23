@@ -102,6 +102,7 @@ private:
 		bool blocked = false; // the family is counted as blocked
 		bool as_resource = false; // loaded by ResourceLoader's threaded request (else `job`)
 		bool plain = false; // a sandboxed page's: the file is read as a font file, never by ResourceLoader or taken from its cache
+		bool from_file = false; // read from the file by a job of this view (and then offered to the other views: see shared_font())
 		Job *job = nullptr;
 		int64_t task = -1;
 		bool done = false; // registered, or given up
@@ -147,6 +148,8 @@ public:
 	void wait_all();
 	bool is_waiting() const { return !pending.is_empty(); }
 	bool is_loading() const;
+	// Whether a face of this set is yet to be registered (tick() registers it into the list in force: the view puts its own back first).
+	bool has_unfinished() const;
 	// Faces kept from before (the sheet changed): what the view has loaded in all.
 	int get_loaded_count() const { return loaded.size(); }
 	~FontDisplay() { begin(); }

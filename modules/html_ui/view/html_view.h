@@ -441,6 +441,9 @@ private:
 	String pending_fragment; // a #fragment in the base path of the document being loaded: navigated to once it is laid out
 	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
+	uint64_t face_list = 0; // the faces this view registered (HtmlUI::FontResolver::get_face_list()); 0 before it has
+	void _note_face_list(uint64_t p_list); // (the resolver keeps what it resolved against a list some view holds)
+	void _use_font_faces(); // the list in force is the last view's: this view's faces are put back before it lays out or draws
 	uint32_t font_release_seen = HtmlUI::FontResolver::get_release_serial(); // see _tick_fonts()
 	bool _tick_fonts(double p_delta);
 	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp

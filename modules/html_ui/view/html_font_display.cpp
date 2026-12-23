@@ -30,13 +30,80 @@
 
 #include "html_font_display.h"
 
+#include "../layout/font_stats.h"
+
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "scene/resources/font.h"
 
 namespace HtmlUI {
+
+namespace {
+
+// The font files that views read themselves (a sandboxed page's faces, and any file the resource loader does not know), by path: the
+// next view of a page that names the same file takes the FontFile that was read instead of reading it again. Weak: a font nobody holds is
+// gone, and an entry for it is dropped when found out. The file's modification time and length tell a file that changed since.
+// A sandbox cannot reach a file through this that its own gate did not allow: add() is only called for a path the view's gate passed.
+// (Task 708, TXT-12: 100 sandboxed views of one page held 100 copies of the file, each with its own face and glyph atlases.)
+struct SharedFont {
+	ObjectID font;
+	uint32_t system_fonts = 0; // FontResolver::get_system_fonts_serial() when it was read: a face a page's text was set up for with the system fonts off is not reused after they are on
+	uint64_t modified = 0;
+	int64_t length = -1;
+};
+
+HashMap<String, SharedFont> &shared_fonts() {
+	static HashMap<String, SharedFont> *c = memnew((HashMap<String, SharedFont>));
+	return *c;
+}
+
+int64_t file_length(const String &p_path) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	return f.is_valid() ? (int64_t)f->get_length() : -1;
+}
+
+Ref<FontFile> shared_font(const String &p_path) {
+	HashMap<String, SharedFont>::Iterator it = shared_fonts().find(p_path);
+	if (!it) {
+		return Ref<FontFile>();
+	}
+	Ref<FontFile> font = Object::cast_to<FontFile>(ObjectDB::get_instance(it->value.font));
+	if (font.is_null() || it->value.system_fonts != FontResolver::get_system_fonts_serial() || FileAccess::get_modified_time(p_path) != it->value.modified || file_length(p_path) != it->value.length) {
+		shared_fonts().remove(it);
+		return Ref<FontFile>();
+	}
+	return font;
+}
+
+void share_font(const String &p_path, const Ref<Font> &p_font) {
+	const Ref<FontFile> file = p_font;
+	if (file.is_null()) {
+		return;
+	}
+	HashMap<String, SharedFont> &all = shared_fonts();
+	if (all.size() >= 64) {
+		LocalVector<String> gone;
+		for (const KeyValue<String, SharedFont> &kv : all) {
+			if (!ObjectDB::get_instance(kv.value.font)) {
+				gone.push_back(kv.key);
+			}
+		}
+		for (const String &path : gone) {
+			all.erase(path);
+		}
+	}
+	SharedFont entry;
+	entry.font = file->get_instance_id();
+	entry.system_fonts = FontResolver::get_system_fonts_serial();
+	entry.modified = FileAccess::get_modified_time(p_path);
+	entry.length = file_length(p_path);
+	all[p_path] = entry;
+}
+
+} // namespace
 
 FontDisplay::Display FontDisplay::parse(const CssTokenList &p_value) {
 	for (const CssToken &t : p_value) {
@@ -122,6 +189,15 @@ void FontDisplay::begin() {
 	elapsed = 0.0;
 }
 
+bool FontDisplay::has_unfinished() const {
+	for (const Pending &p : pending) {
+		if (!p.done) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool FontDisplay::is_loading() const {
 	for (const Pending &p : pending) {
 		if (p.arrival < 0.0 && !p.done) {
@@ -134,6 +210,8 @@ bool FontDisplay::is_loading() const {
 // FontFile::load_dynamic_font() says OK for a file that is not there and leaves the font empty: no data is a failure.
 static Error load_font_file(const Ref<FontFile> &p_font, const String &p_path) {
 	const Error error = p_font->load_dynamic_font(p_path);
+	font_work_counters().font_files_read.increment();
+	font_work_counters().font_file_bytes_read.add((int64_t)p_font->get_data().size());
 	return error == OK && p_font->get_data().is_empty() ? ERR_FILE_CANT_READ : error;
 }
 
@@ -196,6 +274,7 @@ bool FontDisplay::_poll(Pending &p, bool p_wait) {
 		}
 		if (p.job->error == OK) {
 			p.font = p.job->font;
+			p.from_file = p.font.is_valid();
 		}
 		memdelete(p.job);
 		p.job = nullptr;
@@ -217,6 +296,15 @@ void FontDisplay::add(const String &p_family, int p_weight, FontStyle p_style, c
 		if (held.is_valid()) {
 			loaded[p_path] = held;
 			FontResolver::register_font_face(p_family, p_weight, p_style, held, p_ranges);
+			return;
+		}
+	}
+	if (!known && delay <= 0.0) {
+		// Another view read this file already (a font nobody else holds, as a sandboxed page's: the resource cache does not know it).
+		const Ref<FontFile> shared = shared_font(p_path);
+		if (shared.is_valid()) {
+			loaded[p_path] = shared;
+			FontResolver::register_font_face(p_family, p_weight, p_style, shared, p_ranges);
 			return;
 		}
 	}
@@ -279,6 +367,9 @@ bool FontDisplay::tick(double p_delta, Vector<String> *r_families) {
 				p.arrival = timed ? p.delay : elapsed;
 				if (p.font.is_valid()) {
 					loaded[p.path] = p.font;
+					if (p.from_file) {
+						share_font(p.path, p.font);
+					}
 				} else {
 					const String text = vformat("@font-face '%s': could not load '%s'.", p.family, p.path);
 					WARN_PRINT("HtmlView: " + text);

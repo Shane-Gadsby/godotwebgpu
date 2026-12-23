@@ -154,7 +154,14 @@ TEST_CASE("[HtmlUI][FirstUpdate] a font's glyph measurements wait until a style 
 	CHECK(TS->font_get_glyph_list(primary, Vector2i(1000, 0)).is_empty());
 	const float zero = measure_zero_advance(s);
 	CHECK(zero > 0.0f);
-	CHECK_FALSE(TS->font_get_glyph_list(primary, Vector2i(1000, 0)).is_empty());
+	// The "0" is measured at the em of the font over a power of two (a glyph of a few KiB, not one of 2 to 4 MiB at 1000 px: task 708).
+	CHECK(TS->font_get_glyph_list(primary, Vector2i(1000, 0)).is_empty());
+	bool asked = false;
+	const TypedArray<Vector2i> sizes = TS->font_get_size_cache_list(primary);
+	for (int i = 0; i < sizes.size(); i++) {
+		asked = asked || !TS->font_get_glyph_list(primary, sizes[i]).is_empty();
+	}
+	CHECK(asked);
 	// The numbers are the ones a Chrome parity page measured (test_html_ui_parity.h), and linear in the size.
 	const float x_height = measure_x_height(s);
 	const float cap_height = measure_cap_height(s);

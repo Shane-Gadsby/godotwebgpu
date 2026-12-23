@@ -30,6 +30,8 @@
 
 #include "paragraph_cache.h"
 
+#include "font_stats.h"
+
 #include "core/object/callable_mp.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hashfuncs.h"
@@ -75,6 +77,8 @@ void font_changed(uint64_t p_font_id) {
 uint64_t hash_bytes(const PackedByteArray &p_data) {
 	const uint8_t *p = p_data.ptr();
 	const size_t n = (size_t)p_data.size();
+	font_work_counters().file_hashes.increment();
+	font_work_counters().bytes_hashed.add((int64_t)n);
 	uint64_t h1 = 0x9E3779B97F4A7C15ull ^ n;
 	uint64_t h2 = 0xC2B2AE3D27D4EB4Full + n;
 	size_t i = 0;
@@ -149,6 +153,8 @@ uint64_t face_settings_key(TextServer *p_ts, const RID &p_rid) {
 	return k;
 }
 
+uint64_t memo_font_key(const Ref<Font> &p_font, int p_depth);
+
 uint64_t compute_font_key(const Ref<Font> &p_font, int p_depth) {
 	TextServer *ts = text_server();
 	uint64_t k = 0x464F4E54ull;
@@ -164,7 +170,7 @@ uint64_t compute_font_key(const Ref<Font> &p_font, int p_depth) {
 			identified = true;
 		}
 	} else if (Ref<FontVariation> fv = p_font; fv.is_valid()) {
-		k = mix(k, 0x56 + compute_font_key(fv->get_base_font(), p_depth + 1));
+		k = mix(k, 0x56 + memo_font_key(fv->get_base_font(), p_depth + 1));
 		k = mix(k, hash_variant(fv->get_variation_opentype()));
 		k = mix(k, (uint64_t)hash_murmur3_one_float(fv->get_variation_embolden()));
 		k = mix(k, hash_variant(fv->get_variation_transform()));
@@ -187,7 +193,7 @@ uint64_t compute_font_key(const Ref<Font> &p_font, int p_depth) {
 	}
 	const TypedArray<Font> fallbacks = p_font->get_fallbacks();
 	for (int i = 0; i < fallbacks.size(); i++) {
-		k = mix(k, 0x46 + compute_font_key(fallbacks[i], p_depth + 1));
+		k = mix(k, 0x46 + memo_font_key(fallbacks[i], p_depth + 1));
 	}
 	const TypedArray<RID> rids = p_font->get_rids();
 	for (int i = 0; i < rids.size(); i++) {
@@ -305,9 +311,14 @@ void free_entry(uint64_t p_rid_id) {
 
 } // namespace
 
-uint64_t paragraph_font_key(const Ref<Font> &p_font) {
-	if (p_font.is_null()) {
-		return 0;
+namespace {
+
+// A font's key, remembered by the font: the base font and the fallbacks of a chain are the same few files for every chain of a page, so a
+// chain's key reads theirs from here and each font file's bytes are hashed once (the key of a chain once hashed every file of it again:
+// task 708, TXT-5). A font that changes tells it (its `changed`, which a FontVariation passes on from its base and fallbacks).
+uint64_t memo_font_key(const Ref<Font> &p_font, int p_depth) {
+	if (p_font.is_null() || p_depth > 8) {
+		return compute_font_key(p_font, p_depth); // (a chain this deep is cut short: its key is not the font's own)
 	}
 	const uint64_t id = p_font->get_instance_id();
 	HashMap<uint64_t, FontKeyEntry> &keys = font_keys();
@@ -327,18 +338,31 @@ uint64_t paragraph_font_key(const Ref<Font> &p_font) {
 		}
 		sweep_at = MAX(4096u, (uint32_t)keys.size() * 2);
 	}
-	FontKeyEntry &e = keys[id];
-	if (e.valid) {
-		return e.key;
+	if (const FontKeyEntry *known = keys.getptr(id)) {
+		if (known->valid) {
+			return known->key;
+		}
 	}
-	e.key = compute_font_key(p_font, 0);
+	// (the key of a font asks for the keys of its base and fallbacks, which add to the table: the entry is looked up again after)
+	const uint64_t key = compute_font_key(p_font, p_depth);
 	cache().stats.font_keys_computed++;
+	FontKeyEntry &e = keys[id];
+	e.key = key;
 	e.valid = true;
 	if (!e.watching) {
 		e.watching = true;
 		p_font->connect_changed(callable_mp_static(&font_changed).bind(id));
 	}
 	return e.key;
+}
+
+} // namespace
+
+uint64_t paragraph_font_key(const Ref<Font> &p_font) {
+	if (p_font.is_null()) {
+		return 0;
+	}
+	return memo_font_key(p_font, 0);
 }
 
 RID paragraph_cache_acquire(uint64_t p_signature) {
