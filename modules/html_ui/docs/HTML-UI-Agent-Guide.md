@@ -763,7 +763,11 @@ and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_sig
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
 
 **View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
-grows to what it needs at that size, not at 0 x 0.
+grows to what it needs at that size, not at 0 x 0. The minimum height is the content's height at the minimum width in a layout 0 px tall, so it costs a second
+layout of the page after each layout, in a tree of the view's own: skipped (and the tree let go of) when the view is exactly as wide as its content needs
+and no box in the page reads the height of the view (no percentage height or `min-height`, no positioned box, no table, no multicol), or its content
+stops short of the view's bottom edge. A view that a container sizes to its minimum is the first case when its content's widths are whole pixels
+(fixed widths): a HUD panel of fixed columns pays no second layout (and keeps no second box tree), one of text-sized columns pays it every frame.
 
 **Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading. `sandbox` is off by default and stays off for the game's own pages. A sandboxed page:
 - reads only inside its roots, and only **plain files**, as bytes, never as Godot resources (a `.tres` can carry a script), of the types in `sandbox_file_types`: by default images `png jpg jpeg webp bmp svg`, fonts `ttf otf woff woff2`, sounds `wav ogg mp3`, video `ogv`, style sheets `css`, frames `html htm`. The game narrows or widens that list (`view.sandbox_file_types = PackedStringArray(["png", "css"])`, or add `"tga"`); a listed type is still only read as bytes and decoded, so listing `tres` makes nothing run. No `uid://`, no `.import`/`.remap`, no imported `.ctex`: a mod ships its source files, in `user://` or beside the game. `-godot-stylebox`, `-godot-material` and `shader()` are off.
