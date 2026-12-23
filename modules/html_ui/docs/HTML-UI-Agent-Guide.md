@@ -582,8 +582,10 @@ not the numbers.
     fragment program in the driver, about 11 MB of heap for `painter_full`, about 2 MB each for `painter_simple` and the filter shader. Each
     is made by the first run that needs it, so a page of plain boxes and text never pays for `painter_full`, and the first frame with a
     shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). An empty `HtmlView` holds about 18 KB of heap (it was 75 KB until task 694: its style
-    engine carried 58 KB of scratch styles and a cascade, which the threads share now), and a one-element HUD about 160 KB once it has been
-    updated, most of that its computed styles (about 6 KB each, one per element) and boxes (about 1.1 KB each); shaped paragraphs nobody shows any more are kept for the
+    engine carried 58 KB of scratch styles and a cascade, which the threads share now), and a one-element HUD about 140 KB once it has been
+    updated (it was 160 KB until task 738: the body no longer keeps a second copy of its style for siblings it cannot have, and the layout trees share one
+    initial containing block style), most of that its computed styles (about 6 KB each, one per element), boxes (about 1.1 KB each), and the painter's 16 KB
+    texture of ops; a display item is 232 bytes, and a chunk of a few ops is two heap blocks (task 714); shaped paragraphs nobody shows any more are kept for the
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
     Lines cut from a paragraph are kept with it (a layout at another width that breaks in the same places, and every row with the same

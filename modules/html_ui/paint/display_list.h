@@ -84,6 +84,84 @@ enum PaintOpType : uint8_t {
 	PAINT_BACKDROP_FILTER, // backdrop-filter: what is behind shape (a rounded rect) is replaced by its filtered self: DisplayList::filters[filter_index]
 };
 
+// The fields of a display item that only some kinds use (task 714): a layer's, a stroked or moved text's, a box-shadow's. A plain box, text or
+// image op does not carry them (they were 130 of the item's 360 bytes): PaintOp::x() reads them (the defaults when the op has none) and
+// PaintOp::xw() makes them for the write.
+struct PaintOpExt {
+	Shadow shadow; // PAINT_SHADOW
+	float opacity = 1.0f; // PAINT_PUSH_LAYER
+	Transform2D transform; // PAINT_PUSH_LAYER
+	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
+	float ancestor_alpha = 1.0f; // PAINT_PUSH_LAYER: the opacity of the plain opacity layers around it, which a canvas group of its own must not apply twice
+	int viewport_index = -1; // PAINT_PUSH_LAYER: into DisplayList::viewports: the layer is drawn into a viewport of its own (see ViewportSpec).
+	int polygon_index = -1; // PAINT_PUSH_CLIP: into DisplayList::polygons: the clip is that polygon (shape.rect is its bounds), not a rounded rectangle.
+	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
+	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
+	Color stroke_color; // PAINT_TEXT
+	Vector2 text_shift; // PAINT_TEXT with text_part 3: where the glyphs are moved to
+	int glyph_from = 0; // PAINT_TEXT with text_part 1: only the glyphs from this index of the shaped text (the stroke group of one glyph, or of a run of glyphs whose strokes do not touch)
+	int glyph_to = -1; // PAINT_TEXT with text_part 1: up to (not including) this glyph; -1 to the end, the ellipsis too
+	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
+	int fx_count = 0;
+};
+
+inline const PaintOpExt PAINT_OP_EXT_DEFAULT;
+
+// Owns a PaintOpExt, or none. A copy of it is a copy of what it holds.
+class PaintOpExtRef {
+	PaintOpExt *ptr = nullptr;
+
+public:
+	PaintOpExtRef() {}
+	PaintOpExtRef(const PaintOpExtRef &p_other) {
+		if (p_other.ptr) {
+			ptr = memnew(PaintOpExt(*p_other.ptr));
+		}
+	}
+	PaintOpExtRef(PaintOpExtRef &&p_other) noexcept :
+			ptr(p_other.ptr) {
+		p_other.ptr = nullptr;
+	}
+	PaintOpExtRef &operator=(const PaintOpExtRef &p_other) {
+		if (this != &p_other) {
+			if (p_other.ptr) {
+				if (ptr) {
+					*ptr = *p_other.ptr;
+				} else {
+					ptr = memnew(PaintOpExt(*p_other.ptr));
+				}
+			} else if (ptr) {
+				memdelete(ptr);
+				ptr = nullptr;
+			}
+		}
+		return *this;
+	}
+	PaintOpExtRef &operator=(PaintOpExtRef &&p_other) noexcept {
+		if (this != &p_other) {
+			if (ptr) {
+				memdelete(ptr);
+			}
+			ptr = p_other.ptr;
+			p_other.ptr = nullptr;
+		}
+		return *this;
+	}
+	~PaintOpExtRef() {
+		if (ptr) {
+			memdelete(ptr);
+		}
+	}
+	bool is_set() const { return ptr != nullptr; }
+	const PaintOpExt &get() const { return ptr ? *ptr : PAINT_OP_EXT_DEFAULT; }
+	PaintOpExt &edit() {
+		if (!ptr) {
+			ptr = memnew(PaintOpExt);
+		}
+		return *ptr;
+	}
+};
+
 struct PaintOp {
 	PaintOpType type = PAINT_BOX;
 	BoxId box = INVALID_BOX;
@@ -92,7 +170,6 @@ struct PaintOp {
 	float border_widths[4] = {};
 	Color border_colors[4];
 	BorderStyle border_styles[4] = {};
-	Shadow shadow;
 	int gradient_index = -1; // into DisplayList::gradients
 	RID texture; // PAINT_IMAGE
 	Rect2 src_rect; // PAINT_IMAGE: the texture region in px. PAINT_GRADIENT: the gradient box (one tile), view space.
@@ -102,27 +179,17 @@ struct PaintOp {
 	bool nearest = false; // PAINT_IMAGE: sample with nearest filtering (image-rendering: pixelated | crisp-edges)
 	bool silhouette = false; // PAINT_IMAGE: draw the picture's alpha in `color` (rgb and alpha), the picture's own colours left out: one drop-shadow of an <img> (task 548)
 	int text_fragment = -1; // PAINT_TEXT: index into the box's text_fragments
-	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
-	Color stroke_color; // PAINT_TEXT
 	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
 	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke; 3 only the glyphs, in `color`, moved by text_shift: one drop-shadow of a filtered text box (task 560)
-	Vector2 text_shift; // PAINT_TEXT with text_part 3: where the glyphs are moved to
-	int glyph_from = 0; // PAINT_TEXT with text_part 1: only the glyphs from this index of the shaped text (the stroke group of one glyph, or of a run of glyphs whose strokes do not touch)
-	int glyph_to = -1; // PAINT_TEXT with text_part 1: up to (not including) this glyph; -1 to the end, the ellipsis too
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
-	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
-	int fx_count = 0;
-	float opacity = 1.0f; // PAINT_PUSH_LAYER
-	Transform2D transform; // PAINT_PUSH_LAYER
-	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
-	float ancestor_alpha = 1.0f; // PAINT_PUSH_LAYER: the opacity of the plain opacity layers around it, which a canvas group of its own must not apply twice
-	int viewport_index = -1; // PAINT_PUSH_LAYER: into DisplayList::viewports: the layer is drawn into a viewport of its own (see ViewportSpec).
-	int polygon_index = -1; // PAINT_PUSH_CLIP: into DisplayList::polygons: the clip is that polygon (shape.rect is its bounds), not a rounded rectangle.
 	bool force_mask = false; // PAINT_PUSH_CLIP: clip with the mask shader even when the shape is a plain rectangle (a scissor cannot follow a rotation).
-	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
 	mutable uint64_t paint_hash = 0; // what the painter's key of the op was (CanvasPainter::_hash_op()), kept with it so that an op the display list takes from the last build is not hashed again; 0: not worked out
 	mutable uint32_t paint_hot = 0; // the painter's replay number at which this op's content last differed from what its box drew before (CanvasPainter::_track_ops()); carried with the op, like paint_hash. 0: not seen to change
 	bool group_opacity = false; // PAINT_PUSH_LAYER, opacity < 1 only: the layer is a canvas group drawn once through `opacity` (overlapping items composite before they fade), not a modulate its items inherit.
+	PaintOpExtRef ext; // the fields few kinds use (PaintOpExt)
+
+	const PaintOpExt &x() const { return ext.get(); }
+	PaintOpExt &xw() { return ext.edit(); }
 };
 
 // A -godot-material on an element: its layer (PAINT_PUSH_LAYER with resource_index) is drawn into a canvas group and the shader
@@ -359,6 +426,107 @@ struct ChunkPatchData {
 	uint32_t bars_end = 0;
 };
 
+// A vector of trivially copyable items that keeps its first N in the object (task 714): a chunk's items are most often one run of ops, which
+// then needs no heap block of its own.
+template <class T, uint32_t N>
+class InlineVec {
+	T inline_data[N];
+	T *heap = nullptr;
+	uint32_t count = 0;
+	uint32_t capacity = N;
+
+	T *data() { return heap ? heap : inline_data; }
+	const T *data() const { return heap ? heap : inline_data; }
+
+public:
+	InlineVec() {}
+	InlineVec(const InlineVec &p_other) { *this = p_other; }
+	InlineVec &operator=(const InlineVec &p_other) {
+		if (this != &p_other) {
+			count = 0;
+			reserve(p_other.count);
+			for (uint32_t i = 0; i < p_other.count; i++) {
+				data()[i] = p_other.data()[i];
+			}
+			count = p_other.count;
+		}
+		return *this;
+	}
+	~InlineVec() {
+		if (heap) {
+			memfree(heap);
+		}
+	}
+	uint32_t size() const { return count; }
+	bool is_empty() const { return count == 0; }
+	T *ptr() { return data(); }
+	const T *ptr() const { return data(); }
+	T *ptrw() { return data(); }
+	T &operator[](uint32_t p_index) {
+		DEV_ASSERT(p_index < count);
+		return data()[p_index];
+	}
+	const T &operator[](uint32_t p_index) const {
+		DEV_ASSERT(p_index < count);
+		return data()[p_index];
+	}
+	T *begin() { return data(); }
+	T *end() { return data() + count; }
+	const T *begin() const { return data(); }
+	const T *end() const { return data() + count; }
+	T &back() { return data()[count - 1]; }
+	const T &back() const { return data()[count - 1]; }
+	void clear() { count = 0; }
+	void reserve(uint32_t p_size) {
+		if (p_size <= capacity) {
+			return;
+		}
+		uint32_t wanted = MAX(p_size, capacity + capacity / 2 + 1);
+		T *grown = (T *)memalloc(wanted * sizeof(T));
+		for (uint32_t i = 0; i < count; i++) {
+			grown[i] = data()[i];
+		}
+		if (heap) {
+			memfree(heap);
+		}
+		heap = grown;
+		capacity = wanted;
+	}
+	void push_back(const T &p_item) {
+		const T copy = p_item;
+		if (count == capacity) {
+			reserve(count + 1);
+		}
+		data()[count++] = copy;
+	}
+	void resize(uint32_t p_size) {
+		reserve(p_size);
+		for (uint32_t i = count; i < p_size; i++) {
+			data()[i] = T();
+		}
+		count = p_size;
+	}
+	void remove_at(uint32_t p_index) {
+		ERR_FAIL_UNSIGNED_INDEX(p_index, count);
+		for (uint32_t i = p_index + 1; i < count; i++) {
+			data()[i - 1] = data()[i];
+		}
+		count--;
+	}
+	void insert(uint32_t p_index, const T &p_item) {
+		ERR_FAIL_UNSIGNED_INDEX(p_index, count + 1);
+		const T copy = p_item;
+		if (count == capacity) {
+			reserve(count + 1);
+		}
+		for (uint32_t i = count; i > p_index; i--) {
+			data()[i] = data()[i - 1];
+		}
+		data()[p_index] = copy;
+		count++;
+	}
+};
+
 // One retained paint unit in DisplayList::chunks (indexed by BoxId; chunk 0 is the document root wrapper).
 struct DisplayChunk {
 	BoxId box = INVALID_BOX;
@@ -369,7 +537,7 @@ struct DisplayChunk {
 	uint32_t child_chunk_count = 0; // number of CHILD entries in items[]
 
 	LocalVector<PaintOp> ops;
-	LocalVector<ChunkItem> items;
+	InlineVec<ChunkItem, 1> items;
 	ChunkTables *tables = nullptr;
 	Vector<PaintOp> escaped_outlines; // outlines emitted when !own_outlines, flushed by the enclosing own_outlines chunk
 

@@ -294,7 +294,54 @@ TEST_CASE("[HtmlUI][LoadWork] a view carries what it uses") {
 	}
 }
 
-// Task 738: the first update of a one element view.
+// Tasks 714 and 738. A display item is one PaintOp; a chunk is a DisplayChunk with its ops and its items. What a list of 2,000 items holds, in bytes
+// and heap blocks, is counted by building one from a laid out page, and the first update of a one element view by what it allocates and keeps.
+struct ListCost {
+	uint64_t bytes = 0;
+	uint64_t blocks = 0;
+	uint32_t ops = 0;
+	uint32_t chunks = 0;
+};
+
+static String rows_page(int p_rows) {
+	String rows = "<style>body{margin:0} .r{height:6px;background:#8ab;border:1px solid #345}</style>";
+	for (int i = 0; i < p_rows; i++) {
+		rows += "<div class=r>x</div>";
+	}
+	return rows;
+}
+
+static String chunks_page(int p_count) {
+	String chunks = "<style>body{margin:0} .c{display:inline-block;width:20px;height:6px;background:#8ab}</style>";
+	for (int i = 0; i < p_count; i++) {
+		chunks += "<span class=c>x</span>";
+	}
+	return chunks;
+}
+
+static ListCost build_list_cost(HtmlView *p_view) {
+	ListCost c;
+	DisplayList list;
+	DisplayListContext ctx;
+	ctx.retain_chunks = true; // as a view keeps its list
+	const uint64_t m0 = Memory::get_mem_usage();
+	const uint64_t a0 = Memory::get_thread_alloc_calls();
+	build_display_list(p_view->get_layout_tree(), ctx, list);
+	c.bytes = Memory::get_mem_usage() - m0;
+	c.blocks = Memory::get_thread_alloc_calls() - a0;
+	c.ops = list.get_op_count();
+	c.chunks = list.chunks_total;
+	return c;
+}
+
+static HtmlView *page_view(const String &p_html) {
+	HtmlView *v = new_view();
+	v->set_size(Size2(600, 400));
+	v->load_html_string(p_html);
+	v->update_now();
+	return v;
+}
+
 // What the first update of a one element view keeps, in bytes, and the heap blocks it asks for. Three views are made so that what a thread keeps
 // for all of its views (its cascade scratch) is there before the one that is counted.
 static void first_update_cost(int64_t &r_bytes, uint64_t &r_blocks) {
@@ -314,6 +361,25 @@ static void first_update_cost(int64_t &r_bytes, uint64_t &r_blocks) {
 	memdelete(first);
 }
 
+TEST_CASE("[HtmlUI][LoadWork][Footprint] a display item is slim and a display list is small") {
+	HtmlView *list_view = page_view(rows_page(1000));
+	const ListCost list = build_list_cost(list_view);
+	memdelete(list_view);
+	HtmlView *many_view = page_view(chunks_page(200));
+	const ListCost many = build_list_cost(many_view);
+	memdelete(many_view);
+	const double per_chunk = many.chunks > 1 ? (double)many.blocks / (double)(many.chunks - 1) : 0.0;
+	print_line(vformat("FOOTPRINT sizeof(PaintOp) %d sizeof(DisplayChunk) %d sizeof(ChunkItem) %d", (int64_t)sizeof(PaintOp), (int64_t)sizeof(DisplayChunk), (int64_t)sizeof(ChunkItem)));
+	print_line(vformat("FOOTPRINT list of %d ops: %d bytes, %d blocks, %d chunks; %d chunks: %d bytes, %d blocks (%.2f blocks a chunk)", (int64_t)list.ops, (int64_t)list.bytes, (int64_t)list.blocks, (int64_t)list.chunks, (int64_t)many.chunks, (int64_t)many.bytes, (int64_t)many.blocks, per_chunk));
+	// Before the change: sizeof(PaintOp) 360, a list of 2,001 ops 952,264 bytes, 5.19 heap blocks a chunk.
+	CHECK_MESSAGE(sizeof(PaintOp) <= 240, "a display item carries what only some kinds use");
+	if (Memory::get_mem_usage() != 0) {
+		CHECK_MESSAGE(list.ops >= 2000, "the page makes at least 2,000 items");
+		CHECK_MESSAGE(list.bytes <= (uint64_t)list.ops * 340, "a display list is too large");
+		CHECK_MESSAGE(per_chunk <= 2.5, "a chunk takes too many heap blocks");
+	}
+}
+
 TEST_CASE("[HtmlUI][LoadWork][Footprint] the first update of a one element view allocates little") {
 	int64_t kept = 0;
 	uint64_t blocks = 0;
@@ -323,6 +389,86 @@ TEST_CASE("[HtmlUI][LoadWork][Footprint] the first update of a one element view 
 	if (Memory::get_mem_usage() != 0) {
 		CHECK_MESSAGE(kept <= 90000, "the first update of a one element view keeps too much");
 	}
+}
+
+static double median_of(Vector<double> &p_values) {
+	p_values.sort();
+	return p_values[p_values.size() / 2];
+}
+
+// Timing for tasks 714 and 738 (HTMLUI_BENCH=1 prints `BENCH {...}`): building a list of 2,000 items from a laid out page, a frame of a busy page, creating
+// 100 one element views; and the byte and block counts above.
+TEST_CASE("[HtmlUI][LoadWork][Footprint][FootprintBench] benchmark: a display list, a busy frame and new views (tasks 714 and 738)") {
+	const bool real = OS::get_singleton()->has_environment("HTMLUI_BENCH");
+	const int rounds = real ? 21 : 2;
+	const auto now_us = []() { return (double)OS::get_singleton()->get_ticks_usec(); };
+
+	HtmlView *list_view = page_view(rows_page(1000));
+	HtmlView *many_view = page_view(chunks_page(200));
+	String busy = "<style>body{margin:0;font:14px sans-serif} .row{height:22px;display:flex;gap:4px;background:#223} .row b{width:60px;color:#fc0} .row.hot{background:#845;border:1px solid #fff;box-shadow:0 0 4px #000} .row i{opacity:.8}</style><div id='l'>";
+	for (int i = 0; i < 300; i++) {
+		busy += vformat("<div class='row' id='r%d'><b>%d</b><i>item %d</i><span style='-webkit-text-stroke:1px #000'>score</span></div>", i, i, i);
+	}
+	busy += "</div>";
+	HtmlView *busy_view = page_view(busy);
+
+	Vector<double> build_us, many_us, frame_us, views_us;
+	for (int round = 0; round < rounds + 1; round++) {
+		double t = now_us();
+		{
+			DisplayList list;
+			DisplayListContext ctx;
+			ctx.retain_chunks = true;
+			build_display_list(list_view->get_layout_tree(), ctx, list);
+		}
+		const double t_build = now_us() - t;
+		t = now_us();
+		{
+			DisplayList list;
+			DisplayListContext ctx;
+			ctx.retain_chunks = true;
+			build_display_list(many_view->get_layout_tree(), ctx, list);
+		}
+		const double t_many = now_us() - t;
+		t = now_us();
+		for (int i = 0; i < 20; i++) {
+			Ref<HtmlElement> row = busy_view->get_element_by_id(vformat("r%d", (round * 20 + i) % 300));
+			row->toggle_class("hot");
+			busy_view->process_frame_for_test(0.016);
+		}
+		const double t_frame = (now_us() - t) / 20.0;
+		t = now_us();
+		LocalVector<HtmlView *> views;
+		for (int i = 0; i < 100; i++) {
+			HtmlView *v = new_view();
+			v->load_html_string("<div>x</div>");
+			v->update_now();
+			views.push_back(v);
+		}
+		const double t_views = now_us() - t;
+		for (HtmlView *v : views) {
+			memdelete(v);
+		}
+		if (round > 0) {
+			build_us.push_back(t_build);
+			many_us.push_back(t_many);
+			frame_us.push_back(t_frame);
+			views_us.push_back(t_views);
+		}
+	}
+	const ListCost list = build_list_cost(list_view);
+	const ListCost many = build_list_cost(many_view);
+	int64_t kept = 0;
+	uint64_t blocks = 0;
+	first_update_cost(kept, blocks);
+	if (real) {
+		print_line(vformat("BENCH {\"build_us\":%d,\"chunks_us\":%d,\"frame_us\":%d,\"views_us\":%d,\"list_bytes\":%d,\"list_blocks\":%d,\"chunk_blocks_x100\":%d,\"first_update_bytes\":%d,\"first_update_blocks\":%d,\"op_bytes\":%d}",
+				(int64_t)median_of(build_us), (int64_t)median_of(many_us), (int64_t)median_of(frame_us), (int64_t)median_of(views_us), (int64_t)list.bytes, (int64_t)list.blocks,
+				(int64_t)(many.chunks > 1 ? 100.0 * (double)many.blocks / (double)(many.chunks - 1) : 0.0), kept, (int64_t)blocks, (int64_t)sizeof(PaintOp)));
+	}
+	memdelete(list_view);
+	memdelete(many_view);
+	memdelete(busy_view);
 }
 
 } // namespace TestHtmlUILoadWork

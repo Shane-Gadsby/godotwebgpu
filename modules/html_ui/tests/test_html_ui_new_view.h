@@ -469,7 +469,7 @@ static bool same_ops(const DisplayList &p_a, const DisplayList &p_b) {
 	for (int i = 0; i < p_a.ops.size(); i++) {
 		const PaintOp &a = p_a.ops[i];
 		const PaintOp &b = p_b.ops[i];
-		if (a.type != b.type || a.shape.rect != b.shape.rect || a.color != b.color || a.opacity != b.opacity || a.transform != b.transform || a.src_rect != b.src_rect) {
+		if (a.type != b.type || a.shape.rect != b.shape.rect || a.color != b.color || a.x().opacity != b.x().opacity || a.x().transform != b.x().transform || a.src_rect != b.src_rect) {
 			return false;
 		}
 		for (int j = 0; j < 4; j++) {

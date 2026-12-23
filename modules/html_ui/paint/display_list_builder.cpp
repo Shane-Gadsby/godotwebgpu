@@ -1399,7 +1399,7 @@ class Builder {
 				}
 				poly.evenodd = p_clip.evenodd;
 				poly.bounds = p_clip.bounds;
-				op.polygon_index = cur_polygons().size();
+				op.xw().polygon_index = cur_polygons().size();
 				cur_polygons().push_back(poly);
 				group = true;
 			}
@@ -1423,14 +1423,14 @@ class Builder {
 		PaintOp op;
 		op.type = PAINT_PUSH_LAYER;
 		op.box = p_box;
-		op.opacity = p_opacity;
-		op.transform = p_transform;
+		op.xw().opacity = p_opacity;
+		op.xw().transform = p_transform;
 		op.resource_index = p_material;
-		op.filter_index = p_filter;
-		op.viewport_index = p_viewport;
-		op.mask_index = p_mask;
+		op.xw().filter_index = p_filter;
+		op.xw().viewport_index = p_viewport;
+		op.xw().mask_index = p_mask;
 		op.group_opacity = p_group && p_viewport < 0 && p_material < 0 && p_filter < 0 && p_mask < 0 && p_opacity < 1.0f;
-		op.ancestor_alpha = read_alpha();
+		op.xw().ancestor_alpha = read_alpha();
 		op.shape.rect = p_material_rect;
 		emit(op);
 		if (cur_chunk) {
@@ -2176,7 +2176,7 @@ class Builder {
 			PaintOp op;
 			op.type = PAINT_SHADOW;
 			op.shape = p_shape;
-			op.shadow = sh;
+			op.xw().shadow = sh;
 			emit(op);
 		}
 	}
@@ -3174,8 +3174,8 @@ class Builder {
 			op.text_fragment = i;
 			op.color = fs->fill_color();
 			if (fs->text_stroke_width > 0.0f && fs->stroke_color().a > 0.0f) {
-				op.stroke_width = fs->text_stroke_width;
-				op.stroke_color = fs->stroke_color();
+				op.xw().stroke_width = fs->text_stroke_width;
+				op.xw().stroke_color = fs->stroke_color();
 				op.stroke_first = fs->paints_stroke_first();
 			}
 			TextRenderingFacts facts;
@@ -3187,8 +3187,8 @@ class Builder {
 				if (const TextFxBox *info = ctx.text_fx->boxes.getptr(p_id)) {
 					Vector<GlyphFx> states;
 					if (text_fx_glyph_states(*ctx.text_fx, b, *info, b.text_fragments[i], states)) {
-						op.fx_begin = cur_glyph_fx().size();
-						op.fx_count = states.size();
+						op.xw().fx_begin = cur_glyph_fx().size();
+						op.xw().fx_count = states.size();
 						cur_glyph_fx().append_array(states);
 						for (const GlyphFx &fx : states) {
 							facts.glyph_transforms = facts.glyph_transforms || fx.has_linear_transform();
@@ -3200,31 +3200,31 @@ class Builder {
 			if (text_shadow_on) {
 				op.color = text_shadow_color; // a drop-shadow's copy of the glyphs (plan_img_shadows(), task 560)
 				op.text_part = 3;
-				op.text_shift = text_shadow_shift;
+				op.xw().text_shift = text_shadow_shift;
 				emit(op);
 				continue;
 			}
-			if (op.stroke_width > 0.0f && op.stroke_color.a < 0.999f && real_depth == 0 && b.text_fragments[i].flow == FRAME_H) {
+			if (op.x().stroke_width > 0.0f && op.x().stroke_color.a < 0.999f && real_depth == 0 && b.text_fragments[i].flow == FRAME_H) {
 				// A translucent stroke is drawn opaque into a canvas group that fades it once: the stroke is one shape in Chrome (the
 				// wedges of its miter joins and the places its outline overlaps itself must not blend twice). The engine's groups do not
 				// nest, so inside one the stroke is drawn as it is.
 				PaintOp stroke = op;
 				stroke.text_part = 1;
-				stroke.stroke_color.a = 1.0f;
+				stroke.xw().stroke_color.a = 1.0f;
 				op.text_part = 2;
 				// One group for the glyphs whose strokes do not touch, a group of its own for each that overlaps the one before: strokes of
 				// different glyphs blend over each other, as Chrome's do. (Per-glyph effects move glyphs: those keep the one group.)
 				Vector<int> starts;
-				if (op.fx_count == 0) {
-					text_stroke_glyph_runs(b.text_fragments[i].shaped, op.stroke_width, fs->letter_spacing, fs->word_spacing, starts);
+				if (op.x().fx_count == 0) {
+					text_stroke_glyph_runs(b.text_fragments[i].shaped, op.x().stroke_width, fs->letter_spacing, fs->word_spacing, starts);
 				} else {
 					starts.push_back(0);
 				}
 				auto emit_stroke = [&]() {
 					for (int s = 0; s < starts.size(); s++) {
-						stroke.glyph_from = starts[s];
-						stroke.glyph_to = s + 1 < starts.size() ? starts[s + 1] : -1;
-						push_layer(p_id, op.stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
+						stroke.xw().glyph_from = starts[s];
+						stroke.xw().glyph_to = s + 1 < starts.size() ? starts[s + 1] : -1;
+						push_layer(p_id, op.x().stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
 						emit(stroke);
 						emit_simple(PAINT_POP_LAYER, p_id);
 					}
@@ -3746,9 +3746,50 @@ class Builder {
 		pd.ranges.push_back(r);
 	}
 
+	// A chunk keeps the data for setting its ops in place only when it has enough of them (finish_patch_data()), but every chunk is given one
+	// while it is built: a chunk that does not keep it hands it back here, with the room its ranges grew to, for the next chunk (task 714: a
+	// chunk of two ops was two heap blocks and two frees of this).
+	struct PatchPool {
+		LocalVector<ChunkPatchData *> spare;
+		~PatchPool() {
+			for (ChunkPatchData *pd : spare) {
+				memdelete(pd);
+			}
+		}
+	};
+	static PatchPool &patch_pool() {
+		static thread_local PatchPool pool;
+		return pool;
+	}
+
+	static void recycle_patch_data(ChunkPatchData *p_pd) {
+		PatchPool &pool = patch_pool();
+		if (pool.spare.size() >= 8 || p_pd->ranges.get_capacity() > 256) {
+			memdelete(p_pd);
+			return;
+		}
+		p_pd->ranges.clear();
+		p_pd->first_range.clear();
+		p_pd->index_built = false;
+		p_pd->ranges_bad = false;
+		p_pd->ranges_ok = false;
+		p_pd->has_inner = false;
+		p_pd->inner = ChunkInner();
+		p_pd->scroll_op = -1;
+		p_pd->bars_begin = 0;
+		p_pd->bars_end = 0;
+		pool.spare.push_back(p_pd);
+	}
+
 	static ChunkPatchData &ensure_patch(DisplayChunk *p_chunk) {
 		if (!p_chunk->patch) {
-			p_chunk->patch = memnew(ChunkPatchData);
+			PatchPool &pool = patch_pool();
+			if (pool.spare.is_empty()) {
+				p_chunk->patch = memnew(ChunkPatchData);
+			} else {
+				p_chunk->patch = pool.spare[pool.spare.size() - 1];
+				pool.spare.resize(pool.spare.size() - 1);
+			}
 		}
 		return *p_chunk->patch;
 	}
@@ -5219,7 +5260,7 @@ class Builder {
 	}
 
 	static bool outline_op_equal(const PaintOp &p_a, const PaintOp &p_b) {
-		if (p_a.type != p_b.type || p_a.box != p_b.box || p_a.shape.rect != p_b.shape.rect || p_a.color != p_b.color || p_a.opacity != p_b.opacity) {
+		if (p_a.type != p_b.type || p_a.box != p_b.box || p_a.shape.rect != p_b.shape.rect || p_a.color != p_b.color || p_a.x().opacity != p_b.x().opacity) {
 			return false;
 		}
 		for (int i = 0; i < 4; i++) {
@@ -5636,6 +5677,7 @@ class Builder {
 			ch->reset_content();
 		} else {
 			ch = memnew(DisplayChunk);
+			ch->ops.reserve(2); // (a box and its text: one block, not one for each growth)
 			out.chunks[p_id] = ch;
 			created_chunks.push_back(p_id);
 		}
@@ -6080,7 +6122,7 @@ class Builder {
 			op.type = PAINT_BACKDROP_FILTER;
 			op.box = p_id;
 			op.shape = border_shape;
-			op.filter_index = backdrop_index;
+			op.xw().filter_index = backdrop_index;
 			emit(op);
 		};
 		if (backdrop_index >= 0 && (layer_is_group || viewport_layer)) {
@@ -6855,19 +6897,19 @@ class Builder {
 				case PAINT_BOX:
 					break;
 				case PAINT_PUSH_CLIP:
-					if (op.force_mask || op.polygon_index >= 0) {
+					if (op.force_mask || op.x().polygon_index >= 0) {
 						return false;
 					}
 					break;
 				default:
 					return false;
 			}
-			if (op.filter_index >= 0 || op.mask_index >= 0 || op.viewport_index >= 0) {
+			if (op.x().filter_index >= 0 || op.x().mask_index >= 0 || op.x().viewport_index >= 0) {
 				return false;
 			}
 		}
 		const PaintOp &push = ch->ops[0];
-		if (layers != 1 || push.opacity != 1.0f || push.group_opacity || push.resource_index >= 0) {
+		if (layers != 1 || push.x().opacity != 1.0f || push.group_opacity || push.resource_index >= 0) {
 			return false;
 		}
 		if (transform_is_participant(tree, p_id) || transform_is_context_root(tree, p_id) || parent_has_perspective(p_id)) {
@@ -6891,7 +6933,7 @@ class Builder {
 				return false;
 			}
 		}
-		if (raster_factor_of(ch->env.layer_transform * push.transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
+		if (raster_factor_of(ch->env.layer_transform * push.x().transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
 			return false; // what is drawn at the scale of its layers is drawn at another
 		}
 		for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
@@ -7036,12 +7078,13 @@ class Builder {
 			return;
 		}
 		pd->ranges_ok = !pd->ranges_bad && pd->has_inner && !pd->ranges.is_empty() && p_ch->ops.size() >= patch_min_ops;
+		if (!pd->ranges_ok && pd->scroll_op < 0) {
+			recycle_patch_data(pd);
+			p_ch->patch = nullptr;
+			return;
+		}
 		if (!pd->ranges_ok) {
 			pd->ranges.reset();
-		}
-		if (!pd->ranges_ok && pd->scroll_op < 0) {
-			memdelete(pd);
-			p_ch->patch = nullptr;
 		}
 	}
 
@@ -7430,7 +7473,7 @@ class Builder {
 				}
 			}
 			if (pp.scroll) {
-				ch->ops[pd.scroll_op].transform = pp.scroll_xf;
+				ch->ops[pd.scroll_op].xw().transform = pp.scroll_xf;
 				ch->ops[pd.scroll_op].paint_hash = 0;
 				for (uint32_t i = 0; i < pp.bar_ops.size(); i++) {
 					ch->ops[pd.bars_begin + i] = pp.bar_ops[i];
@@ -8064,10 +8107,10 @@ class Builder {
 
 		for (const MovedPatch &mp : moved_patches) {
 			DisplayChunk *ch = out.chunks[mp.box];
-			if (dirty_self.has(mp.box) || dirty_subtree.has(mp.box) || ch->ops[0].transform == mp.xform) {
+			if (dirty_self.has(mp.box) || dirty_subtree.has(mp.box) || ch->ops[0].x().transform == mp.xform) {
 				continue; // a record below does it, or it did not move
 			}
-			ch->ops[0].transform = mp.xform;
+			ch->ops[0].xw().transform = mp.xform;
 			const uint64_t ver = out.next_chunk_version++;
 			ch->version = ver;
 			ch->subtree_version = ver;
@@ -8527,20 +8570,20 @@ void DisplayList::_materialize_flat() {
 							op.resource_index += f.mat_off;
 						}
 					}
-					if (op.filter_index >= 0) {
-						op.filter_index += f.filter_off;
+					if (op.x().filter_index >= 0) {
+						op.xw().filter_index += f.filter_off;
 					}
-					if (op.viewport_index >= 0) {
-						op.viewport_index += f.vp_off;
+					if (op.x().viewport_index >= 0) {
+						op.xw().viewport_index += f.vp_off;
 					}
-					if (op.polygon_index >= 0) {
-						op.polygon_index += f.poly_off;
+					if (op.x().polygon_index >= 0) {
+						op.xw().polygon_index += f.poly_off;
 					}
-					if (op.mask_index >= 0) {
-						op.mask_index += f.mask_off;
+					if (op.x().mask_index >= 0) {
+						op.xw().mask_index += f.mask_off;
 					}
-					if (op.fx_begin >= 0) {
-						op.fx_begin += f.fx_off;
+					if (op.x().fx_begin >= 0) {
+						op.xw().fx_begin += f.fx_off;
 					}
 				}
 			}
