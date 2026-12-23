@@ -1368,10 +1368,22 @@ void ViewBindings::_write_text(HtmlView &p_view, NodeId p_text, const String &p_
 	dom.set_text(p_text, p_value);
 }
 
+namespace {
+struct OwnWrites {
+	int &count;
+	explicit OwnWrites(int &p_count) :
+			count(p_count) {
+		count++;
+	}
+	~OwnWrites() { count--; }
+};
+} // namespace
+
 void ViewBindings::step_rolls(HtmlView &p_view, double p_delta) {
 	if (likely(rolls.is_empty())) {
 		return;
 	}
+	OwnWrites own(own_writes);
 	Dom &dom = p_view.get_dom();
 	LocalVector<NodeId> ended;
 	for (KeyValue<NodeId, Roll> &kv : rolls) {
@@ -3109,6 +3121,7 @@ bool ViewBindings::after_layout(HtmlView &p_view) {
 		return false;
 	}
 	lists_wait_for_layout = false;
+	OwnWrites own(own_writes);
 	Dom &dom = p_view.get_dom();
 	bool changed = false;
 	LocalVector<NodeId> gone;
@@ -3174,6 +3187,7 @@ void ViewBindings::step_lists(HtmlView &p_view, double p_delta) {
 	if (likely(slides.is_empty() && leavings.is_empty())) {
 		return;
 	}
+	OwnWrites own(own_writes);
 	Dom &dom = p_view.get_dom();
 	LocalVector<NodeId> arrived;
 	for (KeyValue<NodeId, Slide> &kv : slides) {
@@ -4485,6 +4499,242 @@ void ViewBindings::report_attribute_error(HtmlView &p_view, NodeId p_node, const
 	} else {
 		WARN_PRINT(text);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pooling (HtmlView.from_pool(), task 625)
+
+String ViewBindings::pool_begin(HtmlView &p_view) {
+	Dom &dom = p_view.get_dom();
+	pool_originals.reset();
+	HashMap<uint32_t, PoolOriginal> &originals = pool_originals.make();
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		const Binding *b = slots[i];
+		if (!b) {
+			continue;
+		}
+		PoolOriginal o;
+		switch (b->kind) {
+			case K_HTML:
+				return "the page has a bind:html, which writes markup the pool does not take back";
+			case K_VALUE:
+			case K_CHECKED:
+				return "the page binds a form control (bind:value or bind:checked), whose value the pool does not take back";
+			case K_TEXT: {
+				const NodeId first = dom.get(b->node).first_child;
+				if (first != INVALID_NODE) {
+					if (dom.get(first).next_sibling != INVALID_NODE || dom.get(first).type != NODE_TEXT) {
+						return "an element with bind:text holds more than its text";
+					}
+					o.present = true;
+					o.text = dom.get(first).text;
+				}
+			} break;
+			case K_ATTR:
+			case K_INTERP_ATTR: {
+				if (const String *v = dom.get_attribute(b->node, b->target)) {
+					o.present = true;
+					o.text = *v;
+				}
+			} break;
+			case K_CLASS:
+			case K_CLASS_TOGGLE: {
+				if (const String *v = dom.get_attribute(b->node, SNAME("class"))) {
+					o.present = true;
+					o.text = *v;
+				}
+			} break;
+			case K_STYLE:
+			case K_SHOW: {
+				if (const String *v = dom.get_attribute(b->node, SNAME("style"))) {
+					o.present = true;
+					o.text = *v;
+				}
+			} break;
+			case K_INTERP_TEXT: {
+				o.present = true;
+				o.text = dom.get(b->node).text;
+			} break;
+			case K_FOR:
+			case K_IF:
+				break;
+		}
+		originals[b->id] = o;
+	}
+	return String();
+}
+
+String ViewBindings::pool_refusal() const {
+	if (!node_models.is_empty()) {
+		return "a model was set on an element";
+	}
+	if (preview) {
+		return "the bindings are in preview";
+	}
+	return String();
+}
+
+void ViewBindings::_pool_restore(HtmlView &p_view, Binding &p_binding, const PoolOriginal &p_original) {
+	Dom &dom = p_view.get_dom();
+	const NodeId node = p_binding.node;
+	if (!dom.is_alive(node, p_binding.node_generation)) {
+		return;
+	}
+	const String *text = p_original.present ? &p_original.text : nullptr;
+	switch (p_binding.kind) {
+		case K_TEXT: {
+			const NodeId first = dom.get(node).first_child;
+			const bool same = p_original.present ? (first != INVALID_NODE && dom.get(first).next_sibling == INVALID_NODE && dom.get(first).type == NODE_TEXT && dom.get(first).text == p_original.text) : first == INVALID_NODE;
+			if (same) {
+				break;
+			}
+			for (NodeId c = first; c != INVALID_NODE;) {
+				const NodeId next = dom.get(c).next_sibling;
+				p_view.notify_subtree_removed(c);
+				c = next;
+			}
+			dom.set_text_content(node, p_original.present ? p_original.text : String());
+			p_view.note_node_changed(node);
+		} break;
+		case K_ATTR:
+		case K_INTERP_ATTR:
+			set_attribute_noting(p_view, dom, node, p_binding.target, text);
+			break;
+		case K_CLASS:
+		case K_CLASS_TOGGLE:
+			set_attribute_noting(p_view, dom, node, SNAME("class"), text);
+			break;
+		case K_STYLE:
+		case K_SHOW:
+			set_attribute_noting(p_view, dom, node, SNAME("style"), text);
+			p_view.queue_update();
+			break;
+		case K_INTERP_TEXT:
+			if (dom.get(node).text != p_original.text) {
+				dom.set_text(node, p_original.text);
+				p_view.note_node_changed(dom.get(node).parent);
+			}
+			break;
+		default:
+			break;
+	}
+}
+
+bool ViewBindings::pool_reset(HtmlView &p_view) {
+	ERR_FAIL_COND_V(!pool_originals.is_made(), false);
+	Dom &dom = p_view.get_dom();
+	bool ok = true;
+	// What it watched: the signals of the objects the model held, then every binding's list of them.
+	for (KeyValue<ObjectID, Observed> &kv : observed) {
+		Object *o = ObjectDB::get_instance(kv.key);
+		if (o && kv.value.connected) {
+			static const StringName changed("changed"), property_changed("property_changed");
+			for (const StringName &sig : { changed, property_changed }) {
+				if (o->has_signal(sig)) {
+					List<Object::Connection> conns;
+					o->get_signal_connection_list(sig, &conns);
+					for (const Object::Connection &c : conns) {
+						if (c.callable.get_object() == &p_view) {
+							o->disconnect(sig, c.callable);
+						}
+					}
+				}
+			}
+		}
+	}
+	observed.clear();
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		if (slots[i]) {
+			slots[i]->observed_objects.clear();
+		}
+	}
+	// The rows of every list, at once (a row that was leaving goes too), and what a list made of its own template.
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		Binding *b = slots[i];
+		if (!b || !b->for_state || b->scope) {
+			continue; // (the lists inside a row go with the row)
+		}
+		ForState &fs = *b->for_state;
+		LocalVector<Row *> rows = std::move(fs.rows);
+		fs.rows.clear();
+		fs.by_key.clear();
+		for (Row *r : rows) {
+			_destroy_row(p_view, r);
+		}
+		fs.pass = 0;
+		fs.dup_warned = false;
+		fs.key_warned = false;
+	}
+	for (const Leaving &l : leavings) {
+		if (dom.is_alive(l.node, l.generation)) {
+			p_view.notify_subtree_removed(l.node);
+			dom.destroy_subtree(l.node);
+		}
+	}
+	leavings.clear();
+	slides.clear();
+	rolls.clear();
+	lists_wait_for_layout = false;
+	row_scopes.clear();
+	// The elements a bind:if took out come back (their placeholder goes), before the values below are put where they were.
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		Binding *b = slots[i];
+		if (b && b->if_state && !b->if_state->present) {
+			_apply_if(p_view, *b, true);
+			ok = ok && b->if_state->present;
+		}
+	}
+	// The rows' bindings are gone: the slots are as the page made them (no trailing holes, no free ones).
+	while (!slots.is_empty() && !slots[slots.size() - 1]) {
+		slots.resize(slots.size() - 1);
+	}
+	free_slots.clear();
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		if (!slots[i]) {
+			free_slots.push_back(i);
+		}
+	}
+	HashMap<uint32_t, PoolOriginal> &originals = *pool_originals;
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		Binding *b = slots[i];
+		if (!b) {
+			continue;
+		}
+		if (HashMap<uint32_t, PoolOriginal>::Iterator it = originals.find(b->id)) {
+			_pool_restore(p_view, *b, it->value);
+		} else if (b->kind != K_FOR && b->kind != K_IF) {
+			ok = false; // a binding the page did not have when it was recorded
+		}
+		b->has_last = false;
+		b->last = Variant();
+		b->warned = false;
+		b->pending = false;
+		b->suspend = 0;
+		b->applied_classes.clear();
+		b->dirty = false;
+		if (b->if_state) {
+			b->if_state->present = true;
+			b->if_state->anchor = INVALID_NODE;
+		}
+	}
+	anchors.clear();
+	// The model goes, and every binding waits for the next one as it did after the page was scanned.
+	model = Variant();
+	for (int i = 0; i < 3; i++) {
+		queues[i].clear();
+	}
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		if (slots[i]) {
+			_mark(*slots[i]);
+		}
+	}
+	_drop_handler_programs();
+	settled_warned = false;
+	flushing = false;
+	stats = Stats();
+	p_view.schedule_handler_check();
+	p_view.queue_update();
+	return ok;
 }
 
 bool ViewBindings::is_interpolated(NodeId p_node, const StringName &p_attr) const {

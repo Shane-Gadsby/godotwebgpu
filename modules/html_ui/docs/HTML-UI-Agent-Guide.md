@@ -877,6 +877,23 @@ and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
 **Game feel outside the page.** Also one call each: `FloatingText.pop("+$5", element_or_node)`, `get_tree().transition_to_scene(path, {"effect": "circle"})`
 and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_signal}], {"id": "first_day"})` (first-time help with the rest dark).
 
+**Views made during play** (damage numbers, name tags, ghosts, pickups: a page made for a moment, driven by its model alone). A new view costs the load, the parse and the first style and layout every time; `from_pool()` keeps the parsed page and gives back a view that **equals a new one** (same DOM, styles, layout, animations from their first frame, console, properties), for about a quarter less:
+
+```gdscript
+var tag := HtmlView.from_pool("res://ui/damage_number.html")  # a kept view of the page, or a new one
+tag.model = {"amount": 12, "crit": true}
+tag.size = Vector2(120, 40)
+add_child(tag)
+# when it has done its job (an animationend, a timer):
+if not tag.release_to_pool():  # false: not idle, or the pool for this page is full. The view is untouched.
+	tag.queue_free()
+```
+
+After `release_to_pool()` returns true the view belongs to the pool: do not touch or free it. A view is idle only when nothing but its model has changed it: `get_pool_refusal()` says why not, in words.
+It refuses a view that was given input, whose page a script changed (`text_content`, `set_attribute`, `create_element`), that has a listener, a handle to an element, a style sheet or an env() variable of its own, a focused or scrolled element, an open dialog, popover, drag or find,
+a script animation or view transition, children, a script, groups, metadata, a signal connection, or an update in progress or over its budget. Pages with `<input>`, `<textarea>`, `<select>`, `<video>`, `<audio>`, `<canvas>`, `<iframe>`, `<godot-slot>` or a component, or with `bind:html`, `bind:value` or `bind:checked`, are never pooled
+(`from_pool()` then returns an ordinary view). Drive the page by `model` and `notify_changed()` only. `HtmlView.clear_pool()` frees the kept views (call it when a level unloads); `get_pool_idle_count(path)` says how many wait.
+
 **HUD over the game.** Leave `html` and `body` transparent: `mouse_passthrough_empty` lets clicks through wherever there is no element.
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
 
@@ -968,7 +985,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` `scroll_to` `scroll_to_fragment` `find_text`
 - `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
 - `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
-- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `painted`
+- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `from_pool` `release_to_pool` `get_pool_refusal` `painted`
 - `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
 - `HtmlElement` content: `text_content` `inner_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`

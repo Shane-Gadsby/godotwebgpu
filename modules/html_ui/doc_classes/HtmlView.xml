@@ -77,6 +77,12 @@
 				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
 			</description>
 		</method>
+		<method name="clear_pool" qualifiers="static">
+			<return type="void" />
+			<description>
+				Frees every view that [method release_to_pool] is holding, for every page. A game that unloads a level calls it so the kept views do not outlive the pages they were made for. The engine calls it by itself when it shuts down.
+			</description>
+		</method>
 		<method name="clear_selection">
 			<return type="void" />
 			<description>
@@ -204,6 +210,15 @@
 			<param index="4" name="locale" type="String" default="&quot;&quot;" />
 			<description>
 				Writes a distance in time the way [code]Intl.RelativeTimeFormat[/code] does: [code]format_relative_time(-3, "day")[/code] is [code]3 days ago[/code], [code]format_relative_time(2, "hour")[/code] is [code]in 2 hours[/code]. A negative [param value] is in the past. [param unit] is [code]second[/code], [code]minute[/code], [code]hour[/code], [code]day[/code], [code]week[/code], [code]month[/code], [code]quarter[/code] or [code]year[/code] (plural spellings too). [param style] is [code]"long"[/code], [code]"short"[/code] ([code]in 3 hr.[/code]) or [code]"narrow"[/code] ([code]in 3h[/code]); a language with no short or narrow names writes its long ones. [param numeric] [code]"auto"[/code] writes [code]yesterday[/code], [code]tomorrow[/code], [code]next year[/code], [code]now[/code] ... where the language has a word for it. English, German, French, Spanish, Italian, Portuguese, Dutch, Russian, Japanese, Chinese and Korean have their own words; any other locale writes English with its own digits. Binding expressions can call it.
+			</description>
+		</method>
+		<method name="from_pool" qualifiers="static">
+			<return type="HtmlView" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Returns a view of the page at [param path] (a [code].html[/code] file), taken from the views that [method release_to_pool] kept for it, or a new one when none is waiting. The view is not in the scene tree: set its model and size and add it, as for any new view.
+				A view that comes from the pool [b]equals[/b] one made new for the same page and given the same model: the page's own text, attributes and classes, every style, the layout, what is drawn, animations and transitions (they start again from the first frame), the typewriter, bindings, console, sound state and every property. What is kept is the work that does not depend on the model: the parsed page, its style sheets and the layout the pipeline can reuse, so the view is made for a quarter less than a new one. Use it for views that are driven by their model alone and are made again and again, such as damage numbers, name tags, ghosts and pickups. See [method release_to_pool] for the views the pool does not take.
+				If the page cannot be loaded, prints an error and returns a new, empty view.
 			</description>
 		</method>
 		<method name="get_accessibility_tree" experimental="">
@@ -387,6 +402,19 @@
 			<param index="2" name="property" type="String" />
 			<description>
 				The computed value of [param property] for a scrollbar part of a scroll container. [param part] is [code]::-webkit-scrollbar[/code], [code]::-webkit-scrollbar-thumb[/code], [code]-track[/code], [code]-button[/code] or [code]-corner[/code], optionally followed by the states [code]:hover[/code], [code]:active[/code], [code]:vertical[/code], [code]:horizontal[/code], [code]:start[/code] and [code]:end[/code]. An empty string when no rule styles that part.
+			</description>
+		</method>
+		<method name="get_pool_idle_count" qualifiers="static">
+			<return type="int" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Returns how many views of the page at [param path] [method release_to_pool] is holding now, waiting for [method from_pool].
+			</description>
+		</method>
+		<method name="get_pool_refusal" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns why [method release_to_pool] would not take this view, in words, or an empty string when it would. A view is refused when it is not idle, so that nothing of its use can reach the next one: it was given input (a pointer, a key or a touch); a script changed the page, added an event listener or a style sheet, holds an element or set a value the page keeps; an element has focus or is pressed, or the page or an element in it is scrolled; a dialog, a popover, a drag, a find, a view transition or a script animation is open; the view has children, a script, groups, metadata or something connected to its signals; or an update is running or ran over its budget. The page itself can be one the pool does not take: it has a form control, a [code]&lt;video&gt;[/code], [code]&lt;audio&gt;[/code], [code]&lt;canvas&gt;[/code], [code]&lt;iframe&gt;[/code], a [code]&lt;godot-slot&gt;[/code] or a component. A view that was not made by [method from_pool] is refused.
 			</description>
 		</method>
 		<method name="get_raster_scale" qualifiers="const" experimental="">
@@ -631,6 +659,23 @@
 			<param index="1" name="effect" type="HtmlTextEffect" />
 			<description>
 				Makes [code]-godot-text-effect: [/code][param name][code](1, 2)[/code] run [param effect] on every glyph of the element's text, every frame. The numbers are given to the effect as [member HtmlGlyphFx.args]. A null [param effect] removes it. Effects are per view.
+			</description>
+		</method>
+		<method name="release_to_pool">
+			<return type="bool" />
+			<param index="0" name="max_idle" type="int" default="16" />
+			<description>
+				Takes this view back for [method from_pool], and returns [code]true[/code], when it is idle (see [method get_pool_refusal]) and fewer than [param max_idle] views of its page are waiting. The view leaves its parent, and goes back to what a new view of the page is: its model goes, the bindings put the page back as it was (rows, hidden elements, written text, attributes, classes and styles), animations and transitions are cancelled, the typewriter starts again, and the console, the sound state and every property are what a new view has. The view belongs to the pool after this returns [code]true[/code]: do not use it, and do not free it.
+				Returns [code]false[/code], and leaves the view exactly as it was, when it is not idle, when the pool for its page is full, or when it was not made by [method from_pool]. Free the view as usual then.
+				[codeblock]
+				var tag := HtmlView.from_pool("res://ui/name_tag.html")
+				tag.model = {"name": "Ada", "level": 7}
+				tag.size = Vector2(160, 40)
+				add_child(tag)
+				# ... later, when the tag is no longer needed:
+				if not tag.release_to_pool():
+					tag.queue_free()
+				[/codeblock]
 			</description>
 		</method>
 		<method name="reload_image" experimental="">

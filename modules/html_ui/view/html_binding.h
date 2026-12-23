@@ -170,6 +170,15 @@ private:
 	uint32_t next_serial = 1;
 	int live_count = 0;
 
+	// A page that is used again (HtmlView.from_pool(), task 625): what each binding found in the page before it first wrote anything, so that
+	// pool_reset() can put it back. Made by pool_begin(); a view that is not pooled never has it.
+	struct PoolOriginal {
+		bool present = false; // an attribute (or the inline property) was there
+		String text; // its value, or the text of the element or text node
+	};
+	LazyBox<HashMap<uint32_t, PoolOriginal>> pool_originals;
+	void _pool_restore(HtmlView &p_view, Binding &p_binding, const PoolOriginal &p_original);
+
 	HashMap<NodeId, LocalVector<uint32_t>> by_node;
 	HashMap<StringName, HashSet<uint32_t>> by_root; // first segment of a dependency path -> bindings
 	// What a page with a list or a repeated expression needs and an empty view does not (made on first use, task 724).
@@ -222,6 +231,7 @@ private:
 	Variant sample_model;
 	bool sample_loaded = false;
 	bool flushing = false;
+	int own_writes = 0; // step_rolls(), step_lists() and after_layout() are running
 	bool settled_warned = false;
 	HtmlBindProxy *proxy = nullptr;
 	Stats stats;
@@ -297,6 +307,17 @@ public:
 	// through the public calls.
 	static inline bool test_old_lists = false;
 	bool is_active() const { return live_count > 0; }
+	// Whether the bindings are the ones writing to the page now (a flush, a roll, a list that moves): a write then is not a script's.
+	bool is_flushing() const { return flushing || own_writes > 0; }
+	// Pooling (view/html_view_pool.cpp, task 625). pool_begin() records what the bindings will overwrite, after the page is loaded and before the
+	// first flush; it says why the page cannot be pooled when it cannot (bind:html and the form bindings keep state this does not undo).
+	// pool_refusal() says why the view as it is cannot be taken back now (a model set on an element, a list leaving): empty when it can.
+	// pool_reset() undoes what the model made: rows, hidden elements, written values, rolls, slides, observed objects, the model itself, and
+	// queues every binding again, so the next model starts from the page as it was loaded. False when something could not be put back.
+	String pool_begin(HtmlView &p_view);
+	String pool_refusal() const;
+	bool pool_reset(HtmlView &p_view);
+	bool pool_recorded() const { return pool_originals.is_made(); }
 	bool has_pending() const { return !queues[0].is_empty() || !queues[1].is_empty() || !queues[2].is_empty(); }
 	const Stats &get_stats() const { return stats; }
 	ListCounts get_list_counts() const { return list_tables.is_made() ? list_tables->counts : ListCounts(); } // what the lists cost (zero until a page has bindings that need them)

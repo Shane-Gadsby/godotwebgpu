@@ -122,6 +122,8 @@ static Dictionary make_model(bool p_food) {
 		Dictionary food;
 		food["texture"] = texture;
 		model["food"] = food;
+	} else {
+		model["food"] = Variant(); // (an unset name is an error in the console, not a missing food)
 	}
 	return model;
 }
@@ -208,8 +210,8 @@ TEST_CASE("[SceneTree][HtmlUI][NewView] a view made during play: the answers a g
 	};
 	const Case cases[] = {
 		{ true, 100, Size2(100, 45), Rect2(32.6, 5.1, 35, 35), ".ghost-food" },
-		{ false, 100, Size2(100, 45), Rect2(40, -0.5, 55, 46), ".ghost-money" },
-		{ false, 20, Size2(90, 45), Rect2(35, -0.5, 55, 46), ".ghost-money" }, // given less than its content needs: the content wins
+		{ false, 100, Size2(100, 45), Rect2(22.5, -0.5, 55, 46), ".ghost-money" }, // (food is null: the picture is not there, only the money, centred)
+		{ false, 20, Size2(55, 45), Rect2(0, -0.5, 55, 46), ".ghost-money" }, // given less than its content needs: the content wins
 	};
 	for (const Case &c : cases) {
 		HtmlView *view = make_ghost(c.food, c.width);

@@ -5411,6 +5411,80 @@ void StyleEngine::Impl::clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, 
 	}
 }
 
+// The elements reset_motion() marked lose their style now, inside the update that restyles them: what clear_hidden_subtree() does for a
+// subtree that goes display: none, for the elements themselves (their style, their pseudo-element styles, their first-style memory).
+void StyleEngine::Impl::drop_first_style_pending(Dom &p_dom, StyleResult &r_result) {
+	for (const NodeId n : first_style_pending) {
+		if (!p_dom.is_alive(n) || p_dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		Node &nn = p_dom.get_mut(n);
+		r_result.drop_style(p_dom, n);
+		if (!r_result.pseudo_index.is_empty()) {
+			clear_pseudo_styles(r_result, n);
+		}
+		containers.erase(n);
+		styled_once.erase((uint64_t(nn.generation) << 32) | uint64_t(n));
+	}
+	first_style_pending.clear();
+}
+
+uint32_t StyleEngine::reset_motion(Dom &p_dom, StyleResult &r_result, double p_time) {
+	Impl &I = *impl;
+	I.forget_destroyed(p_dom);
+	I.now = p_time;
+	I.events.clear();
+	I.anim_events.clear();
+	LocalVector<NodeId> cancelled;
+	for (KeyValue<NodeId, ElementAnim> &kv : I.anims) {
+		cancelled.push_back(kv.key);
+	}
+	for (const NodeId n : cancelled) {
+		if (ElementAnim *ea = I.anims.getptr(n)) {
+			I.cancel_css_animations(n, *ea, true, nullptr);
+		}
+	}
+	I.anim_events.clear(); // (the cancel events say nothing to a page that is starting again)
+	I.styled_once.clear();
+	I.first_style_pending.clear();
+	uint32_t marked = 0;
+	for (uint32_t i = 0; i < p_dom.size(); i++) {
+		if (!p_dom.is_alive(i) || p_dom.get(i).type != NODE_ELEMENT) {
+			continue;
+		}
+		const int32_t slot = p_dom.get(i).style_index;
+		bool moves = I.has_starting_rules || cancelled.has(i);
+		if (!moves && r_result.styles.has_slot(slot)) {
+			const ComputedStyle &style = r_result.styles[slot];
+			moves = !style.transitions.is_empty() || !style.animations.is_empty();
+		}
+		if (moves) {
+			I.first_style_pending.push_back(i);
+			p_dom.mark_dirty(i, DIRTY_STYLE | DIRTY_SUBTREE_STYLE);
+			marked++;
+		}
+	}
+	return marked;
+}
+
+bool StyleEngine::has_script_animations() const {
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		if (!kv.value.scripts.is_empty()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool StyleEngine::has_motion() const {
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		if (!kv.value.transitions.is_empty() || !kv.value.animations.is_empty() || !kv.value.scripts.is_empty()) {
+			return true;
+		}
+	}
+	return !impl->events.is_empty() || !impl->anim_events.is_empty();
+}
+
 // Marks for restyle the elements whose style (or a pseudo-element's) was computed from the viewport's size.
 void StyleEngine::Impl::mark_viewport_readers(Dom &p_dom, StyleResult &r_result) {
 	for (uint32_t i = 0; i < p_dom.size(); i++) {
@@ -5438,6 +5512,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	Impl::CascadeLease cascade_lease(I);
 	I.forget_destroyed(p_dom);
+	if (!I.first_style_pending.is_empty()) {
+		I.drop_first_style_pending(p_dom, r_result);
+	}
 	ViewportReadWatch<Impl> viewport_watch(I);
 	I.prepare_hint = p_dom.size();
 	I.ensure_index();

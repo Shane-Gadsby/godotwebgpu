@@ -247,6 +247,16 @@ public:
 	// that matters to layout/paint changed. Returns true if any computed value changed.
 	bool update(Dom &p_dom, StyleResult &r_result, bool p_full = false);
 
+	// A page that is used again from the start (HtmlView.from_pool(), task 625): every animation and transition is cancelled, and every
+	// element that was or could be moving has its style forgotten, so that its next style is its first one (no transition from the
+	// style it had, an animation starting at p_time, @starting-style applying again). The elements are only marked: the styles go
+	// at the start of the next update(), where the engine drops them anyway. Returns how many elements it marked. Script animations
+	// (Element.animate()) are not undone here: has_script_animations() says whether there are any.
+	uint32_t reset_motion(Dom &p_dom, StyleResult &r_result, double p_time);
+	bool has_script_animations() const;
+	// Whether anything is running or waiting to be undone by reset_motion(): a running animation or transition, an event not yet delivered.
+	bool has_motion() const;
+
 	// Transitions and animations: advance to p_time (seconds since the view started). Marks the animated nodes dirty and
 	// writes animated values into r_result. Returns true while anything is still running.
 	bool animate(Dom &p_dom, StyleResult &r_result, double p_time);
