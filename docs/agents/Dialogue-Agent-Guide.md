@@ -4,9 +4,10 @@ For an AI coding agent writing a game on this fork. Read it before you write or 
 from code, show one in an `HtmlView`, or build an editor or tool that edits dialogue.
 
 - **Scope:** the dialogue module (`modules/dialogue/`): `.talk` and `.cast` files, `DialogueResource`, `DialogueRunner`, the script
-  editor support and the kit's `talk` screen (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`). Phase 1 only: the graph
-  editor, translations, voice-over, barks driven by the game and a command line checker are not built yet (section 9).
-- **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`). Design: `webgpu_notes/pending/757.md` until it is folded in.
+  editor support, the graph editor, the checker, barks (`DialogueBarks`, `DialogueActor`, section 9) and the kit's `talk` screen
+  (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`). Translations and voice-over are not built yet (section 10).
+- **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`, `DialogueBarks`, `DialogueActor`). Design:
+  `webgpu_notes/pending/757.md`, `758.md` and `760.md` until they are folded in.
 - **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`, the kit's `talk` test
   (`modules/html_ui/kits/game_ui/tests/run.sh --only=talk`), and this guide's checker
   (`docs/agents/tests/check_engine_guides.sh` with `GUIDES=Dialogue-Agent-Guide.md`).
@@ -66,10 +67,10 @@ node keeper  when Quest.met_keeper {                    // a guard: the first no
     call shared:crew_groan                              // runs another node and comes back
 }
 
-pool marra_greeting {                                   // barks: one line is picked, not played in order
+pool marra_greeting  [cooldown 20s] {                   // barks: one line is picked, not played in order (section 9)
     marra: Evening.  [once]
-    marra: Cold, isn't it?  [if Player.coins == 0]
-    marra: Mind the stairs.  [cooldown 20s]
+    marra: Cold, isn't it?  [if Player.coins == 0 and Weather.raining]  [priority 1]
+    marra: Mind the stairs.  [cooldown 60s] [weight 3]
 }
 ```
 
@@ -84,6 +85,8 @@ pool marra_greeting {                                   // barks: one line is pi
   by the tools: `//@layout name x y` (a graph's node positions) and `//@next-id N`. A writer can leave them alone.
 - **Files:** `file:node` names `file.talk` beside this file or in `res://dialogue/`. `use cast` loads speakers from a `.cast` file,
   which holds only `speaker` lines.
+- **Bark rules** (on a pool, or on a line in one): `[cooldown 20s]`, `[actor_cooldown 8s]`, `[priority 2]`, `[weight 3]`, `[interrupt]`, `[hold]`.
+  Section 9 says what each does. They mean nothing on a node, a choice or a line outside a pool (the checker warns: `bark.misplaced`).
 - **Memory:** `seen("node")` is how many times a node was entered. `[once]` lines and choices, and a pool's last line and cooldowns,
   are remembered by the runner and saved with it.
 
@@ -183,6 +186,10 @@ The page root carries `data-mood` and `data-speaker`, so a style can follow them
 `DialogueResource` `source` `is_valid` `get_problems` `write` `format` `get_node_names` `get_pool_names` `has_node` `get_speakers` `get_line_ids` `get_cast_files`
 `DialogueResource` `get_children_ids` `get_statement` `add_statement` `update_statement` `remove_statement` `move_statement` `find_node_id` `add_node` `add_pool` `add_speaker` `add_line` `add_choice` `add_jump` `rename_node` `assign_line_ids`
 `DialogueResource` `set_node_position` `get_node_position` `has_node_position` `get_node_positions` `remove_node_position`
+`DialogueBarks` `trigger` `bark` `stop_all` `stop_actor` `add_resource` `remove_resource` `clear_resources` `get_resources` `has_pool` `get_concepts` `why_not` `get_trace` `get_history` `clear_history` `get_actors` `tick` `get_clock` `set_seed` `reset` `get_save_state` `set_save_state` `bark_started` `bark_finished` `bark_blocked`
+`DialogueBarks` `enabled` `context` `trace_limit`
+`DialogueActor` `bark` `stop_bark` `is_barking` `is_quiet` `get_current_bark` `get_bubble_position` `get_voice_position` `face_toward` `get_bark_duration` `get_actor_key` `bark_started` `bark_ended` `facing_changed` `changed` `BUBBLE_NONE` `BUBBLE_FLOATING_TEXT` `BUBBLE_HTML`
+`DialogueActor` `speaker_id` `display_name` `mood` `barks` `bark_cooldown` `bubble_mode` `bubble_anchor` `bubble_offset` `bubble_offset_2d` `bubble_time` `bubble_style` `bubble_page` `bubble_size` `bubble_resolution` `bubble_billboard` `voice_anchor` `face_listener` `face_node` `face_speed` `barking` `speaker_name` `bubble_text` `bubble_html` `bubble_plain` `bubble_mood` `bubble_color`
 
 - `DialogueRunner.start(resource, node = "start", context = null) -> Error`. `OK`; `ERR_INVALID_PARAMETER` (null resource);
   `ERR_PARSE_ERROR` (the file has errors); `ERR_FILE_NOT_FOUND` (`file:node` with no such file); `ERR_DOES_NOT_EXIST` (no such node);
@@ -239,7 +246,80 @@ the scroll stay). Undo and redo are the editor's, by whole text, so a graph edit
   `file:line:column: severity: message [code]`. Exit code 1 on an error (on a warning too with `--strict`); `--all` shows info, `--json` prints
   JSON. The same problems as `get_problems()`, with `use cast` and `file:node` resolved from disk.
 
-## 9. Not built yet (phase 3 and later)
+## 9. Barks and actors
 
-Translations and voice-over keyed by line id; barks and actors driven by the game; `[speed]` and multi-line BBCode ranges; other
-pre-built boxes (visual novel, speech bubbles, a wheel); the kit's talk box inside the preview.
+A bark is one line a character says because something happened (you walked past, an alarm, the rain), not a conversation. In the file it is a
+`pool`; in the game it is a trigger by the pool's name, the **concept**.
+
+```text
+speaker dockhand "Dockhand" color:#7fb3d5
+
+pool dockhand_passing  [cooldown 20s] {
+    dockhand: Morning.  [if Clock.hour < 12]  #id:dok-0001
+    dockhand: Fine morning for the cranes.  [if Clock.hour < 12 and Weather.raining == false]  #id:dok-0002
+    dockhand (annoyed): You again.  [if seen("dockhand_passing") > 5]  [priority 1]  #id:dok-0003
+    dockhand: Mind the rope.  #id:dok-0004
+}
+```
+
+```text
+# In the game. Once: add the file. An actor's `barks` does it too when the actor enters the tree.
+DialogueBarks.add_resource(preload("res://dialogue/harbour_barks.talk"))
+DialogueBarks.context = [Clock, Weather]                      # what every condition can read, besides what a trigger passes
+# Every time:
+DialogueBarks.trigger("dockhand_passing", {"listener": player})    # the speaker and the actor are found for you
+$Dockhand/DialogueActor.bark("dockhand_passing")                    # this actor only
+print(DialogueBarks.why_not("dockhand_passing"))                    # when nothing happened
+```
+
+**Which line wins** (the order, for the lines that are still in): highest `[priority]`, then the most specific (the parts of its `[if]` joined
+by `and` or `&&`, plus one for `[once]`: `[if a and b]` beats `[if a]` beats no condition), then the one said longest ago, then a roll
+weighted by `[weight]` (default 1). The line said last is skipped when another could be said. A line is **out** when: its `[if]` is false;
+it is `[once]` and was said; its `[cooldown]` has not run out; its `[actor_cooldown]` has not for this actor; its pool's `when`, `[cooldown]`
+or `[actor_cooldown]` closes the pool; or it is another speaker's (with `bark(actor, ...)`).
+
+**What a condition can read:** what the trigger passed (a `Dictionary`, an object or an array of them), then `DialogueBarks.context`, then autoloads;
+plus `concept`, `speaker`, `actor` (the `DialogueActor` or `null`), `mood` (the actor's), `time`, and `distance` from the actor to the trigger's
+`"listener"` (a `Node3D`, `Node2D`, `Vector3` or `Vector2`). `trigger()` weighs each speaker the pool has lines for with the actor of that id
+nearest the listener (or the first), so `distance` and `mood` are that actor's.
+
+**Cooldowns:** `[cooldown 20s]` on a line (that line, for everyone) or on a pool (the whole pool, for everyone); `[actor_cooldown 8s]` on a line or
+a pool (each actor on its own); `DialogueActor.bark_cooldown` (an actor stays quiet that long after a bark, to anything of the same or lower
+priority). All of them run on `DialogueBarks`'s clock, which the scene tree advances (a paused tree stops it) and `DialogueBarks.tick(delta)` moves in a test.
+
+**Interruption:** a bark shows for `DialogueActor.get_bark_duration()` seconds (`bubble_time`, or 1.2 s plus 0.045 s a character). An actor that is showing one
+is cut off by a bark of a higher priority, or an equal one from a pool or line with `[interrupt]`; nothing cuts off a `[hold]` bark. A bark that cannot
+interrupt says nothing (`reason` `busy`, `hold` or `quiet`), and `trigger()` tries the next best line first when it could go to another actor. `stop_bark()`
+and `DialogueBarks.stop_all()` end one as an interruption.
+
+**The trace** is what every trigger returns and `get_trace(concept)` keeps: `played`, `reason` (`""`, `disabled`, `no_pool`, `pool_blocked`, `no_match`,
+`busy`, `hold`, `quiet`), `message`, `actor`, `line` (the line dictionary: `id`, `speaker`, `speaker_name`, `text`, `html`, `plain`, `mood`, `color`, `tags`,
+`concept`, `pool`, `priority`), `pools` (each with `verdict` and `detail`), `candidates` (each line with `verdict`: `ok`, `condition`, `once`, `cooldown`,
+`actor_cooldown`, `speaker`, `just_said`, `pool`, `actor_busy`, `actor_hold`, `actor_quiet`; `failed`: the parts of its condition that were false; `wait`) and `errors`
+(expressions that failed). `why_not(concept)` writes it as text. Look at it before guessing why a bark is silent.
+
+**`DialogueActor`** (a `Node` under the character): `speaker_id` (matches the file's `speaker`), `mood`, `barks` (files to add), `bark_cooldown`, and:
+
+| Part | Properties |
+|---|---|
+| Bubble | `bubble_mode` (`BUBBLE_NONE`, `BUBBLE_FLOATING_TEXT` the default, `BUBBLE_HTML`), `bubble_anchor` (a `Node3D`, `Node2D` or `Control`; the parent when empty), `bubble_offset` (3D, metres above the anchor), `bubble_offset_2d` (pixels), `bubble_time`, `bubble_style` (a `FloatingText.set_style` name), `bubble_page` (your own `.html`), `bubble_size`, `bubble_resolution`, `bubble_billboard` |
+| Voice | `voice_anchor`; `get_voice_position()`. Nothing plays here: voice-over is not built |
+| Facing | `face_listener`, `face_node` (the `Node3D` that turns; the parent when empty), `face_speed` (degrees a second, 0 is at once); `facing_changed(direction)` for a 2D game that flips a sprite |
+
+`BUBBLE_FLOATING_TEXT` is `FloatingText.pop()` of the plain line: one line, no wrap, and it cannot be taken back, so an interrupted bark's words still
+fade out. `BUBBLE_HTML` is a built-in page in an `HtmlView3D` child of the anchor (bottom edge on the offset, tail down, facing the camera), over a 3D
+anchor only; the actor is the page's model, so your own `bubble_page` binds `bubble_html`, `speaker_name`, `bubble_color`, `bubble_mood` and `barking` (`<span bind:html="bubble_html">`).
+`BUBBLE_NONE` draws nothing: listen to `bark_started(line)` and show it your way (a kit bubble, a subtitle). The kit's `talk_bubbles` template plays conversations, not barks.
+
+**Making them without text:** the graph editor's pool node has **Bark rules...** in its menu, and every line's **[ ]** button opens the same fields (cooldown,
+actor cooldown, priority with a **Set** box, weight, interrupt, hold). `DialogueResource.update_statement(id, {"priority": 2, "weight": 3.0, "hold": true})`
+does the same from code; `has_priority` is set by giving `priority`.
+
+Traps: a bark cooldown is kept per **file path and line id**, so an unsaved resource (no path) shares keys with another unsaved one: give it a path or ids that differ. The
+conversation `call pool` uses the same ranking (priority, specificity, cooldowns) but has no actor. `[cooldown]` on a pool is for everyone, not per actor. `trigger()` without
+an actor and with no actors in the scene still plays and fires `bark_started` with a `null` actor; nothing is shown. Added files stay added until `remove_resource()`.
+
+## 10. Not built yet (phase 3 and later)
+
+Translations and voice-over keyed by line id; `[speed]` and multi-line BBCode ranges; other pre-built boxes for barks; the kit's talk box
+inside the preview.

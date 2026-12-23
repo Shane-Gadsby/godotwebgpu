@@ -30,15 +30,19 @@
 
 #include "register_types.h"
 
+#include "dialogue_actor.h"
+#include "dialogue_barks.h"
 #include "dialogue_resource.h"
 #include "dialogue_runner.h"
 
+#include "core/config/engine.h"
 #include "core/object/class_db.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/dialogue_editor.h"
 #endif
 
+static DialogueBarks *dialogue_barks = nullptr;
 static Ref<ResourceFormatLoaderDialogue> resource_loader_dialogue;
 static Ref<ResourceFormatSaverDialogue> resource_saver_dialogue;
 
@@ -47,6 +51,11 @@ void initialize_dialogue_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(DialogueResource);
 		GDREGISTER_CLASS(DialogueRunner);
 		GDREGISTER_INTERNAL_CLASS(DialogueScope);
+		GDREGISTER_CLASS(DialogueActor);
+		GDREGISTER_ABSTRACT_CLASS(DialogueBarks); // One exists: the singleton, so a script cannot make another.
+		GDREGISTER_INTERNAL_CLASS(DialogueBarksHost);
+		dialogue_barks = memnew(DialogueBarks);
+		Engine::get_singleton()->add_singleton(Engine::Singleton("DialogueBarks", DialogueBarks::get_singleton()));
 
 		resource_loader_dialogue.instantiate();
 		ResourceLoader::add_resource_format_loader(resource_loader_dialogue);
@@ -62,6 +71,11 @@ void initialize_dialogue_module(ModuleInitializationLevel p_level) {
 
 void uninitialize_dialogue_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		if (dialogue_barks) {
+			Engine::get_singleton()->remove_singleton("DialogueBarks");
+			memdelete(dialogue_barks);
+			dialogue_barks = nullptr;
+		}
 		ResourceLoader::remove_resource_format_loader(resource_loader_dialogue);
 		resource_loader_dialogue.unref();
 		ResourceSaver::remove_resource_format_saver(resource_saver_dialogue);
