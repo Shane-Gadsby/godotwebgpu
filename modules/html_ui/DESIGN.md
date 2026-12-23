@@ -2919,6 +2919,16 @@ to what changed rather than walking the whole page.
   for the painter, which is unchanged. A scroller with chunks below it gets `env_moved_serial`, so a later edit in a child builds it once.
   `PaintCache::test_no_patch` gives the old rule for tests. Not done: a text edit (the text box is made new), culled pages, DL-6's
   z-list reuse and cull-by-position, PNT-10 (`canvas_painter.cpp`).
+- **A display item is 232 bytes, and a small chunk is two heap blocks (task 714, DL-4 and DL-9).** `PaintOp` was 360 bytes of every field of every
+  kind. The fields few kinds use are `PaintOpExt` (`display_list.h`, 128 bytes), owned by `PaintOp::ext` and made only for an op that needs it: a
+  layer's (`opacity`, `transform`, `filter_index`, `ancestor_alpha`, `viewport_index`, `mask_index`), a clip's `polygon_index`, a stroked, moved or
+  glyph-effect text's (`stroke_width`, `stroke_color`, `text_shift`, `glyph_from`, `glyph_to`, `fx_begin`, `fx_count`) and a box-shadow's `shadow`.
+  `op.x()` reads them (the defaults when the op has none) and `op.xw()` makes them for a write; a copy of an op copies its ext, and the painter's
+  hash reads the same values, so it covers them. A plain box, text or image op has no ext. A chunk keeps its first item in the chunk
+  (`InlineVec<ChunkItem, 1>`), reserves room for two ops when it is made, and the `ChunkPatchData` every chunk is given while it is built (task
+  713) is taken from and returned to a small per thread pool when the chunk is too small to keep it. Not done: an exact-size `ops` array (a
+  chunk grows by half, so a big one holds about a third more room than ops), per-kind records instead of one struct (the other 232 bytes), a
+  repeated background as one op, `DisplayList::ops` (the flat copy) kept after it is asked for.
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`

@@ -474,8 +474,8 @@ TEST_CASE("[HtmlUI][CssArt] bare text in a flex or grid box has the effects of t
 		HtmlView *view = make_view(box + "filter:drop-shadow(1px 0 #000)'>!</div>" + box + "mask-image:linear-gradient(#000,transparent)'>!</div>" + box + "opacity:0.5;backdrop-filter:blur(2px)'>!</div>");
 		int filters = 0, masks = 0, backdrops = 0, texts = 0;
 		for (const PaintOp &op : view->get_display_list().ops) {
-			filters += op.type == PAINT_PUSH_LAYER && op.filter_index >= 0;
-			masks += op.type == PAINT_PUSH_LAYER && op.mask_index >= 0;
+			filters += op.type == PAINT_PUSH_LAYER && op.x().filter_index >= 0;
+			masks += op.type == PAINT_PUSH_LAYER && op.x().mask_index >= 0;
 			backdrops += op.type == PAINT_BACKDROP_FILTER;
 			texts += op.type == PAINT_TEXT;
 		}

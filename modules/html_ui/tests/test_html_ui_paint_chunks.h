@@ -173,7 +173,7 @@ static bool compare_display_lists(const DisplayList &p_inc, const DisplayList &p
 				return false;
 			}
 		}
-		if (a.shadow.inset != b.shadow.inset || !approx_eq(a.shadow.offset_x, b.shadow.offset_x) || !approx_eq(a.shadow.offset_y, b.shadow.offset_y) || !approx_eq(a.shadow.blur, b.shadow.blur) || !approx_eq(a.shadow.spread, b.shadow.spread) || !color_eq(a.shadow.color, b.shadow.color)) {
+		if (a.x().shadow.inset != b.x().shadow.inset || !approx_eq(a.x().shadow.offset_x, b.x().shadow.offset_x) || !approx_eq(a.x().shadow.offset_y, b.x().shadow.offset_y) || !approx_eq(a.x().shadow.blur, b.x().shadow.blur) || !approx_eq(a.x().shadow.spread, b.x().shadow.spread) || !color_eq(a.x().shadow.color, b.x().shadow.color)) {
 			r_diff = vformat("op[%d] shadow mismatch", i);
 			return false;
 		}
@@ -181,12 +181,12 @@ static bool compare_display_lists(const DisplayList &p_inc, const DisplayList &p
 			r_diff = vformat("op[%d] image/src_rect mismatch", i);
 			return false;
 		}
-		if (a.text_fragment != b.text_fragment || !approx_eq(a.stroke_width, b.stroke_width) || !color_eq(a.stroke_color, b.stroke_color) || a.stroke_first != b.stroke_first || a.text_part != b.text_part || a.glyph_from != b.glyph_from || a.glyph_to != b.glyph_to || a.text_msdf != b.text_msdf || a.fx_count != b.fx_count) {
+		if (a.text_fragment != b.text_fragment || !approx_eq(a.x().stroke_width, b.x().stroke_width) || !color_eq(a.x().stroke_color, b.x().stroke_color) || a.stroke_first != b.stroke_first || a.text_part != b.text_part || a.x().glyph_from != b.x().glyph_from || a.x().glyph_to != b.x().glyph_to || a.text_msdf != b.text_msdf || a.x().fx_count != b.x().fx_count) {
 			r_diff = vformat("op[%d] text fields mismatch", i);
 			return false;
 		}
-		if (!approx_eq(a.opacity, b.opacity) || !xform_eq(a.transform, b.transform) || !approx_eq(a.ancestor_alpha, b.ancestor_alpha) || a.force_mask != b.force_mask || a.group_opacity != b.group_opacity) {
-			r_diff = vformat("op[%d] layer fields mismatch: opacity=(%.3f,%.3f) group=(%d,%d)", i, a.opacity, b.opacity, (int)a.group_opacity, (int)b.group_opacity);
+		if (!approx_eq(a.x().opacity, b.x().opacity) || !xform_eq(a.x().transform, b.x().transform) || !approx_eq(a.x().ancestor_alpha, b.x().ancestor_alpha) || a.force_mask != b.force_mask || a.group_opacity != b.group_opacity) {
+			r_diff = vformat("op[%d] layer fields mismatch: opacity=(%.3f,%.3f) group=(%d,%d)", i, a.x().opacity, b.x().opacity, (int)a.group_opacity, (int)b.group_opacity);
 			return false;
 		}
 		if ((a.gradient_index >= 0) != (b.gradient_index >= 0)) {
@@ -216,35 +216,35 @@ static bool compare_display_lists(const DisplayList &p_inc, const DisplayList &p
 				}
 			}
 		}
-		if ((a.filter_index >= 0) != (b.filter_index >= 0)) {
+		if ((a.x().filter_index >= 0) != (b.x().filter_index >= 0)) {
 			r_diff = vformat("op[%d] filter presence mismatch", i);
 			return false;
 		}
-		if (a.filter_index >= 0 && !filter_eq(p_inc.filters[a.filter_index], p_fresh.filters[b.filter_index])) {
+		if (a.x().filter_index >= 0 && !filter_eq(p_inc.filters[a.x().filter_index], p_fresh.filters[b.x().filter_index])) {
 			r_diff = vformat("op[%d] filter content mismatch", i);
 			return false;
 		}
-		if ((a.viewport_index >= 0) != (b.viewport_index >= 0)) {
+		if ((a.x().viewport_index >= 0) != (b.x().viewport_index >= 0)) {
 			r_diff = vformat("op[%d] viewport presence mismatch", i);
 			return false;
 		}
-		if (a.viewport_index >= 0 && !viewport_eq(p_inc, p_inc.viewports[a.viewport_index], p_fresh, p_fresh.viewports[b.viewport_index])) {
+		if (a.x().viewport_index >= 0 && !viewport_eq(p_inc, p_inc.viewports[a.x().viewport_index], p_fresh, p_fresh.viewports[b.x().viewport_index])) {
 			r_diff = vformat("op[%d] viewport content mismatch", i);
 			return false;
 		}
-		if ((a.polygon_index >= 0) != (b.polygon_index >= 0)) {
+		if ((a.x().polygon_index >= 0) != (b.x().polygon_index >= 0)) {
 			r_diff = vformat("op[%d] polygon presence mismatch", i);
 			return false;
 		}
-		if (a.polygon_index >= 0 && !polygon_eq(p_inc.polygons[a.polygon_index], p_fresh.polygons[b.polygon_index])) {
+		if (a.x().polygon_index >= 0 && !polygon_eq(p_inc.polygons[a.x().polygon_index], p_fresh.polygons[b.x().polygon_index])) {
 			r_diff = vformat("op[%d] polygon content mismatch", i);
 			return false;
 		}
-		if ((a.mask_index >= 0) != (b.mask_index >= 0)) {
+		if ((a.x().mask_index >= 0) != (b.x().mask_index >= 0)) {
 			r_diff = vformat("op[%d] mask presence mismatch", i);
 			return false;
 		}
-		if (a.mask_index >= 0 && !mask_eq(p_inc.masks[a.mask_index], p_fresh.masks[b.mask_index])) {
+		if (a.x().mask_index >= 0 && !mask_eq(p_inc.masks[a.x().mask_index], p_fresh.masks[b.x().mask_index])) {
 			r_diff = vformat("op[%d] mask content mismatch", i);
 			return false;
 		}

@@ -5354,7 +5354,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			ComputedStyle ns;
 			int kw = 3;
 			uint64_t share_key = 0;
-			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER); // its position is forced
+			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER) && p_dom.get(child).tag != body_tag; // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
 			if (parent_style && p_dom.get(parent_node).tag == SNAME("select") && !p_dom.get(parent_node).internal) {
 				static const StringName option_tag("option"), optgroup_tag("optgroup");
 				const StringName &ct = p_dom.get(child).tag;

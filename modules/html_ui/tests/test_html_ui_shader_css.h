@@ -316,7 +316,7 @@ TEST_CASE("[HtmlUI][ShaderCss] a material around content that needs a canvas gro
 	String trace;
 	for (const PaintOp &op : view->get_display_list().ops) {
 		if (op.type == PAINT_PUSH_LAYER) {
-			trace += op.resource_index >= 0 ? "S" : (op.viewport_index >= 0 ? "V" : (op.mask_index >= 0 ? "M" : ""));
+			trace += op.resource_index >= 0 ? "S" : (op.x().viewport_index >= 0 ? "V" : (op.x().mask_index >= 0 ? "M" : ""));
 		}
 	}
 	CHECK(trace == "SVM");
