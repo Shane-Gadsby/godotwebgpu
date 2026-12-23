@@ -347,6 +347,17 @@ void TextFx::_read_style(HtmlView &p_view, NodeId p_node, Root &r_root, bool &r_
 	r_root.unit = st->typewriter_unit;
 	r_root.pauses = st->typewriter_pauses;
 	r_root.typewriter = st->typewriter_interval > 0.0f;
+	if (changed && r_root.program.is_valid()) {
+		// A script effect nothing registered: the page and the line of the element that asks for it, and how to register it (task 646).
+		for (const TextFxEffect &e : r_root.program->effects) {
+			if (e.is_script() && !script_effects.has(e.script) && !warned_missing.has(e.script)) {
+				warned_missing.insert(e.script);
+				int line = 0, column = 0;
+				p_view.source_place(p_node, StringName(), line, column);
+				p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("text effect '%s'", String(e.script)), vformat("'%s' is not a text effect this view knows, so the text is drawn without it.", String(e.script)), vformat("Register it before the page loads with HtmlView.register_text_effect(\"%s\", effect), or check the spelling in the CSS.", String(e.script)));
+			}
+		}
+	}
 	if (changed) {
 		r_changed = true;
 		if (r_root.typewriter && !was_typewriter) {
@@ -1151,8 +1162,8 @@ bool TextFx::apply_script_effect(const StringName &p_name, const Vector<double> 
 	HashMap<StringName, Ref<HtmlTextEffect>>::Iterator it = script_effects.find(p_name);
 	if (!it || it->value.is_null()) {
 		if (!warned_missing.has(p_name)) {
-			warned_missing.insert(p_name);
-			WARN_PRINT(vformat("HtmlView: -godot-text-effect names '%s', which is not a text effect this view knows (HtmlView.register_text_effect()).", String(p_name)));
+			warned_missing.insert(p_name); // _read_style() has told the author, with the page and the line; this is for an effect it did not see
+			print_verbose(vformat("HtmlView: -godot-text-effect names '%s', which is not a text effect this view knows (HtmlView.register_text_effect()).", String(p_name)));
 		}
 		return false;
 	}

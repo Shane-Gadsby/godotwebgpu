@@ -96,7 +96,7 @@ void FlowCtx::resolve_edges(BoxId p_box, float p_cb_width) {
 		*bw[i] = w > 0.0f ? (w < 1.0f ? 1.0f : Math::floor(w)) : 0.0f;
 	}
 	if (bx.has_border_override) {
-		bx.border = bx.border_override;
+		bx.border = bx.rare().border_override;
 	}
 	if (bx.mc_cut != 0) {
 		// One part of a box that a column-span: all descendant splits (multicol_layout.cpp): the edges the other part has are not here.
@@ -830,11 +830,13 @@ bool LayoutEngine::retarget_item_height(BoxId p_box, float p_width, float p_heig
 		e.key.space = space;
 		e.key.forced_height = p_height;
 		e.size.y = new_height;
-		bx.cache_prev = bx.cache_cur;
+		bx.cache_prev_mut() = bx.cache_cur;
 		bx.cache_cur = e;
 	} else {
 		bx.cache_cur.valid = false;
-		bx.cache_prev.valid = false;
+		if (bx.has_cache_prev()) {
+			bx.cache_prev_mut().valid = false;
+		}
 	}
 	bx.border_rect.size.y = new_height;
 	bx.last_space = space;
@@ -986,7 +988,7 @@ FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_
 	if (keys_match(eng, bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
 		return CACHE_HIT;
 	}
-	if (!is_cell && eng.cache_enabled && bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(eng, bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
+	if (!is_cell && eng.cache_enabled && bx.cache_prev().valid && !bx.cache_prev().float_dependent && keys_match(eng, bx.cache_prev().key, bx, p_space, p_cb_width, p_cb_height, plan)) {
 		return CACHE_SUMMARY;
 	}
 	return CACHE_MISS;
@@ -1020,7 +1022,7 @@ void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb
 		e.through = p_margins->through;
 	}
 	if (bx.cache_cur.valid && !keys_match(eng, bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, e.key.plan)) {
-		bx.cache_prev = bx.cache_cur; // what the call before this one gave: a parent that asks twice asks the same twice next time
+		bx.cache_prev_mut() = bx.cache_cur; // what the call before this one gave: a parent that asks twice asks the same twice next time
 	}
 	bx.cache_cur = e;
 	bx.summary_state = false;
@@ -1035,7 +1037,7 @@ void FlowCtx::cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_mar
 	if (eng.cache_enabled && bx.hit_pass != eng.cache_pass && bx.laid_pass != eng.cache_pass) {
 		eng.step5_hits.push_back({ p_box, bx.anchor });
 	}
-	const CacheEntry &e = p_result == CACHE_SUMMARY ? bx.cache_prev : bx.cache_cur;
+	const CacheEntry &e = p_result == CACHE_SUMMARY ? bx.cache_prev() : bx.cache_cur;
 	// The geometry sits at the anchor, whatever the caller did to the rectangle; the size and the rest are what this call's
 	// layout gave.
 	bx.border_rect = Rect2(bx.anchor, e.size);
@@ -1066,7 +1068,9 @@ void FlowCtx::cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_mar
 void FlowCtx::cache_invalidate(BoxId p_box) {
 	Box &bx = b(p_box);
 	bx.cache_cur.valid = false;
-	bx.cache_prev.valid = false;
+	if (bx.has_cache_prev()) {
+		bx.cache_prev_mut().valid = false;
+	}
 	bx.summary_state = false;
 	bx.hfw_valid = false;
 }
@@ -1080,7 +1084,7 @@ void FlowCtx::settle_summaries(uint32_t p_from) {
 			continue;
 		}
 		Box &bx = b(id);
-		const LayoutCacheKey key = bx.cache_prev.key;
+		const LayoutCacheKey key = bx.cache_prev().key;
 		const EdgeSizes margin = bx.margin;
 		const float saved_fw = bx.forced_width, saved_fh = bx.forced_height;
 		bx.summary_state = false;
@@ -1113,14 +1117,14 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		bx.border_rect.position += p_delta;
 		bx.anchor += p_delta;
 		if (bx.cross_valid) {
-			bx.cross_rect.position += p_delta;
+			bx.rare_mut().cross_rect.position += p_delta;
 		}
 		// Rectangles a flex or grid container keeps for its out-of-flow children are in view space too.
 		if (bx.has_static_area) {
-			bx.static_area.position += p_delta;
+			bx.rare_mut().static_area.position += p_delta;
 		}
 		if (bx.has_abspos_cb) {
-			bx.abspos_cb.position += p_delta;
+			bx.rare_mut().abspos_cb.position += p_delta;
 		}
 		if (!Math::is_nan(bx.first_baseline)) {
 			bx.first_baseline += p_delta.y;
@@ -1311,7 +1315,7 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 				if (bx2.style->direction == DIRECTION_RTL && margin_left < 0.0f && cb.style->margin[3].kind == Length::FIXED && !cb.style->margin[3].has_percent()) {
 					margin_left = MAX(margin_left, cb.style->margin[3].px);
 				}
-				add_inflow(Rect2(cb.border_rect.position - cb.rel_shift - Vector2(margin_left, cb.margin.top), (cb.border_rect.size + Vector2(margin_left + cb.margin.right, cb.margin.top + cb.margin.bottom)).maxf(0.0f))); // (negative margins can be wider than the box: an empty progress bar's fill)
+				add_inflow(Rect2(cb.border_rect.position - cb.rare().rel_shift - Vector2(margin_left, cb.margin.top), (cb.border_rect.size + Vector2(margin_left + cb.margin.right, cb.margin.top + cb.margin.bottom)).maxf(0.0f))); // (negative margins can be wider than the box: an empty progress bar's fill)
 			}
 			for (int i = 0; i < bx2.lines.size(); i++) {
 				add_inflow(bx2.lines[i].rect);
@@ -2172,7 +2176,7 @@ static bool soft_region_ok(FlowCtx &p_ctx, const LayoutTree &p_tree, BoxId p_box
 	if ((rb.type != BOX_BLOCK_CONTAINER && rb.type != BOX_FLEX && rb.type != BOX_GRID) || rb.inline_level) {
 		return false;
 	}
-	if (!rb.cache_cur.valid || rb.cache_cur.key.style != rb.style || rb.cache_cur.float_dependent || rb.cache_cur.key.plan != 0 || rb.contains_float || rb.cache_prev.valid || rb.hfw_valid) {
+	if (!rb.cache_cur.valid || rb.cache_cur.key.style != rb.style || rb.cache_cur.float_dependent || rb.cache_cur.key.plan != 0 || rb.contains_float || rb.cache_prev().valid || rb.hfw_valid) {
 		return false; // (one that its parent asked for more than one result, or measured at a width, was read for more than the last result)
 	}
 	if (p_ctx.is_out_of_flow(p_box) || rb.style->float_side != 0 || rb.contents_skipped || rb.ruby != 0 || rb.orthogonal || rb.summary_state || rb.frame != rb.view_frame) {

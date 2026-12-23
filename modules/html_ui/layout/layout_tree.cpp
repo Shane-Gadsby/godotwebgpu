@@ -83,8 +83,8 @@ void LayoutTree::sync_styles(const Dom &p_dom, const StyleResult &p_styles) {
 			if (b.cache_cur.key.style == m.from) {
 				b.cache_cur.key.style = current;
 			}
-			if (b.cache_prev.key.style == m.from) {
-				b.cache_prev.key.style = current;
+			if (b.has_cache_prev() && b.cache_prev().key.style == m.from) {
+				b.cache_prev_mut().key.style = current;
 			}
 		};
 		auto is_own = [&](const Box &b) {

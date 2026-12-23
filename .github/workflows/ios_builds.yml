@@ -65,6 +65,7 @@ jobs:
 
       - name: Save Godot build cache
         uses: ./.github/actions/godot-cache-save
+        if: always()
         continue-on-error: true
 
       # Assembles the actual template shape Godot's exporter expects: the

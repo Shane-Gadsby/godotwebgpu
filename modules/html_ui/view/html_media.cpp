@@ -82,7 +82,7 @@ String MediaHost::_resolve(const String &p_src) const {
 	}
 	// The gate runs before anything is loaded: a page may not make a video or a frame out of a file it may not read.
 	if (!view->gate.allows_path(path)) {
-		view->gate.warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+		view->gate.warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 		return String();
 	}
 	return path;
@@ -356,7 +356,7 @@ VideoStreamPlayer *MediaHost::_player(NodeId p_node) const {
 	return v ? ObjectDB::get_instance<VideoStreamPlayer>(v->player) : nullptr;
 }
 
-Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn) {
+Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn, NodeId p_node) {
 	Ref<VideoStream> stream;
 	const String path = _resolve(p_src);
 	if (!path.is_empty() && view->gate.is_sandboxed()) {
@@ -371,10 +371,13 @@ Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn)
 	} else if (!path.is_empty() && ResourceLoader::exists(path)) {
 		stream = ResourceLoader::load(path, "VideoStream");
 	}
-	if (stream.is_null() && !path.is_empty() && !view->gate.is_sandboxed() && ResourceLoader::exists(path)) {
-		if (p_warn) {
-			view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<video src='%s'> is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src), path);
-			WARN_PRINT(vformat("HtmlView: <video src='%s' is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src));
+	if (stream.is_null() && !path.is_empty() && p_warn && view->gate.allows_path(path)) {
+		int line = 0, column = 0;
+		view->source_place(p_node, SNAME("src"), line, column);
+		if (!FileAccess::exists(path) && !ResourceLoader::exists(path)) {
+			view->report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<video src=\"%s\">", p_src), vformat("the file '%s' does not exist, so nothing plays.", path), "Check the path: it is relative to this page's folder.");
+		} else if (!view->gate.is_sandboxed()) {
+			view->report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<video src=\"%s\">", p_src), "the engine cannot play this file (Godot plays Ogg Theora, .ogv), so nothing plays.", "Convert the video to Ogg Theora (.ogv).");
 		}
 	}
 	return stream;
@@ -440,8 +443,9 @@ void MediaHost::_sync_video(NodeId p_node) {
 			}
 			v.from_source = loaded;
 			if (!loaded && !urls.is_empty()) {
-				view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
-				WARN_PRINT(vformat("HtmlView: none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
+				int line = 0, column = 0;
+				view->source_place(p_node, StringName(), line, column);
+				view->report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, "<video>", vformat("none of its <source> files could be played (%s).", String(", ").join(urls)), "Check that one of them exists and is Ogg Theora (.ogv).");
 			}
 		} else {
 			want = v.src;
@@ -453,7 +457,7 @@ void MediaHost::_sync_video(NodeId p_node) {
 		v.ended = false;
 		p->stop();
 		if (!loaded) {
-			stream = _load_video_stream(want, true);
+			stream = _load_video_stream(want, true, p_node);
 		}
 		v.current_src = stream.is_valid() ? want : String();
 		p->set_stream(stream);
@@ -1460,8 +1464,9 @@ void MediaHost::_sync_frame(NodeId p_node) {
 			} else if (FileAccess::exists(path)) {
 				child->load_html_string(FileAccess::get_file_as_string(path), path);
 			} else {
-				view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<iframe src='%s'>: no such document.", src), path);
-				WARN_PRINT(vformat("HtmlView: <iframe src='%s': no such document.", src));
+				int line = 0, column = 0;
+				view->source_place(p_node, SNAME("src"), line, column);
+				view->report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<iframe src=\"%s\">", src), vformat("there is no document '%s', so the frame stays empty.", path), "Check the path: it is relative to this page's folder.");
 			}
 		} else {
 			child->load_html_string("", String());

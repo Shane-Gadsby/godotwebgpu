@@ -98,7 +98,7 @@ TEST_CASE("[HtmlUI][ListMarker] disc, circle and square are drawn as shapes of B
 		CHECK(m.box->marker_shape == (String(type) == "disc" ? 1 : (String(type) == "circle" ? 2 : 3)));
 		const Vector<PaintOp> ops = ops_of_box(view, m.text);
 		REQUIRE(ops.size() == 1);
-		const int side = blink_size(m.box->marker_ascent);
+		const int side = blink_size(m.box->rare().marker_ascent);
 		CHECK(ops[0].type == PAINT_BOX); // (no PAINT_TEXT: the glyph is not drawn)
 		const Rect2 r = ops[0].shape.rect;
 		if (m.box->marker_shape == 2) {
@@ -127,7 +127,7 @@ TEST_CASE("[HtmlUI][ListMarker] the shape sits where Blink puts it, outside and 
 		}
 		const Vector<PaintOp> ops = ops_of_box(view, i);
 		REQUIRE(ops.size() == 1);
-		const int asc = bx.marker_ascent;
+		const int asc = bx.rare().marker_ascent;
 		const NodeId li = tree.boxes[bx.parent].node; // the marker's holder: the item's pseudo-element box
 		const bool inside = li == dom.get_element_by_id(StringName("b"));
 		const Rect2 item = tree.boxes[tree.node_to_box[li]].border_rect;
@@ -183,7 +183,7 @@ TEST_CASE("[HtmlUI][ListMarker] in vertical writing the shape is turned a quarte
 	const Vector<PaintOp> ops = ops_of_box(view, m.text);
 	REQUIRE(ops.size() == 1);
 	const TextFragment &f = m.box->text_fragments[0];
-	const int asc = m.box->marker_ascent;
+	const int asc = m.box->rare().marker_ascent;
 	const int side = blink_size(asc);
 	CHECK(f.baseline_x);
 	// Along the line the shape is 1 px into the fragment; across it, the ascent runs from the right edge (the top of the glyphs).

@@ -1,0 +1,9 @@
+config_version=5
+
+[application]
+config/name="html_ui C# probe"
+run/main_scene="res://probe.tscn"
+config/features=PackedStringArray("4.8", "C#")
+
+[dotnet]
+project/assembly_name="HtmlUiProbe"

@@ -38,6 +38,78 @@
 
 namespace HtmlUI {
 
+#ifdef HTML_UI_VIDEO_CONTROLS_DISABLED
+// html_ui_video_controls=no (task 626): no control bar. A <video controls> plays and draws its picture, a page that has one is told once.
+
+double VideoControls::speed_rate(int) {
+	return 1.0;
+}
+
+bool VideoControls::is_part_tag(const StringName &) {
+	return false;
+}
+
+String VideoControls::format_time(double, double) {
+	return String();
+}
+
+bool VideoControls::has_controls(const Dom &, NodeId) const {
+	return false;
+}
+
+void VideoControls::clear() {
+	states.clear();
+	parts_version = UINT64_MAX;
+}
+
+void VideoControls::sync_parts(HtmlView &p_view) {
+	Dom &dom = p_view.dom;
+	if (dom.get_version() == parts_version || !dom.has_seen_media_or_slot()) {
+		return;
+	}
+	parts_version = dom.get_version();
+	LocalVector<NodeId> videos;
+	dom.get_video_nodes(videos);
+	for (NodeId i : videos) {
+		if (dom.is_alive(i) && !dom.get(i).internal && dom.has_attribute(i, "controls")) {
+			p_view.gate.warn_once("video_controls_unavailable", "HtmlView: this build has no video control bar (built with html_ui_video_controls=no), so <video controls> plays with no controls. Use script (HtmlElement.play() and pause()) or build with html_ui_video_controls=yes.");
+			return;
+		}
+	}
+}
+
+bool VideoControls::fit_parts(HtmlView &) {
+	return false;
+}
+
+void VideoControls::tick(HtmlView &, double) {}
+
+void VideoControls::pointer_over(HtmlView &, NodeId) {}
+
+bool VideoControls::mouse_press(HtmlView &, NodeId, const Ref<InputEventMouseButton> &) {
+	return false;
+}
+
+bool VideoControls::mouse_motion(HtmlView &, const Ref<InputEventMouseMotion> &) {
+	return false;
+}
+
+bool VideoControls::mouse_release(HtmlView &, const Ref<InputEventMouseButton> &) {
+	return false;
+}
+
+bool VideoControls::key_down(HtmlView &, NodeId, const Ref<InputEventKey> &) {
+	return false;
+}
+
+void VideoControls::set_fullscreen(HtmlView &, NodeId, bool) {}
+
+bool VideoControls::is_fullscreen(const Dom &, NodeId) {
+	return false;
+}
+
+#else // HTML_UI_VIDEO_CONTROLS_DISABLED
+
 namespace {
 
 struct PartSpec {
@@ -1011,5 +1083,7 @@ bool VideoControls::key_down(HtmlView &p_view, NodeId p_focus, const Ref<InputEv
 	}
 	return true;
 }
+
+#endif // HTML_UI_VIDEO_CONTROLS_DISABLED
 
 } // namespace HtmlUI

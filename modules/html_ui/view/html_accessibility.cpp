@@ -1544,7 +1544,7 @@ public:
 		if (holder == INVALID_BOX) {
 			return;
 		}
-		if (layout.boxes[holder].marker_announce.is_empty()) {
+		if (layout.boxes[holder].rare().marker_announce.is_empty()) {
 			return; // a ::marker with content of its own, or none
 		}
 		A11yNode n;
@@ -1554,7 +1554,7 @@ public:
 		n.is_marker = true;
 		n.aria_role = SNAME("listmarker");
 		n.role = AccessibilityServerEnums::ROLE_LIST_MARKER; // named, not valued: the server's marker role (AccessKit's ListMarker) reads its name
-		n.name = layout.boxes[holder].marker_announce;
+		n.name = layout.boxes[holder].rare().marker_announce;
 		Rect2 r = layout.boxes[holder].border_rect;
 		r.position -= view._scroll_of_ancestors(holder);
 		n.bounds = r.size == Vector2() ? rect_of(p_item) : r;

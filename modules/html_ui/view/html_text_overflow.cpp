@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../dom/html_message.h"
 #include "html_view.h"
 
 #include "servers/rendering/rendering_server.h"
@@ -184,7 +185,7 @@ void HtmlView::_refresh_overflow_report() {
 	if (names != overflow_names) {
 		overflow_names = names;
 		if (!names.is_empty()) {
-			WARN_PRINT(vformat("HtmlView: text does not fit its box in %d place(s):%s", list.size(), names));
+			WARN_PRINT(html_author_message(base_path, 0, 0, String(), vformat("text does not fit its box in %d place(s):%s", list.size(), names), "Widen the box, allow wrapping (white-space: normal), or shorten the text; find_text_overflows() lists them."));
 		}
 	}
 }

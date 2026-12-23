@@ -202,6 +202,145 @@ struct GridUsedAxis {
 	Vector<String> names;
 };
 
+// A record a box owns and makes when it first writes to it (task 699): a box is read by every pass over the tree, and the fields of ruby, grids,
+// tables, markers, sticky and positioned boxes are used by a few of them. Reading gives the default record when there is none, so a read
+// costs one branch and never allocates; copying the box copies the record. Boxes are moved by memory moves (LocalVector), which this allows.
+template <typename T>
+class BoxSide {
+	T *ptr = nullptr;
+
+public:
+	BoxSide() = default;
+	BoxSide(const BoxSide &p_other) {
+		if (p_other.ptr) {
+			ptr = memnew(T(*p_other.ptr));
+		}
+	}
+	BoxSide(BoxSide &&p_other) noexcept :
+			ptr(p_other.ptr) {
+		p_other.ptr = nullptr;
+	}
+	BoxSide &operator=(const BoxSide &p_other) {
+		if (this != &p_other) {
+			T *copy = p_other.ptr ? memnew(T(*p_other.ptr)) : nullptr;
+			if (ptr) {
+				memdelete(ptr);
+			}
+			ptr = copy;
+		}
+		return *this;
+	}
+	BoxSide &operator=(BoxSide &&p_other) noexcept {
+		if (this != &p_other) {
+			if (ptr) {
+				memdelete(ptr);
+			}
+			ptr = p_other.ptr;
+			p_other.ptr = nullptr;
+		}
+		return *this;
+	}
+	~BoxSide() {
+		if (ptr) {
+			memdelete(ptr);
+		}
+	}
+	bool exists() const { return ptr != nullptr; }
+	const T &get() const {
+		static const T defaults;
+		return ptr ? *ptr : defaults;
+	}
+	T &mut() {
+		if (!ptr) {
+			ptr = memnew(T);
+		}
+		return *ptr;
+	}
+	void reset() {
+		if (ptr) {
+			memdelete(ptr);
+			ptr = nullptr;
+		}
+	}
+};
+
+// What few boxes use (Box::rare()). Every field is at its default in a box that never made the record, and the flags that say a field is set
+// (Box::cross_valid, has_static_area, has_abspos_static, has_abspos_cb, has_border_override, ruby) stay in the box.
+struct BoxRare {
+	// A ruby column: how far its annotation reaches beyond the base block, towards the top of its frame (block start) and the bottom
+	float ruby_top = 0.0f;
+	float ruby_bottom = 0.0f;
+	// A ruby column's annotation level (Blink puts the annotations of a line at one level, by the tallest em box of the bases and the deepest of the
+	// annotations on it: layout_ruby_level()). The em reach of the base towards the annotation and of the annotation towards the base, how far the
+	// annotation reaches away from the base, where the base's and annotation's baselines are in their blocks, the base block's height, and where the
+	// two blocks are now (they move when the line gives the column another level). ruby_top and ruby_bottom are the column's own level's.
+	float ruby_em_base = 0.0f;
+	float ruby_em_ann = 0.0f;
+	float ruby_ann_reach = 0.0f;
+	float ruby_base_up = 0.0f; // the base's em extent towards the top and the bottom of the frame, and how far the annotation's far edge is from the base's
+	float ruby_base_down = 0.0f; // baseline at the line's level (the line's spare space and the annotation's overflow, task 394)
+	float ruby_ann_ext = 0.0f;
+	float ruby_base_bl = 0.0f;
+	float ruby_base_h = 0.0f;
+	float ruby_ann_bl = 0.0f;
+	float ruby_cur_base_y = 0.0f;
+	float ruby_cur_ann_y = 0.0f;
+	bool ruby_before = true;
+	bool ruby_two = false; // both a base and an annotation: the column has a level
+	float ruby_base_w = 0.0f; // a ruby column: the natural widths of its base and its annotation, along the line (ruby-overhang reads them)
+	float ruby_ann_w = 0.0f;
+	float ruby_ann_size = 0.0f; // and the annotation's font size
+	// Where a box of another flow (frame_root) was left by layout_cross(): its rectangle in its parent's frame, its size in its own,
+	// and the two frames. Kept up to date by shift_subtree() and map_frame_subtree(), so an incremental layout can turn what is
+	// below it back into its own frame (task 253). Box::cross_valid is false for a box never laid out as one.
+	Rect2 cross_rect;
+	Vector2 cross_size;
+	uint8_t cross_pf = 0;
+	uint8_t cross_cf = 0;
+	float cached_cross_min = -1.0f; // Intrinsic sizes seen from the parent's frame, for a box whose frame differs from it
+	float cached_cross_max = -1.0f;
+	// A text field's parts: how tall the one line is (Box::field_parts).
+	float field_line = 0.0f;
+	// The holder of a list marker: what a screen reader announces for it. The marker's text as written ("1. ", "\u2022 ", two spaces for an
+	// image, which is what Chrome 159's tree names it), or where the counter style says how to speak it (speak-as other than auto) that
+	// (CounterStyles::spoken_text()).
+	String marker_announce;
+	String marker_symbol; // the bullet the shape stands for ("\u2022"), what the box would have written; the box itself holds a zero width space
+	int32_t marker_ascent = 0;
+	float marker_start_shift = 0.0f;
+	// A grid container: its tracks per axis (0 columns, 1 rows) as the last layout left them (layout/grid_layout.cpp).
+	GridUsedAxis grid_used[2];
+	// Out-of-flow children of a flex or grid container (flexgrid package): the container sets border_rect.position to the static position aligned
+	// to the start, and static_area (view space) with the alignment of the box in it per axis (0 start, 1 center, 2 end) so positioned layout can
+	// finish the alignment once the box's size is known (Box::has_static_area).
+	Rect2 static_area;
+	uint8_t static_align_x = 0;
+	uint8_t static_align_y = 0;
+	// An anchored box that the flow met in a vertical containing block: its static position (border_rect.position) is the corner the flow
+	// starts a box at, which is the box's far edge on an axis (2) when the lines or the blocks start from the right or the bottom.
+	uint8_t static_corner_x = 0;
+	uint8_t static_corner_y = 0;
+	// Where the flow left an absolutely positioned box (its static position) and where the padding box of its containing block was, as
+	// the last layout_one_positioned() read them: border_rect.position holds the final place after that, so a layout of the box alone
+	// (LayoutEngine::layout_incremental()) puts it back from here, moved with its containing block. Unset until the box has been laid out
+	// as a positioned box (Box::has_abspos_static).
+	Vector2 abspos_static;
+	Vector2 abspos_static_cb;
+	// A grid container that is the containing block of a grid-placed out-of-flow child: the grid area (view space, the
+	// padding box the child is positioned in) replaces the container's own padding box as that child's containing block (Box::has_abspos_cb).
+	Rect2 abspos_cb;
+	// A table cell: how far the table moved its content down for vertical-align the last time it placed the cell, and the height it gave the cell
+	// (task 702). A cell that answers from the layout cache holds its content as the table left it, so the table moves it by the difference.
+	float cell_dy = 0.0f;
+	float cell_h = -1.0f;
+	// The used border widths of a cell or collapsed-borders table (Box::has_border_override).
+	EdgeSizes border_override;
+	// position: sticky (layout/sticky_layout.cpp): the shift currently applied to the box and its subtree.
+	Vector2 sticky_shift;
+	// How far position: relative moved the box from where the flow put it (positioned_layout.cpp): the scrollable overflow counts it where it was
+	Vector2 rel_shift;
+};
+
 struct Box {
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool anonymous = false;
@@ -244,40 +383,9 @@ struct Box {
 	bool orthogonal = false; // frame is vertical and the parent's is not, or the other way round: the box's inline size is its physical height (or width)
 	bool frame_root = false; // frame differs from the parent's: the box starts an independent formatting context in its own frame
 	bool rel_done = false; // relative offsets below this box were applied in its own frame (positioned_layout.cpp)
-	// Where a box of another flow (frame_root) was left by layout_cross(): its rectangle in its parent's frame, its size in its own,
-	// and the two frames. Kept up to date by shift_subtree() and map_frame_subtree(), so an incremental layout can turn what is
-	// below it back into its own frame (task 253). cross_valid is false for a box never laid out as one.
-	Rect2 cross_rect;
-	Vector2 cross_size;
-	uint8_t cross_pf = 0;
-	uint8_t cross_cf = 0;
-	bool cross_valid = false;
-	float ruby_top = 0.0f; // a ruby column: how far its annotation reaches beyond the base block, towards the top of its frame (block start) and the bottom
-	float ruby_bottom = 0.0f;
-	// A ruby column's annotation level (Blink puts the annotations of a line at one level, by the tallest em box of the bases and the deepest of the
-	// annotations on it: layout_ruby_level()). The em reach of the base towards the annotation and of the annotation towards the base, how far the
-	// annotation reaches away from the base, where the base's and annotation's baselines are in their blocks, the base block's height, and where the
-	// two blocks are now (they move when the line gives the column another level). ruby_top and ruby_bottom are the column's own level's.
-	float ruby_em_base = 0.0f;
-	float ruby_em_ann = 0.0f;
-	float ruby_ann_reach = 0.0f;
-	float ruby_base_up = 0.0f; // the base's em extent towards the top and the bottom of the frame, and how far the annotation's far edge is from the base's
-	float ruby_base_down = 0.0f; // baseline at the line's level (the line's spare space and the annotation's overflow, task 394)
-	float ruby_ann_ext = 0.0f;
-	float ruby_base_bl = 0.0f;
-	float ruby_base_h = 0.0f;
-	float ruby_ann_bl = 0.0f;
-	float ruby_cur_base_y = 0.0f;
-	float ruby_cur_ann_y = 0.0f;
-	bool ruby_before = true;
-	bool ruby_two = false; // both a base and an annotation: the column has a level
-	float ruby_base_w = 0.0f; // a ruby column: the natural widths of its base and its annotation, along the line (ruby-overhang reads them)
-	float ruby_ann_w = 0.0f;
-	float ruby_ann_size = 0.0f; // and the annotation's font size
+	bool cross_valid = false; // false for a box never laid out as a box of another flow (BoxRare::cross_rect and the rest are then unset)
 	uint8_t ruby = 0; // CSS Ruby: 1 a ruby column (an atomic inline), 2 its base (an anonymous block), 3 its annotation (a <rt>); see layout/ruby_layout.cpp
 	const ComputedStyle *pstyle = nullptr;
-	float cached_cross_min = -1.0f; // Intrinsic sizes seen from the parent's frame, for a box whose frame differs from it
-	float cached_cross_max = -1.0f;
 
 	BoxId containing_block = INVALID_BOX; // for absolute/fixed: the box whose padding box is the CB
 	bool content_image = false; // A replaced box made by `content: <image>` on an element or a pseudo-element: it paints the image its style's single_content_image() names
@@ -288,10 +396,9 @@ struct Box {
 	float content_height = 0.0f; // What a block container's content needed, whatever height it was given: a table cell centres this in the row
 	float first_baseline = NAN; // view-space y, NAN when none
 	// A text field (<input> drawn by the form code) with internal parts that sit inside its content box (the number spin button, the search
-	// cancel button): the parts' containing block is the content box, as tall as one line (`field_line`) and centred in it (Blink's
+	// cancel button): the parts' containing block is the content box, as tall as one line (`BoxRare::field_line`) and centred in it (Blink's
 	// text-field container), not the padding box.
 	bool field_parts = false;
-	float field_line = 0.0f;
 	bool border_edge_baseline = false; // An inline-level box whose baseline is its border box's bottom edge, not its margin box's (checkbox, radio, range: Blink).
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers
@@ -305,7 +412,6 @@ struct Box {
 	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;
-	Vector2 rel_shift; // how far position: relative moved the box from where the flow put it (positioned_layout.cpp): the scrollable overflow counts it where it was
 	// The ink of this box and of what is inside it, as compute_overflow() last settled it (what the box adds to its parent's scrollable
 	// overflow, before the parent applies the box's transform): kept so a layout of a region can recompute the boxes above it from their
 	// children's, and stop where one's did not change.
@@ -315,17 +421,10 @@ struct Box {
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
-	// The holder of a list marker: what a screen reader announces for it. The marker's text as written ("1. ", "\u2022 ", two spaces for an
-	// image, which is what Chrome 159's tree names it), or where the counter style says how to speak it (speak-as other than auto) that
-	// (CounterStyles::spoken_text()).
-	String marker_announce;
 	// The text box of a symbol list marker that Blink draws as a shape (list-style disc, circle, square): 1 disc, 2 circle, 3 square, 0 for
-	// any other box. The glyph in the box is never painted; marker_ascent is the font's rounded ascent the shape's size and place come from
-	// (ListMarker::RelativeSymbolMarkerRect), and marker_start_shift how far Blink's marker fragment starts from this box's start edge.
+	// any other box. The glyph in the box is never painted; BoxRare::marker_ascent is the font's rounded ascent the shape's size and place come from
+	// (ListMarker::RelativeSymbolMarkerRect), and BoxRare::marker_start_shift how far Blink's marker fragment starts from this box's start edge.
 	uint8_t marker_shape = 0;
-	String marker_symbol; // the bullet the shape stands for ("\u2022"), what the box would have written; the box itself holds a zero width space
-	int32_t marker_ascent = 0;
-	float marker_start_shift = 0.0f;
 	// Text boxes of a DOM text node: the part of the node's text this box shows (code points [raw_begin, raw_end) of it; raw_end -1 is to
 	// the end). ::first-letter splits a text node's box in two.
 	int32_t raw_begin = 0;
@@ -346,8 +445,6 @@ struct Box {
 	Vector<InlineFragment> block_fragments;
 	// A multicol container: the rectangles its column rules are drawn in (view space), one between each two filled columns.
 	Vector<Rect2> column_rules;
-	// A grid container: its tracks per axis (0 columns, 1 rows) as the last layout left them (layout/grid_layout.cpp).
-	GridUsedAxis grid_used[2];
 
 	// An inline box that has block-level children is split around them (CSS 2 section 9.2.1.1): the element's principal box
 	// is the first piece, each later piece is a BOX_INLINE box with split_primary set to it, and the blocks sit between the
@@ -379,28 +476,11 @@ struct Box {
 	// layout_box() and the formatting contexts honour them; the container resets them to -1 after the item's layout.
 	float forced_width = -1.0f;
 	float forced_height = -1.0f;
-	// Out-of-flow children of a flex or grid container (flexgrid package): the container sets border_rect.position to the
-	// static position aligned to the start, and static_area (view space) with the alignment of the box in it per axis
-	// (0 start, 1 center, 2 end) so positioned layout can finish the alignment once the box's size is known.
+	// Out-of-flow children of a flex or grid container, and the other positioned fields: the flags are here, and the rest (BoxRare::static_area
+	// and its alignment, BoxRare::abspos_static, BoxRare::abspos_cb) is set only when the flag is, in the side record.
 	bool has_static_area = false;
-	Rect2 static_area;
-	uint8_t static_align_x = 0;
-	uint8_t static_align_y = 0;
-	// An anchored box that the flow met in a vertical containing block: its static position (border_rect.position) is the corner the flow
-	// starts a box at, which is the box's far edge on an axis (2) when the lines or the blocks start from the right or the bottom.
-	uint8_t static_corner_x = 0;
-	uint8_t static_corner_y = 0;
-	// Where the flow left an absolutely positioned box (its static position) and where the padding box of its containing block was, as
-	// the last layout_one_positioned() read them: border_rect.position holds the final place after that, so a layout of the box alone
-	// (LayoutEngine::layout_incremental()) puts it back from here, moved with its containing block. Unset until the box has been laid out
-	// as a positioned box.
 	bool has_abspos_static = false;
-	Vector2 abspos_static;
-	Vector2 abspos_static_cb;
-	// A grid container that is the containing block of a grid-placed out-of-flow child: the grid area (view space, the
-	// padding box the child is positioned in) replaces the container's own padding box as that child's containing block.
 	bool has_abspos_cb = false;
-	Rect2 abspos_cb;
 
 	// The inputs of the last layout_box() call on this box, so the incremental layout can lay it out again in isolation
 	// (perf package, layout_engine.cpp).
@@ -418,15 +498,13 @@ struct Box {
 	// cache_cur describes the geometry that is there. A parent that lays a child out twice (flex and grid measure an item, then
 	// place it) leaves cache_prev: what the other call gave, without the geometry. Asked for those inputs again, the box answers
 	// with that summary (its size, baselines and edges), and the geometry stays for the call that follows with cache_cur's.
+	// cache_prev is not in the box (a box laid out for two sets of inputs is the exception): cache_prev() gives it, an invalid entry when none was made.
 	CacheEntry cache_cur;
-	CacheEntry cache_prev;
 	bool summary_state = false; // the box reports cache_prev's results over cache_cur's geometry: the next call must be cache_cur's
 	Vector2 anchor; // where the box's border box top-left is in the cached geometry (border_rect.position, which a caller may zero first)
 	bool frag_top = false; // a table cell whose row a multicol cut through: Chrome aligns its content to the top whatever vertical-align says
 	// A table cell: how far the table moved its content down for vertical-align the last time it placed the cell, and the height it gave the cell
 	// (task 702). A cell that answers from the layout cache holds its content as the table left it, so the table moves it by the difference.
-	float cell_dy = 0.0f;
-	float cell_h = -1.0f;
 	// A block a column-span: all descendant splits in two (multicol_layout.cpp): bit 1, the part laid out now continues one from above (its
 	// block-start edges are in the piece before), bit 2, it carries on below (its block-end edges are in the piece after). resolve_edges()
 	// leaves those edges out. Set only while the multicol container lays the pieces out and cleared after, so nothing else sees it.
@@ -440,17 +518,30 @@ struct Box {
 	float hfw_height = 0.0f;
 
 	// Tables (layout/table_layout.cpp): the used border widths of a cell or collapsed-borders table, which come from the
-	// collapsed grid lines and not from the box's own style (set when the box tree is built).
-	EdgeSizes border_override;
+	// collapsed grid lines and not from the box's own style (set when the box tree is built), are BoxRare::border_override, set when this is.
 	bool has_border_override = false;
 
-	// position: sticky (layout/sticky_layout.cpp): the shift currently applied to the box and its subtree.
-	Vector2 sticky_shift;
+	// What few boxes use is in two records a box makes when it first needs them, and a copy of the box copies them: rare() (BoxRare) is read from
+	// the default one when the box has none, and rare_mut() makes it, so a read never allocates. cache_prev() and cache_prev_mut() are the same
+	// for the second layout cache entry.
+	const BoxRare &rare() const { return _rare.get(); }
+	BoxRare &rare_mut() { return _rare.mut(); }
+	bool has_rare() const { return _rare.exists(); }
+	void reset_rare() { _rare.reset(); }
+	const CacheEntry &cache_prev() const { return _cache_prev.get(); }
+	CacheEntry &cache_prev_mut() { return _cache_prev.mut(); }
+	bool has_cache_prev() const { return _cache_prev.exists(); }
+	// The bytes of the records this box made (not the box itself).
+	uint64_t side_bytes() const { return (_rare.exists() ? sizeof(BoxRare) : 0) + (_cache_prev.exists() ? sizeof(CacheEntry) : 0); }
 
 	Rect2 content_rect() const;
 	Rect2 padding_rect() const;
 	Rect2 scrollport_rect() const; // the padding box less the scrollbars: what scrolls
 	Rect2 margin_rect() const;
+
+private:
+	BoxSide<BoxRare> _rare;
+	BoxSide<CacheEntry> _cache_prev;
 };
 
 // One segment of a grid line of a border-collapse table, as Blink paints it (TablePainter::PaintCollapsedBorders): a rectangle of the
