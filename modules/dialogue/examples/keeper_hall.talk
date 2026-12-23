@@ -1,0 +1,11 @@
+// res://dialogue/keeper_hall.talk
+// Invented. Only here so that marra.talk has somewhere to jump to.
+speaker orsk "Orsk" portrait:res://art/orsk.png
+
+node start {
+    orsk (afraid): Who is on my stairs?  #id:ors-0001
+    - A friend of Marra's.  #id:ors-0002 {
+        orsk: Then you may stay.  #id:ors-0003
+        -> END
+    }
+}

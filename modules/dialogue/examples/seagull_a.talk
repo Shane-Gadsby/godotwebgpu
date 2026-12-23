@@ -1,0 +1,45 @@
+// res://dialogue/seagull_a.talk
+// From the Wild Jam #81 game (seagull_a.dtl), shortened. The game starts a node by name and
+// hands in the item picked and the grade it earned, so "use_*" nodes are chosen by their "when".
+use cast "res://dialogue/jam.cast"
+
+node intro {
+    set mood = ["hungry", "full"].pick_random()
+    narrator: It has been smooth sailing thus far, but now you face one of the most dangerous situations you've ever encountered.  #id:sea-0001
+    narrator: A seagull nesting ground lies ahead, and all attempts to pass have been met with vicious nips and pecks.  #id:sea-0002
+    narrator: (It may never be clean again...)  #id:sea-0003
+    tell: They look like they haven't seen a tourist in weeks.  [if mood == "hungry"]  #id:sea-0004
+    tell: They've clearly had chips already today. You can tell by the belching.  [if mood == "full"]  #id:sea-0005
+    narrator: They've noticed that you've packed nothing but food. Word is getting around.  [if party == "yes"]  #id:sea-0006
+    narrator: Think! Surely you have something onboard that can help?  #id:sea-0007
+    cue show_item_selection
+}
+
+node rumour {
+    narrator: Squawking on the wind, and a smell.  #id:sea-0010
+}
+
+node scout {
+    narrator: Steve looks at the horizon, then at your lunch, then hides your lunch.  #id:sea-0011
+}
+
+node use_box_of_chips  when grade in ["great", "fine"] and mood == "full" {
+    narrator: You throw the [color=green]{item.name}[/color].  #id:sea-0020
+    narrator: The seagulls stop still for a second, before erupting in a raucous cacophony.  #id:sea-0021
+    narrator: You leave hastily while the brawl continues.  #id:sea-0022
+    if grade == "fine" {
+        narrator: Half of them are too full to join in, and see you off personally.  #id:sea-0023
+    }
+}
+
+node use_shovel  when grade == "hilarious" {
+    narrator: You swing the [color=red]{item.name}[/color] heroically. A gull lands on it, and is now being carried around like royalty.  #id:sea-0030
+    cue anim steve laugh
+}
+
+node use_any  when grade == "bad" {
+    narrator: You attempt to throw the [color=red]{item.name}[/color] towards the swarm, but it lands on one of the crew's helmets.  #id:sea-0040
+    narrator: The gulls now focus on the poor soul, and launch another attack.  #id:sea-0041
+    call shared:crew_groan
+    narrator: You continue your journey, but the atmosphere on the ship has soured considerably...  #id:sea-0042
+}

@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueLipSyncTrack" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The mouth shapes of one spoken line over time, read from a Rhubarb Lip Sync file or made from the loudness of the recording.
+	</brief_description>
+	<description>
+		A track is a list of cues, each a mouth shape and the time it starts. The shapes are those of [url=https://github.com/DanielSWolf/rhubarb-lip-sync]Rhubarb Lip Sync[/url]: [code]A[/code] closed (P, B, M), [code]B[/code] slightly open (most consonants, EE), [code]C[/code] open (EH, AE), [code]D[/code] wide open (AA), [code]E[/code] rounded (AO, ER), [code]F[/code] puckered (UW, OW, W), [code]G[/code] teeth on the lip (F, V), [code]H[/code] tongue raised (L) and [code]X[/code] rest.
+		[method parse] reads what Rhubarb writes: TSV ([code]0.37&lt;tab&gt;C[/code] on a line), JSON ([code]mouthCues[/code]) or XML ([code]&lt;mouthCue start="0.37" end="0.55"&gt;C&lt;/mouthCue&gt;[/code]), whichever the text is. Rhubarb itself is not part of the engine: run it on your recordings, put each result next to its audio as [code]&lt;line id&gt;.tsv[/code] ([DialogueVoiceBank] finds it by the line's id) and a [DialogueLipSync] does the rest. Files that are not imported (TSV, XML) need [code]*.tsv[/code] and [code]*.xml[/code] in the export's non-resource file filter; or save the track as a [code].tres[/code] with [method ResourceSaver.save].
+		[method from_stream] makes a track from the loudness of a recording instead: one cue every 40 ms by default, [code]X[/code] where it is quiet and [code]B[/code], [code]C[/code], [code]D[/code] as it gets louder, relative to the loudest part of the line. It reads 16-bit and 8-bit WAV data directly; other streams are played into a buffer, which needs the audio server (that is, a running game).
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_cue">
+			<return type="void" />
+			<param index="0" name="start" type="float" />
+			<param index="1" name="shape" type="String" />
+			<param index="2" name="end" type="float" default="-1.0" />
+			<description>
+				Adds a cue: [param shape] ([code]A[/code] to [code]H[/code], [code]X[/code]) from [param start] until the next cue, or until [param end] for the last one.
+			</description>
+		</method>
+		<method name="clear">
+			<return type="void" />
+			<description>
+				Removes every cue.
+			</description>
+		</method>
+		<method name="from_stream" qualifiers="static">
+			<return type="DialogueLipSyncTrack" />
+			<param index="0" name="stream" type="AudioStream" />
+			<param index="1" name="window" type="float" default="0.04" />
+			<description>
+				Makes a track from the loudness of [param stream], one cue every [param window] seconds. Returns [code]null[/code] when the stream cannot be read.
+			</description>
+		</method>
+		<method name="get_cue_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many cues there are.
+			</description>
+		</method>
+		<method name="get_error_message" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns what was wrong with the text the last [method parse] refused, with the line it is on.
+			</description>
+		</method>
+		<method name="get_length" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the time the last cue ends, in seconds.
+			</description>
+		</method>
+		<method name="get_open_at" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Returns how open the mouth is at [param time], from [code]0.0[/code] to [code]1.0[/code]. A shape from a file has a fixed amount ([code]D[/code] is [code]1.0[/code]); a loudness track has the level.
+			</description>
+		</method>
+		<method name="get_shape_at" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Returns the mouth shape at [param time] seconds into the line. [code]"X"[/code] before the first cue and after the last one.
+			</description>
+		</method>
+		<method name="get_shape_names" qualifiers="static">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the shapes in the order of a sprite sheet: [code]A[/code] to [code]H[/code], then [code]X[/code].
+			</description>
+		</method>
+		<method name="get_shape_open" qualifiers="static">
+			<return type="float" />
+			<param index="0" name="shape" type="String" />
+			<description>
+				Returns how open the mouth is in [param shape], from [code]0.0[/code] to [code]1.0[/code].
+			</description>
+		</method>
+		<method name="get_source_path" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the file the track was loaded from, if any.
+			</description>
+		</method>
+		<method name="load_file" qualifiers="static">
+			<return type="DialogueLipSyncTrack" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Reads a Rhubarb file. Returns [code]null[/code] and reports the problem when it cannot be read or parsed.
+			</description>
+		</method>
+		<method name="parse">
+			<return type="int" enum="Error" />
+			<param index="0" name="text" type="String" />
+			<description>
+				Reads Rhubarb output (TSV, JSON or XML). Returns [constant @GlobalScope.OK], or [constant @GlobalScope.ERR_PARSE_ERROR] with [method get_error_message] saying where; a track that already had cues keeps them when the text is refused.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="cues" type="Array" setter="set_cue_list" getter="get_cue_list" default="[]">
+			The cues as a list of dictionaries with [code]start[/code], [code]end[/code], [code]shape[/code] and [code]open[/code].
+		</member>
+		<member name="loudness_based" type="bool" setter="set_loudness_based" getter="is_loudness_based" default="false">
+			[code]true[/code] for a track made from loudness, which a [DialogueLipSync] reports as such.
+		</member>
+	</members>
+</class>
