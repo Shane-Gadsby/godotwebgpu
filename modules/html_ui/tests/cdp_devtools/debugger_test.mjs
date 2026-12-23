@@ -54,6 +54,18 @@ async function main() {
 	const possible = await ws.rpc('Debugger.getPossibleBreakpoints', { start: { scriptId: hero.scriptId, lineNumber: addGold, columnNumber: 0 }, end: { scriptId: hero.scriptId, lineNumber: body + 1, columnNumber: 0 }, restrictToFunction: false });
 	check('only a statement of a function is a place for a breakpoint', JSON.stringify(possible.result?.locations.map((l) => l.lineNumber)) === JSON.stringify([body, body + 1]), JSON.stringify(possible));
 
+	// The places for a breakpoint are the statements the GDScript parser finds: a member's first value, not an else or the lines of a multi-line value.
+	const d = lines.findIndex((l) => l.startsWith('func describe'));
+	const every = await ws.rpc('Debugger.getPossibleBreakpoints', { start: { scriptId: hero.scriptId, lineNumber: 0, columnNumber: 0 }, end: { scriptId: hero.scriptId, lineNumber: lines.length, columnNumber: 0 }, restrictToFunction: false });
+	const wanted = [4, 5, 6, 7, addGold + 1, addGold + 2, d + 1, d + 2, d + 3, d + 4, d + 5, d + 7, d + 8, d + 12, d + 13, d + 14, d + 15, d + 16, d + 17];
+	check('the statements of the whole file are the places, by the GDScript parser', JSON.stringify(every.result?.locations.map((l) => l.lineNumber)) === JSON.stringify(wanted), JSON.stringify(every.result?.locations.map((l) => l.lineNumber)));
+	const onElse = await ws.rpc('Debugger.setBreakpointByUrl', { lineNumber: d + 6, url: heroUrl, columnNumber: 0, condition: '' });
+	check('a breakpoint on an else moves to the statement under it', onElse.result?.locations?.[0]?.lineNumber === d + 7, JSON.stringify(onElse));
+	const onValue = await ws.rpc('Debugger.setBreakpointByUrl', { lineNumber: d + 10, url: heroUrl, columnNumber: 0, condition: '' });
+	check('and one inside a multi-line value moves past it', onValue.result?.locations?.[0]?.lineNumber === d + 12, JSON.stringify(onValue));
+	await ws.rpc('Debugger.removeBreakpoint', { breakpointId: onElse.result.breakpointId });
+	await ws.rpc('Debugger.removeBreakpoint', { breakpointId: onValue.result.breakpointId });
+
 	// The pause that comes before the page is let run is not a pause.
 	await ws.rpc('Debugger.pause', {});
 	await ws.rpc('Runtime.runIfWaitingForDebugger', {});

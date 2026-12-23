@@ -42,6 +42,12 @@
 #include "editor/debugger/editor_debugger_node.h"
 #include "editor/debugger/script_editor_debugger.h"
 
+#include "modules/modules_enabled.gen.h" // For gdscript.
+
+#ifdef MODULE_GDSCRIPT_ENABLED
+#include "modules/gdscript/gdscript_parser.h"
+#endif
+
 namespace HtmlUI {
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -110,6 +116,125 @@ bool CdpGameDebugger::_is_executable_line(const String &p_line) {
 		return false;
 	}
 	return !(s.begins_with("func ") || s.begins_with("static func ") || s.begins_with("class ") || s.begins_with("@"));
+}
+
+#ifdef MODULE_GDSCRIPT_ENABLED
+static void _collect_suite(const GDScriptParser::SuiteNode *p_suite, HashSet<int> &r_lines, LocalVector<Vector2i> &r_spans);
+
+static void _collect_function(const GDScriptParser::FunctionNode *p_function, HashSet<int> &r_lines, LocalVector<Vector2i> &r_spans) {
+	if (p_function) {
+		_collect_suite(p_function->body, r_lines, r_spans);
+	}
+}
+
+static void _collect_suite(const GDScriptParser::SuiteNode *p_suite, HashSet<int> &r_lines, LocalVector<Vector2i> &r_spans) {
+	if (!p_suite) {
+		return;
+	}
+	for (const GDScriptParser::Node *s : p_suite->statements) {
+		if (!s) {
+			continue;
+		}
+		r_lines.insert(s->start_line);
+		if (s->end_line > s->start_line) {
+			r_spans.push_back(Vector2i(s->start_line, s->end_line));
+		}
+		switch (s->type) {
+			case GDScriptParser::Node::IF: {
+				const GDScriptParser::IfNode *n = static_cast<const GDScriptParser::IfNode *>(s);
+				_collect_suite(n->true_block, r_lines, r_spans);
+				_collect_suite(n->false_block, r_lines, r_spans);
+			} break;
+			case GDScriptParser::Node::FOR: {
+				_collect_suite(static_cast<const GDScriptParser::ForNode *>(s)->loop, r_lines, r_spans);
+			} break;
+			case GDScriptParser::Node::WHILE: {
+				_collect_suite(static_cast<const GDScriptParser::WhileNode *>(s)->loop, r_lines, r_spans);
+			} break;
+			case GDScriptParser::Node::MATCH: {
+				for (const GDScriptParser::MatchBranchNode *branch : static_cast<const GDScriptParser::MatchNode *>(s)->branches) {
+					r_lines.insert(branch->start_line);
+					_collect_suite(branch->block, r_lines, r_spans);
+				}
+			} break;
+			default:
+				break;
+		}
+	}
+}
+
+static void _collect_class(const GDScriptParser::ClassNode *p_class, HashSet<int> &r_lines, LocalVector<Vector2i> &r_spans) {
+	for (const GDScriptParser::ClassNode::Member &member : p_class->members) {
+		switch (member.type) {
+			case GDScriptParser::ClassNode::Member::FUNCTION:
+				_collect_function(member.function, r_lines, r_spans);
+				break;
+			case GDScriptParser::ClassNode::Member::CLASS:
+				_collect_class(member.m_class, r_lines, r_spans);
+				break;
+			case GDScriptParser::ClassNode::Member::VARIABLE: {
+				const GDScriptParser::VariableNode *v = member.variable;
+				if (v->initializer) {
+					r_lines.insert(v->initializer->start_line);
+				} else if (v->datatype_specifier) {
+					r_lines.insert(v->start_line);
+				}
+				if (v->property == GDScriptParser::VariableNode::PROP_INLINE) {
+					_collect_function(v->setter, r_lines, r_spans);
+					_collect_function(v->getter, r_lines, r_spans);
+				}
+			} break;
+			default:
+				break;
+		}
+	}
+}
+#endif
+
+bool CdpGameDebugger::statement_lines(const String &p_source, const String &p_path, HashSet<int> &r_lines) {
+#ifdef MODULE_GDSCRIPT_ENABLED
+	GDScriptParser parser;
+	if (parser.parse(p_source, p_path, false) != OK || !parser.get_tree()) {
+		return false;
+	}
+	LocalVector<Vector2i> spans;
+	_collect_class(parser.get_tree(), r_lines, spans);
+	// A lambda's body is not a statement of the function that holds it, and the parser's tree here does not reach into expressions: the lines inside a
+	// statement that spells out a `func` are taken as statements (a line that only closes a bracket is not).
+	const Vector<String> lines = p_source.split("\n");
+	for (const Vector2i &span : spans) {
+		bool has_lambda = false;
+		for (int line = span.x; line <= span.y && line <= lines.size() && !has_lambda; line++) {
+			has_lambda = lines[line - 1].contains("func(") || lines[line - 1].contains("func (");
+		}
+		if (!has_lambda) {
+			continue;
+		}
+		for (int line = span.x + 1; line <= span.y && line <= lines.size(); line++) {
+			const String text = lines[line - 1].strip_edges();
+			if (!text.is_empty() && !text.begins_with("#") && !text.begins_with(")") && !text.begins_with("]") && !text.begins_with("}")) {
+				r_lines.insert(line);
+			}
+		}
+	}
+	return true;
+#else
+	return false;
+#endif
+}
+
+bool CdpGameDebugger::_is_statement_line(const String &p_path, const String &p_text, const Vector<String> &p_lines, int p_line) {
+	if (p_line < 0 || p_line >= p_lines.size()) {
+		return false;
+	}
+	Statements &cached = statements[p_path];
+	const String hash = p_text.md5_text();
+	if (cached.hash != hash) {
+		cached.hash = hash;
+		cached.lines.clear();
+		cached.parsed = statement_lines(p_text, p_path, cached.lines);
+	}
+	return cached.parsed ? cached.lines.has(p_line + 1) : _is_executable_line(p_lines[p_line]);
 }
 
 Dictionary CdpGameDebugger::_script_parsed(const String &p_path) const {
@@ -559,13 +684,14 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 		if (!script_id.begins_with("gd:")) {
 			return false;
 		}
-		const Vector<String> lines = _remote_text(script_id.substr(3)).split("\n");
+		const String text = _remote_text(script_id.substr(3));
+		const Vector<String> lines = text.split("\n");
 		const Dictionary end = params.get("end", start);
 		Array locations;
 		const int from = start.get("lineNumber", 0);
 		const int to = MIN((int)end.get("lineNumber", from), lines.size() - 1);
 		for (int line = from; line <= to && line >= 0; line++) {
-			if (_is_executable_line(lines[line])) {
+			if (_is_statement_line(script_id.substr(3), text, lines, line)) {
 				Dictionary location;
 				location["scriptId"] = script_id;
 				location["lineNumber"] = line;
@@ -583,10 +709,11 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 		if (path.is_empty() || !node) {
 			return false;
 		}
-		const Vector<String> lines = _remote_text(path).split("\n");
+		const String text = _remote_text(path);
+		const Vector<String> lines = text.split("\n");
 		int line = params.get("lineNumber", 0);
 		const int limit = MIN(lines.size(), line + 10);
-		for (; line < limit && !_is_executable_line(lines[line]); line++) {
+		for (; line < limit && !_is_statement_line(path, text, lines, line); line++) {
 		}
 		Array locations;
 		// An id of its own for every request, though two may land on the same line (a click on a line that has no statement moves to the next

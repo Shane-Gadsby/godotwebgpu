@@ -58,6 +58,12 @@ class CdpServer;
 class CdpGameDebugger : public Object {
 	GDCLASS(CdpGameDebugger, Object);
 
+public:
+	// The lines (1-based) where the engine stops at a breakpoint: the first line of each statement the compiler gives a line marker to (the body of
+	// each function, the initial value of a member, the branches of a match). False when the script does not parse or the GDScript module is not built.
+	static bool statement_lines(const String &p_source, const String &p_path, HashSet<int> &r_lines);
+
+private:
 	struct Client {
 		int session = -1; // The game (the debugger panel's tab) its page is in.
 		bool enabled = false; // Debugger.enable was sent.
@@ -122,6 +128,14 @@ class CdpGameDebugger : public Object {
 	static String _remote_text(const String &p_path);
 	static void _list_scripts(const String &p_dir, Vector<String> &r_paths);
 	static bool _is_executable_line(const String &p_line);
+	// Whether a breakpoint can stop on the line (0-based) of a script: the lines of its statements when the parser reads it, the text's guess when not.
+	bool _is_statement_line(const String &p_path, const String &p_text, const Vector<String> &p_lines, int p_line);
+	struct Statements {
+		String hash; // md5 of the text the lines were found for.
+		bool parsed = false;
+		HashSet<int> lines; // 1-based.
+	};
+	HashMap<String, Statements> statements;
 	Dictionary _script_parsed(const String &p_path) const;
 	void _tell_script(uint32_t p_connection, Client &r_client, const String &p_path);
 	Dictionary _paused_params(uint32_t p_connection, Client &r_client, const Stop &p_stop, const Array &p_this);
