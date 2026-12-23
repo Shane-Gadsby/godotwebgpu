@@ -70,6 +70,7 @@ class ResourceSaver {
 	static ResourceSaverGetResourceIDForPath save_get_id_for_path;
 
 	static Ref<ResourceFormatSaver> _find_custom_resource_format_saver(const String &p_path);
+	static void _run_save_callback(const Ref<Resource> &p_resource, const String &p_path);
 
 public:
 	enum SaverFlags {
