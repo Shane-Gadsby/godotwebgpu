@@ -620,6 +620,63 @@ public:
 	bool anchor_last_failed = false; // and whether an anchor() or anchor-size() of it found no anchor
 	HashMap<StringName, LocalVector<BoxId>> anchor_index; // anchor-name -> the boxes that carry it, in tree order (built when the pass starts)
 	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then
+	bool cb_width_free = true; // (tests) false: the width of a box's containing block is in the layout cache key of every box, as it was before task 687
+	uint32_t anchor_epoch = 1;
+	// Task 703: what a re-placement of an anchored box (a scroll) can leave alone. All of it dates from one layout (anchor_epoch, bumped by
+	// every layout pass and by a skipped box's layout) and is dropped by clear().
+	struct AnchorMemoDep {
+		BoxId anchor = INVALID_BOX;
+		Rect2 rect; // where the anchor was drawn (the scroll of its containers taken off) when the box was placed
+		bool clipped = false; // whether the boxes it is drawn inside clipped it away then (position-visibility: anchors-visible)
+	};
+	struct AnchorMemo {
+		uint32_t epoch = 0;
+		Rect2 cbr; // the containing block's rectangle
+		Vector2 viewport;
+		Vector2 static_position;
+		const ComputedStyle *base = nullptr;
+		LocalVector<AnchorMemoDep> deps; // every anchor the placement read
+	};
+	// The styles of a box's try-fallbacks, made once for a layout: they are owned by anonymous_styles and re-written in place, so a box
+	// that is placed again and again keeps the same few styles (it used to keep one more for every placement that picked a fallback).
+	struct AnchorOptions {
+		uint32_t epoch = 0;
+		const ComputedStyle *base = nullptr;
+		Vector2 viewport;
+		uint8_t writing = 0;
+		LocalVector<ComputedStyle *> by_fallback; // the style of each fallback tried so far in this layout (null: it could not be made)
+		LocalVector<ComputedStyle *> spare; // made before and not needed by this layout
+	};
+	// What the anchored boxes keep between placements (task 703). Made when the first anchored box is placed: a view with no anchored box
+	// carries one pointer for all of it. Dropped with the tree; clear() empties the tables and leaves the statistics.
+	struct AnchorReuse {
+		HashMap<BoxId, AnchorMemo> memo; // a box whose last placement can stand while its inputs are what they were
+		HashMap<BoxId, AnchorOptions> options;
+		HashMap<StringName, HashMap<BoxId, BoxId>> lookups; // lookup_anchor() answers of this layout, by name and positioned box
+		LocalVector<uint32_t> marks; // scratch of AnchorSession::visual_rect(): the boxes of one chain
+		uint32_t mark_stamp = 0;
+		LocalVector<AnchorMemoDep> *deps = nullptr; // where visual_rect() notes the anchors the box being placed reads
+		LocalVector<BoxId> replaced; // the boxes a re-placement laid out again
+		uint32_t index_epoch = 0; // the epoch anchor_index was made in
+		bool reposition = false; // reposition_anchored() is running: a box whose inputs have not moved stands
+		uint32_t parts = 31; // (tests) which of the reuses are on: 1 a box that stands, 2 the styles of the options, 4 the lookups, 8 the index, 16 no second layout of the chosen option
+		bool reuse_enabled = true; // (tests) false: every placement is made in full, the styles are made again and one is kept for each
+		uint32_t placements = 0; // Statistics: anchored boxes laid out (with all their tries). Not reset by clear().
+		uint32_t miss[8] = {}; // why a box was placed again: no memo or one of another layout, base style, static position, viewport, containing block, anchor not ready, anchor moved
+		uint32_t skips = 0; // ... and the ones a re-placement left as they were
+		uint32_t trials = 0; // ... and the layouts of a box's options (a box with fallbacks is laid out once for each it tries, and once more for the one it keeps)
+	};
+	AnchorReuse *anchor_reuse_state = nullptr;
+	AnchorReuse &ar() {
+		if (!anchor_reuse_state) {
+			anchor_reuse_state = memnew(AnchorReuse);
+		}
+		return *anchor_reuse_state;
+	}
+	bool anchor_part(uint32_t p_bit) {
+		const AnchorReuse &r = ar();
+		return r.reuse_enabled && (r.parts & p_bit) != 0;
+	}
 	// The fonts the shaped text above was made with. A shaped run only holds font RIDs, and FontResolver's cache (a global every
 	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
 	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).
@@ -737,7 +794,12 @@ public:
 	// (the log was dropped) cannot say what changed: it is made to lay out in full.
 	void sync_styles(const Dom &p_dom, const struct StyleResult &p_styles);
 	void clear(); // frees shaped text RIDs and anonymous styles
-	~LayoutTree() { clear(); }
+	~LayoutTree() {
+		clear();
+		if (anchor_reuse_state) {
+			memdelete(anchor_reuse_state);
+		}
+	}
 
 	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the styles hit testing
 	// prunes by (StyleEngine::get_hit_stamp()): the children a hit test may leave out depend on which boxes have a transform, are fixed or

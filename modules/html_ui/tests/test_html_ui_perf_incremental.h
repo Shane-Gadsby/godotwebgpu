@@ -101,6 +101,7 @@ struct IncPage {
 	LayoutTree tree;
 	LayoutEngine layout;
 	Vector2 viewport = Vector2(800, 600);
+	Vector2 laid_out_viewport = Vector2(-1, -1); // the viewport the last layout was made for
 	Vector2 doc_scroll = Vector2(0, 30); // the document is scrolled, so a sticky box has shifted (the view applies them after every layout)
 	bool layout_was_incremental = false;
 	bool relaid_out = false;
@@ -160,9 +161,10 @@ struct IncPage {
 		}
 		relaid_out = false;
 		layout_was_incremental = false;
-		if (p_full || (flags & DIRTY_LAYOUT)) {
+		if (p_full || (flags & DIRTY_LAYOUT) || viewport != laid_out_viewport) { // (HtmlView lays out when the size it laid out for is not its size)
 			const uint32_t before = tree.incremental_layouts;
 			layout.layout(dom, result, viewport, tree);
+			laid_out_viewport = viewport;
 			relaid_out = true;
 			layout_was_incremental = tree.incremental_layouts != before;
 			update_count++;

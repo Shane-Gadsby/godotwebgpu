@@ -628,6 +628,7 @@ bool LayoutEngine::layout_skipped_contents(const Dom &p_dom, const StyleResult &
 	const Vector2 size_before = bx.border_rect.size;
 	const EdgeSizes margin_before = bx.margin; // the parent's resolution of auto margins
 	cache_pass++; // a layout of its own: what the boxes below keep from an earlier one is not this one's
+	r_tree.anchor_epoch++; // (boxes inside it moved or changed size)
 	layout_box(p_box, key.space, key.cb_width, key.cb_height);
 	Box &after = r_tree.boxes[p_box];
 	after.forced_width = saved_fw;
@@ -879,20 +880,60 @@ bool reads_cb_height(LayoutEngine &p_eng, const Box &p_box) {
 	return style_reads_block_size(*p_box.style) || p_box.style->contains_layout();
 }
 
-bool keys_match(LayoutEngine &p_eng, const LayoutCacheKey &p_key, const Box &p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, uint32_t p_plan) {
-	if (p_key.plan != p_plan || p_key.style != p_box.style || p_key.cb_width != p_cb_width || p_key.forced_width != p_box.forced_width || p_key.forced_height != p_box.forced_height) {
-		return false;
-	}
-	if (p_key.cb_height == p_cb_height && same_available_space(p_key.space, p_space)) {
+// The width counterpart (task 687): whether what a box lays out from its inputs reads the width of its containing block, or the width it is
+// offered. A block-level box, flex container or grid container in the flow with a width of its own (a length, no percentage, no keyword)
+// and no percentage in its minimum or maximum width, padding or margin (and no auto margin, which the box's own place depends on) is as wide
+// as it says whatever its parent is, so a resize that moves its parent's width leaves what is in it as it is. Everything else reads it:
+// positioned, floating and inline-level boxes, replaced elements, tables, multicol, and every page with vertical flows or orthogonal boxes.
+bool reads_cb_width(LayoutEngine &p_eng, const Box &p_box) {
+	if (!p_box.style || !p_eng.get_tree().cb_width_free || p_eng.get_tree().has_flows || p_box.mc_cut != 0 || p_box.orthogonal || p_box.anonymous || p_box.inline_level || p_box.ruby != 0) {
 		return true;
 	}
-	if (reads_cb_height(p_eng, p_box)) {
+	if (p_box.type != BOX_BLOCK_CONTAINER && p_box.type != BOX_FLEX && p_box.type != BOX_GRID) {
+		return true;
+	}
+	const ComputedStyle &s = *p_box.style;
+	if (s.position != POSITION_STATIC || s.float_side != 0 || s.is_multicol() || s.is_scroll_container() || s.aspect_ratio > 0.0f) {
+		return true;
+	}
+	if (s.display != DISPLAY_BLOCK && s.display != DISPLAY_FLEX && s.display != DISPLAY_GRID) {
+		return true;
+	}
+	auto definite = [](const Length &p_l) { return p_l.kind == Length::FIXED && !p_l.has_percent(); };
+	if (!definite(s.width) || (s.min_width.kind != Length::AUTO && !definite(s.min_width)) || (s.max_width.kind != Length::NONE && !definite(s.max_width))) {
+		return true;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (!definite(s.margin[i]) || !definite(s.padding[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool keys_match(LayoutEngine &p_eng, const LayoutCacheKey &p_key, const Box &p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, uint32_t p_plan) {
+	if (p_key.plan != p_plan || p_key.style != p_box.style || p_key.forced_width != p_box.forced_width || p_key.forced_height != p_box.forced_height) {
 		return false;
 	}
-	// The same but for the height of the containing block, which this box does not read.
+	if (p_key.cb_width == p_cb_width && p_key.cb_height == p_cb_height && same_available_space(p_key.space, p_space)) {
+		return true;
+	}
 	AvailableSpace a = p_key.space;
 	AvailableSpace b = p_space;
-	a.height = b.height = 0.0f;
+	if (p_key.cb_height != p_cb_height || a.height != b.height) {
+		if (reads_cb_height(p_eng, p_box)) {
+			return false;
+		}
+		// The same but for the height of the containing block, which this box does not read.
+		a.height = b.height = 0.0f;
+	}
+	if (p_key.cb_width != p_cb_width || a.width != b.width) {
+		if (a.width_kind != b.width_kind || reads_cb_width(p_eng, p_box)) {
+			return false;
+		}
+		// ... and the width of the containing block, which this box does not read either.
+		a.width = b.width = 0.0f;
+	}
 	return same_available_space(a, b);
 }
 
@@ -3530,6 +3571,7 @@ void LayoutEngine::collect_content_visibility(LayoutTree &r_tree, const LocalVec
 
 void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	cache_pass++; // names this layout, whichever way it goes
+	r_tree.anchor_epoch++; // what anchored boxes remember of their last placement dates from one layout (anchor_layout.cpp)
 	r_tree.last_layout_regional = false;
 	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
 		r_tree.incremental_layouts++;

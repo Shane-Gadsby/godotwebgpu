@@ -3026,6 +3026,22 @@ StyleEngine::Impl::RegistrationError StyleEngine::Impl::make_registration(const 
 	return REG_OK;
 }
 
+// A media query of the sheets the index is made from. One that reads the viewport is kept with its answer: a resize asks it again and
+// makes the index again only when an answer is another.
+bool StyleEngine::Impl::media_matches(const CssTokenList &p_prelude) const {
+	const uint32_t before = css_viewport_read_count();
+	const bool matches = css_media_query_matches(p_prelude, env);
+	const uint32_t reads = css_viewport_read_count() - before;
+	if (reads != 0) {
+		media_reads_of_index += reads;
+		MediaCheck check;
+		check.prelude = p_prelude;
+		check.result = matches;
+		const_cast<Impl *>(this)->media_checks.push_back(check);
+	}
+	return matches;
+}
+
 void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth) {
 	if (p_depth > 32 || p_rule < 0 || p_rule >= p_sheet->rules.size()) {
 		return;
@@ -3040,7 +3056,7 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			break;
 		case CSS_RULE_MEDIA:
 			index_saw_media = true;
-			if (css_media_query_matches(r.prelude, env)) {
+			if (media_matches(r.prelude)) {
 				for (int c : r.child_rules) {
 					walk_rule(p_sheet, c, p_origin, p_depth + 1);
 				}
@@ -3253,7 +3269,7 @@ bool StyleEngine::Impl::import_conditions_match(const CssRule &p_import) const {
 	for (const CssToken &tok : media) {
 		any = any || tok.type != CSS_TOKEN_WHITESPACE;
 	}
-	return !any || css_media_query_matches(media, env);
+	return !any || media_matches(media);
 }
 
 void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports) {
@@ -3376,17 +3392,26 @@ bool StyleEngine::Impl::scoped_match(const Dom &p_dom, NodeId p_node, const Sele
 
 namespace {
 
-// Whether anything styled or indexed while it lives was computed from the viewport's size (see Impl::viewport_dependent).
+// Whether anything styled or indexed while it lives was computed from the viewport's size (see Impl::viewport_dependent). The reads an
+// element's own computation notes (ElementReadScope) and the ones an index build sorts out for itself (p_units false) are not counted
+// against it: what is left was read where nothing knows which element depends on it.
 template <typename T>
 struct ViewportReadWatch {
 	T &impl;
 	const uint32_t before = css_viewport_read_count();
 	const uint32_t height_before = css_viewport_height_read_count();
-	explicit ViewportReadWatch(T &p_impl) :
-			impl(p_impl) {}
+	const uint32_t tracked_before;
+	const bool units;
+	explicit ViewportReadWatch(T &p_impl, bool p_units = true) :
+			impl(p_impl), tracked_before(p_impl.tracked_viewport_reads), units(p_units) {}
 	~ViewportReadWatch() {
-		if (css_viewport_read_count() != before) {
-			impl.viewport_dependent = true;
+		const uint32_t reads = css_viewport_read_count() - before;
+		if (units) {
+			if (reads > impl.tracked_viewport_reads - tracked_before) {
+				impl.viewport_dependent = true;
+			}
+		} else {
+			impl.tracked_viewport_reads += reads;
 		}
 		if (css_viewport_height_read_count() != height_before) {
 			impl.viewport_height_dependent = true;
@@ -3394,12 +3419,32 @@ struct ViewportReadWatch {
 	}
 };
 
+// The reads the computation of one element's style makes: it is a reader of the viewport (its slot says so), and the update's watch
+// leaves them out.
+template <typename T>
+struct ElementReadScope {
+	T &impl;
+	bool &reads;
+	const uint32_t before = css_viewport_read_count();
+	ElementReadScope(T &p_impl, bool &r_reads) :
+			impl(p_impl), reads(r_reads) {}
+	~ElementReadScope() {
+		const uint32_t n = css_viewport_read_count() - before;
+		if (n != 0) {
+			reads = true;
+			impl.tracked_viewport_reads += n;
+		}
+	}
+};
+
 } // namespace
 
 void StyleEngine::Impl::rebuild_index() {
-	ViewportReadWatch<Impl> watch(*this);
+	ViewportReadWatch<Impl> watch(*this, false);
 	const uint32_t index_reads_before = css_viewport_read_count();
 	validation_viewport_reads = 0;
+	media_reads_of_index = 0;
+	media_checks.clear();
 	index_builds++;
 	drop_shared_index();
 	ix.clear();
@@ -3486,8 +3531,15 @@ void StyleEngine::Impl::rebuild_index() {
 	for (const KeyValue<StringName, RegisteredProperty> &kv : script_registered) {
 		registered[kv.key] = kv.value;
 	}
-	if (css_viewport_read_count() - index_reads_before > validation_viewport_reads) {
-		index_viewport_dependent = true; // something besides the checking of values (a media query) read the size
+	const uint32_t index_reads = css_viewport_read_count() - index_reads_before;
+	if (index_reads > validation_viewport_reads + media_reads_of_index) {
+		// Something besides the checking of values and the media queries read the size (a keyframe or a registered value made with it):
+		// nothing says which element holds it, so a resize makes the index and every style again.
+		index_viewport_dependent = true;
+		viewport_dependent = true;
+	}
+	if (media_reads_of_index != 0) {
+		media_viewport_dependent = true;
 	}
 	index_valid = true;
 }
@@ -4847,16 +4899,37 @@ bool StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	if (same) {
 		return false;
 	}
-	if (same_but_size && !impl->viewport_dependent) {
+	if (same_but_size && !impl->viewport_dependent && !impl->media_viewport_dependent && !impl->has_viewport_readers) {
 		return false; // Only the size (and what env() reads from the view's place) changed, and nothing that was styled has read either.
 	}
+	if (same_but_size && impl->resize_selective && !impl->viewport_dependent && impl->index_valid) {
+		// Every read of the size is a media query or a style whose slot knows it. A query that says what it said leaves the index as it is.
+		bool flipped = false;
+		for (const Impl::MediaCheck &check : impl->media_checks) {
+			if (css_media_query_matches(check.prelude, p_env) != check.result) {
+				flipped = true;
+				break;
+			}
+		}
+		if (!flipped) {
+			if (impl->has_viewport_readers) {
+				impl->style_serial++;
+				impl->pending_viewport_restyle = true; // the next update() restyles the elements that read the size, and what inherits from them
+			}
+			return false;
+		}
+	}
 	impl->style_serial++;
-	if (!same_but_size || impl->index_viewport_dependent) {
+	if (!same_but_size || impl->index_viewport_dependent || impl->media_viewport_dependent) {
 		impl->index_valid = false;
 	} else {
 		impl->force_full = true; // a size that only values were computed from: they are computed again, and the index stays
 	}
 	return true;
+}
+
+void StyleEngine::set_resize_selective(bool p_enabled) {
+	impl->resize_selective = p_enabled;
 }
 
 void StyleEngine::set_style_sharing_enabled(bool p_enabled) {
@@ -5260,6 +5333,29 @@ void StyleEngine::Impl::clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, 
 	}
 }
 
+// Marks for restyle the elements whose style (or a pseudo-element's) was computed from the viewport's size.
+void StyleEngine::Impl::mark_viewport_readers(Dom &p_dom, StyleResult &r_result) {
+	for (uint32_t i = 0; i < p_dom.size(); i++) {
+		if (!p_dom.is_alive(i)) {
+			continue;
+		}
+		const Node &n = p_dom.get(i);
+		if (n.type != NODE_ELEMENT || n.style_index < 0 || !r_result.styles.has_slot(n.style_index)) {
+			continue;
+		}
+		if (r_result.styles.entry(n.style_index).reads_viewport) {
+			p_dom.mark_dirty(i, DIRTY_STYLE);
+			viewport_restyled_marks++;
+		}
+	}
+	for (const StyleResult::PseudoStyle &ps : r_result.pseudo_styles) {
+		if (ps.style_index >= 0 && r_result.styles.has_slot(ps.style_index) && r_result.styles.entry(ps.style_index).reads_viewport && p_dom.is_alive(ps.element)) {
+			p_dom.mark_dirty(ps.element, DIRTY_STYLE);
+			viewport_restyled_marks++;
+		}
+	}
+}
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	Impl::CascadeLease cascade_lease(I);
@@ -5321,6 +5417,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	I.pending_donor_drops.clear();
 	if (full) {
+		I.has_viewport_readers = false; // (the styles that read the size are made again below, and say so)
+		I.pending_viewport_restyle = false;
 		I.shared_styles.clear(); // its donors go with the pool
 		r_result.may_have_content_visibility = false;
 		r_result.may_have_flows = false;
@@ -5361,6 +5459,15 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			drop_shared_table();
 			I.element_shares.clear();
 		}
+	}
+	if (I.pending_viewport_restyle) {
+		// The size changed and no media query flipped: the elements whose style was computed from the size are computed again (what
+		// inherits a value that moved restyles through the walk as for any change), and the shared styles that were made from the old
+		// size are not handed out.
+		I.pending_viewport_restyle = false;
+		drop_shared_table();
+		I.element_shares.clear();
+		I.mark_viewport_readers(p_dom, r_result);
 	}
 	bool any_change = false;
 	bool force_below = false;
@@ -5586,6 +5693,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			uint32_t style_class = 0;
 			bool uses_customs = false;
+			bool reads_vp = false; // computing the style read the size of the viewport (the slot says so)
 			// A style the element can take whole, from a donor of the pool, when nothing below would change it: no animation entry
 			// (transitions, animations, script animations, animated custom properties), none declared, not the body (its overflow goes
 			// to the viewport). @starting-style only matters to an element that animates, which this is not.
@@ -5620,6 +5728,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				kw = de.keyword;
 				style_class = de.klass;
 				uses_customs = de.uses_customs != 0;
+				reads_vp = de.reads_viewport;
 				if (adoptable(*de.style)) {
 					adopt_slot = p_donor;
 				} else {
@@ -5683,7 +5792,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const bool got_donor = style_class != 0;
 				uses_customs = got_donor ? uses_customs : cascade_uses_customs((*I.cascade_ptr));
 				if (!got_donor) {
-					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns, kw);
+					{
+						ElementReadScope<StyleEngine::Impl> reads(I, reads_vp);
+						I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns, kw);
+					}
 					style_class = I.next_style_class++;
 					if (shareable) {
 						if (adoptable(ns)) {
@@ -5697,6 +5809,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 							r_result.styles.klass(donor) = style_class;
 							r_result.styles.keyword(donor) = (uint8_t)kw;
 							r_result.styles.uses_customs(donor) = uses_customs ? 1 : 0;
+							r_result.styles.reads_viewport(donor) = reads_vp;
 							StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
 							entry.slot = donor;
 							entry.epoch = r_result.styles.epoch();
@@ -5769,6 +5882,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						starting_cascade.clear();
 						I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, starting_cascade, parent_style, true);
 						int starting_kw = kw;
+						ElementReadScope<StyleEngine::Impl> reads(I, reads_vp);
 						I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, starting_cascade, starting_style, starting_kw);
 						if (ElementAnim *running = I.anims.getptr(child)) {
 							running->base = starting_style;
@@ -5835,6 +5949,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				r_result.styles.keyword(slot) = (uint8_t)kw;
 				r_result.styles.klass(slot) = style_class;
 				r_result.styles.uses_customs(slot) = uses_customs ? 1 : 0;
+				r_result.styles.reads_viewport(slot) = reads_vp;
+				if (reads_vp) {
+					I.has_viewport_readers = true;
+				}
 				if (adopt_possible_for_new) {
 					if (I.shared_styles.size() > 4096) {
 						drop_shared_table();
@@ -5869,7 +5987,14 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						if (!(*I.cascade_ptr).touched.is_empty()) {
 							ComputedStyle ps;
 							int pkw = 0;
-							I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, (*I.cascade_ptr), ps, pkw);
+							bool pseudo_reads = false;
+							{
+								ElementReadScope<StyleEngine::Impl> reads(I, pseudo_reads);
+								I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, (*I.cascade_ptr), ps, pkw);
+							}
+							if (pseudo_reads) {
+								I.has_viewport_readers = true;
+							}
 							if ((pe != PSEUDO_ELEMENT_BEFORE && pe != PSEUDO_ELEMENT_AFTER) || !ps.content_none) {
 								present = true;
 								if (existing && r_result.pseudo_styles[*existing].style_index >= 0) {
@@ -5887,6 +6012,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 									r_result.styles.write(ps_slot) = ps;
 									r_result.styles.klass(ps_slot) = I.next_style_class++;
 									r_result.styles.uses_customs(ps_slot) = 0;
+									r_result.styles.reads_viewport(ps_slot) = pseudo_reads;
 								} else {
 									r_result.note_style(ps);
 									if (ps.hit_special()) {
@@ -5896,6 +6022,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 									r_result.styles.keyword(ps_slot) = (uint8_t)pkw;
 									r_result.styles.klass(ps_slot) = I.next_style_class++;
 									r_result.styles.uses_customs(ps_slot) = 0;
+									r_result.styles.reads_viewport(ps_slot) = pseudo_reads;
 									if (existing) {
 										r_result.pseudo_styles.write[*existing].style_index = ps_slot;
 										r_result.pseudo_styles.write[*existing].declared = (*I.cascade_ptr).touched;
