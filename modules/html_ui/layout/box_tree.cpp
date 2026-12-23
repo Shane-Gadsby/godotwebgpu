@@ -426,7 +426,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	} else if (tag == SNAME("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
 		float line = MAX(fm.ascent + fm.descent + fm.line_gap, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
-		p_ctx.b(p_box).field_line = line;
+		p_ctx.b(p_box).rare_mut().field_line = line;
 		if (type == "image") {
 			// An image button: the picture it loads, else the room its alt text (or "Submit") and a 16px broken-image icon take.
 			String src = attr_or_empty(dom, p_node, "src");
@@ -1171,7 +1171,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			p_ctx.b(holder).establishes_bfc = true;
 			p_ctx.b(holder).has_inline_children = true;
 		}
-		p_ctx.b(holder).marker_announce = "  ";
+		p_ctx.b(holder).rare_mut().marker_announce = "  ";
 		const ComputedStyle *holder_style = p_ctx.b(holder).style;
 		add_generated_image(p_ctx, holder, p_li, holder_style, PSEUDO_ELEMENT_MARKER, li.url, li.image_resolution, 7.0f);
 		append_child_box(p_ctx, p_item_box, holder);
@@ -1195,7 +1195,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			p_ctx.b(holder).establishes_bfc = true;
 			p_ctx.b(holder).has_inline_children = true;
 		}
-		p_ctx.b(holder).marker_announce = "  ";
+		p_ctx.b(holder).rare_mut().marker_announce = "  ";
 		ComputedStyle *st = p_ctx.make_anonymous_style(p_ctx.b(holder).style, DISPLAY_INLINE_BLOCK);
 		st->generated_gradient = p_li_style->list_style_image;
 		st->margin[1] = Length::make_px(7.0f);
@@ -1262,7 +1262,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(inl).inline_level = true;
-		p_ctx.b(inl).marker_announce = announce;
+		p_ctx.b(inl).rare_mut().marker_announce = announce;
 		const ComputedStyle *text_style = ms;
 		if (is_numeric_list_style(p_li_style->list_style_type)) {
 			ComputedStyle *tn = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
@@ -1273,9 +1273,9 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;
 		p_ctx.b(t).marker_shape = symbol_shape;
-		p_ctx.b(t).marker_symbol = symbol_text;
-		p_ctx.b(t).marker_ascent = symbol_ascent;
-		p_ctx.b(t).marker_start_shift = -1.0f; // (Blink's fragment starts 1 px before the box here: its start margin is -1, ours is in the end margin)
+		p_ctx.b(t).rare_mut().marker_symbol = symbol_text;
+		p_ctx.b(t).rare_mut().marker_ascent = symbol_ascent;
+		p_ctx.b(t).rare_mut().marker_start_shift = -1.0f; // (Blink's fragment starts 1 px before the box here: its start margin is -1, ours is in the end margin)
 		append_child_box(p_ctx, inl, t);
 		append_child_box(p_ctx, p_item_box, inl);
 	} else {
@@ -1296,13 +1296,13 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		BoxId blk = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(blk).establishes_bfc = true;
 		p_ctx.b(blk).has_inline_children = true;
-		p_ctx.b(blk).marker_announce = announce;
+		p_ctx.b(blk).rare_mut().marker_announce = announce;
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;
 		p_ctx.b(t).marker_shape = symbol_shape;
-		p_ctx.b(t).marker_symbol = symbol_text;
-		p_ctx.b(t).marker_ascent = symbol_ascent;
+		p_ctx.b(t).rare_mut().marker_symbol = symbol_text;
+		p_ctx.b(t).rare_mut().marker_ascent = symbol_ascent;
 		append_child_box(p_ctx, blk, t);
 		append_child_box(p_ctx, p_item_box, blk);
 	}

@@ -551,7 +551,7 @@ bool HtmlView::get_box_model(NodeId p_node, Dictionary &r_model) const {
 	Rect2 border = bx.border_rect;
 	border.position -= _scroll_of_ancestors(it->value);
 	const EdgeSizes &m = bx.margin;
-	const EdgeSizes &b = bx.has_border_override ? bx.border_override : bx.border;
+	const EdgeSizes &b = bx.has_border_override ? bx.rare().border_override : bx.border;
 	const EdgeSizes &p = bx.padding;
 	const Rect2 margin = border.grow_individual(m.left, m.top, m.right, m.bottom);
 	const Rect2 padding = border.grow_individual(-b.left, -b.top, -b.right, -b.bottom);
