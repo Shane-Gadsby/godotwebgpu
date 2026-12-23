@@ -2995,7 +2995,14 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		Variant iter;
 		bool valid = true;
 		if (p_source.iter_init(iter, valid)) {
+			// No more rows can be made than the page has room for nodes (a row is at least one), so no more are read: a count
+			// of 2000000000 would otherwise be a list of that many Variants before max_dom_nodes was ever asked.
+			const int32_t room = dom.get_max_nodes();
 			do {
+				if ((int32_t)items.size() >= room) {
+					WARN_PRINT_ONCE(vformat("HtmlView: a bind:for source has more than %d items (html_ui/limits/max_dom_nodes); only that many are read.", room));
+					break;
+				}
 				items.push_back(p_source.iter_get(iter, valid));
 			} while (valid && p_source.iter_next(iter, valid));
 		}

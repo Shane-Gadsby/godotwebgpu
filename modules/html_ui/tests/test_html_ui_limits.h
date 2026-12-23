@@ -913,4 +913,169 @@ TEST_CASE("[HtmlUI][Limits] the limits start from the project settings and a vie
 	memdelete(b);
 }
 
+// ---- One line of CSS that took the game down (task 613) ----
+
+TEST_CASE("[HtmlUI][Limits] An+B with numbers at the edge of an int: no division trap, no overflow") {
+	// li:nth-child(-n-2147483647): position - b overflowed, and INT_MIN % -1 traps (SIGFPE).
+	HtmlView *view = make_view("<style>li{color:blue} #a li:nth-child(-n-2147483647){color:red} #b li:nth-child(-n+2147483647){color:red} #c li:nth-child(n+2147483647){color:red}"
+							   " #d li:nth-last-child(-n-2147483647){color:red} #e li:nth-child(99999999999n+1){color:red} #f li:nth-child(-99999999999n+2){color:red}</style>"
+							   "<div id='a'><ul><li id='a1'>a</li><li id='a2'>b</li></ul></div><div id='b'><ul><li id='b1'>a</li><li id='b2'>b</li></ul></div>"
+							   "<div id='c'><ul><li id='c1'>a</li></ul></div><div id='d'><ul><li id='d1'>a</li></ul></div>"
+							   "<div id='e'><ul><li id='e1'>a</li><li id='e2'>b</li></ul></div><div id='f'><ul><li id='f1'>a</li><li id='f2'>b</li></ul></div>");
+	auto color = [&](const char *p_id) { return view->get_computed_style(view->get_element_by_id(p_id), "color"); };
+	CHECK(color("a1") == "rgb(0, 0, 255)"); // -n-2147483647 is never positive
+	CHECK(color("a2") == "rgb(0, 0, 255)");
+	CHECK(color("b1") == "rgb(255, 0, 0)"); // -n+2147483647 is every position
+	CHECK(color("b2") == "rgb(255, 0, 0)");
+	CHECK(color("c1") == "rgb(0, 0, 255)");
+	CHECK(color("d1") == "rgb(0, 0, 255)");
+	CHECK(color("e1") == "rgb(255, 0, 0)"); // an+b with a past the int range is read as the largest: n = 0 gives position 1 only
+	CHECK(color("e2") == "rgb(0, 0, 255)");
+	CHECK(color("f1") == "rgb(0, 0, 255)"); // -a n + 2: position 2 only
+	CHECK(color("f2") == "rgb(255, 0, 0)");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] grid-row and grid-column past 10000 are clamped to 10000 lines, not wrapped to a cell count of 0") {
+	MessageCounter messages;
+	HtmlView *view = make_view("<!DOCTYPE html><div style='display:grid'><i id='i' style='grid-row:65536;grid-column:65536'>x</i><b id='b' style='grid-row:-99999999999 / span 99999999999'>y</b></div>");
+	Ref<HtmlElement> i = view->get_element_by_id("i");
+	CHECK(view->get_computed_style(i, "grid-row-start") == "10000");
+	CHECK(view->get_computed_style(i, "grid-column-start") == "10000");
+	CHECK(i->get_bounding_rect().size.is_finite());
+	memdelete(view);
+	// Two items 10000 lines apart in both axes: the occupancy table that would track them (100 MB) is not made.
+	view = make_view("<!DOCTYPE html><div style='display:grid;grid-auto-flow:dense'><i id='i' style='grid-row:10000;grid-column:10000'>x</i><b>y</b><u>z</u></div>");
+	CHECK(view->get_element_by_id("i")->get_bounding_rect().size.is_finite());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] a grid keeps at most 10000 tracks of a track list, repeat() included") {
+	// repeat(10000, 1px) three times: 30000 columns before, and a grid 30000px wide.
+	HtmlView *view = make_view("<!DOCTYPE html><div id='g' style='display:inline-grid;grid-template-columns:repeat(10000,1px) repeat(10000,1px) repeat(10000,1px)'><i>x</i></div>", Size2(400, 400));
+	CHECK(view->get_element_by_id("g")->get_bounding_rect().size.x == doctest::Approx(10000.0f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] a table has at most 1000 columns, however many cells span 1000") {
+	// Four cells with colspan=1000 in one row: 4000 columns before.
+	String cells = repeat_html("<td colspan='1000'>x</td>", 4);
+	HtmlView *view = make_view("<!DOCTYPE html><table id='t' style='border-spacing:2px'><tr>" + cells + "</tr><tr><td>y</td></tr></table>", Size2(400, 400));
+	const Rect2 r = view->get_element_by_id("t")->get_bounding_rect();
+	CHECK(r.size.x < 4000.0f); // 1000 columns of 2px spacing is 2002px and a few; 4000 columns is over 8000
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] a media or supports condition nested 200000 parentheses deep is unknown, not a stack overflow") {
+	const int n = 200000;
+	String open = repeat_html("(", n);
+	String close = repeat_html(")", n);
+	HtmlView *view = make_view("<!DOCTYPE html><style>p{color:blue} @media " + open + "min-width: 1px" + close + " { p { color:red } } @supports " + open + "display:block" + close + " { p { width:7px } }</style><p id='p'>x</p>");
+	Ref<HtmlElement> p = view->get_element_by_id("p");
+	CHECK(view->get_computed_style(p, "color") == "rgb(0, 0, 255)");
+	memdelete(view);
+	// A condition of reasonable depth still works.
+	view = make_view("<!DOCTYPE html><style>p{color:blue} @media (((min-width: 1px))) { p { color:red } }</style><p id='p'>x</p>");
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "color") == "rgb(255, 0, 0)");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] custom properties that refer to each other 60000 deep are invalid, not a stack overflow") {
+	const int n = 60000;
+	String css = ":root{";
+	for (int i = 0; i < n; i++) {
+		css += vformat("--a%d:var(--a%d);", i, i + 1);
+	}
+	css += vformat("--a%d:4px;} p{width:var(--a0)}", n);
+	HtmlView *view = make_view("<!DOCTYPE html><style>" + css + "</style><p id='p'>x</p>");
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") != "4px");
+	memdelete(view);
+	// A chain of 100 is fine.
+	css = ":root{";
+	for (int i = 0; i < 100; i++) {
+		css += vformat("--a%d:var(--a%d);", i, i + 1);
+	}
+	css += "--a100:4px;} p{width:var(--a0)}";
+	view = make_view("<!DOCTYPE html><style>" + css + "</style><p id='p'>x</p>");
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") == "4px");
+	memdelete(view);
+}
+
+namespace {
+struct FixedLookup : VarLookup {
+	CssTokenList value;
+	const CssTokenList *lookup(const StringName &p_name) override { return &value; }
+};
+} // namespace
+
+TEST_CASE("[HtmlUI][Limits] var() substitution stops at 65536 tokens: nested var() cannot grow a value ten times per level") {
+	FixedLookup lookup;
+	for (int i = 0; i < 20000; i++) {
+		CssToken t;
+		t.type = CSS_TOKEN_NUMBER;
+		t.number = 1;
+		lookup.value.push_back(t);
+	}
+	CssTokenList src;
+	css_tokenize("var(--x) var(--x) var(--x)", src);
+	CssTokenList out;
+	CHECK(css_substitute_var(src.ptr(), src.size(), lookup, out)); // 60000 tokens: fits
+	CssTokenList src4;
+	css_tokenize("var(--x) var(--x) var(--x) var(--x)", src4);
+	CssTokenList out4;
+	CHECK_FALSE(css_substitute_var(src4.ptr(), src4.size(), lookup, out4)); // 80000 tokens: invalid, and the work stopped at the third
+	CHECK(out4.size() <= CSS_MAX_SUBSTITUTED_TOKENS);
+
+	// The page of the report: 609 bytes, five levels of ten references, a million tokens (0.76 s and 178 MB before).
+	String css = ":root{--l0:1px 1px 1px 1px 1px 1px 1px 1px 1px 1px;";
+	for (int i = 1; i < 6; i++) {
+		PackedStringArray refs;
+		for (int k = 0; k < 10; k++) {
+			refs.push_back(vformat("var(--l%d)", i - 1));
+		}
+		css += vformat("--l%d:%s;", i, String(" ").join(refs));
+	}
+	css += "} p{margin:var(--l5)}";
+	const uint64_t start = OS::get_singleton()->get_ticks_msec();
+	HtmlView *view = make_view("<!DOCTYPE html><style>" + css + "</style><p id='p'>x</p>");
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "margin-top") == "0px"); // invalid at computed-value time: the initial value
+	CHECK(OS::get_singleton()->get_ticks_msec() - start < 500);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] bind:for over a count of two billion reads no more items than the page has nodes") {
+	MessageCounter messages;
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_max_dom_nodes(1000);
+	view->load_html_string("<!DOCTYPE html><ul><li bind:for=\"i in 2000000000\">x</li></ul>");
+	view->update_now();
+	CHECK(view->get_layout_tree().boxes.size() < 3000);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Limits] @import fan-out is bounded in sheets loaded, not only in depth") {
+	// f0 imports f1 ten times, f1 imports f2 ten times ... f6 imports f7 ten times: 10^7 loads at the default depth of 8.
+	PackedStringArray roots;
+	roots.push_back("user://");
+	for (int level = 0; level < 7; level++) {
+		String imports;
+		for (int k = 0; k < 10; k++) {
+			imports += vformat("@import 'fan%d.css'; ", level + 1);
+		}
+		write_text(vformat("fan%d.css", level), imports + vformat("#p{width:%dpx}", 10 + level));
+	}
+	write_text("fan7.css", "#p{height:33px}");
+	MessageCounter messages;
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_allowed_roots(roots);
+	const uint64_t start = OS::get_singleton()->get_ticks_msec();
+	view->load_html_string("<link rel='stylesheet' href='fan0.css'><p id='p'>x</p>", TEST_DIR.path_join("page.html"));
+	view->update_now();
+	CHECK(OS::get_singleton()->get_ticks_msec() - start < 10000);
+	CHECK(messages.any("@import more than"));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUILimits

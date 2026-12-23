@@ -148,6 +148,14 @@ struct CustomResolver : VarLookup {
 			}
 			return;
 		}
+		if (stack.size() >= CSS_MAX_VAR_CHAIN) {
+			// --a0: var(--a1); --a1: var(--a2); ... 60000 deep recursed once per link and overflowed the stack. The link that
+			// is too deep is invalid, and so is everything above it (its var() has no value).
+			WARN_PRINT_ONCE(vformat("HtmlView: custom properties refer to each other more than %d deep (html_ui limit); the chain is invalid.", CSS_MAX_VAR_CHAIN));
+			invalid.insert(p_name);
+			state[p_name] = 2;
+			return;
+		}
 		state[p_name] = 1;
 		stack.push_back(p_name);
 		const ExpandedDecl &d = *p_winner.decl;

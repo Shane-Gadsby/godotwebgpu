@@ -200,6 +200,18 @@ class SelectorParser {
 		return simple;
 	}
 
+	// A number of an An+B, kept inside +-INT32_MAX (a larger one is no more reachable than that one: no element has that many
+	// siblings), so that the matching below never overflows and negating it is safe. A double outside int32 is undefined to cast.
+	static int32_t _anb_clamp(double p_number) {
+		if (!(p_number < (double)INT32_MAX)) {
+			return INT32_MAX;
+		}
+		if (!(p_number > -(double)INT32_MAX)) {
+			return -INT32_MAX;
+		}
+		return (int32_t)p_number;
+	}
+
 	// An+B (Syntax 3 section 6) over tokens [p_begin, p_end).
 	bool parse_anb(int p_begin, int p_end, int32_t &r_a, int32_t &r_b) const {
 		struct Part {
@@ -264,13 +276,13 @@ class SelectorParser {
 				return false;
 			}
 			r_a = 0;
-			r_b = (int32_t)first.number;
+			r_b = _anb_clamp(first.number);
 			return true;
 		} else if (first.type == CSS_TOKEN_DIMENSION) {
 			if (!first.number_is_integer || !first.value.begins_with("n")) {
 				return false;
 			}
-			r_a = (int32_t)first.number;
+			r_a = _anb_clamp(first.number);
 			rest = first.value.substr(1);
 			n_form = true;
 			k = 1;
@@ -291,11 +303,11 @@ class SelectorParser {
 				if (num.type != CSS_TOKEN_NUMBER || !num.number_is_integer || num.value.begins_with("+") || num.value.begins_with("-")) {
 					return false;
 				}
-				r_b = (int32_t)num.number * (t.value == "-" ? -1 : 1);
+				r_b = _anb_clamp(num.number) * (t.value == "-" ? -1 : 1);
 				return true;
 			}
 			if (t.type == CSS_TOKEN_NUMBER && t.number_is_integer && (t.value.begins_with("+") || t.value.begins_with("-")) && k + 1 == parts.size()) {
-				r_b = (int32_t)t.number;
+				r_b = _anb_clamp(t.number);
 				return true;
 			}
 			return false;
@@ -309,7 +321,7 @@ class SelectorParser {
 			if (num.type != CSS_TOKEN_NUMBER || !num.number_is_integer || num.value.begins_with("+") || num.value.begins_with("-")) {
 				return false;
 			}
-			r_b = -(int32_t)num.number;
+			r_b = -_anb_clamp(num.number);
 			return true;
 		}
 		if (rest.begins_with("-") && rest.length() > 1 && k == parts.size()) {
@@ -319,7 +331,7 @@ class SelectorParser {
 					return false;
 				}
 			}
-			r_b = -(int32_t)digits.to_int();
+			r_b = -_anb_clamp(digits.to_float());
 			return true;
 		}
 		return false;
@@ -1260,7 +1272,8 @@ static bool _anb_matches(int32_t p_a, int32_t p_b, int32_t p_position) {
 	if (p_a == 0) {
 		return p_position == p_b;
 	}
-	const int32_t diff = p_position - p_b;
+	// 64 bits: a and b reach +-INT32_MAX, and position - b or INT32_MIN / -1 would trap in 32.
+	const int64_t diff = (int64_t)p_position - p_b;
 	return diff % p_a == 0 && diff / p_a >= 0;
 }
 

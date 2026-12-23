@@ -34,6 +34,8 @@
 
 namespace HtmlUI {
 
+static constexpr int MAX_GRID_TRACKS = 10000; // Tracks one grid-template-columns or -rows value keeps; the rest are left out.
+
 // <track-breadth> without fr (for minmax()'s min and fit-content).
 static bool _parse_breadth(TokenReader &r, const StyleContext &p_ctx, Length &r_out, bool p_allow_fr, float &r_fr, bool &r_is_fr) {
 	r_is_fr = false;
@@ -210,7 +212,7 @@ bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx,
 					rep.insert_index = r_out.tracks.size();
 					r_out.repeats.push_back(rep);
 				} else if (c->type == CSS_TOKEN_NUMBER && c->number_is_integer && c->number >= 1) {
-					for (int n = 0; n < (int)MIN(c->number, 1000.0); n++) {
+					for (int n = 0; n < (int)MIN(c->number, 1000.0) && r_out.tracks.size() < MAX_GRID_TRACKS; n++) {
 						for (const GridTrackEntry &entry : lines) {
 							r_out.tracks.push_back(entry);
 						}
@@ -263,7 +265,9 @@ bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx,
 				return false;
 			}
 			if (rep.kind == GridRepeat::COUNT) {
-				for (int n = 0; n < rep.count; n++) {
+				// The grid has at most MAX_GRID_TRACKS tracks (Chrome's kGridMaxTracks); repeat(10000, ...) written a hundred times
+				// would otherwise be a million.
+				for (int n = 0; n < rep.count && r_out.tracks.size() < MAX_GRID_TRACKS; n++) {
 					for (int t = 0; t < rep.tracks.size(); t++) {
 						GridTrackEntry e = rep.tracks[t];
 						if (t == 0 && !pending.is_empty()) {
@@ -298,7 +302,9 @@ bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx,
 		}
 		e.line_names_before = pending;
 		pending.clear();
-		r_out.tracks.push_back(e);
+		if (r_out.tracks.size() < MAX_GRID_TRACKS) {
+			r_out.tracks.push_back(e);
+		}
 	}
 	r_out.trailing_line_names = pending;
 	return !r_out.tracks.is_empty() || !r_out.repeats.is_empty();
@@ -343,7 +349,9 @@ bool css_parse_grid_line(TokenReader &r_reader, const StyleContext &p_ctx, GridL
 			}
 			r_reader.next();
 		} else if (k->type == CSS_TOKEN_NUMBER && k->number_is_integer && !have_int) {
-			integer = (int)k->number;
+			// Clamped to +-10000, the most tracks a grid has (Chrome's kGridMaxTracks): a line number or a span beyond it reaches
+			// no further, and an int cast of a huge number is undefined (grid-row: 65536 made the cell count wrap to 0).
+			integer = (int)CLAMP(k->number, -10000.0, 10000.0);
 			have_int = true;
 			r_reader.next();
 		} else {

@@ -133,6 +133,7 @@ struct GridItemSpan {
 };
 
 struct Occupancy {
+	static constexpr int64_t MAX_CELLS = 16 * 1024 * 1024;
 	int cols = 0;
 	int rows = 0;
 	LocalVector<uint8_t> cells;
@@ -140,10 +141,16 @@ struct Occupancy {
 		if (p_cols <= cols && p_rows <= rows) {
 			return;
 		}
+		// A table beyond this many cells is not made (an item at line 10000 in both axes would ask for 100 MB): what lies outside
+		// the table counts as free, so only the auto-placement of items near such an item loses its overlap check.
 		const int nc = MAX(p_cols, cols);
 		// Rows double only when they are what ran out: a new column alone must not (items filling a row one at a time grew the
 		// rows by 2x per column, so a grid of 27 columns asked for a 3 GB occupancy table).
 		const int nr = p_rows > rows ? MAX(p_rows, MAX(rows * 2, 4)) : MAX(rows, 4);
+		if ((int64_t)nc * nr > MAX_CELLS) {
+			WARN_PRINT_ONCE("HtmlView: a grid has items so far apart that its cells are not all tracked; items placed automatically may overlap them.");
+			return;
+		}
 		LocalVector<uint8_t> n;
 		n.resize((uint32_t)nc * nr);
 		for (uint32_t i = 0; i < n.size(); i++) {
@@ -170,8 +177,8 @@ struct Occupancy {
 	}
 	void mark(int p_c, int p_r, int p_cs, int p_rs) {
 		ensure(p_c + p_cs, p_r + p_rs);
-		for (int r = p_r; r < p_r + p_rs; r++) {
-			for (int c = p_c; c < p_c + p_cs; c++) {
+		for (int r = MAX(p_r, 0); r < p_r + p_rs && r < rows; r++) {
+			for (int c = MAX(p_c, 0); c < p_c + p_cs && c < cols; c++) {
 				cells[(uint32_t)r * cols + c] = 1;
 			}
 		}

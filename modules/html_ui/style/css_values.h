@@ -425,7 +425,11 @@ struct VarLookup {
 	virtual const CssTokenList *lookup(const StringName &p_name) = 0;
 	virtual ~VarLookup() {}
 };
+// The most tokens a value made by var() substitution may have, and the longest chain of custom properties that refer to the next.
+static constexpr int CSS_MAX_SUBSTITUTED_TOKENS = 65536;
+static constexpr int CSS_MAX_VAR_CHAIN = 256;
 // Substitutes var() references. False when a reference has no value and no fallback ("invalid at computed-value time").
+// Also false when the result would pass CSS_MAX_SUBSTITUTED_TOKENS tokens.
 bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_lookup, CssTokenList &r_out, int p_depth = 0);
 String css_serialize_tokens(const CssToken *p_tokens, int p_count);
 String css_serialize_tokens(const CssTokenList &p_tokens);
