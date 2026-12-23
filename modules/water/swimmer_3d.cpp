@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef _3D_DISABLED // a swimmer is a 3D node and reads a WaterSurface3D: a build without 3D has neither
+
 #include "swimmer_3d.h"
 
 #include "core/config/engine.h"
@@ -268,3 +270,5 @@ void Swimmer3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(STATE_SWIMMING);
 	BIND_ENUM_CONSTANT(STATE_SUBMERGED);
 }
+
+#endif // _3D_DISABLED
