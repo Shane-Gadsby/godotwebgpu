@@ -4,10 +4,10 @@ For an AI coding agent writing a game on this fork. Read it before you write or 
 from code, show one in an `HtmlView`, or build an editor or tool that edits dialogue.
 
 - **Scope:** the dialogue module (`modules/dialogue/`): `.talk` and `.cast` files, `DialogueResource`, `DialogueRunner`, the script
-  editor support and the kit's `talk` screen (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`). Phase 1 only: the graph
+  editor support and the kit's six dialogue templates (`modules/html_ui/kits/game_ui/ui_kit/screens/talk*.*`, section 4). The graph
   editor, translations, voice-over, barks driven by the game and a command line checker are not built yet (section 9).
 - **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`). Design: `webgpu_notes/pending/757.md` until it is folded in.
-- **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`, the kit's `talk` test
+- **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`, the kit's `talk` tests
   (`modules/html_ui/kits/game_ui/tests/run.sh --only=talk`), and this guide's checker
   (`docs/agents/tests/check_engine_guides.sh` with `GUIDES=Dialogue-Agent-Guide.md`).
 
@@ -158,22 +158,46 @@ write the page with bindings only: `bind:html="html"`, `bind:text="speaker"`, `b
 (`c.text`, `c.html`, `c.enabled`, `c.locked`, `c.reason`, `c.index`), `on:click="advance()"` and `on:click="pick(c.index)"`
 (`pick` is the screen script's, because the runner's method is `choose`; give the page's script that one method).
 
-The kit has this ready: `res://ui_kit/screens/talk.gd` (the page is `talk.html`):
+### The six templates
+
+The kit has six ready pages for it, all bound to the runner, all styled by the same `--dlg-*` variables, each with a script that adds what a page cannot do. Pick by
+the kind of game; a conversation does not care which one is on screen.
+
+| Template | Script (`res://ui_kit/screens/`) | Use it for | What it adds |
+| --- | --- | --- | --- |
+| Classic box with a portrait | `talk.gd` | RPGs and adventures | typewriter, portrait follows the mood |
+| Speech bubbles | `talk_bubbles.gd` | chatter in the world, 2D and 3D | `anchor_speaker(id, node)`, `reply_anchor`: the bubble follows the speaker (`follow()`) |
+| Visual novel | `talk_novel.gd` | sprites, a name plate | stage from the speaker's `side`, `sprite`, `sprite_<mood>`; cues `stage enter|exit|clear`; Auto, Skip, a backlog |
+| Choice wheel | `talk_wheel.gd` | radial replies, pad or mouse | 1 to 8 replies on a ring; the stick points at one (`point_toward()`) |
+| Subtitles and cinematic bar | `talk_subtitles.gd` | barks, cutscenes, a timed choice | `auto` on, letterbox bars, a row of replies |
+| Chat log | `talk_chat.gd` | a messenger | typing dots, a scrolling history that follows the newest message |
 
 ```text
-var box := preload("res://ui_kit/screens/talk.gd").new()
+var box := preload("res://ui_kit/screens/talk_novel.gd").new()     # or talk.gd, talk_bubbles.gd, talk_wheel.gd, talk_subtitles.gd, talk_chat.gd
 add_child(box)
+box.dialogue_theme = "parchment"                                   # light, dark, parchment, scifi, or the path of your own sheet
 box.play(preload("res://dialogue/marra.talk"), "start", {"Quest": quest})
 box.finished.connect(func(reason): ...)
 box.cue.connect(func(name, args): ...)
 ```
 
-It types the line out with `-godot-typewriter` at the player's text speed (`gameplay/text_speed`), shows the whole line when
-reduced motion is on, finishes the line on accept or a click and goes on at the second one, and picks a choice by click or by its number.
-**To make your own box:** copy `talk.html` and `talk.gd`, keep the names it binds, change the markup and the CSS. To restyle the kit's
-box, set the `--dlg-*` variables (section 7 of the HTML UI guide lists the kit's tokens): `--dlg-portrait-size`, `--dlg-portrait-shape`,
-`--dlg-text-size`, `--dlg-gap`, `--dlg-max-width`, `--dlg-speaker-color`, `--dlg-choice-gap`, `--dlg-locked-opacity`, `--dlg-cps`.
-The page root carries `data-mood` and `data-speaker`, so a style can follow them (`[data-mood="afraid"] .dlg-text { color: #ff9a9a }`).
+All six extend `screens/talk_base.gd`: `play()`, `play_file()`, `stop()`, `is_playing()`, `advance()`, `pick(index)`, the signals `finished`, `line_started`, `choice_made`,
+`cue` and `history_changed`, `dialogue` (the `DialogueRunner`), `history`, `dialogue_theme`, `auto` and `skip`, `choice_timeout` with `timeout_choice` (the time to answer; the
+`[fallback]` reply, or the first that can be taken, when it runs out). A page needs no script to show a conversation: `view.model = runner` and the page's own `advance()` and
+`choose(c.index)` handlers do it (the visual novel needs its script for the stage, Auto, Skip and the backlog; the chat for its typing and history).
+
+Text speed is the player's `gameplay/text_speed` (`--dlg-cps`); reduced motion shows the whole line at once and stops every slide and fade; a line is read to a screen reader whole,
+once, from a `.dlg-sr` element, while the visible copy types itself out. A locked reply stays focusable with `aria-disabled="true"` and its reason in the button, so a pad and a screen
+reader reach it; the runner refuses it. Input: click or tap the line or a reply, accept, the number keys `1` to `9`, the D-pad (the wheel also the stick).
+
+**To restyle** set `--dlg-*` variables (a theme file, or `.dlg { --dlg-accent: gold }`); the root carries `data-speaker` and `data-mood`, so a style can follow them
+(`.dlg[data-mood="afraid"] .dlg-text { color: #ff9a9a }`). **To replace a part,** copy the page and its script, keep the names it binds (`speaker`, `html`, `plain`, `portrait`,
+`color`, `choices`, `has_choices`, `can_advance`, `active`) and the handlers `advance()` and `choose(c.index)`, and change the markup. **To start from nothing,**
+copy `ui_kit/dialogue/starter/` (the least page that works, every part commented). The parts, every variable, the themes and the rest are on `ui_kit/dialogue/CUSTOMISING.md`;
+its variable list is checked against the CSS by the kit's tests, so it cannot drift.
+
+A speaker's own properties reach the page: `speaker marra "Marra" side:left sprite:res://a.png sprite_afraid:res://b.png` puts `side`, `sprite` and `sprite_afraid` in
+`line_started`'s dictionary and `get_line()` (the visual novel reads them), and `portrait_<mood>` replaces `portrait` while a line has that mood.
 
 ## 5. The exact API
 
@@ -208,8 +232,12 @@ The page root carries `data-mood` and `data-speaker`, so a style can follow them
 - **A name that nothing has is `null`**, not an error: `Quest.met_keeper` with no `Quest` in the context is falsy, and `set` on it reports an error
   through `error_raised` (or prints it) and the conversation goes on.
 - **`RichTextLabel` BBCode:** `[b] [i] [u] [s] [color] [font_size]` and the like become HTML; `[pause=500]` becomes a typewriter pause, `[wait]` a pause until accept; `[speed=..]` is dropped. Use `plain` for a log or a screen reader.
-- **The box is a screen, not a node you place.** It needs the kit's tokens and `kit.css`; a project that does not use the kit copies `talk.html`
-  and styles it itself.
+- **A template is a screen, not a node you place.** It needs the kit's tokens and `kit.css` (its own sheets are linked by the page); a project that does not use the kit
+  copies a page and `ui_kit/dialogue/base.css` and styles them itself.
+- **A script that extends `talk_base.gd` must not name a member after a `Control` one**: `set_anchor()` is `Control`'s, which is why the bubbles' method is `anchor_speaker()`.
+- **The part classes are `dlg-*`** (`dlg-name`, `dlg-text`, `dlg-choice`); phase 1's `dlg-speaker` and `ui-talk` styles moved into `base.css` and `box.css`, and the older
+  scripted `dialogue` screen's classes are now `ui-line-*`.
+- **A sheet a page links beats the view's stylesheets,** so a `--dlg-*` set on `:root` in such a sheet hides a theme: themes and variables go in `dialogue_theme` sheets, or in a rule for `.dlg`.
 
 ## 7. Costs
 
@@ -225,6 +253,5 @@ in the gutter, and the error and warning counts in the status bar). The problems
 ## 9. Not built yet (phase 2 and later)
 
 The node graph editor; translations and voice-over keyed by line id; barks and actors driven by the game; a `--dialogue-check` command
-line tool for continuous integration; checks that a speaker is declared; `[speed]` and multi-line BBCode ranges; other pre-built boxes
-(visual novel, speech bubbles, a wheel). The graph editor will use exactly the edit API of section 5, so a file made from nodes and a file
+line tool for continuous integration; checks that a speaker is declared; `[speed]` and multi-line BBCode ranges. (The six pre-built boxes of section 4 are built.) The graph editor will use exactly the edit API of section 5, so a file made from nodes and a file
 made from text are the same file.
