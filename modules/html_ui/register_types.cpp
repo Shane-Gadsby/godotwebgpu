@@ -194,6 +194,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/images/async_decode", true);
 	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default.
 	GLOBAL_DEF("html_ui/images/atlas", false);
+	// Megabytes of pictures the cache keeps for pages that no longer draw them: over it, the least recently used are dropped (a picture a view
+	// draws is never dropped). 0 keeps nothing a view is not drawing. A picture whose file changed is loaded again whatever this says.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/images/cache_megabytes", PROPERTY_HINT_RANGE, "0,4096,1,or_greater,suffix:MB"), 64);
 	// Seconds every picture takes to arrive, to see the pending state on a machine whose files load at once.
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/image_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).

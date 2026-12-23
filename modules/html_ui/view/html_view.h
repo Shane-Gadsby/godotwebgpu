@@ -35,6 +35,7 @@
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/image_decode.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
 #include "../style/stylesheet_variables.h"
@@ -445,8 +446,9 @@ private:
 	bool async_image_decode = true;
 	HashSet<String> image_waits;
 	uint64_t image_serial_seen = 0;
+	uint64_t image_changed_seen = HtmlUI::ImageDecode::invalidation_serial(); // the pictures dropped from the cache since (reload_image(), a file that changed)
 	void _images_poll(bool p_wait);
-	void _images_arrived(const Vector<String> &p_keys);
+	void _images_arrived(const Vector<String> &p_keys, bool p_all = false);
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
@@ -942,6 +944,7 @@ public:
 	bool get_async_image_decode() const { return async_image_decode; }
 	// Pictures this view is still waiting for (tests).
 	int get_pending_image_count() const { return image_waits.size(); }
+	void reload_image(const String &p_url);
 	void set_font_load_delay(float p_seconds);
 	float get_font_load_delay() const { return font_display.get_load_delay(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).

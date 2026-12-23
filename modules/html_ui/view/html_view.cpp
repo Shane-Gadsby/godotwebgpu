@@ -2680,12 +2680,22 @@ void HtmlView::_register_font_faces() {
 // Takes the pictures that have been decoded (the ones any view is waiting for are made into textures here, within a time budget a
 // frame), and marks what this view lays out and paints from them. p_wait: this view's own pending pictures are waited for first.
 void HtmlView::_images_poll(bool p_wait) {
+	HtmlUI::html_ui_images_refresh(); // (throttled: a file that changed on disk is forgotten here, and every view hears of it below)
 	if (p_wait) {
 		for (const String &key : image_waits) {
 			HtmlUI::ImageDecode::wait_for(key);
 		}
 	} else {
 		HtmlUI::ImageDecode::tick();
+	}
+	const uint64_t changed = HtmlUI::ImageDecode::invalidation_serial();
+	if (changed != image_changed_seen) {
+		// Pictures dropped from the cache (a file that changed, reload_image()): whatever uses one is laid out and painted again, and
+		// loads it afresh. A view that was not polled for long (hidden) may have missed more than the log holds: every picture then.
+		Vector<String> dropped;
+		const bool reaches = HtmlUI::ImageDecode::invalidations_since(image_changed_seen, dropped);
+		image_changed_seen = changed;
+		_images_arrived(dropped, !reaches);
 	}
 	const uint64_t serial = HtmlUI::ImageDecode::serial();
 	if (serial == image_serial_seen) {
@@ -2712,6 +2722,15 @@ void HtmlView::_images_poll(bool p_wait) {
 	}
 	if (!mine.is_empty()) {
 		_images_arrived(mine);
+	}
+}
+
+// Drops a picture from the image cache, so the next layout loads it again from its file: for a file the game rewrote in the same second and
+// at the same length, which the cache's own look at the file cannot tell from the one it read. A relative url is taken against the page.
+void HtmlView::reload_image(const String &p_url) {
+	const String key = HtmlUI::ImageDecode::key_for(p_url, base_path);
+	if (!key.is_empty()) {
+		HtmlUI::html_ui_forget_image(key);
 	}
 }
 
@@ -2845,6 +2864,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("set_picture_in_picture_enabled", "enabled"), &HtmlView::set_picture_in_picture_enabled);
 	ClassDB::bind_method(D_METHOD("is_picture_in_picture_enabled"), &HtmlView::is_picture_in_picture_enabled);
+	ClassDB::bind_method(D_METHOD("reload_image", "url"), &HtmlView::reload_image);
 	ClassDB::bind_method(D_METHOD("set_async_image_decode", "enabled"), &HtmlView::set_async_image_decode);
 	ClassDB::bind_method(D_METHOD("get_async_image_decode"), &HtmlView::get_async_image_decode);
 	ClassDB::bind_method(D_METHOD("set_font_load_delay", "seconds"), &HtmlView::set_font_load_delay);

@@ -626,6 +626,14 @@
 				Makes [code]-godot-text-effect: [/code][param name][code](1, 2)[/code] run [param effect] on every glyph of the element's text, every frame. The numbers are given to the effect as [member HtmlGlyphFx.args]. A null [param effect] removes it. Effects are per view.
 			</description>
 		</method>
+		<method name="reload_image" experimental="">
+			<return type="void" />
+			<param index="0" name="url" type="String" />
+			<description>
+				Drops the cached picture of [param url] (as an [code]&lt;img src&gt;[/code] or [code skip-lint]url()[/code] names it, relative to the page) so that every view that uses it lays it out and paints it again, reading the file afresh. A picture file that changes on disk is picked up by itself, within about a second, when its modified time or its length changes; call this for one rewritten at the same length within the same second, or one that is not a file the engine can look at.
+				The pictures are cached across pages: one that no view draws any more is dropped once the cached pictures are over the project setting [code]html_ui/images/cache_megabytes[/code] (64 by default; [code]0[/code] keeps nothing a view is not drawing), least recently used first. A picture a view draws is never dropped.
+			</description>
+		</method>
 		<method name="request_cancel" experimental="">
 			<return type="bool" />
 			<description>
