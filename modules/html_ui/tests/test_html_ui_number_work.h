@@ -154,13 +154,13 @@ TEST_CASE("[HtmlUI][TextWork][.dump] the digest of every locale row (writes test
 TEST_CASE("[HtmlUI][TextWork][Format] the locale of a number is looked up once, not at every call") {
 	const String locale_before = TranslationServer::get_singleton()->get_locale();
 	TranslationServer::get_singleton()->set_locale("de");
-	String warm = LocaleFormat::format_number(1234567.89, 2, "de");
+	[[maybe_unused]] String warm = LocaleFormat::format_number(1234567.89, 2, "de");
 	warm = LocaleFormat::format_number(1234567.89, 2);
 	warm = LocaleFormat::format_number(1234567.89, 2, "fr");
 	warm = LocaleFormat::format_number(1234567.89, 2, "ja");
 	const TextWorkStats before = text_work();
 	const int64_t m0 = malloc_calls();
-	String last;
+	[[maybe_unused]] String last;
 	for (int i = 0; i < 1000; i++) {
 		last = LocaleFormat::format_number(1234567.0 + i / 100.0, 2, "de");
 		last = LocaleFormat::format_number(1234.0 + i, 0); // the project's own locale
