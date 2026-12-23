@@ -18,6 +18,9 @@
 #                 the @keyframes rules in the CSS domain and their edits, the animated styles of an element.
 #   game_test.mjs  a running game (Run Project): its pages in the list, the page as the game's script changes it, style edits in the game and
 #                 in the files, page edits, undo, picking, a paused game, a scene loaded again, the game stopped and run again. SHOTS=<dir>.
+#   debugger_test.mjs  Sources debugging of a running game (board task 671, the spike): the game's GDScript files as the Debugger domain's scripts, a
+#                 breakpoint by url, the stop with its stack and scopes, step over and out, resume, pause, breakpoints off, the console
+#                 answering while the game is stopped.
 #   screencast_test.mjs  the picture pane (board task 472): Page.startScreencast and its frames (decoded and read pixel by pixel), the
 #                 acknowledgement rule, a page that does not change, Page.captureScreenshot, the pointer and keys the pane sends back, on the
 #                 UI screen's preview and on a game's views under a scale, in a CanvasLayer and in a SubViewport, and a hidden or paused one.
@@ -33,7 +36,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
-PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test screencast_test screencast_headless_test}"
+PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test debugger_test screencast_test screencast_headless_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
 # The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.

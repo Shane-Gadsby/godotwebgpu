@@ -64,6 +64,8 @@ func _process(_delta: float) -> void:
 				out.merge({"color": e.get_computed_style("color"), "text": e.text_content, "html": e.outer_html, "x": at.x, "y": at.y, "lx": r.get_center().x, "ly": r.get_center().y})
 		"count":
 			counting = cmd.on
+		"gold":
+			out["gold"] = hero.add_gold(int(cmd.get("n", 5))) # A call a breakpoint in hero.gd can stop (board task 671).
 		"add":
 			var row = $Hud.create_element("span")
 			row.set_attribute("id", cmd.id)

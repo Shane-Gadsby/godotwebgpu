@@ -296,6 +296,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   game only. Besides the Elements, Styles and Console, its Accessibility pane and
   "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
   files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
+  For a game run from the editor Sources also lists the project's `.gd` and `.gdb` files: a breakpoint set there stops the game, the stop shows
+  the stack and the scopes of each frame, and resume, step over, step into, step out and pause go to the editor's own debugger (a spike, task 671:
+  no object opening in the Scope pane, no conditional breakpoints or logpoints, no pause on exceptions).
   The Elements panel's Event Listeners pane lists an element's `on:*` attributes (with the line of the page that writes them) and the
   listeners a script added (with the script and line of the method). The Properties pane and, in the Console, `$0.listeners`, `$0.bindings` and `$0.pointer` (also on
   `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does

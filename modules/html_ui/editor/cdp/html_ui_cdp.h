@@ -36,7 +36,8 @@
 
 namespace HtmlUI {
 struct DesignerWrite;
-}
+class CdpGameDebugger;
+} //namespace HtmlUI
 
 class HtmlUIEditor;
 
@@ -137,6 +138,7 @@ class HtmlUICdp : public HtmlUI::CdpViewPage, public HtmlUI::CdpRelay {
 	ObjectID game_debugger; // The debugger plugin that reaches the games.
 	Vector<GameView> game_views;
 	HashMap<uint32_t, GameConnection> game_connections;
+	HtmlUI::CdpGameDebugger *game_sources = nullptr; // Sources debugging of a game's scripts (cdp_debugger.h), made when a client first needs it.
 	String _game_target_id(int p_session, const String &p_path) const;
 	void _game_send(int p_session, const String &p_message, const Array &p_args);
 	void _game_write(const Array &p_args);
