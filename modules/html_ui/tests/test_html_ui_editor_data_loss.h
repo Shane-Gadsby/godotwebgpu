@@ -330,6 +330,7 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] the Source view's save merg
 	k.editor->resolve_external_clash(false);
 	CHECK(k.editor->get_code_edit()->get_text() == k_start.replace("One", "Theirs"));
 	CHECK(read_text(k.page) == k_start.replace("One", "Theirs"));
+	CHECK_FALSE(k.editor->has_unsaved_source());
 }
 
 // ---- A page with unsaved changes in the script editor ----
@@ -359,6 +360,36 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] a page with unsaved changes
 	CHECK(now.contains("<!-- later -->"));
 	CHECK(now.contains("Typed in the script editor"));
 	CHECK(read_text(f.page) == String(PAGE));
+}
+
+// ---- The Source view's unsaved state ----
+
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] the Source view says it is unsaved, and opening another document saves it first (task 618)") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	Fixture f("unsaved_state");
+	CHECK_FALSE(f.editor->has_unsaved_source());
+	f.type_at_line(0, "<!-- typed -->\n");
+	CHECK(f.editor->has_unsaved_source());
+	CHECK(f.editor->get_unsaved_source_file() == f.page);
+	CHECK(read_text(f.page) == String(PAGE)); // The timer has not fired.
+	f.editor->flush_save(); // What Save and Run call.
+	CHECK_FALSE(f.editor->has_unsaved_source());
+	CHECK(read_text(f.page) == "<!-- typed -->\n" + String(PAGE));
+
+	// Another document opened while typing waits: the typing goes to the file it was typed in.
+	f.type_at_line(0, "<!-- more -->\n");
+	REQUIRE(f.editor->has_unsaved_source());
+	const String other = "user://html_ui_data_loss/unsaved_other.html";
+	write_text(other, "<p>Other</p>\n");
+	Ref<Resource> other_doc;
+	other_doc.instantiate();
+	other_doc->set_path(other, true);
+	f.editor->edit_document(other_doc);
+	CHECK(read_text(f.page) == "<!-- more -->\n<!-- typed -->\n" + String(PAGE));
+	CHECK(read_text(other) == "<p>Other</p>\n");
+	CHECK_FALSE(f.editor->has_unsaved_source());
 }
 
 } // namespace TestHtmlUIEditorDataLoss

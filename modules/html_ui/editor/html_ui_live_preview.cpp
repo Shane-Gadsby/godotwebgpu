@@ -74,8 +74,15 @@ void HtmlUIEditor::_code_text_changed() {
 		return;
 	}
 	code_dirty = true;
+	_update_unsaved_marker();
 	_clear_rule_tint(); // The line would drift from its rule as lines are typed.
 	source_timer->start();
+}
+
+void HtmlUIEditor::_update_unsaved_marker() {
+	if (unsaved_label) {
+		unsaved_label->set_visible(code_dirty);
+	}
 }
 
 void HtmlUIEditor::_code_document_changed() {
@@ -155,6 +162,7 @@ void HtmlUIEditor::_save_timeout() {
 		_set_code_text(text);
 	}
 	code_dirty = false;
+	_update_unsaved_marker();
 	_write_keeping_focus(code_path, text);
 	stats.writes++;
 }
@@ -514,6 +522,7 @@ void HtmlUIEditor::_open_code_file(const String &p_file) {
 	code_text = p_file == path ? source : _read_text(p_file);
 	synced_text[p_file] = _read_text(p_file);
 	code_dirty = false;
+	_update_unsaved_marker();
 	_clear_rule_tint();
 	overlay->clear_matches();
 	updating_ui = true;

@@ -312,6 +312,7 @@ private:
 	HtmlCodeEditor *html_code_editor = nullptr;
 	Timer *source_timer = nullptr; // Saves the text after a pause in typing.
 	Label *file_label = nullptr;
+	Label *unsaved_label = nullptr; // Shown while the Source view holds typing that is not saved yet.
 	// The text each file had when the editor last read or wrote it: a file that has other text now was changed outside the editor
 	// (another program, the script editor's unsaved buffer).
 	HashMap<String, String> synced_text;
@@ -476,6 +477,7 @@ private:
 	void _ask_external_clash(const String &p_file, const String &p_external);
 	void _external_clash_keep();
 	void _external_clash_reload();
+	void _update_unsaved_marker();
 
 	String _computed(const Variant &p_element, const String &p_property) const;
 	bool _read_box(const Variant &p_element, HtmlUIOverlay::Box &r_box) const;
@@ -497,6 +499,10 @@ public:
 	// from), so what was typed in the Source view or written by another program since stays. False, and nothing written, when a file
 	// changed in the same place. This is what the undo history calls, never the snapshot.
 	bool apply_step(const Dictionary &p_targets, const Dictionary &p_bases);
+	// The Source view holds typing that is not saved yet, and the plugin's hooks (Save, Run, quit) for it.
+	bool has_unsaved_source() const { return code_dirty; }
+	String get_unsaved_source_file() const { return code_path; }
+	String get_document_path() const { return document.is_valid() ? document->get_path() : String(); }
 	bool has_external_clash() const { return !external_file.is_empty(); }
 	void resolve_external_clash(bool p_keep_mine);
 	void test_file_changed(const PackedStringArray &p_files) { _file_changed_on_disk(p_files); }
@@ -586,6 +592,10 @@ public:
 	virtual void make_visible(bool p_visible) override;
 	virtual void set_current() override;
 	virtual void clear() override;
+	// The Source view saves itself a moment after typing stops; these make Save, Run and quit save it at once and ask first.
+	virtual String get_unsaved_status(const String &p_for_scene = "") const override;
+	virtual void save_external_data() override;
+	virtual void apply_changes() override;
 
 	HtmlUIEditorPlugin();
 	~HtmlUIEditorPlugin();

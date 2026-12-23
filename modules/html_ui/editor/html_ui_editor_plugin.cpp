@@ -718,6 +718,7 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
 	ClassDB::bind_method(D_METHOD("apply_step", "targets", "bases"), &HtmlUIEditor::apply_step);
+	ClassDB::bind_method(D_METHOD("has_unsaved_source"), &HtmlUIEditor::has_unsaved_source);
 	ClassDB::bind_method(D_METHOD("has_external_clash"), &HtmlUIEditor::has_external_clash);
 	ClassDB::bind_method(D_METHOD("resolve_external_clash", "keep_mine"), &HtmlUIEditor::resolve_external_clash);
 	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
@@ -753,6 +754,13 @@ void HtmlUIEditor::_build_ui() {
 	file_label->set_custom_minimum_size(Size2(160, 0) * EDSCALE);
 	file_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	bar->add_child(file_label);
+	unsaved_label = memnew(Label);
+	unsaved_label->set_text(TTR("Unsaved"));
+	unsaved_label->set_tooltip_text(TTR("The Source view holds typing that is not saved yet. It saves a moment after you stop typing, and at once when you save the project, run it or open another file."));
+	unsaved_label->set_mouse_filter(Control::MOUSE_FILTER_STOP);
+	unsaved_label->add_theme_color_override(SceneStringName(font_color), Color(1, 0.8, 0.4));
+	unsaved_label->hide();
+	bar->add_child(unsaved_label);
 
 	device_option = memnew(OptionButton);
 	for (int i = 0; i < DEVICE_COUNT; i++) {
@@ -1154,6 +1162,7 @@ bool HtmlUIEditor::is_editing(const Object *p_object) const {
 }
 
 void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
+	_save_timeout(); // What was typed into the file being left.
 	if (document.is_valid() && document != p_document) {
 		document->disconnect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
 	}
@@ -1247,6 +1256,7 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 }
 
 void HtmlUIEditor::clear_document() {
+	_save_timeout();
 	if (document.is_valid()) {
 		document->disconnect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
 	}
@@ -1327,6 +1337,7 @@ bool HtmlUIEditor::_adopt_external(const String &p_file, const String &p_externa
 	synced_text[p_file] = p_external;
 	r_text = merged;
 	code_dirty = true; // The merged text is not in the file yet.
+	_update_unsaved_marker();
 	source_timer->start();
 	return true;
 }
@@ -1372,10 +1383,12 @@ void HtmlUIEditor::resolve_external_clash(bool p_keep_mine) {
 	synced_text[file] = external;
 	if (p_keep_mine) {
 		code_dirty = true;
+		_update_unsaved_marker();
 		_save_timeout(); // The file gets the Source view's text.
 		return;
 	}
 	code_dirty = false;
+	_update_unsaved_marker();
 	_set_code_text(external);
 	if (file == path) {
 		source = external;
@@ -2911,6 +2924,59 @@ void HtmlUIEditorPlugin::set_current() {
 
 void HtmlUIEditorPlugin::clear() {
 	editor->clear_document();
+}
+
+// The Source view saves itself a moment after typing stops. Save, Run and quit do not wait for that moment (apply_changes is called
+// before a scene is saved or run, save_external_data when the quit dialog's Save is chosen), and quit lists the file when it holds
+// typing that is not saved: what the script editor does for its own unsaved files.
+String HtmlUIEditorPlugin::get_unsaved_status(const String &p_for_scene) const {
+	if (!editor->has_unsaved_source()) {
+		return String();
+	}
+	const String file = editor->get_unsaved_source_file();
+	if (!p_for_scene.is_empty() && !editor->get_document_path().contains(p_for_scene.get_file())) {
+		return String(); // Closing a scene: only what is built into it.
+	}
+	PackedStringArray message;
+	message.push_back(p_for_scene.is_empty() ? TTR("Save changes to the following file(s) before quitting?") : TTR("There are unsaved changes in the following built-in resource(s)"));
+	message.push_back(file);
+	return String("\n").join(message);
+}
+
+void HtmlUIEditorPlugin::save_external_data() {
+	editor->flush_save();
+}
+
+void HtmlUIEditorPlugin::apply_changes() {
+	editor->flush_save();
+}
+
+void HtmlUIEditor::_audit_run() {
+	audit_list->clear();
+	audit_issues = Array();
+	if (!view) {
+		return;
+	}
+	view->call("update_now");
+	audit_issues = view->call("audit_accessibility");
+	for (int i = 0; i < audit_issues.size(); i++) {
+		const Dictionary d = audit_issues[i];
+		const String severity = d["severity"];
+		audit_list->add_item(vformat("%s  %s: %s", severity == "error" ? String("[!]") : String("[?]"), String(d["selector"]), String(d["message"])));
+		audit_list->set_item_tooltip(i, String(d["type"]) + ": " + String(d["message"]));
+	}
+	_show_status(audit_issues.is_empty() ? TTR("Accessibility audit: nothing found.") : vformat(TTR("Accessibility audit: %d findings."), audit_issues.size()), !audit_issues.is_empty());
+}
+
+void HtmlUIEditor::_audit_selected(int p_index) {
+	if (p_index < 0 || p_index >= audit_issues.size()) {
+		return;
+	}
+	const Dictionary d = audit_issues[p_index];
+	const int node = _node_for_element(d["element"]);
+	if (node >= 0) {
+		_select_node(node);
+	}
 }
 
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
