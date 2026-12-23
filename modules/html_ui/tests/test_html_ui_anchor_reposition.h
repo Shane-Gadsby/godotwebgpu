@@ -40,7 +40,7 @@
 // Task 703: an anchored box is placed again only when something its last placement read has moved. A page of fifty tooltips, each against
 // an anchor of its own, with one anchor in a list that scrolls: a scroll of the list places one tooltip, not fifty, and a tooltip that
 // picks a try-fallback does not leave a style behind for every placement. Counts, never times; every result is also held against a view
-// that places every box in full (LayoutTree::anchor_reuse_enabled = false, which is also how the old counts are measured).
+// that places every box in full (the tree's `ar().reuse_enabled = false`, which is also how the old counts are measured).
 
 namespace TestHtmlUIAnchorReposition {
 
@@ -70,7 +70,7 @@ static LayoutTree &mutable_tree(HtmlView *p_view) {
 static HtmlView *make_view(const String &p_html, bool p_reuse) {
 	HtmlView *view = memnew(HtmlView);
 	view->set_size(Size2(800, 600));
-	mutable_tree(view).anchor_reuse_enabled = p_reuse;
+	mutable_tree(view).ar().reuse_enabled = p_reuse;
 	view->load_html_string(p_html);
 	view->update_now();
 	view->update_now();
@@ -92,7 +92,7 @@ struct ScrollRun {
 static ScrollRun scroll_list(HtmlView *p_view, int p_frames) {
 	ScrollRun run;
 	LayoutTree &tree = mutable_tree(p_view);
-	const uint32_t placements = tree.anchor_placements, skips = tree.anchor_skips, trials = tree.anchor_trials;
+	const uint32_t placements = tree.ar().placements, skips = tree.ar().skips, trials = tree.ar().trials;
 	const uint32_t full0 = tree.full_layouts, inc0 = tree.incremental_layouts;
 	run.styles_before = (int)tree.anonymous_styles.size();
 	Ref<HtmlElement> sc = p_view->get_element_by_id("sc");
@@ -100,12 +100,12 @@ static ScrollRun scroll_list(HtmlView *p_view, int p_frames) {
 		sc->scroll_to(Vector2(0, (i % 2 == 0) ? 85 + (i % 7) : 5 + (i % 5)));
 		p_view->update_now();
 	}
-	run.placements = tree.anchor_placements - placements;
-	run.skips = tree.anchor_skips - skips;
-	run.trials = tree.anchor_trials - trials;
+	run.placements = tree.ar().placements - placements;
+	run.skips = tree.ar().skips - skips;
+	run.trials = tree.ar().trials - trials;
 	run.styles_after = (int)tree.anonymous_styles.size();
 	for (int k = 0; k < 8; k++) {
-		run.miss[k] = tree.anchor_miss[k];
+		run.miss[k] = tree.ar().miss[k];
 	}
 	run.full_layouts = tree.full_layouts - full0;
 	run.inc_layouts = tree.incremental_layouts - inc0;
@@ -174,7 +174,7 @@ TEST_CASE("[HtmlUI][Perf][AnchorReposition] a re-placement that leaves boxes alo
 	for (const uint32_t part : parts) {
 		HtmlView *fast = make_view(mixed_page(), true);
 		HtmlView *control = make_view(mixed_page(), false);
-		mutable_tree(fast).anchor_parts = part;
+		mutable_tree(fast).ar().parts = part;
 		REQUIRE(dump_mixed(fast) == dump_mixed(control));
 		RandomPCG rng(687);
 		const char *lists[3] = { "l1", "l2", "inner" };
