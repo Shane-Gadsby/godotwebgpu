@@ -552,6 +552,229 @@ func run_inspector_checks(u: Control) -> void:
 	await frames(8)
 	check("Show Attributes brings the element back to the Inspector", insp.get_edited_object() == props)
 
+# ---- The Styles pane as the dev tools have it (task 732) ----
+
+func styles_pane() -> Control:
+	for c in ui().find_children("*", "HtmlUIStylesPane", true, false):
+		return c
+	return null
+
+# The CheckBox, name field and value field of the first row of the pane that shows `property` in a rule with `selector`.
+func style_row(pane: Control, selector: String, property: String) -> Dictionary:
+	var lines: Array = pane.find_children("*", "HBoxContainer", true, false)
+	for line in lines:
+		var fields: Array = []
+		var check: CheckBox = null
+		for ch in line.get_children():
+			if ch is CheckBox:
+				check = ch
+			elif ch.get_class() == "HtmlUIStyleField":
+				fields.append(ch)
+		if check == null or fields.size() != 2 or fields[0].text != property:
+			continue
+		# The selector of the block this row is in: the Label in the block's heading.
+		var block: Node = line.get_parent().get_parent()
+		var found_selector := ""
+		for b in block.get_children():
+			if b is HBoxContainer:
+				for l in b.get_children():
+					if l is Label and found_selector == "":
+						found_selector = l.text
+				break
+		if selector == "" or found_selector == selector:
+			return {"check": check, "name": fields[0], "value": fields[1], "selector": found_selector}
+	return {}
+
+func the_file_text(path: String) -> String:
+	return FileAccess.get_file_as_string(path)
+
+func run_styles_checks(u: Control) -> void:
+	var pane: Control = styles_pane()
+	check("the screen has a Styles pane", pane != null)
+	if pane == null:
+		return
+	var tabs: TabContainer = find_tabs()
+	for i in tabs.get_tab_count():
+		if tabs.get_tab_title(i) == "Styles":
+			tabs.current_tab = i
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button"):
+			item = it
+			break
+	if item == null:
+		check("a button to select for the Styles checks", false)
+		return
+	item.select(0)
+	await frames(10)
+	var rules: Array = pane.describe_rules()
+	check("element.style comes first, then the rules in cascade order", rules.size() > 2 and str(rules[0]).begins_with("element.style"), str(rules.slice(0, 3)))
+	var rows: Array = pane.describe_rows()
+	var struck := false
+	var inherited := false
+	for r in rules:
+		inherited = inherited or str(r).ends_with(" inherited")
+	for r in rows:
+		struck = struck or str(r).contains("| struck")
+	check("overridden declarations are struck and inherited rules are listed", struck and inherited, "struck %s, inherited %s" % [struck, inherited])
+	await shot("styles_pane")
+
+	# A declaration of a rule in a style sheet: pick the first plain one of an author rule.
+	var target_selector := ""
+	var target_prop := ""
+	var target_file := ""
+	var sections: Array = pane.get_sections()
+	for section in sections:
+		if section.get("inherited", false):
+			continue
+		for rule in section["rules"]:
+			if rule["kind"] != "link" or not rule.get("editable", false):
+				continue
+			var decls: Array = rule["decls"]
+			for i in range(decls.size() - 1):
+				var d: Dictionary = decls[i]
+				if target_prop == "" and not d["disabled"] and not d["overridden"] and not d["invalid"] and not str(d["value"]).contains("var("):
+					target_selector = rule["selector"]
+					target_prop = d["property"]
+					target_file = rule["file"]
+	check("the page has a plain declaration in a style sheet to edit", target_prop != "", target_selector + " " + target_prop)
+	if target_prop == "":
+		return
+	var row: Dictionary = style_row(pane, target_selector, target_prop)
+	check("its row has a switch, a name and a value", row.has("check"), str(row.keys()))
+	if not row.has("check"):
+		return
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var before: String = the_file_text(target_file)
+	var v0: int = hist.get_version()
+	# The switch: the declaration is commented out in the sheet, one undo step, undo puts it back.
+	row["check"].button_pressed = false
+	await frames(10)
+	var after: String = the_file_text(target_file)
+	check("switching a declaration off comments it out in its sheet", after != before and after.contains("/* " + target_prop), after.substr(0, 0))
+	check("that is one undo step", hist.get_version() == v0 + 1, "%d -> %d" % [v0, hist.get_version()])
+	hist.undo()
+	await frames(8)
+	check("undo puts the declaration back", the_file_text(target_file) == before, "")
+	hist.redo()
+	await frames(8)
+	check("redo switches it off again", the_file_text(target_file) == after)
+	hist.undo()
+	await frames(8)
+
+	# Typing a value: the list offers words, Down and Enter take one, the sheet has it, one undo step.
+	row = style_row(pane, target_selector, target_prop)
+	var vf: LineEdit = row["value"]
+	vf.grab_focus()
+	await frames(3)
+	var v1: int = hist.get_version()
+	vf.text = "in"
+	vf.caret_column = 2
+	vf.text_changed.emit("in")
+	await frames(3)
+	var list: Control = pane.find_child("Suggestions", true, false)
+	check("typing in a value opens the list of suggestions", list != null and list.visible, "")
+	await shot("styles_suggestions")
+	var offered: String = ""
+	if list != null:
+		for t in list.find_children("*", "Tree", true, false):
+			var it2: TreeItem = t.get_root().get_first_child()
+			while it2:
+				offered += it2.get_text(0) + " "
+				it2 = it2.get_next()
+	await press(KEY_ENTER)
+	await frames(8)
+	var changed: String = the_file_text(target_file)
+	var first_word: String = offered.split(" ")[0]
+	check("Enter takes the first suggestion and writes the declaration", first_word != "" and changed.contains(target_prop + ": " + first_word) and hist.get_version() == v1 + 1, offered.substr(0, 60))
+	hist.undo()
+	await frames(8)
+	check("undo restores the value", the_file_text(target_file) == before)
+
+	# Tab: from the value to the next declaration's name.
+	row = style_row(pane, target_selector, target_prop)
+	row["value"].grab_focus()
+	await frames(3)
+	await press(KEY_TAB)
+	var focus_text: String = pane.get_focused_field()
+	check("Tab goes from a value to the next declaration's name", focus_text.ends_with("| name"), focus_text)
+	await press(KEY_TAB)
+	check("and from a name to its value", pane.get_focused_field().ends_with("| value"), pane.get_focused_field())
+	await press(KEY_TAB, false, false, true)
+	check("Shift+Tab goes back", pane.get_focused_field().ends_with("| name"), pane.get_focused_field())
+	await press(KEY_ESCAPE)
+	check("nothing was written by walking", the_file_text(target_file) == before)
+	if OS.get_environment("CMD_LOOK") == "1":
+		await run_styles_looks(u, pane)
+
+# The pane (and a list hanging from it) as a picture of its own, for putting beside the dev tools' Styles pane.
+func pane_shot(pane: Control, name: String) -> void:
+	var dir: String = OS.get_environment("CMD_SHOTS")
+	if dir == "":
+		return
+	await frames(4)
+	var rect: Rect2 = find_tabs().get_global_rect()
+	var list: Control = pane.find_child("Suggestions", true, false)
+	if list != null and list.visible:
+		rect = rect.merge(list.get_global_rect())
+	var img: Image = base.get_viewport().get_texture().get_image()
+	img.get_region(Rect2i(rect.grow(4).intersection(Rect2(Vector2.ZERO, Vector2(img.get_size()))))).save_png(dir.path_join(name + ".png"))
+
+func type_into(field: LineEdit, text: String) -> void:
+	field.grab_focus()
+	await frames(2)
+	field.text = text
+	field.caret_column = text.length()
+	field.text_changed.emit(text)
+	await frames(4)
+
+func run_styles_looks(u: Control, pane: Control) -> void:
+	var tabs: TabContainer = find_tabs()
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button.btn"):
+			item = it
+			break
+	if item == null:
+		return
+	item.select(0)
+	await frames(10)
+	# The right panel as wide as a person would drag it, so a rule's file:line link and its closing brace are in view.
+	var node: Node = tabs
+	while node != null and not (node is SplitContainer and not node.vertical):
+		node = node.get_parent()
+	if node != null:
+		node.split_offset -= 300
+		await frames(8)
+	await pane_shot(pane, "look_styles_overview")
+	var row: Dictionary = style_row(pane, ".btn", "font-weight")
+	if row.has("name"):
+		await type_into(row["name"], "dis")
+		await pane_shot(pane, "look_suggest_name")
+		await press(KEY_ESCAPE)
+		await press(KEY_ESCAPE)
+	row = style_row(pane, ".btn", "color")
+	if row.has("value"):
+		await type_into(row["value"], "var(--")
+		await pane_shot(pane, "look_suggest_var")
+		await press(KEY_ESCAPE)
+		await press(KEY_ESCAPE)
+	row = style_row(pane, ".btn", "cursor")
+	if row.has("value"):
+		await type_into(row["value"], "c")
+		await pane_shot(pane, "look_suggest_value")
+		await press(KEY_ESCAPE)
+		await press(KEY_ESCAPE)
+	row = style_row(pane, ".btn", "padding")
+	if row.has("check"):
+		row["check"].button_pressed = false
+		await frames(8)
+		await pane_shot(pane, "look_switched_off")
+		row = style_row(pane, ".btn", "padding")
+		row["check"].button_pressed = true
+		await frames(8)
+
 func run_palette_and_settings() -> void:
 	var pal = EditorInterface.get_command_palette()
 	pal.popup_centered_clamped(Vector2i(640, 520))
@@ -648,6 +871,7 @@ func _run() -> void:
 	await run_key_checks(u)
 	await run_dock_checks(u)
 	await run_inspector_checks(u)
+	await run_styles_checks(u)
 	await run_menu_checks(u)
 	await run_palette_and_settings()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])

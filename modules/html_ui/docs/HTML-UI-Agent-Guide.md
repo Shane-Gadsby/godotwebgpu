@@ -315,6 +315,20 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   dropdown is chosen, a slider is let go or a colour picker closes, never per keystroke. The screen's side is `html_ui_editor_inspector.cpp`
   (`HtmlUIElementHost`). The old Attributes tab is hidden (its controls remain); `html_ui/show_attributes` and Add Class... go to the Inspector.
   A new property is one row of `STYLE_SPECS`.
+- The **Styles pane** (`editor/html_ui_styles_pane.h`, `HtmlUIStylesPane`) is built to work like the Elements > Styles pane of Chrome DevTools, and
+  every edit is still a `style_op` the host turns into one `StylePatch` text patch and one undo step. Rows: `element.style` first, then every
+  matching rule strongest first with its file:line link, the at-rules it sits in (`conditions` in the rule dictionary, from `CssRule::child_rules`
+  of the parsed sheet: `@media (min-width: 640px)`, `@supports ...`, shown above the selector), overridden declarations struck through,
+  `Inherited from div#outer.wrap` sections, a checkbox that comments a declaration out. A name or a value is edited in place: Enter commits, Esc
+  puts back, **Tab** commits and moves name -> value -> the next declaration's name, after the last value of a rule it opens a blank declaration,
+  **Shift+Tab** goes back; Up and Down step the number at the caret. Typing in a field opens the **suggestion list**
+  (`editor/style_complete.h`, `StyleComplete::for_name` and `for_value`): it asks the language service (`lang_complete`) for the same words the Source
+  view offers at that place (property names, a property's keywords, functions, `var(--name)` with the variable's value and a colour swatch), so the two
+  cannot disagree; Up, Down and Page Up/Down move, Tab or Enter takes the selected word, Esc closes, Ctrl+Space opens it without typing. The list is a
+  `PanelContainer` of the pane (not a window) that hangs under the field; the fields keep the focus. Colour swatches open the picker, `+ New rule` adds a
+  rule for the element's selector, the filter box hides what does not match, and `:hov` holds `:hover`, `:active` or `:focus` on the element. The
+  pane sits in the UI screen's right-hand tab for now; Source and the cascade move to the bottom panel in task 733 (A5), and the pane is one self-contained
+  widget (`set_sections()` in, `style_op` and `source_requested` out) so the move is one `add_child`. The conditions are read for rules in `<style>` elements as for `.css` files. Not done: a `.cls` class toggler.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
