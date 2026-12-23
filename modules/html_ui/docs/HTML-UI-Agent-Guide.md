@@ -553,14 +553,9 @@ delete the line when that task lands.
 - **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
   made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
   `bind:for` with `item, i in list`) on any page that changes while it is shown. Task 630.
-- **`:has()`** is quadratic in the number of siblings, and its budget of 50,000 selector steps runs out without a warning: the match then
-  fails, so `:not(:has(.x))` turns true. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 624.
-- **`:nth-of-type`, `:nth-child` and the other position selectors** walk the siblings of every element they test. Fine on a menu, slow
-  on 2,000 rows. Write instead: a class per row, or let the model say which row is which. Task 624.
-- **Big pages** (2,000 rows, a language switch that rewrites everything). The DOM is walked on every change for video controls (when the
-  page has a `video`, `audio`, slot or Lottie picture), slot positions and input prompts. `get_element_by_id()` rebuilds the whole id index
-  after any insert or remove, so do not alternate inserting and looking up in a loop. A running transition keeps two computed styles, about
-  12 KB per property. Write instead: fewer elements (rule 7), and look up once after the batch. Task 624.
+- **`:has()` over a very large subtree.** `body:has(.x)` walks the page each time something reaches it, and a `:has(.x)` on anchors that nest
+  walks each anchor's subtree again. One match gives up after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says
+  so once. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 735.
 - **Making an `HtmlView` during play** (damage numbers, name tags, ghosts). Each new view repeats the parse, DOM, cascade, boxes, display list
   and its own ops texture and materials: 1,310 microseconds on the main thread for Tuckr's flying ghosts against 997 for the same thing in
   Controls (31% behind). Write instead: one view with a `bind:for` row per figure, or keep spare views hidden (`visible = false`, rule 12) and

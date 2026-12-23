@@ -1455,21 +1455,55 @@ static thread_local uint32_t g_has_evaluations = 0;
 // The step budget of one match (see _matches_selector()): :has() walks descendants and siblings, so it spends it too.
 static constexpr uint32_t MAX_MATCH_STEPS = 50000;
 static thread_local uint32_t g_match_steps = 0;
+static thread_local uint32_t g_budget_exhaustions = 0;
+static thread_local bool g_budget_exhausted = false; // the match in progress ran out of steps: its answer is not known
 static thread_local uint32_t g_match_depth = 0;
 static thread_local uint32_t g_has_depth = 0; // inside the relative selectors of a :has(), whose compounds are not subject to the :hover and :active quirk
 
 static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
+// ---- What a pass keeps about :has(~ ...) (see CssSelectorPass) ----
+
+// For a compound reached through the `~` combinator: the last sibling of a parent that is the compound and has the rest of the
+// relative selector after it, found once by a walk from the end of the list. An anchor has such a sibling after it when that one is
+// after the anchor, so n anchors cost one walk and n comparisons, not n walks.
+struct HasSiblingKey {
+	const CompoundSelector *compound = nullptr;
+	NodeId parent = INVALID_NODE;
+	NodeId scope = INVALID_NODE;
+	uint32_t hash() const { return hash_murmur3_one_32((uint32_t)(((uintptr_t)compound) >> 3), hash_murmur3_one_32(parent, hash_murmur3_one_32(scope))); }
+	bool operator==(const HasSiblingKey &p_other) const { return compound == p_other.compound && parent == p_other.parent && scope == p_other.scope; }
+};
+static thread_local const Dom *g_pass_dom = nullptr;
+static thread_local uint32_t g_pass_depth = 0;
+static thread_local uint64_t g_pass_version = 0;
+static thread_local HashMap<HasSiblingKey, NodeId> g_pass_last_match;
+static bool g_pass_enabled = true;
+
+// The end of an outermost match: when it ran out of steps its answer is not known, so it is not a match, and neither is the negation
+// of what could not be settled (`:not(:has(.x))` was true for an anchor whose :has() was cut short). Said once in the console.
+static bool _finish_match(bool p_result) {
+	if (!g_budget_exhausted) {
+		return p_result;
+	}
+	g_budget_exhausted = false;
+	g_budget_exhaustions++;
+	WARN_PRINT_ONCE(vformat("HtmlView: a selector took more than %d steps to match (a :has() over a very large subtree, or a long chain of descendant selectors) and is treated as not matching. Put a class on the elements where the data is known and select on that.", (int)MAX_MATCH_STEPS));
+	return false;
+}
+
 // Whether compound p_index of the relative selector matches below or beside p_base (through its combinator) and the rest of the
 // selector matches from there on (:has() looks forward from the anchor, the reverse of every other selector).
 static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_base, NodeId p_scope) {
 	if (++g_match_steps > MAX_MATCH_STEPS) {
+		g_budget_exhausted = true;
 		return false;
 	}
 	const CompoundSelector &compound = p_selector.compounds[p_index];
 	const bool last = p_index == p_selector.compounds.size() - 1;
 	auto candidate = [&](NodeId p_node) {
 		if (++g_match_steps > MAX_MATCH_STEPS) {
+			g_budget_exhausted = true;
 			return false; // a walk below an anchor with thousands of descendants
 		}
 		return _match_compound(compound, p_dom, p_node, p_scope) && (last || _has_match_from(p_selector, p_index + 1, p_dom, p_node, p_scope));
@@ -1487,14 +1521,55 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 			const NodeId next = _next_element(p_dom, p_base);
 			return next != INVALID_NODE && candidate(next);
 		}
-		case COMBINATOR_SUBSEQUENT_SIBLING:
+		case COMBINATOR_SUBSEQUENT_SIBLING: {
 			g_sibling_combinator_steps++;
+			const NodeId parent = p_dom.get(p_base).parent;
+			if (g_pass_enabled && g_pass_dom == &p_dom && parent != INVALID_NODE && !p_dom.get(p_base).internal) {
+				if (g_pass_version != p_dom.get_version()) {
+					g_pass_version = p_dom.get_version(); // the document changed during the pass: what was kept is not to be trusted
+					g_pass_last_match.clear();
+				}
+				HasSiblingKey key;
+				key.compound = &compound;
+				key.parent = parent;
+				key.scope = p_scope;
+				NodeId found = INVALID_NODE;
+				HashMap<HasSiblingKey, NodeId>::Iterator it = g_pass_last_match.find(key);
+				if (it) {
+					found = it->value;
+				} else {
+					// From the end of the list: the first one that is the compound (and has the rest after it) is the last of them.
+					for (NodeId s = p_dom.get(parent).last_child; s != INVALID_NODE; s = p_dom.get(s).prev_sibling) {
+						const Node &sn = p_dom.get(s);
+						if (sn.type != NODE_ELEMENT || sn.internal) {
+							continue;
+						}
+						p_dom.note_sibling_scan(1);
+						if (candidate(s)) {
+							found = s;
+							break;
+						}
+					}
+					if (!g_budget_exhausted) {
+						g_pass_last_match.insert(key, found); // (not when the walk was cut short: that answer is not known)
+					}
+				}
+				if (found == INVALID_NODE) {
+					return false;
+				}
+				int32_t base_start = 0, base_end = 0, last_start = 0, last_end = 0;
+				p_dom.get_element_sibling_position(p_base, base_start, base_end);
+				p_dom.get_element_sibling_position(found, last_start, last_end);
+				return last_start > base_start;
+			}
 			for (NodeId s = _next_element(p_dom, p_base); s != INVALID_NODE; s = _next_element(p_dom, s)) {
+				p_dom.note_sibling_scan(1);
 				if (candidate(s)) {
 					return true;
 				}
 			}
 			return false;
+		}
 		default:
 			for (NodeId n = p_dom.next_in_tree_order(p_base, p_base); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_base)) {
 				if (p_dom.get(n).type == NODE_ELEMENT && candidate(n)) {
@@ -1537,8 +1612,14 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_ONLY_OF_TYPE: {
 			const bool before = p_simple.pseudo != PSEUDO_LAST_OF_TYPE;
 			const bool after = p_simple.pseudo != PSEUDO_FIRST_OF_TYPE;
+			// The place among the siblings of the type, from the cache the Dom keeps for the pass (a walk per element is quadratic on a long list).
+			int32_t type_start = 0, type_end = 0;
+			if (p_dom.get_element_type_position(p_element, type_start, type_end)) {
+				return (!before || type_start == 1) && (!after || type_end == 1);
+			}
 			if (before) {
 				for (NodeId n = _prev_element(p_dom, p_element); n != INVALID_NODE; n = _prev_element(p_dom, n)) {
+					p_dom.note_sibling_scan(1);
 					if (p_dom.get(n).tag == node.tag) {
 						return false;
 					}
@@ -1546,6 +1627,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			}
 			if (after) {
 				for (NodeId n = _next_element(p_dom, p_element); n != INVALID_NODE; n = _next_element(p_dom, n)) {
+					p_dom.note_sibling_scan(1);
 					if (p_dom.get(n).tag == node.tag) {
 						return false;
 					}
@@ -1565,11 +1647,18 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			}
 			const bool from_end = p_simple.pseudo == PSEUDO_NTH_LAST_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
 			const bool of_type = p_simple.pseudo == PSEUDO_NTH_OF_TYPE || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
+			if (of_type && !p_simple.argument) {
+				int32_t type_start = 0, type_end = 0;
+				if (p_dom.get_element_type_position(p_element, type_start, type_end)) {
+					return _anb_matches(p_simple.nth_a, p_simple.nth_b, from_end ? type_end : type_start);
+				}
+			}
 			if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope)) {
 				return false;
 			}
 			int32_t position = 1;
 			for (NodeId n = from_end ? _next_element(p_dom, p_element) : _prev_element(p_dom, p_element); n != INVALID_NODE; n = from_end ? _next_element(p_dom, n) : _prev_element(p_dom, n)) {
+				p_dom.note_sibling_scan(1);
 				if (of_type && p_dom.get(n).tag != node.tag) {
 					continue;
 				}
@@ -1948,6 +2037,7 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 
 static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	if (++g_match_steps > MAX_MATCH_STEPS) {
+		g_budget_exhausted = true;
 		return false;
 	}
 	const CompoundSelector &compound = p_selector.compounds[p_index];
@@ -2125,11 +2215,16 @@ bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p
 			return false;
 		}
 	}
-	if (g_match_depth++ == 0) {
+	const bool outermost = g_match_depth++ == 0;
+	if (outermost) {
 		g_match_steps = 0;
+		g_budget_exhausted = false;
 	}
-	const bool result = _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+	bool result = _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
 	g_match_depth--;
+	if (outermost) {
+		result = _finish_match(result);
+	}
 	return result;
 }
 
@@ -2141,11 +2236,16 @@ bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_do
 		case SEL_ATTRIBUTE:
 			return _match_attribute(p_simple, p_dom, p_element);
 		case SEL_PSEUDO_CLASS: {
-			if (g_match_depth++ == 0) {
+			const bool outermost = g_match_depth++ == 0;
+			if (outermost) {
 				g_match_steps = 0;
+				g_budget_exhausted = false;
 			}
-			const bool result = _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+			bool result = _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
 			g_match_depth--;
+			if (outermost) {
+				result = _finish_match(result);
+			}
 			return result;
 		}
 		default:
@@ -2161,12 +2261,37 @@ uint32_t css_selector_has_evaluations() {
 	return g_has_evaluations;
 }
 
+CssSelectorPass::CssSelectorPass(const Dom &p_dom) {
+	if (g_pass_depth++ == 0) {
+		g_pass_dom = &p_dom;
+		g_pass_version = p_dom.get_version();
+		g_pass_last_match.clear();
+	}
+}
+
+CssSelectorPass::~CssSelectorPass() {
+	if (--g_pass_depth == 0) {
+		g_pass_dom = nullptr;
+		g_pass_last_match.clear();
+	}
+}
+
+void css_selector_pass_set_enabled(bool p_enabled) {
+	g_pass_enabled = p_enabled;
+}
+
+uint32_t css_selector_budget_exhaustions() {
+	return g_budget_exhaustions;
+}
+
 bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope) {
 	if (!p_dom.is_alive(p_anchor) || p_dom.get(p_anchor).type != NODE_ELEMENT) {
 		return false;
 	}
-	if (g_match_depth++ == 0) {
+	const bool outermost = g_match_depth++ == 0;
+	if (outermost) {
 		g_match_steps = 0;
+		g_budget_exhausted = false;
 	}
 	bool found = false;
 	g_has_depth++;
@@ -2178,7 +2303,7 @@ bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, Node
 	}
 	g_has_depth--;
 	g_match_depth--;
-	return found;
+	return outermost ? _finish_match(found) : found;
 }
 
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {

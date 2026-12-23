@@ -113,6 +113,8 @@ void Dom::clear() {
 	_set_dirty(0, DIRTY_ALL_OWN, true);
 	id_index.clear();
 	id_index_dirty = true;
+	registry_dirty[0] = registry_dirty[1] = true;
+	video_nodes.clear();
 	if (!top_layer.is_empty()) {
 		top_layer.clear();
 		top_layer_version++;
@@ -457,10 +459,16 @@ NodeId Dom::create_element(const StringName &p_tag) {
 		const StringName &tag = nodes[id].tag;
 		text_control_seen = tag == input_tag || tag == textarea_tag || tag == select_tag;
 	}
-	if (!media_slot_seen) {
+	{
 		static const StringName slot_tag("godot-slot"), video_tag("video"), iframe_tag("iframe"), lottie_tag("lottie");
 		const StringName &tag = nodes[id].tag;
-		media_slot_seen = tag == slot_tag || tag == video_tag || tag == iframe_tag || tag == lottie_tag;
+		if (tag == slot_tag || tag == video_tag || tag == iframe_tag || tag == lottie_tag) {
+			media_slot_seen = true;
+			nodes[id].media_candidate = true;
+		}
+		if (tag == video_tag) {
+			video_nodes.insert(id);
+		}
 	}
 	return id;
 }
@@ -601,7 +609,10 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 		_log_invalidation(p_parent, INVALIDATE_TREE, StringName());
 	}
 	_invalidate_dir_auto_from(p_parent);
-	id_index_dirty = true;
+	if (!id_index_dirty && is_inclusive_ancestor(0, p_parent)) {
+		_id_index_add_subtree(p_child);
+	}
+	_registry_subtree_changed(p_child, p_parent);
 	_bump_unlogged();
 }
 
@@ -613,6 +624,10 @@ void Dom::remove_child(NodeId p_child) {
 	}
 	const bool was_last = nodes[p_child].next_sibling == INVALID_NODE;
 	const NodeId prev = nodes[p_child].prev_sibling;
+	if (!id_index_dirty && is_inclusive_ancestor(0, parent)) {
+		_id_index_remove_subtree(p_child);
+	}
+	_registry_subtree_changed(p_child, parent);
 	_unlink(p_child);
 
 	if (was_last) {
@@ -627,7 +642,6 @@ void Dom::remove_child(NodeId p_child) {
 		_log_invalidation(parent, INVALIDATE_TREE, StringName());
 	}
 	_invalidate_dir_auto_from(parent);
-	id_index_dirty = true;
 	_bump_unlogged();
 }
 
@@ -649,6 +663,9 @@ void Dom::destroy_subtree(NodeId p_node) {
 		}
 		if (nodes[n].type == NODE_ELEMENT) {
 			destroyed_elements.push_back(n);
+			if (nodes[n].media_candidate) {
+				video_nodes.erase(n);
+			}
 		}
 		const uint32_t generation = nodes[n].generation + 1;
 		const bool listed = nodes[n].in_dirty_list;
@@ -657,8 +674,7 @@ void Dom::destroy_subtree(NodeId p_node) {
 		nodes[n].in_dirty_list = listed;
 		free_list.push_back(n);
 	}
-	id_index_dirty = true;
-	_bump_unlogged();
+	_bump_unlogged(); // (remove_child() took the subtree's ids out of the index)
 }
 
 // ---- Attributes ----
@@ -688,9 +704,17 @@ void Dom::_note_attribute_name(const StringName &p_name) {
 	}
 }
 
-void Dom::_note_src(const String &p_value) {
-	if (!media_slot_seen && (p_value.containsn(".json") || p_value.containsn(".lottie"))) {
+void Dom::_note_src(NodeId p_node, const String &p_value) {
+	if (p_value.containsn(".json") || p_value.containsn(".lottie")) {
 		media_slot_seen = true; // an <img> that names an animation is played (MediaHost::wants_sync)
+		static const StringName img_tag("img");
+		Node &node = nodes[p_node];
+		if (!node.media_candidate && node.tag == img_tag) {
+			node.media_candidate = true;
+			if (is_inclusive_ancestor(0, p_node)) {
+				registry_dirty[REGISTRY_MEDIA_SLOT] = true;
+			}
+		}
 	}
 }
 
@@ -701,6 +725,7 @@ void Dom::refresh_attribute_caches(NodeId p_node) {
 	static const StringName class_name("class");
 	static const StringName dir_name("dir");
 	static const StringName src_name("src");
+	const StringName old_id = n.id;
 	n.id = StringName();
 	n.classes.clear();
 	for (const Attribute &a : n.attributes) {
@@ -711,12 +736,17 @@ void Dom::refresh_attribute_caches(NodeId p_node) {
 		} else if (a.name == dir_name && a.value.strip_edges().to_lower() == "auto") {
 			dir_auto_possible = true;
 		} else if (a.name == src_name) {
-			_note_src(a.value);
+			_note_src(p_node, a.value);
 		} else {
 			_note_attribute_name(a.name);
 		}
 	}
-	id_index_dirty = true;
+	if (!id_index_dirty && old_id != n.id && is_inclusive_ancestor(0, p_node)) {
+		if (!old_id.is_empty()) {
+			_id_index_remove(p_node, old_id);
+		}
+		_id_index_add(p_node);
+	}
 }
 
 const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const {
@@ -779,7 +809,12 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 	}
 	if (name == id_name) {
 		n.id = p_value.is_empty() ? StringName() : StringName(p_value);
-		id_index_dirty = true;
+		if (!id_index_dirty && old_id != n.id && is_inclusive_ancestor(0, p_node)) {
+			if (!old_id.is_empty()) {
+				_id_index_remove(p_node, old_id);
+			}
+			_id_index_add(p_node);
+		}
 		_log_invalidation(p_node, INVALIDATE_ID, old_id);
 		_log_invalidation(p_node, INVALIDATE_ID, n.id);
 	} else if (name == class_name) {
@@ -790,7 +825,7 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		if (name == SNAME("dir") && p_value.strip_edges().to_lower() == "auto") {
 			dir_auto_possible = true;
 		} else if (name == SNAME("src")) {
-			_note_src(p_value);
+			_note_src(p_node, p_value);
 		} else {
 			_note_attribute_name(name);
 		}
@@ -815,8 +850,10 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 			n.attributes.remove_at(i);
 			if (name == id_name) {
 				_log_invalidation(p_node, INVALIDATE_ID, n.id);
+				if (!id_index_dirty && !n.id.is_empty() && is_inclusive_ancestor(0, p_node)) {
+					_id_index_remove(p_node, n.id);
+				}
 				n.id = StringName();
-				id_index_dirty = true;
 			} else if (name == class_name) {
 				LocalVector<StringName> none;
 				_log_class_difference(p_node, n.classes, none);
@@ -951,24 +988,34 @@ void Dom::set_text_content(NodeId p_node, const String &p_text) {
 	}
 }
 
+void Dom::_sibling_cache_validate() const {
+	// Positions read the structure and the tags only, so a change of state (:hover and the like) leaves them alone.
+	if (sibling_cache_version != content_version || sibling_cache_position.size() != nodes.size()) {
+		sibling_cache_version = content_version;
+		sibling_cache_position.resize(nodes.size());
+		sibling_cache_total.resize(nodes.size());
+		type_cache_position.resize(nodes.size());
+		type_cache_total.resize(nodes.size());
+		for (uint32_t i = 0; i < nodes.size(); i++) {
+			sibling_cache_position[i] = 0;
+			sibling_cache_total[i] = 0;
+			type_cache_position[i] = 0;
+			type_cache_total[i] = 0;
+		}
+	}
+}
+
 void Dom::get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const {
 	const NodeId parent = nodes[p_node].parent;
 	if (parent == INVALID_NODE) {
 		r_from_start = r_from_end = 1;
 		return;
 	}
-	if (sibling_cache_version != version || sibling_cache_position.size() != nodes.size()) {
-		sibling_cache_version = version;
-		sibling_cache_position.resize(nodes.size());
-		sibling_cache_total.resize(nodes.size());
-		for (uint32_t i = 0; i < nodes.size(); i++) {
-			sibling_cache_position[i] = 0;
-			sibling_cache_total[i] = 0;
-		}
-	}
+	_sibling_cache_validate();
 	if (sibling_cache_position[p_node] == 0) {
 		int32_t count = 0;
 		for (NodeId c = nodes[parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+			sibling_scan_steps++;
 			if (nodes[c].type == NODE_ELEMENT) {
 				sibling_cache_position[c] = ++count;
 			}
@@ -981,6 +1028,37 @@ void Dom::get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int
 	}
 	r_from_start = sibling_cache_position[p_node];
 	r_from_end = sibling_cache_total[p_node] - r_from_start + 1;
+}
+
+bool Dom::get_element_type_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const {
+	const Node &node = nodes[p_node];
+	if (node.type != NODE_ELEMENT || node.internal) {
+		return false;
+	}
+	const NodeId parent = node.parent;
+	if (parent == INVALID_NODE) {
+		r_from_start = r_from_end = 1;
+		return true;
+	}
+	_sibling_cache_validate();
+	if (type_cache_position[p_node] == 0) {
+		// One walk of the parent's children gives every one of them its place among those of its tag.
+		HashMap<StringName, int32_t> counts;
+		for (NodeId c = nodes[parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+			sibling_scan_steps++;
+			if (nodes[c].type == NODE_ELEMENT && !nodes[c].internal) {
+				type_cache_position[c] = ++counts[nodes[c].tag];
+			}
+		}
+		for (NodeId c = nodes[parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+			if (nodes[c].type == NODE_ELEMENT && !nodes[c].internal) {
+				type_cache_total[c] = counts[nodes[c].tag];
+			}
+		}
+	}
+	r_from_start = type_cache_position[p_node];
+	r_from_end = type_cache_total[p_node] - r_from_start + 1;
+	return true;
 }
 
 void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
@@ -1016,6 +1094,117 @@ void Dom::set_view_transition(bool p_active, const Vector<String> &p_types) {
 
 // ---- Queries and traversal ----
 
+uint8_t Dom::_registry_bits(NodeId p_node) const {
+	static const StringName prompt_tag("godot-input");
+	const Node &node = nodes[p_node];
+	if (node.type != NODE_ELEMENT) {
+		return 0;
+	}
+	return (node.media_candidate ? 1 << REGISTRY_MEDIA_SLOT : 0) | (node.tag == prompt_tag ? 1 << REGISTRY_PROMPT : 0);
+}
+
+// A subtree is about to come into the document or go out of it (or has just come in): when an element of a kind the registries hold is
+// in it, the registry of the kind is rebuilt by the next question.
+void Dom::_registry_subtree_changed(NodeId p_root, NodeId p_parent) {
+	if (!media_slot_seen && !input_prompt_seen) {
+		return; // most pages: nothing to find
+	}
+	if (registry_dirty[0] && registry_dirty[1]) {
+		return;
+	}
+	if (!is_inclusive_ancestor(0, p_parent)) {
+		return; // a subtree that is not in the document is not in the registries
+	}
+	uint8_t bits = 0;
+	for (NodeId n = p_root; n != INVALID_NODE && bits != 3; n = next_in_tree_order(n, p_root)) {
+		page_walk_steps++;
+		bits |= _registry_bits(n);
+	}
+	for (int k = 0; k < 2; k++) {
+		if (bits & (1 << k)) {
+			registry_dirty[k] = true;
+		}
+	}
+}
+
+const LocalVector<NodeId> &Dom::get_registry(RegistryKind p_kind) const {
+	if (registry_dirty[p_kind]) {
+		registries[0].clear();
+		registries[1].clear();
+		for (NodeId n = next_in_tree_order(0, 0); n != INVALID_NODE; n = next_in_tree_order(n, 0)) {
+			page_walk_steps++;
+			const uint8_t bits = _registry_bits(n);
+			if (bits & (1 << REGISTRY_MEDIA_SLOT)) {
+				registries[REGISTRY_MEDIA_SLOT].push_back(n);
+			}
+			if (bits & (1 << REGISTRY_PROMPT)) {
+				registries[REGISTRY_PROMPT].push_back(n);
+			}
+		}
+		registry_dirty[0] = registry_dirty[1] = false;
+	}
+	return registries[p_kind];
+}
+
+void Dom::get_video_nodes(LocalVector<NodeId> &r_nodes) const {
+	r_nodes.clear();
+	for (const NodeId &n : video_nodes) {
+		r_nodes.push_back(n);
+	}
+	r_nodes.sort();
+}
+
+void Dom::_id_index_add(NodeId p_node, bool p_in_tree_order) const {
+	const Node &node = nodes[p_node];
+	if (node.type != NODE_ELEMENT || node.id.is_empty()) {
+		return;
+	}
+	IdEntry &entry = id_index[node.id];
+	entry.nodes.push_back(p_node);
+	if (entry.nodes.size() == 1) {
+		entry.first = p_node;
+	} else if (!p_in_tree_order) {
+		entry.first = INVALID_NODE; // it may come before the one that was first: the next question finds out
+	}
+}
+
+void Dom::_id_index_remove(NodeId p_node, const StringName &p_id) const {
+	HashMap<StringName, IdEntry>::Iterator it = id_index.find(p_id);
+	if (!it) {
+		return;
+	}
+	LocalVector<NodeId> &list = it->value.nodes;
+	for (uint32_t i = 0; i < list.size(); i++) {
+		if (list[i] == p_node) {
+			list.remove_at_unordered(i);
+			break;
+		}
+	}
+	if (list.is_empty()) {
+		id_index.remove(it);
+	} else if (list.size() == 1) {
+		it->value.first = list[0];
+	} else if (it->value.first == p_node) {
+		it->value.first = INVALID_NODE;
+	}
+}
+
+void Dom::_id_index_add_subtree(NodeId p_root) const {
+	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
+		id_index_walk_steps++;
+		_id_index_add(n);
+	}
+}
+
+void Dom::_id_index_remove_subtree(NodeId p_root) const {
+	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
+		id_index_walk_steps++;
+		if (nodes[n].type == NODE_ELEMENT && !nodes[n].id.is_empty()) {
+			_id_index_remove(n, nodes[n].id);
+		}
+	}
+}
+
 NodeId Dom::get_element_by_id(const StringName &p_id) const {
 	if (p_id.is_empty()) {
 		return INVALID_NODE;
@@ -1023,15 +1212,26 @@ NodeId Dom::get_element_by_id(const StringName &p_id) const {
 	if (id_index_dirty) {
 		id_index.clear();
 		for (NodeId n = 0; n != INVALID_NODE; n = next_in_tree_order(n, 0)) {
-			const Node &node = nodes[n];
-			if (node.type == NODE_ELEMENT && !node.id.is_empty() && !id_index.has(node.id)) {
-				id_index.insert(node.id, n);
-			}
+			id_index_walk_steps++;
+			_id_index_add(n, true);
 		}
 		id_index_dirty = false;
 	}
-	const HashMap<StringName, NodeId>::ConstIterator it = id_index.find(p_id);
-	return it ? it->value : INVALID_NODE;
+	HashMap<StringName, IdEntry>::Iterator it = id_index.find(p_id);
+	if (!it) {
+		return INVALID_NODE;
+	}
+	if (it->value.first == INVALID_NODE) {
+		// Several elements have the id, and the set changed since the last question: the first in tree order, by one walk.
+		for (NodeId n = 0; n != INVALID_NODE; n = next_in_tree_order(n, 0)) {
+			id_index_walk_steps++;
+			if (nodes[n].type == NODE_ELEMENT && nodes[n].id == p_id) {
+				it->value.first = n;
+				break;
+			}
+		}
+	}
+	return it->value.first;
 }
 
 NodeId Dom::next_in_tree_order(NodeId p_node, NodeId p_root) const {

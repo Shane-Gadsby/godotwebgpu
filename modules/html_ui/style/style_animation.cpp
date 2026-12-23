@@ -1037,7 +1037,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 					ea.custom_values[rt.custom] = rt.custom_from;
 				}
 			} else {
-				css_copy_property(rt.prop, rt.from, out);
+				css_copy_property(rt.prop, *rt.from, out);
 			}
 			continue;
 		}
@@ -1045,7 +1045,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 		if (rt.duration <= 0.0f || active >= rt.duration) {
 			rt.finished = true;
 			if (!custom) {
-				css_copy_property(rt.prop, rt.to, out);
+				css_copy_property(rt.prop, *rt.to, out);
 			}
 			{
 				StyleEvent fe;
@@ -1070,7 +1070,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 				ea.custom_values[rt.custom] = value;
 			}
 		} else {
-			css_interpolate_property(rt.prop, rt.from, rt.to, eased, out);
+			css_interpolate_property(rt.prop, *rt.from, *rt.to, eased, out);
 		}
 	}
 	for (int i = ea.transitions.size() - 1; i >= 0; i--) {
@@ -1261,6 +1261,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				defs[dp] = &d;
 			}
 		}
+		TransitionStyle shared_from, shared_to; // made for the first transition this change starts, held by all of them
 		for (int pi = 0; pi < CSS_PROP_LONGHAND_COUNT; pi++) {
 			CssProp p = (CssProp)pi;
 			int running = -1;
@@ -1283,7 +1284,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				continue;
 			}
 			if (running >= 0) {
-				if (property_values_equal(p, ea->transitions[running].to, ns)) {
+				if (property_values_equal(p, *ea->transitions[running].to, ns)) {
 					continue; // Still heading for the same value.
 				}
 			} else if (property_values_equal(p, old_base, ns)) {
@@ -1298,8 +1299,12 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			}
 			RunningTransition nt;
 			nt.prop = p;
-			nt.from = p_old_displayed ? *p_old_displayed : old_base;
-			nt.to = ns;
+			if (!shared_to.is_valid()) {
+				shared_from = TransitionStyle(p_old_displayed ? *p_old_displayed : old_base);
+				shared_to = TransitionStyle(ns);
+			}
+			nt.from = shared_from;
+			nt.to = shared_to;
 			nt.clock.anchor = now;
 			nt.uid = next_uid++;
 			nt.duration = MAX(def->duration, 0.0f);
@@ -1307,7 +1312,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			nt.easing = def->easing;
 			if (running >= 0) {
 				const RunningTransition &rt = ea->transitions[running];
-				if (property_values_equal(p, rt.from, ns) && rt.duration > 0.0f) {
+				if (property_values_equal(p, *rt.from, ns) && rt.duration > 0.0f) {
 					// Reversing: shorten by how far the old transition got (CSS Transitions 1 section 3).
 					double active = MAX(0.0, rt.clock.elapsed(now) - rt.delay);
 					double progress = CLAMP(active / rt.duration, 0.0, 1.0);
@@ -1334,7 +1339,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 	if (skip_hidden_subtrees && ns.display == DISPLAY_NONE) {
 		bool display_staying_visible = false;
 		for (const RunningTransition &rt : ea->transitions) {
-			if (!rt.finished && rt.prop == CSS_PROP_DISPLAY && rt.from.display != DISPLAY_NONE) {
+			if (!rt.finished && rt.prop == CSS_PROP_DISPLAY && rt.from->display != DISPLAY_NONE) {
 				display_staying_visible = true;
 				break;
 			}
@@ -1711,6 +1716,21 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	running = running || script_running(ea);
 	anim_settle_moved(p_dom, p_node, ea, running);
 	return running;
+}
+
+uint32_t StyleEngine::get_transition_style_copies() const {
+	HashSet<const void *> held;
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		for (const RunningTransition &rt : kv.value.transitions) {
+			if (rt.from.is_valid()) {
+				held.insert(rt.from.identity());
+			}
+			if (rt.to.is_valid()) {
+				held.insert(rt.to.identity());
+			}
+		}
+	}
+	return held.size();
 }
 
 void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {

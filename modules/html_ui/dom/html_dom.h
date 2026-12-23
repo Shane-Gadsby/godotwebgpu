@@ -162,6 +162,10 @@ struct Node {
 	// selectors all skip it. Its tag is the reserved name of the part (`-godot-pe-slider-thumb`), which is what the
 	// pseudo-element selectors (`input::-webkit-slider-thumb`) match.
 	bool internal = false;
+	// An element the view places or syncs with a whole-page scan of its own (Dom::get_registry()): a <godot-slot>, <video>, <iframe> or
+	// <lottie>, and an <img> that has named an animation as its src (sticky: the view still has to let go of the animation when the src
+	// changes to something else).
+	bool media_candidate = false;
 	// A text node a component's template made: markup the author wrote, so a `{{ }}` in it is an interpolation (binding scans text
 	// nodes that were parsed, which have a source span, or came from a row or a template).
 	bool from_template = false;
@@ -244,8 +248,19 @@ private:
 	LocalVector<NodeId> free_list;
 	LocalVector<NodeId> destroyed_elements; // for the style engine to forget, because their slots are given to new nodes at once (take_destroyed_elements())
 	LocalVector<int32_t> released_styles; // the style slots of destroyed nodes, for the style engine to let go of (take_released_styles())
-	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
-	mutable bool id_index_dirty = true;
+	// Every element of the document that has an id, by id. Built by the first get_element_by_id() and kept up to date by an insert, a
+	// removal and a change of id after that, so the next question does not walk the page again. `first` is the one in tree order (known
+	// at once when the id is on one element, worked out by one walk when several have it and the set changed, INVALID_NODE until then).
+	struct IdEntry {
+		LocalVector<NodeId> nodes;
+		NodeId first = INVALID_NODE;
+	};
+	mutable HashMap<StringName, IdEntry> id_index;
+	mutable bool id_index_dirty = true; // not built (or thrown away): the next question builds it
+	void _id_index_add(NodeId p_node, bool p_in_tree_order = false) const;
+	void _id_index_remove(NodeId p_node, const StringName &p_id) const;
+	void _id_index_add_subtree(NodeId p_root) const;
+	void _id_index_remove_subtree(NodeId p_root) const;
 	uint64_t version = 0; // Bumped by every mutation.
 	uint64_t content_version = 0; // Bumped by every mutation except a change of element state bits (:hover, :active, :focus ...).
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
@@ -259,7 +274,16 @@ private:
 	uint64_t top_layer_version = 0;
 	HashMap<NodeId, NodeId> implicit_anchors; // popover -> the element that invoked it (position-anchor: auto)
 	void _top_layer_prune(NodeId p_removed_root);
-	void _note_src(const String &p_value);
+
+	// The elements the view's whole-page scans look for, in tree order, so a change to the page does not walk it to find them again
+	// (task 624): rebuilt by one walk of the document the first time they are asked for after an element of the kind came into the
+	// document or went out of it, and left alone by every other change.
+	mutable LocalVector<NodeId> registries[2];
+	mutable bool registry_dirty[2] = { true, true };
+	HashSet<NodeId> video_nodes; // every <video> that is alive, attached or not (video controls are made for those too)
+	uint8_t _registry_bits(NodeId p_node) const;
+	void _registry_subtree_changed(NodeId p_root, NodeId p_parent);
+	void _note_src(NodeId p_node, const String &p_value);
 	void _note_attribute_name(const StringName &p_name);
 	int32_t max_nodes = INT32_MAX; // Limits (dom/html_limits.h); the parser and script-made nodes stop here.
 	int32_t max_depth = INT32_MAX;
@@ -287,6 +311,15 @@ private:
 	mutable uint64_t sibling_cache_version = UINT64_MAX;
 	mutable LocalVector<int32_t> sibling_cache_position;
 	mutable LocalVector<int32_t> sibling_cache_total;
+	// The same among the siblings of one tag, for :nth-of-type() and :first-of-type (the parts of a control are left out, as the
+	// selectors leave them out), filled a parent at a time like the two above and thrown away with them.
+	mutable LocalVector<int32_t> type_cache_position;
+	mutable LocalVector<int32_t> type_cache_total;
+	void _sibling_cache_validate() const;
+	// Work counters for the tests that hold a cost flat as a page grows (nodes and siblings visited, not time).
+	mutable uint64_t sibling_scan_steps = 0;
+	mutable uint64_t id_index_walk_steps = 0;
+	mutable uint64_t page_walk_steps = 0;
 
 	// The nodes that have a dirty byte: every write of one goes through _set_dirty(), which lists the node the first time its byte is not
 	// zero, so the stages that read dirty bits look at this list and not at the whole document (the cost of a frame follows what changed,
@@ -458,6 +491,24 @@ public:
 	NodeId get_element_by_id(const StringName &p_id) const;
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.
 	void get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
+	// The same among the element siblings that have the node's tag and are not parts of a control. For an element that is not itself a
+	// part of a control (a part has no cached position: false is returned and the caller counts by hand).
+	bool get_element_type_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
+	enum RegistryKind {
+		REGISTRY_MEDIA_SLOT, // what HtmlView::_position_slots() places or syncs: slots, <video>, <iframe>, <lottie>, an <img> of an animation
+		REGISTRY_PROMPT, // <godot-input>
+	};
+	// The elements of the document of that kind, in tree order (rebuilt by one walk when the set changed).
+	const LocalVector<NodeId> &get_registry(RegistryKind p_kind) const;
+	// Every <video> element that is alive, in the order they were made (node index), in the document or not.
+	void get_video_nodes(LocalVector<NodeId> &r_nodes) const;
+	// Cost counters, for the tests: siblings walked to find a position (:nth-child(), :nth-of-type(), :first-of-type ...), nodes walked to
+	// build the id index, and nodes walked by the whole-page scans of the view (slots and media, prompts, video controls).
+	uint64_t get_sibling_scan_steps() const { return sibling_scan_steps; }
+	uint64_t get_id_index_walk_steps() const { return id_index_walk_steps; }
+	uint64_t get_page_walk_steps() const { return page_walk_steps; }
+	void note_page_walk(uint64_t p_nodes) const { page_walk_steps += p_nodes; }
+	void note_sibling_scan(uint64_t p_steps) const { sibling_scan_steps += p_steps; }
 
 	// Tree-order traversal helpers. p_root bounds the walk; INVALID_NODE when done.
 	NodeId next_in_tree_order(NodeId p_node, NodeId p_root) const;

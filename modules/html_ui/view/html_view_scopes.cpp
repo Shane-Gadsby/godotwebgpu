@@ -1128,9 +1128,9 @@ void HtmlView::_sync_prompts() {
 	Ref<HtmlInputGlyphs> glyphs = HtmlInputGlyphs::get_active();
 	const String device = HtmlInputDevice::device_name(HtmlInputDevice::get_device());
 	const String family = HtmlInputDevice::family_name(HtmlInputDevice::get_family());
-	LocalVector<NodeId> prompts;
-	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == sn().godot_input) {
+	LocalVector<NodeId> prompts; // from the registry, not a walk of the page (the loop below changes it: a copy)
+	for (NodeId n : dom.get_registry(Dom::REGISTRY_PROMPT)) {
+		if (dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == sn().godot_input) {
 			prompts.push_back(n);
 		}
 	}

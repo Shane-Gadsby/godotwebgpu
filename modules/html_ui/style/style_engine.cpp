@@ -1591,8 +1591,12 @@ void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_
 	}
 }
 
+// Work done by the :has() invalidation (anchors looked at, marked, compared), for the tests that hold it linear in the siblings.
+static uint64_t g_has_invalidation_steps = 0;
+
 // Marks what a changed :has() result of p_anchor restyles: the anchor, and what the enclosing selector reads from it.
 void StyleEngine::Impl::mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry) {
+	g_has_invalidation_steps++;
 	const Node &an = p_dom.get(p_anchor);
 	if (an.type != NODE_ELEMENT || !state_set_key_matches(an, p_entry.key_type, p_entry.key_name, quirks_mode)) {
 		return;
@@ -1629,30 +1633,36 @@ static bool has_compound_reads(const StyleEngine::Impl::HasCompound &p_compound,
 	return false;
 }
 
-static void has_add_unique(LocalVector<NodeId> &r_set, NodeId p_node) {
-	for (NodeId n : r_set) {
-		if (n == p_node) {
-			return;
-		}
+// One stage of a relative selector's walk back from a change to the anchors that could see it: p_stage names the stage, p_produced holds
+// what it has reached in this pass. A node reached before has been carried through the rest of the walk already, and (every walk of a stage
+// going the same way: all the earlier siblings, all the ancestors) so has everything beyond it: the walk stops there.
+static _FORCE_INLINE_ bool has_produce(HashSet<StyleEngine::Impl::HasKey> &r_produced, uint64_t p_stage, NodeId p_node, LocalVector<NodeId> &r_out) {
+	g_has_invalidation_steps++;
+	StyleEngine::Impl::HasKey key;
+	key.stage = p_stage;
+	key.node = p_node;
+	if (r_produced.has(key)) {
+		return false;
 	}
-	r_set.push_back(p_node);
+	r_produced.insert(key);
+	r_out.push_back(p_node);
+	return true;
 }
 
 // The elements one combinator reaches backwards from p_from: what could be the element before it in the relative selector.
-static void has_step_back(const Dom &p_dom, NodeId p_from, uint8_t p_combinator, LocalVector<NodeId> &r_out) {
+static void has_step_back(const Dom &p_dom, NodeId p_from, uint8_t p_combinator, uint64_t p_stage, HashSet<StyleEngine::Impl::HasKey> &r_produced, LocalVector<NodeId> &r_out) {
 	switch (p_combinator) {
 		case COMBINATOR_CHILD: {
 			const NodeId parent = p_dom.get(p_from).parent;
 			if (parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT) {
-				has_add_unique(r_out, parent);
+				has_produce(r_produced, p_stage, parent, r_out);
 			}
 		} break;
 		case COMBINATOR_NEXT_SIBLING:
 		case COMBINATOR_SUBSEQUENT_SIBLING:
 			for (NodeId s = p_dom.get(p_from).prev_sibling; s != INVALID_NODE; s = p_dom.get(s).prev_sibling) {
 				if (p_dom.get(s).type == NODE_ELEMENT) {
-					has_add_unique(r_out, s);
-					if (p_combinator == COMBINATOR_NEXT_SIBLING) {
+					if (!has_produce(r_produced, p_stage, s, r_out) || p_combinator == COMBINATOR_NEXT_SIBLING) {
 						break;
 					}
 				}
@@ -1660,7 +1670,9 @@ static void has_step_back(const Dom &p_dom, NodeId p_from, uint8_t p_combinator,
 			break;
 		default: // Descendant.
 			for (NodeId a = p_dom.get(p_from).parent; a != INVALID_NODE && p_dom.get(a).type == NODE_ELEMENT; a = p_dom.get(a).parent) {
-				has_add_unique(r_out, a);
+				if (!has_produce(r_produced, p_stage, a, r_out)) {
+					break;
+				}
 			}
 			break;
 	}
@@ -1669,13 +1681,17 @@ static void has_step_back(const Dom &p_dom, NodeId p_from, uint8_t p_combinator,
 // A change at p_entry.node (or, for INVALIDATE_TREE, in its child list): the elements a :has() can see it from.
 void StyleEngine::Impl::apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry) {
 	const bool tree = p_entry.kind == INVALIDATE_TREE;
-	for (const HasEntry &h : tix().has_entries) {
-		for (const HasRelative &rel : h.relatives) {
+	for (uint32_t hi = 0; hi < tix().has_entries.size(); hi++) {
+		const HasEntry &h = tix().has_entries[hi];
+		for (uint32_t ri = 0; ri < h.relatives.size(); ri++) {
+			const HasRelative &rel = h.relatives[ri];
 			for (int k = 0; k < (int)rel.compounds.size(); k++) {
 				const HasCompound &hc = rel.compounds[k];
 				if (!has_compound_reads(hc, p_entry, quirks_mode)) {
 					continue;
 				}
+				// The stages of this chain: 0 is the walk back from the change, then one for each compound before the one that read it.
+				const uint64_t chain = ((uint64_t)hi << 24) | ((uint64_t)(ri & 255) << 16) | ((uint64_t)(k & 255) << 8);
 				LocalVector<NodeId> frontier;
 				if (tree) {
 					// An element came or went among the children of the node: it plays this compound, so the elements it could be
@@ -1683,29 +1699,39 @@ void StyleEngine::Impl::apply_has_invalidation(Dom &p_dom, const StyleInvalidati
 					const NodeId parent = p_entry.node;
 					switch (hc.combinator) {
 						case COMBINATOR_NEXT_SIBLING:
-						case COMBINATOR_SUBSEQUENT_SIBLING:
+						case COMBINATOR_SUBSEQUENT_SIBLING: {
+							// (Every change among the children of one parent takes the same children: once is enough.)
+							StyleEngine::Impl::HasKey done;
+							done.stage = chain;
+							done.node = parent;
+							if (has_tree_done.has(done)) {
+								continue;
+							}
+							has_tree_done.insert(done);
 							for (NodeId c = p_dom.get(parent).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
 								if (p_dom.get(c).type == NODE_ELEMENT) {
-									frontier.push_back(c);
+									has_produce(has_produced, chain, c, frontier);
 								}
 							}
-							break;
+						} break;
 						case COMBINATOR_CHILD:
-							frontier.push_back(parent);
+							has_produce(has_produced, chain, parent, frontier);
 							break;
 						default:
 							for (NodeId a = parent; a != INVALID_NODE && p_dom.get(a).type == NODE_ELEMENT; a = p_dom.get(a).parent) {
-								frontier.push_back(a);
+								if (!has_produce(has_produced, chain, a, frontier)) {
+									break;
+								}
 							}
 							break;
 					}
 				} else {
-					has_step_back(p_dom, p_entry.node, hc.combinator, frontier);
+					has_step_back(p_dom, p_entry.node, hc.combinator, chain, has_produced, frontier);
 				}
 				for (int i = k - 1; i >= 0; i--) {
 					LocalVector<NodeId> next;
 					for (NodeId x : frontier) {
-						has_step_back(p_dom, x, rel.compounds[i].combinator, next);
+						has_step_back(p_dom, x, rel.compounds[i].combinator, chain + (uint64_t)((k - i) & 255), has_produced, next);
 					}
 					frontier = next;
 				}
@@ -1793,6 +1819,10 @@ static void mark_keyed_descendants(Dom &p_dom, NodeId p_root, SimpleSelectorType
 // Turns the Dom's change log into dirty bits: the element itself is dirty already; this adds the descendants and the
 // following siblings that a selector can read the change from.
 void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
+	if (has_has_selectors) {
+		has_produced.clear();
+		has_tree_done.clear();
+	}
 	for (const StyleInvalidation &e : p_dom.get_style_invalidations()) {
 		if (!p_dom.is_alive(e.node)) {
 			continue;
@@ -3874,6 +3904,10 @@ Vector<NodeId> StyleEngine::get_query_containers() const {
 	return out;
 }
 
+uint64_t StyleEngine::get_has_invalidation_steps() const {
+	return g_has_invalidation_steps;
+}
+
 uint64_t StyleEngine::get_restyled_element_count() const {
 	return impl->restyled_elements;
 }
@@ -4112,6 +4146,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	I.forget_destroyed(p_dom);
 	ViewportReadWatch<Impl> viewport_watch(I);
 	I.ensure_index();
+	CssSelectorPass selector_pass(p_dom); // what a :has(~ .x) finds out about a row is kept for the rows after it
 	I.picker_parent_select = INVALID_NODE; // the picker style options inherit is made again each update
 	r_result.engine = this;
 	r_result.position_try_rules = &I.position_try;
