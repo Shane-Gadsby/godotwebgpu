@@ -597,6 +597,10 @@ public:
 	bool is_caret_blink_enabled() const { return caret_blink_enabled; }
 	// A key press on the focused element. True when it was consumed.
 	bool key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	// A D-pad or stick step (p_key: Key::UP, DOWN, LEFT or RIGHT) on the focused p_node. A range slider takes the directions along
+	// its track and a closed drop-down select takes left and right, as their keys do; everything else (and the other directions)
+	// is left to the focus, so a pad can always move on. True when it changed (or tried to change) the value.
+	bool pad_step(HtmlView &p_view, NodeId p_node, Key p_key);
 	// A left button press on p_node (after focus was handled). Returns true when it started an interaction.
 	bool mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);

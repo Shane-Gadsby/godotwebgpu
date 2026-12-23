@@ -174,6 +174,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/mouse_distance", PROPERTY_HINT_RANGE, "0,200,1,or_greater,suffix:px"), 12.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_engage", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_release", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
+	// A D-pad direction or a stick held over moves the focus (or changes a focused range) once, then repeats after the delay at the interval.
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/pad_repeat_delay", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.4f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/pad_repeat_interval", PROPERTY_HINT_RANGE, "0.02,1,0.01,suffix:s"), 0.14f);
 	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
 	// and the HtmlSoundTheme that names them.
 	GLOBAL_DEF("html_ui/audio/bus", "UI");
