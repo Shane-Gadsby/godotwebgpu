@@ -1341,6 +1341,9 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		}
 		if (sandbox_attr) {
 			const Vector<String> tokens = sandbox_attr->to_lower().split(" ", false);
+			if (!view->limits.sandbox) {
+				child->limits.sandbox_allowed_calls.clear(); // the game's list is for the mod pages it sandboxed, not for a frame's own content
+			}
 			child->limits.sandbox = true;
 			if (!tokens.has("allow-same-origin")) {
 				child->limits.allowed_roots.clear();
@@ -1358,8 +1361,8 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		} else if (!path.is_empty()) {
 			const bool plain = child->limits.sandbox; // a sandboxed frame reads the file's text: never ResourceLoader (scripts in a .tres)
 			Ref<HtmlDocument> doc = !plain && ResourceLoader::exists(path) ? Ref<HtmlDocument>(ResourceLoader::load(path, "HtmlDocument")) : Ref<HtmlDocument>();
-			if (plain && !ResourceGate::plain_file_ok(ResourceGate::FILE_DOCUMENT, path)) {
-				view->gate.blocked_once("kind:" + path, vformat("HtmlView: <iframe src='%s'> is not loaded: a sandboxed frame may only load plain %s files, because other files are loaded as Godot resources, which can run scripts.", src, ResourceGate::plain_file_types(ResourceGate::FILE_DOCUMENT)));
+			if (plain && !ResourceGate::file_type_listed(child->limits.sandbox_file_types, path)) {
+				view->gate.blocked_once("kind:" + path, vformat("HtmlView: <iframe src='%s'> is not loaded: a sandboxed frame may only load plain files of the types in sandbox_file_types (%s), because other files are loaded as Godot resources, which can run scripts.", src, String(", ").join(child->limits.sandbox_file_types)));
 				child->load_html_string("", String());
 			} else if (doc.is_valid()) {
 				child->set_document(doc);

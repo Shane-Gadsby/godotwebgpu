@@ -66,6 +66,20 @@ Limits Limits::from_project_settings() {
 	if (ps->has_setting("html_ui/security/sandbox")) {
 		l.sandbox = ps->get_setting("html_ui/security/sandbox");
 	}
+	if (ps->has_setting("html_ui/security/sandbox_file_types")) {
+		Vector<String> types;
+		for (const String &t : PackedStringArray(ps->get_setting("html_ui/security/sandbox_file_types"))) {
+			types.push_back(t);
+		}
+		l.sandbox_file_types = normalise_file_types(types);
+	}
+	if (ps->has_setting("html_ui/security/sandbox_allowed_calls")) {
+		for (const String &c : PackedStringArray(ps->get_setting("html_ui/security/sandbox_allowed_calls"))) {
+			if (!c.strip_edges().is_empty()) {
+				l.sandbox_allowed_calls.push_back(c.strip_edges());
+			}
+		}
+	}
 	if (ps->has_setting("html_ui/security/allowed_roots")) {
 		const PackedStringArray roots = ps->get_setting("html_ui/security/allowed_roots");
 		for (const String &r : roots) {
@@ -168,43 +182,42 @@ void ResourceGate::blocked_once(const String &p_key, const String &p_message) co
 	}
 }
 
-String ResourceGate::plain_file_types(FileKind p_kind) {
-	switch (p_kind) {
-		case FILE_IMAGE:
-			return "png, jpg, jpeg, webp, bmp, svg";
-		case FILE_FONT:
-			return "ttf, otf, woff, woff2";
-		case FILE_SOUND:
-			return "wav, ogg, mp3";
-		case FILE_VIDEO:
-			return "ogv";
-		case FILE_STYLE:
-			return "css";
-		case FILE_DOCUMENT:
-			return "html, htm";
+Vector<String> Limits::default_sandbox_file_types() {
+	Vector<String> types;
+	// images, fonts, sounds, video, style sheets, frames
+	for (const char *ext : { "png", "jpg", "jpeg", "webp", "bmp", "svg", "ttf", "otf", "woff", "woff2", "wav", "ogg", "mp3", "ogv", "css", "html", "htm" }) {
+		types.push_back(ext);
 	}
-	return String();
+	return types;
 }
 
-bool ResourceGate::plain_file_ok(FileKind p_kind, const String &p_path) {
-	// The extension is of the name as it was written: no resolving of uid:// or remaps, which are what the sandbox does not follow.
+Vector<String> Limits::normalise_file_types(const Vector<String> &p_types) {
+	Vector<String> types;
+	for (const String &t : p_types) {
+		String ext = t.strip_edges().to_lower();
+		while (ext.begins_with("*") || ext.begins_with(".")) {
+			ext = ext.substr(1);
+		}
+		if (!ext.is_empty() && !types.has(ext)) {
+			types.push_back(ext);
+		}
+	}
+	return types;
+}
+
+bool ResourceGate::file_type_listed(const Vector<String> &p_types, const String &p_path) {
 	if (p_path.begins_with("uid://")) {
 		return false;
 	}
-	const String ext = p_path.get_extension().to_lower();
-	for (const String &allowed : plain_file_types(p_kind).split(", ")) {
-		if (ext == allowed) {
-			return true;
-		}
-	}
-	return false;
+	return p_types.has(p_path.get_extension().to_lower());
 }
 
 bool ResourceGate::allows_file_kind(FileKind p_kind, const String &p_path) const {
-	if (!is_sandboxed() || plain_file_ok(p_kind, p_path)) {
+	if (!is_sandboxed() || file_type_listed(limits->sandbox_file_types, p_path)) {
 		return true;
 	}
-	blocked_once("kind:" + p_path, vformat("HtmlView: '%s' is not loaded: a sandboxed page may only load plain %s files (sandbox is on), because other files are loaded as Godot resources, which can run scripts.", p_path, plain_file_types(p_kind)));
+	static const char *kind_names[] = { "an image", "a font", "a sound", "a video", "a style sheet", "a document" };
+	blocked_once("kind:" + p_path, vformat("HtmlView: '%s' is not loaded as %s: a sandboxed page may only load plain files of the types in sandbox_file_types (%s), because other files are loaded as Godot resources, which can run scripts.", p_path, kind_names[p_kind], String(", ").join(limits->sandbox_file_types)));
 	return false;
 }
 

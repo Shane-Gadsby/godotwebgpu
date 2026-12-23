@@ -2060,10 +2060,11 @@ bool ViewBindings::get_global(const StringName &p_name, Variant &r_value) {
 	return false;
 }
 
-// An autoload or engine singleton for a page: none for a sandboxed one, which reads only its own model (the console says so once).
+// An autoload or engine singleton for a page: none for a sandboxed one, which reads only its own model (the console says so once),
+// unless the game listed it in sandbox_allowed_calls.
 bool ViewBindings::_get_global_for(HtmlView &p_view, const StringName &p_name, Variant &r_value) {
-	if (p_view.get_sandbox()) {
-		p_view.sandbox_blocked("global:" + String(p_name), vformat("'%s' is an autoload or engine singleton, which a sandboxed page may not read or call: it may read only its own model.", String(p_name)));
+	if (p_view.get_sandbox() && !p_view.sandbox_lists_global(p_name)) {
+		p_view.sandbox_blocked("global:" + String(p_name), vformat("'%s' is an autoload or engine singleton, which a sandboxed page may not read or call unless the game lists it in sandbox_allowed_calls: it may read only its own model.", String(p_name)));
 		return false;
 	}
 	return get_global(p_name, r_value);
