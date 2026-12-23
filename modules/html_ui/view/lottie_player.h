@@ -221,6 +221,8 @@ public:
 	Ref<Texture2D> get_texture(const Vector2i &p_size, bool *r_recreated = nullptr);
 	// Draws the current frame into the existing texture; false when it is up to date or there is no texture yet.
 	bool render_current();
+	// Whether render_current() has something to draw: the frame the clock (or the tween) shows is not the one in the image. Two compares.
+	bool needs_render() const;
 	// The oriented box of the layer named p_name as last drawn, in texture pixels (four corners). False without such a layer.
 	bool layer_obb(const String &p_name, Vector2 *r_points) const;
 	// Whether p_position (texture pixels) is inside that layer's box.

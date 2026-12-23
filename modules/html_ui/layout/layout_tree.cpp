@@ -364,7 +364,17 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	const LayoutTree &tree = p_ctx.tree;
 	const bool prune = tree.hit_pruning && !tree.has_anchored && bx.style && bx.style->perspective <= 0.0f && !bx.style->transform_style_preserve_3d;
 	const Vector2 kid_point = base.point + child_shift;
-	LocalVector<BoxId> classes[4];
+	// The children go into the tree's scratch, one level above the levels of the boxes this call is inside (a guard cuts it back to what it
+	// was on every way out): a descent allocates nothing once the scratch has grown to the depth it needs. An entry is the paint class
+	// in the high word and the box in the low one.
+	LocalVector<uint64_t> &scratch = tree.hit_scratch;
+	struct ScratchGuard {
+		LocalVector<uint64_t> &v;
+		uint32_t size;
+		~ScratchGuard() { v.resize(size); }
+	};
+	const uint32_t scratch_base = scratch.size();
+	ScratchGuard scratch_guard{ scratch, scratch_base };
 	// content-visibility: hidden skips what is inside: nothing in it can be hit (the box itself still can).
 	const bool contents_skipped = bx.contents_skipped || (bx.style && bx.style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN);
 	for (BoxId c = contents_skipped ? INVALID_BOX : bx.first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
@@ -375,33 +385,41 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 		if (prune && kb.hit_ink_valid && c < tree.hit_special.size() && !tree.hit_special[c] && !kb.hit_rect().has_point(kid_point)) {
 			continue;
 		}
-		classes[paint_class(kb)].push_back(c);
+		scratch.push_back(((uint64_t)paint_class(kb) << 32) | c);
 	}
+	const uint32_t scratch_end = scratch.size();
 	for (int cls = 3; cls >= 0; cls--) {
-		LocalVector<BoxId> &group = classes[cls];
-		if (group.is_empty()) {
+		const uint32_t group_start = scratch.size();
+		for (uint32_t i = scratch_base; i < scratch_end; i++) {
+			if ((int)(scratch[i] >> 32) == cls) {
+				scratch.push_back(scratch[i]);
+			}
+		}
+		if (scratch.size() == group_start) {
 			continue;
 		}
 		if (cls == 0 || cls == 3) {
 			// Order by z-index (descending), tree order breaking ties (later wins). Insertion sort by z (stable): ascending paint order,
 			// then walked from the top.
-			for (uint32_t i = 1; i < group.size(); i++) {
-				BoxId key = group[i];
-				int kz = tree.boxes[key].style->z_index;
+			for (uint32_t i = group_start + 1; i < scratch.size(); i++) {
+				const uint64_t key = scratch[i];
+				const int kz = tree.boxes[(BoxId)(key & 0xFFFFFFFFu)].style->z_index;
 				int j = (int)i - 1;
-				while (j >= 0 && tree.boxes[group[j]].style->z_index > kz) {
-					group[j + 1] = group[j];
+				while (j >= (int)group_start && tree.boxes[(BoxId)(scratch[j] & 0xFFFFFFFFu)].style->z_index > kz) {
+					scratch[j + 1] = scratch[j];
 					j--;
 				}
-				group[j + 1] = key;
+				scratch[j + 1] = key;
 			}
 		}
-		for (int i = (int)group.size() - 1; i >= 0; i--) {
-			BoxId h = hit_box(base, group[i], child_has_clip, child_clip, child_shift);
+		for (int i = (int)scratch.size() - 1; i >= (int)group_start; i--) {
+			// (what the descent below adds sits above this level and is cut back when it returns)
+			BoxId h = hit_box(base, (BoxId)(scratch[i] & 0xFFFFFFFFu), child_has_clip, child_clip, child_shift);
 			if (h != INVALID_BOX) {
 				return h;
 			}
 		}
+		scratch.resize(group_start);
 	}
 	if (targetable(bx) && hits_self(bx, p_ctx.point)) {
 		// Anonymous boxes are not event targets: report the box that generated them.
@@ -421,7 +439,7 @@ namespace {
 // Whether where a box can be hit differs from its ink: it has a transform, is fixed or sticky, or something under it is.
 bool hit_special_self(const Box &p_box) {
 	const ComputedStyle *s = p_box.style;
-	return s && (s->has_transform_family() || s->backface_hidden || s->position == POSITION_FIXED || s->position == POSITION_STICKY);
+	return s && s->hit_special();
 }
 
 } // namespace
@@ -433,12 +451,14 @@ void LayoutTree::refresh_hit_special(uint32_t p_style_stamp) const {
 	hit_key_layout = layout_stamp;
 	hit_key_style = p_style_stamp;
 	hit_key_boxes = boxes.size();
+	hit_special_rebuilds++;
 	hit_special.resize(boxes.size());
 	for (uint32_t i = 0; i < hit_special.size(); i++) {
 		hit_special[i] = 0;
 	}
 	// Parents before children (breadth first), then the flags run up in the reverse order.
-	LocalVector<BoxId> order;
+	LocalVector<BoxId> &order = hit_order;
+	order.clear();
 	order.push_back(0);
 	for (uint32_t i = 0; i < order.size(); i++) {
 		for (BoxId c = boxes[order[i]].first_child; c != INVALID_BOX; c = boxes[c].next_sibling) {
@@ -458,6 +478,7 @@ void LayoutTree::refresh_hit_special(uint32_t p_style_stamp) const {
 }
 
 BoxId LayoutTree::hit_test(const Vector2 &p_point, uint32_t p_style_stamp) const {
+	hit_test_count++;
 	if (boxes.size() < 2) {
 		return INVALID_BOX;
 	}
