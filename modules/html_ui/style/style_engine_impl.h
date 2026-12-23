@@ -473,6 +473,10 @@ struct StyleEngine::Impl {
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
+	// A full restyle starts again with no styles, but a transition starts from the style of before: the old pool is kept until the pass
+	// ends, and prev_index[node] is the slot an element had in it (-1: none).
+	StylePool prev_pool;
+	LocalVector<int32_t> prev_index;
 	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
 	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
 	bool container_condition_matches(const ContainerCondition &p_cond, const ContainerInfo &p_info, float p_width, float p_height) const;

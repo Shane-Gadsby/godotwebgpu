@@ -4166,11 +4166,21 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		r_result.may_have_resize = false;
 		r_result.may_have_text_fx = false;
 		r_result.may_have_blend = false;
-		r_result.clear_styles();
+		// The styles of before stay for the pass, so a transition can start from them (Chrome transitions across any restyle).
+		const bool keep_old = !I.suppress_transitions && r_result.styles.used_count() > 0;
+		r_result.clear_styles(keep_old ? &I.prev_pool : nullptr);
 		r_result.pseudo_styles.clear();
 		r_result.pseudo_index.clear();
+		I.prev_index.clear();
+		if (keep_old) {
+			I.prev_index.resize(p_dom.size());
+		}
 		for (uint32_t i = 0; i < p_dom.size(); i++) {
-			p_dom.get_mut(i).style_index = -1;
+			Node &fn = p_dom.get_mut(i);
+			if (keep_old) {
+				I.prev_index[i] = fn.type == NODE_ELEMENT ? fn.style_index : -1;
+			}
+			fn.style_index = -1;
 		}
 	}
 	if (I.fp_nodes.size() > 100000) {
@@ -4542,6 +4552,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				}
 				r_result.note_style(ds);
 			} else {
+				// The style it had before a full restyle took them all: the before-change style of its transitions.
+				const ComputedStyle *prev_old = (!had_old && child < I.prev_index.size()) ? I.prev_pool.get_or_null(I.prev_index[child]) : nullptr;
 				// @starting-style: the first style of an element, and the first one after display: none, is changed from the style the
 				// @starting-style rules give, so a transition runs from it (CSS Transitions 2, section 2.2).
 				ComputedStyle starting_style;
@@ -4555,7 +4567,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						}
 						I.styled_once.insert(once_key);
 					}
-					from_starting = (first && !had_old) || (had_old && r_result.styles[slot].display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
+					const ComputedStyle *was = had_old ? &r_result.styles[slot] : prev_old;
+					from_starting = (first && !was) || (was && was->display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
 					if (from_starting && ns.display != DISPLAY_NONE) {
 						CascadeResult &starting_cascade = I.starting_cascade();
 						starting_cascade.clear();
@@ -4572,7 +4585,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				if (from_starting) {
 					I.anim_style_changed(p_dom, child, parent_style, &starting_style, ns, true);
 				} else {
-					I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
+					const ComputedStyle *was = had_old ? &r_result.styles[slot] : prev_old;
+					I.anim_style_changed(p_dom, child, parent_style, was, ns, was != nullptr);
 				}
 				I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, I.cascade, ns, kw);
 				// Query containers: record this element's type, names and font size after animations/transitions settle its
@@ -4756,6 +4770,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		I.style_serial++;
 		I.computed_stamp++;
 	}
+	I.prev_pool.clear();
+	I.prev_index.clear();
 	return any_change;
 }
 
