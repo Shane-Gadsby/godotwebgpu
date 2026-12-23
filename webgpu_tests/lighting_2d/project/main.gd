@@ -77,6 +77,8 @@ var runs := [
 	["ao_two", "scene_env", DEFAULT, { "env": {}, "env2": AO }],
 	["ao_two_removed", "scene_env", DEFAULT, { "env": {}, "env2": AO, "remove_first": true }],
 	["ao_subviewport", "scene_env", DEFAULT, { "env": AO, "subviewport": true }],
+	# Ambient occlusion stays on the canvas that holds the occluders (board task 602): a flat HUD on its own CanvasLayer over the square.
+	["ao_hud", "scene_env", DEFAULT, { "env": AO, "hud": true }],
 	["beam_plain_off", "scene_beam", DEFAULT, { "intensity": 0.0, "env": BEAMS }],
 	["beam_plain", "scene_beam", DEFAULT, { "intensity": 0.5, "env": BEAMS }],
 	["beam_wall_off", "scene_beam", DEFAULT, { "intensity": 0.0, "env": BEAMS, "wall": true }],
@@ -456,7 +458,8 @@ func scene_lighten(mode) -> void:
 # A flat floor, a dim ambient colour and a few occluders: what ambient occlusion and the beams are measured on. The argument:
 # "env" (properties of a LightingEnvironment2D to add; absent adds none), "env2" (a second environment after it), "remove_first"
 # (frees the first environment after a few frames), "light" (one point light), "zoom" (a Camera2D), "subviewport" (the right half
-# is the same scene in a SubViewport that has no environment).
+# is the same scene in a SubViewport that has no environment), "hud" (a flat grey panel on a CanvasLayer over the square, x 260 to
+# 460, y 100 to 260).
 func scene_env(arg: Dictionary):
 	env_content(root, arg.get("zoom", 1.0), not arg.has("subviewport"))
 	if arg.has("light"):
@@ -471,6 +474,15 @@ func scene_env(arg: Dictionary):
 		first = add_environment(arg["env"])
 	if arg.has("env2"):
 		add_environment(arg["env2"])
+	if arg.has("hud"):
+		var hud := CanvasLayer.new()
+		hud.layer = 1
+		var panel := ColorRect.new()
+		panel.color = Color(0.6, 0.6, 0.6)
+		panel.position = Vector2(260, 100)
+		panel.size = Vector2(200, 160)
+		hud.add_child(panel)
+		root.add_child(hud)
 	if arg.has("subviewport"):
 		var container := SubViewportContainer.new()
 		container.position = Vector2(420, 0)

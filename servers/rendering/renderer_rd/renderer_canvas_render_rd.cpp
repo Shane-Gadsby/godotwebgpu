@@ -1099,7 +1099,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	//setup directional lights if exist
 
 	lighting_2d.begin();
-	lighting_ambient_occlusion = get_lighting_environment().ambient_occlusion && !gi_capture_pass;
+	lighting_ambient_occlusion = is_ambient_occlusion_active() && !gi_capture_pass;
 	// The items add the GI light when the viewport's passes ran for this frame (an empty frame and GI off leave nothing to add).
 	lighting_gi_texture = RID();
 	if (!gi_capture_pass && canvas_gi && canvas_gi->has_targets()) {

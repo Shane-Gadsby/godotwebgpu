@@ -945,6 +945,18 @@ def main():
             f"a SubViewport without one is {right} off the plain picture (<= 2); the main viewport {left} off the occluded one (<= 1)",
         )
 
+    if have("ao_hud", "ao_on"):
+        # The panel (a CanvasLayer with no occluder of its own) covers the square's right edge and its halo; its picture is its flat colour
+        # (0.6 x 255 = 153) whatever the world's occluders do, and the world around it is the occluded picture.
+        panel = img["ao_hud"][100:260, 260:460].astype(int)
+        spread = int(panel.max() - panel.min())
+        world = diff(img["ao_hud"][:90], img["ao_on"][:90]).max()
+        report(
+            spread <= 1 and abs(float(panel.mean()) - 153.0) <= 1.5 and world <= 1,
+            "ambient occlusion stays on the canvas of its occluders",
+            f"a HUD panel over the square varies by {spread} (<= 1) around mean {panel.mean():.1f} (153); the world above it is {world} off the occluded one (<= 1)",
+        )
+
     def beam_value(run, off, x, y=180):
         return float((img[run].astype(int) - img[off].astype(int))[y, x].mean())
 
