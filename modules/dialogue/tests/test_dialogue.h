@@ -912,6 +912,22 @@ TEST_CASE("[Dialogue][Runner] save and load: the place, the variables, what was 
 	CHECK(fourth.runner->get_variable("mood") == "grim");
 }
 
+TEST_CASE("[Dialogue][Runner] a line carries the speaker's other properties, for a template that draws a sprite") {
+	Ref<DialogueResource> res = from_text(String("speaker marra \"Marra\" side:left portrait:res://a.png sprite:res://b.png sprite_afraid:res://c.png voice:low\n") +
+			"node start {\n    marra (afraid): Hi.  #id:t-0001\n}\n");
+	REQUIRE(res->is_valid());
+	DialogueRunner *run = memnew(DialogueRunner);
+	REQUIRE(run->start(res, "start", Variant()) == OK);
+	const Dictionary line = run->get_line();
+	CHECK(line["side"] == "left");
+	CHECK(line["sprite"] == "res://b.png");
+	CHECK(line["sprite_afraid"] == "res://c.png");
+	CHECK(line["portrait"] == "res://a.png");
+	CHECK(line["speaker_name"] == "Marra");
+	CHECK_FALSE(line.has("name"));
+	memdelete(run);
+}
+
 TEST_CASE("[Dialogue][Runner] stop() clears what the box shows, and the runner ignores input after it") {
 	Rig rig;
 	DialogueRunner *run = rig.runner;

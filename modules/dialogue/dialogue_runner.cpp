@@ -484,6 +484,12 @@ void DialogueRunner::_present_line(const Ref<DialogueResource> &p_res, const Stm
 	line["portrait"] = portrait;
 	line["color"] = info.get("color", "");
 	line["voice"] = info.get("voice", "");
+	// The speaker's other properties (`side:left sprite:res://a.png sprite_afraid:...`) ride along, for a template that draws more than a portrait.
+	for (const KeyValue<Variant, Variant> &kv : info) {
+		if (kv.key != "name" && !line.has(kv.key)) {
+			line[kv.key] = kv.value;
+		}
+	}
 	line["tags"] = tags;
 	line["notes"] = p_stmt->notes;
 	line["file"] = _key(p_res);
