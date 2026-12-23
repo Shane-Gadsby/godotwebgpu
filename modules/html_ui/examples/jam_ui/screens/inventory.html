@@ -7,23 +7,30 @@
 	<link rel="stylesheet" href="inventory.css">
 </head>
 <body>
-	<main class="page">
+	<main class="page" aria-labelledby="title">
 		<section class="panel">
 			<header class="screen-head">
-				<h1>Inventory</h1>
+				<h1 id="title">Inventory</h1>
 				<button class="btn" id="back" on:click="_on_back">Back</button>
 			</header>
 
 			<div class="content">
-				<!-- The script fills this with one <inventory-slot> per inventory entry. -->
-				<div class="grid" id="grid"></div>
+				<!-- One <inventory-slot> per entry of `slots` in inventory.gd. The attributes are the component's exported variables, so a
+				     change in the list reaches the slot by itself: no listeners to attach again. -->
+				<div class="grid" id="grid" role="listbox" aria-label="Items">
+					<template bind:for="slot in slots" bind:key="slot.id">
+						<inventory-slot role="option" bind:attr.item-name="slot.name" bind:attr.desc="slot.desc" bind:attr.color="slot.color"
+								bind:attr.rarity="slot.rarity" bind:attr.count="slot.count" bind:class.selected="slot.id == selected"
+								bind:attr.aria-label="slot.label" bind:attr.aria-selected="slot.id == selected" on:click="_on_slot_clicked(slot.id)"></inventory-slot>
+					</template>
+				</div>
 
 				<aside class="details">
-					<h2 id="detail-name">Nothing selected</h2>
-					<p class="muted" id="detail-desc">Pick a slot to see what is in it.</p>
+					<h2 id="detail-name">{{ detail_name }}</h2>
+					<p class="muted" id="detail-desc">{{ detail_desc }}</p>
 					<div class="actions">
-						<button class="btn" id="use" on:click="_on_use">Use</button>
-						<button class="btn danger" id="drop" on:click="_on_drop">Drop</button>
+						<button class="btn" id="use" bind:attr.disabled="not has_selection" on:click="_on_use">Use</button>
+						<button class="btn danger" id="drop" bind:attr.disabled="not has_selection" on:click="_on_drop">Drop</button>
 					</div>
 				</aside>
 			</div>

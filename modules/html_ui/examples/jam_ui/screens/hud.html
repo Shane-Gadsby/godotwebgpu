@@ -10,25 +10,26 @@
 	<div class="hud">
 		<header class="top">
 			<div class="vitals">
-				<div class="bar" id="health-bar">
-					<div class="fill" id="health-fill"></div>
-					<span class="bar-text" id="health-text">100 / 100</span>
+				<!-- The numbers come from the script (model = self): the bar follows `health_percent`, and `hit` and `low` are classes. -->
+				<div class="bar" id="health-bar" role="progressbar" aria-label="Health" aria-valuemin="0" bind:attr.aria-valuemax="max_hp" bind:attr.aria-valuenow="hp" bind:class.hit="hit">
+					<div class="fill" id="health-fill" bind:class.low="low" bind:style.width.%="health_percent"></div>
+					<span class="bar-text" id="health-text">{{ health_text }}</span>
 				</div>
-				<div class="bar small">
+				<div class="bar small" aria-hidden="true">
 					<div class="fill stamina"></div>
 				</div>
 			</div>
 
 			<div class="score">
 				<span class="label">Score</span>
-				<span class="value" id="score">000000</span>
+				<span class="value" id="score">{{ score_text }}</span>
 			</div>
 
 			<!-- A normal Godot Control, a child of the HtmlView named "minimap", is sized and placed over this box. -->
 			<godot-slot name="minimap" class="minimap"></godot-slot>
 		</header>
 
-		<p class="toast" id="toast"></p>
+		<p class="toast" id="toast" role="status" bind:class.show="toast_shown">{{ toast }}</p>
 
 		<footer class="keys">
 			<span><kbd>H</kbd> take a hit</span>
