@@ -34,11 +34,13 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_intrinsic_work.h"
+#include "modules/html_ui/tests/test_html_ui_min_size_work.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
-// Task 700: the time of the first layout of a nested flex and grid page and of a table page, for the build queue's bench (a doctest case that
-// does nothing unless HTML_UI_BENCH_700 is set). It prints one line, BENCH_RESULT {...}, microseconds, the median of several.
+// Tasks 700 and 701 (and 707 TXT-3): the time of a view that shrinks to its content with changing counters, of the first layout of a nested
+// flex and grid page and of a table page, and of the first display of a view that was asked its minimum size, for the build queue's bench (a
+// doctest case that does nothing unless HTML_UI_BENCH_700 is set). It prints one line, BENCH_RESULT {...}, microseconds, the median of several.
 
 namespace TestHtmlUIBench700 {
 
@@ -86,7 +88,37 @@ TEST_CASE("[HtmlUI][Bench700] the intrinsic widths and the minimum size of tasks
 	if (OS::get_singleton()->get_environment("HTML_UI_BENCH_700").is_empty()) {
 		return;
 	}
-	double nested = 0.0, table = 0.0;
+	double counters = 0.0, nested = 0.0, table = 0.0, first = 0.0;
+	{
+		// 20 counters in a view that is as big as its minimum size, all changing each frame: one frame and the minimum size that follows.
+		HtmlView *view = memnew(HtmlView);
+		view->add_stylesheet_string(TestHtmlUIMinSizeWork::COUNTERS_CSS);
+		view->load_html_string(TestHtmlUIMinSizeWork::counters_page(20));
+		view->set_size(Size2(300, 200));
+		view->update_now();
+		Size2 min = view->get_combined_minimum_size();
+		view->set_size(min);
+		view->update_now();
+		Vector<double> times;
+		for (int f = 0; f < 60; f++) {
+			const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+			for (int i = 0; i < 20; i++) {
+				view->get_element_by_id(vformat("n%d", i))->set_text_content(String::num_int64(1000 + f * 37 + i * 11));
+			}
+			view->update_now();
+			const Size2 m = view->get_combined_minimum_size();
+			if (m != view->get_size()) {
+				view->set_size(m);
+				view->update_now();
+			}
+			const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+			if (f >= 4) {
+				times.push_back(double(t1 - t0));
+			}
+		}
+		counters = median(times);
+		memdelete(view);
+	}
 	{
 		Vector<double> times;
 		const String page = nested_page();
@@ -117,7 +149,27 @@ TEST_CASE("[HtmlUI][Bench700] the intrinsic widths and the minimum size of tasks
 		}
 		table = median(times);
 	}
-	print_line(vformat("BENCH_RESULT {\"b700\":{\"nested_first_us\":%.1f,\"table_us\":%.1f}}", nested, table));
+	{
+		// The first display of a view that is asked its minimum size before it is laid out, and is then given a size.
+		Vector<double> times;
+		const String page = nested_page();
+		for (int rep = 0; rep < 25; rep++) {
+			HtmlView *view = memnew(HtmlView);
+			view->add_stylesheet_string(NESTED_CSS);
+			view->load_html_string(page);
+			view->set_size(Size2(900, 700));
+			const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+			(void)view->get_combined_minimum_size();
+			view->update_now();
+			const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+			if (rep > 0) {
+				times.push_back(double(t1 - t0));
+			}
+			memdelete(view);
+		}
+		first = median(times);
+	}
+	print_line(vformat("BENCH_RESULT {\"b700\":{\"counters_us\":%.1f,\"nested_first_us\":%.1f,\"table_us\":%.1f,\"first_display_us\":%.1f}}", counters, nested, table, first));
 }
 
 } // namespace TestHtmlUIBench700

@@ -896,6 +896,23 @@ bool keys_match(LayoutEngine &p_eng, const LayoutCacheKey &p_key, const Box &p_b
 
 } // namespace
 
+bool LayoutEngine::layout_ignores_viewport_height(LayoutTree &r_tree) {
+	if (!r_tree.dom || !r_tree.styles || r_tree.has_flows || r_tree.boxes.size() < 2) {
+		return false;
+	}
+	attach(r_tree, *r_tree.dom, *r_tree.styles); // (reads_cb_height() asks the engine for the tree and the document)
+	for (uint32_t i = 1; i < r_tree.boxes.size(); i++) {
+		const Box &bx = r_tree.boxes[i];
+		if (bx.type == BOX_TEXT || bx.type == BOX_LINE_BREAK) {
+			continue; // no style of their own that reads a height: the lines they are in are laid out by the block
+		}
+		if (reads_cb_height(*this, bx)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
 	if (!eng.cache_enabled && !eng.pass_memo) {
 		return CACHE_MISS;
@@ -1386,6 +1403,19 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 		mark_leaking_boxes(*this, tree, eng.cache_pass); // the subtree of a positioned box's containing block above it cannot be answered
 	}
 	layout_root(p_viewport);
+}
+
+bool FlowCtx::build_for_measure(const Vector2 &p_viewport) {
+	tree.viewport_width = p_viewport.x;
+	tree.viewport_height = p_viewport.y;
+	build();
+	tree.document_scroll_size = p_viewport;
+	if (tree.boxes.size() < 2) {
+		return true;
+	}
+	eng.phys_viewport = p_viewport;
+	assign_frames();
+	return !tree.has_flows;
 }
 
 namespace {
@@ -3312,6 +3342,41 @@ void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const V
 	}
 	// A last pass that laid out regions only left the page around them as it was: the boxes to look at are the ones in the regions.
 	collect_content_visibility(r_tree, r_tree.last_layout_regional ? &r_tree.last_regions : nullptr);
+}
+
+bool LayoutEngine::measure_min_content_width(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree, float &r_width) {
+	r_tree.sync_styles(p_dom, p_styles);
+	attach(r_tree, p_dom, p_styles);
+	cache_pass++;
+	const bool incremental = r_tree.incremental_enabled;
+	const bool soft_regions = r_tree.soft_regions_enabled;
+	const bool region_cache = r_tree.region_cache_enabled;
+	const bool memo = r_tree.pass_memo_enabled;
+	const uint32_t inc_count = r_tree.incremental_layouts, full_count = r_tree.full_layouts;
+	r_tree.clear();
+	r_tree.incremental_layouts = inc_count;
+	r_tree.full_layouts = full_count;
+	r_tree.incremental_enabled = incremental;
+	r_tree.soft_regions_enabled = soft_regions;
+	r_tree.region_cache_enabled = region_cache;
+	r_tree.pass_memo_enabled = memo;
+	r_tree.retained = false; // what is in the tree is boxes: the next layout starts from scratch
+	attach(r_tree, p_dom, p_styles);
+	height_memo.clear();
+	FlowCtx ctx(*this);
+	if (!ctx.build_for_measure(p_viewport)) {
+		r_tree.clear();
+		r_tree.incremental_layouts = inc_count;
+		r_tree.full_layouts = full_count;
+		r_tree.incremental_enabled = incremental;
+		r_tree.soft_regions_enabled = soft_regions;
+		r_tree.region_cache_enabled = region_cache;
+		r_tree.pass_memo_enabled = memo;
+		return false;
+	}
+	layout_work().measured_without_layout++;
+	r_width = r_tree.root() != INVALID_BOX ? ctx.intrinsic_border_width(r_tree.root(), INTRINSIC_MIN) : 0.0f;
+	return true;
 }
 
 void LayoutEngine::collect_content_visibility(LayoutTree &r_tree, const LocalVector<BoxId> *p_regions) {

@@ -1573,12 +1573,15 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 			// gives that tree), unless its content reaches the view's bottom edge, where a height that follows the view's (a percentage
 			// of it) cannot be told from one that does not: those are measured in the scratch layout below.
 			min_h = content_height_of(layout_tree);
-			derive = min_h < _layout_size().y - 0.5f;
+			// A page with no box that reads the height of its containing block (no percentage height, no positioned box, no table) lays
+			// out the same at any height, so it has no height that follows the view's: its content height is exact even at the bottom edge.
+			derive = min_h < _layout_size().y - 0.5f || layout_engine.layout_ignores_viewport_height(layout_tree);
 		}
 		if (derive) {
-			// The scratch tree falls behind the document, so it is laid out in full the next time.
+			// The scratch tree falls behind the document, and its next layout is a full one: there is nothing in it worth keeping.
 			if (measure) {
-				measure->tree.retained = false;
+				memdelete(measure);
+				measure = nullptr;
 			}
 			min_size_derived++;
 			HtmlUI::layout_work().min_size_answers++;
@@ -1611,9 +1614,13 @@ void HtmlView::_measure_min_size_only() {
 	measure_engine.base_path = _document_path();
 	measure_tree.retained = false;
 	measure_tree.incremental_enabled = true;
-	HtmlUI::layout_work().min_size_layouts++;
-	measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
-	const float min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
+	// The width the content needs comes from the boxes: laying the page out at the view's size for it was a layout the next one repeats.
+	float min_w = 0.0f;
+	if (!measure_engine.measure_min_content_width(dom, style_result, _layout_size(), measure_tree, min_w)) {
+		HtmlUI::layout_work().min_size_layouts++;
+		measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
+		min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
+	}
 	float min_h = 0.0f;
 	if (!style_engine.is_viewport_height_dependent()) {
 		measure_tree.retained = false;
