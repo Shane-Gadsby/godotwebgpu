@@ -30,6 +30,7 @@
 
 #include "register_types.h"
 
+#include "layout/layout_tree.h"
 #include "layout/paragraph_cache.h"
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
@@ -297,6 +298,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::FontResolver::release_all();
 	HtmlUI::StyleEngine::release_shared_sheets();
 	HtmlUI::paragraph_cache_clear();
+	HtmlUI::release_shared_icb_style();
 	HtmlUI::css_selector_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
 #ifndef _3D_DISABLED

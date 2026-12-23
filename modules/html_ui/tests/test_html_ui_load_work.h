@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/os/memory.h"
+#include "core/os/os.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/css/css_types.h"
@@ -290,6 +291,37 @@ TEST_CASE("[HtmlUI][LoadWork] a view carries what it uses") {
 	if (h0 != 0) {
 		CHECK_MESSAGE(per_empty <= 20000, "an empty view carries too much");
 		CHECK_MESSAGE(per_hud <= 175000, "a simple view carries too much");
+	}
+}
+
+// Task 738: the first update of a one element view.
+// What the first update of a one element view keeps, in bytes, and the heap blocks it asks for. Three views are made so that what a thread keeps
+// for all of its views (its cascade scratch) is there before the one that is counted.
+static void first_update_cost(int64_t &r_bytes, uint64_t &r_blocks) {
+	HtmlView *first = new_view();
+	first->load_html_string("<style>p{margin:0}</style><p>one</p>");
+	first->update_now();
+	for (int i = 0; i < 3; i++) {
+		HtmlView *v = new_view();
+		const uint64_t m0 = Memory::get_mem_usage();
+		const uint64_t a0 = Memory::get_thread_alloc_calls();
+		v->load_html_string("<div>x</div>");
+		v->update_now();
+		r_bytes = (int64_t)(Memory::get_mem_usage() - m0);
+		r_blocks = Memory::get_thread_alloc_calls() - a0;
+		memdelete(v);
+	}
+	memdelete(first);
+}
+
+TEST_CASE("[HtmlUI][LoadWork][Footprint] the first update of a one element view allocates little") {
+	int64_t kept = 0;
+	uint64_t blocks = 0;
+	first_update_cost(kept, blocks);
+	print_line(vformat("FOOTPRINT first update of a one element view: %d bytes kept, %d heap blocks; sizeof(ComputedStyle) %d", kept, (int64_t)blocks, (int64_t)sizeof(ComputedStyle)));
+	// Before the change: 100,397 bytes kept (seven ComputedStyles of 6,160 bytes: the body's donor and the two initial containing blocks were three of them).
+	if (Memory::get_mem_usage() != 0) {
+		CHECK_MESSAGE(kept <= 90000, "the first update of a one element view keeps too much");
 	}
 }
 

@@ -972,4 +972,9 @@ public:
 	static int get_msdf_twin_count();
 };
 
+// The style of the initial containing block, the same for every layout tree (it inherits from nothing and nothing writes to it): one for the
+// module rather than 6 KB in each tree, and in each measuring tree of a view (task 738). Freed by release_shared_icb_style() at shutdown.
+const ComputedStyle *shared_icb_style();
+void release_shared_icb_style();
+
 } // namespace HtmlUI
