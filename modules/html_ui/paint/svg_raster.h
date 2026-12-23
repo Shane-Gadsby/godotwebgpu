@@ -67,14 +67,20 @@ SvgInfo svg_read_info(const String &p_source);
 // inline <svg> the size of its CSS box. (0, 0) adds none; (-1, -1) means the root's own width and height.
 String svg_with_root_size(const String &p_source, int p_width, int p_height, const Vector2 &p_view_box_size);
 
+// The hash the raster cache looks a source up by (counted in SvgCacheStats::source_hashes).
+uint64_t svg_source_hash(const String &p_source);
+
 // The texture of p_source rasterised at p_pixels (clamped to p_max_dimension). Cached by (source, size); null when the source
-// does not parse or the build has no SVG support. p_budget_bytes caps what the cache keeps.
-Ref<Texture2D> svg_raster_texture(const String &p_source, const Vector2i &p_pixels, const Vector2 &p_view_box_size, int p_max_dimension, int64_t p_budget_bytes);
+// does not parse or the build has no SVG support. p_budget_bytes caps what the cache keeps. p_source_hash is svg_source_hash(p_source) when
+// the caller has it already (an inline <svg> keeps the hash of its text, a file the hash of its source): 0 works it out.
+Ref<Texture2D> svg_raster_texture(const String &p_source, const Vector2i &p_pixels, const Vector2 &p_view_box_size, int p_max_dimension, int64_t p_budget_bytes, uint64_t p_source_hash = 0);
 void svg_cache_clear();
 struct SvgCacheStats {
 	int entries = 0;
 	int64_t bytes = 0;
 	int64_t rasterisations = 0; // since startup: how many times ThorVG ran
+	int64_t serialisations = 0; // since startup: svg_serialize_inline() calls (task 719)
+	int64_t source_hashes = 0; // since startup: SVG sources hashed to look a raster up (task 719)
 };
 SvgCacheStats svg_cache_stats();
 
@@ -83,6 +89,7 @@ SvgCacheStats svg_cache_stats();
 struct SvgFile {
 	String path;
 	String source;
+	uint64_t hash = 0; // source.hash64(), for the raster cache
 	SvgInfo info;
 };
 const SvgFile *svg_load_file(const String &p_url, const String &p_base_path, const ResourceGate *p_gate);
@@ -104,6 +111,8 @@ String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, co
 // when the file has no <mask> (or, for p_mask false, <clipPath>) with that id.
 String svg_external_reference(const String &p_source, const String &p_id, bool p_mask, const Vector2 &p_size);
 
-String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles);
+// r_self_contained (when given) says whether the text came from the element's own subtree alone: nothing was pulled in from elsewhere in the
+// document by a reference (use, url(#id)), so it changes only when something in or under the element does, and a caller may keep it.
+String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles, bool *r_self_contained = nullptr);
 
 } // namespace HtmlUI

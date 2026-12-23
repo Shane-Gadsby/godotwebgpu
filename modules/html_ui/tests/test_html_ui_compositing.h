@@ -67,12 +67,12 @@ static Counts count(const DisplayList &p_list) {
 	Counts c;
 	for (const PaintOp &op : p_list.ops) {
 		if (op.type == PAINT_PUSH_LAYER) {
-			if (op.viewport_index >= 0) {
+			if (op.x().viewport_index >= 0) {
 				c.viewports++;
-				c.filtered_viewports += p_list.viewports[op.viewport_index].filter >= 0 ? 1 : 0;
-			} else if (op.filter_index >= 0) {
+				c.filtered_viewports += p_list.viewports[op.x().viewport_index].filter >= 0 ? 1 : 0;
+			} else if (op.x().filter_index >= 0) {
 				c.filters++;
-			} else if (op.opacity < 1.0f && op.resource_index < 0 && op.mask_index < 0) {
+			} else if (op.x().opacity < 1.0f && op.resource_index < 0 && op.x().mask_index < 0) {
 				(op.group_opacity ? c.group_layers : c.plain_layers)++;
 			}
 		} else if (op.type == PAINT_BACKDROP_FILTER) {

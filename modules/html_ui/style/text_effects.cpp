@@ -33,12 +33,21 @@
 #include "css_values.h"
 
 #include "core/math/math_funcs.h"
+#include "core/os/mutex.h"
+#include "core/templates/hash_map.h"
 
 using namespace HtmlUI;
 
 // See text_effects.h. The expression evaluator, its parser, the presets and the parser of the property's value.
 
 namespace {
+
+bool text_fx_stats_on = false;
+TextFxStats text_fx_stats_data;
+bool text_fx_optimise_on = true;
+// Set by the parts of a declaration that read the style they are in (em, rem, vw, currentcolor ...): such a program is not kept for
+// another element.
+thread_local bool text_fx_reads_style = false;
 
 const int MAX_DEPTH = 24;
 const int MAX_NODES = 512;
@@ -290,6 +299,9 @@ struct ExprParser {
 					return add_const(n * 2.0 * PI_D, TFK_ANGLE);
 				}
 				// A length: the style package's own parser knows em, rem, vw, pt and the rest.
+				if (unit != "px" || ctx.absolute_scale != 1.0f) {
+					text_fx_reads_style = true;
+				}
 				TokenReader one(k, 1);
 				float px = 0.0f;
 				if (!css_parse_length(one, ctx, px)) {
@@ -763,6 +775,10 @@ bool parse_effect_item(TokenReader &r, const StyleContext &p_ctx, const TextFxEx
 			}
 		} else {
 			Color col;
+			const CssToken *first = inner.peek();
+			if (!first || first->type != CSS_TOKEN_HASH) {
+				text_fx_reads_style = true;
+			}
 			if (!css_parse_color(inner, p_ctx, col) || !inner.at_end()) {
 				return false;
 			}
@@ -837,10 +853,9 @@ bool parse_effect_item(TokenReader &r, const StyleContext &p_ctx, const TextFxEx
 
 // ---- Evaluation ----
 
-double TextFxExpr::_eval(int p_node, const TextFxEnv &p_env) const {
-	const Node &n = nodes[p_node];
-	auto a = [&]() { return _eval(n.a, p_env); };
-	auto b = [&]() { return _eval(n.b, p_env); };
+double TextFxExpr::_apply(const Node &n, const double *p_values, const TextFxEnv &p_env) {
+	const double va = n.a >= 0 ? p_values[n.a] : 0.0;
+	const double vb = n.b >= 0 ? p_values[n.b] : 0.0;
 	switch (n.op) {
 		case OP_CONST:
 			return n.value;
@@ -857,78 +872,78 @@ double TextFxExpr::_eval(int p_node, const TextFxEnv &p_env) const {
 		case OP_AGE:
 			return p_env.age;
 		case OP_ADD:
-			return a() + b();
+			return va + vb;
 		case OP_SUB:
-			return a() - b();
+			return va - vb;
 		case OP_MUL:
-			return a() * b();
+			return va * vb;
 		case OP_DIV: {
-			const double d = b();
-			return d == 0.0 ? 0.0 : a() / d;
+			const double d = vb;
+			return d == 0.0 ? 0.0 : va / d;
 		}
 		case OP_NEG:
-			return -a();
+			return -va;
 		case OP_SIN:
-			return Math::sin(a());
+			return Math::sin(va);
 		case OP_COS:
-			return Math::cos(a());
+			return Math::cos(va);
 		case OP_TAN:
-			return Math::tan(a());
+			return Math::tan(va);
 		case OP_ASIN:
-			return Math::asin(CLAMP(a(), -1.0, 1.0));
+			return Math::asin(CLAMP(va, -1.0, 1.0));
 		case OP_ACOS:
-			return Math::acos(CLAMP(a(), -1.0, 1.0));
+			return Math::acos(CLAMP(va, -1.0, 1.0));
 		case OP_ATAN:
-			return Math::atan(a());
+			return Math::atan(va);
 		case OP_ATAN2:
-			return Math::atan2(a(), b());
+			return Math::atan2(va, vb);
 		case OP_ABS:
-			return Math::abs(a());
+			return Math::abs(va);
 		case OP_SIGN: {
-			const double v = a();
+			const double v = va;
 			return v > 0 ? 1.0 : v < 0 ? -1.0
 									   : 0.0;
 		}
 		case OP_MIN:
-			return MIN(a(), b());
+			return MIN(va, vb);
 		case OP_MAX:
-			return MAX(a(), b());
+			return MAX(va, vb);
 		case OP_CLAMP: {
-			const double lo = a(), hi = _eval(n.c, p_env);
-			return MAX(lo, MIN(b(), hi));
+			const double lo = va, hi = (n.c >= 0 ? p_values[n.c] : 0.0);
+			return MAX(lo, MIN(vb, hi));
 		}
 		case OP_MOD: {
-			const double d = b();
+			const double d = vb;
 			if (d == 0.0) {
 				return 0.0;
 			}
-			const double v = a();
+			const double v = va;
 			return v - d * Math::floor(v / d);
 		}
 		case OP_REM: {
-			const double d = b();
-			return d == 0.0 ? 0.0 : Math::fmod(a(), d);
+			const double d = vb;
+			return d == 0.0 ? 0.0 : Math::fmod(va, d);
 		}
 		case OP_POW:
-			return Math::pow(a(), b());
+			return Math::pow(va, vb);
 		case OP_SQRT:
-			return Math::sqrt(MAX(a(), 0.0));
+			return Math::sqrt(MAX(va, 0.0));
 		case OP_HYPOT: {
-			const double x = a(), y = b();
+			const double x = va, y = vb;
 			return Math::sqrt(x * x + y * y);
 		}
 		case OP_EXP:
-			return Math::exp(a());
+			return Math::exp(va);
 		case OP_LOG: {
-			const double v = a();
+			const double v = va;
 			return v > 0.0 ? Math::log(v) : 0.0;
 		}
 		case OP_ROUND: {
-			const double step = n.b >= 0 ? b() : 1.0;
+			const double step = n.b >= 0 ? vb : 1.0;
 			if (step == 0.0) {
-				return a();
+				return va;
 			}
-			const double q = a() / step;
+			const double q = va / step;
 			double r = 0.0;
 			switch ((int)n.value) {
 				case 1:
@@ -948,10 +963,10 @@ double TextFxExpr::_eval(int p_node, const TextFxEnv &p_env) const {
 		}
 		case OP_RAND: {
 			// A hash of the arguments' bits, folded left to right: a(b(c)) with `a` the seed so far.
-			const double x = a();
+			const double x = va;
 			double y = 0.0;
 			if (n.b >= 0) {
-				y = b();
+				y = vb;
 			}
 			uint64_t h = 0x9E3779B97F4A7C15ULL;
 			auto mix = [&](double p_v) {
@@ -971,11 +986,119 @@ double TextFxExpr::_eval(int p_node, const TextFxEnv &p_env) const {
 }
 
 double TextFxExpr::eval(const TextFxEnv &p_env) const {
-	if (nodes.is_empty()) {
+	const int count = nodes.size();
+	if (count == 0) {
 		return 0.0;
 	}
-	const double v = _eval(nodes.size() - 1, p_env);
+	// Every node's inputs come before it and the root is last: one pass over the array, no recursion, and a node that two others read
+	// is worked out once. An optimised expression has its constants ready and goes over the other nodes only.
+	double stack_values[MAX_NODES];
+	Vector<double> heap_values;
+	double *values = stack_values;
+	if (count > MAX_NODES) {
+		heap_values.resize(count);
+		values = heap_values.ptrw();
+	}
+	const Node *src = nodes.ptr();
+	if (plan_values.size() == count) {
+		memcpy(values, plan_values.ptr(), sizeof(double) * count);
+		for (const int32_t i : plan_ops) {
+			values[i] = _apply(src[i], values, p_env);
+		}
+		if (text_fx_stats_on) {
+			text_fx_stats_data.node_visits += plan_ops.size();
+		}
+	} else {
+		for (int i = 0; i < count; i++) {
+			values[i] = _apply(src[i], values, p_env);
+		}
+		if (text_fx_stats_on) {
+			text_fx_stats_data.node_visits += count;
+		}
+	}
+	const double v = values[count - 1];
 	return Math::is_finite(v) ? v : 0.0;
+}
+
+void TextFxExpr::optimise() {
+	const int count = nodes.size();
+	if (!text_fx_optimise_on || count == 0) {
+		return;
+	}
+	// What the root reads.
+	Vector<uint8_t> reach;
+	reach.resize(count);
+	reach.fill(0);
+	reach.write[count - 1] = 1;
+	for (int i = count - 1; i >= 0; i--) {
+		if (!reach[i]) {
+			continue;
+		}
+		const Node &n = nodes[i];
+		for (int32_t c : { n.a, n.b, n.c }) {
+			if (c >= 0 && c < i) {
+				reach.write[c] = 1;
+			}
+		}
+	}
+	Vector<int32_t> remap;
+	remap.resize(count);
+	Vector<Node> out;
+	Vector<double> folded; // per node of `out`: its value when it is a constant
+	for (int i = 0; i < count; i++) {
+		if (!reach[i]) {
+			continue;
+		}
+		Node n = nodes[i];
+		if (n.a >= 0) {
+			n.a = remap[n.a];
+		}
+		if (n.b >= 0) {
+			n.b = remap[n.b];
+		}
+		if (n.c >= 0) {
+			n.c = remap[n.c];
+		}
+		// A node whose inputs are all constants is one (an op that reads the glyph or the time has no inputs and stays).
+		const bool has_input = n.a >= 0 || n.b >= 0 || n.c >= 0;
+		if (n.op != OP_CONST && has_input && (n.a < 0 || out[n.a].op == OP_CONST) && (n.b < 0 || out[n.b].op == OP_CONST) && (n.c < 0 || out[n.c].op == OP_CONST)) {
+			Node c;
+			c.op = OP_CONST;
+			c.kind = n.kind;
+			c.value = _apply(n, folded.ptr(), TextFxEnv());
+			n = c;
+		}
+		// The same node again: the one before is it.
+		int found = -1;
+		for (int j = 0; j < out.size(); j++) {
+			const Node &o = out[j];
+			if (o.op == n.op && o.kind == n.kind && o.a == n.a && o.b == n.b && o.c == n.c && memcmp(&o.value, &n.value, sizeof(double)) == 0) {
+				found = j;
+				break;
+			}
+		}
+		if (found >= 0) {
+			remap.write[i] = found;
+			continue;
+		}
+		remap.write[i] = out.size();
+		out.push_back(n);
+		folded.push_back(n.op == OP_CONST ? n.value : 0.0);
+	}
+	// The root is the last node of the old array and the last one made.
+	if (remap[count - 1] != out.size() - 1) {
+		// The root merged into an earlier node (a constant the same as one before it): it goes last, as the evaluator needs.
+		out.push_back(out[remap[count - 1]]);
+	}
+	nodes = out;
+	plan_values.resize(out.size());
+	plan_ops.clear();
+	for (int i = 0; i < out.size(); i++) {
+		plan_values.write[i] = out[i].op == OP_CONST ? out[i].value : 0.0;
+		if (out[i].op != OP_CONST) {
+			plan_ops.push_back(i);
+		}
+	}
 }
 
 double TextFxExpr::eval_radians(const TextFxEnv &p_env) const {
@@ -1106,12 +1229,41 @@ double HtmlUI::text_fx_settle_time(const TextFxProgram &p_program, int p_char_co
 
 // ---- The property ----
 
+namespace {
+// The programs of the declarations read so far, by the declaration as written: an effect on fifty labels is read once, not fifty times
+// (a program is not changed after it is made, so elements can share one). Only a declaration that reads nothing of the style it is in.
+const int TEXT_FX_CACHE_MAX = 256;
+Mutex text_fx_cache_lock;
+HashMap<String, Ref<TextFxProgram>> text_fx_cache;
+} // namespace
+
+void HtmlUI::css_text_effects_cache_clear() {
+	MutexLock lock(text_fx_cache_lock);
+	text_fx_cache.clear();
+}
+
 bool HtmlUI::css_parse_text_effects(TokenReader &r_reader, const StyleContext &p_ctx, Ref<TextFxProgram> &r_out) {
 	r_out.unref();
 	if (r_reader.accept_ident("none")) {
 		return r_reader.at_end();
 	}
 	const int start = r_reader.i;
+	// A length scaled by the text scale is a length of this style's; without that scale the text of the declaration is all there is.
+	const bool keepable = text_fx_optimise_on && p_ctx.absolute_scale == 1.0f;
+	String key;
+	if (keepable) {
+		key = css_serialize_tokens(r_reader.t + start, r_reader.n - start).strip_edges();
+		MutexLock lock(text_fx_cache_lock);
+		if (const Ref<TextFxProgram> *kept = text_fx_cache.getptr(key)) {
+			r_out = *kept;
+			r_reader.i = r_reader.n;
+			if (text_fx_stats_on) {
+				text_fx_stats_data.program_hits++;
+			}
+			return true;
+		}
+	}
+	text_fx_reads_style = false;
 	Ref<TextFxProgram> program;
 	program.instantiate();
 	while (!r_reader.at_end()) {
@@ -1125,13 +1277,42 @@ bool HtmlUI::css_parse_text_effects(TokenReader &r_reader, const StyleContext &p
 	if (program->effects.is_empty()) {
 		return false;
 	}
-	for (const TextFxEffect &e : program->effects) {
+	for (TextFxEffect &e : program->effects) {
+		for (TextFxExpr *x : { &e.tx, &e.ty, &e.rot, &e.sx, &e.sy, &e.opacity, &e.hue, &e.sat, &e.light, &e.alpha, &e.settle }) {
+			x->optimise();
+		}
 		program->uses_elapsed = program->uses_elapsed || e.uses_elapsed();
 		program->has_script = program->has_script || e.is_script();
 	}
 	program->source = css_serialize_tokens(r_reader.t + start, r_reader.i - start).strip_edges();
+	if (text_fx_stats_on) {
+		text_fx_stats_data.program_builds++;
+	}
+	if (keepable && !text_fx_reads_style) {
+		MutexLock lock(text_fx_cache_lock);
+		if (text_fx_cache.size() >= TEXT_FX_CACHE_MAX) {
+			text_fx_cache.clear();
+		}
+		text_fx_cache[key] = program;
+	}
 	r_out = program;
 	return true;
+}
+
+void HtmlUI::text_fx_stats_enable(bool p_enable) {
+	text_fx_stats_on = p_enable;
+}
+
+void HtmlUI::text_fx_optimise_enable(bool p_enable) {
+	text_fx_optimise_on = p_enable;
+}
+
+TextFxStats HtmlUI::text_fx_stats() {
+	return text_fx_stats_data;
+}
+
+void HtmlUI::text_fx_stats_reset() {
+	text_fx_stats_data = TextFxStats();
 }
 
 String HtmlUI::css_serialize_text_effects(const Ref<TextFxProgram> &p_program) {

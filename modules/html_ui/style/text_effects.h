@@ -122,11 +122,19 @@ public:
 		double value = 0.0;
 	};
 	Vector<Node> nodes; // the root is the last
+	// Made by optimise(): the constants in their places, and the nodes that are not constants, in order, so evaluating works those out and
+	// copies the rest. Empty when the expression was not optimised (then every node is worked out).
+	Vector<double> plan_values;
+	Vector<int32_t> plan_ops;
 	bool uses_elapsed = false; // reads elapsed() or age(): it changes as time goes by
 
 	bool is_empty() const { return nodes.is_empty(); }
 	TextFxKind kind() const { return nodes.is_empty() ? TFK_NUM : nodes[nodes.size() - 1].kind; }
 	double eval(const TextFxEnv &p_env) const;
+	// Folds the nodes whose inputs are all constants into constants, merges nodes that are the same, and drops what the root does not
+	// read, so evaluating walks as few nodes as the expression needs. The numbers it gives do not change (a folded node is evaluated by
+	// the same code, in the same order).
+	void optimise();
 	// By what the channel means of a number: px for a length, radians for an angle (a bare number is degrees), a fraction for a
 	// percentage (a bare number is a percentage figure), seconds for a time.
 	double eval_px(const TextFxEnv &p_env) const { return eval(p_env); }
@@ -137,7 +145,8 @@ public:
 	static bool parse(TokenReader &r_reader, const StyleContext &p_ctx, TextFxExpr &r_out);
 
 private:
-	double _eval(int p_node, const TextFxEnv &p_env) const;
+	// The value of one node, from the values of the nodes before it (every node's inputs come first, the root is last).
+	static double _apply(const Node &p_node, const double *p_values, const TextFxEnv &p_env);
 };
 
 // What the effects together made of one glyph. Rotation and scale turn about the middle of the glyph's cell.
@@ -199,6 +208,20 @@ public:
 void text_fx_eval(const TextFxProgram &p_program, const TextFxEnv &p_env, bool p_reduced_motion, TextFxScriptHost *p_host, GlyphFx &r_fx);
 // The seconds after which nothing in the program changes any more for a text of p_count graphemes, or -1 when it never settles.
 double text_fx_settle_time(const TextFxProgram &p_program, int p_char_count);
+
+// What the effects did, for tests and tuning (task 691): counted only between text_fx_stats_enable(true) and (false), on one thread.
+struct TextFxStats {
+	uint64_t program_builds = 0; // a declaration read into a program
+	uint64_t program_hits = 0; // a declaration answered by a program read before
+	uint64_t node_visits = 0; // expression nodes the evaluator touched
+};
+void text_fx_stats_enable(bool p_enable);
+// For tests: false reads expressions as written, with no folding, so the folded ones can be held against them.
+void text_fx_optimise_enable(bool p_enable);
+// Frees the programs kept for declarations read before (at exit).
+void css_text_effects_cache_clear();
+TextFxStats text_fx_stats();
+void text_fx_stats_reset();
 
 // `-godot-text-effect: none | <effect>+`. Fails on anything it cannot read (the declaration is then dropped).
 bool css_parse_text_effects(TokenReader &r_reader, const StyleContext &p_ctx, Ref<TextFxProgram> &r_out);

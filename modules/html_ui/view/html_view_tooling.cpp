@@ -241,6 +241,8 @@ Dictionary HtmlView::get_update_stats() const {
 	d["recorded_items"] = painter.get_stats().created;
 	d["kept_items"] = painter.get_stats().kept;
 	d["restyled_elements"] = (int64_t)tooling.restyled_last;
+	d["restyled_elements_total"] = (int64_t)style_engine.get_restyled_element_count();
+	d["sheet_rebuilds"] = (int64_t)sheet_rebuilds;
 	d["patched_elements_total"] = (int64_t)style_engine.get_patched_element_count();
 	d["laid_out"] = tooling.laid_out_last;
 	d["full_layout"] = tooling.full_layout_last;
@@ -261,6 +263,8 @@ Dictionary HtmlView::get_update_stats() const {
 	d["region_layouts"] = (int64_t)layout_tree.region_layouts;
 	d["soft_region_layouts"] = (int64_t)layout_tree.soft_region_layouts;
 	d["soft_region_climbs"] = (int64_t)layout_tree.soft_region_climbs;
+	d["shift_calls_total"] = (int64_t)layout_tree.shift_calls;
+	d["shift_boxes_total"] = (int64_t)layout_tree.shift_boxes;
 	d["blocks_laid_out_total"] = (int64_t)layout_tree.blocks_laid_out;
 	d["owner_rebuilds"] = (int64_t)layout_tree.owner_rebuilds;
 	d["child_rebuilds"] = (int64_t)layout_tree.child_rebuilds;

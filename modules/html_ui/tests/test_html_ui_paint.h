@@ -804,7 +804,7 @@ static String cache_page(int p_items) {
 static String full_signature(const DisplayList &p_list) {
 	String sig;
 	for (const PaintOp &op : p_list.ops) {
-		sig += vformat("%d:%.2f,%.2f,%.2f,%.2f:%s:%s:%.2f:%d;", (int)op.type, op.shape.rect.position.x, op.shape.rect.position.y, op.shape.rect.size.x, op.shape.rect.size.y, String(op.color), String(op.border_colors[0]), op.opacity, op.text_fragment);
+		sig += vformat("%d:%.2f,%.2f,%.2f,%.2f:%s:%s:%.2f:%d;", (int)op.type, op.shape.rect.position.x, op.shape.rect.position.y, op.shape.rect.size.x, op.shape.rect.size.y, String(op.color), String(op.border_colors[0]), op.x().opacity, op.text_fragment);
 	}
 	return sig;
 }

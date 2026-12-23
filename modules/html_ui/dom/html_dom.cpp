@@ -380,8 +380,13 @@ void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
 }
 
 // What the style sheets read of a sibling like this one (SiblingReads), by its tag, its classes and its id.
+const SiblingReads &Dom::_reads() const {
+	static const SiblingReads everything;
+	return sibling_reads.is_made() ? *sibling_reads.get() : everything;
+}
+
 uint8_t Dom::_sibling_reads_of(const Node &p_node) const {
-	const SiblingReads &r = sibling_reads;
+	const SiblingReads &r = _reads();
 	uint8_t bits = r.unkeyed;
 	if (bits == SiblingReads::ALL) {
 		return bits;
@@ -417,7 +422,7 @@ void Dom::_mark_siblings_for_change(NodeId p_parent, NodeId p_prev, NodeId p_nex
 		_set_dirty(c, DIRTY_STYLE);
 		nodes[c].style_structural = true;
 	}
-	const uint8_t any = sibling_reads.any;
+	const uint8_t any = _reads().any;
 	if (any == 0) {
 		return;
 	}
@@ -593,11 +598,22 @@ int32_t Dom::get_subtree_height(NodeId p_node) const {
 	return best;
 }
 
+bool html_ui_tag_paints_specially(const StringName &p_tag) {
+	static const StringName special[] = { "input", "select", "textarea", "progress", "meter", "details", "summary", "video", "audio", "canvas", "iframe", "object", "embed", "svg", "img", "picture", "dialog", "marquee", "label" };
+	for (const StringName &t : special) {
+		if (p_tag == t) {
+			return true;
+		}
+	}
+	return false;
+}
+
 NodeId Dom::create_element(const StringName &p_tag) {
 	// Copied before _alloc_node(): the argument may be another node's (a template being cloned), and the node array can grow.
 	const StringName lowered = _lower_name(p_tag);
 	const NodeId id = _alloc_node(NODE_ELEMENT);
 	nodes[id].tag = lowered;
+	nodes[id].special_paint = html_ui_tag_paints_specially(lowered);
 	static const StringName prompt_tag("godot-input");
 	if (nodes[id].tag == prompt_tag) {
 		input_prompt_seen = true;

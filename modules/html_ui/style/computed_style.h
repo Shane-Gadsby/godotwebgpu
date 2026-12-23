@@ -1315,6 +1315,9 @@ struct ComputedStyle {
 	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0; }
 	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
 	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
+	// What hit testing's pruning reads of a box (LayoutTree::hit_test): where it can be hit differs from where its ink is. The style engine moves
+	// its hit stamp when a style gains or loses this (StyleEngine::get_hit_stamp()), so a change here must be one of the three it looks at.
+	bool hit_special() const { return has_transform_family() || backface_hidden || position == POSITION_FIXED || position == POSITION_STICKY; }
 	// CSS Masking 1: clip-path, the mask-* lists (the layer count is mask_image's; the others cycle over it) and -webkit-box-reflect.
 	ClipPath clip_path;
 	Vector<BackgroundLayer> mask_image; // image_kind NONE is a layer that masks nothing out

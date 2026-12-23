@@ -1017,12 +1017,15 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 	if (p_delta == Vector2()) {
 		return;
 	}
-	LocalVector<BoxId> stack;
+	tree.shift_calls++;
+	LocalVector<BoxId> &stack = eng.shift_stack; // not re-entered: nothing below calls shift_subtree()
+	stack.clear();
 	stack.push_back(p_box);
 	while (!stack.is_empty()) {
 		BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		Box &bx = b(id);
+		tree.shift_boxes++;
 		bx.border_rect.position += p_delta;
 		bx.anchor += p_delta;
 		if (bx.cross_valid) {

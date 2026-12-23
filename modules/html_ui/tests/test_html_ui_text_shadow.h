@@ -69,7 +69,7 @@ static Counts count(HtmlView *p_view) {
 	for (const PaintOp &op : p_view->get_display_list().ops) {
 		c.texts += op.type == PAINT_TEXT ? 1 : 0;
 		c.shadows += (op.type == PAINT_TEXT && op.text_part == 3) ? 1 : 0;
-		c.filter_layers += (op.type == PAINT_PUSH_LAYER && op.filter_index >= 0) ? 1 : 0;
+		c.filter_layers += (op.type == PAINT_PUSH_LAYER && op.x().filter_index >= 0) ? 1 : 0;
 	}
 	return c;
 }
@@ -89,13 +89,13 @@ TEST_CASE("[HtmlUI][TextShadow] Tuckr's four shadow outline on text is fifteen m
 	REQUIRE(texts.size() == 16);
 	// The text is the last draw, every copy comes before it in the shadow's colour, opaque, moved by at most two pixels
 	CHECK(texts[15].text_part == 0);
-	CHECK(texts[15].text_shift == Vector2());
+	CHECK(texts[15].x().text_shift == Vector2());
 	HashSet<Vector2i> shifts;
 	for (int i = 0; i < 15; i++) {
 		CHECK(texts[i].text_part == 3);
 		CHECK(texts[i].color.is_equal_approx(Color::hex(0x123456ff)));
-		CHECK(MAX(Math::abs(texts[i].text_shift.x), Math::abs(texts[i].text_shift.y)) <= 2.0f);
-		shifts.insert(Vector2i(texts[i].text_shift));
+		CHECK(MAX(Math::abs(texts[i].x().text_shift.x), Math::abs(texts[i].x().text_shift.y)) <= 2.0f);
+		shifts.insert(Vector2i(texts[i].x().text_shift));
 	}
 	CHECK(shifts.size() == 9); // the eight neighbours and the text's own place
 	memdelete(view);
