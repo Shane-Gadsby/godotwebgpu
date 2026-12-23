@@ -5331,7 +5331,7 @@ int TileSetAtlasSource::alternative_no_transform(int p_alternative_id) {
 
 // Getters for texture and tile region (padded or not)
 Ref<Texture2D> TileSetAtlasSource::get_runtime_texture() const {
-	if (use_texture_padding) {
+	if (_is_padding_used()) {
 		return padded_texture;
 	} else {
 		return texture;
@@ -5343,7 +5343,7 @@ Rect2i TileSetAtlasSource::get_runtime_tile_texture_region(Vector2i p_atlas_coor
 	ERR_FAIL_INDEX_V(p_frame, (int)tiles[p_atlas_coords].animation_frames_durations.size(), Rect2i());
 
 	Rect2i src_rect = get_tile_texture_region(p_atlas_coords, p_frame);
-	if (use_texture_padding) {
+	if (_is_padding_used()) {
 		const TileAlternativesData &tad = tiles[p_atlas_coords];
 		Vector2i frame_coords = p_atlas_coords + (tad.size_in_atlas + tad.animation_separation) * ((tad.animation_columns > 0) ? Vector2i(p_frame % tad.animation_columns, p_frame / tad.animation_columns) : Vector2i(p_frame, 0));
 		Vector2i base_pos = frame_coords * (texture_region_size + Vector2i(2, 2)) + Vector2i(1, 1);
@@ -5628,9 +5628,8 @@ Ref<ImageTexture> TileSetAtlasSource::_create_padded_image_texture(const Ref<Tex
 
 	Ref<Image> src_image = p_source->get_image();
 	if (src_image.is_null()) {
-		Ref<ImageTexture> ret;
-		ret.instantiate();
-		return ret;
+		// Nothing to copy from: the caller falls back to the unpadded texture.
+		return Ref<ImageTexture>();
 	}
 	if (src_image->is_compressed()) {
 		src_image = src_image->duplicate();
@@ -5695,33 +5694,43 @@ void TileSetAtlasSource::_update_padded_texture() {
 	}
 
 	padded_texture.instantiate();
+	padding_unavailable = false;
+
+	// A source with no readable image (an ImageTexture made at run time on the web, whose GPU pixels cannot be read back
+	// synchronously) cannot be padded: a missing copy would draw every tile as the placeholder, so the tiles use the source as is.
+	auto pad = [&](const Ref<Texture2D> &p_src) -> Ref<ImageTexture> {
+		Ref<ImageTexture> padded = _create_padded_image_texture(p_src);
+		if (padded.is_null()) {
+			padding_unavailable = true;
+		}
+		return padded;
+	};
 
 	Ref<CanvasTexture> src_canvas_texture = texture;
 	if (src_canvas_texture.is_valid()) {
 		// Use all textures.
 		// Diffuse
 		Ref<Texture2D> src = src_canvas_texture->get_diffuse_texture();
-		Ref<ImageTexture> image_texture;
 		if (src.is_valid()) {
-			padded_texture->set_diffuse_texture(_create_padded_image_texture(src));
+			padded_texture->set_diffuse_texture(pad(src));
 		}
 
 		// Normal
 		src = src_canvas_texture->get_normal_texture();
 		if (src.is_valid()) {
-			padded_texture->set_normal_texture(_create_padded_image_texture(src));
+			padded_texture->set_normal_texture(pad(src));
 		}
 
 		// Specular
 		src = src_canvas_texture->get_specular_texture();
 		if (src.is_valid()) {
-			padded_texture->set_specular_texture(_create_padded_image_texture(src));
+			padded_texture->set_specular_texture(pad(src));
 		}
 
 		// Emission
 		src = src_canvas_texture->get_emission_texture();
 		if (src.is_valid()) {
-			padded_texture->set_emission_texture(_create_padded_image_texture(src));
+			padded_texture->set_emission_texture(pad(src));
 		}
 
 		// Other properties.
@@ -5732,8 +5741,12 @@ void TileSetAtlasSource::_update_padded_texture() {
 		padded_texture->set_texture_repeat(src_canvas_texture->get_texture_repeat());
 	} else {
 		// Use only diffuse.
-		Ref<ImageTexture> image_texture = _create_padded_image_texture(texture);
-		padded_texture->set_diffuse_texture(image_texture);
+		padded_texture->set_diffuse_texture(pad(texture));
+	}
+	if (padding_unavailable) {
+		padded_texture = Ref<CanvasTexture>();
+		emit_changed();
+		return;
 	}
 	padded_texture->connect_changed(callable_mp(this, &TileSetAtlasSource::_queue_update_padded_texture));
 	emit_changed();
