@@ -28,7 +28,8 @@ out="$here/results"
 [ "$update" = 1 ] && out="$here/golden"
 mkdir -p "$out"
 silent=/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh
-[ -x "$silent" ] || silent=""
+# The wrapper needs a PulseAudio server; a build-queue job has none (PULSE_SERVER=unix:/nonexistent), so run without it there (task 768).
+{ [ -x "$silent" ] && pactl info >/dev/null 2>&1; } || silent=""
 $silent xvfb-run -a -s "-screen 0 800x600x24" timeout 300 "$binary" --path "$here" --rendering-driver vulkan --rendering-method forward_plus \
 	--resolution 720x560 -s res://shot.gd -- "${fixtures[@]}" --out "$out" 2>&1 | grep -E "^  |^shot:|SHADER ERROR|Vulkan|GPU|ERROR: " | grep -v "leaked" || true
 [ "$update" = 1 ] && exit 0

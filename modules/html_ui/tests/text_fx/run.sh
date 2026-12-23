@@ -30,7 +30,8 @@ out="$here/results"
 rm -rf "$out"
 mkdir -p "$out"
 silent=/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh
-[ -x "$silent" ] || silent=""
+# The wrapper needs a PulseAudio server; a build-queue job has none (PULSE_SERVER=unix:/nonexistent), so run without it there (task 768).
+{ [ -x "$silent" ] && pactl info >/dev/null 2>&1; } || silent=""
 PULSE_SINK="${PULSE_SINK:-claude_silent}" $silent xvfb-run -a -s "-screen 0 800x600x24" timeout 300 "$binary" --path "$here" --rendering-driver vulkan \
 	--rendering-method forward_plus --resolution 400x240 -s res://capture.gd -- "${fixtures[@]}" --out "$out" 2>&1 \
 	| grep -E "^  |SHADER ERROR|Vulkan|ERROR: |SCRIPT" | grep -v leaked || true

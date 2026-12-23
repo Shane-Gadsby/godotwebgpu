@@ -129,6 +129,7 @@ void Dom::clear() {
 	nodes[0].type = NODE_DOCUMENT;
 	dirty_nodes.clear();
 	moved_nodes.clear();
+	display_cache.clear();
 	_set_dirty(0, DIRTY_ALL_OWN, true);
 	id_index.clear();
 	id_index_dirty = true;
@@ -533,6 +534,9 @@ NodeId Dom::_alloc_node(NodeType p_type) {
 	const uint32_t generation = nodes[id].generation;
 	const bool listed = nodes[id].in_dirty_list; // the slot's old entry in the dirty list is still there
 	nodes[id] = Node();
+	if (!display_cache.is_empty()) {
+		display_cache.erase(id); // (destroy_subtree() erases it as well; this is for a slot a clear() left)
+	}
 	nodes[id].generation = generation;
 	nodes[id].in_dirty_list = listed;
 	nodes[id].type = p_type;
@@ -945,6 +949,9 @@ void Dom::destroy_subtree(NodeId p_node) {
 		const uint32_t generation = nodes[n].generation + 1;
 		const bool listed = nodes[n].in_dirty_list;
 		nodes[n] = Node();
+		if (!display_cache.is_empty()) {
+			display_cache.erase(n);
+		}
 		nodes[n].generation = generation;
 		nodes[n].in_dirty_list = listed;
 		free_list.push_back(n);
@@ -1267,21 +1274,22 @@ const String &Dom::get_display_text(NodeId p_text_node) const {
 	if (!localizer || n.type != NODE_TEXT || n.text.is_empty()) {
 		return n.text;
 	}
-	if (n.display_generation != localization_generation || n.display_source != n.text || (n.display_paragraph && n.display_version != version)) {
-		n.display_generation = localization_generation;
-		n.display_source = n.text;
-		n.display_version = version;
+	DisplayCache &c = display_cache[p_text_node];
+	if (c.generation != localization_generation || c.source != n.text || (c.paragraph && c.version != version)) {
+		c.generation = localization_generation;
+		c.source = n.text;
+		c.version = version;
 		String out;
 		bool paragraph = false;
 		if (localizer->localize_text(*this, p_text_node, out, paragraph)) {
-			n.display_text = out;
-			n.display_paragraph = paragraph;
+			c.text = out;
+			c.paragraph = paragraph;
 		} else {
-			n.display_text = n.text;
-			n.display_paragraph = paragraph; // (a text in a paragraph that has no translation is shown again when its paragraph gets one)
+			c.text = n.text;
+			c.paragraph = paragraph; // (a text in a paragraph that has no translation is shown again when its paragraph gets one)
 		}
 	}
-	return n.display_text;
+	return c.text;
 }
 
 String Dom::get_display_attribute(NodeId p_element, const StringName &p_name) const {

@@ -52,9 +52,22 @@ if [ "$godot" = 1 ]; then
 	for f in "${fixtures[@]:-}"; do [ -n "$f" ] && rm -f "$godot_out/$f.png"; done
 	[ ${#fixtures[@]} -eq 0 ] && rm -f "$godot_out"/*.png
 	# A hidden display, silent audio, the Vulkan driver on the card. The window is the size of the shots.
+	# The silent-audio wrapper needs a PulseAudio server. A build-queue job has PULSE_SERVER=unix:/nonexistent, the wrapper (set -e)
+	# then exits before it starts Godot, and the filter below hid that: every fixture came out "missing picture (godot)" (task 768).
+	# With no server there is nothing to make silent, so run without it.
 	silent=/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh
-	[ -x "$silent" ] || silent=""
+	{ [ -x "$silent" ] && pactl info >/dev/null 2>&1; } || silent=""
+	godot_log="$godot_out/godot.log"
+	set +e
 	$silent xvfb-run -a -s "-screen 0 800x600x24" timeout 300 "$binary" --path "$here" --rendering-driver "$driver" --rendering-method "$renderer" \
-		--resolution 400x300 -s res://shot.gd -- --out "$godot_out" "${fixtures[@]}" 2>&1 | grep -E "^  |^shot:|SHADER ERROR|Vulkan|OpenGL|GPU|ERROR: " | grep -v "leaked" || true
+		--resolution 400x300 -s res://shot.gd -- --out "$godot_out" "${fixtures[@]}" >"$godot_log" 2>&1
+	godot_status=$?
+	set -e
+	grep -E "^  |^shot:|SHADER ERROR|Vulkan|OpenGL|GPU|ERROR: " "$godot_log" | grep -v "leaked" || true
+	# Say why nothing was written, instead of leaving only "missing picture (godot)" per fixture.
+	if ! grep -q "^shot:" "$godot_log"; then
+		echo "Godot wrote no shots (exit status $godot_status, silent-audio wrapper: ${silent:-none}). Last lines of $godot_log:" >&2
+		tail -n 15 "$godot_log" >&2 || true
+	fi
 fi
 python3 "$here/compare.py" "${cmp_args[@]}" "${fixtures[@]}"
