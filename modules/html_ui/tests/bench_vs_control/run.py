@@ -28,6 +28,8 @@ SCREEN_TITLES = {
     "settings": "Settings form (about 45 widgets, 3 sliders move per frame)",
     "transitions": "Transitions (60 cards, CSS transitions vs one Tween)",
     "tooltips": "Tooltip storm (300 cells, the pointer moves one cell per frame)",
+    "dialogue": "Dialogue box (a typewriter line, counted choices, an input prompt and a blended glow over 300 chips)",
+    "deep_nesting": "Deep nesting (40 panels inside each other, a six-level row, card, row menu, the innermost value changes per frame)",
 }
 
 # (label, path into the implementation's aggregate, unit/format, higher_is_better, html_only)

@@ -30,6 +30,7 @@
 
 // HtmlView, part two: DOM events, focus, spatial navigation, scrolling and form controls.
 
+#include "../dom/html_message.h"
 #include "../layout/transform_context.h"
 #include "html_view.h"
 
@@ -157,6 +158,12 @@ Ref<HtmlEvent> HtmlView::_new_event(const String &p_type, NodeId p_target, bool 
 	return ev;
 }
 
+// " on button#buy" for a message about an event, or nothing when the element is gone.
+String HtmlView::_event_target_suffix(const HtmlEvent *p_event) const {
+	const String label = p_event ? _console_element_label(p_event->target, p_event->target_generation) : String();
+	return label.is_empty() ? String() : " on " + label;
+}
+
 void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event) {
 	if (!p_callable.is_valid()) {
 		// A listener whose object was freed (or that lost its method) stays in the list and does nothing: the console says so every time, the engine once.
@@ -164,7 +171,7 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 		const String reason = p_callable.is_null() ? String("the listener is a null Callable.") : (object ? vformat("the listener's object (%s) has no method '%s' any more.", object->get_class(), String(p_callable.get_method())) : vformat("the listener's object (id %d) was freed, so its method '%s' cannot be called.", (int64_t)p_callable.get_object_id(), String(p_callable.get_method())));
 		if (_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, HtmlConsole::LEVEL_ERROR, reason)) {
 			HtmlConsole::OwnPrint own;
-			WARN_PRINT(vformat("HtmlView: a '%s' event was not handled: %s", p_event->type, reason));
+			WARN_PRINT(html_author_message(base_path, 0, 0, vformat("listener of '%s'%s", p_event->type, _event_target_suffix(p_event.ptr())), vformat("the event was not handled: %s", reason), "Remove the listener (remove_event_listener) before freeing its object, or keep the object alive while the page is."));
 		}
 		return;
 	}
@@ -187,7 +194,12 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 		const String text = Variant::get_callable_error_text(p_callable, args, 1, ce);
 		_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, HtmlConsole::LEVEL_ERROR, vformat("calling the listener failed: %s", text));
 		HtmlConsole::OwnPrint own;
-		ERR_PRINT(vformat("HtmlView: calling a '%s' listener failed: %s", p_event->type, text));
+		String file;
+		int line = 0;
+		if (Object *target = p_callable.get_object()) {
+			html_ui_script_method_location(target, p_callable.get_method(), file, line);
+		}
+		ERR_PRINT(html_author_message(file.is_empty() ? base_path : file, line, 0, vformat("listener of '%s'%s", p_event->type, _event_target_suffix(p_event.ptr())), vformat("calling %s failed: %s", String(p_callable.get_method()), text), "A listener gets the HtmlEvent as its one argument, or none: check the method's parameters."));
 	} else if (ret.get_type() == Variant::OBJECT) {
 		_console_note_returned(ret, p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, p_callable.get_object(), p_callable.get_method());
 	}
@@ -395,7 +407,10 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 		h.via_model = false;
 		if (!h.warned) {
 			h.warned = true;
-			WARN_PRINT(vformat("HtmlView: %s=\"%s\": no such method on the component's script, the view's script, its scene owner or a model.", p_attr, p_method));
+			int line = 0, column = 0;
+			source_place(p_node, p_attr, line, column);
+			// (The console has this handler already: an entry per event, from _console_no_handler().)
+			WARN_PRINT(html_author_message(base_path, line, column, vformat("%s=\"%s\"", String(p_attr), p_method), vformat("no such method '%s' on the component's script, the view's script, its scene owner or a model, so this handler does nothing.", String(h.method_name)), vformat("Add func %s(event) to the script of the view (or of the scene that owns it), or check the spelling.", String(h.method_name))));
 		}
 	}
 	return stored();
@@ -661,7 +676,9 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 		const String method = p_handler.method.strip_edges();
 		_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::INLINE, &p_handler, HtmlConsole::LEVEL_ERROR, vformat("calling %s failed: %s", method, detail), target, p_handler.method_name);
 		HtmlConsole::OwnPrint own;
-		ERR_PRINT(vformat("HtmlView: calling %s for '%s' failed%s", method, p_event->type, target ? ": " + detail : String(".")));
+		int line = 0, column = 0;
+		source_place(p_event->current_target, p_handler.attribute, line, column);
+		ERR_PRINT(html_author_message(base_path, line, column, vformat("%s=\"%s\"", String(p_handler.attribute), p_handler.method.strip_edges()), vformat("calling %s for '%s' failed%s", method, p_event->type, target ? ": " + detail : String(".")), "Check the arguments the attribute passes against the method's parameters."));
 	} else if (ret.get_type() == Variant::OBJECT) {
 		_console_note_returned(ret, p_event.ptr(), HtmlConsole::Scope::INLINE, &p_handler, receiver.get_validated_object(), p_handler.method_name);
 	}

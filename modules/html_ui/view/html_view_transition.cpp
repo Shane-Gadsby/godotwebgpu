@@ -32,6 +32,7 @@
 
 #include "html_view_transition.h"
 
+#include "../dom/html_message.h"
 #include "../paint/display_list_builder.h"
 #include "html_view.h"
 
@@ -1259,7 +1260,7 @@ void ViewTransitions::tick(HtmlView &p_view) {
 	if (pending_update) {
 		// A callback that never completes would hold the page on the old state for good: browsers give up after four seconds.
 		if (OS::get_singleton()->get_ticks_msec() - pending_since > 4000) {
-			WARN_PRINT("HtmlView: the view transition's update callback did not complete in four seconds; the transition is skipped.");
+			WARN_PRINT(html_author_message(p_view.get_base_path(), 0, 0, "view transition", "the update callback did not complete in four seconds, so the transition is skipped.", "Make the callback of start_view_transition() return, or await something that finishes."));
 			_end(p_view, true, true);
 		}
 		return;

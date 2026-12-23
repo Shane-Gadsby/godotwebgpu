@@ -192,7 +192,7 @@ bool allowed(const String &p_path, const ResourceGate *p_gate) {
 		return false;
 	}
 	if (!p_gate->allows_path(p_path)) {
-		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", p_path));
+		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", p_path));
 		return false;
 	}
 	return true;

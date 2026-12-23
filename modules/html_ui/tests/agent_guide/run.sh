@@ -29,7 +29,20 @@ run() { # <label> <script> [arguments]
 }
 
 timeout 120 "$editor" --headless --no-header --path "$project" --import >/dev/null 2>&1 || true
-run "page check of the example screen" res://tools/html_check.gd res://ui/shop.html --size=1280x720 --size=1920x1080
+# The page check (section 2) is a command line argument: it needs no script in the project. Exit 0 is a clean page.
+check_page() { # <label> <arguments of --html-check>
+	local label="$1" log="$work/log" code=0
+	shift
+	timeout 120 "$editor" --headless --no-header --path "$project" --html-check "$@" >"$log" 2>&1 || code=$?
+	if [ "$code" -ne 0 ]; then
+		failed=1
+		echo "FAIL $label (exit $code)"
+		head -60 "$log" | sed 's/^/    /'
+	else
+		echo "ok   $label"
+	fi
+}
+check_page "page check of the example screen" res://ui/shop.html --size=1280x720 --size=1920x1080
 run "example test" res://tests/test_shop.gd
 run "CSS lists, API names, screens, drag and drop" res://check_guide.gd
 exit "$failed"

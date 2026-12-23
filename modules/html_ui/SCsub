@@ -155,9 +155,48 @@ if env["platform"] == "web":
 if env["html_ui_size_opt"] and env["platform"] == "web" and env["target"] == "template_release":
     env_html_ui.Append(CCFLAGS=["-Oz"])
 
+# Parts a game may not need, left out of an export template on request (task 626; building.md, "Slimming the HtmlView module"). Each
+# option is on by default. An editor build ignores them (the editor and its tests use every part, and say so once). A file that a left-out
+# part owns is not compiled; the few files that name a part (register_types.cpp, video_controls.cpp, layout/hyphenation.cpp) get a define
+# of their own, in a clone of the environment, so that flipping an option recompiles those files and not the whole module.
+slim_options = {
+    # option: (define the files that name the part see, the files the part owns)
+    "html_ui_tester": ("HTML_UI_TESTER_DISABLED", ["view/html_ui_tester.cpp"]),
+    "html_ui_3d": (
+        "HTML_UI_3D_DISABLED",
+        ["view/html_view_3d.cpp", "view/html_view_3d_drag.cpp", "view/html_pointer_3d.cpp"],
+    ),
+    "html_ui_video_controls": ("HTML_UI_VIDEO_CONTROLS_DISABLED", []),
+    "html_ui_hyphenation": ("HTML_UI_HYPHENATION_DISABLED", []),
+}
+slim_defines = []
+slim_files = set()
+for option, (define, owned) in slim_options.items():
+    if env[option]:
+        continue
+    if env.editor_build:
+        print("html_ui: " + option + "=no is ignored in an editor build (the editor and its tests use every part)")
+        continue
+    print("html_ui: leaving out a part of the module: " + option + "=no")
+    slim_defines.append(define)
+    slim_files.update(os.path.join(Dir(".").srcnode().abspath, f) for f in owned)
+
+# The files that name a part are compiled with the defines of the parts left out.
+slim_named = ["register_types.cpp", "view/video_controls.cpp", "layout/hyphenation.cpp"]
+env_html_ui_named = env_html_ui.Clone()
+if slim_defines:
+    env_html_ui_named.Append(CPPDEFINES=slim_defines)
+
 module_obj = []
 for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"]:
-    env_html_ui.add_source_files(module_obj, sub + "*.cpp")
+    files = []
+    named = []
+    for f in env_html_ui.Glob(sub + "*.cpp"):
+        if str(f).endswith(".gen.cpp") or f.srcnode().abspath in slim_files:
+            continue
+        (named if (sub + os.path.basename(str(f))) in slim_named else files).append(f)
+    env_html_ui.add_source_files(module_obj, files)
+    env_html_ui_named.add_source_files(module_obj, named)
 if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
     # Chrome DevTools on the UI main screen (editor/cdp/): a CDP listener on 127.0.0.1, off by default.
