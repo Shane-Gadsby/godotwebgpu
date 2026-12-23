@@ -1268,6 +1268,9 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
 | Text blurry when scaled | `-godot-text-rendering: msdf` |
 | Big text is a staircase in a pixel art project | The project default filter is Nearest and MSDF glyphs follow it: set `texture_filter = TEXTURE_FILTER_LINEAR` on the view |
 | A bar or number is always 0 | Integer division in the binding |
+| A popup is cut off at the edge of a small view | `popups_leave_view` is off, or it is a `dialog` or a popover with no anchor (`-godot-layer: viewport`), or a `Control` above the view clips |
+| `:first-child`, `:nth-child()` or `li:first-child` is one off on a `bind:for` list | The `<template>` stays in its parent as the first child. Use `:nth-of-type()` / `:first-of-type`, or stripe with `bind:class.odd="index % 2 == 1"` |
+| `--html-check` says a page has contrast and target errors that the game does not | The page links no style sheet (the game sets `stylesheets` from script). Link the sheets in the page |
 
 ## 11. Keeping this file true
 
