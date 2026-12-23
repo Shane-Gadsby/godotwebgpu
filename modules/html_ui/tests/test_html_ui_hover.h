@@ -189,7 +189,8 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] every pseudo-class, pseudo-element, at-r
 		INFO(fn);
 		CHECK_FALSE(LangDocs::get_function(fn).description.is_empty());
 	}
-	CHECK_EQ(LangDocs::get_function("image-set").support, LANG_SUPPORT_UNSUPPORTED);
+	CHECK_EQ(LangDocs::get_function("image-set").support, LANG_SUPPORT_SUPPORTED); // css_gradient.cpp parses it (task 743)
+	CHECK_EQ(LangDocs::get_function("element").support, LANG_SUPPORT_UNSUPPORTED);
 	CHECK_FALSE(LangDocs::get_attribute("div", "class").description.is_empty());
 	CHECK_FALSE(LangDocs::get_attribute("div", "data-score").description.is_empty());
 	CHECK_EQ(LangDocs::get_attribute("godot-slot", "name").support, LANG_SUPPORT_EXTENSION);

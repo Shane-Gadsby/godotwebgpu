@@ -2745,13 +2745,16 @@ class Builder {
 	Vector2 text_shadow_shift;
 	Color text_shadow_color;
 
-	// GODOT_HTML_UI_IMG_SHADOW (an <img> and, since task 560, text): `0` keeps every filter a group (what the pixel tests compare against), `img` leaves text boxes their group (the <img> shortcut only, as before task 560), `force` takes the shortcut on elements
+	// GODOT_HTML_UI_IMG_SHADOW (read by the editor and debug templates only; an <img> and, since task 560, text): `0` keeps every filter a group (what the pixel tests compare against), `img` leaves text boxes their group (the <img> shortcut only, as before task 560), `force` takes the shortcut on elements
 	// that must keep their group too (a blur, a fade, a translucent later shadow), which is how a test proves it can fail.
 	static int img_shadow_mode() {
 		static int mode = -1;
 		if (mode < 0) {
+			mode = 1;
+#ifdef DEBUG_ENABLED // A test switch: a release template never reads the environment (task 743).
 			const String v = OS::get_singleton()->get_environment("GODOT_HTML_UI_IMG_SHADOW");
 			mode = v == "0" ? 0 : (v == "force" ? 2 : (v == "img" ? 3 : 1));
+#endif
 		}
 		return mode;
 	}

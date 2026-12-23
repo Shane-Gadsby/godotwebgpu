@@ -490,7 +490,6 @@ static const PropertyRow property_rows[] = {
 	{ "contain-intrinsic-inline-size", "auto? [ none | <length> ]", "The inline size an element with size containment pretends to have (the width in horizontal text).", 6, LANG_SUPPORT_SUPPORTED, "" },
 	{ "contain-intrinsic-block-size", "auto? [ none | <length> ]", "The block size an element with size containment pretends to have (the height in horizontal text).", 6, LANG_SUPPORT_SUPPORTED, "" },
 	{ "zoom", "normal | reset | <number> | <percentage>", "Scales an element and its layout; a non-standard but widely implemented property.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
-	{ "quotes", "auto | none | [ <string> <string> ]+", "Which quotation marks `open-quote` and `close-quote` produce.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
 	{ "text-decoration-skip-ink", "auto | all | none", "Whether underlines and overlines leave gaps around letter parts that go through them.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
 	{ "text-justify", "auto | inter-character | inter-word | none", "How text is spread when `text-align: justify` is used.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
 	{ "text-rendering", "auto | optimizeSpeed | optimizeLegibility | geometricPrecision", "A hint for the trade-off between text speed and quality; use `-godot-text-rendering` to pick the glyph kind here.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
@@ -1252,7 +1251,7 @@ static const NameRow function_rows[] = {
 	{ "repeating-linear-gradient", "repeating-linear-gradient(...)", "A `linear-gradient()` whose stops repeat.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "repeating-radial-gradient", "repeating-radial-gradient(...)", "A `radial-gradient()` whose stops repeat.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "repeating-conic-gradient", "repeating-conic-gradient(...)", "A `conic-gradient()` whose stops repeat.", LANG_SUPPORT_SUPPORTED, "" },
-	{ "image-set", "image-set(<image> <resolution>#)", "Picks an image by the screen's resolution.", LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
+	{ "image-set", "image-set(<image> <resolution>#)", "Picks an image by the screen's resolution.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "translate", "translate(<length-percentage>, <length-percentage>?)", "Moves the element sideways and up or down.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "translatex", "translateX(<length-percentage>)", "Moves the element sideways.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "translatey", "translateY(<length-percentage>)", "Moves the element up or down.", LANG_SUPPORT_SUPPORTED, "" },
@@ -1298,7 +1297,7 @@ static const NameRow function_rows[] = {
 	{ "shader", "shader(<url>, <name> <value>#)", "Draws the element through a Godot shader file, with uniform values.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "anchor", "anchor(<anchor-name>? <side>, <fallback>?)", "A length taken from the edge of an anchor element, for placing a positioned box.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "anchor-size", "anchor-size(<anchor-name>? <size>, <fallback>?)", "A length taken from the size of an anchor element.", LANG_SUPPORT_SUPPORTED, "" },
-	{ "element", "element(#<id>)", "Uses a live copy of another element as an image.", LANG_SUPPORT_SUPPORTED, "" },
+	{ "element", "element(#<id>)", "Uses a live copy of another element as an image.", LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration that uses it is ignored. Chrome has no `element()` either (Firefox has `-moz-element()`); use a `<godot-slot>` or a texture." },
 	{ "scroll", "scroll(<scroller>? <axis>?)", "An animation timeline driven by a scroll container's position.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "view", "view(<axis>? <inset>?)", "An animation timeline driven by how much of an element is in view.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "symbols", "symbols(<type>? <symbol>+)", "An inline counter style.", LANG_SUPPORT_SUPPORTED, "" },
@@ -1364,7 +1363,6 @@ static const NameRow pseudo_class_rows[] = {
 	{ "double-button", "", "In a scrollbar part: the bar has a button at each end.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "corner-present", "", "In a scrollbar part: there is a corner between the two bars.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "window-inactive", "", "In a scrollbar part: the window does not have focus.", LANG_SUPPORT_SUPPORTED, "" },
-	{ "keyboard", "", "The argument of `:-godot-device()`: the player's last input was from the keyboard.", LANG_SUPPORT_SUPPORTED, "" },
 };
 
 static const NameRow pseudo_element_rows[] = {

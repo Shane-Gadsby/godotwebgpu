@@ -582,7 +582,7 @@ not the numbers.
    elements keep their paint order (a text over a box over a text is as many draws as before), and so does anything the painter cannot bound cheaply (a text with a stroke, an effect or a
    vertical flow, a `-godot-stylebox`). The icons of a run are one draw only when they come from one texture: the image atlas (`html_ui/images/atlas`, off by default: no change in draws was measured with it on the list above, only fewer textures) puts every `<img>`
    of at most 64 x 64 px in shared 512 x 512 pages, one upload a page a frame. A picture CSS asks for (`background-image`, `mask`, `border-image`, list markers), a bigger one and one from `res://`
-   keeps a texture of its own. `GODOT_HTML_UI_ORDER=0` in the environment turns the ordering off (A/B runs and the pixel tests), `GODOT_HTML_UI_ATLAS=0` the atlas.
+   keeps a texture of its own. `GODOT_HTML_UI_ORDER=0` in the environment turns the ordering off (A/B runs and the pixel tests), `GODOT_HTML_UI_ATLAS=0` the atlas (the editor and debug templates read these; a release template ignores them).
    An outer `box-shadow` is drawn as the frame around the part of its box that hides it, not as a quad under the whole box (the test page of cards with `0 2px 8px` shades 35% of the pixels it did), and the shader
    reads its numbers once a vertex. A `backdrop-filter` or `mix-blend-mode` layer copies its own rectangle of the render target (grown by the blur's reach), not the whole target: three frosted panels no longer
    copy and blur three screens. `GODOT_HTML_UI_SHADOW_RING=0` and `GODOT_HTML_UI_COPY_RECT=0` turn those two off.
@@ -597,7 +597,7 @@ not the numbers.
    inline children, `text-shadow`, underline, `-webkit-text-stroke` or ellipsis) and whose `filter` is such a chain of blur-free drop-shadows (a count with an outline)
    draws its text again in each shadow's colour, moved, under the text, with no group (Tuckr's inventory counts: the café went from 17 groups and 2 draw lists to none and 1).
    The same limits apply (no blur, no fade, no background or border of the element, no `overflow` clip, no scale or rotation), and an element with a
-   `<b>` inside its text keeps the group. `GODOT_HTML_UI_IMG_SHADOW=0` in the environment turns the shortcut off for both (the pixel tests compare with it), `=img` for text only.
+   `<b>` inside its text keeps the group. `GODOT_HTML_UI_IMG_SHADOW=0` in the environment turns the shortcut off for both (the pixel tests compare with it), `=img` for text only (editor and debug templates only; a release template ignores it).
 10. `display: none` costs nearly nothing, so keep hidden panels in the page.
 11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,
     unicode-range and font object, in the same order) keeps every font the other views resolved. A two-element page made 100 times costs
