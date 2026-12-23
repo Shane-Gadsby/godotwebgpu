@@ -148,6 +148,7 @@ POOL_MEMBER(images_read_viewport, KEEP, "the page's pipeline: equal to a new vie
 POOL_MEMBER(picture_in_picture_enabled, PROPERTY, "a property of the view, set back to a new view's value")
 POOL_MEMBER(paint_forced, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
 POOL_MEMBER(paint_soft, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
+POOL_MEMBER(script_style_rejections, RESET, "CONSOLE: the set_style() refusals get_css_warnings() lists (task 650), none in a new view")
 POOL_MEMBER(scroll_anchors, RESET, "INTERACTION: the anchor each scroll container keeps (task 638), chosen again by the next layout")
 POOL_MEMBER(scroll_moved_by_layout, KEEP, "the containers a layout moved (scroll anchoring, following the end; task 638): filled and emptied within one update, so empty whenever a view can be released")
 POOL_MEMBER(scrolled_boxes, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")

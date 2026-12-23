@@ -446,6 +446,7 @@ bool HtmlView::_pool_reset() {
 	}
 	if (step_on(POOL_STEP_CONSOLE)) {
 		console = pool->console;
+		script_style_rejections.clear(); // set_style() refusals listed by get_css_warnings() (task 650): a new view has none
 	}
 	if (step_on(POOL_STEP_HANDLERS)) {
 		on_handlers.clear();
