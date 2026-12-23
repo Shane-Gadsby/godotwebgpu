@@ -3551,13 +3551,23 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 
 	rt->mipmap_count = count;
 
+	// The back buffer holds canvas groups as well as copies of the screen, and a group's picture needs a real alpha channel. The main
+	// target's RGB10_A2 has two bits of it (alpha 0, 1/3, 2/3 or 1), so a group's anti-aliased edge came out as all or nothing and a
+	// filter over it darkened or dropped the edge pixels. Use RGBA8 there instead (the display is 8 bits per channel anyway).
+	GLenum backbuffer_internal_format = rt->color_internal_format;
+	GLenum backbuffer_type = rt->color_type;
+	if (backbuffer_internal_format == GL_RGB10_A2) {
+		backbuffer_internal_format = GL_RGBA8;
+		backbuffer_type = GL_UNSIGNED_BYTE;
+	}
+
 	glGenTextures(1, &rt->backbuffer);
 	glBindTexture(GL_TEXTURE_2D, rt->backbuffer);
 	uint32_t texture_size_bytes = 0;
 
 	for (int l = 0; l < count; l++) {
 		texture_size_bytes += width * height * 4;
-		glTexImage2D(GL_TEXTURE_2D, l, rt->color_internal_format, width, height, 0, rt->color_format, rt->color_type, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, l, backbuffer_internal_format, width, height, 0, rt->color_format, backbuffer_type, nullptr);
 		width = MAX(1, (width / 2));
 		height = MAX(1, (height / 2));
 	}
