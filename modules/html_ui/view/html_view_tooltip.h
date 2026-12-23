@@ -60,6 +60,8 @@ class Tooltips {
 	bool waiting = false;
 	bool suppressed = false; // dismissed by a press or a key: not again until the pointer goes to another element
 	String shown_title;
+	uint64_t checked_version = UINT64_MAX; // the page and the language when the title was last read while showing: nothing read again until they change
+	uint32_t checked_language = 0;
 	uint8_t side = 255; // what data-side says
 
 	NodeId _title_owner(const HtmlView &p_view, NodeId p_node) const;
@@ -81,6 +83,7 @@ public:
 		waiting = suppressed = false;
 		waited = 0.0;
 		shown_title = String();
+		checked_version = UINT64_MAX;
 		side = 255;
 	}
 };

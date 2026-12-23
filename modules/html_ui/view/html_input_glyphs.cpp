@@ -39,6 +39,7 @@
 #include "core/input/input.h"
 #include "core/input/input_map.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
@@ -71,9 +72,43 @@ uint64_t g_last_motion_frame = UINT64_MAX;
 Vector2 g_last_motion_relative;
 Vector2 g_last_motion_position;
 
+uint64_t g_setting_reads = 0;
+
 float setting_float(const char *p_name, float p_default) {
+	g_setting_reads++;
 	ProjectSettings *ps = ProjectSettings::get_singleton();
 	return ps && ps->has_setting(p_name) ? (float)(double)ps->get_setting(p_name) : p_default;
+}
+
+// What the device switch reads from the project settings. A stick held over sends an event at the device's report rate, and each one asked
+// the settings three times by name (an interned name and a locked lookup each); now they are read once and again when the settings change
+// (ProjectSettings::settings_changed, which a game that sets one at run time causes at the end of that frame).
+struct SwitchSettings {
+	float axis_engage = 0.5f;
+	float axis_release = 0.25f;
+	float mouse_distance = 12.0f;
+	bool fresh = false;
+	bool watching = false;
+};
+SwitchSettings g_switch;
+
+void on_settings_changed() {
+	g_switch.fresh = false;
+}
+
+const SwitchSettings &switch_settings() {
+	if (!g_switch.fresh) {
+		g_switch.axis_engage = setting_float("html_ui/input/device_switch/axis_engage", 0.5f);
+		g_switch.axis_release = setting_float("html_ui/input/device_switch/axis_release", 0.25f);
+		g_switch.mouse_distance = setting_float("html_ui/input/device_switch/mouse_distance", 12.0f);
+		g_switch.fresh = true;
+		ProjectSettings *ps = ProjectSettings::get_singleton();
+		if (ps && !g_switch.watching) {
+			ps->connect("settings_changed", callable_mp_static(&on_settings_changed));
+			g_switch.watching = true;
+		}
+	}
+	return g_switch;
 }
 } // namespace
 
@@ -87,6 +122,10 @@ HtmlInputDevice::Family HtmlInputDevice::get_family() {
 
 int HtmlInputDevice::get_joypad() {
 	return g_joypad;
+}
+
+uint64_t HtmlInputDevice::get_setting_reads_for_test() {
+	return g_setting_reads;
 }
 
 uint32_t HtmlInputDevice::get_serial() {
@@ -332,8 +371,8 @@ bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event, uint64_t p_now_
 	if (jm.is_valid()) {
 		// A Schmitt trigger per axis: the stick counts as moved when it goes past `engage` after it was back under `release`, so
 		// one that rests off centre, or drifts around the threshold, switches the device once at most.
-		const float engage = setting_float("html_ui/input/device_switch/axis_engage", 0.5f);
-		const float release = MIN(setting_float("html_ui/input/device_switch/axis_release", 0.25f), engage);
+		const float engage = switch_settings().axis_engage;
+		const float release = MIN(switch_settings().axis_release, engage);
 		const float v = Math::abs(jm->get_axis_value());
 		const uint32_t key = (uint32_t(jm->get_device() + 2) << 8) | uint32_t(jm->get_axis());
 		if (v <= release) {
@@ -363,7 +402,7 @@ bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event, uint64_t p_now_
 		}
 		g_mouse_last_msec = p_now_msec;
 		g_mouse_accum += mm->get_relative().length();
-		if (g_mouse_accum >= setting_float("html_ui/input/device_switch/mouse_distance", 12.0f)) {
+		if (g_mouse_accum >= switch_settings().mouse_distance) {
 			g_mouse_accum = 0.0f;
 			set_device(DEVICE_KEYBOARD, g_family);
 		}

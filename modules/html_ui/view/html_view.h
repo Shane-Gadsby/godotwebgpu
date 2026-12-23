@@ -305,8 +305,30 @@ private:
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
-	bool sheets_dirty = true;
+	// The sheets must be handed to the style engine again before the next update. Any assignment (`sheets_dirty = true`) asks for the
+	// whole job: collect the document's sheets, make the entries, restyle every element. note_edit() asks for less, and only when
+	// nothing asked for the whole job: a sheet's text changed, or a value of the theme did (task 688; _update_sheets_incrementally()).
+	struct SheetsDirty {
+		bool dirty = true;
+		bool edits_only = false;
+		SheetsDirty &operator=(bool p_dirty) {
+			dirty = p_dirty;
+			edits_only = false;
+			return *this;
+		}
+		operator bool() const { return dirty; }
+		void note_edit() {
+			if (!dirty) {
+				dirty = true;
+				edits_only = true;
+			}
+		}
+	};
+	SheetsDirty sheets_dirty;
 	uint32_t sheet_rebuilds = 0; // how often the sheets were collected and handed to the style engine again (a restyle of the whole page follows each)
+	uint32_t sheet_edits = 0; // how often an edit of a sheet or a theme value was taken without that: only the elements the changed rules reach restyled
+	uint32_t sheet_edit_marked = 0; // the elements the last of those marked for a restyle
+	uint32_t font_faces_kept = 0; // how often the sheets were handed over again and the faces they declare were the ones registered
 
 	bool style_full = true;
 	bool layout_forced = true;
@@ -458,6 +480,8 @@ private:
 	String pending_fragment; // a #fragment in the base path of the document being loaded: navigated to once it is laid out
 	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
+	uint64_t font_faces_signature = 0; // what the @font-face rules said when the faces were last registered (_font_faces_signature()); 0: never
+	uint64_t _font_faces_signature();
 	uint64_t face_list = 0; // the faces this view registered (HtmlUI::FontResolver::get_face_list()); 0 before it has
 	void _note_face_list(uint64_t p_list); // (the resolver keeps what it resolved against a list some view holds)
 	void _use_font_faces(); // the list in force is the last view's: this view's faces are put back before it lays out or draws
@@ -472,6 +496,10 @@ private:
 	uint64_t image_changed_seen = HtmlUI::ImageDecode::invalidation_serial(); // the pictures dropped from the cache since (reload_image(), a file that changed)
 	void _images_poll(bool p_wait);
 	void _images_arrived(const Vector<String> &p_keys, bool p_all = false);
+
+public:
+	static uint64_t get_image_key_builds_for_test(); // cache keys built while marking what an arrived picture is used by
+private:
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
@@ -483,7 +511,19 @@ private:
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
 
 	// ---- Accessibility ----
-	HtmlUI::Accessibility a11y{ this };
+	// Made when a screen reader asks (_a11y_frame) or a script reads the tree: a view nobody reads aloud carries a pointer, not the tree, its
+	// lookup tables and the record of what was sent. Until it is made nothing needs telling: the first build is from scratch anyway.
+	HtmlUI::LazyBox<HtmlUI::Accessibility> a11y_box;
+	HtmlUI::Accessibility &a11y_made() {
+		HtmlUI::Accessibility &a = a11y_box.make();
+		a.set_view(this);
+		return a;
+	}
+	void a11y_mark_dirty() {
+		if (a11y_box.is_made()) {
+			a11y_box->mark_dirty();
+		}
+	}
 	ColorScheme color_scheme = COLOR_SCHEME_AUTO;
 	MotionPreference reduced_motion = MOTION_AUTO;
 	ContrastPreference contrast = CONTRAST_AUTO;
@@ -804,6 +844,9 @@ private:
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
 	void _rebuild_sheet_entries();
+	// view/html_view_sheet_edits.cpp: an edit of a sheet's text or of a theme value, without the whole page restyled.
+	bool _update_sheets_incrementally();
+	bool _refresh_document_sheets_in_place();
 	// The theme as --theme-<Type>-<item> custom properties (view/html_view_theme.cpp).
 	Ref<CssStyleSheet> theme_variables_sheet;
 	String _make_theme_variable_source();
@@ -1025,6 +1068,7 @@ public:
 	void reload_image(const String &p_url);
 	void set_font_load_delay(float p_seconds);
 	float get_font_load_delay() const { return font_display.get_load_delay(); }
+	uint32_t get_font_faces_held_for_test() const { return font_display.get_held_count(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).
 	void set_picture_in_picture_enabled(bool p_enabled) { picture_in_picture_enabled = p_enabled; }
 	bool is_picture_in_picture_enabled() const { return picture_in_picture_enabled; }
@@ -1422,7 +1466,8 @@ public:
 	Dictionary get_accessibility_tree();
 	String get_accessibility_tree_text();
 	void announce(const String &p_text, bool p_assertive = false);
-	HtmlUI::Accessibility &get_accessibility() { return a11y; }
+	HtmlUI::Accessibility &get_accessibility() { return a11y_made(); }
+	bool has_accessibility_state() const { return a11y_box.is_made(); } // tests: a view no screen reader reads never makes it
 	// What a screen reader asked an element to do (the callable behind each accessibility action).
 	void _accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action);
 
@@ -1438,7 +1483,7 @@ public:
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
-	uint32_t get_a11y_dirty_marks_for_test() const { return a11y.get_dirty_marks_for_test(); } // how often something asked for an accessibility rebuild
+	uint32_t get_a11y_dirty_marks_for_test() const { return a11y_box.is_made() ? a11y_box->get_dirty_marks_for_test() : 0; } // how often something asked for an accessibility rebuild
 	const HtmlUI::ViewTransitions &view_transitions_for_test() const { return view_transitions; }
 	HtmlUI::ViewTransitions &view_transitions_for_test() { return view_transitions; }
 	uint64_t get_display_list_serial_for_test() const { return display_list_serial; } // tests: how many display lists were built (a frame that builds none leaves it)
@@ -1539,6 +1584,7 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
+	static bool sheet_edits_incremental; // (tests) false: every edit of a sheet or a theme value restyles the whole page, as it did before task 688
 	static uint64_t get_input_action_checks_for_test(); // how often a frame or an event looked the html_ui input actions up (process-wide)
 	uint32_t get_events_made_for_test() const { return events_made; } // every DOM event built so far, by any path (one nothing listens to is not)
 	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far

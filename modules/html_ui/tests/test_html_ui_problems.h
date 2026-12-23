@@ -458,9 +458,16 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] cost: the problems of a 3000 line pag
 	CHECK_GT(problems.size(), 1000);
 	CHECK_EQ(again.size(), problems.size());
 	CHECK_GT(fixes, 50);
-	// Loose limits: a slip into something quadratic, not a slow machine. The work is on a worker thread in the editor.
-	CHECK_LT((t2 - t1) / 1000.0, 400.0);
-	CHECK_LT((t3 - t2) / 1000.0, 400.0);
+	// Loose limits: a slip into something quadratic, not a slow machine. The work is on a worker thread in the editor. A sanitizer build
+	// is 5 to 20 times slower (the second run took 452 ms under ThreadSanitizer, CI run 51337748500): the limits grow with it, and a
+	// quadratic slip on 3,000 lines is still far over them.
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED) || defined(MSAN_ENABLED)
+	constexpr double limit_ms = 400.0 * 20.0;
+#else
+	constexpr double limit_ms = 400.0;
+#endif
+	CHECK_LT((t2 - t1) / 1000.0, limit_ms);
+	CHECK_LT((t3 - t2) / 1000.0, limit_ms);
 }
 
 // ---- The editor, through real keys ----

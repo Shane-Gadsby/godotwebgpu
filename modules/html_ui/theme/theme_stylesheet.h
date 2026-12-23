@@ -87,6 +87,7 @@ struct ThemeItemInfo {
 
 class ThemeStylesheet {
 public:
+	static bool merge_overrides_without_parse; // (tests) false: the sheet's text and the runtime variables' rules are parsed whole again at every change of a variable (before task 688)
 	static void install();
 	static void uninstall();
 

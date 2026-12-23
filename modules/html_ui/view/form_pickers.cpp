@@ -1153,7 +1153,7 @@ void FormControls::_open_picker(HtmlView &p_view, NodeId p_node) {
 		st.pk_hour = h;
 	}
 	dom.set_state(p_node, STATE_OPEN, true);
-	const NodeId picker = _find_part(dom, p_node, "picker");
+	const NodeId picker = _find_part(dom, p_node, HTML_FORM_PART("picker"));
 	if (picker != INVALID_NODE) {
 		set_picker_open(dom, picker, true);
 	}
@@ -1164,7 +1164,7 @@ void FormControls::_open_picker(HtmlView &p_view, NodeId p_node) {
 
 void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
-	const NodeId picker = _find_part(dom, p_node, "picker");
+	const NodeId picker = _find_part(dom, p_node, HTML_FORM_PART("picker"));
 	if (picker == INVALID_NODE) {
 		return;
 	}
@@ -1738,7 +1738,7 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 void FormControls::_color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, const Vector2 &p_pos) {
 	Dom &dom = p_view.dom;
 	State &st = _state(dom, p_node);
-	const NodeId part = _find_part(dom, p_node, p_hue ? "color-hue" : "color-area");
+	const NodeId part = _find_part(dom, p_node, p_hue ? HTML_FORM_PART("color-hue") : HTML_FORM_PART("color-area"));
 	if (part == INVALID_NODE) {
 		return;
 	}

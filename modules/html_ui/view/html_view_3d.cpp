@@ -256,6 +256,7 @@ bool HtmlView3D::_uv_to_local(const Vector2 &p_uv, Vector3 &r_point, Vector3 *r_
 }
 
 HtmlView3D::Hit HtmlView3D::_raycast_local(const Vector3 &p_origin, const Vector3 &p_direction, bool p_extended, int p_tri_hint) const {
+	ray_tests++;
 	Hit best;
 	const bool any_side = double_sided || p_extended;
 	switch (shape) {
@@ -420,6 +421,7 @@ HtmlView3D::Hit HtmlView3D::_raycast_local(const Vector3 &p_origin, const Vector
 
 void HtmlView3D::_rebuild_picking() {
 	tris.clear();
+	mesh_serial++;
 	if (shape != SHAPE_CUSTOM || custom_mesh.is_null()) {
 		return;
 	}
@@ -473,6 +475,7 @@ void HtmlView3D::_rebuild_mesh() {
 		return;
 	}
 	tris.clear();
+	mesh_serial++;
 	const int columns = (shape == SHAPE_CURVED && Math::abs(curve_angle) >= MIN_CURVE_DEGREES) ? CLAMP(curve_segments, 1, 256) : 1;
 	Vector<Vector3> vertices;
 	Vector<Vector3> normals;
@@ -941,9 +944,27 @@ void HtmlView3D::request_redraw() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Rays
 
+HtmlView3D::Hit HtmlView3D::_cached_local_hit(const Vector3 &p_origin, const Vector3 &p_direction) const {
+	const Transform3D xform = get_global_transform();
+	RayCache &c = ray_cache;
+	if (!c.valid || c.origin != p_origin || c.direction != p_direction || c.xform != xform || c.size != size || c.shape != (int)shape || c.curve_angle != curve_angle || c.double_sided != double_sided || c.mesh_serial != mesh_serial) {
+		const Transform3D inverse = xform.affine_inverse();
+		c.hit = _raycast_local(inverse.xform(p_origin), inverse.basis.xform(p_direction), false);
+		c.valid = true;
+		c.origin = p_origin;
+		c.direction = p_direction;
+		c.xform = xform;
+		c.size = size;
+		c.shape = (int)shape;
+		c.curve_angle = curve_angle;
+		c.double_sided = double_sided;
+		c.mesh_serial = mesh_serial;
+	}
+	return c.hit;
+}
+
 HtmlView3D::Hit HtmlView3D::raycast_hit(const Vector3 &p_origin, const Vector3 &p_direction, float p_max_distance) const {
-	const Transform3D inverse = get_global_transform().affine_inverse();
-	Hit hit = _raycast_local(inverse.xform(p_origin), inverse.basis.xform(p_direction), false);
+	Hit hit = _cached_local_hit(p_origin, p_direction);
 	if (hit.hit && p_max_distance > 0.0f && hit.t * p_direction.length() > p_max_distance) {
 		hit.hit = false;
 	}
@@ -1142,13 +1163,7 @@ bool HtmlView3D::_pointer_blocked(int p_id) const {
 }
 
 HtmlView3D::Hit HtmlView3D::_pointer_hit(int p_id, const Vector3 &p_origin, const Vector3 &p_direction, bool p_drag) const {
-	const Transform3D inverse = get_global_transform().affine_inverse();
-	const Vector3 lo = inverse.xform(p_origin);
-	const Vector3 ld = inverse.basis.xform(p_direction);
-	Hit hit = _raycast_local(lo, ld, false);
-	if (hit.hit && max_pointer_distance > 0.0f && hit.t * p_direction.length() > max_pointer_distance) {
-		hit.hit = false;
-	}
+	Hit hit = raycast_hit(p_origin, p_direction, max_pointer_distance);
 	if (hit.hit && !p_drag) {
 		if (!_is_nearest(p_origin, p_direction, hit.t) || _occluded(p_origin, p_direction, hit.t)) {
 			hit.hit = false;

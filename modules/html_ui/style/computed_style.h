@@ -1669,9 +1669,9 @@ public:
 		uint32_t refs = 0; // elements that point at it
 		uint32_t klass = 0;
 		uint8_t keyword = 3;
-		uint8_t uses_customs = 0;
 		bool reads_viewport = false; // computing the style read the viewport's size (a vw or vh unit, env()): a resize computes it again (task 687)
 		bool donor = false; // the style sharing table hands it out under share_key: it is not written, and it lives while the table keeps it
+		uint16_t uses_customs = 0; // the custom properties the cascade read: a bit for each of 15 groups of names, and 0x8000 for any (declares one, or an unnamed one)
 		uint64_t share_key = 0;
 		bool parked = false; // released, freed when the frame ends
 	};
@@ -1711,7 +1711,7 @@ public:
 	// Per-slot facts the engine keeps (valid until the next add).
 	uint32_t &klass(int32_t p_slot) { return entries[p_slot].klass; }
 	uint8_t &keyword(int32_t p_slot) { return entries[p_slot].keyword; }
-	uint8_t &uses_customs(int32_t p_slot) { return entries[p_slot].uses_customs; }
+	uint16_t &uses_customs(int32_t p_slot) { return entries[p_slot].uses_customs; }
 	bool &reads_viewport(int32_t p_slot) { return entries[p_slot].reads_viewport; }
 
 	// A new slot holding p_style, with one element on it (the caller points one at it). Returns the slot.

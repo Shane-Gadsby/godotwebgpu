@@ -248,7 +248,7 @@ void HtmlView::_on_style_variable_changed(const String &p_name, const Ref<Theme>
 			return;
 		}
 	}
-	sheets_dirty = true;
+	sheets_dirty.note_edit(); // the two sheets of values are made again; the rules that differ say what restyles
 	queue_update();
 }
 

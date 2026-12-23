@@ -9,6 +9,8 @@ bounds:thirdparty/icu4c/common/rbbi.cpp
 enum:thirdparty/glslang/SPIRV/spirv.hpp
 float-divide-by-zero:thirdparty/amd-fsr2/ffx_fsr2.cpp
 float-divide-by-zero:thirdparty/misc/ok_color.h
+float-divide-by-zero:thirdparty/msdfgen/core/MSDFErrorCorrection.cpp
+float-divide-by-zero:thirdparty/msdfgen/core/edge-segments.cpp
 float-divide-by-zero:thirdparty/rvo2/rvo2_2d/Agent2d.cpp
 float-divide-by-zero:thirdparty/thorvg/src/renderer/cpu_engine/tvgSwFill.cpp
 float-divide-by-zero:thirdparty/thorvg/src/renderer/tvgText.h

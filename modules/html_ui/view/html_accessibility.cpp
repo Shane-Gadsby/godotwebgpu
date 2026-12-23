@@ -288,27 +288,28 @@ public:
 			view(p_view), dom(p_view.dom), styles(p_view.style_result), layout(p_view.layout_tree), out(r_tree) {}
 
 	// ---- DOM helpers ----
-	const String *attr(NodeId p_node, const char *p_name) const { return dom.get_attribute(p_node, StringName(p_name)); }
-	String attr_str(NodeId p_node, const char *p_name) const {
+	// The attribute names are StringNames made once (SNAME) at each place that asks, so a probe is a table lookup and no name is built.
+	const String *attr(NodeId p_node, const StringName &p_name) const { return dom.get_attribute(p_node, p_name); }
+	String attr_str(NodeId p_node, const StringName &p_name) const {
 		const String *s = attr(p_node, p_name);
 		return s ? *s : String();
 	}
-	bool has_attr(NodeId p_node, const char *p_name) const { return dom.has_attribute(p_node, StringName(p_name)); }
+	bool has_attr(NodeId p_node, const StringName &p_name) const { return dom.has_attribute(p_node, p_name); }
 	String tag_of(NodeId p_node) const { return String(dom.get(p_node).tag); }
 	bool is_element(NodeId p_node) const { return p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).type == NODE_ELEMENT; }
 	const ComputedStyle *style_of(NodeId p_node) const { return styles.get(dom, p_node); }
-	bool aria_true(NodeId p_node, const char *p_name) const {
+	bool aria_true(NodeId p_node, const StringName &p_name) const {
 		const String *s = attr(p_node, p_name);
 		return s && s->strip_edges().to_lower() == "true";
 	}
 	String input_type(NodeId p_node) const {
-		const String *t = attr(p_node, "type");
+		const String *t = attr(p_node, SNAME("type"));
 		return t ? t->strip_edges().to_lower() : String();
 	}
 	NodeId by_id(const String &p_id) {
 		return p_id.is_empty() ? INVALID_NODE : dom.get_element_by_id(StringName(p_id));
 	}
-	Vector<NodeId> id_refs(NodeId p_node, const char *p_name) {
+	Vector<NodeId> id_refs(NodeId p_node, const StringName &p_name) {
 		Vector<NodeId> r;
 		const String *s = attr(p_node, p_name);
 		if (!s) {
@@ -344,7 +345,7 @@ public:
 			if (s && s->display == DISPLAY_NONE) {
 				return true;
 			}
-			if (aria_true(n, "aria-hidden") || has_attr(n, "inert")) {
+			if (aria_true(n, SNAME("aria-hidden")) || has_attr(n, SNAME("inert"))) {
 				return true;
 			}
 			if (n == p_node && p_check_visibility && s && s->visibility != VISIBILITY_VISIBLE) {
@@ -367,7 +368,7 @@ public:
 				return true;
 			}
 		}
-		return aria_true(p_node, "aria-hidden") || has_attr(p_node, "inert");
+		return aria_true(p_node, SNAME("aria-hidden")) || has_attr(p_node, SNAME("inert"));
 	}
 
 	Rect2 rect_of(NodeId p_node) const { return view._rect_of(p_node, true); }
@@ -403,7 +404,7 @@ public:
 			if (t == "article" || t == "aside" || t == "main" || t == "nav" || t == "section") {
 				return true;
 			}
-			const String *r = attr(n, "role");
+			const String *r = attr(n, SNAME("role"));
 			if (r && (r->strip_edges() == "article" || r->strip_edges() == "main" || r->strip_edges() == "navigation" || r->strip_edges() == "complementary" || r->strip_edges() == "region")) {
 				return true;
 			}
@@ -411,7 +412,7 @@ public:
 		return false;
 	}
 	bool has_accessible_label_attr(NodeId p_node) const {
-		return !attr_str(p_node, "aria-label").strip_edges().is_empty() || has_attr(p_node, "aria-labelledby") || !attr_str(p_node, "title").strip_edges().is_empty();
+		return !attr_str(p_node, SNAME("aria-label")).strip_edges().is_empty() || has_attr(p_node, SNAME("aria-labelledby")) || !attr_str(p_node, SNAME("title")).strip_edges().is_empty();
 	}
 	NodeId closest(NodeId p_node, const char *p_tag) const {
 		for (NodeId n = dom.get(p_node).parent; is_element(n); n = dom.get(n).parent) {
@@ -426,12 +427,12 @@ public:
 	// for an img with empty alt and the like.
 	String role_of(NodeId p_node) {
 		const String tag = tag_of(p_node);
-		const String *r = attr(p_node, "role");
+		const String *r = attr(p_node, SNAME("role"));
 		if (r) {
 			for (const String &tok : r->strip_edges().to_lower().split_spaces()) {
 				if (tok == "presentation" || tok == "none") {
 					// Presentational roles are ignored on an element that is focusable or carries a global ARIA state.
-					if (view._is_focusable(p_node) || has_attr(p_node, "aria-label") || has_attr(p_node, "aria-labelledby") || has_attr(p_node, "aria-live")) {
+					if (view._is_focusable(p_node) || has_attr(p_node, SNAME("aria-label")) || has_attr(p_node, SNAME("aria-labelledby")) || has_attr(p_node, SNAME("aria-live"))) {
 						break;
 					}
 					return "presentation";
@@ -445,7 +446,7 @@ public:
 			}
 		}
 		if (tag == "a" || tag == "area") {
-			return has_attr(p_node, "href") ? "link" : "";
+			return has_attr(p_node, SNAME("href")) ? "link" : "";
 		}
 		if (tag == "article") {
 			return "article";
@@ -490,14 +491,14 @@ public:
 			return "separator";
 		}
 		if (tag == "img") {
-			const String *alt = attr(p_node, "alt");
+			const String *alt = attr(p_node, SNAME("alt"));
 			if (alt && alt->is_empty() && !has_accessible_label_attr(p_node) && !view._is_focusable(p_node)) {
 				return "presentation";
 			}
 			return "img";
 		}
 		if (tag == "svg" || tag == "lottie") {
-			const String *alt = attr(p_node, "alt");
+			const String *alt = attr(p_node, SNAME("alt"));
 			return has_accessible_label_attr(p_node) || (alt && !alt->strip_edges().is_empty()) ? "img" : "presentation";
 		}
 		if (tag == "input") {
@@ -506,7 +507,7 @@ public:
 				return "button";
 			}
 			if (t == "checkbox") {
-				return has_attr(p_node, "switch") ? "switch" : "checkbox"; // a toggle switch: <input type=checkbox switch>
+				return has_attr(p_node, SNAME("switch")) ? "switch" : "checkbox"; // a toggle switch: <input type=checkbox switch>
 			}
 			if (t == "radio") {
 				return "radio";
@@ -521,9 +522,9 @@ public:
 				return "presentation";
 			}
 			if (t == "search") {
-				return has_attr(p_node, "list") ? "combobox" : "searchbox";
+				return has_attr(p_node, SNAME("list")) ? "combobox" : "searchbox";
 			}
-			return has_attr(p_node, "list") ? "combobox" : "textbox";
+			return has_attr(p_node, SNAME("list")) ? "combobox" : "textbox";
 		}
 		if (tag == "li") {
 			const NodeId p = dom.get(p_node).parent;
@@ -569,7 +570,7 @@ public:
 			return has_accessible_label_attr(p_node) ? "region" : "";
 		}
 		if (tag == "select") {
-			return (has_attr(p_node, "multiple") || attr_str(p_node, "size").to_int() > 1) ? "listbox" : "combobox";
+			return (has_attr(p_node, SNAME("multiple")) || attr_str(p_node, SNAME("size")).to_int() > 1) ? "listbox" : "combobox";
 		}
 		if (tag == "table") {
 			return "table";
@@ -583,7 +584,7 @@ public:
 		if (tag == "td") {
 			const NodeId t = closest(p_node, "table");
 			if (is_element(t)) {
-				const String *tr = attr(t, "role");
+				const String *tr = attr(t, SNAME("role"));
 				if (tr && (tr->strip_edges() == "grid" || tr->strip_edges() == "treegrid")) {
 					return "gridcell";
 				}
@@ -591,7 +592,7 @@ public:
 			return "cell";
 		}
 		if (tag == "th") {
-			const String scope = attr_str(p_node, "scope").strip_edges().to_lower();
+			const String scope = attr_str(p_node, SNAME("scope")).strip_edges().to_lower();
 			if (scope == "row" || scope == "rowgroup") {
 				return "rowheader";
 			}
@@ -611,7 +612,7 @@ public:
 		if (tag == "textarea") {
 			return "textbox";
 		}
-		if (has_attr(p_node, "contenteditable") && attr_str(p_node, "contenteditable").to_lower() != "false") {
+		if (has_attr(p_node, SNAME("contenteditable")) && attr_str(p_node, SNAME("contenteditable")).to_lower() != "false") {
 			return "textbox";
 		}
 		return String();
@@ -619,14 +620,14 @@ public:
 
 	// ---- Hidden / disabled / ancestors ----
 	bool is_disabled(NodeId p_node) {
-		if (dom.get(p_node).state & STATE_DISABLED || has_attr(p_node, "disabled")) {
+		if (dom.get(p_node).state & STATE_DISABLED || has_attr(p_node, SNAME("disabled"))) {
 			return true;
 		}
 		for (NodeId n = p_node; is_element(n); n = dom.get(n).parent) {
-			if (aria_true(n, "aria-disabled")) {
+			if (aria_true(n, SNAME("aria-disabled"))) {
 				return true;
 			}
-			if (n != p_node && tag_of(n) == "fieldset" && has_attr(n, "disabled")) {
+			if (n != p_node && tag_of(n) == "fieldset" && has_attr(n, SNAME("disabled"))) {
 				// Controls in the first legend are not disabled by it.
 				return true;
 			}
@@ -699,17 +700,17 @@ public:
 			if (tag == "input") {
 				return view.forms.get_value(view, p_node);
 			}
-			return attr_str(p_node, "aria-valuetext");
+			return attr_str(p_node, SNAME("aria-valuetext"));
 		}
 		if (p_role == "slider" || p_role == "spinbutton" || p_role == "progressbar" || p_role == "meter") {
-			const String *vt = attr(p_node, "aria-valuetext");
+			const String *vt = attr(p_node, SNAME("aria-valuetext"));
 			if (vt && !vt->is_empty()) {
 				return *vt;
 			}
 			if (tag == "input") {
 				return view.forms.get_value(view, p_node);
 			}
-			return attr_str(p_node, "aria-valuenow");
+			return attr_str(p_node, SNAME("aria-valuenow"));
 		}
 		return String();
 	}
@@ -785,11 +786,11 @@ public:
 		const String tag = tag_of(p_node);
 		const String role = role_of(p_node);
 		// 2B: aria-labelledby.
-		if (!c.in_labelledby && has_attr(p_node, "aria-labelledby")) {
+		if (!c.in_labelledby && has_attr(p_node, SNAME("aria-labelledby"))) {
 			NameCtx sub;
 			sub.in_labelledby = true;
 			String s;
-			for (NodeId ref : id_refs(p_node, "aria-labelledby")) {
+			for (NodeId ref : id_refs(p_node, SNAME("aria-labelledby"))) {
 				sub.visited.clear();
 				sub.hidden_ok = false;
 				const String part = normalise(name_of(ref, false, true, sub));
@@ -804,7 +805,7 @@ public:
 		// 2E (before 2C for embedded controls): a control inside another's label contributes its value.
 		const bool embedded = !p_root && (role == "textbox" || role == "searchbox" || role == "combobox" || role == "listbox" || role == "slider" || role == "spinbutton");
 		// 2C: aria-label.
-		const String aria_label = attr_str(p_node, "aria-label").strip_edges();
+		const String aria_label = attr_str(p_node, SNAME("aria-label")).strip_edges();
 		if (!aria_label.is_empty() && !embedded) {
 			return aria_label;
 		}
@@ -816,12 +817,12 @@ public:
 		}
 		// 2D: the host language's own text alternative.
 		if (tag == "img" || tag == "lottie" || (tag == "input" && input_type(p_node) == "image") || tag == "area") {
-			const String *alt = attr(p_node, "alt");
+			const String *alt = attr(p_node, SNAME("alt"));
 			if (alt && !alt->strip_edges().is_empty()) {
 				return alt->strip_edges();
 			}
 			if (tag == "input") {
-				const String v = attr_str(p_node, "value").strip_edges();
+				const String v = attr_str(p_node, SNAME("value")).strip_edges();
 				return v.is_empty() ? String("Submit") : v;
 			}
 		} else if (tag == "input") {
@@ -831,7 +832,7 @@ public:
 				if (!lab.is_empty()) {
 					return lab;
 				}
-				const String v = attr_str(p_node, "value").strip_edges();
+				const String v = attr_str(p_node, SNAME("value")).strip_edges();
 				if (!v.is_empty()) {
 					return v;
 				}
@@ -874,7 +875,7 @@ public:
 				}
 			}
 		} else if (tag == "option" || tag == "optgroup") {
-			const String lab = attr_str(p_node, "label").strip_edges();
+			const String lab = attr_str(p_node, SNAME("label")).strip_edges();
 			if (!lab.is_empty()) {
 				return lab;
 			}
@@ -898,7 +899,7 @@ public:
 			}
 		}
 		// 2I: the tooltip attribute.
-		const String title = attr_str(p_node, "title").strip_edges();
+		const String title = attr_str(p_node, SNAME("title")).strip_edges();
 		if (!title.is_empty()) {
 			if (r_from_title) {
 				*r_from_title = true;
@@ -907,7 +908,7 @@ public:
 		}
 		// Placeholder is the last resort of a text control.
 		if ((tag == "input" || tag == "textarea") && role != "button") {
-			const String ph = attr_str(p_node, "placeholder").strip_edges();
+			const String ph = attr_str(p_node, SNAME("placeholder")).strip_edges();
 			if (!ph.is_empty()) {
 				return ph;
 			}
@@ -916,11 +917,11 @@ public:
 	}
 
 	String description_of(NodeId p_node, bool p_title_used) {
-		if (has_attr(p_node, "aria-describedby")) {
+		if (has_attr(p_node, SNAME("aria-describedby"))) {
 			NameCtx sub;
 			sub.in_labelledby = true;
 			String s;
-			for (NodeId ref : id_refs(p_node, "aria-describedby")) {
+			for (NodeId ref : id_refs(p_node, SNAME("aria-describedby"))) {
 				sub.visited.clear();
 				sub.hidden_ok = false;
 				const String part = normalise(name_of(ref, false, true, sub));
@@ -932,12 +933,12 @@ public:
 				return s;
 			}
 		}
-		const String d = attr_str(p_node, "aria-description").strip_edges();
+		const String d = attr_str(p_node, SNAME("aria-description")).strip_edges();
 		if (!d.is_empty()) {
 			return d;
 		}
 		if (!p_title_used) {
-			return attr_str(p_node, "title").strip_edges();
+			return attr_str(p_node, SNAME("title")).strip_edges();
 		}
 		return String();
 	}
@@ -949,7 +950,7 @@ public:
 				continue;
 			}
 			NodeId target = INVALID_NODE;
-			const String *f = attr(n, "for");
+			const String *f = attr(n, SNAME("for"));
 			if (f) {
 				const NodeId t = by_id(*f);
 				if (t != INVALID_NODE && FormControls::is_labelable(dom, t)) {
@@ -1005,8 +1006,8 @@ public:
 				while ((int)pending_rowspan.size() > col && pending_rowspan[col] > 0) {
 					col++;
 				}
-				const int cs = MAX(1, attr_str(c, "colspan").to_int());
-				const int rs = MAX(1, attr_str(c, "rowspan").to_int());
+				const int cs = MAX(1, attr_str(c, SNAME("colspan")).to_int());
+				const int rs = MAX(1, attr_str(c, SNAME("rowspan")).to_int());
 				cell_position[c] = Vector2i(row, col + 1);
 				cell_span[c] = Vector2i(rs, cs);
 				while ((int)pending_rowspan.size() < col + cs) {
@@ -1024,8 +1025,8 @@ public:
 				}
 			}
 		}
-		const String *rc = attr(p_table, "aria-rowcount");
-		const String *cc = attr(p_table, "aria-colcount");
+		const String *rc = attr(p_table, SNAME("aria-rowcount"));
+		const String *cc = attr(p_table, SNAME("aria-colcount"));
 		table_size[p_table] = Vector2i(rc ? rc->to_int() : row, cc ? cc->to_int() : cols);
 	}
 
@@ -1046,10 +1047,10 @@ public:
 	// 159 reparents them the same way). An element has one owner (the first that names it), never owns itself or one of its
 	// ancestors, and an owner that is not exposed owns nothing.
 	void scan_owns(NodeId p_owner) {
-		if (!has_attr(p_owner, "aria-owns") || !owner_exposed(p_owner)) {
+		if (!has_attr(p_owner, SNAME("aria-owns")) || !owner_exposed(p_owner)) {
 			return;
 		}
-		for (NodeId t : id_refs(p_owner, "aria-owns")) {
+		for (NodeId t : id_refs(p_owner, SNAME("aria-owns"))) {
 			if (t == p_owner || owner_of.has(t) || !is_element(t)) {
 				continue;
 			}
@@ -1129,31 +1130,31 @@ public:
 		n.name = name_of(e, true, false, c, &from_title);
 		title_used = from_title;
 		n.description = description_of(e, title_used);
-		n.tooltip = title_used ? String() : attr_str(e, "title").strip_edges();
+		n.tooltip = title_used ? String() : attr_str(e, SNAME("title")).strip_edges();
 		if (n.tooltip == n.description) {
 			n.tooltip = String();
 		}
-		n.language = attr_str(e, "lang").strip_edges();
-		n.shortcut = attr_str(e, "aria-keyshortcuts");
+		n.language = attr_str(e, SNAME("lang")).strip_edges();
+		n.shortcut = attr_str(e, SNAME("aria-keyshortcuts"));
 		if (n.shortcut.is_empty()) {
-			n.shortcut = attr_str(e, "accesskey");
+			n.shortcut = attr_str(e, SNAME("accesskey"));
 		}
-		n.role_description = attr_str(e, "aria-roledescription").strip_edges();
+		n.role_description = attr_str(e, SNAME("aria-roledescription")).strip_edges();
 		if (tag == "a" || tag == "area") {
-			n.url = attr_str(e, "href");
+			n.url = attr_str(e, SNAME("href"));
 		}
 		if (tag == "input" || tag == "textarea") {
-			n.placeholder = attr_str(e, "placeholder");
+			n.placeholder = attr_str(e, SNAME("placeholder"));
 		}
 		n.focusable = view._is_focusable(e);
 		n.disabled = is_disabled(e);
-		n.readonly = has_attr(e, "readonly") || aria_true(e, "aria-readonly");
-		n.required = has_attr(e, "required") || aria_true(e, "aria-required");
-		const String inv = attr_str(e, "aria-invalid").strip_edges().to_lower();
+		n.readonly = has_attr(e, SNAME("readonly")) || aria_true(e, SNAME("aria-readonly"));
+		n.required = has_attr(e, SNAME("required")) || aria_true(e, SNAME("aria-required"));
+		const String inv = attr_str(e, SNAME("aria-invalid")).strip_edges().to_lower();
 		n.invalid = inv == "true" || inv == "grammar" || inv == "spelling";
-		n.busy = aria_true(e, "aria-busy");
-		n.modal = aria_true(e, "aria-modal");
-		n.multiselectable = aria_true(e, "aria-multiselectable") || (tag == "select" && has_attr(e, "multiple"));
+		n.busy = aria_true(e, SNAME("aria-busy"));
+		n.modal = aria_true(e, SNAME("aria-modal"));
+		n.multiselectable = aria_true(e, SNAME("aria-multiselectable")) || (tag == "select" && has_attr(e, SNAME("multiple")));
 		n.bounds = rect_of(e);
 		const ComputedStyle *st = style_of(e);
 		n.clips_children = st && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE);
@@ -1164,7 +1165,7 @@ public:
 			if (tag.length() == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6') {
 				lvl = tag[1] - '0';
 			}
-			const String *al = attr(e, "aria-level");
+			const String *al = attr(e, SNAME("aria-level"));
 			if (al && al->strip_edges().is_valid_int()) {
 				lvl = CLAMP(al->strip_edges().to_int(), 1, 9);
 			} else if (!(tag.length() == 2 && tag[0] == 'h')) {
@@ -1172,17 +1173,17 @@ public:
 			}
 			n.level = lvl;
 		} else if (role == "treeitem" || role == "listitem") {
-			const String *al = attr(e, "aria-level");
+			const String *al = attr(e, SNAME("aria-level"));
 			if (al && al->strip_edges().is_valid_int()) {
 				n.level = al->strip_edges().to_int();
 			}
 		}
 
 		// Checked, pressed, expanded, selected.
-		const String aria_checked = attr_str(e, "aria-checked").strip_edges().to_lower();
-		const String aria_pressed = attr_str(e, "aria-pressed").strip_edges().to_lower();
+		const String aria_checked = attr_str(e, SNAME("aria-checked")).strip_edges().to_lower();
+		const String aria_pressed = attr_str(e, SNAME("aria-pressed")).strip_edges().to_lower();
 		if (tag == "input" && (input_type(e) == "checkbox" || input_type(e) == "radio")) {
-			if (input_type(e) == "checkbox" && has_attr(e, "indeterminate")) {
+			if (input_type(e) == "checkbox" && has_attr(e, SNAME("indeterminate"))) {
 				n.checked = 2;
 			} else {
 				n.checked = view.forms.get_checked(view, e) ? 1 : 0;
@@ -1192,7 +1193,7 @@ public:
 		} else if (role == "button" && !aria_pressed.is_empty() && aria_pressed != "undefined") {
 			n.checked = aria_pressed == "true" ? 1 : (aria_pressed == "mixed" ? 2 : 0);
 		}
-		const String aria_expanded = attr_str(e, "aria-expanded").strip_edges().to_lower();
+		const String aria_expanded = attr_str(e, SNAME("aria-expanded")).strip_edges().to_lower();
 		if (aria_expanded == "true") {
 			n.expanded = 1;
 		} else if (aria_expanded == "false") {
@@ -1201,10 +1202,10 @@ public:
 		if (tag == "summary") {
 			const NodeId d = dom.get(e).parent;
 			if (is_element(d) && tag_of(d) == "details") {
-				n.expanded = has_attr(d, "open") ? 1 : 0;
+				n.expanded = has_attr(d, SNAME("open")) ? 1 : 0;
 			}
 		}
-		const String aria_selected = attr_str(e, "aria-selected").strip_edges().to_lower();
+		const String aria_selected = attr_str(e, SNAME("aria-selected")).strip_edges().to_lower();
 		if (aria_selected == "true") {
 			n.selected = 1;
 		} else if (aria_selected == "false") {
@@ -1212,10 +1213,10 @@ public:
 		}
 		if (tag == "option") {
 			const NodeId sel = closest(e, "select");
-			n.selected = (sel != INVALID_NODE && FormControls::selected_option(dom, sel) == e) ? 1 : (has_attr(e, "selected") ? 1 : 0);
+			n.selected = (sel != INVALID_NODE && FormControls::selected_option(dom, sel) == e) ? 1 : (has_attr(e, SNAME("selected")) ? 1 : 0);
 		}
 		// Popups.
-		const String haspopup = attr_str(e, "aria-haspopup").strip_edges().to_lower();
+		const String haspopup = attr_str(e, SNAME("aria-haspopup")).strip_edges().to_lower();
 		if (haspopup == "true" || haspopup == "menu") {
 			n.popup = AccessibilityServerEnums::POPUP_MENU;
 		} else if (haspopup == "listbox") {
@@ -1259,13 +1260,13 @@ public:
 			if (tag == "input" && (input_type(e) == "range" || input_type(e) == "number")) {
 				const String t = input_type(e);
 				if (t == "range") {
-					n.range_min = has_attr(e, "min") ? attr_str(e, "min").to_float() : 0.0;
-					n.range_max = has_attr(e, "max") ? attr_str(e, "max").to_float() : 100.0;
-					n.range_step = has_attr(e, "step") && attr_str(e, "step").to_float() > 0 ? attr_str(e, "step").to_float() : 1.0;
+					n.range_min = has_attr(e, SNAME("min")) ? attr_str(e, SNAME("min")).to_float() : 0.0;
+					n.range_max = has_attr(e, SNAME("max")) ? attr_str(e, SNAME("max")).to_float() : 100.0;
+					n.range_step = has_attr(e, SNAME("step")) && attr_str(e, SNAME("step")).to_float() > 0 ? attr_str(e, SNAME("step")).to_float() : 1.0;
 				} else {
-					n.range_min = has_attr(e, "min") ? attr_str(e, "min").to_float() : -Math::INF;
-					n.range_max = has_attr(e, "max") ? attr_str(e, "max").to_float() : Math::INF;
-					n.range_step = has_attr(e, "step") && attr_str(e, "step").to_float() > 0 ? attr_str(e, "step").to_float() : 1.0;
+					n.range_min = has_attr(e, SNAME("min")) ? attr_str(e, SNAME("min")).to_float() : -Math::INF;
+					n.range_max = has_attr(e, SNAME("max")) ? attr_str(e, SNAME("max")).to_float() : Math::INF;
+					n.range_step = has_attr(e, SNAME("step")) && attr_str(e, SNAME("step")).to_float() > 0 ? attr_str(e, SNAME("step")).to_float() : 1.0;
 				}
 				const String v = view.forms.get_value(view, e);
 				n.range_value = v.to_float();
@@ -1273,28 +1274,28 @@ public:
 				native_value_set = true;
 			} else if (tag == "progress") {
 				n.range_min = 0;
-				n.range_max = has_attr(e, "max") && attr_str(e, "max").to_float() > 0 ? attr_str(e, "max").to_float() : 1.0;
-				n.range_has_value = has_attr(e, "value");
-				n.range_value = attr_str(e, "value").to_float();
+				n.range_max = has_attr(e, SNAME("max")) && attr_str(e, SNAME("max")).to_float() > 0 ? attr_str(e, SNAME("max")).to_float() : 1.0;
+				n.range_has_value = has_attr(e, SNAME("value"));
+				n.range_value = attr_str(e, SNAME("value")).to_float();
 				native_value_set = true;
 			} else if (tag == "meter") {
-				n.range_min = has_attr(e, "min") ? attr_str(e, "min").to_float() : 0.0;
-				n.range_max = has_attr(e, "max") ? attr_str(e, "max").to_float() : 1.0;
-				n.range_value = attr_str(e, "value").to_float();
+				n.range_min = has_attr(e, SNAME("min")) ? attr_str(e, SNAME("min")).to_float() : 0.0;
+				n.range_max = has_attr(e, SNAME("max")) ? attr_str(e, SNAME("max")).to_float() : 1.0;
+				n.range_value = attr_str(e, SNAME("value")).to_float();
 				native_value_set = true;
 			}
 			if (!native_value_set) {
-				if (has_attr(e, "aria-valuemin")) {
-					n.range_min = attr_str(e, "aria-valuemin").to_float();
+				if (has_attr(e, SNAME("aria-valuemin"))) {
+					n.range_min = attr_str(e, SNAME("aria-valuemin")).to_float();
 				}
-				if (has_attr(e, "aria-valuemax")) {
-					n.range_max = attr_str(e, "aria-valuemax").to_float();
+				if (has_attr(e, SNAME("aria-valuemax"))) {
+					n.range_max = attr_str(e, SNAME("aria-valuemax")).to_float();
 				}
-				n.range_has_value = has_attr(e, "aria-valuenow");
-				n.range_value = attr_str(e, "aria-valuenow").to_float();
-				n.value = attr_str(e, "aria-valuetext");
+				n.range_has_value = has_attr(e, SNAME("aria-valuenow"));
+				n.range_value = attr_str(e, SNAME("aria-valuenow")).to_float();
+				n.value = attr_str(e, SNAME("aria-valuetext"));
 			} else if (n.value.is_empty()) {
-				n.value = attr_str(e, "aria-valuetext");
+				n.value = attr_str(e, SNAME("aria-valuetext"));
 			}
 			if (tag == "input" && input_type(e) == "number") {
 				n.role = AccessibilityServerEnums::ROLE_SPIN_BUTTON;
@@ -1303,7 +1304,7 @@ public:
 
 		// aria-current: any non-empty value but "false" says something is current; the unknown ones are "true" (ARIA 1.2).
 		{
-			const String cur = attr_str(e, "aria-current").strip_edges().to_lower();
+			const String cur = attr_str(e, SNAME("aria-current")).strip_edges().to_lower();
 			if (!cur.is_empty() && cur != "false") {
 				static const char *const kinds[] = { "true", "page", "step", "location", "date", "time" };
 				n.current = 0; // anything else is "true"
@@ -1331,13 +1332,13 @@ public:
 				}
 			}
 			if (def >= 0) {
-				const String o = attr_str(e, "aria-orientation").strip_edges().to_lower();
+				const String o = attr_str(e, SNAME("aria-orientation")).strip_edges().to_lower();
 				n.orientation = o == "horizontal" ? 0 : (o == "vertical" ? 1 : def);
 			}
 		}
 
 		// Live regions.
-		const String live = attr_str(e, "aria-live").strip_edges().to_lower();
+		const String live = attr_str(e, SNAME("aria-live")).strip_edges().to_lower();
 		if (live == "polite") {
 			n.live = 1;
 		} else if (live == "assertive") {
@@ -1349,7 +1350,7 @@ public:
 				n.live = 1;
 			}
 		}
-		n.live_atomic = aria_true(e, "aria-atomic") || role == "alert" || role == "status";
+		n.live_atomic = aria_true(e, SNAME("aria-atomic")) || role == "alert" || role == "status";
 
 		// Table and list structure.
 		if (role == "table" || role == "grid" || role == "treegrid") {
@@ -1383,7 +1384,7 @@ public:
 		if (role == "list") {
 			int count = 0;
 			for (NodeId child = dom.get(e).first_child; child != INVALID_NODE; child = dom.get(child).next_sibling) {
-				if (is_element(child) && (tag_of(child) == "li" || attr_str(child, "role") == "listitem") && !own_hidden(child)) {
+				if (is_element(child) && (tag_of(child) == "li" || attr_str(child, SNAME("role")) == "listitem") && !own_hidden(child)) {
 					count++;
 				}
 			}
@@ -1391,20 +1392,20 @@ public:
 		}
 
 		// Relations.
-		n.labelled_by = id_refs(e, "aria-labelledby");
+		n.labelled_by = id_refs(e, SNAME("aria-labelledby"));
 		if (n.labelled_by.is_empty() && labels_of.has(e)) {
 			for (NodeId l : labels_of[e]) {
 				n.labelled_by.push_back(l);
 			}
 		}
-		n.described_by = id_refs(e, "aria-describedby");
-		n.controls = id_refs(e, "aria-controls");
-		n.flow_to = id_refs(e, "aria-flowto");
-		const Vector<NodeId> err = id_refs(e, "aria-errormessage");
+		n.described_by = id_refs(e, SNAME("aria-describedby"));
+		n.controls = id_refs(e, SNAME("aria-controls"));
+		n.flow_to = id_refs(e, SNAME("aria-flowto"));
+		const Vector<NodeId> err = id_refs(e, SNAME("aria-errormessage"));
 		if (!err.is_empty() && n.invalid) {
 			n.error_message = err[0];
 		}
-		const Vector<NodeId> ad = id_refs(e, "aria-activedescendant");
+		const Vector<NodeId> ad = id_refs(e, SNAME("aria-activedescendant"));
 		if (!ad.is_empty()) {
 			n.active_descendant = ad[0];
 		}
@@ -1413,7 +1414,7 @@ public:
 	}
 
 	bool has_click_handler(NodeId e) const {
-		if (has_attr(e, "onclick") || has_attr(e, "on:click")) {
+		if (has_attr(e, SNAME("onclick")) || has_attr(e, SNAME("on:click"))) {
 			return true;
 		}
 		HashMap<NodeId, Vector<HtmlView::Listener>>::ConstIterator it = view.listeners.find(e);
@@ -1490,7 +1491,7 @@ public:
 
 	// Whether a generic element (no role) is kept as a node: it names itself, is focusable, or is a live region.
 	bool keep_generic(NodeId e) const {
-		return has_click_handler(e) || has_attr(e, "aria-label") || has_attr(e, "aria-labelledby") || has_attr(e, "aria-live") || has_attr(e, "aria-owns") || has_attr(e, "aria-describedby") || has_attr(e, "title") || view._is_focusable(e) || has_attr(e, "accesskey") || has_attr(e, "aria-roledescription") || has_attr(e, "tabindex");
+		return has_click_handler(e) || has_attr(e, SNAME("aria-label")) || has_attr(e, SNAME("aria-labelledby")) || has_attr(e, SNAME("aria-live")) || has_attr(e, SNAME("aria-owns")) || has_attr(e, SNAME("aria-describedby")) || has_attr(e, SNAME("title")) || view._is_focusable(e) || has_attr(e, SNAME("accesskey")) || has_attr(e, SNAME("aria-roledescription")) || has_attr(e, SNAME("tabindex"));
 	}
 
 	void walk_children(NodeId p_node, int p_parent) {
@@ -1674,7 +1675,7 @@ public:
 		NodeId html = dom.get_document_element();
 		if (html != INVALID_NODE) {
 			// The document's name: aria-label of <html> or <body>, else the <title>.
-			root.name = attr_str(html, "aria-label").strip_edges();
+			root.name = attr_str(html, SNAME("aria-label")).strip_edges();
 			NodeId head = dom.get_head();
 			if (root.name.is_empty() && head != INVALID_NODE) {
 				for (NodeId c = dom.get(head).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
@@ -1684,7 +1685,7 @@ public:
 					}
 				}
 			}
-			root.language = attr_str(html, "lang").strip_edges();
+			root.language = attr_str(html, SNAME("lang")).strip_edges();
 		}
 		root.bounds = Rect2(Vector2(), view.get_size());
 		root.focusable = false;
@@ -1785,6 +1786,7 @@ void Accessibility::build(A11yTree &r_tree, const A11yTree *p_previous) {
 }
 
 void Accessibility::_rebuild() {
+	rebuilds++;
 	A11yTree next;
 	build(next, tree_valid ? &tree : nullptr);
 	for (const A11yAnnouncement &a : next.announcements) {
@@ -1792,7 +1794,7 @@ void Accessibility::_rebuild() {
 		queue_speech(a.text, a.assertive);
 	}
 	next.announcements.clear();
-	tree = next;
+	tree = std::move(next); // (a move: the two lookup tables are not copied node by node)
 	tree_valid = true;
 	dirty = false;
 	built_version = view->dom.get_version();

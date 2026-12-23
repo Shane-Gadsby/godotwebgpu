@@ -46,6 +46,9 @@
 
 class HtmlView;
 
+// The tag of an internal part of a control, made once at the place that asks (a part is looked for each time a control is laid out).
+#define HTML_FORM_PART(m_name) SNAME("-godot-pe-" m_name)
+
 namespace HtmlUI {
 
 struct FindHighlights;
@@ -441,7 +444,7 @@ private:
 	void _sync_range(HtmlView &p_view, NodeId p_node);
 	void _sync_progress(HtmlView &p_view, NodeId p_node);
 	void _sync_meter(HtmlView &p_view, NodeId p_node);
-	static NodeId _find_part(const Dom &p_dom, NodeId p_host, const char *p_name);
+	static NodeId _find_part(const Dom &p_dom, NodeId p_host, const StringName &p_tag); // HTML_FORM_PART("slider-track")
 
 	// Constraint validation (view/form_validation.cpp).
 	void _controls_of(const Dom &p_dom, NodeId p_node, LocalVector<NodeId> &r_controls) const;
