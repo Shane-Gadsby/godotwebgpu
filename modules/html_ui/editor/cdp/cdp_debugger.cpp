@@ -31,6 +31,7 @@
 #include "cdp_debugger.h"
 
 #include "cdp_server.h"
+#include "html_ui_cdp.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
@@ -47,8 +48,6 @@ namespace HtmlUI {
 // Names and places
 
 static const int MAX_SCRIPTS = 2000;
-static const int MAX_VALUE_TEXT = 200;
-static const int MAX_VARIABLES = 1000;
 
 // A script of the project is announced with the url of its file, so the Sources panel files it under the folders of the project.
 String CdpGameDebugger::_url_of(const String &p_path) {
@@ -185,52 +184,11 @@ void CdpGameDebugger::_event_all(const String &p_method, const Dictionary &p_par
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Values
-
-Dictionary CdpGameDebugger::_remote_object(const Variant &p_value) {
-	Dictionary o;
-	switch (p_value.get_type()) {
-		case Variant::NIL: {
-			o["type"] = "object";
-			o["subtype"] = "null";
-			o["value"] = Variant();
-			o["description"] = "null";
-		} break;
-		case Variant::BOOL: {
-			o["type"] = "boolean";
-			o["value"] = p_value;
-			o["description"] = String(p_value);
-		} break;
-		case Variant::INT:
-		case Variant::FLOAT: {
-			o["type"] = "number";
-			o["value"] = p_value;
-			o["description"] = String(p_value);
-		} break;
-		case Variant::STRING:
-		case Variant::STRING_NAME:
-		case Variant::NODE_PATH: {
-			o["type"] = "string";
-			o["value"] = String(p_value);
-		} break;
-		default: {
-			String text = String(p_value);
-			if (text.length() > MAX_VALUE_TEXT) {
-				text = text.left(MAX_VALUE_TEXT) + "...";
-			}
-			o["type"] = "object";
-			o["className"] = Variant::get_type_name(p_value.get_type());
-			o["description"] = text; // No objectId: the spike shows a value, it does not open one.
-		} break;
-	}
-	return o;
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
 // The editor's debugger
 
-CdpGameDebugger::CdpGameDebugger(CdpServer *p_server) {
+CdpGameDebugger::CdpGameDebugger(CdpServer *p_server, HtmlUICdp *p_cdp) {
 	server = p_server;
+	cdp = p_cdp;
 }
 
 void CdpGameDebugger::_connect() {
@@ -242,43 +200,69 @@ void CdpGameDebugger::_connect() {
 	connected = true;
 	debugger->connect("breaked", callable_mp(this, &CdpGameDebugger::_breaked));
 	debugger->connect("stack_dump", callable_mp(this, &CdpGameDebugger::_stack_dump));
-	debugger->connect("stack_frame_vars", callable_mp(this, &CdpGameDebugger::_stack_frame_vars));
-	debugger->connect("stack_frame_var", callable_mp(this, &CdpGameDebugger::_stack_frame_var));
+}
+
+void CdpGameDebugger::_to_game(uint32_t p_connection, const Dictionary &p_message) {
+	if (cdp) {
+		cdp->game_relay(p_connection, JSON::stringify(p_message));
+	}
 }
 
 void CdpGameDebugger::_breaked(bool p_really, bool p_can_debug, const String &p_reason, bool p_has_stackdump) {
 	if (!p_really) {
-		// The game runs again, whichever tool said so.
-		const bool was = stopped;
-		stopped = false;
-		has_frames = false;
-		frames = Array();
-		frame_vars.clear();
-		var_requests.clear();
-		expected_frames.clear();
-		stop_serial++;
-		if (was) {
-			LocalVector<uint32_t> targets;
-			for (KeyValue<uint32_t, Client> &kv : clients) {
-				if (kv.value.paused) {
-					kv.value.paused = false;
-					targets.push_back(kv.key);
-				}
-			}
-			for (uint32_t connection : targets) {
-				_event(connection, "Debugger.resumed", Dictionary());
-			}
-		}
+		_end_stop(true); // The game runs again, whichever tool said so.
 		return;
 	}
 	stopped = true;
 	has_frames = false;
 	stop_reason = p_reason;
 	frames = Array();
-	frame_vars.clear();
-	var_requests.clear();
-	expected_frames.clear();
+	questions.clear();
 	stop_serial++;
+}
+
+void CdpGameDebugger::_end_stop(bool p_game_runs) {
+	const bool was = stopped;
+	stopped = false;
+	has_frames = false;
+	frames = Array();
+	questions.clear();
+	stop_serial++;
+	if (!was) {
+		return;
+	}
+	LocalVector<uint32_t> told;
+	LocalVector<uint32_t> held;
+	for (KeyValue<uint32_t, Client> &kv : clients) {
+		kv.value.this_request = 0;
+		if (kv.value.paused) {
+			kv.value.paused = false;
+			told.push_back(kv.key);
+		}
+		if (kv.value.enabled) {
+			held.push_back(kv.key);
+		}
+	}
+	for (uint32_t connection : told) {
+		_event(connection, "Debugger.resumed", Dictionary());
+	}
+	if (!p_game_runs) {
+		return;
+	}
+	for (uint32_t connection : held) {
+		// What the stop held in the game goes with it (the answer is not for the client).
+		Question q;
+		q.connection = connection;
+		const int64_t id = GAME_ID_BASE + (++question_serial);
+		questions[id] = q;
+		Dictionary params;
+		params["objectGroup"] = "godot-scope";
+		Dictionary m;
+		m["id"] = id;
+		m["method"] = "Runtime.releaseObjectGroup";
+		m["params"] = params;
+		_to_game(connection, m);
+	}
 }
 
 void CdpGameDebugger::_stack_dump(const Array &p_frames) {
@@ -287,9 +271,6 @@ void CdpGameDebugger::_stack_dump(const Array &p_frames) {
 	}
 	frames = p_frames;
 	has_frames = true;
-	// The editor asks for the variables of the frame it selects (the top one) as soon as it has the dump: that answer is the next one.
-	expected_frames.clear();
-	expected_frames.push_back(0);
 	LocalVector<uint32_t> targets;
 	for (const KeyValue<uint32_t, Client> &kv : clients) {
 		if (kv.value.enabled) {
@@ -297,11 +278,70 @@ void CdpGameDebugger::_stack_dump(const Array &p_frames) {
 		}
 	}
 	for (uint32_t connection : targets) {
-		_send_paused(connection);
+		_ask_this(connection);
 	}
 }
 
-Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_client) {
+// The `this` of each frame is the object of its script: the game holds it for the client and describes it, so the frame shows what it is. The
+// stop is told to the client when the game has answered.
+void CdpGameDebugger::_ask_this(uint32_t p_connection) {
+	Client *c = clients.getptr(p_connection);
+	if (!c || !c->enabled || !has_frames) {
+		return;
+	}
+	Question q;
+	q.connection = p_connection;
+	q.serial = stop_serial;
+	q.is_this = true;
+	const int64_t id = GAME_ID_BASE + (++question_serial);
+	questions[id] = q;
+	c->this_request = id;
+	Dictionary params;
+	params["frames"] = frames.size();
+	Dictionary m;
+	m["id"] = id;
+	m["method"] = "Godot.frameThis";
+	m["params"] = params;
+	_to_game(p_connection, m);
+}
+
+bool CdpGameDebugger::take_game_reply(uint32_t p_connection, const String &p_text) {
+	if (questions.is_empty()) {
+		return false;
+	}
+	const Variant parsed = JSON::parse_string(p_text);
+	if (parsed.get_type() != Variant::DICTIONARY) {
+		return false;
+	}
+	const Dictionary d = parsed;
+	if (!d.has("id") || d["id"].get_type() == Variant::NIL) {
+		return false;
+	}
+	const int64_t id = d["id"];
+	if (id < GAME_ID_BASE) {
+		return false;
+	}
+	const Question *q = questions.getptr(id);
+	if (!q) {
+		return true; // Ours, and from a stop that is over.
+	}
+	const Question question = *q;
+	questions.erase(id);
+	if (question.is_this && question.serial == stop_serial && stopped) {
+		Client *c = clients.getptr(question.connection);
+		if (c && c->this_request == id) {
+			c->this_request = 0;
+			Array this_list;
+			if (d.has("result") && Dictionary(d["result"]).has("this")) {
+				this_list = Dictionary(d["result"])["this"];
+			}
+			_send_paused(question.connection, this_list);
+		}
+	}
+	return true;
+}
+
+Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_client, const Array &p_this) {
 	Array call_frames;
 	Array hits;
 	for (int i = 0; i < frames.size(); i++) {
@@ -335,7 +375,11 @@ Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_clie
 		frame["url"] = _url_of(path);
 		frame["scopeChain"] = scopes;
 		Dictionary self;
-		self["type"] = "undefined";
+		if (i < p_this.size() && p_this[i].get_type() == Variant::DICTIONARY) {
+			self = p_this[i];
+		} else {
+			self["type"] = "undefined";
+		}
 		frame["this"] = self;
 		frame["canBeRestarted"] = false;
 		call_frames.push_back(frame);
@@ -364,91 +408,22 @@ Dictionary CdpGameDebugger::_paused_params(uint32_t p_connection, Client &r_clie
 	return params;
 }
 
-void CdpGameDebugger::_send_paused(uint32_t p_connection) {
+void CdpGameDebugger::_send_paused(uint32_t p_connection, const Array &p_this) {
 	Client *c = clients.getptr(p_connection);
 	if (!c || !c->enabled || !has_frames) {
 		return;
 	}
 	c->paused = true;
-	_event(p_connection, "Debugger.paused", _paused_params(p_connection, *c));
+	_event(p_connection, "Debugger.paused", _paused_params(p_connection, *c, p_this));
 }
 
-void CdpGameDebugger::_ensure_vars(int p_frame) {
-	if (frame_vars.has(p_frame) || expected_frames.has(p_frame)) {
-		return;
+int CdpGameDebugger::_frame_of(const String &p_id) const {
+	const Vector<String> parts = p_id.split(":");
+	if (parts.size() < 3 || !stopped || parts[1].to_int() != int(stop_serial)) {
+		return -1;
 	}
-	ScriptEditorDebugger *debugger = EditorDebuggerNode::get_singleton() ? EditorDebuggerNode::get_singleton()->get_default_debugger() : nullptr;
-	if (debugger && debugger->request_stack_dump(p_frame)) {
-		expected_frames.push_back(p_frame);
-	}
-}
-
-void CdpGameDebugger::_stack_frame_vars(int p_count) {
-	vars_frame = expected_frames.is_empty() ? -1 : expected_frames[0];
-	if (vars_frame >= 0) {
-		expected_frames.remove_at(0);
-	}
-	vars_remaining = p_count;
-	vars_received = Array();
-	if (p_count <= 0) {
-		_vars_done();
-	}
-}
-
-void CdpGameDebugger::_stack_frame_var(const Array &p_data) {
-	if (vars_frame < 0 || vars_remaining <= 0 || p_data.size() < 4) {
-		return;
-	}
-	Array row;
-	row.push_back(p_data[0]); // name
-	row.push_back(p_data[1]); // 0 local, 1 member, 2 global
-	row.push_back(p_data[3]); // value
-	vars_received.push_back(row);
-	if (--vars_remaining == 0) {
-		_vars_done();
-	}
-}
-
-void CdpGameDebugger::_vars_done() {
-	const int frame = vars_frame;
-	vars_frame = -1;
-	if (frame < 0) {
-		return;
-	}
-	frame_vars[frame] = vars_received;
-	LocalVector<VarRequest> rest;
-	LocalVector<VarRequest> answer;
-	for (const VarRequest &r : var_requests) {
-		(r.frame == frame ? answer : rest).push_back(r);
-	}
-	var_requests = rest;
-	for (const VarRequest &r : answer) {
-		_answer_vars(r);
-	}
-}
-
-void CdpGameDebugger::_answer_vars(const VarRequest &p_request) {
-	Array rows;
-	const Array *vars = frame_vars.getptr(p_request.frame);
-	if (vars) {
-		for (int i = 0; i < vars->size() && rows.size() < MAX_VARIABLES; i++) {
-			const Array row = (*vars)[i];
-			if (int(row[1]) != p_request.scope) {
-				continue;
-			}
-			Dictionary property;
-			property["name"] = String(row[0]);
-			property["value"] = _remote_object(row[2]);
-			property["configurable"] = true;
-			property["enumerable"] = true;
-			property["writable"] = false;
-			property["isOwn"] = true;
-			rows.push_back(property);
-		}
-	}
-	Dictionary result;
-	result["result"] = rows;
-	_result(p_request.connection, p_request.id, result);
+	const int frame = parts[2].to_int();
+	return frame >= 0 && frame < frames.size() ? frame : -1;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -483,24 +458,20 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 			_result(p_connection, id);
 			return true;
 		}
-		const Vector<String> parts = object_id.split(":");
-		if (parts.size() != 4 || parts[1].to_int() != int(stop_serial) || !stopped) {
+		const int frame = _frame_of(object_id);
+		if (frame < 0) {
 			Dictionary result;
 			result["result"] = Array();
 			_result(p_connection, id, result);
 			return true;
 		}
-		VarRequest request;
-		request.connection = p_connection;
-		request.id = id;
-		request.frame = parts[2].to_int();
-		request.scope = parts[3].to_int();
-		if (frame_vars.has(request.frame)) {
-			_answer_vars(request);
-		} else {
-			var_requests.push_back(request);
-			_ensure_vars(request.frame);
-		}
+		// The game lists the scope: the frame and the scope are in its own words.
+		Dictionary m = p_message.duplicate();
+		Dictionary p = params.duplicate();
+		const Vector<String> parts = object_id.split(":");
+		p["objectId"] = vformat("godot-scope:%d:%d", frame, parts.size() > 3 ? parts[3].to_int() : 0);
+		m["params"] = p;
+		r_forward = JSON::stringify(m);
 		return true;
 	}
 
@@ -514,7 +485,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 			_tell_script(p_connection, client, path);
 		}
 		if (stopped && has_frames) {
-			_send_paused(p_connection);
+			_ask_this(p_connection);
 		}
 		return false; // The game answers, and tells of its page's own scripts.
 	}
@@ -639,17 +610,37 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 		return true;
 	}
 	if (method == "Debugger.evaluateOnCallFrame") {
-		// The console's own evaluation, which reads the names of the top frame (phase 2): the frame in the message is not looked at.
+		// The game evaluates it with the names of that frame (cdp_evaluate.h): the console's own evaluation, with the frame's number.
+		const int frame = _frame_of(params.get("callFrameId", String()));
+		if (frame < 0) {
+			_error(p_connection, id, "The frame is gone: the game runs again.");
+			return true;
+		}
 		Dictionary m = p_message.duplicate();
 		m["method"] = "Runtime.evaluate";
 		Dictionary p = params.duplicate();
 		p.erase("callFrameId");
+		p["godotFrame"] = frame;
 		m["params"] = p;
 		r_forward = JSON::stringify(m);
 		return true;
 	}
 	if (method == "Debugger.setVariableValue") {
-		_error(p_connection, id, "A local of a paused frame is a copy: change a member from the Console.");
+		// A member of the frame's object is written; a local is a copy and the game says so.
+		const int frame = _frame_of(params.get("callFrameId", String()));
+		if (frame < 0) {
+			_error(p_connection, id, "The frame is gone: the game runs again.");
+			return true;
+		}
+		Dictionary m = p_message.duplicate();
+		m["method"] = "Godot.setFrameVariable";
+		Dictionary p;
+		p["frame"] = frame;
+		p["scopeNumber"] = params.get("scopeNumber", 0);
+		p["variableName"] = params.get("variableName", String());
+		p["newValue"] = params.get("newValue", Dictionary());
+		m["params"] = p;
+		r_forward = JSON::stringify(m);
 		return true;
 	}
 	return false;
@@ -657,17 +648,19 @@ bool CdpGameDebugger::handle(uint32_t p_connection, const Dictionary &p_message,
 
 void CdpGameDebugger::client_closed(uint32_t p_connection) {
 	clients.erase(p_connection);
-	LocalVector<VarRequest> rest;
-	for (const VarRequest &r : var_requests) {
-		if (r.connection != p_connection) {
-			rest.push_back(r);
+	LocalVector<int64_t> gone;
+	for (const KeyValue<int64_t, Question> &kv : questions) {
+		if (kv.value.connection == p_connection) {
+			gone.push_back(kv.key);
 		}
 	}
-	var_requests = rest;
+	for (int64_t id : gone) {
+		questions.erase(id);
+	}
 }
 
 void CdpGameDebugger::game_stopped() {
-	_breaked(false, false, String(), false);
+	_end_stop(false);
 	breakpoints.clear();
 }
 

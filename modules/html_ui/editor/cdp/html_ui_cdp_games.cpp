@@ -122,7 +122,7 @@ void HtmlUICdp::relay_receive(uint32_t p_connection, const String &p_text) {
 		Variant parsed = JSON::parse_string(p_text);
 		if (parsed.get_type() == Variant::DICTIONARY) {
 			if (!game_sources) {
-				game_sources = memnew(CdpGameDebugger(&server));
+				game_sources = memnew(CdpGameDebugger(&server, this));
 			}
 			String forward;
 			if (game_sources->handle(p_connection, parsed, forward)) {
@@ -136,6 +136,17 @@ void HtmlUICdp::relay_receive(uint32_t p_connection, const String &p_text) {
 	Array args;
 	args.push_back((int64_t)p_connection);
 	args.push_back(text);
+	_game_send(c->session, "cdp_in", args);
+}
+
+void HtmlUICdp::game_relay(uint32_t p_connection, const String &p_text) {
+	const GameConnection *c = game_connections.getptr(p_connection);
+	if (!c) {
+		return;
+	}
+	Array args;
+	args.push_back((int64_t)p_connection);
+	args.push_back(p_text);
 	_game_send(c->session, "cdp_in", args);
 }
 
@@ -214,6 +225,9 @@ bool HtmlUICdp::game_message(int p_session, const String &p_message, const Array
 			} else {
 				const String text = c->partial + String(piece[1]);
 				c->partial = String();
+				if (game_sources && game_sources->take_game_reply(connection, text)) {
+					continue; // The answer to a question of the debugger's own.
+				}
 				server.relay_text(connection, text);
 			}
 		}

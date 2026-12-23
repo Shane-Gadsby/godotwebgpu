@@ -76,6 +76,7 @@ struct CdpEvalState {
 	Dictionary vars; // The console's variables (`var x = 5` at the top of an input): name -> value, bounded.
 	Vector<ObjectID> awaits; // The inputs that wait for a signal (CdpAwait).
 	double await_seconds = AWAIT_SECONDS; // A test makes it short.
+	int frame_level = 0; // The stack frame of a stopped game an input reads its names from (Debugger.evaluateOnCallFrame sends it as godotFrame), 0 the top.
 
 	~CdpEvalState();
 };
@@ -97,7 +98,14 @@ void cdp_evaluate_throws(CdpResponse &r_response, const String &p_class, const S
 // Once a frame while a client is listening: the inputs that wait for a signal and have waited too long are answered.
 void cdp_evaluate_tick(CdpSession &p_session);
 
-// Runtime.compileScript, Runtime.globalLexicalScopeNames, Runtime.callFunctionOn.
+// A scope of a frame of a game stopped at a breakpoint (board task 671), as Runtime.getProperties lists it: scope 0 the locals, 1 the members of
+// the frame's object, 2 the globals. False when the game is not stopped or has no such frame. The values are held for the client, in the
+// group "godot-scope": an object, a list or a Vector2 in it is opened as in the console, and a member can be edited.
+bool cdp_evaluate_frame_scope(CdpSession &p_session, int p_frame, int p_scope, Array &r_result);
+
+// Runtime.compileScript, Runtime.globalLexicalScopeNames, Runtime.callFunctionOn, and the two methods of the editor's debugger bridge:
+// Godot.frameThis {frames} (the `this` of each of the first frames of a stopped game as remote objects) and Godot.setFrameVariable {frame,
+// scopeNumber, variableName, newValue} (what Debugger.setVariableValue becomes: a member is written, a local or a global is refused).
 void cdp_register_evaluate(CdpMethodTable &r_methods);
 
 } // namespace HtmlUI

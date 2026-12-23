@@ -67,6 +67,12 @@ static const int MAX_NAMES = 600;
 // ---------------------------------------------------------------------------------------------------------------------
 // The names an expression can use
 
+// The language whose call stack the game is stopped in (a breakpoint, a step or an error), null while it runs.
+static ScriptLanguage *_stack_language() {
+	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
+	return debugger ? debugger->get_break_language() : nullptr;
+}
+
 // The base object of every expression: a bare name in an Expression is a property of its base, so `model`, `tree` and `Engine` are
 // answered here, and a call with no object (`$('x')` written `_q('x')`) is a method of it. It is the console's global object, which is
 // what the frontend's completion asks for as `globalThis`.
@@ -78,21 +84,22 @@ class CdpScope : public Object {
 	Dictionary frame;
 	HashSet<String> frame_members;
 
+	int level = 0; // The stack frame the names are read from.
 	void _load_frame() {
 		frame.clear();
 		frame_members.clear();
-		ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
-		ScriptLanguage *language = debugger ? debugger->get_break_language() : nullptr;
-		if (!language || language->debug_get_stack_level_count() <= 0) {
+		level = session ? session->get_console_state().eval.frame_level : 0;
+		ScriptLanguage *language = _stack_language();
+		if (!language || level < 0 || level >= language->debug_get_stack_level_count()) {
 			return;
 		}
 		List<String> names;
 		List<Variant> values;
-		language->debug_get_stack_level_members(0, &names, &values);
+		language->debug_get_stack_level_members(level, &names, &values);
 		_take_frame(names, values, true);
 		names.clear();
 		values.clear();
-		language->debug_get_stack_level_locals(0, &names, &values);
+		language->debug_get_stack_level_locals(level, &names, &values);
 		_take_frame(names, values, false);
 	}
 	void _take_frame(const List<String> &p_names, const List<Variant> &p_values, bool p_members) {
@@ -240,6 +247,7 @@ public:
 		_load_frame();
 	}
 	const Dictionary &get_frame() const { return frame; }
+	int get_level() const { return level; }
 	bool is_frame_member(const String &p_name) const { return frame_members.has(p_name); }
 
 	// The names an input can use. With p_classes the global classes too (they are not listed when the scope is opened: reading one
@@ -959,9 +967,8 @@ static void _keep_members(CdpSession &p_session, CdpScope *p_scope, const Dictio
 	if (p_scope->get_frame().is_empty()) {
 		return;
 	}
-	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
-	ScriptLanguage *language = debugger ? debugger->get_break_language() : nullptr;
-	ScriptInstance *instance = language ? language->debug_get_stack_level_instance(0) : nullptr;
+	ScriptLanguage *language = _stack_language();
+	ScriptInstance *instance = language && p_scope->get_level() < language->debug_get_stack_level_count() ? language->debug_get_stack_level_instance(p_scope->get_level()) : nullptr;
 	if (!instance) {
 		return;
 	}
@@ -1122,7 +1129,20 @@ static void _run_statements(CdpSession &p_session, const Dictionary &p_params, c
 	_notify_view(p_session);
 }
 
+namespace {
+// An evaluation of a stopped game's frame (Debugger.evaluateOnCallFrame) reads the names of that frame, and only while it runs.
+struct EvaluationFrame {
+	CdpEvalState &state;
+	EvaluationFrame(CdpSession &p_session, const Dictionary &p_params) :
+			state(p_session.get_console_state().eval) {
+		state.frame_level = p_params.has("godotFrame") ? int(p_params["godotFrame"]) : 0;
+	}
+	~EvaluationFrame() { state.frame_level = 0; }
+};
+} // namespace
+
 void cdp_evaluate_expression(CdpSession &p_session, const Dictionary &p_params, const String &p_text, CdpResponse &r_response) {
+	EvaluationFrame frame_level(p_session, p_params);
 	CdpPage *page = p_session.get_page();
 	if (!page->get_view()) {
 		cdp_evaluate_throws(r_response, "Error", "No page is open here.");
@@ -1780,9 +1800,109 @@ static void _call_function_on(CdpSession &p_session, const Dictionary &p_params,
 	r_response.result["result"] = result;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The frames of a stopped game (board task 671)
+
+bool cdp_evaluate_frame_scope(CdpSession &p_session, int p_frame, int p_scope, Array &r_result) {
+	ScriptLanguage *language = _stack_language();
+	if (!language || p_frame < 0 || p_frame >= language->debug_get_stack_level_count() || p_scope < 0 || p_scope > 2) {
+		return false;
+	}
+	List<String> names;
+	List<Variant> values;
+	ScriptInstance *instance = language->debug_get_stack_level_instance(p_frame);
+	Object *owner = instance ? instance->get_owner() : nullptr;
+	if (p_scope == 0) {
+		language->debug_get_stack_level_locals(p_frame, &names, &values);
+	} else if (p_scope == 1) {
+		language->debug_get_stack_level_members(p_frame, &names, &values);
+	} else {
+		language->debug_get_globals(&names, &values);
+	}
+	List<Variant>::ConstIterator v = values.begin();
+	for (const String &name : names) {
+		if (v == values.end() || r_result.size() >= MAX_PROPERTIES) {
+			break;
+		}
+		Provenance from;
+		if (p_scope == 1 && owner) {
+			from.owner = owner->get_instance_id(); // A part of a member (a Vector2's x) is written back to it.
+			from.key = name;
+		}
+		r_result.push_back(_property_row(name, _remote(p_session, *v, "godot-scope", true, from), p_scope == 1 && owner));
+		++v;
+	}
+	return true;
+}
+
+// `this` of each of the first frames, for the stop that is being told to the client.
+static void _frame_this(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	ScriptLanguage *language = _stack_language();
+	if (!language) {
+		r_response.fail(CDP_ERROR_SERVER, "The game is not stopped.");
+		return;
+	}
+	const int count = MIN(int(p_params.get("frames", 0)), language->debug_get_stack_level_count());
+	Array result;
+	for (int i = 0; i < count; i++) {
+		ScriptInstance *instance = language->debug_get_stack_level_instance(i);
+		Object *owner = instance ? instance->get_owner() : nullptr;
+		if (owner) {
+			result.push_back(_remote(p_session, Variant(owner), "godot-scope", true, Provenance()));
+		} else {
+			Dictionary none;
+			none["type"] = "undefined";
+			result.push_back(none);
+		}
+	}
+	r_response.result["this"] = result;
+}
+
+// Debugger.setVariableValue: a member of the frame's object is written as the console writes a property. A local is a copy of what the
+// engine keeps on its stack (there is no way to write one), and a global is an object whose properties are the thing to change.
+static void _set_frame_variable(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	ScriptLanguage *language = _stack_language();
+	const int frame = p_params.get("frame", -1);
+	if (!language || frame < 0 || frame >= language->debug_get_stack_level_count()) {
+		r_response.fail(CDP_ERROR_SERVER, "The game is not stopped in that frame.");
+		return;
+	}
+	const int scope = p_params.get("scopeNumber", 0);
+	const String name = p_params.get("variableName", String());
+	if (scope == 0) {
+		r_response.fail(CDP_ERROR_SERVER, vformat("'%s' is a local of a paused frame: Godot keeps it on the stack and cannot write it. Change a member, or an object's property, or use the Console.", name));
+		return;
+	}
+	if (scope != 1) {
+		r_response.fail(CDP_ERROR_SERVER, vformat("'%s' is a global: change one of its properties.", name));
+		return;
+	}
+	ScriptInstance *instance = language->debug_get_stack_level_instance(frame);
+	Object *owner = instance ? instance->get_owner() : nullptr;
+	if (!owner) {
+		r_response.fail(CDP_ERROR_SERVER, "This frame has no object to write a member of.");
+		return;
+	}
+	Variant value;
+	String error;
+	if (!_argument_value(p_session, p_params.get("newValue", Dictionary()), value, error)) {
+		r_response.fail(CDP_ERROR_SERVER, error);
+		return;
+	}
+	{
+		NoErrorBreaks no_breaks;
+		error = _set_property(owner, name, value);
+	}
+	if (!error.is_empty()) {
+		r_response.fail(CDP_ERROR_SERVER, error);
+	}
+}
+
 void cdp_register_evaluate(CdpMethodTable &r_methods) {
 	r_methods["Runtime.compileScript"] = _compile_script;
 	r_methods["Runtime.globalLexicalScopeNames"] = _global_lexical_scope_names;
+	r_methods["Godot.frameThis"] = _frame_this;
+	r_methods["Godot.setFrameVariable"] = _set_frame_variable;
 	r_methods["Runtime.callFunctionOn"] = _call_function_on;
 }
 

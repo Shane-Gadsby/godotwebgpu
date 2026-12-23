@@ -152,6 +152,8 @@ public:
 
 	// What the debugger plugin hears from a game.
 	void set_game_debugger(ObjectID p_debugger) { game_debugger = p_debugger; }
+	// A message for a client's page in its game (what relay_receive sends on), for the editor's own questions to the game.
+	void game_relay(uint32_t p_connection, const String &p_text);
 	void game_views_changed(int p_session, const Array &p_views);
 	void game_stopped(int p_session);
 	// The "cdp_" messages of a game (game_devtools.h lists them). False: not one of them.

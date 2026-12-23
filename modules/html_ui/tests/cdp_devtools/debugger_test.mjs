@@ -1,4 +1,4 @@
-// Sources debugging of a running game (board task 671, the spike): the game's GDScript files are the scripts of the Debugger domain, a
+// Sources debugging of a running game (board task 671): the game's GDScript files are the scripts of the Debugger domain, a
 // breakpoint set by url stops the game, the stop is a Debugger.paused with the stack and scopes, the steps and resume go to the editor's own
 // script debugger, and the page's console still answers while the game is stopped.
 import fs from 'node:fs';
@@ -88,6 +88,46 @@ async function main() {
 	const upper = await props(ws, frames[1].scopeChain[0].object.objectId);
 	check('another frame\'s scopes are read from that frame', upper.some((x) => x.name === 'cmd'), JSON.stringify(upper.map((x) => x.name)));
 
+	// Objects open in the scopes, as they do in the console (the game lists them: it holds the values).
+	check('`this` of the top frame is the object of its script', frames[0].this?.type === 'object' && !!frames[0].this.objectId && /Hero/.test(frames[0].this.description ?? ''), JSON.stringify(frames[0].this));
+	const thisRows = frames[0].this?.objectId ? await props(ws, frames[0].this.objectId) : [];
+	check('and it opens: its variables with their values', value(thisRows, 'gold') === 120 && value(thisRows, 'label') === 'Hero', JSON.stringify(thisRows.map((x) => [x.name, x.value?.value ?? x.value?.description])));
+	check('`this` of the caller is its own object', frames[1].this?.type === 'object' && frames[1].this.objectId !== frames[0].this.objectId, JSON.stringify(frames[1].this));
+	const callerMembers = await props(ws, frames[1].scopeChain[1].object.objectId);
+	const heroRow = callerMembers.find((x) => x.name === 'hero');
+	check('an object in the member scope has an id to open it with', heroRow?.value?.type === 'object' && !!heroRow.value.objectId && /Hero/.test(heroRow.value.description), JSON.stringify(heroRow));
+	const heroRows = heroRow ? await props(ws, heroRow.value.objectId) : [];
+	const positionRow = heroRows.find((x) => x.name === 'position');
+	check('it opens, and a Vector2 in it opens to its parts', value(heroRows, 'gold') === 120 && !!positionRow?.value?.objectId && value(await props(ws, positionRow.value.objectId), 'x') === 3, JSON.stringify(heroRows.map((x) => x.name)));
+	const callerLocals = await props(ws, frames[1].scopeChain[0].object.objectId);
+	const cmdRow = callerLocals.find((x) => x.name === 'cmd');
+	check('a Dictionary in the local scope opens to its entries', cmdRow?.value?.objectId && value(await props(ws, cmdRow.value.objectId), 'cmd') === 'gold', JSON.stringify(cmdRow));
+	const globals = await props(ws, frames[0].scopeChain[2].object.objectId);
+	const statsRow = globals.find((x) => x.name === 'Stats');
+	check('the global scope lists the autoloads, and one opens', !!statsRow?.value?.objectId && value(await props(ws, statsRow.value.objectId), 'level') === 7, JSON.stringify(globals.map((x) => x.name)));
+
+	// The Console and a Watch read the frame that is selected, not only the top one.
+	const inCaller = await ws.rpc('Debugger.evaluateOnCallFrame', { callFrameId: frames[1].callFrameId, expression: 'cmd.cmd', objectGroup: 'watch-group', silent: true });
+	check('an expression is evaluated in a lower frame with that frame\'s names', inCaller.result?.result?.value === 'gold', JSON.stringify(inCaller));
+	const inCallerMember = await ws.rpc('Debugger.evaluateOnCallFrame', { callFrameId: frames[1].callFrameId, expression: 'hero.gold', objectGroup: 'watch-group', silent: true });
+	check('a member of the lower frame\'s object is read there', inCallerMember.result?.result?.value === 120, JSON.stringify(inCallerMember));
+	const notThere = await ws.rpc('Debugger.evaluateOnCallFrame', { callFrameId: frames[1].callFrameId, expression: 'n', objectGroup: 'watch-group', silent: true });
+	check('a name of the top frame is not in the lower one', !!notThere.result?.exceptionDetails, JSON.stringify(notThere));
+	const top = await ws.rpc('Debugger.evaluateOnCallFrame', { callFrameId: frames[0].callFrameId, expression: 'n', objectGroup: 'watch-group', silent: true });
+	check('and the top frame still has it', top.result?.result?.value === 5, JSON.stringify(top));
+
+	// A member is written from the Scope pane; a local and a global are refused with a reason.
+	const setMember = await ws.rpc('Debugger.setVariableValue', { scopeNumber: 1, variableName: 'gold', newValue: { value: 99 }, callFrameId: frames[0].callFrameId });
+	const afterSet = await props(ws, frames[0].scopeChain[1].object.objectId);
+	check('a member written in the Scope pane is written in the game', !setMember.error && value(afterSet, 'gold') === 99 && (await ws.rpc('Runtime.evaluate', { expression: 'model.gold', replMode: true })).result?.result?.value === 99, JSON.stringify(setMember));
+	await ws.rpc('Debugger.setVariableValue', { scopeNumber: 1, variableName: 'gold', newValue: { value: 120 }, callFrameId: frames[0].callFrameId });
+	const setLocal = await ws.rpc('Debugger.setVariableValue', { scopeNumber: 0, variableName: 'n', newValue: { value: 7 }, callFrameId: frames[0].callFrameId });
+	check('a local is refused, and the answer says why', /copy|stack|local/i.test(setLocal.error?.message ?? ''), JSON.stringify(setLocal));
+	const setGlobal = await ws.rpc('Debugger.setVariableValue', { scopeNumber: 2, variableName: 'Stats', newValue: { value: 7 }, callFrameId: frames[0].callFrameId });
+	check('a global is refused', !!setGlobal.error, JSON.stringify(setGlobal));
+	const stale = await ws.rpc('Debugger.evaluateOnCallFrame', { callFrameId: 'godot:0:0', expression: '1', objectGroup: 'watch-group' });
+	check('a frame of another stop is refused', !!stale.error, JSON.stringify(stale));
+
 	// The page still answers, and the console reads the stopped frame.
 	const gold = await ws.rpc('Runtime.evaluate', { expression: 'model.gold', replMode: true });
 	check('the console answers while the game is stopped', gold.result?.result?.value === 120, JSON.stringify(gold));
@@ -116,6 +156,7 @@ async function main() {
 	check('resume says the game runs', !!(await ws.waitEvent('Debugger.resumed', 4000, mark)));
 	const done = await gameAnswer(call);
 	check('and the call finishes', done?.gold === 125, JSON.stringify(done));
+	check('what the stop held in the game is released with it', !!(await ws.rpc('Runtime.getProperties', { objectId: frames[0].this.objectId, ownProperties: false })).error);
 
 	// Breakpoints off, then on; removed.
 	await ws.rpc('Debugger.setBreakpointsActive', { active: false });

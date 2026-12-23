@@ -121,6 +121,8 @@ func _run() -> void:
 	var settings := EditorInterface.get_editor_settings()
 	# What the listener is before anyone turned it on: the setting's default and whether anything listens.
 	var before := {"default_enable": settings.get_setting("network/html_ui_devtools/enable"), "default_port": settings.get_setting("network/html_ui_devtools/port"), "listening": _screen().get_preview_state().devtools.listening}
+	# Two editors on one machine share the debugger's port (6007), and a game then joins the wrong editor: every part has a port of its own.
+	settings.set_setting("network/debug/remote_port", port + 7)
 	settings.set_setting("network/html_ui_devtools/port", port)
 	settings.set_setting("network/html_ui_devtools/enable", true)
 	await _frames(5)
