@@ -32,6 +32,7 @@
 
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/tests/test_html_ui_perf_incremental.h"
 #include "modules/html_ui/view/html_view.h"
 
 // Task 621: nested flex layouts. A row flex whose stretched, auto-height items hold a block that holds a row flex again (a menu written
@@ -117,6 +118,108 @@ TEST_CASE("[HtmlUI][FlexNesting] a stretched card still gives its percentage-hei
 	}
 	CHECK_MESSAGE(Math::abs(h - 50.0f) < 0.01f, "the 50% child of a card stretched to 100px is ", h, " px high");
 	memdelete(view);
+}
+
+// ---- Task 672: a stretched item with a percentage-height descendant, and grid items (the second layout of a level asked everything
+// below it again: the card laid out at its stretched height gives its children a definite containing block height, which the measuring
+// layout did not, so none of them answered from the first layout). Counts again, with the same linear bound.
+
+static const char *NEST_CSS = ".card{padding:3px;border:1px solid #888} body{margin:0;font-size:14px}";
+
+static String nest_t(int p_levels, const String &p_template, const String &p_leaf = "<span>leaf</span>") {
+	String s = p_leaf;
+	for (int i = 0; i < p_levels; i++) {
+		s = p_template.replace("%S", s);
+	}
+	return s;
+}
+
+static int64_t count_nest(int p_levels, const String &p_template) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(1200, 800));
+	view->add_stylesheet_string(NEST_CSS);
+	view->load_html_string("<!DOCTYPE html>" + nest_t(p_levels, p_template));
+	view->update_now();
+	const int64_t blocks = int64_t(view->get_update_stats()["blocks_laid_out_total"]);
+	memdelete(view);
+	return blocks;
+}
+
+struct NestCase {
+	const char *name;
+	const char *tmpl;
+};
+
+static const NestCase NEST_CASES[] = {
+	{ "percentage child beside the next level", "<div style='display:flex'><div class='card'><div style='height:50%'>p</div>%S</div><div class='card'>b<br>c</div></div>" },
+	{ "percentage height wrapper around the next level", "<div style='display:flex'><div class='card'><div><div style='height:100%'>%S</div></div></div><div class='card'>b<br>c</div></div>" },
+	{ "percentage height on the stretched card itself", "<div style='display:flex'><div class='card' style='height:50%'>%S</div><div class='card'>b<br>c</div></div>" },
+	{ "grid in grid", "<div style='display:grid;grid-template-columns:1fr 1fr'><div class='card'>%S</div><div class='card'>b<br>c</div></div>" },
+	{ "grid in grid with a percentage child", "<div style='display:grid;grid-template-columns:1fr 1fr'><div class='card'><div style='height:50%'>p</div>%S</div><div class='card'>b<br>c</div></div>" },
+	{ "grid in a block in a stretched flex item", "<div style='display:flex'><div class='card'><div style='display:grid;grid-template-columns:1fr 1fr'><div class='card'>%S</div><div class='card'>b<br>c</div></div></div><div class='card'>b<br>c</div></div>" },
+	{ "column flex in a stretched flex item", "<div style='display:flex'><div class='card' style='display:flex;flex-direction:column'>%S<i>z</i></div><div class='card'>b<br>c</div></div>" },
+};
+
+TEST_CASE("[HtmlUI][Perf][Counts][FlexNesting] stretched flex items with a percentage height below them, and grid items: the block layouts grow with the depth") {
+	for (const NestCase &c : NEST_CASES) {
+		const int64_t at4 = count_nest(4, c.tmpl);
+		const int64_t at8 = count_nest(8, c.tmpl);
+		print_line(vformat("COUNTS %s: 4 levels %d, 8 levels %d block layouts", c.name, at4, at8));
+		// Linear: each level adds a constant (6 to 9 block layouts). Doubling per level gave 108 and 1,788 for the first of these.
+		CHECK_MESSAGE(at8 <= 12 * 8, c.name, ": 8 levels laid out ", at8, " blocks, more than a linear bound of 96");
+		CHECK_MESSAGE(at8 <= 3 * at4, c.name, ": 8 levels laid out ", at8, " blocks against ", at4, " at 4: it grows faster than the depth");
+	}
+}
+
+TEST_CASE("[HtmlUI][FlexNesting] a layout from scratch that answers a box laid out twice from its first layout equals one that does not") {
+	using TestHtmlUIIncremental::IncPage;
+	// Pages whose second layout of an item differs from the first only by the height it is stretched to, with what below it reading that
+	// height or not: percentages, positioned boxes, floats, tables, multicol, aspect-ratio, buttons, overflow, margins that collapse.
+	const char *pages[] = {
+		"<div style='display:flex'><div class='card'><div style='height:50%;background:red'>p</div>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card'><div><div style='height:100%'>%S</div></div></div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card'><div style='position:absolute;bottom:0;right:0;height:20%'>abs</div>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card' style='position:relative;top:3px'>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex;height:200px'><div class='card' style='overflow:auto'>%S</div><div class='card tall'>b<br>c<br>d<br>e<br>f<br>g<br>h<br>i<br>j</div></div>",
+		"<div style='display:flex'><div class='card' style='margin-bottom:17px'><p style='margin:10px 0'>%S</p></div><div class='card tall' style='margin-top:9px'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card' style='min-height:150px;max-height:200px'>%S</div><div class='card tall' style='max-height:40px'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card' style='display:flex;flex-direction:column;justify-content:space-between'>%S<i>z</i></div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card'><div style='display:grid;grid-template-columns:1fr 1fr'><div>%S</div><div>g</div></div></div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card'><table><tr><td>%S</td><td>t</td></tr></table></div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card'><button style='height:100%'>x</button>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card'><span style='display:inline-block;height:50%;width:20px;background:blue'>i</span>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card'><div style='float:left;width:30px;height:60px'>f</div>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card' style='columns:2'>%S<br>more<br>more<br>more</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex'><div class='card'><div style='aspect-ratio:2/1;width:50%'>a</div>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:flex;gap:7px'><div class='card' style='flex:1'>%S</div><div class='card tall' style='flex:2'>b<br>c</div></div>",
+		"<div style='display:flex;align-items:center'><div class='card'><div style='height:30%'>p</div>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:grid;grid-template-columns:1fr 1fr'><div class='card'><div style='height:50%'>p</div>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:grid;grid-template-rows:60px auto'><div class='card' style='height:50%'>%S</div><div class='card tall'>b<br>c</div></div>",
+		"<div style='display:grid;grid-template-columns:1fr 1fr'><div class='card' style='position:relative'><div style='position:absolute;bottom:0;height:20%'>a</div>%S</div><div class='card tall'>b<br>c</div></div>",
+	};
+	const String css = ".card{padding:3px;border:1px solid #888} .tall{} body{margin:0;font-size:14px}";
+	int memo_pages = 0;
+	for (const char *page_template : pages) {
+		const String html = nest_t(3, page_template);
+		IncPage page(html, css, Vector2(900, 700));
+		for (const bool quirks : { false, true }) {
+			page.dom.set_compat_mode(quirks ? Dom::COMPAT_QUIRKS : Dom::COMPAT_NO_QUIRKS);
+			LayoutTree with, without;
+			without.pass_memo_enabled = false;
+			LayoutEngine engine_with, engine_without;
+			engine_with.layout(page.dom, page.result, page.viewport, with);
+			engine_without.layout(page.dom, page.result, page.viewport, without);
+			String d = TestHtmlUIPerf::compare_trees(with, without);
+			if (d.is_empty()) {
+				d = IncPage::more_differences(with, without);
+			}
+			CHECK_MESSAGE(d.is_empty(), vformat("%s (quirks %s): %s", page_template, quirks ? "yes" : "no", d));
+			memo_pages += with.blocks_laid_out < without.blocks_laid_out ? 1 : 0;
+		}
+	}
+	// The control must differ in work, or this compares a layout with itself.
+	CHECK_MESSAGE(memo_pages > 0, "no page laid out fewer blocks with the memo: the control is the same layout");
 }
 
 } // namespace TestHtmlUIFlexNesting

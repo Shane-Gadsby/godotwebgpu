@@ -38,6 +38,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/gui/filter_line_edit.h"
+#include "editor/inspector/editor_property_name_processor.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/margin_container.h"
@@ -128,7 +129,8 @@ void EditorCommandPalette::_update_command_search(const String &search_text) {
 				first_section = section;
 			}
 
-			String item_name = section_name.capitalize();
+			// "html_ui" is "HTML UI", as the Shortcuts list says it, and not "Html Ui".
+			String item_name = EditorPropertyNameProcessor::get_singleton() ? EditorPropertyNameProcessor::get_singleton()->process_name(section_name, EditorPropertyNameProcessor::STYLE_CAPITALIZED) : section_name.capitalize();
 			section->set_text(0, item_name);
 			section->set_selectable(0, false);
 			section->set_selectable(1, false);

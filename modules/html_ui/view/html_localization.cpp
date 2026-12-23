@@ -30,6 +30,7 @@
 
 #include "html_localization.h"
 
+#include "../layout/text_stats.h"
 #include "html_view.h"
 
 #include "core/string/translation_server.h"
@@ -600,6 +601,39 @@ static bool _domain_translates(const HtmlView *p_view) {
 	return domain.is_valid() && domain->can_change_messages();
 }
 
+// What the message of a paragraph is made of: its nodes (by id, so that a text replaced by another with the same words is not the text the
+// map names), their words, which elements are what the message calls opaque, and the paragraph's own key. A change anywhere else on the page
+// is not in it. Settings of the ancestors (translate, data-tr-context) are not either: they move the localisation generation.
+static uint64_t _hash_paragraph_node(const Dom &p_dom, NodeId p_container, uint64_t p_hash) {
+	static const StringName bind_text("bind:text");
+	for (NodeId c = p_dom.get(p_container).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		const HtmlUI::Node &n = p_dom.get(c);
+		if (n.internal) {
+			continue;
+		}
+		p_hash = (p_hash ^ (uint64_t)c) * 0x9E3779B97F4A7C15ull;
+		p_hash ^= p_hash >> 29;
+		if (n.type == NODE_TEXT) {
+			p_hash = (p_hash ^ n.text.hash64()) * 0x9E3779B97F4A7C15ull;
+		} else if (n.type == NODE_ELEMENT) {
+			p_hash = (p_hash ^ (uint64_t)n.tag.hash() ^ (p_dom.has_attribute(c, bind_text) ? 0x100000000ull : 0)) * 0x9E3779B97F4A7C15ull;
+			p_hash = _hash_paragraph_node(p_dom, c, p_hash);
+			p_hash = (p_hash ^ 0xC10Eull) * 0x9E3779B97F4A7C15ull;
+		}
+		p_hash ^= p_hash >> 31;
+	}
+	return p_hash;
+}
+
+uint64_t ViewLocalization::_paragraph_signature(const Dom &p_dom, NodeId p_root) {
+	static const StringName key_name("data-tr");
+	uint64_t h = _hash_paragraph_node(p_dom, p_root, 0xCBF29CE484222325ull);
+	if (const String *key = p_dom.get_attribute(p_root, key_name)) {
+		h = (h ^ key->hash64()) * 0x9E3779B97F4A7C15ull;
+	}
+	return h;
+}
+
 const ViewLocalization::Paragraph *ViewLocalization::_paragraph(const Dom &p_dom, NodeId p_root) {
 	static const StringName key_name("data-tr");
 	if (!_domain_translates(view)) {
@@ -609,6 +643,14 @@ const ViewLocalization::Paragraph *ViewLocalization::_paragraph(const Dom &p_dom
 	if (para.version == p_dom.get_version() + 1 && para.generation == p_dom.get_localization_generation()) {
 		return &para;
 	}
+	// Something on the page changed: this paragraph is made again only if something in it did.
+	const uint64_t signature = _paragraph_signature(p_dom, p_root);
+	if (para.version != 0 && para.generation == p_dom.get_localization_generation() && para.signature == signature) {
+		para.version = p_dom.get_version() + 1;
+		return &para;
+	}
+	para.signature = signature;
+	text_work().paragraph_recomputes++;
 	para.version = p_dom.get_version() + 1; // (0 is "never computed")
 	para.generation = p_dom.get_localization_generation();
 	para.translated = false;
@@ -716,6 +758,7 @@ bool ViewLocalization::localize_text(const Dom &p_dom, NodeId p_text_node, Strin
 
 	// A paragraph of mixed content is translated as one message first.
 	if (const NodeId root = _paragraph_root(p_dom, p_text_node); root != INVALID_NODE) {
+		r_paragraph = p_dom.get(root).first_child != p_dom.get(root).last_child; // (with company, what is shown for this text depends on the paragraph it is in, translated or not)
 		if (const Paragraph *para = _paragraph(p_dom, root); para && para->translated) {
 			if (const String *t = para->texts.getptr(p_text_node)) {
 				r_out = *t;

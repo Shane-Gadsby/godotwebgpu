@@ -2550,6 +2550,15 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	// What the last layout did to the content is taken back first: the cache keeps the geometry of a box in the one tall flow, and
 	// what is inside has been moved into its columns since. (Inline content directly in the container is laid out again whole.)
 	const bool saved_cache = eng.cache_enabled;
+	// The content is moved into its columns after it is laid out in the one tall flow, so what a box was given earlier in this pass is not
+	// what it holds now: nothing in here is answered from the memo of a layout from scratch (layout_engine.cpp cache_lookup()).
+	struct MemoOff {
+		LayoutEngine &e;
+		bool saved;
+		explicit MemoOff(LayoutEngine &p_e) :
+				e(p_e), saved(p_e.pass_memo) { e.pass_memo = false; }
+		~MemoOff() { e.pass_memo = saved; }
+	} memo_off(eng);
 	{
 		LocalVector<McUndo> *old = tree.mc_undo.getptr(p_box);
 		if (old) {

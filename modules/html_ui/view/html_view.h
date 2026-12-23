@@ -429,6 +429,8 @@ private:
 	};
 	HashMap<StringName, EventNames> event_names;
 	uint32_t mouse_events_made = 0;
+	LocalVector<HtmlUI::NodeId> hover_old_chain, hover_new_chain; // _set_hover()'s ancestor chains, kept to be reused
+	bool hover_chains_busy = false;
 	mutable uint32_t events_made = 0; // every HtmlEvent built (_new_event), whatever the path
 	const EventNames &_event_names(const StringName &p_type);
 	void _drop_listeners(HtmlUI::NodeId p_node); // the node is gone: its listeners with it
@@ -671,6 +673,14 @@ private:
 	void _sound_close_behind_back(const NodeRef &p_node);
 	void _sound_close_if_open(HtmlUI::NodeId p_node);
 	const HtmlUI::ComputedStyle *_style_of(HtmlUI::NodeId p_node) const;
+
+public:
+	// Whether this view paints an opaque page over all of p_area (a rectangle in its parent's space): it is upright and not faded (whether it is shown is the caller's),
+	// and its page (html, or body when html has no background) has a solid colour that is not faded or filtered. A HtmlScreenStack hides
+	// the screens under a screen that does.
+	bool covers_opaquely(const Rect2 &p_area) const;
+
+private:
 	bool _spatial_impl(Direction p_direction, bool &r_trapped);
 	HtmlUI::NodeId _wrap_target(HtmlUI::NodeId p_container, HtmlUI::NodeId p_from, Direction p_direction) const;
 	HtmlUI::NodeId _group_of(HtmlUI::NodeId p_node) const; // nearest strict ancestor with -godot-focus-group
@@ -1378,6 +1388,7 @@ public:
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
+	uint32_t get_a11y_dirty_marks_for_test() const { return a11y.get_dirty_marks_for_test(); } // how often something asked for an accessibility rebuild
 	uint64_t get_display_list_serial_for_test() const { return display_list_serial; } // tests: how many display lists were built (a frame that builds none leaves it)
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
@@ -1471,6 +1482,7 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
+	static uint64_t get_input_action_checks_for_test(); // how often a frame or an event looked the html_ui input actions up (process-wide)
 	uint32_t get_events_made_for_test() const { return events_made; } // every DOM event built so far, by any path (one nothing listens to is not)
 	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)

@@ -1090,7 +1090,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		ctx.pointer_valid = pointer_inside;
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
-		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
+		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out, style_engine.get_computed_stamp(), paint_forced); // forms
 		ctx.text_fx = text_fx.sync(*this, laid_out, paint_forced || flags != 0); // the typewriter and text effects (view/html_view_text_fx.cpp)
 		if (find.active) {
 			if (laid_out) {
@@ -1323,6 +1323,27 @@ void HtmlView::_frame(double p_delta) {
 			dispatch_event(e, ev.node);
 		}
 	}
+}
+
+bool HtmlView::covers_opaquely(const Rect2 &p_area) const {
+	if (!get_rect().encloses(p_area) || get_modulate().a < 1.0f || get_self_modulate().a < 1.0f || get_rotation() != 0.0f || get_scale() != Vector2(1, 1)) {
+		return false;
+	}
+	const NodeId root = _root_element();
+	if (root == INVALID_NODE) {
+		return false;
+	}
+	const ComputedStyle *root_style = _style_of(root);
+	const ComputedStyle *page = style_result.viewport_style(dom); // the colour of the page: html's, or the body's passed up to it
+	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->filter.is_empty() || root_style->has_transform()) {
+		return false;
+	}
+	const NodeId body = dom.get_body();
+	const ComputedStyle *body_style = body != INVALID_NODE ? _style_of(body) : nullptr;
+	if (body_style && body_style->opacity < 1.0f) {
+		return false;
+	}
+	return page->background_color.a >= 1.0f;
 }
 
 void HtmlView::_apply_scroll_offsets() {

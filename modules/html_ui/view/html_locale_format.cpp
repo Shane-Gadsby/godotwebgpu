@@ -30,6 +30,8 @@
 
 #include "html_locale_format.h"
 
+#include "../layout/text_stats.h"
+
 #include "core/os/time.h"
 #include "core/string/translation_server.h"
 #include "servers/text/text_server.h"
@@ -42,6 +44,7 @@ namespace LocaleFormat {
 namespace {
 
 String _locale_of(const String &p_locale) {
+	text_work().locale_resolves++;
 	String l = p_locale.is_empty() && TranslationServer::get_singleton() ? TranslationServer::get_singleton()->get_locale() : p_locale;
 	const int dot = l.find_char('.');
 	if (dot >= 0) {
@@ -124,11 +127,12 @@ static String _format_number_with(double p_value, int p_decimals, const String &
 
 namespace {
 
-const NumberLocaleData *_number_locale_data(const String &p_locale) {
+const NumberLocaleData *_number_locale_scan(const String &p_locale) {
 	const String full = _locale_of(p_locale);
 	const String lang = _language_of(p_locale);
 	const NumberLocaleData *by_language = nullptr, *english = nullptr;
 	for (const NumberLocaleData &d : number_locale_data) {
+		text_work().locale_row_scans++;
 		if (full == d.key) {
 			return &d;
 		}
@@ -140,6 +144,29 @@ const NumberLocaleData *_number_locale_data(const String &p_locale) {
 		}
 	}
 	return by_language ? by_language : english;
+}
+
+// The row of a locale, as the last few asked for were found: a HUD writes numbers in one locale (the project's, or a few), many times a frame,
+// and the answer is the same until the locale is. The locale is looked up by what it is asked for as (the project's own is read each time:
+// it is a String already, and a locale switch is seen at once).
+const NumberLocaleData *_number_locale_data(const String &p_locale) {
+	struct Known {
+		String asked;
+		const NumberLocaleData *row = nullptr;
+		bool used = false;
+	};
+	static thread_local Known known[4];
+	static thread_local int next = 0;
+	const String asked = p_locale.is_empty() && TranslationServer::get_singleton() ? TranslationServer::get_singleton()->get_locale() : p_locale;
+	for (const Known &k : known) {
+		if (k.used && k.asked == asked) {
+			return k.row;
+		}
+	}
+	const NumberLocaleData *row = _number_locale_scan(asked);
+	known[next] = { asked, row, true };
+	next = (next + 1) % 4;
+	return row;
 }
 
 // The digits of an absolute value written as Latin digits with a "." for the decimal point: p_decimals fraction digits, or as many as the value has
@@ -199,6 +226,115 @@ String _localised_digits(const String &p_digits, const NumberLocaleData &p_data,
 	return out;
 }
 
+// A number being written: the characters of it, with no String made until it is done (task 710: a number was about 30 allocations).
+struct NumberOut {
+	char32_t chars[160];
+	int length = 0;
+	void put(char32_t p_c) {
+		if (length < 160) {
+			chars[length++] = p_c;
+		}
+	}
+	// The characters of a table entry, which is UTF-8; a "#" in it is where the number goes when p_number is given.
+	void put_utf8(const char *p_text, const NumberOut *p_number = nullptr) {
+		for (const uint8_t *c = (const uint8_t *)p_text; *c;) {
+			char32_t cp = *c;
+			int more = 0;
+			if (cp >= 0xF0) {
+				cp &= 0x07;
+				more = 3;
+			} else if (cp >= 0xE0) {
+				cp &= 0x0F;
+				more = 2;
+			} else if (cp >= 0xC0) {
+				cp &= 0x1F;
+				more = 1;
+			}
+			c++;
+			for (; more > 0 && *c; more--, c++) {
+				cp = (cp << 6) | (*c & 0x3F);
+			}
+			if (cp == '#' && p_number) {
+				for (int i = 0; i < p_number->length; i++) {
+					put(p_number->chars[i]);
+				}
+			} else {
+				put(cp);
+			}
+		}
+	}
+	String to_string() const { return String::utf32(Span<char32_t>(chars, length)); }
+};
+
+// The digits of an absolute value as ASCII (a "." for the decimal point), for a fixed number of decimals that the integers can hold: no String
+// is made. The same digits _plain_digits() gives. -1 when that is not so (the caller takes the general way).
+int _plain_digits_ascii(double p_abs, int p_decimals, char *r_out) {
+	if (p_decimals < 0 || p_decimals > 9 || !(p_abs < 1e15)) {
+		return -1;
+	}
+	const int64_t scale = (int64_t)Math::pow(10.0, (double)p_decimals);
+	const double scaled_value = Math::round(p_abs * (double)scale);
+	if (!(scaled_value < 9.0e18)) {
+		return -1;
+	}
+	const int64_t scaled = (int64_t)scaled_value;
+	int64_t whole = scaled / scale;
+	int64_t frac = scaled % scale;
+	char reversed[24];
+	int r = 0;
+	do {
+		reversed[r++] = (char)('0' + whole % 10);
+		whole /= 10;
+	} while (whole > 0);
+	int n = 0;
+	while (r > 0) {
+		r_out[n++] = reversed[--r];
+	}
+	if (p_decimals > 0) {
+		r_out[n++] = '.';
+		for (int i = p_decimals - 1; i >= 0; i--) {
+			r_out[n + i] = (char)('0' + frac % 10);
+			frac /= 10;
+		}
+		n += p_decimals;
+	}
+	return n;
+}
+
+// _localised_digits() on ASCII digits, into a buffer.
+void _localise_ascii(const char *p_digits, int p_length, const NumberLocaleData &p_data, bool p_percent, NumberOut &r_out) {
+	int dot = p_length;
+	for (int i = 0; i < p_length; i++) {
+		if (p_digits[i] == '.') {
+			dot = i;
+			break;
+		}
+	}
+	NumberOut group;
+	group.put_utf8(p_data.group);
+	const int n = dot;
+	const bool grouped = p_data.min_group == 0 ? n >= 4 : (p_data.min_group == 1 ? n >= 5 : false);
+	for (int i = 0; i < n; i++) {
+		r_out.put(p_data.zero + (p_digits[i] - '0'));
+		const int left = n - 1 - i; // digits still to come
+		if (grouped && left > 0) {
+			const int second = p_percent ? p_data.percent_second : p_data.second;
+			const bool boundary = second ? (left == 3 || (left > 3 && (left - 3) % second == 0)) : left % 3 == 0;
+			if (boundary) {
+				for (int g = 0; g < group.length; g++) {
+					r_out.put(group.chars[g]);
+				}
+			}
+		}
+	}
+	if (dot + 1 < p_length) {
+		r_out.put_utf8(p_data.decimal);
+		for (int i = dot + 1; i < p_length; i++) {
+			r_out.put(p_data.zero + (p_digits[i] - '0'));
+		}
+	}
+}
+
 } // namespace
 
 String format_number(double p_value, int p_decimals, const String &p_locale) {
@@ -211,6 +347,18 @@ String format_number(double p_value, int p_decimals, const String &p_locale) {
 		return String::utf8(d->negative).replace("#", String::chr(0x221E)).replace("-", p_value < 0 ? "-" : "");
 	}
 	const bool negative = p_value < 0.0 || (p_value == 0.0 && std::signbit(p_value));
+	char ascii[48];
+	const int length = _plain_digits_ascii(Math::abs(p_value), p_decimals, ascii);
+	if (length >= 0) {
+		NumberOut number;
+		_localise_ascii(ascii, length, *d, false, number);
+		if (!negative) {
+			return number.to_string();
+		}
+		NumberOut out;
+		out.put_utf8(d->negative, &number);
+		return out.to_string();
+	}
 	const String number = _localised_digits(_plain_digits(Math::abs(p_value), p_decimals), *d);
 	return negative ? String::utf8(d->negative).replace("#", number) : number;
 }
@@ -276,6 +424,15 @@ static String _format_number_with(double p_value, int p_decimals, const String &
 	return out;
 }
 
+int number_locale_count() {
+	return (int)(sizeof(number_locale_data) / sizeof(number_locale_data[0]));
+}
+
+const char *number_locale_key(int p_index) {
+	ERR_FAIL_INDEX_V(p_index, number_locale_count(), "");
+	return number_locale_data[p_index].key;
+}
+
 String format_percent(double p_fraction, int p_decimals, const String &p_locale) {
 	if (Math::is_nan(p_fraction)) {
 		return "NaN%";
@@ -284,6 +441,15 @@ String format_percent(double p_fraction, int p_decimals, const String &p_locale)
 	ERR_FAIL_NULL_V(d, String());
 	const bool negative = p_fraction < 0.0 || (p_fraction == 0.0 && std::signbit(p_fraction));
 	const double value = Math::abs(p_fraction) * 100.0;
+	char ascii[48];
+	const int length = Math::is_inf(value) ? -1 : _plain_digits_ascii(value, p_decimals, ascii);
+	if (length >= 0) {
+		NumberOut number;
+		_localise_ascii(ascii, length, *d, true, number);
+		NumberOut out;
+		out.put_utf8(negative ? d->negative_percent : d->percent, &number);
+		return out.to_string();
+	}
 	const String number = Math::is_inf(value) ? String::chr(0x221E) : _localised_digits(_plain_digits(value, p_decimals), *d, true);
 	return String::utf8(negative ? d->negative_percent : d->percent).replace("#", number);
 }

@@ -54,6 +54,10 @@ namespace HtmlUI {
 
 // A project setting as a float, or the default when it is not registered.
 float interaction_setting(const char *p_name, float p_default);
+// The same for an integer or a flag (an enum setting, a bool): 0 when it is not registered.
+int interaction_setting_int(const char *p_name, int p_default = 0);
+// Tests: how many times a project setting was actually read from ProjectSettings by interaction_setting() and interaction_setting_int().
+uint64_t interaction_setting_reads_for_test();
 
 // A node and the generation it had when it was remembered.
 struct DomRef {
