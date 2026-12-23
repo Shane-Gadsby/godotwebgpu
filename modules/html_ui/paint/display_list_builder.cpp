@@ -548,7 +548,7 @@ static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_
 	if (p_gate && !registered_image_urls().has(path)) {
 		// The gate runs before the cache: another view may have loaded the file, which does not make it this view's to read.
 		if (!p_gate->allows_path(path)) {
-			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			return Ref<Texture2D>();
 		}
 		if (!p_gate->allows_file_kind(ResourceGate::FILE_IMAGE, path)) {
@@ -639,7 +639,7 @@ static bool gate_allows_resource(const ResourceGate *p_gate, const String &p_pat
 		return false;
 	}
 	if (!p_gate->allows_path(p_path)) {
-		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", p_path));
+		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", p_path));
 		return false;
 	}
 	return true;

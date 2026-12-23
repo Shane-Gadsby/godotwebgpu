@@ -84,6 +84,7 @@ class ResourceGate {
 	mutable HashSet<String> warned;
 	void (*reporter)(void *, const String &) = nullptr;
 	void *reporter_user = nullptr;
+	String page; // the page's file: every message names it (task 646)
 
 public:
 	// The kinds of file a page names. A sandboxed page may load only plain files of the types in Limits::sandbox_file_types, read
@@ -104,6 +105,7 @@ public:
 		reporter = p_reporter;
 		reporter_user = p_user;
 	}
+	void set_page(const String &p_page) { page = p_page; }
 	bool is_sandboxed() const { return limits && limits->sandbox; }
 	const Limits *get_limits() const { return limits; }
 	void reset() {
@@ -115,6 +117,7 @@ public:
 	// relative path with no base is refused too.
 	bool allows_path(const String &p_path) const;
 	// Warns once per (kind, what), so a page that names the same bad file a thousand times costs one line.
+	// A message starts "HtmlView: "; the page's file is put after it, and the view's console gets the warning too.
 	void warn_once(const String &p_key, const String &p_message) const;
 	// What a sandbox refuses: once per key, to the reporter (the view's console) when there is one, else as a warning.
 	void blocked_once(const String &p_key, const String &p_message) const;

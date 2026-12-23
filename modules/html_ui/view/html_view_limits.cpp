@@ -230,7 +230,7 @@ void HtmlView::_suspend_update(const char *p_stage) {
 	UpdateBudget::end();
 	if (!warned_budget) {
 		warned_budget = true;
-		WARN_PRINT(vformat("HtmlView: the %s stage took longer than %d ms (html_ui/limits/update_budget_ms); the page stays as it was last drawn until it changes.", p_stage, limits.update_budget_ms));
+		report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the %s stage took longer than %d ms (html_ui/limits/update_budget_ms), so the page stays as it was last drawn until it changes.", p_stage, limits.update_budget_ms), "Look for a very large list, a very deep selector chain or a heavy filter; HtmlView.get_update_timings() says which stage is slow.");
 	}
 	layout_tree.clear();
 	cull_cache.invalidate();
@@ -316,16 +316,22 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 		}
 		const String path = _resolve_sheet_path(rule.name.strip_edges(), sheet_data.source_path);
 		if (!gate.allows_path(path)) {
-			gate.warn_once("path:" + path, vformat("HtmlView: @import '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			gate.warn_once("path:" + path, vformat("HtmlView: @import '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			continue;
 		}
 		if (r_import_stack.has(path)) {
 			gate.warn_once("import_cycle:" + path, vformat("HtmlView: @import '%s' imports itself, directly or through another sheet; the repeat is skipped.", path));
 			continue;
 		}
+		const Dictionary import_at = _locate(&sheet_data, MAX(rule.span.begin, 0));
+		const String import_subject = vformat("@import '%s'", rule.name.strip_edges());
+		if (!FileAccess::exists(path) && !ResourceLoader::exists(path)) {
+			report_problem(HtmlConsole::LEVEL_ERROR, import_at["file"], import_at["line"], import_at["column"], INVALID_NODE, import_subject, vformat("the style sheet '%s' does not exist, so its rules are missing.", path), "Check the path: an @import is relative to the style sheet that has it.");
+			continue;
+		}
 		Ref<CssStyleSheet> imported = _load_sheet_file(path);
 		if (imported.is_null()) {
-			print_verbose(vformat("HtmlView: @import '%s' could not be loaded.", path));
+			report_problem(HtmlConsole::LEVEL_ERROR, import_at["file"], import_at["line"], import_at["column"], INVALID_NODE, import_subject, vformat("the style sheet '%s' could not be loaded, so its rules are missing.", path), "Check that it is a plain .css file that Godot can read.");
 			continue;
 		}
 		_connect_sheet(imported);

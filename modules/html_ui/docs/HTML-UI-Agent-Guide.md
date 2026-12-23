@@ -42,58 +42,30 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 
 ## 2. The loop: write, check, test, look
 
-Do not judge a page by reading it. Put this file in the project once and run it after every edit; it needs no window.
+Do not judge a page by reading it. Run the page check after every edit. It is one command, needs nothing added to the project and no window:
 
-```gdscript res://tools/html_check.gd
-extends SceneTree
-# godot --headless --no-header --path <project> --quit-after 2000 -s res://tools/html_check.gd -- res://ui/a.html [more] [--size=1280x720] [--outline]
-# Exit code 1 when a page has CSS the engine drops, text that does not fit, or an accessibility error.
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _run() -> void:
-	var sizes: Array[Vector2i] = []
-	var pages: PackedStringArray = []
-	var outline := false
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--size="):
-			var wh := arg.trim_prefix("--size=").split("x")
-			sizes.append(Vector2i(int(wh[0]), int(wh[1])))
-		elif arg == "--outline":
-			outline = true
-		else:
-			pages.append(arg)
-	if sizes.is_empty():
-		sizes = [Vector2i(1280, 720)]
-	var errors := 0
-	for page in pages:
-		for size in sizes:
-			var view := HtmlView.new()
-			view.content_minimum_size = false
-			view.bind_preview = true  # bindings read the page's own html-sample-model
-			view.size = size
-			view.document = load(page)
-			root.add_child(view)
-			view.update_now()
-			for w: Dictionary in view.get_css_warnings():
-				errors += 1
-				print("%s:%d:%d: %s: %s" % [w.file, w.line, w.column, w.kind, w.message])
-			for o: Dictionary in view.find_text_overflows():
-				if not o.ellipsis:
-					errors += 1
-					print("%s @%s: text does not fit by %s: '%s'" % [page, size, o.overflow, o.element.text_content.left(40)])
-			for a: Dictionary in view.audit_accessibility():
-				errors += int(a.severity == "error")
-				print("%s: a11y %s: %s: %s" % [page, a.severity, a.selector, a.message])
-			if outline:
-				print(HtmlUITester.create(view).get_outline(400))
-			view.free()
-	print("%d page(s), %d error(s)" % [pages.size(), errors])
-	quit(1 if errors else 0)
+```bash
+godot --headless --path <project> --html-check                       # every .html and .css file of the project
+godot --headless --path <project> --html-check res://ui/shop.html --size=1280x720 --size=1920x1080 --check-locale=de
 ```
+
+It reads each file the way the editor's Problems do (syntax errors, a file that is not there, a handler, component, id or variable nothing
+declares), then loads every page that is not a component's template at each `--size` (default 1280x720) and `--check-locale`, and says what the
+view says: CSS the engine drops, what the console holds (a style sheet that is missing, a component that does not load, a refused file), text that
+does not fit its box, accessibility errors. Each finding is one line, `res://ui/shop.html:12:5: error: ...`, with the page, the line and what to do.
+
+- **Exit code**: 0 clean, 1 when there is an error (`--strict`: or a warning) or the command line is wrong (that message is on standard error). CI can run it as it is.
+- **Options**: `--json` (machine-readable: `files`, `errors`, `warnings`, and a `problems` list of `file` `line` `column` `severity` `code` `message`),
+  `--static` (read the files only, load no page), `--all` (the Problems' information and hints too), `--budget-elements=<n>` and
+  `--budget-draw-ops=<n>` (fail a page that is over; the numbers are `get_update_stats()`'s `elements` and `display_ops`).
+- **Paths** are `res://` paths or file system paths; a folder is read through. Bindings are read from the page's own `html-sample-model` block.
+- **What to read next**: a `page.css-dropped` line is a declaration the engine ignored: `get_matched_declarations()` and section 5 say why. A
+  `page.console` line carries its own next step. A `page.text-overflow` line is the layout: `view.dump_layout()` and `find_text_overflows()` (section 8).
+
+The same messages are printed by the running game, in the same shape (`HtmlView: res://ui/shop.html:12:5: <link href="theme.css">: the style
+sheet 'res://ui/theme.css' does not exist, so the page is drawn without it. Check the href: ...`), once each however often they repeat, and the
+view's console (`get_console()`, the DevTools Console) counts the repeats. `view.get_css_warnings()` lists the dropped CSS, and a `<link>` to a
+style sheet that is not there, with `file`, `line`, `column`, `kind` and `message`.
 
 Then, in order of cost:
 
@@ -101,6 +73,15 @@ Then, in order of cost:
 - **Why does it look like this**: `view.get_matched_declarations(el)` (every rule, with `overridden`), `el.get_computed_style("width")`,
   `el.get_bounding_rect()`, `view.dump_layout()`, `view.get_element_at_point(p)`.
 - **Pictures**: `HtmlUITester.capture()` needs a window: `xvfb-run -a godot --path <project> -s <script>` (no `--headless`).
+- **A running game** (elements, console, pictures): the DevTools listener of a game run from the editor (editor setting
+  `network/html_ui_devtools/enable`, port 9333; section 4 lists what it answers) speaks the Chrome DevTools Protocol, so Chrome's own DevTools
+  (`chrome://inspect`, configure `localhost:9333`) and any client that opens a page's `/devtools/page/<id>` from `/json/list` work, such as the
+  raw client of `tests/cdp_devtools/cdp_client.mjs`. There is no JavaScript in a page: `Runtime.evaluate` takes a few DOM queries, and in a game
+  Godot expressions (`model.gold * 2`, `$0.text_content`). **A stock chrome-devtools MCP server (`chrome-devtools-mcp --browserUrl`) cannot
+  attach yet** (measured with 1.17.0: it needs the browser-level endpoint, `webSocketDebuggerUrl` in `/json/version` and the Target domain on it,
+  and the listener has per-page endpoints only: "Could not connect to Chrome"); `tests/cdp_devtools/mcp_test.mjs` probes it and runs the whole
+  path the day the listener has one. Until then an agent checks a game with `--html-check`, an `HtmlUITester` script and pictures from
+  `HtmlUITester.capture()`.
 - **Format**: `godot --headless --html-format <paths>` formats `.html` and `.css`. `--html-language-server` is an LSP server on stdio.
 - **The dialect as data** (every Godot-only element, attribute, property and pseudo-class, plus the project's components):
   `godot --headless --no-header --path <project> --html-ui-web-types -` prints JSON. Use it rather than guess a `-godot-*` name.
@@ -111,7 +92,7 @@ and `.css` do not.
 
 ## 3. A complete screen to copy
 
-Page: structure and bindings only. The `html-sample-model` block feeds the editor preview and `html_check.gd`; the game ignores it.
+Page: structure and bindings only. The `html-sample-model` block feeds the editor preview and `--html-check`; the game ignores it.
 
 ```html res://ui/shop.html
 <!DOCTYPE html>

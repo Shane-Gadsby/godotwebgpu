@@ -515,17 +515,19 @@ struct Converter {
 
 static void _report_skipped(const Converter &p_converter, Vector<String> *r_errors) {
 	if (p_converter.skipped_too_many > 0) {
-		const String message = vformat("The page has more than %d nodes (html_ui/limits/max_dom_nodes); %d more were left out.", p_converter.dom.get_max_nodes(), p_converter.skipped_too_many);
-		WARN_PRINT(message);
+		const String message = vformat("The page has more than %d nodes (html_ui/limits/max_dom_nodes); %d more were left out. Raise the limit, or show less at once (a list that shows a page of rows at a time).", p_converter.dom.get_max_nodes(), p_converter.skipped_too_many);
 		if (r_errors) {
-			r_errors->push_back("1:1: " + message);
+			r_errors->push_back("1:1: " + message); // HtmlView::load_html_string() tells it, with the page's file
+		} else {
+			WARN_PRINT(message);
 		}
 	}
 	if (p_converter.skipped_too_deep > 0) {
-		const String message = vformat("The page nests deeper than %d levels (html_ui/limits/max_dom_depth); %d nodes below that were left out.", p_converter.dom.get_max_depth(), p_converter.skipped_too_deep);
-		WARN_PRINT(message);
+		const String message = vformat("The page nests deeper than %d levels (html_ui/limits/max_dom_depth); %d nodes below that were left out. Raise the limit, or flatten the markup.", p_converter.dom.get_max_depth(), p_converter.skipped_too_deep);
 		if (r_errors) {
 			r_errors->push_back("1:1: " + message);
+		} else {
+			WARN_PRINT(message);
 		}
 	}
 }
