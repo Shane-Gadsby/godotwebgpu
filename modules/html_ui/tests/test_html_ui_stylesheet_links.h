@@ -36,7 +36,9 @@
 #include "core/object/message_queue.h"
 #include "core/os/os.h"
 #include "scene/2d/node_2d.h"
+#ifndef _3D_DISABLED
 #include "scene/3d/mesh_instance_3d.h"
+#endif
 #include "scene/gui/button.h"
 #include "scene/gui/label.h"
 #include "scene/main/scene_tree.h"
@@ -610,6 +612,7 @@ TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a font follows an @font-face rul
 	memdelete(label);
 }
 
+#ifndef _3D_DISABLED
 TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a link a node holds for a property of its sub-resource is found from the sub-resource's own row") {
 	Ref<CssStyleSheet> sheet;
 	Ref<Theme> theme = make_theme(":root { --paint: #336699; }\n", &sheet);
@@ -640,5 +643,6 @@ TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a link a node holds for a proper
 	CHECK(StylesheetLinks::get_link_through(mesh, material.ptr(), "albedo_color").is_empty());
 	memdelete(mesh);
 }
+#endif // _3D_DISABLED
 
 } // namespace TestHtmlUIStylesheetLinks

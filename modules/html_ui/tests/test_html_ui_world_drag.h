@@ -30,6 +30,8 @@
 
 #pragma once
 
+#ifndef _3D_DISABLED // a world panel is a 3D node
+
 #include "core/object/callable_mp.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/gui/control.h"
@@ -464,3 +466,5 @@ TEST_CASE("[SceneTree][HtmlUI][World][DragRoute] the ghost rides a quad in the w
 }
 
 } // namespace TestHtmlUIWorldDrag
+
+#endif // _3D_DISABLED
