@@ -1,0 +1,29 @@
+<!-- A tree with columns, on a virtual list: <ui-tree bind:attr.nodes="items" bind:attr.columns="columns"></ui-tree>. See ui-tree.gd. -->
+<div class="ui-tree-grid" role="treegrid" bind:attr.aria-rowcount="row_count()" bind:attr.aria-colcount="columns.size()" bind:attr.aria-multiselectable="'true' if multiple else null" on:keydown="key($event)" on:focusin="focus_in($event)">
+	<div class="ui-tree-head" role="row" aria-rowindex="1" bind:if="show_header()">
+		<template bind:for="c, ci in columns" bind:key="c.key">
+			<div class="ui-tree-hcell" role="columnheader" tabindex="-1" bind:attr.aria-colindex="ci + 1" bind:attr.aria-sort="sort_of(c.key)" bind:class.sortable="c.get('sortable', true) and sortable" bind:attr.data-col="ci" on:click="header_click(ci)">
+				<span class="ui-tree-htext" bind:text="tr(c.get('title', ''))"></span>
+				<span class="ui-tree-sortmark" aria-hidden="true" bind:text="sort_mark(c.key)"></span>
+				<div class="ui-tree-grip" aria-hidden="true" bind:if="c.get('resizable', true) and resizable and ci < columns.size() - 1" on:pointerdown="grip_down(ci, $event)" on:pointermove="grip_move(ci, $event)" on:pointerup="grip_up(ci, $event)" on:pointercancel="grip_up(ci, $event)" on:click="grip_click($event)" on:dblclick="grip_reset(ci)"></div>
+			</div>
+		</template>
+	</div>
+	<div class="ui-tree-body" role="rowgroup" bind:attr.tabindex="'-1' if active_built else '0'" on:scroll="scrolled()" on:focus="body_focus($event)">
+	<template bind:for="r, i in rows" bind:key="r.id" bind:virtual="32px">
+		<div class="ui-tree-row" role="row" bind:attr.tabindex="row_tab(r.id)" bind:attr.data-index="i" bind:attr.aria-rowindex="i + row_offset()" bind:attr.aria-level="r.level + 1" bind:attr.aria-posinset="r.pos" bind:attr.aria-setsize="r.size" bind:attr.aria-expanded="expanded_attr(r)" bind:attr.aria-selected="'true' if selected.has(r.id) else 'false'" bind:class.selected="selected.has(r.id)" bind:class.odd="i % 2 == 1" on:click="row_click(r.id, $event)" on:dblclick="row_double_click(r.id, $event)" on:action.ui_down="pad('ArrowDown', $event)" on:action.ui_up="pad('ArrowUp', $event)" on:action.ui_right="pad('ArrowRight', $event)" on:action.ui_left="pad('ArrowLeft', $event)" on:action.ui_accept="pad('accept', $event)">
+			<template bind:for="c, ci in columns" bind:key="c.key">
+				<div class="ui-tree-cell" role="gridcell" bind:attr.aria-colindex="ci + 1" bind:class.editing="is_editing(r.id, c.key)" bind:attr.data-key="c.key">
+					<template bind:if="ci == 0">
+						<span class="ui-tree-indent" aria-hidden="true" bind:style.width.px="r.level * 18"></span>
+						<span class="ui-tree-twisty" aria-hidden="true" bind:class.open="r.expanded" bind:class.leaf="not r.expandable" on:click="twisty_click(r.id, $event)"></span>
+						<span class="ui-tree-check" role="checkbox" bind:if="checkboxes" bind:attr.aria-checked="check_attr(r.node)" bind:class.on="check_state(r.node) == 1" bind:class.mixed="check_state(r.node) == 2" on:click="check_click(r.id, $event)"></span>
+					</template>
+					<span class="ui-tree-text" bind:text="cell_text(r.node, c.key)" bind:if="not is_editing(r.id, c.key)"></span>
+					<input class="ui-tree-edit" type="text" bind:if="is_editing(r.id, c.key)" on:keydown="edit_key_down($event)" on:blur="edit_blur()" on:click="stop($event)" on:dblclick="stop($event)">
+				</div>
+			</template>
+		</div>
+	</template>
+	</div>
+</div>

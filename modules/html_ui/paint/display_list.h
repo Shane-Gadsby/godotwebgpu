@@ -805,6 +805,7 @@ struct DisplayList {
 	BoxId prev_propagated_bg_box = INVALID_BOX;
 	LocalVector<BoxId> prev_fixed_list;
 	LocalVector<BoxId> prev_top_layer;
+	bool prev_layer_active = false; // the page was clipped to the view by a clip of its own (LayoutTree::layer_active), not by the view
 	HashMap<NodeId, LocalVector<BoxId>> extra_node_chunks; // pseudo/secondary chunks keyed by DOM NodeId
 	mutable bool flat_dirty = false;
 
@@ -859,6 +860,7 @@ struct DisplayList {
 		prev_propagated_bg_box = INVALID_BOX;
 		prev_fixed_list.clear();
 		prev_top_layer.clear();
+		prev_layer_active = false;
 		extra_node_chunks.clear();
 		flat_dirty = false;
 	}

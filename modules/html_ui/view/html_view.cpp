@@ -1055,6 +1055,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	}
 
 	// 4. Layout, if style or the tree marked it dirty.
+	_popup_layer_prepare();
 	layout_tree.sync_styles(dom, style_result); // the boxes of the elements whose style moved to another slot: what reads them from here on sees the new one
 	uint8_t flags = 0;
 	_scan_and_clear_dirty(flags, false);
@@ -1166,6 +1167,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		(void)placed;
 	}
 
+	_popup_layer_sync();
 	if (laid_out) {
 		cull_cache.invalidate(); // boxes moved or changed
 	}
@@ -1382,6 +1384,15 @@ void HtmlView::select_all_text() {
 	rare.make().touch_selection.select_all(*this);
 }
 
+void HtmlView::set_popups_leave_view(bool p_enabled) {
+	if (popups_leave_view == p_enabled) {
+		return;
+	}
+	popups_leave_view = p_enabled;
+	layout_forced = true;
+	queue_update();
+}
+
 void HtmlView::set_title_tooltips(bool p_enabled) {
 	title_tooltips = p_enabled;
 	if (!p_enabled) {
@@ -1395,6 +1406,7 @@ void HtmlView::_frame(double p_delta) {
 	ui_sound.clock += p_delta;
 	ui_sound.wall_usec = OS::get_singleton()->get_ticks_usec();
 	tooltips.tick(*this, p_delta);
+	_popup_layer_frame();
 	_tick_fonts(p_delta);
 	_images_poll(false);
 	if (rare.is_made() && rare->touch.inertia && !rare->touch.active) {
@@ -2066,6 +2078,7 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_TRANSFORM_CHANGED: {
 			painter.set_world(get_global_transform(), view_transitions.paint_parent(get_canvas_item()) == get_canvas_item());
+			_popup_layer_frame();
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
@@ -2599,6 +2612,10 @@ Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
 }
 
 bool HtmlView::has_point(const Point2 &p_point) const {
+	if (layout_tree.layer_active && !Rect2(Vector2(), get_size()).has_point(p_point)) {
+		// Past the view's edge only a popup in the viewport layer takes the mouse (the viewport sends the event here, in the view's own coordinates).
+		return _hit_box(p_point) != INVALID_BOX;
+	}
 	if (!mouse_passthrough_empty || layout_tree.boxes.size() < 2) {
 		return Control::has_point(p_point);
 	}
@@ -3246,6 +3263,9 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "seconds"), &HtmlView::set_tooltip_delay);
 	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "get_title_tooltips");
+	ClassDB::bind_method(D_METHOD("set_popups_leave_view", "enabled"), &HtmlView::set_popups_leave_view);
+	ClassDB::bind_method(D_METHOD("get_popups_leave_view"), &HtmlView::get_popups_leave_view);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "popups_leave_view"), "set_popups_leave_view", "get_popups_leave_view");
 	ClassDB::bind_method(D_METHOD("set_mouse_text_selection", "enabled"), &HtmlView::set_mouse_text_selection);
 	ClassDB::bind_method(D_METHOD("get_mouse_text_selection"), &HtmlView::get_mouse_text_selection);
 	ClassDB::bind_method(D_METHOD("set_touch_text_selection", "enabled"), &HtmlView::set_touch_text_selection);

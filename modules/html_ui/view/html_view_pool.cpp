@@ -432,6 +432,10 @@ bool HtmlView::_pool_reset() {
 		tooltips.clear();
 		hit_memo.filled = false;
 		scroll_anchors.clear(); // the scroll anchors a layout chose (task 638): a new view has none
+		if (clip_released_for_layer) { // the view's clip is back on (task 632); the next update finds the open popups again and releases it if one is still there
+			set_clip_contents(true);
+			clip_released_for_layer = false;
+		}
 	}
 	if (step_on(POOL_STEP_SOUND)) {
 		for (const ObjectID id : ui_sound.players) {

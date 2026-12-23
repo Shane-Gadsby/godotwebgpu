@@ -64,6 +64,8 @@ Fonts are Inter and JetBrains Mono (SIL Open Font License, licences in `fonts/`)
 ## Components
 
 `<ui-meter label="Health" kind="health" value="80" max="100">` is a HUD bar; `<ui-rebind action="jump">` is a row of the Controls tab.
+`<ui-tree label="Inventory" bind:attr.nodes="items" bind:attr.columns="columns" checkboxes multiple>` is a tree with columns, check boxes, inline editing,
+sorting and resizable columns, on a virtual list (100,000 nodes cost the rows in view); the top of `components/ui-tree.gd` lists its data, keys and signals.
 They are registered by `kit.start()`.
 
 ## Screens

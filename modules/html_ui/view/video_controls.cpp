@@ -722,10 +722,12 @@ void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state
 		return;
 	}
 	const Box &button = p_view.layout_tree.boxes[box->value];
-	const Rect2 viewport = p_view.layout_tree.boxes[0].border_rect;
+	// `right` and `bottom` are measured from the containing block's far edges: the view, or the viewport layer's rectangle when the menu is
+	// laid out there (task 632: the menu is an engine popup, so it leaves the view like a select list does).
+	const Rect2 viewport = p_view.layout_tree.layer_available ? p_view.layout_tree.layer_rect : p_view.layout_tree.boxes[0].border_rect;
 	const Vector2 scroll = p_view._scroll_of_ancestors(box->value);
 	const Rect2 rect(button.border_rect.position - scroll, button.border_rect.size);
-	const String place = vformat("right: %spx; bottom: %spx", String::num(viewport.size.x - (rect.position.x + rect.size.x - 4.0f), 2), String::num(viewport.size.y - (rect.position.y + rect.size.y - 4.0f), 2));
+	const String place = vformat("right: %spx; bottom: %spx", String::num(viewport.position.x + viewport.size.x - (rect.position.x + rect.size.x - 4.0f), 2), String::num(viewport.position.y + viewport.size.y - (rect.position.y + rect.size.y - 4.0f), 2));
 	if (place != r_state.shown_place) {
 		r_state.shown_place = place;
 		_set_style(p_view.dom, r_state.parts[P_MENU], place);

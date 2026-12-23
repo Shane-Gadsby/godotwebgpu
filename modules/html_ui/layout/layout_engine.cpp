@@ -3312,7 +3312,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			}
 			for (const CbAssignment &a : cbs) {
 				if (a.cb == 0) {
-					ctx.layout_one_positioned(a.box, ctx.positioned_cb_rect(0));
+					ctx.layout_one_positioned(a.box, ctx.positioned_cb_rect_for(a.box, 0));
 					ctx.apply_relative_offsets(a.box);
 					r_tree.damage.mark_subtree(a.box);
 					r_tree.damage.positioned_changed = true;

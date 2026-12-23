@@ -1256,8 +1256,10 @@ bool FormControls::place_bubble(HtmlView &p_view) {
 		return false;
 	}
 	const Box &bb = p_view.layout_tree.boxes[it->value];
-	const Rect2 host = p_view._rect_of(bubble_node, true);
-	const Size2 view = p_view.get_size();
+	const Rect2 area = p_view._popup_area(part); // the view, or the viewport when the bubble is laid out there (task 632): left and top count from its corner
+	Rect2 host = p_view._rect_of(bubble_node, true);
+	host.position -= area.position;
+	const Size2 view = area.size;
 	const float arrow = 6.0f;
 	// Under the control; above it when it does not fit.
 	const bool below = host.position.y + host.size.y + arrow + bb.border_rect.size.y <= view.y || host.position.y < bb.border_rect.size.y + arrow;

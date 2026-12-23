@@ -1653,3 +1653,494 @@ func test_picture_a_title_is_never_a_solid_block_while_a_screen_opens_over_it() 
 	_check(worst < 60, "the title drew a solid block %d px wide while Settings opened over it (at rest its longest run is %d px)" % [worst, settled])
 	stack.clear()
 	await _wait(0.1)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# <ui-tree>: a tree with columns on a virtual list (task 635)
+
+
+class TreeModel extends RefCounted:
+	var items: Array = []
+	var cols: Array = []
+
+
+## `groups` groups of `kids` children each: ids 0..groups-1 for the groups, 1000 + g * 1000 + k for their children.
+func _tree_items(groups: int, kids: int, expanded := false) -> Array:
+	var out: Array = []
+	for g in groups:
+		var children: Array = []
+		for k in kids:
+			children.append({"id": 1000 + g * 1000 + k, "name": "Item %d.%d" % [g, k], "weight": (k * 7 + g) % 11, "kind": "leaf"})
+		out.append({"id": g, "name": "Group %d" % g, "weight": g, "kind": "group", "children": children, "expanded": expanded})
+	return out
+
+
+func _tree_columns() -> Array:
+	return [{"key": "name", "title": "Name", "editable": true, "width": 200}, {"key": "weight", "title": "Weight", "editable": true, "width": 90}, {"key": "kind", "title": "Kind"}]
+
+
+## A page with a <ui-tree> 200 px high (6 rows). Returns the tester; the component is `_tree_of(ui)`.
+func _tree_ui(items: Array, attributes := "", columns: Array = []) -> HtmlUITester:
+	var model := TreeModel.new()
+	model.items = items
+	model.cols = columns if not columns.is_empty() else _tree_columns()
+	var html := "<link rel='stylesheet' href='res://ui_kit/ui.css'><style>html{font-size:14px}ui-tree{height:200px}</style><button id='before'>b</button><ui-tree id='t' label='Things' bind:attr.nodes='items' bind:attr.columns='cols' %s></ui-tree><button id='after'>a</button>" % attributes
+	var ui := HtmlUITester.from_html(html, Vector2(600, 400), "res://")
+	ui.get_view().model = model
+	ui.settle()
+	_ui = ui
+	return ui
+
+
+func _tree_of(ui: HtmlUITester) -> RefCounted:
+	return ui.get_view().get_element_by_id("t").get_component()
+
+
+func _tree_body(ui: HtmlUITester) -> HtmlElement:
+	return ui.get_view().query_selector(".ui-tree-body")
+
+
+func _tree_names(tree: RefCounted, count := 100000) -> Array:
+	return tree.rows.slice(0, count).map(func(r: Dictionary) -> Variant: return r.node.name)
+
+
+func _tree_focus_first_row(ui: HtmlUITester) -> void:
+	ui.get_view().query_selector(".ui-tree-row").focus()
+	ui.settle()
+
+
+func test_tree_builds_only_the_rows_in_view_and_tells_the_real_size() -> void:
+	var ui := _tree_ui(_tree_items(1000, 100, true), "checkboxes")
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	_eq(tree.rows.size(), 101000, "visible nodes")
+	var built := view.query_selector_all(".ui-tree-row").size()
+	_check(built > 0 and built < 25, "%d rows are built for 101,000 nodes" % built)
+	var text := view.get_accessibility_tree_text()
+	_check(text.contains("treegrid \"Things\" [101001x3]"), "the treegrid does not say its real size: " + text.substr(0, 400))
+	_check(text.contains("level=1") and text.contains("level=2"), "the rows do not say their level")
+	_check(text.contains("items=1000, item=1") and text.contains("items=100, item=1"), "the rows do not say their place among their siblings")
+	_check(text.contains("row=2,") and text.contains("expanded"), "the rows do not say their row number and state")
+	_check(text.contains("columnheader \"Weight\"") and text.contains("checkbox [unchecked]"), "the header or the check boxes are missing")
+	_tree_focus_first_row(ui)
+	ui.press_key(KEY_END)
+	ui.settle()
+	text = view.get_accessibility_tree_text()
+	_check(text.contains("row=101001,") and text.contains("level=2"), "the last row is not told its real number: " + text.substr(text.find("rowgroup"), 600))
+	_check(view.query_selector_all(".ui-tree-row").size() < 25, "scrolling to the end built more rows")
+
+
+func test_tree_keys_follow_the_aria_treegrid_pattern() -> void:
+	var ui := _tree_ui(_tree_items(3, 3))
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	_eq(tree.rows.size(), 3, "rows at start")
+	_check(view.query_selector(".ui-tree-row[tabindex='0']") != null, "no row is the tab stop")
+	_eq(view.query_selector_all(".ui-tree-row[tabindex='0']").size(), 1, "tab stops among the rows")
+	_tree_focus_first_row(ui)
+	_eq(view.query_selector(".ui-tree-row").get_attribute("aria-expanded"), "false", "aria-expanded of a closed group")
+	ui.press_key(KEY_RIGHT)
+	ui.settle()
+	_eq(tree.rows.size(), 6, "Right opens a closed node")
+	_eq(tree.active, 0, "Right on a closed node keeps the row")
+	_eq(view.query_selector(".ui-tree-row").get_attribute("aria-expanded"), "true", "aria-expanded of an open group")
+	ui.press_key(KEY_RIGHT)
+	ui.settle()
+	_eq(tree.active, 1000, "Right on an open node steps to its first child")
+	_eq(ui.get_focused().get_attribute("aria-level"), "2", "the focus is on the child's row")
+	_check(ui.get_focused().get_attribute("aria-expanded") == "", "a leaf has aria-expanded")
+	ui.press_key(KEY_RIGHT)
+	ui.settle()
+	_eq(tree.active, 1000, "Right on a leaf does nothing")
+	ui.press_key(KEY_DOWN)
+	ui.settle()
+	_eq(tree.active, 1001, "Down")
+	ui.press_key(KEY_LEFT)
+	ui.settle()
+	_eq(tree.active, 0, "Left on a leaf steps out to its parent")
+	ui.press_key(KEY_LEFT)
+	ui.settle()
+	_eq(tree.rows.size(), 3, "Left on an open node closes it")
+	_eq(tree.active, 0, "the row is kept")
+	ui.press_key(KEY_END)
+	ui.settle()
+	_eq(tree.active, 2, "End")
+	ui.press_key(KEY_HOME)
+	ui.settle()
+	_eq(tree.active, 0, "Home")
+	ui.press_key(KEY_ENTER)
+	ui.settle()
+	_check(_drain(ui), "the tester failed")
+	var one_tab_stop := view.query_selector_all(".ui-tree-row[tabindex='0']")
+	_eq(one_tab_stop.size(), 1, "tab stops after the keys")
+	_eq(ui.get_focused().get_attribute("tabindex"), "0", "the focused row is the tab stop")
+
+
+func test_tree_the_focused_row_stays_built_as_keys_run_down_a_long_tree() -> void:
+	var ui := _tree_ui(_tree_items(1, 500, true))
+	var tree := _tree_of(ui)
+	var body := _tree_body(ui)
+	_tree_focus_first_row(ui)
+	for i in 120:
+		ui.press_key(KEY_DOWN)
+	ui.settle()
+	_eq(tree.active, 1119, "the 120th step down is item 119")
+	var focused := ui.get_focused()
+	_check(focused != null and focused.get_attribute("data-index") == "120", "the focus is not on the row of the active node: %s" % focused)
+	var range := body.get_virtual_range()
+	_check(range.x <= 120 and range.y > 120 and range.y - range.x < 25, "the window %s does not hold row 120" % range)
+	ui.press_key(KEY_PAGEDOWN)
+	ui.settle()
+	_check(tree.active > 1119 + 3 and tree.active < 1119 + 12, "Page Down moved to %s" % str(tree.active))
+	ui.press_key(KEY_HOME)
+	ui.settle()
+	_eq(tree.active, 0, "Home from far down")
+	_eq(body.get_virtual_range().x, 0, "the window is back at the top")
+	_check(ui.get_focused().get_attribute("data-index") == "0", "the focus did not follow Home")
+
+
+func test_tree_tab_enters_and_leaves_and_finds_the_row_again_after_a_scroll() -> void:
+	var ui := _tree_ui(_tree_items(1, 300, true))
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	var body := _tree_body(ui)
+	view.get_element_by_id("before").focus()
+	ui.press_key(KEY_TAB)
+	ui.settle()
+	_eq(ui.get_focused().get_attribute("class").split(" ")[0], "ui-tree-row", "Tab from the button lands on a row")
+	ui.press_key(KEY_TAB)
+	ui.settle()
+	_eq(ui.get_focused().get_id(), "after", "Tab leaves the tree after one stop")
+	ui.press_key(KEY_TAB, true)
+	ui.settle()
+	_eq(ui.get_focused().get_attribute("data-index"), "0", "Shift+Tab comes back to the active row")
+	# The wheel takes the window far from the active row: the body is the way back in.
+	body.scroll_to_index(250, "start")
+	ui.settle()
+	body.dispatch_event(HtmlEvent.create("scroll"))
+	ui.settle()
+	_eq(body.get_attribute("tabindex"), "0", "the body is not the tab stop while the active row is out of the window")
+	view.get_element_by_id("before").focus()
+	ui.press_key(KEY_TAB)
+	ui.settle()
+	_eq(ui.get_focused().get_attribute("data-index"), "0", "Tab into a scrolled tree goes to the active row")
+	_eq(body.get_virtual_range().x, 0, "and scrolls it back into view")
+	_eq(body.get_attribute("tabindex"), "-1", "the body gives the tab stop back")
+	_check(_drain(ui), "the tester failed")
+
+
+func test_tree_a_click_selects_the_twisty_opens_and_a_double_click_activates() -> void:
+	var ui := _tree_ui(_tree_items(3, 2))
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	var log := []
+	tree.activated.connect(func(id: Variant) -> void: log.append(["activated", id]))
+	tree.toggled.connect(func(id: Variant, open: bool) -> void: log.append(["toggled", id, open]))
+	tree.selection_changed.connect(func(ids: Array) -> void: log.append(["selected", ids]))
+	ui.click(view.query_selector_all(".ui-tree-twisty")[1])
+	ui.settle()
+	_eq(tree.rows.size(), 5, "a click on a twisty opens the node")
+	_eq(tree.selected.size(), 0, "and does not select it")
+	ui.click(view.query_selector_all(".ui-tree-row")[2])
+	ui.settle()
+	_eq(tree.selected.keys(), [2000], "a click selects the row")
+	_eq(ui.get_focused().get_attribute("data-index"), "2", "and focuses it")
+	_eq(view.query_selector_all(".ui-tree-row.selected").size(), 1, "one row looks selected")
+	_eq(view.query_selector_all(".ui-tree-row")[2].get_attribute("aria-selected"), "true", "aria-selected")
+	ui.double_click(view.query_selector_all(".ui-tree-cell[data-key=kind]")[2])
+	ui.settle()
+	_check(log.has(["activated", 2000]), "a double click on a plain cell did not activate: %s" % str(log))
+	_check(log.has(["toggled", 1, true]) and log.has(["selected", [2000]]), "the signals did not say what happened: %s" % str(log))
+	_check(_drain(ui), "the tester failed")
+
+
+func test_tree_sorts_by_a_header_click_or_key_and_says_so() -> void:
+	var items := _tree_items(3, 3, true)
+	var ui := _tree_ui(items)
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	var heads := view.query_selector_all(".ui-tree-hcell")
+	_eq(_tree_names(tree, 5), ["Group 0", "Item 0.0", "Item 0.1", "Item 0.2", "Group 1"], "the order at the start")
+	ui.click(heads[0])
+	ui.settle()
+	_eq(heads[0].get_attribute("aria-sort"), "ascending", "aria-sort after one click")
+	ui.click(heads[1])
+	ui.settle()
+	_eq(heads[0].get_attribute("aria-sort"), "", "the old column is not sorted")
+	_eq(heads[1].get_attribute("aria-sort"), "ascending", "the new column is")
+	var weights: Array = tree.rows.slice(0, 4).map(func(r: Dictionary) -> Variant: return r.node.weight)
+	_eq(weights, [0, 0, 3, 7], "the first group, then its children, by weight")
+	ui.click(heads[1])
+	ui.settle()
+	_eq(tree.rows[0].node.name, "Group 2", "descending puts the largest first")
+	_eq(tree.rows[1].node.weight >= tree.rows[2].node.weight, true, "and the children follow it")
+	_eq(items[0].children[0].name, "Item 0.0", "the data itself is not reordered")
+	ui.click(heads[1])
+	ui.settle()
+	_eq(tree.rows[0].node.name, "Group 0", "the third click puts the order back")
+	_eq(heads[1].get_attribute("aria-sort"), "", "and takes the mark off")
+	# By key: Up from the first row goes to the header, Enter sorts.
+	_tree_focus_first_row(ui)
+	ui.press_key(KEY_UP)
+	ui.settle()
+	_eq(ui.get_focused().get_attribute("class").split(" ")[0], "ui-tree-hcell", "Up from the first row goes to the header")
+	ui.press_key(KEY_RIGHT)
+	ui.press_key(KEY_ENTER)
+	ui.settle()
+	_eq(tree._sort_key, "weight", "Enter on a header sorts by it")
+	ui.press_key(KEY_DOWN)
+	ui.settle()
+	_eq(ui.get_focused().get_attribute("class").split(" ")[0], "ui-tree-row", "Down goes back to the rows")
+	var no_sort := _tree_ui(_tree_items(2, 2), "", [{"key": "name", "title": "Name", "sortable": false}])
+	no_sort.click(no_sort.get_view().query_selector(".ui-tree-hcell"))
+	no_sort.settle()
+	_eq(_tree_of(no_sort)._sort_key, "", "a column that says sortable: false does not sort")
+	_check(_drain(ui) and _drain(no_sort), "the tester failed")
+
+
+func test_tree_columns_resize_by_drag_and_by_key_and_stop_at_their_minimum() -> void:
+	var ui := _tree_ui(_tree_items(2, 2, true))
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	var sizes := []
+	tree.column_resized.connect(func(key: String, width: float) -> void: sizes.append([key, width]))
+	_eq(tree.get_column_width(0), 200.0, "the first column's width")
+	var cell_before := view.query_selector(".ui-tree-row .ui-tree-cell").get_bounding_rect().size.x
+	ui.drag_by(view.query_selector(".ui-tree-grip"), Vector2(60, 0))
+	ui.settle()
+	_eq(tree.get_column_width(0), 260.0, "a drag of 60 px widens the column by 60")
+	_eq(view.query_selector(".ui-tree-row .ui-tree-cell").get_bounding_rect().size.x - cell_before, 60.0, "the cells of the rows follow the header")
+	_eq(view.query_selector(".ui-tree-hcell").get_bounding_rect().size.x, 260.0, "the header cell follows")
+	_eq(sizes, [["name", 260.0]], "column_resized")
+	ui.drag_by(view.query_selector(".ui-tree-grip"), Vector2(-1000, 0))
+	ui.settle()
+	_eq(tree.get_column_width(0), 40.0, "a column does not go under its minimum width")
+	_eq(view.query_selector_all(".ui-tree-grip").size(), 2, "the last column has no grip: it takes what is left")
+	view.query_selector_all(".ui-tree-hcell")[1].focus()
+	ui.press_key(KEY_RIGHT, false, true)
+	ui.settle()
+	_eq(tree.get_column_width(1), 106.0, "Ctrl+Right on a header widens it by 16")
+	ui.press_key(KEY_LEFT, false, true)
+	ui.press_key(KEY_LEFT, false, true)
+	ui.settle()
+	_eq(tree.get_column_width(1), 74.0, "Ctrl+Left narrows it")
+	_check(_drain(ui), "the tester failed")
+
+
+func test_tree_edits_a_cell_in_place() -> void:
+	var items := _tree_items(2, 2, true)
+	var ui := _tree_ui(items)
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	var log := []
+	tree.edited.connect(func(id: Variant, key: String, old: Variant, new: Variant) -> void: log.append([id, key, old, new]))
+	_tree_focus_first_row(ui)
+	ui.press_key(KEY_F2)
+	ui.settle()
+	_eq(tree.edit_id, 0, "F2 starts editing the first editable column of the active row")
+	_eq(ui.get_focused().get_tag_name(), "input", "the field has the focus")
+	_eq(ui.get_focused().value, "Group 0", "and holds the text, selected")
+	ui.type_text("Armoury")
+	ui.press_key(KEY_ENTER)
+	ui.settle()
+	_eq(items[0].name, "Armoury", "Enter keeps the text")
+	_eq(view.query_selector(".ui-tree-text").text_content, "Armoury", "the cell shows it")
+	_eq(ui.get_focused().get_attribute("data-index"), "0", "the focus goes back to the row")
+	_eq(log, [[0, "name", "Group 0", "Armoury"]], "the edited signal")
+	_eq(tree.edit_id, null, "editing ended")
+	# Escape drops the text.
+	ui.press_key(KEY_F2)
+	ui.type_text("nope")
+	ui.press_key(KEY_ESCAPE)
+	ui.settle()
+	_eq(items[0].name, "Armoury", "Escape keeps the old text")
+	_eq(log.size(), 1, "and says nothing")
+	# A number stays a number; text that is not one is not taken.
+	ui.press_key(KEY_DOWN)
+	ui.settle()
+	tree.begin_edit(1000, "weight")
+	ui.settle()
+	ui.type_text("42")
+	ui.press_key(KEY_ENTER)
+	ui.settle()
+	_eq(items[0].children[0].weight, 42, "an int column gives an int")
+	_eq(typeof(items[0].children[0].weight), TYPE_INT, "of type int")
+	tree.begin_edit(1000, "weight")
+	ui.settle()
+	ui.type_text("many")
+	ui.press_key(KEY_ENTER)
+	ui.settle()
+	_eq(items[0].children[0].weight, 42, "text in an int column is not taken")
+	# A column that is not editable, and a double click on one that is.
+	_eq(tree.begin_edit(1000, "kind"), false, "a column without editable: true cannot be edited")
+	ui.double_click(view.query_selector_all(".ui-tree-cell[data-key=name]")[1])
+	ui.settle()
+	_eq(tree.edit_id, 1000, "a double click on an editable cell edits it")
+	var other := view.query_selector_all(".ui-tree-row")[3]
+	ui.type_text("Z")
+	other.focus() # leaving the field keeps the text, as in a file manager
+	ui.settle()
+	_eq(items[0].children[0].name, "Z", "leaving the field keeps the text")
+	_eq(tree.edit_id, null, "and ends the edit")
+	_check(_drain(ui), "the tester failed")
+
+
+func test_tree_check_boxes_cascade_and_a_parent_shows_its_children() -> void:
+	var items := _tree_items(2, 3, true)
+	var ui := _tree_ui(items, "checkboxes")
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	var boxes := view.query_selector_all(".ui-tree-check")
+	_eq(boxes[1].get_attribute("aria-checked"), "false", "a leaf is unchecked at first")
+	ui.click(boxes[1])
+	ui.settle()
+	_eq(items[0].children[0].checked, true, "a click on a leaf checks it")
+	_eq(boxes[0].get_attribute("aria-checked"), "mixed", "the parent of one checked child is mixed")
+	_check(boxes[0].has_class("mixed"), "and looks it")
+	ui.click(boxes[2])
+	ui.click(boxes[3])
+	ui.settle()
+	_eq(boxes[0].get_attribute("aria-checked"), "true", "the parent of all checked children is checked")
+	ui.click(boxes[0])
+	ui.settle()
+	_eq(boxes[1].get_attribute("aria-checked"), "false", "a click on a checked parent clears the children")
+	ui.click(boxes[0])
+	ui.settle()
+	_eq(items[0].children[2].checked, true, "and the next one checks them all")
+	_eq(items[1].get("checked", false), false, "another branch is left alone")
+	# By key (Space) on the row.
+	var changes := []
+	tree.checked.connect(func(id: Variant, state: int) -> void: changes.append([id, state]))
+	view.query_selector_all(".ui-tree-row")[5].focus()
+	ui.settle()
+	ui.press_key(KEY_SPACE)
+	ui.settle()
+	_eq(changes, [[2000, 1]], "Space checks the row and says so")
+	_eq(tree.selected.size(), 0, "and does not select it")
+	_check(_drain(ui), "the tester failed")
+
+
+func test_tree_selects_more_than_one_node_when_it_may() -> void:
+	var ui := _tree_ui(_tree_items(1, 6, true), "multiple")
+	var view := ui.get_view()
+	var tree := _tree_of(ui)
+	_check(view.get_accessibility_tree_text().contains("treegrid"), "no treegrid")
+	var rows := view.query_selector_all(".ui-tree-row")
+	ui.click(rows[1])
+	ui.settle()
+	ui.press_key(KEY_DOWN, true)
+	ui.press_key(KEY_DOWN, true)
+	ui.settle()
+	_eq(tree.selected.keys(), [1000, 1001, 1002], "Shift+Down extends the selection")
+	ui.press_key(KEY_UP, true)
+	ui.settle()
+	_eq(tree.selected.keys(), [1000, 1001], "Shift+Up takes the last one back")
+	ui.press_key(KEY_DOWN, false, true)
+	ui.press_key(KEY_DOWN, false, true)
+	ui.settle()
+	_eq(tree.active, 1003, "Ctrl+Down moves without selecting")
+	_eq(tree.selected.keys(), [1000, 1001], "and keeps the selection")
+	ui.press_key(KEY_SPACE, false, true)
+	ui.settle()
+	_eq(tree.selected.has(1003), true, "Ctrl+Space toggles the row it is on")
+	ui.press_key(KEY_A, false, true)
+	ui.settle()
+	_eq(tree.selected.size(), 7, "Ctrl+A selects all")
+	_eq(view.query_selector_all(".ui-tree-row.selected").size(), 7, "and every row looks it")
+	ui.click(view.query_selector_all(".ui-tree-row")[2], 1)
+	ui.settle()
+	_eq(tree.selected.size(), 1, "a click selects that one alone")
+	var single := _tree_ui(_tree_items(1, 4, true))
+	single.get_view().query_selector_all(".ui-tree-row")[1].focus()
+	single.settle()
+	single.press_key(KEY_DOWN, true)
+	single.settle()
+	_eq(_tree_of(single).selected.size(), 1, "without `multiple` Shift+Down still selects one")
+	_check(_drain(ui) and _drain(single), "the tester failed")
+
+
+func test_tree_letters_jump_to_a_node_and_the_star_opens_the_siblings() -> void:
+	var items := _tree_items(3, 2)
+	items[1]["name"] = "Beta"
+	items[2]["name"] = "Banana"
+	var ui := _tree_ui(items)
+	var tree := _tree_of(ui)
+	_tree_focus_first_row(ui)
+	ui.type_text("b")
+	ui.settle()
+	_eq(tree.active, 1, "b jumps to the first name that starts with b after the row it is on")
+	ui.type_text("b")
+	ui.settle()
+	_eq(tree.active, 2, "b again goes to the next one")
+	ui.press_key(KEY_HOME)
+	ui.settle()
+	_eq(tree.active, 0, "Home")
+	tree._typed_at = 0 # a pause
+	ui.type_text("ba")
+	ui.settle()
+	_eq(tree.active, 2, "more letters narrow it down: ba is Banana")
+	ui.press_key(KEY_HOME)
+	ui.type_text("*")
+	ui.settle()
+	_eq(tree.rows.size(), 9, "* opens the siblings of the row")
+	_check(_drain(ui), "the tester failed")
+
+
+func test_tree_the_pad_moves_opens_and_accepts() -> void:
+	var ui := _tree_ui(_tree_items(3, 2))
+	var tree := _tree_of(ui)
+	var activated := []
+	tree.activated.connect(func(id: Variant) -> void: activated.append(id))
+	_tree_focus_first_row(ui)
+	ui.press_action("ui_down")
+	ui.settle()
+	_eq(tree.active, 1, "D-pad down moves one row, not two")
+	ui.press_action("ui_right")
+	ui.settle()
+	_eq(tree.rows.size(), 5, "D-pad right opens the node")
+	ui.press_action("ui_right")
+	ui.settle()
+	_eq(tree.active, 2000, "and steps into it")
+	ui.press_action("ui_left")
+	ui.settle()
+	_eq(tree.active, 1, "D-pad left steps out")
+	_eq(tree.selected.keys(), [1], "and the arrows select what they reach")
+	ui.press_action("ui_down")
+	tree.selected.clear()
+	ui.press_action("ui_accept")
+	ui.settle()
+	_eq(activated, [], "accept on a row that is not selected selects it, nothing more")
+	_eq(tree.selected.keys(), [2000], "the row is the only one selected")
+	ui.press_action("ui_accept")
+	ui.settle()
+	_eq(activated, [2000], "accept on the selected row activates it")
+	_check(_drain(ui), "the tester failed")
+
+
+func test_tree_follows_data_that_changes() -> void:
+	var items := _tree_items(2, 2, true)
+	var ui := _tree_ui(items)
+	var tree := _tree_of(ui)
+	var view := ui.get_view()
+	tree.select(1001)
+	items[0].children.append({"name": "New", "weight": 1})
+	items[1].children.pop_front()
+	tree.refresh()
+	ui.settle()
+	_eq(tree.rows.size(), 6, "refresh() reads the data again")
+	_check(tree.rows[3].node.has("id"), "a node with no id is given one")
+	_eq(tree.selected.keys(), [1001], "the selection stays")
+	items[0].children.remove_at(1)
+	tree.refresh()
+	ui.settle()
+	_eq(tree.selected.size(), 0, "a selected node that is gone leaves the selection")
+	_eq(view.query_selector_all(".ui-tree-row").size(), tree.rows.size(), "the rows on the page are the rows")
+	_check(view.get_accessibility_tree_text().contains("[%dx3]" % (tree.rows.size() + 1)), "the size in the tree did not follow")
+	tree.collapse_all()
+	ui.settle()
+	_eq(tree.rows.size(), 2, "collapse_all")
+	tree.select(1000)
+	ui.settle()
+	_eq(tree.rows.size(), 4, "select() opens the ancestors of a node")
+	_eq(ui.get_focused() == null or ui.get_focused().get_attribute("data-index") != "", true, "no failure")
+	_check(_drain(ui), "the tester failed")
