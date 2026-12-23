@@ -474,6 +474,7 @@ struct StyleEngine::Impl {
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
 	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
+	uint32_t quiet_index_serial = 0; // the style_serial that set_sheets_adding_unmatched() left: while it is still the current one, the next index is made without restyling
 	// Something this engine styled (or indexed) was computed from the size of the viewport or from env(): a vw or vh unit, a media query on the
 	// width, the height, the aspect ratio or the orientation (css_viewport_read_count()). Once true it stays true; while false, a resize restyles nothing.
 	bool viewport_dependent = false;

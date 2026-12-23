@@ -434,7 +434,11 @@ first line's end, rebuild with `Ifc::fl_limit` (items split, `metrics_fl` for li
 View transitions (`view/html_view_transition.{h,cpp}`): `ViewTransitions::start` updates, captures each named element's part of
 the display list (nearest named owner) into canvas items through its own `CanvasPainter` (keeping the layout's `fonts_in_use`
 alive), runs the callback, captures the new state, and builds real DOM pseudo-elements (`godot-view-transition`, `godot-vt-*`,
-`data-vt-name`) that `::view-transition-*` selectors map to. UA rules and one `@keyframes` per group are a user-agent-origin sheet.
+`data-vt-name`) that `::view-transition-*` selectors map to. UA rules and one `@keyframes` per group are a user-agent-origin sheet,
+written again by each transition and handed over by `_install_sheet()` through `StyleEngine::set_sheets_adding_unmatched()`: the rule index is made again but no
+element is restyled and no sheet of the page collected (a transition used to set `sheets_dirty` twice, which restyled the whole page and collected every sheet each time). Its entry stays in
+the view's list after the transition: the rules match only the transition's own elements. A live new snapshot (`_refresh_new`) is brought up to date in place
+(`_update_snapshot`: the painter's `replay` finds what changed; the viewport draws again only when it did), not freed and made again.
 While running the page paints into a hidden holder (`paint_parent`); `_sync_visuals` places the snapshots each frame; the
 transition ends when `StyleEngine::node_has_running_animation` is false for every pseudo-element, or on skip.
 
