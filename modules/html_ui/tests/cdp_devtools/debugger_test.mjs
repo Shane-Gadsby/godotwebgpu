@@ -223,7 +223,7 @@ async function main() {
 	const clearAt = async (...ids) => { for (const id of ids) await ws.rpc('Debugger.removeBreakpoint', { breakpointId: id }); await sleep(400); };
 	const resumeAndWait = async () => { const at = ws.events.length; await ws.rpc('Debugger.resume', {}); await ws.waitEvent('Debugger.resumed', 4000, at); };
 	const stoppedSince = (at) => ws.events.slice(at).some((e) => e.method === 'Debugger.paused');
-	const cond = await setAt('n == 7');
+	const cond = await setAt('n == 7\n//# sourceURL=debugger://breakpoint'); // the frontend adds the comment
 	await sleep(500);
 	mark = ws.events.length;
 	const g5 = await gameAnswer(gameSend({ cmd: 'gold', n: 5 }));
@@ -244,7 +244,7 @@ async function main() {
 	await resumeAndWait();
 	await gameAnswer(heldBad);
 	await clearAt(bad.result.breakpointId);
-	const logpoint = await setAt('/** DEVTOOLS_LOGPOINT */ console.log("gold is", gold, n)');
+	const logpoint = await setAt('/** DEVTOOLS_LOGPOINT */ console.log("gold is", gold, n)\n//# sourceURL=debugger://logpoint');
 	await sleep(500);
 	mark = ws.events.length;
 	const heldLog = gameSend({ cmd: 'gold', n: 3 });

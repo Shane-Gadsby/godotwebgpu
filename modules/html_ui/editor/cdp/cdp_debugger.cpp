@@ -807,7 +807,14 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 			bp.line = line + 1;
 			bp.connection = p_connection;
 			// A condition, or the logpoint DevTools makes of a message: `/** DEVTOOLS_LOGPOINT */ console.log(a, b)`.
-			String condition = String(params.get("condition", String())).strip_edges();
+			// The frontend adds a comment line to what it sends (`//# sourceURL=debugger://breakpoint`), which is not part of the expression.
+			String condition;
+			for (const String &part : String(params.get("condition", String())).split("\n")) {
+				if (!part.strip_edges().begins_with("//#")) {
+					condition += (condition.is_empty() ? "" : "\n") + part;
+				}
+			}
+			condition = condition.strip_edges();
 			if (condition.begins_with("/** DEVTOOLS_LOGPOINT */")) {
 				condition = condition.substr(String("/** DEVTOOLS_LOGPOINT */").length()).strip_edges();
 				bp.log = true;
