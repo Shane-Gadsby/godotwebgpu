@@ -430,7 +430,7 @@ NodeId Dom::_alloc_node(NodeType p_type) {
 	nodes[id].in_dirty_list = listed;
 	nodes[id].type = p_type;
 	_set_dirty(id, DIRTY_ALL_OWN, true);
-	_bump_unlogged();
+	_bump_unlogged(false); // (not in the tree yet: insert_before() says whether it matters)
 	return id;
 }
 
@@ -511,6 +511,11 @@ NodeId Dom::create_element(const StringName &p_tag) {
 	}
 	if (nodes[id].tag == SNAME("bdi")) {
 		dir_auto_possible = true;
+	}
+	if (!form_part_seen) {
+		static const StringName input_tag("input"), textarea_tag("textarea"), select_tag("select"), progress_tag("progress"), meter_tag("meter"), form_tag("form");
+		const StringName &tag = nodes[id].tag;
+		form_part_seen = tag == input_tag || tag == textarea_tag || tag == select_tag || tag == progress_tag || tag == meter_tag || tag == form_tag;
 	}
 	if (!text_control_seen) {
 		static const StringName input_tag("input"), textarea_tag("textarea"), select_tag("select");
@@ -673,7 +678,34 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 		_id_index_add_subtree(p_child);
 	}
 	_registry_subtree_changed(p_child, p_parent);
-	_bump_unlogged();
+	_bump_unlogged(_structure_matters_to_forms(p_child, p_parent));
+}
+
+// Whether putting p_subtree under p_parent, or taking it from there, can change what a form control is or does: it holds a control, a form,
+// or a part of one (a fieldset, a datalist, a legend, an option), or it goes in or out of a control that is made of its children (a select's
+// options, a textarea's text, a progress bar). A page that never made a control has nothing to change.
+bool Dom::_structure_matters_to_forms(NodeId p_subtree, NodeId p_parent) const {
+	if (!form_part_seen) {
+		return false;
+	}
+	static const StringName t_input("input"), t_textarea("textarea"), t_select("select"), t_progress("progress"), t_meter("meter"), t_form("form"),
+			t_fieldset("fieldset"), t_datalist("datalist"), t_legend("legend"), t_option("option"), t_optgroup("optgroup");
+	for (NodeId a = p_parent; a != INVALID_NODE; a = nodes[a].parent) {
+		const StringName &tag = nodes[a].tag;
+		if (tag == t_select || tag == t_datalist || tag == t_option || tag == t_optgroup || tag == t_progress || tag == t_meter || tag == t_textarea || tag == t_input) {
+			return true;
+		}
+	}
+	for (NodeId n = p_subtree; n != INVALID_NODE; n = next_in_tree_order(n, p_subtree)) {
+		if (nodes[n].type != NODE_ELEMENT) {
+			continue;
+		}
+		const StringName &tag = nodes[n].tag;
+		if (tag == t_input || tag == t_textarea || tag == t_select || tag == t_progress || tag == t_meter || tag == t_form || tag == t_fieldset || tag == t_datalist || tag == t_legend || tag == t_option || tag == t_optgroup) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void Dom::remove_child(NodeId p_child) {
@@ -683,6 +715,7 @@ void Dom::remove_child(NodeId p_child) {
 		return;
 	}
 	const bool was_last = nodes[p_child].next_sibling == INVALID_NODE;
+	const bool forms_matter = _structure_matters_to_forms(p_child, parent);
 	const NodeId prev = nodes[p_child].prev_sibling;
 	if (!id_index_dirty && is_inclusive_ancestor(0, parent)) {
 		_id_index_remove_subtree(p_child);
@@ -702,7 +735,7 @@ void Dom::remove_child(NodeId p_child) {
 		_log_invalidation(parent, INVALIDATE_TREE, StringName());
 	}
 	_invalidate_dir_auto_from(parent);
-	_bump_unlogged();
+	_bump_unlogged(forms_matter);
 }
 
 void Dom::destroy_subtree(NodeId p_node) {
@@ -734,7 +767,7 @@ void Dom::destroy_subtree(NodeId p_node) {
 		nodes[n].in_dirty_list = listed;
 		free_list.push_back(n);
 	}
-	_bump_unlogged(); // (remove_child() took the subtree's ids out of the index)
+	_bump_unlogged(false); // (remove_child() took the subtree's ids out of the index, and said whether a control went with it)
 }
 
 // ---- Attributes ----
