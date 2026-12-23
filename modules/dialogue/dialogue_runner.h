@@ -131,6 +131,10 @@ private:
 	String voice_locale;
 	bool voice_auto_play = true;
 	bool voice_cut_on_advance = true;
+	bool voice_from_actors = true;
+	ObjectID voice_actor;
+	String mouth_shape = "X";
+	float mouth_open = 0.0f;
 	StringName voice_bus = "Master";
 	AudioStreamPlayer *voice_player = nullptr;
 	Ref<AudioStream> voice_stream;
@@ -140,6 +144,7 @@ private:
 	String _localise(const String &p_id, const String &p_text, bool *r_translated = nullptr) const;
 	void _start_voice();
 	void _on_voice_finished();
+	void _on_actor_voice_finished(const String &p_line_id);
 
 	// `do` waiting for a signal or a coroutine.
 	Variant wait_holder;
@@ -224,6 +229,13 @@ public:
 	bool is_voice_auto_play() const { return voice_auto_play; }
 	void set_voice_cut_on_advance(bool p_enabled) { voice_cut_on_advance = p_enabled; }
 	bool is_voice_cut_on_advance() const { return voice_cut_on_advance; }
+	// The mouth (a DialogueLipSync sets it): the kit's portrait can bind `dialogue.mouth_class`.
+	void set_mouth_state(const String &p_shape, float p_open);
+	String get_mouth_shape() const { return mouth_shape; }
+	float get_mouth_open() const { return mouth_open; }
+	String get_mouth_class() const { return "mouth-" + mouth_shape.to_lower(); }
+	void set_voice_from_actors(bool p_enabled) { voice_from_actors = p_enabled; }
+	bool is_voice_from_actors() const { return voice_from_actors; }
 	void set_voice_bus(const StringName &p_bus) { voice_bus = p_bus; }
 	StringName get_voice_bus() const { return voice_bus; }
 	Ref<AudioStream> get_voice_stream() const { return voice_stream; }

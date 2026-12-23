@@ -32,9 +32,12 @@
 
 #include "dialogue_actor.h"
 #include "dialogue_barks.h"
+#include "dialogue_lipsync.h"
+#include "dialogue_lipsync_track.h"
 #include "dialogue_localisation.h"
 #include "dialogue_resource.h"
 #include "dialogue_runner.h"
+#include "dialogue_staging.h"
 #include "dialogue_voice_bank.h"
 
 #include "core/config/engine.h"
@@ -58,6 +61,9 @@ void initialize_dialogue_module(ModuleInitializationLevel p_level) {
 		GLOBAL_DEF(PropertyInfo(Variant::STRING, "dialogue/voice/folder", PROPERTY_HINT_DIR), "res://dialogue/voice");
 		GDREGISTER_INTERNAL_CLASS(DialogueScope);
 		GDREGISTER_CLASS(DialogueActor);
+		GDREGISTER_CLASS(DialogueStaging);
+		GDREGISTER_CLASS(DialogueLipSyncTrack);
+		GDREGISTER_CLASS(DialogueLipSync);
 		GDREGISTER_ABSTRACT_CLASS(DialogueBarks); // One exists: the singleton, so a script cannot make another.
 		GDREGISTER_INTERNAL_CLASS(DialogueBarksHost);
 		dialogue_barks = memnew(DialogueBarks);

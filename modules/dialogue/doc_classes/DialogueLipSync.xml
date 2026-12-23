@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueLipSync" inherits="Node" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Moves a mouth to what a line says: blend shapes, a sprite frame or a CSS class, from a Rhubarb track or from the loudness of the recording.
+	</brief_description>
+	<description>
+		Put a [DialogueLipSync] under a [DialogueActor] (or set [member actor]), or point [member runner] at a [DialogueRunner] for a portrait that speaks conversations. Whenever a line with a recording starts, the mouth follows it: by the line's track when the [DialogueVoiceBank] has one ([method DialogueVoiceBank.get_lipsync]: a Rhubarb file next to the audio, found by the line's id), else by the loudness of the recording ([member loudness_fallback]), and a line with no recording keeps the mouth shut. The mouth is shut again when the line ends, is interrupted or the conversation ends.
+		The shapes are Rhubarb's ([DialogueLipSyncTrack]). What moves is yours, and these work together:
+		[b]Blend shapes.[/b] [member mesh] is a [MeshInstance3D] and [member blend_shapes] maps a shape letter to a blend shape name, or to a [Dictionary] of names and how far each goes ([code]{"D": "viseme_aa", "C": {"viseme_E": 0.8, "jaw_open": 0.4}}[/code]). A face with a single jaw shape sets [member open_blend_shape]: it follows [member open], which a loudness track also fills continuously. Weights ease between shapes at [member smoothing].
+		[b]A sprite.[/b] [member sprite] is a [Sprite2D], [Sprite3D] or animated sprite; its [code]frame[/code] is set to the shape's place in a sheet laid out A to H then X, or to what [member frames] says.
+		[b]HTML.[/b] [member mouth_class] is [code]mouth-a[/code] to [code]mouth-x[/code], also on the [DialogueActor] and the [DialogueRunner] this node serves, so a portrait's markup is [code]&lt;img class="portrait" bind:class="mouth_class"&gt;[/code] and the CSS draws each mouth.
+		The mouth keeps its own clock from the moment the recording is handed over, so it can be a few frames off the audio; it does not depend on how the sound is played (a sample on the web, a stream elsewhere).
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="advance">
+			<return type="void" />
+			<param index="0" name="delta" type="float" />
+			<description>
+				Moves the mouth forward by [param delta] seconds. The node does this every frame while a line plays.
+			</description>
+		</method>
+		<method name="attach_actor">
+			<return type="void" />
+			<param index="0" name="actor" type="DialogueActor" />
+			<description>
+				Follows [param actor] instead of the one [member actor] names.
+			</description>
+		</method>
+		<method name="attach_runner">
+			<return type="void" />
+			<param index="0" name="runner" type="DialogueRunner" />
+			<description>
+				Follows [param runner] instead of the one [member runner] names.
+			</description>
+		</method>
+		<method name="get_line_id" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the id of the line the mouth follows.
+			</description>
+		</method>
+		<method name="get_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how far into the line the mouth is, in seconds.
+			</description>
+		</method>
+		<method name="get_track" qualifiers="const">
+			<return type="DialogueLipSyncTrack" />
+			<description>
+				Returns the track being followed, or [code]null[/code].
+			</description>
+		</method>
+		<method name="is_playing" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a line is being followed.
+			</description>
+		</method>
+		<method name="play">
+			<return type="void" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="stream" type="AudioStream" />
+			<param index="2" name="track" type="DialogueLipSyncTrack" default="null" />
+			<description>
+				Follows a line by hand: with [param track], or when it is [code]null[/code] with the loudness of [param stream] ([member loudness_fallback]). With neither, the mouth is shut.
+			</description>
+		</method>
+		<method name="play_track">
+			<return type="void" />
+			<param index="0" name="track" type="DialogueLipSyncTrack" />
+			<param index="1" name="from" type="float" default="0.0" />
+			<description>
+				Follows [param track] from [param from] seconds.
+			</description>
+		</method>
+		<method name="stop">
+			<return type="void" />
+			<description>
+				Shuts the mouth at once.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="actor" type="NodePath" setter="set_actor" getter="get_actor" default="NodePath(&quot;&quot;)">
+			The [DialogueActor] whose voice to follow. Empty means this node's parent, if it is one.
+		</member>
+		<member name="blend_shapes" type="Dictionary" setter="set_blend_shapes" getter="get_blend_shapes" default="{}">
+			Shape letter to a blend shape name of [member mesh], or to a [Dictionary] of blend shape names and the weight each reaches at full.
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			If [code]false[/code], the mouth is not moved.
+		</member>
+		<member name="frames" type="Dictionary" setter="set_frames" getter="get_frames" default="{}">
+			Shape letter to the frame of [member sprite]. A shape left out uses its place in a sheet laid out [code]A B C D E F G H X[/code].
+		</member>
+		<member name="loudness_fallback" type="bool" setter="set_loudness_fallback" getter="is_loudness_fallback" default="true">
+			If [code]true[/code], a line that has a recording but no track follows the loudness of the recording.
+		</member>
+		<member name="mesh" type="NodePath" setter="set_mesh" getter="get_mesh" default="NodePath(&quot;&quot;)">
+			The [MeshInstance3D] whose blend shapes are moved.
+		</member>
+		<member name="mouth_class" type="String" setter="" getter="get_mouth_class">
+			The CSS class for the mouth now, [code]mouth-a[/code] to [code]mouth-h[/code] or [code]mouth-x[/code]. Read-only.
+		</member>
+		<member name="open" type="float" setter="" getter="get_open">
+			How open the mouth is, [code]0.0[/code] to [code]1.0[/code]. Read-only.
+		</member>
+		<member name="open_blend_shape" type="String" setter="set_open_blend_shape" getter="get_open_blend_shape" default="&quot;&quot;">
+			A single blend shape of [member mesh] that follows [member open], for a face with one jaw shape.
+		</member>
+		<member name="runner" type="NodePath" setter="set_runner" getter="get_runner" default="NodePath(&quot;&quot;)">
+			The [DialogueRunner] whose lines to follow, for a portrait that is not on an actor.
+		</member>
+		<member name="shape" type="String" setter="" getter="get_shape">
+			The mouth shape now: [code]"A"[/code] to [code]"H"[/code], or [code]"X"[/code]. Read-only.
+		</member>
+		<member name="smoothing" type="float" setter="set_smoothing" getter="get_smoothing" default="24.0">
+			How fast blend shapes reach a new shape, per second. [code]0[/code] jumps at once.
+		</member>
+		<member name="sprite" type="NodePath" setter="set_sprite" getter="get_sprite" default="NodePath(&quot;&quot;)">
+			The sprite whose [code]frame[/code] is set.
+		</member>
+	</members>
+	<signals>
+		<signal name="line_finished">
+			<param index="0" name="line_id" type="String" />
+			<description>
+				Emitted when the mouth stops following a line.
+			</description>
+		</signal>
+		<signal name="line_started">
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="from_loudness" type="bool" />
+			<description>
+				Emitted when the mouth starts following a line; [param from_loudness] is [code]true[/code] when it has no track and follows the loudness.
+			</description>
+		</signal>
+		<signal name="shape_changed">
+			<param index="0" name="shape" type="String" />
+			<description>
+				Emitted when the mouth shape changes.
+			</description>
+		</signal>
+	</signals>
+</class>

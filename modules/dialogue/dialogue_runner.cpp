@@ -30,6 +30,8 @@
 
 #include "dialogue_runner.h"
 
+#include "dialogue_actor.h"
+#include "dialogue_barks.h"
 #include "dialogue_localisation.h"
 
 #include "core/config/engine.h"
@@ -1363,6 +1365,18 @@ void DialogueRunner::_start_voice() {
 	if (serial != voice_serial || !voice_auto_play || !is_inside_tree()) {
 		return; // a listener moved on from the line, or the game plays the audio itself
 	}
+	if (voice_from_actors && DialogueBarks::get_singleton()) {
+		// The speaker's actor plays it from its voice anchor, so the voice comes from the character in the world.
+		const Array actors = DialogueBarks::get_singleton()->get_actors(String(line.get("speaker", "")));
+		for (int i = 0; i < actors.size(); i++) {
+			DialogueActor *actor = Object::cast_to<DialogueActor>(actors[i]);
+			if (actor && actor->play_voice(id, stream, voice_bus)) {
+				voice_actor = actor->get_instance_id();
+				actor->connect(SNAME("voice_finished"), callable_mp(this, &DialogueRunner::_on_actor_voice_finished), CONNECT_ONE_SHOT);
+				return;
+			}
+		}
+	}
 	if (!voice_player) {
 		voice_player = memnew(AudioStreamPlayer);
 		voice_player->connect(SNAME("finished"), callable_mp(this, &DialogueRunner::_on_voice_finished));
@@ -1377,11 +1391,34 @@ void DialogueRunner::_on_voice_finished() {
 	emit_signal(SNAME("voice_finished"), voice_line_id);
 }
 
+void DialogueRunner::set_mouth_state(const String &p_shape, float p_open) {
+	mouth_open = p_open;
+	if (p_shape != mouth_shape) {
+		mouth_shape = p_shape;
+		_changed();
+	}
+}
+
+void DialogueRunner::_on_actor_voice_finished(const String &p_line_id) {
+	voice_actor = ObjectID();
+	emit_signal(SNAME("voice_finished"), p_line_id);
+}
+
 bool DialogueRunner::is_voice_playing() const {
+	const DialogueActor *actor = Object::cast_to<DialogueActor>(ObjectDB::get_instance(voice_actor));
+	if (actor && actor->is_voice_playing()) {
+		return true;
+	}
 	return voice_player && voice_player->is_playing();
 }
 
 void DialogueRunner::stop_voice() {
+	DialogueActor *actor = Object::cast_to<DialogueActor>(ObjectDB::get_instance(voice_actor));
+	if (actor) {
+		actor->disconnect(SNAME("voice_finished"), callable_mp(this, &DialogueRunner::_on_actor_voice_finished));
+		actor->stop_voice();
+		voice_actor = ObjectID();
+	}
 	if (voice_player && voice_player->is_playing()) {
 		voice_player->stop();
 	}
@@ -1435,6 +1472,12 @@ void DialogueRunner::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_voice_locale"), &DialogueRunner::get_voice_locale);
 	ClassDB::bind_method(D_METHOD("set_voice_auto_play", "enabled"), &DialogueRunner::set_voice_auto_play);
 	ClassDB::bind_method(D_METHOD("is_voice_auto_play"), &DialogueRunner::is_voice_auto_play);
+	ClassDB::bind_method(D_METHOD("set_mouth_state", "shape", "open"), &DialogueRunner::set_mouth_state);
+	ClassDB::bind_method(D_METHOD("get_mouth_shape"), &DialogueRunner::get_mouth_shape);
+	ClassDB::bind_method(D_METHOD("get_mouth_open"), &DialogueRunner::get_mouth_open);
+	ClassDB::bind_method(D_METHOD("get_mouth_class"), &DialogueRunner::get_mouth_class);
+	ClassDB::bind_method(D_METHOD("set_voice_from_actors", "enabled"), &DialogueRunner::set_voice_from_actors);
+	ClassDB::bind_method(D_METHOD("is_voice_from_actors"), &DialogueRunner::is_voice_from_actors);
 	ClassDB::bind_method(D_METHOD("set_voice_cut_on_advance", "enabled"), &DialogueRunner::set_voice_cut_on_advance);
 	ClassDB::bind_method(D_METHOD("is_voice_cut_on_advance"), &DialogueRunner::is_voice_cut_on_advance);
 	ClassDB::bind_method(D_METHOD("set_voice_bus", "bus"), &DialogueRunner::set_voice_bus);
@@ -1491,6 +1534,10 @@ void DialogueRunner::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "voice_bank", PROPERTY_HINT_RESOURCE_TYPE, "DialogueVoiceBank"), "set_voice_bank", "get_voice_bank");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "voice_locale"), "set_voice_locale", "get_voice_locale");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "voice_auto_play"), "set_voice_auto_play", "is_voice_auto_play");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "mouth_shape", PROPERTY_HINT_NONE, "", ro), "", "get_mouth_shape");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mouth_open", PROPERTY_HINT_NONE, "", ro), "", "get_mouth_open");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "mouth_class", PROPERTY_HINT_NONE, "", ro), "", "get_mouth_class");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "voice_from_actors"), "set_voice_from_actors", "is_voice_from_actors");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "voice_cut_on_advance"), "set_voice_cut_on_advance", "is_voice_cut_on_advance");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "voice_bus"), "set_voice_bus", "get_voice_bus");
 

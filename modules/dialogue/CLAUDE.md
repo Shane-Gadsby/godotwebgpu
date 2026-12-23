@@ -12,6 +12,10 @@ The dialogue system: `.talk` and `.cast` files, `DialogueResource`, `DialogueRun
 - `dialogue_barks.{h,cpp}`: `DialogueBarks`, the engine singleton barks go through (`trigger`, `bark`, the "why not" trace, the clock and its host node). It owns a private
   `DialogueRunner` and weighs pools with `DialogueRunner::weigh_pool/select_candidate/say_candidate`, the same code a conversation's `call pool` uses.
 - `dialogue_actor.{h,cpp}`: `DialogueActor` (a node's speaker id, bubble through `FloatingText` or an `HtmlView3D` made by class name, facing, quiet time).
+- `dialogue_staging.{h,cpp}`: `DialogueStaging` (opt-in answers to `cue face_each_other`, `look_at`, `camera`, `shot`, `camera_reset`; framings; automatic facing and camera). It adds no syntax: cues are
+  ordinary `cue` lines, already in the parser, the writer and the graph.
+- `dialogue_lipsync_track.{h,cpp}`: `DialogueLipSyncTrack` (Rhubarb TSV/JSON/XML parsing, loudness tracks). `dialogue_lipsync.{h,cpp}`: `DialogueLipSync` (follows an actor's or a runner's voice; blend shapes, sprite frame,
+  `mouth_class`). `DialogueVoiceBank` finds tracks by line ID (`get_lipsync`).
 - `dialogue_check.{h,cpp}`: `--dialogue-check` (the command line checker; also built in editor builds only).
 - `editor/`: the highlighter and problems gutter (`dialogue_editor`), the Dialogue main screen (`dialogue_editor_dock`: text, graph, problems, play, find), the graph
   (`dialogue_graph_view`: every `op_*` is one edit, and the text and the tree are checked equal after it) and the preview (`dialogue_preview`). Editor build only.
@@ -30,4 +34,5 @@ The dialogue system: `.talk` and `.cast` files, `DialogueResource`, `DialogueRun
 4. **Save state is plain data** (numbers, strings, arrays, dictionaries). No Objects, no `Ref`s.
 5. A new class needs its XML in `doc_classes/` with a description for every entry; `config.py` lists the classes.
 6. **Bark rules are statement fields** (`cooldown`, `actor_cooldown`, `priority`/`has_priority`, `weight`, `interrupt`, `hold`): all of rule 1's places, and a field in the graph's details dialog.
-7. Tests: `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`. Prove a new test can fail.
+7. **Voice comes from the actor when there is one.** `DialogueActor::play_voice` owns the positional player; the runner hands a line to the speaker's actor first (`voice_from_actors`) and only plays itself when no actor takes it.
+8. Tests: `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`. Prove a new test can fail.

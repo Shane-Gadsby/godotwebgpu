@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "dialogue_lipsync_track.h"
+
 #include "core/io/resource.h"
 #include "core/templates/hash_map.h"
 #include "scene/resources/audio/audio_stream.h"
@@ -48,9 +50,11 @@ class DialogueVoiceBank : public Resource {
 	String fallback_locale = "en";
 	PackedStringArray extensions;
 	Dictionary streams; // locale -> { line id -> AudioStream }
+	PackedStringArray lipsync_extensions;
+	Dictionary lipsync; // locale -> { line id -> DialogueLipSyncTrack }
 	mutable HashMap<String, String> path_cache; // "locale/id" -> the file, or "" when there is none
 
-	String _find_path(const String &p_id, const String &p_locale, bool p_exact) const;
+	String _find_path(const String &p_id, const String &p_locale, bool p_exact, const PackedStringArray &p_extensions) const;
 
 protected:
 	static void _bind_methods();
@@ -74,6 +78,17 @@ public:
 	// The audio for a line, or null when there is none (never an error).
 	Ref<AudioStream> get_stream(const String &p_id, const String &p_locale = String()) const;
 	void set_stream(const String &p_locale, const String &p_id, const Ref<AudioStream> &p_stream);
+	// Mouth shapes for a line (task 764): a Rhubarb Lip Sync file next to the audio, `<folder>/<locale>/<line id>.tsv` (or .json, .xml), found by the
+	// same road as the audio. `lipsync` holds tracks made in code and wins. A line with none gives null: the loudness of the audio is used instead.
+	void set_lipsync_extensions(const PackedStringArray &p_extensions);
+	PackedStringArray get_lipsync_extensions() const { return lipsync_extensions; }
+	void set_lipsync_tracks(const Dictionary &p_tracks) { lipsync = p_tracks; }
+	Dictionary get_lipsync_tracks() const { return lipsync; }
+	String get_lipsync_path(const String &p_id, const String &p_locale = String()) const;
+	bool has_lipsync(const String &p_id, const String &p_locale = String()) const;
+	Ref<DialogueLipSyncTrack> get_lipsync(const String &p_id, const String &p_locale = String()) const;
+	void set_lipsync(const String &p_locale, const String &p_id, const Ref<DialogueLipSyncTrack> &p_track);
+
 	// The locales that have a folder (or streams) in this bank.
 	PackedStringArray get_locales() const;
 	// Forgets which files were found: call it after recording files are added while the game runs.

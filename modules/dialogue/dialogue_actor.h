@@ -31,6 +31,7 @@
 #pragma once
 
 #include "dialogue_resource.h"
+#include "dialogue_voice_bank.h"
 
 #include "core/variant/typed_array.h"
 #include "scene/main/node.h"
@@ -54,6 +55,11 @@ private:
 	NodePath bubble_anchor;
 	NodePath voice_anchor;
 	NodePath face_node;
+	Ref<DialogueVoiceBank> voice_bank;
+	String voice_locale;
+	StringName voice_bus = "Master";
+	bool voice_enabled = true;
+	bool voice_auto_play = true;
 	Vector3 bubble_offset = Vector3(0, 2, 0);
 	Vector2 bubble_offset_2d = Vector2(0, -48);
 	double bubble_time = 0.0;
@@ -77,12 +83,20 @@ private:
 	Variant face_target;
 	bool facing_active = false;
 	ObjectID bubble_view;
+	ObjectID voice_player;
+	String mouth_shape = "X";
+	float mouth_open = 0.0f;
+	String voice_line_id;
+	Ref<AudioStream> voice_stream;
 
 	Node *_get_anchor(const NodePath &p_path) const;
 	void _show_bubble();
 	void _hide_bubble();
 	void _update_bubble();
 	void _update_facing(double p_delta);
+	void _start_bark_voice();
+	Node *_get_voice_player(bool p_create);
+	void _on_voice_player_finished();
 
 protected:
 	static void _bind_methods();
@@ -104,6 +118,17 @@ public:
 	Vector3 get_bubble_position() const;
 	Vector3 get_voice_position() const;
 	void face_toward(const Variant &p_target);
+	// The node that turns and that a camera frames: `face_node`, or the actor's parent.
+	Node *get_actor_node() const;
+
+	// Voice-over (task 759's bank, played from the voice anchor). A bark whose line has a recording plays it by itself; a conversation's
+	// line does too, when the runner's `voice_from_actors` is on and this is the actor of the line's speaker.
+	bool play_voice(const String &p_line_id, const Ref<AudioStream> &p_stream, const StringName &p_bus = StringName());
+	void stop_voice();
+	bool is_voice_playing() const;
+	String get_voice_line_id() const { return voice_line_id; }
+	Ref<AudioStream> get_voice_stream() const { return voice_stream; }
+	Ref<DialogueVoiceBank> get_effective_voice_bank() const;
 	bool is_quiet() const { return quiet_remaining > 0.0; }
 
 	void set_speaker_id(const String &p_id) { speaker_id = p_id; }
@@ -120,6 +145,16 @@ public:
 	NodePath get_bubble_anchor() const { return bubble_anchor; }
 	void set_voice_anchor(const NodePath &p_path) { voice_anchor = p_path; }
 	NodePath get_voice_anchor() const { return voice_anchor; }
+	void set_voice_bank(const Ref<DialogueVoiceBank> &p_bank) { voice_bank = p_bank; }
+	Ref<DialogueVoiceBank> get_voice_bank() const { return voice_bank; }
+	void set_voice_locale(const String &p_locale) { voice_locale = p_locale; }
+	String get_voice_locale() const { return voice_locale; }
+	void set_voice_bus(const StringName &p_bus) { voice_bus = p_bus; }
+	StringName get_voice_bus() const { return voice_bus; }
+	void set_voice_enabled(bool p_on) { voice_enabled = p_on; }
+	bool is_voice_enabled() const { return voice_enabled; }
+	void set_voice_auto_play(bool p_on) { voice_auto_play = p_on; }
+	bool is_voice_auto_play() const { return voice_auto_play; }
 	void set_face_node(const NodePath &p_path) { face_node = p_path; }
 	NodePath get_face_node() const { return face_node; }
 	void set_bubble_offset(const Vector3 &p_offset) { bubble_offset = p_offset; }
@@ -144,6 +179,12 @@ public:
 	double get_face_speed() const { return face_speed; }
 	void set_bark_cooldown(double p_seconds) { bark_cooldown = MAX(p_seconds, 0.0); }
 	double get_bark_cooldown() const { return bark_cooldown; }
+
+	// The mouth (a DialogueLipSync sets it): a bubble's page can bind `mouth_class`, a portrait's CSS class.
+	void set_mouth_state(const String &p_shape, float p_open);
+	String get_mouth_shape() const { return mouth_shape; }
+	float get_mouth_open() const { return mouth_open; }
+	String get_mouth_class() const { return "mouth-" + mouth_shape.to_lower(); }
 
 	// The model of a page in a bubble (read-only)
 	String get_bubble_text() const { return current.get("text", ""); }

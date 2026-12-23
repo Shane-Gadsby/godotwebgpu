@@ -28,6 +28,22 @@
 				Forgets which files were found. The bank remembers a lookup (including "there is none") until this is called, so call it when recording files are added while the game is running.
 			</description>
 		</method>
+		<method name="get_lipsync" qualifiers="const">
+			<return type="DialogueLipSyncTrack" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Returns the mouth shapes for a line: a track made with [method set_lipsync], else a Rhubarb Lip Sync file next to the audio. Looks for [code]&lt;folder&gt;/&lt;locale&gt;/&lt;line_id&gt;.tsv[/code] (then [code].json[/code], [code].xml[/code]) in the locale, its language, the fallback locale and the folder itself, as [method get_stream] does. Returns [code]null[/code] when there is none, or when the file cannot be read (that is reported once); [DialogueLipSync] then follows the loudness of the recording.
+			</description>
+		</method>
+		<method name="get_lipsync_path" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Returns the file [method get_lipsync] would read, or an empty string.
+			</description>
+		</method>
 		<method name="get_locale_chain" qualifiers="const">
 			<return type="PackedStringArray" />
 			<param index="0" name="locale" type="String" default="&quot;&quot;" />
@@ -59,6 +75,14 @@
 				Returns the path of the recording file of a line, or an empty string. With [param exact] set only the locale itself and its language are looked in, not the fallback locale or the folder with no locale: it is how a report asks whether a line has [i]its own[/i] recording.
 			</description>
 		</method>
+		<method name="has_lipsync" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Returns [code]true[/code] when [method get_lipsync] has a track or a file to read for the line.
+			</description>
+		</method>
 		<method name="has_stream" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="line_id" type="String" />
@@ -66,6 +90,15 @@
 			<param index="2" name="exact" type="bool" default="false" />
 			<description>
 				Returns [code]true[/code] when [method get_stream_path] finds a file, or [member streams] has the line. See [method get_stream_path] for [param exact].
+			</description>
+		</method>
+		<method name="set_lipsync">
+			<return type="void" />
+			<param index="0" name="locale" type="String" />
+			<param index="1" name="line_id" type="String" />
+			<param index="2" name="track" type="DialogueLipSyncTrack" />
+			<description>
+				Sets the track for a line in a locale, or removes it with [code]null[/code]. A track set here is used before any file.
 			</description>
 		</method>
 		<method name="set_stream">
@@ -87,6 +120,12 @@
 		</member>
 		<member name="folder" type="String" setter="set_folder" getter="get_folder" default="&quot;res://dialogue/voice&quot;">
 			The folder with a sub-folder per locale. A new bank starts with the project setting [member ProjectSettings.dialogue/voice/folder].
+		</member>
+		<member name="lipsync_extensions" type="PackedStringArray" setter="set_lipsync_extensions" getter="get_lipsync_extensions" default="PackedStringArray(&quot;tsv&quot;, &quot;json&quot;, &quot;xml&quot;)">
+			The file types looked for next to the audio, best first. Rhubarb writes TSV, JSON and XML.
+		</member>
+		<member name="lipsync_tracks" type="Dictionary" setter="set_lipsync_tracks" getter="get_lipsync_tracks" default="{}">
+			Tracks that are not in files: locale to a dictionary of line id to [DialogueLipSyncTrack]. They win over files.
 		</member>
 		<member name="streams" type="Dictionary" setter="set_streams" getter="get_streams" default="{}">
 			Audio not kept in files: a [Dictionary] of locale to a [Dictionary] of line ID to [AudioStream]. It wins over the folder.

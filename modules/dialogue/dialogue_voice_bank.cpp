@@ -42,6 +42,9 @@ DialogueVoiceBank::DialogueVoiceBank() {
 	extensions.push_back("ogg");
 	extensions.push_back("wav");
 	extensions.push_back("mp3");
+	lipsync_extensions.push_back("tsv");
+	lipsync_extensions.push_back("json");
+	lipsync_extensions.push_back("xml");
 }
 
 void DialogueVoiceBank::set_folder(const String &p_folder) {
@@ -84,12 +87,12 @@ PackedStringArray DialogueVoiceBank::get_locale_chain(const String &p_locale, bo
 	return chain;
 }
 
-String DialogueVoiceBank::_find_path(const String &p_id, const String &p_locale, bool p_exact) const {
+String DialogueVoiceBank::_find_path(const String &p_id, const String &p_locale, bool p_exact, const PackedStringArray &p_extensions) const {
 	if (folder.is_empty() || p_id.is_empty()) {
 		return String();
 	}
 	auto probe = [&](const String &p_dir) {
-		for (const String &ext : extensions) {
+		for (const String &ext : p_extensions) {
 			const String path = p_dir.path_join(p_id + "." + ext);
 			// An exported game has no source file: the importer's remap is what exists there.
 			if (FileAccess::exists(path) || ResourceLoader::exists(path)) {
@@ -123,7 +126,7 @@ String DialogueVoiceBank::get_stream_path(const String &p_id, const String &p_lo
 	if (it) {
 		return it->value;
 	}
-	const String found = _find_path(p_id, locale, p_exact);
+	const String found = _find_path(p_id, locale, p_exact, extensions);
 	path_cache[key] = found;
 	return found;
 }
@@ -171,6 +174,63 @@ void DialogueVoiceBank::set_stream(const String &p_locale, const String &p_id, c
 	streams[p_locale] = per_locale;
 }
 
+void DialogueVoiceBank::set_lipsync_extensions(const PackedStringArray &p_extensions) {
+	lipsync_extensions = p_extensions;
+	path_cache.clear();
+}
+
+String DialogueVoiceBank::get_lipsync_path(const String &p_id, const String &p_locale) const {
+	const String locale = p_locale.is_empty() ? TranslationServer::get_singleton()->get_locale() : p_locale;
+	const String key = "lip:" + locale + "/" + p_id;
+	HashMap<String, String>::Iterator it = path_cache.find(key);
+	if (it) {
+		return it->value;
+	}
+	const String found = _find_path(p_id, locale, false, lipsync_extensions);
+	path_cache[key] = found;
+	return found;
+}
+
+bool DialogueVoiceBank::has_lipsync(const String &p_id, const String &p_locale) const {
+	const PackedStringArray chain = get_locale_chain(p_locale);
+	for (const String &loc : chain) {
+		if (lipsync.has(loc) && Dictionary(lipsync[loc]).has(p_id)) {
+			return true;
+		}
+	}
+	return !get_lipsync_path(p_id, p_locale).is_empty();
+}
+
+Ref<DialogueLipSyncTrack> DialogueVoiceBank::get_lipsync(const String &p_id, const String &p_locale) const {
+	const PackedStringArray chain = get_locale_chain(p_locale);
+	for (const String &loc : chain) {
+		if (lipsync.has(loc)) {
+			const Dictionary per_locale = lipsync[loc];
+			if (per_locale.has(p_id)) {
+				const Ref<DialogueLipSyncTrack> t = per_locale[p_id];
+				if (t.is_valid()) {
+					return t;
+				}
+			}
+		}
+	}
+	const String path = get_lipsync_path(p_id, p_locale);
+	if (path.is_empty()) {
+		return Ref<DialogueLipSyncTrack>();
+	}
+	return DialogueLipSyncTrack::load_file(path); // a file that does not parse is reported, and the line falls back to the loudness
+}
+
+void DialogueVoiceBank::set_lipsync(const String &p_locale, const String &p_id, const Ref<DialogueLipSyncTrack> &p_track) {
+	Dictionary per_locale = lipsync.get(p_locale, Dictionary());
+	if (p_track.is_valid()) {
+		per_locale[p_id] = p_track;
+	} else {
+		per_locale.erase(p_id);
+	}
+	lipsync[p_locale] = per_locale;
+}
+
 PackedStringArray DialogueVoiceBank::get_locales() const {
 	PackedStringArray out;
 	if (!folder.is_empty()) {
@@ -212,6 +272,14 @@ void DialogueVoiceBank::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_stream", "line_id", "locale", "exact"), &DialogueVoiceBank::has_stream, DEFVAL(String()), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_stream", "line_id", "locale"), &DialogueVoiceBank::get_stream, DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("set_stream", "locale", "line_id", "stream"), &DialogueVoiceBank::set_stream);
+	ClassDB::bind_method(D_METHOD("set_lipsync_extensions", "extensions"), &DialogueVoiceBank::set_lipsync_extensions);
+	ClassDB::bind_method(D_METHOD("get_lipsync_extensions"), &DialogueVoiceBank::get_lipsync_extensions);
+	ClassDB::bind_method(D_METHOD("set_lipsync_tracks", "tracks"), &DialogueVoiceBank::set_lipsync_tracks);
+	ClassDB::bind_method(D_METHOD("get_lipsync_tracks"), &DialogueVoiceBank::get_lipsync_tracks);
+	ClassDB::bind_method(D_METHOD("get_lipsync_path", "line_id", "locale"), &DialogueVoiceBank::get_lipsync_path, DEFVAL(String()));
+	ClassDB::bind_method(D_METHOD("has_lipsync", "line_id", "locale"), &DialogueVoiceBank::has_lipsync, DEFVAL(String()));
+	ClassDB::bind_method(D_METHOD("get_lipsync", "line_id", "locale"), &DialogueVoiceBank::get_lipsync, DEFVAL(String()));
+	ClassDB::bind_method(D_METHOD("set_lipsync", "locale", "line_id", "track"), &DialogueVoiceBank::set_lipsync);
 	ClassDB::bind_method(D_METHOD("get_locales"), &DialogueVoiceBank::get_locales);
 	ClassDB::bind_method(D_METHOD("clear_cache"), &DialogueVoiceBank::clear_cache);
 
@@ -219,4 +287,6 @@ void DialogueVoiceBank::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "fallback_locale"), "set_fallback_locale", "get_fallback_locale");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "extensions"), "set_extensions", "get_extensions");
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "streams"), "set_streams", "get_streams");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "lipsync_extensions"), "set_lipsync_extensions", "get_lipsync_extensions");
+	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "lipsync_tracks"), "set_lipsync_tracks", "get_lipsync_tracks");
 }

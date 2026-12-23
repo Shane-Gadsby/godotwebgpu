@@ -640,6 +640,8 @@ void DialogueBarks::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("clear_history"), &DialogueBarks::clear_history);
 	ClassDB::bind_method(D_METHOD("set_trace_limit", "limit"), &DialogueBarks::set_trace_limit);
 	ClassDB::bind_method(D_METHOD("get_trace_limit"), &DialogueBarks::get_trace_limit);
+	ClassDB::bind_method(D_METHOD("set_voice_bank", "bank"), &DialogueBarks::set_voice_bank);
+	ClassDB::bind_method(D_METHOD("get_voice_bank"), &DialogueBarks::get_voice_bank);
 	ClassDB::bind_method(D_METHOD("get_actors", "speaker"), &DialogueBarks::get_actors, DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("set_enabled", "enabled"), &DialogueBarks::set_enabled);
 	ClassDB::bind_method(D_METHOD("is_enabled"), &DialogueBarks::is_enabled);
@@ -654,6 +656,7 @@ void DialogueBarks::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "enabled"), "set_enabled", "is_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::NIL, "context", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_default_context", "get_default_context");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "voice_bank", PROPERTY_HINT_RESOURCE_TYPE, "DialogueVoiceBank"), "set_voice_bank", "get_voice_bank");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "trace_limit"), "set_trace_limit", "get_trace_limit");
 
 	ADD_SIGNAL(MethodInfo("bark_started", PropertyInfo(Variant::OBJECT, "actor", PROPERTY_HINT_NODE_TYPE, "DialogueActor"), PropertyInfo(Variant::DICTIONARY, "line")));

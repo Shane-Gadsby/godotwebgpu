@@ -10,9 +10,12 @@ def get_doc_classes():
     return [
         "DialogueActor",
         "DialogueBarks",
+        "DialogueLipSync",
+        "DialogueLipSyncTrack",
         "DialogueLocalisation",
         "DialogueResource",
         "DialogueRunner",
+        "DialogueStaging",
         "DialogueVoiceBank",
     ]
 

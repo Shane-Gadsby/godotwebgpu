@@ -180,6 +180,9 @@
 		<member name="trace_limit" type="int" setter="set_trace_limit" getter="get_trace_limit" default="40">
 			How many traces [method get_history] keeps. [code]0[/code] keeps none (the last trace of each concept is still kept for [method why_not]).
 		</member>
+		<member name="voice_bank" type="DialogueVoiceBank" setter="set_voice_bank" getter="get_voice_bank">
+			The bank recordings of barks are taken from, for every [DialogueActor] that has no [member DialogueActor.voice_bank] of its own. Set it once at start-up and a bark whose line has an id and a recording plays from its actor's voice anchor.
+		</member>
 	</members>
 	<signals>
 		<signal name="bark_blocked">

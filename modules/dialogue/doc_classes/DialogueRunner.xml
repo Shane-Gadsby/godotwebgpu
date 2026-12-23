@@ -93,6 +93,14 @@
 				Forgets every visit and every [code][once][/code], and what the pools said.
 			</description>
 		</method>
+		<method name="set_mouth_state">
+			<return type="void" />
+			<param index="0" name="shape" type="String" />
+			<param index="1" name="open" type="float" />
+			<description>
+				Sets the mouth. A [DialogueLipSync] pointed at this runner calls it; a game that draws the mouth itself can too. Emits [signal changed] when the shape changes.
+			</description>
+		</method>
 		<method name="set_save_state">
 			<return type="int" enum="Error" />
 			<param index="0" name="state" type="Dictionary" />
@@ -149,6 +157,15 @@
 	<members>
 		<member name="active" type="bool" setter="" getter="is_active">
 			[code]true[/code] while a conversation is running or waiting (anything but [constant STATE_IDLE]).
+		</member>
+		<member name="mouth_class" type="String" setter="" getter="get_mouth_class">
+			The CSS class for the mouth of whoever is speaking, [code]mouth-a[/code] to [code]mouth-h[/code] and [code]mouth-x[/code] (rest). Read-only; a portrait in a box page binds it with [code]bind:class="mouth_class"[/code]. Set by a [DialogueLipSync] whose [member DialogueLipSync.runner] is this runner.
+		</member>
+		<member name="mouth_open" type="float" setter="" getter="get_mouth_open">
+			How open the mouth is, [code]0.0[/code] to [code]1.0[/code]. Read-only.
+		</member>
+		<member name="mouth_shape" type="String" setter="" getter="get_mouth_shape">
+			The mouth shape: [code]"A"[/code] to [code]"H"[/code], or [code]"X"[/code] for rest. Read-only.
 		</member>
 		<member name="state" type="int" setter="" getter="get_state_id">
 			What the runner is doing, a [enum State].
@@ -230,6 +247,9 @@
 		</member>
 		<member name="voice_cut_on_advance" type="bool" setter="set_voice_cut_on_advance" getter="is_voice_cut_on_advance" default="true">
 			When [code]true[/code], going on to the next line or choosing stops the recording that is playing. Turn it off to let it finish.
+		</member>
+		<member name="voice_from_actors" type="bool" setter="set_voice_from_actors" getter="is_voice_from_actors" default="true">
+			If [code]true[/code], a line with a recording is played by the [DialogueActor] whose [member DialogueActor.speaker_id] is the line's speaker, from that actor's voice anchor, so the voice comes from the character in the world. A speaker with no actor in the scene is played by the runner's own player. Turn it off to have the runner always play it.
 		</member>
 		<member name="voice_locale" type="String" setter="set_voice_locale" getter="get_voice_locale" default="&quot;&quot;">
 			The locale recordings are looked for in. Empty is the game's locale ([method TranslationServer.get_locale]). Set it to play the original language's voice under translated text.

@@ -34,13 +34,17 @@
 
 #include "core/config/engine.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/2d/audio_stream_player_2d.h"
 #include "scene/2d/node_2d.h"
 #include "scene/animation/floating_text.h"
+#include "scene/audio/audio_stream_player.h"
 #include "scene/gui/control.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #ifndef _3D_DISABLED
+#include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/node_3d.h"
 #endif
@@ -97,6 +101,13 @@ Node *DialogueActor::_get_anchor(const NodePath &p_path) const {
 		return get_node_or_null(p_path);
 	}
 	return get_parent();
+}
+
+Node *DialogueActor::get_actor_node() const {
+	if (!is_inside_tree()) {
+		return nullptr;
+	}
+	return face_node.is_empty() ? get_parent() : get_node_or_null(face_node);
 }
 
 String DialogueActor::get_actor_key() const {
@@ -167,7 +178,17 @@ double DialogueActor::get_bark_duration(const Dictionary &p_line) const {
 		return bubble_time;
 	}
 	const String plain = p_line.get("plain", "");
-	return MIN(1.2 + 0.045 * plain.length(), 12.0);
+	double seconds = MIN(1.2 + 0.045 * plain.length(), 12.0);
+	// A line with a recording stays up as long as the recording plays.
+	const String id = p_line.get("id", "");
+	const Ref<DialogueVoiceBank> bank = get_effective_voice_bank();
+	if (voice_enabled && bank.is_valid() && !id.is_empty()) {
+		const Ref<AudioStream> stream = bank->get_stream(id, voice_locale);
+		if (stream.is_valid()) {
+			seconds = MAX(seconds, stream->get_length() + 0.3);
+		}
+	}
+	return seconds;
 }
 
 String DialogueActor::can_bark(int p_priority, bool p_interrupt) const {
@@ -200,6 +221,7 @@ void DialogueActor::begin_bark(const Dictionary &p_line, int p_priority, bool p_
 		face_toward(p_listener);
 	}
 	_show_bubble();
+	_start_bark_voice();
 	emit_signal(SNAME("bark_started"), current);
 	emit_signal(SNAME("changed"));
 }
@@ -210,6 +232,9 @@ void DialogueActor::end_bark(bool p_interrupted) {
 	}
 	barking = false;
 	const Dictionary line = current;
+	if (p_interrupted) {
+		stop_voice();
+	}
 	last_priority = current_priority;
 	quiet_remaining = p_interrupted ? 0.0 : bark_cooldown;
 	_hide_bubble();
@@ -307,6 +332,96 @@ void DialogueActor::_update_facing(double p_delta) {
 #else
 	facing_active = false;
 #endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Voice-over
+
+Ref<DialogueVoiceBank> DialogueActor::get_effective_voice_bank() const {
+	if (voice_bank.is_valid()) {
+		return voice_bank;
+	}
+	return DialogueBarks::get_singleton() ? DialogueBarks::get_singleton()->get_voice_bank() : Ref<DialogueVoiceBank>();
+}
+
+void DialogueActor::_start_bark_voice() {
+	const String id = current.get("id", "");
+	const Ref<DialogueVoiceBank> bank = get_effective_voice_bank();
+	if (!voice_enabled || bank.is_null() || id.is_empty()) {
+		return;
+	}
+	const Ref<AudioStream> stream = bank->get_stream(id, voice_locale);
+	if (stream.is_valid()) {
+		play_voice(id, stream);
+	}
+}
+
+Node *DialogueActor::_get_voice_player(bool p_create) {
+	Node *existing = Object::cast_to<Node>(ObjectDB::get_instance(voice_player));
+	if (existing || !p_create) {
+		return existing;
+	}
+	Node *anchor = _get_anchor(voice_anchor);
+	Node *player = nullptr;
+#ifndef _3D_DISABLED
+	if (Object::cast_to<Node3D>(anchor)) {
+		player = memnew(AudioStreamPlayer3D);
+	} else
+#endif
+			if (Object::cast_to<Node2D>(anchor)) {
+		player = memnew(AudioStreamPlayer2D);
+	} else {
+		player = memnew(AudioStreamPlayer);
+		anchor = this; // nothing in the world to speak from: the voice is not positional
+	}
+	player->set_name("DialogueVoice");
+	player->connect(SNAME("finished"), callable_mp(this, &DialogueActor::_on_voice_player_finished));
+	anchor->add_child(player, false, INTERNAL_MODE_BACK);
+	voice_player = player->get_instance_id();
+	return player;
+}
+
+bool DialogueActor::play_voice(const String &p_line_id, const Ref<AudioStream> &p_stream, const StringName &p_bus) {
+	if (!voice_enabled || p_stream.is_null() || !is_inside_tree()) {
+		return false;
+	}
+	Node *player = _get_voice_player(true);
+	ERR_FAIL_NULL_V(player, false);
+	stop_voice();
+	voice_line_id = p_line_id;
+	voice_stream = p_stream;
+	const StringName bus = p_bus != StringName() ? p_bus : voice_bus;
+	player->set("stream", p_stream);
+	player->set("bus", bus);
+	emit_signal(SNAME("voice_started"), p_line_id, p_stream);
+	if (voice_auto_play) {
+		player->call("play");
+	}
+	return true;
+}
+
+void DialogueActor::stop_voice() {
+	Node *player = _get_voice_player(false);
+	if (player && bool(player->call("is_playing"))) {
+		player->call("stop");
+	}
+}
+
+bool DialogueActor::is_voice_playing() const {
+	const Node *player = Object::cast_to<Node>(ObjectDB::get_instance(voice_player));
+	return player && bool(const_cast<Node *>(player)->call("is_playing"));
+}
+
+void DialogueActor::_on_voice_player_finished() {
+	emit_signal(SNAME("voice_finished"), voice_line_id);
+}
+
+void DialogueActor::set_mouth_state(const String &p_shape, float p_open) {
+	mouth_open = p_open;
+	if (p_shape != mouth_shape) {
+		mouth_shape = p_shape;
+		emit_signal(SNAME("changed")); // a page that binds `mouth_class` is told
+	}
 }
 
 void DialogueActor::_show_bubble() {
@@ -464,6 +579,27 @@ void DialogueActor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("face_toward", "target"), &DialogueActor::face_toward);
 	ClassDB::bind_method(D_METHOD("get_bark_duration", "line"), &DialogueActor::get_bark_duration);
 	ClassDB::bind_method(D_METHOD("get_actor_key"), &DialogueActor::get_actor_key);
+	ClassDB::bind_method(D_METHOD("get_actor_node"), &DialogueActor::get_actor_node);
+	ClassDB::bind_method(D_METHOD("set_mouth_state", "shape", "open"), &DialogueActor::set_mouth_state);
+	ClassDB::bind_method(D_METHOD("get_mouth_shape"), &DialogueActor::get_mouth_shape);
+	ClassDB::bind_method(D_METHOD("get_mouth_open"), &DialogueActor::get_mouth_open);
+	ClassDB::bind_method(D_METHOD("get_mouth_class"), &DialogueActor::get_mouth_class);
+	ClassDB::bind_method(D_METHOD("play_voice", "line_id", "stream", "bus"), &DialogueActor::play_voice, DEFVAL(StringName()));
+	ClassDB::bind_method(D_METHOD("stop_voice"), &DialogueActor::stop_voice);
+	ClassDB::bind_method(D_METHOD("is_voice_playing"), &DialogueActor::is_voice_playing);
+	ClassDB::bind_method(D_METHOD("get_voice_line_id"), &DialogueActor::get_voice_line_id);
+	ClassDB::bind_method(D_METHOD("get_voice_stream"), &DialogueActor::get_voice_stream);
+	ClassDB::bind_method(D_METHOD("get_effective_voice_bank"), &DialogueActor::get_effective_voice_bank);
+	ClassDB::bind_method(D_METHOD("set_voice_bank", "bank"), &DialogueActor::set_voice_bank);
+	ClassDB::bind_method(D_METHOD("get_voice_bank"), &DialogueActor::get_voice_bank);
+	ClassDB::bind_method(D_METHOD("set_voice_locale", "locale"), &DialogueActor::set_voice_locale);
+	ClassDB::bind_method(D_METHOD("get_voice_locale"), &DialogueActor::get_voice_locale);
+	ClassDB::bind_method(D_METHOD("set_voice_bus", "bus"), &DialogueActor::set_voice_bus);
+	ClassDB::bind_method(D_METHOD("get_voice_bus"), &DialogueActor::get_voice_bus);
+	ClassDB::bind_method(D_METHOD("set_voice_enabled", "enabled"), &DialogueActor::set_voice_enabled);
+	ClassDB::bind_method(D_METHOD("is_voice_enabled"), &DialogueActor::is_voice_enabled);
+	ClassDB::bind_method(D_METHOD("set_voice_auto_play", "enabled"), &DialogueActor::set_voice_auto_play);
+	ClassDB::bind_method(D_METHOD("is_voice_auto_play"), &DialogueActor::is_voice_auto_play);
 
 	ClassDB::bind_method(D_METHOD("set_speaker_id", "speaker_id"), &DialogueActor::set_speaker_id);
 	ClassDB::bind_method(D_METHOD("get_speaker_id"), &DialogueActor::get_speaker_id);
@@ -530,6 +666,11 @@ void DialogueActor::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bubble_billboard"), "set_bubble_billboard", "get_bubble_billboard");
 	ADD_GROUP("Voice and facing", "");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "voice_anchor", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node3D,Node2D"), "set_voice_anchor", "get_voice_anchor");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "voice_bank", PROPERTY_HINT_RESOURCE_TYPE, "DialogueVoiceBank"), "set_voice_bank", "get_voice_bank");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "voice_locale"), "set_voice_locale", "get_voice_locale");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "voice_bus"), "set_voice_bus", "get_voice_bus");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "voice_enabled"), "set_voice_enabled", "is_voice_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "voice_auto_play"), "set_voice_auto_play", "is_voice_auto_play");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "face_listener"), "set_face_listener", "get_face_listener");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "face_node", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node3D,Node2D"), "set_face_node", "get_face_node");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "face_speed", PROPERTY_HINT_RANGE, "0,2000,1,or_greater,suffix:deg/s"), "set_face_speed", "get_face_speed");
@@ -544,10 +685,15 @@ void DialogueActor::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "bubble_plain", PROPERTY_HINT_NONE, "", ro), "", "get_bubble_plain");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "bubble_mood", PROPERTY_HINT_NONE, "", ro), "", "get_bubble_mood");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "bubble_color", PROPERTY_HINT_NONE, "", ro), "", "get_bubble_color");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "mouth_shape", PROPERTY_HINT_NONE, "", ro), "", "get_mouth_shape");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mouth_open", PROPERTY_HINT_NONE, "", ro), "", "get_mouth_open");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "mouth_class", PROPERTY_HINT_NONE, "", ro), "", "get_mouth_class");
 
 	ADD_SIGNAL(MethodInfo("bark_started", PropertyInfo(Variant::DICTIONARY, "line")));
 	ADD_SIGNAL(MethodInfo("bark_ended", PropertyInfo(Variant::DICTIONARY, "line"), PropertyInfo(Variant::BOOL, "interrupted")));
 	ADD_SIGNAL(MethodInfo("facing_changed", PropertyInfo(Variant::NIL, "direction", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
+	ADD_SIGNAL(MethodInfo("voice_started", PropertyInfo(Variant::STRING, "line_id"), PropertyInfo(Variant::OBJECT, "stream", PROPERTY_HINT_RESOURCE_TYPE, "AudioStream")));
+	ADD_SIGNAL(MethodInfo("voice_finished", PropertyInfo(Variant::STRING, "line_id")));
 	ADD_SIGNAL(MethodInfo("changed"));
 
 	BIND_ENUM_CONSTANT(BUBBLE_NONE);

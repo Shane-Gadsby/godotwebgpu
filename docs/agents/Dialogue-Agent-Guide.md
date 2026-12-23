@@ -5,9 +5,10 @@ from code, show one in an `HtmlView`, or build an editor or tool that edits dial
 
 - **Scope:** the dialogue module (`modules/dialogue/`): `.talk` and `.cast` files, `DialogueResource`, `DialogueRunner`, the script
   editor support, the graph editor, the checker, barks (`DialogueBarks`, `DialogueActor`, section 9), translations and voice-over
-  (section 10) and the kit's `talk` screen (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`).
+  (section 10), default staging (`DialogueStaging`, section 11), lip sync (`DialogueLipSync`, section 12) and the kit's `talk` screen (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`).
 - **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`, `DialogueBarks`, `DialogueActor`, `DialogueVoiceBank`,
-  `DialogueLocalisation`). Design: `webgpu_notes/pending/757.md`, `758.md`, `759.md` and `760.md` until they are folded in.
+  `DialogueLocalisation`, `DialogueStaging`, `DialogueLipSync`, `DialogueLipSyncTrack`). Design: `webgpu_notes/pending/757.md`, `758.md`,
+  `759.md`, `760.md`, `763.md` and `764.md` until they are folded in.
 - **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`, the kit's `talk` test
   (`modules/html_ui/kits/game_ui/tests/run.sh --only=talk`), and this guide's checker
   (`docs/agents/tests/check_engine_guides.sh` with `GUIDES=Dialogue-Agent-Guide.md`).
@@ -193,6 +194,13 @@ The page root carries `data-mood` and `data-speaker`, so a style can follow them
 `DialogueBarks` `trigger` `bark` `stop_all` `stop_actor` `add_resource` `remove_resource` `clear_resources` `get_resources` `has_pool` `get_concepts` `why_not` `get_trace` `get_history` `clear_history` `get_actors` `tick` `get_clock` `set_seed` `reset` `get_save_state` `set_save_state` `bark_started` `bark_finished` `bark_blocked`
 `DialogueBarks` `enabled` `context` `trace_limit`
 `DialogueActor` `bark` `stop_bark` `is_barking` `is_quiet` `get_current_bark` `get_bubble_position` `get_voice_position` `face_toward` `get_bark_duration` `get_actor_key` `bark_started` `bark_ended` `facing_changed` `changed` `BUBBLE_NONE` `BUBBLE_FLOATING_TEXT` `BUBBLE_HTML`
+`DialogueActor` `play_voice` `stop_voice` `is_voice_playing` `get_voice_line_id` `get_voice_stream` `get_effective_voice_bank` `get_actor_node` `set_mouth_state` `voice_started` `voice_finished` `voice_bank` `voice_locale` `voice_bus` `voice_enabled` `voice_auto_play` `mouth_shape` `mouth_open` `mouth_class`
+`DialogueBarks` `voice_bank`
+`DialogueRunner` `voice_from_actors` `set_mouth_state` `mouth_shape` `mouth_open` `mouth_class`
+`DialogueVoiceBank` `get_lipsync` `get_lipsync_path` `has_lipsync` `set_lipsync` `lipsync_extensions` `lipsync_tracks`
+`DialogueStaging` `handle_builtin_cue` `face_each_other` `look_at` `move_camera` `get_framing_transform` `play_shot` `stop_shot` `is_shot_playing` `get_current_shot` `reset_camera` `is_camera_moving` `advance` `attach` `set_cue_handler` `clear_cue_handler` `has_cue_handler` `get_builtin_cues` `get_framing_names` `get_speaker` `get_listener` `get_participants` `reset_conversation` `cue_handled` `camera_moved` `camera_arrived` `shot_started` `shot_finished` `runner` `builtin_cues` `auto_face` `auto_camera` `auto_framing` `camera_3d` `camera_2d` `camera_time` `restore_camera` `framings` `shots`
+`DialogueLipSyncTrack` `parse` `load_file` `from_stream` `get_shape_at` `get_open_at` `get_length` `get_cue_count` `is_loudness_based` `get_error_message` `get_source_path` `add_cue` `clear` `get_shape_names` `get_shape_open` `cues` `loudness_based`
+`DialogueLipSync` `play` `play_track` `stop` `is_playing` `advance` `get_track` `get_line_id` `get_time` `attach_actor` `attach_runner` `shape_changed` `line_started` `line_finished` `actor` `runner` `enabled` `loudness_fallback` `smoothing` `mesh` `blend_shapes` `open_blend_shape` `sprite` `frames` `shape` `open` `mouth_class`
 `DialogueActor` `speaker_id` `display_name` `mood` `barks` `bark_cooldown` `bubble_mode` `bubble_anchor` `bubble_offset` `bubble_offset_2d` `bubble_time` `bubble_style` `bubble_page` `bubble_size` `bubble_resolution` `bubble_billboard` `voice_anchor` `face_listener` `face_node` `face_speed` `barking` `speaker_name` `bubble_text` `bubble_html` `bubble_plain` `bubble_mood` `bubble_color`
 
 - `DialogueRunner.start(resource, node = "start", context = null) -> Error`. `OK`; `ERR_INVALID_PARAMETER` (null resource);
@@ -307,7 +315,7 @@ and `DialogueBarks.stop_all()` end one as an interruption.
 | Part | Properties |
 |---|---|
 | Bubble | `bubble_mode` (`BUBBLE_NONE`, `BUBBLE_FLOATING_TEXT` the default, `BUBBLE_HTML`), `bubble_anchor` (a `Node3D`, `Node2D` or `Control`; the parent when empty), `bubble_offset` (3D, metres above the anchor), `bubble_offset_2d` (pixels), `bubble_time`, `bubble_style` (a `FloatingText.set_style` name), `bubble_page` (your own `.html`), `bubble_size`, `bubble_resolution`, `bubble_billboard` |
-| Voice | `voice_anchor`; `get_voice_position()`. Nothing plays here: voice-over is not built |
+| Voice | `voice_anchor`, `voice_bank` (else `DialogueBarks.voice_bank`), `voice_locale`, `voice_bus`, `voice_enabled`, `voice_auto_play`; `get_voice_position()`, `play_voice()`, `stop_voice()`; `voice_started`, `voice_finished`. A bark whose line has an id and a recording in the bank plays it from the anchor (section 10) |
 | Facing | `face_listener`, `face_node` (the `Node3D` that turns; the parent when empty), `face_speed` (degrees a second, 0 is at once); `facing_changed(direction)` for a 2D game that flips a sprite |
 
 `BUBBLE_FLOATING_TEXT` is `FloatingText.pop()` of the plain line: one line, no wrap, and it cannot be taken back, so an interrupted bark's words still
@@ -350,6 +358,12 @@ the runner needs: it plays the recording on its own `AudioStreamPlayer` (bus `vo
 advanced (`voice_cut_on_advance`), and emits `voice_started(line_id, stream)`, `voice_missing(line_id)` (no recording: the line shows as text,
 nothing is an error) and `voice_finished(line_id)`. `voice_auto_play = false` leaves playing to the game (a positional player, say).
 `voice_locale` is separate from the text locale: the original voice under translated text. Choices are not voiced by the runner.
+**From the actor.** With `voice_from_actors` on (the default) the runner hands a line's recording to the `DialogueActor` whose `speaker_id` is the line's
+speaker, and the actor plays it from its `voice_anchor`: an `AudioStreamPlayer3D` under a `Node3D` anchor, an `AudioStreamPlayer2D` under a `Node2D`, a
+plain `AudioStreamPlayer` with no anchor (the actor's parent is the anchor when `voice_anchor` is empty). A speaker with no actor in the scene is played by the runner's
+own player as before. A **bark** does the same by itself: give the actor a `voice_bank` (or set `DialogueBarks.voice_bank` once) and a line with an
+`#id` and a recording plays from the actor; the bubble stays up as long as the recording. `voice_auto_play = false` on the actor hands it over without
+playing (it still emits `voice_started`).
 
 ```gdscript res://run/dialogue_loc.gd
 extends SceneTree
@@ -427,7 +441,79 @@ func _initialize() -> void:
   Preview's text menu in the editor) shows every line accented and about 40% longer, wrapped in `«` `»`, with BBCode and `{expressions}`
   intact. If the closing mark is missing on screen, the box clips a long translation.
 
-## 11. Not built yet
+## 11. Default staging: cues for facing and the camera
+
+Cues are how a file talks to the game (rule 5). A `DialogueStaging` node is a game's opt-in set of answers to the ones nearly every game wants:
+two characters facing each other, the camera on whoever talks. **Nothing happens until the node is in the scene**, and each part can be replaced.
+There is **no new syntax**: these are ordinary `cue` lines, so the text, the graph editor's cue row and the writer already handle them.
+
+```text
+node meeting {
+    cue face_each_other marra hero         # both turn to the other (3+ names: everyone turns to the first)
+    cue camera two_shot marra hero cut     # `cut`, or a number of seconds, ends the arguments
+    marra: You came.
+    cue camera close_up hero marra 0.6     # the camera goes to hero, with marra as the other party
+    hero: I said I would.
+    cue look_at hero camera                # an actor turns to another actor, or to the camera
+    cue shot goodbye                       # plays shots["goodbye"]
+    cue camera auto                        # follow the speaker again
+}
+```
+
+```text
+# In the scene: a DialogueStaging, pointed at the runner, with the camera it may move (or the viewport's current one).
+$Staging.runner = $DialogueRunner.get_path()
+$Staging.camera_3d = $Camera3D.get_path()
+$Staging.auto_face = true         # everyone who has spoken turns toward whoever speaks
+$Staging.auto_camera = true       # and the camera goes to the speaker, in framing auto_framing ("medium")
+$Staging.shots = {"goodbye": [
+    {"preset": "wide", "actor": "marra", "other": "hero", "time": 0.8, "hold": 2.5},
+    {"preset": "close_up", "actor": "hero", "other": "marra", "cut": true, "hold": 1.5}]}
+```
+
+- **Names** are `DialogueActor.speaker_id`s (the actor must be in the tree; a name with no actor is a warning and the cue does nothing). `speaker` and `listener`
+  stand for the person talking now and the one who spoke before. A `cue` that comes before a line sees the speaker of the line *before*, so name the actor.
+- **Framings:** `wide`, `medium`, `close_up`, `over_shoulder` (behind the other party, looking past them), `two_shot` (beside both). The camera stands on the line from the speaker to the other party. `framings`
+  changes one by name or adds one (`{"close_up": {"distance": 0.8}, "tower": {"distance": 20, "height": 30}}`; keys: `mode`, `distance`, `height`, `side`, `look_height`, `fov`; 2D: `zoom`, `offset`).
+  `get_framing_transform(framing, actor, other)` says where the camera would stand without moving it.
+- **The camera** moves with an ease over `camera_time` (a cut is `0`), remembers where it was, and goes back when the conversation ends (`restore_camera`).
+  A 2D game uses a `Camera2D` (centred on the actor, zoomed by the framing). An explicit `cue camera` or `cue shot` stops `auto_camera` until `cue camera auto`.
+- **Facing** is `DialogueActor.face_toward`: a 3D actor turns about Y at `face_speed` (ticked by `DialogueBarks`'s host node; `0` is at once), a 2D game hears `facing_changed(direction)`.
+- **Taking over:** `set_cue_handler("camera", callable)` replaces one cue (the callable gets the arguments as an `Array` of `String`s; `handle_builtin_cue(name, args)` still runs the
+  built-in one from inside it), `_handle_cue(name, args) -> bool` in a script on the node is asked first, and `builtin_cues = false` turns every built-in cue and the automatic staging off.
+  `cue_handled(name, args, builtin)` says what ran. A cue nobody handles is silent, as before.
+- **Traps:** the node reads who stands where when the cue runs, so it does nothing for an actor that has not entered the tree. `auto_face` needs `DialogueBarks`' host node to tick
+  the actors (it exists whenever an actor is in the scene). The camera is moved with `set_global_transform`: a camera under a rig that moves itself every frame will fight it.
+
+## 12. Lip sync
+
+`DialogueLipSync` moves a mouth to what a line says, from a track made by **Rhubarb Lip Sync** (https://github.com/DanielSWolf/rhubarb-lip-sync; the engine does not bundle or run it)
+or, when there is none, from the loudness of the recording. Shapes are Rhubarb's: `A` closed (P B M), `B` slightly open, `C` open, `D` wide open, `E` rounded, `F` puckered, `G` teeth on the lip, `H` tongue up, `X` rest.
+
+```text
+# 1. Run Rhubarb on each recording once, outside the engine, and keep its output next to the audio, named after the line ID:
+#      res://dialogue/voice/en/mar-0001.ogg     res://dialogue/voice/en/mar-0001.tsv   (or .json, .xml)
+# 2. Put a DialogueLipSync under the actor (or point it at a runner) and say what moves:
+$Marra/DialogueActor/DialogueLipSync.mesh = $Marra/Face.get_path()                    # a MeshInstance3D
+$Marra/DialogueActor/DialogueLipSync.blend_shapes = {"D": "viseme_aa", "C": {"viseme_E": 0.8}, "A": "viseme_PP"}
+$Marra/DialogueActor/DialogueLipSync.open_blend_shape = "jaw_open"                    # or one jaw shape that follows `open`
+```
+
+- **Where a track comes from:** `DialogueVoiceBank.get_lipsync(line_id, locale)`: a track set with `set_lipsync(locale, id, track)`, else `<folder>/<locale>/<id>.tsv|json|xml` found the way the audio is (locale,
+  language, fallback locale, the folder). A line with no track and a recording follows the **loudness** (`DialogueLipSyncTrack.from_stream`: 40 ms windows, quiet is `X`, then `B`, `C`, `D` against the loudest
+  part of the line; `loudness_fallback = false` turns it off); a line with no recording keeps the mouth shut.
+- **What moves:** blend shapes (`mesh`, `blend_shapes`: letter to a name or to `{name: weight}`, and `open_blend_shape` for one jaw shape), a sprite's `frame` (`sprite`, `frames`; the default is a sheet laid out `A B C D E F G H X`),
+  and a class for HTML: `mouth_class` is `mouth-a` to `mouth-x` on the lip sync node, **on the `DialogueActor`** it serves (a bubble page binds `bind:class="mouth_class"`) and **on the `DialogueRunner`** it serves (`runner` path: a box's portrait
+  binds `dialogue.mouth_class`). Also `mouth_shape` and `mouth_open` (0 to 1).
+- **Sources:** a lip sync under a `DialogueActor` follows its voice (`voice_started`, so barks and conversation lines the actor plays), one with `runner` set follows that runner's lines (`voice_started`, `voice_missing`, `choices_presented`, `finished`). It ends when
+  the voice does, when a bark is interrupted, or when the conversation ends. By hand: `play(line_id, stream, track)`, `play_track(track, from)`, `stop()`, `advance(delta)`.
+- **Tracks by text:** `DialogueLipSyncTrack.parse(text)` reads TSV (`0.37<TAB>C`), JSON (`mouthCues`) and XML, and returns `ERR_PARSE_ERROR` with `get_error_message()` (the line) rather than a half track; `add_cue(start, shape)` makes one by hand;
+  save one as `.tres` to avoid export filters (`*.tsv`, `*.xml` are not imported: add them to the export's non-resource files; `.json` is a resource of its own).
+- **Traps:** the mouth keeps its own clock from the moment the audio is handed over, a few frames off the sound at worst; it never reads the playing sound, so it behaves the same where audio is a web sample. The loudness of an `ogg` or `mp3` is
+  measured by playing it into a buffer, which needs the audio server (a running game; not a headless test), and costs a few milliseconds a second of audio when the line starts; WAV data is read directly. Smoothing (`smoothing`, default 24 a second)
+  eases blend shapes only: the shape letter, the class and the sprite frame step.
+
+## 13. Not built yet
 
 `[speed]` and multi-line BBCode ranges; other pre-built boxes (visual novel, speech bubbles, a wheel);
-the kit's talk box inside the preview; lip sync; voice for choices played by the runner; per-locale recording status stored in the editor.
+the kit's talk box inside the preview; voice for choices played by the runner; per-locale recording status stored in the editor.

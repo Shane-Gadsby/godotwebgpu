@@ -31,6 +31,7 @@
 #pragma once
 
 #include "dialogue_runner.h"
+#include "dialogue_voice_bank.h"
 
 #include "core/object/object.h"
 
@@ -64,6 +65,7 @@ class DialogueBarks : public Object {
 	Array run_errors; // what the expressions of the bark being weighed reported
 	ObjectID host;
 	bool host_wanted = true;
+	Ref<DialogueVoiceBank> voice_bank;
 
 	void _on_runner_error(const String &p_message, const String &p_file, int p_line);
 	void _ensure_host();
@@ -108,6 +110,8 @@ public:
 
 	void set_enabled(bool p_enabled) { enabled = p_enabled; }
 	bool is_enabled() const { return enabled; }
+	void set_voice_bank(const Ref<DialogueVoiceBank> &p_bank) { voice_bank = p_bank; }
+	Ref<DialogueVoiceBank> get_voice_bank() const { return voice_bank; }
 	void set_default_context(const Variant &p_context) { default_context = p_context; }
 	Variant get_default_context() const { return default_context; }
 
