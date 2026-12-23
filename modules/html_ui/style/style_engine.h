@@ -205,6 +205,12 @@ public:
 	virtual bool timeline_progress(NodeId p_subject, const AnimationDef &p_def, double &r_progress) = 0;
 };
 
+// Tests only (tasks 685 and 686): on, the animation code does what it did before them (an entry and whole-style copies for every change of an
+// element that declares a transition, keyframes and segments built again, settled entries ticked, script animations on the whole-style
+// path, and the view's extra pass after a change), so one process shows the counts and the values before and after.
+void html_ui_set_animation_legacy_for_test(bool p_legacy);
+bool html_ui_animation_legacy_for_test();
+
 class StyleEngine {
 public:
 	struct Impl;
@@ -253,6 +259,14 @@ public:
 		uint64_t style_diffs = 0; // css_diff_styles() calls.
 		uint64_t property_writes = 0; // Single longhands saved and reset in place.
 		uint64_t property_diffs = 0; // Single longhands compared in place.
+		// Tasks 685 and 686: what a style change of an element that declares a transition or an animation, and a tick, cost.
+		uint64_t change_entries_made = 0; // ElementAnim entries anim_style_changed() made (and, when nothing started, took away again).
+		uint64_t change_style_copies = 0; // Whole styles anim_style_changed() constructed or assigned.
+		uint64_t change_longhand_compares = 0; // Longhand values it compared between the before-change and the after-change style.
+		uint64_t change_text_compares = 0; // Of those, the ones done by serialising both to text.
+		uint64_t keyframe_builds = 0; // Keyframe styles built (anim_build_keyframe()).
+		uint64_t segment_builds = 0; // Per-property keyframe segment lists built.
+		uint64_t entries_ticked = 0; // Entries of the animation map animate() took a tick of.
 	};
 	AnimationTickStats get_animation_tick_stats() const;
 	void reset_animation_tick_stats();
@@ -447,6 +461,17 @@ public:
 	};
 	MatchStats get_match_stats() const;
 	void set_brute_force_matching_for_test(bool p_on); // tests: every selector is tried against every element (the oracle for the buckets)
+	// Task 678: the value of a declaration that means the same to every element is parsed once, when its rule is indexed, and copied into
+	// the style of each element the rule reaches. False (tests): every declaration is parsed for every element, as before (the oracle).
+	void set_prepared_values_for_test(bool p_on);
+	// A page of fewer elements than this (256) does not type its own rules' values (the user-agent sheet's are always typed). Tests: 0 types them
+	// on any page.
+	void set_prepare_min_elements_for_test(uint32_t p_count);
+	uint32_t get_prepared_bank_count_for_test() const; // styles that hold the typed values of this engine's own index
+	// Longhands compute_style() looked at since the engine was made (a work counter for the tests): the ones a rule declared and the few
+	// that are always settled, not all of them.
+	uint64_t get_compute_visits() const;
+	void set_visit_every_longhand_for_test(bool p_on); // tests: look at every longhand for every element, as before (the control)
 	uint32_t get_transition_style_copies() const; // ComputedStyle copies the running transitions hold between them (a count for the tests)
 	uint64_t get_has_invalidation_steps() const; // anchors the :has() invalidation looked at since the process began (a work counter for the tests)
 	uint64_t get_patched_element_count() const; // of them, the ones whose inline values were written into their style without a cascade

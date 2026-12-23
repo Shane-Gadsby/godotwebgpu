@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="EditorHtmlLanguage" inherits="Object" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The HTML and CSS language service of the editor: the project index of names that completion, navigation, and the color swatches read.
+		The HTML and CSS language service of the editor: the project index of names that completion, navigation, and the color swatches read. Editor only, internal.
 	</brief_description>
 	<description>
 		Reads every [code].html[/code], [code].htm[/code], [code].css[/code], [code].gd[/code] and [code].gdb[/code] file the FileSystem dock knows on a worker thread and keeps the result as an index of the project's classes, IDs, custom properties, and similar names. It is used internally by the editor's HTML and CSS features, and is not meant to be used from scripts.

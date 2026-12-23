@@ -30,6 +30,9 @@
 
 #include "css_values.h"
 
+#include "core/templates/hash_map.h"
+#include "core/templates/safe_refcount.h"
+
 #include <stdio.h>
 
 // Registered custom properties (@property, CSS Properties and Values API Level 1): the `syntax` descriptor, matching a value
@@ -223,12 +226,27 @@ String value_text(const RegValue &p_value, bool p_exact) {
 	return s;
 }
 
+SafeNumeric<uint64_t> value_tokenisations, value_token_asks;
+
+// The tokens of a computed value's text. A registered property's value goes through its text on every compute (the same text for every
+// element the rule reaches), so the tokens of the texts seen lately are kept, and a text is tokenised once.
 void tokens_from_text(const String &p_text, CssTokenList &r_out) {
+	static thread_local HashMap<String, CssTokenList> recent;
+	value_token_asks.increment();
+	if (const CssTokenList *known = recent.getptr(p_text)) {
+		r_out = *known;
+		return;
+	}
 	r_out.clear();
+	value_tokenisations.increment();
 	css_tokenize(p_text, r_out);
 	while (!r_out.is_empty() && (r_out[r_out.size() - 1].type == CSS_TOKEN_EOF || r_out[r_out.size() - 1].type == CSS_TOKEN_WHITESPACE)) {
 		r_out.resize(r_out.size() - 1);
 	}
+	if (recent.size() >= 512) {
+		recent.clear(); // (a page that computes more different values than this is not helped, and holds none of them)
+	}
+	recent.insert(p_text, r_out);
 }
 
 // Matches one item of a component at the reader's position (no multiplier). Advances the reader on success.
@@ -542,6 +560,14 @@ bool lerp_transform_raw(const String &p_a, const String &p_b, double t, String &
 }
 
 } // namespace
+
+uint64_t css_registered_value_tokenise_count() {
+	return value_tokenisations.get();
+}
+
+uint64_t css_registered_value_token_asks() {
+	return value_token_asks.get();
+}
 
 bool css_parse_syntax(const String &p_text, CssSyntax &r_syntax) {
 	r_syntax = CssSyntax();

@@ -385,6 +385,8 @@ uint32_t css_selector_sibling_combinator_steps();
 uint64_t css_selector_cache_parse_count(); // tests: selector lists the script cache had to parse on this thread since it began
 // Running count of :has() evaluations (each asks about the element's descendants or following siblings).
 uint32_t css_selector_has_evaluations();
+// Running count of the elements a :has() looked at as a possible match for one of its compounds (a work counter for the tests; this thread's).
+uint64_t css_selector_has_candidate_steps();
 // Running count of matches that ran out of their step budget (and so answered false: see MAX_MATCH_STEPS).
 uint32_t css_selector_budget_exhaustions();
 // While one of these lives, what a :has() works out about the siblings after an element is kept for the elements after it

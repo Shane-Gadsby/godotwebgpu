@@ -78,9 +78,9 @@ struct LangServerReply {
 //   textDocument/documentSymbol                     _document_symbol()
 //   textDocument/definition, references             _definition(), _references(), _document_highlight()
 //   textDocument/prepareRename, rename              _prepare_rename(), _rename()
-//   textDocument/hover (minimal)                    _hover(): property facts and symbol counts; task 280 replaces it
-//   textDocument/completion (empty)                 _completion(): TODO task 275 (context-aware completion)
-//   textDocument/formatting, rangeFormatting (empty) _formatting(): TODO task 283 (reformat for .html and .css)
+//   textDocument/hover                              _hover(): the hover card of lang_hover.h (task 280), property facts and symbol counts as the fallback
+//   textDocument/completion                         _completion(): context-aware completion of lang_completion.h (task 275)
+//   textDocument/formatting, rangeFormatting        _formatting(): the formatter of lang_format.h for .html and .css (task 283)
 class LangServer {
 public:
 	// JSON-RPC and LSP error codes.
