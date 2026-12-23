@@ -2939,6 +2939,22 @@ to what changed rather than walking the whole page.
   records the whole list. `PaintCache::test_exact_env_only` gives the old rule for tests, `PaintCache::env_reused` counts the chunks kept
   for another environment. Not done: a scroller still builds its own chunk for each step (an unculled walk of its rows and two passes over
   them, DL-6), and an element that moved but has chunks below it is built again (its own ops only, DL-7).
+- **The scans of an element's subtree are kept with its chunk, and a collect does not walk the clips that cannot give it a box (task 712, DL-11 and
+  DL-17).** `scan_opacity()` (does a fade need a group), `ink_rect()` (how far a filter, mask or viewport reaches) and `subtree_has_backdrop()` (a rounded
+  clip) walked the boxes below an element again whenever its chunk was built, every frame of its own opacity animation among them. Each now splits the
+  question into the box's own part (worked out each time: its own fill, border, shadows, clip) and the part of the boxes below it, which is kept in
+  `DisplayChunk::scan` (`SubtreeScan`: the rectangles of the opacity scan, the union of the ink, the backdrop answer). `scan_kept()` hands it out
+  only for the box of the chunk being built, never for a box with a perspective, and drops it when the box's `visibility` changed (the text below
+  inherits it). What cannot be kept is not: a filter below it (the shadow plan reads the layers around the box), a transform, a perspective or a
+  plane of a 3D context below it (for the ink). It is dropped where the incremental pass learns of a change: `drop_scans_above()` for every box of
+  the layout damage and for the boxes above a node with a paint change (its own box keeps it, unless a pseudo-element of it is below, `own_dirty_ok`),
+  and for the whole subtree of a box laid out again; a full build makes the chunks new. `PaintCache::test_no_scan_cache` is the old way,
+  `test_check_scans` works every kept answer out again and counts the differences (`scan_mismatches`, which must stay 0), `test_no_scan_drop` keeps
+  stale answers to show that the check sees them, and `subtree_scans`, `scan_hits` and `scan_box_visits` count the walks, the answers kept and the
+  boxes looked at. DL-17: `_collect_rec()` goes into a clip only where a fixed or absolutely positioned box could be taken by an owner above it
+  (`clip_region_escapes()`, one walk of each clip's region a build, none on a page whose styles have no absolute or fixed box,
+  `StyleResult::may_have_abspos`); inside a clip every other positioned box and stacking context is claimed by the clip (`clip_claims()`), so a
+  box nested in d clips is no longer visited d + 1 times (`PaintCache::test_old_collect`, `collect_visits`).
 - **A paint change to a row of a plain block list and a scroll step are set in place (task 713, DL-5 and DL-6).** A chunk that records at least
   `patch_min_ops` (24) ops keeps `ChunkPatchData` (`display_list.h`): the op range each box it walks itself wrote per phase (`BoxOpsRange`:
   own, text, decoration, first line, and whether an outline followed), the builder state before its scroll layer (`ChunkInner`), the index of
