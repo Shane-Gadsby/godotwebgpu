@@ -310,8 +310,16 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `[[children]]` as the internal rows; an Array and a Dictionary open to their entries, a `Vector2` to its components, and an
   `HtmlElement` is the element (a link into Elements). A freed object says it is freed. The one-line preview under the prompt and a live
   expression (the eye) run with const calls only and refuse a script's method (`model.add_gold(5)`), so typing never changes the game;
-  Enter runs it as the game's own code would. It reads: there are no statements, no assignment and no editing of a value in an opened
-  object yet. What the game prints (`print()`, `push_warning()`, `push_error()`) is listed there too with the script and line of the
+  Enter runs it as the game's own code would. Text that is not one Expression is run as statements (GDScript): `model.gold = 500`
+  (the answer is the value assigned), `var n = 3` (a console variable, kept for the next inputs and listed by completion), a `for` loop,
+  `await tree.create_timer(1).timeout` (the answer arrives when the signal does, after 10 seconds at most); the value of the last line is
+  the answer, `$_` the last value, and `$0`..`$4`, `$('sel')` and `$$('sel')` work as in an expression. A compile or run-time error is
+  the red answer with its line. After an input that ran the page is told with `notify_changed()`, so it shows the new values. Enter adds a
+  line when the text is cut short (an open bracket, a trailing operator or the colon of a block). Double-click a value in an opened
+  object to edit it: the typed text is evaluated and written to the property (a whole number to an `int`, a part of a `Vector2` back
+  to its owner, a key added to a Dictionary). Typing `model.` completes the variables, the script's methods and the engine's. When the
+  game is stopped at a breakpoint the locals and members of its top frame are names too, and a member can be changed (a local is a
+  copy). A `func` cannot be defined in the console, and an endless loop typed there freezes the game as it would in a script. What the game prints (`print()`, `push_warning()`, `push_error()`) is listed there too with the script and line of the
   call, from the moment the game starts; a game that prints in a flood shows at most 40 messages a frame and 300 a second, and the
   console says how many it left out.
   Its Animations panel lists the page's CSS animations and transitions (play, pause, seek and slow them down); dragging the ends of an

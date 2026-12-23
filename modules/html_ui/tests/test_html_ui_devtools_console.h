@@ -42,6 +42,7 @@
 #include "modules/html_ui/editor/cdp/cdp_domains.h"
 #include "modules/html_ui/editor/cdp/cdp_evaluate.h"
 #include "modules/html_ui/editor/cdp/cdp_output.h"
+#include "modules/html_ui/editor/cdp/cdp_snippet.h"
 #include "modules/html_ui/tests/test_html_ui_cdp_domains.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
@@ -77,9 +78,12 @@ static Ref<GDScript> make_model_script() {
 			"var items := [{\"name\": \"Lantern\", \"price\": 40}]\n"
 			"var position := Vector2(3, 4)\n"
 			"var label := \"Hero\"\n"
+			"signal finished(n)\n"
 			"func add_gold(n: int) -> int:\n"
 			"\tgold += n\n"
-			"\treturn gold\n");
+			"\treturn gold\n"
+			"func finish(n) -> void:\n"
+			"\tfinished.emit(n)\n");
 	script->set_path(vformat("res://console_test_hero_%d.gd", ++made));
 	REQUIRE(script->reload() == OK);
 	return script;
@@ -92,8 +96,8 @@ struct GameFixture {
 	Ref<RefCounted> model;
 	TestHtmlUICdpDomains::Fixture f;
 
-	GameFixture() :
-			f("<body><p id='gold' class='stat'>120</p><p class='stat'>second</p></body>") {
+	explicit GameFixture(const String &p_html = "<body><p id='gold' class='stat'>120</p><p class='stat'>second</p></body>") :
+			f(p_html) {
 		f.page.runs_expressions = true;
 		f.page.path = "res://console_test.html";
 		model.instantiate();
@@ -121,13 +125,38 @@ struct GameFixture {
 	Dictionary value(const String &p_expression) {
 		CdpResponse r = eval(p_expression);
 		REQUIRE_FALSE(r.is_error());
-		const CharString why = (p_expression + " -> " + String(Dictionary(r.result["result"]).get("description", ""))).utf8();
-		REQUIRE_MESSAGE(!r.result.has("exceptionDetails"), why.get_data());
+		const String why = p_expression + " -> " + String(Dictionary(r.result["result"]).get("description", ""));
+		REQUIRE_MESSAGE(!r.result.has("exceptionDetails"), why);
 		return r.result["result"];
 	}
 	// The description of the error an evaluation threw, or empty.
 	String thrown(const String &p_expression, bool p_preview_only = false) {
 		CdpResponse r = eval(p_expression, p_preview_only);
+		if (!r.result.has("exceptionDetails")) {
+			return String();
+		}
+		return Dictionary(r.result["result"])["description"];
+	}
+	// What the frontend sends to edit a value of an opened object (recorded from Chrome 159), and its answer's error, or empty.
+	String edit(const String &p_object_id, const String &p_name, const Variant &p_value, bool p_by_object = false) {
+		Dictionary name;
+		name["value"] = p_name;
+		Dictionary value;
+		if (p_by_object) {
+			value["objectId"] = p_value;
+		} else {
+			value["value"] = p_value;
+		}
+		Array args;
+		args.push_back(name);
+		args.push_back(value);
+		Dictionary d;
+		d["objectId"] = p_object_id;
+		d["functionDeclaration"] = "function(a, b) { this[a] = b; }";
+		d["arguments"] = args;
+		d["silent"] = true;
+		CdpResponse r = f.call("Runtime.callFunctionOn", d);
+		REQUIRE_FALSE(r.is_error());
 		if (!r.result.has("exceptionDetails")) {
 			return String();
 		}
@@ -342,17 +371,18 @@ TEST_CASE("[HtmlUI][DevTools][Console] the console's global object lists the nam
 	CHECK_FALSE(GameFixture::row(rows, "model").is_empty());
 	CHECK_FALSE(GameFixture::row(rows, "view").is_empty());
 	CHECK_FALSE(GameFixture::row(rows, "Engine").is_empty());
-	// The prompt checks that what was typed is complete before it runs it: always.
+	// The prompt checks that what was typed is complete before it runs it: a line that stops short is not (task 670: it adds a line), a whole one is.
 	CdpResponse compiled = g.f.call("Runtime.compileScript", g.params("model.gold +"));
 	REQUIRE_FALSE(compiled.is_error());
-	CHECK_FALSE(compiled.result.has("exceptionDetails"));
-	// Editing a value in an opened object is not built: the answer is an error in the console, not a silent success.
+	CHECK(compiled.result.has("exceptionDetails"));
+	CHECK_FALSE(g.f.call("Runtime.compileScript", g.params("model.gold + 1")).result.has("exceptionDetails"));
+	// The edit of a value is the one function the frontend sends; without its arguments it is an error in the console, and nothing changes.
 	Dictionary edit;
 	edit["objectId"] = g.value("model")["objectId"];
 	edit["functionDeclaration"] = "function(a, b) { this[a] = b; }";
 	CdpResponse call = g.f.call("Runtime.callFunctionOn", edit);
 	CHECK(call.result.has("exceptionDetails"));
-	CHECK(JSON::stringify(call.result).contains("does not change"));
+	CHECK(JSON::stringify(call.result).contains("two arguments"));
 	CHECK(int(g.model->get("gold")) == 120);
 }
 
@@ -499,6 +529,297 @@ TEST_CASE("[HtmlUI][DevTools][Console] the list keeps the last entries and is sa
 	log.get_since(log.get_next_serial() - 1, last);
 	REQUIRE(last.size() == 1);
 	CHECK(last[0].text.length() <= CdpOutputLog::MAX_TEXT + 1);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Task 670: statements, console variables, editing in place, completion of methods, an input that waits
+
+TEST_CASE("[HtmlUI][DevTools][Console] statements change the game, and the page shows it") {
+	GameFixture g("<body><b id='b'>{{ gold }}</b></body>");
+	g.f.page.view->update_now();
+	REQUIRE(String(g.f.page.view->get_element_by_id("b")->get_text_content()) == "120");
+	// An assignment is not an Expression: it runs as a statement, and the answer is the value assigned, as in a browser.
+	Dictionary assigned = g.value("model.gold = 500");
+	CHECK(double(assigned["value"]) == 500.0);
+	CHECK(int(g.model->get("gold")) == 500);
+	g.f.page.view->update_now();
+	CHECK(String(g.f.page.view->get_element_by_id("b")->get_text_content()) == "500"); // notify_changed() was called for the author
+	// A compound assignment, a loop over the game's own list, the last line as the value.
+	CHECK(double(g.value("model.gold += 5")["value"]) == 505.0);
+	CHECK(double(g.value("var t = 0\nfor i in model.items:\n\tt += i.price\nt")["value"]) == 40.0);
+	// A block typed with spaces (as in a browser's console) runs as well as one with tabs.
+	CHECK(double(g.value("var u = 0\nfor i in model.items:\n    u += i.price\nu")["value"]) == 40.0);
+	// A statement with no value is "undefined"; a call that returns is its value.
+	CHECK(String(g.value("var q = 1")["type"]) == "undefined");
+	CHECK(double(g.value("model.add_gold(5)")["value"]) == 510.0);
+	// $_ is the value of the last line that had one, and the shorthands work in a statement too.
+	g.value("model.gold = 7");
+	CHECK(int(g.value("$_ + 1")["value"]) == 8);
+	CHECK(String(g.value("var s = $('#b')\ns.get_id()")["value"]) == "b");
+	CHECK(double(g.value("var all = $$('b')\nall.size()")["value"]) == 1.0);
+	// A string that holds a $ or a # is left alone.
+	CHECK(String(g.value("var u = \"$0 # not a comment\"\nu")["value"]) == "$0 # not a comment");
+}
+
+TEST_CASE("[HtmlUI][DevTools][Console] Expression ignores what follows its first expression, so the console looks for it") {
+	// One expression: left to Expression, which keeps the preview and the live expressions.
+	for (const char *text : { "model.gold * 2", "model.items[0].name", "$('#x').text_content + '!'", "$$('.a').size()", "$0", "$_ + 1", "x if y else z", "not a", "a in b", "a as int", "Vector2(1, 2) * 2",
+				 "'a' + \"b\"", "{'a': 1}", "[1, 2, 3].size()", "-1", "1.5 + 2e3", "a is Node", "a.b.c(1, 2).d", "foo (1)", "model.gold # a comment", "a and b or c" }) {
+		CHECK_MESSAGE(!cdp_snippet_is_statements(text), text);
+	}
+	// More than one: statements. Expression would read `a` of `a b`.
+	for (const char *text : { "a b", "a.b c", "var x = 3", "for i in 3:", "await model.done", "a\nb", "if x: y", "'a' 'b'", "a 'b'", "5 6", "a {1}", "return 1", "pass", "model.gold 5", "(a) b", "[1] x" }) {
+		CHECK_MESSAGE(cdp_snippet_is_statements(text), text);
+	}
+}
+
+TEST_CASE("[HtmlUI][DevTools][Console] a variable made in the console stays for the next inputs, in expressions and in statements") {
+	GameFixture g;
+	g.value("var x = 3");
+	CHECK(double(g.value("x * 2")["value"]) == 6.0); // an expression reads it
+	g.value("x = x + 1");
+	CHECK(double(g.value("x")["value"]) == 4.0); // and a statement changes it
+	g.value("var list: Array = [1, 2]\nlist.append(3)");
+	CHECK(double(g.value("list.size()")["value"]) == 3.0);
+	g.value("var x = 10"); // declared again: it is assigned
+	CHECK(double(g.value("x")["value"]) == 10.0);
+	CHECK(g.thrown("y").begins_with("ReferenceError: y is not defined"));
+	// The names a client completes include the variable.
+	bool listed = false;
+	for (const Variant &n : Array(g.f.call("Runtime.globalLexicalScopeNames").result["names"])) {
+		listed = listed || String(n) == "x";
+	}
+	CHECK(listed);
+	// Each client has its own variables.
+	CHECK(g.f.session->get_console_state().eval.vars.has("x"));
+	// A preview never makes one, and never runs a statement.
+	CHECK(g.thrown("var z = 5", true).begins_with("SyntaxError"));
+	CHECK(g.thrown("model.gold = 99", true).begins_with("SyntaxError"));
+	CHECK(int(g.model->get("gold")) == 120);
+	CHECK(g.thrown("z").begins_with("ReferenceError"));
+	// The count is bounded.
+	for (int i = 0; i < CdpEvalState::MAX_VARS + 5; i++) {
+		g.eval(vformat("var v%d = 1", i));
+	}
+	CHECK(g.f.session->get_console_state().eval.vars.size() <= CdpEvalState::MAX_VARS);
+}
+
+TEST_CASE("[HtmlUI][DevTools][Console] a statement that does not compile or fails is the console's red answer, with its line") {
+	GameFixture g;
+	CdpResponse r = g.eval("var a = 1\nvar b = nosuch + 1");
+	REQUIRE(r.result.has("exceptionDetails"));
+	const String text = Dictionary(r.result["result"])["description"];
+	CHECK(text.begins_with("SyntaxError:"));
+	CHECK(text.contains("(line 2)"));
+	CHECK(int(Dictionary(r.result["exceptionDetails"])["lineNumber"]) == 1); // zero based
+	// A line that stops in the middle is still an error when it is run.
+	CHECK(g.thrown("model.gold +").begins_with("SyntaxError"));
+	CHECK(g.thrown("model.gold = ").begins_with("SyntaxError"));
+	// A run-time error: its text, and the game goes on.
+	CHECK(g.thrown("model.gold = 5\nmodel.no_such_method()").begins_with("Error"));
+	CHECK(int(g.model->get("gold")) == 5); // what ran before the error stays done
+	CHECK(double(g.value("model.gold")["value"]) == 5.0);
+	// A value the property cannot take.
+	CHECK(g.thrown("model.gold = Vector2(1, 1)").begins_with("Error"));
+	CHECK(int(g.model->get("gold")) == 5);
+}
+
+TEST_CASE("[HtmlUI][DevTools][Console] the prompt adds a line for an input that is cut short, and runs the rest") {
+	GameFixture g;
+	const auto incomplete = [&](const String &p_text) {
+		Dictionary d;
+		d["expression"] = p_text;
+		CdpResponse r = g.f.call("Runtime.compileScript", d);
+		REQUIRE_FALSE(r.is_error());
+		if (!r.result.has("exceptionDetails")) {
+			return false;
+		}
+		return String(Dictionary(Dictionary(r.result["exceptionDetails"])["exception"])["description"]).begins_with("SyntaxError: Unexpected end of input");
+	};
+	CHECK(incomplete("model.gold +"));
+	CHECK(incomplete("for i in 3:"));
+	CHECK(incomplete("if model.gold > 5:\n\tmodel.gold = 1\nelse:"));
+	CHECK(incomplete("foo("));
+	CHECK(incomplete("var a = [1,\n2,"));
+	CHECK(incomplete("var s = \"\"\"abc"));
+	CHECK(incomplete("model.gold = "));
+	CHECK(incomplete("model."));
+	CHECK(incomplete("a and"));
+	CHECK_FALSE(incomplete("model.gold * 2"));
+	CHECK_FALSE(incomplete("model.gold = 5"));
+	CHECK_FALSE(incomplete("for i in 3:\n\tmodel.gold += 1"));
+	CHECK_FALSE(incomplete("print(\"(\")")); // a bracket in a string is not an open bracket
+	CHECK_FALSE(incomplete("model.gold # a comment ending in an operator +"));
+	CHECK_FALSE(incomplete("var s = \"a:\""));
+	CHECK_FALSE(incomplete(""));
+	CHECK_FALSE(incomplete("nosuchname)")); // wrong, not cut short: it is run, and the red answer says so
+	// The UI screen's page runs nothing, so it never asks for a line.
+	g.f.page.runs_expressions = false;
+	CHECK_FALSE(incomplete("model.gold +"));
+}
+
+TEST_CASE("[HtmlUI][DevTools][Console] a value edited in an opened object is written to the game, converted to its type") {
+	GameFixture g;
+	Dictionary hero = g.value("model");
+	const String id = hero["objectId"];
+	Dictionary own;
+	own["ownProperties"] = true;
+	Array rows = g.props(id, own).result["result"];
+	// A number from the frontend is a float on the wire: the property is an int.
+	CHECK(g.edit(id, "gold", 250.0).is_empty());
+	CHECK(g.model->get("gold").get_type() == Variant::INT);
+	CHECK(int(g.model->get("gold")) == 250);
+	CHECK(g.edit(id, "gold", 5.5).contains("whole number"));
+	CHECK(int(g.model->get("gold")) == 250);
+	CHECK(g.edit(id, "gold", "text").contains("cannot be used"));
+	CHECK(g.edit(id, "label", "Zed").is_empty());
+	CHECK(String(g.model->get("label")) == "Zed");
+	CHECK(g.edit(id, "nothing_here", 1.0).contains("no property"));
+	// The page was told: the property is read again.
+	CHECK(double(Dictionary(GameFixture::row(Array(g.props(id, own).result["result"]), "gold")["value"])["value"]) == 250.0);
+	// A part of a Vector2: the whole vector is written back to the object it belongs to.
+	Dictionary position = Dictionary(GameFixture::row(rows, "position")["value"]);
+	CHECK(g.edit(position["objectId"], "x", 9.0).is_empty());
+	CHECK(Vector2(g.model->get("position")) == Vector2(9, 4));
+	// A value that is an object of the console (typed, evaluated, then passed by its id).
+	Dictionary typed = g.value("Vector2(1, 2)");
+	CHECK(g.edit(id, "position", typed["objectId"], true).is_empty());
+	CHECK(Vector2(g.model->get("position")) == Vector2(1, 2));
+	// An entry of a Dictionary in an Array of the model, reached through the rows, keeps the type it had.
+	Dictionary items = Dictionary(GameFixture::row(rows, "items")["value"]);
+	Array item_rows = g.props(items["objectId"]).result["result"];
+	Dictionary first = Dictionary(Dictionary(item_rows[0])["value"]);
+	CHECK(g.edit(first["objectId"], "price", 99.0).is_empty());
+	CHECK(double(Dictionary(Array(g.model->get("items"))[0])["price"]) == 99.0);
+	CHECK(Dictionary(Array(g.model->get("items"))[0])["price"].get_type() == Variant::INT);
+	CHECK(g.edit(first["objectId"], "extra", "new").is_empty()); // a key that is not there is added
+	CHECK(String(Dictionary(Array(g.model->get("items"))[0])["extra"]) == "new");
+	CHECK(g.edit(items["objectId"], "0", "replaced").is_empty());
+	CHECK(String(Array(g.model->get("items"))[0]) == "replaced");
+	CHECK(g.edit(items["objectId"], "7", "x").contains("not an index"));
+	// A Vector2 inside a Dictionary is written back to the Dictionary.
+	Dictionary with_vector;
+	with_vector["at"] = Vector2(1, 1);
+	Array list_of_one;
+	list_of_one.push_back(with_vector);
+	g.model->set("items", list_of_one);
+	Dictionary again = g.eval("model", false, "again").result["result"];
+	Array again_rows = g.props(again["objectId"], own).result["result"];
+	Dictionary again_items = Dictionary(GameFixture::row(again_rows, "items")["value"]);
+	Array entry_rows = g.props(again_items["objectId"]).result["result"];
+	Dictionary entry = Dictionary(Dictionary(entry_rows[0])["value"]);
+	Array parts = g.props(entry["objectId"]).result["result"];
+	Dictionary at = Dictionary(GameFixture::row(parts, "at")["value"]);
+	CHECK(g.edit(at["objectId"], "y", 8.0).is_empty());
+	CHECK(Vector2(Dictionary(Array(g.model->get("items"))[0])["at"]) == Vector2(1, 8));
+	// Only that one function is understood; anything else is JavaScript, and there is none.
+	Dictionary other;
+	other["objectId"] = id;
+	other["functionDeclaration"] = "function() { return this.gold; }";
+	CdpResponse o = g.f.call("Runtime.callFunctionOn", other);
+	CHECK(o.result.has("exceptionDetails"));
+	CHECK(String(Dictionary(o.result["result"])["description"]).contains("JavaScript"));
+	// An id the client does not hold, and the UI screen.
+	CHECK(g.edit("obj:99999", "gold", 1.0).contains("not held"));
+	g.f.page.runs_expressions = false;
+	CHECK(g.edit(id, "gold", 1.0).contains("no expressions"));
+}
+
+TEST_CASE("[HtmlUI][DevTools][Console] completion after a dot lists the methods too, and an opened object does not") {
+	GameFixture g;
+	Dictionary hero = g.eval("model", true, "completion").result["result"];
+	REQUIRE(hero.has("objectId"));
+	// What the frontend sends to complete: ownProperties false and nonIndexedPropertiesOnly.
+	Dictionary complete;
+	complete["ownProperties"] = false;
+	complete["accessorPropertiesOnly"] = false;
+	complete["nonIndexedPropertiesOnly"] = true;
+	complete["generatePreview"] = false;
+	Array rows = g.props(hero["objectId"], complete).result["result"];
+	CHECK(GameFixture::row(rows, "gold").has("value")); // a variable
+	CHECK(String(Dictionary(GameFixture::row(rows, "add_gold")["value"])["type"]) == "function"); // the script's method
+	CHECK(GameFixture::row(rows, "get_class").has("value")); // the engine's, which are on every object
+	CHECK_FALSE(GameFixture::row(rows, "_init").has("value")); // not the private ones
+	// Opening the object is the other call: no engine methods there.
+	Dictionary own;
+	own["ownProperties"] = true;
+	CHECK_FALSE(GameFixture::row(Array(g.props(hero["objectId"], own).result["result"]), "get_class").has("value"));
+	CHECK_FALSE(GameFixture::row(Array(g.props(hero["objectId"]).result["result"]), "get_class").has("value"));
+	// A page element, a Vector2, an Array, a Dictionary and the global object.
+	Dictionary view = g.eval("view", true, "completion").result["result"];
+	CHECK(GameFixture::row(Array(g.props(view["objectId"], complete).result["result"]), "get_element_by_id").has("value"));
+	Dictionary vec = g.eval("model.position", true, "completion").result["result"];
+	CHECK(GameFixture::row(Array(g.props(vec["objectId"], complete).result["result"]), "normalized").has("value"));
+	CHECK(GameFixture::row(Array(g.props(vec["objectId"], complete).result["result"]), "x").has("value"));
+	Dictionary list = g.eval("model.items", true, "completion").result["result"];
+	CHECK(GameFixture::row(Array(g.props(list["objectId"], complete).result["result"]), "append").has("value"));
+	Dictionary global = g.eval("globalThis", true, "completion").result["result"];
+	Array global_rows = g.props(global["objectId"], complete).result["result"];
+	CHECK(GameFixture::row(global_rows, "model").has("value"));
+	CHECK(GameFixture::row(global_rows, "print").has("value")); // the engine's own functions
+	CHECK(GameFixture::row(global_rows, "str").has("value"));
+	// Completion is a preview: it evaluated the text without side effects.
+	CHECK(g.thrown("model.add_gold(5)", true).begins_with("EvalError"));
+}
+
+TEST_CASE("[HtmlUI][DevTools][Console] a script error of an input is its answer and not a message of the game") {
+	cdp_output_install();
+	CdpOutputLog *log = cdp_output_game_log();
+	REQUIRE(log != nullptr);
+	{
+		GameFixture g;
+		const uint64_t start = log->get_next_serial();
+		CHECK(g.thrown("model.gold = 5\nmodel.no_such_method()").begins_with("Error"));
+		CHECK(log->get_next_serial() == start); // it is the answer, so it is not in the output as well
+		// What the input printed is the game's output as always, and a push_error() of it is not a script error of the run.
+		g.value("print('from the console')");
+		CHECK(log->get_next_serial() > start);
+	}
+	cdp_output_uninstall();
+}
+
+TEST_CASE("[HtmlUI][DevTools][Console] an input that awaits a signal answers when it arrives, or gives up") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_model_script();
+	Ref<RefCounted> model;
+	model.instantiate();
+	model->set_script(script);
+	TestHtmlUICdpDomains::StubPage page;
+	page.runs_expressions = true;
+	page.view = memnew(HtmlView);
+	page.view->set_size(Size2(100, 100));
+	page.view->load_html_string("<body></body>", "res://x.html");
+	page.view->set_model(model);
+	Wire wire;
+	CdpServer server;
+	server.start_remote(&page, "target", &Wire::out, &wire);
+	server.open_remote_session(7);
+	const auto answer_of = [&](int p_id) {
+		for (const Dictionary &m : wire.messages) {
+			if (m.has("id") && int(m["id"]) == p_id) {
+				return m;
+			}
+		}
+		return Dictionary();
+	};
+	server.receive_remote(7, "{\"id\":11,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"var got = await model.finished\\ngot * 2\"}}");
+	CHECK(answer_of(11).is_empty()); // nothing yet: the input waits, and the client may send others
+	server.receive_remote(7, "{\"id\":12,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"model.gold\"}}");
+	CHECK(double(Dictionary(Dictionary(answer_of(12)["result"])["result"])["value"]) == 120.0);
+	model->call("finish", 21);
+	REQUIRE_FALSE(answer_of(11).is_empty());
+	CHECK(double(Dictionary(Dictionary(answer_of(11)["result"])["result"])["value"]) == 42.0);
+	// And another that nobody answers: it gives up when its time is up, once a frame.
+	server.for_each_session([](CdpSession *p_session) { p_session->get_console_state().eval.await_seconds = 0; });
+	server.receive_remote(7, "{\"id\":13,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"await model.finished\"}}");
+	CHECK(answer_of(13).is_empty());
+	server.for_each_session([](CdpSession *p_session) { cdp_evaluate_tick(*p_session); });
+	REQUIRE_FALSE(answer_of(13).is_empty());
+	CHECK(String(Dictionary(Dictionary(answer_of(13)["result"])["result"])["description"]).contains("gave up"));
+	// The signal arriving afterwards finds nobody waiting, and does not crash.
+	model->call("finish", 1);
+	server.close_remote_session(7);
+	memdelete(page.view);
 }
 
 } // namespace TestHtmlUIDevtoolsConsole

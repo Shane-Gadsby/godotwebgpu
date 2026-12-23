@@ -165,6 +165,7 @@ bool CdpSession::handle_message(const String &p_text) {
 		return ++bad_messages < 10;
 	}
 	reply["id"] = id;
+	current_id = id;
 	const Variant *method_value = message.getptr("method");
 	if (!method_value || method_value->get_type() != Variant::STRING) {
 		error["code"] = CDP_ERROR_INVALID_REQUEST;
@@ -214,6 +215,9 @@ bool CdpSession::handle_message(const String &p_text) {
 	}
 	CdpResponse response;
 	handler->value(*this, params, response);
+	if (response.deferred && !response.is_error()) {
+		return true; // The command sends its answer itself, later.
+	}
 	if (response.is_error()) {
 		error["code"] = response.error_code;
 		error["message"] = response.error_message;
@@ -223,6 +227,20 @@ bool CdpSession::handle_message(const String &p_text) {
 	}
 	_send(reply);
 	return true;
+}
+
+void CdpSession::send_response(int64_t p_id, const CdpResponse &p_response) {
+	Dictionary reply;
+	reply["id"] = p_id;
+	if (p_response.is_error()) {
+		Dictionary error;
+		error["code"] = p_response.error_code;
+		error["message"] = p_response.error_message;
+		reply["error"] = error;
+	} else {
+		reply["result"] = p_response.result;
+	}
+	_send(reply);
 }
 
 } // namespace HtmlUI
