@@ -32,6 +32,8 @@
 
 #include "style_patch.h"
 
+#include "core/templates/hash_map.h"
+
 // Where the Styles panes read and write the files they patch, with the editor around them: a file that is open in the script editor
 // with changes not yet saved is patched as its buffer says (the buffer is updated, the file is left alone), any other file is written
 // at once and the editor is told, so nothing the user typed is lost and nothing stale is shown.
@@ -56,4 +58,7 @@ public:
 	// Saves the text. With an unsaved buffer the buffer takes the text instead and r_buffer_only says so. False with r_error when the
 	// file cannot be written.
 	static bool write_text(const String &p_path, const String &p_text, bool &r_buffer_only, String &r_error);
+
+	// For the tests, which have no script editor: files listed here count as open in it with unsaved changes, their text the buffer's.
+	static HashMap<String, String> &test_unsaved_buffers();
 };

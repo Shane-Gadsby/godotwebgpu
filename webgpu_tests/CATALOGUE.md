@@ -65,6 +65,11 @@ webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
 # source and a style sheet, the layout with the Styles pane open; SHOTS=/VIDEO= for looks):
 tests/html_ui_live_preview/run.sh
 
+# The UI main screen loses no work (undo with typing in the Source view, a write while another program changed the file, Save
+# writing typing at once, the clash dialog), real undo history and Save, windowed under Xvfb (SHOTS=<folder> screenshots; EDITOR_BIN
+# must be a build with task 618):
+tests/html_ui_data_loss/run.sh
+
 # More of the UI main screen in a windowed editor under Xvfb, each on a scratch copy (OUT=<folder> screenshots, VIDEO=<file> a clip):
 # go to declaration, find usages and rename by keys and clicks; the status bar's problem counts and list; the Styles and
 # Computed panes; the visual page designer by real mouse drags (group resize, arrow keys, Alt-copy); inspector rows linked to
