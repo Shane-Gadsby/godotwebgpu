@@ -958,6 +958,12 @@ class Builder {
 	// is more than painting: slots, pictures, text effects). A plain box whose rectangle is outside the visible part is not painted.
 	bool cull_on = false;
 	bool cull_cache_was_valid = false;
+	// The typewriter, text effects, find and a touch selection (task 622). fx_sig holds a signature of what this build shows in each text box:
+	// the next build paints again the boxes whose signature is not the same, and nothing else for these. fx_nonplain are the text boxes a text
+	// effect moves the glyphs of: culling does not trust their rectangles.
+	HashMap<BoxId, uint64_t> fx_sig;
+	HashSet<BoxId> fx_nonplain;
+	uint64_t fx_plain_hash = 0;
 	LocalVector<Rect2> own_cull_extent; // used when the context has no cache
 	LocalVector<uint8_t> own_cull_plain;
 	LocalVector<Rect2> &cull_extent;
@@ -995,7 +1001,10 @@ class Builder {
 		return check_culled(p_id);
 	}
 
-	bool cull_own_plain(const Box &p_box) const {
+	bool cull_own_plain(BoxId p_id, const Box &p_box) const {
+		if (!fx_nonplain.is_empty() && fx_nonplain.has(p_id)) {
+			return false; // a text effect moves its glyphs, by as much as the effect says
+		}
 		const ComputedStyle *st = p_box.style;
 		if (p_box.position_hidden || p_box.top_layer || p_box.type == BOX_REPLACED || p_box.type == BOX_LINE_BREAK || !p_box.block_fragments.is_empty()) {
 			return false;
@@ -1040,7 +1049,7 @@ class Builder {
 			ctx.cull_cache->valid = false;
 			ctx.cull_cache->reused = false;
 		}
-		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find || ctx.selection) {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom) {
 			return;
 		}
 		// A page that is no more than the margin taller or wider than the window and has nothing in it that scrolls has no box far from the
@@ -1084,7 +1093,7 @@ class Builder {
 				}
 				continue;
 			}
-			bool plain = (f.id == 0 || skip_children) ? false : cull_own_plain(b);
+			bool plain = (f.id == 0 || skip_children) ? false : cull_own_plain(f.id, b);
 			Rect2 ext = b.border_rect;
 			bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
 			auto merge = [&](const Rect2 &p_r) {
@@ -2678,15 +2687,18 @@ class Builder {
 
 	// A block container that holds nothing but text a plain fill draws: every child a text run of a visible, opaque colour, no
 	// text-shadow, decoration, emphasis, stroke, ellipsis, clamped line, first-line style or per-glyph effect (what the shifted copies of
-	// the text would have to repeat), no overflow clip, and no find or selection highlight on the page (task 560).
+	// the text would have to repeat), no overflow clip, and no find or selection highlight or text effect in it (task 560).
 	bool plain_text_content(BoxId p_id, const Box &p_box, const ComputedStyle &p_style) {
-		if (ctx.text_fx || ctx.find || ctx.selection || clips(p_id) || p_style.is_multicol() || p_box.first_child == INVALID_BOX) {
+		if (clips(p_id) || p_style.is_multicol() || p_box.first_child == INVALID_BOX) {
 			return false;
 		}
 		bool any = false;
 		for (BoxId c = p_box.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
 			const Box &cb = box(c);
 			const ComputedStyle *cs = cb.style;
+			if ((ctx.text_fx && ctx.text_fx->boxes.has(c)) || (ctx.find && ctx.find->boxes.has(c)) || (ctx.selection && ctx.selection->boxes.has(c))) {
+				return false; // (only the text a highlight or an effect is in, not every text on the page)
+			}
 			if (cb.type != BOX_TEXT || !cs || cb.marker_shape != 0 || cb.pseudo != PSEUDO_ELEMENT_NONE) {
 				return false;
 			}
@@ -6054,7 +6066,7 @@ class Builder {
 	}
 
 	bool cull_should_run() const {
-		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find || ctx.selection) {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom) {
 			return false;
 		}
 		const float view_w = tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x;
@@ -6069,7 +6081,7 @@ class Builder {
 	bool update_cull_box(BoxId p_id) {
 		const Box &b = box(p_id);
 		const bool skip_children = b.contents_skipped || (b.style && b.style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN);
-		bool plain = (p_id == 0 || skip_children) ? false : cull_own_plain(b);
+		bool plain = (p_id == 0 || skip_children) ? false : cull_own_plain(p_id, b);
 		Rect2 ext = b.border_rect;
 		bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
 		auto merge = [&](const Rect2 &p_r) {
@@ -6587,6 +6599,106 @@ class Builder {
 		return true;
 	}
 
+	static uint64_t color_sig(const Color &p_c) {
+		return (uint64_t)p_c.to_rgba32();
+	}
+
+	void note_fx_sig(BoxId p_box, uint64_t p_value) {
+		HashMap<BoxId, uint64_t>::Iterator it = fx_sig.find(p_box);
+		if (it) {
+			it->value = sig_mix(it->value, p_value);
+		} else {
+			fx_sig.insert(p_box, sig_mix(0x51C0DEULL, p_value));
+		}
+	}
+
+	// A signature of what each text box shows of the typewriter, the text effects, find and the touch selection: everything the painting of
+	// the box reads from them, and nothing that moves without changing what is drawn (the time of an effect that has settled, a typewriter
+	// that has finished).
+	void compute_fx_state() {
+		fx_sig.clear();
+		fx_nonplain.clear();
+		fx_plain_hash = 0;
+		static uint64_t script_nonce = 0;
+		if (ctx.text_fx) {
+			const TextFxFrame &frame = *ctx.text_fx;
+			LocalVector<uint64_t> root_sig;
+			LocalVector<uint8_t> root_moves;
+			root_sig.resize(frame.roots.size());
+			root_moves.resize(frame.roots.size());
+			for (int i = 0; i < frame.roots.size(); i++) {
+				const TextFxRoot &r = frame.roots[i];
+				uint64_t h = sig_mix(0x7F0ULL, (uint64_t)r.typewriter);
+				h = sig_mix(h, (uint64_t)r.revealed);
+				h = sig_mix(h, (uint64_t)r.char_count);
+				h = sig_mix(h, (uint64_t)r.word_count);
+				for (const Vector2i &run : r.runs) {
+					h = sig_mix(h, (uint64_t)(uint32_t)run.x | ((uint64_t)(uint32_t)run.y << 32));
+				}
+				root_moves[i] = 0;
+				if (r.program.is_valid()) {
+					root_moves[i] = 1;
+					h = sig_mix(h, (uint64_t)r.program->source.hash());
+					if (r.program->has_script) {
+						h = sig_mix(h, ++script_nonce); // a script effect may read anything: it is run again whenever the list is built
+					} else if (r.program->uses_elapsed) {
+						h = sig_mix(h, r.settled ? 1ULL : (2ULL + (sig_float(r.elapsed) << 2)));
+					}
+				}
+				root_sig[i] = h;
+			}
+			for (const KeyValue<BoxId, TextFxBox> &kv : frame.boxes) {
+				uint64_t h = sig_mix(0x7B0ULL, (uint64_t)frame.reduced_motion);
+				bool moves = false;
+				for (const TextFxBoxLink &link : kv.value.links) {
+					if (link.root < 0 || (uint32_t)link.root >= root_sig.size()) {
+						continue;
+					}
+					h = sig_mix(h, root_sig[link.root]);
+					h = sig_mix(h, (uint64_t)(uint32_t)link.base_char | ((uint64_t)(uint32_t)link.base_word << 32));
+					moves = moves || root_moves[link.root];
+				}
+				note_fx_sig(kv.key, h);
+				if (moves) {
+					fx_nonplain.insert(kv.key);
+					fx_plain_hash += sig_mix(0xC011ULL, (uint64_t)kv.key);
+				}
+			}
+		}
+		// Highlights: where they are, and the colours the page gives them (what the painting of the box reads besides).
+		auto note_ranges = [&](const FindHighlights &p_hl, bool p_find) {
+			for (const KeyValue<BoxId, Vector<FindRange>> &kv : p_hl.boxes) {
+				uint64_t h = p_find ? 0xF1D0ULL : 0x5E1EULL;
+				const NodeId element = (dom && kv.key < tree.boxes.size() && box(kv.key).node != INVALID_NODE && dom->is_alive(box(kv.key).node)) ? dom->get(box(kv.key).node).parent : INVALID_NODE;
+				for (const FindRange &fr : kv.value) {
+					h = sig_mix(h, (uint64_t)(uint32_t)fr.start | ((uint64_t)(uint32_t)fr.end << 32));
+					h = sig_mix(h, (uint64_t)fr.current);
+					if (p_find) {
+						h = sig_mix(h, color_sig(find_match_background(ctx.styles, element, fr.current)));
+						Color match_color;
+						if (dom && element != INVALID_NODE && find_match_color(*dom, ctx.styles, element, fr.current, match_color)) {
+							h = sig_mix(h, color_sig(match_color) | (1ULL << 40));
+						}
+					} else if (ctx.styles && dom && element != INVALID_NODE) {
+						const ComputedStyle *sel = ctx.styles->get_pseudo(element, PSEUDO_ELEMENT_SELECTION);
+						h = sig_mix(h, sel ? color_sig(sel->background_color) : 0ULL);
+					}
+				}
+				note_fx_sig(kv.key, h);
+			}
+		};
+		if (ctx.find) {
+			note_ranges(*ctx.find, true);
+		}
+		if (ctx.selection) {
+			note_ranges(*ctx.selection, false);
+		}
+		if (ctx.cull_cache && ctx.cull_cache->fx_hash != fx_plain_hash) {
+			ctx.cull_cache->fx_hash = fx_plain_hash;
+			cull_cache_was_valid = false; // which boxes are plain changed: the answer kept is not the one to take
+		}
+	}
+
 	bool try_incremental_build() {
 		if (!out.chunks_valid || out.chunks.is_empty() || !out.chunks[0]) {
 			return false;
@@ -6597,7 +6709,7 @@ class Builder {
 		if (tree.damage.full || pc->epoch != cache_epoch) {
 			return false;
 		}
-		if (ctx.find || ctx.selection || ctx.text_fx || (ctx.font_size_animating && !ctx.font_size_animating->is_empty())) {
+		if (ctx.font_size_animating && !ctx.font_size_animating->is_empty()) {
 			return false;
 		}
 		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer()) {
@@ -6608,11 +6720,6 @@ class Builder {
 		}
 		const bool want_cull = cull_should_run();
 		if (want_cull != out.prev_cull_on) {
-			return false;
-		}
-		const bool cur_has_blend = ctx.styles && ctx.styles->may_have_blend;
-		const bool has_non_scroll_changes = !tree.damage.is_empty() || !dom->get_dirty_nodes().is_empty() || ctx.focus_key != pc->prev_focus_key;
-		if ((out.prev_had_blend || cur_has_blend) && has_non_scroll_changes) {
 			return false;
 		}
 
@@ -6838,6 +6945,53 @@ class Builder {
 				}
 			}
 		}
+
+		// 4b. Text boxes whose typewriter, text effects, find or selection changed since the last build (task 622): painted again, alone.
+		pc->fx_boxes_changed = 0;
+		if (!fx_sig.is_empty() || !pc->prev_fx_sig.is_empty()) {
+			for (const KeyValue<BoxId, uint64_t> &kv : fx_sig) {
+				HashMap<BoxId, uint64_t>::ConstIterator it = pc->prev_fx_sig.find(kv.key);
+				if (!it || it->value != kv.value) {
+					mark_paint_box(kv.key);
+					pc->fx_boxes_changed++;
+				}
+			}
+			for (const KeyValue<BoxId, uint64_t> &kv : pc->prev_fx_sig) {
+				if (!fx_sig.has(kv.key)) {
+					mark_paint_box(kv.key);
+					pc->fx_boxes_changed++;
+				}
+			}
+		}
+
+		// 4c. A blend isolates the stacking contexts above it: the boxes whose isolation changed are painted again (task 622). What is
+		// isolated is worked out from the boxes' styles, after what marked boxes above has reset what is known of their stacking contexts.
+		pc->isolation_changed = 0;
+		find_isolated_contexts();
+		{
+			LocalVector<BoxId> now_isolated;
+			for (uint32_t i = 0; i < isolate_needed.size(); i++) {
+				if (isolate_needed[i]) {
+					now_isolated.push_back(i);
+				}
+			}
+			uint32_t a = 0, b = 0;
+			const LocalVector<BoxId> &before = pc->prev_isolated;
+			while (a < before.size() || b < now_isolated.size()) {
+				if (b >= now_isolated.size() || (a < before.size() && before[a] < now_isolated[b])) {
+					mark_paint_box(before[a++]);
+					pc->isolation_changed++;
+				} else if (a >= before.size() || now_isolated[b] < before[a]) {
+					mark_paint_box(now_isolated[b++]);
+					pc->isolation_changed++;
+				} else {
+					a++;
+					b++;
+				}
+			}
+			pc->prev_isolated = now_isolated;
+		}
+		pc->prev_fx_sig = fx_sig;
 
 		struct MovedPatch {
 			BoxId box;
@@ -7211,6 +7365,15 @@ class Builder {
 			ctx.cull_cache->stacking_valid = true;
 		}
 		find_isolated_contexts();
+		if (pc) {
+			pc->prev_isolated.clear();
+			for (uint32_t i = 0; i < isolate_needed.size(); i++) {
+				if (isolate_needed[i]) {
+					pc->prev_isolated.push_back(i);
+				}
+			}
+			pc->prev_fx_sig = fx_sig;
+		}
 		prepare_cull();
 
 		incremental_mode = false;
@@ -7301,6 +7464,7 @@ public:
 			return;
 		}
 		root_box = tree.root();
+		compute_fx_state();
 		if (try_incremental_build()) {
 			out.build_serial++;
 			return;

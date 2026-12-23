@@ -120,6 +120,7 @@ struct CullCache {
 	bool valid = false; // extent and plain hold the last build's answer for this tree
 	bool stacking_valid = false;
 	bool reused = false; // the last build took what the cache held instead of working it out (for the tests)
+	uint64_t fx_hash = 0; // which boxes' text a text effect moves (those are not plain for culling): what the arrays above were worked out with
 	// The tree or a style changed: nothing kept is true any more. The view calls this where it changes them, so a layout whose display list
 	// was never built (an update that ran out of budget) cannot leave a stale answer for the next one.
 	void invalidate() {
@@ -179,6 +180,12 @@ struct PaintCache {
 	uint32_t chunks_kept = 0; // chunks kept without rebuilding on the last build
 	uint32_t ops_rebuilt = 0; // PaintOps emitted by rebuilt chunks on the last build
 	bool full_rebuild = true; // whether the last build took the full chunk-tree path
+	// What the last build showed of the typewriter, the text effects, find and a touch selection in each text box (a signature of it), and the
+	// boxes it isolated for a blending descendant: the next build paints again the boxes whose answer is not the same (task 622).
+	HashMap<BoxId, uint64_t> prev_fx_sig;
+	LocalVector<BoxId> prev_isolated;
+	uint32_t fx_boxes_changed = 0; // boxes of the last incremental build whose text effects, find or selection had changed
+	uint32_t isolation_changed = 0; // boxes of the last incremental build whose isolation for a blend had changed
 	bool enabled = true; // the tests turn it off to compare against a fresh build
 	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
 	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail

@@ -299,6 +299,9 @@ private:
 	void _layout_main(const Size2 &p_size);
 	bool picture_in_picture_enabled = false;
 	bool paint_forced = true;
+	// The display list is built again (it takes the changes of what the typewriter, text effects, find and a touch selection show), but the
+	// cache of the last list stays: they name what changed themselves (task 622). paint_forced is for what the cache cannot see.
+	bool paint_soft = false;
 	LocalVector<HtmlUI::BoxId> scrolled_boxes; // scroll containers whose scroll offset or scrollbar visual changed since the last build
 	void _mark_scrolled_box(HtmlUI::BoxId p_box) {
 		if (p_box != HtmlUI::INVALID_BOX && !scrolled_boxes.has(p_box)) {

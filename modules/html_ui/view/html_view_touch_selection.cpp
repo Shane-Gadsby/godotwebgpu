@@ -377,7 +377,7 @@ String TouchSelection::_text(HtmlView &p_view, const Runs &p_runs, const Pos &p_
 void TouchSelection::_changed(HtmlView &p_view) {
 	geometry_valid = false;
 	draw_dirty = true;
-	p_view.paint_forced = true;
+	p_view.paint_soft = true;
 	p_view.queue_update();
 }
 
@@ -394,7 +394,7 @@ void TouchSelection::clear(HtmlView &p_view) {
 	geometry_valid = false;
 	draw_dirty = true;
 	if (was) {
-		p_view.paint_forced = true;
+		p_view.paint_soft = true;
 		p_view.queue_update();
 	}
 	_draw(p_view);

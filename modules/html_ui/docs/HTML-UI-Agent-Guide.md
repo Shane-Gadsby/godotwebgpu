@@ -376,6 +376,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - `text-decoration` also draws on the text of the elements inside, but not on floats, absolutely positioned boxes or inline-blocks. `text-decoration: none` on a child does not remove it.
 - Check boxes and radio buttons are drawn as Chrome draws them: the mark is a share of the box and grows with `width` and `height`, and a box that is not square gets a square of its shorter side, centred. A `<button>` whose height comes from `min-height` centres its text in it. `outline: none` and `outline: 0` draw no focus ring (an unstyled control keeps the default one).
 - Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
+  A running typewriter or text effect, a find, a touch selection and `mix-blend-mode` repaint only the boxes whose picture changed, so they cost what they cost on a small page. Text an effect moves is never culled on a long page (it can move further than the margin).
 - Big text: from `html_ui/text/msdf_min_size` (64 px) up, and for scaled text, glyphs come from MSDF atlases (`-godot-text-rendering: auto`); smaller text from hinted bitmaps. MSDF edges are only as good as the font module's field: a pixel level with the tangent of a very sharp serif tip used to read "inside" by rounding noise and drew specks around the letters (task 581, fixed in the text server; a Label with an MSDF font had them too), and past such a tip the extension of its edge drew a faint hairline across empty ground (through the bowl of an 'a', grey dots by its foot; task 589, fixed there too: a pixel whose true distance puts it well outside gets that distance). If a font still shows stray marks at big sizes, `-godot-text-rendering: bitmap` on that text is the fallback; there is no automatic one.
 - Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
 - Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
@@ -549,14 +550,9 @@ delete the line when that task lands.
   2 levels 17, 6 levels 317, 10 levels 5,117, 12 levels 20,477, and past that the update budget freezes the view. Flex directly in flex: 13 to
   183. Write instead: `align-items: flex-start` or a definite `height` on each row (10 levels: 32), or make the card itself the flex
   container. Task 621.
-- **`-godot-typewriter`, `-godot-text-effect` and `mix-blend-mode`.** While any element has a typewriter (also after it has finished) or a text
-  effect, or text is selected or found, incremental paint and culling are off for the whole view. Any `mix-blend-mode` on the page does the same
-  for every change. At 2,000 cells the painter reconciled twice the items of a plain page (500 against 250) and the display list stage grew
-  with the page instead of staying flat. A dialogue box on a HUD is the usual victim. Write instead: put the dialogue or the glow sprite in a
-  small `HtmlView` of its own, so only that view repaints whole, and keep blend modes off pages that change every frame (pre-blended art does not have the cliff). Task 622.
 - **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
   made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
-  `bind:for` with `item, i in list`) on any page that changes while it is shown. Tasks 622 and 630.
+  `bind:for` with `item, i in list`) on any page that changes while it is shown. Task 630.
 - **`:has()`** is quadratic in the number of siblings, and its budget of 50,000 selector steps runs out without a warning: the match then
   fails, so `:not(:has(.x))` turns true. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 624.
 - **`:nth-of-type`, `:nth-child` and the other position selectors** walk the siblings of every element they test. Fine on a menu, slow

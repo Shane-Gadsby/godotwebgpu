@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/input/input_event.h"
 #include "core/math/random_pcg.h"
 #include "tests/test_macros.h"
 
@@ -1831,6 +1832,266 @@ TEST_CASE("[HtmlUI][Paint][Chunks] an img with drop-shadows is patched in place 
 	CHECK(pc.chunks_patched == 0);
 	memdelete(inc);
 	memdelete(fresh);
+}
+
+// ---- Task 622: a typewriter, a text effect, find, a selection and a blend repaint what changed, not the page ----
+
+// A view with a manual clock, so that two of them see the same time; the cache of the last list is on or off.
+static HtmlView *make_fx_view(const String &p_html, bool p_enable_cache, Size2 p_size = Size2(700, 600), bool p_touch_selection = false) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_touch_text_selection(p_touch_selection);
+	view->set_content_minimum_size(false);
+	view->set_size(p_size);
+	view->set_manual_clock(true);
+	view->get_paint_cache_mut().enabled = p_enable_cache;
+	view->set_update_budget_ms(0); // a sanitizer build takes long over these boxes, which is what the budget is for
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+static String fx_page(const String &p_extra) {
+	return inventory_html(500) + p_extra;
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a typewriter beside a page records its own chunk each frame, and nothing once it has finished") {
+	const String html = fx_page("<p id='tw' style='-godot-typewriter: 40ms; font-size:16px; margin:4px'>Hello there, this is a line of dialogue that types itself.</p>");
+	HtmlView *inc = make_fx_view(html, true);
+	HtmlView *fresh = make_fx_view(html, false);
+	const PaintCache &pc = inc->get_paint_cache();
+	REQUIRE(pc.chunks_total >= 500);
+	int frames = 0;
+	int most_rebuilt = 0;
+	int most_ops = 0;
+	int full = 0;
+	for (int i = 0; i < 40; i++) {
+		inc->process_frame_for_test(0.05);
+		fresh->process_frame_for_test(0.05);
+		frames++;
+		full += pc.full_rebuild ? 1 : 0;
+		most_rebuilt = MAX(most_rebuilt, (int)pc.chunks_rebuilt);
+		most_ops = MAX(most_ops, (int)pc.ops_rebuilt);
+		if (i % 8 == 0) {
+			check_equiv(inc, fresh, vformat("typewriter frame %d", i));
+		}
+	}
+	CHECK_MESSAGE(full == 0, "frames that recorded the whole list: ", full, " of ", frames);
+	CHECK_MESSAGE(most_rebuilt <= 4, "chunks rebuilt in a frame: ", most_rebuilt);
+	CHECK_MESSAGE(most_ops <= 40, "ops rebuilt in a frame: ", most_ops);
+	check_equiv(inc, fresh, "typewriter done");
+	// Finished: the typewriter no longer counts. An edit of a slot far from it records that slot only.
+	for (HtmlView *v : { inc, fresh }) {
+		v->get_element_by_id("c42")->set_text_content("9");
+		v->process_frame_for_test(0.016);
+	}
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "rebuilt=", pc.chunks_rebuilt);
+	CHECK_MESSAGE(pc.chunks_kept >= 495, "kept=", pc.chunks_kept);
+	check_equiv(inc, fresh, "edit after the typewriter");
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a text effect beside a page records its own chunk each frame, and a settled one nothing") {
+	const String html = fx_page("<p id='fx' style='-godot-text-effect: wave() rainbow(); font-size:16px; margin:4px'>Waving words of a title</p>"
+								"<p id='pop' style='-godot-text-effect: pop(0, 200ms, 20ms); font-size:16px; margin:4px'>Pops once</p>");
+	HtmlView *inc = make_fx_view(html, true);
+	HtmlView *fresh = make_fx_view(html, false);
+	const PaintCache &pc = inc->get_paint_cache();
+	int full = 0;
+	int most_rebuilt = 0;
+	for (int i = 0; i < 30; i++) {
+		inc->process_frame_for_test(0.033);
+		fresh->process_frame_for_test(0.033);
+		full += pc.full_rebuild ? 1 : 0;
+		most_rebuilt = MAX(most_rebuilt, (int)pc.chunks_rebuilt);
+		if (i % 7 == 0) {
+			check_equiv(inc, fresh, vformat("effect frame %d", i));
+		}
+	}
+	CHECK_MESSAGE(full == 0, "frames that recorded the whole list: ", full);
+	CHECK_MESSAGE(most_rebuilt <= 4, "chunks rebuilt in a frame: ", most_rebuilt);
+	check_equiv(inc, fresh, "effects running");
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a one-shot effect that has settled is not recorded again by the frames that follow") {
+	const String html = fx_page("<p id='pop' style='-godot-text-effect: pop(0, 200ms, 20ms); font-size:16px; margin:4px'>Pops once</p>");
+	HtmlView *inc = make_fx_view(html, true);
+	HtmlView *fresh = make_fx_view(html, false);
+	const PaintCache &pc = inc->get_paint_cache();
+	for (int i = 0; i < 40; i++) {
+		inc->process_frame_for_test(0.05); // 2 s: long past its end
+		fresh->process_frame_for_test(0.05);
+	}
+	check_equiv(inc, fresh, "settled");
+	for (HtmlView *v : { inc, fresh }) {
+		v->get_element_by_id("c7")->set_text_content("8");
+		v->process_frame_for_test(0.05);
+	}
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "rebuilt=", pc.chunks_rebuilt);
+	CHECK_MESSAGE(pc.chunks_kept >= 495, "kept=", pc.chunks_kept);
+	check_equiv(inc, fresh, "edit after the effect settled");
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+static int fx_text_ops_with(const HtmlView *p_view, const String &p_text) {
+	const DisplayList &list = p_view->get_display_list();
+	const LayoutTree &tree = p_view->get_layout_tree();
+	int n = 0;
+	for (const PaintOp &op : list.ops) {
+		if (op.type == PAINT_TEXT && op.box < tree.boxes.size() && tree.boxes[op.box].text.contains(p_text)) {
+			n++;
+		}
+	}
+	return n;
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a long page keeps culling its far rows while an effect runs, and never culls the text an effect moves") {
+	String rows = "<div id='sc' style='position:absolute;left:0;top:0;width:300px;height:200px;overflow-y:auto'>";
+	for (int i = 0; i < 1000; i++) {
+		if (i == 900) {
+			rows += "<div id='far' style='height:20px;-godot-text-effect: wave(900px, 1s)'>farwave</div>";
+		} else {
+			rows += vformat("<div style='height:20px;background:#%d%d%d'>row %d</div>", i % 10, (i / 3) % 10, (i / 7) % 10, i);
+		}
+	}
+	rows += "</div><p id='tw' style='position:absolute;left:320px;top:0;width:200px;-godot-typewriter: 40ms'>Dialogue beside the list</p>";
+	HtmlView *inc = make_fx_view(rows, true, Size2(600, 300));
+	HtmlView *fresh = make_fx_view(rows, false, Size2(600, 300));
+	REQUIRE(inc->get_layout_tree().boxes.size() >= 1500);
+	const PaintCache &pc = inc->get_paint_cache();
+	for (int i = 0; i < 6; i++) {
+		inc->process_frame_for_test(0.05);
+		fresh->process_frame_for_test(0.05);
+		CHECK_FALSE(pc.full_rebuild);
+	}
+	for (HtmlView *v : { inc, fresh }) {
+		CHECK_MESSAGE(fx_text_ops_with(v, "row 500") == 0, "a far plain row is still culled");
+		CHECK_MESSAGE(fx_text_ops_with(v, "farwave") > 0, "the far row an effect moves is painted");
+	}
+	check_equiv(inc, fresh, "culling with an effect");
+	// Scrolling to the effect's row and away again keeps both lists the same.
+	inc->get_element_by_id("sc")->scroll_to(Vector2(0, 17800));
+	fresh->get_element_by_id("sc")->scroll_to(Vector2(0, 17800));
+	inc->process_frame_for_test(0.05);
+	fresh->process_frame_for_test(0.05);
+	check_equiv(inc, fresh, "scrolled to the effect");
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] find in page records the boxes whose matches changed, not the page") {
+	const String html = fx_page("<p id='n1' style='margin:4px'>one needle here</p><p id='n2' style='margin:4px'>another needle there</p>");
+	HtmlView *inc = make_fx_view(html, true);
+	HtmlView *fresh = make_fx_view(html, false);
+	const PaintCache &pc = inc->get_paint_cache();
+	auto step = [&](const String &p_label, const std::function<void(HtmlView *)> &p_do) {
+		p_do(inc);
+		p_do(fresh);
+		inc->update_now();
+		fresh->update_now();
+		check_equiv(inc, fresh, p_label);
+	};
+	step("find", [](HtmlView *v) { v->find_text("needle", false); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 4, "find: rebuilt=", pc.chunks_rebuilt);
+	CHECK_MESSAGE(pc.chunks_kept >= 495, "find: kept=", pc.chunks_kept);
+	step("next", [](HtmlView *v) { v->find_next(); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 4, "next: rebuilt=", pc.chunks_rebuilt);
+	step("another word", [](HtmlView *v) { v->find_text("another", false); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 4, "another: rebuilt=", pc.chunks_rebuilt);
+	step("an edit while it is on", [](HtmlView *v) { v->get_element_by_id("c42")->set_text_content("9"); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 5, "edit: rebuilt=", pc.chunks_rebuilt);
+	step("clear", [](HtmlView *v) { v->clear_find(); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 4, "clear: rebuilt=", pc.chunks_rebuilt);
+	CHECK_MESSAGE(pc.chunks_kept >= 495, "clear: kept=", pc.chunks_kept);
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a mix-blend-mode on the page does not make every change record the page") {
+	const String html = fx_page("<div id='panel' style='position:relative;z-index:1;width:120px;height:60px;background:#468;margin:4px'>"
+								"<div id='bl' style='width:60px;height:30px;background:#e80;mix-blend-mode:multiply'></div></div>");
+	HtmlView *inc = make_fx_view(html, true);
+	HtmlView *fresh = make_fx_view(html, false);
+	const PaintCache &pc = inc->get_paint_cache();
+	auto step = [&](const String &p_label, const std::function<void(HtmlView *)> &p_do) {
+		p_do(inc);
+		p_do(fresh);
+		inc->update_now();
+		fresh->update_now();
+		check_equiv(inc, fresh, p_label);
+	};
+	step("edit a slot", [](HtmlView *v) { v->get_element_by_id("c42")->set_text_content("9"); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "edit: rebuilt=", pc.chunks_rebuilt);
+	CHECK_MESSAGE(pc.chunks_kept >= 495, "edit: kept=", pc.chunks_kept);
+	step("another blend mode", [](HtmlView *v) { v->get_element_by_id("bl")->set_style("mix-blend-mode", "screen"); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 4, "mode: rebuilt=", pc.chunks_rebuilt);
+	step("the panel stops being a stacking context", [](HtmlView *v) { v->get_element_by_id("panel")->set_style("z-index", "auto"); });
+	step("the panel is one again", [](HtmlView *v) { v->get_element_by_id("panel")->set_style("z-index", "2"); });
+	step("a blend in the grid", [](HtmlView *v) { v->get_element_by_id("s10")->set_style("mix-blend-mode", "difference"); });
+	step("fades the panel", [](HtmlView *v) { v->get_element_by_id("panel")->set_style("opacity", "0.5"); });
+	step("moves the blend", [](HtmlView *v) { v->get_element_by_id("bl")->set_style("transform", "translate(10px, 5px)"); });
+	step("edit a slot again", [](HtmlView *v) { v->get_element_by_id("c99")->set_text_content("3"); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 4, "edit again: rebuilt=", pc.chunks_rebuilt);
+	step("the blend goes", [](HtmlView *v) { v->get_element_by_id("bl")->set_style("mix-blend-mode", "normal"); v->get_element_by_id("s10")->set_style("mix-blend-mode", "normal"); });
+	step("edit a slot, no blend left", [](HtmlView *v) { v->get_element_by_id("c5")->set_text_content("2"); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "no blend: rebuilt=", pc.chunks_rebuilt);
+	step("a blend again", [](HtmlView *v) { v->get_element_by_id("bl")->set_style("mix-blend-mode", "overlay"); });
+	step("edit with a blend again", [](HtmlView *v) { v->get_element_by_id("c6")->set_text_content("7"); });
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "blend again: rebuilt=", pc.chunks_rebuilt);
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a text selected by touch records the boxes it covers, not the page") {
+	const String html = fx_page("<p id='sel' style='margin:4px;font-size:20px;display:inline-block'>Hello brave world</p>");
+	HtmlView *inc = make_fx_view(html, true, Size2(700, 600), true);
+	HtmlView *fresh = make_fx_view(html, false, Size2(700, 600), true);
+	inc->process_frame_for_test(0.0);
+	fresh->process_frame_for_test(0.0);
+	const PaintCache &pc = inc->get_paint_cache();
+	for (HtmlView *v : { inc, fresh }) {
+		const Rect2 r = v->get_element_by_id("sel")->get_bounding_rect();
+		Ref<InputEventScreenTouch> t;
+		t.instantiate();
+		t->set_index(0);
+		t->set_position(Vector2(r.position.x + r.size.x * 0.5f, r.position.y + r.size.y * 0.5f));
+		t->set_pressed(true);
+		v->gui_input(t);
+		v->process_frame_for_test(0.6);
+		Ref<InputEventScreenTouch> up;
+		up.instantiate();
+		up->set_index(0);
+		up->set_position(t->get_position());
+		up->set_pressed(false);
+		v->gui_input(up);
+		v->process_frame_for_test(0.05);
+	}
+	int highlights = 0;
+	for (const PaintOp &op : inc->get_display_list().ops) {
+		highlights += (op.type == PAINT_BOX && op.color == SELECTION_COLOR) ? 1 : 0;
+	}
+	CHECK_MESSAGE(highlights > 0, "the selected word is drawn with its highlight");
+	check_equiv(inc, fresh, "selected");
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 4, "selected: rebuilt=", pc.chunks_rebuilt);
+	CHECK_MESSAGE(pc.chunks_kept >= 495, "selected: kept=", pc.chunks_kept);
+	memdelete(fresh);
+	memdelete(inc);
 }
 
 } // namespace TestHtmlUIPaintChunks
