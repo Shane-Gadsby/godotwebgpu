@@ -1544,6 +1544,21 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 			continue;
 		}
 		const NodeId sizer = _find_part(dom, select, HTML_FORM_PART("select-sizer"));
+		if (sizer != INVALID_NODE) {
+			// field-sizing: content: the select is as wide as the option it shows, so its sizer (the widest option) takes no room.
+			const ComputedStyle *select_style = p_view.style_result.get(dom, select);
+			const bool content = select_style && select_style->field_sizing_content;
+			const String *sizer_style = dom.get_attribute(sizer, attr_style());
+			const bool hidden = sizer_style && *sizer_style == "display:none";
+			if (content != hidden) {
+				_set_part_style(p_view, sizer, content ? String("display:none") : String());
+				changed = true;
+				continue;
+			}
+			if (content) {
+				continue;
+			}
+		}
 		NodeBoxMap::ConstIterator it = sizer != INVALID_NODE ? p_view.layout_tree.node_to_box.find(sizer) : NodeBoxMap::ConstIterator();
 		if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 			continue;

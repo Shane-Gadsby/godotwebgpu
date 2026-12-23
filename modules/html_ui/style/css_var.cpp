@@ -34,14 +34,72 @@
 
 namespace HtmlUI {
 
-// env() is substituted by the same pass as var(): a value with either is resolved when the computed value is made.
+// 0 for any other function, else CSS_TREE_INDEX or CSS_TREE_COUNT.
+static uint8_t _tree_function_of(const CssToken &p_token) {
+	if (p_token.type != CSS_TOKEN_FUNCTION) {
+		return 0;
+	}
+	if (css_ascii_eq(p_token.value, "sibling-index")) {
+		return CSS_TREE_INDEX;
+	}
+	return css_ascii_eq(p_token.value, "sibling-count") ? CSS_TREE_COUNT : 0;
+}
+
+uint8_t css_tree_functions(const CssToken *p_tokens, int p_count) {
+	uint8_t found = 0;
+	for (int i = 0; i < p_count; i++) {
+		found |= _tree_function_of(p_tokens[i]);
+	}
+	return found;
+}
+
+// env(), sibling-index() and sibling-count() are substituted by the same pass as var(): a value with any is resolved when the computed value is made.
 bool css_has_var(const CssToken *p_tokens, int p_count) {
+	for (int i = 0; i < p_count; i++) {
+		if (p_tokens[i].type == CSS_TOKEN_FUNCTION && (css_ascii_eq(p_tokens[i].value, "var") || css_ascii_eq(p_tokens[i].value, "env") || _tree_function_of(p_tokens[i]) != 0)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool css_has_var_function(const CssToken *p_tokens, int p_count) {
 	for (int i = 0; i < p_count; i++) {
 		if (p_tokens[i].type == CSS_TOKEN_FUNCTION && (css_ascii_eq(p_tokens[i].value, "var") || css_ascii_eq(p_tokens[i].value, "env"))) {
 			return true;
 		}
 	}
 	return false;
+}
+
+bool css_replace_tree_functions(const CssToken *p_tokens, int p_count, int p_index, int p_count_value, CssTokenList &r_out) {
+	r_out.clear();
+	int i = 0;
+	while (i < p_count) {
+		const uint8_t which = _tree_function_of(p_tokens[i]);
+		if (which == 0) {
+			r_out.push_back(p_tokens[i]);
+			i++;
+			continue;
+		}
+		int j = i + 1;
+		while (j < p_count && p_tokens[j].type == CSS_TOKEN_WHITESPACE) {
+			j++;
+		}
+		if (j >= p_count || p_tokens[j].type != CSS_TOKEN_CLOSE_PAREN) {
+			return false; // sibling-index() takes no argument
+		}
+		const int n = which == CSS_TREE_INDEX ? p_index : p_count_value;
+		CssToken number;
+		number.type = CSS_TOKEN_NUMBER;
+		number.number_is_integer = true;
+		number.number = n;
+		number.value = String::num_int64(n);
+		number.span = p_tokens[i].span;
+		r_out.push_back(number);
+		i = j + 1;
+	}
+	return true;
 }
 
 bool css_has_var(const CssTokenList &p_tokens) {
@@ -141,6 +199,18 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 			}
 		} else {
 			return false;
+		}
+	}
+	if (p_depth == 0 && p_lookup.tree) {
+		// sibling-index() and sibling-count() are worked out after the var()s, as Blink does: a custom property keeps the function as
+		// written, and the element that reads it through var() is the one it counts for.
+		const uint8_t used = css_tree_functions(r_out.ptr(), r_out.size());
+		if (used != 0) {
+			CssTokenList counted;
+			if (!css_replace_tree_functions(r_out.ptr(), r_out.size(), (used & CSS_TREE_INDEX) ? p_lookup.tree->sibling_index() : 1, (used & CSS_TREE_COUNT) ? p_lookup.tree->sibling_count() : 1, counted)) {
+				return false;
+			}
+			r_out = counted;
 		}
 	}
 	return true;

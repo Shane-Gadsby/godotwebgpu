@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_field_sizing</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.fc{field-sizing:content}
+div{margin-bottom:6px}
+</style>
+</head>
+<body>
+<div><input id="i0" value="hello world"></div>
+<div><input id="i1" class="fc" value="hello world"></div>
+<div><input id="i2" class="fc" value="hi"></div>
+<div><input id="i3" class="fc" value=""></div>
+<div><input id="i4" class="fc" value="" placeholder="Type your name here"></div>
+<div><input id="i5" class="fc" value="a value that is much longer than the rest" style="max-width:150px"></div>
+<div><input id="i6" class="fc" value="x" style="min-width:120px"></div>
+<div><input id="i7" class="fc" value="fixed width" style="width:90px"></div>
+<div><input id="i8" class="fc" value="padded" style="padding:4px 10px;border:3px solid #000"></div>
+<div><textarea id="t0" rows="2" cols="20">alpha
+beta beta beta
+c</textarea></div>
+<div><textarea id="t1" class="fc">alpha
+beta beta beta
+c</textarea></div>
+<div><textarea id="t2" class="fc"></textarea></div>
+<div><textarea id="t3" class="fc" placeholder="Say something">one</textarea></div>
+<div><textarea id="t4" class="fc" style="max-width:100px">a long line of text that has to wrap inside the box when it is too wide</textarea></div>
+<div><textarea id="t5" class="fc" rows="5" cols="30">tiny</textarea></div>
+<div><textarea id="t6" class="fc" style="width:200px">a long line of text that has to wrap inside the box when it is too wide for it, and then some more</textarea></div>
+<div><textarea id="t7" class="fc" style="width:200px;max-height:50px">a long line of text that has to wrap inside the box when it is too wide for it, and then some more</textarea></div>
+<div><textarea id="t8" class="fc" style="width:200px">first line
+second line
+
+fourth after a blank</textarea></div>
+<div><textarea id="t9" style="width:200px" rows="3">a long line of text that has to wrap inside the box</textarea></div>
+<div><select id="s0"><option>One</option><option selected>Two is long</option><option>Three</option></select></div>
+<div><select id="s1" class="fc"><option>One</option><option selected>Two is long</option><option>Three</option></select></div>
+<div><select id="s2" class="fc"><option selected>One</option><option>Two is long</option><option>Three</option></select></div>
+</body>
+</html>

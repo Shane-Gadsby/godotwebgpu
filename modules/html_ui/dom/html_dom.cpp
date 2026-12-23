@@ -436,6 +436,14 @@ void Dom::_mark_siblings_for_change(NodeId p_parent, NodeId p_prev, NodeId p_nex
 	if (any == 0) {
 		return;
 	}
+	if (any & SiblingReads::COUNT) {
+		for (NodeId c = nodes[p_parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
+			if (nodes[c].type == NODE_ELEMENT && !nodes[c].internal && (_sibling_reads_of(nodes[c]) & SiblingReads::COUNT)) {
+				_set_dirty(c, DIRTY_STYLE);
+				nodes[c].style_structural = true;
+			}
+		}
+	}
 	if ((any & SiblingReads::EMPTY) && (_sibling_reads_of(nodes[p_parent]) & SiblingReads::EMPTY)) {
 		_set_dirty(p_parent, DIRTY_STYLE);
 		nodes[p_parent].style_structural = true;

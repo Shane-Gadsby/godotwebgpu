@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../dom/html_limits.h"
+#include "../style/css_values.h"
 #include "layout_internal.h"
 #include "layout_work_stats.h"
 #include "paragraph_cache.h"
@@ -488,6 +489,16 @@ void LayoutEngine::resolve_box_edges(BoxId p_box, float p_cb_width) {
 	ctx.resolve_edges(p_box, p_cb_width);
 }
 
+float LayoutEngine::apply_calc_size(const Length &p_length, float p_border_size, float p_bp, bool p_border_box, float p_cb) {
+	const float size = p_border_box ? p_border_size : MAX(0.0f, p_border_size - p_bp);
+	float v = Object::cast_to<CalcNode>(p_length.calc.ptr())->eval(p_cb, size);
+	if (v != v) {
+		v = 0.0f;
+	}
+	v = CLAMP(v, 0.0f, CSS_MAX_LENGTH);
+	return p_border_box ? MAX(v, p_bp) : v + p_bp;
+}
+
 float LayoutEngine::clamp_width(BoxId p_box, float p_border_box_width, float p_cb_width) {
 	const ComputedStyle &s = *tree->boxes[p_box].style;
 	float bp = horizontal_bp(s, p_cb_width);
@@ -501,6 +512,11 @@ float LayoutEngine::clamp_width(BoxId p_box, float p_border_box_width, float p_c
 		min_b = min_content_width(p_box);
 	} else if (s.min_width.kind == Length::MAX_CONTENT || s.min_width.kind == Length::FIT_CONTENT) {
 		min_b = max_content_width(p_box);
+	} else if (s.min_width.kind == Length::AUTO && s.min_width.calc.is_valid()) {
+		min_b = apply_calc_size(s.min_width, bp, bp, border_box, p_cb_width); // (the automatic minimum of a block is 0)
+	}
+	if (s.min_width.calc.is_valid() && s.min_width.kind != Length::FIXED && s.min_width.kind != Length::AUTO) {
+		min_b = apply_calc_size(s.min_width, s.min_width.kind == Length::MIN_CONTENT ? min_content_width(p_box) : max_content_width(p_box), bp, border_box, p_cb_width);
 	}
 	if (s.max_width.kind == Length::FIXED && !(s.max_width.has_percent() && p_cb_width < 0)) {
 		float v = s.max_width.resolve(p_cb_width);
@@ -510,11 +526,14 @@ float LayoutEngine::clamp_width(BoxId p_box, float p_border_box_width, float p_c
 	} else if (s.max_width.kind == Length::MAX_CONTENT || s.max_width.kind == Length::FIT_CONTENT) {
 		max_b = max_content_width(p_box);
 	}
+	if (s.max_width.calc.is_valid() && s.max_width.kind != Length::FIXED && s.max_width.kind != Length::AUTO) {
+		max_b = apply_calc_size(s.max_width, s.max_width.kind == Length::MIN_CONTENT ? min_content_width(p_box) : max_content_width(p_box), bp, border_box, p_cb_width);
+	}
 	float w = MAX(min_b, MIN(max_b, p_border_box_width));
 	return MAX(w, bp);
 }
 
-float LayoutEngine::clamp_height(BoxId p_box, float p_border_box_height, float p_cb_height) {
+float LayoutEngine::clamp_height(BoxId p_box, float p_border_box_height, float p_cb_height, float p_content_border_height) {
 	const ComputedStyle &s = *tree->boxes[p_box].style;
 	// Padding percentages resolve against the containing block width, which this function is not given: use the box's
 	// already resolved edges when the caller has laid the box out, else the fixed part only.
@@ -533,6 +552,15 @@ float LayoutEngine::clamp_height(BoxId p_box, float p_border_box_height, float p
 	if (s.max_height.kind == Length::FIXED && !(s.max_height.has_percent() && p_cb_height < 0)) {
 		float v = s.max_height.resolve(p_cb_height);
 		max_b = border_box ? v : v + bp;
+	}
+	if (p_content_border_height >= 0.0f) {
+		// calc-size() on a keyword: the size is the height the content gives.
+		if (s.min_height.calc.is_valid() && s.min_height.kind != Length::FIXED) {
+			min_b = apply_calc_size(s.min_height, s.min_height.kind == Length::AUTO ? bp : p_content_border_height, bp, border_box, p_cb_height);
+		}
+		if (s.max_height.calc.is_valid() && s.max_height.kind != Length::FIXED && s.max_height.kind != Length::AUTO) {
+			max_b = apply_calc_size(s.max_height, p_content_border_height, bp, border_box, p_cb_height);
+		}
 	}
 	float h = MAX(min_b, MIN(max_b, p_border_box_height));
 	return MAX(h, bp);

@@ -38,6 +38,11 @@
 namespace HtmlUI {
 
 String css_serialize_length(const Length &p_length) {
+	if (p_length.calc.is_valid() && p_length.kind != Length::FIXED) {
+		// calc-size(<keyword>, <sum with size>)
+		Length keyword = Length::make(p_length.kind);
+		return "calc-size(" + css_serialize_length(keyword) + ", " + Object::cast_to<CalcNode>(p_length.calc.ptr())->to_text() + ")";
+	}
 	switch (p_length.kind) {
 		case Length::AUTO:
 			return "auto";
@@ -955,6 +960,10 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.pointer_events ? "auto" : "none";
 		case CSS_PROP_USER_SELECT:
 			return css_keyword_name(s.user_select, kw_user_select);
+		case CSS_PROP_INTERPOLATE_SIZE:
+			return s.interpolate_size_keywords ? "allow-keywords" : "numeric-only";
+		case CSS_PROP_FIELD_SIZING:
+			return s.field_sizing_content ? "content" : "fixed";
 		case CSS_PROP_TOUCH_ACTION: {
 			if (s.touch_action == ComputedStyle::TOUCH_ACTION_AUTO) {
 				return "auto";
@@ -2008,6 +2017,8 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_list_style_position)
 	CSS_VOCAB_TABLE(kw_cursor)
 	CSS_VOCAB_TABLE(kw_user_select)
+	CSS_VOCAB_TABLE(kw_interpolate_size)
+	CSS_VOCAB_TABLE(kw_field_sizing)
 	CSS_VOCAB_TABLE(kw_appearance)
 	CSS_VOCAB_TABLE(kw_resize)
 	CSS_VOCAB_TABLE(kw_text_rendering)

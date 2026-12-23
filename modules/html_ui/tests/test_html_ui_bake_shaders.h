@@ -46,9 +46,9 @@ namespace TestHtmlUIBakeShaders {
 TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader is listed once, with its text") {
 	Vector<Pair<String, String>> canvas, spatial;
 	HtmlUIExportPlugin::get_bakeable_shader_codes(canvas, spatial);
-	// The painter's twelve (two of them the ambient variants of task 717), the transitions' two, and the four of the 3D quad.
+	// The painter's twelve (two of them the ambient variants of task 717), the transitions' two, the four of the 3D quad and the blit that fills its mipmapped texture.
 	CHECK(canvas.size() == 14);
-	CHECK(spatial.size() == 4);
+	CHECK(spatial.size() == 5);
 	HashSet<String> names;
 	HashSet<String> texts;
 	for (const Pair<String, String> &entry : canvas) {
@@ -60,7 +60,7 @@ TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader is listed once, 
 	}
 	for (const Pair<String, String> &entry : spatial) {
 		CHECK(names.insert(entry.first) != names.end());
-		CHECK(entry.second.contains("shader_type spatial;"));
+		CHECK((entry.second.contains("shader_type spatial;") || entry.second.contains("shader_type texture_blit;")));
 		CHECK(!entry.second.contains("%CULL%"));
 		CHECK(!entry.second.contains("%BLEND%"));
 		CHECK(!entry.second.contains("%ALPHA%"));
@@ -70,6 +70,7 @@ TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader is listed once, 
 	CHECK(spatial[0].second.contains("cull_back"));
 	CHECK(spatial[1].second.contains("cull_disabled"));
 	CHECK(spatial[3].second.contains("blend_premul_alpha"));
+	CHECK(spatial[4].second.contains("blend_disabled"));
 }
 
 // Every shader HtmlView builds from code compiles. Their text sits in C++ strings, so a C++-only edit to it (an MSVC sweep once gave

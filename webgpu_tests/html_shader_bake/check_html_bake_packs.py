@@ -5,9 +5,10 @@
 
 never: html_ui/export/bake_shaders = 2 (the module adds nothing), always: = 1, auto: = 0 on the project that uses HtmlView, control:
 = 0 on a project that does not, auto3d: = 0 on a project that names HtmlView3D. The painter's shaders are bake entries of their own (the
-canvas shader's cache files), and HtmlView3D's four spatial ones are the scene shader's, so:
+canvas shader's cache files), and HtmlView3D's four spatial ones are the scene shader's (and its blit, task 770, a texture_blit shader, is
+the texture blit shader's: it is only made for a project that names HtmlView3D, so it counts with the 3D quad's), so:
   * always holds every entry of never with the same bytes, and more;
-  * auto holds the entries of always but the scene shader's four (the project uses HtmlView and not HtmlView3D);
+  * auto holds the entries of always but the scene shader's four and the blit's (the project uses HtmlView and not HtmlView3D);
   * auto3d holds the same entries as always;
   * control holds the same entries as never (the gate leaves a project without HtmlView alone).
 Prints the entries always adds. MUTATE=1 hands never as the always pack: the check must fail (it proves the check can).
@@ -40,9 +41,10 @@ def main():
     scene = {n for n in added if "/SceneForwardClusteredShaderRD/" in n or "/SceneForwardMobileShaderRD/" in n}
     if len(scene) != 4:
         failures.append(f"always adds {len(scene)} scene shader entries, not HtmlView3D's four")
-    if set(auto) != set(always) - scene:
+    quad = scene | {n for n in added if "/TexBlitShaderRD/" in n}
+    if set(auto) != set(always) - quad:
         failures.append(
-            f"auto (a project that uses HtmlView) differs from always without the 3D quad's shaders: {len(set(auto) ^ (set(always) - scene))} entries"
+            f"auto (a project that uses HtmlView) differs from always without the 3D quad's shaders: {len(set(auto) ^ (set(always) - quad))} entries"
         )
     if set(auto3d) != set(always):
         failures.append(

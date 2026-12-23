@@ -46,6 +46,7 @@ struct ExpandedDecl {
 	bool has_var = false;
 	bool revert_layer = false; // the value is `revert-layer`: the computed value depends on rules lower in the cascade than the winner
 	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
+	uint8_t tree_counts = 0; // CSS_TREE_INDEX and CSS_TREE_COUNT: the value has sibling-index() or sibling-count(), so its computed value depends on where the element stands (not kept in the user agent snapshot: the built-in sheet has none)
 	uint16_t var_names = 0; // has_var: which custom properties the value reads (style_engine.cpp var_names_bloom(); 0: not known, any of them)
 	StringName custom; // CSS_PROP_CUSTOM: the property name.
 	CssTokenList value;
@@ -259,6 +260,7 @@ struct CascadeResult {
 	Vector<const DeclSet *> sets; // Every set that matched (for the editor).
 	bool styled_control = false; // An author border or background took the native look of a themed control away (collect_matches()).
 	bool revert_layer_seen = false; // a `revert-layer` declaration matched: no style sharing, the winners do not say what it rolls back to
+	uint8_t tree_counts = 0; // a declaration that matched has sibling-index() or sibling-count() (ExpandedDecl::tree_counts): no style sharing, the computed value is the element's own
 	bool starting = false; // collected with the @starting-style rules (what `revert-layer` re-collects with)
 	void clear() {
 		styled_control = false;
@@ -270,6 +272,7 @@ struct CascadeResult {
 		custom.clear();
 		sets.clear();
 		revert_layer_seen = false;
+		tree_counts = 0;
 	}
 };
 
@@ -685,6 +688,16 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	bool scoped_match(const Dom &p_dom, NodeId p_node, const Selector &p_selector, const DeclSet &p_set, uint32_t &r_distance) const;
 	HashSet<uint64_t> styled_once; // (generation << 32 | id) of the elements that were styled before: only the first style starts from @starting-style.
 	bool has_attr_function = false; // attr() in a declaration of an element (not pseudo-element) rule: its computed style reads the element's attributes.
+	// sibling-index() and sibling-count(): the walk of one parent's children asks for each in turn, so the answer for the next child is the
+	// last one plus one (a list of 1,000 cells would count 500,000 siblings otherwise). Good for one version of one Dom.
+	struct TreeCountMemo {
+		const Dom *dom = nullptr;
+		uint64_t version = 0;
+		NodeId parent = INVALID_NODE;
+		int count = -1; // the elements of the parent, -1 when not counted yet
+		NodeId last = INVALID_NODE; // the element the last index was asked for ...
+		int last_index = 0; // ... and the index it got
+	} tree_memo;
 	bool important_props[CSS_PROP_COUNT] = {}; // longhands a style rule declares `!important` somewhere: an inline value may not be what wins
 	bool important_logical = false; // and a logical one, which stands for several
 	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit, other than the ones below: a child reads its parent's computed value.

@@ -247,34 +247,36 @@ Ref<CalcNode> CalcNode::make_leaf(float p_px, float p_pct) {
 	return n;
 }
 
-float CalcNode::eval(float p_basis) const {
+float CalcNode::eval(float p_basis, float p_size) const {
 	switch (op) {
 		case OP_LEAF:
 			return px + (p_basis >= 0.0f ? pct * p_basis / 100.0f : 0.0f);
 		case OP_SUM:
-			return args[0]->eval(p_basis) + args[1]->eval(p_basis);
+			return args[0]->eval(p_basis, p_size) + args[1]->eval(p_basis, p_size);
 		case OP_SCALE:
-			return args[0]->eval(p_basis) * scale;
+			return args[0]->eval(p_basis, p_size) * scale;
 		case OP_MIN: {
 			float r = INFINITY;
 			for (const Ref<CalcNode> &a : args) {
-				r = MIN(r, a->eval(p_basis));
+				r = MIN(r, a->eval(p_basis, p_size));
 			}
 			return r;
 		}
 		case OP_MAX: {
 			float r = -INFINITY;
 			for (const Ref<CalcNode> &a : args) {
-				r = MAX(r, a->eval(p_basis));
+				r = MAX(r, a->eval(p_basis, p_size));
 			}
 			return r;
 		}
 		case OP_CLAMP: {
-			float lo = args[0]->eval(p_basis);
-			float v = args[1]->eval(p_basis);
-			float hi = args[2]->eval(p_basis);
+			float lo = args[0]->eval(p_basis, p_size);
+			float v = args[1]->eval(p_basis, p_size);
+			float hi = args[2]->eval(p_basis, p_size);
 			return MAX(lo, MIN(v, hi));
 		}
+		case OP_SIZE:
+			return p_size;
 		case OP_ANCHOR:
 		case OP_ANCHOR_SIZE: {
 			float value = 0.0f;
@@ -283,7 +285,7 @@ float CalcNode::eval(float p_basis) const {
 					return value;
 				}
 				if (!args.is_empty()) {
-					return args[0]->eval(p_basis);
+					return args[0]->eval(p_basis, p_size);
 				}
 				anchor_resolver->failed = true;
 			}
@@ -307,6 +309,51 @@ bool CalcNode::uses_anchor() const {
 	return false;
 }
 
+bool CalcNode::uses_size() const {
+	if (op == OP_SIZE) {
+		return true;
+	}
+	for (const Ref<CalcNode> &a : args) {
+		if (a.is_valid() && a->uses_size()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+Ref<CalcNode> CalcNode::substitute_size(const Ref<CalcNode> &p_with) const {
+	if (op == OP_SIZE) {
+		return p_with;
+	}
+	if (args.is_empty()) {
+		Ref<CalcNode> same;
+		same.instantiate();
+		same->op = op;
+		same->px = px;
+		same->pct = pct;
+		same->scale = scale;
+		same->anchor_name = anchor_name;
+		same->anchor_has_name = anchor_has_name;
+		same->anchor_side = anchor_side;
+		same->anchor_percent = anchor_percent;
+		return same;
+	}
+	Ref<CalcNode> n;
+	n.instantiate();
+	n->op = op;
+	n->px = px;
+	n->pct = pct;
+	n->scale = scale;
+	n->anchor_name = anchor_name;
+	n->anchor_has_name = anchor_has_name;
+	n->anchor_side = anchor_side;
+	n->anchor_percent = anchor_percent;
+	for (const Ref<CalcNode> &a : args) {
+		n->args.push_back(a->substitute_size(p_with));
+	}
+	return n;
+}
+
 static String _calc_term_text(float p_px, float p_pct) {
 	if (p_px != 0.0f && p_pct != 0.0f) {
 		String s = css_format_number(p_pct) + "% ";
@@ -326,7 +373,12 @@ String CalcNode::to_text() const {
 		case OP_SUM:
 			return args[0]->to_text() + " + " + args[1]->to_text();
 		case OP_SCALE:
+			if (args[0]->op == OP_SIZE) {
+				return "size * " + css_format_number(scale);
+			}
 			return "(" + args[0]->to_text() + ") * " + css_format_number(scale);
+		case OP_SIZE:
+			return "size";
 		case OP_MIN:
 		case OP_MAX:
 		case OP_CLAMP: {
@@ -402,7 +454,9 @@ static bool _calc_add(const CalcValue &p_a, const CalcValue &p_b, bool p_sub, Ca
 		return true;
 	}
 	Ref<CalcNode> rhs = _calc_to_node(p_b);
-	if (p_sub) {
+	if (p_sub && p_b.is_linear()) {
+		rhs = CalcNode::make_leaf(-p_b.px, -p_b.pct);
+	} else if (p_sub) {
 		Ref<CalcNode> neg;
 		neg.instantiate();
 		neg->op = CalcNode::OP_SCALE;
@@ -441,6 +495,9 @@ static bool _calc_scale(const CalcValue &p_v, double p_factor, CalcValue &r_out)
 }
 
 static bool _calc_sum(TokenReader &r, const StyleContext &p_ctx, CalcValue &r_out, int p_depth);
+
+// How many calc-size() are being read (a thread of its own for each): the word `size` is a value only inside one.
+static thread_local int g_calc_size_depth = 0;
 
 // anchor(<anchor-name>? <anchor-side>, <length-percentage>?) and anchor-size(<anchor-name>? <anchor-size>, <length-percentage>?):
 // a node that layout resolves against the anchor box once it knows it (CSS Anchor Positioning 1, sections 3 and 4).
@@ -750,6 +807,13 @@ static bool _calc_value(TokenReader &r, const StyleContext &p_ctx, CalcValue &r_
 				r_out = _calc_number(INFINITY);
 			} else if (css_ascii_eq(k->value, "nan")) {
 				r_out = _calc_number(NAN);
+			} else if (g_calc_size_depth > 0 && css_ascii_eq(k->value, "size")) {
+				// Inside calc-size(): the size the basis stands for.
+				r_out = CalcValue();
+				r_out.type = CalcValue::LENGTH_PERCENT;
+				r_out.has_length = true;
+				r_out.node.instantiate();
+				r_out.node->op = CalcNode::OP_SIZE;
 			} else {
 				return false;
 			}
@@ -1022,6 +1086,116 @@ bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleCont
 	return true;
 }
 
+// What a tree of sums, scales and leaves comes to when it has no size and no function: px and percent. False for the others.
+static bool _calc_linearize(const CalcNode *p_node, float &r_px, float &r_pct) {
+	switch (p_node->op) {
+		case CalcNode::OP_LEAF:
+			r_px = p_node->px;
+			r_pct = p_node->pct;
+			return true;
+		case CalcNode::OP_SUM: {
+			float ap = 0.0f, ac = 0.0f, bp = 0.0f, bc = 0.0f;
+			if (!_calc_linearize(p_node->args[0].ptr(), ap, ac) || !_calc_linearize(p_node->args[1].ptr(), bp, bc)) {
+				return false;
+			}
+			r_px = ap + bp;
+			r_pct = ac + bc;
+			return true;
+		}
+		case CalcNode::OP_SCALE: {
+			float ap = 0.0f, ac = 0.0f;
+			if (!_calc_linearize(p_node->args[0].ptr(), ap, ac)) {
+				return false;
+			}
+			r_px = ap * p_node->scale;
+			r_pct = ac * p_node->scale;
+			return true;
+		}
+		default:
+			return false;
+	}
+}
+
+// calc-size(<basis>, <calc-sum>) (CSS Values 5, 10.1): the basis is auto, min-content, max-content, fit-content, a length, any, or another
+// calc-size(); `size` in the sum is what the basis comes to. A basis that is a length or `any` gives a length at once. A keyword basis gives
+// a Length of that kind that also holds the sum (Length::calc, with OP_SIZE leaves): the layout evaluates it with the size it measured.
+static bool _parse_calc_size(TokenReader &r_reader, const StyleContext &p_ctx, Length &r_out, uint32_t p_flags, int p_depth) {
+	if (p_depth > 8) {
+		return false;
+	}
+	TokenReader inner;
+	r_reader.enter_block(inner);
+	TokenReader basis_part;
+	TokenReader expr_part;
+	if (!inner.split_comma(basis_part) || !inner.split_comma(expr_part) || !inner.at_end()) {
+		return false;
+	}
+	Ref<CalcNode> basis_node; // what `size` is replaced by when the basis is not a keyword
+	Length basis;
+	bool any = false;
+	const CssToken *b = basis_part.peek();
+	if (!b) {
+		return false;
+	}
+	if (b->type == CSS_TOKEN_IDENT && css_ascii_eq(b->value, "any")) {
+		basis_part.next();
+		any = true;
+	} else if (b->type == CSS_TOKEN_FUNCTION && css_ascii_eq(b->value, "calc-size")) {
+		if (!_parse_calc_size(basis_part, p_ctx, basis, p_flags, p_depth + 1)) {
+			return false;
+		}
+	} else if (!css_parse_length_percentage(basis_part, p_ctx, basis, p_flags & ~(uint32_t)(LP_NONE | LP_NORMAL | LP_FIT_CONTENT_FUNCTION))) {
+		return false;
+	}
+	if (!basis_part.at_end()) {
+		return false;
+	}
+	if (any) {
+		basis_node = CalcNode::make_leaf(0.0f, 0.0f);
+	} else if (basis.kind == Length::FIXED) {
+		basis_node = basis.calc.is_valid() ? Ref<CalcNode>(Object::cast_to<CalcNode>(basis.calc.ptr())) : CalcNode::make_leaf(basis.px, basis.percent);
+	}
+	CalcValue sum;
+	g_calc_size_depth++;
+	const bool ok = _calc_sum(expr_part, p_ctx, sum, 0) && expr_part.at_end();
+	g_calc_size_depth--;
+	if (!ok || sum.type != CalcValue::LENGTH_PERCENT) {
+		return false;
+	}
+	Ref<CalcNode> expr = _calc_to_node(sum);
+	if (basis.kind != Length::FIXED && !any) {
+		// A keyword (or a calc-size() on one) as the basis.
+		if (basis.kind == Length::NONE || basis.kind == Length::NORMAL) {
+			return false;
+		}
+		if (basis.calc.is_valid()) {
+			expr = expr->substitute_size(Ref<CalcNode>(Object::cast_to<CalcNode>(basis.calc.ptr())));
+		}
+		r_out = Length::make(basis.kind);
+		float px = 0.0f, pct = 0.0f;
+		if (!expr->uses_size() && _calc_linearize(expr.ptr(), px, pct)) {
+			r_out = Length();
+			r_out.px = px;
+			r_out.percent = pct;
+			r_out.percent_unit = pct != 0.0f;
+			return true;
+		}
+		r_out.calc = expr;
+		return true;
+	}
+	Ref<CalcNode> substituted = expr->substitute_size(basis_node);
+	float px = 0.0f, pct = 0.0f;
+	r_out = Length();
+	if (_calc_linearize(substituted.ptr(), px, pct)) {
+		r_out.px = px;
+		r_out.percent = pct;
+		r_out.percent_unit = pct != 0.0f;
+	} else {
+		r_out.calc = substituted;
+	}
+	return true;
+}
+
 bool css_parse_length_percentage(TokenReader &r_reader, const StyleContext &p_ctx, Length &r_out, uint32_t p_flags) {
 	const CssToken *k = r_reader.peek();
 	if (!k) {
@@ -1062,6 +1236,15 @@ bool css_parse_length_percentage(TokenReader &r_reader, const StyleContext &p_ct
 				}
 				r_out = arg;
 				r_out.kind = Length::FIT_CONTENT;
+				return true;
+			}
+			if (css_ascii_eq(k->value, "calc-size") && (p_flags & LP_FIT_CONTENT_FUNCTION) && !(p_flags & LP_NO_PERCENT)) {
+				// (the sizing properties: width, height, their min and max, flex-basis)
+				TokenReader saved = r_reader;
+				if (!_parse_calc_size(r_reader, p_ctx, r_out, p_flags, 0)) {
+					r_reader = saved;
+					return false;
+				}
 				return true;
 			}
 			CalcValue v;

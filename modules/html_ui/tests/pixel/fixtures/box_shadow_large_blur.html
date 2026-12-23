@@ -1,6 +1,6 @@
 <!doctype html><html><head><style>
-/* Box shadows with a large blur on a box with square corners (task 619): the painter draws their tails from the distance to the box, which
-   leaves creases along the diagonals; Chrome blurs the box itself. Listed as a known difference (tolerances.json "_known") until it is fixed. */
+/* Box shadows with a large blur on a box with square corners (tasks 619, 747): the painter blurs a square box as two one-dimensional Gaussians, as Chrome does; it once drew the tails from the distance to the box, which
+   left creases along the diagonals of a big blur. */
 body{margin:0;background:#f4f1ea}
 .b{position:absolute;width:56px;height:40px;background:#fff}
 </style></head><body>

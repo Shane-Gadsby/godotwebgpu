@@ -456,6 +456,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.cursor = p.cursor;
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
+	s.interpolate_size_keywords = p.interpolate_size_keywords;
 	s.color_scheme = p.color_scheme;
 	s.scheme_dark = p.scheme_dark;
 	s.accent_auto = p.accent_auto;
@@ -798,6 +799,8 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_CURSOR, cursor)
 			CP(CSS_PROP_POINTER_EVENTS, pointer_events)
 			CP(CSS_PROP_USER_SELECT, user_select)
+			CP(CSS_PROP_INTERPOLATE_SIZE, interpolate_size_keywords)
+			CP(CSS_PROP_FIELD_SIZING, field_sizing_content)
 			CP(CSS_PROP_TOUCH_ACTION, touch_action)
 			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
 			CP(CSS_PROP_IMAGE_RENDERING, image_rendering)
@@ -3078,6 +3081,18 @@ _NO_INLINE_ int css_apply_longhand_group10(CssProp p, TokenReader &r, const Styl
 			}
 			s.user_select = (uint8_t)v;
 			return true;
+		case CSS_PROP_INTERPOLATE_SIZE:
+			if (!kw_only(r, kw_interpolate_size, v)) {
+				return false;
+			}
+			s.interpolate_size_keywords = v != 0;
+			return true;
+		case CSS_PROP_FIELD_SIZING:
+			if (!kw_only(r, kw_field_sizing, v)) {
+				return false;
+			}
+			s.field_sizing_content = v != 0;
+			return true;
 		case CSS_PROP__GODOT_TEXT_RENDERING:
 			if (!kw_only(r, kw_text_rendering, v)) {
 				return false;
@@ -5308,6 +5323,8 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			handled = css_apply_longhand_group9(p, r, ctx, s);
 			break;
 		case CSS_PROP_USER_SELECT:
+		case CSS_PROP_INTERPOLATE_SIZE:
+		case CSS_PROP_FIELD_SIZING:
 		case CSS_PROP__GODOT_TEXT_RENDERING:
 		case CSS_PROP_TEXT_SHADOW:
 		case CSS_PROP_TEXT_DECORATION_LINE:
@@ -6023,6 +6040,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	OTHER(cursor)
 	OTHER(pointer_events)
 	OTHER(user_select)
+	OTHER(interpolate_size_keywords)
+	LAYOUT(field_sizing_content)
 	OTHER(touch_action)
 	PAINT(text_rendering)
 	PAINT(image_rendering)

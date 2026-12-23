@@ -1267,6 +1267,8 @@ struct ComputedStyle {
 	uint8_t cursor = 0; // index into a cursor keyword table; maps to DisplayServer cursor shapes
 	bool pointer_events = true;
 	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
+	bool interpolate_size_keywords = false; // interpolate-size: allow-keywords (inherited): a size may animate to and from auto, min-content and max-content
+	bool field_sizing_content = false; // field-sizing: content (not inherited): an input, a textarea or a select is as big as what it shows
 	// touch-action (not inherited; the view intersects it up the ancestors): which touch gestures the page leaves to the view.
 	enum TouchActionBits : uint8_t {
 		TOUCH_PAN_X = 1,
