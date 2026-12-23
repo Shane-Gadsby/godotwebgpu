@@ -684,8 +684,8 @@ delete the line when that task lands.
 - **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
   made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
   `bind:for` with `item, i in list`) on any page that changes while it is shown. Task 630.
-- **`:has()` over a very large subtree.** `body:has(.x)` walks the page each time something reaches it, and a `:has(.x)` on anchors that nest
-  walks each anchor's subtree again. One match gives up after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says
+- **`:has()` over a very large subtree.** `body:has(.x)` walks the page each time something reaches it (anchors that nest
+  share their answers within a pass since task 735). One match gives up after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says
   so once. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 735.
 - **Making an `HtmlView` during play** (damage numbers, name tags, ghosts). Each new view repeats the parse, DOM, cascade, boxes, display list
   and its own ops texture and materials: 1,310 microseconds on the main thread for Tuckr's flying ghosts against 997 for the same thing in
