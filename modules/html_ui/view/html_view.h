@@ -59,6 +59,7 @@
 #include "html_view_find.h" // find in page
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
+#include "html_view_scroll_keep.h" // scroll anchoring and following the end of a container
 #include "html_view_text_fx.h" // the typewriter and text effects
 #include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_touch_selection.h" // selecting page text by touch
@@ -266,6 +267,7 @@ private:
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
 	bool title_tooltips = true;
 	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
+	bool mouse_text_selection = false; // dragging the mouse over page text selects it (project setting html_ui/gestures/mouse_text_selection)
 	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
@@ -805,6 +807,7 @@ private:
 		HashMap<StringName, String> env_overrides;
 		HashMap<HtmlUI::NodeId, String> dialog_return_values;
 		HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
+		HashMap<HtmlUI::NodeId, HtmlUI::ScrollFollowState> scroll_follow; // -godot-scroll-follow: end (view/html_view_scroll_keep.cpp)
 		HashMap<String, SheetOverride> sheet_overrides;
 		HashSet<String> warned_css; // the lint findings already reported to the debugger
 		HashSet<String> reported_handlers; // the on:* handlers the load check found no method for, by attribute, method and place (task 637): told once
@@ -891,6 +894,18 @@ private:
 	void _measure_min_size_only();
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
+	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
+	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
+	bool _scroll_keep(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, bool p_follow, bool p_anchor, Vector2 &r_pos); // after it: the offset it asks for (true: changed)
+	HtmlUI::NodeId _scroll_pick_anchor(HtmlUI::BoxId p_box, float p_top, float p_height, float &r_y) const;
+	void _scroll_keep_arm_one(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, const Vector2 &p_pos);
+	HashMap<HtmlUI::NodeId, HtmlUI::ScrollAnchor> scroll_anchors;
+	struct ScrollMoved {
+		NodeRef node;
+		bool document = false;
+	};
+	LocalVector<ScrollMoved> scroll_moved_by_layout; // containers a layout moved (the anchor or the end): `scroll` is raised once the update is over
+	void _fire_layout_scrolls();
 	// content-visibility: auto (view/html_view_content_visibility.cpp)
 	bool _cv_on_screen(HtmlUI::BoxId p_box, const Vector2 &p_margin) const;
 	bool _sync_content_visibility(bool p_only_add);
@@ -1115,6 +1130,8 @@ public:
 	float get_tooltip_delay() const { return tooltip_delay; }
 	void set_touch_text_selection(bool p_enabled);
 	bool get_touch_text_selection() const { return touch_text_selection; }
+	void set_mouse_text_selection(bool p_enabled);
+	bool get_mouse_text_selection() const { return mouse_text_selection; }
 	String get_selected_text();
 	void clear_selection();
 	void select_all_text();

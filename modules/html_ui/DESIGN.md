@@ -3821,7 +3821,7 @@ the frame evaluation in `cdp_evaluate.cpp`, the conditions in the game (`cdp_set
 `HtmlView.touch_text_selection` (default: project setting `html_ui/gestures/touch_text_selection`, off) lets a long press select the
 word under the finger. Until it, nothing in the view selected page text at all (only form fields select, in `FormControls`), so
 there was no mouse selection to reuse: `HtmlUI::TouchSelection` (`view/html_view_touch_selection.{h,cpp}`) is the page-text model,
-and a mouse selection can use it later. It is a friend of `HtmlView`, owned as `touch_selection`, and called from five places:
+and the mouse selection (task 638, below) uses it. It is a friend of `HtmlView`, owned as `touch_selection`, and called from five places:
 `Pointers::_long_press()` (begin), `HtmlView::_touch_event()` (a touch on a handle or the bar), `HtmlView::gui_input()` (the mouse
 events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_update_once()` (`get_highlights()` for the painter).
 
@@ -3873,6 +3873,70 @@ events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_updat
   null, so the gesture, pointer and paint paths are those of before (the whole `[HtmlUI]` suite is the proof).
 - Tests: `tests/test_html_ui_touch_selection.h`, each proven to fail without its code (a temporary `TS_MUTATE` switch per branch).
   The device kit's step 10 (`tests/html_ui_device_checks`) is the hand check on a phone.
+
+## Selecting page text with the mouse (task 638)
+
+`HtmlView.mouse_text_selection` (default: project setting `html_ui/gestures/mouse_text_selection`, off) makes a press and a drag on page text select
+it, with the model, hit test, copy and highlight of `TouchSelection`. **Why it is off:** a game's interface is mostly not text to read. A press and a
+drag on a label, a panel or a HUD means a button, a slider or something to pick up, and a highlight there is a bug, so a view says it is a document,
+a log or a chat. (Touch has its own option for the same reason.) With the option off every entry point returns at once and nothing is made
+(`Rare` is not, and `ctx.selection` stays null).
+
+- **Entry points.** `HtmlView::_mouse_button()` calls `mouse_press()` after the page has had `pointerdown` and `mousedown` and neither was cancelled (a
+  cancelled press selects nothing, as in a browser), only for a real mouse (an emulated one is a finger: the touch path has it); `_mouse_motion()`
+  calls `mouse_motion()` after `mousemove`; the release calls `mouse_release()`; `_key_event()` calls `copy_key()` after a focused text field has had its
+  chance (Ctrl+C or Cmd+C with text selected writes `get_text()` with `clipboard_write()`). The page's mouse events are raised as ever: `click` also
+  follows a drag, as in a browser.
+- **Press.** `_hit()` without `p_nearest` (a fragment of a text, 4 px of slack, and the element under the pointer is the text's own or inside it)
+  decides whether it is on text. A link, a `summary` or a `[draggable]` element is left to its own press (the press ends a selection). A press that is
+  not on text ends the selection unless Shift is held. A press counts clicks by `MULTI_CLICK_TIME` (0.5 s) and `MULTI_CLICK_DISTANCE` (4 px), up to
+  three: one makes `DRAG_MOUSE_PENDING` (nothing is selected until the pointer is `MOUSE_DRAG_SLOP`, 3 px, away, so a click selects nothing), two select
+  the word (`_word_at()`), three the block: every run on either side with the same block container (`_block_at()`), the text of a paragraph or list
+  item. Shift+click with a selection keeps `anchor` and moves `focus` to the click by character.
+- **Drag.** `granularity` (`BY_CHAR`, `BY_WORD`, `BY_BLOCK`) is what the press began with, and the press's own unit is kept in `word_lo` and `word_hi`: the
+  pointer's position (nearest fragment, as for a handle) is turned into the unit under it (`_range_at()`), and the selection is that unit joined to
+  the origin unit, the far end of the origin staying (`_apply_mouse_target()`). So a word drag selects whole words both ends, a block drag whole blocks.
+  Near the edge of a scroll container `_autoscroll()` and `tick()` scroll it as they do for a handle (`finger` is the pointer).
+- **user-select.** `_runs()` no longer stops at an element with `user-select: none`: it skips the texts whose own parent's computed value is `none`, so a
+  child that says `text` is selectable again (`user-select` is inherited, so `none` reaches the children that say nothing). `all` (`_all_extent()`):
+  the outermost element with `all` around the position; a click on it selects its whole text, and a drag that reaches into it takes all of it
+  (`_range_at()` widens the unit to it). `contain` is `text`. This holds for the touch path too.
+- **No handles, no bar.** `by_mouse` is true for a selection the mouse made (and for `select_all()` on a view that has the mouse option and not the touch one,
+  where there is no finger for them): `_geometry()` returns before it places them, so `_draw()` draws nothing, `touch_input()` finds nothing to take
+  and the highlight is the whole of it. A selection ends (`tick()`) when the option for the way it was made is turned off.
+- **Not done:** the I-beam over text (a page gives its body text `cursor: text`: the hit test is not cheap enough for `get_cursor_shape()`, which runs on
+  every pointer move), Ctrl+A, selection across iframes, and a selection that follows a text edited under it (the touch rule: it ends).
+- Tests: `tests/test_html_ui_mouse_selection.h`.
+
+## Scroll anchoring and following the end (task 638)
+
+`overflow-anchor` (`auto`, the default; `none`) and `-godot-scroll-follow` (`none`; `end`) are `ComputedStyle::overflow_anchor` and `scroll_follow`;
+`HtmlView::_scroll_keep_arm()`, `_scroll_keep()` and `_scroll_pick_anchor()` (`view/html_view_scroll_keep.{h,cpp}`) are all of it. Both move a
+container's scroll offset (`scroll_positions`, or `document_scroll` for the page) inside `_apply_scroll_offsets()`, before the clamp, and both are
+vertical only.
+
+- **Following.** A container with `scroll_follow` (or the page: the root's or the body's) keeps a `ScrollFollowState` in `Rare::scroll_follow` (made by the first
+  pass that sees the property; dropped when it goes). `pinned` starts true; each pass compares the stored offset with `last_set` (what the previous pass
+  left): a different one was set by the user, the bar, a script or a gesture, and `pinned` becomes `offset >= last_max - 1`, so scrolling to the end
+  pins again. A pinned container is set to `_max_scroll().y`. `scroll_follow` changes are a `LAYOUT` style difference, so setting it runs a pass.
+- **Anchoring.** Before the first `_layout_main()` of an update (`_update_once()`), `_scroll_keep_arm()` notes for each scrolled container (offset past
+  0.5 px, `overflow-anchor: auto`, not pinned) the box it keeps still in `HtmlView::scroll_anchors` (`ScrollAnchor`: node, generation, and the box's top in
+  the container's content). An anchor is kept while it still intersects the view, so on a log of 5,000 lines the arming is one box; when there is
+  none, `_scroll_pick_anchor()` takes the first box in view among the children (skipping text, inline boxes, boxes with `overflow-anchor: none`,
+  out of flow and positioned ones) and descends into one that is only partly in view (not into scroll containers, transformed boxes, lines of text, or
+  skipped content), as Chrome does. After the layout the offset moves by how far the top of the anchor moved. A container at its start is not anchored.
+- **The `scroll` event** is raised for a container the layout moved, once the update is over (`_fire_layout_scrolls()`, after `updating = false`): the
+  handlers may change the page. A pass that left the offset where it was raises none.
+- **Not done:** the horizontal axis, anchoring that is suppressed by changes to `top`/`left`/`transform` (Chrome's suppression triggers), and following `start`.
+
+## insert_adjacent_html (task 638)
+
+`HtmlElement.insert_adjacent_html(position, html)` (`beforebegin`, `afterbegin`, `beforeend`, `afterend`, in any case) parses `html` with
+`html_parse_fragment()` using the element the fragment goes into as the context (so a `<tr>` works in a `<tbody>`), puts the nodes at the place with
+`Dom::append_child()` or `Dom::insert_before()` (public siblings: internal parts of the page are not counted) and calls `note_node_changed()`, component
+expansion and the binding scan **on the new nodes only**. `set_inner_html()` scans the whole parent after it (it rebuilds the parent), and that is the
+point: a log line costs what the fragment costs. `tests/test_html_ui_scroll_keep.h` holds the counts (`[Scale][Guard][ScrollKeep]`: a log of 250 and of
+5,000 lines, appended to one line, followed, anchored and at the top).
 
 ## GPU side of painting (tasks 715, 716, 717)
 

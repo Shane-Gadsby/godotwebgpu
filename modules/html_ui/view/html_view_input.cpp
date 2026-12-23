@@ -1212,6 +1212,9 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_fire_mouse(SNAME("mousemove"), target, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
+	if (mouse_text_selection && rare.is_made()) {
+		rare->touch_selection.mouse_motion(*this, p_event); // a drag that began on page text selects it
+	}
 	video_controls.pointer_over(*this, node);
 	video_controls.mouse_motion(*this, p_event); // <video controls>: the timeline and volume are dragged
 }
@@ -1289,6 +1292,10 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		if (rare.is_made() || HtmlUI::DragDrop::draggable_for(*this, node) != INVALID_NODE) { // (a view that never had a draggable element pressed has no drag state)
 			rare.make().drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
 		}
+		if (ok && button == 0 && mouse_text_selection && !emulated) {
+			// Page text is selected by the mouse (opt-in, task 638) unless the page took the press: a drag, a double click for a word, a triple click for a block.
+			rare.make().touch_selection.mouse_press(*this, p_event);
+		}
 		if (ok && button == 0 && focus_on_click) {
 			if (is_inside_tree() && !has_focus() && get_focus_mode() != FOCUS_NONE) { // like any Control: FOCUS_NONE takes clicks and never focus (grab_focus() would print an error)
 				grab_focus();
@@ -1341,6 +1348,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
 		}
 		forms.mouse_release(*this, p_event); // forms
+		if (rare.is_made()) {
+			rare->touch_selection.mouse_release(*this, p_event); // the end of a drag over page text
+		}
 		video_controls.mouse_release(*this, p_event); // <video controls>
 		if (button == 0) {
 			_popover_pointer_up(node); // light dismiss
@@ -2664,6 +2674,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			if (!(p_event->is_ctrl_pressed() || p_event->is_meta_pressed())) {
 				accept_event();
 			}
+			return;
+		}
+		if (rare.is_made() && rare->touch_selection.copy_key(*this, p_event)) { // Ctrl+C with page text selected
+			accept_event();
 			return;
 		}
 		if ((kc == Key::ENTER || kc == Key::KP_ENTER) && f != INVALID_NODE) {

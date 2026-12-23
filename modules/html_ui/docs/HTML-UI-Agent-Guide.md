@@ -443,6 +443,26 @@ permission to read it the first time). Theme it as a part of the field: `input::
 `select-all`; the menu is an internal part of the field, not one of the children a script sees. The rows are made when the
 menu opens: no cost while it is closed.
 
+Selecting text with the mouse is off too, and for the same reason: in a game a press and a drag on a label, a panel or a HUD means a button or a handle,
+and a highlight there is a bug. For a lore page, a log or a chat set `mouse_text_selection = true` on the view (default: the project setting
+`html_ui/gestures/mouse_text_selection`). Then a drag from text selects by character, a double click a word (a drag after it goes by word), a triple
+click the block (the text of a paragraph or list item), Shift+click extends, a click elsewhere ends it, and Ctrl+C (Cmd+C) copies it. It is the same
+selection as the touch one (same highlight, `::selection`, `get_selected_text()`), with no handles and no bar. The page keeps its mouse events;
+`preventDefault()` on `mousedown` or `pointerdown` keeps a press from selecting, and links, fields, buttons and `[draggable]` are not selected by a press
+on them. `user-select: none` is skipped (a child with `user-select: text` is selectable again) and `user-select: all` selects the whole element at one
+click (a code to copy: `.code { user-select: all }`). The view scrolls when the pointer is held near the edge of the container the text is in. The text
+cursor is not set for you: give body text `cursor: text`.
+
+Logs and chats. Three things a log needs, each cheap. (1) `-godot-scroll-follow: end` on the scroll container keeps it at its end as lines are added; the user
+scrolls up to read and it stays put, and when they scroll back to the end it follows again (the `scroll` event is raised when it moves it). (2) Scroll
+anchoring is on as in Chrome (`overflow-anchor: auto`): when something above what a container shows grows, shrinks or arrives (a line inserted above, an
+image that loads), the scroll offset moves with it, so what is being read does not jump; `overflow-anchor: none` turns it off for a container or a box.
+A container at its start is not anchored, and following the end takes the place of anchoring while it is pinned. It works on the vertical axis only.
+(3) `element.insert_adjacent_html("beforeend", "<div class='line'>...</div>")` adds a fragment at `"beforebegin"`, `"afterbegin"`, `"beforeend"` or
+`"afterend"` of an element: only the fragment is parsed, and only its nodes are styled and laid out, so one line costs the same in a log of 5,000 lines as
+in one of 250 (`[HtmlUI][Scale][Guard][ScrollKeep]` counts it). `inner_html` on the log replaces and rebuilds all of it: do not use it to append. Escape what
+a player typed first, or build the line with `create_element()` and `text_content`.
+
 ### Bindings
 
 | Attribute | Effect |
@@ -528,6 +548,7 @@ Works, so use it:
 `text-wrap: balance`, `line-clamp: 2`, `scroll-snap-type: x mandatory`, `content-visibility: auto`, `contain-intrinsic-size: auto 40px`,
 `image-rendering: pixelated`, `user-select: none`, `writing-mode: vertical-rl`, `scrollbar-width: thin`, `padding: env(safe-area-inset-top)`,
 `translate: 4px`, `scale: 1.1`, `rotate: 4deg`, `-godot-focus-group: group up down`, `-godot-focus-wrap: wrap`, `-godot-hold-duration: 0.8s`, `nav-down: #quit`,
+`overflow-anchor: none`, `-godot-scroll-follow: end`,
 `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf`, `-godot-haptic: light`
 
 Also: `:has()`, `:is()`, `:where()`, nesting, `@layer`, `@scope`, `@container`, `@property`, `@starting-style`, `@supports`, `@font-face`, `calc()` and `clamp()`.
@@ -1001,8 +1022,8 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
 - `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
 - `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `painted`
-- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
-- `HtmlElement` content: `text_content` `inner_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
+- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
+- `HtmlElement` content: `text_content` `inner_html` `insert_adjacent_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
 - `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `typewriter_skip` `typewriter_advance`
 - `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`

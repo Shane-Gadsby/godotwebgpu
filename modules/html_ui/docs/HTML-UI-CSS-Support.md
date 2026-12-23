@@ -160,7 +160,7 @@ Anchor positioning: `anchor-name`, `anchor-scope`, `position-anchor`, `position-
   `matrix`, and the 3D functions (`translateZ`, `rotateX/Y/Z`, `scale3d()`, `matrix3d()`, `perspective()`), the
   individual `translate`, `rotate` and `scale` properties, and `perspective`, `perspective-origin`, `transform-style:
   preserve-3d` and `backface-visibility`. Motion along a path: `offset-path`, `offset-distance`, `offset-rotate`.
-- `cursor`, `pointer-events`, `user-select`, `touch-action`, `appearance`, `accent-color`, `caret-color`, `resize`,
+- `cursor`, `pointer-events`, `user-select` (`none`, `text` and `all` decide what the mouse and touch selections take, see `HtmlView.mouse_text_selection`), `touch-action`, `appearance`, `accent-color`, `caret-color`, `resize`,
   `color-scheme`.
 - `content` on `::before`, `::after` and `::marker` (strings, `attr()`, quotes, `counter()` and `counters()`).
 
@@ -286,7 +286,10 @@ need a `size` container; `cqw` and `cqi` work with `inline-size` too.
 (`::-webkit-scrollbar`, `::-webkit-scrollbar-thumb`, `::-webkit-scrollbar-track`, `::-webkit-scrollbar-button`,
 `::-webkit-scrollbar-corner`). `scroll-behavior: smooth`, `overscroll-behavior`, `scroll-padding` and `scroll-margin`
 work, and so does scroll snapping: `scroll-snap-type`, `scroll-snap-align`, `scroll-snap-stop`, with the
-`scrollsnapchange` and `scrollsnapchanging` events. `position: sticky` sticks to the nearest scroll container. For
+`scrollsnapchange` and `scrollsnapchanging` events. Scroll anchoring works as in Chrome: content that changes above what a
+scroll container is showing (a line inserted above, an image that loads) does not move what is being read, and
+`overflow-anchor: none` turns it off for a container or a box. `-godot-scroll-follow: end` keeps a container at its end as
+content is added, until the user scrolls away from the end. `position: sticky` sticks to the nearest scroll container. For
 scroll-driven animation see [Transitions and animations](#transitions-and-animations).
 
 ## Forms
@@ -360,6 +363,7 @@ where the focus goes, so a grid navigates as a grid.
 | Property | What it does |
 | --- | --- |
 | `-godot-focus-group`, `-godot-focus-wrap` | Keep arrow and D-pad focus inside a group, and wrap it at the ends |
+| `-godot-scroll-follow` | `end`: a scroll container stays at its end as content is added (a log, a chat) until the user scrolls away, and follows again when they scroll back to the end |
 | `-godot-hold-duration` | Hold-to-confirm: `on:holdcomplete` fires after the time, and `var(--hold-progress)` runs from 0 to 1 |
 | `-godot-typewriter`, `-godot-typewriter-speed`, `-godot-typewriter-pauses`, `-godot-text-effect` | Text that types itself, and per-glyph effects such as `wave` |
 | `-godot-sound-hover`, `-press`, `-focus`, `-open`, `-close`, `-change`, `-drag`, `-drop`, `-error`, `-type`, `-godot-sound-volume`, `-godot-sound-pitch` | Cues of an `HtmlSoundTheme` |
@@ -428,7 +432,7 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | `cross-fade()`, `paint()`, `element()` | Use an image or a `-godot-material`. |
 | `@container style()` and `scroll-state()` queries, `container-type: scroll-state` | Use a script and a class. (Size queries work.) |
 | `display: masonry`, `inset-area` | `grid-template-rows: masonry` (or `display: grid-lanes`), and `position-area`. |
-| `scroll-marker-group`, `reading-flow`, `overflow-clip-margin`, `overflow-anchor`, `animation-composition`, `view-transition-class`, `transform-box`, `margin-trim` | Not available. |
+| `scroll-marker-group`, `reading-flow`, `overflow-clip-margin`, `animation-composition`, `view-transition-class`, `transform-box`, `margin-trim` | Not available. |
 | `::part()`, `::slotted()`, `::details-content`, `:state()`, `:autofill`, `:fullscreen`, `:picture-in-picture`, the media-state pseudo-classes (`:muted`, `:seeking`, ...), `:defined`, `:nth-col()`, `text-decoration-skip-ink` | Not available. |
 | `:visited` | Accepted and never matches. |
 | `text-stroke` without the prefix | `-webkit-text-stroke`, which works. |
