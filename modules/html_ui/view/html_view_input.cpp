@@ -31,6 +31,7 @@
 // HtmlView, part two: DOM events, focus, spatial navigation, scrolling and form controls.
 
 #include "../dom/html_message.h"
+#include "../language/lang_problems.h"
 #include "../layout/transform_context.h"
 #include "html_view.h"
 
@@ -340,7 +341,31 @@ void HtmlUI::html_ui_parse_on_value(const String &p_text, String &r_method, Stri
 // Where an on:* method is looked for, first hit wins: the script of the component whose template the element is in, the view's
 // own script, the scene owner's (as a signal connected in the editor would reach it), then the models: the nearest model set on an
 // element around it, then HtmlView.model. The models come last so a handler that worked before keeps its target.
-Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, bool &r_via_model) {
+Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved) {
+	if (r_resolved) {
+		*r_resolved = p_method;
+	}
+	if (Object *found = _find_on_target_exact(p_node, p_method, r_via_model)) {
+		return found;
+	}
+	// A C# method is named in PascalCase (`SelectItem`), the page's `on:click="select_item"` is the GDScript spelling: when nothing has
+	// the name as written, the PascalCase form of it is looked for too (task 642). The name as written always wins.
+	const String written = String(p_method);
+	if (!written.is_empty() && is_ascii_lower_case(written[0])) {
+		const StringName pascal = StringName(written.to_pascal_case());
+		if (pascal != p_method) {
+			if (Object *found = _find_on_target_exact(p_node, pascal, r_via_model)) {
+				if (r_resolved) {
+					*r_resolved = pascal;
+				}
+				return found;
+			}
+		}
+	}
+	return nullptr;
+}
+
+Object *HtmlView::_find_on_target_exact(NodeId p_node, const StringName &p_method, bool &r_via_model) {
 	r_via_model = false;
 	if (Object *c = components.find_handler_object(p_node, p_method)) {
 		return c;
@@ -391,9 +416,10 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 		return stored();
 	}
 	bool via_model = false;
-	const StringName method = h.method_name;
-	Object *target = _find_on_target(p_node, method, via_model);
+	StringName method = h.method_name;
+	Object *target = _find_on_target(p_node, method, via_model, &method);
 	if (target) {
+		h.method_name = method; // the C# spelling when that is what was found
 		h.callable = Callable(target, method);
 		h.object = target->get_instance_id();
 		h.via_model = via_model;
@@ -409,11 +435,129 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 			h.warned = true;
 			int line = 0, column = 0;
 			source_place(p_node, p_attr, line, column);
-			// (The console has this handler already: an entry per event, from _console_no_handler().)
-			WARN_PRINT(html_author_message(base_path, line, column, vformat("%s=\"%s\"", String(p_attr), p_method), vformat("no such method '%s' on the component's script, the view's script, its scene owner or a model, so this handler does nothing.", String(h.method_name)), vformat("Add func %s(event) to the script of the view (or of the scene that owns it), or check the spelling.", String(h.method_name))));
+			// (The console has this handler already: an entry per event, from _console_no_handler(). The load check may have told it.)
+			if (!(rare.is_made() && rare->reported_handlers.has(_unresolved_handler_key(p_node, p_attr, p_method)))) {
+				String what, fix;
+				_unresolved_handler_texts(p_node, method, what, fix);
+				WARN_PRINT(html_author_message(base_path, line, column, vformat("%s=\"%s\"", String(p_attr), p_method), what, fix));
+			}
 		}
 	}
 	return stored();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The load check of on:* handlers (task 637)
+
+static void append_script_method_names(Object *p_object, Vector<String> &r_names) {
+	if (!p_object) {
+		return;
+	}
+	if (ScriptInstance *si = p_object->get_script_instance()) {
+		List<MethodInfo> methods;
+		si->get_method_list(&methods);
+		for (const MethodInfo &m : methods) {
+			if (!r_names.has(String(m.name))) {
+				r_names.push_back(String(m.name));
+			}
+		}
+	}
+}
+
+void HtmlView::_unresolved_handler_texts(NodeId p_node, const StringName &p_method, String &r_what, String &r_fix) {
+	r_what = vformat("no such method '%s' on the component's script, the view's script, its scene owner or a model, so this handler does nothing.", String(p_method));
+	// The methods a handler here could have named, for the nearest one.
+	Vector<String> names;
+	append_script_method_names(components.get_scope_object(p_node), names);
+	append_script_method_names(this, names);
+	append_script_method_names(get_owner(), names);
+	if (dom.is_alive(p_node)) {
+		for (NodeId n = dom.get(p_node).parent; n != INVALID_NODE; n = dom.get(n).parent) {
+			if (bindings.has_node_models()) {
+				append_script_method_names(bindings.get_node_model(n).get_validated_object(), names);
+			}
+		}
+	}
+	append_script_method_names(bindings.get_model().get_validated_object(), names);
+	const Vector<String> nearest = lang_nearest_names(String(p_method), names, 1);
+	if (nearest.is_empty()) {
+		r_fix = vformat("Add func %s(event) to the script of the view (or of the scene that owns it), or check the spelling.", String(p_method));
+	} else {
+		r_fix = vformat("Did you mean '%s'? Otherwise add func %s(event) to the script of the view (or of the scene that owns it).", nearest[0], String(p_method));
+	}
+}
+
+// What names one on:* attribute in the page's source, so that clones of it (list rows, the instances of a component) are one problem.
+String HtmlView::_unresolved_handler_key(NodeId p_node, const StringName &p_attr, const String &p_method_text) const {
+	int line = 0, column = 0;
+	source_place(p_node, p_attr, line, column);
+	return line > 0 ? vformat("%s|%s|%d:%d", String(p_attr), p_method_text, line, column) : vformat("%s|%s|%s", String(p_attr), p_method_text, dom.is_alive(p_node) ? String(dom.get(p_node).tag) : String());
+}
+
+void HtmlView::schedule_handler_check() {
+#ifdef DEBUG_ENABLED
+	if (!handlers_due && script_handlers_enabled && dom.has_seen_on_attributes()) {
+		handlers_due = true;
+		queue_update();
+	}
+#endif
+}
+
+// Every `on:<event>="method"` of the page names a method some receiver has: the component's script, the view's, the scene owner's, a model.
+// A typo is told once, here, instead of when the first player clicks. A receiver that is only given later (a model set from script, the
+// scene owner before the view is in the tree) cannot be known: with none in sight the miss is print_verbose, and the check runs again
+// when a model is set or the page is loaded again. A handler that names its receiver (`gm.go()`) is read when the event fires.
+void HtmlView::_check_handlers() {
+	handlers_due = false;
+#ifdef DEBUG_ENABLED
+	if (!script_handlers_enabled || bindings.get_preview() || !dom.has_seen_on_attributes()) {
+		return; // (the editor's preview and --html-check have no script to ask)
+	}
+	// Is there something a handler could be on, that is done being set? A page with bindings and no model yet is waiting for one.
+	Node *owner = get_owner();
+	const bool receivers = get_script_instance() || (owner && owner->get_script_instance()) || bindings.get_model().get_type() != Variant::NIL || bindings.has_node_models();
+	const bool waiting_for_model = bindings.get_model().get_type() == Variant::NIL && bindings.get_binding_count() > 0 && !bindings.has_node_models();
+	HashSet<String> told_now;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		const HtmlUI::Node &node = dom.get(n);
+		if (node.type != NODE_ELEMENT) {
+			continue;
+		}
+		for (const Attribute &a : node.attributes) {
+			if (!dom.has_seen_on_attribute(a.name) || !String(a.name).begins_with("on:") || a.value.strip_edges().is_empty()) {
+				continue;
+			}
+			String method_text, receiver;
+			Vector<Variant> args;
+			Vector<String> expressions;
+			html_ui_parse_on_value(a.value, method_text, receiver, args, expressions);
+			if (!receiver.is_empty() || method_text.is_empty()) {
+				continue;
+			}
+			const StringName method(method_text);
+			bool via_model = false;
+			if (_find_on_target(n, method, via_model)) {
+				continue;
+			}
+			const String key = _unresolved_handler_key(n, a.name, a.value);
+			if (told_now.has(key) || (rare.is_made() && rare->reported_handlers.has(key))) {
+				continue;
+			}
+			told_now.insert(key);
+			String what, fix;
+			_unresolved_handler_texts(n, method, what, fix);
+			int line = 0, column = 0;
+			source_place(n, a.name, line, column);
+			const String subject = vformat("%s=\"%s\"", String(a.name), a.value);
+			if (!(receivers || components.get_scope_object(n)) || waiting_for_model) {
+				print_verbose(html_author_message(base_path, line, column, subject, what + " (Not checked yet: nothing the handler could be on is set.)", String()));
+				continue;
+			}
+			rare.make().reported_handlers.insert(key);
+			report_problem(HtmlConsole::LEVEL_WARNING, base_path, line, column, n, subject, what, fix);
+		}
+	}
+#endif
 }
 
 // Whether the event may go into parameter p_index of the method: untyped, or typed as an object class HtmlEvent is (HtmlEvent,

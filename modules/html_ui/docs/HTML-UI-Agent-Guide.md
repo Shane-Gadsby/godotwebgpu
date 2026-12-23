@@ -50,7 +50,7 @@ godot --headless --path <project> --html-check res://ui/shop.html --size=1280x72
 ```
 
 It reads each file the way the editor's Problems do (syntax errors, a file that is not there, a handler, component, id or variable nothing
-declares), then loads every page that is not a component's template at each `--size` (default 1280x720) and `--check-locale`, and says what the
+declares; a handler that is nowhere gets the nearest method's name: `Did you mean 'buy_item'?`), then loads every page that is not a component's template at each `--size` (default 1280x720) and `--check-locale`, and says what the
 view says: CSS the engine drops, what the console holds (a style sheet that is missing, a component that does not load, a refused file), text that
 does not fit its box, accessibility errors. Each finding is one line, `res://ui/shop.html:12:5: error: ...`, with the page, the line and what to do.
 
@@ -164,6 +164,17 @@ A transition starts on any restyle, as in Chrome, including the whole-page ones:
 resize that flips an `@media` rule or a `vw` value, `register_property()`. A theme swap can fade, and a panel can ease on a resize. The first style of a
 page starts none, and neither does a restyle that changes nothing.
 
+Editing a style sheet is not a new page. A `CssStyleSheet.source` that changes, the text of a `<style>` element, and a theme value set at
+runtime (`ThemeDB.set_style_variable()`, a Theme's variable override) parse only the sheet that changed and restyle only the elements the changed rules
+can reach: the rules at the front and at the back of the sheet that are the same text are the same, and the elements the ones between match (old
+rules and new) restyle, with what they pass on to their children. A custom property that moved restyles only the elements that read that name with `var()`,
+and a value no rule or markup of the page names costs the root. The whole page restyles, as before, when the edit adds, removes or moves a sheet
+(a new `<style>`, `add_stylesheet_string()`, another `<link>`), when a rule that changed is an at-rule (`@media`, `@keyframes`, `@font-face`, `@layer`,
+`@container`...) or has rules nested in it, when it styles a `::-webkit-scrollbar` part, when more than 256 rules differ, or when a sheet was edited twice
+between two updates. Put the rules a script will change at run time in a sheet of their own, outside `@media`, and the edit stays small. `get_update_stats()`
+says which it was: `sheet_edits` (an edit took the short way, `sheet_edit_marked` elements marked), `sheet_rebuilds` (the whole job) and `font_faces_kept`
+(the sheets were handed over again but the `@font-face` rules said nothing new, so no face was registered again and the page was not measured again for it).
+
 Script: change data, announce the narrowest path. No element lookups except to open the dialog.
 
 ```gdscript res://ui/shop.gd
@@ -271,10 +282,17 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
 - The `HtmlEvent` is passed last if the method has a parameter left that can take it. `func select(id)` and `func select(id, event)` both work.
 - A bare method is looked for on: the component's script (inside its template), the view's script, the scene's owner, the nearest
   `HtmlElement.model`, then `HtmlView.model`.
+- A bare name that nothing has as written is tried again in PascalCase, so `on:click="select_item"` finds a C# method `SelectItem`
+  (the name as written always wins; a named receiver is not renamed).
 - A receiver can be named: `on:click="gm.load_scene('menu')"` where `gm` is a model member, autoload or engine singleton;
   `%UniqueNode.method()` also works.
-- A misspelt method only warns when the event first fires, so click every button in a test. The engine prints the warning once per
-  handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
+- A bare method that no receiver has is told at load, not at the first click (debug builds, so an editor run and a debug export; a release export does
+  not look): once per `on:` attribute, as `res://ui/shop.html:12:5: on:click="buy_itme": no such method 'buy_itme' ... Did you mean 'buy_item'?`, in the
+  console too. It is checked at the end of the first update, and again when a model is set (`view.model`, `HtmlElement.model`), the view enters the tree
+  (its scene owner is known) or the page loads again (a hot reload). It stays quiet, and says so only with `--verbose`, while nothing a handler could be on is
+  set, and while a page with bindings is still waiting for its model, so a receiver given from script later is not a mistake. A handler that names its receiver
+  (`gm.load_scene('menu')`) is read when the event fires, and a row or a component made after the first update is looked at when its handler first runs: there
+  the old rule stands, and the engine prints the warning once per handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
 - The editor's UI screen has one command list (`modules/html_ui/editor/html_ui_editor_commands.cpp`, `HtmlUIEditor::build_commands()`): every
@@ -727,7 +745,7 @@ not the numbers.
     that arrived: only the elements whose style read such a unit are restyled (`get_update_stats()["restyled_elements"]`), the rest of the page keeps its
     styles. `ic` is the font size here, whatever the font, so it never changes.
 
-Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), `shift_calls_total` and `shift_boxes_total` count the moves that place boxes and the boxes they visited (a box is visited once for each ancestor that places it), `restyled_elements_total` the elements restyled, `sheet_rebuilds` the times the page's style sheets were collected again (each restyles every element: a view transition no longer causes one), `boxes_built_total` and `boxes_dropped_total` count the boxes the builder made (and made, then dropped) since the view was made, `white_space_skipped_total` the white space between tags that got no box, `geometry_keeps` the elements that kept their boxes for a change of size, margin, padding, border width, gap or flex factor, and `child_batches` the parents whose several changed children were each handled alone. and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
+Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), `shift_calls_total` and `shift_boxes_total` count the moves that place boxes and the boxes they visited (a box is visited once for each ancestor that places it), `restyled_elements_total` the elements restyled, `sheet_rebuilds` the times the page's style sheets were collected again (each restyles every element: a view transition no longer causes one, and neither does an edit of one sheet or a theme value: `sheet_edits` counts those), `boxes_built_total` and `boxes_dropped_total` count the boxes the builder made (and made, then dropped) since the view was made, `white_space_skipped_total` the white space between tags that got no box, `geometry_keeps` the elements that kept their boxes for a change of size, margin, padding, border width, gap or flex factor, and `child_batches` the parents whose several changed children were each handled alone. and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
 A class, an id or an attribute change restyles only the elements a selector can reach from that name (Chrome's invalidation sets): with `.dark .card` in a sheet, adding `dark` to an element restyles the `.card` elements below it and nothing else, and with no rule that names `dark` it restyles that one element. A hover, focus or active flip restyles the element only if some rule has that state on a selector that can match it, and a write to `title`, `tabindex`, `role`, `aria-*` or `data-*` (not `data-godot-*`) only if some rule names that attribute. So `restyled_elements` counts elements whose rules were read again, not the subtree under the change. Keep the last compound of a rule that depends on a class or state a class, an id or a tag (`.dark .card`, not `.dark *` or `.dark :not(.x)`): a rule whose last compound names nothing makes every change of the names before it reach every element below. The engine test hooks `get_style_walk_children()` (children whose style the walk read) and `Dom::get_dirty_ancestor_steps()` (steps a dirty mark climbed) count the work.
 Putting a child into a list or taking one out restyles only the siblings a rule can see that from: `:first-child` and `+` the next one, `:last-child` and `:only-child` the one before, `:nth-child()`, `:first-of-type` and `~` the ones after it (and only those the rule's last compound names: `li:nth-child(odd)` leaves a `<p>` alone), `:empty` the parent. A sheet with no such rule restyles none of them: taking the first of 500 rows out restyles 0 of the other 499 (it was 499), and 200 rows of 4 elements added in one frame restyle the new elements and not the page. Rules that count from the end (`:nth-last-child()`, `:last-of-type`) still restyle every child of that list. An element you build (`create_element` and its attributes) logs nothing for the style engine until it is in the page.
 Rule matching tries a rule only on the elements it can match: a rule whose last compound is `:is(.a, .b)`, a nested `&:hover` or `[hidden]` is found by the names it needs, and an element no `::before`, `::after`, `::first-line` or other pseudo-element rule can name is not cascaded for them (a page of plain `div`s and `span`s tries about 2 rules per element from the built-in sheet where it tried 20, and none for a pseudo-element where it tried 8 to 30).
@@ -875,6 +893,25 @@ stops short of the view's bottom edge. A view that a container sizes to its mini
 - gets one console entry for each blocked call or file, naming it and why; the page carries on without it.
 
 **Player text.** Use `{{ }}`, `bind:text` or `text_content`. Never join it into `inner_html` or `load_html_string()`.
+
+### From C# and GDExtension
+
+The API is bound through ClassDB, so C# and GDExtension use the same classes and the same pages. Both are tested (`modules/html_ui/tests/csharp/run.sh` on a mono
+editor, `modules/html_ui/tests/gdextension/run.sh` with godot-cpp built from this build's `--dump-extension-api`), so read this as what runs, not what should.
+
+- **Works in C#:** `new HtmlView()`, `LoadHtmlString`, `GetElementById(..).TextContent`, `Click()`, `NotifyChanged`, `HtmlUITester`; a model that is a `GodotObject`/`RefCounted`
+  (`partial`, in a file named after the class) or a `Godot.Collections.Dictionary`; `bind:for` over a `Godot.Collections.Array`; `[Signal]`s; a `partial class Shop : HtmlView`
+  as its own handler target and `Model = this`; a component script `partial class UiBar : HtmlComponent` with `_Ready(HtmlElement host)`, registered with
+  `HtmlView.RegisterComponentSource("ui-bar", html, GD.Load<Script>("res://UiBar.cs"))` (the `.cs` beside the `.html` is not found by itself: only `.gd` and `.gdb` are).
+- **Names are the C# ones.** Write `{{ Gold }}`, `bind:for="item in Items"`, `on:click="Buy"`, `on:click="Select(item.id)"` and `NotifyChanged("Gold")`: properties need no `[Export]`.
+  Only a handler name is also tried in PascalCase (`on:click="buy"` finds `Buy`); `{{ gold }}` and `notify_changed("gold")` do not find `Gold`.
+- **Does not work in C#:** a plain C# object or a `List<T>` as the model or in one: they cannot be a `Variant`, so `Variant.From` throws. Use a `GodotObject`
+  (or a `Godot.Collections.Dictionary`) and `Godot.Collections.Array`. A named receiver (`on:click="gm.load_scene()"`) needs the C# name of the method. A component
+  script may stay registered when the game quits (the registry lets go of it when the module shuts down); `HtmlView.UnregisterComponent(tag)` is only for taking a tag away while running.
+- **GDExtension (C++, godot-cpp):** `memnew(HtmlView)`, `load_html_string`, `set_model(Ref<YourModel>)` and `notify_changed` work; a model's methods and properties are bound with
+  `ClassDB::bind_method` and `ADD_PROPERTY` and used by their bound (snake_case) names; a handler may take `HtmlEvent`. A component's script must be a `Script` resource
+  (GDScript or C#): a native extension class cannot be one, so put its logic in the model. Generate the bindings from your own build's `--dump-extension-api`,
+  as the fork's classes are not in the stock one. The first `--import` of a project with a new extension aborts the editor once; run it twice.
 
 ## 8. Testing
 

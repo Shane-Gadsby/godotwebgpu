@@ -291,6 +291,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 	HtmlUI::ElementMotions::finalize();
+	HtmlUI::ComponentRegistry::clear();
 #ifdef TOOLS_ENABLED
 	HtmlUI::HtmlUICommands::free_list();
 #endif

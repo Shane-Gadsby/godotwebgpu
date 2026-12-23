@@ -1,0 +1,4 @@
+project/.godot/
+project/bin/
+project/obj/
+project/*.sln

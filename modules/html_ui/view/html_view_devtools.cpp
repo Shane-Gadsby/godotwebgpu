@@ -65,20 +65,22 @@ Vector<ListenerInfo> HtmlView::get_listener_infos(NodeId p_node) {
 		info.page_line = _console_attribute_line(p_node, a.name);
 		if (info.receiver.is_empty()) {
 			Object *target = nullptr;
+			StringName resolved_method = StringName(info.method);
 			// What the first event resolved, else where it would look: a handler that never ran has no cache entry.
 			HashMap<NodeId, HashMap<StringName, OnHandler>>::Iterator per_node = on_handlers.find(p_node);
 			HashMap<StringName, OnHandler>::Iterator cached = per_node ? per_node->value.find(a.name) : HashMap<StringName, OnHandler>::Iterator();
 			if (cached && cached->value.method == a.value && cached->value.object.is_valid()) {
 				target = ObjectDB::get_instance(cached->value.object);
+				resolved_method = cached->value.method_name;
 			}
 			if (!target) {
 				bool via_model = false;
-				target = _find_on_target(p_node, StringName(info.method), via_model);
+				target = _find_on_target(p_node, StringName(info.method), via_model, &resolved_method);
 			}
 			if (target) {
 				info.found = true;
 				info.target_class = target->get_class();
-				html_ui_script_method_location(target, StringName(info.method), info.file, info.line);
+				html_ui_script_method_location(target, resolved_method, info.file, info.line);
 			}
 		} else {
 			info.found = true; // read when the event fires: `gm` may be an autoload that is not there yet

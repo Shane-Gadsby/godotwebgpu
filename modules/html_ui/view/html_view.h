@@ -283,6 +283,7 @@ private:
 	uint64_t suspended_version = 0;
 	Size2 suspended_size;
 	bool warned_budget = false;
+	bool handlers_due = false; // the on:* handlers are looked for at the end of the next update (task 637): a page loaded, a model or a scene owner that came
 	void _limits_changed();
 	bool _sandbox_call_listed(Object *p_object, const StringName &p_method) const;
 	void _suspend_update(const char *p_stage);
@@ -304,8 +305,30 @@ private:
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
-	bool sheets_dirty = true;
+	// The sheets must be handed to the style engine again before the next update. Any assignment (`sheets_dirty = true`) asks for the
+	// whole job: collect the document's sheets, make the entries, restyle every element. note_edit() asks for less, and only when
+	// nothing asked for the whole job: a sheet's text changed, or a value of the theme did (task 688; _update_sheets_incrementally()).
+	struct SheetsDirty {
+		bool dirty = true;
+		bool edits_only = false;
+		SheetsDirty &operator=(bool p_dirty) {
+			dirty = p_dirty;
+			edits_only = false;
+			return *this;
+		}
+		operator bool() const { return dirty; }
+		void note_edit() {
+			if (!dirty) {
+				dirty = true;
+				edits_only = true;
+			}
+		}
+	};
+	SheetsDirty sheets_dirty;
 	uint32_t sheet_rebuilds = 0; // how often the sheets were collected and handed to the style engine again (a restyle of the whole page follows each)
+	uint32_t sheet_edits = 0; // how often an edit of a sheet or a theme value was taken without that: only the elements the changed rules reach restyled
+	uint32_t sheet_edit_marked = 0; // the elements the last of those marked for a restyle
+	uint32_t font_faces_kept = 0; // how often the sheets were handed over again and the faces they declare were the ones registered
 
 	bool style_full = true;
 	bool layout_forced = true;
@@ -457,6 +480,8 @@ private:
 	String pending_fragment; // a #fragment in the base path of the document being loaded: navigated to once it is laid out
 	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
+	uint64_t font_faces_signature = 0; // what the @font-face rules said when the faces were last registered (_font_faces_signature()); 0: never
+	uint64_t _font_faces_signature();
 	uint64_t face_list = 0; // the faces this view registered (HtmlUI::FontResolver::get_face_list()); 0 before it has
 	void _note_face_list(uint64_t p_list); // (the resolver keeps what it resolved against a list some view holds)
 	void _use_font_faces(); // the list in force is the last view's: this view's faces are put back before it lays out or draws
@@ -762,6 +787,7 @@ private:
 		HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
 		HashMap<String, SheetOverride> sheet_overrides;
 		HashSet<String> warned_css; // the lint findings already reported to the debugger
+		HashSet<String> reported_handlers; // the on:* handlers the load check found no method for, by attribute, method and place (task 637): told once
 		// Test seams: stand in for what the display server answers about the IME (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
 		bool ime_test_override = false;
 		String ime_test_text;
@@ -802,6 +828,9 @@ private:
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
 	void _rebuild_sheet_entries();
+	// view/html_view_sheet_edits.cpp: an edit of a sheet's text or of a theme value, without the whole page restyled.
+	bool _update_sheets_incrementally();
+	bool _refresh_document_sheets_in_place();
 	// The theme as --theme-<Type>-<item> custom properties (view/html_view_theme.cpp).
 	Ref<CssStyleSheet> theme_variables_sheet;
 	String _make_theme_variable_source();
@@ -899,7 +928,15 @@ private:
 	Vector<Object *> _handler_fallback_bases();
 	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
-	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
+	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved = nullptr);
+	Object *_find_on_target_exact(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
+	// A handler no receiver has (task 637): the words about it, shared by the load check and the first event; the nearest method name is the fix.
+	void _unresolved_handler_texts(HtmlUI::NodeId p_node, const StringName &p_method, String &r_what, String &r_fix);
+	String _unresolved_handler_key(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method_text) const;
+	void _check_handlers(); // every on:* method of the page exists on a receiver it can reach (debug builds, once, and again when a receiver is set)
+public:
+	void schedule_handler_check(); // a receiver came or the page changed: look again at the end of the next update
+private:
 	bool _fire(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE); // built and dispatched only when something could see it (true: not prevented)
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
 	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);
@@ -1529,6 +1566,7 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
+	static bool sheet_edits_incremental; // (tests) false: every edit of a sheet or a theme value restyles the whole page, as it did before task 688
 	static uint64_t get_input_action_checks_for_test(); // how often a frame or an event looked the html_ui input actions up (process-wide)
 	uint32_t get_events_made_for_test() const { return events_made; } // every DOM event built so far, by any path (one nothing listens to is not)
 	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far

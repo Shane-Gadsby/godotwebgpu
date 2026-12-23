@@ -224,7 +224,7 @@ void HtmlView::_disconnect_sheet(const Ref<CssStyleSheet> &p_sheet) {
 }
 
 void HtmlView::_on_sheet_changed() {
-	sheets_dirty = true;
+	sheets_dirty.note_edit();
 	queue_update();
 }
 
@@ -482,6 +482,10 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	update_suspended = false;
 	warned_budget = false;
+	handlers_due = false;
+	if (rare.is_made()) {
+		rare->reported_handlers.clear(); // the page is another one, or the same one changed: its handlers are told again
+	}
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
 	media.clear(); // the players and frames of the old document
 	video_controls.clear();
@@ -558,12 +562,14 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
+	schedule_handler_check();
 	localization.reset(); // localisation
 	tooltips.clear();
 	localization.apply_root_attributes(dom);
 	variant_attr_applied = false; // a new document: its own data-theme is the page's again
 	_sync_theme_variant_attribute();
 	sheets_dirty = true;
+	font_faces_signature = 0; // another page: its faces are registered, whatever they say
 	style_full = true;
 	layout_forced = true;
 	paint_forced = true;
@@ -633,11 +639,11 @@ void HtmlView::note_node_changed(NodeId p_node) {
 		// A <style> element's text lives in a child node.
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.tag == style_tag || node.tag == link_tag || (node.type == NODE_TEXT && node.parent != INVALID_NODE && dom.get(node.parent).tag == style_tag)) {
-			sheets_dirty = true;
+			sheets_dirty.note_edit(); // (the same <style> and <link> elements in the same order: only the text of one changed)
 		}
 		for (NodeId c = node.first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 			if (dom.get(c).tag == style_tag || dom.get(c).tag == link_tag) {
-				sheets_dirty = true;
+				sheets_dirty.note_edit();
 			}
 		}
 	}
@@ -936,14 +942,22 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 
 	// 2. Sheets.
 	if (sheets_dirty) {
-		_collect_document_sheets();
-		_rebuild_sheet_entries();
-		_tooling_warn_css();
-		style_engine.set_sheets(sheet_entries);
-		sheets_dirty = false;
-		sheet_rebuilds++;
-		fonts_dirty = true;
-		style_full = true;
+		if (sheets_dirty.edits_only && _update_sheets_incrementally()) {
+			sheets_dirty = false;
+			sheet_edits++;
+		} else {
+			_collect_document_sheets();
+			_rebuild_sheet_entries();
+			_tooling_warn_css();
+			for (StyleSheetEntry &e : sheet_entries) {
+				e.revision = e.sheet ? e.sheet->revision : 0; // (what an edit of the sheet is told from)
+			}
+			style_engine.set_sheets(sheet_entries);
+			sheets_dirty = false;
+			sheet_rebuilds++;
+			fonts_dirty = true;
+			style_full = true;
+		}
 	}
 
 	t_sheets_done = OS::get_singleton()->get_ticks_usec();
@@ -964,8 +978,16 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		if (changed || style_engine.has_active_animations()) {
 			animating = true; // transitions may have started (a new one shows its old value, so it changes nothing yet)
 		}
+		// The sheets were handed over again, but the @font-face rules say what they did (src, descriptors, the file they are relative to)
+		// and nobody else registered faces since: the faces are the ones the page has, and nothing is measured again for them (task 688).
+		const uint64_t faces_signature = fonts_dirty ? _font_faces_signature() : 0;
+		if (fonts_dirty && sheet_edits_incremental && faces_signature == font_faces_signature && face_list == FontResolver::get_face_list() && !font_display.is_loading()) {
+			fonts_dirty = false;
+			font_faces_kept++;
+		}
 		if (fonts_dirty) {
 			fonts_dirty = false;
+			font_faces_signature = faces_signature;
 			_register_font_faces();
 			layout_forced = true;
 			// The view's first layout waits for the faces too where that is free (no worker threads: the loads ran on this thread inside
@@ -1876,6 +1898,7 @@ void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			_tooling_enter_tree();
+			schedule_handler_check(); // the scene owner is known now
 			env_vars_cache.valid = false;
 			set_process_internal(true);
 			ensure_input_actions();
@@ -1974,7 +1997,7 @@ void HtmlView::_notification(int p_what) {
 		case NOTIFICATION_THEME_CHANGED: {
 			// A page that reads --theme-* variables styles again with the theme's new values.
 			if (theme_variables_used || theme_variables_pending) {
-				sheets_dirty = true;
+				sheets_dirty.note_edit();
 				queue_update();
 			}
 			// A Theme above the page moved it to another variant (Theme.stylesheet_variant).
@@ -2785,6 +2808,29 @@ int HtmlView::_style_element_index(const CssStyleSheetData *p_sheet) const {
 
 // @font-face rules in effect: load each face's file (relative to the sheet that declared it) and hand it to the resolver
 // layout and paint both use.
+// The @font-face rules of the page as one number: each rule's descriptors, as written, and the file it is relative to.
+uint64_t HtmlView::_font_faces_signature() {
+	uint64_t signature = 1469598103934665603ull;
+	const auto mix = [&](const String &p_text) {
+		signature = (signature ^ uint64_t(p_text.hash())) * 1099511628211ull;
+	};
+	for (const CssRule *rule : style_engine.get_font_face_rules()) {
+		String base = _document_path();
+		for (const StyleSheetEntry &e : sheet_entries) {
+			if (e.sheet && !e.sheet->rules.is_empty() && rule >= &e.sheet->rules[0] && rule < &e.sheet->rules[0] + e.sheet->rules.size() && !e.sheet->source_path.is_empty()) {
+				base = e.sheet->source_path;
+			}
+		}
+		mix(base);
+		for (const CssDeclaration &decl : rule->declarations) {
+			mix(String(decl.name));
+			mix(css_serialize_tokens(decl.value));
+		}
+		mix(String("}"));
+	}
+	return signature == 0 ? 1 : signature; // (0 is "never")
+}
+
 void HtmlView::_register_font_faces() {
 	FontResolver::clear_font_faces();
 	font_display.begin();

@@ -67,7 +67,11 @@ style engine; `style/css_registered.cpp` parses `syntax` strings and computes an
 Animated custom properties are injected into the cascade through `ElementAnim::custom_applied`, so every `var()` reader and
 inheriting descendant follows them. Counters live in `layout/css_counters.{h,cpp}`, driven by the box-tree build in
 document order; `ComputedStyle` carries `counter_reset`, `counter_increment`, `counter_set` and `content_items`. A document
-with author counters lays out in full (`LayoutTree::counters_author`, `counters_exotic`); plain lists stay incremental.
+with author counters (`LayoutTree::counters_author`) keeps the counters in scope at every element (`LayoutTree::counter_states`,
+made by the build when `StyleResult::may_have_counters`): a subtree built again starts from them, and the layout stays in part when what
+it leaves for the rest of the page is what it left before, or changed only where nothing after it reads that counter (the states of the
+elements after it follow); else it is made in full. A list item numbered outside a list (`counters_exotic`), a page with a top layer
+and one past `CounterStates::MAX_INSTANCES` lay out in full; plain lists stay incremental on their own.
 
 MSDF text: text is drawn from the text server's bitmap glyph atlas at the rendered size, or from multichannel signed
 distance field glyphs. Layout always measures with the bitmap fonts, so geometry is identical in every mode; only paint

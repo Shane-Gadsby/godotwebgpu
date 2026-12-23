@@ -41,8 +41,23 @@ CssStyleSheet::~CssStyleSheet() {
 	HtmlUI::StyleEngine::forget_sheet_expansions(&data);
 }
 
+static SafeNumeric<uint64_t> sheet_parse_counter;
+
+uint64_t CssStyleSheet::get_parse_count_for_test() {
+	return sheet_parse_counter.get();
+}
+
 void CssStyleSheet::_parse() const {
+	sheet_parse_counter.increment();
+	// The rules of a parsed sheet that is parsed again stay for one generation: the views that use it compare them with the new ones.
+	Ref<HtmlUI::CssPreviousSheet> previous;
+	if (data_valid && keep_previous) {
+		previous.instantiate();
+		*previous->data = data; // (the vectors are shared, not copied)
+		previous->data->previous.unref();
+	}
 	data = HtmlUI::CssStyleSheetData();
+	data.previous = previous;
 	data.revision = sheet_revision_counter.increment();
 	data.source = source;
 	HtmlUI::css_parse_stylesheet(source, data, has_limits ? &limits : nullptr);

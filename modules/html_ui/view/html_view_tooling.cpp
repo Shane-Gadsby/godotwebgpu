@@ -280,6 +280,9 @@ Dictionary HtmlView::get_update_stats() const {
 	d["restyled_elements"] = (int64_t)tooling.restyled_last;
 	d["restyled_elements_total"] = (int64_t)style_engine.get_restyled_element_count();
 	d["sheet_rebuilds"] = (int64_t)sheet_rebuilds;
+	d["sheet_edits"] = (int64_t)sheet_edits;
+	d["sheet_edit_marked"] = (int64_t)sheet_edit_marked;
+	d["font_faces_kept"] = (int64_t)font_faces_kept;
 	d["patched_elements_total"] = (int64_t)style_engine.get_patched_element_count();
 	d["laid_out"] = tooling.laid_out_last;
 	d["full_layout"] = tooling.full_layout_last;
@@ -339,6 +342,9 @@ Dictionary HtmlView::get_update_stats() const {
 }
 
 void HtmlView::_tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted) {
+	if (handlers_due) {
+		_check_handlers(); // (after the bindings and components of this update made their rows and instances: task 637)
+	}
 	tooling.update_serial++;
 	tooling.restyled_last = style_engine.get_restyled_element_count() - p_restyled_before;
 	tooling.laid_out_last = p_laid_out;
@@ -586,7 +592,7 @@ bool HtmlView::get_box_model(NodeId p_node, Dictionary &r_model) const {
 	Rect2 border = bx.border_rect;
 	border.position -= _scroll_of_ancestors(it->value);
 	const EdgeSizes &m = bx.margin;
-	const EdgeSizes &b = bx.has_border_override ? bx.border_override : bx.border;
+	const EdgeSizes &b = bx.has_border_override ? bx.rare().border_override : bx.border;
 	const EdgeSizes &p = bx.padding;
 	const Rect2 margin = border.grow_individual(m.left, m.top, m.right, m.bottom);
 	const Rect2 padding = border.grow_individual(-b.left, -b.top, -b.right, -b.bottom);

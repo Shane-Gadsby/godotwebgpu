@@ -31,6 +31,7 @@
 #include "html_binding.h"
 
 #include "../dom/html_parser.h"
+#include "../language/lang_problems.h"
 #include "form_controls.h"
 #include "html_locale_format.h"
 #include "html_view.h"
@@ -2142,6 +2143,30 @@ static bool read_member(const Variant &p_model, const StringName &p_name, Varian
 	return valid;
 }
 
+// " Did you mean 'gold'?" for a name a model, or a value on the way along a path, does not have (task 637): the nearest property, or key
+// of a Dictionary, or empty when none is near.
+static String did_you_mean_member(const Variant &p_owner, const String &p_name) {
+	Vector<String> names;
+	if (Object *o = p_owner.get_validated_object()) {
+		List<PropertyInfo> properties;
+		o->get_property_list(&properties);
+		for (const PropertyInfo &pi : properties) {
+			if (!(pi.usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP)) && !pi.name.is_empty() && !pi.name.contains_char('/')) {
+				names.push_back(pi.name);
+			}
+		}
+	} else if (p_owner.get_type() == Variant::DICTIONARY) {
+		const Dictionary d = p_owner;
+		for (const Variant &k : d.keys()) {
+			if (k.get_type() == Variant::STRING || k.get_type() == Variant::STRING_NAME) {
+				names.push_back(String(k));
+			}
+		}
+	}
+	const Vector<String> nearest = lang_nearest_names(p_name, names, 1);
+	return nearest.is_empty() ? String() : vformat(" Did you mean '%s'?", nearest[0]);
+}
+
 bool ViewBindings::is_global_name(const StringName &p_name) {
 	if (p_name == StringName()) {
 		return false;
@@ -2233,7 +2258,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 			if (m.get_type() == Variant::NIL) {
 				return ST_UNAVAILABLE;
 			}
-			r_error = vformat("'%s' is not a property of the model (%s), an autoload or an engine singleton.", String(p_chain.root), Variant::get_type_name(m.get_type()));
+			r_error = vformat("'%s' is not a property of the model (%s), an autoload or an engine singleton.%s", String(p_chain.root), Variant::get_type_name(m.get_type()), did_you_mean_member(m, String(p_chain.root)));
 			return ST_ERROR;
 		}
 	}
@@ -2252,7 +2277,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 		bool valid = false;
 		Variant next = seg.is_index ? cur.get(Variant(seg.index), &valid) : cur.get_named(seg.name, valid);
 		if (!valid) {
-			r_error = vformat("cannot read '%s' of a %s value.", String(seg.name), Variant::get_type_name(cur.get_type()));
+			r_error = vformat("cannot read '%s' of a %s value.%s", String(seg.name), Variant::get_type_name(cur.get_type()), seg.is_index ? String() : did_you_mean_member(cur, String(seg.name)));
 			return ST_ERROR;
 		}
 		cur = next;
@@ -3822,6 +3847,7 @@ void ViewBindings::set_model(HtmlView &p_view, const Variant &p_model) {
 		}
 	}
 	model = p_model;
+	p_view.schedule_handler_check(); // a receiver for on:* handlers (task 637)
 	if (live_count > 0) {
 		for (uint32_t i = 0; i < slots.size(); i++) {
 			if (slots[i] && slots[i]->root_node == INVALID_NODE) {
@@ -3853,6 +3879,7 @@ void ViewBindings::set_node_model(HtmlView &p_view, NodeId p_node, const Variant
 	} else {
 		node_models[p_node] = p_model;
 	}
+	p_view.schedule_handler_check(); // a receiver for on:* handlers (task 637)
 	// Everything below it now has this root.
 	for (NodeId n = dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = dom.next_in_tree_order(n, p_node)) {
 		if (HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(n)) {

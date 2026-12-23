@@ -90,6 +90,8 @@ public:
 	static void register_path(const String &p_tag, const String &p_html_path, const String &p_script_path);
 	static void register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script);
 	static void unregister(const String &p_tag);
+	// Drops every registration (module shutdown), so no Ref<Script> outlives the script languages.
+	static void clear();
 	// Registers every `<name>.html` under the project setting `html_ui/components/folder` whose name has a hyphen and which
 	// was not registered by hand. Runs once, on first use; rescan() runs it again.
 	static void ensure_scanned();
@@ -150,6 +152,8 @@ public:
 	void attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new);
 	// The component script object `on:click="method"` on p_node resolves to, or nullptr.
 	Object *find_handler_object(NodeId p_node, const StringName &p_method) const;
+	// The script object of the component whose template made this node, or null (no component, or one with no script).
+	Object *get_scope_object(NodeId p_node) const;
 	Ref<RefCounted> get_component(NodeId p_node) const;
 	// The host whose template p_node was cloned from, or INVALID_NODE for a node of the page (binding).
 	NodeId get_scope_host(NodeId p_node) const {
