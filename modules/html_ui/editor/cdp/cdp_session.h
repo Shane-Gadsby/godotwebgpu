@@ -61,6 +61,7 @@ private:
 	HashSet<int64_t> children_sent;
 	uint32_t document_epoch = 0;
 	int bad_messages = 0;
+	int64_t current_id = 0; // The id of the message being handled.
 	CdpConsoleState console_state;
 	CdpAccessibilityState accessibility_state;
 	CdpEventsState events_state;
@@ -75,6 +76,10 @@ public:
 
 	// One text message. Returns false when the client has sent too many that are not protocol messages and should be dropped.
 	bool handle_message(const String &p_text);
+
+	// The id of the command being handled, and the answer to a command that was deferred (CdpResponse::deferred).
+	int64_t get_current_id() const { return current_id; }
+	void send_response(int64_t p_id, const CdpResponse &p_response);
 
 	// Sends an event, when the client enabled the domain it belongs to (the part of the method before the dot).
 	void send_event(const String &p_method, const Dictionary &p_params);

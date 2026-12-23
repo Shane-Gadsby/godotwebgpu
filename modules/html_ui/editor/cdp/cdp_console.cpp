@@ -347,6 +347,7 @@ static void _sync_lint(CdpSession &p_session, HtmlView *p_view) {
 
 static void _deliver_session(CdpSession &p_session) {
 	cdp_output_deliver(p_session); // The game's own output belongs to no page.
+	cdp_evaluate_tick(p_session); // An input that waits for a signal may have waited long enough.
 	CdpPage *page = p_session.get_page();
 	const bool runtime = p_session.is_domain_enabled("Runtime");
 	const bool log = p_session.is_domain_enabled("Log");

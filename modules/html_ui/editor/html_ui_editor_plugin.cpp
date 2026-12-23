@@ -729,6 +729,10 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("test_style_edit", "op", "selector", "property", "value"), &HtmlUIEditor::test_style_edit);
 	ClassDB::bind_method(D_METHOD("test_describe_styles"), &HtmlUIEditor::test_describe_styles);
 	ClassDB::bind_method(D_METHOD("get_designer_state"), &HtmlUIEditor::get_designer_state);
+	ClassDB::bind_method(D_METHOD("get_command_report"), &HtmlUIEditor::get_command_report);
+	ClassDB::bind_method(D_METHOD("run_command", "id"), &HtmlUIEditor::run_command);
+	ClassDB::bind_method(D_METHOD("get_command_unavailable", "id"), &HtmlUIEditor::get_command_unavailable);
+	ClassDB::bind_method(D_METHOD("get_context_menu"), &HtmlUIEditor::get_context_menu);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
 	ClassDB::bind_method(D_METHOD("test_layout_toggle", "node", "on"), &HtmlUIEditor::test_layout_toggle);
 	ClassDB::bind_method(D_METHOD("test_refresh_layout"), &HtmlUIEditor::test_refresh_layout);
@@ -741,6 +745,10 @@ HtmlUIEditor::HtmlUIEditor() {
 	set_default_slot(EditorDock::DOCK_SLOT_MAIN_SCREEN);
 	cdp = memnew(HtmlUICdp(this));
 	_build_ui();
+	set_process_shortcut_input(true);
+	if (!active_editor) {
+		active_editor = this;
+	}
 }
 
 void HtmlUIEditor::_build_ui() {
@@ -952,6 +960,7 @@ void HtmlUIEditor::_build_ui() {
 		view->set("bind_preview", true);
 		stage->add_child(view);
 		view->connect("html_event", callable_mp(this, &HtmlUIEditor::_on_html_event));
+		view->connect(SceneStringName(gui_input), callable_mp(this, &HtmlUIEditor::_page_gui_input));
 	} else {
 		if (view_object) {
 			memdelete(view_object);
@@ -1129,6 +1138,9 @@ void HtmlUIEditor::_build_ui() {
 void HtmlUIEditor::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_PREDELETE: {
+			if (active_editor == this) {
+				active_editor = nullptr;
+			}
 			if (cdp) {
 				memdelete(cdp);
 				cdp = nullptr;
@@ -1155,6 +1167,11 @@ void HtmlUIEditor::_notification(int p_what) {
 		case NOTIFICATION_PROCESS: {
 			// Only while the DevTools listener is on: the setting off means no process at all.
 			cdp->poll();
+		} break;
+		case NOTIFICATION_VISIBILITY_CHANGED: {
+			if (is_visible_in_tree()) {
+				_update_command_tooltips();
+			}
 		} break;
 	}
 }
@@ -2318,6 +2335,26 @@ void HtmlUIEditor::_show_hover(int p_node) {
 }
 
 void HtmlUIEditor::_dom_tree_gui_input(const Ref<InputEvent> &p_event) {
+	// The command list's keys of the element tree (Delete, Duplicate, Move) and its right-click menu.
+	if (HtmlUI::HtmlUICommands::dispatch(this, p_event, HtmlUI::EditorCommand::TREE)) {
+		dom_tree->accept_event();
+		return;
+	}
+	Ref<InputEventMouseButton> mb = p_event;
+	if (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MouseButton::RIGHT) {
+		TreeItem *clicked = dom_tree->get_item_at_position(mb->get_position());
+		if (clicked && !document.is_null()) {
+			const int node = clicked->get_metadata(0);
+			if (!selection.has(node)) {
+				_select_node(node);
+			}
+		}
+		if (!document.is_null()) {
+			open_context_menu(HtmlUI::EditorCommand::TREE_MENU, dom_tree->get_screen_transform().xform(mb->get_position()));
+			dom_tree->accept_event();
+		}
+		return;
+	}
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_null()) {
 		return;

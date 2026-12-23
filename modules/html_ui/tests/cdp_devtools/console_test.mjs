@@ -144,7 +144,7 @@ async function main() {
 		check(`Runtime.evaluate ${JSON.stringify(bad)} is an error or a plain answer, not a crash`, !!r.error || !!r.result, JSON.stringify(r).slice(0, 200));
 	}
 	r = await a.rpc('Runtime.callFunctionOn', { functionDeclaration: 'function(){}', objectId: `node:${buyNode.nodeId}` });
-	check('Runtime.callFunctionOn answers with the console\'s red error, not a result', !r.error && !!r.result?.exceptionDetails && /does not change/.test(r.result.result.description), JSON.stringify(r));
+	check('Runtime.callFunctionOn answers with the console\'s red error, not a result, in the preview', !r.error && !!r.result?.exceptionDetails && /runs no expressions/.test(r.result.result.description), JSON.stringify(r));
 	r = await a.rpc('Runtime.getProperties', { objectId: 'list:999' });
 	check('Runtime.getProperties of a list that is not there is an error', !!r.error, JSON.stringify(r));
 	for (let i = 0; i < 40; i++) await ev1("$$('li')");

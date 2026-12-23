@@ -1570,6 +1570,7 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 		return false;
 	}
 	ComputedStyle &style = *writing;
+	ComputedStyle &anim_old_values = style_scratch().anim_old_values;
 	bool containing_block = false;
 	for (uint16_t prop : anim_props) {
 		if (css_property_may_make_containing_block((CssProp)prop)) {

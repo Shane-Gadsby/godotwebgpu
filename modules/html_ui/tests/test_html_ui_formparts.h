@@ -131,7 +131,7 @@ static Ref<HtmlElement> el(HtmlView *p_view, const String &p_id) {
 // The border box of the box of p_node, in view space.
 static Rect2 rect_of(HtmlView *p_view, NodeId p_node) {
 	const LayoutTree &tree = p_view->get_layout_tree();
-	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
 	}
@@ -1563,7 +1563,7 @@ TEST_CASE("[HtmlUI][FormParts] a customizable select: the author's button, selec
 static float field_x(HtmlView *p_view, const char *p_part) {
 	const NodeId n = part_of(p_view, "d", p_part);
 	REQUIRE(n != INVALID_NODE);
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view->get_layout_tree().node_to_box.find(n);
+	NodeBoxMap::ConstIterator it = p_view->get_layout_tree().node_to_box.find(n);
 	REQUIRE(it);
 	return p_view->get_layout_tree().boxes[it->value].border_rect.position.x;
 }

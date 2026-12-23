@@ -1377,7 +1377,7 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		}
 	}
 	// Where the box is.
-	HashMap<NodeId, BoxId>::Iterator it = view->layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		child->hide();
 		return;

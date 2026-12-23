@@ -80,6 +80,7 @@
 #include "editor/html_go_to.h"
 #include "editor/html_navigation.h"
 #include "editor/html_outline.h"
+#include "editor/html_ui_commands.h"
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
@@ -192,7 +193,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #endif
 	// Pictures decode off the main thread and arrive when they are ready (paint/image_decode.h); off, a view decodes them in place.
 	GLOBAL_DEF("html_ui/images/async_decode", true);
-	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default.
+	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default:
+	// with the painter ordering a run by texture (task 715), a list of icons drew 120 calls with the atlas off and on alike.
 	GLOBAL_DEF("html_ui/images/atlas", false);
 	// Megabytes of pictures the cache keeps for pages that no longer draw them: over it, the least recently used are dropped (a picture a view
 	// draws is never dropped). 0 keeps nothing a view is not drawing. A picture whose file changed is loaded again whatever this says.
@@ -277,6 +279,9 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 	HtmlUI::ElementMotions::finalize();
+#ifdef TOOLS_ENABLED
+	HtmlUI::HtmlUICommands::free_list();
+#endif
 	if (resource_loader_html_ui.is_valid()) {
 		ResourceLoader::remove_resource_format_loader(resource_loader_html_ui);
 		resource_loader_html_ui.unref();

@@ -92,7 +92,7 @@ static Rect2 border_rect_of(HtmlView *p_view, const String &p_id) {
 	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
 	REQUIRE(e.is_valid());
 	const LayoutTree &tree = p_view->get_layout_tree();
-	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(e->get_node());
+	NodeBoxMap::ConstIterator it = tree.node_to_box.find(e->get_node());
 	REQUIRE(it);
 	return tree.boxes[it->value].border_rect;
 }
@@ -322,13 +322,23 @@ TEST_CASE("[HtmlUI][ImageDecode] a second view that wants the same picture is to
 	memdelete(two);
 }
 
-// The atlas is on for the test: small pictures that arrive are copied into a shared page.
+// The atlas is on for the test: small pictures that arrive are copied into a shared page. (It is on by default since task 715.)
 struct AtlasOn {
 	AtlasOn() {
 		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", true);
 	}
 	~AtlasOn() {
+		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", true);
+	}
+};
+
+// The atlas is off for the test.
+struct AtlasOff {
+	AtlasOff() {
 		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", false);
+	}
+	~AtlasOff() {
+		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", true);
 	}
 };
 
@@ -428,6 +438,7 @@ TEST_CASE("[HtmlUI][ImageDecode][Atlas] an <img> drawn from the atlas has its si
 
 TEST_CASE("[HtmlUI][ImageDecode][Atlas] off, a picture is a texture of its own") {
 	Fixture fixture;
+	AtlasOff off;
 	const String url = png_url(10, 10);
 	{
 		ImageDecodeScope scope(true);

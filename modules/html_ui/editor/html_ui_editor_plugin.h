@@ -32,6 +32,7 @@
 
 #include "html_preview_map.h"
 #include "html_source_tree.h"
+#include "html_ui_commands.h"
 #include "source_edit.h"
 
 #include "core/templates/hash_map.h"
@@ -64,6 +65,7 @@ class Tree;
 class VBoxContainer;
 class TreeItem;
 class Label;
+class PopupMenu;
 class SplitContainer;
 class HtmlUIEditorTools;
 class HtmlUIDesigner;
@@ -436,6 +438,30 @@ private:
 	void _delete_selected();
 	void _duplicate_selected();
 	void _move_selected(int p_direction);
+
+	// The command list (html_ui_commands.h): what each action does, why it cannot, the right-click menus and the keys.
+	static HtmlUIEditor *active_editor;
+	PopupMenu *context_menu = nullptr;
+	static String _why_no_page(const HtmlUIEditor *p_editor);
+	static String _why_no_element(const HtmlUIEditor *p_editor);
+	static String _why_no_source(const HtmlUIEditor *p_editor);
+	static String _why_no_design(const HtmlUIEditor *p_editor);
+	void _cmd_wrap_in_box();
+	void _cmd_add_class();
+	void _cmd_show_in_source();
+	void _cmd_select_parent();
+	void _cmd_step_file(int p_direction);
+	void _cmd_step_zoom(int p_direction);
+	void _cmd_choose_device(int p_index);
+	void _cmd_choose_zoom(int p_index);
+	void _cmd_show_tab(int p_index);
+	void _cmd_insert_element(int p_index, bool p_inside);
+	void _cmd_press_source_shortcut(const String &p_path);
+	void _cmd_audit();
+	void _cmd_escape();
+	void _command_menu_pressed(int p_index);
+	void _page_gui_input(const Ref<InputEvent> &p_event);
+	void _update_command_tooltips();
 	void _palette_insert(bool p_inside);
 	void _palette_activated(int p_index);
 
@@ -507,6 +533,21 @@ protected:
 
 public:
 	virtual void input(const Ref<InputEvent> &p_event) override;
+	virtual void shortcut_input(const Ref<InputEvent> &p_key_event) override;
+
+	// The screen's actions as one list (task 729): the table of commands, the one screen the palette's entries act on, a message in the
+	// status line, and a right-click menu at a screen position (p_menu is an HtmlUI::EditorCommand::Menu).
+	static void build_commands(Vector<HtmlUI::EditorCommand> &r_list);
+	static HtmlUIEditor *get_active() { return active_editor; }
+	void show_message(const String &p_message, bool p_error = false) { _show_status(p_message, p_error); }
+	void open_context_menu(int p_menu, const Point2 &p_screen_position);
+	// A right click on the page at p_point (in the page's coordinates, as seen by p_from): the element under it is selected, then the menu opens.
+	void open_page_context_menu(const Point2 &p_point, Control *p_from);
+	PopupMenu *get_context_menu() const { return context_menu; }
+	// For the windowed test (tests/editor_commands): the list as the editor has it, running one by id, and the reason one cannot run.
+	Dictionary get_command_report() const;
+	bool run_command(const String &p_id);
+	String get_command_unavailable(const String &p_id) const;
 
 	// Bound for undo/redo: set the text of a file (this document, or a linked stylesheet).
 	void set_file_text(const String &p_path, const String &p_text);

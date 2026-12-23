@@ -2175,7 +2175,7 @@ per animating panel per frame; for a wall of always-redrawing panels turn `mipma
 
 **Atlas** (`paint/image_atlas.{h,cpp}`, off by default: `html_ui/images/atlas`, `GODOT_HTML_UI_ATLAS=0|1` overrides it for A/B runs). A decoded picture of at most 64x64 px that arrives through the decoder is copied, with its edge pixels repeated one pixel around it, into a 512x512 RGBA8 page (shelf packing; the page's CPU copy is kept for the next update and for `make_whole()`), and the cache holds an `AtlasTexture` of its region. `html_ui_load_image(..., p_atlas_ok)`: only the `<img>` layout and paint sites pass true; every other caller (shader samplers, masks, border images, backgrounds, list markers) gets a texture of the picture alone, made from the page on the first such request and cached. Pages upload once per `tick()` (`ImageAtlas::upload_count()`). Pictures from the resource loader, bigger ones, and every synchronous decode keep textures of their own.
 
-**Atlas decision (measured, left off).** `bench_vs_control`'s 500 slot inventory with `<img>` icons (100 files, 36x36), `GODOT_HTML_UI_ATLAS=0|1` interleaved, 5 rounds, RTX 4080 SUPER under Xvfb: main thread work before draw 3.18 -> 3.04 ms (the off runs span 2.94 to 3.39), render CPU 0.60 -> 0.58 ms, GPU 3.34 ms both, draw calls 1,531 both, canvas items 1,062 both, frame 17.3 -> 17.1 ms. The 500 `<img>` draws stay 500 draw calls whatever texture they read; the 1 ms the earlier sprite sheet probe saved came from one CSS background instead of 500 elements, which atlasing cannot give. So `html_ui/images/atlas` stays off. Imported (resource loader) pictures are copied in only when `Texture2D::get_image()` returns them uncompressed and at most 64 px. Tests: `[ImageDecode][Atlas]` (one upload for forty pictures, padding ring, region callers only, off means own texture).
+**Atlas decision (measured on 2026-12, left off until task 715 turned it on: see below).** `bench_vs_control`'s 500 slot inventory with `<img>` icons (100 files, 36x36), `GODOT_HTML_UI_ATLAS=0|1` interleaved, 5 rounds, RTX 4080 SUPER under Xvfb: main thread work before draw 3.18 -> 3.04 ms (the off runs span 2.94 to 3.39), render CPU 0.60 -> 0.58 ms, GPU 3.34 ms both, draw calls 1,531 both, canvas items 1,062 both, frame 17.3 -> 17.1 ms. The 500 `<img>` draws stay 500 draw calls whatever texture they read; the 1 ms the earlier sprite sheet probe saved came from one CSS background instead of 500 elements, which atlasing cannot give. So `html_ui/images/atlas` stayed off. That measurement was of 500 `<img>` draws that each followed another texture in the run; once a run's ops are drawn grouped by texture (`_plan_run()`, task 715: see "GPU side of painting" below) the icons of a run that share a page are one batch. On the list of `tests/gpu_paint` the atlas alone moved no draw call (the ordering took 255 to 120), so it is on for the fewer textures and uploads, not for a count of draws. Imported (resource loader) pictures are copied in only when `Texture2D::get_image()` returns them uncompressed and at most 64 px. Tests: `[ImageDecode][Atlas]` (one upload for forty pictures, padding ring, region callers only, off means own texture).
 
 **Decode numbers.** 16 PNG files of 1024x1024 in one page, first frame 331 ms decoding in place, 137 ms with `async_image_decode`; arrival frames 12-13 ms (a 2 ms budget of texture making a frame) against 9.6 ms idle. 500 small imported icons: 155 -> 147 ms (the first frame is mostly the engine's own start).
 
@@ -2903,6 +2903,18 @@ to what changed rather than walking the whole page.
   records the whole list. `PaintCache::test_exact_env_only` gives the old rule for tests, `PaintCache::env_reused` counts the chunks kept
   for another environment. Not done: a scroller still builds its own chunk for each step (an unculled walk of its rows and two passes over
   them, DL-6), and an element that moved but has chunks below it is built again (its own ops only, DL-7).
+- **A paint change to a row of a plain block list and a scroll step are set in place (task 713, DL-5 and DL-6).** A chunk that records at least
+  `patch_min_ops` (24) ops keeps `ChunkPatchData` (`display_list.h`): the op range each box it walks itself wrote per phase (`BoxOpsRange`:
+  own, text, decoration, first line, and whether an outline followed), the builder state before its scroll layer (`ChunkInner`), the index of
+  its scroll op and the range of its scrollbars. `try_incremental_build()` sends a changed box (damage `self_boxes` or a DOM paint-dirty node)
+  to `note_box_changed()` and a scrolled box to `note_scroll_changed()` and, where the chunk can be patched (`patch_chunk_usable()`: mounted,
+  environment known, nothing that is culled, 3D, fixed, escaped, backdrop or `sensitive_to_*`), `evaluate_patches()` writes the box and what
+  is under it (to the next chunk) again into a scratch chunk with the state restored from `ChunkInner`; it is accepted only when every range
+  has the same number of ops, no outline appeared, the scratch has no side tables and its flags are within the chunk's. `commit_patches()`
+  then overwrites the ops in place (and the scroll op's transform and the scrollbars for a scroll), after which the chunk counts as changed
+  for the painter, which is unchanged. A scroller with chunks below it gets `env_moved_serial`, so a later edit in a child builds it once.
+  `PaintCache::test_no_patch` gives the old rule for tests. Not done: a text edit (the text box is made new), culled pages, DL-6's
+  z-list reuse and cull-by-position, PNT-10 (`canvas_painter.cpp`).
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`
@@ -3373,7 +3385,7 @@ at most 1024 characters of selector and 4096 of expression, no NUL. A valid quer
 `NodeList(n)` array whose items `Runtime.getProperties` lists (at most 2000 nodes, 32 lists per client; the oldest are forgotten). Anything
 else is answered, in the UI screen's preview, with a result and `exceptionDetails` that it runs no expressions (a running game's page runs a Godot
 `Expression`: "Values in the console", below); a query with a bad selector or a syntax slip is a `SyntaxError` and bad parameters are `-32602`.
-`Runtime.callFunctionOn` answers the console's red error that the console does not change values (the edit of a value is the next phase).
+`Runtime.callFunctionOn` does one thing, the edit of a value in an opened object of a game ("Changing things in the console" below); any other function is the console's red error.
 `Log.startViolationsReport` validates its config and does nothing (there are no long tasks to report).
 
 What the preview does not run. The editor's preview sets `script_handlers_enabled` to false and binds the page to its `html-sample-model`;
@@ -3483,7 +3495,7 @@ member of nothing is the browser's "Cannot read properties of null").
 Limits. The preview runs no handler, so what is listed is what the page declares; a game's handlers (and `html_event` listeners that a game's
 script added) come with the relay. The click report is for one point (the centre, or a given point) and for the current layout: it is not a
 trace of an event that has happened, and a hover or press changes nothing in it. An element's other properties (the ones a browser lists:
-`className`, `offsetWidth`, ...) are not there, and `Runtime.callFunctionOn` stays the no-JavaScript error.
+`className`, `offsetWidth`, ...) are not there, and `Runtime.callFunctionOn` stays the no-JavaScript error (but for the edit of a value, "Changing things in the console").
 
 Test: `modules/html_ui/tests/test_html_ui_devtools_events.h` (`[HtmlUI][DevTools][Events]`: the view's three answers and the command table)
 and `events_test.mjs`, the seventh part of the CDP `run.sh` (page `events.html`; the editor plugin has an `add_listener` command that adds
@@ -3610,8 +3622,8 @@ Tests: `game_test.mjs`, the tenth part of the CDP `run.sh` (a real game run by t
 
 The Console of a game's page (`CdpPage::console_runs_expressions()`, true for `GamePage` and false for the UI screen's preview, where the editor
 process is not a place to run what a client types) reads the live values of the running game. The design is the board document
-`devtools-live-console-2026-12-23`, phase 1; phase 2 (statements, assignment, editing in place, autocomplete of methods, the paused frame) plugs into
-the seams named below. Code: `editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_output.{h,cpp}`, and the routing in `cdp_console.cpp`.
+`devtools-live-console-2026-12-23`: phase 1 (reading, task 669) and phase 2 (changing, task 670, "Changing things in the console" below). Code:
+`editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_snippet.{h,cpp}` (statements), `editor/cdp/cdp_output.{h,cpp}`, and the routing in `cdp_console.cpp`.
 
 - **What the frontend sends** (recorded from Chrome 159 against a game; the table is in the board document, "What the frontend sends"). At every
   key it sends `Runtime.evaluate` with `throwOnSideEffect: true` (`timeout: 500`, `generatePreview: true`) for the grey preview, and
@@ -3639,9 +3651,7 @@ the seams named below. Code: `editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_
 - **`Runtime.getProperties`** lists an Object's script variables first, then its engine properties that the editor shows, then the script's methods as
   functions, and puts `[[script]]`, `[[class]]`, `[[parent]]`, `[[children]]` and `[[signals]]` in `internalProperties`. An Array lists 2000 entries and
   its `length`, a Dictionary 2000 keys; `nonIndexedPropertiesOnly` leaves out the indexes. Reading calls the getters, as Godot's remote inspector does.
-- **Seams for phase 2.** `Held::owner` and `Held::key` say where a value was read from (the object and the property) for the write behind
-  `Runtime.callFunctionOn`, whose answer is now the console's red error; `cdp_evaluate_expression()` is where a statement route is tried when the text
-  is not an Expression; `Runtime.globalLexicalScopeNames` and the scope's property list already give completion its names.
+- **Phase 2** is the next part, "Changing things in the console".
 
 #### The game's output
 
@@ -3653,6 +3663,54 @@ gives it to every page's sessions. A client that has the Runtime domain is told 
 written. A client is told 40 a frame and 300 a second at most; the rest are counted and one warning says how many (once a second). An error that raised
 inside an event handler is the page's own console entry (`HtmlConsole`) and is not told twice. The editor's own debugger still gets the output as it
 always did.
+
+
+#### Changing things in the console (task 670)
+
+- **Statements.** `cdp_evaluate_expression()` parses the text as an `Expression` first, exactly as before. When it does not parse (and the request
+  is not a preview) the text is statements: `cdp_snippet_run()` (`cdp_snippet.cpp`) makes a small script, `extends RefCounted` with the console's
+  names as members (`view`, `model`, `tree`, `root`, `scene`, `document`, `_last`, `_0`..`_4`, the console's variables, the frame's names) and the
+  input as the body of `_run()`, validates it with the GDScript language's editor interface (`ScriptLanguage::get_editor_language()->validate()`, so
+  the error has a message and a line and nothing reaches the engine log), compiles it through `ClassDB::instantiate("GDScript")` (so the module
+  needs no dependency on `modules/gdscript`), sets the members, calls `_run()` and reads the members back. The shorthands are rewritten outside
+  strings and comments (`$0` to `_0`, `$_`, `$('x')` to `_q('x')`, `$$('x')` to `_qa('x')`). The value of the answer: when the last line is an
+  expression (tried as `return <line>`, kept if it validates) its value; when it is an assignment to a plain path (`model.gold += 5`) the value
+  read from that path afterwards, as a browser answers an assignment; else `undefined`. At most 400 lines.
+- **Console variables.** `var x = 3` at column 0 becomes a member and an assignment; the names are kept in `CdpEvalState::vars` (100 at most, per
+  client) and are read by `CdpScope::_get()` too, so `x * 2` is an Expression. Later inputs have them as members and what they assign stays.
+- **Errors.** A compile error is a `SyntaxError` with the line (and "(line N)" in the text for more than one line; `exceptionDetails.lineNumber`).
+  A script error of the run is raised through the engine's error handler, which cannot return it: `CdpErrorCapture` (`cdp_output.h`) collects
+  script errors of the main thread while the input runs, and the game's own error handler leaves those out, so the red answer is the only place
+  they appear. Errors that are not a script's (a `push_error()` inside) stay in the output. `NoErrorBreaks` keeps Godot's debugger from stopping at
+  generated code.
+- **`await`.** A coroutine's first call returns a `GDScriptFunctionState`; the answer is then deferred (`CdpResponse::deferred`,
+  `CdpSession::send_response()` with the message id taken by `get_current_id()`). `CdpAwait` connects `completed`, keeps the script object and the
+  state alive, and answers when it fires; `cdp_evaluate_tick()` (once a frame, from the console's delivery) gives up after
+  `CdpEvalState::await_seconds` (10) with an error. Eight at most per client; they are freed with the session. An error raised after the wait
+  goes to the game's output, as the capture ended when the input first returned.
+- **The prompt.** `Runtime.compileScript` answers a `SyntaxError: Unexpected end of input` exception when the text is not an Expression and
+  `cdp_snippet_incomplete()` says it is cut short (an open bracket or string, a last line that ends with an operator, `,`, `.`, `\`, `and`/`or`/...,
+  or the `:` of a block): the frontend then adds a line on Enter instead of running it. Everything else answers success, so a wrong line runs and
+  shows its own error.
+- **Editing in place.** `Held` also has `parent` (the id of the held list or object a value was a row of) beside `owner` and `key`;
+  `getProperties` fills them. `Runtime.callFunctionOn` recognises the one function `function(a, b) { this[a] = b; }` (whitespace ignored): the
+  held value is the object, the first argument the name, the second a value (`{value}`, `{unserializableValue}` or `{objectId}` of a held value).
+  `_assign()` sets a property of an Object (read-only and unknown names are errors), an entry of a Dictionary (an existing key by its row name,
+  else a new String key) or of an Array, an index of a Packed array or a part of a built-in value; for the last two the changed copy is written
+  back through `owner` / `parent`, recursively. `_convert()`: a whole float to an `int`, an int to a `float`, a string to a name, a path or a
+  colour; nothing else is guessed. Any other function answers the red "does not run JavaScript functions" error. After a write the page is told
+  (`notify_changed()`), and so is it after an Enter that ran a statement or an Expression with a call.
+- **Completion.** `getProperties` with `ownProperties: false` and `nonIndexedPropertiesOnly: true` (the frontend's completion; the other calls
+  do not have `ownProperties: false`) adds the methods as function rows: an Object's (`get_method_list()`), a built-in type's
+  (`Variant::get_builtin_method_list()`), the engine's utility functions (`print`, `str`, ...) for `globalThis`. Names that begin with `_` are left
+  out. Opening an object does not list them.
+- **The paused frame.** When `ScriptDebugger::get_break_language()` is set, `CdpScope` reads the top frame's members and locals
+  (`debug_get_stack_level_members/locals(0)`), which are names in Expressions and members of statements. After a statement the members that
+  changed are written to the frame's `ScriptInstance`; a local is a copy and is not written.
+- **Not done.** Defining a `func` or a `class` in the console (the body is a function), a timeout for an endless loop (GDScript cannot be
+  interrupted), `Debugger` breakpoints and stepping (phase 3).
+
+Tests: `[HtmlUI][DevTools][Console]` in `tests/test_html_ui_devtools_console.h` and the console block and the breakpoint block of `game_test.mjs`.
 
 ## Selecting page text by touch (task 520)
 
@@ -3704,3 +3762,13 @@ events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_updat
   null, so the gesture, pointer and paint paths are those of before (the whole `[HtmlUI]` suite is the proof).
 - Tests: `tests/test_html_ui_touch_selection.h`, each proven to fail without its code (a temporary `TS_MUTATE` switch per branch).
   The device kit's step 10 (`tests/html_ui_device_checks`) is the hand check on a phone.
+
+## GPU side of painting (tasks 715, 716, 717)
+
+Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log), speed-ups after; `tests/test_html_ui_gpu_paint.h` holds the counts and `tests/gpu_paint/run.sh` the pictures (each speed-up off and on, and the build before).
+
+**Draw calls (715).** The engine starts a draw call at every change of texture inside a canvas item (`renderer_canvas_render_rd.cpp`: texture, MSDF, LCD), and a run's ops are recorded in paint order, so a list of rows with a background, a text and an icon each switched three times a row. `_plan_run()` (once for each run recorded; the order is kept in `Node::run_order` for `_rewrite_rows()`, empty when it is paint order) puts each op in the latest batch of its texture (`_plan_key()`: the data texture for boxes, shadows and gradients; the font and size of the first glyph for a text; the picture's texture for an image) unless an op that is drawn after that batch and was painted before this one overlaps it (the ink rectangles: the quad a box or shadow draws, the line box widened by the glyphs' reach for a text, the rectangle of an image). An op that cannot be bounded (a stylebox, a text with a stroke, an effect or a vertical flow) stays behind everything painted before it. `Stats::run_batches` is the draw calls the commands of the recorded runs make; `run_batches_paint_order` what they would make in paint order. `GODOT_HTML_UI_ORDER=0` (or `set_order_by_texture(false)`) turns it off. With the image atlas on, its pictures share one texture, so the icons of a run are one batch; it is off by default, as on the measured list it moved no draw call.
+
+**Pixels (716).** An outer box-shadow is the frame around `_shadow_hole()` (the box less the curves of its corners and four pixels: where its own coverage is 1 and the shadow's alpha exactly 0), up to four quads of the one row (`Stats::shadow_quad_area`: 161,397 px2 for the test page against 55,688); the hash of a shadow's commands includes the radii for that reason. A shadow's eight slots are read once per vertex into flat varyings (`v_b0` to `v_b4` as the box has them, `v_s5` to `v_s7`), so a shadow's pixel fetches nothing (33 texels before); `stop_pos()` reads one float, not four to take one; a border's style one float and a gradient's `under` and `per` what they use. `GODOT_HTML_UI_SHADOW_RING=0` turns the frame off. Not done: an RGBA32F data texture (one fetch for a slot), which needs `texture_2d_update_rows()` widened and a check that the web driver binds a float texture to a `sampler2D` with `texelFetch`; the lighter blur kernel (PNT-9) changes the blur's profile.
+
+**Copies of the render target (717).** A backdrop-filter or blend layer asks the engine for a copy of the target behind it (`canvas_item_set_copy_to_backbuffer`); `_set_copy_rect()` gives the element's rectangle grown by the blur's reach (6 + 6 sigma, at most 406 px, plus the drop-shadow offsets) instead of an empty rectangle (the whole target). The engine used `copy_back_buffer->rect` as pixels, though the cull makes `screen_rect` (the rectangle through the item's transform and the canvas', cut to the clip): `renderer_canvas_render_rd.cpp` now rounds that outwards. A later item that reads the screen texture takes the copy only when it lies inside the rectangle copied (`screen_texture_region`), else it asks for the whole target as before. `GODOT_HTML_UI_COPY_RECT=0` asks for the whole target again; `get_backdrop_copies()` counts the copies of each kind; the engine's verbose log has a `Back buffer copies: N, P pixels` line for each frame that copied. An empty `PUSH_CLIP`/`POP_CLIP` pair inside a chunk (an `<img>` leaves one after its picture) no longer makes the chunk unbucketable, which is what let the chunks of a list share a run at all. A bucket is at most eight chunks and 32 ops, so the grouping reaches that far. Not done: PNT-4 (a rounded clip in the fragment shader), PNT-7 (a quiet blend or isolation layer rendered once) and PNT-16 (a colour-only filter folded into the colours).

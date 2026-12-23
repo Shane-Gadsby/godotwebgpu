@@ -82,6 +82,9 @@ public:
 		int recycled = 0; // of the nodes recorded by the last replay, the ones that took the item of a node the replay would have freed (canvas_item_clear() and record again)
 		int hot_cuts = 0; // runs of the last replay that hold only ops seen changing, cut out of their neighbours (_track_ops())
 		int buckets_reused = 0; // buckets a new grouping took over unread: no chunk in them changed
+		int run_batches = 0; // of the runs recorded by the last replay, the draws their commands make in the engine (a texture switch starts one), as they were recorded
+		int run_batches_paint_order = 0; // the same runs counted as if their commands were in paint order (what run_batches is with _plan_run() off)
+		float shadow_quad_area = 0.0f; // px^2 the box-shadows recorded by the last replay put on the canvas (each pixel runs the shadow's fragment code)
 		int rows = 0; // rows of the data texture in use
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
@@ -119,6 +122,9 @@ private:
 		int vp_width = 0; // VIEWPORT, projected: the size its viewport was last given (a new size is a new texture, which is empty)
 		int vp_height = 0;
 		bool vp_static = false; // its viewport renders once per change (UPDATE_ONCE), not every frame
+		LocalVector<int32_t> run_order; // RUN: the order its ops were drawn in when it is not paint order (_plan_run()), each counted from the first op of the run; empty: paint order
+		Rect2 copy_rect; // BACKDROP, VIEWPORT with a blend: the part of the render target its item asks the engine to copy (empty with copy_full: all of it)
+		bool copy_full = false;
 		uint64_t digest = 0; // only with record_digest: what was recorded
 		uint64_t rows_digest = 0; // only with record_digest: the contents of its rows when it was recorded
 		int row_start = 0;
@@ -298,6 +304,9 @@ private:
 	LocalVector<uint8_t> square_clips; // per op of the display list: a PUSH_CLIP drawn as a scissor
 	LocalVector<uint8_t> hoisted; // per op of the display list: a PAINT_BOX whose interior is drawn by the run of interiors before its run (_box_interior())
 	bool split_boxes = true;
+	bool order_by_texture = _env_on("GODOT_HTML_UI_ORDER"); // _plan_run(): a run draws its ops grouped by texture where their ink does not overlap
+	bool shadow_rings = _env_on("GODOT_HTML_UI_SHADOW_RING"); // _draw_shadow(): an outer shadow is drawn as the frame around the part of its box that hides it
+	bool copy_rects = _env_on("GODOT_HTML_UI_COPY_RECT"); // _record_backdrop(), _apply_viewport(): a backdrop copy is the element's rectangle, not the whole render target
 	// What the painter has seen change, by op (_track_ops()): the runs are cut around ops that changed lately so that one changing text
 	// does not record its neighbours again. The key is the op's box, type, fragment and place among the ops of the same three.
 	struct OpTrack {
@@ -392,6 +401,12 @@ private:
 	void _ensure_capacity(int p_rows);
 	void _upload();
 	void _draw_quad(RID p_item, const Rect2 &p_rect, int p_row);
+	static bool _env_on(const char *p_name); // true unless the environment variable is set to 0
+	static int _frame_strips(const Rect2 &p_outer, const Rect2 &p_hole, Rect2 *r_strips);
+	bool _shadow_hole(const RoundedRect &p_box, Rect2 &r_hole) const;
+	void _plan_run(const Spec &p_spec, LocalVector<int32_t> &r_order, int &r_batches, int &r_batches_paint_order) const;
+	bool _plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink, bool &r_bounded) const;
+	void _set_copy_rect(Node *p_node, const Rect2 &p_rect, float p_reach);
 
 	int _alloc_range(int p_count);
 	void _free_range(int p_start, int p_count);
@@ -528,6 +543,23 @@ public:
 		hot_cuts_enabled = p_enabled;
 		chunk_map_valid = false;
 	} // cut runs around ops that change (_track_ops()); the tests turn it off to compare
+	// The three below are for tests and A/B runs (GODOT_HTML_UI_ORDER=0, GODOT_HTML_UI_SHADOW_RING=0 and GODOT_HTML_UI_COPY_RECT=0 turn them
+	// off for every painter); set them before the first replay.
+	void set_order_by_texture(bool p_enabled) {
+		order_by_texture = p_enabled;
+		chunk_map_valid = false;
+	}
+	void set_shadow_rings(bool p_enabled) {
+		shadow_rings = p_enabled;
+		chunk_map_valid = false;
+	}
+	void set_copy_rects(bool p_enabled) {
+		copy_rects = p_enabled;
+		chunk_map_valid = false;
+	}
+	// The render-target copies the page's backdrop filters and blend layers ask for: how many want the whole target, and the area (px^2, in the
+	// space of the layers) of the others.
+	void get_backdrop_copies(int &r_full, float &r_area) const;
 	void set_split_boxes(bool p_enabled) {
 		split_boxes = p_enabled;
 		chunk_map_valid = false;
