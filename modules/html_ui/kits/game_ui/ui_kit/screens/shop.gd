@@ -29,8 +29,7 @@ func _ready() -> void:
 	el("minus").add_event_listener("click", func(_e): _step(-1))
 	el("confirm-yes").add_event_listener("click", func(_e): _confirm())
 	el("confirm-no").add_event_listener("click", func(_e): el("confirm").close("cancel"))
-	el("tab-buy").add_event_listener("click", func(_e): _show_tab("buy"))
-	el("tab-sell").add_event_listener("click", func(_e): _show_tab("sell"))
+	el("shop-tabs").add_event_listener("change", func(e: HtmlEvent): _show_tab("sell" if e.related_target.get_id() == "tab-sell" else "buy"))
 	_show_tab("buy")
 	_rebuild()
 
@@ -70,8 +69,6 @@ func begin_deal(mode: String, id: String) -> void:
 
 func _show_tab(tab: String) -> void:
 	_tab = tab
-	el("tab-buy").set_attribute("aria-selected", "true" if tab == "buy" else "false")
-	el("tab-sell").set_attribute("aria-selected", "true" if tab == "sell" else "false")
 	# A narrow screen shows one list at a time; a wide one shows both, and the tabs are not drawn.
 	if tab == "buy":
 		el("buy-panel").remove_attribute("data-hidden")

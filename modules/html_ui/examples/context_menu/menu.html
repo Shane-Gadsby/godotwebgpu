@@ -28,22 +28,21 @@
 		<!-- Where the menu opens: a point. A zero size element carrying an anchor-name, moved to the pointer by the script. -->
 		<div id="pt"></div>
 
-		<!-- The menu is a popover: in the top layer, closed by Escape / ui_cancel (B), by a press outside it, or by choosing.
-		     `autofocus` puts the focus on the first item, so the keyboard and the gamepad drive it at once. -->
-		<div id="menu" class="menu" popover role="menu">
+		<!-- The menu is a popover with role="menu" and role="menuitem" buttons, so the engine does the rest: the arrow keys, Home and End, type-ahead,
+		     Enter and Space, Escape or B to close, the first item focused when it opens. A button with popovertarget is a submenu: Right (the D-pad)
+		     opens it, Left closes it, and the menu stays open under it. Choosing closes both. The place is the point below (the pointer). -->
+		<div id="menu" class="menu" popover role="menu" aria-labelledby="menu-title">
 			<div class="title" id="menu-title">Item</div>
-			<button class="item" autofocus on:click="_on_choose('Use')">Use</button>
-			<button class="item" on:click="_on_choose('Equip')">Equip</button>
-			<!-- A submenu: popovertarget opens it on click or accept, and the arrow key below opens it from the keyboard and the pad.
-			     It is opened from inside the menu, so the menu stays open under it. -->
-			<button class="item sub" id="move" popovertarget="submenu" popovertargetaction="show" on:action.ui_right="_open_submenu">Move to<span class="chevron">&gt;</span></button>
-			<button class="item" on:click="_on_choose('Inspect')">Inspect</button>
-			<button class="item danger" on:click="_on_choose('Drop')">Drop</button>
+			<button class="item" role="menuitem" on:click="_on_choose('Use')">Use</button>
+			<button class="item" role="menuitem" on:click="_on_choose('Equip')">Equip</button>
+			<button class="item sub" role="menuitem" aria-haspopup="menu" id="move" popovertarget="submenu">Move to<span class="chevron">&gt;</span></button>
+			<button class="item" role="menuitem" on:click="_on_choose('Inspect')">Inspect</button>
+			<button class="item danger" role="menuitem" on:click="_on_choose('Drop')">Drop</button>
 		</div>
-		<div id="submenu" class="menu submenu" popover role="menu" on:action.ui_left="_close_submenu">
-			<button class="item" autofocus on:click="_on_choose('Move to stash')">Stash</button>
-			<button class="item" on:click="_on_choose('Move to hotbar 1')">Hotbar 1</button>
-			<button class="item" on:click="_on_choose('Move to hotbar 2')">Hotbar 2</button>
+		<div id="submenu" class="menu submenu" popover role="menu" aria-label="Move to">
+			<button class="item" role="menuitem" on:click="_on_choose('Move to stash')">Stash</button>
+			<button class="item" role="menuitem" on:click="_on_choose('Move to hotbar 1')">Hotbar 1</button>
+			<button class="item" role="menuitem" on:click="_on_choose('Move to hotbar 2')">Hotbar 2</button>
 		</div>
 	</main>
 </body>

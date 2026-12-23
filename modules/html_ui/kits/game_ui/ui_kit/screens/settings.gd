@@ -38,8 +38,9 @@ func _ready() -> void:
 		style_select.add_event_listener("change", _on_style_changed)
 	if not kit.allow_style_choice and el("style-row"):
 		el("style-row").remove()
-	for tab in query_selector_all("[role=tab]"):
-		tab.add_event_listener("click", _on_tab_clicked.bind(tab.get_attribute("data-panel")))
+	# The tab list is the engine's: arrows, Home and End, the shoulder buttons and Ctrl+Page Up and Down change tab, and the panels follow
+	# (aria-controls). Only the name of the tab that is opening is kept here.
+	el("tabs").add_event_listener("change", _on_tab_changed)
 	el("reset").add_event_listener("click", _on_reset)
 	el("back").add_event_listener("click", _on_back)
 	el("capture-cancel").add_event_listener("click", func(_e): kit.input.cancel_capture())
@@ -54,7 +55,6 @@ func _ready() -> void:
 	kit.input.capture_ended.connect(_on_capture_ended)
 	settings.changed.connect(_on_setting_changed)
 	_build_bindings()
-	_show_tab(_tab)
 	set_process(true)
 
 
@@ -71,30 +71,16 @@ func _exit_tree() -> void:
 
 ## Opens a tab by name ("video", "audio", "gameplay", "controls", "access", "language").
 func show_tab(tab: String) -> void:
-	if TABS.has(tab):
-		_show_tab(tab)
+	if TABS.has(tab) and el("tab-" + tab) != null:
+		el("tab-" + tab).click()
 
 
 func get_tab() -> String:
 	return _tab
 
 
-func _show_tab(tab: String) -> void:
-	_tab = tab
-	for t in TABS:
-		var panel := el("panel-" + t)
-		var button := el("tab-" + t)
-		if panel:
-			if t == tab:
-				panel.remove_attribute("hidden")
-			else:
-				panel.set_attribute("hidden", "")
-		if button:
-			button.set_attribute("aria-selected", "true" if t == tab else "false")
-
-
-func _on_tab_clicked(_event: HtmlEvent, tab: String) -> void:
-	_show_tab(tab)
+func _on_tab_changed(event: HtmlEvent) -> void:
+	_tab = event.related_target.get_attribute("data-panel")
 
 
 func _on_keydown(event: HtmlEvent) -> void:
@@ -107,11 +93,6 @@ func _on_keydown(event: HtmlEvent) -> void:
 		move_focus(1 if event.keycode == KEY_DOWN else 0)
 
 
-func _step_tab(delta: int) -> void:
-	_show_tab(TABS[wrapi(TABS.find(_tab) + delta, 0, TABS.size())])
-	el("tab-" + _tab).focus()
-
-
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree():
 		return
@@ -119,12 +100,6 @@ func _input(event: InputEvent) -> void:
 		if kit.input.feed_event(event):
 			get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("ui_kit_tab_next"):
-		_step_tab(1)
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_kit_tab_prev"):
-		_step_tab(-1)
-		get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:

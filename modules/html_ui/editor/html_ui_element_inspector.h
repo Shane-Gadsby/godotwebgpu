@@ -32,6 +32,8 @@
 
 #ifdef TOOLS_ENABLED
 
+#include "../view/html_component_props.h"
+
 #include "core/object/object.h"
 #include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
@@ -53,6 +55,9 @@ public:
 	// "div#hero.big", the title of the Inspector.
 	virtual String element_label() const = 0;
 	virtual PackedStringArray element_attribute_names() const = 0;
+	// When the element is a component with a script: the script's exported variables, which the Inspector shows as it shows a node's
+	// exports and writes back as the element's attributes (task 636). Empty otherwise.
+	virtual Vector<HtmlUI::ComponentExport> element_component_exports() const { return Vector<HtmlUI::ComponentExport>(); }
 	virtual String element_attribute(const String &p_name) const = 0;
 	// Whether the element holds only text (and so has a text to edit), and that text.
 	virtual bool element_own_text(String &r_text) const = 0;
@@ -100,6 +105,11 @@ private:
 	mutable Dictionary computed;
 	mutable bool computed_valid = false;
 	HashMap<String, ObjectID> editors; // Property path -> the Inspector's editor of it, to focus one.
+	mutable Vector<HtmlUI::ComponentExport> exports; // The component's exported variables, read when the selection or page changes.
+	mutable bool exports_valid = false;
+	const Vector<HtmlUI::ComponentExport> &_get_exports() const;
+	const HtmlUI::ComponentExport *_find_export(const String &p_path) const;
+	String _export_attribute(const HtmlUI::ComponentExport &p_export) const;
 	String pending_focus;
 
 	static const StyleSpec *_find_style(const String &p_path);

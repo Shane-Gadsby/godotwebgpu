@@ -659,6 +659,7 @@ public:
 	virtual int element_node() const override { return selected_node; }
 	virtual String element_label() const override;
 	virtual PackedStringArray element_attribute_names() const override;
+	virtual Vector<HtmlUI::ComponentExport> element_component_exports() const override;
 	virtual String element_attribute(const String &p_name) const override;
 	virtual bool element_own_text(String &r_text) const override { return _selected_text(r_text); }
 	virtual String element_style_inline(const String &p_property, bool &r_set) const override;

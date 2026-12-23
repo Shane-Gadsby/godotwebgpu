@@ -84,7 +84,7 @@
 			How far something moved, as a [Vector2] in pixels. [code]wheel[/code]: one notch is 48 pixels (times the event's factor, so a trackpad gives fractions); positive [code]y[/code] scrolls the page down and positive [code]x[/code] to the right, as in the DOM, and Shift turns a vertical notch into a horizontal one. [code]-godot-swipe[/code]: the whole movement of the finger; [code]-godot-pan[/code]: the movement of this step. [code]transitionend[/code] and [code]animationend[/code]: [code]x[/code] is the elapsed time in [i]seconds[/i] ([code]elapsedTime[/code] in the DOM) and [member key] names the property or animation. [code]Vector2(0, 0)[/code] on every other event.
 		</member>
 		<member name="detail" type="int" setter="" getter="get_detail" default="0">
-			The click count: [code]1[/code] on a [code]click[/code] (also one made by the keyboard, a gamepad or [method HtmlElement.click]), [code]2[/code] on the second click of a double click and on [code]dblclick[/code]. [code]0[/code] on every other event.
+			The click count: [code]1[/code] on a [code]click[/code] (also one made by the keyboard, a gamepad or [method HtmlElement.click]), [code]2[/code] on the second click of a double click and on [code]dblclick[/code]. The index of the tab that is opening on the [code]change[/code] of a [code]role="tablist"[/code]. [code]0[/code] on every other event.
 		</member>
 		<member name="direction" type="String" setter="" getter="get_direction" default="&quot;&quot;" experimental="">
 			[code]-godot-swipe[/code]: [code]"left"[/code], [code]"right"[/code], [code]"up"[/code] or [code]"down"[/code], the axis the finger traveled most along. [member delta] is the whole movement.
@@ -117,13 +117,13 @@
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover is becoming (or has become). For the [code]statemachinetransition[/code] and [code]statemachinestateenter[/code] events of a [code]&lt;lottie&gt;[/code]: the state entered.
 		</member>
 		<member name="new_value" type="Variant" setter="" getter="get_new_value">
-			For [code]statemachineinput[/code] events: the input's value after the change (a [float], [bool] or [String]).
+			For [code]statemachineinput[/code] events: the input's value after the change (a [float], [bool] or [String]). For the [code]change[/code] of a [code]role="tablist"[/code]: the index of the tab that is opening. For the [code]change[/code] of a splitter (a focusable [code]role="separator"[/code]): the size the primary pane is about to get, in percent of its container. For the [code]change[/code] of a [code]menuitemcheckbox[/code] or [code]menuitemradio[/code]: whether it is now checked.
 		</member>
 		<member name="old_state" type="String" setter="" getter="get_old_state" default="&quot;&quot;">
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover was. For the [code]statemachinetransition[/code] and [code]statemachinestateexit[/code] events of a [code]&lt;lottie&gt;[/code]: the state left (empty for the first one).
 		</member>
 		<member name="old_value" type="Variant" setter="" getter="get_old_value">
-			For [code]statemachineinput[/code] events: the input's value before the change.
+			For [code]statemachineinput[/code] events: the input's value before the change. For the [code]change[/code] of a tab list, a splitter or a menu item: what [member new_value] says about the state it has now (the index of the selected tab, the size in percent, whether it is checked).
 		</member>
 		<member name="pointer_id" type="int" setter="" getter="get_pointer_id" default="0">
 			Which pointer: the mouse is 1, a touch is 2 plus its finger index. 0 for a drag moved with the keyboard or a gamepad.

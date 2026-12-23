@@ -3712,15 +3712,43 @@ class Builder {
 
 	// ---- Painting order ----
 
+	// Task 712 (DL-17): a clip's region is looked into by every owner above it, and again by the clip when it is painted: a box nested in d clips was
+	// visited d + 1 times. Inside a clip an owner above takes nothing that is not fixed or absolutely positioned (every other positioned box or
+	// stacking context is claimed by the clip, clip_claims()), so a region in which the walk that went through it saw no such box is not walked
+	// again for another owner of this build. `clip_region_memo` is what each walk learned of the region of a clip (0 not known, 1 none, 2 one may be).
+	// A page whose styles have no absolute or fixed box does not look into a clip for one at all.
+	LocalVector<uint8_t> clip_region_memo;
+	uint32_t collect_visited = 0; // boxes the walks looked at (for the tests)
+	uint8_t clip_region_known(BoxId p_clip) {
+		if (ctx.styles && !ctx.styles->may_have_abspos) {
+			return 1;
+		}
+		return p_clip < clip_region_memo.size() ? clip_region_memo[p_clip] : 0;
+	}
+	void clip_region_learned(BoxId p_clip, bool p_escapes) {
+		if (clip_region_memo.size() != tree.boxes.size()) {
+			clip_region_memo.resize(tree.boxes.size());
+			for (uint32_t i = 0; i < clip_region_memo.size(); i++) {
+				clip_region_memo[i] = 0;
+			}
+		}
+		clip_region_memo[p_clip] = p_escapes ? 2 : 1;
+	}
+
 	// Finds the positioned boxes and stacking contexts p_owner is responsible for painting (the ones no nearer owner
 	// claims), without descending into them: they collect their own descendants when painted.
 	void collect(BoxId p_owner, bool p_owner_is_sc, Lists &r_lists) {
 		LocalVector<BoxId> clip_stack;
 		_collect_rec(p_owner, p_owner, p_owner_is_sc, clip_stack, r_lists);
+		PaintCache::collect_visits += collect_visited;
+		collect_visited = 0;
 	}
 
-	void _collect_rec(BoxId p_parent, BoxId p_owner, bool p_owner_is_sc, LocalVector<BoxId> &p_clip_stack, Lists &r_lists) {
+	// True when a fixed or an absolutely positioned box was seen at or below p_parent (what a clip's region is remembered by).
+	bool _collect_rec(BoxId p_parent, BoxId p_owner, bool p_owner_is_sc, LocalVector<BoxId> &p_clip_stack, Lists &r_lists) {
+		bool escapes = false;
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			collect_visited++;
 			if (box(c).top_layer) {
 				continue; // painted last, from LayoutTree::top_layer, whatever it is inside
 			}
@@ -3728,6 +3756,9 @@ class Builder {
 			// they are painted in. paint_atomic() culls them.)
 			if (is_positioned(c) || is_stacking_context(c)) {
 				const ComputedStyle *st = style(c);
+				if (st && (st->position == POSITION_FIXED || st->position == POSITION_ABSOLUTE)) {
+					escapes = true;
+				}
 				if (st && st->position == POSITION_FIXED) {
 					if (p_owner == root_box) {
 						fixed_list.push_back(c);
@@ -3766,26 +3797,32 @@ class Builder {
 				if (!is_stacking_context(c)) {
 					// A positioned box with z-index auto paints as a unit but is no stacking context (CSS 2 Appendix E
 					// 8.4.1.8): the positioned descendants it holds belong to this owner's lists, so keep looking inside it.
-					const bool is_clip = clips(c);
-					if (is_clip) {
-						p_clip_stack.push_back(c);
-					}
-					_collect_rec(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists);
-					if (is_clip) {
-						p_clip_stack.remove_at(p_clip_stack.size() - 1);
-					}
+					escapes = _collect_into(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists) || escapes;
 				}
 				continue;
 			}
-			const bool is_clip = clips(c);
-			if (is_clip) {
-				p_clip_stack.push_back(c);
-			}
-			_collect_rec(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists);
-			if (is_clip) {
-				p_clip_stack.remove_at(p_clip_stack.size() - 1);
-			}
+			escapes = _collect_into(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists) || escapes;
 		}
+		return escapes;
+	}
+
+	// The walk below the box c of a walk: through the clip stack when c clips, and not at all into a clip whose region an earlier walk of this build
+	// found to hold nothing an owner above could take.
+	_FORCE_INLINE_ bool _collect_into(BoxId c, BoxId p_owner, bool p_owner_is_sc, LocalVector<BoxId> &p_clip_stack, Lists &r_lists) {
+		const bool is_clip = clips(c);
+		if (!is_clip) {
+			return _collect_rec(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists);
+		}
+		if (!PaintCache::test_old_collect && clip_region_known(c) == 1) {
+			return false;
+		}
+		p_clip_stack.push_back(c);
+		const bool inner = _collect_rec(c, p_owner, p_owner_is_sc, p_clip_stack, r_lists);
+		p_clip_stack.remove_at(p_clip_stack.size() - 1);
+		if (!PaintCache::test_old_collect) {
+			clip_region_learned(c, inner);
+		}
+		return inner;
 	}
 
 	bool skipped_in_flow(BoxId p_id) const {
@@ -4026,8 +4063,34 @@ class Builder {
 		if (ctx.styles && !ctx.styles->may_have_backdrop && !(pc && pc->test_old_moved_patch)) {
 			return false; // no style of the page has one: nothing to walk for (task 724, DL-11)
 		}
+		// The answer kept with the chunk of the box, while nothing below the box has changed (task 712, DL-11).
+		SubtreeScan *kept = scan_kept(p_id);
+		const bool hit = kept && (kept->have & SubtreeScan::HAVE_BACKDROP);
+		if (hit && !PaintCache::test_check_scans) {
+			PaintCache::scan_hits++;
+			return kept->backdrop;
+		}
+		const bool found = backdrop_walk(p_id);
+		if (hit) {
+			PaintCache::scan_hits++;
+			if (found != kept->backdrop) {
+				PaintCache::scan_mismatches++;
+			}
+			return kept->backdrop;
+		}
+		if (kept) {
+			kept->backdrop = found;
+			kept->have |= SubtreeScan::HAVE_BACKDROP;
+		}
+		return found;
+	}
+
+	bool backdrop_walk(BoxId p_id) const {
 		if (pc) {
 			pc->backdrop_walks++;
+		}
+		if (pc) {
+			PaintCache::subtree_scans++; // (a view with no paint cache keeps nothing and is not what is counted)
 		}
 		LocalVector<BoxId> todo;
 		todo.push_back(p_id);
@@ -4035,6 +4098,9 @@ class Builder {
 		while (!todo.is_empty() && budget-- > 0) {
 			const BoxId id = todo[todo.size() - 1];
 			todo.remove_at(todo.size() - 1);
+			if (pc) {
+				PaintCache::scan_box_visits++;
+			}
 			const Box &bx = box(id);
 			if (id != p_id && bx.style && !bx.anonymous && bx.type != BOX_TEXT && !bx.style->backdrop_filter.is_empty()) {
 				return true;
@@ -4046,28 +4112,175 @@ class Builder {
 		return false;
 	}
 
+	// The scans kept for the box p_id (task 712, DL-11), when it has a chunk and they can be kept; null otherwise. What is kept
+	// is true of the boxes below p_id while nothing there changes, and of p_id's own style as far as it reaches them with no mark of their own: the
+	// text below inherits its `visibility`, and the perspective it gives its children changes what they are drawn at (a box with one is not kept).
+	SubtreeScan *scan_kept(BoxId p_id) const {
+		// (The chunk of the box as the list holds it, not the one being written: a box set again in place is painted into a scratch chunk.)
+		if (!pc || PaintCache::test_no_scan_cache || p_id >= out.chunks.size() || !out.chunks[p_id] || out.chunks[p_id]->box != p_id) {
+			return nullptr;
+		}
+		const Box &b = box(p_id);
+		if (!b.style || b.anonymous || b.type == BOX_TEXT || b.style->perspective > 0.0f) {
+			return nullptr;
+		}
+		SubtreeScan *&kept = out.chunks[p_id]->scan;
+		if (kept && (kept->node != b.node || kept->own_visibility != (uint8_t)b.style->visibility)) {
+			memdelete(kept);
+			kept = nullptr;
+		}
+		if (!kept) {
+			kept = memnew(SubtreeScan);
+			kept->node = b.node;
+			kept->own_visibility = (uint8_t)b.style->visibility;
+			// A pseudo-element of the box paints from the box's own style: a change of that is a change below it.
+			LocalVector<BoxId> todo;
+			todo.push_back(p_id);
+			while (!todo.is_empty() && kept->own_dirty_ok) {
+				const BoxId id = todo[todo.size() - 1];
+				todo.remove_at(todo.size() - 1);
+				for (BoxId c = box(id).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+					if (box(c).pseudo != PSEUDO_ELEMENT_NONE) {
+						kept->own_dirty_ok = false;
+						break;
+					}
+					if (box(c).anonymous) {
+						todo.push_back(c);
+					}
+				}
+			}
+		}
+		return kept;
+	}
+
+	// The incremental pass tells the scans where something changed: the boxes above p_box (and p_box itself when p_inclusive) lose what they kept of
+	// the subtree below them.
+	void drop_scans_above(BoxId p_box, bool p_inclusive) {
+		if (p_box == INVALID_BOX || p_box >= tree.boxes.size() || PaintCache::test_no_scan_drop) {
+			return;
+		}
+		for (BoxId a = p_inclusive ? p_box : box(p_box).parent; a != INVALID_BOX; a = box(a).parent) {
+			if (a < out.chunks.size() && out.chunks[a] && out.chunks[a]->scan) {
+				memdelete(out.chunks[a]->scan);
+				out.chunks[a]->scan = nullptr;
+			}
+		}
+	}
+	void drop_scan_of(BoxId p_box) {
+		if (!PaintCache::test_no_scan_drop && p_box < out.chunks.size() && out.chunks[p_box] && out.chunks[p_box]->scan) {
+			memdelete(out.chunks[p_box]->scan);
+			out.chunks[p_box]->scan = nullptr;
+		}
+	}
+
 	// The area an element's picture can cover: its own and its descendants' border boxes, with their box shadows and outlines. A
 	// box that clips contributes its own box only (what is inside cannot reach out of it).
 	Rect2 ink_rect(BoxId p_id) const {
+		const Box &own = box(p_id);
+		Rect2 total = own.border_rect;
+		if (own.style && own.type != BOX_TEXT) {
+			total = total.merge(ink_of_box(own, *own.style, false, Matrix4()));
+		}
+		// What is below it: kept with the chunk of the box while nothing there changes (task 712, DL-11). A box below it that has a transform
+		// (or a perspective, or is a plane of a 3D context) is not kept: what it reaches depends on boxes the walk does not look at.
+		Rect2 below;
+		bool any = false;
+		SubtreeScan *kept = scan_kept(p_id);
+		const bool hit = kept && (kept->have & SubtreeScan::HAVE_INK);
+		if (hit) {
+			PaintCache::scan_hits++;
+			any = kept->ink_any;
+			below = kept->ink;
+			if (!PaintCache::test_check_scans) {
+				return any ? total.merge(below) : total;
+			}
+		}
+		Rect2 walked;
+		bool walked_any = false;
+		const bool cacheable = ink_walk(p_id, walked, walked_any);
+		if (hit) {
+			if (walked_any != any || (any && walked != below)) {
+				PaintCache::scan_mismatches++;
+			}
+		} else {
+			any = walked_any;
+			below = walked;
+			if (kept && cacheable) {
+				kept->ink = walked;
+				kept->ink_any = walked_any;
+				kept->have |= SubtreeScan::HAVE_INK;
+			}
+		}
+		return any ? total.merge(below) : total;
+	}
+
+	// The ink of one box: its border box with its box shadows and outline, moved by what lies between it and the element (p_moved, p_acc).
+	Rect2 ink_of_box(const Box &p_box, const ComputedStyle &p_style, bool p_moved, const Matrix4 &p_acc) const {
+		Rect2 r = p_box.border_rect;
+		for (const Shadow &sh : p_style.box_shadow) {
+			if (!sh.inset) {
+				Rect2 sr = p_box.border_rect.grow(MAX(sh.spread, 0.0f) + sh.blur);
+				sr.position += Vector2(sh.offset_x, sh.offset_y);
+				r = r.merge(sr);
+			}
+		}
+		if (p_style.outline_style != BORDER_NONE && p_style.outline_width > 0.0f) {
+			r = r.merge(p_box.border_rect.grow(p_style.outline_width + MAX(p_style.outline_offset, 0.0f)));
+		}
+		if (p_moved) {
+			// Something above it is transformed: what it covers in the element's coordinates is the bounds of the moved rect.
+			if (p_acc.is_affine_2d()) {
+				r = p_acc.to_transform_2d().xform(r);
+			} else {
+				const ProjectedQuad q = html_ui_project_quad(p_acc, r);
+				if (!q.visible) {
+					r = Rect2(r.position, Vector2());
+				} else {
+					r = Rect2(q.points[0], Vector2());
+					for (const Vector2 &v : q.points) {
+						r.expand_to(v);
+					}
+				}
+			}
+		}
+		return r;
+	}
+
+	// The ink of the boxes below p_id (not p_id itself): r_rect is their union, r_any whether there is one. False when it depends on more than the
+	// boxes below (a transform, a perspective, a plane of a 3D context in the way), so it must not be kept.
+	bool ink_walk(BoxId p_id, Rect2 &r_rect, bool &r_any) const {
 		struct Item {
 			BoxId id;
 			Matrix4 acc; // what moves this box's coordinates into the element's own, when something between them has a transform
 			bool moved;
 		};
-		Rect2 total = box(p_id).border_rect;
+		if (pc) {
+			PaintCache::subtree_scans++; // (a view with no paint cache keeps nothing and is not what is counted)
+		}
+		bool cacheable = true;
+		r_any = false;
 		LocalVector<Item> todo;
-		todo.push_back({ p_id, Matrix4(), false });
+		for (BoxId c = box(p_id).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			todo.push_back({ c, Matrix4(), false });
+		}
 		while (!todo.is_empty()) {
 			const Item item = todo[todo.size() - 1];
 			todo.remove_at(todo.size() - 1);
+			if (pc) {
+				PaintCache::scan_box_visits++;
+			}
 			const BoxId id = item.id;
 			const Box &bx = box(id);
 			const ComputedStyle *st = bx.style;
 			Matrix4 acc = item.acc;
 			bool moved = item.moved;
-			if (id != p_id && st && bx.type != BOX_TEXT && !bx.anonymous) {
+			if (st && bx.type != BOX_TEXT && !bx.anonymous) {
 				if (transform_is_participant(tree, id)) {
+					cacheable = false;
 					continue; // a plane of the same 3D rendering context has a picture of its own
+				}
+				if (st->has_transform() || st->has_transform_family() || st->perspective > 0.0f || st->backface_hidden || parent_has_perspective(id)) {
+					cacheable = false;
 				}
 				if (st->has_transform() || parent_has_perspective(id)) {
 					bool any = false;
@@ -4079,35 +4292,10 @@ class Builder {
 				}
 			}
 			if (st && bx.type != BOX_TEXT) {
-				Rect2 r = bx.border_rect;
-				for (const Shadow &sh : st->box_shadow) {
-					if (!sh.inset) {
-						Rect2 sr = bx.border_rect.grow(MAX(sh.spread, 0.0f) + sh.blur);
-						sr.position += Vector2(sh.offset_x, sh.offset_y);
-						r = r.merge(sr);
-					}
-				}
-				if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {
-					r = r.merge(bx.border_rect.grow(st->outline_width + MAX(st->outline_offset, 0.0f)));
-				}
-				if (moved) {
-					// Something above it is transformed: what it covers in the element's coordinates is the bounds of the moved rect.
-					if (acc.is_affine_2d()) {
-						r = acc.to_transform_2d().xform(r);
-					} else {
-						const ProjectedQuad q = html_ui_project_quad(acc, r);
-						if (!q.visible) {
-							r = Rect2(r.position, Vector2());
-						} else {
-							r = Rect2(q.points[0], Vector2());
-							for (const Vector2 &v : q.points) {
-								r.expand_to(v);
-							}
-						}
-					}
-				}
-				total = total.merge(r);
-				if (id != p_id && clips(id)) {
+				const Rect2 r = ink_of_box(bx, *st, moved, acc);
+				r_rect = r_any ? r_rect.merge(r) : r;
+				r_any = true;
+				if (clips(id)) {
 					continue;
 				}
 			}
@@ -4115,7 +4303,7 @@ class Builder {
 				todo.push_back({ c, acc, moved });
 			}
 		}
-		return total;
+		return cacheable;
 	}
 
 	// What an element with opacity < 1 needs to fade as Chrome does (the element's picture is made once, then faded): `overlap` says two
@@ -4127,125 +4315,200 @@ class Builder {
 		bool overlap = false;
 		bool nesting = false;
 	};
-	OpacityScan scan_opacity(BoxId p_id, int p_depth = 0, bool p_own_clip_nests = true) {
-		struct Unit {
-			Rect2 rect;
-			BoxId owner;
-		};
-		LocalVector<Unit> units;
+	// One walk of scan_opacity(): the rectangles found so far and what they say. `below` is the rectangles of the boxes below the one asked about,
+	// when this walk is of the box alone and they were worked out (or kept) before.
+	struct OpacityState {
+		LocalVector<ScanUnit> units;
+		const LocalVector<ScanUnit> *below = nullptr;
 		OpacityScan res;
-		auto add_unit = [&](const Rect2 &p_rect, BoxId p_owner) {
-			if (p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f || res.overlap) {
-				return;
-			}
-			for (const Unit &u : units) {
+		uint32_t visited = 0;
+		bool cacheable = true; // what was found depends on the boxes looked at alone
+		bool overlaps_any(const LocalVector<ScanUnit> &p_list, const Rect2 &p_rect, BoxId p_owner) {
+			for (const ScanUnit &u : p_list) {
 				if (u.owner != p_owner) {
 					const Rect2 i = u.rect.intersection(p_rect);
 					if (i.size.x > 0.25f && i.size.y > 0.25f) {
 						res.overlap = true;
-						return;
+						return true;
 					}
 				}
 			}
-			if (units.size() >= 64) {
+			return false;
+		}
+		void add_unit(const Rect2 &p_rect, BoxId p_owner) {
+			if (p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f || res.overlap) {
+				return;
+			}
+			if ((below && overlaps_any(*below, p_rect, p_owner)) || overlaps_any(units, p_rect, p_owner)) {
+				return;
+			}
+			if (units.size() + (below ? below->size() : 0) >= 64) {
 				res.overlap = true;
 				return;
 			}
 			units.push_back({ p_rect, p_owner });
-		};
-		LocalVector<BoxId> todo;
-		todo.push_back(p_id);
-		int visited = 0;
-		while (!todo.is_empty() && !(res.overlap && res.nesting)) {
-			const BoxId id = todo[todo.size() - 1];
-			todo.remove_at(todo.size() - 1);
-			if (++visited > 400) {
-				res.overlap = res.nesting = true;
-				break;
-			}
-			const Box &bx = box(id);
-			const ComputedStyle *st = bx.style;
-			if (bx.type == BOX_TEXT) {
-				if (st && st->visibility == VISIBILITY_VISIBLE) {
-					for (const TextFragment &f : bx.text_fragments) {
-						if (!f.clamped) {
-							add_unit(f.rect, id);
-						}
-					}
-				}
-				continue;
-			}
-			if (st && !bx.anonymous) {
-				if (id != p_id) {
-					if (st->has_transform_family() || parent_has_perspective(id)) {
-						res.overlap = true; // the boxes' rectangles are not where they are drawn
-					}
-					if (!st->backdrop_filter.is_empty()) {
-						// a backdrop-filter reads what is painted behind it inside the nearest group (Chrome: the backdrop root), so it needs
-						// a picture of its own to read, and fading things that overlap is what that group is for
-						res.nesting = true;
-						res.overlap = true;
-					}
-					Vector<ImgShadowLayer> shadow_layers;
-					if (!st->filter.is_empty() && plan_img_shadows(id, bx, *st, shadow_layers, Transform2D())) {
-						res.overlap = true; // an <img> drawn as its shadows and itself: they overlap, so a fade over it is one group's (task 548)
-					} else if (!st->filter.is_empty() || st->has_mask() || st->rare().clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
-						res.nesting = true;
-					} else if (st->opacity < 1.0f && p_depth < 4 && scan_opacity(id, p_depth + 1).overlap) {
-						res.nesting = true;
-					}
-				}
-				if ((st->rare().clip_path.kind != ClipPath::NONE && (id != p_id || p_own_clip_nests)) || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
-					res.nesting = true; // (a filter's own rounded clip is the shader's, so it does not count for a filter)
-				}
-				if (st->visibility == VISIBILITY_VISIBLE) {
-					bool image = false;
-					for (const BackgroundLayer &l : st->background_layers) {
-						image = image || l.image_kind != BackgroundLayer::IMAGE_NONE;
-					}
-					const bool fill = st->background_color.a > 0.0f || image;
-					const Rect2 r = bx.border_rect;
-					if (bx.type == BOX_INLINE && !bx.inline_fragments.is_empty()) {
-						if (fill) {
-							for (const InlineFragment &f : bx.inline_fragments) {
-								add_unit(f.border_rect, id);
-							}
-						}
-					} else if (bx.type == BOX_REPLACED || fill) {
-						add_unit(r, id);
-					} else {
-						// a border alone: its four strips, so the box's content is not counted as under it
-						const float *w = st->border_width;
-						if (w[0] > 0.0f && st->border_color[0].a > 0.0f) {
-							add_unit(Rect2(r.position, Vector2(r.size.x, w[0])), id);
-						}
-						if (w[2] > 0.0f && st->border_color[2].a > 0.0f) {
-							add_unit(Rect2(r.position + Vector2(0, r.size.y - w[2]), Vector2(r.size.x, w[2])), id);
-						}
-						if (w[3] > 0.0f && st->border_color[3].a > 0.0f) {
-							add_unit(Rect2(r.position, Vector2(w[3], r.size.y)), id);
-						}
-						if (w[1] > 0.0f && st->border_color[1].a > 0.0f) {
-							add_unit(Rect2(r.position + Vector2(r.size.x - w[1], 0), Vector2(w[1], r.size.y)), id);
-						}
-					}
-					for (const Shadow &sh : st->box_shadow) {
-						if (!sh.inset && (sh.color.a > 0.0f)) {
-							Rect2 sr = r.grow(MAX(sh.spread, 0.0f) + sh.blur);
-							sr.position += Vector2(sh.offset_x, sh.offset_y);
-							add_unit(sr, id);
-						}
+		}
+	};
+
+	// What one box adds to a scan_opacity() of p_id; true when the boxes below it are to be looked at too.
+	bool opacity_visit(BoxId id, BoxId p_id, int p_depth, bool p_own_clip_nests, OpacityState &s) {
+		const Box &bx = box(id);
+		const ComputedStyle *st = bx.style;
+		if (bx.type == BOX_TEXT) {
+			if (st && st->visibility == VISIBILITY_VISIBLE) {
+				for (const TextFragment &f : bx.text_fragments) {
+					if (!f.clamped) {
+						s.add_unit(f.rect, id);
 					}
 				}
 			}
-			if (id != p_id && bx.type == BOX_REPLACED) {
-				continue;
+			return false;
+		}
+		if (st && !bx.anonymous) {
+			if (id != p_id) {
+				if (!st->filter.is_empty()) {
+					s.cacheable = false; // plan_img_shadows() reads the layers around the box, which are no part of what is kept
+				}
+				if (st->has_transform_family() || parent_has_perspective(id)) {
+					s.res.overlap = true; // the boxes' rectangles are not where they are drawn
+				}
+				if (!st->backdrop_filter.is_empty()) {
+					// a backdrop-filter reads what is painted behind it inside the nearest group (Chrome: the backdrop root), so it needs
+					// a picture of its own to read, and fading things that overlap is what that group is for
+					s.res.nesting = true;
+					s.res.overlap = true;
+				}
+				Vector<ImgShadowLayer> shadow_layers;
+				if (!st->filter.is_empty() && plan_img_shadows(id, bx, *st, shadow_layers, Transform2D())) {
+					s.res.overlap = true; // an <img> drawn as its shadows and itself: they overlap, so a fade over it is one group's (task 548)
+				} else if (!st->filter.is_empty() || st->has_mask() || st->rare().clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
+					s.res.nesting = true;
+				} else if (st->opacity < 1.0f && p_depth < 4 && scan_opacity(id, p_depth + 1).overlap) {
+					s.res.nesting = true;
+				}
 			}
-			for (BoxId c = bx.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-				todo.push_back(c);
+			if ((st->rare().clip_path.kind != ClipPath::NONE && (id != p_id || p_own_clip_nests)) || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
+				s.res.nesting = true; // (a filter's own rounded clip is the shader's, so it does not count for a filter)
+			}
+			if (st->visibility == VISIBILITY_VISIBLE) {
+				bool image = false;
+				for (const BackgroundLayer &l : st->background_layers) {
+					image = image || l.image_kind != BackgroundLayer::IMAGE_NONE;
+				}
+				const bool fill = st->background_color.a > 0.0f || image;
+				const Rect2 r = bx.border_rect;
+				if (bx.type == BOX_INLINE && !bx.inline_fragments.is_empty()) {
+					if (fill) {
+						for (const InlineFragment &f : bx.inline_fragments) {
+							s.add_unit(f.border_rect, id);
+						}
+					}
+				} else if (bx.type == BOX_REPLACED || fill) {
+					s.add_unit(r, id);
+				} else {
+					// a border alone: its four strips, so the box's content is not counted as under it
+					const float *w = st->border_width;
+					if (w[0] > 0.0f && st->border_color[0].a > 0.0f) {
+						s.add_unit(Rect2(r.position, Vector2(r.size.x, w[0])), id);
+					}
+					if (w[2] > 0.0f && st->border_color[2].a > 0.0f) {
+						s.add_unit(Rect2(r.position + Vector2(0, r.size.y - w[2]), Vector2(r.size.x, w[2])), id);
+					}
+					if (w[3] > 0.0f && st->border_color[3].a > 0.0f) {
+						s.add_unit(Rect2(r.position, Vector2(w[3], r.size.y)), id);
+					}
+					if (w[1] > 0.0f && st->border_color[1].a > 0.0f) {
+						s.add_unit(Rect2(r.position + Vector2(r.size.x - w[1], 0), Vector2(w[1], r.size.y)), id);
+					}
+				}
+				for (const Shadow &sh : st->box_shadow) {
+					if (!sh.inset && (sh.color.a > 0.0f)) {
+						Rect2 sr = r.grow(MAX(sh.spread, 0.0f) + sh.blur);
+						sr.position += Vector2(sh.offset_x, sh.offset_y);
+						s.add_unit(sr, id);
+					}
+				}
 			}
 		}
-		return res;
+		if (id != p_id && bx.type == BOX_REPLACED) {
+			return false;
+		}
+		return true;
+	}
+
+	// The boxes below p_id (not p_id itself), looked at in the order the whole scan did: up to 400 boxes with p_id, past that it says both.
+	void opacity_below(BoxId p_id, int p_depth, OpacityState &s) {
+		if (pc) {
+			PaintCache::subtree_scans++; // (a view with no paint cache keeps nothing and is not what is counted)
+		}
+		LocalVector<BoxId> todo;
+		for (BoxId c = box(p_id).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			todo.push_back(c);
+		}
+		while (!todo.is_empty() && !(s.res.overlap && s.res.nesting)) {
+			const BoxId id = todo[todo.size() - 1];
+			todo.remove_at(todo.size() - 1);
+			if (++s.visited > 399) {
+				s.res.overlap = s.res.nesting = true;
+				break;
+			}
+			if (pc) {
+				PaintCache::scan_box_visits++;
+			}
+			if (opacity_visit(id, p_id, p_depth, true, s)) {
+				const Box &bx = box(id);
+				for (BoxId c = bx.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+					todo.push_back(c);
+				}
+			}
+		}
+	}
+
+	OpacityScan scan_opacity(BoxId p_id, int p_depth = 0, bool p_own_clip_nests = true) {
+		// What the boxes below p_id say does not change with p_id's own style (or with the depth it is asked at, which only a nested question has), so
+		// it is kept with the chunk of p_id while nothing below changes (task 712, DL-11); the box's own part is worked out each time.
+		SubtreeScan *kept = p_depth == 0 ? scan_kept(p_id) : nullptr;
+		const bool hit = kept && (kept->have & SubtreeScan::HAVE_OPACITY);
+		OpacityState walked;
+		OpacityScan below_res;
+		const LocalVector<ScanUnit> *below_units = nullptr;
+		if (hit) {
+			PaintCache::scan_hits++;
+			below_res.overlap = kept->op_overlap;
+			below_res.nesting = kept->op_nesting;
+			below_units = &kept->units;
+		}
+		if (!hit || PaintCache::test_check_scans) {
+			opacity_below(p_id, p_depth, walked);
+			if (hit) {
+				bool same = walked.res.overlap == kept->op_overlap && walked.res.nesting == kept->op_nesting;
+				if (same && !walked.res.overlap) {
+					same = walked.units.size() == kept->units.size();
+					for (uint32_t i = 0; same && i < walked.units.size(); i++) {
+						same = walked.units[i].rect == kept->units[i].rect && walked.units[i].owner == kept->units[i].owner;
+					}
+				}
+				if (!same) {
+					PaintCache::scan_mismatches++;
+				}
+			} else {
+				below_res = walked.res;
+				below_units = &walked.units;
+				if (kept && walked.cacheable) {
+					kept->op_overlap = walked.res.overlap;
+					kept->op_nesting = walked.res.nesting;
+					kept->units = walked.res.overlap ? LocalVector<ScanUnit>() : walked.units;
+					kept->have |= SubtreeScan::HAVE_OPACITY;
+				}
+			}
+		}
+		OpacityState own;
+		own.res = below_res;
+		own.below = below_units;
+		if (!(own.res.overlap && own.res.nesting)) {
+			opacity_visit(p_id, p_id, p_depth, p_own_clip_nests, own);
+		}
+		return own.res;
 	}
 
 	// Whether a filter list is a chain of steps: it has a shader (url(), shader()) and a CSS function together, or two drop-shadows
@@ -7771,11 +8034,13 @@ class Builder {
 						const BoxId id = st[st.size() - 1];
 						st.resize(st.size() - 1);
 						sc_memo[id] = 0;
+						drop_scan_of(id); // (what was kept of the subtree of a box that is laid out again, task 712)
 						for (BoxId c = box(id).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
 							st.push_back(c);
 						}
 					}
 				}
+				drop_scans_above(b, true);
 				note_touched(b);
 				if (b < out.chunks.size() && out.chunks[b] && out.chunks[b]->mounted) {
 					dirty_subtree.insert(b);
@@ -7814,6 +8079,7 @@ class Builder {
 					continue;
 				}
 				note_touched(b);
+				drop_scans_above(b, true);
 				const BoxId oc = owning_chunk(b);
 				if (oc != INVALID_BOX) {
 					dirty_self.insert(oc); // (a box that layout changed: what is under it may not be what the chunk's ranges describe)
@@ -7868,6 +8134,27 @@ class Builder {
 					continue;
 				}
 				const BoxId primary = box_of(nid);
+				// What the scans of the boxes above it kept (task 712, DL-11). The box's own paint is no part of what it kept of the boxes below it
+				// (its own opacity or transform changing every frame leaves that true), unless a pseudo-element of it is below it, which paints from it.
+				if (primary != INVALID_BOX) {
+					drop_scans_above(primary, false);
+					if (primary < out.chunks.size() && out.chunks[primary] && out.chunks[primary]->scan && !out.chunks[primary]->scan->own_dirty_ok) {
+						drop_scan_of(primary);
+					}
+				} else {
+					for (NodeId p = n.parent; p != INVALID_NODE && dom->is_alive(p); p = dom->get(p).parent) {
+						const BoxId pb = box_of(p);
+						if (pb != INVALID_BOX) {
+							drop_scans_above(pb, true);
+							break;
+						}
+					}
+				}
+				if (const LocalVector<BoxId> *extra_boxes = out.extra_node_chunks.getptr(nid)) {
+					for (BoxId eb : *extra_boxes) {
+						drop_scans_above(eb, true);
+					}
+				}
 				if (allow_moved_patch && n.paint_moved_only && primary != INVALID_BOX && primary != root_box && box(primary).parent != root_box && (box(primary).first_child == INVALID_BOX || !pc->test_old_moved_patch) && !out.extra_node_chunks.getptr(nid)) {
 					moved_candidates.push_back(primary); // decided below, once everything that marks a chunk has
 					continue;

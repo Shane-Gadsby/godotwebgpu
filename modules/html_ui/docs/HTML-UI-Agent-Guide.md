@@ -32,7 +32,10 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 | Hover, press, focus looks; enter and leave | CSS states, `transition`, `@starting-style` | signals and Tweens |
 | Something flies to a place, hops, or stays on a world node | `translate_to()`, `play_effect()`, `follow()` | a script that moves it every frame |
 | A one-off scripted animation | `element.animate()`, or a Tween on `"css:opacity"` | writing `set_style()` in `_process()` |
-| Menu, tooltip, dropdown | `popover` with anchor positioning; `title` for a plain tooltip | `z-index` and hand-placed boxes |
+| Tooltip, dropdown, any popup | `popover` with anchor positioning; `title` for a plain tooltip | `z-index` and hand-placed boxes |
+| Tabs | `role=tablist` / `tab` / `tabpanel`: the engine does keys, pad, `aria-selected` and `hidden` (section 7) | click handlers that flip `aria-selected` and `hidden` |
+| Split panes (resizable divider) | a focusable `role=separator` between two flex children (section 7) | mouse handlers that set widths |
+| Menu bar, menu, submenus, check and radio items | `role=menubar` / `menu` / `menuitem*` with `popovertarget` (section 7) | arrow-key handlers and popover juggling |
 | Confirm box | `<dialog>` with `show_modal()` | an overlay `<div>` |
 | Menu, then settings, then back | `HtmlScreenStack` | `visible` on several views |
 | Buttons shown as key or pad glyphs | `<godot-input action="jump">` | images and device checks |
@@ -252,22 +255,43 @@ Component: the tag is the file name, which needs a hyphen. Inside its template, 
 ```gdscript res://components/ui-bar.gd
 extends HtmlComponent
 # The base class already has `host` (the element): declaring it again is a parse error and the component loses its script.
-var value := 0.0
+@export var value := 0.0  # set by <ui-bar value="0.5">, as a float, before _ready
 
 
-func _ready(_host: HtmlElement) -> void:
-	value = float(host.get_attribute("value"))
-
-
-func _attribute_changed(name: String, _old: String, new: String) -> void:
-	if name == "value":
-		value = float(new)
+func _attribute_changed(name: String, _old: String, _new: String) -> void:
+	if name == "value":  # `value` already holds the new number
 		host.notify_changed("")
 
 
 func scale_x() -> String:
 	return "scaleX(%f)" % value
 ```
+
+**Component properties.** A component script's exported variables (`@export var max_hp := 3`, C# `[Export]`) are its properties: the host's attribute of
+the same name sets them, converted to the variable's type, before `_ready`, and again whenever the attribute is set, changed or removed.
+A plain `var` is not reachable from the page.
+
+- The attribute is the variable's name in kebab-case: `max_hp` is `max-hp` (`max_hp="..."` and any capitals work too; a C# `MaxHp` is `max-hp`).
+- Removing the attribute puts back the value the variable had before the attribute first set it (its default).
+- `int` (`"3"`), `float` (`"0.5"`), `bool` (`"true"`, `"false"`, `"1"`, `"0"`, `"yes"`, `"no"`, `"on"`, `"off"`, or the attribute with no value: `<ui-x disabled>`),
+  `String`, `StringName`, `NodePath`, `Color` (any CSS colour: `#rrggbb`, `rgb()`, `tomato`), an enum **by name** (`mode="big"`, case and `-`/`_`
+  do not matter; its number also works), `Vector2`/`Vector3`/`Vector4`/`Rect2` and their `i` forms as numbers separated by spaces or commas
+  (`offset="3 4.5"`), `Array`, `Dictionary` and the packed arrays as JSON (`items="[1, 2, 3]"`), a `Resource` as its `res://` path, an untyped variable as the text.
+- A value that does not fit is one console problem at the attribute (`res://ui/menu.html:12:9 <ui-bar max-hp="lots">: "lots" is not an int, which 'max_hp' is. It keeps its default. Write a whole number...`)
+  and the variable keeps what it had. Nothing crashes.
+- `_attribute_changed(name, old, new)` still runs for every attribute, the exported ones too, **after** the variable is updated, so a
+  component written the old way (reading `host.get_attribute()` by hand) keeps working, and one can drop its parsing without dropping its hook.
+- Plain attributes are applied before `_ready`. `bind:attr.<name>` values arrive when the binding first runs, which is after `_ready`: do the
+  work that depends on them in a `set(value)` block of the variable or in `_attribute_changed`.
+- `bind:attr.<name>="expr"` on a component passes the **real value** to the exported variable: an Array, a Dictionary, a Resource, an Object, not
+  their text (`<ui-list bind:attr.items="inventory.items" bind:attr.icon="item.icon"></ui-list>`). An Array, Dictionary or Object is not written to
+  the attribute at all, and `_attribute_changed` is called with the name and two empty strings. An int bound to a `String` variable becomes its
+  text, a text bound to an `int` variable is parsed like an attribute, and a value of the wrong type is a console problem. `null` puts back the default
+  (for an Object variable it is `null`).
+- The designer's Inspector lists the selected component's exports under the element's id and classes, each with the editor of its type (a number, a
+  checkbox, a colour picker, an enum dropdown), and writes the attribute into the page. The language server completes `max-hp` (with its type) on the
+  component's tag, and `bind:attr.` offers the same names; hover shows the type and the default. An export of an Object type is not listed in the Inspector
+  (text cannot carry it): pass it with `bind:attr.`.
 
 In a scene, the node is `type="HtmlView"` with `document` set and full-rect anchors. From code: `add_child(view)` and
 `view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)`.
@@ -443,6 +467,26 @@ permission to read it the first time). Theme it as a part of the field: `input::
 `select-all`; the menu is an internal part of the field, not one of the children a script sees. The rows are made when the
 menu opens: no cost while it is closed.
 
+Selecting text with the mouse is off too, and for the same reason: in a game a press and a drag on a label, a panel or a HUD means a button or a handle,
+and a highlight there is a bug. For a lore page, a log or a chat set `mouse_text_selection = true` on the view (default: the project setting
+`html_ui/gestures/mouse_text_selection`). Then a drag from text selects by character, a double click a word (a drag after it goes by word), a triple
+click the block (the text of a paragraph or list item), Shift+click extends, a click elsewhere ends it, and Ctrl+C (Cmd+C) copies it. It is the same
+selection as the touch one (same highlight, `::selection`, `get_selected_text()`), with no handles and no bar. The page keeps its mouse events;
+`preventDefault()` on `mousedown` or `pointerdown` keeps a press from selecting, and links, fields, buttons and `[draggable]` are not selected by a press
+on them. `user-select: none` is skipped (a child with `user-select: text` is selectable again) and `user-select: all` selects the whole element at one
+click (a code to copy: `.code { user-select: all }`). The view scrolls when the pointer is held near the edge of the container the text is in. The text
+cursor is not set for you: give body text `cursor: text`.
+
+Logs and chats. Three things a log needs, each cheap. (1) `-godot-scroll-follow: end` on the scroll container keeps it at its end as lines are added; the user
+scrolls up to read and it stays put, and when they scroll back to the end it follows again (the `scroll` event is raised when it moves it). (2) Scroll
+anchoring is on as in Chrome (`overflow-anchor: auto`): when something above what a container shows grows, shrinks or arrives (a line inserted above, an
+image that loads), the scroll offset moves with it, so what is being read does not jump; `overflow-anchor: none` turns it off for a container or a box.
+A container at its start is not anchored, and following the end takes the place of anchoring while it is pinned. A `bind:virtual` list is never anchored: it keeps its own offset exact as rows are recycled. It works on the vertical axis only.
+(3) `element.insert_adjacent_html("beforeend", "<div class='line'>...</div>")` adds a fragment at `"beforebegin"`, `"afterbegin"`, `"beforeend"` or
+`"afterend"` of an element: only the fragment is parsed, and only its nodes are styled and laid out, so one line costs the same in a log of 5,000 lines as
+in one of 250 (`[HtmlUI][Scale][Guard][ScrollKeep]` counts it). `inner_html` on the log replaces and rebuilds all of it: do not use it to append. Escape what
+a player typed first, or build the line with `create_element()` and `text_content`.
+
 ### Bindings
 
 | Attribute | Effect |
@@ -453,6 +497,7 @@ menu opens: no cost while it is closed.
 | `bind:class.<name>`, `bind:class` | toggle one class; add a class list from a string |
 | `bind:style.<prop>[.<unit>]` | inline style: `bind:style.width.%="hp * 100.0 / max_hp"` |
 | `bind:move="200ms ease-out"`, `bind:leave="200ms"` beside `bind:for` | rows slide to their new place; a removed row stays that long with the class `leaving` (style its exit with it), out of the layout and dead to input. Entering is `@starting-style` |
+| `bind:virtual="48px"` (and `bind:overscan="4"`) beside `bind:for` | a list of thousands: only the rows in view and the overscan are built, between two spacers, and a row that scrolls out is rebound to the item that scrolls in. See "Virtual lists" below |
 | `bind:roll="600ms ease-out"` beside `bind:text` or `{{ }}` | when one number in the text changes, it counts to the new value in its own format (`$1,300`); the first value shows at once |
 | `bind:show` | `display` only; the element and its bindings stay live |
 | `bind:if` | in or out of the page; state inside is kept, bindings are suspended. `get_element_by_id()` is null while out |
@@ -464,6 +509,17 @@ menu opens: no cost while it is closed.
 - The model can be an Object, Resource, Dictionary or Array. A `Resource` that calls `emit_changed()` needs no `notify_changed()`.
 - `notify_changed("items[3].count")` runs the bindings that read that path, anything under it or over it. `notify_changed("")` runs all.
 - A change to one field of one row costs that row (`notify_changed("items[3].count")`: the bindings of row 3 and what reads that path are looked at, not the other rows). `notify_changed("items")` means "anything under items may have changed", so it asks every binding in every row (2,000 rows of 6 bindings: 12,000). When entries only came, went or moved and none changed in place, call `notify_list_changed("items")` (`HtmlView` or `HtmlElement`): the list is matched with its rows again and what reads the list as a whole (`items.size()`, `items[0].name`) is re-evaluated, the bindings inside the rows are not (a row more in 2,000: 8 evaluations, not 12,000). Rows are cloned by the DOM in one walk, and bindings with the same expression text share one parsed `Expression`.
+- **Virtual lists** (`bind:virtual`, task 631). `<div class="list"><template bind:for="item in items" bind:key="item.id" bind:virtual="48px">...</template></div>` with `.list { height: 480px; overflow: auto }` and `.row { height: 48px }` builds about 15 rows for 100,000 items (the rows in view, one for a part row, and `bind:overscan` more on each side, default 4), however long the list. Rules:
+  - **The container is the template's parent and must scroll** (a definite height and `overflow: auto` or `scroll`; the console warns once when it does not). Its other content may come before and after the list; only one `bind:virtual` list to a container. Block layout or a column flexbox: not grid, nor a row or wrapping flexbox (the rows stack in one column).
+  - **Every row is exactly the height given** (`height: 48px` on the row, margins included in it): the scroll size is `count * height`, and a row of another height puts the rows after it off by the difference. The height is a fixed px number; variable heights are not supported yet. A list over 16,000,000 px (333,000 rows of 48 px) loses whole-pixel precision and the console says so.
+  - Two spacers (`<div data-virtual-spacer aria-hidden="true">`) stand for the rows before and after the window, so `:first-child`, `:last-child`, `:nth-child()` and `+` see them and only the built rows: stripe with `bind:class.odd="index % 2 == 1"`, never with `:nth-child`. Find in page, `query_selector_all` and a screen reader's tree see the built rows only (the tree reports the real count and position, below).
+  - **A row is rebound, not made again.** A row that leaves the window takes the next item that enters: its `item` and `index` change, and the bindings that read them are evaluated, nothing else. So `transition` on a row's colour animates between two items' looks (set `transition: none` on rows), typed text in a row's input and a nested scroll position stay with the row, and an element you kept from `get_virtual_row()` shows another item after a scroll. Keep state in the model, not in the row.
+  - **Keys** work as in a plain list but only the window's keys are worked out (18 at a time, not 100,000): a key is how a row stays with its item when items come and go (`insert`, `remove_at`, a swap). Without `bind:key` the rows are matched by index. Items are read by index from an Array or packed array and an integer count (`bind:for="i in 100000"`); a Dictionary or other iterable is read through whole on each change (no DOM, but a cost that follows the list). Do not give `bind:for` an expression that builds a new list on every change (`items.filter(...)`): it runs on every row you scroll past.
+  - **Scroll to an item** with `list.scroll_to_index(5000, "start" | "center" | "end" | "nearest")` on the container: it knows the row height, builds the rows and returns `false` outside the list. `list.get_virtual_range()` is the items built (first, one past the last) and `list.get_virtual_row(i)` the row element or `null`. Focus a row you scrolled to with `list.get_virtual_row(5000).get_children()[0].focus()` after `scroll_to_index`.
+  - **Focus and the pad.** Tab, Shift+Tab and the D-pad step to the next built row, which scrolls into view, so the window follows and rows are always built ahead (the overscan is why). The row that holds the focus is never rebound under it: if a scroll takes it out of the window it is removed and the focus goes (as for any removed element). Tab into a long list from outside lands on the first or last built row, not on item 0 or the last item: give the list a roving `tabindex` (one row 0, the rest -1) or a button that calls `scroll_to_index`, if the page needs to enter at a place.
+  - **Accessibility.** Rows report their real 1-based position and the list the real count (`items=100000 item=60001` in `get_accessibility_tree_text()`), for a `ul`/`ol`, `role="list"` with `listitem` rows, and `role="listbox"` with `option` rows. The spacers are `aria-hidden`.
+  - A change to the list costs the window, not the list: `notify_list_changed("items")` after an insert, remove or move re-matches the 18 rows (an item inserted at the front of 100,000: 0 rows made, 1 recycled, about 6 evaluations), and `notify_changed("items[99000].name")` for a row that is not built costs nothing.
+  - Counters: `get_binding_stats()["rows_recycled"]`.
 - Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
 - Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
 - Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
@@ -477,7 +533,7 @@ menu opens: no cost while it is closed.
   `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
 - Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
   browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do.
-- Focus: arrows and D-pad move spatially with no set-up. `-godot-focus-group: group up down` keeps the arrows inside except in the listed
+- Focus: arrows and D-pad move spatially with no set-up. The one exception is a focused widget of section 7 (a tab, a menu item, a grabbed splitter), which takes the arrows along its own axis; the shoulder buttons scroll a page, except where a tab list is in reach (they change tab). `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
 - Where a direction goes: `nav-up`, `nav-down`, `nav-left`, `nav-right` (`auto` or `#id`, CSS UI 4's draft properties) on an element decide where that
   direction goes from it, for the arrows, the D-pad and `move_focus()`: `#play { nav-down: #quit }`. A target that is missing, hidden, disabled or
@@ -528,6 +584,7 @@ Works, so use it:
 `text-wrap: balance`, `line-clamp: 2`, `scroll-snap-type: x mandatory`, `content-visibility: auto`, `contain-intrinsic-size: auto 40px`,
 `image-rendering: pixelated`, `user-select: none`, `writing-mode: vertical-rl`, `scrollbar-width: thin`, `padding: env(safe-area-inset-top)`,
 `translate: 4px`, `scale: 1.1`, `rotate: 4deg`, `-godot-focus-group: group up down`, `-godot-focus-wrap: wrap`, `-godot-hold-duration: 0.8s`, `nav-down: #quit`,
+`overflow-anchor: none`, `-godot-scroll-follow: end`,
 `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf`, `-godot-haptic: light`
 
 Also: `:has()`, `:is()`, `:where()`, nesting, `@layer`, `@scope`, `@container`, `@property`, `@starting-style`, `@supports`, `@font-face`, `calc()` and `clamp()`.
@@ -626,7 +683,7 @@ not the numbers.
    with `set_style()` has a style of its own.
 6. An open popover, tooltip (`title` included) or dialog, or an anchored box, costs nothing extra while the edits elsewhere are inside boxes with
    a definite size (rule 1). An edit that is not, or one inside the popover or its anchor, is a full layout: 7 ms for 1,000 cells, 35 ms for 4,000.
-7. Long lists: fixed-height rows with `content-visibility: auto` and `contain-intrinsic-size`.
+7. Long lists: `bind:virtual="48px"` beside `bind:for` (about 15 rows built for 100,000 items; see Virtual lists in section 4). Fixed-height rows with `content-visibility: auto` and `contain-intrinsic-size` still build every row, so that is for a few hundred.
 8. Keep handles in variables rather than query each frame; change things on a signal, not in `_process()`.
 9. `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, 3D transforms and group `opacity` cost extra GPU passes. A few, not one per row.
    A row of elements with a `filter` that has no blur (colour functions, `drop-shadow()` at blur 0: a 1 px icon outline) draws in about one
@@ -648,6 +705,14 @@ not the numbers.
    A layer drawn through a viewport of its own (`mix-blend-mode`, `isolation`, a group over a projected plane) whose content has no `shader()`, Lottie, canvas, video or other moving part renders once, then only when something inside it changes
    (a change beside it renders it no more: `viewport_renders_armed` in the painter's stats), and the data texture of a list that outgrows its rows grows in place instead of recording the whole page again. `GODOT_HTML_UI_QUIET_LAYERS=0` and
    `GODOT_HTML_UI_GROW=0` turn those two off (A/B runs and the pixel tests).
+   A rounded `overflow: hidden` clip whose content is only boxes, text, images and plain layers (a transform or a fade of items that do not overlap) is no canvas group: its runs are drawn by the ambient variant of the
+   painter's shader, which takes each pixel to the clip's space and multiplies the colour by the same coverage the group's mask draw gave (an offscreen pass, a mask draw and a copy of the render target a frame, now none; a scroll layer inside it
+   moves with no update, since the clip is placed from the view's transform and the layers above it). The same variant applies a `filter` of colour functions that cannot clamp (`brightness(k <= 1)`, `grayscale`, `saturate(k <= 1)`,
+   `contrast(k <= 1)`, `invert`, in any chain: each stage is tried on the corners of the colour cube) to the runs of a flat layer, so a disabled or dimmed state needs no group, and a fade of the number sends a matrix, not a canvas item.
+   Anything else in the clip or the filter layer (another clip, a blur, a drop-shadow, a mask, a material, a blend layer, a backdrop-filter, a faded layer that overlaps, a `clip-path`) keeps the group, and so does a view that is not
+   the painter's parent (a transition's snapshot, a drag ghost). `get_paint_stats()` has `clip_groups`, `layer_groups`, `canvas_groups`, `offscreen_passes`, `shader_clips` and `folded_filters`. Where the two differ: a group multiplies the
+   picture of everything in it once, a shader multiplies each run, so where two runs overlap on the clip's curved rim the edge pixel has the clip's coverage twice (the same as Chrome, which clips each draw). `GODOT_HTML_UI_SHADER_CLIP=0` and
+   `GODOT_HTML_UI_FOLD_FILTER=0` turn them off (A/B runs and the pixel tests).
    An `<img>` whose `filter` is only `drop-shadow()`s with no blur (the 1 px or 2 px icon outline: four shadows) needs no group at all: it draws as
    the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
    batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or
@@ -728,8 +793,12 @@ not the numbers.
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
     Lines cut from a paragraph are kept with it (a layout at another width that breaks in the same places, and every row with the same
     text, cuts none), a counter whose digits change writes them into its own shaped text instead of making a copy, and a text next to an
-    icon or other atomic inline is shaped once for every row, whatever the icon's size. `HtmlUI::text_work()` counts the shapings, cut
-    lines, in-place digit writes and locale lookups, for a test that must show a page does none of them. (Tasks 706, 707 and 710.)
+    icon or other atomic inline is shaped once for every row, whatever the icon's size. A paragraph of text and inline boxes (no float,
+    atomic inline, ruby, bidi text, `::first-line`, justified or balanced lines) that is laid out at another width and breaks into the lines it
+    had keeps them: its lines and fragments are moved, not made again (`ParagraphKeep`, `keep_paragraph()`), and the arrays a paragraph and its
+    lines fill are kept by the layout engine and cleared, not allocated each time. `HtmlUI::text_work()` counts the shapings, cut
+    lines, in-place digit writes, locale lookups and the paragraphs broken and kept, for a test that must show a page does none of them.
+    (Tasks 706, 707 and 710.)
 
 15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
     attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,
@@ -841,8 +910,74 @@ A screen is an ordinary node: `stack.get_top().free()` (or `queue_free()`) takes
 it is the top and active again next frame. A handler may `push`, `pop`, `clear` or free screens while the stack is routing an action or firing
 `screen-leave`, `screen-enter` or `screen_removed`; the stack goes on with the screens that are left.
 
-**Tooltip or menu at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
+**Tooltip or popup at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
 `#m { position-anchor: --m; position-area: bottom; position-try-fallbacks: flip-block; margin: 0 }`. From script: `el.show_popover(source)`.
+
+**Tabs, split panes and menus: write the roles, write no script.** The engine gives them the keyboard, pad and pointer rules of the ARIA authoring
+practices and keeps the attributes in step; a page restyles them with the attribute selectors it already has (`[aria-selected=true]`,
+`[aria-checked=true]`, `[role=separator]:focus-visible`).
+- **Tabs.** `role="tablist"` holding `role="tab"` children, and the panels as `role="tabpanel"`, joined by `aria-controls` on the tab (or `aria-labelledby` on the
+  panel, or by position when the panels follow the list as its siblings). Left and Right (Up and Down for `aria-orientation="vertical"`), Home and End move to
+  a tab and select it; `data-activation="manual"` on the list only moves the focus and Enter or Space selects. Pad shoulder buttons and Ctrl+Page Up and
+  Page Down change tab from the list, from its panels, and from the rest of the page when it has one tab list. The engine writes `aria-selected`, a roving
+  `tabindex` (the selected tab is the one tab stop) and `hidden` on the panels, at load and on every change; write `hidden` on the other panels in the
+  markup too, so the first frame is right when the list is made by script. A tab list with no `aria-selected` tab starts on its first tab. Tabs that
+  are only a filter need no panels. A `change` event on the **tab list** comes first: it does not bubble, is cancelable, and carries the tab in
+  `event.related_target`, its index in `event.detail` and `new_value`, the old index in `old_value`. `el.click()` on a tab selects it from script.
+- **Split pane.** Put a focusable `role="separator"` between two children of a flex container: `<div class="split"><div id="left"></div><div role="separator"
+  tabindex="0" aria-orientation="vertical" aria-valuenow="30" aria-valuemin="10" aria-valuemax="80"></div><div id="right" style="flex:1; min-width:0"></div></div>`.
+  The pane before the separator (or the one `aria-controls` names) is the one it sizes, as a percentage of the container (`aria-valuenow`, kept true);
+  the other pane should flex. The panes' own `min-width`, `max-width` (or the heights) hold. Mouse and touch drag it (give it `touch-action: none`, the
+  user agent does), arrows along its axis step by `data-step` percent (5), Home and End go to the limits, Enter collapses and restores. A pad **grabs** it with A
+  (`data-grabbed="true"`, style it), the D-pad then resizes, A or B lets go; until grabbed the pad's directions move the focus as ever.
+  `data-persist="name"` keeps the size in `user://html_ui_splits.cfg` between runs. `aria-orientation` also gives the cursor; without it the
+  direction follows the container's `flex-direction`. A cancelable `change` on the separator comes before every size (`old_value`, `new_value`: percent). Use `box-sizing: border-box` on the pane.
+- **Menus.** `role="menubar"` holds `role="menuitem"` buttons; an item with `popovertarget` and `aria-haspopup="menu"` opens a `<div role="menu" popover>`, which holds
+  `menuitem`, `menuitemcheckbox` and `menuitemradio` items (a radio group ends at an `<hr>` or `role="separator"`) and further menu popovers for submenus.
+  Placement is built in (below the item, a submenu beside it, flipped when there is no room; restyle with `position-area`; the submenu has `data-godot-submenu`).
+  Keys: Down or Enter opens a menu on its first item, Up on its last; Up, Down, Home, End and type-ahead move over the items (disabled ones, `aria-disabled="true"`,
+  are skipped); Right opens a submenu, or goes to the next menu of the bar; Left closes a submenu, or goes to the previous menu of the bar; Enter and Space choose; Escape
+  (pad B) closes one level and gives the focus back to the item that opened it; Tab closes the menus. The pointer opens a menu and moves the focus over its items, and
+  once a menu of a bar is open, hovering another item of the bar opens that menu. Choosing an item fires `click` on it, toggles `aria-checked` (and fires `change` on the item,
+  not bubbling, `new_value` the new state) and closes every open menu. A context menu is the same markup shown by script (`show_popover()` at a point).
+
+```html res://ui/widgets.html
+<!DOCTYPE html>
+<html><head><style>
+	.split { display: flex; width: 480px; height: 120px; }
+	#left { box-sizing: border-box; background: #234; min-width: 80px; }
+	#right { flex: 1; min-width: 0; background: #432; }
+	[role=separator] { flex: none; width: 8px; background: #888; }
+	[role=separator]:focus-visible { background: #fc0; }
+	[role=tab][aria-selected=true] { border-bottom: 2px solid #fc0; }
+	[role=menu] { background: #222; color: #eee; padding: 4px; }
+	[role=menuitem]:focus-visible, [role=menuitemcheckbox]:focus-visible { background: #fc0; color: #000; }
+	[aria-checked=true]::before { content: "\2713 "; }
+</style></head><body>
+	<div role="tablist" aria-label="Sections">
+		<button role="tab" id="t-video" aria-selected="true" aria-controls="p-video">Video</button>
+		<button role="tab" id="t-audio" aria-controls="p-audio">Audio</button>
+	</div>
+	<section role="tabpanel" id="p-video" aria-labelledby="t-video">Video settings</section>
+	<section role="tabpanel" id="p-audio" aria-labelledby="t-audio" hidden>Audio settings</section>
+
+	<div class="split">
+		<div id="left"></div>
+		<div role="separator" tabindex="0" aria-orientation="vertical" aria-valuenow="30" aria-valuemin="10" aria-valuemax="80" aria-label="Resize the list"></div>
+		<div id="right"></div>
+	</div>
+
+	<div role="menubar" aria-label="Main">
+		<button role="menuitem" popovertarget="file-menu" aria-haspopup="menu">File</button>
+	</div>
+	<div id="file-menu" role="menu" popover>
+		<button role="menuitem">New</button>
+		<button role="menuitemcheckbox" aria-checked="true">Show grid</button>
+		<button role="menuitem" popovertarget="recent-menu" aria-haspopup="menu">Recent</button>
+	</div>
+	<div id="recent-menu" role="menu" popover><button role="menuitem">Level 1</button></div>
+</body></html>
+```
 
 **Scripted animation.** Times are milliseconds; `await` the signal.
 `await el.animate([{"opacity": 0}, {"opacity": 1}], {"duration": 200, "fill": "forwards"}).finished`, or
@@ -1001,10 +1136,10 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
 - `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
 - `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `painted`
-- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
-- `HtmlElement` content: `text_content` `inner_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
+- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
+- `HtmlElement` content: `text_content` `inner_html` `insert_adjacent_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
-- `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `typewriter_skip` `typewriter_advance`
+- `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `scroll_to_index` `get_virtual_range` `get_virtual_row` `typewriter_skip` `typewriter_advance`
 - `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`
 - `HtmlEvent`: `type` `target` `current_target` `related_target` `position` `button` `key` `code` `keycode` `shift_key` `ctrl_key` `delta` `data_transfer` `action` `progress` `direction` `prevent_default` `stop_propagation` `create`
 - `HtmlAnimation`: `finished` `play` `pause` `reverse` `finish` `cancel` `commit_styles` `playback_rate` `play_state`

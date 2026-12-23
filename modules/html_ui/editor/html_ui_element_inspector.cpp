@@ -117,6 +117,48 @@ bool Props::has_element() const {
 	return host && host->element_node() >= 0;
 }
 
+static const char *COMPONENT = "component/";
+
+// What a variable of the type holds before anything is set (0, false, "", a zero vector...).
+static Variant _default_of(Variant::Type p_type) {
+	Variant out;
+	Callable::CallError ce;
+	Variant::construct(p_type, out, nullptr, 0, ce);
+	return out;
+}
+
+const Vector<ComponentExport> &Props::_get_exports() const {
+	if (!exports_valid) {
+		exports = host ? host->element_component_exports() : Vector<ComponentExport>();
+		exports_valid = true;
+	}
+	return exports;
+}
+
+// The exported variable a property path stands for, when its text can be an attribute (an Object or a Callable cannot).
+const ComponentExport *Props::_find_export(const String &p_path) const {
+	if (!p_path.begins_with(COMPONENT)) {
+		return nullptr;
+	}
+	const String name = p_path.substr(String(COMPONENT).length());
+	for (const ComponentExport &e : _get_exports()) {
+		if (String(e.name) == name && ComponentProps::is_text_type(e)) {
+			return &e;
+		}
+	}
+	return nullptr;
+}
+
+// The attribute as the page spells it (`max_hp` or `max-hp`), the kebab-case name when the page does not have it yet.
+String Props::_export_attribute(const ComponentExport &p_export) const {
+	for (const String &name : host->element_attribute_names()) {
+		if (ComponentProps::normalise_attribute(name) == p_export.attribute) {
+			return name;
+		}
+	}
+	return p_export.attribute;
+}
+
 String Props::_style_value(const StyleSpec &p_spec) const {
 	bool is_set = false;
 	const String inline_value = host->element_style_inline(p_spec.write, is_set);
@@ -157,6 +199,20 @@ bool Props::_get(const StringName &p_name, Variant &r_ret) const {
 	if (n.begins_with(RAW)) {
 		const String attribute = n.substr(String(RAW).length());
 		r_ret = attribute == "_add" ? String() : host->element_attribute(attribute);
+		return true;
+	}
+	if (const ComponentExport *ex = _find_export(n)) {
+		// The attribute's text in the variable's type; the script's default while the page does not say.
+		const String attribute = _export_attribute(*ex);
+		if (host->element_attribute_names().has(attribute)) {
+			Variant value;
+			String what, fix;
+			if (ComponentProps::from_text(*ex, host->element_attribute(attribute), value, what, fix)) {
+				r_ret = value;
+				return true;
+			}
+		}
+		r_ret = ex->has_default ? ex->default_value : _default_of(ex->is_variant ? Variant::STRING : ex->type);
 		return true;
 	}
 	if (const StyleSpec *spec = _find_style(n)) {
@@ -207,6 +263,20 @@ bool Props::_set(const StringName &p_name, const Variant &p_value) {
 		}
 		return true;
 	}
+	if (const ComponentExport *ex = _find_export(n)) {
+		const String attribute = _export_attribute(*ex);
+		const bool present = host->element_attribute_names().has(attribute);
+		// The script's default is what no attribute says: setting it takes the attribute out of the page.
+		const bool is_default = ex->has_default && ex->default_value.get_type() == p_value.get_type() && ex->default_value == p_value;
+		if (is_default) {
+			if (present) {
+				host->element_remove_attribute(attribute, vformat(TTR("Remove attribute %s"), attribute));
+			}
+		} else {
+			host->element_set_attribute(attribute, ComponentProps::to_text(*ex, p_value), vformat(TTR("Set attribute %s"), attribute));
+		}
+		return true;
+	}
 	if (const StyleSpec *spec = _find_style(n)) {
 		host->element_set_style(spec->write, value.strip_edges(), vformat(TTR("Set %s"), TTR(spec->label)));
 		return true;
@@ -221,6 +291,13 @@ void Props::_get_property_list(List<PropertyInfo> *p_list) const {
 	const uint32_t usage = PROPERTY_USAGE_EDITOR;
 	p_list->push_back(PropertyInfo(Variant::STRING, "element/id", PROPERTY_HINT_NONE, vformat("html:%d", KIND_TEXT), usage));
 	p_list->push_back(PropertyInfo(Variant::STRING, "element/class", PROPERTY_HINT_NONE, vformat("html:%d", KIND_TEXT), usage));
+	// A component's exported variables, as the Inspector shows a node's exports: each in its own type, with its enum or range.
+	for (const ComponentExport &e : _get_exports()) {
+		if (ComponentProps::is_text_type(e)) {
+			const Variant::Type type = e.is_variant ? Variant::STRING : e.type;
+			p_list->push_back(PropertyInfo(type, String(COMPONENT) + String(e.name), e.is_variant ? PROPERTY_HINT_NONE : e.hint, e.is_variant ? String() : e.hint_string, usage));
+		}
+	}
 	String text;
 	const bool has_text = host->element_own_text(text);
 	for (int i = 0; i < STYLE_SPEC_COUNT; i++) {
@@ -247,6 +324,9 @@ bool Props::_property_can_revert(const StringName &p_name) const {
 	if (!has_element()) {
 		return false;
 	}
+	if (const ComponentExport *ex = _find_export(p_name)) {
+		return host->element_attribute_names().has(_export_attribute(*ex));
+	}
 	const StyleSpec *spec = _find_style(p_name);
 	if (!spec) {
 		return false;
@@ -257,6 +337,10 @@ bool Props::_property_can_revert(const StringName &p_name) const {
 }
 
 bool Props::_property_get_revert(const StringName &p_name, Variant &r_property) const {
+	if (const ComponentExport *ex = _find_export(p_name)) {
+		r_property = ex->has_default ? ex->default_value : _default_of(ex->is_variant ? Variant::STRING : ex->type);
+		return true; // Setting the default takes the attribute out.
+	}
 	if (!_find_style(p_name)) {
 		return false;
 	}
@@ -322,6 +406,7 @@ PackedStringArray Props::get_property_paths() const {
 
 void Props::refresh() {
 	computed_valid = false;
+	exports_valid = false;
 	String sig;
 	if (has_element()) {
 		sig = vformat("%d|", host->element_node());
@@ -331,6 +416,9 @@ void Props::refresh() {
 			if (name != "style") {
 				sig += name + ",";
 			}
+		}
+		for (const ComponentExport &e : _get_exports()) {
+			sig += "|" + String(e.name) + ":" + itos(e.type);
 		}
 	}
 	if (sig != signature) {

@@ -5,6 +5,7 @@
 # (GODOT_HTML_UI_IMG_SHADOW=0: every filter is a group), and text_shadow_keep (filters that must stay groups: a blur, a fade, a translucent later
 # shadow or text colour, other filters, a background, decorations, a text-shadow, a stroke, inline children, an ellipsis, a border) with it,
 # without it and with the shortcut forced on every one (=force). The text_shadow picture is also taken in Chrome (chrome_shot.mjs, headless).
+# The folded filter and the shader clip (task 717) are pinned off, as in img_shadow_run: they draw some of these groups in the shader, and this tests the text-shadow shortcut.
 # Checks, windowed under Xvfb on Vulkan Forward+ (~30 s):
 #  - text_shadow: 5 canvas groups with the shortcut (23 without it), and per cell the picture differs from the group's by no more than the
 #    bounds below: whole pixel offsets by rounding, fractions in the edge pixels, and the group path's own clipping of a descender; and the
@@ -31,7 +32,7 @@ cfg="$(mktemp -d)"
 trap 'rm -rf "$work" "$cfg"' EXIT
 shot() { # <out> <mode>
 	local out=$1 mode=$2
-	XDG_CONFIG_HOME="$cfg/c" XDG_DATA_HOME="$cfg/d" XDG_CACHE_HOME="$cfg/k" PULSE_SINK=claude_silent GODOT_HTML_UI_IMG_SHADOW="$mode" \
+	XDG_CONFIG_HOME="$cfg/c" XDG_DATA_HOME="$cfg/d" XDG_CACHE_HOME="$cfg/k" PULSE_SINK=claude_silent GODOT_HTML_UI_IMG_SHADOW="$mode" GODOT_HTML_UI_FOLD_FILTER=0 GODOT_HTML_UI_SHADER_CLIP=0 \
 		xvfb-run -a -s "-screen 0 1024x768x24" timeout 300 "$binary" --path "$root/modules/html_ui/tests/pixel" --rendering-driver "$driver" \
 		--rendering-method "$renderer" --resolution 400x300 --disable-vsync --verbose -s res://shot.gd -- text_shadow text_shadow_keep --out "$out" 2>&1 |
 		grep -E "^  text_shadow|^shot:|^Canvas group runs|SHADER ERROR|^ERROR" | grep -v leaked

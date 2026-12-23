@@ -1270,6 +1270,14 @@ void add_attribute_names(Builder &b, const Env &e, const String &p_tag) {
 		if (const LangComponentInfo *c = e.snapshot->find_component(p_tag)) {
 			int i = 10;
 			for (const String &prop : c->props) {
+				// An exported variable of the script is typed (`max-hp`: int), and a flag when it is a bool.
+				if (const LangComponentExport *ex = c->find_export(prop)) {
+					const String type = ex->type.is_empty() ? String("Variant") : ex->type;
+					const String detail = vformat("%s of <%s>", type, p_tag);
+					const String doc = vformat("Sets the script's exported variable `%s: %s`%s (`%s`).", ex->variable, type, ex->default_text.is_empty() ? String() : vformat(", default `%s`", ex->default_text), c->script_path);
+					b.add(COMPLETION_ATTRIBUTE, prop, type == "bool" ? prop : prop + "=\"\"", detail, doc, i++);
+					continue;
+				}
 				b.add(COMPLETION_ATTRIBUTE, prop, prop + "=\"\"", "prop of <" + p_tag + ">", vformat("Read by the component's script (`%s`).", c->script_path), i++);
 			}
 		}
@@ -1349,6 +1357,14 @@ bool complete_binding_suffix(Builder &b, const Env &e, const String &p_name_so_f
 	}
 	if (head == "bind:attr") {
 		int i = 0;
+		// `bind:attr.max-hp="expr"` on a component hands the exported variable the real value, not its text (task 636).
+		if (e.snapshot.is_valid()) {
+			if (const LangComponentInfo *c = e.snapshot->find_component(e.info.tag)) {
+				for (const LangComponentExport &ex : c->exports) {
+					b.add(COMPLETION_ATTRIBUTE, ex.attribute, ex.attribute, ex.type.is_empty() ? String("Variant") : ex.type, vformat("Passes the value of the expression to the exported variable `%s: %s` as it is (an Array, a Resource), not as text.", ex.variable, ex.type.is_empty() ? String("Variant") : ex.type), i++);
+				}
+			}
+		}
 		for (const WordDoc &a : GLOBAL_ATTRIBUTES) {
 			b.add(COMPLETION_ATTRIBUTE, a.name, a.name, "attribute", a.description, i++);
 		}

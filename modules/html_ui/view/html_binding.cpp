@@ -213,6 +213,24 @@ struct ViewBindings::ForState {
 	uint32_t pass = 0;
 	bool dup_warned = false;
 	bool key_warned = false;
+	// bind:virtual (task 631): only the rows in view and an overscan are built, between two spacers that stand for the rest.
+	bool is_virtual = false;
+	float row_height = 0; // the fixed height of a row, in px (bind:virtual="48px")
+	int overscan = 4; // rows built beyond each edge of the scrollport (bind:overscan)
+	NodeId top = INVALID_NODE; // the spacers before and after the rows
+	NodeId bottom = INVALID_NODE;
+	uint32_t top_generation = 0;
+	uint32_t bottom_generation = 0;
+	int first = 0; // the list index of rows[0]
+	int count = 0; // the items the list has (all of them, built or not)
+	float last_scroll = -1; // the scroll offset the window was worked out for
+	int req_first = -1; // the window asked for (the rows built can be fewer when the page is full)
+	int req_last = -1;
+	float last_top = -1; // the heights the spacers have
+	float last_bottom = -1;
+	bool warned_container = false;
+	bool warned_height = false;
+	bool warned_window = false;
 };
 
 struct ViewBindings::IfState {
@@ -308,6 +326,19 @@ struct RawChain {
 	int begin = 0; // The chain's first and one past its last character in the scanned text (the segments the scanner took).
 	int end = 0;
 };
+
+// bind:virtual="48px": the fixed height of a row (a bare number is px too).
+static bool parse_row_height(const String &p_text, float &r_height) {
+	String t = p_text.strip_edges();
+	if (t.ends_with("px")) {
+		t = t.substr(0, t.length() - 2).strip_edges();
+	}
+	if (!t.is_valid_float()) {
+		return false;
+	}
+	r_height = t.to_float();
+	return r_height >= 1.0f && r_height <= 100000.0f;
+}
 
 static int skip_space(const String &p_s, int p_i) {
 	while (p_i < p_s.length() && is_space(p_s[p_i])) {
@@ -958,6 +989,9 @@ void ViewBindings::clear(HtmlView &p_view) {
 	by_node.clear();
 	by_root.clear();
 	list_tables.reset();
+	if (p_view.rare.is_made()) {
+		p_view.rare->virtual_lists.clear();
+	}
 	wide_bindings.clear();
 	node_models.clear();
 	anchors.clear();
@@ -1085,13 +1119,14 @@ void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, b
 				all_rows();
 			} else if (changed_index[m] >= 0) {
 				const int64_t i = changed_index[m];
-				if (i < (int64_t)fs.rows.size() && fs.rows[i]->scope && fs.rows[i]->scope->index == i) {
-					for (const uint32_t id : fs.rows[i]->scope->row_bindings) {
+				const int64_t pos = i - fs.first; // (a bind:virtual list builds a window of its items, from fs.first)
+				if (pos >= 0 && pos < (int64_t)fs.rows.size() && fs.rows[pos]->scope && fs.rows[pos]->scope->index == i) {
+					for (const uint32_t id : fs.rows[pos]->scope->row_bindings) {
 						consider(id);
 					}
-				} else {
+				} else if (!fs.is_virtual || (pos >= 0 && pos < (int64_t)fs.rows.size())) {
 					all_rows(); // the rows are not where the model says yet (a change is waiting for the list to be reconciled)
-				}
+				} // else: no row is built for that item, and one made for it later reads the model as it is then
 			}
 		}
 	}
@@ -1475,6 +1510,19 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			warn(vformat("bind:%s needs bind:for on the same element.", rest));
 		}
 		return; // Read when the list changes.
+	} else if (rest == "virtual" || rest == "overscan") {
+		float height = 0;
+		if (rest == "virtual" && !parse_row_height(p_text, height)) {
+			warn("bind:virtual takes the fixed height of a row, such as \"48px\" (variable heights are not supported).");
+		} else if (rest == "overscan" && !(p_text.strip_edges().is_valid_int() && p_text.strip_edges().to_int() >= 0)) {
+			warn("bind:overscan takes a number of rows, such as \"4\".");
+		}
+		if (!is_template || !dom.has_attribute(p_node, SNAME("bind:for"))) {
+			warn(vformat("bind:%s needs bind:for on the same element.", rest));
+		} else if (rest == "overscan" && !dom.has_attribute(p_node, SNAME("bind:virtual"))) {
+			warn("bind:overscan needs bind:virtual on the same element.");
+		}
+		return; // Read when the list is registered.
 	} else if (rest == "roll") {
 		double duration = 0;
 		CanvasItemMotion::Easing easing;
@@ -1512,7 +1560,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			unit = "%";
 		}
 	} else {
-		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:move, bind:leave, bind:roll, bind:value and bind:checked.");
+		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:move, bind:leave, bind:virtual, bind:overscan, bind:roll, bind:value and bind:checked.");
 		return;
 	}
 	if (is_template && kind != K_FOR && kind != K_IF) {
@@ -1559,6 +1607,18 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			fs->proto.index_names.push_back(SNAME("index"));
 			if (names.size() == 2 && names[1] != "index") {
 				fs->proto.index_names.push_back(StringName(names[1]));
+			}
+			if (const String *virtual_text = dom.get_attribute(p_node, SNAME("bind:virtual"))) {
+				float height = 0;
+				if (parse_row_height(*virtual_text, height)) {
+					fs->is_virtual = true;
+					fs->row_height = height;
+					if (const String *overscan_text = dom.get_attribute(p_node, SNAME("bind:overscan"))) {
+						if (overscan_text->strip_edges().is_valid_int() && overscan_text->strip_edges().to_int() >= 0) {
+							fs->overscan = MIN(overscan_text->strip_edges().to_int(), 1000);
+						}
+					}
+				}
 			}
 			b->for_state = fs;
 		}
@@ -1808,7 +1868,7 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	if (has_key) {
 		dom.set_attribute(tmpl, SNAME("bind:key"), key_text);
 	}
-	for (const StringName &name : { SNAME("bind:move"), SNAME("bind:leave") }) {
+	for (const StringName &name : { SNAME("bind:move"), SNAME("bind:leave"), SNAME("bind:virtual"), SNAME("bind:overscan") }) {
 		if (const String *value = dom.get_attribute(p_node, name)) {
 			const String text = *value;
 			dom.set_attribute(tmpl, name, text);
@@ -2481,6 +2541,7 @@ static void set_attribute_noting(HtmlView &p_view, Dom &p_dom, NodeId p_node, co
 	// p_value null removes. The same steps as HtmlElement::set_attribute, so components hear about it.
 	const String *old_ptr = p_dom.get_attribute(p_node, p_name);
 	const String old = old_ptr ? *old_ptr : String();
+	const bool had = old_ptr != nullptr;
 	if (p_value) {
 		p_dom.set_attribute(p_node, p_name, *p_value);
 	} else if (old_ptr) {
@@ -2489,7 +2550,7 @@ static void set_attribute_noting(HtmlView &p_view, Dom &p_dom, NodeId p_node, co
 		return;
 	}
 	p_view.note_node_changed(p_node);
-	p_view.get_components().attribute_changed(p_view, p_node, String(p_name), old, p_value ? *p_value : String());
+	p_view.get_components().attribute_changed(p_view, p_node, String(p_name), old, p_value ? *p_value : String(), had, p_value != nullptr);
 }
 
 static bool set_class_present(Dom &p_dom, NodeId p_node, const String &p_class, bool p_on) {
@@ -2587,6 +2648,17 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			p_view.note_node_changed(node);
 		} break;
 		case K_ATTR: {
+			ViewComponents::BindResult to_component = ViewComponents::BIND_NONE; // a component host's exported variable takes the real value (task 636)
+			if (p_view.get_components().has_instances()) {
+				const Variant::Type vt = p_value.get_type();
+				const bool is_text = vt <= Variant::STRING || vt == Variant::STRING_NAME || vt == Variant::COLOR || vt == Variant::NODE_PATH || (vt >= Variant::VECTOR2 && vt <= Variant::RECT2I);
+				if (!is_text) {
+					if (p_view.get_components().bind_value(p_view, node, String(p_binding.target), p_value) == ViewComponents::BIND_DONE) {
+						stats.dom_writes++;
+						break;
+					}
+				}
+			}
 			const bool remove = p_value.get_type() == Variant::NIL || (p_value.get_type() == Variant::BOOL && !bool(p_value));
 			const String s = p_value.get_type() == Variant::BOOL ? String() : variant_to_text(p_value);
 			const Variant next = remove ? Variant() : Variant(s);
@@ -2596,6 +2668,10 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			p_binding.last = next;
 			p_binding.has_last = true;
 			stats.dom_writes++;
+			if (p_view.get_components().has_instances()) {
+				to_component = p_view.get_components().bind_value(p_view, node, String(p_binding.target), p_value);
+			}
+			ViewComponents::BindWrite writing(p_view.get_components(), to_component != ViewComponents::BIND_NONE);
 			set_attribute_noting(p_view, dom, node, p_binding.target, remove ? nullptr : &s);
 		} break;
 		case K_CLASS_TOGGLE: {
@@ -3105,8 +3181,10 @@ bool ViewBindings::_start_leaving(HtmlView &p_view, Row *p_row, double p_duratio
 }
 
 bool ViewBindings::after_layout(HtmlView &p_view) {
+	// A bind:virtual list builds again when the layout gave its container another size than the window was made for.
+	const bool windows_moved = unlikely(p_view.rare.is_made() && !p_view.rare->virtual_lists.is_empty()) && _virtual_after_layout(p_view);
 	if (likely(!lists_wait_for_layout)) {
-		return false;
+		return windows_moved;
 	}
 	lists_wait_for_layout = false;
 	Dom &dom = p_view.get_dom();
@@ -3167,7 +3245,7 @@ bool ViewBindings::after_layout(HtmlView &p_view) {
 		p_view.note_node_changed(leaving.node);
 		changed = true;
 	}
-	return changed;
+	return changed || windows_moved;
 }
 
 void ViewBindings::step_lists(HtmlView &p_view, double p_delta) {
@@ -3304,6 +3382,32 @@ NodeId ViewBindings::_placed(Dom &p_dom, NodeId p_node) {
 	return p_node;
 }
 
+void ViewBindings::_expand_inserted(HtmlView &p_view, const LocalVector<NodeId> &p_inserted) {
+	Dom &dom = p_view.get_dom();
+	for (const NodeId n : p_inserted) {
+		// A row with no component in it has nothing to expand and nothing new to bind: it is walked once, for its form controls.
+		bool has_component = false;
+		if (!ComponentRegistry::is_empty()) {
+			for (NodeId e = n; e != INVALID_NODE && !has_component; e = dom.next_in_tree_order(e, n)) {
+				has_component = dom.get(e).type == NODE_ELEMENT && ComponentRegistry::find(dom.get(e).tag) != nullptr;
+			}
+		}
+		if (has_component || test_old_lists) {
+			p_view.components.expand_subtree(p_view, n);
+			_scan_node(p_view, n, nullptr, INVALID_NODE, false, nullptr);
+		}
+		for (NodeId e = n; e != INVALID_NODE; e = dom.next_in_tree_order(e, n)) {
+			if (dom.get(e).type == NODE_ELEMENT) {
+				static const StringName tag_input("input"), tag_button("button"), tag_select("select"), tag_textarea("textarea");
+				const StringName &t = dom.get(e).tag;
+				if (t == tag_input || t == tag_button || t == tag_select || t == tag_textarea) {
+					p_view.note_node_changed(e);
+				}
+			}
+		}
+	}
+}
+
 void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Variant &p_source) {
 	Dom &dom = p_view.get_dom();
 	ForState *fsp = p_binding.for_state;
@@ -3314,6 +3418,10 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 	const NodeId tmpl = fs.tmpl;
 	const NodeId parent = dom.get(tmpl).parent;
 	if (parent == INVALID_NODE) {
+		return;
+	}
+	if (fs.is_virtual && !fs.single) {
+		_apply_for_virtual(p_view, p_binding, p_source);
 		return;
 	}
 
@@ -3596,33 +3704,542 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 	}
 	fs.rows = next_rows;
 	// New rows are in the document now: expand components in them, then bind what the expansion created.
-	for (const NodeId n : inserted) {
-		// A row with no component in it has nothing to expand and nothing new to bind: it is walked once, for its form controls.
-		bool has_component = false;
-		if (!ComponentRegistry::is_empty()) {
-			for (NodeId e = n; e != INVALID_NODE && !has_component; e = dom.next_in_tree_order(e, n)) {
-				has_component = dom.get(e).type == NODE_ELEMENT && ComponentRegistry::find(dom.get(e).tag) != nullptr;
-			}
-		}
-		if (has_component || test_old_lists) {
-			p_view.components.expand_subtree(p_view, n);
-			_scan_node(p_view, n, nullptr, INVALID_NODE, false, nullptr);
-		}
-		for (NodeId e = n; e != INVALID_NODE; e = dom.next_in_tree_order(e, n)) {
-			if (dom.get(e).type == NODE_ELEMENT) {
-				static const StringName tag_input("input"), tag_button("button"), tag_select("select"), tag_textarea("textarea");
-				const StringName &t = dom.get(e).tag;
-				if (t == tag_input || t == tag_button || t == tag_select || t == tag_textarea) {
-					p_view.note_node_changed(e);
-				}
-			}
-		}
-	}
+	_expand_inserted(p_view, inserted);
 	if (structure_changed || !inserted.is_empty()) {
 		stats.dom_writes++;
 		_refresh_selects(p_view, tmpl);
 		p_view.queue_update();
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Virtual lists (bind:virtual, task 631)
+//
+// The list's container (the parent of the template) scrolls; the rows the scrollport shows, and an overscan of rows beyond each edge, are
+// the only ones built. They sit between two spacers whose heights stand for the rows before and after them, so the container's scroll size
+// is the whole list's. A row that leaves the window is not destroyed: it is rebound to the item that came into the window (its scope's item
+// and index change, the bindings that read them are marked) and moved to its new place. Keys decide which rows stay, as in a plain list,
+// but only the keys of the window are worked out.
+
+static const int MAX_VIRTUAL_WINDOW = 2000; // rows built at most, whatever the scrollport and the overscan say
+static const double MAX_VIRTUAL_HEIGHT = 16000000.0; // a float holds whole pixels exactly up to 16,777,216
+
+ViewBindings::Binding *ViewBindings::_virtual_binding(const HtmlView &p_view, NodeId p_container) const {
+	if (!p_view.rare.is_made()) {
+		return nullptr;
+	}
+	HashMap<NodeId, uint32_t>::ConstIterator it = p_view.rare->virtual_lists.find(p_container);
+	if (!it || it->value >= slots.size()) {
+		return nullptr;
+	}
+	Binding *b = slots[it->value];
+	return b && b->for_state && b->for_state->is_virtual ? b : nullptr;
+}
+
+void ViewBindings::_virtual_viewport(HtmlView &p_view, const ForState &p_state, NodeId p_container, float &r_scroll, float &r_height, bool *r_laid_out, float *r_raw_height) const {
+	r_scroll = 0;
+	if (HashMap<NodeId, Vector2>::Iterator it = p_view.scroll_positions.find(p_container)) {
+		r_scroll = MAX(0.0f, it->value.y);
+	}
+	const float view_height = p_view.get_size().y;
+	r_height = view_height;
+	bool laid_out = false;
+	const LayoutTree &tree = p_view.get_layout_tree();
+	NodeBoxMap::ConstIterator box_it = tree.node_to_box.find(p_container);
+	if (box_it && box_it->value < tree.boxes.size()) {
+		const Box &box = tree.boxes[box_it->value];
+		if (box.style && box.style->is_scroll_container()) {
+			r_height = box.scrollport_rect().size.y;
+			laid_out = true;
+		}
+	}
+	if (r_laid_out) {
+		*r_laid_out = laid_out;
+	}
+	// A container that does not scroll, or whose height follows its rows (a scroll container with height: auto), would ask for every row:
+	// no more is built than four views could show.
+	if (r_raw_height) {
+		*r_raw_height = r_height;
+	}
+	if (view_height > 0) {
+		r_height = MIN(r_height, view_height * (laid_out ? 4.0f : 1.0f));
+	}
+	r_height = MAX(r_height, p_state.row_height);
+}
+
+void ViewBindings::_virtual_window(const ForState &p_state, int p_count, float p_scroll, float p_height, int &r_first, int &r_last) {
+	const double h = p_state.row_height;
+	const double top = CLAMP((double)p_scroll, 0.0, MAX(0.0, p_count * h));
+	// The same number of rows whatever the offset inside a row (a row of the port may be partly in view at each end), so that a scroll of one row
+	// takes the row that left at one end to the other and no row is made or destroyed on the way.
+	const int64_t base = (int64_t)Math::floor(top / h);
+	int64_t first = base - p_state.overscan;
+	int64_t last = base + (int64_t)Math::ceil(p_height / h) + 1 + p_state.overscan;
+	first = CLAMP(first, (int64_t)0, (int64_t)MAX(p_count - 1, 0));
+	last = CLAMP(last, first, (int64_t)p_count);
+	if (last - first > MAX_VIRTUAL_WINDOW) {
+		last = first + MAX_VIRTUAL_WINDOW;
+	}
+	r_first = (int)first;
+	r_last = (int)last;
+}
+
+void ViewBindings::_virtual_set_spacer(HtmlView &p_view, NodeId p_spacer, float &r_last, float p_height) {
+	if (r_last == p_height) {
+		return;
+	}
+	r_last = p_height;
+	p_view.get_style_engine().set_inline_property(p_view.get_dom(), p_spacer, SNAME("height"), String::num(p_height, 3) + "px");
+	p_view.queue_update();
+}
+
+void ViewBindings::_apply_for_virtual(HtmlView &p_view, Binding &p_binding, const Variant &p_source) {
+	Dom &dom = p_view.get_dom();
+	ForState &fs = *p_binding.for_state;
+	const NodeId tmpl = fs.tmpl;
+	const NodeId parent = dom.get(tmpl).parent;
+
+	// One list to a container: the container's scroll is what the window follows.
+	HtmlView::Rare &rare = p_view.rare.make();
+	HashMap<NodeId, uint32_t>::Iterator claim = rare.virtual_lists.find(parent);
+	if (claim && claim->value != p_binding.id && claim->value < slots.size() && slots[claim->value] && slots[claim->value]->for_state && slots[claim->value]->for_state->is_virtual) {
+		_report(p_view, p_binding, "the container already holds another bind:virtual list; each scrolling container holds one.");
+		return;
+	}
+	rare.virtual_lists[parent] = p_binding.id;
+
+	// The items: read by index when the source allows it (an Array or a packed array), so that a list of 100,000 costs nothing beyond its window.
+	const Variant::Type type = p_source.get_type();
+	const bool indexed = type == Variant::ARRAY || (type >= Variant::PACKED_BYTE_ARRAY && type <= Variant::PACKED_VECTOR4_ARRAY);
+	LocalVector<Variant> all;
+	bool use_all = false;
+	int count = 0;
+	if (indexed) {
+		Variant sized = p_source; // (a packed array shares its data)
+		count = (int)CLAMP((int64_t)(type == Variant::ARRAY ? Variant(int64_t(Array(sized).size())) : sized.call(SNAME("size"))), (int64_t)0, (int64_t)INT32_MAX);
+	} else if (type == Variant::INT) {
+		count = (int)CLAMP((int64_t)p_source, (int64_t)0, (int64_t)INT32_MAX);
+	} else if (type != Variant::NIL) {
+		// A Dictionary or another iterable is read through whole (no DOM is made for it, but the cost grows with the list).
+		use_all = true;
+		Variant iter;
+		bool valid = true;
+		if (p_source.iter_init(iter, valid)) {
+			do {
+				all.push_back(p_source.iter_get(iter, valid));
+			} while (valid && p_source.iter_next(iter, valid));
+		}
+		if (!valid) {
+			_report(p_view, p_binding, vformat("a %s value cannot be iterated; bind:for takes an Array, a Dictionary, a number or another iterable.", Variant::get_type_name(type)));
+			return;
+		}
+		count = (int)all.size();
+	}
+	const auto item_at = [&](int p_i) -> Variant {
+		if (use_all) {
+			return all[p_i];
+		}
+		if (indexed) {
+			bool valid = false, oob = false;
+			return p_source.get_indexed(p_i, valid, oob);
+		}
+		return Variant(int64_t(p_i));
+	};
+	if (count * (double)fs.row_height > MAX_VIRTUAL_HEIGHT && !fs.warned_height) {
+		fs.warned_height = true;
+		_report(p_view, p_binding, vformat("%d rows of %s px are %s px high: past 16,000,000 px a float no longer holds whole pixels, so the rows far down are drawn slightly off. Page the list or make the rows shorter.", count, String::num(fs.row_height), String::num(count * (double)fs.row_height, 0)));
+	}
+
+	// The window.
+	float scroll = 0, height = 0;
+	_virtual_viewport(p_view, fs, parent, scroll, height);
+	int first = 0, last = 0;
+	_virtual_window(fs, count, scroll, height, first, last);
+	fs.last_scroll = scroll;
+	fs.req_first = first;
+	fs.req_last = last;
+	if (last - first >= MAX_VIRTUAL_WINDOW && !fs.warned_window) {
+		fs.warned_window = true;
+		_report(p_view, p_binding, vformat("the list's scrollport asks for %d rows or more at once; only %d are built. Give the container a height (overflow: auto) so that it scrolls.", MAX_VIRTUAL_WINDOW, MAX_VIRTUAL_WINDOW));
+	}
+	int n = last - first;
+
+	// Items and keys of the window.
+	LocalVector<Variant> items;
+	LocalVector<Variant> keys;
+	items.resize(n);
+	keys.resize(n);
+	for (int k = 0; k < n; k++) {
+		items[k] = item_at(first + k);
+	}
+	bool keyed = fs.has_key;
+	if (keyed) {
+		for (int k = 0; k < n; k++) {
+			fs.proto.item = items[k];
+			fs.proto.index = first + k;
+			Variant key;
+			String error;
+			stats.key_evaluations++;
+			const Status st = _run(p_view, fs.key, p_binding.root_node, key, error, false, p_binding.id);
+			if (st != ST_OK) {
+				if (st == ST_ERROR) {
+					_report(p_view, p_binding, vformat("bind:key failed: %s", error));
+				}
+				keyed = false;
+				break;
+			}
+			keys[k] = key;
+		}
+		fs.proto.item = Variant();
+	}
+	if (!keyed) {
+		for (int k = 0; k < n; k++) {
+			keys[k] = Variant(int64_t(first + k));
+		}
+	}
+
+	// Which rows stay: the ones whose key is still in the window.
+	typedef HashMap<Variant, Row *, HashMapHasherDefault, StringLikeVariantComparator> RowsByKey;
+	const auto row_alive = [&](const Row *p_row) {
+		bool alive = !p_row->nodes.is_empty();
+		for (uint32_t j = 0; j < p_row->nodes.size() && alive; j++) {
+			alive = dom.is_alive(p_row->nodes[j], p_row->generations[j]) && dom.get(_placed(dom, p_row->nodes[j])).parent == parent;
+		}
+		return alive;
+	};
+	LocalVector<Row *> old_rows;
+	old_rows = fs.rows;
+	for (uint32_t i = 0; i < old_rows.size(); i++) {
+		old_rows[i]->old_pos = i;
+	}
+	fs.pass++;
+	LocalVector<Row *> next_rows;
+	next_rows.resize(n);
+	HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen;
+	for (int k = 0; k < n; k++) {
+		next_rows[k] = nullptr;
+		_counts().reconcile_hashes++;
+		RowsByKey::Iterator it = fs.by_key.find(keys[k]);
+		if (keyed) {
+			bool repeat = it && it->value->pass == fs.pass;
+			if (!repeat && !seen.is_empty()) {
+				_counts().reconcile_hashes++;
+				repeat = seen.has(keys[k]);
+			}
+			if (repeat) {
+				if (!fs.dup_warned) {
+					fs.dup_warned = true;
+					_report(p_view, p_binding, vformat("two rows have the key %s; keys must be unique, so the repeats are treated as new rows each time.", String(keys[k])));
+				}
+				Array unique;
+				unique.push_back(keys[k]);
+				unique.push_back(first + k);
+				keys[k] = unique;
+				_counts().reconcile_hashes++;
+				it = fs.by_key.find(keys[k]);
+			}
+		}
+		if (it && it->value->pass != fs.pass && row_alive(it->value)) {
+			it->value->pass = fs.pass;
+			next_rows[k] = it->value;
+		} else if (keyed) {
+			_counts().reconcile_hashes++;
+			seen[keys[k]] = k;
+		}
+	}
+
+	// Rows with no item now: kept to be rebound, except one that holds the focus (it would show another item under the focus ring) or is gone.
+	const NodeId focus = p_view.get_focused_node();
+	LocalVector<Row *> spare;
+	LocalVector<Row *> doomed;
+	for (Row *r : old_rows) {
+		if (r->pass == fs.pass) {
+			continue;
+		}
+		bool holds_focus = false;
+		for (NodeId a = focus; a != INVALID_NODE && !holds_focus; a = dom.get(a).parent) {
+			for (const NodeId rn : r->nodes) {
+				holds_focus = holds_focus || rn == a;
+			}
+		}
+		if (holds_focus || !row_alive(r)) {
+			doomed.push_back(r);
+		} else {
+			spare.push_back(r);
+		}
+	}
+
+	// Rows for the items that have none: a spare one, rebound, or a new one.
+	LocalVector<NodeId> inserted;
+	bool capped = false;
+	for (int k = 0; k < n; k++) {
+		Row *row = next_rows[k];
+		if (!row) {
+			if (!spare.is_empty()) {
+				row = spare[spare.size() - 1];
+				spare.resize(spare.size() - 1);
+				RowsByKey::Iterator held = fs.by_key.find(row->key);
+				if (held && held->value == row) {
+					fs.by_key.remove(held);
+				}
+				row->key = keys[k];
+				row->pass = fs.pass;
+				row->old_pos = -1; // it moves to its new place
+				fs.by_key[keys[k]] = row;
+				stats.rows_recycled++;
+			} else {
+				if (dom.is_full()) {
+					int line = 0, column = 0;
+					p_view.source_place(p_binding.node, p_binding.attr_name, line, column);
+					p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_binding.node, "bind:for", vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes), so the list shows only the rows that fit.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once.");
+					capped = true;
+					break;
+				}
+				row = _create_row(p_view, p_binding, items[k], first + k, keys[k]);
+				row->pass = fs.pass;
+				row->old_pos = -1;
+				fs.by_key[keys[k]] = row;
+				for (const NodeId node : row->nodes) {
+					inserted.push_back(node);
+				}
+				next_rows[k] = row;
+				continue; // (made from this item and index)
+			}
+			next_rows[k] = row;
+		}
+		if (row->scope) {
+			Scope *s = row->scope;
+			if (!s->item.identity_compare(items[k])) {
+				s->item = items[k];
+				for (const uint32_t u : s->item_users) {
+					_mark_id(u);
+				}
+			}
+			if (s->index != first + k) {
+				s->index = first + k;
+				for (const uint32_t u : s->index_users) {
+					_mark_id(u);
+				}
+			}
+		}
+	}
+	if (capped) {
+		// Rows past the one that could not be made are not placed: the ones that matched go with the rest.
+		int built = 0;
+		while (built < n && next_rows[built]) {
+			built++;
+		}
+		for (int k = built; k < n; k++) {
+			if (next_rows[k]) {
+				next_rows[k]->pass = 0;
+				doomed.push_back(next_rows[k]);
+			}
+		}
+		next_rows.resize(built);
+		n = built;
+		last = first + n;
+	}
+	for (Row *r : spare) {
+		doomed.push_back(r); // the window got smaller
+	}
+
+	// The spacers (made with the first rows), then the places.
+	const auto make_spacer = [&](NodeId &r_node, uint32_t &r_generation, NodeId p_before) {
+		if (dom.is_alive(r_node, r_generation) && dom.get(r_node).parent == parent) {
+			return;
+		}
+		if (dom.is_alive(r_node, r_generation)) {
+			dom.destroy_subtree(r_node);
+		}
+		r_node = dom.create_element(SNAME("div"));
+		r_generation = dom.get(r_node).generation;
+		dom.set_attribute(r_node, SNAME("style"), "display:block;flex:none;box-sizing:border-box;width:100%;height:0px;margin:0;padding:0;border:0;visibility:hidden;pointer-events:none");
+		dom.set_attribute(r_node, SNAME("aria-hidden"), "true");
+		dom.set_attribute(r_node, SNAME("data-virtual-spacer"), "");
+		dom.insert_before(parent, r_node, p_before);
+	};
+	if (!(dom.is_alive(fs.top, fs.top_generation) && dom.get(fs.top).parent == parent)) {
+		fs.last_top = -1;
+	}
+	if (!(dom.is_alive(fs.bottom, fs.bottom_generation) && dom.get(fs.bottom).parent == parent)) {
+		fs.last_bottom = -1;
+	}
+	make_spacer(fs.top, fs.top_generation, dom.get(tmpl).next_sibling);
+	make_spacer(fs.bottom, fs.bottom_generation, dom.get(fs.top).next_sibling);
+	LocalVector<int> positions;
+	positions.resize(n);
+	for (int k = 0; k < n; k++) {
+		positions[k] = next_rows[k]->old_pos;
+	}
+	LocalVector<bool> stay;
+	longest_increasing(positions, stay);
+	NodeId ref = fs.bottom;
+	bool structure_changed = !doomed.is_empty();
+	for (int k = n - 1; k >= 0; k--) {
+		Row *row = next_rows[k];
+		if (!stay[k]) {
+			for (uint32_t j = 0; j < row->nodes.size(); j++) {
+				const NodeId node = _placed(dom, row->nodes[j]);
+				if (dom.get(node).parent != INVALID_NODE) {
+					dom.remove_child(node);
+				}
+				dom.insert_before(parent, node, ref);
+			}
+			structure_changed = true;
+		}
+		ref = _placed(dom, row->nodes[0]);
+	}
+	for (Row *r : doomed) {
+		RowsByKey::Iterator held = fs.by_key.find(r->key);
+		if (held && held->value == r) {
+			fs.by_key.remove(held);
+		}
+		_destroy_row(p_view, r);
+	}
+	fs.rows = next_rows;
+	fs.first = first;
+	fs.count = count;
+	_virtual_set_spacer(p_view, fs.top, fs.last_top, (float)(first * (double)fs.row_height));
+	_virtual_set_spacer(p_view, fs.bottom, fs.last_bottom, (float)((count - last) * (double)fs.row_height));
+	_expand_inserted(p_view, inserted);
+	if (structure_changed || !inserted.is_empty()) {
+		stats.dom_writes++;
+		_refresh_selects(p_view, tmpl);
+		p_view.a11y_mark_dirty(); // the positions the rows report moved
+		p_view.queue_update();
+	}
+}
+
+// A scroll container's offset changed: its list builds the rows the new offset shows (when the window moved at all).
+void ViewBindings::virtual_scrolled(HtmlView &p_view, NodeId p_container) {
+	if (p_container == INVALID_NODE) {
+		return;
+	}
+	Binding *b = _virtual_binding(p_view, p_container);
+	if (!b || b->dirty || b->suspend > 0) {
+		return;
+	}
+	const ForState &fs = *b->for_state;
+	float scroll = 0, height = 0;
+	_virtual_viewport(p_view, fs, p_container, scroll, height);
+	int first = 0, last = 0;
+	_virtual_window(fs, fs.count, scroll, height, first, last);
+	if (first != fs.req_first || last != fs.req_last) {
+		_mark(*b);
+		p_view.queue_update();
+	}
+}
+
+// After a layout: the scrollport may not be the size the window was made for (the first build, a resize, a scroll position the layout kept in range).
+bool ViewBindings::_virtual_after_layout(HtmlView &p_view) {
+	bool changed = false;
+	for (const KeyValue<NodeId, uint32_t> &kv : p_view.rare->virtual_lists) {
+		Binding *b = kv.value < slots.size() ? slots[kv.value] : nullptr;
+		if (!b || !b->for_state || !b->for_state->is_virtual || b->dirty || b->suspend > 0) {
+			continue;
+		}
+		ForState &fs = *b->for_state;
+		float scroll = 0, height = 0;
+		bool laid_out = false;
+		float raw_height = 0;
+		_virtual_viewport(p_view, fs, kv.key, scroll, height, &laid_out, &raw_height);
+		if (!fs.warned_container && p_view.get_layout_tree().node_to_box.find(kv.key)) {
+			if (!laid_out) {
+				fs.warned_container = true;
+				_report(p_view, *b, "the container of a bind:virtual list must scroll (overflow: auto or scroll, and a height); this one does not, so the list builds only what the view can show.");
+			} else if (p_view.get_size().y > 0 && raw_height > p_view.get_size().y * 4.0f) {
+				fs.warned_container = true;
+				_report(p_view, *b, vformat("the container of a bind:virtual list is %s px high, over four times the view: give it a height of its own (a height: auto container grows with the list), or the list builds only what four views show.", String::num(raw_height, 0)));
+			}
+		}
+		int first = 0, last = 0;
+		_virtual_window(fs, fs.count, scroll, height, first, last);
+		if (first != fs.req_first || last != fs.req_last) {
+			_mark(*b);
+			changed = true;
+		}
+	}
+	if (changed) {
+		p_view.queue_update();
+	}
+	return changed;
+}
+
+bool ViewBindings::get_virtual_position(NodeId p_row_node, int &r_position, int &r_count) const {
+	HashMap<NodeId, Scope *>::ConstIterator it = row_scopes.find(p_row_node);
+	if (!it || it->value->for_id >= slots.size()) {
+		return false;
+	}
+	const Binding *b = slots[it->value->for_id];
+	if (!b || b->serial != it->value->for_serial || !b->for_state || !b->for_state->is_virtual) {
+		return false;
+	}
+	r_position = (int)it->value->index + 1;
+	r_count = b->for_state->count;
+	return true;
+}
+
+bool ViewBindings::get_virtual_count(const HtmlView &p_view, NodeId p_container, int &r_count) const {
+	const Binding *b = _virtual_binding(p_view, p_container);
+	if (!b) {
+		return false;
+	}
+	r_count = b->for_state->count;
+	return true;
+}
+
+bool ViewBindings::get_virtual_range(const HtmlView &p_view, NodeId p_container, int &r_first, int &r_last) const {
+	const Binding *b = _virtual_binding(p_view, p_container);
+	if (!b) {
+		return false;
+	}
+	r_first = b->for_state->first;
+	r_last = b->for_state->first + (int)b->for_state->rows.size();
+	return true;
+}
+
+NodeId ViewBindings::get_virtual_row(const HtmlView &p_view, NodeId p_container, int p_index) const {
+	const Binding *b = _virtual_binding(p_view, p_container);
+	if (!b) {
+		return INVALID_NODE;
+	}
+	const ForState &fs = *b->for_state;
+	const int pos = p_index - fs.first;
+	if (pos < 0 || pos >= (int)fs.rows.size() || fs.rows[pos]->nodes.is_empty()) {
+		return INVALID_NODE;
+	}
+	return fs.rows[pos]->nodes[0];
+}
+
+bool ViewBindings::virtual_scroll_to(HtmlView &p_view, NodeId p_container, int p_index, const String &p_align) {
+	p_view.update_now(); // the list is built and the spacers carry the whole of it
+	Binding *b = _virtual_binding(p_view, p_container);
+	if (!b || p_index < 0 || p_index >= b->for_state->count) {
+		return false;
+	}
+	const ForState &fs = *b->for_state;
+	float scroll = 0, height = 0;
+	_virtual_viewport(p_view, fs, p_container, scroll, height);
+	const double top = p_index * (double)fs.row_height;
+	const double bottom = top + fs.row_height;
+	double target = top;
+	if (p_align == "center") {
+		target = top - (height - fs.row_height) / 2;
+	} else if (p_align == "end") {
+		target = bottom - height;
+	} else if (p_align == "nearest") {
+		if (top >= scroll && bottom <= scroll + height) {
+			target = scroll;
+		} else if (top < scroll) {
+			target = top;
+		} else {
+			target = bottom - height;
+		}
+	}
+	const Vector2 current = p_view.get_node_scroll(p_container);
+	p_view.scroll_node_to(p_container, Vector2(current.x, (float)MAX(0.0, target)), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	p_view.update_now(); // the window follows
+	return true;
 }
 
 void ViewBindings::_suspend_subtree(HtmlView &p_view, NodeId p_root, int p_delta, uint32_t p_except) {
@@ -3762,6 +4379,25 @@ void ViewBindings::_free_binding(HtmlView &p_view, Binding *p_binding, bool p_de
 				if (dom.is_alive(fs->content[i], fs->content_generations[i])) {
 					p_view.notify_subtree_removed(fs->content[i]);
 					dom.destroy_subtree(fs->content[i]);
+				}
+			}
+		}
+		if (fs->is_virtual) {
+			if (p_view.rare.is_made()) {
+				for (HashMap<NodeId, uint32_t>::Iterator it = p_view.rare->virtual_lists.begin(); it != p_view.rare->virtual_lists.end(); ++it) {
+					if (it->value == id) {
+						p_view.rare->virtual_lists.remove(it);
+						break;
+					}
+				}
+			}
+			if (p_destroy_rows) {
+				Dom &dom = p_view.get_dom();
+				if (fs->top != INVALID_NODE && dom.is_alive(fs->top, fs->top_generation)) {
+					dom.destroy_subtree(fs->top);
+				}
+				if (fs->bottom != INVALID_NODE && dom.is_alive(fs->bottom, fs->bottom_generation)) {
+					dom.destroy_subtree(fs->bottom);
 				}
 			}
 		}

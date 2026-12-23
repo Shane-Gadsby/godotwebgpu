@@ -1592,6 +1592,8 @@ struct ComputedStyle {
 	uint8_t scroll_snap_stop = 0; // 0 normal, 1 always
 	// scroll-padding (top, right, bottom, left) and view-timeline-inset are in rare().
 	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
+	uint8_t overflow_anchor = 0; // overflow-anchor: 0 auto, 1 none (scroll anchoring: view/html_view_scroll_follow.cpp)
+	uint8_t scroll_follow = 0; // -godot-scroll-follow: 0 none, 1 end (a scroll container that stays at its end as content grows)
 	uint8_t scrollbar_width = 0; // 0 auto, 1 thin, 2 none
 	uint8_t scrollbar_gutter = 0; // SCROLLBAR_GUTTER_* bits
 	bool scrollbar_color_auto = true; // scrollbar-color (inherited): auto, or a thumb and a track colour
@@ -1840,6 +1842,7 @@ struct StyleResult {
 	bool may_have_text_fx = true;
 	bool may_have_blend = true; // Some style of this result has mix-blend-mode other than normal (Builder::find_isolated_contexts()).
 	bool may_have_backdrop = true; // Some style of this result has a backdrop-filter (Builder::subtree_has_backdrop(): a page without one skips its walks).
+	bool may_have_abspos = true; // Some style of this result has position: absolute or fixed (Builder::_collect_rec(): a page without one does not look into clips for them).
 	// Some style of this result has counter-reset, counter-increment or counter-set, or a counter() or counters() in its content: FlowCtx
 	// keeps the counters at every element while it builds the boxes (LayoutTree::counter_states), so that an edit can be laid out in part.
 	bool may_have_counters = true;
@@ -1861,6 +1864,9 @@ struct StyleResult {
 		}
 		if (!p_style.backdrop_filter.is_empty()) {
 			may_have_backdrop = true;
+		}
+		if (p_style.position == POSITION_ABSOLUTE || p_style.position == POSITION_FIXED) {
+			may_have_abspos = true;
 		}
 		if (!may_have_counters && (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty() || !p_style.content_items.is_empty())) {
 			for (const ContentItem &item : p_style.content_items) {

@@ -1405,20 +1405,33 @@ public:
 				n.column_span = cell_span[e].y;
 			}
 		}
-		if (role == "listitem") {
+		if (role == "listitem" || role == "option") {
 			HashMap<NodeId, Vector2i>::ConstIterator it = list_info.find(e);
-			if (it) {
+			if (it && role == "listitem") {
 				n.list_index = it->value.x;
+			}
+			// A row of a bind:virtual list: the position and size of the whole list, not of the rows built (task 631).
+			int position = 0, size = 0;
+			if (view.bindings.get_virtual_position(e, position, size)) {
+				n.list_index = position;
 			}
 		}
 		if (role == "list") {
 			int count = 0;
-			for (NodeId child = dom.get(e).first_child; child != INVALID_NODE; child = dom.get(child).next_sibling) {
-				if (is_element(child) && (tag_of(child) == "li" || attr_str(child, SNAME("role")) == "listitem") && !own_hidden(child)) {
-					count++;
+			if (!view.bindings.get_virtual_count(view, e, count)) {
+				count = 0;
+				for (NodeId child = dom.get(e).first_child; child != INVALID_NODE; child = dom.get(child).next_sibling) {
+					if (is_element(child) && (tag_of(child) == "li" || attr_str(child, SNAME("role")) == "listitem") && !own_hidden(child)) {
+						count++;
+					}
 				}
 			}
 			n.list_count = count;
+		} else if (role == "listbox") {
+			int count = 0;
+			if (view.bindings.get_virtual_count(view, e, count)) {
+				n.list_count = count;
+			}
 		}
 
 		// Relations.

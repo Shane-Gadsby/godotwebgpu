@@ -1496,6 +1496,10 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
 		}
+		case CSS_PROP_OVERFLOW_ANCHOR:
+			return css_keyword_name(s.overflow_anchor, kw_overflow_anchor);
+		case CSS_PROP__GODOT_SCROLL_FOLLOW:
+			return css_keyword_name(s.scroll_follow, kw_scroll_follow);
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
 			return css_keyword_name(s.overscroll_behavior[0], kw_overscroll);
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
@@ -2006,6 +2010,8 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_resize)
 	CSS_VOCAB_TABLE(kw_text_rendering)
 	CSS_VOCAB_TABLE(kw_focus_wrap)
+	CSS_VOCAB_TABLE(kw_overflow_anchor)
+	CSS_VOCAB_TABLE(kw_scroll_follow)
 	CSS_VOCAB_TABLE(kw_haptic)
 	CSS_VOCAB_TABLE(kw_scroll_behavior)
 	CSS_VOCAB_TABLE(kw_snap_axis)

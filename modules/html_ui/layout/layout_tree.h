@@ -678,6 +678,21 @@ struct CounterStates {
 	}
 };
 
+// What a laid-out paragraph (a block with inline content) remembers of its layout, so that a layout at another width that breaks it into the
+// same lines moves its results instead of making them again (task 707, TXT-7). Only a paragraph of plain text and inline boxes, one line or
+// lines aligned to the start, has one (inline_layout.cpp, keep_paragraph()).
+struct ParagraphKeep {
+	uint64_t signature = 0; // what the paragraph was made of: its text, fonts, styles, widths of every character (inline_layout.cpp, ifc_signature())
+	const ComputedStyle *style = nullptr; // the block's style when it was laid out
+	LocalVector<int> ends; // the offset each line but the last ends at (empty for one line)
+	int line_count = 0;
+	int fragments = 0; // text and inline fragments of the boxes in it, which must all be there
+	float top_gap = 0.0f; // the first line's top less the content box's top
+	float offset = 0.0f; // how far the one line is moved from the start edge by text-align (the offset of the line loop)
+	float used = 0.0f; // the width of the one line
+	uint8_t align = 0; // the text-align the one line was laid out with (TextAlign)
+};
+
 class LayoutTree {
 public:
 	LocalVector<Box> boxes; // boxes[0] is the initial containing block (viewport); its child is the root element's box
@@ -689,6 +704,8 @@ public:
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
 	// The ::first-line styles of each block that has them, in anonymous_styles: a layout of the block writes its styles into these again
 	// instead of making new ones (task 707, TXT-15), so a block laid out a thousand times keeps the styles of one layout.
+	bool paragraph_keep_enabled = true; // false: every paragraph is laid out in full (what the tests compare the kept ones with)
+	HashMap<BoxId, ParagraphKeep> paragraph_keeps; // by the block of each paragraph that can keep its lines when the width changes (task 707, TXT-7)
 	HashMap<uint64_t, LocalVector<ComputedStyle *>> first_line_styles; // key: the block's node (its box is made again by an edit of its content), or its box when it has none
 	NodeBoxMap node_to_box; // principal box of each element / text node that generated one (an array by node id: layout/node_box_map.h)
 	// Boxes the box tree builder made and then left out of their parent's list of children (white space between blocks, white space
@@ -795,13 +812,16 @@ public:
 	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
 	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).
 	LocalVector<Ref<RefCounted>> fonts_in_use; // Fonts (RefCounted so this header needs no font.h)
+	HashSet<uint64_t> fonts_in_use_ids; // the same fonts by object id (never given out twice), so a page with dozens of fonts does not scan them for each run (task 707, TXT-20)
 	void keep_font(const Ref<RefCounted> &p_font) {
-		for (uint32_t i = 0; i < fonts_in_use.size(); i++) {
-			if (fonts_in_use[i] == p_font) {
-				return;
-			}
+		if (p_font.is_null()) {
+			return;
 		}
-		fonts_in_use.push_back(p_font);
+		const uint64_t id = p_font->get_instance_id();
+		if (!fonts_in_use_ids.has(id)) {
+			fonts_in_use_ids.insert(id);
+			fonts_in_use.push_back(p_font);
+		}
 	}
 	// Split inlines: principal box -> the later pieces and the blocks between them. The principal box's border_rect is the
 	// union of all of them, as getBoundingClientRect() of such an element.
@@ -940,6 +960,8 @@ public:
 };
 
 struct FloatContext; // layout_internal.h (flow): the floats of one block formatting context
+struct InlineScratch; // inline_layout.cpp (flow): the arrays the layout of paragraphs and lines reuses
+void inline_scratch_free(InlineScratch *p_scratch);
 
 // What the layout needs to know about scrollbars: how much room the bars of a scroll container take. Implemented by the view, which
 // knows the project's scrollbar style and styles the ::-webkit-scrollbar parts (view/html_view_scroll.cpp).
@@ -952,6 +974,13 @@ public:
 };
 
 class LayoutEngine {
+public:
+	LayoutEngine() = default;
+	LayoutEngine(const LayoutEngine &) = delete;
+	LayoutEngine &operator=(const LayoutEngine &) = delete;
+	~LayoutEngine();
+
+private:
 	// height_for_width() answers within one layout run (perf): flex and grid ask again and again for the same box and width.
 	HashMap<uint64_t, float> height_memo;
 	LayoutTree *tree = nullptr;
@@ -975,6 +1004,10 @@ public:
 	uint32_t cache_pass = 0;
 	bool block_hit = false;
 	LocalVector<BoxId> shift_stack; // FlowCtx::shift_subtree()'s work list, kept so a move allocates nothing
+	// The arrays and tables the layout of paragraphs and lines makes room for, kept between layouts so a page laid out again allocates almost
+	// none of them (inline_layout.cpp, task 707, TXT-16). Made on the first paragraph.
+	InlineScratch *inline_scratch = nullptr;
+	InlineScratch &inline_scratch_get();
 	LocalVector<BoxId> summary_boxes; // boxes that answered from cache_prev in this layout (must be asked again with cache_cur's inputs)
 	struct Step5Hit {
 		BoxId box = INVALID_BOX;
