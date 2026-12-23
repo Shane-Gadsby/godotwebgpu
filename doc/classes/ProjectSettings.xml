@@ -1690,6 +1690,12 @@
 		<member name="html_ui/security/sandbox" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], pages can only read inside [member html_ui/security/allowed_roots], and the CSS features that load any resource of a class, such as [code]-godot-stylebox[/code], [code]-godot-material[/code], and [code]shader()[/code], are off. Turn it on for pages the game did not write, such as mods and downloads. See [member HtmlView.sandbox].
 		</member>
+		<member name="html_ui/security/sandbox_allowed_calls" type="PackedStringArray" setter="" getter="" default="PackedStringArray()">
+			The autoload and engine singleton methods a [member html_ui/security/sandbox]ed page may call, as [code skip-lint]"GameState.add_coins"[/code], or [code skip-lint]"GameState"[/code] for every method of that object. Empty by default: a sandboxed page can call only the methods its own scripts define. An object a listed method returns is not trusted, and a [Callable] or [Signal] is never accepted as an argument. This is the default of [member HtmlView.sandbox_allowed_calls].
+		</member>
+		<member name="html_ui/security/sandbox_file_types" type="PackedStringArray" setter="" getter="" default="PackedStringArray(&quot;png&quot;, &quot;jpg&quot;, &quot;jpeg&quot;, &quot;webp&quot;, &quot;bmp&quot;, &quot;svg&quot;, &quot;ttf&quot;, &quot;otf&quot;, &quot;woff&quot;, &quot;woff2&quot;, &quot;wav&quot;, &quot;ogg&quot;, &quot;mp3&quot;, &quot;ogv&quot;, &quot;css&quot;, &quot;html&quot;, &quot;htm&quot;)">
+			The file extensions a [member html_ui/security/sandbox]ed page may load, in lower case without the dot. The default is the plain file types: images, fonts, sounds, video, style sheets and documents. They are read as bytes and decoded, never loaded as Godot resources, so a [code].tres[/code] or [code].tscn[/code] named here still does not run. This is the default of [member HtmlView.sandbox_file_types].
+		</member>
 		<member name="html_ui/text/emoji_font" type="String" setter="" getter="" default="&quot;&quot;">
 			The path to the font used to draw emoji. Empty uses the emoji font built into the engine, when it was built with one.
 		</member>
