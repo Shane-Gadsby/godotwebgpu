@@ -30,6 +30,7 @@
 
 #include "dialogue_check.h"
 
+#include "dialogue_fuzz.h"
 #include "dialogue_localisation.h"
 #include "dialogue_resource.h"
 #include "dialogue_voice_bank.h"
@@ -79,7 +80,7 @@ void DialogueCheck::collect_files(const String &p_path, Vector<String> &r_files)
 	}
 }
 
-Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, int *r_files, int *r_ids_added) {
+Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, int *r_files, int *r_ids_added, Dictionary *r_fuzz) {
 	Vector<String> files;
 	if (p_options.paths.is_empty()) {
 		collect_files("res://", files);
@@ -128,6 +129,7 @@ Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, in
 		out.push_back(pr);
 	}
 	HashMap<String, String> id_owner; // line ID -> `file:line`, to find one used in two files
+	Array fuzz_targets;
 	for (const String &path : files) {
 		Ref<DialogueResource> res;
 		res.instantiate();
@@ -158,6 +160,9 @@ Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, in
 		}
 		if (path.get_extension().to_lower() != "talk") {
 			continue;
+		}
+		if (p_options.fuzz_runs > 0) {
+			fuzz_targets.push_back(res);
 		}
 		// An ID is a key for the whole project: a translation or a recording is found by it alone.
 		Vector<DialogueTalk::Stmt *> keyed = res->get_tree().find_all(DialogueTalk::ST_LINE);
@@ -197,6 +202,35 @@ Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, in
 			}
 		}
 	}
+	if (p_options.fuzz_runs > 0) {
+		Ref<DialogueFuzzer> fuzzer;
+		fuzzer.instantiate();
+		fuzzer->set_runs(p_options.fuzz_runs);
+		fuzzer->set_seed(p_options.fuzz_seed);
+		fuzzer->set_max_steps(p_options.fuzz_steps);
+		PackedStringArray entries;
+		for (const String &e : p_options.fuzz_entries) {
+			entries.push_back(e);
+		}
+		fuzzer->set_entries(entries);
+		const Dictionary report = fuzzer->fuzz(fuzz_targets);
+		for (const DialogueFuzzer::Finding &f : fuzzer->get_finding_list()) {
+			if (f.severity == "info" && !p_options.all) {
+				continue;
+			}
+			Problem pr;
+			pr.file = f.file;
+			pr.line = f.line;
+			pr.column = f.column;
+			pr.severity = f.severity;
+			pr.code = f.code;
+			pr.message = f.message + (f.count > 1 ? vformat(" (%d times)", f.count) : String());
+			out.push_back(pr);
+		}
+		if (r_fuzz) {
+			*r_fuzz = report;
+		}
+	}
 	if (r_files) {
 		*r_files = files.size();
 	}
@@ -226,7 +260,17 @@ String DialogueCheck::format_text(const Vector<Problem> &p_problems, int p_files
 	return out;
 }
 
-String DialogueCheck::format_json(const Vector<Problem> &p_problems, int p_files) {
+String DialogueCheck::format_fuzz_summary(const Dictionary &p_report) {
+	String out = vformat("Fuzzed %d entry point(s), %d run(s) each (%d in all, %d steps), seed %d.\n", int(p_report.get("entry_points", 0)), int(p_report.get("runs_per_entry", 0)), int(p_report.get("runs", 0)), int(p_report.get("steps", 0)), int64_t(p_report.get("seed", 0)));
+	const Array files = p_report.get("files", Array());
+	for (int i = 0; i < files.size(); i++) {
+		const Dictionary f = files[i];
+		out += vformat("%s: lines reached %d/%d, choices taken %d/%d, conditions both true and false %d/%d\n", String(f["file"]), int(f["lines_reached"]), int(f["lines_total"]), int(f["choices_taken"]), int(f["choices_total"]), int(f["conditions_both"]), int(f["conditions_total"]));
+	}
+	return out;
+}
+
+String DialogueCheck::format_json(const Vector<Problem> &p_problems, int p_files, const Dictionary &p_fuzz) {
 	Array list;
 	for (const Problem &p : p_problems) {
 		Dictionary d;
@@ -243,6 +287,11 @@ String DialogueCheck::format_json(const Vector<Problem> &p_problems, int p_files
 	root["errors"] = count_severity(p_problems, "error");
 	root["warnings"] = count_severity(p_problems, "warning");
 	root["problems"] = list;
+	if (!p_fuzz.is_empty()) {
+		Dictionary fuzz = p_fuzz.duplicate();
+		fuzz.erase("findings"); // they are in `problems`
+		root["fuzz"] = fuzz;
+	}
 	return JSON::stringify(root, "  ");
 }
 
@@ -277,6 +326,24 @@ int DialogueCheck::run(const List<String> &p_args) {
 		} else if (arg == "--voice-folder" && E->next()) {
 			E = E->next();
 			options.voice_folder = E->get();
+		} else if (arg == "--fuzz" && E->next()) {
+			E = E->next();
+			options.fuzz_runs = E->get().to_int();
+			if (options.fuzz_runs < 1) {
+				OS::get_singleton()->printerr("--fuzz needs a number of runs (1 or more).\n");
+				return 1;
+			}
+		} else if (arg == "--fuzz-seed" && E->next()) {
+			E = E->next();
+			options.fuzz_seed = E->get().to_int();
+		} else if (arg == "--fuzz-steps" && E->next()) {
+			E = E->next();
+			options.fuzz_steps = E->get().to_int();
+		} else if (arg == "--fuzz-entries" && E->next()) {
+			E = E->next();
+			for (const String &n : E->get().split(",", false)) {
+				options.fuzz_entries.push_back(n.strip_edges());
+			}
 		} else if (arg == "--path" && E->next()) {
 			E = E->next(); // the project, which the engine has read already
 		} else if (!arg.begins_with("-")) {
@@ -289,19 +356,23 @@ int DialogueCheck::run(const List<String> &p_args) {
 	}
 	int files = 0;
 	int ids_added = 0;
-	const Vector<Problem> problems = check(options, &files, &ids_added);
+	Dictionary fuzz_report;
+	const Vector<Problem> problems = check(options, &files, &ids_added, &fuzz_report);
 	if (options.fill_ids && !options.json) {
 		OS::get_singleton()->print("%d line ID(s) added.\n", ids_added);
 	}
 	if (options.json) {
-		OS::get_singleton()->print("%s\n", format_json(problems, files).utf8().get_data());
+		OS::get_singleton()->print("%s\n", format_json(problems, files, fuzz_report).utf8().get_data());
 	} else {
 		OS::get_singleton()->print("%s", format_text(problems, files).utf8().get_data());
+		if (options.fuzz_runs > 0) {
+			OS::get_singleton()->print("%s", format_fuzz_summary(fuzz_report).utf8().get_data());
+		}
 	}
 	const bool failed = count_severity(problems, "error") > 0 || (options.strict && count_severity(problems, "warning") > 0);
 	return failed ? 1 : 0;
 }
 
 const char *DialogueCheck::get_help() {
-	return "Check the .talk and .cast files of the project given by --path (or the files and folders after it) and say what is wrong as file:line:column: severity: message [code]: syntax errors, jumps to nodes that do not exist, speakers nobody declared, lines without an ID or sharing one, nodes nothing leads to, empty nodes, and expressions that do not parse. Add --fill-ids to give every line and choice without an ID one and write the files back; --missing-translations and --missing-audio to list the lines the project's translations (or --locales de,fr) and the voice folder (--voice-folder, default dialogue/voice/folder; --include-choices for what the player says) lack. Exit code 1 when there is an error (--strict: or a warning) or the command line is wrong (that message is on standard error); 0 otherwise. Add --json for machine-readable output and --all for the information messages too.\n";
+	return "Check the .talk and .cast files of the project given by --path (or the files and folders after it) and say what is wrong as file:line:column: severity: message [code]: syntax errors, jumps to nodes that do not exist, speakers nobody declared, lines without an ID or sharing one, nodes nothing leads to, empty nodes, and expressions that do not parse. Add --fill-ids to give every line and choice without an ID one and write the files back; --fuzz N to play every conversation N times from each entry point (`start` and every pool, or --fuzz-entries a,b) with made-up variable values and random choices, and report the lines and choices never reached, conditions never true or never false, dead ends, loops with no way out and runtime errors (--fuzz-seed S for a different run, --fuzz-steps N for the longest a run may go, --all for the information messages); --missing-translations and --missing-audio to list the lines the project's translations (or --locales de,fr) and the voice folder (--voice-folder, default dialogue/voice/folder; --include-choices for what the player says) lack. Exit code 1 when there is an error (--strict: or a warning) or the command line is wrong (that message is on standard error); 0 otherwise. Add --json for machine-readable output and --all for the information messages too.\n\nTo see what changed in the story between two versions of a file, use --dialogue-diff (see its own help).\n";
 }

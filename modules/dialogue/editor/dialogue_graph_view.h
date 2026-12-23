@@ -83,6 +83,7 @@ private:
 	String speakers_signature;
 	HashMap<String, Vector2> auto_positions; // where nodes with no `//@layout` entry were put (not saved until the node is moved)
 	Array problems;
+	Dictionary coverage; // the fuzzer's coverage of this file (task 762), by line: tints the rows it saw and the ones it did not
 	int name_counter = 0;
 	int batch_depth = 0;
 	bool refreshing = false;
@@ -131,6 +132,7 @@ private:
 	void _connect_wires();
 	void _place_nodes(const Vector<String> &p_keys);
 	void _apply_problems();
+	void _apply_coverage();
 	String _key_of_node(const Node *p_node) const;
 
 	// Widgets.
@@ -199,6 +201,10 @@ public:
 	void set_text(const String &p_text);
 	void refresh();
 	void set_problems(const Array &p_problems);
+	// What the fuzzer saw of this file (one file's entry of DialogueFuzzer.get_coverage()): rows it never reached are tinted red, choices
+	// shown and never taken amber, and each node's title says how much of it was said. An empty Dictionary clears it.
+	void set_coverage(const Dictionary &p_coverage);
+	bool has_coverage() const { return !coverage.is_empty(); }
 	// Node names (keys), the statement number of a node, and what the graph holds, for tests and the measure.
 	Vector<String> get_entry_keys() const;
 	GraphNode *get_graph_node(const String &p_key) const;

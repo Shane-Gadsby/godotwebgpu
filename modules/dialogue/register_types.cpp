@@ -30,6 +30,7 @@
 
 #include "register_types.h"
 
+#include "dialogue_fuzz.h"
 #include "dialogue_localisation.h"
 #include "dialogue_resource.h"
 #include "dialogue_runner.h"
@@ -47,6 +48,7 @@ static Ref<ResourceFormatSaverDialogue> resource_saver_dialogue;
 
 void initialize_dialogue_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		GDREGISTER_CLASS(DialogueFuzzer);
 		GDREGISTER_CLASS(DialogueResource);
 		GDREGISTER_CLASS(DialogueRunner);
 		GDREGISTER_CLASS(DialogueVoiceBank);

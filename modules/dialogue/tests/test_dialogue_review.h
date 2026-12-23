@@ -38,13 +38,20 @@
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
+#include "modules/dialogue/dialogue_check.h"
+#include "modules/dialogue/dialogue_fuzz.h"
 #include "modules/dialogue/dialogue_resource.h"
 #include "modules/dialogue/dialogue_runner.h"
 #include "modules/dialogue/tests/test_dialogue.h"
 
+#ifdef TOOLS_ENABLED
+#include "scene/gui/graph_node.h"
 
-// Phase 5 of the dialogue system, the review tools: the choice analytics signal (task 765). (The fuzzer and the story diff add their
-// own tests to this file.)
+#include "modules/dialogue/editor/dialogue_graph_view.h"
+#endif
+
+// Phase 5 of the dialogue system, the review tools: the choice analytics signal (task 765) and the playthrough fuzzer and its coverage
+// (task 762). (The story diff adds its own tests to this file.) Each positive test has a control, a file or an edit that must not be reported.
 
 namespace TestDialogueReview {
 
@@ -58,6 +65,23 @@ static int line_of(const String &p_text, const String &p_needle) {
 		}
 	}
 	return -1;
+}
+
+static const DialogueFuzzer::Finding *find_code(const Ref<DialogueFuzzer> &p_fuzzer, const String &p_code, int p_line = -1) {
+	for (const DialogueFuzzer::Finding &f : p_fuzzer->get_finding_list()) {
+		if (f.code == p_code && (p_line < 0 || f.line == p_line)) {
+			return &f;
+		}
+	}
+	return nullptr;
+}
+
+static int count_findings(const Ref<DialogueFuzzer> &p_fuzzer, const String &p_severity) {
+	int n = 0;
+	for (const DialogueFuzzer::Finding &f : p_fuzzer->get_finding_list()) {
+		n += f.severity == p_severity ? 1 : 0;
+	}
+	return n;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -191,5 +215,298 @@ TEST_CASE("[Dialogue][Analytics] a game that names no variables shares none, and
 	}
 	ProjectSettings::get_singleton()->set_setting("dialogue/analytics/variables", PackedStringArray());
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// The fuzzer and coverage (task 762)
+
+static const char *FLAWED_TALK =
+		"speaker m \"Marra\"\n"
+		"node start {\n"
+		"    m: Welcome.  #id:f-0001\n"
+		"    if Quest.done and not Quest.done {\n"
+		"        m: Impossible.  #id:f-0002\n"
+		"    }\n"
+		"    - Go on.  #id:f-0003 {\n"
+		"        -> next\n"
+		"    }\n"
+		"    - Secret.  [if Quest.done and not Quest.done]  #id:f-0004 {\n"
+		"        m: Hidden.  #id:f-0005\n"
+		"    }\n"
+		"}\n"
+		"node next {\n"
+		"    m: Here.  #id:f-0006\n"
+		"    m: Oops {nonexistent_function(1)}  #id:f-0007\n"
+		"    -> gated\n"
+		"}\n"
+		"node gated when Quest.done and not Quest.done {\n"
+		"    m: Never.  #id:f-0008\n"
+		"}\n"
+		"node orphan {\n"
+		"    m: Nobody comes.  #id:f-0009\n"
+		"}\n";
+
+static const char *CLEAN_TALK =
+		"speaker m \"Marra\"\n"
+		"node start {\n"
+		"    m: Hello.  #id:c-0001\n"
+		"    - Ask.  #id:c-0002 {\n"
+		"        m: Answer.  #id:c-0003\n"
+		"    }\n"
+		"    - Leave.  #id:c-0004 {\n"
+		"        -> END\n"
+		"    }\n"
+		"}\n";
+
+static Ref<DialogueFuzzer> fuzz_text(const String &p_text, const String &p_path, int p_runs = 60, int64_t p_seed = 1) {
+	Ref<DialogueResource> res = TestDialogue::from_text(p_text, p_path);
+	Ref<DialogueFuzzer> fuzzer;
+	fuzzer.instantiate();
+	fuzzer->set_runs(p_runs);
+	fuzzer->set_seed(p_seed);
+	Array list;
+	list.push_back(res);
+	fuzzer->fuzz(list);
+	return fuzzer;
+}
+
+TEST_CASE("[Dialogue][Fuzzer] it finds the unreachable line and choice, the condition that is never true, a dead end and a runtime error, each where it is") {
+	const String text = String(FLAWED_TALK);
+	const Ref<DialogueFuzzer> f = fuzz_text(text, "res://dialogue/flawed.talk");
+
+	// A condition that is never true, and what hangs on it says so once, at the condition.
+	const int if_line = line_of(text, "if Quest.done and not Quest.done {");
+	const DialogueFuzzer::Finding *never = find_code(f, "condition.never_true", if_line);
+	REQUIRE(never != nullptr);
+	CHECK(never->severity == "warning");
+	CHECK(never->column == 5);
+	CHECK(never->file == "res://dialogue/flawed.talk");
+	CHECK(find_code(f, "line.unreached", line_of(text, "Impossible")) == nullptr);
+	// The choice behind its own never-true condition, and the node behind a guard that never passes.
+	CHECK(find_code(f, "condition.never_true", line_of(text, "Secret.")) != nullptr);
+	CHECK(find_code(f, "condition.never_true", line_of(text, "node gated")) != nullptr);
+	// A jump to a node every guard of which fails.
+	const DialogueFuzzer::Finding *dead = find_code(f, "dead_end", line_of(text, "-> gated"));
+	REQUIRE(dead != nullptr);
+	CHECK(dead->count == 60);
+	// A node nothing leads to.
+	const DialogueFuzzer::Finding *orphan = find_code(f, "node.unreached", line_of(text, "node orphan"));
+	REQUIRE(orphan != nullptr);
+	// A mistake at run time, with the file, line and column, and the conversation went on (the next line was said).
+	const DialogueFuzzer::Finding *err = find_code(f, "runtime.error", line_of(text, "Oops"));
+	REQUIRE(err != nullptr);
+	CHECK(err->severity == "error");
+	CHECK(err->column == 5);
+	CHECK(err->message.contains("nonexistent_function"));
+	const String report = f->get_text();
+	CHECK(report.contains("res://dialogue/flawed.talk:" + itos(line_of(text, "Oops")) + ":5: error:"));
+	// The coverage knows what was said: Welcome every run, Impossible never.
+	const Dictionary cov = Dictionary(f->get_coverage())["res://dialogue/flawed.talk"];
+	const Dictionary lines = cov["lines"];
+	CHECK(int(lines[line_of(text, "Welcome.")]) == 60);
+	CHECK(int(lines[line_of(text, "Impossible")]) == 0);
+	CHECK(int(lines[line_of(text, "Oops")]) == 60);
+	CHECK(int(cov["lines_reached"]) < int(cov["lines_total"]));
+	const Dictionary nodes = cov["nodes"];
+	CHECK(int(Dictionary(nodes["orphan"])["entered"]) == 0);
+	CHECK(int(Dictionary(nodes["start"])["entered"]) == 60);
+}
+
+TEST_CASE("[Dialogue][Fuzzer] a conversation with nothing wrong in it has nothing reported, and the fuzzer leaves the resource alone") {
+	Ref<DialogueResource> res = TestDialogue::from_text(String(CLEAN_TALK), "res://dialogue/clean.talk");
+	const String before = res->get_source();
+	Ref<DialogueFuzzer> f;
+	f.instantiate();
+	f->set_runs(80);
+	Array list;
+	list.push_back(res);
+	const Dictionary report = f->fuzz(list);
+	CHECK(f->get_finding_list().size() == 0);
+	CHECK(int(report["runs"]) == 80);
+	const Dictionary file = Array(report["files"])[0];
+	CHECK(int(file["lines_reached"]) == int(file["lines_total"]));
+	CHECK(int(file["choices_taken"]) == int(file["choices_total"]));
+	CHECK(res->get_source() == before);
+}
+
+TEST_CASE("[Dialogue][Fuzzer] values the file tests a variable against are tried, so a condition on one exact number is reached; one that cannot be true is found") {
+	const String text = String(
+			"speaker m \"M\"\n"
+			"node start {\n"
+			"    m: Hi.  #id:b-0001\n"
+			"    if Player.coins == 7 {\n"
+			"        m: Seven.  #id:b-0002\n"
+			"    }\n"
+			"    if Player.coins >= 3 {\n"
+			"        m: Rich.  #id:b-0003\n"
+			"    } else {\n"
+			"        m: Poor.  #id:b-0004\n"
+			"    }\n"
+			"    if Player.coins == 7 and Player.coins == 8 {\n"
+			"        m: Both.  #id:b-0005\n"
+			"    }\n"
+			"}\n");
+	const Ref<DialogueFuzzer> f = fuzz_text(text, "res://dialogue/boundary.talk", 200);
+	CHECK(find_code(f, "line.unreached", line_of(text, "Seven.")) == nullptr);
+	CHECK(find_code(f, "line.unreached", line_of(text, "Rich.")) == nullptr);
+	CHECK(find_code(f, "line.unreached", line_of(text, "Poor.")) == nullptr);
+	CHECK(find_code(f, "condition.never_true", line_of(text, "Player.coins >= 3")) == nullptr);
+	CHECK(find_code(f, "condition.never_false", line_of(text, "Player.coins >= 3")) == nullptr);
+	CHECK(find_code(f, "condition.never_true", line_of(text, "Player.coins == 7 and")) != nullptr);
+	// No error from comparing a number with nothing: the made-up values are numbers where the file does arithmetic with them.
+	CHECK(count_findings(f, "error") == 0);
+}
+
+TEST_CASE("[Dialogue][Fuzzer] a loop with no way out is found, and a choice that can be taken only once leaves a dead end") {
+	const String loop = String(
+			"speaker m \"M\"\n"
+			"node start {\n"
+			"    m: Again.  #id:l-0001\n"
+			"    - Once more.  #id:l-0002 {\n"
+			"        -> start\n"
+			"    }\n"
+			"}\n");
+	Ref<DialogueResource> res = TestDialogue::from_text(loop, "res://dialogue/loop.talk");
+	Ref<DialogueFuzzer> f;
+	f.instantiate();
+	f->set_runs(3);
+	f->set_max_steps(50);
+	Array list;
+	list.push_back(res);
+	f->fuzz(list);
+	const DialogueFuzzer::Finding *stuck = find_code(f, "loop.no_exit");
+	REQUIRE(stuck != nullptr);
+	CHECK((stuck->line == line_of(loop, "Again.") || stuck->line == line_of(loop, "Once more.")));
+	CHECK(stuck->message.contains("50 steps"));
+
+	// A control: a conversation that ends is not a loop.
+	const Ref<DialogueFuzzer> ends = fuzz_text(String(CLEAN_TALK), "res://dialogue/clean.talk", 20);
+	CHECK(find_code(ends, "loop.no_exit") == nullptr);
+
+	const String once = String(
+			"speaker m \"M\"\n"
+			"node start {\n"
+			"    m: Hi.  #id:d-0001\n"
+			"    - Only once.  [once]  #id:d-0002 {\n"
+			"        -> start\n"
+			"    }\n"
+			"}\n");
+	const Ref<DialogueFuzzer> o = fuzz_text(once, "res://dialogue/once.talk", 5);
+	const DialogueFuzzer::Finding *none = find_code(o, "choices.none_available", line_of(once, "Only once."));
+	REQUIRE(none != nullptr);
+	CHECK(none->count == 5);
+}
+
+TEST_CASE("[Dialogue][Fuzzer] the same seed gives the same report, entry points can be named, and a file with syntax errors is skipped") {
+	const String text = String(FLAWED_TALK);
+	const Ref<DialogueFuzzer> a = fuzz_text(text, "res://dialogue/flawed.talk", 40, 5);
+	const Ref<DialogueFuzzer> b = fuzz_text(text, "res://dialogue/flawed.talk", 40, 5);
+	CHECK(a->get_text() == b->get_text());
+	CHECK(a->get_finding_list().size() == b->get_finding_list().size());
+	CHECK(int(a->get_report()["steps"]) == int(b->get_report()["steps"]));
+
+	// Starting at `next` only: `start` is the node nobody entered.
+	Ref<DialogueResource> res = TestDialogue::from_text(text, "res://dialogue/flawed.talk");
+	Ref<DialogueFuzzer> f;
+	f.instantiate();
+	f->set_runs(10);
+	PackedStringArray entries;
+	entries.push_back("next");
+	f->set_entries(entries);
+	Array list;
+	list.push_back(res);
+	f->fuzz(list);
+	CHECK(find_code(f, "node.unreached", line_of(text, "node start")) != nullptr);
+	CHECK(find_code(f, "node.unreached", line_of(text, "node next")) == nullptr);
+	CHECK(int(Dictionary(Dictionary(f->get_coverage())["res://dialogue/flawed.talk"])["lines_reached"]) >= 2);
+
+	const Ref<DialogueFuzzer> broken = fuzz_text("node start {\n    m: Hi.\n", "res://dialogue/broken.talk", 5);
+	const DialogueFuzzer::Finding *skipped = find_code(broken, "fuzz.skipped");
+	REQUIRE(skipped != nullptr);
+	CHECK(skipped->severity == "info");
+}
+
+TEST_CASE("[Dialogue][Fuzzer] --dialogue-check --fuzz reports the same findings, in the checker's form, and exit code 1 for a runtime error") {
+	const String dir = TestUtils::get_temp_path("dialogue_fuzz");
+	DirAccess::make_dir_recursive_absolute(dir);
+	const String flawed = dir.path_join("flawed.talk");
+	const String clean = dir.path_join("clean.talk");
+	{
+		Ref<FileAccess> f = FileAccess::open(flawed, FileAccess::WRITE);
+		f->store_string(String(FLAWED_TALK));
+		f = FileAccess::open(clean, FileAccess::WRITE);
+		f->store_string(String(CLEAN_TALK));
+	}
+	DialogueCheck::Options options;
+	options.paths.push_back(dir);
+	options.fuzz_runs = 30;
+	int files = 0;
+	Dictionary report;
+	const Vector<DialogueCheck::Problem> problems = DialogueCheck::check(options, &files, nullptr, &report);
+	CHECK(files == 2);
+	bool dead_end = false;
+	bool runtime = false;
+	for (const DialogueCheck::Problem &p : problems) {
+		if (p.code == "dead_end" && p.file == flawed && p.line == line_of(String(FLAWED_TALK), "-> gated")) {
+			dead_end = true;
+		}
+		if (p.code == "runtime.error" && p.file == flawed) {
+			runtime = true;
+			CHECK(p.severity == "error");
+		}
+		CHECK_FALSE((p.file == clean && p.severity != "info"));
+	}
+	CHECK(dead_end);
+	CHECK(runtime);
+	CHECK(Array(report["files"]).size() == 2);
+	const String json = DialogueCheck::format_json(problems, files, report);
+	Variant parsed = JSON::parse_string(json);
+	REQUIRE(parsed.get_type() == Variant::DICTIONARY);
+	CHECK(Dictionary(parsed).has("fuzz"));
+	CHECK(DialogueCheck::format_fuzz_summary(report).contains("lines reached"));
+
+	List<String> args;
+	args.push_back("--dialogue-check");
+	args.push_back(flawed);
+	args.push_back("--fuzz");
+	args.push_back("20");
+	CHECK(DialogueCheck::run(args) == 1);
+	List<String> ok;
+	ok.push_back("--dialogue-check");
+	ok.push_back(clean);
+	ok.push_back("--fuzz");
+	ok.push_back("20");
+	CHECK(DialogueCheck::run(ok) == 0);
+	// Without --fuzz the flawed file is a clean bill for the checker: the runtime error is the fuzzer's find.
+	List<String> plain;
+	plain.push_back("--dialogue-check");
+	plain.push_back(flawed);
+	CHECK(DialogueCheck::run(plain) == 0);
+}
+
+#ifdef TOOLS_ENABLED
+TEST_CASE("[SceneTree][Dialogue][EditorTools][Graph][Fuzzer] the graph shows how much of each node was said, and clears when the coverage does") {
+	const String text = String(FLAWED_TALK);
+	const Ref<DialogueFuzzer> f = fuzz_text(text, "res://dialogue/flawed.talk");
+	Ref<DialogueResource> res = TestDialogue::from_text(text, "res://dialogue/flawed.talk");
+	DialogueGraphView *view = memnew(DialogueGraphView);
+	view->set_size(Size2(1200, 800));
+	view->set_resource(res);
+	REQUIRE(view->get_graph_node("orphan") != nullptr);
+	const String plain_start = view->get_graph_node("start")->get_title();
+	CHECK_FALSE(plain_start.contains("%"));
+	CHECK_FALSE(view->has_coverage());
+
+	view->set_coverage(Dictionary(f->get_coverage())["res://dialogue/flawed.talk"]);
+	CHECK(view->has_coverage());
+	CHECK(view->get_graph_node("orphan")->get_title().contains("0%"));
+	CHECK(view->get_graph_node("start")->get_title().contains("%"));
+	CHECK(view->get_graph_node("next")->get_title().contains("100%"));
+
+	view->set_coverage(Dictionary());
+	CHECK_FALSE(view->has_coverage());
+	CHECK(view->get_graph_node("orphan")->get_title() == "orphan");
+	memdelete(view);
+}
+#endif // TOOLS_ENABLED
 
 } // namespace TestDialogueReview

@@ -33,6 +33,7 @@
 #include "core/string/ustring.h"
 #include "core/templates/list.h"
 #include "core/templates/vector.h"
+#include "core/variant/dictionary.h"
 
 // godot --headless --path <project> --dialogue-check [paths] (task 758): checks the .talk and .cast files of a project (or the paths given)
 // the way the editor's Problems list does, and says what is wrong as `file:line:column: severity: message [code]`: unknown jump targets,
@@ -62,13 +63,20 @@ public:
 		bool include_choices = false; // what the player says counts as voiced (--include-choices)
 		Vector<String> locales; // --locales de,fr: empty is every locale with translations, or every folder of the voice folder
 		String voice_folder; // --voice-folder: empty is the project's `dialogue/voice/folder`
+		// Task 762.
+		int fuzz_runs = 0; // --fuzz N: play every conversation N times from each entry point with made-up state; 0 is off
+		int64_t fuzz_seed = 1; // --fuzz-seed
+		int fuzz_steps = 400; // --fuzz-steps: lines and choices in one run before it counts as a loop
+		Vector<String> fuzz_entries; // --fuzz-entries start,bark: empty is `start` and every pool
 	};
 
 	// The checks without the printing: tests and tools call this. Paths are res:// or file system paths.
-	static Vector<Problem> check(const Options &p_options, int *r_files = nullptr, int *r_ids_added = nullptr);
+	// p_fuzz (may be null) receives the fuzzer's report when Options::fuzz_runs is set: its summary lines and coverage.
+	static Vector<Problem> check(const Options &p_options, int *r_files = nullptr, int *r_ids_added = nullptr, Dictionary *r_fuzz = nullptr);
 	static int count_severity(const Vector<Problem> &p_problems, const String &p_severity);
 	static String format_text(const Vector<Problem> &p_problems, int p_files);
-	static String format_json(const Vector<Problem> &p_problems, int p_files);
+	static String format_json(const Vector<Problem> &p_problems, int p_files, const Dictionary &p_fuzz = Dictionary());
+	static String format_fuzz_summary(const Dictionary &p_report);
 	// Every .talk and .cast file under a folder, or the file itself.
 	static void collect_files(const String &p_path, Vector<String> &r_files);
 

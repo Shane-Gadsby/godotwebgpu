@@ -40,6 +40,29 @@
 class AudioStreamPlayer;
 class DialogueRunner;
 
+// Lets a tool watch a conversation as it runs (the fuzzer, task 762). It changes nothing a conversation does, except that the tool may
+// answer an expression that calls into the game (`Lighthouse.has_oil()`) and may skip a `do`, since a tool has no game to call. Every
+// hook has a default that does nothing, so a runner with no observer pays for one pointer test.
+class DialogueObserver {
+public:
+	virtual ~DialogueObserver() {}
+	virtual void on_enter(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_entry) {}
+	virtual void on_line(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_line) {}
+	virtual void on_choice_shown(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_choice, bool p_enabled) {}
+	virtual void on_choice_taken(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_choice) {}
+	// A group of choices where nothing could be picked (all hidden, locked or taken) and the conversation went on after it.
+	virtual void on_choices_none(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_group) {}
+	// A condition was read: a node's `when`, an `if`, a line's or choice's `[if]`.
+	virtual void on_condition(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_stmt, bool p_result) {}
+	// The conversation ended where nobody could go on: p_reason is `unavailable` (every `when` of a target failed) or `no_line`.
+	virtual void on_dead_end(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_stmt, const String &p_reason) {}
+	virtual void on_error(const String &p_message, const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_stmt) {}
+	// Return true and set r_value to answer the expression instead of running it.
+	virtual bool on_external(const String &p_expr, const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_where, Variant &r_value) { return false; }
+	// Return true to skip a `do`.
+	virtual bool on_do(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_stmt) { return false; }
+};
+
 // The object every dialogue expression runs against (Expression's base instance): a bare name is a conversation variable first,
 // then a property of what the game passed to start(), then an autoload or engine singleton; a bare call is one of the methods below.
 class DialogueScope : public RefCounted {
@@ -123,6 +146,8 @@ private:
 	Dictionary line;
 	Vector<Presented> presented;
 	Array choices_array;
+
+	DialogueObserver *observer = nullptr;
 
 	// Choice analytics (task 765).
 	PackedStringArray analytics_variables;
@@ -219,6 +244,8 @@ public:
 	String get_file() const;
 	String get_finish_reason() const { return last_reason; }
 
+	void set_observer(DialogueObserver *p_observer) { observer = p_observer; }
+	DialogueObserver *get_observer() const { return observer; }
 	void set_analytics_variables(const PackedStringArray &p_names) { analytics_variables = p_names; }
 	PackedStringArray get_analytics_variables() const { return analytics_variables; }
 

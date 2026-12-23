@@ -243,6 +243,10 @@ int DialogueRunner::_seen(const String &p_name) const {
 }
 
 void DialogueRunner::_report(const String &p_message, const Ref<DialogueResource> &p_res, const Stmt *p_where) {
+	if (observer) {
+		observer->on_error(p_message, p_res, p_where);
+		return;
+	}
 	const String file = _key(p_res);
 	const int line_no = p_where ? p_where->line : 0;
 	if (has_connections(SNAME("error_raised"))) {
@@ -253,6 +257,9 @@ void DialogueRunner::_report(const String &p_message, const Ref<DialogueResource
 }
 
 bool DialogueRunner::_eval(const String &p_expr, Variant &r_value, const Ref<DialogueResource> &p_res, const Stmt *p_where) {
+	if (observer && observer->on_external(p_expr, p_res, p_where, r_value)) {
+		return true;
+	}
 	Ref<Expression> e;
 	HashMap<String, Ref<Expression>>::Iterator it = expressions.find(p_expr);
 	if (it) {
@@ -285,7 +292,11 @@ bool DialogueRunner::_condition(const String &p_expr, const Ref<DialogueResource
 	if (!_eval(p_expr, v, p_res, p_where)) {
 		return false;
 	}
-	return v.booleanize();
+	const bool result = v.booleanize();
+	if (observer && p_where) {
+		observer->on_condition(p_res, p_where, result);
+	}
+	return result;
 }
 
 String DialogueRunner::_interpolate(const String &p_text, const Ref<DialogueResource> &p_res, const Stmt *p_where) {
@@ -485,6 +496,9 @@ void DialogueRunner::_present_line(const Ref<DialogueResource> &p_res, const Stm
 		tags[p_stmt->tags[i].key] = p_stmt->tags[i].value;
 	}
 	last_line_id = p_stmt->get_tag("id");
+	if (observer) {
+		observer->on_line(p_res, p_stmt);
+	}
 	line["id"] = p_stmt->get_tag("id");
 	line["speaker"] = p_stmt->speaker;
 	line["speaker_name"] = name;
@@ -546,7 +560,15 @@ bool DialogueRunner::_present_choices(const Ref<DialogueResource> &p_res, const 
 		have_enabled = have_enabled || p.enabled;
 	}
 	if (!have_enabled) {
+		if (observer) {
+			observer->on_choices_none(p_res, p_group);
+		}
 		return false; // Nothing the player could pick: the group is skipped rather than shown as a dead end.
+	}
+	if (observer) {
+		for (const Presented &p : list) {
+			observer->on_choice_shown(p_res, p.stmt, p.enabled);
+		}
 	}
 	choices_shown_usec = OS::get_singleton()->get_ticks_usec();
 	current_res = p_res;
@@ -685,6 +707,9 @@ Error DialogueRunner::_enter(const Ref<DialogueResource> &p_res, const String &p
 	}
 	const String vk = _key(p_res) + "#node#" + p_name;
 	memory[vk] = int(memory.get(vk, 0)) + 1;
+	if (observer) {
+		observer->on_enter(p_res, chosen);
+	}
 	Frame f;
 	f.res = p_res;
 	f.owner = chosen;
@@ -765,6 +790,9 @@ void DialogueRunner::_run() {
 			if (!picked) {
 				if (frames.size() == 1) {
 					finish_reason = "no_line";
+					if (observer) {
+						observer->on_dead_end(f.res, f.owner, "no_line");
+					}
 				}
 				continue;
 			}
@@ -815,6 +843,9 @@ void DialogueRunner::_run() {
 				_assign(s, f.res);
 			} break;
 			case ST_DO: {
+				if (observer && observer->on_do(f.res, s)) {
+					break;
+				}
 				Variant result;
 				if (_eval(s->expr, result, f.res, s)) {
 					wait_token++;
@@ -840,7 +871,10 @@ void DialogueRunner::_run() {
 			case ST_JUMP:
 			case ST_CALL: {
 				bool ended = false;
-				_jump(f.res, s->target, s->type == ST_CALL, ended);
+				const Error jumped = _jump(f.res, s->target, s->type == ST_CALL, ended);
+				if (observer && jumped == ERR_UNAVAILABLE && s->type == ST_JUMP) {
+					observer->on_dead_end(f.res, s, "unavailable");
+				}
 				if (ended) {
 					frames.clear();
 					pending = P_FINISH;
@@ -1033,6 +1067,9 @@ bool DialogueRunner::choose(int p_index) {
 	Dictionary analytics;
 	if (has_connections(SNAME("choice_analytics"))) {
 		analytics = _analytics_event(p_index);
+	}
+	if (observer) {
+		observer->on_choice_taken(res, c);
 	}
 	choices_made_count++;
 	if (c->once) {

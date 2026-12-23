@@ -1026,6 +1026,89 @@ void DialogueGraphView::_apply_problems() {
 		const String base = (entries[i]->type == ST_POOL ? String("pool ") : String()) + entries[i]->name;
 		it->value.node->set_title(base + (node_worst == 2 ? "  [!]" : (node_worst == 1 ? "  [?]" : "")));
 	}
+	_apply_coverage();
+}
+
+void DialogueGraphView::set_coverage(const Dictionary &p_coverage) {
+	coverage = p_coverage;
+	_apply_problems();
+}
+
+void DialogueGraphView::_apply_coverage() {
+	if (res.is_null() || coverage.is_empty()) {
+		return;
+	}
+	const Dictionary lines = coverage.get("lines", Dictionary());
+	const Dictionary choices = coverage.get("choices", Dictionary());
+	const Dictionary conditions = coverage.get("conditions", Dictionary());
+	const Color unreached(1.0, 0.55, 0.5);
+	const Color partial(1.0, 0.86, 0.5);
+	const Color covered(0.78, 1.0, 0.82);
+	const Tree &tree = res->get_tree();
+	Vector<String> keys;
+	const Vector<Stmt *> entries = tree.get_entries_in_order(&keys);
+	for (int i = 0; i < entries.size(); i++) {
+		HashMap<String, EntryView>::Iterator it = views.find(keys[i]);
+		if (!it) {
+			continue;
+		}
+		int total = 0;
+		int reached = 0;
+		for (const RowInfo &ri : it->value.rows) {
+			const Stmt *s = tree.get(ri.stmt_id);
+			if (!s || bool(ri.row->get_meta("else", false))) {
+				continue;
+			}
+			String note;
+			Color tint(1, 1, 1);
+			if (s->type == ST_LINE && lines.has(s->line)) {
+				const int hits = lines[s->line];
+				total++;
+				if (hits > 0) {
+					reached++;
+					note = vformat(TTR("Said %d time(s) in the fuzzer's runs."), hits);
+					tint = covered;
+				} else {
+					note = TTR("The fuzzer never reached this line.");
+					tint = unreached;
+				}
+			} else if (s->type == ST_CHOICE && choices.has(s->line)) {
+				const Dictionary c = choices[s->line];
+				if (int(c.get("taken", 0)) > 0) {
+					note = vformat(TTR("Taken %d time(s) in the fuzzer's runs."), int(c.get("taken", 0)));
+					tint = covered;
+				} else if (int(c.get("shown", 0)) == 0) {
+					note = TTR("The fuzzer never showed this choice.");
+					tint = unreached;
+				} else if (int(c.get("enabled", 0)) == 0) {
+					note = TTR("Shown, but always locked.");
+					tint = unreached;
+				} else {
+					note = TTR("Shown, and never picked.");
+					tint = partial;
+				}
+			} else if (s->type == ST_IF && conditions.has(s->line)) {
+				const Dictionary c = conditions[s->line];
+				const int yes = c.get("true", 0);
+				const int no = c.get("false", 0);
+				if (!bool(c.get("external", false)) && yes + no > 0 && (yes == 0 || no == 0)) {
+					note = yes == 0 ? TTR("This condition was never true.") : TTR("This condition was never false.");
+					tint = partial;
+				}
+			}
+			if (note.is_empty()) {
+				continue;
+			}
+			if (ri.row->get_modulate() == Color(1, 1, 1)) {
+				ri.row->set_modulate(tint);
+			}
+			const String existing = ri.row->get_tooltip_text();
+			ri.row->set_tooltip_text(existing.is_empty() ? note : existing + "\n" + note);
+		}
+		if (total > 0) {
+			it->value.node->set_title(it->value.node->get_title() + vformat("  %d%%", int(Math::round(100.0 * reached / total))));
+		}
+	}
 }
 
 void DialogueGraphView::_focus_pending() {
