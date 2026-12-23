@@ -40,12 +40,9 @@ func find_tabs() -> TabContainer:
 			return c
 	return null
 
+# The element tree is in a dock below Scene (task 730), not inside the UI screen.
 func find_dom_tree() -> Tree:
-	for c in ui().find_children("*", "Tree", true, false):
-		var p := c.get_parent()
-		if p and p.get_child_count() > 1 and p.get_child(0) is Label and (p.get_child(0) as Label).text == "DOM":
-			return c
-	return null
+	return ui().get_dom_tree()
 
 func shot(name: String) -> void:
 	var dir := OS.get_environment("FIT_SHOTS")
