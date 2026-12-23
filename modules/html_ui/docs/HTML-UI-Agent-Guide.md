@@ -556,8 +556,10 @@ delete the line when that task lands.
 - **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
   made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
   `bind:for` with `item, i in list`) on any page that changes while it is shown. Tasks 622 and 630.
-- **`:has()`** is quadratic in the number of siblings, and its budget of 50,000 selector steps runs out without a warning: the match then
-  fails, so `:not(:has(.x))` turns true. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 624.
+- **`:has()` over a very large subtree or a very long run of siblings.** Each anchor looks at its own descendants or the siblings after it, so
+  `body:has(.x)` is a walk of the page and `li:has(~ .x)` on 2,000 rows costs about 2,000 steps a row when nothing matches. One match gives up
+  after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says so once. Write instead: set a class where the data is
+  known (`bind:class.<name>`) and select on that. Task 624.
 - **Big pages** (2,000 rows, a language switch that rewrites everything). The DOM is walked on every change for video controls (when the
   page has a `video`, `audio`, slot or Lottie picture), slot positions and input prompts. A running transition keeps two computed styles, about
   12 KB per property. Write instead: fewer elements (rule 7). Task 624.

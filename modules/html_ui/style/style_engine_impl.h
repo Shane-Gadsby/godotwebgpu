@@ -536,6 +536,17 @@ struct StyleEngine::Impl {
 		LocalVector<HasRelative> relatives;
 	};
 	bool has_has_selectors = false;
+	// What the :has() invalidation of one apply_invalidations() pass has found already: (stage of a relative selector, element) for an
+	// element the stage reached (and carried on through the later stages and the marking), and (relative selector, parent) for a child
+	// list change of a parent whose children it has taken. Without them a list of n siblings with n changes costs n * n.
+	struct HasKey {
+		uint64_t stage = 0;
+		uint32_t node = 0;
+		uint32_t hash() const { return hash_murmur3_one_64(stage, hash_murmur3_one_32(node)); }
+		bool operator==(const HasKey &p_other) const { return stage == p_other.stage && node == p_other.node; }
+	};
+	HashSet<HasKey> has_produced;
+	HashSet<HasKey> has_tree_done;
 	void register_has_selector(const Selector &p_selector, uint8_t p_outer_flags);
 	void apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry);
 	void mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry);
