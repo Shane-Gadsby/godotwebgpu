@@ -676,6 +676,10 @@ private:
 	bool use_texture_padding = true;
 	Ref<CanvasTexture> padded_texture;
 	bool padded_texture_needs_update = false;
+	// Set when the padded copy could not be built (the atlas texture has no image to read, as an ImageTexture made at run time on
+	// the web, where a synchronous GPU read-back returns nothing): the tiles then draw from the unpadded texture.
+	bool padding_unavailable = false;
+	bool _is_padding_used() const { return use_texture_padding && !padding_unavailable; }
 	void _queue_update_padded_texture();
 	Ref<ImageTexture> _create_padded_image_texture(const Ref<Texture2D> &p_source);
 	void _update_padded_texture();
