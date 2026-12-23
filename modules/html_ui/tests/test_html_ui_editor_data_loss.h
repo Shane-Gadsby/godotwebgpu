@@ -37,6 +37,7 @@
 #include "core/io/resource.h"
 #include "core/os/os.h"
 #include "scene/gui/code_edit.h"
+#include "scene/gui/dialogs.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/test_macros.h"
@@ -194,6 +195,41 @@ TEST_CASE("[HtmlUI][EditorTools] a three-way text merge keeps changes in differe
 	CHECK(out == long_base.replace("line 10\n", "ours\n").replace("line 490\n", "theirs\n"));
 }
 
+TEST_CASE("[HtmlUI][EditorTools] the side by side rows pair changed lines, keep lines only one side has, and rebuild both texts (task 676)") {
+	const Vector<TextMerge::DiffRow> same = TextMerge::diff_rows("a\nb", "a\nb");
+	REQUIRE(same.size() == 2);
+	CHECK(same[0].kind == TextMerge::DiffRow::SAME);
+	CHECK(same[1].kind == TextMerge::DiffRow::SAME);
+	// One line changed, one added on the right, one only on the left.
+	const String left = "a\nb\nc\nd";
+	const String right = "a\nB\nc\nnew\nd\n";
+	const Vector<TextMerge::DiffRow> rows = TextMerge::diff_rows(left, right);
+	String rebuilt_left;
+	String rebuilt_right;
+	int changed = 0;
+	int right_only = 0;
+	for (int i = 0; i < rows.size(); i++) {
+		changed += rows[i].kind == TextMerge::DiffRow::CHANGED ? 1 : 0;
+		right_only += rows[i].kind == TextMerge::DiffRow::RIGHT_ONLY ? 1 : 0;
+		if (rows[i].kind != TextMerge::DiffRow::RIGHT_ONLY) {
+			rebuilt_left += (rebuilt_left.is_empty() ? "" : "\n") + rows[i].left;
+		}
+		if (rows[i].kind != TextMerge::DiffRow::LEFT_ONLY) {
+			rebuilt_right += (rebuilt_right.is_empty() ? "" : "\n") + rows[i].right;
+		}
+	}
+	CHECK(changed == 1);
+	CHECK(right_only == 2); // "new" and the empty line after the last newline.
+	CHECK(rebuilt_left == left);
+	CHECK(rebuilt_right == right);
+	// A line only on the left.
+	const Vector<TextMerge::DiffRow> removed = TextMerge::diff_rows("a\nb\nc", "a\nc");
+	REQUIRE(removed.size() == 3);
+	CHECK(removed[1].kind == TextMerge::DiffRow::LEFT_ONLY);
+	CHECK(removed[1].left == "b");
+	CHECK(removed[1].right.is_empty());
+}
+
 // ---- Undo and redo keep the typing ----
 
 TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] undoing a Styles step keeps what was typed in the Source view since (task 618)") {
@@ -331,6 +367,49 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] the Source view's save merg
 	CHECK(k.editor->get_code_edit()->get_text() == k_start.replace("One", "Theirs"));
 	CHECK(read_text(k.page) == k_start.replace("One", "Theirs"));
 	CHECK_FALSE(k.editor->has_unsaved_source());
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] closing the outside-change dialog keeps the typing and writes nothing, and the differences show both texts (task 676)") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	Fixture f("clash_esc");
+	const String start = read_text(f.page);
+	f.retype_one("Mine");
+	const String outside = start.replace("One", "Theirs");
+	write_text(f.page, outside);
+	f.editor->flush_save();
+	REQUIRE(f.editor->has_external_clash());
+	const Array found = f.editor->find_children("*", "ConfirmationDialog", true, false);
+	REQUIRE(found.size() == 1);
+	Object *found_object = found[0];
+	AcceptDialog *dialog = Object::cast_to<AcceptDialog>(found_object);
+	REQUIRE(dialog);
+
+	// Esc and the close button both emit "canceled" on an AcceptDialog.
+	dialog->emit_signal("canceled");
+	CHECK(f.editor->has_external_clash());
+	CHECK(f.editor->get_code_edit()->get_text() == start.replace("One", "Mine"));
+	CHECK(f.editor->has_unsaved_source());
+	f.editor->flush_save();
+	CHECK(read_text(f.page) == outside);
+
+	// The differences have your text on one side and the file's on the other.
+	f.editor->show_external_differences(true);
+	Dictionary d = f.editor->get_external_differences();
+	CHECK(bool(d["visible"]));
+	CHECK(String(d["mine"]).contains("Mine"));
+	CHECK_FALSE(String(d["mine"]).contains("Theirs"));
+	CHECK(String(d["disk"]).contains("Theirs"));
+	CHECK_FALSE(String(d["disk"]).contains("Mine"));
+	CHECK(f.editor->get_code_edit()->get_text() == start.replace("One", "Mine"));
+	f.editor->show_external_differences(false);
+	CHECK_FALSE(bool(f.editor->get_external_differences()["visible"]));
+
+	// Load from disk is its own button, and drops the typing.
+	dialog->emit_signal("custom_action", "load");
+	CHECK_FALSE(f.editor->has_external_clash());
+	CHECK(f.editor->get_code_edit()->get_text() == outside);
 }
 
 // ---- A page with unsaved changes in the script editor ----

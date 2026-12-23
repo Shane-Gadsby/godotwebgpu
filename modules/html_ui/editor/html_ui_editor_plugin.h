@@ -58,8 +58,10 @@ class OptionButton;
 class ScrollContainer;
 class SpinBox;
 class TabContainer;
+class TextEdit;
 class Timer;
 class Tree;
+class VBoxContainer;
 class TreeItem;
 class Label;
 class SplitContainer;
@@ -320,6 +322,12 @@ private:
 	ConfirmationDialog *external_dialog = nullptr;
 	String external_file;
 	String external_text;
+	Label *external_message = nullptr;
+	Button *external_diff_button = nullptr;
+	VBoxContainer *external_diff_box = nullptr; // The two texts side by side, shown by "Show differences".
+	TextEdit *external_mine_edit = nullptr;
+	TextEdit *external_disk_edit = nullptr;
+	Button *clash_button = nullptr; // In the bar while the question is open (after Esc), to ask it again.
 	Label *status_label = nullptr;
 
 	Array matched_entries; // HtmlView.get_matched_declarations() of the selected element, for choosing where a new rule goes.
@@ -476,7 +484,13 @@ private:
 	bool _adopt_external(const String &p_file, const String &p_external, String &r_text);
 	void _ask_external_clash(const String &p_file, const String &p_external);
 	void _external_clash_keep();
-	void _external_clash_reload();
+	void _external_clash_later();
+	void _external_clash_action(const String &p_action);
+	void _fill_external_differences();
+	void _external_diff_scrolled(double p_value, bool p_from_disk);
+	void _update_clash_button();
+	void _reopen_external_clash();
+	bool _clash_blocks_leaving();
 	void _update_unsaved_marker();
 
 	String _computed(const Variant &p_element, const String &p_property) const;
@@ -505,6 +519,10 @@ public:
 	String get_document_path() const { return document.is_valid() ? document->get_path() : String(); }
 	bool has_external_clash() const { return !external_file.is_empty(); }
 	void resolve_external_clash(bool p_keep_mine);
+	void show_external_differences(bool p_show);
+	// {asked, visible, dialog_visible, mine, disk}: the differences view's two columns, for the tests.
+	Dictionary get_external_differences() const;
+	void ask_external_clash_again() { _reopen_external_clash(); }
 	void test_file_changed(const PackedStringArray &p_files) { _file_changed_on_disk(p_files); }
 	// The elements the element palette offers: their names and markup, for the designer's palette.
 	static int get_palette_size();

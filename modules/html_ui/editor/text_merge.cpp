@@ -215,6 +215,45 @@ bool merge3(const String &p_base, const String &p_ours, const String &p_theirs, 
 	return true;
 }
 
+Vector<DiffRow> diff_rows(const String &p_left, const String &p_right) {
+	const Vector<String> left = p_left.split("\n", true);
+	const Vector<String> right = p_right.split("\n", true);
+	const Vector<Hunk> hunks = diff_lines(left, right);
+	Vector<DiffRow> rows;
+	int pos = 0; // In the left lines.
+	int right_pos = 0;
+	for (const Hunk &h : hunks) {
+		for (; pos < h.begin; pos++, right_pos++) {
+			DiffRow row;
+			row.left = left[pos];
+			row.right = right[right_pos];
+			rows.push_back(row);
+		}
+		const int removed = h.end - h.begin;
+		const int added = h.lines.size();
+		for (int i = 0; i < MAX(removed, added); i++) {
+			DiffRow row;
+			if (i < removed) {
+				row.left = left[h.begin + i];
+			}
+			if (i < added) {
+				row.right = h.lines[i];
+			}
+			row.kind = i >= removed ? DiffRow::RIGHT_ONLY : (i >= added ? DiffRow::LEFT_ONLY : DiffRow::CHANGED);
+			rows.push_back(row);
+		}
+		pos = h.end;
+		right_pos += added;
+	}
+	for (; pos < left.size(); pos++, right_pos++) {
+		DiffRow row;
+		row.left = left[pos];
+		row.right = right[right_pos];
+		rows.push_back(row);
+	}
+	return rows;
+}
+
 } // namespace TextMerge
 
 } // namespace HtmlUI

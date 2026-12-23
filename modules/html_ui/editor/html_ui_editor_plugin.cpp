@@ -84,6 +84,7 @@
 #include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
 #include "scene/gui/tab_container.h"
+#include "scene/gui/text_edit.h"
 #include "scene/gui/tree.h"
 #include "scene/main/timer.h"
 
@@ -721,6 +722,9 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_unsaved_source"), &HtmlUIEditor::has_unsaved_source);
 	ClassDB::bind_method(D_METHOD("has_external_clash"), &HtmlUIEditor::has_external_clash);
 	ClassDB::bind_method(D_METHOD("resolve_external_clash", "keep_mine"), &HtmlUIEditor::resolve_external_clash);
+	ClassDB::bind_method(D_METHOD("show_external_differences", "show"), &HtmlUIEditor::show_external_differences);
+	ClassDB::bind_method(D_METHOD("ask_external_clash_again"), &HtmlUIEditor::ask_external_clash_again);
+	ClassDB::bind_method(D_METHOD("get_external_differences"), &HtmlUIEditor::get_external_differences);
 	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
 	ClassDB::bind_method(D_METHOD("test_style_edit", "op", "selector", "property", "value"), &HtmlUIEditor::test_style_edit);
 	ClassDB::bind_method(D_METHOD("test_describe_styles"), &HtmlUIEditor::test_describe_styles);
@@ -761,6 +765,12 @@ void HtmlUIEditor::_build_ui() {
 	unsaved_label->add_theme_color_override(SceneStringName(font_color), Color(1, 0.8, 0.4));
 	unsaved_label->hide();
 	bar->add_child(unsaved_label);
+	clash_button = memnew(Button);
+	clash_button->set_text(TTR("Choose which text to keep..."));
+	clash_button->set_tooltip_text(TTR("The file changed on disk in the same lines you typed. Nothing is written until you choose."));
+	clash_button->hide();
+	clash_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_reopen_external_clash));
+	bar->add_child(clash_button);
 
 	device_option = memnew(OptionButton);
 	for (int i = 0; i < DEVICE_COUNT; i++) {
@@ -1162,6 +1172,13 @@ bool HtmlUIEditor::is_editing(const Object *p_object) const {
 }
 
 void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
+	if (p_document.is_valid() && !external_file.is_empty()) {
+		// A question about the typing is open: it comes first, and the document stays.
+		if (p_document != document) {
+			_clash_blocks_leaving();
+		}
+		return;
+	}
 	_save_timeout(); // What was typed into the file being left.
 	if (document.is_valid() && document != p_document) {
 		document->disconnect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
@@ -1257,6 +1274,15 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 
 void HtmlUIEditor::clear_document() {
 	_save_timeout();
+	if (!external_file.is_empty()) {
+		// Nothing to show it on any more.
+		external_file = String();
+		external_text = String();
+		_update_clash_button();
+		if (external_dialog && external_dialog->is_visible()) {
+			external_dialog->hide();
+		}
+	}
 	if (document.is_valid()) {
 		document->disconnect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
 	}
@@ -1322,9 +1348,24 @@ bool HtmlUIEditor::_adopt_external(const String &p_file, const String &p_externa
 	if (mine == known || mine == p_external) {
 		synced_text[p_file] = p_external;
 		r_text = p_external;
+		if (external_file == p_file) {
+			// The question went away by itself (the typing was undone, or matches the file now).
+			external_file = String();
+			external_text = String();
+			_update_clash_button();
+			if (external_dialog && external_dialog->is_visible()) {
+				external_dialog->hide();
+			}
+		}
 		return true;
 	}
 	if (!external_file.is_empty()) {
+		if (external_file == p_file && external_text != p_external) {
+			external_text = p_external; // Changed again while the question is open: the choice is about the file as it is now.
+			if (external_diff_box && external_diff_box->is_visible()) {
+				_fill_external_differences();
+			}
+		}
 		r_text = mine; // Asked already, and not answered.
 		return false;
 	}
@@ -1349,24 +1390,188 @@ void HtmlUIEditor::_ask_external_clash(const String &p_file, const String &p_ext
 		external_dialog = memnew(ConfirmationDialog);
 		external_dialog->set_title(TTR("File changed outside the editor"));
 		external_dialog->get_ok_button()->set_text(TTR("Keep my text"));
-		external_dialog->get_cancel_button()->set_text(TTR("Load from disk"));
+		external_dialog->get_cancel_button()->set_text(TTR("Decide later"));
+		external_dialog->get_cancel_button()->set_tooltip_text(TTR("Esc does the same: nothing is written or loaded, and your typing stays in the Source view."));
+		Button *load = external_dialog->add_button(TTR("Load from disk"), false, "load");
+		load->set_tooltip_text(TTR("Drop what was typed here and show the file as it is on disk."));
+		external_diff_button = external_dialog->add_button(TTR("Show differences"), false, "differences");
 		external_dialog->connect("confirmed", callable_mp(this, &HtmlUIEditor::_external_clash_keep));
-		external_dialog->connect("canceled", callable_mp(this, &HtmlUIEditor::_external_clash_reload));
+		external_dialog->connect("canceled", callable_mp(this, &HtmlUIEditor::_external_clash_later));
+		external_dialog->connect("custom_action", callable_mp(this, &HtmlUIEditor::_external_clash_action));
+		// The dialog lays every child out over its whole content: one box holds the question and the differences under it.
+		VBoxContainer *content = memnew(VBoxContainer);
+		external_message = memnew(Label);
+		external_message->set_custom_minimum_size(Size2(520, 0) * EDSCALE);
+		external_message->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+		content->add_child(external_message);
+		external_diff_box = memnew(VBoxContainer);
+		external_diff_box->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+		external_diff_box->hide();
+		content->add_child(external_diff_box);
+		HBoxContainer *heads = memnew(HBoxContainer);
+		Label *mine_head = memnew(Label);
+		mine_head->set_text(TTR("Your text (the Source view)"));
+		mine_head->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+		heads->add_child(mine_head);
+		Label *disk_head = memnew(Label);
+		disk_head->set_text(TTR("The file on disk"));
+		disk_head->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+		heads->add_child(disk_head);
+		external_diff_box->add_child(heads);
+		HBoxContainer *columns = memnew(HBoxContainer);
+		columns->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+		for (int side = 0; side < 2; side++) {
+			TextEdit *edit = memnew(TextEdit);
+			edit->set_name(side == 0 ? "ClashMine" : "ClashDisk");
+			edit->set_editable(false);
+			edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+			edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+			edit->set_custom_minimum_size(Size2(300, 260) * EDSCALE);
+			edit->set_line_wrapping_mode(TextEdit::LINE_WRAPPING_NONE);
+			edit->set_draw_tabs(true);
+			edit->set_context_menu_enabled(true);
+			columns->add_child(edit);
+			(side == 0 ? external_mine_edit : external_disk_edit) = edit;
+		}
+		// The two columns are level rows, so they scroll together.
+		external_mine_edit->get_v_scroll_bar()->connect("value_changed", callable_mp(this, &HtmlUIEditor::_external_diff_scrolled).bind(false));
+		external_disk_edit->get_v_scroll_bar()->connect("value_changed", callable_mp(this, &HtmlUIEditor::_external_diff_scrolled).bind(true));
+		external_diff_box->add_child(columns);
+		Label *legend = memnew(Label);
+		legend->set_text(TTR("Changed lines are orange, lines only one side has are green (yours) or red (the file's)."));
+		legend->add_theme_color_override(SceneStringName(font_color), Color(0.7, 0.7, 0.7));
+		external_diff_box->add_child(legend);
+		external_dialog->add_child(content);
 		add_child(external_dialog);
 	}
-	external_dialog->set_text(vformat(TTR("%s was changed outside the editor, and the Source view changed the same lines.\n\nKeep my text to save it over the file, or load the file from disk and drop what was typed here."), p_file.get_file()));
+	external_message->set_text(vformat(TTR("%s was changed outside the editor, and the Source view changed the same lines.\n\nKeep my text saves it over the file. Load from disk drops what was typed here. Decide later (or Esc) writes nothing and keeps your typing."), p_file.get_file()));
+	show_external_differences(false);
+	_update_clash_button();
 	if (is_inside_tree()) {
 		external_dialog->popup_centered();
 	}
-	_show_status(vformat(TTR("%s changed on disk and in the Source view in the same place: choose which to keep."), p_file.get_file()), true);
+	_show_status(vformat(TTR("%s changed on disk and in the Source view in the same place: nothing is saved until you choose which to keep."), p_file.get_file()), true);
+}
+
+// Both texts side by side, lines level, so what differs stands out.
+void HtmlUIEditor::_fill_external_differences() {
+	if (!external_mine_edit || external_file.is_empty()) {
+		return;
+	}
+	const String mine = code_edit ? code_edit->get_text() : String();
+	const Vector<HtmlUI::TextMerge::DiffRow> rows = HtmlUI::TextMerge::diff_rows(mine, external_text);
+	String left;
+	String right;
+	for (int i = 0; i < rows.size(); i++) {
+		left += (i ? "\n" : "") + rows[i].left;
+		right += (i ? "\n" : "") + rows[i].right;
+	}
+	external_mine_edit->set_text(left);
+	external_disk_edit->set_text(right);
+	const Color changed = Color(0.85, 0.55, 0.15, 0.28);
+	const Color only_mine = Color(0.25, 0.7, 0.3, 0.28);
+	const Color only_disk = Color(0.85, 0.3, 0.3, 0.28);
+	const Color gap = Color(0.5, 0.5, 0.5, 0.12);
+	for (int i = 0; i < rows.size(); i++) {
+		switch (rows[i].kind) {
+			case HtmlUI::TextMerge::DiffRow::SAME: {
+			} break;
+			case HtmlUI::TextMerge::DiffRow::CHANGED: {
+				external_mine_edit->set_line_background_color(i, changed);
+				external_disk_edit->set_line_background_color(i, changed);
+			} break;
+			case HtmlUI::TextMerge::DiffRow::LEFT_ONLY: {
+				external_mine_edit->set_line_background_color(i, only_mine);
+				external_disk_edit->set_line_background_color(i, gap);
+			} break;
+			case HtmlUI::TextMerge::DiffRow::RIGHT_ONLY: {
+				external_mine_edit->set_line_background_color(i, gap);
+				external_disk_edit->set_line_background_color(i, only_disk);
+			} break;
+		}
+	}
+	external_mine_edit->set_v_scroll(0);
+	external_disk_edit->set_v_scroll(0);
+}
+
+void HtmlUIEditor::_external_diff_scrolled(double p_value, bool p_from_disk) {
+	TextEdit *other = p_from_disk ? external_mine_edit : external_disk_edit;
+	if (other && other->get_v_scroll() != p_value) {
+		other->set_v_scroll(p_value);
+	}
+}
+
+void HtmlUIEditor::show_external_differences(bool p_show) {
+	if (!external_dialog || !external_diff_box) {
+		return;
+	}
+	const bool show = p_show && !external_file.is_empty();
+	if (show) {
+		_fill_external_differences();
+	}
+	external_diff_box->set_visible(show);
+	external_diff_button->set_text(show ? TTR("Hide differences") : TTR("Show differences"));
+	if (external_dialog->is_visible()) {
+		if (show) {
+			external_dialog->popup_centered(Size2i(920, 620) * EDSCALE);
+		} else {
+			external_dialog->reset_size();
+			external_dialog->popup_centered();
+		}
+	}
+}
+
+Dictionary HtmlUIEditor::get_external_differences() const {
+	Dictionary d;
+	d["asked"] = !external_file.is_empty();
+	d["visible"] = external_diff_box && external_diff_box->is_visible();
+	d["mine"] = external_mine_edit ? external_mine_edit->get_text() : String();
+	d["disk"] = external_disk_edit ? external_disk_edit->get_text() : String();
+	d["dialog_visible"] = external_dialog && external_dialog->is_visible();
+	return d;
+}
+
+void HtmlUIEditor::_update_clash_button() {
+	if (clash_button) {
+		clash_button->set_visible(!external_file.is_empty());
+	}
+}
+
+void HtmlUIEditor::_reopen_external_clash() {
+	if (external_file.is_empty() || !external_dialog) {
+		return;
+	}
+	external_dialog->popup_centered();
 }
 
 void HtmlUIEditor::_external_clash_keep() {
 	resolve_external_clash(true);
 }
 
-void HtmlUIEditor::_external_clash_reload() {
-	resolve_external_clash(false);
+// Esc and the close button: nothing is decided. The typing stays, and so does the question (the bar offers it again).
+void HtmlUIEditor::_external_clash_later() {
+	if (external_file.is_empty()) {
+		return;
+	}
+	_show_status(vformat(TTR("%s is not saved: it changed on disk in the same lines you typed. Choose which text to keep when you are ready."), external_file.get_file()), true);
+}
+
+void HtmlUIEditor::_external_clash_action(const String &p_action) {
+	if (p_action == "load") {
+		resolve_external_clash(false);
+	} else if (p_action == "differences") {
+		show_external_differences(!(external_diff_box && external_diff_box->is_visible()));
+	}
+}
+
+// The question is open and the user goes somewhere else: it is asked again first, as leaving would drop the typing.
+bool HtmlUIEditor::_clash_blocks_leaving() {
+	if (external_file.is_empty()) {
+		return false;
+	}
+	_reopen_external_clash();
+	_show_status(vformat(TTR("Choose which text of %s to keep first."), external_file.get_file()), true);
+	return true;
 }
 
 void HtmlUIEditor::resolve_external_clash(bool p_keep_mine) {
@@ -1377,6 +1582,7 @@ void HtmlUIEditor::resolve_external_clash(bool p_keep_mine) {
 	const String external = external_text;
 	external_file = String();
 	external_text = String();
+	_update_clash_button();
 	if (external_dialog && external_dialog->is_visible()) {
 		external_dialog->hide();
 	}
@@ -2944,6 +3150,9 @@ String HtmlUIEditorPlugin::get_unsaved_status(const String &p_for_scene) const {
 }
 
 void HtmlUIEditorPlugin::save_external_data() {
+	if (editor->has_external_clash()) {
+		editor->ask_external_clash_again(); // Saving cannot write either text: the question is asked again.
+	}
 	editor->flush_save();
 }
 

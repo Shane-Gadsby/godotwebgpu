@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/string/ustring.h"
+#include "core/templates/vector.h"
 
 // A three-way merge of text by lines, for the UI editor's writes: the text a step was made from (base), the text the step wants (ours)
 // and the text the file has now (theirs), which differs from base when the user typed in the Source view, the script editor holds
@@ -43,6 +44,23 @@ namespace TextMerge {
 // Merges the changes base -> ours and base -> theirs. Changes in different places are both kept; the same change made on both sides is
 // kept once. Returns false (r_result untouched) when the two changed the same lines in different ways.
 bool merge3(const String &p_base, const String &p_ours, const String &p_theirs, String &r_result);
+
+// The lines of two texts side by side, for showing what differs. A row is a line both have (SAME), a line of the left changed into a
+// line of the right (CHANGED), or a line only one side has (LEFT_ONLY, RIGHT_ONLY; the other column is empty there). Both texts can be
+// rebuilt from the rows, so a view that pads the empty cells keeps the two columns level.
+struct DiffRow {
+	enum Kind {
+		SAME,
+		CHANGED,
+		LEFT_ONLY,
+		RIGHT_ONLY,
+	};
+	Kind kind = SAME;
+	String left;
+	String right;
+};
+
+Vector<DiffRow> diff_rows(const String &p_left, const String &p_right);
 
 } // namespace TextMerge
 

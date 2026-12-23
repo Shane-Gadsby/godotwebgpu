@@ -513,6 +513,10 @@ void HtmlUIEditor::_open_code_file(const String &p_file) {
 	if (p_file.is_empty() || p_file == code_path || path.is_empty()) {
 		return;
 	}
+	if (_clash_blocks_leaving()) {
+		file_option->select(MAX(0, file_paths.find(code_path)));
+		return;
+	}
 	_save_timeout(); // What was typed into the file being left.
 	if (preview_pending) {
 		_preview_timeout();
