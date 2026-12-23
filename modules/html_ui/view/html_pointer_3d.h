@@ -66,6 +66,8 @@ private:
 	bool has_hit = false;
 	MeshInstance3D *ray_node = nullptr;
 	MeshInstance3D *dot_node = nullptr;
+	float shown_length = -1.0f; // what the beam and the dot were last set to, so a pointer that has not moved writes nothing
+	Vector3 shown_dot;
 
 	XRController3D *_get_controller() const;
 	void _tick(double p_delta);

@@ -137,6 +137,25 @@ private:
 	bool blit_requested = false;
 	uint64_t redraw_count = 0;
 	uint64_t blit_count = 0;
+	static inline uint64_t ray_tests = 0;
+	// The last ray tested against this panel and what it gave, for the inputs the answer is made from: the ray, the panel's transform, its
+	// shape and the mesh it picks on. Every panel hears each mouse event and asks every other panel whether it is nearer, so without this a
+	// panel is tested once by itself and once by each panel that it overlaps, for one event; and a laser pointer that has not moved tests
+	// the same ray again each frame.
+	struct RayCache {
+		bool valid = false;
+		Vector3 origin, direction;
+		Transform3D xform;
+		Vector2 size;
+		int shape = 0;
+		float curve_angle = 0.0f;
+		bool double_sided = false;
+		uint32_t mesh_serial = 0;
+		Hit hit;
+	};
+	mutable RayCache ray_cache;
+	uint32_t mesh_serial = 0; // grows whenever the triangles picked on are made again
+	Hit _cached_local_hit(const Vector3 &p_origin, const Vector3 &p_direction) const;
 	double since_redraw = 1e9;
 	void _mark_dirty();
 	bool _try_redraw();
@@ -320,6 +339,8 @@ public:
 	void set_on_screen_for_test(bool p_on_screen); // what the renderer's visibility notifier would say
 	uint64_t get_redraw_count() const { return redraw_count; }
 	uint64_t get_blit_count() const { return blit_count; }
+	// How many rays have been tested against a panel's surface, all panels together (tests: the cost of one mouse event).
+	static uint64_t get_ray_tests_for_test() { return ray_tests; }
 	// Tests and tools: finish the copy into the mipmapped texture as the end of the frame would.
 	void complete_redraw_for_test();
 

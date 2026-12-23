@@ -44,7 +44,13 @@ struct StyleImageUse {
 	bool paint = false;
 };
 
+uint64_t g_key_builds = 0;
+
 } // namespace
+
+uint64_t HtmlView::get_image_key_builds_for_test() {
+	return g_key_builds;
+}
 
 // The elements that use one of the pictures that has just arrived are marked for layout and paint, and nothing else is: the <img>,
 // image input and video poster by their attributes, every element by the urls in its style (and its pseudo-element styles).
@@ -53,8 +59,22 @@ void HtmlView::_images_arrived(const Vector<String> &p_keys, bool p_all) {
 	for (const String &k : p_keys) {
 		keys.insert(k);
 	}
+	HashMap<String, bool> named; // an address -> whether it is one of the pictures that arrived
 	const auto names = [&](const String &p_url) {
-		return !p_url.is_empty() && (p_all || keys.has(ImageDecode::key_for(p_url, base_path)));
+		if (p_url.is_empty()) {
+			return false;
+		}
+		if (p_all) {
+			return true;
+		}
+		HashMap<String, bool>::Iterator seen = named.find(p_url);
+		if (seen) {
+			return seen->value;
+		}
+		g_key_builds++;
+		const bool is_one = keys.has(ImageDecode::key_for(p_url, base_path));
+		named.insert(p_url, is_one);
+		return is_one;
 	};
 	const auto layer_uses = [&](const BackgroundLayer &p_layer) {
 		return p_layer.image_kind == BackgroundLayer::IMAGE_URL && names(p_layer.url);

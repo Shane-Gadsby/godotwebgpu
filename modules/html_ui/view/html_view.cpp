@@ -1234,7 +1234,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		painted_changed = !painter.get_stats().untouched;
 	}
 	if (laid_out) {
-		a11y.mark_dirty(); // boxes moved: the bounds in the accessibility tree are stale
+		a11y_mark_dirty(); // boxes moved: the bounds in the accessibility tree are stale
 	}
 	const uint64_t t_paint_done = OS::get_singleton()->get_ticks_usec();
 	if (t_list_done < t_layout_done) {
@@ -1984,7 +1984,9 @@ void HtmlView::_notification(int p_what) {
 			_a11y_notification_update();
 		} break;
 		case NOTIFICATION_ACCESSIBILITY_INVALIDATE: {
-			a11y.reset_sync();
+			if (a11y_box.is_made()) {
+				a11y_box->reset_sync();
+			}
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
