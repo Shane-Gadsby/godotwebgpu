@@ -86,6 +86,7 @@ class DialoguePreview : public VBoxContainer {
 	void _next_pressed();
 	void _choice_pressed(int p_index);
 	void _restart_pressed();
+	void _pseudo_selected(int p_index);
 	void _reset_pressed();
 	void _variable_edited();
 	void _rebuild_variables();

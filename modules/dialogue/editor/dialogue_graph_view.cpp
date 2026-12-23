@@ -473,6 +473,15 @@ Label *DialogueGraphView::_tag(Control *p_into, const String &p_text, const Colo
 	return l;
 }
 
+// The line ID, small and grey at the end of a line or choice: translations and voice-over are found by it. The details (`[*]`) edit it.
+void DialogueGraphView::_id_tag(Control *p_into, const Stmt *p_s) {
+	const String id = p_s->get_tag("id");
+	if (id.is_empty() && p_s->type == ST_CHOICE && p_s->text.is_empty()) {
+		return; // a fallback with no text has nothing to translate
+	}
+	_tag(p_into, id.is_empty() ? TTR("no ID") : id, Color(0.62, 0.68, 0.76, id.is_empty() ? 0.55 : 0.85), id.is_empty() ? TTR("This one has no ID yet. Node > Add line IDs (or the Translate menu) gives every line one. Translations and voice-over are found by the ID.") : TTR("The line ID: translations and voice-over are found by it, and it stays the same when the text changes. Edit it in the details."));
+}
+
 Button *DialogueGraphView::_button(Control *p_into, const String &p_text, const String &p_tooltip, const Callable &p_pressed) {
 	Button *b = memnew(Button);
 	b->set_text(p_text);
@@ -545,6 +554,7 @@ Control *DialogueGraphView::_make_row(const Stmt *p_s, int p_depth, bool p_else,
 			_field(row, p_s->text, TTR("What they say"), "text", 240, true);
 			Button *d = _button(row, p_s->once || !p_s->cond.is_empty() || p_s->cooldown > 0.0 ? "[*]" : "[ ]", TTR("Once, only if, translator note, tags..."), Callable());
 			d->connect(SceneStringName(pressed), callable_mp(this, &DialogueGraphView::_open_details).bind(p_s->id));
+			_id_tag(row, p_s);
 			menu_button();
 		} break;
 		case ST_CHOICE: {
@@ -553,6 +563,7 @@ Control *DialogueGraphView::_make_row(const Stmt *p_s, int p_depth, bool p_else,
 			const bool mods = p_s->once || p_s->fallback || p_s->locked || !p_s->cond.is_empty() || p_s->cooldown > 0.0;
 			Button *d = _button(row, mods ? "[*]" : "[ ]", TTR("Once, only if, locked, fallback, translator note, tags..."), Callable());
 			d->connect(SceneStringName(pressed), callable_mp(this, &DialogueGraphView::_open_details).bind(p_s->id));
+			_id_tag(row, p_s);
 			menu_button();
 		} break;
 		case ST_IF: {

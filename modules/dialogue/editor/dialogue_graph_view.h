@@ -146,6 +146,7 @@ private:
 	LineEdit *_field(Control *p_into, const String &p_text, const String &p_placeholder, const String &p_field, int p_min_width, bool p_expand, const String &p_tooltip = String());
 	Label *_tag(Control *p_into, const String &p_text, const Color &p_color, const String &p_tooltip = String());
 	Button *_button(Control *p_into, const String &p_text, const String &p_tooltip, const Callable &p_pressed);
+	void _id_tag(Control *p_into, const DialogueTalk::Stmt *p_s);
 	Control *_row_of(Control *p_inner) const;
 	void _field_commit(const String &p_text, int64_t p_edit, const String &p_field);
 	void _field_blur(int64_t p_edit, const String &p_field);

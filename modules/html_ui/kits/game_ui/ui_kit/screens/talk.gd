@@ -21,6 +21,21 @@ const SPEEDS := ["22cps", "45cps", "90cps", "none"] # the player's text speed se
 
 var dialogue := DialogueRunner.new()
 
+## Pseudo-localisation for testing how the box copes with other languages: 0 is the text as written, 1 accents it, 2 lengthens it
+## (and marks the end with a closing mark), 3 does both. It applies from the next line. See DialogueLocalisation.PseudoMode.
+var pseudo_localisation: int:
+	get:
+		return dialogue.pseudo_localisation
+	set(value):
+		dialogue.pseudo_localisation = value
+
+## Where recordings of the lines are found by line ID and locale (a DialogueVoiceBank). With none, the box is silent.
+var voice_bank: DialogueVoiceBank:
+	get:
+		return dialogue.voice_bank
+	set(value):
+		dialogue.voice_bank = value
+
 
 func _init() -> void:
 	super()

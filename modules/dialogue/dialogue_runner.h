@@ -31,11 +31,13 @@
 #pragma once
 
 #include "dialogue_resource.h"
+#include "dialogue_voice_bank.h"
 
 #include "core/math/expression.h"
 #include "core/math/random_number_generator.h"
 #include "scene/main/node.h"
 
+class AudioStreamPlayer;
 class DialogueRunner;
 
 // The object every dialogue expression runs against (Expression's base instance): a bare name is a conversation variable first,
@@ -122,6 +124,23 @@ private:
 	Vector<Presented> presented;
 	Array choices_array;
 
+	// Translation, pseudo-localisation and voice-over (task 759).
+	bool use_translations = true;
+	int pseudo_mode = 0;
+	Ref<DialogueVoiceBank> voice_bank;
+	String voice_locale;
+	bool voice_auto_play = true;
+	bool voice_cut_on_advance = true;
+	StringName voice_bus = "Master";
+	AudioStreamPlayer *voice_player = nullptr;
+	Ref<AudioStream> voice_stream;
+	String voice_line_id;
+	uint64_t voice_serial = 0;
+
+	String _localise(const String &p_id, const String &p_text, bool *r_translated = nullptr) const;
+	void _start_voice();
+	void _on_voice_finished();
+
 	// `do` waiting for a signal or a coroutine.
 	Variant wait_holder;
 	uint64_t wait_token = 0;
@@ -190,6 +209,24 @@ public:
 	String get_node_name() const { return current_node; }
 	String get_file() const;
 	String get_finish_reason() const { return last_reason; }
+
+	void set_use_translations(bool p_enabled) { use_translations = p_enabled; }
+	bool is_using_translations() const { return use_translations; }
+	void set_pseudo_localisation(int p_mode) { pseudo_mode = CLAMP(p_mode, 0, 3); }
+	int get_pseudo_localisation() const { return pseudo_mode; }
+	void set_voice_bank(const Ref<DialogueVoiceBank> &p_bank) { voice_bank = p_bank; }
+	Ref<DialogueVoiceBank> get_voice_bank() const { return voice_bank; }
+	void set_voice_locale(const String &p_locale) { voice_locale = p_locale; }
+	String get_voice_locale() const { return voice_locale; }
+	void set_voice_auto_play(bool p_enabled) { voice_auto_play = p_enabled; }
+	bool is_voice_auto_play() const { return voice_auto_play; }
+	void set_voice_cut_on_advance(bool p_enabled) { voice_cut_on_advance = p_enabled; }
+	bool is_voice_cut_on_advance() const { return voice_cut_on_advance; }
+	void set_voice_bus(const StringName &p_bus) { voice_bus = p_bus; }
+	StringName get_voice_bus() const { return voice_bus; }
+	Ref<AudioStream> get_voice_stream() const { return voice_stream; }
+	bool is_voice_playing() const;
+	void stop_voice();
 
 	void set_resources(const Dictionary &p_resources) { resources = p_resources; }
 	Dictionary get_resources() const { return resources; }

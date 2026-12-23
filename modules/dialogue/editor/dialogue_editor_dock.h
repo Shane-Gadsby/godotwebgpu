@@ -73,6 +73,8 @@ class DialogueEditorDock : public EditorDock {
 	Button *bottom_toggle = nullptr;
 	Button *problems_button = nullptr;
 	MenuButton *node_menu = nullptr;
+	MenuButton *loc_menu = nullptr;
+	EditorFileDialog *since_dialog = nullptr;
 	LineEdit *find_edit = nullptr;
 	VSplitContainer *vsplit = nullptr;
 	HSplitContainer *hsplit = nullptr;
@@ -136,6 +138,11 @@ class DialogueEditorDock : public EditorDock {
 	void _new_conversation_chosen(const String &p_path);
 	void _open_in_script_editor();
 	void _open_file_requested(const String &p_target);
+	// Translations, recording scripts and line IDs for the whole project (task 759).
+	void _loc_menu_pressed(int p_id);
+	void _pickup_chosen(const String &p_snapshot);
+	bool _write_project_file(const String &p_path, const String &p_text);
+	void _scan_after_export();
 	// Find.
 	void _find_submitted(const String &p_text);
 	void _find_activated();

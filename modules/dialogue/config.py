@@ -8,8 +8,10 @@ def configure(env):
 
 def get_doc_classes():
     return [
+        "DialogueLocalisation",
         "DialogueResource",
         "DialogueRunner",
+        "DialogueVoiceBank",
     ]
 
 
