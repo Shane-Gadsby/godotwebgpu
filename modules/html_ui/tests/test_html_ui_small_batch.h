@@ -349,4 +349,31 @@ TEST_CASE("[HtmlUI][SmallBatch] a filter that changes one number sends that numb
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] a shader() picture whose box changes size is resized, not made again (PNT-22)") {
+	TestHtmlUIUserDir::ensure();
+	const String shader = TestUtils::get_temp_path(itos(OS::get_singleton()->get_process_id()) + "_html_ui_small_batch.gdshader");
+	{
+		Ref<FileAccess> f = FileAccess::open(shader, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("shader_type canvas_item;\nvoid fragment() { COLOR = vec4(UV, 0.5, 1.0); }\n");
+	}
+	HtmlView *view = make_view("<div id=m style='width:100px;height:60px;background:#08f;mask-image:shader(url(" + shader + "))'></div>");
+	const uint64_t made = html_ui_shader_picture_creates();
+	for (int w = 101; w <= 112; w++) {
+		view->get_element_by_id("m")->set_style("width", itos(w) + "px");
+		view->update_now();
+	}
+	CHECK_MESSAGE(html_ui_shader_picture_creates() == made, "twelve widths: no picture made");
+	int pictures = 0;
+	for (const Ref<Texture2D> &t : view->get_display_list().textures) {
+		if (HtmlShaderPicture *pic = Object::cast_to<HtmlShaderPicture>(t.ptr())) {
+			pictures++;
+			CHECK(pic->get_width() == 112);
+			CHECK(pic->get_height() == 60);
+		}
+	}
+	CHECK(pictures == 1);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUISmallBatch
