@@ -423,6 +423,10 @@ struct Box {
 	bool summary_state = false; // the box reports cache_prev's results over cache_cur's geometry: the next call must be cache_cur's
 	Vector2 anchor; // where the box's border box top-left is in the cached geometry (border_rect.position, which a caller may zero first)
 	bool frag_top = false; // a table cell whose row a multicol cut through: Chrome aligns its content to the top whatever vertical-align says
+	// A table cell: how far the table moved its content down for vertical-align the last time it placed the cell, and the height it gave the cell
+	// (task 702). A cell that answers from the layout cache holds its content as the table left it, so the table moves it by the difference.
+	float cell_dy = 0.0f;
+	float cell_h = -1.0f;
 	// A block a column-span: all descendant splits in two (multicol_layout.cpp): bit 1, the part laid out now continues one from above (its
 	// block-start edges are in the piece before), bit 2, it carries on below (its block-end edges are in the piece after). resolve_edges()
 	// leaves those edges out. Set only while the multicol container lays the pieces out and cleared after, so nothing else sees it.
@@ -795,6 +799,7 @@ public:
 		Vector2 pre_pos;
 	};
 	LocalVector<Step5Hit> step5_hits; // cached subtrees hit during a cached root layout: checked afterwards to see which actually moved
+	bool table_cell_cache = false; // layout_table() is laying a cell out the first time: the cell may answer from the layout cache (task 702)
 
 	// Scrollbars that take room (classic and custom ones; overlay bars do not). Null: none do. auto_bars remembers which of the
 	// overflow: auto containers needed a vertical (1) or a horizontal (2) bar when they were last laid out, the document under
@@ -893,7 +898,7 @@ public:
 	void layout_flex_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // flex_layout.cpp (flexgrid)
 	float flex_intrinsic_width(BoxId p_box, bool p_max); // flex_layout.cpp
 	void layout_grid_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // grid_layout.cpp (flexgrid)
-	float grid_intrinsic_width(BoxId p_box, bool p_max); // grid_layout.cpp
+	float grid_intrinsic_width(BoxId p_box, bool p_max, float *r_other = nullptr); // grid_layout.cpp (r_other: the other mode's width from the same set-up, when asked for)
 	void layout_replaced(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // block_layout.cpp (flow)
 	// content-visibility and contain-intrinsic-size. cv_is_skipped: the box's contents are skipped (hidden, or auto and not in
 	// LayoutTree::cv_relevant). size_axes: the axes with size containment (the style's: container-type, hidden; both while an auto box

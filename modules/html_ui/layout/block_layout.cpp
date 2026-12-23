@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "layout_work_stats.h"
 #include "native_check.h"
 
 // Block formatting context: CSS 2 sections 10.3.3 (block width), 10.6.3 (block height), 8.3.1 (margin collapsing),
@@ -454,10 +455,17 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			BlockMargins kept;
 			cache_apply(p_box, cached, &kept);
 			eng.block_hit = true;
+			if (b(p_box).style && b(p_box).style->display == DISPLAY_TABLE_CELL) {
+				layout_work().table_cells_kept++;
+			}
 			return kept;
 		}
 	}
 	tree.blocks_laid_out++;
+	if (b(p_box).style && b(p_box).style->display == DISPLAY_TABLE_CELL) {
+		layout_work().table_cells_laid_out++;
+		b(p_box).cell_dy = 0.0f; // (what the table moved in the content last time is not in the content laid out now)
+	}
 	{
 		Box &bx = b(p_box);
 		bx.lazy_origin = false;
