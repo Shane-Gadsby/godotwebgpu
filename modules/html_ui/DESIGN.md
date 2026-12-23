@@ -2903,6 +2903,18 @@ to what changed rather than walking the whole page.
   records the whole list. `PaintCache::test_exact_env_only` gives the old rule for tests, `PaintCache::env_reused` counts the chunks kept
   for another environment. Not done: a scroller still builds its own chunk for each step (an unculled walk of its rows and two passes over
   them, DL-6), and an element that moved but has chunks below it is built again (its own ops only, DL-7).
+- **A paint change to a row of a plain block list and a scroll step are set in place (task 713, DL-5 and DL-6).** A chunk that records at least
+  `patch_min_ops` (24) ops keeps `ChunkPatchData` (`display_list.h`): the op range each box it walks itself wrote per phase (`BoxOpsRange`:
+  own, text, decoration, first line, and whether an outline followed), the builder state before its scroll layer (`ChunkInner`), the index of
+  its scroll op and the range of its scrollbars. `try_incremental_build()` sends a changed box (damage `self_boxes` or a DOM paint-dirty node)
+  to `note_box_changed()` and a scrolled box to `note_scroll_changed()` and, where the chunk can be patched (`patch_chunk_usable()`: mounted,
+  environment known, nothing that is culled, 3D, fixed, escaped, backdrop or `sensitive_to_*`), `evaluate_patches()` writes the box and what
+  is under it (to the next chunk) again into a scratch chunk with the state restored from `ChunkInner`; it is accepted only when every range
+  has the same number of ops, no outline appeared, the scratch has no side tables and its flags are within the chunk's. `commit_patches()`
+  then overwrites the ops in place (and the scroll op's transform and the scrollbars for a scroll), after which the chunk counts as changed
+  for the painter, which is unchanged. A scroller with chunks below it gets `env_moved_serial`, so a later edit in a child builds it once.
+  `PaintCache::test_no_patch` gives the old rule for tests. Not done: a text edit (the text box is made new), culled pages, DL-6's
+  z-list reuse and cull-by-position, PNT-10 (`canvas_painter.cpp`).
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`
