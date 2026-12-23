@@ -110,6 +110,11 @@ webgpu_tests/html_view_3d/run.sh
 # applications/monado; Vulkan under Xvfb, ~30 s; --mutants cuts each wire and expects the check to fail; TASKS.md 4.151):
 webgpu_tests/html_pointer_3d_xr/run.sh
 
+# Web touch and mouse (task 605): CDP touch drags on a nothreads dlink release export in headed Chrome under Xvfb; a finger gives screen
+# drags and no mouse motion with emulate_mouse_from_touch off, only device -1 motions with it on, and a real mouse still moves (~1 min;
+# CONTROL=1 cuts the fix out of the exported JS and expects failures):
+webgpu_tests/web_touch_mouse/run.sh
+
 # Node2D width, height, the align button and anchor presets (TASKS.md 4.135): real clicks and a handle drag in a windowed editor under Xvfb
 # (SHOTS=<dir> screenshots, ~20 s); the rules are in the [Node2D] unit tests:
 tests/node_2d_layout/run.sh
