@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../dom/html_limits.h"
+#include "css_stats.h"
 #include "css_types.h"
 #include "selector_parser.h"
 
@@ -44,6 +45,8 @@
 // "\r\n" as one newline and NUL themselves.
 
 namespace HtmlUI {
+
+CssWorkCounters g_css_work;
 
 namespace {
 
@@ -294,6 +297,7 @@ class Tokenizer {
 			}
 		}
 		const int length = pos - start;
+		css_work_add(g_css_work.number_parses);
 		if (!exponent_seen && length < 40) {
 			// The ordinary number: parsed from a copy on the stack, the text String::to_float() would have been given.
 			char32_t text[40];
@@ -612,8 +616,11 @@ public:
 			s(p_source.get_data()), n(p_source.length()), tokens(r_tokens), errors(p_errors) {}
 
 	void run() {
+		const int before = tokens.size();
 		while (consume_token()) {
 		}
+		css_work_add(g_css_work.tokenize_runs);
+		css_work_add(g_css_work.tokens_made, (uint64_t)(tokens.size() - before));
 	}
 };
 
@@ -961,7 +968,11 @@ class StyleSheetParser {
 			return after;
 		}
 		if (!css_parse_selector_list_range(tokens, prelude_begin, prelude_end, rule.selectors, p_parent)) {
-			errors.add(begin_of(prelude_begin), "invalid selector, rule ignored");
+			if (const int32_t too_complex = css_selector_complexity_failure()) {
+				errors.add(begin_of(prelude_begin), vformat("invalid selector: it has more than %d parts (html_ui/limits/max_selector_complexity), so the rule is ignored. Split it into shorter selectors, or put a class on the element and select on that.", too_complex));
+			} else {
+				errors.add(begin_of(prelude_begin), "invalid selector, rule ignored. Check the spelling of the selector, its brackets and its pseudo-classes.");
+			}
 			CssDroppedRule dropped;
 			dropped.span.begin = begin_of(prelude_begin);
 			dropped.span.end = block_span(stop, close, p_end).end;

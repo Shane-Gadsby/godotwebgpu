@@ -170,6 +170,12 @@ Error CdpServer::start(int p_port, CdpPage *p_page) {
 		return FAILED;
 	}
 	target_id = String::hex_encode_buffer(random, sizeof(random));
+	uint8_t browser_random[16];
+	if (CryptoCore::generate_random(browser_random, sizeof(browser_random)) != OK) {
+		listener.unref();
+		return FAILED;
+	}
+	browser_id = String::hex_encode_buffer(browser_random, sizeof(browser_random));
 	_build_methods();
 	return OK;
 }
@@ -215,6 +221,29 @@ CdpServer::Connection *CdpServer::_find(uint32_t p_id) {
 	return nullptr;
 }
 
+// The sessions of a browser connection end with it, and nobody is left to tell.
+void CdpServer::_end_children(Connection *p_browser) {
+	if (!p_browser->browser) {
+		return;
+	}
+	for (Connection *child : connections) {
+		if (child->parent == p_browser->id && !child->dead) {
+			_end_session(child);
+			child->dead = true;
+		}
+	}
+}
+
+int CdpServer::_real_connection_count() const {
+	int count = 0;
+	for (const Connection *c : connections) {
+		if (c->parent == 0) {
+			count++;
+		}
+	}
+	return count;
+}
+
 void CdpServer::_end_session(Connection *p_connection) {
 	if (p_connection->relayed) {
 		p_connection->relayed = false;
@@ -239,6 +268,7 @@ void CdpServer::_end_session(Connection *p_connection) {
 }
 
 void CdpServer::_drop(Connection *p_connection) {
+	_end_children(p_connection);
 	_end_session(p_connection);
 	p_connection->dead = true;
 	if (p_connection->peer.is_valid()) {
@@ -260,7 +290,7 @@ void CdpServer::poll() {
 		if (peer.is_null()) {
 			break;
 		}
-		if ((int)connections.size() >= MAX_CONNECTIONS) {
+		if (_real_connection_count() >= MAX_CONNECTIONS) {
 			peer->disconnect_from_host();
 			continue;
 		}
@@ -275,8 +305,14 @@ void CdpServer::poll() {
 	// By index: a session's handler may broadcast, but never adds or removes a connection.
 	for (uint32_t i = 0; i < connections.size(); i++) {
 		Connection *c = connections[i];
-		if (!c->dead) {
+		if (!c->dead && c->parent == 0) {
 			_service(c);
+		}
+	}
+	for (uint32_t i = 0; i < connections.size(); i++) {
+		Connection *c = connections[i];
+		if (!c->dead && c->browser && c->state == Connection::STATE_WEBSOCKET) {
+			_browser_sync(c);
 		}
 	}
 	for (int i = (int)connections.size() - 1; i >= 0; i--) {
@@ -533,6 +569,8 @@ void CdpServer::_handle_request(Connection *p_connection, int p_header_end) {
 		d["User-Agent"] = "Godot UI main screen";
 		d["V8-Version"] = "";
 		d["WebKit-Version"] = "";
+		// What a tool that attaches to a browser (chrome-devtools-mcp, Puppeteer) connects to: the Target domain is there.
+		d["webSocketDebuggerUrl"] = vformat("ws://127.0.0.1:%d/devtools/browser/%s", port, browser_id);
 		_respond(c, 200, "OK", "application/json; charset=UTF-8", JSON::stringify(d, "\t", false));
 	} else if (path == "/json" || path == "/json/list" || path == "/json/list/") {
 		Array list;
@@ -544,8 +582,9 @@ void CdpServer::_handle_request(Connection *p_connection, int p_header_end) {
 		_respond(c, 200, "OK", "application/json; charset=UTF-8", JSON::stringify(list, "\t", false));
 	} else if (path.begins_with(activate) && (!relay_target.is_empty() || _ids_equal(path_id, target_id))) {
 		_respond(c, 200, "OK", "text/plain", "Target activated");
-	} else if (path.begins_with("/devtools/page/")) {
-		if (relay_target.is_empty() && !_ids_equal(path_id, target_id)) {
+	} else if (path.begins_with("/devtools/page/") || path.begins_with("/devtools/browser/")) {
+		const bool browser = path.begins_with("/devtools/browser/");
+		if (browser ? !_ids_equal(path.trim_prefix("/devtools/browser/"), browser_id) : (relay_target.is_empty() && !_ids_equal(path_id, target_id))) {
 			_respond(c, 404, "Not Found", "text/plain", "No such target");
 			return;
 		}
@@ -561,12 +600,16 @@ void CdpServer::_handle_request(Connection *p_connection, int p_header_end) {
 			_respond(c, 400, "Bad Request", "text/plain", "Missing Sec-WebSocket-Key");
 			return;
 		}
-		if (relay_target.is_empty() ? sessions >= MAX_SESSIONS : relayed >= MAX_RELAYED) {
+		int browsers = 0;
+		for (const Connection *other : connections) {
+			browsers += other->browser && !other->dead ? 1 : 0;
+		}
+		if (browser ? browsers >= MAX_BROWSERS : (relay_target.is_empty() ? sessions >= MAX_SESSIONS : relayed >= MAX_RELAYED)) {
 			_respond(c, 503, "Service Unavailable", "text/plain", "Too many DevTools sessions");
 			return;
 		}
 		// A refused key is answered and closes the connection (which also empties its input): nothing of the request is consumed then.
-		if (_upgrade(c, headers["sec-websocket-key"], relay_target)) {
+		if (_upgrade(c, headers["sec-websocket-key"], relay_target, browser)) {
 			// What came after the request on the same connection is the first frames.
 			const uint32_t rest = c->input.size() - p_header_end;
 			if (rest > 0) {
@@ -579,7 +622,7 @@ void CdpServer::_handle_request(Connection *p_connection, int p_header_end) {
 	}
 }
 
-bool CdpServer::_upgrade(Connection *p_connection, const String &p_key, const String &p_relay_target) {
+bool CdpServer::_upgrade(Connection *p_connection, const String &p_key, const String &p_relay_target, bool p_browser) {
 	// The key is 16 random bytes in base64: 24 characters.
 	uint8_t decoded[18];
 	size_t decoded_size = 0;
@@ -595,6 +638,10 @@ bool CdpServer::_upgrade(Connection *p_connection, const String &p_key, const St
 	const CharString head = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n").utf8();
 	_queue(p_connection, (const uint8_t *)head.get_data(), head.length());
 	p_connection->state = Connection::STATE_WEBSOCKET;
+	if (p_browser) {
+		p_connection->browser = true;
+		return true;
+	}
 	if (!p_relay_target.is_empty()) {
 		p_connection->relayed = true;
 		relayed++;
@@ -635,6 +682,7 @@ void CdpServer::_close_websocket(Connection *p_connection, int p_code) {
 	const uint8_t payload[2] = { (uint8_t)(p_code >> 8), (uint8_t)(p_code & 0xFF) };
 	_send_frame(p_connection, 8, payload, 2);
 	// The session ends now, whatever the client does next.
+	_end_children(p_connection);
 	_end_session(p_connection);
 	p_connection->state = Connection::STATE_CLOSING;
 	p_connection->input.clear();
@@ -757,6 +805,13 @@ void CdpServer::_handle_frames(Connection *p_connection) {
 						relay->relay_receive(c->id, text);
 						continue;
 					}
+					if (c->browser) {
+						if (!_browser_message(c, text)) {
+							_close_websocket(c, 1008);
+							return;
+						}
+						continue;
+					}
 					if (c->session && !c->session->handle_message(text)) {
 						_close_websocket(c, 1008);
 						return;
@@ -795,6 +850,15 @@ void CdpServer::send_text(uint32_t p_connection_id, const String &p_text) {
 	if (!c || c->dead || c->state != Connection::STATE_WEBSOCKET) {
 		return;
 	}
+	if (c->parent != 0) {
+		// A flattened session: what it says goes out on its browser connection, tagged with the session.
+		Connection *browser = _find(c->parent);
+		if (browser && !browser->dead && browser->state == Connection::STATE_WEBSOCKET && p_text.begins_with("{") && p_text.length() > 2) {
+			const CharString utf8 = ("{\"sessionId\":\"" + c->session_id + "\"," + p_text.substr(1)).utf8();
+			_send_frame(browser, 1, (const uint8_t *)utf8.get_data(), utf8.length());
+		}
+		return;
+	}
 	if (output) {
 		output(output_userdata, p_connection_id, p_text);
 		return;
@@ -815,7 +879,9 @@ void CdpServer::broadcast_event(const String &p_method, const Dictionary &p_para
 
 void CdpServer::relay_close(uint32_t p_connection_id, int p_code) {
 	Connection *c = _find(p_connection_id);
-	if (c && !c->dead && c->relayed && c->state == Connection::STATE_WEBSOCKET) {
+	if (c && !c->dead && c->relayed && c->parent != 0) {
+		_detach(c, true);
+	} else if (c && !c->dead && c->relayed && c->state == Connection::STATE_WEBSOCKET) {
 		_close_websocket(c, p_code);
 	}
 }

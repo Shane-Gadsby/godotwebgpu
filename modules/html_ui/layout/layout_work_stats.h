@@ -47,6 +47,19 @@ struct LayoutWorkStats {
 	int64_t min_size_layouts = 0; // layouts of the page made in the view's scratch tree to find its minimum size
 	int64_t min_size_trees = 0; // scratch layout trees (and engines) a view made
 	int64_t min_size_answers = 0; // minimum sizes answered from the layout the view had just made, or from the last measurement, with no layout
+	// Tables, grids and columns (tasks 702 and 704).
+	int64_t table_grid_builds = 0; // build_grid(): the cell grid of a table made from the box tree, for any reason
+	int64_t table_cells_laid_out = 0; // table cells whose content was laid out (not answered from the layout cache)
+	int64_t table_cells_kept = 0; // table cells answered from the layout cache
+	int64_t table_cells_measured = 0; // table cells whose min-content and max-content widths were asked for (the content part of measure_cells())
+	int64_t table_row_cell_visits = 0; // cells looked at while the row heights were worked out
+	int64_t grid_setups = 0; // GridLayout::prepare(): template expansion, item collection, placement and the tracks built
+	int64_t grid_contributions = 0; // contribution(): an item asked what it adds to a track
+	int64_t grid_height_measures = 0; // an item laid out to find its height for a track (measure_content_height(), not answered from the item)
+	int64_t grid_axes_sized = 0; // size_axis(): one axis of a grid sized
+	int64_t grid_tracks_sized = 0; // the tracks of those axes, added up
+	int64_t mc_mark_visits = 0; // multicol: boxes visited looking for table rows to keep whole
+	int64_t mc_line_steps = 0; // multicol: line tops compared while moving inline content into columns
 };
 
 inline LayoutWorkStats &layout_work() {

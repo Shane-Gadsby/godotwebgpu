@@ -146,7 +146,8 @@ async function editorSection() {
 	const small = await nextFrame(ws2, from2);
 	check('a second client gets a JPEG within its limits, with the same metadata', !!small && jpegSize(picture(small)) && jpegSize(picture(small)).width <= 420 && jpegSize(picture(small)).height <= 300 && small.params.metadata.deviceWidth === md.deviceWidth, JSON.stringify(small && jpegSize(picture(small))));
 	const sj = decodeFrame(small), k = sj.k;
-	check('the JPEG shows the same boxes where they are, smaller', REDDISH(pv(sj, hot.x, hot.y)) && near(pv(sj, green.x, green.y), DARKGREEN, 40) && near(pv(sj, 1, 1), BG, 20), JSON.stringify([sj.width, sj.height, pv(sj, hot.x, hot.y), pv(sj, green.x, green.y), pv(sj, 1, 1)]));
+	// The corner far from the boxes: the page's top-left corner of a JPEG rings next to a box, by an amount that follows the size of the view.
+	check('the JPEG shows the same boxes where they are, smaller', REDDISH(pv(sj, hot.x, hot.y)) && near(pv(sj, green.x, green.y), DARKGREEN, 40) && near(pv(sj, md.deviceWidth - 3, md.deviceHeight - 3), BG, 20), JSON.stringify([sj.width, sj.height, pv(sj, hot.x, hot.y), pv(sj, green.x, green.y), pv(sj, md.deviceWidth - 3, md.deviceHeight - 3)]));
 	check('the aspect ratio is kept', Math.abs(sj.width / sj.height - md.deviceWidth / md.deviceHeight) < 0.03);
 	const sj2 = frames(ws2).length;
 	await mouse(ws, 'mouseMoved', hot.x, hot.y);

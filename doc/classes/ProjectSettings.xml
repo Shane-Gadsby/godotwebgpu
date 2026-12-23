@@ -1642,6 +1642,12 @@
 		<member name="html_ui/input/glyphs" type="String" setter="" getter="" default="&quot;&quot;">
 			The path to the [HtmlInputGlyphs] resource that [code]&lt;godot-input&gt;[/code] uses to draw the prompts for keys and buttons. Empty uses the built-in glyphs.
 		</member>
+		<member name="html_ui/input/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
+			The time in seconds a gamepad direction (a D-pad button or a stick pushed past its dead zone) must be held before an [HtmlView] repeats the step it made when the direction was first pressed: the focus moving on, or a focused [code]&lt;input type="range"&gt;[/code] or [code]&lt;select&gt;[/code] changing its value. A held stick moves the focus once, not once for every motion event it sends.
+		</member>
+		<member name="html_ui/input/pad_repeat_interval" type="float" setter="" getter="" default="0.14">
+			The time in seconds between repeated steps while a gamepad direction is held, after [member html_ui/input/pad_repeat_delay].
+		</member>
 		<member name="html_ui/limits/max_animations" type="int" setter="" getter="" default="2048">
 			How many elements may run transitions or keyframe animations at once. A new one past the limit jumps to its end state. [code]0[/code] is no limit. See [member HtmlView.max_animations].
 		</member>

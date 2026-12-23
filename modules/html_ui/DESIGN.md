@@ -1249,7 +1249,7 @@ Replaces "Flex, grid, table and nested multicol containers are not fragmented (t
 
 ## Live preview and picking (task 279)
 
-`editor/html_preview_map.*` (pure, reads a `LangDocument`) and `editor/html_ui_live_preview.cpp` (the `HtmlUIEditor` half). `PreviewMap::at_offset(doc, offset)` gives the element (an `HtmlSourceTree` node) or the style rule (`PreviewRule`: `own_selector`, `selector` composed with the rules it is nested in, `query` for asking the page, `selector_range`, `rule_range`) at a text offset: a rule wins in `<style>` and `.css`; `style=""`, bindings, handlers and `{{ }}` give their element; a caret right after a start tag is in that element. `matching_query()` strips pseudo-elements and pointer, focus and navigation pseudo-classes. `find_rule(doc, selector, line)` finds a rule of the text from the page's report, nearest the line. `pick_rule(entries)` picks which declaration of `HtmlView.get_matched_declarations()` shows its rule: not overridden first, then most specific, never inline or user agent. `pages_using_stylesheet` / `pages_using_component` read links and tag usage from documents (not `@import`). `PreviewLayout::compute(width, prefer_beside, source, panels, prefer_dom)`: the source goes under the preview if beside would leave it under `MIN_PREVIEW_BESIDE` (480), then the element list hides, then the panels go under, so the preview keeps `MIN_PREVIEW` (360); child minimum sizes stay small so the screen gets the true width.
+`editor/html_preview_map.*` (pure, reads a `LangDocument`) and `editor/html_ui_live_preview.cpp` (the `HtmlUIEditor` half). `PreviewMap::at_offset(doc, offset)` gives the element (an `HtmlSourceTree` node) or the style rule (`PreviewRule`: `own_selector`, `selector` composed with the rules it is nested in, `query` for asking the page, `selector_range`, `rule_range`) at a text offset: a rule wins in `<style>` and `.css`; `style=""`, bindings, handlers and `{{ }}` give their element; a caret right after a start tag is in that element. `matching_query()` strips pseudo-elements and pointer, focus and navigation pseudo-classes. `find_rule(doc, selector, line)` finds a rule of the text from the page's report, nearest the line. `pick_rule(entries)` picks which declaration of `HtmlView.get_matched_declarations()` shows its rule: not overridden first, then most specific, never inline or user agent. `pages_using_stylesheet` / `pages_using_component` read links and tag usage from documents (not `@import`). The UI screen has no layout logic of its own since task 733: Source and the cascade are two docks of Godot's bottom panel (`html_ui_bottom_docks.h`), the page is the whole screen under the toolbar, and the sizes and what is remembered are the dock system's (`PreviewLayout` and the `html_ui/panels_width` metadata are gone).
 
 Contract: the UI screen holds one Source file, `code_path`: the page, or (`CODE_STYLESHEET`) a style sheet while `path` names the page shown. The preview never analyses text: it adopts `HtmlCodeEditor::get_document()` and its tree when `is_document_current()`. A page previews from the buffer; a sheet is written to its file and the page reloaded. Reloads are debounced by 1.5 times the last reload cost (80 ms to 1.2 s); the DOM list rebuilds only when the element structure changes; autosave after 1 s idle. `HtmlUIEditor::get_preview_state()` is bound for tests (`tests/html_ui_live_preview/run.sh`).
 
@@ -2145,6 +2145,14 @@ plane distance turned to the camera, with the point the pointer holds on the ray
 **Pad drags** (`DragDrop::nav_input`): B (JoyButton B) cancels a carried drag (`ui_cancel` has no pad button in Godot's default
 map); a D-pad direction or stick tilt held while a keyboard or gamepad drag is carried repeats after `html_ui/drag/pad_repeat_delay`
 (0.4 s) every `html_ui/drag/pad_repeat_interval` (0.18 s), until it is let go (`_pad_repeat`; keys keep using their own echoes).
+
+**Held pad directions** (`HtmlView::_handle_nav_action`, `_nav_step`, `_nav_repeat_tick`; task 607): a D-pad button or stick tilt that presses
+`ui_up/down/left/right` steps once (`nav_held` has a bit per direction: the stream of motion events a held stick sends is swallowed
+until an event releases that action), then repeats `_nav_step` with the first event after `html_ui/input/pad_repeat_delay` (0.4 s)
+every `html_ui/input/pad_repeat_interval` (0.14 s); `_nav_release` lets go on an event that releases the action, and the per-frame tick
+asks `Input::is_action_pressed` as well (focus lost, no release event). Keys keep their own echoes. A focused range (the directions along its
+track) or closed drop-down select (left and right) takes the step as the matching key through `FormControls::pad_step` before the focus
+moves; up and down on a horizontal range, a list box and everything else still move the focus.
 
 **Custom meshes.** A held pointer that leaves a `SHAPE_CUSTOM` surface carries on in the plane of the last triangle it was over
 (`Pointer::last_tri`, `_raycast_local(..., p_tri_hint)`), the triangle's UV mapping continued linearly, so the page position keeps
@@ -3115,6 +3123,18 @@ Security (any website the user visits can try `ws://127.0.0.1:<port>`):
   past 32 levels refused before it is parsed, ten messages in a row that are not CDP close the connection (1008).
 - WebSocket framing is strict: client frames must be masked, no reserved bits or opcodes, control frames at most 125 bytes and
   not fragmented, text must be UTF-8, binary is refused (1003); an upgrade key that is not 16 bytes of base64 is 400.
+
+The browser endpoint (task 744). `/json/version` carries `webSocketDebuggerUrl`, `ws://127.0.0.1:<port>/devtools/browser/<id>` (128 random
+bits like the target id, the same Host and Origin rules, at most 2 such connections), which a tool that attaches to a browser rather than to
+one page connects to (`chrome-devtools-mcp --browserUrl`, Puppeteer's `connect()`). It answers `Browser.getVersion`, `Target.getTargets`,
+`getTargetInfo`, `setDiscoverTargets` (`targetCreated`, `targetInfoChanged`, `targetDestroyed` as the title or url changes or a game's
+page comes and goes), `setAutoAttach`, `attachToTarget` and `detachFromTarget` (flattened sessions only), and says no to `createTarget`,
+`createBrowserContext` and `Browser.close`. A message with a `sessionId` goes to that session: the UI screen's page gets a `CdpSession` as
+the per-page endpoint makes, a game's page is relayed as the per-page endpoint relays it; what it sends goes out tagged with the id. A
+session is a `Connection` with no socket (`parent`, `session_id`), so the page's per-client state (emulation, the pointer, the
+screencast) keys on it as on any client, and the sessions end with the browser connection. Unknown methods are CDP errors. A page has
+no JavaScript: `Runtime.evaluate` and `callFunctionOn` answer that as an error (so an MCP `evaluate_script` fails clearly).
+Code: `editor/cdp/cdp_browser_endpoint.cpp`.
 
 Test: `modules/html_ui/tests/cdp_devtools/run.sh` (a raw CDP client in Node against a windowed editor under Xvfb).
 

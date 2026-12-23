@@ -30,6 +30,7 @@
 
 #include "../dom/html_limits.h"
 #include "layout_internal.h"
+#include "layout_work_stats.h"
 
 // Multi-column layout (CSS Multicol 1) and the fragmentation it needs (CSS Break 3), matched to Chrome.
 //
@@ -1307,8 +1308,10 @@ struct MulticolState {
 	// A table row a column cut passes through is laid out with its cells aligned to the top, whatever their vertical-align says (Chrome 159:
 	// fragmentation takes the alignment away). Marks the cells of the rows between p_first and p_last (and unmarks the others); true when a mark
 	// changed, which asks for the run to be laid out again.
+	bool rows_seen = false; // the last mark_cut_rows() met a table row in the run: with none, the marks are the same wherever the columns cut
 	bool mark_cut_rows(BoxId p_first, BoxId p_last, const LocalVector<float> &p_starts) {
 		bool changed = false;
+		rows_seen = false;
 		LocalVector<BoxId> stack;
 		for (BoxId k = p_first;; k = ctx.b(k).next_sibling) {
 			stack.push_back(k);
@@ -1319,8 +1322,10 @@ struct MulticolState {
 		while (!stack.is_empty()) {
 			const BoxId id = stack[stack.size() - 1];
 			stack.resize(stack.size() - 1);
+			layout_work().mc_mark_visits++;
 			const Box &bx = ctx.b(id);
 			if (bx.style && bx.style->display == DISPLAY_TABLE_ROW) {
+				rows_seen = true;
 				float top, bottom;
 				item_extent(id, top, bottom);
 				bool cut = false;
@@ -1949,30 +1954,37 @@ struct MulticolState {
 	}
 
 	int line_at(const Box &p_ifc, float p_y) const {
-		int found = 0;
-		for (int i = 0; i < (int)p_ifc.lines.size(); i++) {
-			if (p_ifc.lines[i].rect.position.y <= p_y + MC_EPS) {
-				found = i;
+		// The last line whose top is not below p_y: the tops grow, so bisect.
+		int lo = 0;
+		int hi = (int)p_ifc.lines.size();
+		while (lo < hi) {
+			const int mid = (lo + hi) / 2;
+			layout_work().mc_line_steps++;
+			if (p_ifc.lines[mid].rect.position.y <= p_y + MC_EPS) {
+				lo = mid + 1;
 			} else {
-				break;
+				hi = mid;
 			}
 		}
-		return found;
+		return MAX(lo - 1, 0);
 	}
 
 	// The content of an inline formatting context: each text fragment, inline fragment and atomic inline goes with its line.
 	// `p_lines` holds each line's delta, from where the lines were before they moved.
 	void move_inline_content(BoxId p_ifc, const LocalVector<float> &p_line_top, const LocalVector<Vector2> &p_deltas, BoxId p_parent, bool p_note = false) {
 		auto delta_for = [&](float p_y) {
-			int found = 0;
-			for (uint32_t i = 0; i < p_line_top.size(); i++) {
-				if (p_line_top[i] <= p_y + MC_EPS) {
-					found = (int)i;
+			int lo = 0;
+			int hi = (int)p_line_top.size();
+			while (lo < hi) {
+				const int mid = (lo + hi) / 2;
+				layout_work().mc_line_steps++;
+				if (p_line_top[mid] <= p_y + MC_EPS) {
+					lo = mid + 1;
 				} else {
-					break;
+					hi = mid;
 				}
 			}
-			return p_deltas[found];
+			return p_deltas[MAX(lo - 1, 0)];
 		};
 		if (p_parent == p_ifc && ctx.b(p_ifc).first_line_style) {
 			// The first line's background rectangle goes with the line.
@@ -2834,7 +2846,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				// Chrome's first guess for the height of balanced columns counts the border-spacing under the last row of a table that ends
 				// the set too, as it counts the margin after the last block: neither takes room in a column.
 				hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()) + mc.trail_slack, avail, after == INVALID_BOX && out_span == INVALID_BOX, fill);
-				const bool marks_changed = mc.mark_cut_rows(c, last, fill.starts);
+				const bool marks_changed = mc.rows_seen && mc.mark_cut_rows(c, last, fill.starts); // (the walk above found no table row: there is nothing to mark)
 				const bool replanned = plan_nested(mc, fill, c, last, old_planned, planned_now);
 				if (pass >= 6 || (!replanned && !marks_changed)) {
 					break;

@@ -49,6 +49,10 @@ func _find_all(node: Node, cls: String, found: Array) -> Array:
 		found.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, found)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, found)
+		_find_all(node.get_styles_dock(), cls, found)
 	return found
 
 
@@ -298,7 +302,8 @@ func _source_code() -> CodeEdit:
 	var screen := _find_node("HtmlUIEditor")
 	if screen == null:
 		return null
-	for e in _find_all(screen, "CodeEdit", []):
+	screen.show_source(true)
+	for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
 		if e.is_visible_in_tree() and e.text.contains("inventory-slot"):
 			return e
 	return null
@@ -309,11 +314,9 @@ func _show_in_ui_screen() -> void:
 	EditorInterface.set_main_screen_editor("UI")
 	EditorInterface.edit_resource(load("res://ui.html"))
 	await _wait(2.5)
-	# The Source switch of the screen's toolbar (some builds start with it off).
-	for b in _find_all(_find_node("HtmlUIEditor"), "CheckButton", []):
-		if b.text == "Source" and not b.button_pressed:
-			b.button_pressed = true
-			await _wait(1.0)
+	# Source is a tab of the bottom panel (task 733).
+	_find_node("HtmlUIEditor").show_source(true)
+	await _wait(1.0)
 
 
 func _source_view() -> void:

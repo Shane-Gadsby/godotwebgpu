@@ -116,6 +116,7 @@ static Dictionary _make_node(CdpSession &p_session, const Dom &p_dom, NodeId p_n
 			d["localName"] = String(n.tag);
 			d["nodeValue"] = "";
 			Array attributes;
+			p_dom.materialize_style_text(p_node);
 			for (const Attribute &a : n.attributes) {
 				if (a.name == SOURCE_MARK) {
 					continue;

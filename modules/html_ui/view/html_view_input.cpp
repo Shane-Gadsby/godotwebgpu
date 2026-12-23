@@ -30,6 +30,7 @@
 
 // HtmlView, part two: DOM events, focus, spatial navigation, scrolling and form controls.
 
+#include "../dom/html_message.h"
 #include "../layout/transform_context.h"
 #include "html_view.h"
 
@@ -157,6 +158,12 @@ Ref<HtmlEvent> HtmlView::_new_event(const String &p_type, NodeId p_target, bool 
 	return ev;
 }
 
+// " on button#buy" for a message about an event, or nothing when the element is gone.
+String HtmlView::_event_target_suffix(const HtmlEvent *p_event) const {
+	const String label = p_event ? _console_element_label(p_event->target, p_event->target_generation) : String();
+	return label.is_empty() ? String() : " on " + label;
+}
+
 void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event) {
 	if (!p_callable.is_valid()) {
 		// A listener whose object was freed (or that lost its method) stays in the list and does nothing: the console says so every time, the engine once.
@@ -164,7 +171,7 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 		const String reason = p_callable.is_null() ? String("the listener is a null Callable.") : (object ? vformat("the listener's object (%s) has no method '%s' any more.", object->get_class(), String(p_callable.get_method())) : vformat("the listener's object (id %d) was freed, so its method '%s' cannot be called.", (int64_t)p_callable.get_object_id(), String(p_callable.get_method())));
 		if (_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, HtmlConsole::LEVEL_ERROR, reason)) {
 			HtmlConsole::OwnPrint own;
-			WARN_PRINT(vformat("HtmlView: a '%s' event was not handled: %s", p_event->type, reason));
+			WARN_PRINT(html_author_message(base_path, 0, 0, vformat("listener of '%s'%s", p_event->type, _event_target_suffix(p_event.ptr())), vformat("the event was not handled: %s", reason), "Remove the listener (remove_event_listener) before freeing its object, or keep the object alive while the page is."));
 		}
 		return;
 	}
@@ -187,7 +194,12 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 		const String text = Variant::get_callable_error_text(p_callable, args, 1, ce);
 		_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, HtmlConsole::LEVEL_ERROR, vformat("calling the listener failed: %s", text));
 		HtmlConsole::OwnPrint own;
-		ERR_PRINT(vformat("HtmlView: calling a '%s' listener failed: %s", p_event->type, text));
+		String file;
+		int line = 0;
+		if (Object *target = p_callable.get_object()) {
+			html_ui_script_method_location(target, p_callable.get_method(), file, line);
+		}
+		ERR_PRINT(html_author_message(file.is_empty() ? base_path : file, line, 0, vformat("listener of '%s'%s", p_event->type, _event_target_suffix(p_event.ptr())), vformat("calling %s failed: %s", String(p_callable.get_method()), text), "A listener gets the HtmlEvent as its one argument, or none: check the method's parameters."));
 	} else if (ret.get_type() == Variant::OBJECT) {
 		_console_note_returned(ret, p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, p_callable.get_object(), p_callable.get_method());
 	}
@@ -420,7 +432,10 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 		h.via_model = false;
 		if (!h.warned) {
 			h.warned = true;
-			WARN_PRINT(vformat("HtmlView: %s=\"%s\": no such method on the component's script, the view's script, its scene owner or a model.", p_attr, p_method));
+			int line = 0, column = 0;
+			source_place(p_node, p_attr, line, column);
+			// (The console has this handler already: an entry per event, from _console_no_handler().)
+			WARN_PRINT(html_author_message(base_path, line, column, vformat("%s=\"%s\"", String(p_attr), p_method), vformat("no such method '%s' on the component's script, the view's script, its scene owner or a model, so this handler does nothing.", String(h.method_name)), vformat("Add func %s(event) to the script of the view (or of the scene that owns it), or check the spelling.", String(h.method_name))));
 		}
 	}
 	return stored();
@@ -686,7 +701,9 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 		const String method = p_handler.method.strip_edges();
 		_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::INLINE, &p_handler, HtmlConsole::LEVEL_ERROR, vformat("calling %s failed: %s", method, detail), target, p_handler.method_name);
 		HtmlConsole::OwnPrint own;
-		ERR_PRINT(vformat("HtmlView: calling %s for '%s' failed%s", method, p_event->type, target ? ": " + detail : String(".")));
+		int line = 0, column = 0;
+		source_place(p_event->current_target, p_handler.attribute, line, column);
+		ERR_PRINT(html_author_message(base_path, line, column, vformat("%s=\"%s\"", String(p_handler.attribute), p_handler.method.strip_edges()), vformat("calling %s for '%s' failed%s", method, p_event->type, target ? ": " + detail : String(".")), "Check the arguments the attribute passes against the method's parameters."));
 	} else if (ret.get_type() == Variant::OBJECT) {
 		_console_note_returned(ret, p_event.ptr(), HtmlConsole::Scope::INLINE, &p_handler, receiver.get_validated_object(), p_handler.method_name);
 	}
@@ -2488,6 +2505,82 @@ static bool _is_joy_accept(const Ref<InputEvent> &p_event) {
 	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
 }
 
+// The four directions a pad can hold: the action, the way the focus moves and the key a form control gets for it.
+static const struct {
+	const char *action;
+	HtmlView::Direction direction;
+	Key key;
+} NAV_DIRS[4] = {
+	{ "ui_up", HtmlView::DIR_UP, Key::UP },
+	{ "ui_down", HtmlView::DIR_DOWN, Key::DOWN },
+	{ "ui_left", HtmlView::DIR_LEFT, Key::LEFT },
+	{ "ui_right", HtmlView::DIR_RIGHT, Key::RIGHT },
+};
+
+// 0 to 3 (up, down, left, right) when the event is a D-pad button or stick tilt that presses a direction, else -1. Keys echo by themselves.
+int HtmlView::_pad_direction_of(const Ref<InputEvent> &p_event) const {
+	if (!p_event->is_class("InputEventJoypadButton") && !p_event->is_class("InputEventJoypadMotion")) {
+		return -1;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (p_event->is_action_pressed(NAV_DIRS[i].action, true)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void HtmlView::_nav_reset() {
+	nav_held = 0;
+	nav_repeat_dir = -1;
+	nav_repeat_event.unref();
+}
+
+// A pad event that lets a held direction go (the button up, or the stick back under its dead zone or across to the other side).
+void HtmlView::_nav_release(const Ref<InputEvent> &p_event) {
+	if (!nav_held) {
+		return;
+	}
+	for (int i = 0; i < 4; i++) {
+		if ((nav_held & (1 << i)) && p_event->is_action_released(NAV_DIRS[i].action)) {
+			nav_held &= ~(1 << i);
+			if (nav_repeat_dir == i) {
+				nav_repeat_dir = -1;
+				nav_repeat_event.unref();
+			}
+		}
+	}
+}
+
+// A stick sends a stream of motion events while it is held over: the step is made on the first, then repeats on a timer (the same rate
+// as a drag's, html_ui/input/pad_repeat_*), until the direction is let go. What no event reports (focus lost, the view hidden) is
+// caught by asking the input map whether the action is still down.
+void HtmlView::_nav_repeat_tick(double p_delta) {
+	if (!nav_held) {
+		return;
+	}
+	Input *input = Input::get_singleton();
+	for (int i = 0; i < 4; i++) {
+		if ((nav_held & (1 << i)) && (view_inert || !input || !input->is_action_pressed(NAV_DIRS[i].action))) {
+			nav_held &= ~(1 << i);
+			if (nav_repeat_dir == i) {
+				nav_repeat_dir = -1;
+				nav_repeat_event.unref();
+			}
+		}
+	}
+	if (nav_repeat_dir < 0 || nav_repeat_event.is_null()) {
+		return;
+	}
+	nav_repeat_wait -= p_delta;
+	if (nav_repeat_wait <= 0.0) {
+		const double interval = interaction_setting("html_ui/input/pad_repeat_interval", 0.14f);
+		nav_repeat_wait = MAX(nav_repeat_wait + interval, 0.0);
+		const Ref<InputEvent> event = nav_repeat_event; // the step may run script that lets go
+		_nav_step(event, nav_repeat_dir);
+	}
+}
+
 bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key) {
 	if ((!p_allow_key && p_event->is_class("InputEventKey")) || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		return false;
@@ -2496,54 +2589,72 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 	if (released.is_valid() && !released->is_pressed() && released->get_button_index() == JoyButton::A) {
 		_hold_release(false, StringName(ACTION_ACCEPT_NAME));
 	}
+	_nav_release(p_event);
 	if (!p_event->is_pressed() || !InputMap::get_singleton()) {
 		return false;
 	}
-	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
+	ensure_input_actions();
+	const int pad_dir = _pad_direction_of(p_event);
+	if (pad_dir >= 0) {
+		if (nav_held & (1 << pad_dir)) {
+			accept_event(); // the stick is still over: this is one more of its stream of motion events, not another push
+			return true;
+		}
+		// The left stick moves the virtual cursor, not the focus: nothing to repeat.
+		Ref<InputEventJoypadMotion> jm = p_event;
+		if (!(virtual_cursor_enabled && jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y))) {
+			nav_held |= 1 << pad_dir;
+			nav_repeat_dir = pad_dir;
+			nav_repeat_event = p_event;
+			nav_repeat_wait = interaction_setting("html_ui/input/pad_repeat_delay", 0.4f);
+		}
+	}
+	if (_nav_step(p_event, pad_dir)) {
 		accept_event();
+		return true;
+	}
+	return false; // nothing further that way: Godot's own focus navigation may move on to the next Control
+}
+
+bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
+	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
 		return true;
 	}
 	if (virtual_cursor_enabled) {
 		// The left stick moves the virtual cursor, not the focus.
 		Ref<InputEventJoypadMotion> jm = p_event;
 		if (jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y)) {
-			accept_event();
 			return true;
 		}
 	}
-	ensure_input_actions();
 	if (p_event->is_action_pressed("html_ui_page_previous", true) || p_event->is_action_pressed("html_ui_page_next", true)) {
-		if (_page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1)) {
-			accept_event();
-			return true;
+		return _page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1);
+	}
+	int dir = p_direction;
+	if (dir < 0) { // a key (its own echoes repeat it)
+		for (int i = 0; i < 4 && dir < 0; i++) {
+			if (p_event->is_action_pressed(NAV_DIRS[i].action, true)) {
+				dir = i;
+			}
+		}
+	}
+	if (dir < 0) {
+		if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
+			if (_alive(focused)) {
+				_activate(focused.id, true);
+				return true;
+			}
 		}
 		return false;
 	}
-	Direction d;
-	if (p_event->is_action_pressed("ui_up", true)) {
-		d = DIR_UP;
-	} else if (p_event->is_action_pressed("ui_down", true)) {
-		d = DIR_DOWN;
-	} else if (p_event->is_action_pressed("ui_left", true)) {
-		d = DIR_LEFT;
-	} else if (p_event->is_action_pressed("ui_right", true)) {
-		d = DIR_RIGHT;
-	} else if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
-		if (_alive(focused)) {
-			_activate(focused.id, true);
-			accept_event();
+	// A range slider and a drop-down select own the directions their keys use: the pad changes the value instead of leaving.
+	if (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion")) {
+		if (_alive(focused) && forms.pad_step(*this, focused.id, NAV_DIRS[dir].key)) {
 			return true;
 		}
-		return false;
-	} else {
-		return false;
 	}
 	bool trapped = false;
-	if (_spatial_impl(d, trapped) || trapped) {
-		accept_event();
-		return true;
-	}
-	return false; // nothing further that way: Godot's own focus navigation may move on to the next Control
+	return _spatial_impl(NAV_DIRS[dir].direction, trapped) || trapped;
 }
 
 void HtmlView::gui_input(const Ref<InputEvent> &p_event) {

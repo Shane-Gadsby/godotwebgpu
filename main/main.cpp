@@ -166,6 +166,7 @@
 #endif // MODULE_GDSCRIPT_ENABLED
 #if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
 #include "modules/html_ui/editor/theme_to_stylesheet.h"
+#include "modules/html_ui/language/lang_check.h"
 #include "modules/html_ui/language/lang_cli.h"
 #include "modules/html_ui/language/lang_server.h"
 #endif
@@ -707,6 +708,7 @@ void Main::print_help(const char *p_binary) {
 #if defined(MODULE_HTML_UI_ENABLED)
 	print_help_option("--html-ui-web-types <file>", HtmlUI::LangCli::get_web_types_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--html-format <paths>", HtmlUI::LangCli::get_format_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--html-check [paths]", HtmlUI::LangCheck::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--html-language-server", HtmlUI::LangServer::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--theme-to-css <theme.tres|default> <out.css>", HtmlUI::ThemeToStylesheet::get_cli_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
@@ -1786,7 +1788,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			main_args.push_back(arg);
 #endif // MODULE_GDSCRIPT_ENABLED
 #ifdef MODULE_HTML_UI_ENABLED
-		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-language-server" || arg == "--theme-to-css") {
+		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-check" || arg == "--html-language-server" || arg == "--theme-to-css") {
 			// Handled in start(): a command-line tool with no window or audio, and nothing but its own output on standard output.
 			cmdline_tool = true;
 			audio_driver = NULL_AUDIO_DRIVER;
@@ -4232,6 +4234,9 @@ int Main::start() {
 	}
 	if (args.find("--html-format")) {
 		return HtmlUI::LangCli::run_format(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (args.find("--html-check")) {
+		return HtmlUI::LangCheck::run(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (args.find("--html-language-server")) {
 		return HtmlUI::LangServer::run_stdio() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

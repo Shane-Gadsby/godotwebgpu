@@ -423,6 +423,10 @@ struct Box {
 	bool summary_state = false; // the box reports cache_prev's results over cache_cur's geometry: the next call must be cache_cur's
 	Vector2 anchor; // where the box's border box top-left is in the cached geometry (border_rect.position, which a caller may zero first)
 	bool frag_top = false; // a table cell whose row a multicol cut through: Chrome aligns its content to the top whatever vertical-align says
+	// A table cell: how far the table moved its content down for vertical-align the last time it placed the cell, and the height it gave the cell
+	// (task 702). A cell that answers from the layout cache holds its content as the table left it, so the table moves it by the difference.
+	float cell_dy = 0.0f;
+	float cell_h = -1.0f;
 	// A block a column-span: all descendant splits in two (multicol_layout.cpp): bit 1, the part laid out now continues one from above (its
 	// block-start edges are in the piece before), bit 2, it carries on below (its block-end edges are in the piece after). resolve_edges()
 	// leaves those edges out. Set only while the multicol container lays the pieces out and cleared after, so nothing else sees it.
@@ -616,6 +620,63 @@ public:
 	bool anchor_last_failed = false; // and whether an anchor() or anchor-size() of it found no anchor
 	HashMap<StringName, LocalVector<BoxId>> anchor_index; // anchor-name -> the boxes that carry it, in tree order (built when the pass starts)
 	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then
+	bool cb_width_free = true; // (tests) false: the width of a box's containing block is in the layout cache key of every box, as it was before task 687
+	uint32_t anchor_epoch = 1;
+	// Task 703: what a re-placement of an anchored box (a scroll) can leave alone. All of it dates from one layout (anchor_epoch, bumped by
+	// every layout pass and by a skipped box's layout) and is dropped by clear().
+	struct AnchorMemoDep {
+		BoxId anchor = INVALID_BOX;
+		Rect2 rect; // where the anchor was drawn (the scroll of its containers taken off) when the box was placed
+		bool clipped = false; // whether the boxes it is drawn inside clipped it away then (position-visibility: anchors-visible)
+	};
+	struct AnchorMemo {
+		uint32_t epoch = 0;
+		Rect2 cbr; // the containing block's rectangle
+		Vector2 viewport;
+		Vector2 static_position;
+		const ComputedStyle *base = nullptr;
+		LocalVector<AnchorMemoDep> deps; // every anchor the placement read
+	};
+	// The styles of a box's try-fallbacks, made once for a layout: they are owned by anonymous_styles and re-written in place, so a box
+	// that is placed again and again keeps the same few styles (it used to keep one more for every placement that picked a fallback).
+	struct AnchorOptions {
+		uint32_t epoch = 0;
+		const ComputedStyle *base = nullptr;
+		Vector2 viewport;
+		uint8_t writing = 0;
+		LocalVector<ComputedStyle *> by_fallback; // the style of each fallback tried so far in this layout (null: it could not be made)
+		LocalVector<ComputedStyle *> spare; // made before and not needed by this layout
+	};
+	// What the anchored boxes keep between placements (task 703). Made when the first anchored box is placed: a view with no anchored box
+	// carries one pointer for all of it. Dropped with the tree; clear() empties the tables and leaves the statistics.
+	struct AnchorReuse {
+		HashMap<BoxId, AnchorMemo> memo; // a box whose last placement can stand while its inputs are what they were
+		HashMap<BoxId, AnchorOptions> options;
+		HashMap<StringName, HashMap<BoxId, BoxId>> lookups; // lookup_anchor() answers of this layout, by name and positioned box
+		LocalVector<uint32_t> marks; // scratch of AnchorSession::visual_rect(): the boxes of one chain
+		uint32_t mark_stamp = 0;
+		LocalVector<AnchorMemoDep> *deps = nullptr; // where visual_rect() notes the anchors the box being placed reads
+		LocalVector<BoxId> replaced; // the boxes a re-placement laid out again
+		uint32_t index_epoch = 0; // the epoch anchor_index was made in
+		bool reposition = false; // reposition_anchored() is running: a box whose inputs have not moved stands
+		uint32_t parts = 31; // (tests) which of the reuses are on: 1 a box that stands, 2 the styles of the options, 4 the lookups, 8 the index, 16 no second layout of the chosen option
+		bool reuse_enabled = true; // (tests) false: every placement is made in full, the styles are made again and one is kept for each
+		uint32_t placements = 0; // Statistics: anchored boxes laid out (with all their tries). Not reset by clear().
+		uint32_t miss[8] = {}; // why a box was placed again: no memo or one of another layout, base style, static position, viewport, containing block, anchor not ready, anchor moved
+		uint32_t skips = 0; // ... and the ones a re-placement left as they were
+		uint32_t trials = 0; // ... and the layouts of a box's options (a box with fallbacks is laid out once for each it tries, and once more for the one it keeps)
+	};
+	AnchorReuse *anchor_reuse_state = nullptr;
+	AnchorReuse &ar() {
+		if (!anchor_reuse_state) {
+			anchor_reuse_state = memnew(AnchorReuse);
+		}
+		return *anchor_reuse_state;
+	}
+	bool anchor_part(uint32_t p_bit) {
+		const AnchorReuse &r = ar();
+		return r.reuse_enabled && (r.parts & p_bit) != 0;
+	}
 	// The fonts the shaped text above was made with. A shaped run only holds font RIDs, and FontResolver's cache (a global every
 	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
 	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).
@@ -685,6 +746,9 @@ public:
 	bool soft_regions_enabled = true; // An incremental layout may stop at a box whose size comes from its content when it comes out the size it was (task 623). Kept by clear(), like incremental_enabled; the tests turn it off to count what it saves.
 	bool pass_memo_enabled = true; // A layout from scratch answers a box laid out twice with the same inputs from its first layout in the pass (task 672, LayoutEngine::pass_memo). Kept by clear(); the tests turn it off for a control run.
 	bool region_cache_enabled = true; // An incremental layout of a region of a fixed size answers the boxes inside it that did not change from the layout cache (task 698). Kept by clear(); the tests turn it off to count what it saves.
+	bool keep_geometry_enabled = true; // An element whose geometry alone changed keeps its boxes (task 696). Kept by clear(); the tests turn it off for a control run.
+	bool batch_children_enabled = true; // Several children that come, go or change under one parent are each handled alone (task 696). Kept by clear(); the tests turn it off for a control run.
+	bool white_space_skip_enabled = true; // White space the fix-up would drop gets no box (task 697). Kept by clear(); the tests turn it off for a control run.
 	bool retained = false;
 	uint64_t retained_epoch = 0; // StylePool::epoch() at the time: the boxes' style pointers are good while it is the same
 	// Which of StyleResult::moves this tree has re-pointed its boxes for (absolute numbers), and the pool epoch they were counted in.
@@ -713,6 +777,12 @@ public:
 	uint32_t shift_boxes = 0;
 	uint32_t blocks_laid_out = 0; // Statistics: boxes whose own layout ran (block, flex, grid and replaced boxes the cache did not answer for). Not reset by clear().
 	uint32_t child_kind_counts[3] = { 0, 0, 0 }; // ... of which children replaced, removed (display: none) and inserted (shown)
+	// Box tree work (tasks 696 and 697), counted where the boxes are made so that a change that makes fewer shows as a smaller number. None is reset by clear().
+	uint64_t boxes_built_total = 0; // boxes made by add_box(), by a full build and by every rebuild of an owner's or a child's boxes
+	uint64_t boxes_dropped_total = 0; // boxes the builder made and then left out of their parent's list (drop_box())
+	uint64_t white_space_skipped_total = 0; // white space between tags that got no box at all (task 697)
+	uint32_t geometry_keeps = 0; // children whose boxes were kept, with their layout dropped, because only their geometry changed (task 696)
+	uint32_t child_batches = 0; // owners whose several changed children (more than one added, removed or changed) were rebuilt together, each alone (task 696)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
 	// subtree cannot know: a document that sets counters itself, or numbers a list item outside a list, lays out in full.
 	bool counters_author = false;
@@ -724,7 +794,12 @@ public:
 	// (the log was dropped) cannot say what changed: it is made to lay out in full.
 	void sync_styles(const Dom &p_dom, const struct StyleResult &p_styles);
 	void clear(); // frees shaped text RIDs and anonymous styles
-	~LayoutTree() { clear(); }
+	~LayoutTree() {
+		clear();
+		if (anchor_reuse_state) {
+			memdelete(anchor_reuse_state);
+		}
+	}
 
 	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the styles hit testing
 	// prunes by (StyleEngine::get_hit_stamp()): the children a hit test may leave out depend on which boxes have a transform, are fixed or
@@ -786,6 +861,7 @@ public:
 		Vector2 pre_pos;
 	};
 	LocalVector<Step5Hit> step5_hits; // cached subtrees hit during a cached root layout: checked afterwards to see which actually moved
+	bool table_cell_cache = false; // layout_table() is laying a cell out the first time: the cell may answer from the layout cache (task 702)
 
 	// Scrollbars that take room (classic and custom ones; overlay bars do not). Null: none do. auto_bars remembers which of the
 	// overflow: auto containers needed a vertical (1) or a horizontal (2) bar when they were last laid out, the document under
@@ -884,7 +960,7 @@ public:
 	void layout_flex_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // flex_layout.cpp (flexgrid)
 	float flex_intrinsic_width(BoxId p_box, bool p_max); // flex_layout.cpp
 	void layout_grid_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // grid_layout.cpp (flexgrid)
-	float grid_intrinsic_width(BoxId p_box, bool p_max); // grid_layout.cpp
+	float grid_intrinsic_width(BoxId p_box, bool p_max, float *r_other = nullptr); // grid_layout.cpp (r_other: the other mode's width from the same set-up, when asked for)
 	void layout_replaced(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // block_layout.cpp (flow)
 	// content-visibility and contain-intrinsic-size. cv_is_skipped: the box's contents are skipped (hidden, or auto and not in
 	// LayoutTree::cv_relevant). size_axes: the axes with size containment (the style's: container-type, hidden; both while an auto box

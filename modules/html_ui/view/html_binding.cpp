@@ -1928,6 +1928,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		}
 		Vector<Attribute> attrs;
 		Vector<Attribute> interpolated;
+		dom.materialize_style_text(n);
 		for (const Attribute &a : dom.get(n).attributes) {
 			if (a.name.string().begins_with("bind:")) {
 				attrs.push_back(a);
@@ -2876,7 +2877,7 @@ NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	}
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
-		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
 		return INVALID_NODE;
 	}
 	LocalVector<NodeId> pairs;
@@ -2891,7 +2892,7 @@ NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
-		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
 		return INVALID_NODE;
 	}
 	const NodeType type = dom.get(p_source).type;
@@ -2905,6 +2906,7 @@ NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p
 	}
 	const StringName tag = dom.get(p_source).tag;
 	const NodeId clone = dom.create_element(tag);
+	dom.materialize_style_text(p_source);
 	for (uint32_t i = 0; i < dom.get(p_source).attributes.size(); i++) {
 		const Attribute a = dom.get(p_source).attributes[i];
 		dom.set_attribute(clone, a.name, a.value);
@@ -3305,7 +3307,11 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			const int32_t room = dom.get_max_nodes();
 			do {
 				if ((int32_t)items.size() >= room) {
-					WARN_PRINT_ONCE(vformat("HtmlView: a bind:for source has more than %d items (html_ui/limits/max_dom_nodes); only that many are read.", room));
+					{
+						int line = 0, column = 0;
+						p_view.source_place(p_binding.node, p_binding.attr_name, line, column);
+						p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_binding.node, "bind:for", vformat("the source has more than %d items (html_ui/limits/max_dom_nodes), so only that many are read.", room), "Raise the limit, or give bind:for a page of the items rather than all of them.");
+					}
 					break;
 				}
 				items.push_back(p_source.iter_get(iter, valid));
@@ -3490,7 +3496,11 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		if (!next_rows[i]) {
 			if (dom.is_full()) {
 				// max_dom_nodes (dom/html_limits.h): no room for another row, so this one and the rest are not made.
-				WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); the list shows only the rows that fit.", dom.get_max_nodes()));
+				{
+					int line = 0, column = 0;
+					p_view.source_place(p_binding.node, p_binding.attr_name, line, column);
+					p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_binding.node, "bind:for", vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes), so the list shows only the rows that fit.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
+				}
 				capped = true;
 				continue;
 			}

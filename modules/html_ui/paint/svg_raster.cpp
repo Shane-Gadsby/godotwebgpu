@@ -509,7 +509,7 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 	// The gate runs before the cache: another view may have read the file, which does not make it this view's to read.
 	if (p_gate) {
 		if (!p_gate->allows_path(path)) {
-			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			return nullptr;
 		}
 		if (!p_gate->allows_file_kind(ResourceGate::FILE_IMAGE, path)) {
@@ -769,6 +769,7 @@ struct Serializer {
 			out += " xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
 		}
 		const Color current = cs ? cs->color : Color(0, 0, 0, 1);
+		dom.materialize_style_text(p_node);
 		for (const Attribute &a : n.attributes) {
 			const String name = String(a.name);
 			if (is_resolved_property(name) || name == "xmlns" || (p_root && name == "xmlns:xlink") || (name == "color" && lower == "use" && cs)) {

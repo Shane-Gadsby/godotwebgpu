@@ -474,6 +474,9 @@ private:
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
+	// The elements whose style read a font's own measures (ch, ex, cap, ic, lh lengths) and that are set in one of these families (all of them
+	// when p_all) are marked for a restyle, and what the engine shares between elements is let go of. True when any was marked (task 736).
+	bool _restyle_font_readers(const Vector<String> &p_families, bool p_all);
 	void _apply_autofocus();
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
@@ -609,6 +612,10 @@ private:
 	bool stick_scroll_enabled = true;
 	float stick_scroll_speed = 900.0f;
 	bool virtual_cursor_enabled = false;
+	uint8_t nav_held = 0; // the directions (bit 0 up, 1 down, 2 left, 3 right) a pad has held since their first press stepped once
+	int nav_repeat_dir = -1; // the held direction that repeats, or -1
+	double nav_repeat_wait = 0.0;
+	Ref<InputEvent> nav_repeat_event; // the press that started it
 	float virtual_cursor_speed = 700.0f;
 	Vector2 cursor_pos;
 	bool cursor_pos_valid = false;
@@ -886,6 +893,7 @@ private:
 	void _console_fill_event(HtmlUI::HtmlConsole::Entry &r_entry, const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
 	String _console_element_label(HtmlUI::NodeId p_node, uint32_t p_generation) const;
 	int _console_attribute_line(HtmlUI::NodeId p_node, const StringName &p_attribute) const;
+	String _event_target_suffix(const HtmlEvent *p_event) const;
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
 	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, const Vector<Object *> &p_bases, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
@@ -905,6 +913,13 @@ private:
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
+	// One step of a navigation action: the open picker, the virtual cursor, a page scroll, a range or select that owns the direction,
+	// else the focus. True when it was used. A held D-pad direction or stick repeats it from _nav_repeat_tick (html_view_input.cpp).
+	bool _nav_step(const Ref<InputEvent> &p_event, int p_direction);
+	int _pad_direction_of(const Ref<InputEvent> &p_event) const;
+	void _nav_release(const Ref<InputEvent> &p_event);
+	void _nav_reset();
+	void _nav_repeat_tick(double p_delta);
 	void _activate(HtmlUI::NodeId p_node, bool p_from_keyboard);
 	void _default_click_action(HtmlUI::NodeId p_node);
 	void _text_input(HtmlUI::NodeId p_node, const Ref<InputEventKey> &p_event);
@@ -1443,6 +1458,13 @@ public:
 	const HtmlUI::HtmlConsole &get_console() const { return console; }
 	// Adds an entry about the page itself (a binding that cannot be read, a file that is missing). p_line is 1-based, 0 when not known.
 	void console_page_entry(HtmlUI::HtmlConsole::Level p_level, const String &p_text, const String &p_file = String(), int p_line = 0, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
+	// Tells the author a problem of the page in the one format (dom/html_message.h: page, line, column, what, what to do): a console entry
+	// and one line in the log however often it repeats (the console counts the repeats). Level warning is a warning, error an error;
+	// a view in bind_preview mode (the page check, the editor's preview) logs verbose only. Task 646.
+	void report_problem(HtmlUI::HtmlConsole::Level p_level, const String &p_file, int p_line, int p_column, HtmlUI::NodeId p_node, const String &p_subject, const String &p_what, const String &p_fix);
+	// The 1-based line and column of an element's start tag (p_attribute empty) or of the value of one of its attributes, in the page's own
+	// text. False, and 0 and 0, when the source does not say (an element a script made, a component's template, innerHTML).
+	bool source_place(HtmlUI::NodeId p_node, const StringName &p_attribute, int &r_line, int &r_column) const;
 
 	// Test seam: stands in for what the display server answers about the virtual keyboard (the IME ones are in Rare).
 	int vk_height_override = -1;

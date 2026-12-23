@@ -101,6 +101,7 @@ struct IncPage {
 	LayoutTree tree;
 	LayoutEngine layout;
 	Vector2 viewport = Vector2(800, 600);
+	Vector2 laid_out_viewport = Vector2(-1, -1); // the viewport the last layout was made for
 	Vector2 doc_scroll = Vector2(0, 30); // the document is scrolled, so a sticky box has shifted (the view applies them after every layout)
 	bool layout_was_incremental = false;
 	bool relaid_out = false;
@@ -116,6 +117,14 @@ struct IncPage {
 		tree.incremental_enabled = true;
 		if (OS::get_singleton()->get_environment("HTML_UI_REGION_CACHE") == "0") {
 			tree.region_cache_enabled = false; // (a control run of any test: the layout of a region without the cache, task 698)
+		}
+		{
+			// (a control run of any test: the box tree as it was before tasks 696 and 697. HTML_UI_BOX_OFF holds k (a change of geometry
+			// keeps the boxes), b (several children handled alone), w (white space that is dropped gets no box), any of them.)
+			const String off = OS::get_singleton()->get_environment("HTML_UI_BOX_OFF");
+			tree.keep_geometry_enabled = !off.contains("k");
+			tree.batch_children_enabled = !off.contains("b");
+			tree.white_space_skip_enabled = !off.contains("w");
 		}
 		FontResolver::clear_font_faces();
 		FontResolver::register_font_face("PerfInter", 400, FONT_STYLE_NORMAL, TestHtmlUIPerf::Page::load_font());
@@ -152,9 +161,10 @@ struct IncPage {
 		}
 		relaid_out = false;
 		layout_was_incremental = false;
-		if (p_full || (flags & DIRTY_LAYOUT)) {
+		if (p_full || (flags & DIRTY_LAYOUT) || viewport != laid_out_viewport) { // (HtmlView lays out when the size it laid out for is not its size)
 			const uint32_t before = tree.incremental_layouts;
 			layout.layout(dom, result, viewport, tree);
+			laid_out_viewport = viewport;
 			relaid_out = true;
 			layout_was_incremental = tree.incremental_layouts != before;
 			update_count++;
