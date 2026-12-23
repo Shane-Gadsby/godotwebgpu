@@ -1,0 +1,28 @@
+# A Dialogic 2 timeline, written for the importer's tests (task 766).
+Marra (tired): The lantern is failing.  #id:lan-a1
+Marra: Will you carry it?
+join Sven (smile) 3 [animation="Fade In Up"]
+[background path="res://art/cove.png" fade="1.0"]
+set {Quest.lantern} = "asked"
+[wait time=2]
+- I will.  #id:lan-c1
+	set {Quest.lantern} = "carried"
+	Marra: Then take it, [b]and mind the wick[/b].
+	jump keep_going
+- I can buy oil. | [if {Player.coins} >= 3] [else="disable" alt_text="Costs 3 coins"]
+	set {Player.coins} -= 3
+	Marra: Good. {Player.coins} coins left.[pause=1.5] Go on.
+- Not today.
+	[end_timeline]
+
+label keep_going
+if {Quest.lantern} == "carried" and {Player.coins} > 0:
+	Sven: You are rich!
+elif {Player.coins} == 0:
+	Sven: Poor, though.
+else:
+	Sven (grin): Hm.
+leave Sven
+[signal arg="lantern_lit"]
+[call_node path="/root/Lighthouse" method="dim" args="[1]"]
+jump lighthouse/stairs

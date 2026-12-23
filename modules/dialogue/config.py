@@ -12,6 +12,7 @@ def get_doc_classes():
         "DialogueBarks",
         "DialogueDiff",
         "DialogueFuzzer",
+        "DialogueImporter",
         "DialogueLipSync",
         "DialogueLipSyncTrack",
         "DialogueLocalisation",

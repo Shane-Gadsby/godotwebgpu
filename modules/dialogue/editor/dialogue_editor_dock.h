@@ -40,6 +40,8 @@ class CodeEdit;
 class DialogueGraphView;
 class DialoguePreview;
 class EditorFileDialog;
+class AcceptDialog;
+class TextEdit;
 class HSplitContainer;
 class Label;
 class LineEdit;
@@ -103,6 +105,9 @@ class DialogueEditorDock : public EditorDock {
 	Timer *caret_timer = nullptr;
 	Timer *toast_timer = nullptr;
 	EditorFileDialog *new_dialog = nullptr;
+	EditorFileDialog *import_dialog = nullptr; // task 766
+	AcceptDialog *import_report = nullptr;
+	TextEdit *import_text = nullptr;
 	Array problems;
 
 	static HashSet<String> unsaved_paths;
@@ -148,6 +153,9 @@ class DialogueEditorDock : public EditorDock {
 	void _new_conversation_chosen(const String &p_path);
 	void _open_in_script_editor();
 	void _open_file_requested(const String &p_target);
+	// Importing other tools' files (task 766).
+	void _import_pressed();
+	void _import_chosen(const PackedStringArray &p_files);
 	// Translations, recording scripts and line IDs for the whole project (task 759).
 	void _loc_menu_pressed(int p_id);
 	void _pickup_chosen(const String &p_snapshot);

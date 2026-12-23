@@ -33,6 +33,7 @@
 #include "../dialogue_check.h"
 #include "../dialogue_diff.h"
 #include "../dialogue_fuzz.h"
+#include "../dialogue_import.h"
 #include "../dialogue_localisation.h"
 #include "dialogue_editor.h"
 #include "dialogue_graph_view.h"
@@ -59,6 +60,7 @@
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
 #include "scene/gui/code_edit.h"
+#include "scene/gui/dialogs.h"
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/menu_button.h"
@@ -67,6 +69,7 @@
 #include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
 #include "scene/gui/tab_container.h"
+#include "scene/gui/text_edit.h"
 #include "scene/gui/tree.h"
 #include "scene/main/timer.h"
 #include "scene/scene_string_names.h"
@@ -86,6 +89,7 @@ enum NodeMenu {
 	NM_IDS,
 	NM_PLAY,
 	NM_SCRIPT,
+	NM_IMPORT,
 };
 
 enum LocMenu {
@@ -149,6 +153,11 @@ void DialogueEditorDock::_build_ui() {
 	new_button->set_text(TTR("New conversation..."));
 	new_button->connect(SceneStringName(pressed), callable_mp(this, &DialogueEditorDock::_new_conversation_pressed));
 	center->add_child(new_button);
+	Button *import_button = memnew(Button);
+	import_button->set_text(TTR("Import dialogue..."));
+	import_button->set_tooltip_text(TTR("Convert Dialogic (.dtl), Yarn (.yarn), Ink (.ink) or articy:draft (.json) files to conversations"));
+	import_button->connect(SceneStringName(pressed), callable_mp(this, &DialogueEditorDock::_import_pressed));
+	center->add_child(import_button);
 
 	main_box = memnew(VBoxContainer);
 	main_box->set_v_size_flags(SIZE_EXPAND_FILL);
@@ -184,6 +193,8 @@ void DialogueEditorDock::_build_ui() {
 	pm->add_item(TTR("Add line IDs"), NM_IDS);
 	pm->add_separator();
 	pm->add_item(TTR("Open in the script editor"), NM_SCRIPT);
+	pm->add_separator();
+	pm->add_item(TTR("Import dialogue..."), NM_IMPORT);
 	pm->connect(SceneStringName(id_pressed), callable_mp(this, &DialogueEditorDock::_node_menu_pressed));
 	bar->add_child(node_menu);
 	loc_menu = memnew(MenuButton);
@@ -425,6 +436,22 @@ void DialogueEditorDock::_build_ui() {
 	compare_dialog->set_title(TTR("Compare with which file?"));
 	compare_dialog->connect("file_selected", callable_mp(this, &DialogueEditorDock::_compare_file_chosen));
 	add_child(compare_dialog);
+	import_dialog = memnew(EditorFileDialog);
+	import_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILES);
+	import_dialog->set_access(EditorFileDialog::ACCESS_FILESYSTEM);
+	import_dialog->add_filter("*.dtl,*.yarn,*.ink,*.json", TTR("Dialogic, Yarn, Ink or articy:draft"));
+	import_dialog->set_title(TTR("Import dialogue: choose the files"));
+	import_dialog->connect("files_selected", callable_mp(this, &DialogueEditorDock::_import_chosen));
+	add_child(import_dialog);
+	import_report = memnew(AcceptDialog);
+	import_report->set_title(TTR("Import dialogue: what could not be converted"));
+	import_report->set_ok_button_text(TTR("Close"));
+	import_report->set_min_size(Size2(760, 420));
+	import_text = memnew(TextEdit);
+	import_text->set_editable(false);
+	import_text->set_custom_minimum_size(Size2(720, 340));
+	import_report->add_child(import_text);
+	add_child(import_report);
 
 	_show_page();
 }
@@ -978,6 +1005,10 @@ void DialogueEditorDock::_extract_selection() {
 }
 
 void DialogueEditorDock::_node_menu_pressed(int p_id) {
+	if (p_id == NM_IMPORT) {
+		_import_pressed();
+		return;
+	}
 	if (res.is_null()) {
 		return;
 	}
@@ -1400,6 +1431,41 @@ void DialogueEditorDock::_open_file_requested(const String &p_target) {
 	if (!node.is_empty()) {
 		const String key = node;
 		graph->select_entry(key, true);
+	}
+}
+
+void DialogueEditorDock::_import_pressed() {
+	import_dialog->popup_file_dialog();
+}
+
+// Each chosen file becomes res://dialogue/<name>.talk (a name already taken gets _2, _3...: nothing is overwritten); what could not be
+// converted is listed in a window, and the first conversation opens.
+void DialogueEditorDock::_import_chosen(const PackedStringArray &p_files) {
+	Vector<DialogueImporter::Item> items;
+	PackedStringArray written;
+	for (const String &f : p_files) {
+		const String format = DialogueImporter::format_for_path(f);
+		if (format.is_empty()) {
+			continue;
+		}
+		String target = String("res://dialogue").path_join(f.get_file().get_basename() + ".talk");
+		int n = 2;
+		while (FileAccess::exists(target)) {
+			target = String("res://dialogue").path_join(f.get_file().get_basename() + "_" + itos(n++) + ".talk");
+		}
+		DialogueImporter::convert_path(format, f, target, Dictionary(), items, &written);
+	}
+	_scan_after_export();
+	String report = vformat(TTR("%d conversation(s) written to res://dialogue:"), written.size()) + "\n";
+	for (const String &w : written) {
+		report += "  " + w + "\n";
+	}
+	report += "\n" + (items.is_empty() ? TTR("Everything was converted.") : DialogueImporter::format_items(items));
+	import_text->set_text(report);
+	import_report->popup_centered();
+	if (!written.is_empty()) {
+		_flush();
+		open_path(written[0]);
 	}
 }
 

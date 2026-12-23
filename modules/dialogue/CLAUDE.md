@@ -22,11 +22,12 @@ The dialogue system: `.talk` and `.cast` files, `DialogueResource`, `DialogueRun
   the fuzzer will call it unreached.
 - `dialogue_diff.{h,cpp}`: `DialogueDiff`, the structural story diff and `--dialogue-diff` (task 767). A new statement kind needs a key in
   `item_key()`, a line in `describe()` and its fields in `field_diff()`.
+- `dialogue_import*.{h,cpp}`: `DialogueImporter` and `--dialogue-import`: `dialogue_import.cpp` (report, tokenizer, `Out` builder, API, CLI) and one file per format (`_dialogic`, `_yarn`, `_ink`, `_articy`). Design: `webgpu_notes/pending/766.md`.
 - `editor/`: the highlighter and problems gutter (`dialogue_editor`), the Dialogue main screen (`dialogue_editor_dock`: text, graph, problems, play, find), the graph
   (`dialogue_graph_view`: every `op_*` is one edit, and the text and the tree are checked equal after it) and the preview (`dialogue_preview`). Editor build only.
 - The Dialogue screen's Review menu (fuzzer coverage and the Changes tab) is in `dialogue_editor_dock`; the graph tints rows from
   `DialogueGraphView::set_coverage()`.
-- `examples/`: the six corpus files and the cast files they use. The tests read them from here.
+- `examples/`: the six corpus files and the cast files they use. The tests read them from here. `examples/import/` is the importers' corpus (one folder a format), outside the six.
 - `tests/test_dialogue.h`, `tests/test_dialogue_graph.h` (`[EditorTools]`), `tests/test_dialogue_localisation.h`, `tests/test_dialogue_review.h` (fuzzer, analytics, diff): every `[Dialogue]` test. `modules/SCsub` collects them.
 
 ## Rules
