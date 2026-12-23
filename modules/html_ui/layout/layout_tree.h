@@ -247,7 +247,7 @@ public:
 	}
 	bool exists() const { return ptr != nullptr; }
 	const T &get() const {
-		static const T defaults;
+		static const T defaults{}; // (braces: clang refuses a const object of a type with default member initialisers and no constructor otherwise)
 		return ptr ? *ptr : defaults;
 	}
 	T &mut() {
