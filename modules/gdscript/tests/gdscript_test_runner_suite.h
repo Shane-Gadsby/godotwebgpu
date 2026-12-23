@@ -144,6 +144,51 @@ func test():
 	CHECK(!ScriptServer::is_native_class_hidden("PlayerSettings"));
 }
 
+TEST_CASE("[Modules][GDScript] A compile error after a lambda leaves no function behind") {
+	GDScriptLanguage::get_singleton()->init();
+
+	// An autoload the analyzer knows (it is in the project settings) but the compiler cannot resolve (it is not a named
+	// global yet): the analysis passes, the compilation fails, as with `--check-only` on a script that uses an autoload.
+	const String autoload_path = TestUtils::get_temp_path("gdscript_lambda_leak_autoload.gd");
+	{
+		Ref<FileAccess> fa = FileAccess::open(autoload_path, FileAccess::ModeFlags::WRITE);
+		fa->store_string("extends Node\nvar value := 1\n");
+		fa->close();
+	}
+	ProjectSettings::AutoloadInfo info;
+	info.name = "LambdaLeakAutoload";
+	info.path = autoload_path;
+	info.is_singleton = true;
+	ProjectSettings::get_singleton()->add_autoload(info);
+
+	// The profiler walks every live function, which makes it the public way to count them.
+	const auto count_functions = []() {
+		Vector<ScriptLanguage::ProfilingInfo> infos;
+		infos.resize(1 << 17);
+		return GDScriptLanguage::get_singleton()->profiling_get_accumulated_data(infos.ptrw(), infos.size());
+	};
+
+	const int before = count_functions();
+	{
+		Ref<GDScript> gdscript = memnew(GDScript);
+		gdscript->set_source_code(R"(
+extends RefCounted
+
+func test():
+	var callable := func(): return 1
+	var inner := func(): return func(): return 2
+	return LambdaLeakAutoload.value + callable.call() + inner.call().call()
+)");
+		ERR_PRINT_OFF;
+		const Error error = gdscript->reload();
+		ERR_PRINT_ON;
+		CHECK_MESSAGE(error != OK, "The compiler cannot resolve the autoload, so the script does not compile.");
+	}
+	CHECK_MESSAGE(count_functions() == before, "The lambdas compiled before the error are freed with the failed function.");
+
+	ProjectSettings::get_singleton()->remove_autoload("LambdaLeakAutoload");
+}
+
 TEST_CASE("[Modules][GDScript] A project's global class hides an engine class the fork added, and never one of official Godot") {
 	GDScriptLanguage::get_singleton()->init();
 	const String class_path = TestUtils::get_temp_path("gdscript_hidden_class.gd");
