@@ -1037,7 +1037,7 @@ func test_talk_box_plays_a_talk_file() -> void:
 	ui.settle()
 	_eq(ui.query_all(".dlg-choice").size(), 2, "choices")
 	_check(ui.assert_visible("#advance", false), "the continue prompt shows while choices wait")
-	_check(ui.query_all(".dlg-choice")[1].has_attribute("disabled"), "a locked choice is disabled")
+	_check(ui.query_all(".dlg-choice")[1].get_attribute("aria-disabled") == "true", "a locked choice says it is disabled, and stays focusable to be read")
 	_check(ui.query(".dlg-reason").get_text_content() == "Costs 3 coins", "its reason shows")
 	await _runner.process_frame
 	ui.settle()
@@ -1053,6 +1053,493 @@ func test_talk_box_plays_a_talk_file() -> void:
 	_eq(ended[0], "end", "finished")
 	_check(ui.assert_visible(".ui-talk", false), "the box goes when the talk ends")
 	_drain(ui)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The six dialogue templates (screens/talk*.gd), driven through DialogueRunner with the conversations of modules/dialogue/examples
+
+
+const TALK_SCREENS := ["talk", "talk_bubbles", "talk_novel", "talk_wheel", "talk_subtitles", "talk_chat"]
+
+
+class Lamp:
+	extends RefCounted
+	var oil := 0
+	var dimmed := false
+
+	func dim_lamp() -> void:
+		dimmed = true
+
+
+func _example_dir() -> String:
+	return (ProjectSettings.globalize_path("res://").path_join("../../../dialogue/examples/").simplify_path() + "/")
+
+
+## A conversation of the module's examples, with its `res://dialogue/` paths pointed at the examples folder.
+func _example(file_name: String) -> DialogueResource:
+	var dir := _example_dir()
+	var talk := DialogueResource.new()
+	talk.source = FileAccess.get_file_as_string(dir + file_name).replace("res://dialogue/", dir)
+	return talk
+
+
+func _talk_context(coins := 1, met_keeper := false) -> Dictionary:
+	return {"Quest": {"met_keeper": met_keeper, "lantern": "", "keeper_story": false}, "Player": {"coins": coins}, "Lighthouse": Lamp.new()}
+
+
+func _play_marra(view: Variant, context: Dictionary) -> int:
+	view.dialogue.resources = {"keeper_hall": _example("keeper_hall.talk")}
+	return view.play(_example("marra.talk"), "start", context)
+
+
+func _talk_text(lines: Array) -> DialogueResource:
+	var talk := DialogueResource.new()
+	talk.source = "\n".join(lines)
+	_check(talk.is_valid(), "the test file has problems: %s" % str(talk.get_problems(false)))
+	return talk
+
+
+func test_every_talk_template_plays_a_conversation_by_itself() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	for screen in TALK_SCREENS:
+		if screen == "talk_chat":
+			continue # lines arrive after the typing dots: its own test
+		var view := await _open(screen)
+		var ui := _tester(view)
+		view.auto = false
+		_check(view.get_css_warnings().is_empty(), "%s: css warnings %s" % [screen, str(view.get_css_warnings())])
+		_check(ui.assert_visible(".dlg", false), "%s: nothing shows before a conversation" % screen)
+		var context := _talk_context()
+		_eq(_play_marra(view, context), OK, "%s: play" % screen)
+		ui.settle()
+		_check(ui.assert_visible(".dlg"), "%s: shows while a line is said" % screen)
+		_check(ui.assert_shown_text("#text", "The lantern is failing."), "%s: the line" % screen)
+		_eq(ui.query(".dlg").get_attribute("data-speaker"), "marra", "%s: the speaker is an attribute of the page" % screen)
+		_eq(ui.query(".dlg").get_attribute("data-mood"), "tired", "%s: so is the mood" % screen)
+		view.advance()
+		view.advance()
+		ui.settle()
+		var choices := ui.query_all(".dlg-choice")
+		_eq(choices.size(), 3, "%s: the replies that can show (the keeper is hidden)" % screen)
+		if choices.size() == 3:
+			_check(not choices[0].has_attribute("aria-disabled"), "%s: an open reply is not marked disabled" % screen)
+			_eq(choices[2].get_attribute("aria-disabled"), "true", "%s: a locked reply says it is disabled, and stays focusable to be read" % screen)
+			_check(choices[2].has_class("locked"), "%s: and is styled as locked" % screen)
+			_check(not choices[2].has_attribute("disabled"), "%s: a locked reply is not a disabled button, so a pad can reach it" % screen)
+			_eq(choices[2].query_selector(".dlg-reason").get_text_content(), "Costs 3 coins", "%s: it says why" % screen)
+		await _runner.process_frame
+		ui.settle()
+		_check(ui.assert_focused(".dlg-choice"), "%s: the first reply has the focus" % screen)
+		_push(_key_event(KEY_3))
+		ui.settle()
+		_check(ui.query_all(".dlg-choice").size() == 3, "%s: a locked reply cannot be taken by its number" % screen)
+		_push(_key_event(KEY_2))
+		ui.settle()
+		_check(ui.assert_shown_text("#text", "Then it goes dark with me."), "%s: the reply took the conversation on" % screen)
+		_eq(ui.query_all(".dlg-choice").size(), 0, "%s: no replies once one is taken" % screen)
+		view.stop()
+		ui.settle()
+		_check(ui.assert_visible(".dlg", false), "%s: gone when the conversation ends" % screen)
+		_drain(ui)
+		_runner.host.remove_child(view)
+		view.queue_free()
+
+
+func test_talk_page_needs_no_script_with_a_bare_runner_as_its_model() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	for page in ["talk", "talk_wheel", "talk_bubbles", "talk_subtitles"]:
+		var view := HtmlView.new()
+		view.document = load("res://ui_kit/screens/%s.html" % page)
+		_kit.prepare_view(view)
+		var runner := DialogueRunner.new()
+		view.add_child(runner)
+		view.model = runner
+		view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_runner.host.add_child(view)
+		await _runner.process_frame
+		var ui := _tester(view)
+		var context := _talk_context()
+		runner.resources = {"keeper_hall": _example("keeper_hall.talk")}
+		_eq(runner.start(_example("marra.talk"), "start", context), OK, "%s: start" % page)
+		ui.settle()
+		_check(ui.assert_shown_text("#text", "The lantern is failing."), "%s: a bare runner fills the page" % page)
+		ui.click("#text")
+		ui.settle()
+		_check(ui.assert_shown_text("#text", "Will you carry it?"), "%s: a click on the line goes on" % page)
+		runner.advance()
+		ui.settle()
+		_eq(ui.query_all(".dlg-choice").size(), 3, "%s: replies" % page)
+		ui.click(".dlg-choice")
+		ui.settle()
+		_eq(context["Quest"]["lantern"], "carried", "%s: a click on a reply took it, and set reached the game" % page)
+		_check(context["Lighthouse"].dimmed, "%s: do reached the game" % page)
+		_drain(ui)
+		_runner.host.remove_child(view)
+		view.queue_free()
+
+
+func test_talk_bubbles_follow_their_speaker_and_replies_follow_the_player() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var view := await _open("talk_bubbles")
+	var ui := _tester(view)
+	var head := Node2D.new()
+	head.position = Vector2(400, 300)
+	_runner.host.add_child(head)
+	var player := Node2D.new()
+	player.position = Vector2(900, 420)
+	_runner.host.add_child(player)
+	view.anchor_speaker("marra", head)
+	view.reply_anchor = player
+	var talk := _talk_text([
+		"speaker marra \"Marra\"", "speaker sven \"Sven\"",
+		"node start {",
+		"    marra: Over here.  #id:b-0001",
+		"    sven: Nobody is anchored to me.  #id:b-0002",
+		"    - Fine.  #id:b-0003 {",
+		"        -> END",
+		"    }",
+		"}",
+	])
+	_eq(view.play(talk, "start"), OK, "play")
+	ui.settle()
+	await _runner.process_frame
+	ui.settle()
+	var bubble: HtmlElement = view.el("bubble")
+	_check(not bubble.has_attribute("data-free"), "an anchored speaker's bubble is placed by follow()")
+	var rect := bubble.get_transformed_bounding_rect()
+	_check(absf(rect.get_center().x - 400.0) < 3.0, "the bubble is centred on its speaker: %s" % str(rect))
+	_check(rect.end.y <= 300.0 and rect.end.y > 270.0, "and sits just above: %s" % str(rect))
+	head.position = Vector2(700, 250)
+	await _runner.process_frame
+	await _runner.process_frame
+	ui.settle()
+	_check(absf(bubble.get_transformed_bounding_rect().get_center().x - 700.0) < 3.0, "the bubble goes with its speaker: %s" % str(bubble.get_transformed_bounding_rect()))
+	view.advance()
+	ui.settle()
+	_check(bubble.has_attribute("data-free"), "a speaker with no anchor gets the bubble at the top centre")
+	_check(absf(bubble.get_transformed_bounding_rect().get_center().x - 640.0) < 3.0, "centred: %s" % str(bubble.get_transformed_bounding_rect()))
+	view.advance()
+	ui.settle()
+	await _runner.process_frame
+	ui.settle()
+	var replies: Rect2 = view.el("replies").get_transformed_bounding_rect()
+	_check(absf(replies.get_center().x - 900.0) < 3.0 and replies.end.y <= 420.0, "the replies sit above the player: %s" % str(replies))
+	_drain(ui)
+	head.queue_free()
+	player.queue_free()
+
+
+func test_talk_novel_puts_speakers_on_a_stage_with_moods_auto_skip_and_a_backlog() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var view := await _open("talk_novel")
+	var ui := _tester(view)
+	var art := "res://tests/art/icon.svg"
+	var talk := _talk_text([
+		"speaker marra \"Marra\" side:left sprite:%s sprite_afraid:%s color:#e6b450" % [art, art],
+		"speaker sven \"Sven\" side:right sprite:%s" % art,
+		"node start {",
+		"    marra (hopeful): One.  #id:n-0001",
+		"    sven: Two.  #id:n-0002",
+		"    marra (afraid): Three.  #id:n-0003",
+		"    cue stage exit sven",
+		"    - Go on.  #id:n-0004 {",
+		"        -> END",
+		"    }",
+		"}",
+	])
+	_eq(view.play(talk, "start"), OK, "play")
+	ui.settle()
+	_eq(ui.query_all(".dlg-sprite").size(), 1, "one on stage")
+	_check(ui.query(".dlg-sprite").has_class("speaking") and ui.query(".dlg-sprite").get_attribute("data-side") == "left", "the speaker is on their side, bright")
+	view.advance()
+	ui.settle()
+	_eq(ui.query_all(".dlg-sprite").size(), 2, "two on stage")
+	_check(ui.query('.dlg-sprite[data-side="right"]').has_class("speaking") and not ui.query('.dlg-sprite[data-side="left"]').has_class("speaking"), "the one who speaks is bright, the other dims")
+	view.advance()
+	ui.settle()
+	_eq(ui.query('.dlg-sprite[data-side="left"]').get_attribute("data-mood"), "afraid", "the sprite follows the mood")
+	_eq(view.history.size(), 3, "the history keeps what was said")
+	_eq(ui.query_all("#log .dlg-msg").size(), 3, "the backlog lists it")
+	view.advance()
+	ui.settle()
+	_eq(ui.query_all(".dlg-sprite").size(), 1, "cue stage exit takes Sven off")
+	_check(ui.assert_visible(".dlg-choice"), "the reply shows")
+	ui.click("#log-button")
+	ui.settle()
+	_check(view.el("backlog").has_attribute("open"), "Log opens the backlog")
+	view.close_backlog()
+	ui.settle()
+	_check(not view.el("backlog").has_attribute("open"), "and Close shuts it")
+	# Auto and Skip.
+	view.stop()
+	_eq(view.play(talk, "start"), OK, "play again")
+	view.toggle_auto()
+	_eq(view.el("auto-button").get_attribute("aria-pressed"), "true", "Auto says it is on")
+	view._process(0.2)
+	_eq(view.dialogue.speaker_id, "marra", "Auto waits for the line to be read")
+	view._process(5.0)
+	_eq(view.dialogue.speaker_id, "sven", "then goes on by itself")
+	view.toggle_auto()
+	view.toggle_skip()
+	for i in 6:
+		view._process(0.1)
+	_check(view.dialogue.has_choices, "Skip goes on through the lines")
+	_check(not view.skip, "and stops at the replies, switching itself off")
+	_drain(ui)
+
+
+func test_talk_wheel_places_replies_round_a_hub_and_follows_the_stick() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var view := await _open("talk_wheel")
+	var ui := _tester(view)
+	_play_marra(view, _talk_context(1, true))
+	view.advance()
+	view.advance()
+	ui.settle()
+	var items := ui.query_all(".dlg-choices > li")
+	_eq(items.size(), 4, "four replies")
+	_eq(ui.query(".dlg-choices").get_attribute("data-n"), "4", "the list says how many")
+	var hub := ui.query(".dlg-hub").get_transformed_bounding_rect().get_center()
+	var centres: Array[Vector2] = []
+	for i in items.size():
+		centres.append(items[i].get_transformed_bounding_rect().get_center())
+	for i in centres.size():
+		_check(centres[i].distance_to(hub) > 120.0, "reply %d sits away from the hub: %s" % [i, str(centres[i] - hub)])
+		for j in range(i + 1, centres.size()):
+			_check(centres[i].distance_to(centres[j]) > 60.0, "replies %d and %d are apart" % [i, j])
+	_check(centres[0].x < hub.x and centres[1].x > hub.x and centres[2].x > hub.x and centres[3].x < hub.x, "the first is left of the top and the rest follow clockwise: %s" % str(centres))
+	var places: Array = [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
+	_eq(view.best_toward(Vector2(1, -0.2), places), 1, "a stick pushed right points at the right-hand reply")
+	_eq(view.best_toward(Vector2(-0.3, 1), places), 3, "down and left")
+	_eq(view.best_toward(Vector2.ZERO, []), -1, "no replies, no answer")
+	var motion := InputEventJoypadMotion.new()
+	motion.axis = JOY_AXIS_LEFT_X
+	motion.axis_value = 1.0
+	_push(motion)
+	var motion_y := InputEventJoypadMotion.new()
+	motion_y.axis = JOY_AXIS_LEFT_Y
+	motion_y.axis_value = 0.0
+	_push(motion_y)
+	ui.settle()
+	var focused := ui.get_focused()
+	_check(focused != null and focused.get_transformed_bounding_rect().get_center().x > hub.x, "the stick pushed right focuses a reply on the right")
+	var before := ui.get_focused()
+	ui.press_action("ui_left")
+	ui.settle()
+	_check(ui.get_focused() != before and ui.get_focused().get_transformed_bounding_rect().get_center().x < before.get_transformed_bounding_rect().get_center().x, "the D-pad moves to the reply on the left")
+	_drain(ui)
+
+
+func test_talk_subtitles_go_on_by_themselves_and_a_timed_reply_takes_the_fallback() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var view := await _open("talk_subtitles")
+	var ui := _tester(view)
+	_check(view.auto, "subtitles run by themselves")
+	var talk := _example("harbour_barks.talk")
+	view.dialogue.resources = {"shared": _example("shared.talk")}
+	view.dialogue.set_seed(1)
+	_eq(view.play(talk, "shout_from_boat", {"Harbour": {"noise": 0}}), OK, "a bark node")
+	ui.settle()
+	_eq(view.dialogue.speaker_id, "skipper", "the first line")
+	_check(ui.query("#speaker").get_text_content() == "Skipper", "the cast file's name is shown: %s" % ui.query("#speaker").get_text_content())
+	view._process(0.3)
+	_eq(view.dialogue.speaker_id, "skipper", "a line is read before it goes")
+	for i in 40:
+		view._process(0.5)
+	_check(not view.dialogue.is_active(), "the bark played itself out and ended")
+	_check(ui.assert_visible(".dlg", false), "and the captions went")
+	# A timed reply.
+	var lamp := _talk_context()
+	view.choice_timeout = 4.0
+	_play_marra(view, lamp)
+	view.auto = false
+	view.advance()
+	view.advance()
+	ui.settle()
+	_check(view.dialogue.has_choices, "replies wait")
+	_check(view.query_selector(".dlg").has_attribute("data-timed"), "the page says the reply is timed")
+	_check(ui.assert_visible(".dlg-timer"), "and the timer shows")
+	view._process(2.0)
+	_check(view.dialogue.has_choices, "half the time is not enough to decide it")
+	view._process(2.5)
+	ui.settle()
+	_eq(lamp["Quest"]["lantern"], "carried", "when time runs out the first reply that can be taken is taken")
+	_check(not view.query_selector(".dlg").has_attribute("data-timed"), "and the timer goes")
+	# [fallback] is preferred.
+	view.stop()
+	_eq(view.play(_talk_text([
+		"speaker a \"A\"",
+		"node start {", "    a: Well?  #id:s-0001", "    - Yes.  #id:s-0002 {", "        -> END", "    }", "    - [fallback]  #id:s-0003 {", "        -> END", "    }", "}",
+	]), "start"), OK, "play")
+	view.auto = false
+	view.advance()
+	_check(view.dialogue.has_choices, "a [fallback] reply shows only when nothing else can be taken")
+	_drain(ui)
+
+
+func test_talk_chat_types_then_delivers_follows_the_newest_and_waits_when_read_back() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	_kit.settings.set_value("access/reduced_motion", 1)
+	var view := await _open("talk_chat")
+	var ui := _tester(view)
+	var context := _talk_context()
+	_eq(_play_marra(view, context), OK, "play")
+	ui.settle()
+	_check(not view.el("typing").has_attribute("hidden"), "the dots show while the first message is 'typed'")
+	_eq(view.history.size(), 0, "and nothing has arrived")
+	view._process(0.2)
+	_eq(view.history.size(), 0, "not yet")
+	view._process(2.5)
+	ui.settle()
+	_eq(view.history.size(), 1, "the message arrived")
+	_check(not view.el("typing").has_attribute("hidden"), "the dots are back for the next line")
+	view._process(2.5)
+	ui.settle()
+	_eq(view.history.size(), 2, "the second arrived")
+	_check(view.el("typing").has_attribute("hidden"), "no dots while it is the player's turn")
+	_check(view.dialogue.has_choices, "the replies wait")
+	_eq(ui.query_all("#log .dlg-msg").size(), 2, "both are rows of the log")
+	_eq(ui.query_all("#log .dlg-msg")[0].get_attribute("data-side"), "left", "the other side is on the left")
+	_push(_key_event(KEY_1))
+	ui.settle()
+	_eq(view.history.size(), 3, "a reply becomes a message")
+	_eq(view.history[2]["side"], "right", "on the right")
+	_eq(view.history[2]["plain"], "I will.", "with its own words")
+	_check(view.get_log_text().begins_with("Marra: The lantern is failing.\nMarra: Will you carry it?\n> I will."), "the log as text: %s" % view.get_log_text())
+	# The log follows the newest message, unless the player scrolled up to read.
+	for i in 30:
+		view._add_history({"kind": "line", "speaker": "Marra", "speaker_id": "marra", "plain": "Filler %d" % i, "html": "Filler %d" % i, "color": "", "mood": "", "portrait": "", "side": "left"})
+	await _runner.process_frame
+	await _runner.process_frame
+	ui.settle()
+	var log: HtmlElement = view.el("log")
+	var bottom := log.get_scroll_size().y - log.get_bounding_rect().size.y
+	_check(bottom > 100.0, "the log is longer than its window (%f)" % bottom)
+	_check(log.get_scroll_position().y >= bottom - 14.0, "it stayed at the newest: %s of %f" % [str(log.get_scroll_position().y), bottom])
+	log.scroll_to(Vector2.ZERO, 0)
+	ui.settle()
+	view._add_history({"kind": "line", "speaker": "Marra", "speaker_id": "marra", "plain": "Late", "html": "Late", "color": "", "mood": "", "portrait": "", "side": "left"})
+	await _runner.process_frame
+	await _runner.process_frame
+	ui.settle()
+	_check(log.get_scroll_position().y < 20.0, "a reader who scrolled up is not pulled down")
+	_check(not view.el("more").has_attribute("hidden"), "the New messages button waits for them")
+	ui.click("#more")
+	await _runner.process_frame
+	ui.settle()
+	_check(log.get_scroll_position().y >= bottom - 14.0, "and takes them to the newest")
+	_kit.settings.set_value("access/reduced_motion", 0)
+	_drain(ui)
+
+
+func test_talk_themes_restyle_every_template_and_outlast_a_kit_style_change() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var accents := {}
+	for theme in ["light", "dark", "parchment", "scifi"]:
+		for screen in TALK_SCREENS:
+			var view := await _open(screen)
+			var ui := _tester(view)
+			view.dialogue_theme = theme
+			ui.settle()
+			_check(view.get_css_warnings().is_empty(), "%s/%s: css warnings %s" % [theme, screen, str(view.get_css_warnings())])
+			var accent := String(view.query_selector(".dlg").get_computed_style("--dlg-accent")).strip_edges().to_lower()
+			if screen == "talk":
+				accents[theme] = accent
+			_check(accent != "" and accent == accents.get(theme, accent), "%s/%s: the theme's accent reaches the page (%s)" % [theme, screen, accent])
+			_drain(ui)
+			_runner.host.remove_child(view)
+			view.queue_free()
+	_eq(accents.size(), 4, "four themes")
+	var seen := {}
+	for t in accents:
+		seen[accents[t]] = true
+	_eq(seen.size(), 4, "each with an accent of its own: %s" % str(accents))
+	var view := await _open("talk")
+	var ui := _tester(view)
+	view.dialogue_theme = "scifi"
+	_kit.set_style("fantasy")
+	ui.settle()
+	_eq(String(view.query_selector(".dlg").get_computed_style("--dlg-accent")).strip_edges().to_lower(), accents["scifi"], "a theme stays when the kit's style changes")
+	_kit.set_style("clean")
+	view.dialogue_theme = ""
+	ui.settle()
+	_eq(String(view.query_selector(".dlg").get_computed_style("--dlg-accent")), "", "no theme, no --dlg-accent: the page follows the kit's tokens")
+	_drain(ui)
+
+
+func test_talk_templates_have_names_for_a_screen_reader_and_big_enough_targets() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	for screen in TALK_SCREENS:
+		var view := await _open(screen)
+		var ui := _tester(view)
+		view.auto = false
+		_play_marra(view, _talk_context())
+		if screen == "talk_chat":
+			view._process(2.5)
+			view._process(2.5)
+		else:
+			view.advance()
+			view.advance()
+		ui.settle()
+		# The page is transparent over the game; the audit measures text against white when nothing is behind it, so give it a scene.
+		view.get_document_element().set_style("background-color", "#1c2230")
+		ui.settle()
+		var problems: Array = []
+		for p in view.audit_accessibility():
+			if p["severity"] == "error":
+				problems.append("%s %s" % [p["type"], p["selector"]])
+		_check(problems.is_empty(), "%s: accessibility errors %s" % [screen, str(problems)])
+		var tree := view.get_accessibility_tree_text()
+		_check(tree.contains("Replies") or tree.contains("replies"), "%s: the replies are a named list: %s" % [screen, tree])
+		_check(tree.contains("I can buy oil.") and tree.contains("Costs 3 coins"), "%s: a locked reply is read with its reason" % screen)
+		if screen != "talk_chat":
+			_check(tree.contains("Will you carry it?"), "%s: the line is read whole: %s" % [screen, tree])
+		_drain(ui)
+		_runner.host.remove_child(view)
+		view.queue_free()
+
+
+func test_talk_starter_is_a_working_page_and_the_customising_page_lists_every_variable() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var view: Variant = load("res://ui_kit/dialogue/starter/starter.gd").new()
+	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_runner.host.add_child(view)
+	await _runner.process_frame
+	var ui := _tester(view)
+	_check(view.get_css_warnings().is_empty(), "starter: css warnings %s" % str(view.get_css_warnings()))
+	_eq(_play_marra(view, _talk_context()), OK, "play")
+	ui.settle()
+	_check(ui.assert_shown_text("#text", "The lantern is failing."), "the starter shows the line")
+	view.advance()
+	view.advance()
+	ui.settle()
+	_eq(ui.query_all(".dlg-choice").size(), 3, "and the replies")
+	_drain(ui)
+	# Every --dlg-* variable that a sheet, a page or a script names is on the customising page, and every one on it is used.
+	var dir := "res://ui_kit/dialogue/"
+	var used := {}
+	var re := RegEx.create_from_string("--dlg-[a-z]+(?:-[a-z]+)*")
+	var sources: Array[String] = []
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".css"):
+			sources.append(dir + f)
+	for f in DirAccess.get_files_at(dir + "themes"):
+		sources.append(dir + "themes/" + f)
+	for f in DirAccess.get_files_at("res://ui_kit/screens"):
+		if f.begins_with("talk"):
+			sources.append("res://ui_kit/screens/" + f)
+	for path in sources:
+		for m in re.search_all(FileAccess.get_file_as_string(path)):
+			used[m.get_string()] = path
+	var documented := {}
+	for m in re.search_all(FileAccess.get_file_as_string(dir + "CUSTOMISING.md")):
+		documented[m.get_string()] = true
+	for name in used:
+		if name == "--dlg-" or name.ends_with("-"):
+			continue
+		_check(documented.has(name), "%s (used in %s) is not on CUSTOMISING.md" % [name, used[name]])
+	for name in documented:
+		_check(used.has(name), "%s is on CUSTOMISING.md but nothing uses it" % name)
 
 
 func test_shop_buys_sells_and_refuses_what_cannot_be_afforded() -> void:

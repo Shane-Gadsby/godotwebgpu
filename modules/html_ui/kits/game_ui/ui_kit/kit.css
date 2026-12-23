@@ -35,22 +35,22 @@ body {
  * IN when it arrives and OUT when it is popped, while the screen below keeps its own, so what is behind the stack only ever gets
  * darker as screens are pushed and lighter as they are popped.
  */
-:is(.ui-screen, .ui-dialogue) > * {
+:is(.ui-screen, .ui-dialogue, .dlg) > * {
 	transition: opacity var(--ui-speed) ease-out, transform var(--ui-speed) ease-out;
 }
 .ui-screen { transition: background-color var(--ui-speed) ease-out; }
 
-html.-godot-screen-entering :is(.ui-screen, .ui-dialogue) > * { opacity: 0; transform: translateY(1rem); }
-html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue) > * { opacity: 0; transform: translateY(-1rem); }
-html.-godot-screen-inactive :is(.ui-screen, .ui-dialogue) > * { opacity: 0; }  /* covered: gone from under the next screen, back when it is popped */
+html.-godot-screen-entering :is(.ui-screen, .ui-dialogue, .dlg) > * { opacity: 0; transform: translateY(1rem); }
+html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue, .dlg) > * { opacity: 0; transform: translateY(-1rem); }
+html.-godot-screen-inactive :is(.ui-screen, .ui-dialogue, .dlg) > * { opacity: 0; }  /* covered: gone from under the next screen, back when it is popped */
 html.-godot-screen-entering .ui-screen:not(.ui-screen--solid),
 html.-godot-screen-leaving .ui-screen:not(.ui-screen--solid) { background-color: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
-	:is(.ui-screen, .ui-dialogue) > *,
+	:is(.ui-screen, .ui-dialogue, .dlg) > *,
 	.ui-screen { transition: none; }
-	html.-godot-screen-entering :is(.ui-screen, .ui-dialogue) > *,
-	html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue) > * { transform: none; }
+	html.-godot-screen-entering :is(.ui-screen, .ui-dialogue, .dlg) > *,
+	html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue, .dlg) > * { transform: none; }
 }
 
 h1, h2, h3, p { margin: 0; }
@@ -512,8 +512,8 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
    ------------------------------------------------------------------------------------------------------------------ */
 
 .ui-dialogue { box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; min-height: 100vh; padding: 2rem 4rem 2rem; }
-.dlg-box { display: flex; gap: 1.4rem; align-items: flex-start; }
-.dlg-portrait {
+.ui-line-box { display: flex; gap: 1.4rem; align-items: flex-start; }
+.ui-line-portrait {
 	display: flex;
 	flex: 0 0 5.5rem;
 	align-items: center;
@@ -528,29 +528,15 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 	font-size: 2.6rem;
 	font-weight: var(--ui-weight-bold);
 }
-.dlg-portrait img { width: 100%; height: 100%; border-radius: inherit; }
-.dlg-body { flex: 1 1 auto; min-width: 0; }
-.dlg-speaker { color: var(--ui-accent); font-family: var(--ui-font-display); font-size: 1.2rem; text-transform: var(--ui-title-transform); letter-spacing: var(--ui-title-spacing); margin-bottom: 0.4rem; }
-.dlg-text { font-size: 1.15rem; line-height: 1.5; min-height: 3.5rem; }
-.dlg-choices { display: flex; flex-direction: column; gap: 0.5rem; margin: 1rem 0 0; padding: 0; list-style: none; -godot-focus-wrap: wrap; }
-.dlg-choices button { width: 100%; text-align: left; text-transform: none; letter-spacing: 0; font-weight: 400; }
-.dlg-choices button .n { display: inline-block; min-width: 1.6rem; color: var(--ui-accent); font-weight: var(--ui-weight-bold); }
-.dlg-advance { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-top: 0.6rem; color: var(--ui-text-muted); font-size: 0.9rem; }
-.dlg-advance:empty, .dlg-advance[hidden] { display: none; }
-
-/* The box that plays a .talk file (screens/talk.html). It is the box above with its looks made into variables, so a theme or a game
-   changes them from its own sheet without touching the page: :root { --dlg-portrait-size: 8rem; --dlg-text-size: 1.4rem; }
-   --dlg-portrait-size, --dlg-portrait-shape, --dlg-text-size, --dlg-gap, --dlg-max-width, --dlg-speaker-color, --dlg-choice-gap,
-   --dlg-locked-opacity and --dlg-cps (characters a second, or none) are the ones it reads. */
-.ui-talk .dlg-box { gap: var(--dlg-gap, 1.4rem); width: 100%; max-width: var(--dlg-max-width, 60rem); margin: 0 auto; box-sizing: border-box; }
-.ui-talk .dlg-portrait { flex-basis: var(--dlg-portrait-size, 5.5rem); width: var(--dlg-portrait-size, 5.5rem); height: var(--dlg-portrait-size, 5.5rem); border-radius: var(--dlg-portrait-shape, var(--ui-radius-large)); overflow: hidden; }
-.ui-talk .dlg-portrait img { object-fit: cover; }
-.ui-talk .dlg-speaker { color: var(--dlg-speaker-color, var(--ui-accent)); }
-.ui-talk .dlg-text { font-size: var(--dlg-text-size, 1.15rem); -godot-typewriter: var(--dlg-cps, 45cps); cursor: pointer; }
-.ui-talk .dlg-choices { gap: var(--dlg-choice-gap, 0.5rem); }
-.ui-talk .dlg-choice .dlg-reason { display: block; margin-left: 1.6rem; color: var(--ui-text-muted); font-size: 0.85rem; }
-.ui-talk .dlg-choice.locked { opacity: var(--dlg-locked-opacity, 0.55); }
-/* The mood and the speaker are attributes of the page, so a look can follow them: .ui-talk[data-mood="afraid"] .dlg-text { color: #ff9a9a; } */
+.ui-line-portrait img { width: 100%; height: 100%; border-radius: inherit; }
+.ui-line-body { flex: 1 1 auto; min-width: 0; }
+.ui-line-speaker { color: var(--ui-accent); font-family: var(--ui-font-display); font-size: 1.2rem; text-transform: var(--ui-title-transform); letter-spacing: var(--ui-title-spacing); margin-bottom: 0.4rem; }
+.ui-line-text { font-size: 1.15rem; line-height: 1.5; min-height: 3.5rem; }
+.ui-line-choices { display: flex; flex-direction: column; gap: 0.5rem; margin: 1rem 0 0; padding: 0; list-style: none; -godot-focus-wrap: wrap; }
+.ui-line-choices button { width: 100%; text-align: left; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ui-line-choices button .n { display: inline-block; min-width: 1.6rem; color: var(--ui-accent); font-weight: var(--ui-weight-bold); }
+.ui-line-advance { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-top: 0.6rem; color: var(--ui-text-muted); font-size: 0.9rem; }
+.ui-line-advance:empty, .ui-line-advance[hidden] { display: none; }
 
 /* ---------------------------------------------------------------------------------------------------------------------
    Shop
@@ -602,7 +588,7 @@ ProgressBar { background: var(--ui-surface-sunken); border: 1px solid var(--ui-b
 	.ui-split .side { flex: 0 0 auto; }
 	.ui-shop-lists { flex-direction: column; }
 	.ui-dialogue { padding: 1rem; }
-	.dlg-portrait { flex-basis: 3.4rem; width: 3.4rem; height: 3.4rem; font-size: 1.6rem; }
+	.ui-line-portrait { flex-basis: 3.4rem; width: 3.4rem; height: 3.4rem; font-size: 1.6rem; }
 	.ui-hud { padding: 1rem; }
 	ui-meter { width: 11rem; }
 	.hud-minimap { width: 5.5rem; height: 5.5rem; }

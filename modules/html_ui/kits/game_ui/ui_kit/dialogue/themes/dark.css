@@ -1,0 +1,33 @@
+/* Dark: a near-black panel with a cool blue accent. */
+:root {
+	--dlg-bg: #151922;
+	--dlg-fg: #eceff6;
+	--dlg-muted: #98a2b8;
+	--dlg-accent: #7aa2ff;
+	--dlg-border: #343c52;
+	--dlg-scrim: rgba(6, 8, 14, 0.76);
+	--dlg-name-fg: #9bbaff;
+	--dlg-focus: #9bbaff;
+	--dlg-choice-bg: #1e2432;
+	--dlg-choice-fg: #eceff6;
+	--dlg-choice-hover-bg: #2a3347;
+	--dlg-choice-border: #3a4460;
+	--dlg-choice-radius: 12px;
+	--dlg-radius: 16px;
+	--dlg-border-width: 1px;
+	--dlg-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+	--dlg-clip: none;
+	--dlg-font: "Inter", "Noto Sans", sans-serif;
+	--dlg-name-font: "Inter", "Noto Sans", sans-serif;
+	--dlg-name-transform: none;
+	--dlg-bubble-bg: #f6f3ec;
+	--dlg-bubble-fg: #1a1d26;
+	--dlg-bubble-reply-bg: #f0c96b;
+	--dlg-bubble-reply-fg: #1a1d26;
+	--dlg-vn-band-bg: linear-gradient(to bottom, transparent, rgba(12, 14, 22, 0.94) 30%);
+	--dlg-chat-me-bg: #4a78e8;
+	--dlg-chat-them-bg: #252c3d;
+	--dlg-chat-them-fg: #eceff6;
+	--dlg-wheel-item-radius: 999px;
+	--dlg-vn-choice-radius: 999px;
+}
