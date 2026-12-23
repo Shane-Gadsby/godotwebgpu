@@ -43,6 +43,11 @@ using namespace HtmlUI;
 
 namespace {
 
+// A scroll container keeps what is past its edge reachable: that text is not lost, so it is not an overflow.
+bool _scrolls(Overflow p_overflow) {
+	return p_overflow == OVERFLOW_AUTO || p_overflow == OVERFLOW_SCROLL;
+}
+
 bool _limits_text(const Box &p_box) {
 	const ComputedStyle *s = p_box.style;
 	if (!s || p_box.type == BOX_INLINE || p_box.type == BOX_TEXT) {
@@ -67,6 +72,9 @@ Array HtmlView::find_text_overflows() const {
 		if (tb.type != BOX_TEXT || tb.text_fragments.is_empty()) {
 			continue;
 		}
+		if (tb.parent != INVALID_BOX && t.boxes[tb.parent].style && t.boxes[tb.parent].style->visibility != VISIBILITY_VISIBLE) {
+			continue; // text nobody sees (the sizer inside a <select>, a visibility: hidden label) cannot be seen not to fit
+		}
 		BoxId limit = INVALID_BOX;
 		for (BoxId a = tb.parent; a != INVALID_BOX; a = t.boxes[a].parent) {
 			if (_limits_text(t.boxes[a])) {
@@ -79,8 +87,8 @@ Array HtmlView::find_text_overflows() const {
 		}
 		const Box &lb = t.boxes[limit];
 		const Rect2 pad = lb.padding_rect();
-		const bool fixed_w = lb.style->width.kind == Length::FIXED || lb.style->overflow_x != OVERFLOW_VISIBLE;
-		const bool fixed_h = lb.style->height.kind == Length::FIXED || lb.style->overflow_y != OVERFLOW_VISIBLE;
+		const bool fixed_w = !_scrolls(lb.style->overflow_x) && (lb.style->width.kind == Length::FIXED || lb.style->overflow_x != OVERFLOW_VISIBLE);
+		const bool fixed_h = !_scrolls(lb.style->overflow_y) && (lb.style->height.kind == Length::FIXED || lb.style->overflow_y != OVERFLOW_VISIBLE);
 		Vector2 over;
 		bool cut = false;
 		for (const TextFragment &f : tb.text_fragments) {
