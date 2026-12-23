@@ -105,7 +105,7 @@ struct PaintOpExt {
 	int fx_count = 0;
 };
 
-inline const PaintOpExt PAINT_OP_EXT_DEFAULT;
+inline const PaintOpExt PAINT_OP_EXT_DEFAULT{};
 
 // Owns a PaintOpExt, or none. A copy of it is a copy of what it holds.
 class PaintOpExtRef {
