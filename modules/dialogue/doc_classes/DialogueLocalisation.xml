@@ -125,7 +125,7 @@
 			<param index="1" name="folder" type="String" />
 			<param index="2" name="options" type="Dictionary" default="{}" />
 			<description>
-				Writes one recording script per actor into [param folder] ([code]marra.csv[/code], or [code]marra_pickup.html[/code] when [code]since[/code] is given) and returns the paths written. [param options] are [method make_recording_script]'s; [code]actor[/code] limits it to one.
+				Writes one recording script per actor into [param folder] ([code]marra.csv[/code], or [code]marra_pickup.html[/code] when [code]since[/code] is given) and returns the paths written. [param options] are [method make_recording_script]'s; [code]actor[/code] limits it to one. Next to each CSV it writes a [code].csv.import[/code] file that sets the importer to [code]keep[/code], because Godot would otherwise import a CSV under [code]res://[/code] as a translation and make a [code].translation[/code] file for each column of the sheet.
 			</description>
 		</method>
 		<method name="translate_line" qualifiers="static">

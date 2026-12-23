@@ -1144,6 +1144,18 @@ PackedStringArray DialogueLocalisation::save_recording_scripts(const PackedStrin
 			continue;
 		}
 		f->store_string(html ? _script_html(mine, options, (options.pickup ? String("Pickup script: ") : String("Recording script: ")) + g) : _script_csv(mine, options));
+		f.unref();
+		if (!html) {
+			// A CSV under res:// is imported as a translation by default, which makes a junk .translation file for each column of the sheet
+			// (and crashed a windowed editor on 24 December 2026). The sheet is for people: tell the editor to leave it alone.
+			const String import_path = path + ".import";
+			if (!FileAccess::exists(import_path)) {
+				Ref<FileAccess> imp = FileAccess::open(import_path, FileAccess::WRITE);
+				if (imp.is_valid()) {
+					imp->store_string("[remap]\n\nimporter=\"keep\"\n");
+				}
+			}
+		}
 		written.push_back(path);
 	}
 	return written;

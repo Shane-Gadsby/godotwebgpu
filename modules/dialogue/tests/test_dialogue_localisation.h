@@ -611,6 +611,8 @@ TEST_CASE("[Dialogue][Localisation] one script file is written for each actor, t
 	CHECK(jo.contains("mar-0001,"));
 	CHECK(jo.contains("mar-0004,"));
 	CHECK_FALSE(jo.contains("mar-0007,"));
+	// A sheet is not a translation: the editor is told to keep the CSV as it is, not to import each column as a locale.
+	CHECK(FileAccess::get_file_as_string(dir.path_join("out/Jo.csv.import")).contains("importer=\"keep\""));
 	Dictionary html;
 	html["format"] = "html";
 	CHECK(DialogueLocalisation::save_recording_scripts(files_of(path), dir.path_join("out"), html).has(dir.path_join("out/Jo.html")));
