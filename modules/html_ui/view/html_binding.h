@@ -86,10 +86,6 @@ public:
 		uint64_t write_backs = 0; // Form values written into the model.
 		uint64_t errors = 0; // Evaluations that failed (each warns once per binding).
 		uint64_t flushes = 0; // flush() calls that did any work.
-		uint32_t dep_tests = 0; // Dependencies tested against a notified path (a candidate binding costs one test per dependency until one matches).
-		uint32_t candidates = 0; // Bindings a notified path looked at before testing them.
-		uint32_t parses = 0; // Expression texts parsed by Godot's Expression (a path read directly is never parsed; a text a list has parsed before is shared).
-		uint32_t reconcile_hashes = 0; // Variant keys hashed by a list reconcile (a lookup, an insert into the duplicate check).
 		uint64_t handler_compiles = 0; // on:* receivers and arguments compiled (evaluate_at with an event): one per handler until a row or the page changes (task 721).
 	};
 
@@ -177,11 +173,19 @@ private:
 	HashMap<NodeId, LocalVector<uint32_t>> by_node;
 	HashMap<StringName, HashSet<uint32_t>> by_root; // first segment of a dependency path -> bindings
 	// What a page with a list or a repeated expression needs and an empty view does not (made on first use, task 724).
+	struct ListCounts {
+		uint32_t dep_tests = 0; // Dependencies tested against a notified path (a candidate binding costs one test per dependency until one matches).
+		uint32_t candidates = 0; // Bindings a notified path looked at before testing them.
+		uint32_t parses = 0; // Expression texts parsed by Godot's Expression (a path read directly is never parsed; a text a list has parsed before is shared).
+		uint32_t reconcile_hashes = 0; // Variant keys hashed by a list reconcile (a lookup, an insert into the duplicate check).
+	};
 	struct ListTables {
+		ListCounts counts;
 		HashMap<String, Ref<Expression>> expressions; // parsed texts shared by the bindings that have them (_parse_shared)
 		HashMap<StringName, LocalVector<uint32_t>> lists_by_root; // first word of the path of a list at the top level -> its bind:for bindings (their rows' bindings are found through them)
 	};
 	LazyBox<ListTables> list_tables;
+	ListCounts &_counts() { return list_tables.make().counts; }
 	static constexpr uint32_t MAX_SHARED_EXPRESSIONS = 4096;
 	HashSet<uint32_t> wide_bindings; // depend on everything (a call on the model, `self`)
 	struct Observed {
@@ -295,6 +299,7 @@ public:
 	bool is_active() const { return live_count > 0; }
 	bool has_pending() const { return !queues[0].is_empty() || !queues[1].is_empty() || !queues[2].is_empty(); }
 	const Stats &get_stats() const { return stats; }
+	ListCounts get_list_counts() const { return list_tables.is_made() ? list_tables->counts : ListCounts(); } // what the lists cost (zero until a page has bindings that need them)
 	int get_binding_count() const { return live_count; }
 
 	void clear(HtmlView &p_view);

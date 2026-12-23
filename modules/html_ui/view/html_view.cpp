@@ -2906,10 +2906,11 @@ Dictionary HtmlView::get_binding_stats() const {
 	d["write_backs"] = (int64_t)s.write_backs;
 	d["errors"] = (int64_t)s.errors;
 	d["flushes"] = (int64_t)s.flushes;
-	d["dep_tests"] = (int64_t)s.dep_tests;
-	d["candidates"] = (int64_t)s.candidates;
-	d["parses"] = (int64_t)s.parses;
-	d["reconcile_hashes"] = (int64_t)s.reconcile_hashes;
+	const auto lc = bindings.get_list_counts();
+	d["dep_tests"] = (int64_t)lc.dep_tests;
+	d["candidates"] = (int64_t)lc.candidates;
+	d["parses"] = (int64_t)lc.parses;
+	d["reconcile_hashes"] = (int64_t)lc.reconcile_hashes;
 	return d;
 }
 

@@ -813,7 +813,7 @@ bool ViewBindings::_parse_shared(Ref<Expression> &r_expr, const String &p_text, 
 		}
 	}
 	r_expr.instantiate();
-	stats.parses++;
+	_counts().parses++;
 	if (r_expr->parse(p_text, p_names) != OK) {
 		return false;
 	}
@@ -1020,9 +1020,10 @@ void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, b
 		changed_index.push_back(t.is_valid_int() ? t.to_int() : -1);
 	}
 	// _mark only queues, so the sets are read in place.
+	ListCounts &counts = _counts();
 	const auto consider = [&](uint32_t p_id) {
 		Binding *b = p_id < slots.size() ? slots[p_id] : nullptr;
-		stats.candidates++;
+		counts.candidates++;
 		if (!b || p_id == p_skip || b->dirty || (!p_any_root && b->root_node != p_root)) {
 			return;
 		}
@@ -1034,7 +1035,7 @@ void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, b
 			if (p_membership && d.path.size() > p_path.size() && d.path[p_path.size()] == wildcard()) {
 				continue; // It reads inside the entries, which a change of the list's membership leaves as they are.
 			}
-			stats.dep_tests++;
+			counts.dep_tests++;
 			if (dep_matches(d, p_path, changed_index)) {
 				_mark(*b);
 				return;
@@ -3365,7 +3366,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 				keys[i] = Variant(int64_t(i));
 				continue;
 			}
-			stats.reconcile_hashes += 2; // the lookup and the insert below
+			_counts().reconcile_hashes += 2; // the lookup and the insert below
 			if (seen.has(keys[i])) {
 				warn_duplicate(keys[i]);
 				Array unique;
@@ -3382,7 +3383,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		next_rows.resize(count);
 		for (int i = 0; i < count; i++) {
 			next_rows[i] = nullptr;
-			stats.reconcile_hashes++;
+			_counts().reconcile_hashes++;
 			RowsByKey::Iterator it = fs.by_key.find(keys[i]);
 			if (it && it->value->pass != fs.pass && row_alive(it->value)) {
 				it->value->pass = fs.pass;
@@ -3421,12 +3422,12 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		}
 		HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen; // the keys no old row took
 		for (int i = front; i < back_new; i++) {
-			stats.reconcile_hashes++;
+			_counts().reconcile_hashes++;
 			RowsByKey::Iterator it = fs.by_key.find(keys[i]);
 			if (keyed) {
 				bool repeat = it && it->value->pass == fs.pass;
 				if (!repeat && !seen.is_empty()) {
-					stats.reconcile_hashes++;
+					_counts().reconcile_hashes++;
 					repeat = seen.has(keys[i]);
 				}
 				if (repeat) {
@@ -3435,7 +3436,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 					unique.push_back(keys[i]);
 					unique.push_back(i);
 					keys[i] = unique;
-					stats.reconcile_hashes++;
+					_counts().reconcile_hashes++;
 					it = fs.by_key.find(keys[i]);
 				}
 			}
@@ -3443,7 +3444,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 				it->value->pass = fs.pass;
 				next_rows[i] = it->value;
 			} else if (keyed) {
-				stats.reconcile_hashes++;
+				_counts().reconcile_hashes++;
 				seen[keys[i]] = i;
 			}
 		}

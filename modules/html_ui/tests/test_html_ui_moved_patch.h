@@ -123,6 +123,7 @@ TEST_CASE("[HtmlUI][Paint][Chunks][Moved] a panel with children that only moves 
 			s.step("the end", [&](HtmlView *v) { v->get_element_by_id("mv")->set_style("transform", "none"); });
 		}
 	}
+	PaintCache::test_old_moved_patch = false;
 }
 
 TEST_CASE("[HtmlUI][Paint][Chunks][Moved] a panel that moves on a page that culls is patched, and what the move shows or hides is right") {
@@ -153,6 +154,7 @@ TEST_CASE("[HtmlUI][Paint][Chunks][Moved] a panel that moves on a page that cull
 			});
 		}
 	}
+	PaintCache::test_old_moved_patch = false;
 }
 
 // DL-11: a box that clips with rounded corners looked through everything in it for a backdrop-filter each time it was painted, on a page
@@ -178,6 +180,7 @@ TEST_CASE("[HtmlUI][Paint][Chunks][Moved] a page with no backdrop-filter does no
 	}
 	CHECK_MESSAGE(walks[0] == 0, "walks made: ", walks[0]);
 	CHECK_MESSAGE(walks[1] >= 6, "the old way walked: ", walks[1]);
+	PaintCache::test_old_moved_patch = false;
 }
 
 // PNT-21: a fade or a slide of a plain layer sets what changed on its item, not all three of transform, group mode and modulate.
