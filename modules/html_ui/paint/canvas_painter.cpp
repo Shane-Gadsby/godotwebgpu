@@ -2322,6 +2322,17 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	const RID target = p_spec.backdrop ? p_node->extra_item : p_node->item;
 	rs->canvas_item_clear(target);
 	rs->canvas_item_add_rect(target, p_spec.rect, Color(1, 1, 1, 1));
+	if (p_spec.backdrop) {
+		// The filter reads the back buffer at its element's pixels and as far around them as its blur reaches: only that is copied (and
+		// blurred into mip levels) instead of the whole render target.
+		float total2 = p_spec.sigma * p_spec.sigma;
+		float shift = 0.0f;
+		for (int i = 0; i < p_spec.shadow_count; i++) {
+			total2 += p_spec.shadow_params[i][2] * p_spec.shadow_params[i][2];
+			shift += MAX(Math::abs(p_spec.shadow_params[i][0]), Math::abs(p_spec.shadow_params[i][1]));
+		}
+		_set_copy_rect(p_node, p_spec.rect, 6.0f + MIN(6.0f * Math::sqrt(total2), 400.0f) + shift);
+	}
 	if (!p_spec.backdrop) {
 		// A filter group without a blur reads the picture only at the pixel itself and at its drop-shadows' offsets (one tap each, a
 		// shadow of a shadow at the sum of both), so the engine can draw a row of them in one pass, as it does plain opacity groups
@@ -4439,7 +4450,7 @@ void CanvasPainter::_record_backdrop(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	const FilterSpec &fs = _filters()[op.filter_index];
-	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	_set_copy_rect(p_node, Rect2(), 0.0f);
 	p_node->extra_item = _new_item(p_node->item);
 	stats.created++;
 	p_node->material = rs->material_create();
@@ -4448,6 +4459,40 @@ void CanvasPainter::_record_backdrop(Node *p_node, const Spec &p_spec) {
 	_apply_filter(p_node, fs);
 	if (record_digest) {
 		p_node->digest = hbytes(0xBAC4D50ULL, &fs.hash, sizeof(uint64_t));
+	}
+}
+
+// The part of the render target the item of p_node asks the engine to copy before it is drawn (for a backdrop-filter or a blend layer to
+// read what is behind it): its element's rectangle, grown by p_reach, in the item's own space (the engine takes it to the target). An
+// empty rectangle, or the A/B switch off, asks for the whole target.
+void CanvasPainter::_set_copy_rect(Node *p_node, const Rect2 &p_rect, float p_reach) {
+	const bool full = !copy_rects || p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f;
+	p_node->copy_full = full;
+	p_node->copy_rect = full ? Rect2() : p_rect.grow(p_reach);
+	RenderingServer::get_singleton()->canvas_item_set_copy_to_backbuffer(p_node->item, true, p_node->copy_rect);
+}
+
+void CanvasPainter::get_backdrop_copies(int &r_full, float &r_area) const {
+	r_full = 0;
+	r_area = 0.0f;
+	LocalVector<const Node *> todo;
+	if (root) {
+		todo.push_back(root);
+	}
+	while (!todo.is_empty()) {
+		const Node *n = todo[todo.size() - 1];
+		todo.remove_at(todo.size() - 1);
+		if (n->copy_full) {
+			r_full++;
+		} else if (n->copy_rect.size.x > 0.0f) {
+			r_area += n->copy_rect.get_area();
+		}
+		for (const Node *c : n->children) {
+			todo.push_back(c);
+		}
+		for (const Node *c : n->chain) {
+			todo.push_back(c);
+		}
 	}
 }
 
@@ -4522,7 +4567,7 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	if (spec.projected) {
 		// A projected plane needs nothing of the target behind it: its quad is drawn like any item, by the projection shader.
 		if (spec.blend != 0) {
-			rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+			_set_copy_rect(p_node, Rect2(), 0.0f);
 		}
 		p_node->extra_item = _new_item(p_node->item);
 		stats.created++;
@@ -4582,7 +4627,7 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 		}
 		return;
 	}
-	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	_set_copy_rect(p_node, Rect2(), 0.0f);
 	p_node->extra_item = _new_item(p_node->item);
 	stats.created++;
 	p_node->material = rs->material_create();
@@ -4694,7 +4739,7 @@ void CanvasPainter::_record_shared_plane(Node *p_node, const ViewportSpec &p_spe
 	p_node->share_id = p_spec.share_id;
 	share_users.push_back(p_node);
 	if (p_spec.blend != 0) {
-		rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+		_set_copy_rect(p_node, Rect2(), 0.0f);
 	}
 	p_node->extra_item = _new_item(p_node->item);
 	stats.created++;
@@ -4808,6 +4853,7 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 		return;
 	}
 	rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+	_set_copy_rect(p_node, p_spec.rect, 2.0f); // the blend reads the backdrop at the layer's own pixels
 	rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
 	rs->material_set_param(p_node->material, "opacity", p_spec.opacity);
 	p_node->material_hash = _viewport_hash(p_spec);

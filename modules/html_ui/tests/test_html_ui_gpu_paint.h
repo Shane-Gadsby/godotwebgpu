@@ -312,4 +312,25 @@ TEST_CASE("[HtmlUI][Paint][ShaderFetch] the painter's shader reads few texels in
 	CHECK(gradient <= 70);
 }
 
+// ---- Task 717: offscreen copies
+
+TEST_CASE("[HtmlUI][Paint][CopyRect] a backdrop filter copies its own rectangle of the render target") {
+	const String html = "<style>body{margin:0;background:linear-gradient(90deg,#f00,#00f)}.p{position:absolute;width:200px;height:80px;backdrop-filter:blur(8px)}</style>"
+						"<div class='p' style='left:20px;top:20px'></div><div class='p' style='left:240px;top:20px'></div><div class='p' style='left:20px;top:200px;mix-blend-mode:multiply;background:#ff0'></div>";
+	HtmlView *whole = make_view(html, Switches{ true, true, false }, Size2(640, 480));
+	HtmlView *rects = make_view(html, Switches(), Size2(640, 480));
+	int full_before = 0, full_after = 0;
+	float area_before = 0.0f, area_after = 0.0f;
+	whole->get_painter().get_backdrop_copies(full_before, area_before);
+	rects->get_painter().get_backdrop_copies(full_after, area_after);
+	MESSAGE("copies of the whole target: ", full_before, " -> ", full_after, "; the others' area: ", area_before, " -> ", area_after, " px2");
+	CHECK(full_before == 4); // three panels with a backdrop filter and a blend layer (which has one too)
+	CHECK(full_after == 0);
+	CHECK(area_after > 0.0f);
+	CHECK(area_after < 4.0f * 640.0f * 480.0f * 0.25f); // four rectangles a few hundred pixels across against four whole targets
+	check_equiv(rects, "backdrops");
+	memdelete(whole);
+	memdelete(rects);
+}
+
 } // namespace TestHtmlUIGpuPaint
