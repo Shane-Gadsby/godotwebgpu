@@ -127,6 +127,8 @@ private:
 	void _stack_dump(const Array &p_frames, int p_session);
 	void _remove_breakpoint(const String &p_id);
 	void _forget_questions(int p_session);
+	// Godot's script editor shows a breakpoint in the gutter of its script (and keeps it for a script that is not open), as for one set in the gutter.
+	void _show_in_script_editor(const String &p_path, int p_line, bool p_on);
 
 	void _send(uint32_t p_connection, const Dictionary &p_message);
 	void _result(uint32_t p_connection, int64_t p_id, const Dictionary &p_result = Dictionary());

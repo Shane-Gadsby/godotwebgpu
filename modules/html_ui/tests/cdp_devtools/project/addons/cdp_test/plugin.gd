@@ -27,6 +27,7 @@ extends EditorPlugin
 #   {"cmd": "debug_draw"}                 the preview's debug drawing mode (HtmlView.DebugDraw) and its update statistics
 #   {"cmd": "play"} / {"cmd": "stop"}     the game (game.tscn) is run, in a window of its own, and the stop button
 #   {"cmd": "godot_breakpoint", "path": "res://hero.gd", "line": 12, "on": true}   a click in the gutter of Godot's own script editor (1-based line)
+#   {"cmd": "godot_gutter", "path": "res://hero.gd"}   the lines (1-based) the gutter of Godot's script editor shows as breakpoints for that script
 #   {"cmd": "godot_breakpoints"}          what the Breakpoints list of each debugger tab holds: {"trees": [{path: [lines]}, ...]}
 #   {"cmd": "quit"}
 
@@ -54,6 +55,17 @@ func _enter_tree() -> void:
 func _frames(count := 3) -> void:
 	for i in count:
 		await get_tree().process_frame
+
+
+# The code editor of Godot's script editor that shows a script, opened at a line.
+func _script_editor_for(script: Script, line: int) -> CodeEdit:
+	EditorInterface.edit_script(script, line)
+	EditorInterface.set_main_screen_editor("Script")
+	await _frames(6)
+	for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
+		if e.is_visible_in_tree() and e.text.begins_with(script.source_code.substr(0, 40)):
+			return e
+	return null
 
 
 func _find_all(node: Node, cls: String, out: Array) -> Array:
@@ -160,19 +172,22 @@ func _do(cmd: Dictionary) -> Dictionary:
 			EditorInterface.stop_playing_scene()
 			return {}
 		"godot_breakpoint":
-			var script := load(cmd.path) as Script
-			EditorInterface.edit_script(script, int(cmd.line))
-			await _frames(6)
-			var edit: CodeEdit = null
-			for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
-				if e.is_visible_in_tree() and e.text.begins_with(script.source_code.substr(0, 40)):
-					edit = e
+			var edit := await _script_editor_for(load(cmd.path) as Script, int(cmd.line))
 			if edit == null:
 				return {"error": "no code editor shows " + str(cmd.path)}
 			edit.set_line_as_breakpoint(int(cmd.line) - 1, bool(cmd.on))
 			await _frames(3)
 			EditorInterface.set_main_screen_editor("UI")
 			return {}
+		"godot_gutter":
+			var edit := await _script_editor_for(load(cmd.path) as Script, 1)
+			if edit == null:
+				return {"error": "no code editor shows " + str(cmd.path)}
+			var rows := []
+			for row in edit.get_breakpointed_lines():
+				rows.push_back(row + 1)
+			EditorInterface.set_main_screen_editor("UI")
+			return {"lines": rows}
 		"godot_breakpoints":
 			var trees := []
 			for t in _find_all(EditorInterface.get_base_control(), "Tree", []):

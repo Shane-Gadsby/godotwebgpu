@@ -195,10 +195,13 @@ async function main() {
 	const own = await ws2.rpc('Debugger.setBreakpointByUrl', { lineNumber: body, url: heroUrl, columnNumber: 0, condition: '' });
 	await sleep(400);
 	check('a breakpoint set from DevTools is in Godot\'s Breakpoints list', (await godotLines())[0]?.includes(body + 1), JSON.stringify(await godotLines()));
+	const gutter = async () => (await editor({ cmd: 'godot_gutter', path: 'res://hero.gd' })).lines ?? [];
+	check('and Godot\'s script editor shows it in the gutter of the script', (await gutter()).includes(body + 1), JSON.stringify(await gutter()));
 	ws2.end();
 	check('and is taken back when that DevTools closes', await until(async () => !(await godotLines())[0]?.includes(body + 1), 4000), JSON.stringify(await godotLines()));
 	mark = ws.events.length;
 	const unstopped = await gameAnswer(gameSend({ cmd: 'gold', n: 1 }));
+	check('and the gutter no longer shows it', !(await gutter()).includes(body + 1), JSON.stringify(await gutter()));
 	check('so the game does not stop there', unstopped?.gold === 129 && !ws.events.slice(mark).some((e) => e.method === 'Debugger.paused'), JSON.stringify(unstopped));
 	await editor({ cmd: 'godot_breakpoint', path: 'res://hero.gd', line: body + 1, on: true });
 	const third = await wsConnect({ id: hud.id });
@@ -251,6 +254,7 @@ async function main() {
 	check('and writes its message, with the values of the frame, to the console', said, JSON.stringify(ws.events.slice(mark).map((e) => e.method)));
 	await sleep(800); // the console's other copy of the same message
 	await ws.rpc('Debugger.setBreakpointsActive', { active: false });
+	await sleep(500); // the editor's message reaches the game
 	mark = ws.events.length;
 	await gameAnswer(gameSend({ cmd: 'gold', n: 4 }));
 	await sleep(800);

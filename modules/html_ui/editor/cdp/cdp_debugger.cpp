@@ -37,8 +37,10 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/json.h"
+#include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/object.h"
+#include "core/object/script_language.h"
 #include "editor/debugger/editor_debugger_node.h"
 #include "editor/debugger/script_editor_debugger.h"
 
@@ -615,6 +617,14 @@ void CdpGameDebugger::send_table(int p_session) {
 	}
 }
 
+void CdpGameDebugger::_show_in_script_editor(const String &p_path, int p_line, bool p_on) {
+	EditorDebuggerNode *node = EditorDebuggerNode::get_singleton();
+	Ref<Script> script = ResourceLoader::load(p_path);
+	if (node && script.is_valid()) {
+		node->emit_signal(SNAME("breakpoint_set_in_tree"), script, p_line - 1, p_on);
+	}
+}
+
 // A client's breakpoint is gone. The line goes from Godot when no other id is on it and Godot did not have it before a client set it.
 void CdpGameDebugger::_remove_breakpoint(const String &p_id) {
 	const Breakpoint *found = breakpoints.getptr(p_id);
@@ -635,6 +645,7 @@ void CdpGameDebugger::_remove_breakpoint(const String &p_id) {
 	EditorDebuggerNode *node = EditorDebuggerNode::get_singleton();
 	if (node && !godot_had.has(vformat("%s:%d", bp.path, bp.line))) {
 		node->set_breakpoint(bp.path, bp.line, false);
+		_show_in_script_editor(bp.path, bp.line, false);
 	}
 	godot_had.erase(vformat("%s:%d", bp.path, bp.line));
 }
@@ -790,6 +801,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 				godot_had.insert(vformat("%s:%d", path, line + 1)); // Godot's own: it stays when the client goes.
 			}
 			node->set_breakpoint(path, line + 1, true);
+			_show_in_script_editor(path, line + 1, true);
 			Breakpoint bp;
 			bp.path = path;
 			bp.line = line + 1;
