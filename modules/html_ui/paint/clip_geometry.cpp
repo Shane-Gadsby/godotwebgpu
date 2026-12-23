@@ -32,6 +32,8 @@
 
 #include "../style/css_values.h"
 
+#include "core/os/mutex.h"
+
 namespace HtmlUI {
 
 bool html_ui_rounded_rect_has_point(const RoundedRect &p_shape, const Vector2 &p_point) {
@@ -473,10 +475,35 @@ bool flatten_with(const String &p_data, const Vector2 &p_origin, float p_toleran
 
 } // namespace
 
-bool html_ui_flatten_svg_path(const String &p_data, const Vector2 &p_origin, LocalVector<Vector2> &r_points) {
-	// As fine as the room for vertices allows: a coarser tolerance until the path fits.
+namespace {
+
+// What a path() flattens to, by its text (task 720, DL-21): the polygon does not depend on where the box is (only the offset added to
+// each vertex does), so it is made once at the origin and shifted for each box. Resolving a clip-path runs for every emission of the
+// element and for every hit test, and parsing and flattening up to five times each was most of what it cost.
+struct FlattenedPath {
+	LocalVector<Vector2> points;
+	bool ok = false;
+};
+
+Mutex &path_cache_mutex() {
+	static Mutex mutex;
+	return mutex;
+}
+
+HashMap<String, FlattenedPath> &path_cache() {
+	static HashMap<String, FlattenedPath> cache;
+	return cache;
+}
+
+uint64_t path_flattens = 0;
+bool path_cache_on = true;
+constexpr uint32_t PATH_CACHE_MAX = 64;
+
+// As fine as the room for vertices allows: a coarser tolerance until the path fits.
+bool flatten_path_at_origin(const String &p_data, LocalVector<Vector2> &r_points) {
+	path_flattens++;
 	for (float tolerance : { 0.08f, 0.2f, 0.5f, 1.2f, 3.0f }) {
-		if (!flatten_with(p_data, p_origin, tolerance, r_points)) {
+		if (!flatten_with(p_data, Vector2(), tolerance, r_points)) {
 			return false;
 		}
 		if (r_points.size() <= (uint32_t)ResolvedClip::MAX_POINTS) {
@@ -484,6 +511,46 @@ bool html_ui_flatten_svg_path(const String &p_data, const Vector2 &p_origin, Loc
 		}
 	}
 	return false;
+}
+
+} // namespace
+
+bool html_ui_flatten_svg_path(const String &p_data, const Vector2 &p_origin, LocalVector<Vector2> &r_points) {
+	MutexLock lock(path_cache_mutex());
+	FlattenedPath scratch;
+	const FlattenedPath *found = path_cache_on ? path_cache().getptr(p_data) : nullptr;
+	if (!found) {
+		scratch.ok = flatten_path_at_origin(p_data, scratch.points);
+		if (path_cache_on) {
+			if (path_cache().size() >= PATH_CACHE_MAX) {
+				path_cache().clear(); // the pages moved on: what it holds is not worth keeping
+			}
+			found = &path_cache().insert(p_data, scratch)->value;
+		} else {
+			found = &scratch;
+		}
+	}
+	if (!found->ok) {
+		r_points.clear();
+		return false;
+	}
+	r_points.resize(found->points.size());
+	for (uint32_t i = 0; i < found->points.size(); i++) {
+		const Vector2 &p = found->points[i];
+		r_points[i] = p.x == ResolvedClip::BREAK ? p : p + p_origin; // (a ring's break is not a place)
+	}
+	return !r_points.is_empty();
+}
+
+uint64_t html_ui_path_flatten_count() {
+	MutexLock lock(path_cache_mutex());
+	return path_flattens;
+}
+
+void html_ui_set_path_cache_for_test(bool p_enabled) {
+	MutexLock lock(path_cache_mutex());
+	path_cache_on = p_enabled;
+	path_cache().clear();
 }
 
 // ---- Resolving ----

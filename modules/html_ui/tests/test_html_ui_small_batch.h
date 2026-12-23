@@ -1,0 +1,99 @@
+/**************************************************************************/
+/*  test_html_ui_small_batch.h                                            */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/resource_saver.h"
+#include "core/os/os.h"
+#include "scene/resources/style_box_flat.h"
+#include "servers/rendering/rendering_server.h"
+#include "tests/test_macros.h"
+#include "tests/test_utils.h"
+
+#include "modules/html_ui/dom/html_dom.h"
+#include "modules/html_ui/paint/canvas_painter.h"
+#include "modules/html_ui/paint/clip_geometry.h"
+#include "modules/html_ui/paint/display_list_builder.h"
+#include "modules/html_ui/paint/shader_picture.h"
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
+#include "modules/html_ui/theme/style_box_css.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+
+// The painter and builder small batch (task 720): each finding is a count the code gives, taken with the old way and the new in one process
+// (or against the work the old way did anyway), and the picture or the recorded digest is the same either way.
+
+namespace TestHtmlUISmallBatch {
+
+using namespace HtmlUI;
+
+static HtmlView *make_view(const String &p_html, bool p_digest = false) {
+	HtmlView *view = memnew(HtmlView);
+	view->get_painter().set_record_digest(p_digest);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(400, 300));
+	view->set_allowed_roots(PackedStringArray({ "res://", OS::get_singleton()->get_temp_path(), TestUtils::get_temp_path("") }));
+	view->load_html_string("<body style='margin:0'>" + p_html + "</body>");
+	view->update_now();
+	return view;
+}
+
+TEST_CASE("[HtmlUI][SmallBatch] a path() is parsed and flattened once for each text, and shifted for each box (DL-21)") {
+	const String path = "M0 0 C10 0 20 10 20 20 S40 30 40 40 Q50 50 60 40 T80 40 Z";
+	html_ui_set_path_cache_for_test(true);
+	LocalVector<Vector2> first, second;
+	const uint64_t before = html_ui_path_flatten_count();
+	CHECK(html_ui_flatten_svg_path(path, Vector2(5, 7), first));
+	CHECK(html_ui_flatten_svg_path(path, Vector2(100, 40), second));
+	CHECK_MESSAGE(html_ui_path_flatten_count() - before == 1, "the second box takes the polygon the first made");
+	REQUIRE(first.size() == second.size());
+	for (uint32_t i = 0; i < first.size(); i++) {
+		if (first[i].x == ResolvedClip::BREAK) {
+			CHECK(second[i].x == ResolvedClip::BREAK);
+		} else {
+			CHECK(second[i].is_equal_approx(first[i] + Vector2(95, 33)));
+		}
+	}
+	// The same two boxes with the lookup off: each parses the text again (this is what the count measures).
+	html_ui_set_path_cache_for_test(false);
+	LocalVector<Vector2> plain;
+	const uint64_t off_before = html_ui_path_flatten_count();
+	CHECK(html_ui_flatten_svg_path(path, Vector2(5, 7), plain));
+	CHECK(html_ui_flatten_svg_path(path, Vector2(100, 40), plain));
+	CHECK(html_ui_path_flatten_count() - off_before == 2);
+	html_ui_set_path_cache_for_test(true);
+	LocalVector<Vector2> bad;
+	CHECK_FALSE(html_ui_flatten_svg_path("M0 0 L10", Vector2(), bad));
+	CHECK_FALSE(html_ui_flatten_svg_path("M0 0 L10", Vector2(), bad)); // a text that fails is remembered as failing
+}
+
+} // namespace TestHtmlUISmallBatch

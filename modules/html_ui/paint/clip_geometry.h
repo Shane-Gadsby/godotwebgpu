@@ -68,6 +68,9 @@ bool html_ui_resolve_clip_path(const Box &p_box, const ComputedStyle &p_style, R
 
 // path(): the SVG path data flattened to rings (see ResolvedClip::points), offset by p_origin. False for data that does not parse.
 bool html_ui_flatten_svg_path(const String &p_data, const Vector2 &p_origin, LocalVector<Vector2> &r_points);
+// How many times a path's text has been parsed and flattened (a repeat of the same text is a lookup), and, for tests, the cache turned off.
+uint64_t html_ui_path_flatten_count();
+void html_ui_set_path_cache_for_test(bool p_enabled);
 
 // Point-in-rounded-rectangle (the boundary counts), the corners being quarter ellipses.
 bool html_ui_rounded_rect_has_point(const RoundedRect &p_shape, const Vector2 &p_point);
