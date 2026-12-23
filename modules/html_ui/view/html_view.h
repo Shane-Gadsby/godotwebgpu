@@ -234,9 +234,15 @@ private:
 	HtmlUI::StyleEngine style_engine;
 	HtmlUI::StyleResult style_result;
 	HtmlUI::LayoutEngine layout_engine;
-	HtmlUI::LayoutEngine measure_engine;
 	HtmlUI::LayoutTree layout_tree;
-	HtmlUI::LayoutTree measure_tree;
+	// The scratch engine and tree that measure the page's minimum size when the main layout cannot answer (a page with other flows, a height that
+	// follows the view's): made by the first such measurement (a page that never needs one carries a pointer, not 1.4 KB and a second tree).
+	struct Measure {
+		HtmlUI::LayoutEngine engine;
+		HtmlUI::LayoutTree tree;
+	};
+	Measure *measure = nullptr;
+	Measure &_measure();
 	HtmlUI::DisplayList display_list;
 	HtmlUI::CullCache cull_cache; // what the display list's culling worked out; reused by an update that only scrolled (display_list_builder.h)
 	HtmlUI::PaintCache paint_cache; // the last display list and what each small box of it was made from, for the next build (display_list_builder.h)

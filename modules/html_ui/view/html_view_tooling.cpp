@@ -530,7 +530,7 @@ static void draw_ring(RenderingServer *p_rs, RID p_item, const Rect2 &p_outer, c
 
 // The element's boxes in view space as the inspector shows them: margin, border, padding and content rectangles, and the label.
 bool HtmlView::get_box_model(NodeId p_node, Dictionary &r_model) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it || it->value >= layout_tree.boxes.size()) {
 		return false;
 	}

@@ -759,7 +759,8 @@ static void _split_classes(const String &p_value, LocalVector<StringName> &r_cla
 }
 
 void Dom::_note_attribute_name(const StringName &p_name) {
-	if (String(p_name).begins_with("on:") && !on_attributes.has(p_name)) {
+	const char32_t *name = p_name.get_data(); // (no String is made of it: this runs for every attribute a page is loaded with)
+	if (name[0] == 'o' && name[1] == 'n' && name[2] == ':' && !on_attributes.has(p_name)) {
 		on_attributes.insert(p_name);
 	}
 }

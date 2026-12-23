@@ -738,6 +738,7 @@ void StyleEngine::set_user_agent_snapshot_disabled_for_test(bool p_disabled) {
 }
 
 void StyleEngine::release_shared_sheets() {
+	style_scratch_release(); // this thread's scratch styles hold names too
 	{
 		MutexLock lock(shared_index_mutex); // (they read the user-agent index: they go before it)
 		for (Impl::SharedIndex *shared : shared_indexes) {
@@ -810,7 +811,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	}
 	// (One style for every declaration: a fresh 6 KB one each cost more than the check. What a value is checked against does not
 	// depend on what an earlier declaration left in it.)
-	ComputedStyle &scratch = expand_scratch;
+	ComputedStyle &scratch = style_scratch().expand_scratch;
 	StyleContext ctx = make_context(scratch, nullptr, nullptr, INVALID_NODE);
 	ctx.base_path = p_base;
 	if (!css_is_shorthand(p)) {
@@ -851,7 +852,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		if (p_validated) {
 			break;
 		}
-		ctx.style = &expand_scratch_part;
+		ctx.style = &style_scratch().expand_scratch_part;
 		if (!is_css_wide(lv.value.ptr(), lv.value.size()) && !css_apply_longhand(lv.prop, lv.value.ptr(), lv.value.size(), ctx)) {
 			return;
 		}
@@ -2629,6 +2630,9 @@ bool StyleEngine::Impl::inherited_differs(const ComputedStyle &p_old, const Comp
 		}
 		return true; // The parts of a control take its appearance.
 	}
+	StyleScratch &scratch = style_scratch();
+	ComputedStyle &probe_a = scratch.probe_a;
+	ComputedStyle &probe_b = scratch.probe_b;
 	css_style_inherit_from(p_old, probe_a);
 	css_style_inherit_from(p_new, probe_b);
 	if (css_diff_styles(probe_a, probe_b) == 0) {
@@ -4062,6 +4066,58 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 
 // ---- StyleEngine ----
 
+namespace {
+// One thread's scratch (style_engine_impl.h): made on first use, freed with the thread (and by style_scratch_release() on the main thread, before
+// the StringName table is torn down: the styles hold names).
+struct ThreadScratch {
+	StyleScratch *styles = nullptr;
+	LocalVector<CascadeResult *> cascades;
+	void release() {
+		memdelete(styles);
+		styles = nullptr;
+		for (CascadeResult *c : cascades) {
+			memdelete(c);
+		}
+		cascades.clear();
+	}
+	~ThreadScratch() { release(); }
+};
+ThreadScratch &thread_scratch() {
+	static thread_local ThreadScratch scratch;
+	return scratch;
+}
+} // namespace
+
+StyleScratch &style_scratch() {
+	ThreadScratch &t = thread_scratch();
+	if (!t.styles) {
+		t.styles = memnew(StyleScratch);
+	}
+	return *t.styles;
+}
+
+CascadeResult *cascade_scratch_take() {
+	ThreadScratch &t = thread_scratch();
+	if (t.cascades.is_empty()) {
+		return memnew(CascadeResult);
+	}
+	CascadeResult *c = t.cascades[t.cascades.size() - 1];
+	t.cascades.resize(t.cascades.size() - 1);
+	return c;
+}
+
+void cascade_scratch_give(CascadeResult *p_cascade) {
+	if (!p_cascade) {
+		return;
+	}
+	p_cascade->clear();
+	thread_scratch().cascades.push_back(p_cascade);
+}
+
+void style_scratch_release() {
+	thread_scratch().release();
+}
+
 StyleEngine::StyleEngine() {
 	impl = memnew(Impl);
 }
@@ -4547,6 +4603,7 @@ void StyleEngine::Impl::clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, 
 
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
+	Impl::CascadeLease cascade_lease(I);
 	I.forget_destroyed(p_dom);
 	ViewportReadWatch<Impl> viewport_watch(I);
 	I.ensure_index();
@@ -4816,14 +4873,14 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 							if (p_dom.get(pk).internal && p_dom.get(pk).tag == SNAME("-godot-pe-picker")) {
 								CascadeResult picker_cascade;
 								I.collect_matches(p_dom, pk, PSEUDO_ELEMENT_NONE, &I.filter, picker_cascade, parent_style);
-								I.compute_style(p_dom, pk, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, picker_cascade, I.picker_parent_style, I.picker_parent_kw);
-								I.picker_parent_used = I.picker_parent_style.appearance == 2;
+								I.compute_style(p_dom, pk, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, picker_cascade, I.picker_parent_style_ref(), I.picker_parent_kw);
+								I.picker_parent_used = I.picker_parent_style_ref().appearance == 2;
 								break;
 							}
 						}
 					}
 					if (I.picker_parent_used) {
-						parent_style = &I.picker_parent_style;
+						parent_style = &I.picker_parent_style_ref();
 						parent_kw = I.picker_parent_kw;
 						shareable = false;
 					}
@@ -4903,12 +4960,12 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			const uint32_t sibling_steps_before = css_selector_sibling_combinator_steps();
 			if (!took_share) {
 				I.sharing_stats.cascaded++;
-				I.cascade.clear();
-				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade, parent_style);
+				(*I.cascade_ptr).clear();
+				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, (*I.cascade_ptr), parent_style);
 				if (StyleEngine::Impl::InlineEntry *ie = I.inline_cache.is_empty() ? nullptr : I.inline_cache.getptr(child)) {
 					ie->won.clear();
 					for (const ExpandedDecl &d : ie->set.decls) {
-						if (d.prop < CSS_PROP_LONGHAND_COUNT && I.cascade.winners[d.prop].decl == &d) {
+						if (d.prop < CSS_PROP_LONGHAND_COUNT && (*I.cascade_ptr).winners[d.prop].decl == &d) {
 							const CssProp physical = css_logical_to_physical((CssProp)d.prop, false, 0);
 							if (physical == (CssProp)d.prop && !I.important_logical) {
 								ie->won.push_back(d.prop);
@@ -4916,15 +4973,15 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						}
 					}
 				}
-				if (I.cascade.revert_layer_seen) {
+				if ((*I.cascade_ptr).revert_layer_seen) {
 					shareable = false;
 				}
-				if (shareable && I.has_cq_units && I.cascade_uses_cq(I.cascade)) {
+				if (shareable && I.has_cq_units && I.cascade_uses_cq((*I.cascade_ptr))) {
 					shareable = false;
 				}
 				// Style sharing: same winners, same parent style class, same root font size: same computed style.
 				if (shareable) {
-					share_key = I.cascade_signature(I.cascade, inline_hash) * 0x9E3779B97F4A7C15ull + (uint64_t)r_result.styles.entry(parent_slot).klass * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
+					share_key = I.cascade_signature((*I.cascade_ptr), inline_hash) * 0x9E3779B97F4A7C15ull + (uint64_t)r_result.styles.entry(parent_slot).klass * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
 					const int32_t donor = find_donor(share_key);
 					if (donor >= 0) {
 						take_donor(donor);
@@ -4937,9 +4994,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					}
 				}
 				const bool got_donor = style_class != 0;
-				uses_customs = got_donor ? uses_customs : cascade_uses_customs(I.cascade);
+				uses_customs = got_donor ? uses_customs : cascade_uses_customs((*I.cascade_ptr));
 				if (!got_donor) {
-					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
+					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns, kw);
 					style_class = I.next_style_class++;
 					if (shareable) {
 						if (adoptable(ns)) {
@@ -5039,7 +5096,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					const ComputedStyle *was = had_old ? &r_result.styles[slot] : prev_old;
 					I.anim_style_changed(p_dom, child, parent_style, was, ns, was != nullptr);
 				}
-				I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, I.cascade, ns, kw);
+				I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, (*I.cascade_ptr), ns, kw);
 				// Query containers: record this element's type, names and font size after animations/transitions settle its
 				// displayed display (an allow-discrete transition leaving display: none keeps it a container until it hides).
 				if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
@@ -5110,20 +5167,20 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					bool present = false;
 					// ::backdrop only exists on an element in the top layer.
 					if (I.has_pseudo_rules[pe] && (pe != PSEUDO_ELEMENT_BACKDROP || (p_dom.get(child).state & STATE_TOP_LAYER))) {
-						I.cascade.clear();
-						I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade, &r_result.styles[slot]);
+						(*I.cascade_ptr).clear();
+						I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, (*I.cascade_ptr), &r_result.styles[slot]);
 						if (pe == PSEUDO_ELEMENT_FIRST_LINE || pe == PSEUDO_ELEMENT_FIRST_LETTER) {
 							// Only a few properties apply to the first line and the first letter (CSS Pseudo 4, sections 3.1 and 3.2).
-							first_part_filter(I.cascade, pe == PSEUDO_ELEMENT_FIRST_LETTER);
+							first_part_filter((*I.cascade_ptr), pe == PSEUDO_ELEMENT_FIRST_LETTER);
 						}
-						if (!I.cascade.touched.is_empty()) {
+						if (!(*I.cascade_ptr).touched.is_empty()) {
 							ComputedStyle ps;
 							int pkw = 0;
-							I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, I.cascade, ps, pkw);
+							I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, (*I.cascade_ptr), ps, pkw);
 							if ((pe != PSEUDO_ELEMENT_BEFORE && pe != PSEUDO_ELEMENT_AFTER) || !ps.content_none) {
 								present = true;
 								if (existing && r_result.pseudo_styles[*existing].style_index >= 0) {
-									r_result.pseudo_styles.write[*existing].declared = I.cascade.touched;
+									r_result.pseudo_styles.write[*existing].declared = (*I.cascade_ptr).touched;
 									int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
 									diff |= css_diff_styles(r_result.styles[ps_slot], ps);
 									r_result.note_style(ps);
@@ -5138,13 +5195,13 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 									r_result.styles.uses_customs(ps_slot) = 0;
 									if (existing) {
 										r_result.pseudo_styles.write[*existing].style_index = ps_slot;
-										r_result.pseudo_styles.write[*existing].declared = I.cascade.touched;
+										r_result.pseudo_styles.write[*existing].declared = (*I.cascade_ptr).touched;
 									} else {
 										StyleResult::PseudoStyle entry;
 										entry.element = child;
 										entry.which = (PseudoElement)pe;
 										entry.style_index = ps_slot;
-										entry.declared = I.cascade.touched;
+										entry.declared = (*I.cascade_ptr).touched;
 										r_result.pseudo_index[key] = r_result.pseudo_styles.size();
 										r_result.pseudo_styles.push_back(entry);
 									}
@@ -5248,6 +5305,7 @@ bool StyleEngine::has_pseudo_rules_for(PseudoElement p_pseudo) {
 
 bool StyleEngine::compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style) {
 	Impl &I = *impl;
+	Impl::CascadeLease cascade_lease(I);
 	I.ensure_index();
 	if (!I.has_pseudo_rules[p_pseudo] || !p_dom.is_alive(p_node)) {
 		return false;
@@ -5267,18 +5325,18 @@ bool StyleEngine::compute_part_style(Dom &p_dom, const StyleResult &p_result, No
 		}
 		parent_style = owned_parent;
 	}
-	I.cascade.clear();
+	(*I.cascade_ptr).clear();
 	css_set_scrollbar_match_state(p_state);
-	I.collect_matches(p_dom, p_node, p_pseudo, nullptr, I.cascade);
+	I.collect_matches(p_dom, p_node, p_pseudo, nullptr, (*I.cascade_ptr));
 	css_set_scrollbar_match_state(0);
-	if (I.cascade.touched.is_empty()) {
+	if ((*I.cascade_ptr).touched.is_empty()) {
 		if (owned_parent) {
 			memdelete(owned_parent);
 		}
 		return false;
 	}
 	int kw = 0;
-	I.compute_style(p_dom, p_node, parent_style, parent_kw, p_pseudo, I.cascade, r_style, kw);
+	I.compute_style(p_dom, p_node, parent_style, parent_kw, p_pseudo, (*I.cascade_ptr), r_style, kw);
 	if (owned_parent) {
 		memdelete(owned_parent);
 	}

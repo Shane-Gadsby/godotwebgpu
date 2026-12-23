@@ -234,7 +234,9 @@ void HtmlView::_suspend_update(const char *p_stage) {
 	}
 	layout_tree.clear();
 	cull_cache.invalidate();
-	measure_tree.clear();
+	if (measure) {
+		measure->tree.clear();
+	}
 	style_full = true;
 	layout_forced = true;
 	paint_forced = true;
