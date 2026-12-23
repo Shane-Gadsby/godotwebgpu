@@ -2114,6 +2114,7 @@ TEST_CASE("[HtmlUI][Binding] a handler the view's script lacks is found on the m
 			"func shared():\n\tcalls.append('model')\n"
 			"func add(n):\n\tcalls.append(n)\n"
 			"func who():\n\tcalls.append(tag)\n";
+	MessageCounter counter;
 	Variant model = make_object(model_source);
 	Variant inner = make_object(model_source);
 	Object::cast_to<RefCounted>((Object *)inner)->set("tag", "element model");
@@ -2140,12 +2141,11 @@ TEST_CASE("[HtmlUI][Binding] a handler the view's script lacks is found on the m
 	view->get_element_by_id("a")->click();
 	CHECK(Array(other.get_validated_object()->get("calls")) == Array({ 5 }));
 	CHECK(Array(vm->get("calls")) == Array({ 5, "view model" }));
-	// No model has it: one warning, not one per click.
-	MessageCounter counter;
+	// No model has it: one warning, told when the page loaded (task 637), not one per click.
 	view->get_element_by_id("n")->click();
 	view->get_element_by_id("n")->click();
 	CHECK(counter.warnings == 1);
-	CHECK(counter.last.contains("no such method"));
+	CHECK(counter.last.contains("no such method 'nope'"));
 	memdelete(view);
 	script.unref();
 }
