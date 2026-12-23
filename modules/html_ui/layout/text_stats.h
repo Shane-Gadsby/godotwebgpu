@@ -49,6 +49,9 @@ struct TextWorkStats {
 	int64_t run_search_steps = 0; // items looked at to find the run a glyph belongs to
 	int64_t locale_resolves = 0; // number formatting: the current locale read, lower-cased and normalised
 	int64_t locale_row_scans = 0; // rows of the number table looked at to find a locale's
+	int64_t paragraphs_broken = 0; // layout_inline(): a paragraph whose lines were broken and emitted (a width change, an edit)
+	int64_t paragraphs_kept = 0; // layout_inline(): a paragraph whose lines still fit the new width, kept and moved (task 707, TXT-7)
+	int64_t run_styles_made = 0; // language tags and feature dictionaries made for the runs of a paragraph being shaped (once for each style of it, not for each run)
 	int64_t paragraph_recomputes = 0; // translated paragraphs made again (the markup serialised, the message looked up, the texts of its nodes mapped)
 };
 

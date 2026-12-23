@@ -156,11 +156,13 @@ void LayoutTree::clear() {
 	}
 	boxes.clear();
 	fonts_in_use.clear(); // after the shaped text is freed
+	fonts_in_use_ids.clear();
 	for (ComputedStyle *s : anonymous_styles) {
 		memdelete(s);
 	}
 	anonymous_styles.clear();
 	first_line_styles.clear();
+	paragraph_keeps.clear();
 	node_to_box.clear();
 	dropped_children.clear();
 	layout_stamp++;

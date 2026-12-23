@@ -690,8 +690,12 @@ not the numbers.
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
     Lines cut from a paragraph are kept with it (a layout at another width that breaks in the same places, and every row with the same
     text, cuts none), a counter whose digits change writes them into its own shaped text instead of making a copy, and a text next to an
-    icon or other atomic inline is shaped once for every row, whatever the icon's size. `HtmlUI::text_work()` counts the shapings, cut
-    lines, in-place digit writes and locale lookups, for a test that must show a page does none of them. (Tasks 706, 707 and 710.)
+    icon or other atomic inline is shaped once for every row, whatever the icon's size. A paragraph of text and inline boxes (no float,
+    atomic inline, ruby, bidi text, `::first-line`, justified or balanced lines) that is laid out at another width and breaks into the lines it
+    had keeps them: its lines and fragments are moved, not made again (`ParagraphKeep`, `keep_paragraph()`), and the arrays a paragraph and its
+    lines fill are kept by the layout engine and cleared, not allocated each time. `HtmlUI::text_work()` counts the shapings, cut
+    lines, in-place digit writes, locale lookups and the paragraphs broken and kept, for a test that must show a page does none of them.
+    (Tasks 706, 707 and 710.)
 
 15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
     attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,
