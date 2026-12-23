@@ -187,16 +187,29 @@ struct PaintCache {
 	uint32_t fx_boxes_changed = 0; // boxes of the last incremental build whose text effects, find or selection had changed
 	uint32_t isolation_changed = 0; // boxes of the last incremental build whose isolation for a blend had changed
 	uint32_t pointer_chunks_changed = 0; // chunks of the last incremental build painted again because the pointer moved under a shader that reads it (task 711)
+	// The text of each inline <svg> the builds wrote out, with its hash, by element (task 719): good until the DOM's content changes or a
+	// style on the element or under it does (the builder drops what is on the DOM's dirty list), and never for one that pulled in something
+	// from elsewhere in the document.
+	struct SvgText {
+		String text;
+		uint64_t hash = 0;
+		uint64_t content_version = 0; // Dom::get_content_version() when it was written: any change to the DOM's content drops it
+		uint32_t generation = 0;
+	};
+	HashMap<NodeId, SvgText> svg_texts;
 	bool enabled = true; // the tests turn it off to compare against a fresh build
 	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
 	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
 	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
 	uint32_t env_reused = 0; // chunks of the last incremental build kept for an environment other than the one they were built in (task 712)
+	static inline uint32_t backdrop_walks = 0; // subtree_has_backdrop() walks of boxes since the cache was made (a page with no backdrop-filter makes none)
+	static inline bool test_old_moved_patch = false; // tests only: patch the layer of a moved element only when it is a leaf box on a page that does not cull, as before task 724 (DL-7)
 	bool test_no_patch = false; // tests only: paint a chunk again whole for a change to some of its boxes or to its scroll offset, as before task 713
 	uint32_t box_patches = 0; // chunks of the last incremental build whose ops of a few boxes were set in place (task 713)
 	uint32_t scroll_patches = 0; // chunks of the last incremental build whose scroll layer and scrollbars were set in place (task 713)
 	uint32_t ops_patched = 0; // PaintOps emitted again by those patches
 	void invalidate() {
+		svg_texts.clear();
 		epoch = 0;
 		prev_focus_key = 0;
 		prev_focus_node = INVALID_NODE;
@@ -220,6 +233,12 @@ void html_ui_clear_image_cache();
 void html_ui_set_follow_up_rounds_for_test(int p_rounds);
 // Tests: how many ops a chunk has to hold for a change to one box of it to be set in place rather than the chunk painted again (24 by default; task 713).
 void html_ui_set_patch_min_ops_for_test(int p_ops);
+// Task 720 (DL-26): how many glyph outlines a translucent text stroke has fetched from the text server (a glyph asked for again is a lookup),
+// and, for tests, that lookup turned off.
+uint64_t html_ui_glyph_contour_fetches();
+// Task 720 (DL-25): how many times the whole chunk tree was walked to collect styleboxes or shaders.
+uint64_t html_ui_collect_walks();
+void html_ui_set_glyph_outline_cache_for_test(bool p_enabled);
 // The image cache (task 617). A picture is loaded again when its file changed on disk (looked at once a second, the file's modified
 // times and length), and one that was missing when the file turns up. A picture no view draws any more is dropped, least recently used
 // first, once the cached pictures are over html_ui/images/cache_megabytes. html_ui_forget_image() drops one by its cache key

@@ -823,6 +823,64 @@ Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p
 
 // ---- The builder ----
 
+// The box around a glyph's outline in its own coordinates, by (font, size, glyph): the same glyph is asked for on every build of every chunk
+// that holds the text, and the text server hands its contours back as a Dictionary of arrays each time (task 720, DL-26). A font RID is
+// never given out twice, so an entry cannot be taken for another font's.
+struct GlyphOutlineBox {
+	Rect2 box;
+	bool has_box = false;
+};
+
+static HashMap<uint64_t, GlyphOutlineBox> &glyph_outline_cache() {
+	static HashMap<uint64_t, GlyphOutlineBox> cache;
+	return cache;
+}
+
+static uint64_t glyph_contour_fetches = 0;
+static bool glyph_outline_cache_on = true;
+
+uint64_t html_ui_glyph_contour_fetches() {
+	return glyph_contour_fetches;
+}
+
+void html_ui_set_glyph_outline_cache_for_test(bool p_enabled) {
+	glyph_outline_cache_on = p_enabled;
+	glyph_outline_cache().clear();
+}
+
+static bool glyph_outline_box(const RID &p_font, int p_size, int32_t p_index, Rect2 &r_box) {
+	const uint64_t key = ((uint64_t)p_font.get_id() * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)(uint32_t)p_size << 40) ^ (uint64_t)(uint32_t)p_index;
+	if (glyph_outline_cache_on) {
+		if (const GlyphOutlineBox *found = glyph_outline_cache().getptr(key)) {
+			r_box = found->box;
+			return found->has_box;
+		}
+	}
+	glyph_contour_fetches++;
+	GlyphOutlineBox made;
+	const Dictionary contours = TS->font_get_glyph_contours(p_font, p_size, p_index);
+	if (contours.has("points")) {
+		const PackedVector3Array points = contours["points"];
+		for (int k = 0; k < points.size(); k++) {
+			const Vector2 pt = Vector2(points[k].x, points[k].y);
+			if (made.has_box) {
+				made.box.expand_to(pt);
+			} else {
+				made.box = Rect2(pt, Vector2());
+				made.has_box = true;
+			}
+		}
+	}
+	if (glyph_outline_cache_on) {
+		if (glyph_outline_cache().size() >= 16384) {
+			glyph_outline_cache().clear();
+		}
+		glyph_outline_cache().insert(key, made);
+	}
+	r_box = made.box;
+	return made.has_box;
+}
+
 // A translucent text stroke blends once where one glyph's own outline overlaps itself (it is one path) but twice where two glyphs' strokes
 // overlap (Chrome strokes each glyph on its own). The glyphs of a shaped text, in runs that go in one canvas group each: a glyph starts a
 // new run when the ink of its stroke (the glyph's outline box grown by half the stroke, and a little more for the miter tips) meets that
@@ -846,19 +904,7 @@ static void text_stroke_glyph_runs(const RID &p_shaped, float p_stroke_width, fl
 		Rect2 box;
 		bool has_box = false;
 		if (drawn && g.font_rid.is_valid()) {
-			const Dictionary contours = TS->font_get_glyph_contours(g.font_rid, g.font_size, g.index);
-			if (contours.has("points")) {
-				const PackedVector3Array points = contours["points"];
-				for (int k = 0; k < points.size(); k++) {
-					const Vector2 pt = Vector2(points[k].x, points[k].y);
-					if (has_box) {
-						box.expand_to(pt);
-					} else {
-						box = Rect2(pt, Vector2());
-						has_box = true;
-					}
-				}
-			}
+			has_box = glyph_outline_box(g.font_rid, g.font_size, g.index, box);
 			if (has_box) {
 				box.position += Vector2(pen + g.x_off, g.y_off);
 				box = box.grow(reach);
@@ -1027,14 +1073,8 @@ class Builder {
 		}
 		if (p_box.node != INVALID_NODE && dom) {
 			const Node &n = dom->get(p_box.node);
-			static const StringName special[] = { "input", "select", "textarea", "progress", "meter", "details", "summary", "video", "audio", "canvas", "iframe", "object", "embed", "svg", "img", "picture", "dialog", "marquee", "label" };
-			if (n.internal) {
+			if (n.internal || n.special_paint) {
 				return false;
-			}
-			for (const StringName &t : special) {
-				if (n.tag == t) {
-					return false;
-				}
 			}
 		}
 		if (!st) {
@@ -1399,7 +1439,7 @@ class Builder {
 				}
 				poly.evenodd = p_clip.evenodd;
 				poly.bounds = p_clip.bounds;
-				op.polygon_index = cur_polygons().size();
+				op.xw().polygon_index = cur_polygons().size();
 				cur_polygons().push_back(poly);
 				group = true;
 			}
@@ -1423,14 +1463,14 @@ class Builder {
 		PaintOp op;
 		op.type = PAINT_PUSH_LAYER;
 		op.box = p_box;
-		op.opacity = p_opacity;
-		op.transform = p_transform;
+		op.xw().opacity = p_opacity;
+		op.xw().transform = p_transform;
 		op.resource_index = p_material;
-		op.filter_index = p_filter;
-		op.viewport_index = p_viewport;
-		op.mask_index = p_mask;
+		op.xw().filter_index = p_filter;
+		op.xw().viewport_index = p_viewport;
+		op.xw().mask_index = p_mask;
 		op.group_opacity = p_group && p_viewport < 0 && p_material < 0 && p_filter < 0 && p_mask < 0 && p_opacity < 1.0f;
-		op.ancestor_alpha = read_alpha();
+		op.xw().ancestor_alpha = read_alpha();
 		op.shape.rect = p_material_rect;
 		emit(op);
 		if (cur_chunk) {
@@ -1864,7 +1904,7 @@ class Builder {
 		}
 
 		if (svg) {
-			Ref<Texture2D> tex = raster_svg(svg->source, tile, Vector2(-1, -1));
+			Ref<Texture2D> tex = raster_svg(svg->source, tile, Vector2(-1, -1), svg->hash);
 			if (tex.is_null()) {
 				return;
 			}
@@ -2038,7 +2078,7 @@ class Builder {
 				return;
 			}
 			const Vector2 natural = svg_natural_size(bi_svg->info, area.size);
-			p_img = html_ui_resolve_image(raster_svg(bi_svg->source, natural, Vector2(-1, -1)));
+			p_img = html_ui_resolve_image(raster_svg(bi_svg->source, natural, Vector2(-1, -1), bi_svg->hash));
 			if (!p_img.is_valid()) {
 				return;
 			}
@@ -2176,7 +2216,7 @@ class Builder {
 			PaintOp op;
 			op.type = PAINT_SHADOW;
 			op.shape = p_shape;
-			op.shadow = sh;
+			op.xw().shadow = sh;
 			emit(op);
 		}
 	}
@@ -2524,13 +2564,13 @@ class Builder {
 	}
 
 	// p_source rasterised for a box of p_css_size CSS px at the view's device scale; null when it does not rasterise.
-	Ref<Texture2D> raster_svg(const String &p_source, const Vector2 &p_css_size, const Vector2 &p_view_box_size) {
+	Ref<Texture2D> raster_svg(const String &p_source, const Vector2 &p_css_size, const Vector2 &p_view_box_size, uint64_t p_source_hash = 0) {
 		const float scale = MAX(0.01f, ctx.raster_scale) * layer_raster_factor();
 		const Vector2i px((int)Math::ceil(p_css_size.x * scale), (int)Math::ceil(p_css_size.y * scale));
 		const Limits *limits = ctx.gate ? ctx.gate->get_limits() : nullptr;
 		const int max_dim = limits ? limits->max_image_dimension : 8192;
 		const int64_t budget = limits ? limits->max_svg_cache_bytes : 32 * 1024 * 1024;
-		Ref<Texture2D> tex = svg_raster_texture(p_source, px, p_view_box_size, max_dim, budget);
+		Ref<Texture2D> tex = svg_raster_texture(p_source, px, p_view_box_size, max_dim, budget, p_source_hash);
 		if (tex.is_valid()) {
 			cur_textures().push_back(tex);
 		}
@@ -2561,7 +2601,7 @@ class Builder {
 		const Vector2 natural = svg_natural_size(p_file.info, c.size);
 		Vector2 ds, dp;
 		fit_object(p_style, c, natural, ds, dp);
-		Ref<Texture2D> tex = raster_svg(p_file.source, ds, Vector2(-1, -1));
+		Ref<Texture2D> tex = raster_svg(p_file.source, ds, Vector2(-1, -1), p_file.hash);
 		if (tex.is_null()) {
 			return;
 		}
@@ -2993,8 +3033,31 @@ class Builder {
 				return;
 			}
 			// The inline <svg> as text with the CSS it was given, rasterised at its box's device size.
-			const String text = svg_serialize_inline(*dom, b.node, *ctx.styles);
-			Ref<Texture2D> tex = raster_svg(text, c.size, c.size);
+			// Written out once: the text and its hash are kept until the svg or something under it changes (sync_svg_texts()).
+			String text_made;
+			const String *text = &text_made;
+			uint64_t text_hash = 0;
+			PaintCache::SvgText *kept = pc ? pc->svg_texts.getptr(b.node) : nullptr;
+			if (kept && kept->generation == node.generation && kept->content_version == dom->get_content_version()) {
+				text = &kept->text;
+				text_hash = kept->hash;
+			} else {
+				bool self_contained = false;
+				text_made = svg_serialize_inline(*dom, b.node, *ctx.styles, &self_contained);
+				if (pc && self_contained) {
+					if (pc->svg_texts.size() >= 4096) {
+						pc->svg_texts.clear();
+					}
+					PaintCache::SvgText &entry = pc->svg_texts[b.node];
+					entry.text = text_made;
+					entry.hash = svg_source_hash(text_made);
+					entry.generation = node.generation;
+					entry.content_version = dom->get_content_version();
+					text = &entry.text;
+					text_hash = entry.hash;
+				}
+			}
+			Ref<Texture2D> tex = raster_svg(*text, c.size, c.size, text_hash);
 			if (tex.is_valid()) {
 				emit_image(html_ui_resolve_image(tex), snap_box_rect(c), Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
 			}
@@ -3174,8 +3237,8 @@ class Builder {
 			op.text_fragment = i;
 			op.color = fs->fill_color();
 			if (fs->text_stroke_width > 0.0f && fs->stroke_color().a > 0.0f) {
-				op.stroke_width = fs->text_stroke_width;
-				op.stroke_color = fs->stroke_color();
+				op.xw().stroke_width = fs->text_stroke_width;
+				op.xw().stroke_color = fs->stroke_color();
 				op.stroke_first = fs->paints_stroke_first();
 			}
 			TextRenderingFacts facts;
@@ -3187,8 +3250,8 @@ class Builder {
 				if (const TextFxBox *info = ctx.text_fx->boxes.getptr(p_id)) {
 					Vector<GlyphFx> states;
 					if (text_fx_glyph_states(*ctx.text_fx, b, *info, b.text_fragments[i], states)) {
-						op.fx_begin = cur_glyph_fx().size();
-						op.fx_count = states.size();
+						op.xw().fx_begin = cur_glyph_fx().size();
+						op.xw().fx_count = states.size();
 						cur_glyph_fx().append_array(states);
 						for (const GlyphFx &fx : states) {
 							facts.glyph_transforms = facts.glyph_transforms || fx.has_linear_transform();
@@ -3200,31 +3263,31 @@ class Builder {
 			if (text_shadow_on) {
 				op.color = text_shadow_color; // a drop-shadow's copy of the glyphs (plan_img_shadows(), task 560)
 				op.text_part = 3;
-				op.text_shift = text_shadow_shift;
+				op.xw().text_shift = text_shadow_shift;
 				emit(op);
 				continue;
 			}
-			if (op.stroke_width > 0.0f && op.stroke_color.a < 0.999f && real_depth == 0 && b.text_fragments[i].flow == FRAME_H) {
+			if (op.x().stroke_width > 0.0f && op.x().stroke_color.a < 0.999f && real_depth == 0 && b.text_fragments[i].flow == FRAME_H) {
 				// A translucent stroke is drawn opaque into a canvas group that fades it once: the stroke is one shape in Chrome (the
 				// wedges of its miter joins and the places its outline overlaps itself must not blend twice). The engine's groups do not
 				// nest, so inside one the stroke is drawn as it is.
 				PaintOp stroke = op;
 				stroke.text_part = 1;
-				stroke.stroke_color.a = 1.0f;
+				stroke.xw().stroke_color.a = 1.0f;
 				op.text_part = 2;
 				// One group for the glyphs whose strokes do not touch, a group of its own for each that overlaps the one before: strokes of
 				// different glyphs blend over each other, as Chrome's do. (Per-glyph effects move glyphs: those keep the one group.)
 				Vector<int> starts;
-				if (op.fx_count == 0) {
-					text_stroke_glyph_runs(b.text_fragments[i].shaped, op.stroke_width, fs->letter_spacing, fs->word_spacing, starts);
+				if (op.x().fx_count == 0) {
+					text_stroke_glyph_runs(b.text_fragments[i].shaped, op.x().stroke_width, fs->letter_spacing, fs->word_spacing, starts);
 				} else {
 					starts.push_back(0);
 				}
 				auto emit_stroke = [&]() {
 					for (int s = 0; s < starts.size(); s++) {
-						stroke.glyph_from = starts[s];
-						stroke.glyph_to = s + 1 < starts.size() ? starts[s + 1] : -1;
-						push_layer(p_id, op.stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
+						stroke.xw().glyph_from = starts[s];
+						stroke.xw().glyph_to = s + 1 < starts.size() ? starts[s + 1] : -1;
+						push_layer(p_id, op.x().stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
 						emit(stroke);
 						emit_simple(PAINT_POP_LAYER, p_id);
 					}
@@ -3746,9 +3809,50 @@ class Builder {
 		pd.ranges.push_back(r);
 	}
 
+	// A chunk keeps the data for setting its ops in place only when it has enough of them (finish_patch_data()), but every chunk is given one
+	// while it is built: a chunk that does not keep it hands it back here, with the room its ranges grew to, for the next chunk (task 714: a
+	// chunk of two ops was two heap blocks and two frees of this).
+	struct PatchPool {
+		LocalVector<ChunkPatchData *> spare;
+		~PatchPool() {
+			for (ChunkPatchData *pd : spare) {
+				memdelete(pd);
+			}
+		}
+	};
+	static PatchPool &patch_pool() {
+		static thread_local PatchPool pool;
+		return pool;
+	}
+
+	static void recycle_patch_data(ChunkPatchData *p_pd) {
+		PatchPool &pool = patch_pool();
+		if (pool.spare.size() >= 8 || p_pd->ranges.get_capacity() > 256) {
+			memdelete(p_pd);
+			return;
+		}
+		p_pd->ranges.clear();
+		p_pd->first_range.clear();
+		p_pd->index_built = false;
+		p_pd->ranges_bad = false;
+		p_pd->ranges_ok = false;
+		p_pd->has_inner = false;
+		p_pd->inner = ChunkInner();
+		p_pd->scroll_op = -1;
+		p_pd->bars_begin = 0;
+		p_pd->bars_end = 0;
+		pool.spare.push_back(p_pd);
+	}
+
 	static ChunkPatchData &ensure_patch(DisplayChunk *p_chunk) {
 		if (!p_chunk->patch) {
-			p_chunk->patch = memnew(ChunkPatchData);
+			PatchPool &pool = patch_pool();
+			if (pool.spare.is_empty()) {
+				p_chunk->patch = memnew(ChunkPatchData);
+			} else {
+				p_chunk->patch = pool.spare[pool.spare.size() - 1];
+				pool.spare.resize(pool.spare.size() - 1);
+			}
 		}
 		return *p_chunk->patch;
 	}
@@ -3916,6 +4020,12 @@ class Builder {
 	// Whether a box below p_id has a backdrop-filter (what is not a text or an anonymous box; a very large subtree counts as having none,
 	// which leaves such a backdrop out as it was).
 	bool subtree_has_backdrop(BoxId p_id) const {
+		if (ctx.styles && !ctx.styles->may_have_backdrop && !(pc && pc->test_old_moved_patch)) {
+			return false; // no style of the page has one: nothing to walk for (task 724, DL-11)
+		}
+		if (pc) {
+			pc->backdrop_walks++;
+		}
 		LocalVector<BoxId> todo;
 		todo.push_back(p_id);
 		int budget = 4000;
@@ -5219,7 +5329,7 @@ class Builder {
 	}
 
 	static bool outline_op_equal(const PaintOp &p_a, const PaintOp &p_b) {
-		if (p_a.type != p_b.type || p_a.box != p_b.box || p_a.shape.rect != p_b.shape.rect || p_a.color != p_b.color || p_a.opacity != p_b.opacity) {
+		if (p_a.type != p_b.type || p_a.box != p_b.box || p_a.shape.rect != p_b.shape.rect || p_a.color != p_b.color || p_a.x().opacity != p_b.x().opacity) {
 			return false;
 		}
 		for (int i = 0; i < 4; i++) {
@@ -5337,7 +5447,13 @@ class Builder {
 	// tiles of a shader image) and the pointer, the matrix only through its class (linear_class_same()), and the opacity they pass down only
 	// where a group layer or a viewport holds it (DisplayChunk::reads_alpha): the chunk keeps them across a change of the others.
 	bool can_reuse_chunk(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
-		const ChunkEnv &o = p_c->env;
+		return can_reuse_chunk_from(p_c, p_c->env, p_env);
+	}
+
+	// The same, for a chunk that was built for p_from and is asked about p_env (p_from is not always the one it holds: moved_chunk_patchable()
+	// asks about what is inside an element whose own layer moves).
+	bool can_reuse_chunk_from(const DisplayChunk *p_c, const ChunkEnv &p_from, const ChunkEnv &p_env) const {
+		const ChunkEnv &o = p_from;
 		if (o.exact_equal(p_env)) {
 			return true;
 		}
@@ -5480,6 +5596,29 @@ class Builder {
 		}
 	}
 
+	// What a chunk gives the view to watch (its styleboxes and shaders), as a number the chunks of a list add up (task 720, DL-25): a chunk
+	// rebuilt with the same resources adds and takes away the same number, so the list's sum stays and the view does not look again.
+	static uint64_t watch_fingerprint(const DisplayChunk *p_c) {
+		uint64_t sum = 0;
+		if (!p_c->tables || !(p_c->has_shaders || p_c->has_styleboxes)) {
+			return sum;
+		}
+		auto mix = [](const void *p_ptr, uint64_t p_salt) {
+			uint64_t x = (uint64_t)(uintptr_t)p_ptr * 0x9E3779B97F4A7C15ULL + p_salt;
+			x ^= x >> 31;
+			x *= 0xBF58476D1CE4E5B9ULL;
+			x ^= x >> 29;
+			return x;
+		};
+		for (const Ref<StyleBox> &sb : p_c->tables->styleboxes) {
+			sum += mix(sb.ptr(), 1);
+		}
+		for (const Ref<Shader> &sh : p_c->tables->shaders) {
+			sum += mix(sh.ptr(), 2);
+		}
+		return sum;
+	}
+
 	void account_chunk_add(const DisplayChunk *p_c) {
 		out.chunks_total++;
 		if (p_c->uses_time) {
@@ -5494,6 +5633,7 @@ class Builder {
 		if (p_c->has_styleboxes) {
 			out.chunks_with_styleboxes++;
 		}
+		out.watch_serial += watch_fingerprint(p_c);
 		if (p_c->has_shader_pictures) {
 			out.has_shader_pictures = true;
 		}
@@ -5515,6 +5655,7 @@ class Builder {
 		if (p_c->has_styleboxes && out.chunks_with_styleboxes > 0) {
 			out.chunks_with_styleboxes--;
 		}
+		out.watch_serial -= watch_fingerprint(p_c);
 	}
 
 	void unmount_chunk_subtree(BoxId p_root) {
@@ -5636,6 +5777,7 @@ class Builder {
 			ch->reset_content();
 		} else {
 			ch = memnew(DisplayChunk);
+			ch->ops.reserve(2); // (a box and its text: one block, not one for each growth)
 			out.chunks[p_id] = ch;
 			created_chunks.push_back(p_id);
 		}
@@ -6080,7 +6222,7 @@ class Builder {
 			op.type = PAINT_BACKDROP_FILTER;
 			op.box = p_id;
 			op.shape = border_shape;
-			op.filter_index = backdrop_index;
+			op.xw().filter_index = backdrop_index;
 			emit(op);
 		};
 		if (backdrop_index >= 0 && (layer_is_group || viewport_layer)) {
@@ -6251,7 +6393,10 @@ class Builder {
 				real_depth--;
 			}
 		}
-		if (projected && viewport_index >= 0 && dynamic_marks == dynamic_before) {
+		// A layer drawn through a viewport whose painting leaves it as it was (nothing inside plays a video or a Lottie, shows a canvas, or runs a
+		// shader that reads TIME or the pointer) is static, a projected plane or not (task 720, PNT-7): the painter renders its picture once
+		// per change of what is in it, not every frame.
+		if (viewport_index >= 0 && dynamic_marks == dynamic_before) {
 			ViewportSpec &vs = cur_viewports().write[viewport_index];
 			vs.is_static = true;
 			vs.hash = html_ui_hash_viewport_spec(vs);
@@ -6824,13 +6969,20 @@ class Builder {
 		if (p_id == INVALID_BOX || p_id == 0 || p_id == root_box || p_id >= out.chunks.size() || p_id >= tree.boxes.size()) {
 			return false;
 		}
+		const bool old_rule = pc && pc->test_old_moved_patch;
 		const DisplayChunk *ch = out.chunks[p_id];
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
-		if (!ch || !st || !ch->mounted || ch->box != p_id || chunk_env_stale(ch) || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.first_child != INVALID_BOX || b.position_hidden) {
+		if (!ch || !st || !ch->mounted || ch->box != p_id || chunk_env_stale(ch) || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.position_hidden) {
 			return false;
 		}
-		if (ch->child_chunk_count != 0 || ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
+		// An element with content in it (task 724, DL-7): its own chunk holds the ops of what is in it, and the chunks below it hold the rest. They
+		// stay as they are when nothing in them reads what the move changes, which is asked of the chunk below (what_moves_reads_nothing()).
+		const bool has_content = b.first_child != INVALID_BOX || ch->child_chunk_count != 0;
+		if (old_rule && has_content) {
+			return false;
+		}
+		if (ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
 			return false;
 		}
 		if (st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->opacity != 1.0f || !st->backdrop_filter.is_empty() || !st->has_transform()) {
@@ -6841,6 +6993,7 @@ class Builder {
 		}
 		int layers = 0;
 		bool silhouettes = false;
+		bool only_simple_ops = true; // boxes, pictures and clips: what drew a leaf, which reads the matrix of the layer in no way
 		for (uint32_t i = 0; i < ch->ops.size(); i++) {
 			const PaintOp &op = ch->ops[i];
 			switch (op.type) {
@@ -6855,19 +7008,23 @@ class Builder {
 				case PAINT_BOX:
 					break;
 				case PAINT_PUSH_CLIP:
-					if (op.force_mask || op.polygon_index >= 0) {
+					if (op.force_mask || op.x().polygon_index >= 0) {
 						return false;
 					}
 					break;
 				default:
-					return false;
+					if (old_rule) {
+						return false;
+					}
+					only_simple_ops = false; // text, gradients, shadows and the like: they read the class of the matrix (linear_class_same())
+					break;
 			}
-			if (op.filter_index >= 0 || op.mask_index >= 0 || op.viewport_index >= 0) {
+			if (op.x().filter_index >= 0 || op.x().mask_index >= 0 || op.x().viewport_index >= 0) {
 				return false;
 			}
 		}
 		const PaintOp &push = ch->ops[0];
-		if (layers != 1 || push.opacity != 1.0f || push.group_opacity || push.resource_index >= 0) {
+		if (layers != 1 || push.x().opacity != 1.0f || push.group_opacity || push.resource_index >= 0) {
 			return false;
 		}
 		if (transform_is_participant(tree, p_id) || transform_is_context_root(tree, p_id) || parent_has_perspective(p_id)) {
@@ -6891,8 +7048,12 @@ class Builder {
 				return false;
 			}
 		}
-		if (raster_factor_of(ch->env.layer_transform * push.transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
-			return false; // what is drawn at the scale of its layers is drawn at another
+		if (only_simple_ops && !has_content) {
+			if (raster_factor_of(ch->env.layer_transform * push.x().transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
+				return false; // what is drawn at the scale of its layers is drawn at another
+			}
+		} else if (!what_moves_reads_nothing(ch, push.x().transform, xf2d)) {
+			return false;
 		}
 		for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
 			if (a >= out.chunks.size() || !out.chunks[a]) {
@@ -6908,6 +7069,29 @@ class Builder {
 		}
 		r_xform = xf2d;
 		return true;
+	}
+
+	// What a chunk holds inside its own layer, when the layer's matrix goes from p_was to p_now: the ops and the chunks below, built for the
+	// layers around the chunk and the layer, are what a build for the new matrix would make when can_reuse_chunk_from() says so of the place inside
+	// the layer (the class of the matrix, the part of the page that can be seen in it, the culling). The place inside a layer is the chunk's own
+	// environment moved by the layer, as push_layer() does it: a translation moves the visible rectangle, anything else ends it.
+	bool what_moves_reads_nothing(const DisplayChunk *p_c, const Transform2D &p_was, const Transform2D &p_now) const {
+		if (p_c->sub_reads_linear_exact || p_c->sub_vis_unsafe || p_c->uses_pointer) {
+			return false;
+		}
+		const auto inside = [&](const Transform2D &p_layer) {
+			ChunkEnv e = p_c->env;
+			e.layer_transform = p_c->env.layer_transform * p_layer;
+			if (e.visible_valid) {
+				if (p_layer.columns[0] == Vector2(1, 0) && p_layer.columns[1] == Vector2(0, 1)) {
+					e.visible_rect.position -= p_layer.columns[2];
+				} else {
+					e.visible_valid = false;
+				}
+			}
+			return e;
+		};
+		return can_reuse_chunk_from(p_c, inside(p_was), inside(p_now));
 	}
 
 	static uint64_t color_sig(const Color &p_c) {
@@ -7010,6 +7194,28 @@ class Builder {
 		}
 	}
 
+	// The text kept for each inline <svg> is good while nothing in it or under it changed. A change to the DOM's content moves the content
+	// version (checked where the text is used); a style that differs, whether it came from a rule, a state, an inherited value or an
+	// animation, leaves the node on the dirty list (Dom::mark_dirty() lists every node it sets a bit on): so every node on the list, and what
+	// it is inside, forgets its text. (The text of an svg that pulled in something from elsewhere in the document is never kept.)
+	void sync_svg_texts() {
+		if (!pc || !dom || pc->svg_texts.is_empty()) {
+			return;
+		}
+		if (pc->test_ignore_dirty) {
+			pc->svg_texts.clear();
+			return;
+		}
+		for (const NodeId nid : dom->get_dirty_nodes()) {
+			if (!dom->is_alive(nid) || dom->get(nid).dirty == 0) {
+				continue;
+			}
+			for (NodeId n = nid; n != INVALID_NODE && dom->is_alive(n); n = dom->get(n).parent) {
+				pc->svg_texts.erase(n);
+			}
+		}
+	}
+
 	// ---- Task 713: the ops of a few boxes of a chunk, or its scroll offset, set in place ----
 	//
 	// A chunk of a plain block list holds every row, and a scroller holds its rows and its scroll layer. A paint change to one row, or a scroll
@@ -7036,12 +7242,13 @@ class Builder {
 			return;
 		}
 		pd->ranges_ok = !pd->ranges_bad && pd->has_inner && !pd->ranges.is_empty() && p_ch->ops.size() >= patch_min_ops;
+		if (!pd->ranges_ok && pd->scroll_op < 0) {
+			recycle_patch_data(pd);
+			p_ch->patch = nullptr;
+			return;
+		}
 		if (!pd->ranges_ok) {
 			pd->ranges.reset();
-		}
-		if (!pd->ranges_ok && pd->scroll_op < 0) {
-			memdelete(pd);
-			p_ch->patch = nullptr;
 		}
 	}
 
@@ -7430,7 +7637,7 @@ class Builder {
 				}
 			}
 			if (pp.scroll) {
-				ch->ops[pd.scroll_op].transform = pp.scroll_xf;
+				ch->ops[pd.scroll_op].xw().transform = pp.scroll_xf;
 				ch->ops[pd.scroll_op].paint_hash = 0;
 				for (uint32_t i = 0; i < pp.bar_ops.size(); i++) {
 					ch->ops[pd.bars_begin + i] = pp.bar_ops[i];
@@ -7628,7 +7835,7 @@ class Builder {
 		};
 
 		// A node whose transform alone changed (Dom::mark_paint_moved()) may need no record of its chunk at all (moved_chunk_patchable()).
-		const bool allow_moved_patch = !want_cull && !pc->test_ignore_dirty;
+		const bool allow_moved_patch = (!want_cull || !pc->test_old_moved_patch) && !pc->test_ignore_dirty;
 		LocalVector<BoxId> moved_candidates;
 		if (!pc->test_ignore_dirty) {
 			static const StringName svg_tag = StringName("svg");
@@ -7643,7 +7850,7 @@ class Builder {
 					continue;
 				}
 				const BoxId primary = box_of(nid);
-				if (allow_moved_patch && n.paint_moved_only && primary != INVALID_BOX && primary != root_box && box(primary).parent != root_box && box(primary).first_child == INVALID_BOX && !out.extra_node_chunks.getptr(nid)) {
+				if (allow_moved_patch && n.paint_moved_only && primary != INVALID_BOX && primary != root_box && box(primary).parent != root_box && (box(primary).first_child == INVALID_BOX || !pc->test_old_moved_patch) && !out.extra_node_chunks.getptr(nid)) {
 					moved_candidates.push_back(primary); // decided below, once everything that marks a chunk has
 					continue;
 				}
@@ -8064,10 +8271,17 @@ class Builder {
 
 		for (const MovedPatch &mp : moved_patches) {
 			DisplayChunk *ch = out.chunks[mp.box];
-			if (dirty_self.has(mp.box) || dirty_subtree.has(mp.box) || ch->ops[0].transform == mp.xform) {
+			if (dirty_self.has(mp.box) || dirty_subtree.has(mp.box) || ch->ops[0].x().transform == mp.xform) {
 				continue; // a record below does it, or it did not move
 			}
-			ch->ops[0].transform = mp.xform;
+			if (ch->child_chunk_count > 0 && dirty_ancestors.has(mp.box)) {
+				dirty_self.insert(mp.box); // a chunk below it is to be built again, and from what is inside the layer as it is now: record it
+				continue;
+			}
+			ch->ops[0].xw().transform = mp.xform;
+			if (ch->child_chunk_count > 0) {
+				ch->env_moved_serial = build_clock; // the chunks below it are not visited: what they hold of their `env` is older than the layer now
+			}
 			const uint64_t ver = out.next_chunk_version++;
 			ch->version = ver;
 			ch->subtree_version = ver;
@@ -8279,6 +8493,7 @@ public:
 		build_clock = out.build_serial + 1;
 		dirty_ancestors.clear();
 		compute_fx_state();
+		sync_svg_texts();
 		if (try_incremental_build()) {
 			out.build_serial++;
 			return;
@@ -8319,6 +8534,7 @@ DisplayList &DisplayList::operator=(const DisplayList &p_other) {
 	chunks_using_pointer = p_other.chunks_using_pointer;
 	chunks_with_shaders = p_other.chunks_with_shaders;
 	chunks_with_styleboxes = p_other.chunks_with_styleboxes;
+	watch_serial = p_other.watch_serial;
 	has_shader_pictures = p_other.has_shader_pictures;
 	prev_had_blend = p_other.prev_had_blend;
 	prev_cull_on = p_other.prev_cull_on;
@@ -8372,6 +8588,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	chunks_using_pointer = p_other.chunks_using_pointer;
 	chunks_with_shaders = p_other.chunks_with_shaders;
 	chunks_with_styleboxes = p_other.chunks_with_styleboxes;
+	watch_serial = p_other.watch_serial;
 	has_shader_pictures = p_other.has_shader_pictures;
 	prev_had_blend = p_other.prev_had_blend;
 	prev_cull_on = p_other.prev_cull_on;
@@ -8390,6 +8607,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	p_other.chunks_using_pointer = 0;
 	p_other.chunks_with_shaders = 0;
 	p_other.chunks_with_styleboxes = 0;
+	p_other.watch_serial = 0;
 	return *this;
 }
 
@@ -8527,20 +8745,20 @@ void DisplayList::_materialize_flat() {
 							op.resource_index += f.mat_off;
 						}
 					}
-					if (op.filter_index >= 0) {
-						op.filter_index += f.filter_off;
+					if (op.x().filter_index >= 0) {
+						op.xw().filter_index += f.filter_off;
 					}
-					if (op.viewport_index >= 0) {
-						op.viewport_index += f.vp_off;
+					if (op.x().viewport_index >= 0) {
+						op.xw().viewport_index += f.vp_off;
 					}
-					if (op.polygon_index >= 0) {
-						op.polygon_index += f.poly_off;
+					if (op.x().polygon_index >= 0) {
+						op.xw().polygon_index += f.poly_off;
 					}
-					if (op.mask_index >= 0) {
-						op.mask_index += f.mask_off;
+					if (op.x().mask_index >= 0) {
+						op.xw().mask_index += f.mask_off;
 					}
-					if (op.fx_begin >= 0) {
-						op.fx_begin += f.fx_off;
+					if (op.x().fx_begin >= 0) {
+						op.xw().fx_begin += f.fx_off;
 					}
 				}
 			}
@@ -8554,6 +8772,12 @@ void DisplayList::_materialize_flat() {
 	flat_dirty = false;
 }
 
+static uint64_t collect_walk_count = 0;
+
+uint64_t html_ui_collect_walks() {
+	return collect_walk_count;
+}
+
 void DisplayList::collect_shaders(Vector<Ref<Shader>> &r_out) const {
 	r_out.clear();
 	if (!chunks_valid) {
@@ -8563,6 +8787,7 @@ void DisplayList::collect_shaders(Vector<Ref<Shader>> &r_out) const {
 	if (chunks_with_shaders == 0 || chunks.is_empty() || !chunks[0]) {
 		return;
 	}
+	collect_walk_count++;
 	LocalVector<const DisplayChunk *> stack;
 	stack.push_back(chunks[0]);
 	while (!stack.is_empty()) {
@@ -8592,6 +8817,7 @@ void DisplayList::collect_styleboxes(Vector<Ref<StyleBox>> &r_out) const {
 	if (chunks_with_styleboxes == 0 || chunks.is_empty() || !chunks[0]) {
 		return;
 	}
+	collect_walk_count++;
 	LocalVector<const DisplayChunk *> stack;
 	stack.push_back(chunks[0]);
 	while (!stack.is_empty()) {

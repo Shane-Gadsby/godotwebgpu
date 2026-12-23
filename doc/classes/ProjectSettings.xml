@@ -1619,10 +1619,13 @@
 			If [code]true[/code], images are decoded off the main thread and show when they are ready. If [code]false[/code], a view decodes them in place. Has no effect in the editor.
 		</member>
 		<member name="html_ui/images/atlas" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], small images that arrive are copied into shared atlas pages, which takes one upload for each page in a frame instead of one for each image.
+			If [code]true[/code], small images (at most 64 by 64 pixels) that an [code]&lt;img&gt;[/code] shows are copied into shared atlas pages, which takes one upload for each page in a frame instead of one for each image. Images that CSS uses (backgrounds, masks, border images, list markers) and the ones the resource loader hands over keep textures of their own. Set it to [code]false[/code] to give every picture a texture of its own. The environment variable [code]GODOT_HTML_UI_ATLAS[/code] set to [code]0[/code] or [code]1[/code] overrides it for a run.
 		</member>
 		<member name="html_ui/images/cache_megabytes" type="int" setter="" getter="" default="64">
 			How much memory, in megabytes, the pictures that [HtmlView] pages load may keep cached. A picture no view draws any more is dropped once the cache is over this size, least recently used first; pictures that a view still draws are always kept. A picture is also read again when its file changes on disk. [code]0[/code] keeps only the pictures in use.
+		</member>
+		<member name="html_ui/images/web_decode" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a web export without thread support has the browser decode the PNG, JPEG and WebP pictures of [HtmlView] pages on a worker (with [code]createImageBitmap[/code]) instead of decoding them on the main thread, which would take a few milliseconds of every frame while a page's pictures arrive. The pixels are the ones the engine's own decoders give. Pictures that are imported resources (a [code].ctex[/code]), other file types, and pictures the browser cannot decode are still decoded by the engine. Set it to [code]false[/code] to decode every picture in the engine. Has no effect on other platforms, on a web export with thread support (which decodes on a worker thread), or when [member html_ui/images/async_decode] is off.
 		</member>
 		<member name="html_ui/input/device_switch/axis_engage" type="float" setter="" getter="" default="0.5">
 			How far, from [code]0.0[/code] to [code]1.0[/code], a gamepad stick or trigger must be pushed for [code]&lt;godot-input&gt;[/code] prompts to switch to showing the gamepad.

@@ -322,13 +322,23 @@ TEST_CASE("[HtmlUI][ImageDecode] a second view that wants the same picture is to
 	memdelete(two);
 }
 
-// The atlas is on for the test: small pictures that arrive are copied into a shared page.
+// The atlas is on for the test: small pictures that arrive are copied into a shared page. (It is on by default since task 715.)
 struct AtlasOn {
 	AtlasOn() {
 		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", true);
 	}
 	~AtlasOn() {
+		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", true);
+	}
+};
+
+// The atlas is off for the test.
+struct AtlasOff {
+	AtlasOff() {
 		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", false);
+	}
+	~AtlasOff() {
+		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", true);
 	}
 };
 
@@ -428,6 +438,7 @@ TEST_CASE("[HtmlUI][ImageDecode][Atlas] an <img> drawn from the atlas has its si
 
 TEST_CASE("[HtmlUI][ImageDecode][Atlas] off, a picture is a texture of its own") {
 	Fixture fixture;
+	AtlasOff off;
 	const String url = png_url(10, 10);
 	{
 		ImageDecodeScope scope(true);
@@ -463,6 +474,88 @@ TEST_CASE("[HtmlUI][ImageDecode] with no threads the main thread decodes in slic
 		CHECK(border_rect_of(view, vformat("i%d", i)).size == Size2(10 + i, 10));
 	}
 	memdelete(view);
+}
+
+// Task 740: a web export without threads hands png, jpeg and webp files to the browser, but only where the browser gives the pixels the
+// engine's decoders give: the same file types as the extension says, no CMYK jpeg, no EXIF orientation (a browser turns the picture), no 16-bit png.
+static Vector<uint8_t> insert_bytes(const Vector<uint8_t> &p_in, int64_t p_at, const Vector<uint8_t> &p_add) {
+	Vector<uint8_t> out;
+	out.append_array(p_in.slice(0, p_at));
+	out.append_array(p_add);
+	out.append_array(p_in.slice(p_at));
+	return out;
+}
+
+static Vector<uint8_t> bytes_of(const std::initializer_list<uint8_t> &p_list) {
+	Vector<uint8_t> v;
+	for (uint8_t b : p_list) {
+		v.push_back(b);
+	}
+	return v;
+}
+
+// A jpeg with an Exif segment (right after the start of image) whose first directory holds Orientation = p_orientation.
+static Vector<uint8_t> jpeg_with_orientation(const Vector<uint8_t> &p_jpeg, int p_orientation, bool p_little_endian) {
+	Vector<uint8_t> seg;
+	if (p_little_endian) {
+		seg = bytes_of({ 0xff, 0xe1, 0x00, 34, 'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 0x2a, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, (uint8_t)p_orientation, 0, 0, 0, 0, 0, 0, 0 });
+	} else {
+		seg = bytes_of({ 0xff, 0xe1, 0x00, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, (uint8_t)p_orientation, 0, 0, 0, 0, 0, 0 });
+	}
+	return insert_bytes(p_jpeg, 2, seg);
+}
+
+TEST_CASE("[HtmlUI][ImageDecode] the browser decodes a web picture only where it gives the engine's pixels") {
+	Ref<Image> img = Image::create_empty(8, 8, false, Image::FORMAT_RGB8);
+	img->fill(Color(0.3f, 0.5f, 0.7f));
+	const Vector<uint8_t> png = img->save_png_to_buffer();
+	const Vector<uint8_t> jpg = img->save_jpg_to_buffer(0.9f);
+	const Vector<uint8_t> webp = img->save_webp_to_buffer(false, 0.9f);
+	REQUIRE(png.size() > 33);
+	REQUIRE(jpg.size() > 4);
+	REQUIRE(webp.size() > 12);
+
+	// Plain files of each type: the browser does them.
+	CHECK(ImageDecode::browser_matches_engine(png, "image/png"));
+	CHECK(ImageDecode::browser_matches_engine(jpg, "image/jpeg"));
+	CHECK(ImageDecode::browser_matches_engine(webp, "image/webp"));
+
+	// A file that is not what its type says (the engine's loader goes by the extension and refuses it), or a type nobody asked for.
+	CHECK_FALSE(ImageDecode::browser_matches_engine(jpg, "image/png"));
+	CHECK_FALSE(ImageDecode::browser_matches_engine(png, "image/jpeg"));
+	CHECK_FALSE(ImageDecode::browser_matches_engine(png, "image/webp"));
+	CHECK_FALSE(ImageDecode::browser_matches_engine(png, "image/gif"));
+	CHECK_FALSE(ImageDecode::browser_matches_engine(Vector<uint8_t>(), "image/png"));
+	CHECK_FALSE(ImageDecode::browser_matches_engine(bytes_of({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }), "image/webp"));
+
+	// A 16-bit png: the engine and the browser round it to 8 bits differently.
+	Vector<uint8_t> png16 = png;
+	REQUIRE(png16[24] == 8); // (the bit depth is the 9th byte of the header chunk's data)
+	png16.write[24] = 16;
+	CHECK_FALSE(ImageDecode::browser_matches_engine(png16, "image/png"));
+
+	// An EXIF orientation other than 1 (either byte order): the browser would turn the picture. Orientation 1 turns nothing.
+	CHECK_FALSE(ImageDecode::browser_matches_engine(jpeg_with_orientation(jpg, 6, true), "image/jpeg"));
+	CHECK_FALSE(ImageDecode::browser_matches_engine(jpeg_with_orientation(jpg, 3, false), "image/jpeg"));
+	CHECK(ImageDecode::browser_matches_engine(jpeg_with_orientation(jpg, 1, true), "image/jpeg"));
+	CHECK(ImageDecode::browser_matches_engine(jpeg_with_orientation(jpg, 1, false), "image/jpeg"));
+
+	// An eXIf chunk in a png (after the 25 bytes of the signature and the header chunk) or an EXIF chunk in a webp.
+	CHECK_FALSE(ImageDecode::browser_matches_engine(insert_bytes(png, 33, bytes_of({ 0, 0, 0, 4, 'e', 'X', 'I', 'f', 0, 0, 0, 0, 0, 0, 0, 0 })), "image/png"));
+	CHECK_FALSE(ImageDecode::browser_matches_engine(insert_bytes(webp, webp.size(), bytes_of({ 'E', 'X', 'I', 'F', 4, 0, 0, 0, 0, 0, 0, 0 })), "image/webp"));
+
+	// A jpeg with four components (CMYK): the engine refuses it. (The count of components is in the frame header, at the 5th byte of its body.)
+	Vector<uint8_t> cmyk = jpg;
+	bool found = false;
+	for (int64_t i = 2; i + 10 < cmyk.size(); i++) {
+		if (cmyk[i] == 0xff && (cmyk[i + 1] == 0xc0 || cmyk[i + 1] == 0xc2)) {
+			cmyk.write[i + 9] = 4;
+			found = true;
+			break;
+		}
+	}
+	REQUIRE(found);
+	CHECK_FALSE(ImageDecode::browser_matches_engine(cmyk, "image/jpeg"));
 }
 
 } // namespace TestHtmlUIImageDecode

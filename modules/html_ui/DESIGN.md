@@ -242,6 +242,14 @@ pass, so moved rows keep identity, focus, form state and running transitions; te
 document. A hidden `bind:if` element is detached behind a comment placeholder with its bindings suspended. Hooks elsewhere
 are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
 
+Cost of a list (task 724): the dependencies of a binding in a row that read the row's own item (`r.name`, `index`) are filed under
+the row's scope (`Scope::row_bindings`), not in `by_root`, so a change to `rows[5].name` looks at the six bindings of row 5, not every
+binding of every row; `lists_by_root` finds the `for` bindings whose list a path runs through. Bindings of the same expression text share
+one parsed `Expression` (`_parse_shared`). `_apply_for` claims rows from both ends by key first, hashes only the middle, and clones a row
+with `Dom::clone_subtree()`. `notify_list_changed(path)` marks a path as a membership change: what reads the list as a whole runs, the
+rows' own bindings do not. `ViewBindings::test_old_lists` brings the old way back in the same binary (counters in the
+`[HtmlUI][Binding][Perf][Counts][Lists]` tests).
+
 Paint order note: a positioned box with `z-index: auto` is painted as a unit, but its positioned descendants belong to the
 nearest enclosing stacking context's lists, not to the box (`_collect_rec` recurses through it). The painter's root canvas
 item has draw index -1, so every hosted child Control draws above the page whatever its index. Slots are repositioned on
@@ -434,7 +442,11 @@ first line's end, rebuild with `Ifc::fl_limit` (items split, `metrics_fl` for li
 View transitions (`view/html_view_transition.{h,cpp}`): `ViewTransitions::start` updates, captures each named element's part of
 the display list (nearest named owner) into canvas items through its own `CanvasPainter` (keeping the layout's `fonts_in_use`
 alive), runs the callback, captures the new state, and builds real DOM pseudo-elements (`godot-view-transition`, `godot-vt-*`,
-`data-vt-name`) that `::view-transition-*` selectors map to. UA rules and one `@keyframes` per group are a user-agent-origin sheet.
+`data-vt-name`) that `::view-transition-*` selectors map to. UA rules and one `@keyframes` per group are a user-agent-origin sheet,
+written again by each transition and handed over by `_install_sheet()` through `StyleEngine::set_sheets_adding_unmatched()`: the rule index is made again but no
+element is restyled and no sheet of the page collected (a transition used to set `sheets_dirty` twice, which restyled the whole page and collected every sheet each time). Its entry stays in
+the view's list after the transition: the rules match only the transition's own elements. A live new snapshot (`_refresh_new`) is brought up to date in place
+(`_update_snapshot`: the painter's `replay` finds what changed; the viewport draws again only when it did), not freed and made again.
 While running the page paints into a hidden holder (`paint_parent`); `_sync_visuals` places the snapshots each frame; the
 transition ends when `StyleEngine::node_has_running_animation` is false for every pseudo-element, or on skip.
 
@@ -475,7 +487,7 @@ the viewport).
 `HtmlView` per `<iframe>` capped by `max_iframe_depth`). `paint/svg_raster.{h,cpp}`: SVG info, root rewrite, an LRU raster cache
 keyed on (source, size, view box) bounded by `max_svg_cache_bytes` and shared by all views, the file loader and the inline
 serialiser (inline `<svg>` is written back out with the cascade's `fill`/`stroke`/`stroke-width`/`color` and rasterised by ThorVG
-at box size times the device scale). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
+at box size times the device scale; the text and its hash are kept per element in `PaintCache::svg_texts` until the DOM's content changes or a node at or under the svg is on the dirty list, and not at all for an svg that pulled in something from elsewhere in the document: an unchanged icon is one look-up, task 719). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
 `styles`, `media`, `raster_scale`; `MediaEnvironment.env_vars`, `StyleContext.device_pixel_ratio`, `VarLookup.env_vars`,
 `BackgroundLayer.image_resolution` are new. `HtmlView.device_pixel_ratio` is the raster scale (display or window/canvas scale,
 whichever is larger; `set_raster_scale()` overrides). @font-face `unicode-range` faces of one family/weight/style form a composite
@@ -839,7 +851,7 @@ the hit rect across the whole bar), `thin` and `start_disabled`/`end_disabled`; 
 the mouse. Snapping uses `snap_flow(frame, rtl)` for the container's axes and start side, converting candidates with `scroll_min`.
 `Box::hit_ink` (set in `compute_overflow`) and `LayoutTree::refresh_hit_special` let `hit_box` skip children whose ink cannot hold the
 pointer (not under transform, fixed, sticky, perspective, preserve-3d or anchors); `layout_stamp` and
-`StyleEngine::get_computed_stamp()` invalidate it, and `hit_pruning` can be switched off for the exactness test (7.46 ms to 0.04 ms on
+`StyleEngine::get_hit_stamp()` invalidate it (the hit stamp moves when an element gains or loses a transform, `backface-visibility: hidden`, `position: fixed` or `sticky`, not with every frame of an animation: `ComputedStyle::hit_special()` is what it watches, task 705), and `hit_pruning` can be switched off for the exactness test (7.46 ms to 0.04 ms on
 5,000 rows). `Box::rel_shift` records the relative offset, so end padding (now scrollable overflow, as Chrome) counts a box where the
 flow put it. Pointer motion and press use `_update_if_pending()`. The `animation` shorthand takes no timeline and resets
 `animation-timeline`/`animation-range`. Pixel harness: `<meta name="pixel-actions">` (scroll, move, down, up, wait), `sb_*` fixtures
@@ -2165,7 +2177,7 @@ per animating panel per frame; for a wall of always-redrawing panels turn `mipma
 
 **Decode scope** (`paint/image_decode.{h,cpp}`). `html_ui_load_image()` is synchronous unless an `ImageDecodeScope(true)` is open on the main thread; `HtmlView::_update()` opens one for every update that is not forced (`async_image_decode && !p_force`), so a frame never decodes a picture in place while `update_now()` (a forced update) still does. In the scope a picture that is not cached becomes a decode job and the call answers `IMAGE_PENDING` (`html_ui_load_image(url, base, gate, &state)`; `ImageState` is `IMAGE_READY`, `IMAGE_PENDING` or `IMAGE_FAILED`) with a null texture. The gate's checks (path, count, header size) still run first and synchronously; a file that is neither a resource nor on disk is `IMAGE_FAILED` at once, with nothing to wait for.
 
-**Jobs.** `ImageDecode::start_file()` / `start_data()`: a `ResourceLoader` threaded request when the path is an imported resource, else a `WorkerThreadPool` task that reads and decodes into an `Image` (a data: URL's bytes likewise), else, with no threads (`!THREADS_ENABLED`, or no pool threads, or one processor: a web export without thread support), a job `tick()` decodes in place. `ImageDecode::tick(budget_usec = 2000)` (each view calls it every frame) takes finished jobs in the order they were requested, makes their textures (or places them in the atlas) on the main thread, stops for the frame when the budget is spent (one job is always taken), and uploads the dirty atlas pages once. The result goes into the image cache; a failed decode is cached as null, as the synchronous path does. `wait_for(key)` / `wait_all()` finish jobs now (hold and delay do not apply), and a synchronous request for a key whose job is running waits for it. `html_ui_clear_image_cache()` waits for the tasks and drops every job. `set_hold(true)` keeps finished jobs from `tick()` (tests); the project setting `html_ui/debug/image_load_delay` (seconds) keeps each picture pending at least that long (looks, slow-disk simulation).
+**Jobs.** `ImageDecode::start_file()` / `start_data()`: a `ResourceLoader` threaded request when the path is an imported resource, else a `WorkerThreadPool` task that reads and decodes into an `Image` (a data: URL's bytes likewise), else, with no threads (`!THREADS_ENABLED`, or no pool threads, or one processor: a web export without thread support), a job `tick()` decodes in place, except that on the web (`WEB_ENABLED`) a png, jpeg or webp file that is not an imported resource, or a data: URL of those types, is handed to the browser (task 740: `godot_js_html_ui_image_decode_*` in `library_godot_html_ui.js`: a worker runs `createImageBitmap` with `premultiplyAlpha: none`, `colorSpaceConversion: none` and `imageOrientation: none`, uploads the bitmap to a WebGL 2 texture unpremultiplied and reads it back, so the RGBA pixels equal the engine decoders'; `Job::web_id`, `ready()` polls, `complete()` takes the pixels or, when the browser failed or a synchronous request cannot wait, cancels and decodes in place; project setting `html_ui/images/web_decode`, on; `Module['htmlUiImageStats']` counts started, ready, failed and cancelled for the web test). `ImageDecode::tick(budget_usec = 2000)` (each view calls it every frame) takes finished jobs in the order they were requested, makes their textures (or places them in the atlas) on the main thread, stops for the frame when the budget is spent (one job is always taken), and uploads the dirty atlas pages once. The result goes into the image cache; a failed decode is cached as null, as the synchronous path does. `wait_for(key)` / `wait_all()` finish jobs now (hold and delay do not apply), and a synchronous request for a key whose job is running waits for it. `html_ui_clear_image_cache()` waits for the tasks and drops every job. `set_hold(true)` keeps finished jobs from `tick()` (tests); the project setting `html_ui/debug/image_load_delay` (seconds) keeps each picture pending at least that long (looks, slow-disk simulation).
 
 **Arrival.** Every arrival is appended to a log (`ImageDecode::serial()`, `arrivals_since()`, 4,096 entries; a reader that fell behind treats everything it waits for as arrived). A view collects the keys it found pending during its updates (`image_waits`); `HtmlView::_images_poll()` (each `_frame`, and `update_now()` with a wait) takes the arrivals that are its own and `_images_arrived()` (`view/html_view_images.cpp`) marks only the elements that use them: an `<img>`, `input type=image` or `<video poster>` by its attribute, and any element or pseudo-element style by `generated_image_url`, `list-style-image` and `content: url()` (layout and paint), `background-image`, `mask-image`, `mask-border-source` and `border-image-source` (paint only). The images are one job per key however many views and elements want it.
 
@@ -2175,7 +2187,7 @@ per animating panel per frame; for a wall of always-redrawing panels turn `mipma
 
 **Atlas** (`paint/image_atlas.{h,cpp}`, off by default: `html_ui/images/atlas`, `GODOT_HTML_UI_ATLAS=0|1` overrides it for A/B runs). A decoded picture of at most 64x64 px that arrives through the decoder is copied, with its edge pixels repeated one pixel around it, into a 512x512 RGBA8 page (shelf packing; the page's CPU copy is kept for the next update and for `make_whole()`), and the cache holds an `AtlasTexture` of its region. `html_ui_load_image(..., p_atlas_ok)`: only the `<img>` layout and paint sites pass true; every other caller (shader samplers, masks, border images, backgrounds, list markers) gets a texture of the picture alone, made from the page on the first such request and cached. Pages upload once per `tick()` (`ImageAtlas::upload_count()`). Pictures from the resource loader, bigger ones, and every synchronous decode keep textures of their own.
 
-**Atlas decision (measured, left off).** `bench_vs_control`'s 500 slot inventory with `<img>` icons (100 files, 36x36), `GODOT_HTML_UI_ATLAS=0|1` interleaved, 5 rounds, RTX 4080 SUPER under Xvfb: main thread work before draw 3.18 -> 3.04 ms (the off runs span 2.94 to 3.39), render CPU 0.60 -> 0.58 ms, GPU 3.34 ms both, draw calls 1,531 both, canvas items 1,062 both, frame 17.3 -> 17.1 ms. The 500 `<img>` draws stay 500 draw calls whatever texture they read; the 1 ms the earlier sprite sheet probe saved came from one CSS background instead of 500 elements, which atlasing cannot give. So `html_ui/images/atlas` stays off. Imported (resource loader) pictures are copied in only when `Texture2D::get_image()` returns them uncompressed and at most 64 px. Tests: `[ImageDecode][Atlas]` (one upload for forty pictures, padding ring, region callers only, off means own texture).
+**Atlas decision (measured on 2026-12, left off until task 715 turned it on: see below).** `bench_vs_control`'s 500 slot inventory with `<img>` icons (100 files, 36x36), `GODOT_HTML_UI_ATLAS=0|1` interleaved, 5 rounds, RTX 4080 SUPER under Xvfb: main thread work before draw 3.18 -> 3.04 ms (the off runs span 2.94 to 3.39), render CPU 0.60 -> 0.58 ms, GPU 3.34 ms both, draw calls 1,531 both, canvas items 1,062 both, frame 17.3 -> 17.1 ms. The 500 `<img>` draws stay 500 draw calls whatever texture they read; the 1 ms the earlier sprite sheet probe saved came from one CSS background instead of 500 elements, which atlasing cannot give. So `html_ui/images/atlas` stayed off. That measurement was of 500 `<img>` draws that each followed another texture in the run; once a run's ops are drawn grouped by texture (`_plan_run()`, task 715: see "GPU side of painting" below) the icons of a run that share a page are one batch. On the list of `tests/gpu_paint` the atlas alone moved no draw call (the ordering took 255 to 120), so it is on for the fewer textures and uploads, not for a count of draws. Imported (resource loader) pictures are copied in only when `Texture2D::get_image()` returns them uncompressed and at most 64 px. Tests: `[ImageDecode][Atlas]` (one upload for forty pictures, padding ring, region callers only, off means own texture).
 
 **Decode numbers.** 16 PNG files of 1024x1024 in one page, first frame 331 ms decoding in place, 137 ms with `async_image_decode`; arrival frames 12-13 ms (a 2 ms budget of texture making a frame) against 9.6 ms idle. 500 small imported icons: 155 -> 147 ms (the first frame is mostly the engine's own start).
 
@@ -2915,6 +2927,16 @@ to what changed rather than walking the whole page.
   for the painter, which is unchanged. A scroller with chunks below it gets `env_moved_serial`, so a later edit in a child builds it once.
   `PaintCache::test_no_patch` gives the old rule for tests. Not done: a text edit (the text box is made new), culled pages, DL-6's
   z-list reuse and cull-by-position, PNT-10 (`canvas_painter.cpp`).
+- **A display item is 232 bytes, and a small chunk is two heap blocks (task 714, DL-4 and DL-9).** `PaintOp` was 360 bytes of every field of every
+  kind. The fields few kinds use are `PaintOpExt` (`display_list.h`, 128 bytes), owned by `PaintOp::ext` and made only for an op that needs it: a
+  layer's (`opacity`, `transform`, `filter_index`, `ancestor_alpha`, `viewport_index`, `mask_index`), a clip's `polygon_index`, a stroked, moved or
+  glyph-effect text's (`stroke_width`, `stroke_color`, `text_shift`, `glyph_from`, `glyph_to`, `fx_begin`, `fx_count`) and a box-shadow's `shadow`.
+  `op.x()` reads them (the defaults when the op has none) and `op.xw()` makes them for a write; a copy of an op copies its ext, and the painter's
+  hash reads the same values, so it covers them. A plain box, text or image op has no ext. A chunk keeps its first item in the chunk
+  (`InlineVec<ChunkItem, 1>`), reserves room for two ops when it is made, and the `ChunkPatchData` every chunk is given while it is built (task
+  713) is taken from and returned to a small per thread pool when the chunk is too small to keep it. Not done: an exact-size `ops` array (a
+  chunk grows by half, so a big one holds about a third more room than ops), per-kind records instead of one struct (the other 232 bytes), a
+  repeated background as one op, `DisplayList::ops` (the flat copy) kept after it is asked for.
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`
@@ -3712,6 +3734,56 @@ always did.
 
 Tests: `[HtmlUI][DevTools][Console]` in `tests/test_html_ui_devtools_console.h` and the console block and the breakpoint block of `game_test.mjs`.
 
+### Sources debugging of the game's GDScript (task 671, phase 3)
+
+Chrome's Sources panel debugs the GDScript of a game run from the editor. The design is the board document `devtools-live-console-2026-12-23`,
+"Phase 3". Code: `editor/cdp/cdp_debugger.{h,cpp}` (`CdpGameDebugger`, owned by `HtmlUICdp`, made when a client first sends a Debugger message),
+the frame evaluation in `cdp_evaluate.cpp`, the conditions in the game (`cdp_set_breakpoint_conditions`, `game_devtools.cpp`), and one hook in
+`core/debugger/script_debugger.h`.
+
+- **The editor is the debugger.** `Debugger.*` of a game's page is answered in the editor from `EditorDebuggerNode` and the `ScriptEditorDebugger` of the
+  game's tab (the session number of a game is its tab's index), so a stop, a step and a breakpoint are the same ones in Godot's Debugger panel and in
+  Chrome, and a Continue pressed in Godot shows in Chrome. Every `.gd` and `.gdb` file of the project is a `Debugger.scriptParsed` (id
+  `gd:res://x.gd`, url `file://<absolute path>`, so Sources files them under the project's folders); a message the class does not take goes to the game.
+- **Several games.** A stop is per game (`Stop`: frames, serial, reason), each client belongs to the game of its page, and a step or resume acts on that
+  game only. A breakpoint is Godot's, so it is set in every game; the stop is told to the clients of the game that hit it.
+- **Breakpoints belong to the DevTools that set them.** Each `setBreakpointByUrl` has an id of its own (the frontend asks again for a moved line and
+  removes the first request: the line stays set until the last id on it goes). When a client closes, its breakpoints are taken back from Godot unless
+  Godot had the line before (a click in the script editor's gutter): `godot_had` is checked at set time with `EditorDebuggerNode::has_breakpoint()`.
+  A DevTools breakpoint is also shown in the gutter of Godot's script editor (the signal `breakpoint_set_in_tree`, which keeps it for a script that is
+  not open).
+- **Where a breakpoint can be.** The lines of the statements as the GDScript parser (`GDScriptParser`, with `MODULE_GDSCRIPT_ENABLED`) and the
+  compiler's line markers see them (`CdpGameDebugger::statement_lines()`): the statements of function bodies and of the branches of `if`, `elif`,
+  `for`, `while` and `match`, the first value of a member, inline setters and getters, and the lines inside a statement that holds a lambda. An `else:`,
+  a comment, a header or the continuation of a multi-line value is not a place, and a click there moves to the next statement (ten lines at most). A script
+  that does not parse falls back to a guess from the text. Cached by the md5 of the text.
+- **Variables are read in the game.** The game is stopped in its debug loop and answers its page's DevTools messages there. The scopes of a frame
+  (`godot-scope:<serial>:<frame>:<scope>`; locals, members as "closure", globals) are objects the console lists (`cdp_evaluate_frame_scope`), so an
+  object, an array, a Vector2 or an autoload opens in the Scope pane as in the console, and a member can be edited. `this` of a frame is asked with the
+  private method `Godot.frameThis` (editor questions to the game have ids from `1 << 40` and their answers are swallowed). `Debugger.evaluateOnCallFrame`
+  is `Runtime.evaluate` with `godotFrame` (the Console and the Watch pane use the selected frame), `Debugger.setVariableValue` is
+  `Godot.setFrameVariable` (a member is written; a local or a global is refused with the reason, since Godot keeps them on the stack). When the game runs
+  again the objects of the stop are released.
+- **Pause on exceptions** is Godot's "ignore error breaks" switch: `none` ignores errors, any other state stops at them (Godot reports only errors nothing
+  caught). The state a frontend sends when it attaches changes nothing (it is not a choice), and Godot's own setting is given back when the DevTools that
+  changed it closes. A stop at an error is `reason: "exception"` with the error's words as `data.description`.
+- **Conditions and logpoints.** `condition` of `setBreakpointByUrl` is a Godot `Expression` over the frame's locals, members and the autoloads (the
+  frontend adds a `//# sourceURL=` line, which is cut off), and a logpoint arrives as `/** DEVTOOLS_LOGPOINT */ console.log(a, b)`. Godot's breakpoint
+  table has no conditions, so the editor sends the games a table (`html_ui:cdp_breakpoints`) of the lines that have no plain breakpoint, and
+  `ScriptDebugger::set_breakpoint_filter()` lets the game ask before a breakpoint stops (a pointer test on a line that has a breakpoint, nothing
+  otherwise): a true condition stops, a condition that cannot be evaluated stops and says why in the console, a logpoint writes its message to the
+  console with the script and line and never stops, and with breakpoints deactivated neither is evaluated.
+- **Two traps.** The `Debugger.pause` the frontend sends while it attaches (between `Page.waitForDebugger` and `Runtime.runIfWaitingForDebugger`)
+  must be ignored, or every game stops when DevTools opens. Two editors on one machine share the debugger port 6007, so a test editor sets its own
+  `network/debug/remote_port` (the cdp_test plugin uses the listener's port plus 7; `cdp_test` itself uses plus 1).
+- **What cannot be done from the server.** The hover popover only works where the file parses as JavaScript: the frontend finds the hovered name in the
+  syntax tree of the file parsed with the mime of its url (`.gd` is JavaScript to it), so an identifier inside a `func name(n: int) -> int:` body sits
+  under a parse error and gets no popover (class-level `var x := ...` lines and a selected name do). The colours are the JavaScript mode's for the same
+  reason. Godot reports no await stack, so there is none. Serving the files under another url would change the names Sources shows.
+- Tests: `tests/cdp_devtools/debugger_test.mjs` (real editor, real game, raw CDP; `project/addons/cdp_test/plugin.gd` has commands to set a breakpoint in
+  Godot's own gutter and to list the gutters and the Breakpoints lists), `debugger_multi_test.mjs` (Run Instances with two games, `run.sh` writes the
+  metadata), and `[HtmlUI][DevTools][Debugger]` (`tests/test_html_ui_devtools_debugger.h`, the statement lines).
+
 ## Selecting page text by touch (task 520)
 
 `HtmlView.touch_text_selection` (default: project setting `html_ui/gestures/touch_text_selection`, off) lets a long press select the
@@ -3762,3 +3834,13 @@ events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_updat
   null, so the gesture, pointer and paint paths are those of before (the whole `[HtmlUI]` suite is the proof).
 - Tests: `tests/test_html_ui_touch_selection.h`, each proven to fail without its code (a temporary `TS_MUTATE` switch per branch).
   The device kit's step 10 (`tests/html_ui_device_checks`) is the hand check on a phone.
+
+## GPU side of painting (tasks 715, 716, 717)
+
+Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log), speed-ups after; `tests/test_html_ui_gpu_paint.h` holds the counts and `tests/gpu_paint/run.sh` the pictures (each speed-up off and on, and the build before).
+
+**Draw calls (715).** The engine starts a draw call at every change of texture inside a canvas item (`renderer_canvas_render_rd.cpp`: texture, MSDF, LCD), and a run's ops are recorded in paint order, so a list of rows with a background, a text and an icon each switched three times a row. `_plan_run()` (once for each run recorded; the order is kept in `Node::run_order` for `_rewrite_rows()`, empty when it is paint order) puts each op in the latest batch of its texture (`_plan_key()`: the data texture for boxes, shadows and gradients; the font and size of the first glyph for a text; the picture's texture for an image) unless an op that is drawn after that batch and was painted before this one overlaps it (the ink rectangles: the quad a box or shadow draws, the line box widened by the glyphs' reach for a text, the rectangle of an image). An op that cannot be bounded (a stylebox, a text with a stroke, an effect or a vertical flow) stays behind everything painted before it. `Stats::run_batches` is the draw calls the commands of the recorded runs make; `run_batches_paint_order` what they would make in paint order. `GODOT_HTML_UI_ORDER=0` (or `set_order_by_texture(false)`) turns it off. With the image atlas on, its pictures share one texture, so the icons of a run are one batch; it is off by default, as on the measured list it moved no draw call.
+
+**Pixels (716).** An outer box-shadow is the frame around `_shadow_hole()` (the box less the curves of its corners and four pixels: where its own coverage is 1 and the shadow's alpha exactly 0), up to four quads of the one row (`Stats::shadow_quad_area`: 161,397 px2 for the test page against 55,688); the hash of a shadow's commands includes the radii for that reason. A shadow's eight slots are read once per vertex into flat varyings (`v_b0` to `v_b4` as the box has them, `v_s5` to `v_s7`), so a shadow's pixel fetches nothing (33 texels before); `stop_pos()` reads one float, not four to take one; a border's style one float and a gradient's `under` and `per` what they use. `GODOT_HTML_UI_SHADOW_RING=0` turns the frame off. Not done: an RGBA32F data texture (one fetch for a slot), which needs `texture_2d_update_rows()` widened and a check that the web driver binds a float texture to a `sampler2D` with `texelFetch`; the lighter blur kernel (PNT-9) changes the blur's profile.
+
+**Copies of the render target (717).** A backdrop-filter or blend layer asks the engine for a copy of the target behind it (`canvas_item_set_copy_to_backbuffer`); `_set_copy_rect()` gives the element's rectangle grown by the blur's reach (6 + 6 sigma, at most 406 px, plus the drop-shadow offsets) instead of an empty rectangle (the whole target). The engine used `copy_back_buffer->rect` as pixels, though the cull makes `screen_rect` (the rectangle through the item's transform and the canvas', cut to the clip): `renderer_canvas_render_rd.cpp` now rounds that outwards. A later item that reads the screen texture takes the copy only when it lies inside the rectangle copied (`screen_texture_region`), else it asks for the whole target as before. `GODOT_HTML_UI_COPY_RECT=0` asks for the whole target again; `get_backdrop_copies()` counts the copies of each kind; the engine's verbose log has a `Back buffer copies: N, P pixels` line for each frame that copied. An empty `PUSH_CLIP`/`POP_CLIP` pair inside a chunk (an `<img>` leaves one after its picture) no longer makes the chunk unbucketable, which is what let the chunks of a list share a run at all. A bucket is at most eight chunks and 32 ops, so the grouping reaches that far. Not done: PNT-4 (a rounded clip in the fragment shader), PNT-7 (a quiet blend or isolation layer rendered once) and PNT-16 (a colour-only filter folded into the colours).

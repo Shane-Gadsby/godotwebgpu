@@ -48,9 +48,111 @@ struct ExpandedDecl {
 	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
 	StringName custom; // CSS_PROP_CUSTOM: the property name.
 	CssTokenList value;
+	// The value typed ahead of time (task 678): a style in which only this property's fields are set, made when the rule's index was
+	// finalised, for a value that means the same to every element (css_value_is_context_free()). The cascade copies the property out of it
+	// instead of parsing the tokens again for each element. Null: not typed (a var(), an em, a url() ...), parse it. Owned by the
+	// PreparedValues of the RuleIndex the declaration is in, which is held for as long as the declaration is.
+	const ComputedStyle *prepared = nullptr;
 	int decl_index = -1; // Index in the source rule's (or style attribute's) declaration list.
 	uint32_t seq = 0; // Source order, global across sheets.
 	const String *base_path = nullptr; // For url() resolution.
+};
+
+// The styles that hold the typed values of an index's declarations (ExpandedDecl::prepared). A style holds one value of each property, so
+// the values of a property go into different styles ("banks"): the first of a property in the first bank, its second distinct value in the
+// second ... and a bank costs a style, not one per declaration; equal values of a property (a hundred `display: block`) share a place. Made
+// once when the index is finalised and never changed after, so views read it without a lock. Reference counted, because an index is copied
+// (a view's tables become the shared index) and its declarations keep pointing into the banks.
+class PreparedValues {
+	struct Block {
+		LocalVector<ComputedStyle *> banks;
+		uint16_t used[CSS_PROP_LONGHAND_COUNT] = {}; // banks holding a value of the property
+		HashMap<String, const ComputedStyle *> by_value; // (property, tokens) -> the bank
+		SafeNumeric<uint32_t> refs;
+		~Block() {
+			for (ComputedStyle *b : banks) {
+				memdelete(b);
+			}
+		}
+	};
+	Block *block = nullptr;
+
+	void release() {
+		if (block && block->refs.decrement() == 0) {
+			memdelete(block);
+		}
+		block = nullptr;
+	}
+
+public:
+	static constexpr uint32_t MAX_BANKS = 1024; // 4 MB: a page with more distinct values of one property than that parses the rest
+	PreparedValues() {}
+	PreparedValues(const PreparedValues &p_other) :
+			block(p_other.block) {
+		if (block) {
+			block->refs.increment();
+		}
+	}
+	PreparedValues &operator=(const PreparedValues &p_other) {
+		if (this != &p_other) {
+			if (p_other.block) {
+				p_other.block->refs.increment();
+			}
+			release();
+			block = p_other.block;
+		}
+		return *this;
+	}
+	~PreparedValues() { release(); }
+	void clear() { release(); }
+	void ensure() {
+		if (!block) {
+			begin();
+		}
+	}
+	void begin() {
+		release();
+		block = memnew(Block);
+		block->refs.set(1);
+	}
+	uint32_t bank_count() const { return block ? block->banks.size() : 0; }
+	// The bank that holds the value (key made by value_key()), or null when it has not been typed yet.
+	const ComputedStyle *find(const String &p_key) const {
+		const ComputedStyle *const *f = block ? block->by_value.getptr(p_key) : nullptr;
+		return f ? *f : nullptr;
+	}
+	// A bank with room for a value of p_prop (null when the cap is reached). The caller applies the value to it and then add()s it.
+	ComputedStyle *take(CssProp p_prop) {
+		if (!block) {
+			return nullptr;
+		}
+		const uint32_t slot = block->used[p_prop];
+		if (slot >= block->banks.size()) {
+			if (block->banks.size() >= MAX_BANKS) {
+				return nullptr;
+			}
+			ComputedStyle *bank = memnew(ComputedStyle);
+			*bank = css_initial_style();
+			block->banks.push_back(bank);
+		}
+		return block->banks[slot];
+	}
+	void keep(CssProp p_prop, const String &p_key, const ComputedStyle *p_bank) {
+		block->used[p_prop]++;
+		block->by_value.insert(p_key, p_bank);
+	}
+	void remember_untyped(const String &p_key) { block->by_value.insert(p_key, nullptr); }
+	bool knows(const String &p_key, const ComputedStyle *&r_bank) const {
+		if (!block) {
+			return false;
+		}
+		HashMap<String, const ComputedStyle *>::ConstIterator it = block->by_value.find(p_key);
+		if (!it) {
+			return false;
+		}
+		r_bank = it->value;
+		return true;
+	}
 };
 
 struct DeclSet {
@@ -178,7 +280,9 @@ struct StyleScratch {
 	ComputedStyle probe_a, probe_b; // inherited_differs()
 	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
 	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place())
+	ComputedStyle script_under, script_from, script_to; // One longhand each: the value under a script animation and the two ends it composites (anim_sample_keyframes())
 };
+bool keyframe_declarations_context_free(const Vector<CssDeclaration> &p_decls); // style_animation.cpp
 StyleScratch &style_scratch(); // this thread's, made on first use
 CascadeResult *cascade_scratch_take(); // a CascadeResult of this thread's pool, empty
 void cascade_scratch_give(CascadeResult *p_cascade);
@@ -313,6 +417,29 @@ struct RunningAnimation {
 	Vector<KeyframeStyle> keyframes; // Sorted by offset, with implicit 0 and 1 keyframes.
 	LocalVector<uint16_t> props; // Union of animated longhands.
 	Vector<StringName> custom_props; // Union of animated custom properties.
+	// What a tick samples, per animated longhand, built from `keyframes` when the first tick needs it (task 686, VAL-8): the keyframes
+	// that declare the property in offset order, with the implicit ends. A segment names its keyframe by index (-1: the underlying
+	// value), so a copy of the animation stays right. Anything that changes `keyframes` or `props` calls forget_tracks().
+	struct TrackSegment {
+		double offset = 0.0;
+		int32_t keyframe = -1; // index into `keyframes`; -1 the underlying value (the base, or for a script animation what is under it)
+	};
+	struct PropertyTrack {
+		uint16_t prop = 0;
+		LocalVector<TrackSegment> segments;
+	};
+	LocalVector<PropertyTrack> tracks;
+	bool tracks_valid = false;
+	void forget_tracks() {
+		tracks.clear();
+		tracks_valid = false;
+	}
+	// Whether the keyframes were built from declarations that read nothing of the element's style (task 686, VAL-6): plain numbers,
+	// px, deg, s, ms and % lengths, colours and keywords, and only longhands that animate in place. Then a style change that is not
+	// to the @keyframes rule leaves them as they are. `rule` and `epoch` say which rule they came from.
+	bool context_free = false;
+	const void *rule = nullptr;
+	uint32_t epoch = 0;
 };
 
 // The timing of one effect, in seconds (Web Animations 1 section 3).
@@ -400,6 +527,11 @@ struct ElementAnim {
 	LocalVector<uint16_t> applied_props;
 	bool applied_in_place = false;
 	bool moved = false; // a tick changed the transform since the scroll range around the element was last settled (when the animation ends)
+	// Task 686 (VAL-12): the last tick found nothing running, nothing changed and nothing to follow (no script animation, no custom
+	// property, no scroll or view timeline), so ticking it again can only do the same: animate() skips it. A style change of the
+	// element, and every call that reaches the animations from script, take it back (anim_style_changed(), script_find_target()).
+	bool settled = false;
+	bool tick_changed = false; // what the last tick did changed the style (or marked the element for another style pass)
 };
 
 struct StyleEngine::Impl {
@@ -455,9 +587,37 @@ struct StyleEngine::Impl {
 		HashMap<StringName, LocalVector<int>> by_class;
 		HashMap<StringName, LocalVector<int>> by_tag;
 		LocalVector<int> universal;
-		LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
+		LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: the lists below are made from them.
+		// Made from `universal` and `pseudo_selectors` when the index is built or read (finalize_rule_index(), task 681), and not part of the
+		// snapshot: the selectors that have no plain tag, class or id on their subject (`:is(.a, .b)`, a nested `&:hover`, `[hidden]`) are found
+		// by the names their subject needs (a selector under several names is in several lists, and an element asks for it once), and the
+		// pseudo-element selectors by the same names, with the pseudo-elements each list holds.
+		struct KeyedList {
+			LocalVector<int> list;
+			uint32_t pseudo_mask = 0; // for a pseudo-element list: one bit for each PseudoElement with a selector in it
+		};
+		struct Keyed { // made by finalize_rule_index(): a view with no rule of its own never has one
+			HashMap<StringName, KeyedList> alt_by_id;
+			HashMap<StringName, KeyedList> alt_by_class;
+			HashMap<StringName, KeyedList> alt_by_tag;
+			HashMap<StringName, KeyedList> alt_by_attr;
+			LocalVector<int> universal_rest; // `universal` less what the lists above hold: the selectors that may match any element
+			HashMap<StringName, KeyedList> pe_by_id;
+			HashMap<StringName, KeyedList> pe_by_class;
+			HashMap<StringName, KeyedList> pe_by_tag;
+			HashMap<StringName, KeyedList> pe_by_attr;
+			KeyedList pe_universal;
+		};
+		bool finalized = false;
+		LazyBox<Keyed> keyed;
+		PreparedValues prepared; // what the declarations' `prepared` points into (prepare_rule_values())
+		bool values_prepared = false; // prepare_rule_values() has run on this index
 		void clear() {
-			sets.clear();
+			finalized = false;
+			values_prepared = false;
+			keyed.reset();
+			sets.clear(); // (before the values they point into)
+			prepared.clear();
 			selectors.clear();
 			empty_sets.clear();
 			empty_selectors.clear();
@@ -474,6 +634,7 @@ struct StyleEngine::Impl {
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
 	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
+	uint32_t quiet_index_serial = 0; // the style_serial that set_sheets_adding_unmatched() left: while it is still the current one, the next index is made without restyling
 	// Something this engine styled (or indexed) was computed from the size of the viewport or from env(): a vw or vh unit, a media query on the
 	// width, the height, the aspect ratio or the orientation (css_viewport_read_count()). Once true it stays true; while false, a resize restyles nothing.
 	bool viewport_dependent = false;
@@ -483,6 +644,7 @@ struct StyleEngine::Impl {
 	uint32_t index_builds = 0; // (tests)
 	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
+	uint32_t hit_stamp = 1; // bumped when a style gains or loses what hit testing prunes by (ComputedStyle::hit_special())
 	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
 	bool has_structural_from_end = false; // A structural pseudo-class that counts from the end (:nth-last-child, :last-of-type, :only-of-type): a child added or taken at the end restyles every sibling.
@@ -496,6 +658,7 @@ struct StyleEngine::Impl {
 	LocalVector<int> scope_stack;
 	int starting_depth = 0;
 	bool has_starting_rules = false;
+	bool has_author_starting_rules = false; // @starting-style in a sheet that is not the built-in one (which has them for the media controls' parts only)
 	int layer_find_or_add(int p_parent, const StringName &p_name);
 	int layer_path(int p_parent, const String &p_dotted);
 	void compute_layer_ranks();
@@ -534,6 +697,29 @@ struct StyleEngine::Impl {
 	bool initial_container_restyle = false;
 	uint64_t walk_children = 0; // children update()'s walk read, for tests.
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+	struct MatchScratch { // made by the first cascade: a view that has not been styled has none
+		StyleEngine::MatchStats stats; // work counters of each_match(), for tests (task 681)
+		LocalVector<uint32_t> stamps[2]; // for each selector of the user-agent index and the author's: the epoch of the cascade that tried it from a list a selector can be in twice
+		uint32_t epoch = 0;
+	};
+	LazyBox<MatchScratch> match_scratch;
+	static void finalize_rule_index(RuleIndex &r_index, bool p_quirks); // makes the keyed lists of an index that was built or read
+	uint32_t pseudo_candidates_mask(const Dom &p_dom, NodeId p_node) const; // the pseudo-elements an element can have a rule for: one bit each
+	// What the rules read of an element's place among its siblings (Dom::set_sibling_reads()): made from the indexes when they are built,
+	// given to the Dom at the next update().
+	LazyBox<SiblingReads> sibling_reads; // made when a rule is read
+	uint64_t sibling_reads_serial = 0;
+	bool sibling_reads_valid = false;
+	void apply_sibling_reads(Dom &p_dom);
+	bool brute_force_matching = false; // tests: each_match() tries every selector of both indexes (the oracle for the buckets)
+	bool prepared_values_enabled = true; // tests: false parses every declaration for every element
+	bool visit_every_longhand = false; // tests: compute_style() looks at all 361 longhands for each element
+	uint64_t compute_visits = 0;
+	// A page of fewer elements than this does not type its own rules' values: a bank is a style of 5.7 KB and a small view would pay more
+	// for it than it saves (the heap tests of an empty and of a one element view). The shared user-agent index is always typed.
+	uint32_t prepare_min_elements = 256;
+	uint32_t prepare_hint = 0; // the element count of the page being styled, for the index built in ensure_index()
+	static void prepare_rule_values(RuleIndex &r_index, bool p_quirks); // types the context free declarations of an index (finalize_rule_index())
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
 	// A full restyle starts again with no styles, but a transition starts from the style of before: the old pool is kept until the pass
@@ -555,6 +741,7 @@ struct StyleEngine::Impl {
 		INV_DESCENDANTS = 1,
 		INV_SIBLINGS = 2,
 		INV_SIBLING_DESCENDANTS = 4, // (keyed entries only) the subject can be below a following sibling
+		INV_PREVIOUS = 8, // the elements before it: a :nth-last-child(n of S) counts the matches of S after its element
 	};
 	// A name that a selector reads from an element that is not its subject, with what the subject is: a change of the name on an element
 	// restyles the elements below it, after it, or below what is after it (flags) that are the subject's id, class or tag, instead of every
@@ -649,6 +836,7 @@ struct StyleEngine::Impl {
 	// (probe_a, probe_b, expand_scratch, expand_scratch_part and anim_old_values are style_scratch()'s)
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
+	uint32_t keyframes_epoch = 1; // changes whenever the set of @keyframes rules does (RunningAnimation::epoch)
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
 	CounterStyles counter_styles; // The author's @counter-style rules (the predefined styles sit behind them).
 	Vector<const CssRule *> font_faces;
@@ -837,6 +1025,7 @@ struct StyleEngine::Impl {
 		uint8_t inherit_known = 0;
 		bool has_attr_function = false;
 		bool has_starting_rules = false;
+		bool has_author_starting_rules = false;
 		bool has_cq_units = false;
 		bool custom_cq = false;
 		uint32_t next_seq = 0;
@@ -935,6 +1124,7 @@ struct StyleEngine::Impl {
 		uint8_t inherit_known = 0;
 		bool has_attr_function = false;
 		bool has_starting_rules = false;
+		bool has_author_starting_rules = false;
 		bool has_cq_units = false;
 		bool custom_cq = false;
 		uint32_t next_seq = 0;
@@ -999,6 +1189,13 @@ struct StyleEngine::Impl {
 	// p_validated: the caller has run css_declaration_is_valid() on it, so a longhand is not applied to a scratch style again.
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated = false);
 	const DeclSet *get_hint_set(const Dom &p_dom, NodeId p_node);
+	// The text of the presentational hints of an element, made once for the fingerprint and again for the cascade (the Dom is not changed
+	// between the two: its version says so).
+	mutable const Dom *hint_memo_dom = nullptr;
+	mutable NodeId hint_memo_node = INVALID_NODE;
+	mutable uint64_t hint_memo_version = 0;
+	mutable String hint_memo_text;
+	const String &hints_text(const Dom &p_dom, NodeId p_node) const;
 	const DeclSet *get_inline_set(const Dom &p_dom, NodeId p_node);
 
 	// ---- cascade (style_engine.cpp) ----
@@ -1012,6 +1209,11 @@ struct StyleEngine::Impl {
 
 	// ---- animation (style_animation.cpp) ----
 	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
+	// Whether a style change of an element that has no animation entry can start anything: a transition or a keyframe animation (or a
+	// custom property one, which this answers yes to when it cannot tell). False means anim_style_changed() would leave no trace, so an
+	// element that declares transitions and nothing runs costs a comparison, and can share its style with the others at rest.
+	// p_old is the style the element showed before the change (null: none), p_new its style after.
+	bool anim_change_may_start(const ComputedStyle *p_old, const ComputedStyle &p_new);
 	// p_in_place: r_out already holds the displayed style with the animated longhands reset to the base's (anim_update_in_place()).
 	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out, bool p_in_place = false);
 	// The longhands the animations and transitions of p_anim write into a style, appended to r_props without repeats. False when one of
@@ -1020,10 +1222,13 @@ struct StyleEngine::Impl {
 	// One tick of an element whose animations all animate in place: only the animated fields of its style are written and compared.
 	// False, with nothing done, when the element has to take the whole-style path.
 	bool anim_update_in_place(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, int32_t p_slot);
+	void anim_note_settled(ElementAnim &r_ea, bool p_running);
 	void anim_build_keyframe(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
-	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite);
+	// p_in_place: r_out is the displayed style of an element that animates in place, so what a script animation needs of the style under
+	// it is the one longhand it is sampling, not a copy of the whole style.
+	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite, bool p_in_place = false);
 	// Script animations (style_script_animation.cpp).
-	void script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	void script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out, bool p_in_place = false);
 	void script_update_finished(NodeId p_node, ElementAnim &r_anim);
 	void script_rebuild_keyframes(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim);
 	void script_tick(ElementAnim &r_anim); // gives the animations waiting for a start time one

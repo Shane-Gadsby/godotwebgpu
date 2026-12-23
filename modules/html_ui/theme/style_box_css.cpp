@@ -408,6 +408,7 @@ float StyleBoxCss::get_style_margin(Side p_side) const {
 }
 
 void StyleBoxCss::_rebuild() {
+	mesh_cache.clear();
 	fill.unref();
 	outline.unref();
 	if (base.is_valid()) {
@@ -435,11 +436,13 @@ void StyleBoxCss::set_base(const Ref<StyleBoxFlat> &p_base) {
 
 void StyleBoxCss::set_shadows(const Vector<ShadowSpec> &p_shadows) {
 	shadows = p_shadows;
+	mesh_cache.clear();
 	emit_changed();
 }
 
 void StyleBoxCss::set_layers(const Vector<Ref<Texture2D>> &p_layers) {
 	layers = p_layers;
+	mesh_cache.clear();
 	emit_changed();
 }
 
@@ -453,8 +456,59 @@ Color StyleBoxCss::get_shadow_color(int p_index) const {
 	return shadows[p_index].color;
 }
 
+bool StyleBoxCss::MeshKey::operator==(const MeshKey &p_other) const {
+	if (size != p_other.size || part != p_other.part || see_through != p_other.see_through) {
+		return false;
+	}
+	for (int i = 0; i < 8; i++) {
+		if (numbers[i] != p_other.numbers[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void StyleBoxCss::build_meshes(const Rect2 &p_rect, int p_part, Vector<Triangles> &r_meshes) const {
 	ERR_FAIL_COND(base.is_null());
+	MeshKey key;
+	key.size = p_rect.size;
+	key.part = p_part;
+	for (int i = 0; i < 4; i++) {
+		key.numbers[i] = (float)base->get_corner_radius((Corner)i);
+		key.numbers[4 + i] = (float)base->get_border_width((Side)i);
+	}
+	key.see_through = base->get_bg_color().a < 0.999f || !base->is_draw_center_enabled();
+	for (const MeshCacheEntry &entry : mesh_cache) {
+		if (entry.key == key) {
+			const Vector2 shift = p_rect.position - entry.origin;
+			for (const Triangles &t : entry.meshes) {
+				Triangles moved = t;
+				if (shift != Vector2()) {
+					Vector2 *points = moved.points.ptrw();
+					for (int i = 0; i < moved.points.size(); i++) {
+						points[i] += shift;
+					}
+				}
+				r_meshes.push_back(moved);
+			}
+			return;
+		}
+	}
+	mesh_builds++;
+	MeshCacheEntry made;
+	made.key = key;
+	made.origin = p_rect.position;
+	_build_meshes_uncached(p_rect, p_part, made.meshes);
+	for (const Triangles &t : made.meshes) {
+		r_meshes.push_back(t);
+	}
+	if (mesh_cache.size() >= 6) {
+		mesh_cache.remove_at(0);
+	}
+	mesh_cache.push_back(made);
+}
+
+void StyleBoxCss::_build_meshes_uncached(const Rect2 &p_rect, int p_part, Vector<Triangles> &r_meshes) const {
 	const RoundRect box = border_box(base, p_rect);
 	const RoundRect padding = padding_box(base, box);
 	if (p_part == 0) {

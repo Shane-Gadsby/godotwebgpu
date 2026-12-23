@@ -265,6 +265,25 @@ static const char *FUZZ_CORPUS[] = {
 	"[data-k] > li:last-child .b { z-index: 4; }",
 	":where(.a) :is(.b, .c) > i { font-size: 11px; }",
 	"ul .b:not(:first-child) { margin-left: 8px; }",
+	"li:nth-child(odd) i { border-top-width: 1px; border-top-style: solid; }",
+	"li:first-child + li { padding-right: 3px; }",
+	"li ~ li.b { padding-left: 4px; }",
+	"ul:empty { padding-bottom: 5px; }",
+	".a li:nth-last-child(2) .b { margin-bottom: 3px; }",
+	"li:only-child { min-height: 6px; }",
+	"span:first-of-type { margin-right: 2px; }",
+	"li:not(:last-child) .c { margin-left: 5px; }",
+	".b + .b + .c { height: 6px; }",
+	":first-child + span { width: 12px; }",
+	"span:last-of-type { max-width: 13px; }",
+	"li:nth-child(2 of .b) { z-index: 2; }",
+	"ul:has(.b) span { margin-left: 2px; }",
+	"div:has(li .b) > ul { padding-right: 4px; }",
+	".a:has(> ul:has(.c)) i { border-right-width: 3px; border-right-style: solid; }",
+	"li:nth-child(odd of .b, .c) i { opacity: 0.75; }",
+	"li:nth-last-child(2 of .a) span { margin-bottom: 5px; }",
+	"ul:has(li:nth-child(2 of .b)) { margin-top: 7px; }",
+	".c:has(.d) .b { word-spacing: 3px; }",
 };
 
 static String fuzz_html(Lcg &p_rng, int &r_count) {
@@ -327,6 +346,34 @@ static void apply_edit(Dom &p_dom, const FuzzEdit &p_e, int &r_next_id) {
 				p_dom.destroy_subtree(n);
 			}
 			break;
+		case 7: {
+			// A new element in front of a sibling (or the first child of the node).
+			const NodeId c = p_dom.create_element(p_e.b % 2 ? "li" : "span");
+			p_dom.set_attribute(c, "id", vformat("n%d", r_next_id++));
+			p_dom.set_attribute(c, "class", classes[p_e.c % 9]);
+			const NodeId parent = p_e.b % 3 == 0 || p_dom.get(n).parent == INVALID_NODE ? n : p_dom.get(n).parent;
+			p_dom.insert_before(parent, c, parent == n ? p_dom.get(n).first_child : n);
+		} break;
+		case 8:
+			// An element taken out of the page for good, or only for a while.
+			if (p_e.a > 3 && p_dom.get(n).parent != INVALID_NODE) {
+				p_dom.remove_child(n);
+				if (p_e.b % 2) {
+					p_dom.destroy_subtree(n);
+				}
+			}
+			break;
+		case 9: {
+			// An element moved in front of another one, or to the end of another's children.
+			const NodeId m = p_dom.get_element_by_id(StringName(vformat("n%d", p_e.b)));
+			if (p_e.a > 3 && m != INVALID_NODE && m != n && !p_dom.is_inclusive_ancestor(n, m) && p_dom.get(n).parent != INVALID_NODE) {
+				if (p_e.c % 2 && p_dom.get(m).parent != INVALID_NODE) {
+					p_dom.insert_before(p_dom.get(m).parent, n, m);
+				} else {
+					p_dom.append_child(m, n);
+				}
+			}
+		} break;
 		default:
 			p_dom.set_attribute(n, "title", "t");
 			break;
@@ -365,8 +412,8 @@ static String compare_fuzz_rigs(FuzzRig &p_a, FuzzRig &p_b) {
 		if (p_a.dom.is_alive(i) != p_b.dom.is_alive(i)) {
 			return "the two documents differ";
 		}
-		if (!p_a.dom.is_alive(i) || p_a.dom.get(i).type != NODE_ELEMENT) {
-			continue;
+		if (!p_a.dom.is_alive(i) || p_a.dom.get(i).type != NODE_ELEMENT || !p_a.dom.is_inclusive_ancestor(0, i)) {
+			continue; // (an element that is out of the page has the style it had, or none)
 		}
 		const String who = vformat("node %d <%s id='%s'>", (int)i, String(p_a.dom.get(i).tag), String(p_a.dom.get(i).id));
 		const ComputedStyle *a = p_a.result.get(p_a.dom, i);
@@ -420,7 +467,7 @@ TEST_CASE("[HtmlUI][InvalidationSets][Random] random class, attribute, state and
 			log += vformat("step %d:", step);
 			for (int e = 0; e < edits; e++) {
 				FuzzEdit fe;
-				fe.kind = rng.next(7);
+				fe.kind = rng.next(11);
 				fe.a = rng.next(count);
 				fe.b = rng.next(60);
 				fe.c = rng.next(9);

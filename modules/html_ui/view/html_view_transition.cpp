@@ -333,6 +333,28 @@ void ViewTransitions::_free_snapshot(Snapshot &p_snapshot) {
 	p_snapshot.viewport = RID();
 	p_snapshot.list.clear();
 	p_snapshot.fonts.clear();
+	p_snapshot.pixels = Vector2i();
+}
+
+bool ViewTransitions::snapshot_digests_for_test(HtmlView &p_view, int p_entry, bool p_new, uint64_t &r_kept, uint64_t &r_fresh) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || p_entry < 0 || p_entry >= (int)entries.size()) {
+		return false;
+	}
+	Snapshot &snap = p_new ? entries[p_entry].new_snapshot : entries[p_entry].old_snapshot;
+	if (!snap.painter || snap.list.ops.is_empty()) {
+		return false;
+	}
+	r_kept = snap.painter->get_recorded_digest();
+	CanvasPainter fresh;
+	fresh.set_record_digest(true);
+	const RID parent = rs->canvas_item_create();
+	fresh.set_environment(snap.viewport, snap.scale);
+	fresh.replay(p_view.layout_tree, snap.list, parent, true);
+	r_fresh = fresh.get_recorded_digest();
+	fresh.clear();
+	rs->free_rid(parent);
+	return true;
 }
 
 // The shaders the images composite with. Both read the viewport's texture, which is premultiplied. `over` is the ordinary composite of one
@@ -409,15 +431,18 @@ void ViewTransitions::_record(HtmlView &p_view, Snapshot &r_snapshot, RID p_pare
 		r_snapshot.painter = nullptr;
 		return;
 	}
+	r_snapshot.painter->set_record_digest(record_digests_for_test);
+	stats.snapshots_made++;
 	_ensure_shaders();
 	const Vector2 size = r_snapshot.rect.size;
 	float scale = p_view._raster_scale();
 	scale = MIN(scale, 8192.0f / MAX(size.x, size.y)); // a texture the card can make
 	r_snapshot.scale = scale;
+	r_snapshot.pixels = Vector2i(MAX(1, (int)Math::ceil(size.x * scale)), MAX(1, (int)Math::ceil(size.y * scale)));
 	r_snapshot.viewport = rs->viewport_create();
 	r_snapshot.canvas = rs->canvas_create();
 	rs->viewport_attach_canvas(r_snapshot.viewport, r_snapshot.canvas);
-	rs->viewport_set_size(r_snapshot.viewport, MAX(1, (int)Math::ceil(size.x * scale)), MAX(1, (int)Math::ceil(size.y * scale)));
+	rs->viewport_set_size(r_snapshot.viewport, r_snapshot.pixels.x, r_snapshot.pixels.y);
 	rs->viewport_set_transparent_background(r_snapshot.viewport, true);
 	rs->viewport_set_update_mode(r_snapshot.viewport, RSE::VIEWPORT_UPDATE_ONCE);
 	rs->viewport_set_clear_mode(r_snapshot.viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
@@ -456,6 +481,52 @@ void ViewTransitions::_capture(HtmlView &p_view, const LocalVector<Named> &p_nam
 		rs->canvas_item_set_visible(overlay_item, false);
 	}
 	_record(p_view, r_snapshot, overlay_item);
+}
+
+// A live snapshot brought up to date in place: the viewport, the canvas and the painter it has stay, the painter finds what changed in the new
+// list (as the view's own does), and the viewport draws again only when something it shows changed. A snapshot that has no picture yet (it had
+// nothing to draw), or has none now, is made or freed as _capture() does.
+void ViewTransitions::_update_snapshot(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, const Rect2 &p_rect, Snapshot &r_snapshot, RID p_parent) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || !r_snapshot.painter || !r_snapshot.viewport.is_valid()) {
+		_free_snapshot(r_snapshot);
+		_capture(p_view, p_named, p_only, p_rect, r_snapshot);
+		if (r_snapshot.item.is_valid() && p_parent.is_valid()) {
+			rs->canvas_item_set_parent(r_snapshot.item, p_parent);
+		}
+		return;
+	}
+	const Vector2 old_size = r_snapshot.rect.size;
+	r_snapshot.rect = p_rect;
+	_extract(p_view, p_named, p_only, r_snapshot.list);
+	const Vector2 size = p_rect.size;
+	if (r_snapshot.list.ops.is_empty() || size.x <= 0.0f || size.y <= 0.0f) {
+		_free_snapshot(r_snapshot);
+		return;
+	}
+	stats.snapshots_updated++;
+	float scale = p_view._raster_scale();
+	scale = MIN(scale, 8192.0f / MAX(size.x, size.y));
+	const Vector2i pixels(MAX(1, (int)Math::ceil(size.x * scale)), MAX(1, (int)Math::ceil(size.y * scale)));
+	const bool resized = scale != r_snapshot.scale || pixels != r_snapshot.pixels;
+	if (resized) {
+		// A new size is a new texture, which is empty: the picture is drawn again whatever the painter finds.
+		r_snapshot.scale = scale;
+		r_snapshot.pixels = pixels;
+		rs->viewport_set_size(r_snapshot.viewport, pixels.x, pixels.y);
+		r_snapshot.painter->set_environment(r_snapshot.viewport, scale);
+	}
+	if (size != old_size) {
+		rs->canvas_item_clear(r_snapshot.item);
+		rs->canvas_item_add_texture_rect(r_snapshot.item, Rect2(Vector2(), size), rs->viewport_get_texture(r_snapshot.viewport));
+	}
+	rs->canvas_item_set_transform(r_snapshot.holder, Transform2D(Vector2(scale, 0.0f), Vector2(0.0f, scale), -p_rect.position * scale));
+	r_snapshot.painter->replay(p_view.layout_tree, r_snapshot.list, r_snapshot.holder, resized);
+	r_snapshot.fonts = p_view.layout_tree.fonts_in_use;
+	if (resized || !r_snapshot.painter->get_stats().untouched) {
+		rs->viewport_set_update_mode(r_snapshot.viewport, RSE::VIEWPORT_UPDATE_ONCE);
+		stats.snapshots_redrawn++;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -503,6 +574,34 @@ String ViewTransitions::_make_sheet(HtmlView &p_view) const {
 	}
 	(void)p_view;
 	return css;
+}
+
+// Hands the style engine the sheet of this transition. It only matches the elements the transition adds, so no element that exists is
+// restyled and no page is laid out again for it: the entry goes at the end of the view's list (once, and it stays: the rules of an old
+// transition match nothing), and the style engine takes the list again, which makes its rule index again. (A rebuild of all the view's
+// sheets, `sheets_dirty`, restyles every element and lays the page out in full.)
+void ViewTransitions::_install_sheet(HtmlView &p_view) {
+	if (sheet.is_null()) {
+		sheet.instantiate();
+	}
+	sheet->set_source(_make_sheet(p_view));
+	stats.sheets_made++;
+	if (!sheet_registered) {
+		sheet_registered = true;
+		if (p_view.sheets_dirty) {
+			return; // the sheets are collected before the next update, and it is among them
+		}
+		StyleSheetEntry e;
+		e.sheet = &sheet->get_data();
+		e.origin = ORIGIN_USER_AGENT;
+		for (const StyleSheetEntry &o : p_view.sheet_entries) {
+			e.order = MAX(e.order, o.order + 1);
+		}
+		p_view.sheet_entries.push_back(e);
+	}
+	if (!p_view.sheets_dirty) {
+		p_view.style_engine.set_sheets_adding_unmatched(p_view.sheet_entries); // (takes the sheet's new revision)
+	}
 }
 
 void ViewTransitions::_build_tree(HtmlView &p_view) {
@@ -570,7 +669,6 @@ void ViewTransitions::_refresh_new(HtmlView &p_view) {
 	if (!_collect_named(p_view, now)) {
 		return;
 	}
-	RenderingServer *rs = RenderingServer::get_singleton();
 	const Vector2 view_size = p_view.get_size();
 	for (Entry &e : entries) {
 		if (!e.has_new) {
@@ -590,12 +688,8 @@ void ViewTransitions::_refresh_new(HtmlView &p_view) {
 			}
 			rect = now[index].rect;
 		}
-		_free_snapshot(e.new_snapshot);
-		_capture(p_view, now, index, rect, e.new_snapshot);
+		_update_snapshot(p_view, now, index, rect, e.new_snapshot, e.group_item);
 		e.new_viewport_rect = e.is_root ? rect : Rect2(rect.position - p_view.document_scroll, rect.size);
-		if (rs && e.new_snapshot.item.is_valid() && e.group_item.is_valid()) {
-			rs->canvas_item_set_parent(e.new_snapshot.item, e.group_item);
-		}
 		_set_geometry(p_view, e);
 	}
 }
@@ -1024,13 +1118,11 @@ void ViewTransitions::_begin_animation(HtmlView &p_view, const Ref<HtmlViewTrans
 	current = p_transition;
 	active = true;
 	frames = 0;
-	sheet.instantiate();
-	sheet->set_source(_make_sheet(p_view));
+	_install_sheet(p_view);
 	_build_tree(p_view);
 	for (Entry &e : entries) {
 		_set_geometry(p_view, e);
 	}
-	p_view.sheets_dirty = true;
 	_build_visuals(p_view);
 	p_view.update_now();
 	live_serial = p_view.display_list_serial;
@@ -1238,14 +1330,12 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 	backdrop_item = RID();
 	overlay_item = RID();
 	content_holder = RID();
-	sheet.unref();
 	active = false;
 	current.unref();
 	_sync_state(p_view);
 	// The page draws itself again, under the view's own item.
 	p_view.painter.clear();
 	p_view.paint_forced = true;
-	p_view.sheets_dirty = true;
 	p_view.queue_update();
 	if (p_repaint) {
 		// Draw the page into the view's own item now: the holder and the page's items under it are gone, and left to the next

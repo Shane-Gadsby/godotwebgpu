@@ -198,6 +198,7 @@ public:
 	bool is_skip_breakpoints() const;
 	bool is_ignore_error_breaks() const;
 	void set_breakpoint(const String &p_path, int p_line, bool p_enabled);
+	bool has_breakpoint(const String &p_path, int p_line) const;
 	void set_breakpoints(const String &p_path, const Array &p_lines);
 	void reload_all_scripts();
 	void reload_scripts(const Vector<String> &p_script_paths);

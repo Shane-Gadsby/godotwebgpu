@@ -474,14 +474,18 @@ void LottiePlayer::set_background(const Color &p_color) {
 	}
 }
 
-bool LottiePlayer::render_current() {
+bool LottiePlayer::needs_render() const {
 	if (!renderer || texture.is_null()) {
 		return false;
 	}
-	const float frame = _frame_at_time();
-	if (tween.active ? (rendered_tween && tween.progress == rendered_progress) : (!rendered_tween && frame == rendered_frame)) {
+	return !(tween.active ? (rendered_tween && tween.progress == rendered_progress) : (!rendered_tween && _frame_at_time() == rendered_frame));
+}
+
+bool LottiePlayer::render_current() {
+	if (!needs_render()) {
 		return false;
 	}
+	const float frame = _frame_at_time();
 	if (_render_into(frame, texture_size) != OK) {
 		return false;
 	}
@@ -609,6 +613,9 @@ bool LottiePlayer::start_tween(float, double, const float *) {
 	return false;
 }
 void LottiePlayer::cancel_tween() {}
+bool LottiePlayer::needs_render() const {
+	return false;
+}
 bool LottiePlayer::layer_obb(const String &, Vector2 *) const {
 	return false;
 }

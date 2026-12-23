@@ -79,8 +79,8 @@ static Counts count(HtmlView *p_view) {
 	for (const PaintOp &op : p_view->get_display_list().ops) {
 		c.images += op.type == PAINT_IMAGE ? 1 : 0;
 		c.silhouettes += (op.type == PAINT_IMAGE && op.silhouette) ? 1 : 0;
-		c.filter_layers += (op.type == PAINT_PUSH_LAYER && op.filter_index >= 0) ? 1 : 0;
-		c.groups += (op.type == PAINT_PUSH_LAYER && (op.filter_index >= 0 || op.group_opacity)) ? 1 : 0;
+		c.filter_layers += (op.type == PAINT_PUSH_LAYER && op.x().filter_index >= 0) ? 1 : 0;
+		c.groups += (op.type == PAINT_PUSH_LAYER && (op.x().filter_index >= 0 || op.group_opacity)) ? 1 : 0;
 	}
 	return c;
 }

@@ -4,7 +4,29 @@
 		Optional base class for the script of an HTML component.
 	</brief_description>
 	<description>
-		A component is an [code].html[/code] template registered under a tag with a hyphen (see [method HtmlView.register_component]). Its script, [code]name.gd[/code] beside [code]name.html[/code], gets one instance per element. It may extend [RefCounted] instead: the engine calls [method _ready], [method _attribute_changed] and [method _removed] on whatever the script defines. Extending this class adds [member host].
+		A component is a piece of UI written once and used as its own tag. It is an [code].html[/code] template (with an optional [code]&lt;style&gt;[/code] block) registered under a tag with a hyphen, [code]&lt;inventory-slot&gt;[/code], so it can never clash with a standard element. Every [code].html[/code] file in the folder named by the project setting [code]html_ui/components/folder[/code] ([code]res://components/[/code] by default) whose name has a hyphen is registered by its file name in every [HtmlView]; [method HtmlView.register_component] registers one by hand. When the page holds the tag, the template is put inside the element (there is no shadow DOM, so [method HtmlElement.query_selector] and the page's selectors see it), the element's own children move into the template's [code]&lt;slot&gt;[/code], and [code]:host[/code] in the template's style names the element.
+		The script, [code]name.gd[/code] (or [code].gdb[/code]) beside [code]name.html[/code], is optional and gets one instance per element. It may extend [RefCounted] instead of this class: the engine calls [method _ready], [method _attribute_changed] and [method _removed] on whatever the script defines, and all three are optional. Extending this class adds [member host]. Do not declare [code]var host[/code] yourself in a script that extends this class: that is a parse error, and the component loses its script (the view prints a warning). Inside the template, [code]on:click="method"[/code] and [code]bind:[/code] expressions use the component's script first.
+		[codeblock]
+		# res://components/hp-bar.html:
+		#     &lt;style&gt; :host { display: block; height: 6px; } .fill { height: 100%; background: #62d26f; } &lt;/style&gt;
+		#     &lt;div class="fill" bind:style.width.%="percent()"&gt;&lt;/div&gt;
+		# Used in a page as &lt;hp-bar value="0.5"&gt;&lt;/hp-bar&gt;.
+		extends HtmlComponent
+
+		var value := 0.0
+
+		func _ready(el: HtmlElement) -&gt; void:
+		    value = float(el.get_attribute("value"))
+
+		func _attribute_changed(name: String, _old: String, new: String) -&gt; void:
+		    if name == "value":
+		        value = float(new)
+		        host.notify_changed("")  # re-run the template's bindings
+
+		func percent() -&gt; float:
+		    return value * 100.0
+		[/codeblock]
+		Attributes set from script before the element joins the page are seen by [method _ready]; [method _attribute_changed] reports only [method HtmlElement.set_attribute] and [method HtmlElement.remove_attribute], not a change of [code]class[/code] made with [method HtmlElement.add_class]. Component scripts run in a game, and in the editor only when they are [code]@tool[/code]. An export must include the component's [code].html[/code], script and [code].css[/code] files, because nothing references them by path.
 	</description>
 	<tutorials>
 	</tutorials>

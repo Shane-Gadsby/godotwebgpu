@@ -87,7 +87,10 @@ String normalize_attribute_name(const String &p_name) {
 	return lower;
 }
 
+static thread_local uint64_t g_name_normalisations = 0; // tests: names read for capital letters on this thread (Dom::get_name_normalisation_count())
+
 static StringName _lower_name(const StringName &p_name) {
+	g_name_normalisations++;
 	const char32_t *s = p_name.get_data();
 	for (; *s; s++) {
 		if (*s >= 'A' && *s <= 'Z') {
@@ -212,7 +215,11 @@ void Dom::_top_layer_prune(NodeId p_removed_root) {
 // ---- Dirty marking ----
 
 void Dom::_log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits) {
-	if (style_invalidations.size() >= 1024) {
+	if (nodes[p_node].style_index < 0 && !is_inclusive_ancestor(0, p_node)) {
+		return; // A node that was never styled and is not in the page (a row being built): it restyles whole when it is put in, and nothing else reads it.
+	}
+	// The log may hold a quarter of the nodes (and 1,024 at least): past that a full restyle costs no more than reading it.
+	if (style_invalidations.size() >= MAX(1024u, nodes.size() / 4)) {
 		invalidations_overflowed = true; // Nobody is consuming them (a Dom without a style engine): stop growing.
 		return;
 	}
@@ -342,9 +349,16 @@ void Dom::_mark_child_list_dirty(NodeId p_parent) {
 	_climb_dirty(p_parent, up);
 }
 
+static thread_local uint64_t g_subtree_visits = 0; // nodes a whole-subtree dirty mark walked through (a work counter for the tests)
+
+uint64_t Dom::get_subtree_visits() {
+	return g_subtree_visits;
+}
+
 void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
 	const bool paint_self = (p_flags & DIRTY_PAINT) != 0;
 	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
+		g_subtree_visits++;
 		_set_dirty(n, p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0), paint_self);
 	}
 }
@@ -370,6 +384,97 @@ void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
 		}
 	}
 	_set_dirty(p_parent, DIRTY_CHILD_STYLE);
+}
+
+// What the style sheets read of a sibling like this one (SiblingReads), by its tag, its classes and its id.
+const SiblingReads &Dom::_reads() const {
+	static const SiblingReads everything;
+	return sibling_reads.is_made() ? *sibling_reads.get() : everything;
+}
+
+uint8_t Dom::_sibling_reads_of(const Node &p_node) const {
+	const SiblingReads &r = _reads();
+	uint8_t bits = r.unkeyed;
+	if (bits == SiblingReads::ALL) {
+		return bits;
+	}
+	if (!r.tags.is_empty()) {
+		if (const uint8_t *b = r.tags.getptr(p_node.tag)) {
+			bits |= *b;
+		}
+	}
+	if (!r.ids.is_empty() && p_node.id != StringName()) {
+		if (const uint8_t *b = r.ids.getptr(r.quirks ? StringName(String(p_node.id).to_lower()) : p_node.id)) {
+			bits |= *b;
+		}
+	}
+	if (!r.classes.is_empty()) {
+		for (const StringName &c : p_node.classes) {
+			if (const uint8_t *b = r.classes.getptr(r.quirks ? StringName(String(c).to_lower()) : c)) {
+				bits |= *b;
+			}
+		}
+	}
+	return bits;
+}
+
+// An element came into the list of children of p_parent, or went out of it, between p_prev and p_next (the siblings it has now, or had).
+// Marks what a selector can see that from, as the sheets say (SiblingReads): the element next to the change for :first-child and +, the
+// one before it when it was the last for :last-child, the ones after it for :nth-child() and ~, the parent for :empty. What counts from the
+// end (:nth-last-child()) is the style engine's: it restyles every child of a parent whose list changed. A part of a control (Node::internal)
+// restyles with every change.
+void Dom::_mark_siblings_for_change(NodeId p_parent, NodeId p_prev, NodeId p_next) {
+	_set_dirty(p_parent, DIRTY_CHILD_STYLE);
+	for (NodeId c = nodes[p_parent].last_child; c != INVALID_NODE && nodes[c].internal; c = nodes[c].prev_sibling) {
+		_set_dirty(c, DIRTY_STYLE);
+		nodes[c].style_structural = true;
+	}
+	const uint8_t any = _reads().any;
+	if (any == 0) {
+		return;
+	}
+	if ((any & SiblingReads::EMPTY) && (_sibling_reads_of(nodes[p_parent]) & SiblingReads::EMPTY)) {
+		_set_dirty(p_parent, DIRTY_STYLE);
+		nodes[p_parent].style_structural = true;
+	}
+	NodeId next_element = INVALID_NODE;
+	for (NodeId c = p_next; c != INVALID_NODE; c = nodes[c].next_sibling) {
+		if (nodes[c].type == NODE_ELEMENT && !nodes[c].internal) {
+			next_element = c;
+			break;
+		}
+	}
+	if (next_element == INVALID_NODE) {
+		if (any & SiblingReads::PREVIOUS) {
+			for (NodeId c = p_prev; c != INVALID_NODE; c = nodes[c].prev_sibling) {
+				if (nodes[c].type == NODE_ELEMENT && !nodes[c].internal) {
+					if (_sibling_reads_of(nodes[c]) & SiblingReads::PREVIOUS) {
+						_set_dirty(c, DIRTY_STYLE);
+						nodes[c].style_structural = true;
+					}
+					break;
+				}
+			}
+		}
+		return;
+	}
+	const bool later = (any & SiblingReads::LATER) != 0;
+	if (!later && !(any & SiblingReads::NEXT)) {
+		return;
+	}
+	for (NodeId c = next_element; c != INVALID_NODE; c = nodes[c].next_sibling) {
+		if (nodes[c].type != NODE_ELEMENT || nodes[c].internal) {
+			continue;
+		}
+		const uint8_t bits = _sibling_reads_of(nodes[c]);
+		if (bits & (c == next_element ? (SiblingReads::NEXT | SiblingReads::LATER) : SiblingReads::LATER)) {
+			_set_dirty(c, DIRTY_STYLE);
+			nodes[c].style_structural = true;
+		}
+		if (!later) {
+			break; // only the neighbour reads it
+		}
+	}
 }
 
 void Dom::mark_all_dirty(uint8_t p_flags) {
@@ -500,11 +605,22 @@ int32_t Dom::get_subtree_height(NodeId p_node) const {
 	return best;
 }
 
+bool html_ui_tag_paints_specially(const StringName &p_tag) {
+	static const StringName special[] = { "input", "select", "textarea", "progress", "meter", "details", "summary", "video", "audio", "canvas", "iframe", "object", "embed", "svg", "img", "picture", "dialog", "marquee", "label" };
+	for (const StringName &t : special) {
+		if (p_tag == t) {
+			return true;
+		}
+	}
+	return false;
+}
+
 NodeId Dom::create_element(const StringName &p_tag) {
 	// Copied before _alloc_node(): the argument may be another node's (a template being cloned), and the node array can grow.
 	const StringName lowered = _lower_name(p_tag);
 	const NodeId id = _alloc_node(NODE_ELEMENT);
 	nodes[id].tag = lowered;
+	nodes[id].special_paint = html_ui_tag_paints_specially(lowered);
 	static const StringName prompt_tag("godot-input");
 	if (nodes[id].tag == prompt_tag) {
 		input_prompt_seen = true;
@@ -534,6 +650,64 @@ NodeId Dom::create_element(const StringName &p_tag) {
 		}
 	}
 	return id;
+}
+
+NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
+	ERR_FAIL_COND_V(!is_alive(p_source), INVALID_NODE);
+	static const StringName src_name("src");
+	NodeId root = INVALID_NODE;
+	LocalVector<NodeId> sources;
+	LocalVector<NodeId> parents;
+	sources.push_back(p_source);
+	parents.push_back(INVALID_NODE);
+	while (!sources.is_empty()) {
+		const NodeId source = sources[sources.size() - 1];
+		const NodeId parent = parents[parents.size() - 1];
+		sources.resize(sources.size() - 1);
+		parents.resize(parents.size() - 1);
+		if (is_full()) {
+			continue;
+		}
+		const NodeType type = nodes[source].type;
+		NodeId copy = INVALID_NODE;
+		if (type == NODE_TEXT) {
+			const String text = nodes[source].text; // (before the arena can grow)
+			copy = create_text(text);
+			nodes[copy].span = nodes[source].span;
+		} else if (type == NODE_ELEMENT) {
+			const StringName tag = nodes[source].tag;
+			copy = create_element(tag);
+			const Node &from = nodes[source];
+			Node &to = nodes[copy];
+			to.attributes = from.attributes;
+			to.id = from.id;
+			to.classes = from.classes;
+			for (Attribute &a : to.attributes) {
+				a.span = SourceSpan(); // (set_attribute() leaves it unset: it is the text of the template's own start tag)
+				if (a.name == src_name) {
+					_note_src(copy, a.value);
+				}
+			}
+			r_pairs.push_back(source);
+			r_pairs.push_back(copy);
+		} else {
+			continue; // Comments are not copied.
+		}
+		if (parent == INVALID_NODE) {
+			root = copy;
+		} else {
+			_link(parent, copy, INVALID_NODE);
+		}
+		if (type == NODE_ELEMENT) {
+			// The children go on the stack last first, so they come off in order.
+			NodeId last = nodes[source].last_child;
+			for (NodeId c = last; c != INVALID_NODE; c = nodes[c].prev_sibling) {
+				sources.push_back(c);
+				parents.push_back(copy);
+			}
+		}
+	}
+	return root;
 }
 
 NodeId Dom::create_text(const String &p_text) {
@@ -661,12 +835,15 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	// The inserted subtree has no valid style (and may carry the old one from another position): all of it restyles.
 	_mark_subtree_dirty(p_child, DIRTY_ALL_OWN);
 	nodes[p_child].style_structural = true;
-	if (appended) {
-		// Only the neighbour changes (:last-child, +), and what reads the position from the end (the engine knows which).
-		_mark_last_element_style_dirty(prev);
-		_set_dirty(p_parent, DIRTY_CHILD_STYLE);
+	if (nodes[p_child].internal) {
+		if (appended) {
+			_mark_last_element_style_dirty(prev);
+			_set_dirty(p_parent, DIRTY_CHILD_STYLE);
+		} else {
+			_mark_siblings_style_dirty(p_parent, p_child);
+		}
 	} else {
-		_mark_siblings_style_dirty(p_parent, p_child);
+		_mark_siblings_for_change(p_parent, nodes[p_child].prev_sibling, nodes[p_child].next_sibling);
 	}
 	_set_dirty(p_parent, DIRTY_CHILDREN_CHANGED);
 	_mark_child_list_dirty(p_parent);
@@ -717,13 +894,16 @@ void Dom::remove_child(NodeId p_child) {
 	const bool was_last = nodes[p_child].next_sibling == INVALID_NODE;
 	const bool forms_matter = _structure_matters_to_forms(p_child, parent);
 	const NodeId prev = nodes[p_child].prev_sibling;
+	const NodeId next = nodes[p_child].next_sibling;
 	if (!id_index_dirty && is_inclusive_ancestor(0, parent)) {
 		_id_index_remove_subtree(p_child);
 	}
 	_registry_subtree_changed(p_child, parent);
 	_unlink(p_child);
 
-	if (was_last) {
+	if (!nodes[p_child].internal) {
+		_mark_siblings_for_change(parent, prev, next);
+	} else if (was_last) {
 		_mark_last_element_style_dirty(prev);
 		_set_dirty(parent, DIRTY_CHILD_STYLE);
 	} else {
@@ -772,7 +952,14 @@ void Dom::destroy_subtree(NodeId p_node) {
 
 // ---- Attributes ----
 
+static thread_local uint64_t g_class_splits = 0;
+
+uint64_t Dom::get_class_split_count() {
+	return g_class_splits;
+}
+
 static void _split_classes(const String &p_value, LocalVector<StringName> &r_classes) {
+	g_class_splits++;
 	r_classes.clear();
 	const char32_t *s = p_value.get_data();
 	const int length = p_value.length();
@@ -848,6 +1035,20 @@ const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const 
 	const StringName name = _lower_name(p_name);
 	for (const Attribute &a : nodes[p_node].attributes) {
 		if (a.name == name) {
+			return &a.value;
+		}
+	}
+	return nullptr;
+}
+
+uint64_t Dom::get_name_normalisation_count() {
+	return g_name_normalisations;
+}
+
+const String *Dom::get_attribute_lowered(NodeId p_node, const StringName &p_name) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), nullptr);
+	for (const Attribute &a : nodes[p_node].attributes) {
+		if (a.name == p_name) {
 			return &a.value;
 		}
 	}
@@ -1023,7 +1224,7 @@ const String &Dom::get_display_text(NodeId p_text_node) const {
 			n.display_paragraph = paragraph;
 		} else {
 			n.display_text = n.text;
-			n.display_paragraph = false;
+			n.display_paragraph = paragraph; // (a text in a paragraph that has no translation is shown again when its paragraph gets one)
 		}
 	}
 	return n.display_text;

@@ -117,7 +117,11 @@ void MediaHost::clear() {
 	pending_events.clear();
 }
 
+// Each sync pass of a view starts a batch: a Lottie file looked at on disk in a batch is not looked at again in it (task 739).
+static uint64_t lottie_sync_batch = 1;
+
 void MediaHost::begin_sync() {
+	lottie_sync_batch++;
 	for (KeyValue<NodeId, Video> &kv : videos) {
 		kv.value.seen = false;
 	}
@@ -736,6 +740,38 @@ static bool _flag_attribute(const Dom &p_dom, NodeId p_node, const char *p_name,
 	return !(v == "false" || v == "0" || v == "off" || v == "no");
 }
 
+namespace {
+uint64_t lottie_file_reads = 0; // Lottie files read from disk since startup (task 719)
+uint64_t lottie_file_checks = 0; // Lottie files looked at on disk, to read or to see they had not changed (task 739)
+
+// What was read out of a Lottie file, kept for the next element that names the same path (a spinner in each of a list's rows reads and
+// unzips its file once). Good while the file's modified time and length are the ones it was read at; a packed file has none and does not change.
+struct LottieFile {
+	uint64_t modified = 0;
+	int64_t length = 0; // of the file (the modified time has a resolution of a second)
+	Vector<uint8_t> bytes; // what ThorVG is given: the JSON (out of the zip, for a dotLottie)
+	bool zipped = false;
+	Error zip_err = OK;
+	DotLottie::Info info; // of a dotLottie
+	uint64_t checked = 0; // the sync batch it was last looked at (or read) in: the file is not asked about again within one
+};
+constexpr int64_t LOTTIE_FILES_BUDGET = 64 * 1024 * 1024;
+HashMap<String, LottieFile> &lottie_files(int64_t **r_bytes) {
+	static HashMap<String, LottieFile> *files = memnew((HashMap<String, LottieFile>));
+	static int64_t bytes = 0;
+	*r_bytes = &bytes;
+	return *files;
+}
+} // namespace
+
+uint64_t MediaHost::get_lottie_file_reads() {
+	return lottie_file_reads;
+}
+
+uint64_t MediaHost::get_lottie_file_checks() {
+	return lottie_file_checks;
+}
+
 void MediaHost::_sync_lottie(NodeId p_node) {
 	const Dom &dom = view->dom;
 	const uint32_t gen = dom.get(p_node).generation;
@@ -776,26 +812,79 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		if (!want.is_empty()) {
 			const String path = _resolve(want);
 			if (!path.is_empty() && view->gate.count_image(path)) {
-				if (FileAccess::exists(path)) {
-					Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
-					const int64_t size = file.is_valid() ? (int64_t)file->get_length() : 0;
-					if (file.is_null()) {
+				int64_t *kept_bytes = nullptr;
+				HashMap<String, LottieFile> &files = lottie_files(&kept_bytes);
+				// A file looked at in this batch (an earlier element of the page named it) is what it was a moment ago: no look at the disk
+				// (exists, open, length, modified time), which costs about what reading a small file does.
+				HashMap<String, LottieFile>::Iterator in_batch = files.find(path);
+				const bool seen_in_batch = in_batch && in_batch->value.checked == lottie_sync_batch;
+				if (seen_in_batch || FileAccess::exists(path)) {
+					Vector<uint8_t> bytes;
+					bool zipped = false;
+					Error zip_err = OK;
+					bool have_bytes = false;
+					Ref<FileAccess> file;
+					int64_t size = 0;
+					uint64_t modified = 0;
+					if (!seen_in_batch) {
+						lottie_file_checks++;
+						file = FileAccess::open(path, FileAccess::READ);
+						size = file.is_valid() ? (int64_t)file->get_length() : 0;
+						modified = FileAccess::get_modified_time(path);
+					}
+					if (!seen_in_batch && file.is_null()) {
 						err = ERR_FILE_CANT_OPEN;
 					} else if (size > MAX_FILE_BYTES) {
 						view->gate.warn_once("lottie_size:" + path, vformat("HtmlView: '%s' is over %d MB, too big to be a Lottie animation the page may play.", path, MAX_FILE_BYTES / (1024 * 1024)));
 						err = ERR_INVALID_DATA;
 					} else {
-						Vector<uint8_t> bytes = file->get_buffer(size);
-						const HashMap<String, Vector<uint8_t>> *fonts = nullptr;
-						if (DotLottie::is_zip(bytes.ptr(), bytes.size())) {
-							Vector<uint8_t> json;
-							const Error zip_err = DotLottie::read(path, json, &l.info);
-							if (zip_err == ERR_UNAVAILABLE) {
-								view->gate.warn_once("lottie_zip", "HtmlView: this build has no zip module, so a dotLottie (.lottie) file cannot be read.");
+						HashMap<String, LottieFile>::Iterator known = files.find(path);
+						if (known && (seen_in_batch || (known->value.modified == modified && known->value.length == size))) {
+							// Read already, by this view or another: what the file gave then is what it gives now.
+							known->value.checked = lottie_sync_batch;
+							bytes = known->value.bytes;
+							zipped = known->value.zipped;
+							zip_err = known->value.zip_err;
+							if (zipped) {
+								l.info = known->value.info;
 							}
-							bytes = json; // empty when it could not be read: ThorVG then refuses it
-							fonts = &l.info.fonts;
+						} else {
+							lottie_file_reads++;
+							bytes = file->get_buffer(size);
+							if (DotLottie::is_zip(bytes.ptr(), bytes.size())) {
+								Vector<uint8_t> json;
+								zip_err = DotLottie::read(path, json, &l.info);
+								zipped = true;
+								bytes = json; // empty when it could not be read: ThorVG then refuses it
+							}
+							if (known) { // (the file changed since it was kept)
+								*kept_bytes -= (int64_t)known->value.bytes.size();
+								files.remove(known);
+							}
+							if (*kept_bytes + (int64_t)bytes.size() > LOTTIE_FILES_BUDGET) {
+								files.clear();
+								*kept_bytes = 0;
+							}
+							LottieFile entry;
+							entry.modified = modified;
+							entry.length = size;
+							entry.checked = lottie_sync_batch;
+							entry.bytes = bytes;
+							entry.zipped = zipped;
+							entry.zip_err = zip_err;
+							if (zipped) {
+								entry.info = l.info;
+							}
+							*kept_bytes += (int64_t)bytes.size();
+							files[path] = entry;
 						}
+						have_bytes = true;
+					}
+					if (have_bytes) {
+						if (zip_err == ERR_UNAVAILABLE) {
+							view->gate.warn_once("lottie_zip", "HtmlView: this build has no zip module, so a dotLottie (.lottie) file cannot be read.");
+						}
+						const HashMap<String, Vector<uint8_t>> *fonts = zipped ? &l.info.fonts : nullptr;
 						const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
 						err = l.player.load(bytes.ptr(), bytes.size(), max_dim, fonts);
 						if (err == ERR_UNAVAILABLE) {
@@ -1233,6 +1322,7 @@ void MediaHost::lottie_pointer(const String &p_type, NodeId p_node, const Vector
 
 // Whether the animation's box is on the screen or within half a view of it (so a scroll does not show a stale picture for a frame).
 bool MediaHost::_lottie_on_screen(NodeId p_node) const {
+	lottie_visibility_tests++;
 	const BoxId *box = view->layout_tree.node_to_box.getptr(p_node);
 	if (!box) {
 		return false; // no box (display: none, or not laid out yet): nothing shows it
@@ -1266,7 +1356,8 @@ void MediaHost::tick(double p_delta) {
 		}
 		// The clock runs whatever is shown, but a frame is rasterised only while the box is (nearly) on screen: scrolled away, behind
 		// a scroll container's clip or display: none it costs nothing, and the frame it should be on is drawn the first tick it is back.
-		if (_lottie_on_screen(kv.key)) {
+		// (what changed is asked first: a paused one, or one between two pictures of a 30 fps file, is not even looked for on the screen)
+		if (p.needs_render() && _lottie_on_screen(kv.key)) {
 			drawn = p.render_current() || drawn;
 		}
 		PendingEvent e;

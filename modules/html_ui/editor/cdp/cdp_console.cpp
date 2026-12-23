@@ -814,6 +814,13 @@ static void _runtime_get_properties(CdpSession &p_session, const Dictionary &p_p
 		if (object_id.substr(5).is_valid_int() && page->id_to_node(object_id.substr(5).to_int(), node)) {
 			cdp_events_node_properties(p_session, node, result);
 		}
+	} else if (object_id.begins_with("godot-scope:")) {
+		// A scope of a frame of the game stopped at a breakpoint (cdp_debugger.h builds the id as godot-scope:<frame>:<scope>).
+		const Vector<String> parts = object_id.split(":");
+		if (parts.size() != 3 || !cdp_evaluate_frame_scope(p_session, parts[1].to_int(), parts[2].to_int(), result)) {
+			r_response.fail(CDP_ERROR_SERVER, "The game is not stopped in that frame.");
+			return;
+		}
 	} else if (object_id.begins_with("obj:")) {
 		if (!cdp_evaluate_properties(p_session, p_params, object_id, result, internal)) {
 			r_response.fail(CDP_ERROR_SERVER, "Could not find object with given id");

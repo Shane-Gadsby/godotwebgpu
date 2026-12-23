@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- Frosted panels and a blend layer over a busy page: each asks the engine for a copy of what is behind it (task 717). -->
+<style>
+body{margin:0;background:linear-gradient(110deg,#e53935,#fdd835 35%,#43a047 65%,#1e88e5);font:15px/22px sans-serif;color:#fff;height:600px;overflow:hidden}
+.p{position:absolute;box-sizing:border-box;padding:14px;border-radius:14px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.35)}
+#a{left:40px;top:40px;width:300px;height:110px;backdrop-filter:blur(10px)}
+#b{left:380px;top:70px;width:360px;height:150px;backdrop-filter:blur(24px) saturate(1.4)}
+#c{left:60px;top:260px;width:280px;height:120px;backdrop-filter:blur(4px) brightness(.8)}
+#d{left:420px;top:300px;width:300px;height:140px;background:#ff9800;mix-blend-mode:multiply;border-radius:0}
+#t{position:absolute;left:30px;top:440px;font-size:46px;font-weight:700;letter-spacing:2px}
+</style>
+<div id="t">Some busy text behind</div>
+<div class="p" id="a">Frosted, small blur</div>
+<div class="p" id="b">Frosted, big blur and saturation</div>
+<div class="p" id="c">Colour only, near no blur</div>
+<div class="p" id="d">multiply</div>

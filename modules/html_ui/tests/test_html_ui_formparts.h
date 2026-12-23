@@ -49,6 +49,7 @@ using namespace HtmlUI;
 static HtmlView *make_view(const String &p_html, Size2 p_size = Size2(400, 300)) {
 	FormControls::set_datetime_locale_override("en_US"); // the date fields follow the operating system's locale (Chrome does), the tests do not
 	HtmlView *view = memnew(HtmlView);
+	view->set_update_budget_ms(0); // the first layout of a process loads the fonts, which takes over the 1000 ms budget in a sanitizer build and leaves the page with no boxes to focus
 	view->set_size(p_size);
 	view->load_html_string(p_html);
 	view->update_now();

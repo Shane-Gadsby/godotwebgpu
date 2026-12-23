@@ -636,8 +636,8 @@ TEST_CASE("[HtmlUI][View] resources: html and css are text resources") {
 
 TEST_CASE("[HtmlUI][View] get_malloc_memory_usage tracks plain malloc and large allocations") {
 	CHECK(ClassDB::has_method(StringName("HtmlView"), StringName("get_malloc_memory_usage")));
-// Not under AddressSanitizer, whose malloc glibc's mallinfo2() does not see.
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED)
+// Not under AddressSanitizer or ThreadSanitizer, whose malloc glibc's mallinfo2() does not see.
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
 	const int64_t base = HtmlView::get_malloc_memory_usage();
 	REQUIRE(base > 0);
 

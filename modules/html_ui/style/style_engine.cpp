@@ -218,11 +218,31 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 	// The user-agent index the views share and the view's own (its author rules), one bucket of each in turn, the user-agent one first:
 	// the order of the old single index, where the user-agent rules were registered before the author's.
 	const StyleEngine::Impl::RuleIndex *indexes[2] = { I.ua_index ? &I.ua_index->rules : nullptr, &I.tix().rules };
-	auto try_list = [&](const StyleEngine::Impl::RuleIndex &R, const LocalVector<int> &p_list) {
+	StyleEngine::Impl::MatchScratch &scratch = I.match_scratch.make();
+	StyleEngine::MatchStats &stats = scratch.stats;
+	if (p_pseudo == PSEUDO_ELEMENT_NONE) {
+		stats.elements++;
+	} else {
+		stats.pseudo_cascades++;
+	}
+	auto try_list = [&](const StyleEngine::Impl::RuleIndex &R, const LocalVector<int> &p_list, bool p_universal = false, LocalVector<uint32_t> *p_stamps = nullptr) {
 		for (int si : p_list) {
 			const IndexedSelector &s = R.selectors[si];
 			if (s.pseudo != p_pseudo) {
 				continue;
+			}
+			if (p_stamps) {
+				if ((*p_stamps)[si] == scratch.epoch) {
+					continue; // (a selector listed under several names of its subject: once for an element)
+				}
+				(*p_stamps)[si] = scratch.epoch;
+			}
+			stats.candidates++;
+			if (p_universal) {
+				stats.universal++;
+			}
+			if (p_pseudo != PSEUDO_ELEMENT_NONE) {
+				stats.pseudo_candidates++;
 			}
 			if (p_filter) {
 				bool ok = true;
@@ -238,6 +258,10 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 			}
 			const DeclSet &matched = R.sets[s.set];
 			uint32_t distance = UINT32_MAX;
+			stats.tests++;
+			if (p_pseudo != PSEUDO_ELEMENT_NONE) {
+				stats.pseudo_tests++;
+			}
 			if (matched.scope_conds.is_empty()) {
 				if (!css_selector_matches(*s.selector, p_dom, p_node)) {
 					continue;
@@ -251,10 +275,79 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 			p_fn(s, matched, distance);
 		}
 	};
-	if (p_pseudo != PSEUDO_ELEMENT_NONE) {
+	if (++scratch.epoch == 0) {
+		for (LocalVector<uint32_t> &st : scratch.stamps) {
+			for (uint32_t &x : st) {
+				x = 0;
+			}
+		}
+		scratch.epoch = 1;
+	}
+	for (int i = 0; i < 2; i++) {
+		if (indexes[i] && scratch.stamps[i].size() < indexes[i]->selectors.size()) {
+			const uint32_t old_size = scratch.stamps[i].size();
+			scratch.stamps[i].resize(indexes[i]->selectors.size());
+			for (uint32_t k = old_size; k < scratch.stamps[i].size(); k++) {
+				scratch.stamps[i][k] = 0;
+			}
+		}
+	}
+	if (I.brute_force_matching && !n.internal) {
+		// A test: every selector against the element, whatever bucket it is in.
+		LocalVector<int> all;
 		for (const StyleEngine::Impl::RuleIndex *R : indexes) {
 			if (R) {
+				all.clear();
+				for (uint32_t i = 0; i < R->selectors.size(); i++) {
+					all.push_back(i);
+				}
+				try_list(*R, all);
+			}
+		}
+		return;
+	}
+	if (p_pseudo != PSEUDO_ELEMENT_NONE) {
+		const uint32_t bit = 1u << p_pseudo;
+		for (int i = 0; i < 2; i++) {
+			const StyleEngine::Impl::RuleIndex *R = indexes[i];
+			if (!R) {
+				continue;
+			}
+			if (!R->finalized) {
 				try_list(*R, R->pseudo_selectors[p_pseudo]);
+				continue;
+			}
+			LocalVector<uint32_t> *st = &scratch.stamps[i];
+			if (n.id != StringName() && !R->keyed->pe_by_id.is_empty()) {
+				const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->pe_by_id.getptr(I.quirk_name(n.id));
+				if (kl && (kl->pseudo_mask & bit)) {
+					try_list(*R, kl->list, false, st);
+				}
+			}
+			if (!R->keyed->pe_by_class.is_empty()) {
+				for (const StringName &c : n.classes) {
+					const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->pe_by_class.getptr(I.quirk_name(c));
+					if (kl && (kl->pseudo_mask & bit)) {
+						try_list(*R, kl->list, false, st);
+					}
+				}
+			}
+			if (n.tag != StringName() && !R->keyed->pe_by_tag.is_empty()) {
+				const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->pe_by_tag.getptr(n.tag);
+				if (kl && (kl->pseudo_mask & bit)) {
+					try_list(*R, kl->list, false, st);
+				}
+			}
+			if (!R->keyed->pe_by_attr.is_empty()) {
+				for (const Attribute &a : n.attributes) {
+					const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->pe_by_attr.getptr(a.name);
+					if (kl && (kl->pseudo_mask & bit)) {
+						try_list(*R, kl->list, false, st);
+					}
+				}
+			}
+			if (R->keyed->pe_universal.pseudo_mask & bit) {
+				try_list(*R, R->keyed->pe_universal.list, false, st);
 			}
 		}
 		return;
@@ -295,10 +388,42 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 			}
 		}
 	}
-	for (const StyleEngine::Impl::RuleIndex *R : indexes) {
-		if (R) {
-			try_list(*R, R->universal);
+	for (int i = 0; i < 2; i++) {
+		const StyleEngine::Impl::RuleIndex *R = indexes[i];
+		if (!R) {
+			continue;
 		}
+		if (!R->finalized) {
+			try_list(*R, R->universal, true);
+			continue;
+		}
+		// The selectors with no plain name on their subject, found by what the subject needs (task 681).
+		LocalVector<uint32_t> *st = &scratch.stamps[i];
+		if (n.id != StringName() && !R->keyed->alt_by_id.is_empty()) {
+			if (const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->alt_by_id.getptr(I.quirk_name(n.id))) {
+				try_list(*R, kl->list, false, st);
+			}
+		}
+		if (!R->keyed->alt_by_class.is_empty()) {
+			for (const StringName &c : n.classes) {
+				if (const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->alt_by_class.getptr(I.quirk_name(c))) {
+					try_list(*R, kl->list, false, st);
+				}
+			}
+		}
+		if (n.tag != StringName() && !R->keyed->alt_by_tag.is_empty()) {
+			if (const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->alt_by_tag.getptr(n.tag)) {
+				try_list(*R, kl->list, false, st);
+			}
+		}
+		if (!R->keyed->alt_by_attr.is_empty()) {
+			for (const Attribute &a : n.attributes) {
+				if (const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->alt_by_attr.getptr(a.name)) {
+					try_list(*R, kl->list, false, st);
+				}
+			}
+		}
+		try_list(*R, R->keyed->universal_rest, true);
 	}
 }
 
@@ -403,6 +528,184 @@ bool selector_is_structural(const Selector &s) {
 		}
 	}
 	return false;
+}
+
+// ---- The names a subject can be looked up by ----
+
+// One name an element is looked up by: its id, a class, its tag, or the name of an attribute it carries.
+struct SubjectKey {
+	SimpleSelectorType type = SEL_UNIVERSAL;
+	StringName name;
+};
+
+// The names a compound can be found by, as few as possible: an element the compound matches has one of them. Its own id, class or tag
+// (one of them, the most selective); else the names of a `:is()` or `:where()` whose every alternative has some (a nested `&:hover` is
+// `:is(.card):hover`); else, when p_attributes allows, an attribute it needs. Nothing when it has none: it may match any element.
+void compound_subject_keys(const CompoundSelector &p_compound, bool p_attributes, LocalVector<SubjectKey> &r_keys, int p_depth = 0) {
+	const SimpleSelector *key_id = nullptr, *key_class = nullptr, *key_tag = nullptr, *key_attr = nullptr;
+	for (const SimpleSelector &ss : p_compound.simple) {
+		if (ss.type == SEL_ID && !key_id) {
+			key_id = &ss;
+		} else if (ss.type == SEL_CLASS && !key_class) {
+			key_class = &ss;
+		} else if (ss.type == SEL_TYPE && !key_tag) {
+			key_tag = &ss;
+		} else if (ss.type == SEL_ATTRIBUTE && !key_attr) {
+			// (the attributes the Dom keeps apart from its list are looked at the way they always were)
+			if (ss.name != SNAME("class") && ss.name != SNAME("id") && ss.name != SNAME("style")) {
+				key_attr = &ss;
+			}
+		}
+	}
+	const SimpleSelector *key = key_id ? key_id : (key_class ? key_class : key_tag);
+	if (key) {
+		SubjectKey k;
+		k.type = key->type;
+		k.name = key->name;
+		r_keys.push_back(k);
+		return;
+	}
+	if (p_depth < 3) {
+		for (const SimpleSelector &ss : p_compound.simple) {
+			if (ss.type != SEL_PSEUDO_CLASS || (ss.pseudo != PSEUDO_IS && ss.pseudo != PSEUDO_WHERE) || !ss.argument || ss.argument->selectors.is_empty()) {
+				continue;
+			}
+			// Every alternative names something (its own subject), or this one cannot say where to look.
+			LocalVector<SubjectKey> found;
+			bool all = true;
+			for (const Selector &alt : ss.argument->selectors) {
+				if (alt.compounds.is_empty() || alt.pseudo_element != PSEUDO_ELEMENT_NONE) {
+					all = false;
+					break;
+				}
+				const uint32_t before = found.size();
+				compound_subject_keys(alt.compounds[alt.compounds.size() - 1], p_attributes, found, p_depth + 1);
+				if (found.size() == before) {
+					all = false;
+					break;
+				}
+			}
+			if (all && found.size() <= 16) {
+				for (const SubjectKey &k : found) {
+					r_keys.push_back(k);
+				}
+				return;
+			}
+		}
+	}
+	if (key_attr && p_attributes) {
+		SubjectKey k;
+		k.type = SEL_ATTRIBUTE;
+		k.name = StringName(String(key_attr->name).to_lower());
+		r_keys.push_back(k);
+	}
+}
+
+// ---- What the sheets read of where an element stands among its siblings (SiblingReads) ----
+
+// The reads of one pseudo-class on its own element.
+uint8_t pseudo_sibling_reads(PseudoClass p_pseudo) {
+	switch (p_pseudo) {
+		case PSEUDO_FIRST_CHILD:
+			return SiblingReads::NEXT;
+		case PSEUDO_LAST_CHILD:
+			return SiblingReads::PREVIOUS;
+		case PSEUDO_ONLY_CHILD:
+			return SiblingReads::NEXT | SiblingReads::PREVIOUS;
+		case PSEUDO_NTH_CHILD:
+		case PSEUDO_NTH_OF_TYPE:
+		case PSEUDO_FIRST_OF_TYPE:
+			return SiblingReads::LATER;
+		case PSEUDO_NTH_LAST_CHILD: // (the engine restyles every child of a parent whose list changed for these four: this is for the rest of the page)
+		case PSEUDO_NTH_LAST_OF_TYPE:
+		case PSEUDO_LAST_OF_TYPE:
+		case PSEUDO_ONLY_OF_TYPE:
+			return SiblingReads::NEXT | SiblingReads::PREVIOUS | SiblingReads::LATER;
+		case PSEUDO_EMPTY:
+			return SiblingReads::EMPTY;
+		default:
+			return 0;
+	}
+}
+
+// Whether a selector, nested in an argument, reads the siblings or the position of its element in any way.
+bool nested_reads_siblings(const Selector &p_selector) {
+	for (int j = 0; j < p_selector.compounds.size(); j++) {
+		const CompoundSelector &c = p_selector.compounds[j];
+		if (j > 0 && (c.combinator == COMBINATOR_NEXT_SIBLING || c.combinator == COMBINATOR_SUBSEQUENT_SIBLING)) {
+			return true;
+		}
+		for (const SimpleSelector &ss : c.simple) {
+			if (ss.type != SEL_PSEUDO_CLASS) {
+				continue;
+			}
+			if (pseudo_sibling_reads(ss.pseudo) != 0) {
+				return true;
+			}
+			if (ss.argument) {
+				for (const Selector &inner : ss.argument->selectors) {
+					if (nested_reads_siblings(inner)) {
+						return true;
+					}
+				}
+			}
+		}
+	}
+	return false;
+}
+
+// Adds what one selector reads to r_reads: for each compound, the siblings it can be changed by, under the names the compound is found by.
+void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingReads &r_reads) {
+	auto add = [&](const CompoundSelector &p_compound, uint8_t p_bits) {
+		if (p_bits == 0) {
+			return;
+		}
+		LocalVector<SubjectKey> keys;
+		compound_subject_keys(p_compound, false, keys);
+		if (keys.is_empty()) {
+			r_reads.unkeyed |= p_bits;
+			return;
+		}
+		for (const SubjectKey &k : keys) {
+			HashMap<StringName, uint8_t> *map = k.type == SEL_ID ? &r_reads.ids : (k.type == SEL_CLASS ? &r_reads.classes : &r_reads.tags);
+			const StringName name = (k.type == SEL_TYPE || !p_quirks) ? k.name : StringName(String(k.name).to_lower());
+			(*map)[name] |= p_bits;
+		}
+	};
+	bool changeable = false; // the compound before the one in hand can start or stop matching when the siblings change
+	const int n = p_selector.compounds.size();
+	for (int j = 0; j < n; j++) {
+		const CompoundSelector &c = p_selector.compounds[j];
+		uint8_t bits = 0;
+		for (const SimpleSelector &ss : c.simple) {
+			if (ss.type != SEL_PSEUDO_CLASS) {
+				continue;
+			}
+			bits |= pseudo_sibling_reads(ss.pseudo);
+			if (ss.argument) {
+				bool nested = false;
+				for (const Selector &inner : ss.argument->selectors) {
+					nested = nested || nested_reads_siblings(inner);
+				}
+				if (nested) {
+					if (ss.pseudo == PSEUDO_HAS) {
+						r_reads.unkeyed |= SiblingReads::ALL; // the :has() index watches the child list, but what it asks of the siblings is not keyed
+					} else {
+						bits |= SiblingReads::ALL;
+					}
+				}
+			}
+		}
+		const bool linked = j > 0 && (c.combinator == COMBINATOR_NEXT_SIBLING || c.combinator == COMBINATOR_SUBSEQUENT_SIBLING);
+		if (linked) {
+			bits |= c.combinator == COMBINATOR_NEXT_SIBLING ? SiblingReads::NEXT : SiblingReads::LATER;
+			if (changeable) {
+				bits |= SiblingReads::LATER; // `a + b + c`, `:first-child + b`: a change two places away can move it
+			}
+		}
+		add(c, bits);
+		changeable = bits != 0 || (changeable && linked);
+	}
 }
 
 } // namespace
@@ -1007,6 +1310,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	has_starting_rules = has_starting_rules || set.starting;
 	const String *base = building_ua_index ? nullptr : (p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path); // (the shared user-agent index outlives the view whose address it would hold)
 	const bool ua_checked = building_ua_index || is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
+	has_author_starting_rules = has_author_starting_rules || (set.starting && !ua_checked);
 	// What a rule's declarations expand to does not depend on the view when the sheet is a file (its url()s resolve against its own
 	// path), so every view that links the same file shares one expansion instead of checking each value again.
 	const bool shareable = !building_ua_index && !ua_checked && p_sheet->revision != 0 && !p_sheet->source_path.is_empty();
@@ -1423,6 +1727,21 @@ static void add_inv_key(LocalVector<StyleEngine::Impl::InvKey> &r_keys, const St
 	r_keys.push_back(p_key);
 }
 
+// What a change of a name inside `of S` of :nth-child(n of S) or :nth-last-child(n of S) restyles: the elements that count the matches of S,
+// which are after it (nth-child) or before it (nth-last-child) among the siblings.
+static uint8_t nth_of_flags(const SimpleSelector &p_simple) {
+	if (p_simple.type != SEL_PSEUDO_CLASS || !p_simple.argument) {
+		return 0;
+	}
+	if (p_simple.pseudo == PSEUDO_NTH_CHILD) {
+		return 2; // INV_SIBLINGS
+	}
+	if (p_simple.pseudo == PSEUDO_NTH_LAST_CHILD) {
+		return 8; // INV_PREVIOUS
+	}
+	return 0;
+}
+
 // p_key: what the subject of the selector is and what it can be reached by from here, when the compound this simple selector is in is
 // on a path to it that the keys can follow; null when this simple selector reads more than its own element, or the subject has no key.
 void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed, const InvKey *p_key) {
@@ -1512,9 +1831,10 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				const bool own_element = p_simple.pseudo == PSEUDO_IS || p_simple.pseudo == PSEUDO_WHERE || p_simple.pseudo == PSEUDO_NOT;
 				// (their states are the compound's own when it took them into its state set: register_invalidation())
 				const bool states_indexed = p_state_indexed && state_only_argument_bits(p_simple) != 0;
+				const uint8_t counted = nth_of_flags(p_simple);
 				for (const Selector &inner : p_simple.argument->selectors) {
 					const bool single = inner.compounds.size() == 1;
-					register_invalidation_all(inner, p_flags | (single ? 0 : (INV_DESCENDANTS | INV_SIBLINGS)), own_element && single ? p_key : nullptr, states_indexed);
+					register_invalidation_all(inner, p_flags | counted | (single ? 0 : (INV_DESCENDANTS | INV_SIBLINGS)), own_element && single ? p_key : nullptr, states_indexed);
 				}
 			}
 		} break;
@@ -1657,10 +1977,13 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 				}
 			} else if (ss.type == SEL_PSEUDO_CLASS && ss.argument && ss.pseudo != PSEUDO_HAS) {
 				// The subject's own :not(.a) reads this element only; a complex argument reads its surroundings.
+				const uint8_t counted = nth_of_flags(ss);
 				for (const Selector &inner : ss.argument->selectors) {
 					if (inner.compounds.size() > 1) {
-						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS);
+						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS | counted);
 						has_structural_nonsubject = has_structural_nonsubject || selector_is_structural(inner);
+					} else if (counted) {
+						register_invalidation_all(inner, counted); // `:nth-child(2 of .hot)`: a class on a sibling moves the places
 					}
 				}
 			}
@@ -2199,6 +2522,16 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 				}
 			}
 		}
+		if ((f & INV_PREVIOUS) && p_dom.get(e.node).parent != INVALID_NODE) {
+			for (NodeId s = p_dom.get(p_dom.get(e.node).parent).first_child; s != INVALID_NODE && s != e.node; s = p_dom.get(s).next_sibling) {
+				if (p_dom.get(s).type == NODE_ELEMENT) {
+					p_dom.mark_dirty(s, DIRTY_STYLE);
+					if (has_ancestor_deps) {
+						p_dom.add_dirty_bits(s, DIRTY_SUBTREE_STYLE);
+					}
+				}
+			}
+		}
 		// The elements the selectors that read this name from this element reach: all of them in one walk of the subtree and one of the siblings.
 		keyed.clear();
 		{
@@ -2516,7 +2849,7 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	t.hints = 0;
 	{
 		// Presentational attributes are cascade input that no selector reads: the text of the hints decides.
-		const String hint_text = css_presentational_hints(p_dom, p_node);
+		const String &hint_text = hints_text(p_dom, p_node);
 		if (!hint_text.is_empty()) {
 			uint32_t *id = fp_hint_ids.getptr(hint_text);
 			if (!id) {
@@ -3071,6 +3404,7 @@ void StyleEngine::Impl::rebuild_index() {
 	ua_index = nullptr;
 	index_saw_media = false;
 	keyframes.clear();
+	keyframes_epoch++;
 	position_try.clear();
 	font_faces.clear();
 	registered.clear();
@@ -3113,6 +3447,7 @@ void StyleEngine::Impl::rebuild_index() {
 	scope_stack.clear();
 	starting_depth = 0;
 	has_starting_rules = false;
+	has_author_starting_rules = false;
 	// Author declarations number from 256 up: a presentational hint ranks below every one of them by its small index.
 	next_seq = 256;
 	inline_cache.clear();
@@ -3137,6 +3472,10 @@ void StyleEngine::Impl::rebuild_index() {
 			register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers, &e.import_rules);
 		}
 		compute_layer_ranks();
+		finalize_rule_index(ix.rules, quirks_mode);
+		if (prepared_values_enabled && prepare_hint >= prepare_min_elements) {
+			prepare_rule_values(ix.rules, quirks_mode); // (before it is published: the views that adopt it read the typed values too)
+		}
 		if (share_author_index && author_index_cacheable() && css_viewport_read_count() - index_reads_before <= validation_viewport_reads) {
 			publish_index();
 		}
@@ -3219,6 +3558,7 @@ bool StyleEngine::Impl::adopt_cached_index() {
 	inherit_known = p.inherit_known;
 	has_attr_function = p.has_attr_function;
 	has_starting_rules = p.has_starting_rules;
+	has_author_starting_rules = p.has_author_starting_rules;
 	has_cq_units = p.has_cq_units;
 	custom_cq = p.custom_cq;
 	next_seq = p.next_seq;
@@ -3233,6 +3573,7 @@ bool StyleEngine::Impl::adopt_cached_index() {
 	inv_state_siblings = p.inv_state_siblings;
 	has_has_selectors = p.has_has_selectors;
 	keyframes = p.keyframes;
+	keyframes_epoch++;
 	position_try = p.position_try;
 	font_faces = p.font_faces;
 	registered = p.registered;
@@ -3272,6 +3613,7 @@ void StyleEngine::Impl::publish_index() {
 	p->inherit_known = inherit_known;
 	p->has_attr_function = has_attr_function;
 	p->has_starting_rules = has_starting_rules;
+	p->has_author_starting_rules = has_author_starting_rules;
 	p->has_cq_units = has_cq_units;
 	p->custom_cq = custom_cq;
 	p->next_seq = next_seq;
@@ -3318,6 +3660,7 @@ void StyleEngine::Impl::adopt_ua_index(const UaIndex &p_index) {
 	inherit_known = p_index.inherit_known;
 	has_attr_function = p_index.has_attr_function;
 	has_starting_rules = p_index.has_starting_rules;
+	has_author_starting_rules = p_index.has_author_starting_rules;
 	has_cq_units = p_index.has_cq_units;
 	custom_cq = p_index.custom_cq;
 	next_seq = p_index.next_seq;
@@ -3380,6 +3723,7 @@ StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index_of(bool p_quirks, 
 	u->inherit_known = scratch->inherit_known;
 	u->has_attr_function = scratch->has_attr_function;
 	u->has_starting_rules = scratch->has_starting_rules;
+	u->has_author_starting_rules = scratch->has_author_starting_rules;
 	u->has_cq_units = scratch->has_cq_units;
 	u->custom_cq = scratch->custom_cq;
 	u->next_seq = scratch->next_seq;
@@ -3433,6 +3777,8 @@ const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quir
 		UaIndex *made = build_ua_index(p_quirks);
 		ua_index_shared[slot] = made;
 		if (made) {
+			finalize_rule_index(made->rules, p_quirks); // (the keyed lists are not part of the snapshot either)
+			prepare_rule_values(made->rules, p_quirks); // (typed once for the process: every element reads this sheet)
 			// What the sheet's selectors read of their subjects (not part of the snapshot: made from the rules it holds).
 			for (const IndexedSelector &is : made->rules.selectors) {
 				if (is.selector) {
@@ -3467,11 +3813,227 @@ void StyleEngine::Impl::drop_edited_sheets() {
 	style_serial++;
 }
 
+// Makes the keyed lists of an index (RuleIndex::alt_by_*, universal_rest, pe_by_*) from the selectors it holds.
+void StyleEngine::Impl::finalize_rule_index(RuleIndex &r_index, bool p_quirks) {
+	r_index.keyed.reset();
+	RuleIndex::Keyed &keyed = r_index.keyed.make();
+	keyed.alt_by_id.clear();
+	keyed.alt_by_class.clear();
+	keyed.alt_by_tag.clear();
+	keyed.alt_by_attr.clear();
+	keyed.universal_rest.clear();
+	keyed.pe_by_id.clear();
+	keyed.pe_by_class.clear();
+	keyed.pe_by_tag.clear();
+	keyed.pe_by_attr.clear();
+	keyed.pe_universal = RuleIndex::KeyedList();
+	auto lowered = [&](const StringName &p_name) {
+		return p_quirks ? StringName(String(p_name).to_lower()) : p_name;
+	};
+	auto place = [&](int p_si, bool p_pseudo) {
+		const IndexedSelector &is = r_index.selectors[p_si];
+		const uint32_t bit = p_pseudo ? 1u << is.pseudo : 0;
+		LocalVector<SubjectKey> keys;
+		if (is.selector && !is.selector->compounds.is_empty()) {
+			compound_subject_keys(is.selector->compounds[is.selector->compounds.size() - 1], true, keys);
+		}
+		if (keys.is_empty()) {
+			if (p_pseudo) {
+				keyed.pe_universal.list.push_back(p_si);
+				keyed.pe_universal.pseudo_mask |= bit;
+			} else {
+				keyed.universal_rest.push_back(p_si);
+			}
+			return;
+		}
+		for (uint32_t k = 0; k < keys.size(); k++) {
+			bool duplicate = false;
+			for (uint32_t j = 0; j < k; j++) {
+				duplicate = duplicate || (keys[j].type == keys[k].type && keys[j].name == keys[k].name);
+			}
+			if (duplicate) {
+				continue;
+			}
+			HashMap<StringName, RuleIndex::KeyedList> *map = nullptr;
+			StringName name = keys[k].name;
+			switch (keys[k].type) {
+				case SEL_ID:
+					map = p_pseudo ? &keyed.pe_by_id : &keyed.alt_by_id;
+					name = lowered(name);
+					break;
+				case SEL_CLASS:
+					map = p_pseudo ? &keyed.pe_by_class : &keyed.alt_by_class;
+					name = lowered(name);
+					break;
+				case SEL_ATTRIBUTE:
+					map = p_pseudo ? &keyed.pe_by_attr : &keyed.alt_by_attr;
+					break;
+				default:
+					map = p_pseudo ? &keyed.pe_by_tag : &keyed.alt_by_tag;
+					break;
+			}
+			RuleIndex::KeyedList &kl = (*map)[name];
+			kl.list.push_back(p_si);
+			kl.pseudo_mask |= bit;
+		}
+	};
+	for (const int si : r_index.universal) {
+		place(si, false);
+	}
+	for (int pe = 0; pe < PSEUDO_ELEMENT_COUNT; pe++) {
+		for (const int si : r_index.pseudo_selectors[pe]) {
+			place(si, true);
+		}
+	}
+	r_index.finalized = true;
+}
+
+// The text a declaration's value is looked up by in the banks: its property and its tokens.
+static String prepared_value_key(CssProp p_prop, const CssTokenList &p_value) {
+	String key = String::num_int64(p_prop) + "|";
+	for (const CssToken &t : p_value) {
+		key += (char32_t)('A' + (int)t.type);
+		key += t.value;
+		if (t.type == CSS_TOKEN_NUMBER || t.type == CSS_TOKEN_PERCENTAGE || t.type == CSS_TOKEN_DIMENSION) {
+			uint64_t bits = 0;
+			memcpy(&bits, &t.number, sizeof(bits));
+			key += String::num_uint64(bits, 16);
+			key += t.number_is_integer ? "i" : "f";
+		}
+		key += (char32_t)1;
+	}
+	return key;
+}
+
+// Types the declarations of an index that mean the same to every element (css_value_is_context_free()): each distinct value of a property
+// is parsed once into a bank, and the declarations point at it. The cascade then copies the property out of the bank for each element it
+// reaches (compute_style()), where it used to parse the tokens again every time.
+void StyleEngine::Impl::prepare_rule_values(RuleIndex &r_index, bool p_quirks) {
+	r_index.prepared.clear();
+	r_index.values_prepared = true;
+	for (DeclSet &set : r_index.sets) {
+		for (ExpandedDecl &d : set.decls) {
+			d.prepared = nullptr;
+			if (d.prop >= CSS_PROP_LONGHAND_COUNT || d.has_var || d.revert_layer || d.uses_cq || !css_value_is_context_free((CssProp)d.prop, d.value.ptr(), d.value.size())) {
+				continue;
+			}
+			r_index.prepared.ensure(); // (a page with nothing to type holds no banks)
+			const String key = prepared_value_key((CssProp)d.prop, d.value);
+			const ComputedStyle *known = nullptr;
+			if (r_index.prepared.knows(key, known)) {
+				d.prepared = known;
+				continue;
+			}
+			ComputedStyle *bank = r_index.prepared.take((CssProp)d.prop);
+			if (!bank) {
+				continue; // (the banks are full: this one is parsed for each element)
+			}
+			StyleContext ctx;
+			ctx.style = bank;
+			ctx.quirks = p_quirks;
+			if (!css_apply_longhand((CssProp)d.prop, d.value.ptr(), d.value.size(), ctx)) {
+				*bank = css_initial_style(); // (it may have written some of its fields before it gave up)
+				r_index.prepared.remember_untyped(key);
+				continue;
+			}
+			r_index.prepared.keep((CssProp)d.prop, key, bank);
+			d.prepared = bank;
+		}
+	}
+}
+
+// The pseudo-elements an element can have a rule for (one bit each): those of the selectors its id, classes, tag and attributes lead to, and
+// of the ones that name nothing. A cascade for a pseudo-element the element cannot have would find none.
+uint32_t StyleEngine::Impl::pseudo_candidates_mask(const Dom &p_dom, NodeId p_node) const {
+	const Node &n = p_dom.get(p_node);
+	const RuleIndex *indexes[2] = { ua_index ? &ua_index->rules : nullptr, &tix().rules };
+	uint32_t mask = 0;
+	for (const RuleIndex *R : indexes) {
+		if (!R) {
+			continue;
+		}
+		if (!R->finalized) {
+			return ~0u;
+		}
+		mask |= R->keyed->pe_universal.pseudo_mask;
+		if (n.id != StringName() && !R->keyed->pe_by_id.is_empty()) {
+			if (const RuleIndex::KeyedList *kl = R->keyed->pe_by_id.getptr(quirk_name(n.id))) {
+				mask |= kl->pseudo_mask;
+			}
+		}
+		if (!R->keyed->pe_by_class.is_empty()) {
+			for (const StringName &c : n.classes) {
+				if (const RuleIndex::KeyedList *kl = R->keyed->pe_by_class.getptr(quirk_name(c))) {
+					mask |= kl->pseudo_mask;
+				}
+			}
+		}
+		if (n.tag != StringName() && !R->keyed->pe_by_tag.is_empty()) {
+			if (const RuleIndex::KeyedList *kl = R->keyed->pe_by_tag.getptr(n.tag)) {
+				mask |= kl->pseudo_mask;
+			}
+		}
+		if (!R->keyed->pe_by_attr.is_empty()) {
+			for (const Attribute &a : n.attributes) {
+				if (const RuleIndex::KeyedList *kl = R->keyed->pe_by_attr.getptr(a.name)) {
+					mask |= kl->pseudo_mask;
+				}
+			}
+		}
+	}
+	return mask;
+}
+
 void StyleEngine::Impl::ensure_index() {
 	drop_edited_sheets(); // a sheet edited since set_sheets(): the rules the index points into are gone
 	if (!index_valid) {
 		rebuild_index();
-		force_full = true;
+		// (A list that only added rules for elements that are not there yet restyles nothing: see set_sheets_adding_unmatched().)
+		force_full = force_full || quiet_index_serial != style_serial;
+		sibling_reads_valid = false;
+	}
+}
+
+// Tells the Dom which siblings of a child put in or taken out can see it from the rules: made from the selectors of both indexes (a rule in
+// a scope reads anything).
+void StyleEngine::Impl::apply_sibling_reads(Dom &p_dom) {
+	static SafeNumeric<uint64_t> serials;
+	if (!sibling_reads_valid) {
+		SiblingReads r;
+		r.unkeyed = 0;
+		r.any = 0;
+		r.quirks = quirks_mode;
+		const RuleIndex *indexes[2] = { ua_index ? &ua_index->rules : nullptr, &tix().rules };
+		for (const RuleIndex *R : indexes) {
+			if (!R) {
+				continue;
+			}
+			for (const IndexedSelector &is : R->selectors) {
+				if (is.selector) {
+					collect_sibling_reads(*is.selector, quirks_mode, r);
+				}
+			}
+		}
+		if (!scopes.is_empty()) {
+			r.unkeyed = SiblingReads::ALL;
+		}
+		uint8_t any = r.unkeyed;
+		for (const KeyValue<StringName, uint8_t> &kv : r.tags) {
+			any |= kv.value;
+		}
+		for (const KeyValue<StringName, uint8_t> &kv : r.classes) {
+			any |= kv.value;
+		}
+		for (const KeyValue<StringName, uint8_t> &kv : r.ids) {
+			any |= kv.value;
+		}
+		r.any = any;
+		sibling_reads.make() = r;
+		sibling_reads_serial = serials.increment();
+		sibling_reads_valid = true;
+	}
+	if (!p_dom.has_sibling_reads_from(this, sibling_reads_serial)) {
+		p_dom.set_sibling_reads(*sibling_reads.get(), this, sibling_reads_serial);
 	}
 }
 
@@ -3502,8 +4064,18 @@ const DeclSet *StyleEngine::Impl::get_inline_set(const Dom &p_dom, NodeId p_node
 
 // The presentational hints of an element (HTML Rendering section): a declaration set made from its attributes, shared by every
 // element whose attributes give the same text.
+const String &StyleEngine::Impl::hints_text(const Dom &p_dom, NodeId p_node) const {
+	if (hint_memo_dom != &p_dom || hint_memo_node != p_node || hint_memo_version != p_dom.get_version()) {
+		hint_memo_text = css_presentational_hints(p_dom, p_node);
+		hint_memo_dom = &p_dom;
+		hint_memo_node = p_node;
+		hint_memo_version = p_dom.get_version();
+	}
+	return hint_memo_text;
+}
+
 const DeclSet *StyleEngine::Impl::get_hint_set(const Dom &p_dom, NodeId p_node) {
-	const String text = css_presentational_hints(p_dom, p_node);
+	const String text = hints_text(p_dom, p_node);
 	if (text.is_empty()) {
 		return nullptr;
 	}
@@ -3912,7 +4484,28 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	ctx.wm = s.writing_mode; // likewise inherited, and applied right after `direction`
 	Winner rolled_back; // the declaration `revert-layer` rolled the property back to
+	// The longhands to look at, in the order of css_property_apply_order(): the ones a rule declared (the cascade lists them) and the four
+	// whose step after the value runs whether or not a rule declares them (direction and writing-mode set what the logical properties
+	// resolve against, font-size and color settle what depends on them). Every other longhand has nothing to do when nothing declares it.
+	uint64_t visit[(CSS_PROP_LONGHAND_COUNT + 63) / 64] = {};
+	if (!visit_every_longhand) {
+		const uint16_t *ranks = css_property_apply_ranks();
+		for (uint16_t t : cr.touched) {
+			const uint32_t rank = ranks[t];
+			visit[rank >> 6] |= 1ull << (rank & 63);
+		}
+		for (CssProp always : { CSS_PROP_DIRECTION, CSS_PROP_WRITING_MODE, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR }) {
+			const uint32_t rank = ranks[always];
+			visit[rank >> 6] |= 1ull << (rank & 63);
+		}
+	}
 	for (int oi = 0; oi < count; oi++) {
+		if (!visit_every_longhand) {
+			if (!(visit[oi >> 6] & (1ull << (oi & 63)))) {
+				continue;
+			}
+		}
+		compute_visits++;
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
 		// A logical property (margin-inline-start ...) applies as the physical one it names for this element's direction, unless
@@ -3929,6 +4522,10 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			const Winner *cur = &w;
 			while (cur) {
 				const ExpandedDecl &d = *cur->decl;
+				if (d.prepared && prepared_values_enabled && d.prop == p) {
+					css_copy_property(p, *d.prepared, s); // its value was typed when its rule was indexed and is the same for every element
+					break;
+				}
 				ctx.base_path = d.base_path ? d.base_path : &base_path;
 				CssTokenList substituted;
 				const CssToken *toks = d.value.ptr();
@@ -4148,6 +4745,7 @@ void StyleEngine::set_user_agent_sheet_enabled(bool p_enabled) {
 	if (impl->ua_enabled != p_enabled) {
 		impl->ua_enabled = p_enabled;
 		impl->index_valid = false;
+		impl->quiet_index_serial = 0;
 	}
 }
 
@@ -4167,6 +4765,11 @@ void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	}
 	impl->index_valid = false;
 	impl->style_serial++;
+}
+
+void StyleEngine::set_sheets_adding_unmatched(const Vector<StyleSheetEntry> &p_sheets) {
+	set_sheets(p_sheets);
+	impl->quiet_index_serial = impl->style_serial; // any other change to the sheets or the environment before the index is made bumps it, and restyles as ever
 }
 
 String StyleEngine::register_property(const String &p_name, const String &p_syntax, bool p_inherits, bool p_has_initial, const String &p_initial_value) {
@@ -4298,6 +4901,7 @@ void StyleEngine::set_document_base_path(const String &p_path) {
 	if (impl->base_path != p_path) {
 		impl->base_path = p_path;
 		impl->index_valid = false;
+		impl->quiet_index_serial = 0;
 	}
 }
 
@@ -4368,6 +4972,39 @@ uint64_t StyleEngine::get_style_walk_children() const {
 
 uint64_t StyleEngine::get_restyled_element_count() const {
 	return impl->restyled_elements;
+}
+
+StyleEngine::MatchStats StyleEngine::get_match_stats() const {
+	return impl->match_scratch.is_made() ? impl->match_scratch->stats : MatchStats();
+}
+
+void StyleEngine::set_brute_force_matching_for_test(bool p_on) {
+	impl->brute_force_matching = p_on;
+}
+
+void StyleEngine::set_prepare_min_elements_for_test(uint32_t p_count) {
+	impl->prepare_min_elements = p_count;
+	impl->force_full = true;
+	impl->style_serial++;
+}
+
+void StyleEngine::set_prepared_values_for_test(bool p_on) {
+	impl->prepared_values_enabled = p_on;
+	impl->force_full = true;
+	impl->style_serial++;
+}
+
+uint32_t StyleEngine::get_prepared_bank_count_for_test() const {
+	impl->ensure_index();
+	return impl->tix().rules.prepared.bank_count();
+}
+
+uint64_t StyleEngine::get_compute_visits() const {
+	return impl->compute_visits;
+}
+
+void StyleEngine::set_visit_every_longhand_for_test(bool p_on) {
+	impl->visit_every_longhand = p_on;
 }
 
 uint64_t StyleEngine::get_patched_element_count() const {
@@ -4606,13 +5243,18 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl::CascadeLease cascade_lease(I);
 	I.forget_destroyed(p_dom);
 	ViewportReadWatch<Impl> viewport_watch(I);
+	I.prepare_hint = p_dom.size();
 	I.ensure_index();
+	if (I.prepared_values_enabled && !I.shared_index && I.ix.rules.finalized && !I.ix.rules.values_prepared && I.prepare_hint >= I.prepare_min_elements) {
+		Impl::prepare_rule_values(I.ix.rules, I.quirks_mode); // (the page grew past what a view this small pays for, or the index was built while it was small)
+	}
 	CssSelectorPass selector_pass(p_dom); // what a :has(~ .x) finds out about a row is kept for the rows after it
 	I.picker_parent_select = INVALID_NODE; // the picker style options inherit is made again each update
 	r_result.engine = this;
 	r_result.position_try_rules = &I.position_try;
 	r_result.counter_styles = &I.counter_styles;
 	p_dom.set_track_tree_changes(I.has_has_selectors); // :has() reads child list changes from the ancestors
+	I.apply_sibling_reads(p_dom);
 	I.suppress_transitions = I.initial_container_restyle;
 	I.initial_container_restyle = false;
 	bool full = p_full || I.force_full;
@@ -4663,6 +5305,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		r_result.may_have_resize = false;
 		r_result.may_have_text_fx = false;
 		r_result.may_have_blend = false;
+		r_result.may_have_backdrop = false;
 		// The styles of before stay for the pass, so a transition can start from them (Chrome transitions across any restyle).
 		const bool keep_old = !I.suppress_transitions && r_result.styles.used_count() > 0;
 		r_result.clear_styles(keep_old ? &I.prev_pool : nullptr);
@@ -4711,6 +5354,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		uint32_t fp; // Style sharing fingerprint of parent_node, once `fp_known`: made when a child asks (a walk down to one changed element asks for none).
 		bool fp_known;
 		bool pos_changed = false; // The children are forced because the position of parent_node (or of an ancestor of it) among its siblings may have changed.
+		bool siblings_changed = false; // The child list of parent_node changed and a selector counts from its end: the place of every child may be another (the Dom marks only the siblings that read it from the start).
 	};
 	LocalVector<Frame> stack;
 	auto frame_fp = [&](uint32_t p_frame) {
@@ -4792,6 +5436,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		NodeId parent_node = top.parent_node;
 		const bool parent_subtree = top.subtree;
 		const bool parent_pos_changed = top.pos_changed;
+		const bool parent_siblings_changed = top.siblings_changed;
 		const bool parent_customs_only = top.customs_only;
 		const uint32_t parent_frame = stack.size() - 1;
 		const bool fp_enabled = I.sharing_enabled && I.fp_ok;
@@ -4815,6 +5460,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		int32_t slot = cn.style_index;
 		const bool was_styled = r_result.styles.has_slot(slot);
 		const Display old_display = was_styled ? r_result.styles[slot].display : DISPLAY_INLINE;
+		const bool old_hit_special = was_styled && r_result.styles[slot].hit_special(); // (hit testing prunes by it: moves I.hit_stamp below)
 		bool customs_only = false; // This element's children recompute only because of custom properties.
 		uint8_t patch_diff = 0; // what the inline values written straight into the style changed
 		if (need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && !r_result.styles.entry(slot).uses_customs && !has_pseudo_styles(child)) {
@@ -4858,7 +5504,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			ComputedStyle ns;
 			int kw = 3;
 			uint64_t share_key = 0;
-			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER); // its position is forced
+			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER) && p_dom.get(child).tag != body_tag; // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
 			if (parent_style && p_dom.get(parent_node).tag == SNAME("select") && !p_dom.get(parent_node).internal) {
 				static const StringName option_tag("option"), optgroup_tag("optgroup");
 				const StringName &ct = p_dom.get(child).tag;
@@ -4917,8 +5563,21 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			// to the viewport). @starting-style only matters to an element that animates, which this is not.
 			int32_t adopt_slot = -1;
 			bool adopt_possible_for_new = false; // a style computed here would be adoptable: it is registered as the donor itself
+			// A style that declares transitions is taken too while nothing can start from the change (task 685): the style of the element
+			// before it (or the one a full restyle kept for it) has the same transitioned values, and @starting-style is not in play.
 			auto adoptable = [&](const ComputedStyle &p_style) {
-				return I.pooling_enabled && p_style.transitions.is_empty() && p_style.animations.is_empty() && !I.anims.getptr(child) && p_dom.get(child).tag != body_tag;
+				if (!I.pooling_enabled || !p_style.animations.is_empty() || I.anims.getptr(child) || p_dom.get(child).tag == body_tag) {
+					return false;
+				}
+				if (p_style.transitions.is_empty()) {
+					return true;
+				}
+				// @starting-style: the built-in sheet's are for the media controls' parts; any other sheet's may be for this element.
+				if (I.has_author_starting_rules || (I.has_starting_rules && p_dom.get(child).internal) || html_ui_animation_legacy_for_test()) {
+					return false;
+				}
+				const ComputedStyle *before = slot >= 0 ? &r_result.styles[slot] : (child < I.prev_index.size() ? I.prev_pool.get_or_null(I.prev_index[child]) : nullptr);
+				return !I.anim_change_may_start(before, p_style);
 			};
 			// A hit of the sharing table: the donor's slot, when the entry is still true.
 			auto find_donor = [&](uint64_t p_key) -> int32_t {
@@ -5097,6 +5756,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					I.anim_style_changed(p_dom, child, parent_style, was, ns, was != nullptr);
 				}
 				I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, (*I.cascade_ptr), ns, kw);
+				if (adopt_possible_for_new && I.anims.getptr(child)) {
+					adopt_possible_for_new = false; // it declares transitions and one started after all: the style is its own
+				}
 				// Query containers: record this element's type, names and font size after animations/transitions settle its
 				// displayed display (an allow-discrete transition leaving display: none keeps it a container until it hides).
 				if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
@@ -5159,14 +5821,17 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			if (I.skip_hidden_subtrees && r_result.styles[slot].display == DISPLAY_NONE) {
 				if (I.clear_pseudo_styles(r_result, child)) {
 					diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					I.hit_stamp++; // (a pseudo-element's box had a style: it may have been one hit testing prunes by)
 				}
 			} else {
+				// The pseudo-elements the element has a rule for (none, for most): the others are not looked for.
+				const uint32_t pseudo_mask = I.pseudo_candidates_mask(p_dom, child);
 				for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
 					uint64_t key = (uint64_t(child) << 8) | uint64_t(pe);
-					const int32_t *existing = r_result.pseudo_index.getptr(key);
+					const int32_t *existing = r_result.pseudo_index.is_empty() ? nullptr : r_result.pseudo_index.getptr(key);
 					bool present = false;
 					// ::backdrop only exists on an element in the top layer.
-					if (I.has_pseudo_rules[pe] && (pe != PSEUDO_ELEMENT_BACKDROP || (p_dom.get(child).state & STATE_TOP_LAYER))) {
+					if (I.has_pseudo_rules[pe] && (pseudo_mask & (1u << pe)) && (pe != PSEUDO_ELEMENT_BACKDROP || (p_dom.get(child).state & STATE_TOP_LAYER))) {
 						(*I.cascade_ptr).clear();
 						I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, (*I.cascade_ptr), &r_result.styles[slot]);
 						if (pe == PSEUDO_ELEMENT_FIRST_LINE || pe == PSEUDO_ELEMENT_FIRST_LETTER) {
@@ -5182,6 +5847,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 								if (existing && r_result.pseudo_styles[*existing].style_index >= 0) {
 									r_result.pseudo_styles.write[*existing].declared = (*I.cascade_ptr).touched;
 									int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
+									if (r_result.styles[ps_slot].hit_special() != ps.hit_special()) {
+										I.hit_stamp++;
+									}
 									diff |= css_diff_styles(r_result.styles[ps_slot], ps);
 									r_result.note_style(ps);
 									r_result.styles.write(ps_slot) = ps;
@@ -5189,6 +5857,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 									r_result.styles.uses_customs(ps_slot) = 0;
 								} else {
 									r_result.note_style(ps);
+									if (ps.hit_special()) {
+										I.hit_stamp++;
+									}
 									const int32_t ps_slot = r_result.styles.add(ps);
 									r_result.styles.keyword(ps_slot) = (uint8_t)pkw;
 									r_result.styles.klass(ps_slot) = I.next_style_class++;
@@ -5211,6 +5882,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						}
 					}
 					if (!present && existing && r_result.pseudo_styles[*existing].style_index >= 0) {
+						if (r_result.styles[r_result.pseudo_styles[*existing].style_index].hit_special()) {
+							I.hit_stamp++;
+						}
 						r_result.styles.release(r_result.pseudo_styles[*existing].style_index);
 						r_result.pseudo_styles.write[*existing].style_index = -1;
 						diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
@@ -5240,11 +5914,17 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			changed = diff != 0;
 			any_change = any_change || changed;
 		}
+		{
+			const int32_t now_slot = p_dom.get(child).style_index;
+			if (old_hit_special != (r_result.styles.has_slot(now_slot) && r_result.styles[now_slot].hit_special())) {
+				I.hit_stamp++;
+			}
+		}
 		Node &cn2 = p_dom.get_mut(child);
 		const bool hidden = I.skip_hidden_subtrees && r_result.styles.has_slot(slot) && r_result.styles[slot].display == DISPLAY_NONE;
 		const bool subtree = parent_subtree || (dirty_bits & DIRTY_SUBTREE_STYLE) || container_restyle;
 		const bool children_changed = (dirty_bits & DIRTY_CHILDREN_CHANGED) != 0;
-		const bool structural_here = cn2.style_structural || children_changed || !was_styled; // its place among its siblings may be another
+		const bool structural_here = cn2.style_structural || children_changed || !was_styled || parent_siblings_changed; // its place among its siblings may be another
 		cn2.dirty &= ~STYLE_BITS;
 		cn2.style_structural = false;
 		if (hidden) {
@@ -5277,7 +5957,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			for (const StringName &c : cn2.classes) {
 				I.filter.add(hash_class(I.quirk_name(c)));
 			}
-			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only, have_fp ? child_fp : 0u, have_fp || !fp_enabled, position_forces });
+			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only, have_fp ? child_fp : 0u, have_fp || !fp_enabled, position_forces, I.has_structural_from_end && children_changed });
 		}
 	}
 	if (any_change) {
@@ -5292,6 +5972,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 
 uint32_t StyleEngine::get_computed_stamp() const {
 	return impl->computed_stamp;
+}
+
+uint32_t StyleEngine::get_hit_stamp() const {
+	return impl->hit_stamp;
 }
 
 uint32_t StyleEngine::get_style_serial() const {

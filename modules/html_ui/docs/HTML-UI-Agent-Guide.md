@@ -5,8 +5,8 @@ the human docs. Every code block that names a `res://` file, every CSS list in s
 engine by `modules/html_ui/tests/agent_guide/run.sh`. Working on the module's own C++? Read `modules/html_ui/DESIGN.md` instead.
 
 When sources disagree, trust them in this order: the engine itself (section 2), `doc_classes/*.xml`, `style/properties.json`, this guide, the
-wiki and the other files in this folder. Parts of those human docs still describe the first release (they list `:has()`, filters, 3D
-transforms, popovers and handler arguments as missing; all of them work).
+wiki and the other files in this folder. Those human docs were brought up to date against the engine on 23 December 2026 (task 645) and are
+checked by hand, not by a test, so a claim in them that this guide contradicts is the one to doubt.
 
 ## 1. The model in ten lines
 
@@ -209,7 +209,7 @@ func buy() -> void:
 	notify_changed("gold")
 	if items[i].stock <= 0.0:
 		items.remove_at(i)
-		notify_changed("items")  # the list changed shape
+		notify_list_changed("items")  # entries came or went, none changed in place: costs the one row, not the list
 	else:
 		notify_changed("items[%d].stock" % i)  # one field of one row
 	_update_affordable()
@@ -354,6 +354,13 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   game only. Besides the Elements, Styles and Console, its Accessibility pane and
   "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
   files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
+  For a game run from the editor Sources also lists the project's `.gd` and `.gdb` files: a breakpoint set there stops the game, the stop shows
+  the stack and the scopes of each frame (objects, arrays and `this` open in the Scope pane, Watch and the Console use the selected frame), and
+  resume, step over, step into, step out and pause go to the editor's own debugger, so Godot's Debugger panel and Chrome show the same stop. Breakpoints
+  can be conditional (a Godot expression of the frame's names) or logpoints, "Pause on exceptions" is Godot's ignore-errors switch, several games run at
+  once each have their own stop, and a breakpoint set in Chrome goes from Godot when that DevTools closes (and shows in the script editor's gutter).
+  Limits: no hover popover inside function bodies (Chrome reads the file as JavaScript), no colours of its own, no await stacks, and a local cannot be
+  edited (a member can).
   The Elements panel's Event Listeners pane lists an element's `on:*` attributes (with the line of the page that writes them) and the
   listeners a script added (with the script and line of the method). The Properties pane and, in the Console, `$0.listeners`, `$0.bindings` and `$0.pointer` (also on
   `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
@@ -436,6 +443,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - Choose between two values with `a if x else b` or `x ? a : b`: `bind:text="'On' if music else 'Off'"`. Only the chosen side is evaluated, so `item.name if item else ''` is safe when `item` is null (a path that does not resolve on the side not taken is no error). `and` and `or` evaluate both sides. An evaluation reads every path its text names once, the side not taken too, however often the text repeats the path: `hp + hp * 2` runs the getter of `hp` once, so a getter on the model is a script call per evaluation, not per mention.
 - The model can be an Object, Resource, Dictionary or Array. A `Resource` that calls `emit_changed()` needs no `notify_changed()`.
 - `notify_changed("items[3].count")` runs the bindings that read that path, anything under it or over it. `notify_changed("")` runs all.
+- A change to one field of one row costs that row (`notify_changed("items[3].count")`: the bindings of row 3 and what reads that path are looked at, not the other rows). `notify_changed("items")` means "anything under items may have changed", so it asks every binding in every row (2,000 rows of 6 bindings: 12,000). When entries only came, went or moved and none changed in place, call `notify_list_changed("items")` (`HtmlView` or `HtmlElement`): the list is matched with its rows again and what reads the list as a whole (`items.size()`, `items[0].name`) is re-evaluated, the bindings inside the rows are not (a row more in 2,000: 8 evaluations, not 12,000). Rows are cloned by the DOM in one walk, and bindings with the same expression text share one parsed `Expression`.
 - Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
 - Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
 - Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
@@ -456,6 +464,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - Check boxes and radio buttons are drawn as Chrome draws them: the mark is a share of the box and grows with `width` and `height`, and a box that is not square gets a square of its shorter side, centred. A `<button>` whose height comes from `min-height` centres its text in it. `outline: none` and `outline: 0` draw no focus ring (an unstyled control keeps the default one).
 - Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
   A running typewriter or text effect, a find, a touch selection and `mix-blend-mode` repaint only the boxes whose picture changed, so they cost what they cost on a small page. Text an effect moves is never culled on a long page (it can move further than the margin).
+  A `-godot-text-effect` declaration is read into one program that every element with the same text shares (not if it uses `em`, `rem`, viewport units or a colour that is not `#hex`, which read the element's own style), so fifty labels with `wave` cost one parse, and an expression's constants are folded and its repeated parts worked out once. An `offset-path` is read and flattened once and kept (the 24 last used): animating `offset-distance` along a `path()`, `polygon()`, `inset()` or an ellipse is a bisection a frame, a `circle()` is a formula, and no outline is made again until the path, its box or the element's place changes.
 - Live things on a big page: a `<canvas>` drawn in place every frame (`update_canvas()` after the same-size pixels change) builds no display list, `HtmlElement.set_shader_parameter()` repaints that element's chunk only, and a pointer moving over a shader that reads `html_pointer` or `html_hover` repaints the chunks of those shaders only. A canvas whose image changed size, a shader used as a mask or border image (`has_shader_pictures`) and the rarer events (fonts or images arriving, a new scale, the view becoming visible) still rebuild the page once.
 - Big text: from `html_ui/text/msdf_min_size` (64 px) up, and for scaled text, glyphs come from MSDF atlases (`-godot-text-rendering: auto`); smaller text from hinted bitmaps. MSDF edges are only as good as the font module's field: a pixel level with the tangent of a very sharp serif tip used to read "inside" by rounding noise and drew specks around the letters (task 581, fixed in the text server; a Label with an MSDF font had them too), and past such a tip the extension of its edge drew a faint hairline across empty ground (through the bowl of an 'a', grey dots by its foot; task 589, fixed there too: a pixel whose true distance puts it well outside gets that distance). If a font still shows stray marks at big sizes, `-godot-text-rendering: bitmap` on that text is the fallback; there is no automatic one.
 - Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
@@ -554,7 +563,21 @@ not the numbers.
    costs the element's own ops and not the content's (a panel of 12 cells that hold a chunk each: 13 chunks a frame to 1 for a slide, 25 to 1 for a scale or a fade; a scroller of 120 rows that hold chunks: 121 to 1; a culled list of 900 rows: 36 to 5). Content that reads them is recorded as before: a group layer
    (a `filter`, a `mask`, a blend, an `opacity` over overlapping boxes) inside a fading panel, a shader that reads the pointer, `content-visibility: auto`,
    a scale that takes text between the bitmap and MSDF drawing, and a box that is culled on a long page and is culled or shown by the move.
+   The same holds for an element with children, with text in it, or on a page that culls: the layer is set in place when the content below it is
+   what a build for the new matrix would give (the class of the matrix, the part of the page that shows in it, what the cull would drop), which
+   is asked of the chunk with the environment it would have inside the moved layer (a panel of 40 cells slid 8 times: 1 chunk and 3 ops rebuilt a
+   step, now none; on a page of 900 rows that culls: 2 chunks and 15 ops, now none). A chunk below it that is to be built again, text that reads
+   the class of the matrix, or a rotation that changes that class is recorded as before. A plain layer sets on its item only what changed
+   (a transform, the group mode, the modulate): a fade step is 1 call, was 3. A page with no `backdrop-filter` does not look through a rounded clip for one.
    `get_update_stats().chunks_rebuilt` and `ops_rebuilt` count it. A scroller of plain rows (no chunk of their own) is no longer recorded again by a scroll step: the scroll layer and the scrollbars are set in place (306 ops to 2 for 150 plain rows). So is a paint change (a colour, a background, a hover, a border, a decoration) to one row of a plain block list that is one chunk: only that row's ops are written again (802 ops to 4 for a 200 row list). The `PaintCache` counters `box_patches`, `scroll_patches` and `ops_patched` count them (`ops_rebuilt` includes `ops_patched`). Not set in place, so the chunk is recorded again as before: a text edit (the text box is made new), a change of size, an outline, a page long enough to cull (about 1,500 boxes), and chunks with a filter, mask, 3D, fixed or escaped child, or a backdrop reader.
+   Declaring a `transition` or an `animation` costs nothing until one runs. Rows that declare `transition: background-color 0.15s` share one
+   style, as they would without it, for as long as a change leaves the properties the transition names alone (a class that changes `cursor`
+   or `color` on them restyles them as it would without the declaration, makes no per-element animation record, and copies no style); the
+   change that does alter a transitioned property gives that element a style of its own and starts the transition, as before. `transition: all`
+   compares only the longhands that can animate. A CSS animation whose keyframes are plain numbers, px, deg, times, `%` and colours (no `em`,
+   `rem`, `calc()`, `var()`, `currentcolor` or `inherit`) is not built again when something else about its element restyles it, and an
+   animation that has ended (`forwards`) or is paused is not ticked until something touches it. `element.animate()` on opacity, colours,
+   lengths, `transform`, `translate`, `rotate`, `scale`, filters, shadows and radii is ticked in place, like a CSS animation of them..
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
@@ -570,6 +593,19 @@ not the numbers.
    and count of a bar is cheap (Tuckr's café went from 5 render passes to 3). Elements with the same `filter` and the same size also draw their group in one call, not one each
    (Tuckr's inventory bar went from 68 to 38 draw calls), so give the icons of a row one filter value and one size. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask` and 3D keep a pass each.
    A `filter` or group `opacity` whose picture has no free place in the buffer (one big element over most of the screen, a page under lights) also keeps its own.
+   Draw calls: the engine starts a new one at every change of texture, and a list of rows with a background, a text and an icon each switches three times a row. The painter
+   therefore draws the ops of a run grouped by texture where their ink does not overlap (a run takes up to eight elements' chunks and 32 ops, so a list of rows costs about three draws for every
+   three or four rows and not three a row: 60 rows of a background, a text and an icon went from 255 to 120 draws in `tests/gpu_paint`), and an empty clip an `<img>` leaves after its picture no longer ends the run. Overlapping
+   elements keep their paint order (a text over a box over a text is as many draws as before), and so does anything the painter cannot bound cheaply (a text with a stroke, an effect or a
+   vertical flow, a `-godot-stylebox`). The icons of a run are one draw only when they come from one texture: the image atlas (`html_ui/images/atlas`, off by default: no change in draws was measured with it on the list above, only fewer textures) puts every `<img>`
+   of at most 64 x 64 px in shared 512 x 512 pages, one upload a page a frame. A picture CSS asks for (`background-image`, `mask`, `border-image`, list markers), a bigger one and one from `res://`
+   keeps a texture of its own. `GODOT_HTML_UI_ORDER=0` in the environment turns the ordering off (A/B runs and the pixel tests), `GODOT_HTML_UI_ATLAS=0` the atlas.
+   An outer `box-shadow` is drawn as the frame around the part of its box that hides it, not as a quad under the whole box (the test page of cards with `0 2px 8px` shades 35% of the pixels it did), and the shader
+   reads its numbers once a vertex. A `backdrop-filter` or `mix-blend-mode` layer copies its own rectangle of the render target (grown by the blur's reach), not the whole target: three frosted panels no longer
+   copy and blur three screens. `GODOT_HTML_UI_SHADOW_RING=0` and `GODOT_HTML_UI_COPY_RECT=0` turn those two off.
+   A layer drawn through a viewport of its own (`mix-blend-mode`, `isolation`, a group over a projected plane) whose content has no `shader()`, Lottie, canvas, video or other moving part renders once, then only when something inside it changes
+   (a change beside it renders it no more: `viewport_renders_armed` in the painter's stats), and the data texture of a list that outgrows its rows grows in place instead of recording the whole page again. `GODOT_HTML_UI_QUIET_LAYERS=0` and
+   `GODOT_HTML_UI_GROW=0` turn those two off (A/B runs and the pixel tests).
    An `<img>` whose `filter` is only `drop-shadow()`s with no blur (the 1 px or 2 px icon outline: four shadows) needs no group at all: it draws as
    the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
    batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or
@@ -632,10 +668,16 @@ not the numbers.
     fragment program in the driver, about 11 MB of heap for `painter_full`, about 2 MB each for `painter_simple` and the filter shader. Each
     is made by the first run that needs it, so a page of plain boxes and text never pays for `painter_full`, and the first frame with a
     shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). An empty `HtmlView` holds about 18 KB of heap (it was 75 KB until task 694: its style
-    engine carried 58 KB of scratch styles and a cascade, which the threads share now), and a one-element HUD about 160 KB once it has been
-    updated, most of that its computed styles (about 6 KB each, one per element) and boxes (about 1.1 KB each); shaped paragraphs nobody shows any more are kept for the
+    engine carried 58 KB of scratch styles and a cascade, which the threads share now), and a one-element HUD about 140 KB once it has been
+    updated (it was 160 KB until task 738: the body no longer keeps a second copy of its style for siblings it cannot have, and the layout trees share one
+    initial containing block style), most of that its computed styles (about 6 KB each, one per element), boxes (about 1.1 KB each), and the painter's 16 KB
+    texture of ops; a display item is 232 bytes, and a chunk of a few ops is two heap blocks (task 714); shaped paragraphs nobody shows any more are kept for the
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
+    Lines cut from a paragraph are kept with it (a layout at another width that breaks in the same places, and every row with the same
+    text, cuts none), a counter whose digits change writes them into its own shaped text instead of making a copy, and a text next to an
+    icon or other atomic inline is shaped once for every row, whatever the icon's size. `HtmlUI::text_work()` counts the shapings, cut
+    lines, in-place digit writes and locale lookups, for a test that must show a page does none of them. (Tasks 706, 707 and 710.)
 
 15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
     attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,
@@ -649,8 +691,20 @@ not the numbers.
     parameter list on every call). A script reloaded with another argument count is seen at once; one reloaded with the same count and a
     different parameter type is seen when the object's script instance is made again.
 
-Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
+16. Pictures on the web without threads (task 740): a web export without thread support has no worker threads, so the engine decoded each
+    `png`, `jpg` and `webp` of a page on the main thread, in 2 ms slices. A page of 40 pictures (10 of them 1024 x 1024) spent about
+    100 ms of its first frames on that. Now the browser decodes them: the file's bytes go to a worker, `createImageBitmap` decodes them on
+    the browser's threads, WebGL hands the pixels back unpremultiplied, and the main thread only copies them in (the pixels are exactly the
+    engine decoder's, translucent ones included). Nothing changes in how a page is written; `html_ui/images/web_decode` (on) turns it off.
+    A picture the engine imports (a `.ctex`: every `res://` picture that has an `.import` file) is still decoded by the engine, because the
+    importer stores it as lossless WebP; ship a picture a page shows with the `Keep` importer (or from `user://`) to have the browser
+    decode it. A synchronous request (`update_now()`) cannot wait for the worker, so it decodes that picture itself.
+
+Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), `shift_calls_total` and `shift_boxes_total` count the moves that place boxes and the boxes they visited (a box is visited once for each ancestor that places it), `restyled_elements_total` the elements restyled, `sheet_rebuilds` the times the page's style sheets were collected again (each restyles every element: a view transition no longer causes one), and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
 A class, an id or an attribute change restyles only the elements a selector can reach from that name (Chrome's invalidation sets): with `.dark .card` in a sheet, adding `dark` to an element restyles the `.card` elements below it and nothing else, and with no rule that names `dark` it restyles that one element. A hover, focus or active flip restyles the element only if some rule has that state on a selector that can match it, and a write to `title`, `tabindex`, `role`, `aria-*` or `data-*` (not `data-godot-*`) only if some rule names that attribute. So `restyled_elements` counts elements whose rules were read again, not the subtree under the change. Keep the last compound of a rule that depends on a class or state a class, an id or a tag (`.dark .card`, not `.dark *` or `.dark :not(.x)`): a rule whose last compound names nothing makes every change of the names before it reach every element below. The engine test hooks `get_style_walk_children()` (children whose style the walk read) and `Dom::get_dirty_ancestor_steps()` (steps a dirty mark climbed) count the work.
+Putting a child into a list or taking one out restyles only the siblings a rule can see that from: `:first-child` and `+` the next one, `:last-child` and `:only-child` the one before, `:nth-child()`, `:first-of-type` and `~` the ones after it (and only those the rule's last compound names: `li:nth-child(odd)` leaves a `<p>` alone), `:empty` the parent. A sheet with no such rule restyles none of them: taking the first of 500 rows out restyles 0 of the other 499 (it was 499), and 200 rows of 4 elements added in one frame restyle the new elements and not the page. Rules that count from the end (`:nth-last-child()`, `:last-of-type`) still restyle every child of that list. An element you build (`create_element` and its attributes) logs nothing for the style engine until it is in the page.
+Rule matching tries a rule only on the elements it can match: a rule whose last compound is `:is(.a, .b)`, a nested `&:hover` or `[hidden]` is found by the names it needs, and an element no `::before`, `::after`, `::first-line` or other pseudo-element rule can name is not cascaded for them (a page of plain `div`s and `span`s tries about 2 rules per element from the built-in sheet where it tried 20, and none for a pseudo-element where it tried 8 to 30).
+On a page of 256 elements or more, a declared value that means the same to every element is parsed once, when its rule is indexed, and copied into each element's style: keywords, `px`, `%` and other absolute lengths, numbers, literal colours (hex, `rgb()`, named), and lists of them (`box-shadow` with its colour, `transition`, `font-family`, `transform`, gradients, grid tracks). A value that reads the element (`em`, `rem`, `vw`, `calc()` with those, `currentcolor`, a system colour, `var()`, `url()`, a `box-shadow` with no colour, and the properties `font-size`, `font-weight`, `text-align`, `float`, `clear`, logical ones, and the `transition-*`, `animation-*`, `background-*` (but not `background-color`) and `mask-*` lists) is parsed for each element it reaches, as before; `StyleEngine`'s `css_longhand_parse_count()` counts the parses. For a long list this makes a class that sets many properties cost its distinct values, not one parse per element. Only the longhands a rule declares are looked at for each element. `:has(.x)` on nested anchors (a tree of folders or menus) and `:nth-child(n of S)` over a long list read what is below, or the list, once for the whole style update, not once for each anchor or each item.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
@@ -662,8 +716,8 @@ delete the line when that task lands.
 - **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
   made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
   `bind:for` with `item, i in list`) on any page that changes while it is shown. Task 630.
-- **`:has()` over a very large subtree.** `body:has(.x)` walks the page each time something reaches it, and a `:has(.x)` on anchors that nest
-  walks each anchor's subtree again. One match gives up after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says
+- **`:has()` over a very large subtree.** `body:has(.x)` walks the page each time something reaches it (anchors that nest
+  share their answers within a pass since task 735). One match gives up after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says
   so once. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 735.
 - **Making an `HtmlView` during play** (damage numbers, name tags, ghosts). Each new view repeats the parse, DOM, cascade, boxes, display list
   and its own ops texture and materials: 1,310 microseconds on the main thread for Tuckr's flying ghosts against 997 for the same thing in
@@ -782,7 +836,11 @@ and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_sig
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
 
 **View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
-grows to what it needs at that size, not at 0 x 0.
+grows to what it needs at that size, not at 0 x 0. The minimum height is the content's height at the minimum width in a layout 0 px tall, so it costs a second
+layout of the page after each layout, in a tree of the view's own: skipped (and the tree let go of) when the view is exactly as wide as its content needs
+and no box in the page reads the height of the view (no percentage height or `min-height`, no positioned box, no table, no multicol), or its content
+stops short of the view's bottom edge. A view that a container sizes to its minimum is the first case when its content's widths are whole pixels
+(fixed widths): a HUD panel of fixed columns pays no second layout (and keeps no second box tree), one of text-sized columns pays it every frame.
 
 **Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading. `sandbox` is off by default and stays off for the game's own pages. A sandboxed page:
 - reads only inside its roots, and only **plain files**, as bytes, never as Godot resources (a `.tres` can carry a script), of the types in `sandbox_file_types`: by default images `png jpg jpeg webp bmp svg`, fonts `ttf otf woff woff2`, sounds `wav ogg mp3`, video `ogv`, style sheets `css`, frames `html htm`. The game narrows or widens that list (`view.sandbox_file_types = PackedStringArray(["png", "css"])`, or add `"tga"`); a listed type is still only read as bytes and decoded, so listing `tres` makes nothing run. No `uid://`, no `.import`/`.remap`, no imported `.ctex`: a mod ships its source files, in `user://` or beside the game. `-godot-stylebox`, `-godot-material` and `shader()` are off.
