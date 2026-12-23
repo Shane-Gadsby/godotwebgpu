@@ -517,6 +517,7 @@ struct StyleEngine::Impl {
 	// The first size of a container restyles what the first pass styled without it: that is a correction before anything was
 	// shown, not a style change, so the next update() starts no transitions.
 	bool initial_container_restyle = false;
+	uint64_t walk_children = 0; // children update()'s walk read, for tests.
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
@@ -538,7 +539,35 @@ struct StyleEngine::Impl {
 	enum : uint8_t {
 		INV_DESCENDANTS = 1,
 		INV_SIBLINGS = 2,
+		INV_SIBLING_DESCENDANTS = 4, // (keyed entries only) the subject can be below a following sibling
 	};
+	// A name that a selector reads from an element that is not its subject, with what the subject is: a change of the name on an element
+	// restyles the elements below it, after it, or below what is after it (flags) that are the subject's id, class or tag, instead of every
+	// one of them (Blink's invalidation sets). The names whose subject has none of the three are in the flag maps above, which restyle all.
+	struct InvKey {
+		SimpleSelectorType type = SEL_UNIVERSAL;
+		StringName name; // lower-cased in quirks mode
+		uint8_t flags = 0;
+	};
+	// What a selector reads of the element that is its subject: the states and attribute names it names there, with the id, class or tag the
+	// subject requires (SEL_UNIVERSAL: none, any element). A state flip or an attribute write on an element none of these can match restyles
+	// nothing of that element (the rules that read it from further up are the invalidation sets').
+	struct ReadKey {
+		SimpleSelectorType type = SEL_UNIVERSAL;
+		StringName name;
+		uint32_t bits = 0; // the state bits (states only)
+	};
+	struct StyleReads {
+		HashMap<StringName, LocalVector<ReadKey>> attrs;
+		LocalVector<ReadKey> states;
+		void clear() {
+			attrs.clear();
+			states.clear();
+		}
+	};
+	bool inv_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name) const;
+	bool style_read_by_change(const Dom &p_dom, const StyleInvalidation &p_entry) const;
+	void apply_inv_keys(Dom &p_dom, NodeId p_node, const LocalVector<InvKey> &p_keys);
 	uint8_t inv_class_union = 0; // every flag of inv_class (and of inv_id), for a document that matches names without regard to case
 	uint8_t inv_id_union = 0;
 	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
@@ -597,8 +626,8 @@ struct StyleEngine::Impl {
 	void register_has_selector(const Selector &p_selector, uint8_t p_outer_flags);
 	void apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry);
 	void mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry);
-	void register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed = false);
-	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags);
+	void register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed = false, const InvKey *p_key = nullptr);
+	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags, const InvKey *p_key = nullptr, bool p_state_indexed = false);
 	uint8_t invalidation_flags(const StyleInvalidation &p_entry) const;
 	void apply_invalidations(Dom &p_dom);
 	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom = nullptr);
@@ -795,6 +824,7 @@ struct StyleEngine::Impl {
 		LocalVector<StateInvalidationSet> state_sets;
 		LocalVector<HasEntry> has_entries;
 		bool has_has_selectors = false;
+		StyleReads reads; // what its selectors read of their subjects: made from `rules` when the index is shared (shared_ua_index()), not part of the snapshot
 	};
 	// The tables a view reads to find the rules that match an element, to decide whether two elements can share a style and to know what a
 	// change restyles: the author's rule index and the sharing leaves and invalidation sets of every sheet (the user-agent sheet's too).
@@ -812,9 +842,17 @@ struct StyleEngine::Impl {
 		HashMap<StringName, uint8_t> inv_class;
 		HashMap<StringName, uint8_t> inv_id;
 		HashMap<StringName, uint8_t> inv_attr;
+		HashMap<StringName, LocalVector<InvKey>> inv_class_keys; // the same names, with what their subject is (see InvKey)
+		HashMap<StringName, LocalVector<InvKey>> inv_id_keys;
+		HashMap<StringName, LocalVector<InvKey>> inv_attr_keys;
+		StyleReads reads;
 		LocalVector<StateInvalidationSet> state_sets;
 		LocalVector<HasEntry> has_entries;
 		void clear() {
+			inv_class_keys.clear();
+			inv_id_keys.clear();
+			inv_attr_keys.clear();
+			reads.clear();
 			rules.clear();
 			fp_classes.clear();
 			fp_ids.clear();
