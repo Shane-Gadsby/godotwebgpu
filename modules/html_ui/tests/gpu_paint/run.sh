@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# The GPU side of painting (tasks 715, 716, 717), on the pictures: each fixture page is drawn with the painter's speed-ups off
+# (GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0) and on, and the two pictures must be the
+# same (no pixel off by more than TOLERANCE, default 3, in any channel). The draw calls of the list must fall, and the pixels the render
+# target copies cover (the engine's verbose "Back buffer copies" line) too. With BASELINE=<editor binary> the pictures of the build before the
+# change (its shaders included) are compared as well. Vulkan, Forward+, under Xvfb, about 40 s.
+#
+#   run.sh [<godot editor binary>]
+#   MUTATE=1 run.sh        proves the picture check can fail (compares a fixture with another one's picture)
+#   BASELINE=<binary> run.sh
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../../../.." && pwd)"
+binary="${1:-$root/bin/godot.linuxbsd.editor.x86_64}"
+work="$(mktemp -d)"
+cfg="$(mktemp -d)"
+trap 'rm -rf "$work" "$cfg"' EXIT
+shoot() { # <binary> <out> <log> <env...>
+	local bin=$1 out=$2 log=$3
+	shift 3
+	XDG_CONFIG_HOME="$cfg/c" XDG_DATA_HOME="$cfg/d" XDG_CACHE_HOME="$cfg/k" PULSE_SINK=claude_silent env "$@" \
+		xvfb-run -a -s "-screen 0 1024x768x24" timeout 300 "$bin" --path "$here" --rendering-driver vulkan --rendering-method forward_plus \
+		--resolution 800x600 --disable-vsync --verbose -s res://gpu.gd -- --warmup 30 --frames 6 --shots "$out" >"$log" 2>&1
+}
+shoot "$binary" "$work/off" "$work/off.log" GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0
+shoot "$binary" "$work/on" "$work/on.log" X=1
+[ -n "${BASELINE:-}" ] && shoot "$BASELINE" "$work/base" "$work/base.log" X=1
+python3 -I - "$work" "${MUTATE:-0}" "${TOLERANCE:-3}" "${BASELINE:+1}" <<'PY'
+import re, sys, os
+from PIL import Image, ImageChops
+work, mutate, tol, has_base = sys.argv[1], sys.argv[2] == "1", int(sys.argv[3]), sys.argv[4] == "1"
+def bench(path):
+    for line in open(path):
+        if line.startswith("BENCH "):
+            import json
+            return json.loads(line[6:])
+    return {}
+def copies(path):
+    # the last "Back buffer copies: N, P pixels" a scene logged; the engine prints one for each frame that copied
+    last = None
+    for line in open(path):
+        m = re.match(r"Back buffer copies: (\d+), (\d+) pixels", line)
+        if m:
+            last = (int(m.group(1)), int(m.group(2)))
+    return last
+status = 0
+off, on = bench(work + "/off.log"), bench(work + "/on.log")
+if not off or not on:
+    print("gpu_paint: FAIL no BENCH line (see the logs)")
+    for k in ("off", "on"):
+        os.system("tail -5 %s/%s.log" % (work, k))
+    sys.exit(1)
+names = sorted(on)
+def diff(a, b):
+    ia, ib = Image.open(a).convert("RGBA"), Image.open(b).convert("RGBA")
+    d = ImageChops.difference(ia, ib)
+    px = d.load()
+    worst, bad = 0, 0
+    for y in range(d.height):
+        for x in range(d.width):
+            m = max(px[x, y])
+            worst = max(worst, m)
+            bad += 1 if m > tol else 0
+    return worst, bad
+for n in names:
+    other = "off/" + n + ".png"
+    if mutate:
+        other = "off/" + names[(names.index(n) + 1) % len(names)] + ".png"
+    worst, bad = diff("%s/on/%s.png" % (work, n), "%s/%s" % (work, other))
+    line = "gpu_paint: %-12s on against off: worst channel difference %3d, %d pixels over %d; draws %d -> %d" % (n, worst, bad, tol, off[n]["draws"], on[n]["draws"])
+    if bad:
+        line += "  FAIL"
+        status = 1
+    print(line)
+    if has_base:
+        base = bench(work + "/base.log")
+        worst, bad = diff("%s/on/%s.png" % (work, n), "%s/base/%s.png" % (work, n))
+        print("gpu_paint: %-12s on against the build before: worst %3d, %d pixels over %d%s" % (n, worst, bad, tol, "  FAIL" if bad else ""))
+        status = 1 if bad else status
+if on["list_icons"]["draws"] >= off["list_icons"]["draws"]:
+    print("gpu_paint: FAIL the list draws as many calls ordered as not (%d, %d)" % (on["list_icons"]["draws"], off["list_icons"]["draws"]))
+    status = 1
+off_c, on_c = copies(work + "/off.log"), copies(work + "/on.log")
+print("gpu_paint: back buffer copies (last frame that copied): off %s, on %s" % (off_c, on_c))
+if not off_c or not on_c or on_c[1] * 2 > off_c[1]:
+    print("gpu_paint: FAIL the copies of the render target are not smaller")
+    status = 1
+print("gpu_paint: " + ("PASS" if status == 0 else "FAIL"))
+sys.exit(status)
+PY

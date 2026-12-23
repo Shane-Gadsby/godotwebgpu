@@ -455,8 +455,32 @@ struct StyleEngine::Impl {
 		HashMap<StringName, LocalVector<int>> by_class;
 		HashMap<StringName, LocalVector<int>> by_tag;
 		LocalVector<int> universal;
-		LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
+		LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: the lists below are made from them.
+		// Made from `universal` and `pseudo_selectors` when the index is built or read (finalize_rule_index(), task 681), and not part of the
+		// snapshot: the selectors that have no plain tag, class or id on their subject (`:is(.a, .b)`, a nested `&:hover`, `[hidden]`) are found
+		// by the names their subject needs (a selector under several names is in several lists, and an element asks for it once), and the
+		// pseudo-element selectors by the same names, with the pseudo-elements each list holds.
+		struct KeyedList {
+			LocalVector<int> list;
+			uint32_t pseudo_mask = 0; // for a pseudo-element list: one bit for each PseudoElement with a selector in it
+		};
+		struct Keyed { // made by finalize_rule_index(): a view with no rule of its own never has one
+			HashMap<StringName, KeyedList> alt_by_id;
+			HashMap<StringName, KeyedList> alt_by_class;
+			HashMap<StringName, KeyedList> alt_by_tag;
+			HashMap<StringName, KeyedList> alt_by_attr;
+			LocalVector<int> universal_rest; // `universal` less what the lists above hold: the selectors that may match any element
+			HashMap<StringName, KeyedList> pe_by_id;
+			HashMap<StringName, KeyedList> pe_by_class;
+			HashMap<StringName, KeyedList> pe_by_tag;
+			HashMap<StringName, KeyedList> pe_by_attr;
+			KeyedList pe_universal;
+		};
+		bool finalized = false;
+		LazyBox<Keyed> keyed;
 		void clear() {
+			finalized = false;
+			keyed.reset();
 			sets.clear();
 			selectors.clear();
 			empty_sets.clear();
@@ -483,6 +507,7 @@ struct StyleEngine::Impl {
 	uint32_t index_builds = 0; // (tests)
 	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
+	uint32_t hit_stamp = 1; // bumped when a style gains or loses what hit testing prunes by (ComputedStyle::hit_special())
 	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
 	bool has_structural_from_end = false; // A structural pseudo-class that counts from the end (:nth-last-child, :last-of-type, :only-of-type): a child added or taken at the end restyles every sibling.
@@ -534,6 +559,21 @@ struct StyleEngine::Impl {
 	bool initial_container_restyle = false;
 	uint64_t walk_children = 0; // children update()'s walk read, for tests.
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+	struct MatchScratch { // made by the first cascade: a view that has not been styled has none
+		StyleEngine::MatchStats stats; // work counters of each_match(), for tests (task 681)
+		LocalVector<uint32_t> stamps[2]; // for each selector of the user-agent index and the author's: the epoch of the cascade that tried it from a list a selector can be in twice
+		uint32_t epoch = 0;
+	};
+	LazyBox<MatchScratch> match_scratch;
+	static void finalize_rule_index(RuleIndex &r_index, bool p_quirks); // makes the keyed lists of an index that was built or read
+	uint32_t pseudo_candidates_mask(const Dom &p_dom, NodeId p_node) const; // the pseudo-elements an element can have a rule for: one bit each
+	// What the rules read of an element's place among its siblings (Dom::set_sibling_reads()): made from the indexes when they are built,
+	// given to the Dom at the next update().
+	LazyBox<SiblingReads> sibling_reads; // made when a rule is read
+	uint64_t sibling_reads_serial = 0;
+	bool sibling_reads_valid = false;
+	void apply_sibling_reads(Dom &p_dom);
+	bool brute_force_matching = false; // tests: each_match() tries every selector of both indexes (the oracle for the buckets)
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
 	// A full restyle starts again with no styles, but a transition starts from the style of before: the old pool is kept until the pass
@@ -999,6 +1039,13 @@ struct StyleEngine::Impl {
 	// p_validated: the caller has run css_declaration_is_valid() on it, so a longhand is not applied to a scratch style again.
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated = false);
 	const DeclSet *get_hint_set(const Dom &p_dom, NodeId p_node);
+	// The text of the presentational hints of an element, made once for the fingerprint and again for the cascade (the Dom is not changed
+	// between the two: its version says so).
+	mutable const Dom *hint_memo_dom = nullptr;
+	mutable NodeId hint_memo_node = INVALID_NODE;
+	mutable uint64_t hint_memo_version = 0;
+	mutable String hint_memo_text;
+	const String &hints_text(const Dom &p_dom, NodeId p_node) const;
 	const DeclSet *get_inline_set(const Dom &p_dom, NodeId p_node);
 
 	// ---- cascade (style_engine.cpp) ----

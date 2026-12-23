@@ -278,7 +278,7 @@ void VideoStreamPlaybackTheora::clear() {
 	}
 
 	audio_buffer = nullptr;
-	playing = false;
+	playing.clear();
 	has_video = false;
 	has_audio = false;
 	theora_eos = false;
@@ -376,7 +376,7 @@ void VideoStreamPlaybackTheora::read_headers(th_setup_info *&ts) {
 }
 
 void VideoStreamPlaybackTheora::set_file(const String &p_file) {
-	ERR_FAIL_COND(playing);
+	ERR_FAIL_COND(playing.is_set());
 	th_setup_info *ts = nullptr;
 
 	clear();
@@ -510,7 +510,7 @@ void VideoStreamPlaybackTheora::update(double p_delta) {
 		return;
 	}
 
-	if (!playing || paused) {
+	if (!playing.is_set() || paused.is_set()) {
 		return;
 	}
 
@@ -623,30 +623,30 @@ void VideoStreamPlaybackTheora::update(double p_delta) {
 }
 
 void VideoStreamPlaybackTheora::play() {
-	if (playing) {
+	if (playing.is_set()) {
 		return;
 	}
 
-	playing = true;
+	playing.set();
 	delay_compensation = GLOBAL_GET("audio/video/video_delay_compensation_ms");
 	delay_compensation /= 1000.0;
 }
 
 void VideoStreamPlaybackTheora::stop() {
-	playing = false;
+	playing.clear();
 	seek(0);
 }
 
 bool VideoStreamPlaybackTheora::is_playing() const {
-	return playing;
+	return playing.is_set();
 }
 
 void VideoStreamPlaybackTheora::set_paused(bool p_paused) {
-	paused = p_paused;
+	paused.set_to(p_paused);
 }
 
 bool VideoStreamPlaybackTheora::is_paused() const {
-	return paused;
+	return paused.is_set();
 }
 
 double VideoStreamPlaybackTheora::get_length() const {

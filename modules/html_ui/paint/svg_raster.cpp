@@ -318,6 +318,8 @@ struct RasterCache {
 	int64_t bytes = 0;
 	uint64_t clock = 0;
 	int64_t rasterisations = 0;
+	int64_t serialisations = 0;
+	int64_t source_hashes = 0;
 };
 
 // Never destroyed: the textures must not be released after the engine's own teardown. svg_cache_clear() empties it.
@@ -328,12 +330,17 @@ RasterCache &cache() {
 
 } // namespace
 
-Ref<Texture2D> svg_raster_texture(const String &p_source, const Vector2i &p_pixels, const Vector2 &p_view_box_size, int p_max_dimension, int64_t p_budget_bytes) {
+uint64_t svg_source_hash(const String &p_source) {
+	cache().source_hashes++;
+	return p_source.hash64();
+}
+
+Ref<Texture2D> svg_raster_texture(const String &p_source, const Vector2i &p_pixels, const Vector2 &p_view_box_size, int p_max_dimension, int64_t p_budget_bytes, uint64_t p_source_hash) {
 	RasterCache &c = cache();
 	const int max_dim = p_max_dimension > 0 ? MIN(p_max_dimension, 16384) : 16384;
 	Vector2i px(CLAMP(p_pixels.x, 1, max_dim), CLAMP(p_pixels.y, 1, max_dim));
 	auto mix = [](uint64_t p_h, uint64_t p_v) { return (p_h ^ (p_v + 0x9E3779B97F4A7C15ull + (p_h << 6) + (p_h >> 2))) * 0xFF51AFD7ED558CCDull; };
-	uint64_t key = mix(p_source.hash64(), ((uint64_t)px.x << 32) | (uint32_t)px.y);
+	uint64_t key = mix(p_source_hash ? p_source_hash : svg_source_hash(p_source), ((uint64_t)px.x << 32) | (uint32_t)px.y);
 	key = mix(key, ((uint64_t)hash_murmur3_one_float(p_view_box_size.x) << 32) | hash_murmur3_one_float(p_view_box_size.y));
 	if (RasterEntry *e = c.entries.getptr(key)) {
 		e->last_use = ++c.clock;
@@ -356,22 +363,27 @@ Ref<Texture2D> svg_raster_texture(const String &p_source, const Vector2i &p_pixe
 	e.last_use = ++c.clock;
 	c.entries[key] = e;
 	c.bytes += e.bytes;
-	// Over budget: the least recently used go, but never the one just made.
+	// Over budget: the least recently used go, but never the one just made. One pass over the entries puts them in order of use, and the
+	// oldest are let go until it fits (a scan for each one let go cost the entries it was let go from).
 	const int64_t budget = MAX((int64_t)0, p_budget_bytes);
-	while (c.bytes > budget && c.entries.size() > 1) {
-		uint64_t oldest_key = 0;
-		uint64_t oldest = UINT64_MAX;
+	if (c.bytes > budget && c.entries.size() > 1) {
+		struct Use {
+			uint64_t last_use;
+			uint64_t key;
+			bool operator<(const Use &p_other) const { return last_use < p_other.last_use; }
+		};
+		LocalVector<Use> by_use;
+		by_use.reserve(c.entries.size());
 		for (const KeyValue<uint64_t, RasterEntry> &kv : c.entries) {
-			if (kv.key != key && kv.value.last_use < oldest) {
-				oldest = kv.value.last_use;
-				oldest_key = kv.key;
+			if (kv.key != key) {
+				by_use.push_back({ kv.value.last_use, kv.key });
 			}
 		}
-		if (oldest == UINT64_MAX) {
-			break;
+		by_use.sort();
+		for (uint32_t i = 0; i < by_use.size() && c.bytes > budget; i++) {
+			c.bytes -= c.entries[by_use[i].key].bytes;
+			c.entries.erase(by_use[i].key);
 		}
-		c.bytes -= c.entries[oldest_key].bytes;
-		c.entries.erase(oldest_key);
 	}
 	return e.texture;
 }
@@ -387,6 +399,8 @@ SvgCacheStats svg_cache_stats() {
 	s.entries = cache().entries.size();
 	s.bytes = cache().bytes;
 	s.rasterisations = cache().rasterisations;
+	s.serialisations = cache().serialisations;
+	s.source_hashes = cache().source_hashes;
 	return s;
 }
 
@@ -478,6 +492,7 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 				file = memnew(SvgFile);
 				file->path = url;
 				file->source = text;
+				file->hash = text.hash64();
 				file->info = info;
 			}
 		}
@@ -518,6 +533,7 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 				file = memnew(SvgFile);
 				file->path = path;
 				file->source = text;
+				file->hash = text.hash64();
 				file->info = info;
 			}
 		}
@@ -805,8 +821,8 @@ struct Serializer {
 			if (p_root || !p_parent_style || cs->stroke_width != p_parent_style->stroke_width) {
 				out += " stroke-width=\"" + css_format_number(cs->stroke_width) + "\"";
 			}
-			const ComputedStyle initial;
-			const ComputedStyle &base = p_parent_style ? *p_parent_style : initial;
+			static const ComputedStyle *initial_style = memnew(ComputedStyle); // (built once: a style is a kilobyte, and this ran for every element)
+			const ComputedStyle &base = p_parent_style ? *p_parent_style : *initial_style;
 			if (cs->stroke_linecap != base.stroke_linecap || (p_root && cs->stroke_linecap != 0)) {
 				static const char *caps[] = { "butt", "round", "square" };
 				out += String(" stroke-linecap=\"") + caps[MIN((int)cs->stroke_linecap, 2)] + "\"";
@@ -1014,13 +1030,20 @@ String svg_external_reference(const String &p_source, const String &p_id, bool p
 	return root + "<defs>" + inner + "</defs><rect width=\"" + w + "\" height=\"" + h + "\" fill=\"#fff\" " + (p_mask ? "mask" : "clip-path") + "=\"url(#" + p_id + ")\"/></svg>";
 }
 
-String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles) {
+String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles, bool *r_self_contained) {
+	cache().serialisations++;
+	if (r_self_contained) {
+		*r_self_contained = false;
+	}
 	if (p_node == INVALID_NODE || !p_dom.is_alive(p_node)) {
 		return String();
 	}
 	Serializer s{ p_dom, p_styles, 0, String(), INVALID_NODE, String(), 0, HashSet<String>() };
 	s.root = p_node;
 	s.element(p_node, nullptr, true);
+	if (r_self_contained) {
+		*r_self_contained = s.external.is_empty();
+	}
 	if (!s.external.is_empty()) {
 		return s.out.substr(0, s.external_insert_at) + "<defs>" + s.external + "</defs>" + s.out.substr(s.external_insert_at);
 	}

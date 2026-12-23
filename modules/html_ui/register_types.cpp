@@ -36,7 +36,9 @@
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
 #include "paint/shader_picture.h"
+#include "style/motion_path.h"
 #include "style/style_engine.h"
+#include "style/text_effects.h"
 #include "theme/style_box_css.h"
 #include "theme/stylesheet_links.h"
 #include "theme/theme_stylesheet.h"
@@ -194,7 +196,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #endif
 	// Pictures decode off the main thread and arrive when they are ready (paint/image_decode.h); off, a view decodes them in place.
 	GLOBAL_DEF("html_ui/images/async_decode", true);
-	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default.
+	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default:
+	// with the painter ordering a run by texture (task 715), a list of icons drew 120 calls with the atlas off and on alike.
 	GLOBAL_DEF("html_ui/images/atlas", false);
 	// Megabytes of pictures the cache keeps for pages that no longer draw them: over it, the least recently used are dropped (a picture a view
 	// draws is never dropped). 0 keeps nothing a view is not drawing. A picture whose file changed is loaded again whatever this says.
@@ -300,6 +303,8 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::release_shared_icb_style();
 	HtmlUI::css_selector_cache_clear();
+	HtmlUI::css_motion_cache_clear();
+	HtmlUI::css_text_effects_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
 #ifndef _3D_DISABLED
 	HtmlView3D::free_shared_shaders();
