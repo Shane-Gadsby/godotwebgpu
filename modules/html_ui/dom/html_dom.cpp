@@ -349,9 +349,16 @@ void Dom::_mark_child_list_dirty(NodeId p_parent) {
 	_climb_dirty(p_parent, up);
 }
 
+static thread_local uint64_t g_subtree_visits = 0; // nodes a whole-subtree dirty mark walked through (a work counter for the tests)
+
+uint64_t Dom::get_subtree_visits() {
+	return g_subtree_visits;
+}
+
 void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
 	const bool paint_self = (p_flags & DIRTY_PAINT) != 0;
 	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
+		g_subtree_visits++;
 		_set_dirty(n, p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0), paint_self);
 	}
 }
@@ -645,6 +652,64 @@ NodeId Dom::create_element(const StringName &p_tag) {
 	return id;
 }
 
+NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
+	ERR_FAIL_COND_V(!is_alive(p_source), INVALID_NODE);
+	static const StringName src_name("src");
+	NodeId root = INVALID_NODE;
+	LocalVector<NodeId> sources;
+	LocalVector<NodeId> parents;
+	sources.push_back(p_source);
+	parents.push_back(INVALID_NODE);
+	while (!sources.is_empty()) {
+		const NodeId source = sources[sources.size() - 1];
+		const NodeId parent = parents[parents.size() - 1];
+		sources.resize(sources.size() - 1);
+		parents.resize(parents.size() - 1);
+		if (is_full()) {
+			continue;
+		}
+		const NodeType type = nodes[source].type;
+		NodeId copy = INVALID_NODE;
+		if (type == NODE_TEXT) {
+			const String text = nodes[source].text; // (before the arena can grow)
+			copy = create_text(text);
+			nodes[copy].span = nodes[source].span;
+		} else if (type == NODE_ELEMENT) {
+			const StringName tag = nodes[source].tag;
+			copy = create_element(tag);
+			const Node &from = nodes[source];
+			Node &to = nodes[copy];
+			to.attributes = from.attributes;
+			to.id = from.id;
+			to.classes = from.classes;
+			for (Attribute &a : to.attributes) {
+				a.span = SourceSpan(); // (set_attribute() leaves it unset: it is the text of the template's own start tag)
+				if (a.name == src_name) {
+					_note_src(copy, a.value);
+				}
+			}
+			r_pairs.push_back(source);
+			r_pairs.push_back(copy);
+		} else {
+			continue; // Comments are not copied.
+		}
+		if (parent == INVALID_NODE) {
+			root = copy;
+		} else {
+			_link(parent, copy, INVALID_NODE);
+		}
+		if (type == NODE_ELEMENT) {
+			// The children go on the stack last first, so they come off in order.
+			NodeId last = nodes[source].last_child;
+			for (NodeId c = last; c != INVALID_NODE; c = nodes[c].prev_sibling) {
+				sources.push_back(c);
+				parents.push_back(copy);
+			}
+		}
+	}
+	return root;
+}
+
 NodeId Dom::create_text(const String &p_text) {
 	const String text = p_text; // Before _alloc_node(), as in create_element(): p_text may be another node's.
 	const NodeId id = _alloc_node(NODE_TEXT);
@@ -887,7 +952,14 @@ void Dom::destroy_subtree(NodeId p_node) {
 
 // ---- Attributes ----
 
+static thread_local uint64_t g_class_splits = 0;
+
+uint64_t Dom::get_class_split_count() {
+	return g_class_splits;
+}
+
 static void _split_classes(const String &p_value, LocalVector<StringName> &r_classes) {
+	g_class_splits++;
 	r_classes.clear();
 	const char32_t *s = p_value.get_data();
 	const int length = p_value.length();
