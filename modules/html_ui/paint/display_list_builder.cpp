@@ -3979,6 +3979,12 @@ class Builder {
 	// Whether a box below p_id has a backdrop-filter (what is not a text or an anonymous box; a very large subtree counts as having none,
 	// which leaves such a backdrop out as it was).
 	bool subtree_has_backdrop(BoxId p_id) const {
+		if (ctx.styles && !ctx.styles->may_have_backdrop && !(pc && pc->test_old_moved_patch)) {
+			return false; // no style of the page has one: nothing to walk for (task 724, DL-11)
+		}
+		if (pc) {
+			pc->backdrop_walks++;
+		}
 		LocalVector<BoxId> todo;
 		todo.push_back(p_id);
 		int budget = 4000;
@@ -5400,7 +5406,13 @@ class Builder {
 	// tiles of a shader image) and the pointer, the matrix only through its class (linear_class_same()), and the opacity they pass down only
 	// where a group layer or a viewport holds it (DisplayChunk::reads_alpha): the chunk keeps them across a change of the others.
 	bool can_reuse_chunk(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
-		const ChunkEnv &o = p_c->env;
+		return can_reuse_chunk_from(p_c, p_c->env, p_env);
+	}
+
+	// The same, for a chunk that was built for p_from and is asked about p_env (p_from is not always the one it holds: moved_chunk_patchable()
+	// asks about what is inside an element whose own layer moves).
+	bool can_reuse_chunk_from(const DisplayChunk *p_c, const ChunkEnv &p_from, const ChunkEnv &p_env) const {
+		const ChunkEnv &o = p_from;
 		if (o.exact_equal(p_env)) {
 			return true;
 		}
@@ -6915,13 +6927,20 @@ class Builder {
 		if (p_id == INVALID_BOX || p_id == 0 || p_id == root_box || p_id >= out.chunks.size() || p_id >= tree.boxes.size()) {
 			return false;
 		}
+		const bool old_rule = pc && pc->test_old_moved_patch;
 		const DisplayChunk *ch = out.chunks[p_id];
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
-		if (!ch || !st || !ch->mounted || ch->box != p_id || chunk_env_stale(ch) || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.first_child != INVALID_BOX || b.position_hidden) {
+		if (!ch || !st || !ch->mounted || ch->box != p_id || chunk_env_stale(ch) || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.position_hidden) {
 			return false;
 		}
-		if (ch->child_chunk_count != 0 || ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
+		// An element with content in it (task 724, DL-7): its own chunk holds the ops of what is in it, and the chunks below it hold the rest. They
+		// stay as they are when nothing in them reads what the move changes, which is asked of the chunk below (what_moves_reads_nothing()).
+		const bool has_content = b.first_child != INVALID_BOX || ch->child_chunk_count != 0;
+		if (old_rule && has_content) {
+			return false;
+		}
+		if (ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
 			return false;
 		}
 		if (st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->opacity != 1.0f || !st->backdrop_filter.is_empty() || !st->has_transform()) {
@@ -6932,6 +6951,7 @@ class Builder {
 		}
 		int layers = 0;
 		bool silhouettes = false;
+		bool only_simple_ops = true; // boxes, pictures and clips: what drew a leaf, which reads the matrix of the layer in no way
 		for (uint32_t i = 0; i < ch->ops.size(); i++) {
 			const PaintOp &op = ch->ops[i];
 			switch (op.type) {
@@ -6951,7 +6971,11 @@ class Builder {
 					}
 					break;
 				default:
-					return false;
+					if (old_rule) {
+						return false;
+					}
+					only_simple_ops = false; // text, gradients, shadows and the like: they read the class of the matrix (linear_class_same())
+					break;
 			}
 			if (op.filter_index >= 0 || op.mask_index >= 0 || op.viewport_index >= 0) {
 				return false;
@@ -6982,8 +7006,12 @@ class Builder {
 				return false;
 			}
 		}
-		if (raster_factor_of(ch->env.layer_transform * push.transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
-			return false; // what is drawn at the scale of its layers is drawn at another
+		if (only_simple_ops && !has_content) {
+			if (raster_factor_of(ch->env.layer_transform * push.transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
+				return false; // what is drawn at the scale of its layers is drawn at another
+			}
+		} else if (!what_moves_reads_nothing(ch, push.transform, xf2d)) {
+			return false;
 		}
 		for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
 			if (a >= out.chunks.size() || !out.chunks[a]) {
@@ -6999,6 +7027,29 @@ class Builder {
 		}
 		r_xform = xf2d;
 		return true;
+	}
+
+	// What a chunk holds inside its own layer, when the layer's matrix goes from p_was to p_now: the ops and the chunks below, built for the
+	// layers around the chunk and the layer, are what a build for the new matrix would make when can_reuse_chunk_from() says so of the place inside
+	// the layer (the class of the matrix, the part of the page that can be seen in it, the culling). The place inside a layer is the chunk's own
+	// environment moved by the layer, as push_layer() does it: a translation moves the visible rectangle, anything else ends it.
+	bool what_moves_reads_nothing(const DisplayChunk *p_c, const Transform2D &p_was, const Transform2D &p_now) const {
+		if (p_c->sub_reads_linear_exact || p_c->sub_vis_unsafe || p_c->uses_pointer) {
+			return false;
+		}
+		const auto inside = [&](const Transform2D &p_layer) {
+			ChunkEnv e = p_c->env;
+			e.layer_transform = p_c->env.layer_transform * p_layer;
+			if (e.visible_valid) {
+				if (p_layer.columns[0] == Vector2(1, 0) && p_layer.columns[1] == Vector2(0, 1)) {
+					e.visible_rect.position -= p_layer.columns[2];
+				} else {
+					e.visible_valid = false;
+				}
+			}
+			return e;
+		};
+		return can_reuse_chunk_from(p_c, inside(p_was), inside(p_now));
 	}
 
 	static uint64_t color_sig(const Color &p_c) {
@@ -7741,7 +7792,7 @@ class Builder {
 		};
 
 		// A node whose transform alone changed (Dom::mark_paint_moved()) may need no record of its chunk at all (moved_chunk_patchable()).
-		const bool allow_moved_patch = !want_cull && !pc->test_ignore_dirty;
+		const bool allow_moved_patch = (!want_cull || !pc->test_old_moved_patch) && !pc->test_ignore_dirty;
 		LocalVector<BoxId> moved_candidates;
 		if (!pc->test_ignore_dirty) {
 			static const StringName svg_tag = StringName("svg");
@@ -7756,7 +7807,7 @@ class Builder {
 					continue;
 				}
 				const BoxId primary = box_of(nid);
-				if (allow_moved_patch && n.paint_moved_only && primary != INVALID_BOX && primary != root_box && box(primary).parent != root_box && box(primary).first_child == INVALID_BOX && !out.extra_node_chunks.getptr(nid)) {
+				if (allow_moved_patch && n.paint_moved_only && primary != INVALID_BOX && primary != root_box && box(primary).parent != root_box && (box(primary).first_child == INVALID_BOX || !pc->test_old_moved_patch) && !out.extra_node_chunks.getptr(nid)) {
 					moved_candidates.push_back(primary); // decided below, once everything that marks a chunk has
 					continue;
 				}
@@ -8180,7 +8231,14 @@ class Builder {
 			if (dirty_self.has(mp.box) || dirty_subtree.has(mp.box) || ch->ops[0].transform == mp.xform) {
 				continue; // a record below does it, or it did not move
 			}
+			if (ch->child_chunk_count > 0 && dirty_ancestors.has(mp.box)) {
+				dirty_self.insert(mp.box); // a chunk below it is to be built again, and from what is inside the layer as it is now: record it
+				continue;
+			}
 			ch->ops[0].transform = mp.xform;
+			if (ch->child_chunk_count > 0) {
+				ch->env_moved_serial = build_clock; // the chunks below it are not visited: what they hold of their `env` is older than the layer now
+			}
 			const uint64_t ver = out.next_chunk_version++;
 			ch->version = ver;
 			ch->subtree_version = ver;

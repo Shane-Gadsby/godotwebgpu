@@ -4541,6 +4541,8 @@ void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (p_op.mask_index >= 0 && list && p_op.mask_index < _masks().size()) {
 		rs->canvas_item_set_transform(p_node->item, p_op.transform);
+		p_node->layer_xform_sent = false; // not tracked on this branch: the next plain call sends its own
+		p_node->layer_mode = 0;
 		_set_group_opacity(p_node->item, p_op);
 		p_node->params = _layer_params(p_op);
 		if (record_digest) {
@@ -4548,16 +4550,35 @@ void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 		}
 		return;
 	}
-	rs->canvas_item_set_transform(p_node->item, p_op.transform);
+	// Each call below is sent when what it sets is not what the item has (task 724, PNT-21): a fade changes one number a frame, a slide one matrix.
+	if (!p_node->layer_xform_sent || p_node->layer_xform != p_op.transform || test_resend_layers) {
+		rs->canvas_item_set_transform(p_node->item, p_op.transform);
+		stats.layer_item_calls++;
+		p_node->layer_xform = p_op.transform;
+		p_node->layer_xform_sent = true;
+	}
 	if (p_op.opacity < 1.0f && p_op.group_opacity) {
 		// A real group: the subtree is drawn into the group's picture, which fades as one (items that overlap composite before they fade).
 		// (An item with nothing to draw is a group only when it fits its children, which also makes the engine draw the picture.)
-		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, true, 0.0f, false);
+		if (p_node->layer_mode != 1 || test_resend_layers) {
+			rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, true, 0.0f, false);
+			p_node->layer_mode = 1;
+			stats.layer_item_calls++;
+		}
 		_set_group_opacity(p_node->item, p_op);
 	} else if (p_op.opacity < 1.0f) {
 		// A modulate its items inherit: each fades by itself, right when nothing overlaps.
-		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
-		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, p_op.opacity));
+		if (p_node->layer_mode != 2 || test_resend_layers) {
+			rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+			p_node->layer_mode = 2;
+			p_node->layer_alpha = -1.0f;
+			stats.layer_item_calls++;
+		}
+		if (p_node->layer_alpha != p_op.opacity || test_resend_layers) {
+			rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, p_op.opacity));
+			p_node->layer_alpha = p_op.opacity;
+			stats.layer_item_calls++;
+		}
 	}
 	p_node->params = _layer_params(p_op);
 	if (record_digest) {
@@ -6577,8 +6598,14 @@ void CanvasPainter::_invalidate_ancestors_and_viewports(Node *p_parent) {
 	}
 }
 
-uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c, bool p_layer_params) const {
+uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c, bool p_layer_params, uint64_t *r_with_params, int *r_layers) const {
 	if (!p_c || !p_c->mounted || p_c->items.size() > 1024) {
+		if (r_with_params) {
+			*r_with_params = 0;
+		}
+		if (r_layers) {
+			*r_layers = 0;
+		}
 		return 0;
 	}
 	const ChunkTables *saved_tables = active_tables;
@@ -6592,33 +6619,57 @@ uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c, bool p_laye
 		}
 		h = hmix(h, ((uint64_t)it.kind << 60) | ((uint64_t)it.begin << 30) | it.end);
 	}
+	uint64_t h2 = h; // the same with the layers' parameters (the walk of a second hash is not made: they differ only at the layers)
+	int layers = 0;
 	for (uint32_t i = 0; i < p_c->ops.size(); i++) {
 		const PaintOp &op = p_c->ops[i];
-		h = hmix(h, _hash_op(op));
+		const uint64_t o = _hash_op(op);
+		h = hmix(h, o);
+		h2 = hmix(h2, o);
 		if (op.type == PAINT_PUSH_LAYER) {
+			layers++;
 			if (p_layer_params) {
 				h = hmix(h, _layer_params(op));
 			}
+			if (r_with_params) {
+				h2 = hmix(h2, _layer_params(op));
+			}
+			uint64_t extra = 0;
+			bool has_extra = true;
 			if (op.viewport_index >= 0 && op.viewport_index < _viewports().size()) {
-				h = hmix(h, _viewport_hash(_viewports()[op.viewport_index]));
+				extra = _viewport_hash(_viewports()[op.viewport_index]);
 			} else if (op.filter_index >= 0 && op.filter_index < _filters().size()) {
-				h = hmix(h, _filters()[op.filter_index].hash);
+				extra = _filters()[op.filter_index].hash;
 			} else if (op.mask_index >= 0 && op.mask_index < _masks().size()) {
-				h = hmix(h, _masks()[op.mask_index].hash);
+				extra = _masks()[op.mask_index].hash;
 			} else if (op.resource_index >= 0 && op.resource_index < _materials().size()) {
-				h = hmix(h, _materials()[op.resource_index].params_hash);
+				extra = _materials()[op.resource_index].params_hash;
+			} else {
+				has_extra = false;
+			}
+			if (has_extra) {
+				h = hmix(h, extra);
+				h2 = hmix(h2, extra);
 			}
 		} else if (op.type == PAINT_BACKDROP_FILTER) {
 			if (op.filter_index >= 0 && op.filter_index < _filters().size()) {
 				h = hmix(h, _filters()[op.filter_index].hash);
+				h2 = hmix(h2, _filters()[op.filter_index].hash);
 			}
 		} else if (op.type == PAINT_SHADER_IMAGE) {
 			if (op.resource_index >= 0 && op.resource_index < _materials().size()) {
 				h = hmix(h, _materials()[op.resource_index].params_hash);
+				h2 = hmix(h2, _materials()[op.resource_index].params_hash);
 			}
 		}
 	}
 	active_tables = saved_tables;
+	if (r_with_params) {
+		*r_with_params = h2 ? h2 : 1;
+	}
+	if (r_layers) {
+		*r_layers = layers;
+	}
 	return h ? h : 1;
 }
 
@@ -7059,15 +7110,18 @@ bool CanvasPainter::_patch_chunk_layer(BoxId p_chunk, const DisplayList &p_list)
 	if (!cl.node || cl.node->kind != Node::LAYER || !c || !c->mounted || c->ops.is_empty() || c->ops[0].type != PAINT_PUSH_LAYER) {
 		return false;
 	}
-	int layers = 0;
-	for (uint32_t i = 0; i < c->ops.size(); i++) {
-		layers += c->ops[i].type == PAINT_PUSH_LAYER ? 1 : 0;
-	}
 	const PaintOp &push = c->ops[0];
-	if (layers != 1 || push.viewport_index >= 0 || push.filter_index >= 0 || push.mask_index >= 0 || push.resource_index >= 0) {
+	if (push.viewport_index >= 0 || push.filter_index >= 0 || push.mask_index >= 0 || push.resource_index >= 0) {
 		return false;
 	}
-	if (_hash_chunk_own_ops(c, false) != cl.shape) {
+	// One walk of the chunk's ops: the layers in it, and the hash with the layers' parameters and without them.
+	uint64_t with_params = 0;
+	int layers = 0;
+	const uint64_t shape = _hash_chunk_own_ops(c, false, &with_params, &layers);
+	if (layers != 1) {
+		return false;
+	}
+	if (shape != cl.shape) {
 		return false; // something else changed
 	}
 	const ChunkTables *saved_tables = active_tables;
@@ -7079,7 +7133,7 @@ bool CanvasPainter::_patch_chunk_layer(BoxId p_chunk, const DisplayList &p_list)
 			_apply_layer(cl.node, push);
 			_invalidate_ancestors_and_viewports(cl.node);
 		}
-		non_bucket_chunk_hash[p_chunk] = _hash_chunk_own_ops(c);
+		non_bucket_chunk_hash[p_chunk] = with_params;
 	}
 	active_tables = saved_tables;
 	return same_kind;
