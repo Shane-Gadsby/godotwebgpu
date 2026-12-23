@@ -18,6 +18,13 @@ re-arms it for a new size, a new node, or any change below it (`_invalidate_ance
 - Risk to watch: any content that changes without going through `_invalidate_ancestors_and_viewports()` (a canvas drawn by script, a video) must set a
   dynamic mark in the builder. Those marks are the existing ones the projected-plane path already relied on.
 
+## Timing (bq job 498, media server, GTX 1080, 5 pairs, clocks steadied)
+
+- `layers` (PNT-7): draw calls of every viewport in a frame 18 -> 10 (-44.4%, BETTER); `layers_gpu_ms` 0.181 -> 0.181 ms (-0.1%, 95% -0.6 to +0.4, NO DIFFERENCE THAT MATTERS, the deciding row). The measured GPU time is the main viewport's, so the
+  saved layer renders are not in it: the saving is the draws and passes the layers' own viewports no longer run. A timing of the whole frame would need `viewport_get_measured_render_time_gpu` of each layer viewport; not done.
+- `list_icons` draws 120 -> 120 (SAME), gpu_ms 0.052 -> 0.052 (UNCLEAR, no change expected); `shadows_gpu_ms` SAME; `backdrop_gpu_ms` +0.5% (NO DIFFERENCE THAT MATTERS).
+- The CPU-side findings (PNT-14, 19, 22, 23, DL-21 to 26, DOM-20) have no frame-time row: their numbers are the counters in `720.md`.
+
 ## PNT-4, left
 
 A rounded `overflow: hidden` clip is an offscreen clip-only group. Putting it in the fragment shader needs a coverage multiply for everything inside the
