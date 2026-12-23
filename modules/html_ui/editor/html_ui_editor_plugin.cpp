@@ -51,6 +51,7 @@
 #include "style_patch.h"
 #include "stylesheet_colors.h"
 #include "stylesheet_link_editor.h"
+#include "text_merge.h"
 #include "theme_variant_preview.h"
 #include "ui_kit_installer.h"
 
@@ -73,6 +74,7 @@
 #include "scene/gui/button.h"
 #include "scene/gui/check_button.h"
 #include "scene/gui/code_edit.h"
+#include "scene/gui/dialogs.h"
 #include "scene/gui/flow_container.h"
 #include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
@@ -715,6 +717,9 @@ String _simplify_whitespace(const String &p_text) {
 void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
+	ClassDB::bind_method(D_METHOD("apply_step", "targets", "bases"), &HtmlUIEditor::apply_step);
+	ClassDB::bind_method(D_METHOD("has_external_clash"), &HtmlUIEditor::has_external_clash);
+	ClassDB::bind_method(D_METHOD("resolve_external_clash", "keep_mine"), &HtmlUIEditor::resolve_external_clash);
 	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
 	ClassDB::bind_method(D_METHOD("test_style_edit", "op", "selector", "property", "value"), &HtmlUIEditor::test_style_edit);
 	ClassDB::bind_method(D_METHOD("test_describe_styles"), &HtmlUIEditor::test_describe_styles);
@@ -1207,12 +1212,14 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 		}
 		path = file;
 		source = FileAccess::get_file_as_string(path);
+		synced_text[path] = source;
 		code_text = source;
 		if (!change_originals.has(path)) {
 			change_originals[path] = source;
 		}
 	} else {
 		code_text = FileAccess::get_file_as_string(code_path);
+		synced_text[code_path] = code_text;
 		if (!change_originals.has(code_path)) {
 			change_originals[code_path] = code_text; // What typing in this sheet changes is measured from here.
 		}
@@ -1270,8 +1277,8 @@ void HtmlUIEditor::_rescan() {
 
 void HtmlUIEditor::_file_changed_on_disk(const PackedStringArray &p_resources) {
 	if (code_role == CODE_STYLESHEET && !code_path.is_empty() && p_resources.has(code_path)) {
-		const String css = FileAccess::get_file_as_string(code_path);
-		if (css != code_text) {
+		String css;
+		if (_adopt_external(code_path, _read_text(code_path), css) && css != code_text) {
 			_set_code_text(css);
 			_reload_preview();
 			_refresh_selection_panels();
@@ -1280,8 +1287,8 @@ void HtmlUIEditor::_file_changed_on_disk(const PackedStringArray &p_resources) {
 	if (path.is_empty() || !p_resources.has(path)) {
 		return;
 	}
-	String text = FileAccess::get_file_as_string(path);
-	if (text == source) {
+	String text;
+	if (!_adopt_external(path, _read_text(path), text) || text == source) {
 		return;
 	}
 	source = text;
@@ -1290,6 +1297,94 @@ void HtmlUIEditor::_file_changed_on_disk(const PackedStringArray &p_resources) {
 		_set_code_text(source);
 	}
 	_refresh_all();
+}
+
+// A file changed outside the editor (another program, or the script editor typing in a buffer it has not saved): the Source view's
+// typing is merged with it, as the script editor's reload does not drop what is typed. Only a change of the same lines asks.
+bool HtmlUIEditor::_adopt_external(const String &p_file, const String &p_external, String &r_text) {
+	if (p_file != code_path || code_path.is_empty() || !code_edit) {
+		synced_text[p_file] = p_external;
+		r_text = p_external;
+		return true;
+	}
+	const String mine = code_edit->get_text();
+	const String known = synced_text.has(p_file) ? synced_text[p_file] : p_external;
+	if (mine == known || mine == p_external) {
+		synced_text[p_file] = p_external;
+		r_text = p_external;
+		return true;
+	}
+	if (!external_file.is_empty()) {
+		r_text = mine; // Asked already, and not answered.
+		return false;
+	}
+	String merged;
+	if (!HtmlUI::TextMerge::merge3(known, mine, p_external, merged)) {
+		_ask_external_clash(p_file, p_external);
+		r_text = mine;
+		return false;
+	}
+	synced_text[p_file] = p_external;
+	r_text = merged;
+	code_dirty = true; // The merged text is not in the file yet.
+	source_timer->start();
+	return true;
+}
+
+void HtmlUIEditor::_ask_external_clash(const String &p_file, const String &p_external) {
+	external_file = p_file;
+	external_text = p_external;
+	if (!external_dialog) {
+		external_dialog = memnew(ConfirmationDialog);
+		external_dialog->set_title(TTR("File changed outside the editor"));
+		external_dialog->get_ok_button()->set_text(TTR("Keep my text"));
+		external_dialog->get_cancel_button()->set_text(TTR("Load from disk"));
+		external_dialog->connect("confirmed", callable_mp(this, &HtmlUIEditor::_external_clash_keep));
+		external_dialog->connect("canceled", callable_mp(this, &HtmlUIEditor::_external_clash_reload));
+		add_child(external_dialog);
+	}
+	external_dialog->set_text(vformat(TTR("%s was changed outside the editor, and the Source view changed the same lines.\n\nKeep my text to save it over the file, or load the file from disk and drop what was typed here."), p_file.get_file()));
+	if (is_inside_tree()) {
+		external_dialog->popup_centered();
+	}
+	_show_status(vformat(TTR("%s changed on disk and in the Source view in the same place: choose which to keep."), p_file.get_file()), true);
+}
+
+void HtmlUIEditor::_external_clash_keep() {
+	resolve_external_clash(true);
+}
+
+void HtmlUIEditor::_external_clash_reload() {
+	resolve_external_clash(false);
+}
+
+void HtmlUIEditor::resolve_external_clash(bool p_keep_mine) {
+	if (external_file.is_empty()) {
+		return;
+	}
+	const String file = external_file;
+	const String external = external_text;
+	external_file = String();
+	external_text = String();
+	if (external_dialog && external_dialog->is_visible()) {
+		external_dialog->hide();
+	}
+	synced_text[file] = external;
+	if (p_keep_mine) {
+		code_dirty = true;
+		_save_timeout(); // The file gets the Source view's text.
+		return;
+	}
+	code_dirty = false;
+	_set_code_text(external);
+	if (file == path) {
+		source = external;
+		_rescan();
+		_refresh_all();
+	} else {
+		_reload_preview();
+		_refresh_selection_panels();
+	}
 }
 
 // The resource's text changed under us (the inspector, an undo, a script): the editor shows it.
@@ -1421,6 +1516,7 @@ void HtmlUIEditor::_write_file(const String &p_file, const String &p_text) {
 		_show_status(error, true);
 		return;
 	}
+	synced_text[p_file] = p_text;
 	if (buffer_only) {
 		_show_status(vformat(TTR("%s has unsaved changes in the script editor: they were patched there. Save it to keep them."), p_file.get_file()));
 	}
@@ -1536,15 +1632,10 @@ void HtmlUIEditor::_commit_file_text(const String &p_action, const String &p_fil
 	if (!change_originals.has(p_file)) {
 		change_originals[p_file] = p_old_text;
 	}
-	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
-	if (!ur) {
-		set_file_text(p_file, p_new_text); // No undo history (unit tests): the text is written.
-		return;
-	}
-	ur->create_action(p_action, UndoRedo::MERGE_DISABLE, this, false, false);
-	ur->add_do_method(this, "set_file_text", p_file, p_new_text);
-	ur->add_undo_method(this, "set_file_text", p_file, p_old_text);
-	ur->commit_action();
+	Dictionary now, old;
+	now[p_file] = p_new_text;
+	old[p_file] = p_old_text;
+	_commit_step(p_action, now, old);
 }
 
 void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlUI::DesignerWrite> &p_writes) {
@@ -1562,15 +1653,81 @@ void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlU
 	if (now.is_empty()) {
 		return;
 	}
-	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
-	if (!ur) {
-		set_files_text(now); // No undo history (unit tests): the text is written.
+	_commit_step(p_action, now, old);
+}
+
+void HtmlUIEditor::_commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old) {
+	Dictionary merged;
+	String clash;
+	if (!_merge_step(p_now, p_old, merged, clash)) {
+		_show_status(vformat(TTR("%s was not done: %s changed in the same place since the editor read it. Reload it, or save the Source view, and try again."), p_action, clash.get_file()), true);
 		return;
 	}
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	if (!ur) {
+		apply_step(p_now, p_old); // No undo history (unit tests): the text is written.
+		return;
+	}
+	// The history keeps the step's own texts, not whole files as they are now: undo and redo merge them into what the file holds then.
 	ur->create_action(p_action, UndoRedo::MERGE_DISABLE, this, false, false);
-	ur->add_do_method(this, "set_files_text", now);
-	ur->add_undo_method(this, "set_files_text", old);
+	ur->add_do_method(this, "apply_step", p_now, p_old);
+	ur->add_undo_method(this, "apply_step", p_old, p_now);
 	ur->commit_action();
+}
+
+bool HtmlUIEditor::_current_text(const String &p_file, String &r_text) const {
+	const String external = _read_text(p_file);
+	if (p_file != code_path || code_path.is_empty() || !code_edit) {
+		r_text = external;
+		return true;
+	}
+	const String mine = code_edit->get_text();
+	const String known = synced_text.has(p_file) ? synced_text[p_file] : external;
+	if (external == known || external == mine) {
+		r_text = mine; // Nobody else changed it: the Source view is the freshest.
+		return true;
+	}
+	if (mine == known) {
+		r_text = external;
+		return true;
+	}
+	return HtmlUI::TextMerge::merge3(known, mine, external, r_text);
+}
+
+bool HtmlUIEditor::_merge_into_current(const String &p_file, const String &p_base, const String &p_target, String &r_text) const {
+	String current;
+	if (!_current_text(p_file, current)) {
+		return false;
+	}
+	if (current == p_base) {
+		r_text = p_target;
+		return true;
+	}
+	return HtmlUI::TextMerge::merge3(p_base, p_target, current, r_text);
+}
+
+bool HtmlUIEditor::_merge_step(const Dictionary &p_targets, const Dictionary &p_bases, Dictionary &r_merged, String &r_clash) const {
+	for (const KeyValue<Variant, Variant> &kv : p_targets) {
+		const String file = kv.key;
+		String text;
+		if (!_merge_into_current(file, p_bases.get(file, String()), kv.value, text)) {
+			r_clash = file;
+			return false;
+		}
+		r_merged[file] = text;
+	}
+	return true;
+}
+
+bool HtmlUIEditor::apply_step(const Dictionary &p_targets, const Dictionary &p_bases) {
+	Dictionary merged;
+	String clash;
+	if (!_merge_step(p_targets, p_bases, merged, clash)) {
+		_show_status(vformat(TTR("Undo or redo skipped: %s changed in the same place since this step. Nothing was overwritten."), clash.get_file()), true);
+		return false;
+	}
+	set_files_text(merged);
+	return true;
 }
 
 void HtmlUIEditor::_commit_source(const String &p_action, const String &p_new_source) {
@@ -2754,34 +2911,6 @@ void HtmlUIEditorPlugin::set_current() {
 
 void HtmlUIEditorPlugin::clear() {
 	editor->clear_document();
-}
-
-void HtmlUIEditor::_audit_run() {
-	audit_list->clear();
-	audit_issues = Array();
-	if (!view) {
-		return;
-	}
-	view->call("update_now");
-	audit_issues = view->call("audit_accessibility");
-	for (int i = 0; i < audit_issues.size(); i++) {
-		const Dictionary d = audit_issues[i];
-		const String severity = d["severity"];
-		audit_list->add_item(vformat("%s  %s: %s", severity == "error" ? String("[!]") : String("[?]"), String(d["selector"]), String(d["message"])));
-		audit_list->set_item_tooltip(i, String(d["type"]) + ": " + String(d["message"]));
-	}
-	_show_status(audit_issues.is_empty() ? TTR("Accessibility audit: nothing found.") : vformat(TTR("Accessibility audit: %d findings."), audit_issues.size()), !audit_issues.is_empty());
-}
-
-void HtmlUIEditor::_audit_selected(int p_index) {
-	if (p_index < 0 || p_index >= audit_issues.size()) {
-		return;
-	}
-	const Dictionary d = audit_issues[p_index];
-	const int node = _node_for_element(d["element"]);
-	if (node >= 0) {
-		_select_node(node);
-	}
 }
 
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {

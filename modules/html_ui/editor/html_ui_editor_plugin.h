@@ -48,6 +48,7 @@
 // methods used.
 
 class Button;
+class ConfirmationDialog;
 class CheckButton;
 class CodeEdit;
 class HtmlCodeEditor;
@@ -311,6 +312,13 @@ private:
 	HtmlCodeEditor *html_code_editor = nullptr;
 	Timer *source_timer = nullptr; // Saves the text after a pause in typing.
 	Label *file_label = nullptr;
+	// The text each file had when the editor last read or wrote it: a file that has other text now was changed outside the editor
+	// (another program, the script editor's unsaved buffer).
+	HashMap<String, String> synced_text;
+	// A change made outside the editor and a change made in the Source view, in the same place: the user decides.
+	ConfirmationDialog *external_dialog = nullptr;
+	String external_file;
+	String external_text;
 	Label *status_label = nullptr;
 
 	Array matched_entries; // HtmlView.get_matched_declarations() of the selected element, for choosing where a new rule goes.
@@ -454,6 +462,20 @@ private:
 	void _commit_files_text(const String &p_action, const Vector<HtmlUI::DesignerWrite> &p_writes);
 	void _write_other_file(const String &p_path, const String &p_text);
 	void _write_file(const String &p_file, const String &p_text);
+	// The step the undo history makes of p_now (file -> text it leaves), p_old (file -> text it started from).
+	void _commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old);
+	// What a file holds now, as far as the editor can tell: the Source view's text when it shows the file, merged with a change made
+	// outside the editor since the file was last read or written. False when the two changed the same lines.
+	bool _current_text(const String &p_file, String &r_text) const;
+	// p_target (a step's result, made from p_base) with whatever changed in the file since p_base kept. False on a clash.
+	bool _merge_into_current(const String &p_file, const String &p_base, const String &p_target, String &r_text) const;
+	bool _merge_step(const Dictionary &p_targets, const Dictionary &p_bases, Dictionary &r_merged, String &r_clash) const;
+	// A file changed outside the editor: the text the editor should hold of it (the Source view's typing kept). False on a clash,
+	// which asks the user.
+	bool _adopt_external(const String &p_file, const String &p_external, String &r_text);
+	void _ask_external_clash(const String &p_file, const String &p_external);
+	void _external_clash_keep();
+	void _external_clash_reload();
 
 	String _computed(const Variant &p_element, const String &p_property) const;
 	bool _read_box(const Variant &p_element, HtmlUIOverlay::Box &r_box) const;
@@ -471,6 +493,13 @@ public:
 	void set_file_text(const String &p_path, const String &p_text);
 	// The same for several files (path -> text), written together and the page reloaded once.
 	void set_files_text(const Dictionary &p_texts);
+	// One undo or redo step: p_targets (file -> the text the step leaves) written over p_bases (file -> the text the step was made
+	// from), so what was typed in the Source view or written by another program since stays. False, and nothing written, when a file
+	// changed in the same place. This is what the undo history calls, never the snapshot.
+	bool apply_step(const Dictionary &p_targets, const Dictionary &p_bases);
+	bool has_external_clash() const { return !external_file.is_empty(); }
+	void resolve_external_clash(bool p_keep_mine);
+	void test_file_changed(const PackedStringArray &p_files) { _file_changed_on_disk(p_files); }
 	// The elements the element palette offers: their names and markup, for the designer's palette.
 	static int get_palette_size();
 	static String get_palette_label(int p_index);

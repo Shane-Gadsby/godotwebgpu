@@ -40,6 +40,7 @@
 #include "html_ui_editor_plugin.h"
 #include "html_ui_styles_pane.h"
 #include "style_files.h"
+#include "text_merge.h"
 
 #include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
@@ -124,8 +125,10 @@ void HtmlUIEditor::_preview_timeout() {
 	preview_pending = false;
 	if (code_role == CODE_STYLESHEET && !code_path.is_empty()) {
 		// The page reads the sheet from its file.
-		_write_keeping_focus(code_path, code_text);
-		stats.writes++;
+		if (code_edit->get_text() != (synced_text.has(code_path) ? synced_text[code_path] : String())) {
+			code_dirty = true;
+			_save_timeout();
+		}
 	}
 	_reload_preview();
 	_refresh_dom_tree();
@@ -135,11 +138,24 @@ void HtmlUIEditor::_preview_timeout() {
 }
 
 void HtmlUIEditor::_save_timeout() {
-	if (!code_dirty || code_path.is_empty()) {
-		return;
+	if (!code_dirty || code_path.is_empty() || !external_file.is_empty()) {
+		return; // Nothing typed, or the user is yet to say which of two texts of the file to keep.
+	}
+	String text = code_edit->get_text();
+	// The file may have changed since it was read: what is typed is merged with that, not written over it.
+	const String external = _read_text(code_path);
+	const String known = synced_text.has(code_path) ? synced_text[code_path] : external;
+	if (external != known && external != text) {
+		String merged;
+		if (!HtmlUI::TextMerge::merge3(known, text, external, merged)) {
+			_ask_external_clash(code_path, external);
+			return;
+		}
+		text = merged;
+		_set_code_text(text);
 	}
 	code_dirty = false;
-	_write_keeping_focus(code_path, code_edit->get_text());
+	_write_keeping_focus(code_path, text);
 	stats.writes++;
 }
 
@@ -496,6 +512,7 @@ void HtmlUIEditor::_open_code_file(const String &p_file) {
 	code_path = p_file;
 	code_role = p_file == path ? CODE_PAGE : CODE_STYLESHEET;
 	code_text = p_file == path ? source : _read_text(p_file);
+	synced_text[p_file] = _read_text(p_file);
 	code_dirty = false;
 	_clear_rule_tint();
 	overlay->clear_matches();
