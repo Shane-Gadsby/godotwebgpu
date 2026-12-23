@@ -39,8 +39,9 @@ HtmlUIElementsDock::HtmlUIElementsDock() {
 	set_name(TTRC("HTML"));
 	set_layout_key("HTML Elements");
 	set_icon_name("Control");
-	// Beside Scene, as Import is. The editor's layout file keeps the slot, whether it is open or floating, and the order of the tabs.
-	set_default_slot(EditorDock::DOCK_SLOT_LEFT_UR);
+	// Below Scene, with FileSystem (the lower left slot). The editor's layout file keeps the slot, whether it is open or floating, and the
+	// order of the tabs, so a slot the user chose wins over this default.
+	set_default_slot(EditorDock::DOCK_SLOT_LEFT_BR);
 	// The palette is made on the first call of its get_singleton(), so the editor settings say whether there is an editor (a screen made in
 	// a test has none, and must not make a palette).
 	if (EditorSettings::get_singleton()) {

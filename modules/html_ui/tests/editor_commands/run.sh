@@ -2,7 +2,7 @@
 # The UI screen's command list in a windowed editor on a hidden display (Xvfb), driven by driver/addons/cmd_driver, on a scratch copy of
 # examples/jam_ui with its own editor settings: every action has a shortcut and a palette entry, no default key clashes with Godot's own,
 # some shortcuts press through, the right-click menus open and run a command, and the palette and Editor Settings list the commands. Also
-# (task 730) the element tree dock: it is a tab beside Scene, choosing in it and in the page moves the other, the filter, closing and opening
+# (task 730) the element tree dock: it is a tab with FileSystem below Scene, choosing in it and in the page moves the other, the filter, closing and opening
 # it, the screen left and come back to, and the Add Element menu. The window is 1920x1080: with the tree in a dock the page needs no 2560 px.
 # Prints "[CMD-TEST] PASS|FAIL ..." per check and exits with the number that failed.
 #

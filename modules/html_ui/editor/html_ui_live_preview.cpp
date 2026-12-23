@@ -339,7 +339,7 @@ void HtmlUIEditor::_update_layout() {
 		return;
 	}
 	const float min_source = get_source_min_width() / EDSCALE;
-	// The element tree is a dock beside Scene now (html_ui_elements_dock.h): the screen no longer counts room for it.
+	// The element tree is a dock below Scene now (html_ui_elements_dock.h): the screen no longer counts room for it.
 	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, false, min_source, panels_width_pref);
 	layout_beside = layout.source_beside;
 	layout_panels_beside = layout.panels_beside;

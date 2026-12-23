@@ -41,7 +41,7 @@ func find_tabs() -> TabContainer:
 			return c
 	return null
 
-# The element tree is in a dock beside Scene (task 730), not inside the UI screen.
+# The element tree is in a dock below Scene (task 730), not inside the UI screen.
 func find_dom_tree() -> Tree:
 	return ui().get_dom_tree()
 
@@ -257,7 +257,7 @@ func run_menu_checks(u: Control) -> void:
 		menu.hide()
 		await frames(3)
 
-# Where the element tree is: a dock beside Scene (task 730), reached by every way the user has to select, kept across leaving the screen.
+# Where the element tree is: a dock below Scene, with FileSystem (task 730), reached by every way the user has to select, kept across leaving the screen.
 func run_dock_checks(u: Control) -> void:
 	var dock: Control = u.get_elements_dock()
 	var tree: Tree = u.get_dom_tree()
@@ -265,16 +265,16 @@ func run_dock_checks(u: Control) -> void:
 	if dock == null or tree == null:
 		return
 	check("the tree is in the dock and not on the UI screen", dock.is_ancestor_of(tree) and not u.is_ancestor_of(tree))
-	# Beside Scene: the same tab container as the Scene dock, and its tab is the one showing when the UI screen is open.
+	# Below Scene: the same tab container as the FileSystem dock, and its tab is the one showing when the UI screen is open.
 	var scene_tabs: TabContainer = dock.get_parent() as TabContainer
 	var titles: Array = []
 	if scene_tabs:
 		for i in scene_tabs.get_tab_count():
 			titles.append(scene_tabs.get_tab_title(i))
-	check("the dock is a tab beside Scene", scene_tabs != null and "Scene" in titles and "HTML" in titles, str(titles))
+	check("the dock is a tab with FileSystem, below Scene", scene_tabs != null and "FileSystem" in titles and "HTML" in titles and not ("Scene" in titles), str(titles))
 	await frames(6)
 	check("the dock is on screen with the UI screen open", dock.is_visible_in_tree() and tree.is_visible_in_tree() and u.get_preview_state()["dom_shown"])
-	await shot("dock_beside_scene")
+	await shot("dock_below_scene")
 	# The page keeps its room: at this window width the preview is beside the source with the Styles pane (no 2560 px needed).
 	var st: Dictionary = u.get_preview_state()
 	check("the preview has room beside the dock at %d px: source beside the preview, Styles pane beside both" % get_window().size.x, st["source_beside"] and st["panels_beside"], "%s" % st["preview_rect"])
@@ -339,7 +339,7 @@ func run_dock_checks(u: Control) -> void:
 	check("a closed dock is gone from the tab", not dock.is_visible_in_tree())
 	dock.make_visible() # Opens it (as the Editor menu's Docks entry does) and brings its tab up.
 	await frames(6)
-	check("opened again it is back beside Scene", dock.get_parent() == scene_tabs, "parent %s" % dock.get_parent())
+	check("opened again it is back below Scene", dock.get_parent() == scene_tabs, "parent %s" % dock.get_parent())
 	check("opened again it keeps the selection", tree.get_selected() != null and tree.get_selected().get_text(0) == picked_text, picked_text)
 	# Leaving the UI screen and coming back.
 	EditorInterface.set_main_screen_editor("2D")

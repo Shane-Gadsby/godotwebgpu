@@ -34,7 +34,7 @@
 
 #include "editor/docks/editor_dock.h"
 
-// The element tree of the page being edited, as a dock beside Scene (task 730, part A2 of the editor redesign): a filter, the tree, its
+// The element tree of the page being edited, as a dock below Scene, with FileSystem (task 730, part A2 of the editor redesign): a filter, the tree, its
 // Delete, Duplicate, Up and Down buttons, and the Elements list to add from. HtmlUIEditor builds what is inside (the tree's selection,
 // drag and drop and menus are the screen's, so they are the same as before); the dock is what Godot's dock system moves, floats, closes
 // and remembers (Editor > Editor Layout), so the tree stays where the user put it whichever screen is open.

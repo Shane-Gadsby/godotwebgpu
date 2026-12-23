@@ -40,7 +40,7 @@ func find_tabs() -> TabContainer:
 			return c
 	return null
 
-# The element tree is in a dock beside Scene (task 730), not inside the UI screen.
+# The element tree is in a dock below Scene (task 730), not inside the UI screen.
 func find_dom_tree() -> Tree:
 	return ui().get_dom_tree()
 

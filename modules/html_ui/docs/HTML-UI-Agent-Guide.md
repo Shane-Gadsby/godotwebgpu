@@ -298,7 +298,7 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `modules/html_ui/tests/editor_commands/run.sh`. A command only a menu needs (`EditorCommand::menu_only`, the twelve "Add <tag> Inside
   Selection" rows) has no shortcut and no palette entry; one command that asks (`html_ui/add_element`) is the way in from the keys and the
   palette, so a list of near-identical rows never fills Editor Settings or the palette.
-- The element tree is not on the UI screen: it is in the **HTML dock**, an `EditorDock` (`editor/html_ui_elements_dock.h`) in Scene's slot
+- The element tree is not on the UI screen: it is in the **HTML dock**, an `EditorDock` (`editor/html_ui_elements_dock.h`) in the lower left slot, below Scene, with FileSystem
   that holds the filter, the tree, its Delete, Duplicate, Up and Down buttons and the Elements list. The screen builds what is inside it
   (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
   dock system places, floats, closes and remembers it (Editor > Editor Layout). The screen's width now counts no room for it

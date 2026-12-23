@@ -47,7 +47,7 @@
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #include "modules/html_ui/view/html_view.h"
 
-// The element tree as a dock beside Scene (task 730): the tree, its filter and the Elements list are in an EditorDock that Godot's dock
+// The element tree as a dock below Scene, with FileSystem (task 730): the tree, its filter and the Elements list are in an EditorDock that Godot's dock
 // system places, not on the UI screen; choosing an element in the tree selects it in the designer and the other way round; what the
 // dock holds is kept while the screen is left and come back to. (The command palette finding "html ui" with the space is checked in a
 // real editor, tests/editor_commands: the palette cannot be searched from a test.)
@@ -93,14 +93,14 @@ static int node_with_id(HtmlUIEditor *p_editor, const String &p_id) {
 	return -1;
 }
 
-TEST_CASE("[SceneTree][HtmlUI][EditorTools][ElementsDock] the element tree is in a dock beside Scene, not on the UI screen") {
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][ElementsDock] the element tree is in a dock below Scene, not on the UI screen") {
 	if (!ClassDB::class_exists("HtmlView")) {
 		return;
 	}
 	HtmlUIEditor *editor = open_page();
 	HtmlUIElementsDock *dock = editor->get_elements_dock();
 	REQUIRE(dock != nullptr);
-	CHECK(dock->get_default_slot() == EditorDock::DOCK_SLOT_LEFT_UR); // The slot of the Scene dock.
+	CHECK(dock->get_default_slot() == EditorDock::DOCK_SLOT_LEFT_BR); // The slot of the FileSystem dock.
 	CHECK(dock->get_display_title() == "HTML");
 	CHECK(dock->get_available_layouts().has_flag(EditorDock::DOCK_LAYOUT_FLOATING));
 	CHECK(dock->get_dock_shortcut().is_valid());

@@ -862,7 +862,7 @@ void HtmlUIEditor::_build_ui() {
 	main_split->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_update_layout));
 	root->add_child(main_split);
 
-	// The element tree and the Elements list are not on this screen: they are in the HTML dock beside Scene (html_ui_elements_dock.h), so the
+	// The element tree and the Elements list are not on this screen: they are in the HTML dock below Scene (html_ui_elements_dock.h), so the
 	// page gets the whole width. Built here because the tree is the screen's: its selection, drops and menus.
 	VSplitContainer *left = memnew(VSplitContainer);
 	left->set_custom_minimum_size(Size2(160, 0) * EDSCALE);
@@ -1208,7 +1208,7 @@ void HtmlUIEditor::_notification(int p_what) {
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			if (is_visible_in_tree()) {
 				_update_command_tooltips();
-				// The tree is a tab beside Scene, which is the tab that is showing: when this screen comes up, bring the tree's tab up
+				// The tree is a tab with FileSystem, which is the tab that is showing: when this screen comes up, bring the tree's tab up
 				// with it (an open dock only; one the user closed or floated stays as it is).
 				if (elements_dock && elements_dock->is_dock_open() && EditorDockManager::get_singleton()) {
 					elements_dock->make_visible();
@@ -3359,7 +3359,7 @@ void HtmlUIEditor::_audit_selected(int p_index) {
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	editor = memnew(HtmlUIEditor);
 	EditorDockManager::get_singleton()->add_dock(editor);
-	// The element tree: a dock beside Scene (Editor > Editor Layout keeps where the user put it).
+	// The element tree: a dock below Scene, with FileSystem (Editor > Editor Layout keeps where the user put it).
 	EditorDockManager::get_singleton()->add_dock(editor->get_elements_dock());
 	// The colour variables of the project's style sheets in every colour picker (stylesheet_colors.h); after the editor has finished
 	// starting, since it reads EditorFileSystem.
