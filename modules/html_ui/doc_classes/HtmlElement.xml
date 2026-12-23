@@ -4,7 +4,7 @@
 		A script handle to one element of an [HtmlView].
 	</brief_description>
 	<description>
-		The same element always gives the same handle object while it is alive. Methods on a removed element print an error; the mutating ones ([method set_attribute], [method add_class], [method set_style] and similar) do nothing silently, so a timer that fires after its element was removed is harmless. [method get_children] and the sibling methods list elements only.
+		The same element always gives the same handle object while it is alive. Methods on a removed element print an error; the mutating ones ([method set_attribute], [method add_class], [method set_style] and similar) do nothing, so a timer that fires after its element was removed is harmless, and print one warning (about the first such call of each method, however often it repeats) that names the call and says to check [method is_valid] first. [method get_children] and the sibling methods list elements only.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -22,7 +22,7 @@
 			<param index="1" name="callback" type="Callable" />
 			<param index="2" name="capture" type="bool" default="false" />
 			<description>
-				Adds a listener; the callable receives an [HtmlEvent] unless it takes no arguments.
+				Adds a listener; the callable receives an [HtmlEvent] unless it takes no arguments. [param type] is the event's name as the page's [code]on:[/code] attributes spell it ([code]"click"[/code], [code]"pointerdown"[/code], and so on), or the name of a custom event that a script sends with [method dispatch_event]. A name that no event of the engine has but that is one slip away from one that does ([code]"clck"[/code], [code]"Click"[/code], [code]"onclick"[/code]) prints a warning with the name that was probably meant, once; the listener is added all the same, so a custom event with a similar name still works. A name that is near no known one, such as [code]"inventory-full"[/code] or [code]"clicked"[/code], is taken as a custom event and is not warned about.
 			</description>
 		</method>
 		<method name="animate">
@@ -849,7 +849,7 @@
 			<param index="0" name="property" type="String" />
 			<param index="1" name="value" type="String" />
 			<description>
-				Sets an inline style property, spelled as in CSS ([code]"background-color"[/code], or a custom property such as [code]"--hp"[/code]); an empty [param value] removes it. [param value] is a CSS value as text ([code]"40%"[/code], [code]"rgb(255 0 0 / 50%)"[/code]); a number needs its unit, so [code]"40"[/code] is not a width. A value the property cannot parse is ignored, with no error and no entry in [method HtmlView.get_css_warnings]: the style keeps what it had. Reading it back with [method get_style] answers what was written, and [method get_computed_style] what the cascade made of it.
+				Sets an inline style property, spelled as in CSS ([code]"background-color"[/code], or a custom property such as [code]"--hp"[/code]); an empty [param value] removes it. [param value] is a CSS value as text ([code]"40%"[/code], [code]"rgb(255 0 0 / 50%)"[/code]); a number needs its unit, so [code]"40"[/code] is not a width. A property the engine does not have, or a value it cannot parse, is ignored as [code]CSSStyleDeclaration.setProperty()[/code] ignores it, and the style keeps what it had; it prints one warning for each property and value (naming the call, and the property that was probably meant, so [code]"backgroundColor"[/code] points to [code]"background-color"[/code]) and is listed by [method HtmlView.get_css_warnings] with [code]"source": "script"[/code]. Reading it back with [method get_style] answers what was written, and [method get_computed_style] what the cascade made of it.
 			</description>
 		</method>
 		<method name="set_volume">

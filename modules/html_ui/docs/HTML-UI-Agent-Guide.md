@@ -70,6 +70,13 @@ sheet 'res://ui/theme.css' does not exist, so the page is drawn without it. Chec
 view's console (`get_console()`, the DevTools Console) counts the repeats. `view.get_css_warnings()` lists the dropped CSS, and a `<link>` to a
 style sheet that is not there, with `file`, `line`, `column`, `kind` and `message`.
 
+A script call that cannot do what it was asked says so the same way (once, with what was probably meant), and does what it always did
+otherwise: `set_style("backgroundColor", "red")` (not a property: `'background-color'`) or `set_style("width", "10")` (a length needs a unit)
+changes nothing, prints a warning, and is listed by `get_css_warnings()` with `"source": "script"` and line 0; a write (`set_attribute()`,
+`add_class()`, `set_style()`, ...) on an `HtmlElement` that is gone prints one warning per method (check `is_valid()` first);
+`add_event_listener("clck", ...)` and a misspelt key of the options of `push()` or `replace()` (`hide_bellow`) are named. A warning is the
+whole of the change: nothing is thrown, and a custom event name with a dash (`inventory-full`) or no near neighbour is never remarked on.
+
 Then, in order of cost:
 
 - **Behaviour**: an `HtmlUITester` script (section 8), also headless. It owns the clock, so waiting for an animation takes no real time.
@@ -171,7 +178,7 @@ Editing a style sheet is not a new page. A `CssStyleSheet.source` that changes, 
 runtime (`ThemeDB.set_style_variable()`, a Theme's variable override) parse only the sheet that changed and restyle only the elements the changed rules
 can reach: the rules at the front and at the back of the sheet that are the same text are the same, and the elements the ones between match (old
 rules and new) restyle, with what they pass on to their children. A custom property that moved restyles only the elements that read that name with `var()`,
-and a value no rule or markup of the page names costs the root. The whole page restyles, as before, when the edit adds, removes or moves a sheet
+and a value no rule or markup of the page names costs the root. The elements below that read no custom property stay on the styles they shared (one copy per distinct style, not one per element), and an element that declares nothing different from what it inherits holds its parent's map of custom properties, not its own. The whole page restyles, as before, when the edit adds, removes or moves a sheet
 (a new `<style>`, `add_stylesheet_string()`, another `<link>`), when a rule that changed is an at-rule (`@media`, `@keyframes`, `@font-face`, `@layer`,
 `@container`...) or has rules nested in it, when it styles a `::-webkit-scrollbar` part, when more than 256 rules differ, or when a sheet was edited twice
 between two updates. Put the rules a script will change at run time in a sheet of their own, outside `@media`, and the edit stays small. `get_update_stats()`
@@ -432,7 +439,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   while the page is unchanged or no picture pane is open. A screenshot (`Page.captureScreenshot`) and the pane are refused with a
   message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
   breakpoint.
-- From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
+- From script: `el.add_event_listener("click", callable)` (a name one slip from a real event, `"clck"` or `"onclick"`, is warned about and still added).
+  A link that goes elsewhere is the game's to follow: `<a href="https://...">` (any `href` that is not a `#fragment`) emits
+  `view.link_clicked(href, element)` and the engine opens nothing. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
   A handler may rebuild the page it is called from (remove its own row, add new elements): the event goes on along the path it had when
   it started, an element removed on the way hears nothing more and an element made in the handler never hears this event. `focus()` on
   another element inside a `blur` or `focusout` handler wins over the focus change that was under way (as in Chrome).
@@ -901,7 +910,7 @@ func _ready() -> void:
 func open_shop() -> void:
 	var shop := Shop.new()
 	shop.left_shop.connect(stack.pop.bind("left"))
-	stack.push(shop)  # {"blocks_input": false} for an overlay; {"hide_below": false} to keep the screens under a full-screen one running
+	stack.push(shop)  # {"blocks_input": false} for an overlay; {"hide_below": false} to keep the screens under a full-screen one running (a misspelt key is warned about)
 ```
 
 A screen that takes input and paints an opaque page (`html` or `body` with a solid `background`, not faded, upright) over the whole stack hides the screens under it once its enter transition is over: they are not drawn, updated or ticked (a CSS animation or a timer in a HUD under a full-screen pause menu stops) until it is popped. Say `{"hide_below": false}` when something under it must keep running, or `{"hide_below": true}` to hide below a screen that is not opaque.
@@ -1046,6 +1055,23 @@ and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
 **Game feel outside the page.** Also one call each: `FloatingText.pop("+$5", element_or_node)`, `get_tree().transition_to_scene(path, {"effect": "circle"})`
 and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_signal}], {"id": "first_day"})` (first-time help with the rest dark).
 
+**Views made during play** (damage numbers, name tags, ghosts, pickups: a page made for a moment, driven by its model alone). A new view costs the load, the parse and the first style and layout every time; `from_pool()` keeps the parsed page and gives back a view that **equals a new one** (same DOM, styles, layout, animations from their first frame, console, properties), for about a quarter less:
+
+```gdscript
+var tag := HtmlView.from_pool("res://ui/damage_number.html")  # a kept view of the page, or a new one
+tag.model = {"amount": 12, "crit": true}
+tag.size = Vector2(120, 40)
+add_child(tag)
+# when it has done its job (an animationend, a timer):
+if not tag.release_to_pool():  # false: not idle, or the pool for this page is full. The view is untouched.
+	tag.queue_free()
+```
+
+After `release_to_pool()` returns true the view belongs to the pool: do not touch or free it. A view is idle only when nothing but its model has changed it: `get_pool_refusal()` says why not, in words.
+It refuses a view that was given input, whose page a script changed (`text_content`, `set_attribute`, `create_element`), that has a listener, a handle to an element, a style sheet or an env() variable of its own, a focused or scrolled element, an open dialog, popover, drag or find,
+a script animation or view transition, children, a script, groups, metadata, a signal connection, or an update in progress or over its budget. Pages with `<input>`, `<textarea>`, `<select>`, `<video>`, `<audio>`, `<canvas>`, `<iframe>`, `<godot-slot>` or a component, or with `bind:html`, `bind:value` or `bind:checked`, are never pooled
+(`from_pool()` then returns an ordinary view). Drive the page by `model` and `notify_changed()` only. `HtmlView.clear_pool()` frees the kept views (call it when a level unloads); `get_pool_idle_count(path)` says how many wait.
+
 **HUD over the game.** Leave `html` and `body` transparent: `mouse_passthrough_empty` lets clicks through wherever there is no element.
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
 
@@ -1134,10 +1160,10 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 
 <!-- check:api -->
 - `HtmlView` content: `document` `stylesheets` `load_html_string` `add_stylesheet_string` `clear_stylesheet_strings` `register_component` `register_component_source` `rescan_components` `register_property` `set_env_variable`
-- `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` `scroll_to` `scroll_to_fragment` `find_text`
+- `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` (`get_element_at` is its old name) `scroll_to` `scroll_to_fragment` `find_text`
 - `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
 - `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
-- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `painted`
+- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `from_pool` `release_to_pool` `get_pool_refusal` `link_clicked` `painted`
 - `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
 - `HtmlElement` content: `text_content` `inner_html` `insert_adjacent_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
@@ -1162,6 +1188,8 @@ Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examp
 | Typed text or focus lost when a list updates | `bind:for` without `bind:key` |
 | A component shows but does nothing | Its script failed to load (often a second `var host`); see the warning |
 | A component has no size | Custom tags are `display: inline`: set `:host { display: block }` |
+| An `<a href="https://...">` does nothing | The engine follows no link but a `#fragment`: connect `view.link_clicked(href, element)` and decide (`OS.shell_open()` after checking the address) |
+| `set_style()` changes nothing | A warning names why (a property that is not CSS, a length with no unit); `get_css_warnings()` lists it with `"source": "script"` |
 | An element is null | `bind:if` took it out, or the page has not loaded. Check `is_valid()` on a handle kept over an `await` |
 | Percent height does nothing | The parent has no definite height: `html, body { height: 100% }` |
 | Pad A and B work in the page but not in your own code | Godot's `ui_accept` and `ui_cancel` have no pad button by default; the page handles A and B itself. Add them to the InputMap |

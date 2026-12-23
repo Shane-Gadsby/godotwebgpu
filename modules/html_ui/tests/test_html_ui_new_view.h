@@ -122,6 +122,8 @@ static Dictionary make_model(bool p_food) {
 		Dictionary food;
 		food["texture"] = texture;
 		model["food"] = food;
+	} else {
+		model["food"] = Variant(); // (an unset name is an error in the console, not a missing food)
 	}
 	return model;
 }
@@ -208,8 +210,8 @@ TEST_CASE("[SceneTree][HtmlUI][NewView] a view made during play: the answers a g
 	};
 	const Case cases[] = {
 		{ true, 100, Size2(100, 45), Rect2(32.6, 5.1, 35, 35), ".ghost-food" },
-		{ false, 100, Size2(100, 45), Rect2(40, -0.5, 55, 46), ".ghost-money" },
-		{ false, 20, Size2(90, 45), Rect2(35, -0.5, 55, 46), ".ghost-money" }, // given less than its content needs: the content wins
+		{ false, 100, Size2(100, 45), Rect2(22.5, -0.5, 55, 46), ".ghost-money" }, // (food is null: the picture is not there, only the money, centred)
+		{ false, 20, Size2(55, 45), Rect2(0, -0.5, 55, 46), ".ghost-money" }, // given less than its content needs: the content wins
 	};
 	for (const Case &c : cases) {
 		HtmlView *view = make_ghost(c.food, c.width);
@@ -308,6 +310,45 @@ TEST_CASE("[SceneTree][HtmlUI][NewView][.] cost of making a view during play") {
 	for (HtmlView *v : views) {
 		SceneTree::get_singleton()->get_root()->remove_child(v);
 		memdelete(v);
+	}
+}
+
+// The timing job of task 625 (bq, machine media). Set HTMLUI_BENCH=1 to run it for real: it prints `BENCH {...}`, microseconds, the median
+// and 90th percentile of one spawn of a ghost (made, sized, added, its first frame drawn, and the one it replaces freed), eight alive at a
+// time as the flying row has them. Without HTMLUI_BENCH a few rounds run as a test.
+TEST_CASE("[SceneTree][HtmlUI][NewView][NewViewBench] benchmark: the cost of one spawned ghost (task 625)") {
+	const bool real = OS::get_singleton()->has_environment("HTMLUI_BENCH");
+	const Ref<FontFile> font = write_fixture();
+	const int warmup = real ? 100 : 4;
+	const int count = real ? 1500 : 12;
+	Vector<HtmlView *> live;
+	Vector<double> cycle, first_frame;
+	for (int i = 0; i < warmup + count; i++) {
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		HtmlView *view = make_ghost(i % 2 == 0);
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		SceneTree::get_singleton()->process(0.016);
+		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		live.push_back(view);
+		if (live.size() > 8) {
+			SceneTree::get_singleton()->get_root()->remove_child(live[0]);
+			memdelete(live[0]);
+			live.remove_at(0);
+		}
+		const uint64_t t3 = OS::get_singleton()->get_ticks_usec();
+		if (i >= warmup) {
+			cycle.push_back(double(t3 - t0));
+			first_frame.push_back(double(t2 - t1));
+		}
+	}
+	for (HtmlView *v : live) {
+		SceneTree::get_singleton()->get_root()->remove_child(v);
+		memdelete(v);
+	}
+	cycle.sort();
+	first_frame.sort();
+	if (real) {
+		print_line(vformat("BENCH {\"spawn\":{\"p50\":%d,\"p90\":%d},\"first_frame\":{\"p50\":%d}}", (int64_t)cycle[cycle.size() / 2], (int64_t)cycle[cycle.size() * 9 / 10], (int64_t)first_frame[first_frame.size() / 2]));
 	}
 }
 

@@ -315,9 +315,11 @@ private:
 	struct SheetsDirty {
 		bool dirty = true;
 		bool edits_only = false;
+		bool collected = false; // load_html_string() has just collected the document's sheets: the first update takes them as they are (task 625)
 		SheetsDirty &operator=(bool p_dirty) {
 			dirty = p_dirty;
 			edits_only = false;
+			collected = false;
 			return *this;
 		}
 		operator bool() const { return dirty; }
@@ -373,6 +375,7 @@ private:
 	double animation_time_scale = 1.0; // the animations' clock runs this much faster than the frames (DevTools' Animations panel slows it)
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
+	bool pool_measure_due = false; // a pooled view's first get_minimum_size() measures the page again, as a new view's does (html_view_pool.cpp)
 	// The size the view is about to get, while get_minimum_size() asks for the first measurement from inside set_size() (the Control still
 	// has its old size then): the page is styled for it, so a page that reads the viewport (vh, vw, @media) is styled once, not at 0 x 0 and
 	// again at the real size (task 575).
@@ -598,6 +601,7 @@ private:
 	void _sound_value_event(const String &p_type, HtmlUI::NodeId p_node);
 	static void _bind_sound_methods();
 	static void _bind_text_fx_methods(); // view/html_view_text_fx.cpp
+	static void _bind_pool_methods(); // view/html_view_pool.cpp
 	// ---- HDR UI brightness (view/html_view_hdr.cpp; DESIGN.md "World-space UI and HDR brightness") ----
 	float paper_white = 0.0f; // nits of the page's white; 0 follows the project setting, which at 0 is the window's reference white
 	float hdr_multiplier = 1.0f; // what the painter's root item is scaled by: 1 unless HDR output is on
@@ -795,6 +799,21 @@ private:
 		uint64_t modified = 0;
 	};
 
+	// ---- Views kept for a page that is made again and again (view/html_view_pool.cpp, task 625) ----
+	// A view made by from_pool() carries a PoolState (the page it was made for, its console as the load left it): it is the one kind of
+	// view release_to_pool() takes. pool_dirty is what happened to a view that a reset does not undo; each bit is a reason to refuse.
+	struct PoolState;
+	PoolState *pool = nullptr;
+	enum PoolDirty : uint8_t {
+		POOL_INPUT = 1, // gui_input() was called
+		POOL_DOM_EDIT = 2, // the page was changed from outside the bindings (a script, a component, a reload of the document)
+	};
+	uint8_t pool_dirty = 0;
+	String _pool_refusal() const;
+	bool _pool_reset();
+	void _pool_free_state();
+	static HashMap<String, LocalVector<ObjectID>> &_pool_table();
+
 	// ---- What few views use (task 742) ----
 	// A record made on first use (rare.make()), so a view that never needs any of it carries a pointer, not about 1.6 KB: HtmlView is bounded
 	// by the "a view carries what it uses" test (sizeof <= 13,500), and an empty one is counted in its heap line. A field only some views
@@ -830,6 +849,9 @@ private:
 	void _tooling_free();
 	void _tooling_warn_css();
 	bool css_warnings_quiet = false;
+	// What set_style() refused (an unknown property, a value that does not parse), newest last, one entry per property and value: get_css_warnings()
+	// lists them with the ones of the sheets (task 650). Bounded, so a script that writes a bad value every frame costs nothing more.
+	Vector<Dictionary> script_style_rejections;
 	void _tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted);
 	void _tooling_tick(double p_delta);
 	void _sync_forced_state();
@@ -1111,6 +1133,21 @@ public:
 	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
 	bool get_bind_preview() const { return bindings.get_preview(); }
 
+	// Views kept for a page (view/html_view_pool.cpp, task 625).
+	static HtmlView *from_pool(const String &p_path);
+	bool release_to_pool(int p_max_idle = 16);
+	String get_pool_refusal() const { return _pool_refusal(); }
+	static int get_pool_idle_count(const String &p_path);
+	static void clear_pool();
+	// (tests) a reset step left out, to show a test fails without it: a bit of PoolStep (html_view_pool_members.inc).
+	static inline uint32_t pool_skip_for_test = 0;
+	static inline uint64_t pool_skip_rules_for_test = 0; // (tests) refusal rules left out: a bit of PoolRule
+	static Vector<String> get_pool_rules_for_test();
+	static uint64_t get_pool_rule_bit_for_test(const String &p_rule);
+	static Vector<String> get_pool_steps_for_test();
+	static uint32_t get_pool_step_bit_for_test(const String &p_step);
+	static Vector<String> get_pool_members_for_test(); // "name|CLASS|note" for every data member
+
 	// ---- Localisation (view/html_localization.cpp) ----
 	void set_auto_lang(bool p_enabled);
 	bool get_auto_lang() const { return localization.auto_lang; }
@@ -1206,7 +1243,7 @@ public:
 	// 3 content) and the others nearly gone: the debugger tab's box model diagram under the pointer. -1 draws all four evenly.
 	void set_highlight_layer(int p_layer);
 	int get_highlight_layer() const { return tooling.highlight_layer; }
-	Ref<HtmlElement> get_element_at(const Vector2 &p_point);
+	Ref<HtmlElement> get_element_at(const Vector2 &p_point); // deprecated: the old name of get_element_at_point() (task 650)
 	HtmlUI::NodeId get_node_at(const Vector2 &p_point) const; // The topmost element a click at this point would reach.
 	// For developer tools (view/html_view_devtools.cpp), C++ only: the handlers an element has, the data bindings on it with what each
 	// reads now, and why a click at the element (at p_point, or at the centre of its box) does or does not reach it.

@@ -2543,6 +2543,11 @@ void HtmlView::_default_click_action(NodeId p_node) {
 			if (href && href->begins_with("#")) {
 				// In-page link: the target element is scrolled to (and gets :target).
 				scroll_to_fragment(href->substr(1));
+			} else if (href && !href->strip_edges().is_empty()) {
+				// Any other link is the game's to follow (task 650): the engine never opens a page, a file or a program by itself, above all
+				// not for a link in text a player or a server wrote. The signal carries the href as written.
+				const String target = *href;
+				emit_signal(SNAME("link_clicked"), target, get_element_handle(n));
 			}
 			return;
 		}
@@ -2909,6 +2914,7 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	Control::gui_input(p_event);
 	ERR_FAIL_COND(p_event.is_null());
+	pool_dirty |= POOL_INPUT; // (a pointer, a key or a touch reached the page: more than a reset undoes)
 	note_input_event(p_event);
 	if (tooltips.is_showing() || tooltips.get_owner() != INVALID_NODE) {
 		Ref<InputEventMouseButton> press = p_event;

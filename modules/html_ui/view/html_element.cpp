@@ -33,6 +33,7 @@
 #include "../css/css_types.h"
 #include "../layout/image_source.h"
 #include "html_animation.h"
+#include "html_api_check.h"
 #include "html_css.h"
 #include "html_event.h"
 #include "html_parser_decl.h"
@@ -40,6 +41,7 @@
 
 #include "core/io/image.h"
 #include "core/object/class_db.h"
+#include "core/templates/hash_set.h"
 #include "scene/2d/node_2d.h"
 #include "scene/animation/canvas_item_motion.h"
 #include "scene/gui/video_stream_player.h"
@@ -50,10 +52,13 @@ using namespace HtmlUI;
 #define ELEMENT_VIEW(m_ret) \
 	HtmlView *view = _view(); \
 	ERR_FAIL_NULL_V_MSG(view, m_ret, "HtmlElement is no longer valid (its element was removed or its view freed).");
+// A write on an element that is gone (removed, replaced by bind:if or inner_html, or its view freed) does nothing, and says so once: the
+// console of the view counts a repeat, so a timer that goes on firing after its element was removed costs one line, not one a frame.
 #define ELEMENT_VIEW_QUIET() \
 	HtmlView *view = _view(); \
 	if (!view) { \
-		return; /* a timer firing after its element was removed is normal in games */ \
+		_warn_dead_write(FUNCTION_STR); \
+		return; \
 	}
 #define ELEMENT_VIEW_VOID() \
 	HtmlView *view = _view(); \
@@ -65,6 +70,21 @@ HtmlView *HtmlElement::_view() const {
 		return nullptr;
 	}
 	return view;
+}
+
+void HtmlElement::_warn_dead_write(const char *p_method) const {
+	const String what = vformat("the element is no longer on the page (it was removed, replaced by bind:if, bind:for or inner_html, or its view was freed), so this does nothing.");
+	const String fix = "Check is_valid() before using a handle that may be gone, or find the element again with query_selector().";
+	if (HtmlView *owner = ObjectDB::get_instance<HtmlView>(view_id)) {
+		owner->report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, vformat("HtmlElement.%s()", p_method), what, fix);
+		return;
+	}
+	// The view is gone too: there is no console to count the repeat, so each method says it once.
+	static HashSet<String> told;
+	if (!told.has(p_method)) {
+		told.insert(p_method);
+		WARN_PRINT(vformat("HtmlElement.%s(): %s %s", p_method, what, fix));
+	}
 }
 
 bool HtmlElement::is_same(const Ref<HtmlElement> &p_other) const {
@@ -419,8 +439,35 @@ String HtmlElement::get_selected_text() const {
 
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
-	if (view->style_engine.set_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()), p_value)) { // a custom property name is case-sensitive
+	const StringName name(p_property.begins_with("--") ? p_property : p_property.to_lower()); // a custom property name is case-sensitive
+	bool invalid = false;
+	if (view->style_engine.set_inline_property(view->dom, node, name, p_value, &invalid)) {
 		view->queue_update();
+	} else if (invalid) {
+		// Like CSSStyleDeclaration.setProperty the write is dropped, but a script is told (task 650), and get_css_warnings() lists it.
+		const bool unknown = !css_is_supported_property(name);
+		const String subject = vformat("HtmlElement.set_style(\"%s\", \"%s\")", p_property, p_value);
+		const String what = unknown ? vformat("'%s' is not a CSS property this engine has, so nothing was changed.", p_property) : vformat("'%s' is not a valid value for '%s', so nothing was changed.", p_value, p_property);
+		const String fix = unknown ? api_css_property_hint(p_property).strip_edges() : String("Check the value's units: a length needs one, as in \"10px\".");
+		view->report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, node, subject, what, fix);
+		bool listed = false;
+		for (const Dictionary &d : view->script_style_rejections) {
+			listed = listed || (String(d["property"]) == p_property && String(d["value"]) == p_value);
+		}
+		if (!listed) {
+			if (view->script_style_rejections.size() >= 64) {
+				view->script_style_rejections.remove_at(0);
+			}
+			Dictionary d;
+			d["kind"] = String(unknown ? "unknown_property" : "invalid_value");
+			d["message"] = what + (fix.is_empty() ? String() : " " + fix);
+			d["property"] = p_property;
+			d["value"] = p_value;
+			d["selector"] = String(view->dom.get(node).tag);
+			d["severity"] = String("warning");
+			d["source"] = String("script"); // not a sheet or a style attribute: there is no line to name
+			view->script_style_rejections.push_back(d);
+		}
 	}
 }
 
@@ -659,6 +706,11 @@ Ref<HtmlElement> HtmlElement::closest(const String &p_selector) const {
 void HtmlElement::add_event_listener(const String &p_type, const Callable &p_callback, bool p_capture) {
 	ELEMENT_VIEW_VOID();
 	ERR_FAIL_COND_MSG(!p_callback.is_valid(), "The listener callable is not valid.");
+	String nearest;
+	if (api_event_type_is_typo(p_type, nearest)) {
+		// Still added (a game may mean a custom name), but nothing the engine fires has this name: a typo is the likelier reason.
+		view->report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, node, vformat("HtmlElement.add_event_listener(\"%s\")", p_type), "the engine fires no event of this name, so the listener runs only if a script dispatches one.", vformat("Did you mean '%s'? (A custom event is dispatched with dispatch_event(), and its name is the one used here.)", nearest));
+	}
 	view->add_listener(node, StringName(p_type), p_callback, p_capture);
 }
 

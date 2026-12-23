@@ -628,6 +628,10 @@ struct ProblemLess {
 
 } // namespace
 
+int lang_edit_distance(const String &p_a, const String &p_b) {
+	return edit_distance(p_a, p_b);
+}
+
 Vector<String> lang_nearest_names(const String &p_name, const Vector<String> &p_candidates, int p_max) {
 	const int limit = CLAMP(p_name.length() / 3, 1, 3);
 	Vector<Pair<int, String>> found;

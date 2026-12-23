@@ -291,6 +291,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	HtmlView::clear_pool(); // the views kept for pages (task 625)
 	HtmlUI::ElementMotions::finalize();
 	HtmlUI::ComponentRegistry::clear();
 #ifdef TOOLS_ENABLED

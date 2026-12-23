@@ -608,7 +608,7 @@ void HtmlUIEditorTools::_visual_click(const Point2 &p_point) {
 	if (!hv) {
 		return;
 	}
-	Ref<HtmlElement> el = hv->get_element_at(p_point);
+	Ref<HtmlElement> el = hv->get_element_at_point(p_point);
 	if (el.is_valid()) {
 		editor->_select_node(editor->_node_for_element(el));
 	}

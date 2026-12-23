@@ -138,6 +138,7 @@ HtmlView::Measure &HtmlView::_measure() {
 }
 
 HtmlView::~HtmlView() {
+	_pool_free_state();
 	_note_face_list(0);
 	HtmlUI::html_ui_shader_pictures_release((uint64_t)get_instance_id()); // the pictures of its shader() masks and border images
 	view_transitions.clear(*this);
@@ -205,6 +206,7 @@ String HtmlView::_document_path() const {
 
 void HtmlView::_on_document_changed() {
 	// Hot reload: the file changed on disk (or the source was edited in the inspector).
+	pool_dirty |= POOL_DOM_EDIT; // (a pooled view of the page that was loaded before is not the page now)
 	if (document.is_valid()) {
 		suppress_navigation_transition = true; // the same page, changed: not a navigation
 		load_html_string(document->get_source(), document->get_path());
@@ -571,6 +573,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	variant_attr_applied = false; // a new document: its own data-theme is the page's again
 	_sync_theme_variant_attribute();
 	sheets_dirty = true;
+	sheets_dirty.collected = true; // (collected above: the first update takes the sheets as they are, and a sheet that is missing is told once)
 	font_faces_signature = 0; // another page: its faces are registered, whatever they say
 	style_full = true;
 	layout_forced = true;
@@ -633,6 +636,9 @@ void HtmlView::queue_update() {
 }
 
 void HtmlView::note_node_changed(NodeId p_node) {
+	if (pool && !bindings.is_flushing()) {
+		pool_dirty |= POOL_DOM_EDIT; // a script, a component or the page itself changed the page: the bindings are not the only ones to have written to it
+	}
 	_sync_form_state(p_node);
 	media.node_changed(p_node);
 	if (dom.is_alive(p_node)) {
@@ -958,7 +964,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			sheets_dirty = false;
 			sheet_edits++;
 		} else {
-			_collect_document_sheets();
+			if (!sheets_dirty.collected) {
+				_collect_document_sheets();
+			}
 			_rebuild_sheet_entries();
 			_tooling_warn_css();
 			for (StyleSheetEntry &e : sheet_entries) {
@@ -1845,7 +1853,8 @@ Size2 HtmlView::get_minimum_size() const {
 	HtmlView *self = const_cast<HtmlView *>(this);
 	if (!min_size_requested) {
 		self->min_size_requested = true;
-		if (layout_tree.root() == INVALID_BOX && dom.get_document_element() != INVALID_NODE) {
+		if ((layout_tree.root() == INVALID_BOX || pool_measure_due) && dom.get_document_element() != INVALID_NODE) {
+			self->pool_measure_due = false;
 			// Asked from inside set_size(): measured at the size the view is given, not the 0 x 0 it has until set_size() is through.
 			Size2 given;
 			self->measure_size_given = get_size() == Size2() && ControlPendingSize::get(this, given) && given != Size2();
@@ -3316,7 +3325,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_debug_draw"), &HtmlView::get_debug_draw);
 	ClassDB::bind_method(D_METHOD("highlight_element", "element", "layer"), &HtmlView::highlight_element, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("clear_highlight"), &HtmlView::clear_highlight);
-	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at);
+	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at); // the old name of get_element_at_point(), kept for scripts (task 650)
+	ClassDB::bind_method(D_METHOD("get_element_at_point", "point"), &HtmlView::get_element_at_point);
 	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_malloc_memory_usage"), &HtmlView::get_malloc_memory_usage);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
@@ -3358,6 +3368,7 @@ void HtmlView::_bind_methods() {
 	_bind_accessibility_methods();
 	_bind_sound_methods();
 	_bind_text_fx_methods();
+	_bind_pool_methods();
 	_bind_hdr_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
@@ -3392,6 +3403,7 @@ void HtmlView::_bind_methods() {
 
 	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
 	ADD_SIGNAL(MethodInfo("find_changed", PropertyInfo(Variant::INT, "index"), PropertyInfo(Variant::INT, "count")));
+	ADD_SIGNAL(MethodInfo("link_clicked", PropertyInfo(Variant::STRING, "href"), PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement")));
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("file_dialog_requested", PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), PropertyInfo(Variant::BOOL, "multiple"), PropertyInfo(Variant::STRING, "accept")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));

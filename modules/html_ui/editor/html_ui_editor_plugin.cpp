@@ -2475,7 +2475,7 @@ int HtmlUIEditor::test_node_at(const Point2 &p_point) {
 	if (!view) {
 		return -1;
 	}
-	return _node_for_element(view->call("get_element_at", p_point));
+	return _node_for_element(view->call("get_element_at_point", p_point));
 }
 
 void HtmlUIEditor::test_click_node(int p_node) {
