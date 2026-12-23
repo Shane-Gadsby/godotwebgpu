@@ -12,10 +12,12 @@ env:
 jobs:
   build-macos:
     # From https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job#choosing-github-hosted-runners
-    # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC; switch back once it does.
-    runs-on: macos-15
+    # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC, and macos-15's arm64 pool refused
+    # these jobs four times on 2026-12-23 ("not acquired by Runner of type hosted"), so they run on GitHub's Intel image.
+    # Both architectures are cross-compiled either way. Switch back to an arm64 image (and the arm64 smoke test) once it has room.
+    runs-on: macos-15-intel
     name: ${{ matrix.name }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -129,8 +131,8 @@ jobs:
           cache-name: ${{ matrix.cache-name }}
         continue-on-error: true
 
-      # Runs against the raw per-arch arm64 binary (macos-15 runners are
-      # Apple Silicon, so this runs natively -- no Rosetta needed), before
+      # Runs against the raw per-arch x86_64 binary (macos-15-intel runners
+      # are Intel, so this runs natively; on an arm64 image use .arm64), before
       # the bundle step below consumes/removes it. Bundling produces a real
       # .app (whose binary is at a version-derived path) or, for templates,
       # a zip with no standalone binary left on disk at all (see
@@ -139,9 +141,9 @@ jobs:
       # smoke-test the plain arch binary here instead.
       - name: Unit tests
         run: |
-          ./bin/godot.macos.${{ matrix.target }}.arm64 --version
-          ./bin/godot.macos.${{ matrix.target }}.arm64 --help
-          ./bin/godot.macos.${{ matrix.target }}.arm64 --test --force-colors
+          ./bin/godot.macos.${{ matrix.target }}.x86_64 --version
+          ./bin/godot.macos.${{ matrix.target }}.x86_64 --help
+          ./bin/godot.macos.${{ matrix.target }}.x86_64 --test --force-colors
 
       - name: Cache wgsl_convert_cli build
         if: matrix.wgsl-cli
