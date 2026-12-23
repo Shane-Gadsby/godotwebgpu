@@ -55,6 +55,24 @@ struct FindHighlights;
 void clipboard_write(const String &p_text);
 String clipboard_read();
 
+// What the context menu of a text field keeps while it is open, and the paste it waits for on the web (view/form_context_menu.cpp). Most
+// views never open one, so it lives in HtmlView::Rare, made on first use.
+struct ContextMenuState {
+	NodeId field = INVALID_NODE; // the field the menu is open on
+	uint32_t generation = 0;
+	NodeId highlight = INVALID_NODE; // the row the keyboard, the pad or the pointer is on
+	Vector2 anchor; // where it opened, view coordinates
+	String pointer; // "mouse", "touch", "keyboard" or "gamepad": which device asked, on the part as data-godot-pointer
+	// A paste on the web: reading the clipboard is asynchronous there and clipboard_read() answers with the last text it saw, so the paste
+	// waits for the text that arrives (or, when the clipboard did not change, for the answer it started with).
+	NodeId paste_field = INVALID_NODE;
+	uint32_t paste_generation = 0;
+	String paste_baseline;
+	uint64_t paste_started_ms = 0;
+	uint64_t paste_polled_ms = 0;
+	int async_clipboard = -1; // test seam: 1 or 0 stands in for "the clipboard is asynchronous (the web)"; -1 asks the platform
+};
+
 // Native form controls (HTML Standard section 4.10): the editing state, the input handling and the painting of
 // <input> (text, password, number, email, search, url, tel, checkbox, radio, range, button types), <textarea>,
 // <select>, <progress> and <meter>, plus <label> activation and implicit form submission.
@@ -292,6 +310,16 @@ private:
 	uint32_t bubble_generation = 0;
 	String bubble_message;
 	uint64_t bubble_started_ms = 0;
+	// The context menu of a text field (view/form_context_menu.cpp); its state is HtmlView::Rare::context_menu.
+	void _menu_build(HtmlView &p_view, NodeId p_field, const String &p_pointer);
+	void _menu_set_highlight(HtmlView &p_view, NodeId p_row);
+	void _menu_move(HtmlView &p_view, int p_step, bool p_to_end);
+	bool _menu_key(HtmlView &p_view, const Ref<InputEventKey> &p_event);
+	bool _menu_activate(HtmlView &p_view, NodeId p_row);
+	void _menu_perform(HtmlView &p_view, NodeId p_field, const String &p_action);
+	void _menu_enabled(HtmlView &p_view, NodeId p_field, bool &r_undo, bool &r_redo, bool &r_cut, bool &r_copy, bool &r_paste, bool &r_all);
+	NodeId _menu_row_of(const Dom &p_dom, NodeId p_node) const;
+	void _paste_poll(HtmlView &p_view);
 	// The open <select> picker (at most one: it is a popup, and light dismiss closes the one that was open).
 	NodeId popup_node = INVALID_NODE;
 	uint32_t popup_generation = 0;
@@ -505,6 +533,28 @@ public:
 	bool place_bubble(HtmlView &p_view);
 	static NodeId bubble_part(const Dom &p_dom, NodeId p_host);
 	bool bubble_showing() const { return bubble_node != INVALID_NODE; }
+
+	// ---- The context menu of a text field ----
+	// The default action of a `contextmenu` event that nobody cancelled: p_target is the element it was fired at, p_pos where the pointer
+	// is (view coordinates), p_pointer "mouse", "touch", "keyboard" or "gamepad". Opens the menu when p_target is (inside) an <input> or
+	// <textarea> that can have one (not disabled, no data-godot-context-menu="off"). True when it opened.
+	bool context_menu_show(HtmlView &p_view, NodeId p_target, const Vector2 &p_pos, const String &p_pointer);
+	void context_menu_close(HtmlView &p_view);
+	bool context_menu_is_open(const HtmlView &p_view) const;
+	// Whether p_node (a node the pointer hit) is the menu or inside it.
+	bool context_menu_owns(const HtmlView &p_view, NodeId p_node) const;
+	NodeId context_menu_field(const HtmlView &p_view) const;
+	static NodeId context_menu_part(const Dom &p_dom, NodeId p_host);
+	// A left press on the menu: chooses the item under it. True when p_hit is in the menu (the press is the menu's).
+	bool context_menu_press(HtmlView &p_view, NodeId p_hit);
+	// The pointer is over p_node: the item under it is the highlighted one.
+	void context_menu_hover(HtmlView &p_view, NodeId p_node);
+	// ui_up, ui_down, ui_accept, ui_cancel (gamepad) while the menu is open. True when consumed.
+	bool context_menu_nav(HtmlView &p_view, const Ref<InputEvent> &p_event);
+	// After layout: puts the menu where it opened, inside the view. True when that changed a style (layout again).
+	bool place_context_menu(HtmlView &p_view);
+	// Test seam: stands in for the platform's clipboard being asynchronous (the web).
+	void set_async_clipboard_for_test(HtmlView &p_view, bool p_async);
 
 	// ---- Parts and the select picker ----
 	// Makes the internal elements every control needs (and removes the ones it no longer does), and refreshes what they show.

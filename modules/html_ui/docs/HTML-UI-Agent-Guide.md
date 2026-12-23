@@ -430,6 +430,19 @@ draggable elements and `user-select: none` is not selected (so a HUD or a menu k
 leave it off body text). Style the highlight with `::selection { background-color: ... }`. `get_selected_text()`, `clear_selection()` and
 `select_all_text()` are the script side. Cost: nothing while no text is selected; a selection walks the page's text when the page changes and measures the selected lines on each frame.
 
+Text fields have a context menu (`<input>` of the text kinds, `<textarea>`): a right click, a long press, the Menu key, Shift+F10 and pad Y open Undo,
+Redo, Cut, Copy, Paste and Select All (Undo and Redo only in a field that can be edited), after the `contextmenu` event: `preventDefault()` on it, or
+`data-godot-context-menu="off"` on the field, and there is no menu. Items that cannot be chosen are greyed (no selection: Cut and Copy; a password:
+Cut and Copy; nothing on the clipboard: Paste; a readonly field: Cut, Paste, Undo and Redo go). Arrows, Home, End, Enter, Space (pad: up, down, A) move and
+choose, Esc (pad B), a press outside or a focus change closes it, and the field keeps its focus and selection. On a touch screen a long press on a field,
+empty or not, shows the same menu as a bar above the finger with only what can be done, so a phone can paste into an empty field. On the web the clipboard
+is read asynchronously: Paste is always on, and the paste lands a moment later (when the clipboard text changes, else after 0.7 s; the browser may ask for
+permission to read it the first time). Theme it as a part of the field: `input::-godot-context-menu` (the box: `position: fixed`, in the top layer),
+`::-godot-context-item` (a row; `[aria-disabled=true]` cannot be chosen, `:focus-visible` is the one the keyboard, the pointer or the pad is on,
+`[data-godot-pointer=touch]` in the touch bar) and `::-godot-context-separator`. A row's `data-godot-action` is `undo`, `redo`, `cut`, `copy`, `paste` or
+`select-all`; the menu is an internal part of the field, not one of the children a script sees. The rows are made when the
+menu opens: no cost while it is closed.
+
 ### Bindings
 
 | Attribute | Effect |

@@ -1204,6 +1204,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_set_hover(node, p_event);
 	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
+	forms.context_menu_hover(*this, node); // forms: so is the item of a text field's context menu
 	forms.hover_parts(*this, node, p_event->get_position()); // forms: the spin button's half under the pointer
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
@@ -1255,6 +1256,14 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			// Another button dismisses the popovers it is outside of at once, before its own events: a `contextmenu` listener
 			// that shows a menu at the new place is not undone by the release.
 			_popover_hide_all_until(_nearest_open_popover(node), false);
+		}
+		if (forms.context_menu_is_open(*this) && !forms.context_menu_owns(*this, node)) {
+			// Light dismiss, as for a picker: a press outside the menu closes it, and a left press is not the press of what is underneath.
+			forms.context_menu_close(*this);
+			if (button == 0) {
+				accept_event();
+				return;
+			}
 		}
 		if (button == 0 && forms.popup_open() && !forms.popup_owns(dom, node)) {
 			// Light dismiss: a press outside the open picker closes it and is not the press of whatever is underneath.
@@ -1313,8 +1322,8 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			}
 			_haptic_for(node);
 		}
-		if (button == 2) {
-			_fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button);
+		if (button == 2 && _fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button)) {
+			forms.context_menu_show(*this, node, p_event->get_position(), "mouse"); // the default action of a contextmenu nobody cancelled
 		}
 		press_settled_version = dom.get_version();
 		accept_event();
@@ -2806,7 +2815,7 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 }
 
 bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
-	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
+	if (forms.context_menu_nav(*this, p_event) || forms.popup_nav(*this, p_event)) { // forms: the open context menu or select picker owns up, down, accept and cancel
 		return true;
 	}
 	if (virtual_cursor_enabled) {
