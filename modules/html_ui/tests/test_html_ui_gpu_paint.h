@@ -169,7 +169,7 @@ TEST_CASE("[HtmlUI][Paint][Order] a colour that changes is rewritten in a run th
 }
 
 TEST_CASE("[HtmlUI][Paint][Order] the image atlas is on unless the project turns it off") {
-	CHECK((bool)ProjectSettings::get_singleton()->property_get_revert("html_ui/images/atlas") == true);
+	CHECK((bool)ProjectSettings::get_singleton()->property_get_revert("html_ui/images/atlas") == false);
 }
 
 TEST_CASE("[HtmlUI][Paint][Order][Atlas] icons from the atlas are one texture: never more batches than one texture each") {

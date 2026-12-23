@@ -499,7 +499,7 @@ not the numbers.
    therefore draws the ops of a run grouped by texture where their ink does not overlap (a run takes up to eight elements' chunks and 32 ops, so a list of rows costs about three draws for every
    three or four rows and not three a row: 60 rows of a background, a text and an icon went from 255 to 120 draws in `tests/gpu_paint`), and an empty clip an `<img>` leaves after its picture no longer ends the run. Overlapping
    elements keep their paint order (a text over a box over a text is as many draws as before), and so does anything the painter cannot bound cheaply (a text with a stroke, an effect or a
-   vertical flow, a `-godot-stylebox`). The icons of a run are one draw only when they come from one texture: the image atlas (`html_ui/images/atlas`, **on** by default since task 715; no change in draws was measured with it on the list above, only fewer textures) puts every `<img>`
+   vertical flow, a `-godot-stylebox`). The icons of a run are one draw only when they come from one texture: the image atlas (`html_ui/images/atlas`, off by default: no change in draws was measured with it on the list above, only fewer textures) puts every `<img>`
    of at most 64 x 64 px in shared 512 x 512 pages, one upload a page a frame. A picture CSS asks for (`background-image`, `mask`, `border-image`, list markers), a bigger one and one from `res://`
    keeps a texture of its own. `GODOT_HTML_UI_ORDER=0` in the environment turns the ordering off (A/B runs and the pixel tests), `GODOT_HTML_UI_ATLAS=0` the atlas.
    An outer `box-shadow` is drawn as the frame around the part of its box that hides it, not as a quad under the whole box (the test page of cards with `0 2px 8px` shades 35% of the pixels it did), and the shader
