@@ -45,6 +45,7 @@
 #include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
 #include "scene/gui/check_button.h"
@@ -325,6 +326,9 @@ void HtmlUIEditor::_beside_toggled(bool p_on) {
 
 // The preview keeps a usable size with the Styles pane open: the source goes under it, then the element list goes, before
 // the preview shrinks below PreviewLayout::MIN_PREVIEW.
+// The minimum sizes written here stay small and below what the layout needs (the proportions are the stretch ratios and the
+// panel's splitter): a minimum equal to the need would keep a window from ever getting smaller than the width it was last given,
+// and this would never run again to take the layout back (the screen grew wider than its window and stayed so).
 void HtmlUIEditor::_update_layout() {
 	if (!main_split || !centre || !left_column) {
 		return;
@@ -334,21 +338,90 @@ void HtmlUIEditor::_update_layout() {
 		return;
 	}
 	const float min_source = get_source_min_width() / EDSCALE;
-	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, true, min_source);
+	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, true, min_source, panels_width_pref);
 	layout_beside = layout.source_beside;
 	layout_dom = layout.show_dom;
 	layout_panels_beside = layout.panels_beside;
 	left_column->set_visible(layout_dom);
 	if (panels_split->is_vertical() == layout_panels_beside) {
 		panels_split->set_vertical(!layout_panels_beside);
+		panels_split->set_split_offset(0);
 	}
-	tabs->set_custom_minimum_size(Size2(layout.panels_width, layout_panels_beside ? 0 : 140) * EDSCALE);
-	// The split keeps what the layout counted on: the source its columns beside the preview, the preview its width.
-	preview_scroll->set_custom_minimum_size(Size2(layout_beside ? PreviewLayout::MIN_PREVIEW_BESIDE : PreviewLayout::MIN_PREVIEW, layout_panels_beside ? 160 : 240) * EDSCALE);
-	code_edit->set_custom_minimum_size(Size2(layout_beside ? min_source : 160, 120) * EDSCALE);
+	tabs->set_custom_minimum_size(Size2(layout_panels_beside ? PreviewLayout::MIN_PANELS_NARROW : 0, layout_panels_beside ? 0 : 140) * EDSCALE);
+	if (layout_panels_beside) {
+		// The panel is as wide as the layout says (the user's width, or the narrow one when the window is short of room). Its splitter lies
+		// after every child that expands, so its offset counts from the right edge: the panel is as wide as the offset is negative.
+		panels_split->set_split_offset(-(int)Math::round(layout.panels_width * EDSCALE));
+	}
+	preview_scroll->set_custom_minimum_size(Size2(PreviewLayout::MIN_PREVIEW, 160) * EDSCALE);
+	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
+	// What the layout counted on, as shares: the source its columns beside the preview (or a third of the two when there is room), the
+	// preview the rest; under the preview they share the height as they always did.
+	if (layout_beside) {
+		const float both = layout.preview_width + layout.source_width;
+		const float source_share = MAX(layout.source_width, both / 2.7f);
+		preview_scroll->set_stretch_ratio(MAX(both - source_share, 1.0f));
+		code_edit->set_stretch_ratio(MAX(source_share, 1.0f));
+	} else {
+		preview_scroll->set_stretch_ratio(1.7);
+		code_edit->set_stretch_ratio(1.0);
+	}
 	code_edit->set_visible(source_toggle->is_pressed());
 	if (centre->is_vertical() == layout_beside) {
 		centre->set_vertical(!layout_beside);
+	}
+}
+
+// The right panel was dragged: its width is the user's from now on, and the project's. The layout is worked out again when the
+// button comes up, never under the pointer.
+void HtmlUIEditor::_panels_drag_ended() {
+	if (!layout_panels_beside) {
+		return;
+	}
+	const float width = -panels_split->get_split_offset() / (float)EDSCALE;
+	panels_width_pref = CLAMP(Math::round(width), PreviewLayout::MIN_PANELS_NARROW, PreviewLayout::MAX_PANELS);
+	if (EditorSettings::get_singleton()) {
+		EditorSettings::get_singleton()->set_project_metadata("html_ui", "panels_width", panels_width_pref);
+	}
+	_update_layout();
+}
+
+// Every page of the right panel sits in a scroll container, so what a page needs (a wide rule in the Styles pane, a table) scrolls
+// there and never widens the panel, the screen or the editor.
+void HtmlUIEditor::_wrap_tab_pages() {
+	Vector<Control *> pages;
+	for (int i = 0; i < tabs->get_child_count(false); i++) {
+		Control *page = Object::cast_to<Control>(tabs->get_child(i, false));
+		if (page) {
+			pages.push_back(page);
+		}
+	}
+	for (Control *page : pages) {
+		const int index = page->get_index(false);
+		const StringName name = page->get_name();
+		tabs->remove_child(page);
+		ScrollContainer *scroll = memnew(ScrollContainer);
+		scroll->set_name(name);
+		scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+		scroll->set_vertical_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+		tabs->add_child(scroll);
+		tabs->move_child(scroll, index);
+		page->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+		page->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+		scroll->add_child(page);
+		page->show(); // The tab container hid the page when it was not the current tab; the container around it is what it hides now.
+	}
+	tabs->set_current_tab(0);
+}
+
+void HtmlUIEditor::show_tab_of(Control *p_pane) {
+	Node *node = p_pane;
+	while (node && node->get_parent() != tabs) {
+		node = node->get_parent();
+	}
+	Control *page = Object::cast_to<Control>(node);
+	if (page) {
+		tabs->set_current_tab(tabs->get_tab_idx_from_control(page));
 	}
 }
 

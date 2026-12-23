@@ -294,6 +294,35 @@ TEST_CASE("[HtmlUI][EditorTools][LivePreview] the layout keeps the preview and t
 	}
 }
 
+TEST_CASE("[HtmlUI][EditorTools][LivePreview] the layout counts the Styles pane at the width the user gave it") {
+	// The default is the old width, so nothing moves for a user who never drags the splitter.
+	const PreviewLayout plain = PreviewLayout::compute(1500, true, true, true);
+	const PreviewLayout same = PreviewLayout::compute(1500, true, true, true, true, PreviewLayout::MIN_SOURCE, PreviewLayout::MIN_PANELS);
+	CHECK_EQ(plain.panels_width, same.panels_width);
+	CHECK_EQ(plain.preview_width, same.preview_width);
+	// A wider pane takes its width from the preview. A window that cannot give it keeps it and puts the source under the preview: only the
+	// default width is taken back to the narrow one to keep the source beside.
+	const PreviewLayout wide = PreviewLayout::compute(2000, true, true, true, true, PreviewLayout::MIN_SOURCE, 500);
+	CHECK_EQ(wide.panels_width, 500.0f);
+	CHECK(wide.source_beside);
+	const PreviewLayout squeezed = PreviewLayout::compute(1420, true, true, true, true, PreviewLayout::MIN_SOURCE, 500);
+	CHECK_FALSE(squeezed.source_beside);
+	CHECK_EQ(squeezed.panels_width, 500.0f);
+	const PreviewLayout narrowed_default = PreviewLayout::compute(1360, true, true, true, true, PreviewLayout::MIN_SOURCE, PreviewLayout::MIN_PANELS);
+	CHECK(narrowed_default.source_beside);
+	CHECK_EQ(narrowed_default.panels_width, PreviewLayout::MIN_PANELS_NARROW);
+	// A width under the narrow one is the narrow one.
+	CHECK_EQ(PreviewLayout::compute(2000, true, true, true, true, PreviewLayout::MIN_SOURCE, 100).panels_width, PreviewLayout::MIN_PANELS_NARROW);
+	// Every width: the preview and the source still have their sizes with a wide pane.
+	for (int w = 360; w <= 2800; w += 20) {
+		const PreviewLayout l = PreviewLayout::compute(w, true, true, true, true, PreviewLayout::MIN_SOURCE, 600);
+		CHECK_GE(l.preview_width, l.source_beside ? PreviewLayout::MIN_PREVIEW_BESIDE : PreviewLayout::MIN_PREVIEW);
+		if (l.source_beside) {
+			CHECK_GE(l.source_width, PreviewLayout::MIN_SOURCE);
+		}
+	}
+}
+
 // ---- The screen ----
 
 static const char *SHEET =

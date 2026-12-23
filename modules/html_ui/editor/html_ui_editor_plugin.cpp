@@ -1006,9 +1006,15 @@ void HtmlUIEditor::_build_ui() {
 	add_child(caret_timer);
 
 	// Right: panels.
+	// Its width is its splitter's (remembered), never its contents': every page sits in a scroll container (_wrap_tab_pages), and
+	// _update_layout() sets the least size.
 	tabs = memnew(TabContainer);
-	tabs->set_custom_minimum_size(Size2(300, 0) * EDSCALE);
+	tabs->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_PANELS_NARROW, 0) * EDSCALE);
 	right_split->add_child(tabs);
+	right_split->connect("drag_ended", callable_mp(this, &HtmlUIEditor::_panels_drag_ended));
+	if (EditorSettings::get_singleton()) {
+		panels_width_pref = CLAMP((float)EditorSettings::get_singleton()->get_project_metadata("html_ui", "panels_width", HtmlUI::PreviewLayout::MIN_PANELS), HtmlUI::PreviewLayout::MIN_PANELS_NARROW, HtmlUI::PreviewLayout::MAX_PANELS);
+	}
 
 	VBoxContainer *styles_box = memnew(VBoxContainer);
 	styles_box->set_name(TTR("Styles"));
@@ -1110,6 +1116,8 @@ void HtmlUIEditor::_build_ui() {
 	audit_list->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
 	audit_list->connect("item_selected", callable_mp(this, &HtmlUIEditor::_audit_selected));
 	audit_box->add_child(audit_list);
+
+	_wrap_tab_pages();
 
 	status_label = memnew(Label);
 	status_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
