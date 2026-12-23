@@ -885,6 +885,201 @@ TEST_CASE("[HtmlUI][Binding] Objects: GDScript properties, Resource `changed` an
 	memdelete(view);
 }
 
+// A model whose getters count their calls: `reads` is how many times the page's expressions ran a getter of the game's own script.
+static const char *COUNTING_MODEL = R"(
+extends RefCounted
+var reads = 0
+var flag = true
+var _hp = 5
+var _mp = 7
+var node = null
+var hp:
+	get:
+		reads += 1
+		return _hp
+var mp:
+	get:
+		reads += 1
+		return _mp
+)";
+
+static int reads_of(const Variant &p_model) {
+	return (int)p_model.get_validated_object()->get("reads");
+}
+
+static void reset_reads(const Variant &p_model) {
+	p_model.get_validated_object()->set("reads", 0);
+}
+
+TEST_CASE("[HtmlUI][Binding] an expression reads each model path once per evaluation, a getter runs once (task 725)") {
+	ScriptingOn scripting;
+	const Variant model = make_object(COUNTING_MODEL);
+	HtmlView *view = make_view("<body><i id='a'>{{ hp + 1 }}</i><i id='b' bind:text='hp + mp'></i><i id='c' bind:text='hp * hp + hp'></i><i id='d' bind:text='flag ? hp : mp'></i></body>", model);
+	CHECK(text_of(view, "a") == "6");
+	CHECK(text_of(view, "b") == "12");
+	CHECK(text_of(view, "c") == "30");
+	CHECK(text_of(view, "d") == "5");
+
+	// `{{ hp + 1 }}` alone: one evaluation, one getter call (two before the change: the walk that observes read it again).
+	Object *m = model.get_validated_object();
+	HtmlView *one = make_view("<body><i id='a'>{{ hp + 1 }}</i></body>", model);
+	reset_reads(model);
+	one->notify_changed("hp");
+	one->update_now();
+	CHECK(reads_of(model) == 1);
+	memdelete(one);
+
+	// `hp + mp`: each once.
+	HtmlView *two = make_view("<body><i id='b' bind:text='hp + mp'></i></body>", model);
+	reset_reads(model);
+	two->notify_changed();
+	two->update_now();
+	CHECK(reads_of(model) == 2);
+	memdelete(two);
+
+	// The same path three times in one text is read once.
+	HtmlView *same = make_view("<body><i id='c' bind:text='hp * hp + hp'></i></body>", model);
+	reset_reads(model);
+	same->notify_changed();
+	same->update_now();
+	CHECK(reads_of(model) == 1);
+	memdelete(same);
+
+	// A conditional reads both of its sides (the one it does not take is read today too, by the walk that observes).
+	HtmlView *cond = make_view("<body><i id='d' bind:text='flag ? hp : mp'></i></body>", model);
+	reset_reads(model);
+	cond->notify_changed();
+	cond->update_now();
+	CHECK(reads_of(model) == 2);
+	CHECK(text_of(cond, "d") == "5");
+	memdelete(cond);
+
+	// And the values still follow the model.
+	m->set("_hp", 9);
+	view->notify_changed("hp");
+	view->update_now();
+	CHECK(text_of(view, "a") == "10");
+	CHECK(text_of(view, "b") == "16");
+	CHECK(text_of(view, "c") == "90");
+	CHECK(text_of(view, "d") == "9");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] rows read an item's field once per evaluation (task 725)") {
+	ScriptingOn scripting;
+	const String item_source = "extends RefCounted\nvar reads = 0\nvar _v = 2\nvar v:\n\tget:\n\t\treads += 1\n\t\treturn _v\n";
+	Array items;
+	Vector<Variant> objects;
+	for (int i = 0; i < 3; i++) {
+		const Variant o = make_object(item_source);
+		objects.push_back(o);
+		items.push_back(o);
+	}
+	HtmlView *view = make_view("<body><i class='row' bind:for='it in items'>{{ it.v + it.v * 2 }}</i></body>", dict({ { "items", items } }));
+	const Vector<String> texts = row_texts(view);
+	REQUIRE(texts.size() == 3);
+	CHECK(texts[0] == "6");
+	CHECK(texts[2] == "6");
+	int reads = 0;
+	for (const Variant &o : objects) {
+		reads += (int)o.get_validated_object()->get("reads");
+	}
+	CHECK(reads == 3); // one getter call a row (six before the change: each of the two paths, read twice)
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] a path that does not resolve in an expression keeps its original errors, and a side not taken stays quiet (task 725)") {
+	ScriptingOn scripting;
+	const Variant model = make_object(COUNTING_MODEL);
+	MessageCounter counter;
+	HtmlView *view = make_view("<body><i id='a' bind:text='node ? node.name : \"none\"'></i><i id='b' bind:text='typo + 1'></i><i id='c' bind:text='\"x\" + hp'></i><i id='d' bind:text='hp.nope'></i><i id='e' bind:text='hp < 0 ? 1 : mp'></i></body>", model);
+	CHECK(text_of(view, "a") == "none"); // `node.name` is not on a null node, and not taken
+	CHECK(text_of(view, "e") == "7");
+	CHECK(counter.warnings == 3); // typo, "x" + 5 and hp.nope, once each
+	for (int i = 0; i < 4; i++) {
+		view->notify_changed();
+		view->update_now();
+	}
+	CHECK(counter.warnings == 3);
+	CHECK(counter.errors == 0);
+	memdelete(view);
+
+	// The side not taken fails to resolve, so the original text runs: still no more reads than before (the taken path twice).
+	HtmlView *guarded = make_view("<body><i id='g' bind:text='flag ? hp : node.name'></i></body>", model);
+	CHECK(text_of(guarded, "g") == "5");
+	reset_reads(model);
+	guarded->notify_changed();
+	guarded->update_now();
+	CHECK(reads_of(model) <= 2);
+	CHECK(text_of(guarded, "g") == "5");
+	CHECK(counter.warnings == 3);
+	memdelete(guarded);
+}
+
+// The timing job of task 725 (bq, machine media): a page of 360 bindings over a model whose getters are script calls, and a model that
+// changes every frame. Set HTMLUI_BENCH=1 to run it for real (it prints `BENCH {...}`: microseconds a frame, median and 90th percentile
+// of the binding pass, and of the pass with the update after it); without it the test runs a few frames, so a suite is not slowed.
+TEST_CASE("[HtmlUI][Binding][BindingBench] benchmark: 360 bindings over script getters, a model that changes every frame (task 725)") {
+	ScriptingOn scripting;
+	const bool real = OS::get_singleton()->has_environment("HTMLUI_BENCH");
+	const Variant model = make_object(R"(
+extends RefCounted
+var tick = 0
+var _hp = 10
+var _mp = 20
+var _sp = 30
+var _lvl = 4
+var hp:
+	get:
+		return _hp
+var mp:
+	get:
+		return _mp
+var sp:
+	get:
+		return _sp
+var lvl:
+	get:
+		return _lvl
+var party = [{"hp": 3, "mp": 4}, {"hp": 5, "mp": 6}]
+func step():
+	tick += 1
+	_hp = 10 + tick % 7
+	_mp = 20 + tick % 5
+)");
+	String html = "<body>";
+	for (int i = 0; i < 90; i++) {
+		html += vformat("<i>{{ hp + mp * lvl }}</i><i bind:text=\"sp > 25 ? 'high' : 'low'\"></i><i bind:text=\"(sp + lvl) * 2 - mp\"></i><i bind:text=\"party[%d].hp + party[%d].mp + lvl\"></i>", i % 2, i % 2);
+	}
+	html += "</body>";
+	HtmlView *view = make_view(html, model);
+	Object *m = model.get_validated_object();
+	const int warmup = real ? 60 : 2;
+	const int frames = real ? 600 : 5;
+	Vector<double> times; // the binding pass: every binding evaluated, the changed ones written into the document
+	Vector<double> totals; // and the whole update, style, layout and paint included
+	for (int f = 0; f < warmup + frames; f++) {
+		m->call("step");
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		view->notify_changed();
+		view->get_bindings().flush(*view);
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		view->update_now();
+		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		if (f >= warmup) {
+			times.push_back(double(t1 - t0));
+			totals.push_back(double(t2 - t0));
+		}
+	}
+	CHECK(stat(view, "evaluations") >= (int64_t)360 * (warmup + frames));
+	if (real) {
+		times.sort();
+		totals.sort();
+		print_line(vformat("BENCH {\"bind\":{\"p50\":%d,\"p90\":%d,\"evals\":%d},\"frame\":{\"p50\":%d,\"p90\":%d}}", (int64_t)times[times.size() / 2], (int64_t)times[times.size() * 9 / 10], (int64_t)stat(view, "evaluations"), (int64_t)totals[totals.size() / 2], (int64_t)totals[totals.size() * 9 / 10]));
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding] poll mode compares every binding each frame and writes only what changed") {
 	Dictionary model = dict({ { "a", 1 }, { "b", 2 } });
 	HtmlView *view = make_view("<body><i id='a' bind:text='a'></i><i id='b' bind:text='b'></i></body>", model);

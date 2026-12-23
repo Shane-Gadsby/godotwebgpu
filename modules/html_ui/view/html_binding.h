@@ -180,6 +180,8 @@ private:
 	HashMap<NodeId, uint32_t> anchors; // a hidden bind:if element's placeholder comment -> its binding
 	HashMap<NodeId, Scope *> row_scopes; // a row's top-level node -> the scope of its variables
 	LocalVector<QueueEntry> queues[3];
+	Array scratch_inputs; // The inputs of the Expression being run (one per run, reused: nothing is allocated for them).
+	bool scratch_busy = false; // An Expression run is using it (a getter that evaluates another binding gets an Array of its own).
 	static constexpr int MAX_FLUSH_ROUNDS = 64; // Rounds of one flush, a round being one pass over the three phases.
 	static constexpr int MAX_FLUSH_PASSES = 64; // Passes over one phase in a round: a bind:for inside a bind:for takes one pass per level.
 
@@ -196,7 +198,7 @@ private:
 	// ---- Parsing and registration ----
 	void _scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
 	void _register_attribute(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
-	bool _compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error, bool p_with_event = false);
+	bool _compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error, bool p_with_event = false, bool p_fast = true);
 	void _build_deps(const Program &p_program, bool p_shallow_first, Vector<BindDep> &r_deps) const;
 	NodeId _resolve_root(HtmlView &p_view, NodeId p_node) const;
 	NodeId _wrap_for_element(HtmlView &p_view, NodeId p_node);
@@ -217,6 +219,8 @@ private:
 	Variant _get_model(HtmlView &p_view, NodeId p_root);
 	Status _run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls = true);
 	// The values of p_program's inputs (row variables, `$event`, autoloads); false when an autoload it reads is not there.
+	Expression *_legacy_expression(Program &p_program);
+	Object *_expression_base(const Program &p_program, const Variant &p_model);
 	bool _fill_inputs(HtmlView &p_view, const Program &p_program, NodeId p_root, Array &r_inputs);
 	Status _resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only = false, BindSeg *r_last = nullptr);
 	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id);
