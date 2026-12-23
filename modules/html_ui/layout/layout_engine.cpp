@@ -1705,7 +1705,7 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 		paragraph_cache_release(bx.paragraph);
 	}
 	if (bx.node != INVALID_NODE) {
-		HashMap<NodeId, BoxId>::Iterator it = p_tree.node_to_box.find(bx.node);
+		NodeBoxMap::ConstIterator it = p_tree.node_to_box.find(bx.node);
 		if (it && it->value == p_id) {
 			p_tree.node_to_box.remove(it);
 		}
@@ -1809,9 +1809,9 @@ bool take_freed_ids(LayoutTree &p_tree, BoxId p_owner, const SubtreeShape &p_old
 		moved(bx.split_primary);
 		moved(bx.split_tail);
 		if (bx.node != INVALID_NODE) {
-			HashMap<NodeId, BoxId>::Iterator it = p_tree.node_to_box.find(bx.node);
-			if (it && it->value == from) {
-				it->value = to;
+			BoxId *mapped = p_tree.node_to_box.getptr(bx.node);
+			if (mapped && *mapped == from) {
+				*mapped = to;
 			}
 		}
 		move_dropped(from, to);
@@ -2088,7 +2088,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				continue;
 			}
 			if (n.type == NODE_ELEMENT && n.layout_width_only && widths) {
-				HashMap<NodeId, BoxId>::ConstIterator wide = r_tree.node_to_box.find(id);
+				NodeBoxMap::ConstIterator wide = r_tree.node_to_box.find(id);
 				const BoxId top = wide ? patch_width(ctx, r_tree, p_dom, wide->value) : INVALID_BOX;
 				if (top != INVALID_BOX) {
 					patched.push_back(id);
@@ -2099,7 +2099,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				}
 			}
 			if (n.type == NODE_ELEMENT && n.layout_containing_only && r_tree.regional_overflow && !r_tree.has_sticky && !r_tree.has_skipped) {
-				HashMap<NodeId, BoxId>::ConstIterator turned = r_tree.node_to_box.find(id);
+				NodeBoxMap::ConstIterator turned = r_tree.node_to_box.find(id);
 				if (turned && !may_contain_positioned(ctx, r_tree, turned->value)) {
 					r_tree.damage.mark_self(turned->value);
 					patched.push_back(id);
@@ -2111,7 +2111,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					continue;
 				}
 			}
-			HashMap<NodeId, BoxId>::ConstIterator it = n.type == NODE_TEXT ? r_tree.node_to_box.find(id) : HashMap<NodeId, BoxId>::ConstIterator();
+			NodeBoxMap::ConstIterator it = n.type == NODE_TEXT ? r_tree.node_to_box.find(id) : NodeBoxMap::ConstIterator();
 			if (it && n.parent != INVALID_NODE && !(p_dom.get(n.parent).dirty & DIRTY_LAYOUT_SELF) && ctx.patch_text(it->value)) {
 				patched.push_back(id);
 			} else {
@@ -2202,7 +2202,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					owner = on.parent; // Its own box may change: its parent rebuilds it.
 					continue;
 				}
-				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(owner);
+				NodeBoxMap::ConstIterator it = r_tree.node_to_box.find(owner);
 				if (!it) {
 					cur = owner;
 					owner = on.parent;
@@ -2286,7 +2286,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			full_boxes.push_back(pl.box);
 		} else {
 			for (uint32_t k = 0; k < pl.children.size(); k++) {
-				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(pl.children[k]);
+				NodeBoxMap::ConstIterator it = r_tree.node_to_box.find(pl.children[k]);
 				if (it && pl.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT) {
 					rebuilt_boxes.push_back(it->value);
 				}
@@ -2420,7 +2420,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			}
 			const NodeId node = ctx.b(id).node;
 			const NodeId implicit = node != INVALID_NODE && node != 0 ? p_dom.get_implicit_anchor(node) : INVALID_NODE;
-			HashMap<NodeId, BoxId>::ConstIterator it = implicit != INVALID_NODE ? r_tree.node_to_box.find(implicit) : HashMap<NodeId, BoxId>::ConstIterator();
+			NodeBoxMap::ConstIterator it = implicit != INVALID_NODE ? r_tree.node_to_box.find(implicit) : NodeBoxMap::ConstIterator();
 			if (it && held(it->value)) {
 				return false;
 			}
@@ -2518,7 +2518,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			ctx.get_child_boxes(ob, kids);
 			LocalVector<BoxId> olds;
 			for (uint32_t k = 0; k < plan.children.size(); k++) {
-				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(plan.children[k]);
+				NodeBoxMap::ConstIterator it = r_tree.node_to_box.find(plan.children[k]);
 				olds.push_back(it && plan.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT && plan.kinds[k] != FlowCtx::CHILD_REBUILD_NOTHING ? it->value : INVALID_BOX);
 			}
 			// An empty element keeps its box, made new in place: it is not taken out and built.
@@ -2910,6 +2910,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 
 	// 4. Lay the confined regions out again.
 	bool done = false;
+	// A region root is laid out with the layout cache on (task 698), as the page is from the top: the same pages the cache answers on.
+	const bool region_cache = r_tree.region_cache_enabled && !placed_apart && !r_tree.has_flows && !r_tree.has_sticky && !r_tree.has_skipped && !r_tree.has_cv_auto && r_tree.regional_overflow && !viewport_changed && r_tree.anchored.is_empty();
+	LocalVector<FlowCtx::SoftRegion> cached_regions; // the regions laid out with the cache, whose overflow was settled with them
 	if (confined) {
 		done = true;
 		// An absolutely positioned box in a region whose containing block is the initial containing block (a tooltip in a slot) does
@@ -2950,26 +2953,46 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			// The list of the initial containing block holds boxes of regions and boxes of the rest of the page: all of them, in tree order.
 			assign_containing_blocks(ctx, r_tree);
 		}
+		if (region_cache) {
+			// A region inside another is laid out with it, and what stands between the two is on the way from the change to the top: its layouts
+			// are dropped too, or the top would answer for the whole subtree from the cache (the chains were dropped up to each owner's own region).
+			for (const BoxId ob : kept) {
+				BoxId covering = INVALID_BOX;
+				for (BoxId a = ob; a != INVALID_BOX && covering == INVALID_BOX; a = ctx.b(a).parent) {
+					covering = tops.has(a) ? a : INVALID_BOX;
+				}
+				for (BoxId a = ob; covering != INVALID_BOX && a != INVALID_BOX; a = ctx.b(a).parent) {
+					ctx.cache_invalidate(a);
+					ctx.b(a).cached_min_content = -1.0f;
+					ctx.b(a).cached_max_content = -1.0f;
+					if (a == covering) {
+						break;
+					}
+				}
+			}
+		}
+		for (uint32_t ti = 0; ti < tops.size() && done && !any_leak; ti++) {
+			const BoxId root = tops[ti];
+			const LocalVector<CbAssignment> &cbs = all_cbs[ti];
+			// Forget the lists of the containing blocks inside the region, then fill them in tree order.
+			LocalVector<BoxId> walk;
+			walk.push_back(root);
+			while (!walk.is_empty()) {
+				BoxId id = walk[walk.size() - 1];
+				walk.resize(walk.size() - 1);
+				r_tree.positioned_children.erase(id);
+				for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					walk.push_back(c);
+				}
+			}
+			for (const CbAssignment &a : cbs) {
+				ctx.b(a.box).containing_block = a.cb;
+				r_tree.positioned_children[a.cb].push_back(a.box);
+			}
+		}
 		for (uint32_t ti = 0; ti < tops.size() && done; ti++) {
 			const BoxId root = tops[ti];
 			const LocalVector<CbAssignment> &cbs = all_cbs[ti];
-			if (!any_leak) {
-				// Forget the lists of the containing blocks inside the region, then fill them in tree order.
-				LocalVector<BoxId> walk;
-				walk.push_back(root);
-				while (!walk.is_empty()) {
-					BoxId id = walk[walk.size() - 1];
-					walk.resize(walk.size() - 1);
-					r_tree.positioned_children.erase(id);
-					for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
-						walk.push_back(c);
-					}
-				}
-				for (const CbAssignment &a : cbs) {
-					ctx.b(a.box).containing_block = a.cb;
-					r_tree.positioned_children[a.cb].push_back(a.box);
-				}
-			}
 			if (ctx.st(root).position == POSITION_ABSOLUTE) {
 				if (!positioned_stands_alone(ctx, r_tree, root)) {
 					done = false;
@@ -3001,13 +3024,48 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				ctx.b(a).cached_max_content = -1.0f;
 			}
 			const EdgeSizes margin_before = rb.margin; // (the margins the flow gave it, auto ones included: laying the box out takes the auto ones for 0)
-			layout_box(root, space, cbw, cbh);
-			r_tree.damage.mark_subtree(root);
+			const Rect2 was_ink = rb.ink_rect(), was_hit = rb.hit_rect();
+			if (region_cache) {
+				// With the cache on (task 698): the owners' chains up to the region root had their layouts dropped when the boxes were rebuilt,
+				// so what is laid out again is the chain and what asks a new result of it, and every other box is only translated, as in a
+				// layout from the top. A positioned box below whose containing block is above it cannot be answered from the cache.
+				cache_pass++;
+				for (const CbAssignment &a : cbs) {
+					for (BoxId x = ctx.b(a.box).parent; x != INVALID_BOX && x != a.cb; x = ctx.b(x).parent) {
+						ctx.b(x).leak_pass = cache_pass;
+					}
+				}
+				height_memo.clear();
+				step5_hits.clear();
+				r_tree.damage.limit = MAX(LayoutDamage::MIN_LIMIT, r_tree.boxes.size() / 5);
+				const uint32_t summary_start = summary_boxes.size();
+				float_ctx = nullptr; // (a region root makes a formatting context of its own)
+				cache_enabled = true;
+				layout_box(root, space, cbw, cbh);
+				ctx.b(root).margin = margin_before;
+				ctx.b(root).forced_width = -1.0f;
+				ctx.b(root).forced_height = -1.0f;
+				ctx.apply_relative_offsets(root);
+				ctx.settle_summaries(summary_start);
+				cache_enabled = false;
+				for (const Step5Hit &hit : step5_hits) {
+					const Box &hb = ctx.b(hit.box);
+					if (hb.hit_pass == cache_pass && hb.border_rect.position != hit.pre_pos) {
+						r_tree.damage.mark_subtree(hit.box);
+					}
+				}
+				step5_hits.clear();
+			} else {
+				layout_box(root, space, cbw, cbh);
+				r_tree.damage.mark_subtree(root);
+			}
 			Box &after = ctx.b(root);
 			after.margin = margin_before;
 			after.forced_width = -1.0f;
 			after.forced_height = -1.0f;
-			ctx.apply_relative_offsets(root);
+			if (!region_cache) {
+				ctx.apply_relative_offsets(root);
+			}
 			for (const CbAssignment &a : cbs) {
 				if (a.cb == 0) {
 					ctx.layout_one_positioned(a.box, ctx.positioned_cb_rect(0));
@@ -3015,6 +3073,24 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					r_tree.damage.mark_subtree(a.box);
 					r_tree.damage.positioned_changed = true;
 				}
+			}
+			if (region_cache) {
+				// The overflow of what was laid out (a subtree the cache kept is not walked again), once the positioned boxes that leave the region are placed.
+				uint32_t kept_scrolls = 0;
+				for (uint32_t i = 0; i < r_tree.scroll_containers.size(); i++) {
+					const BoxId id = r_tree.scroll_containers[i];
+					bool keep = r_tree.boxes[id].style && r_tree.boxes[id].parent != INVALID_BOX;
+					for (BoxId a = id; a != INVALID_BOX && keep; a = r_tree.boxes[a].parent) {
+						keep = a != root;
+					}
+					if (keep) {
+						r_tree.scroll_containers[kept_scrolls++] = id;
+					}
+				}
+				r_tree.scroll_containers.resize(kept_scrolls);
+				(void)compute_overflow(ctx, root, &r_tree.scroll_containers, true);
+				cached_regions.push_back({ root, was_ink, was_hit });
+				r_tree.region_cache_layouts++;
 			}
 			bool baselines_kept = floats_equal_or_both_nan(after.first_baseline, d.first_baseline) && floats_equal_or_both_nan(after.last_baseline, d.last_baseline);
 			if (!baselines_kept && after.border_rect.size == d.size && grid_item_ignores_content(ctx, root)) {
@@ -3102,7 +3178,14 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		for (const FlowCtx::SoftRegion &d : soft_done) {
 			laid.push_back(d.box);
 		}
-		ctx.finish_regions(laid, root_frame, p_viewport, nullptr, &soft_done);
+		LocalVector<FlowCtx::SoftRegion> settled;
+		for (const FlowCtx::SoftRegion &d : soft_done) {
+			settled.push_back(d);
+		}
+		for (const FlowCtx::SoftRegion &d : cached_regions) {
+			settled.push_back(d);
+		}
+		ctx.finish_regions(laid, root_frame, p_viewport, nullptr, &settled);
 		r_tree.last_layout_regional = true;
 		r_tree.last_regions = laid;
 	}
@@ -3118,7 +3201,7 @@ bool LayoutEngine::refresh_moved_overflow(const Dom &p_dom, const StyleResult &p
 	FlowCtx ctx(*this);
 	const Vector2 document_size = r_tree.document_scroll_size;
 	for (const NodeId id : p_dom.get_moved_nodes()) {
-		HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(id);
+		NodeBoxMap::ConstIterator it = r_tree.node_to_box.find(id);
 		if (!it) {
 			continue;
 		}
@@ -3238,12 +3321,14 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	}
 	const bool incremental = r_tree.incremental_enabled;
 	const bool soft_regions = r_tree.soft_regions_enabled;
+	const bool region_cache = r_tree.region_cache_enabled;
 	const uint32_t inc_count = r_tree.incremental_layouts, full_count = r_tree.full_layouts + 1;
 	r_tree.clear();
 	r_tree.incremental_layouts = inc_count;
 	r_tree.full_layouts = full_count;
 	r_tree.incremental_enabled = incremental;
 	r_tree.soft_regions_enabled = soft_regions;
+	r_tree.region_cache_enabled = region_cache;
 	attach(r_tree, p_dom, p_styles);
 	height_memo.clear();
 	FlowCtx ctx(*this);

@@ -425,6 +425,8 @@ public:
 	// How many element styles update() computed (or took from the share cache) since the engine was made: for tests that
 	// check an invalidation restyled only what it should.
 	uint64_t get_restyled_element_count() const;
+	uint32_t get_unkeyed_state_reads() const; // the state bits some selector reads on an element of any kind (a test hook: the rest are read on named ids, classes or tags only)
+	uint64_t get_style_walk_children() const; // children the update's walk looked at since the engine was made (a work counter for the tests)
 	uint32_t get_transition_style_copies() const; // ComputedStyle copies the running transitions hold between them (a count for the tests)
 	uint64_t get_has_invalidation_steps() const; // anchors the :has() invalidation looked at since the process began (a work counter for the tests)
 	uint64_t get_patched_element_count() const; // of them, the ones whose inline values were written into their style without a cascade

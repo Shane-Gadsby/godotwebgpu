@@ -251,6 +251,34 @@ async function main() {
 	check('a flood of 600 prints reaches the client capped, with the count of what was dropped', flood.length > 20 && flood.length < 400 && flood.some((e) => /messages of the game were not shown/.test(textOf(e))), `${flood.length}`);
 	check('and the game and the console go on', (await ok('model.gold'))?.value === 120);
 
+	// Changing things (board task 670): statements, console variables, editing a value in an opened object, completion, an input that waits.
+	check('an assignment is a statement: model.gold = 500 changes the game and answers the value', (await ok('model.gold = 500'))?.value === 500 && (await game({ cmd: 'hero' })).gold === 500);
+	check('a variable made in the console is kept, in an expression and in a statement', (await ok('var n = 4'))?.type === 'undefined' && (await ok('n * 2'))?.value === 8 && (await ok('n += 1\nn'))?.value === 5);
+	check('a loop over the game\'s own values, the last line as the answer', (await ok('var t = 0\nfor i in model.items:\n\tt += i.price\nt'))?.value === 40);
+	const bad = await ev('var a = 1\nvar b = nosuch +');
+	check('a statement that does not compile is a red SyntaxError with its line', /^SyntaxError:/.test(bad.result?.result?.description) && /line 2/.test(bad.result.result.description) && bad.result.exceptionDetails.lineNumber === 1, JSON.stringify(bad.result));
+	check('a script error of a statement is the answer, and the game goes on', /^Error:/.test(await thrown('model.gold = 1\nmodel.no_such_method()')) && (await ok('model.gold'))?.value === 1);
+	const incomplete = async (expression) => /^SyntaxError: Unexpected end of input/.test((await ws.rpc('Runtime.compileScript', { expression, sourceURL: '', persistScript: false, executionContextId: 1 })).result?.exceptionDetails?.exception?.description || '');
+	check('the prompt is told that a line is cut short (Enter adds a line), and that a finished one is not', (await incomplete('for i in 3:')) && (await incomplete('model.gold +')) && !(await incomplete('model.gold * 2')) && !(await incomplete('model.gold = 5')));
+	check('a preview never runs a statement', /^SyntaxError/.test(await thrown('model.gold = 77', { throwOnSideEffect: true, timeout: 500 })) && (await ok('model.gold'))?.value === 1);
+	const hero2 = await ok('model', { objectGroup: 'console', generatePreview: true });
+	const edit = (id, name, arg) => ws.rpc('Runtime.callFunctionOn', { objectId: id, functionDeclaration: 'function(a, b) { this[a] = b; }', arguments: [{ value: name }, arg], silent: true });
+	check('an edit in an opened object (the recorded call) writes the value, as the type the property has', !(await edit(hero2.objectId, 'gold', { value: 250 })).result?.exceptionDetails && (await game({ cmd: 'hero' })).gold === 250);
+	const wrong = await edit(hero2.objectId, 'gold', { value: 2.5 });
+	check('a value the property cannot take is a red error and changes nothing', /whole number/.test(wrong.result?.result?.description) && (await game({ cmd: 'hero' })).gold === 250, JSON.stringify(wrong.result));
+	const posId = (await ws.rpc('Runtime.getProperties', { objectId: hero2.objectId, ownProperties: true })).result.result.find((r) => r.name === 'position').value.objectId;
+	check('a part of a Vector2 is written back to the object it belongs to', !(await edit(posId, 'x', { value: 9 })).result?.exceptionDetails && (await ok('model.position'))?.description === 'Vector2(9, 4)');
+	const completion = (await ws.rpc('Runtime.getProperties', { objectId: hero2.objectId, ownProperties: false, accessorPropertiesOnly: false, nonIndexedPropertiesOnly: true, generatePreview: false })).result.result.map((r) => r.name);
+	check('completion after a dot lists the variables, the script\'s methods and the engine\'s', ['gold', 'add_gold', 'get_class'].every((n) => completion.includes(n)) && !completion.includes('_init'), completion.slice(0, 12).join());
+	const rowsOnly = (await ws.rpc('Runtime.getProperties', { objectId: hero2.objectId, ownProperties: true })).result.result.map((r) => r.name);
+	check('and opening the object does not list the engine\'s methods', !rowsOnly.includes('get_class'));
+	const waited = ev('var w = 5\nawait tree.create_timer(0.3).timeout\nw + 1');
+	check('an input that awaits a signal does not hold the console: another answers meanwhile', (await ok('model.gold'))?.value === 250);
+	check('and its answer arrives when the signal does', (await waited).result?.result?.value === 6);
+	check('a variable the console made outlives a statement that failed', (await ok('n'))?.value === 5);
+	await ok('model.gold = 120');
+	await ok('model.position = Vector2(3, 4)');
+
 	// Stopped at a breakpoint, the game draws no frame and its page still answers.
 	await game({ cmd: 'count', on: true });
 	await game({ cmd: 'break' });
@@ -260,6 +288,10 @@ async function main() {
 	await sleep(500);
 	check('a game stopped at a breakpoint answers, and stands still', !!one && one === await still(), `${one}`);
 	check('and its console reads a value and answers an expression', (await ok('model.gold * 3'))?.value === 360);
+	// The console sees the frame the game stopped in (game.gd, _process): its locals and its members, and a member can be changed.
+	check('at a breakpoint the console reads the frame\'s local and member names', (await ok('cmd.cmd'))?.value === 'break' && (await ok('hero.gold'))?.value === 120);
+	check('a member of the frame is changed by a statement, and a local is a copy', (await ok('clicks = 41\nclicks'))?.value === 41 && (await ok('clicks'))?.value === 41 && (await ok('cmd = 5\ncmd'))?.value === 5 && (await ok('cmd.cmd'))?.value === 'break');
+	check('and the names of the frame are completed', (await ws.rpc('Runtime.globalLexicalScopeNames', { executionContextId: 1 })).result.names.includes('cmd'));
 
 	// The game ends, and runs again.
 	await editor({ cmd: 'stop' });

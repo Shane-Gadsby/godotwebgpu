@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/error/error_macros.h"
 #include "core/os/mutex.h"
 #include "core/string/ustring.h"
 #include "core/templates/local_vector.h"
@@ -89,6 +90,27 @@ struct CdpOutputState {
 	uint64_t budget_msec = 0;
 	int dropped = 0;
 	uint64_t dropped_msec = 0; // When the last notice of what was dropped was sent; 0: none yet.
+};
+
+// While a console input runs, the script errors it raises are the input's answer (a red line), and not a message of the game's output as
+// well: this collects them (main thread only) and the game's own error handler leaves them out. Errors that are not a script's (push_error()
+// of a script, an engine method that failed) stay in the output.
+class CdpErrorCapture {
+public:
+	struct Error {
+		String text;
+		String file;
+		int line = 0;
+	};
+	Vector<Error> errors;
+
+private:
+	ErrorHandlerList list;
+	CdpErrorCapture *previous = nullptr;
+
+public:
+	CdpErrorCapture();
+	~CdpErrorCapture();
 };
 
 // The game's list, or nullptr outside a game run from the editor (nothing is kept then).

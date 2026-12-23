@@ -341,7 +341,7 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 	}
 	// What fits (Chrome's thresholds, measured): each control shows from a width of the video on, the rest is in the overflow menu.
 	float width = 0.0f;
-	HashMap<NodeId, BoxId>::ConstIterator box = p_view.layout_tree.node_to_box.find(p_video);
+	NodeBoxMap::ConstIterator box = p_view.layout_tree.node_to_box.find(p_video);
 	if (box) {
 		width = p_view.layout_tree.boxes[box->value].border_rect.size.x;
 	}
@@ -509,7 +509,7 @@ void VideoControls::pointer_over(HtmlView &p_view, NodeId p_node) {
 }
 
 bool VideoControls::_fraction_in(HtmlView &p_view, NodeId p_track, const Vector2 &p_position, double &r_fraction) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_track);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_track);
 	if (!it) {
 		return false;
 	}
@@ -645,7 +645,7 @@ void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state
 		}
 		return;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator box = p_view.layout_tree.node_to_box.find(r_state.parts[P_OVERFLOW]);
+	NodeBoxMap::ConstIterator box = p_view.layout_tree.node_to_box.find(r_state.parts[P_OVERFLOW]);
 	if (!box || p_view.layout_tree.boxes.is_empty()) {
 		return;
 	}
@@ -661,10 +661,10 @@ void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state
 		return; // laid out again before the list can be scrolled
 	}
 	if (r_state.speed_open && r_state.scroll_speed_list) {
-		HashMap<NodeId, BoxId>::ConstIterator list = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_LIST]);
+		NodeBoxMap::ConstIterator list = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_LIST]);
 		const int checked = r_state.shown_speed;
 		if (list && checked >= 0) {
-			HashMap<NodeId, BoxId>::ConstIterator item = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_ITEM + checked]);
+			NodeBoxMap::ConstIterator item = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_ITEM + checked]);
 			const Box &lb = p_view.layout_tree.boxes[list->value];
 			if (item && lb.border_rect.size.y > 0.0f) {
 				const Box &ib = p_view.layout_tree.boxes[item->value];
@@ -677,7 +677,7 @@ void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state
 		}
 	}
 	if (r_state.menu_open && r_state.scroll_menu_end) {
-		HashMap<NodeId, BoxId>::ConstIterator menu = p_view.layout_tree.node_to_box.find(r_state.parts[P_MENU]);
+		NodeBoxMap::ConstIterator menu = p_view.layout_tree.node_to_box.find(r_state.parts[P_MENU]);
 		if (menu && p_view.layout_tree.boxes[menu->value].border_rect.size.y > 0.0f) {
 			r_state.scroll_menu_end = false;
 			p_view.scroll_node_to(r_state.parts[P_MENU], Vector2(0, 100000.0f), HtmlView::SCROLL_BEHAVIOR_INSTANT);

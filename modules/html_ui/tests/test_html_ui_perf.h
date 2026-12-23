@@ -643,13 +643,13 @@ static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
 		}
 	}
 	// Every node the full layout maps to a box is mapped to the equivalent box in the incremental tree.
-	for (const KeyValue<NodeId, BoxId> &kv : p_b.node_to_box) {
+	for (const NodeBoxMap::Pair &kv : p_b.node_to_box) {
 		const BoxId *m = p_a.node_to_box.getptr(kv.key);
 		if (!m || p_a.boxes[*m].node != p_b.boxes[kv.value].node) {
 			return vformat("node_to_box of node %d differs", (int)kv.key);
 		}
 	}
-	for (const KeyValue<NodeId, BoxId> &kv : p_a.node_to_box) {
+	for (const NodeBoxMap::Pair &kv : p_a.node_to_box) {
 		if (!p_b.node_to_box.has(kv.key)) {
 			return vformat("node_to_box has a stale node %d", (int)kv.key);
 		}

@@ -1149,7 +1149,7 @@ class Builder {
 	const Box &box(BoxId p_id) const { return tree.boxes[p_id]; }
 	const ComputedStyle *style(BoxId p_id) const { return tree.boxes[p_id].style; }
 	BoxId box_of(NodeId p_nid) const {
-		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_nid);
+		NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_nid);
 		return it ? it->value : INVALID_BOX;
 	}
 

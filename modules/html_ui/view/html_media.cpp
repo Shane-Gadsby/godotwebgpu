@@ -666,7 +666,7 @@ void MediaHost::poll() {
 		}
 	}
 	for (NodeId n : updated) {
-		if (view->dom.is_alive(n)) {
+		if (view->dom.is_alive(n) && view->_event_wanted(SNAME("timeupdate"))) {
 			view->dispatch_event(view->_new_event("timeupdate", n, false, false), n);
 		}
 	}
@@ -1377,7 +1377,7 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		}
 	}
 	// Where the box is.
-	HashMap<NodeId, BoxId>::Iterator it = view->layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		child->hide();
 		return;
