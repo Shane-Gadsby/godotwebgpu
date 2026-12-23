@@ -983,10 +983,15 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			return;
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
-			CP(CSS_PROP_NAV_UP, nav_target[0])
-			CP(CSS_PROP_NAV_DOWN, nav_target[1])
-			CP(CSS_PROP_NAV_LEFT, nav_target[2])
-			CP(CSS_PROP_NAV_RIGHT, nav_target[3])
+		case CSS_PROP_NAV_UP:
+		case CSS_PROP_NAV_DOWN:
+		case CSS_PROP_NAV_LEFT:
+		case CSS_PROP_NAV_RIGHT: {
+			NavTargets targets = to.rare().nav_target;
+			targets.v[p - CSS_PROP_NAV_UP] = from.rare().nav_target.v[p - CSS_PROP_NAV_UP];
+			to.set_rare(&RareStyle::nav_target, targets);
+			return;
+		}
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
 			CP(CSS_PROP__GODOT_HAPTIC, haptic)
 			CP(CSS_PROP__GODOT_SOUND_HOVER, sound[ComputedStyle::SOUND_HOVER])
@@ -4772,9 +4777,11 @@ _NO_INLINE_ int css_apply_longhand_group28(CssProp p, TokenReader &r, const Styl
 		case CSS_PROP_NAV_LEFT:
 		case CSS_PROP_NAV_RIGHT: {
 			// auto | #<id>: the element a direction goes to from this one (CSS UI 4 draft; the draft's target-name is not read).
-			StringName &target = s.nav_target[p - CSS_PROP_NAV_UP];
+			NavTargets targets = s.rare().nav_target;
+			StringName &target = targets.v[p - CSS_PROP_NAV_UP];
 			if (r.accept_ident("auto")) {
 				target = StringName();
+				s.set_rare(&RareStyle::nav_target, targets);
 				return r.at_end();
 			}
 			const CssToken *k = r.next();
@@ -4782,6 +4789,7 @@ _NO_INLINE_ int css_apply_longhand_group28(CssProp p, TokenReader &r, const Styl
 				return false;
 			}
 			target = StringName(k->value);
+			s.set_rare(&RareStyle::nav_target, targets);
 			return true;
 		}
 		case CSS_PROP_CONTAINER_NAME: {
@@ -6155,8 +6163,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	PAINT(scheme_dark)
 	OTHER(focus_wrap)
 	OTHER(focus_group)
-	for (int i = 0; i < 4; i++) {
-		OTHER(nav_target[i])
+	if (!same_rare && !eq(a.rare().nav_target, b.rare().nav_target)) {
+		d |= STYLE_DIFF_OTHER;
 	}
 	OTHER(hold_duration)
 	OTHER(haptic)

@@ -1127,10 +1127,15 @@ struct TimelineInset { // view-timeline-inset: start, end
 	Length v[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
 	bool operator==(const TimelineInset &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1]; }
 };
+struct NavTargets { // nav-up, nav-down, nav-left, nav-right (index: HtmlView::Direction): the id a direction goes to; empty is auto
+	StringName v[4];
+	bool operator==(const NavTargets &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
+};
 
 struct RareStyle {
 	ScrollPaddingSides scroll_padding;
 	TimelineInset view_timeline_inset;
+	NavTargets nav_target; // nav-up/down/left/right (task 640): rarely set, so it lives here and not in every style
 	ClipPath clip_path;
 	BackgroundLayer mask_border_source; // mask-border-source (-webkit-mask-box-image-source); image_kind NONE: no mask border
 	BorderImageGeometry mask_border;
@@ -1532,7 +1537,6 @@ struct ComputedStyle {
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits
-	StringName nav_target[4]; // nav-up, nav-down, nav-left, nav-right (index: HtmlView::Direction): the id of the element the direction goes to; empty is auto (spatial navigation)
 	float hold_duration = 0.0f; // -godot-hold-duration in seconds (0: not a hold-to-confirm element)
 	uint8_t haptic = 0; // -godot-haptic (inherited): index of kw_haptic, 0 none
 	// UI sounds (-godot-sound-*, all inherited, view/html_view_sound.cpp). A name from the sound theme, or a url (res://, uid://, user://),

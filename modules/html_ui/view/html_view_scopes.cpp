@@ -535,7 +535,7 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 	// nav-up, nav-down, nav-left, nav-right: the author's answer for this element and direction replaces the guess. A target that is
 	// missing, hidden, disabled or inert (a modal is open) is no answer: the direction goes on by position.
 	if (const ComputedStyle *fs = _style_of(f)) {
-		const StringName &to = fs->nav_target[p_direction];
+		const StringName &to = fs->rare().nav_target.v[p_direction];
 		if (to != StringName()) {
 			const NodeId target = dom.get_element_by_id(to);
 			if (target != INVALID_NODE && target != f && candidates.find(target) >= 0) {

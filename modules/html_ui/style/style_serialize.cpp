@@ -1407,7 +1407,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_NAV_DOWN:
 		case CSS_PROP_NAV_LEFT:
 		case CSS_PROP_NAV_RIGHT: {
-			const StringName &target = s.nav_target[p - CSS_PROP_NAV_UP];
+			const StringName &target = s.rare().nav_target.v[p - CSS_PROP_NAV_UP];
 			return target == StringName() ? String("auto") : "#" + String(target);
 		}
 		case CSS_PROP__GODOT_HAPTIC:
