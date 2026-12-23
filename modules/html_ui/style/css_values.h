@@ -585,7 +585,13 @@ enum StyleDiff : uint8_t {
 	STYLE_DIFF_CONTAINING = 8, // Only whether the element is the containing block of absolute and fixed descendants: layout, if it has any.
 	STYLE_DIFF_MOVED = 16, // The transform, or what it is worked out with: no layout, but the scroll range around the element may change. Comes with STYLE_DIFF_PAINT.
 	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
+	// With STYLE_DIFF_LAYOUT: what changed may alter which boxes the element has (display, position, float, content, text, lists, tables ...), not only how big and
+	// where they are. A layout change without it moved a size, a margin, a padding, a border width, a gap or a flex factor and nothing else (task 696): the element
+	// keeps its boxes and is laid out again. A diff made by hand, for a style that is new or whose cause is unknown, says STYLE_DIFF_LAYOUT_SHAPE too.
+	STYLE_DIFF_LAYOUT_SHAPE = 32,
 };
+// A layout change that may alter the boxes: what the code that has no field to look at (a new style, a pseudo-element) reports.
+constexpr uint8_t STYLE_DIFF_LAYOUT_BOXES = STYLE_DIFF_LAYOUT | STYLE_DIFF_LAYOUT_SHAPE;
 uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b, bool *r_paint_other = nullptr);
 // Whether a value written for p_prop only changes that one field of a computed style: a plain number, px or percentage, or a list of
 // transform functions of them, for a property that is not inherited and that nothing else of the style is computed from.
@@ -602,6 +608,8 @@ bool css_property_animates_in_place(CssProp p_prop);
 uint8_t css_diff_animated_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
 // Whether a change of this longhand can change ComputedStyle::makes_containing_block() (the diff then adds STYLE_DIFF_CONTAINING).
 bool css_property_may_make_containing_block(CssProp p_prop);
+// Whether a change of this longhand moves a size, margin, padding, border width, gap or flex factor and nothing the boxes are made from (a layout change with no STYLE_DIFF_LAYOUT_SHAPE).
+bool css_property_is_geometry(CssProp p_prop);
 bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
 
 // ---- Serialisation (getComputedStyle) ----

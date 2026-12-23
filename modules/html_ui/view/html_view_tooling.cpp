@@ -272,6 +272,13 @@ Dictionary HtmlView::get_update_stats() const {
 	d["child_rebuilds"] = (int64_t)layout_tree.child_rebuilds;
 	d["text_patches"] = (int64_t)layout_tree.text_patches;
 	d["reused_boxes"] = (int64_t)layout_tree.reused_boxes;
+	d["boxes_built_total"] = (int64_t)layout_tree.boxes_built_total;
+	d["boxes_dropped_total"] = (int64_t)layout_tree.boxes_dropped_total;
+	d["white_space_skipped_total"] = (int64_t)layout_tree.white_space_skipped_total;
+	d["geometry_keeps"] = (int64_t)layout_tree.geometry_keeps;
+	d["child_batches"] = (int64_t)layout_tree.child_batches;
+	d["box_slot_bytes"] = (int64_t)layout_tree.boxes.size() * (int64_t)sizeof(Box);
+	d["dropped_box_lists"] = (int64_t)layout_tree.dropped_children.size();
 	d["update_serial"] = (int64_t)tooling.update_serial;
 	d["chunks_patched"] = (int64_t)paint_cache.chunks_patched;
 	{

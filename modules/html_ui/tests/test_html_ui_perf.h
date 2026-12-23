@@ -643,14 +643,33 @@ static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
 		}
 	}
 	// Every node the full layout maps to a box is mapped to the equivalent box in the incremental tree.
+	// (A box the builder dropped, white space nothing shows, is not among them: where it is made at all is the business of the builder, task 697.)
+	HashSet<BoxId> dropped_a, dropped_b;
+	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : p_a.dropped_children) {
+		for (BoxId d : kv.value) {
+			dropped_a.insert(d);
+		}
+	}
+	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : p_b.dropped_children) {
+		for (BoxId d : kv.value) {
+			dropped_b.insert(d);
+		}
+	}
 	for (const NodeBoxMap::Pair &kv : p_b.node_to_box) {
+		if (dropped_b.has(kv.value)) {
+			continue;
+		}
 		const BoxId *m = p_a.node_to_box.getptr(kv.key);
-		if (!m || p_a.boxes[*m].node != p_b.boxes[kv.value].node) {
+		if (!m || dropped_a.has(*m) || p_a.boxes[*m].node != p_b.boxes[kv.value].node) {
 			return vformat("node_to_box of node %d differs", (int)kv.key);
 		}
 	}
 	for (const NodeBoxMap::Pair &kv : p_a.node_to_box) {
-		if (!p_b.node_to_box.has(kv.key)) {
+		if (dropped_a.has(kv.value)) {
+			continue;
+		}
+		const BoxId *m = p_b.node_to_box.getptr(kv.key);
+		if (!m || dropped_b.has(*m)) {
 			return vformat("node_to_box has a stale node %d", (int)kv.key);
 		}
 	}

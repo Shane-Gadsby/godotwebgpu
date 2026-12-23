@@ -242,6 +242,7 @@ struct Node {
 	bool style_inline_only = false; // DIRTY_STYLE is set because a script wrote properties StyleEngine can put into the style it has (StyleEngine::set_inline_property()), and for nothing else
 	bool layout_width_only = false; // DIRTY_LAYOUT_SELF is set because a script wrote another `width` (StyleEngine::update()), and for nothing else
 	bool layout_containing_only = false; // the same, because it started or stopped being a containing block (a transform came or went)
+	bool layout_geometry_only = false; // the same, because a size, margin, padding, border width, gap or flex factor changed and nothing the boxes are made from (task 696): the layout keeps the element's boxes
 	// DIRTY_STYLE is set because of a state flip or an attribute write that selectors alone can read, and for nothing else: the style engine
 	// clears it again when no selector reads what changed on this element (Dom::get_style_maybe_nodes()). Any other write of DIRTY_STYLE ends it.
 	bool style_maybe = false;
@@ -452,6 +453,7 @@ private:
 		if (p_flags & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) {
 			n.layout_width_only = false;
 			n.layout_containing_only = false;
+			n.layout_geometry_only = false;
 		}
 		if (p_paint_self) {
 			n.paint_moved_only = p_moved_only && (!n.dirty_paint_self || n.paint_moved_only); // any other paint write on the node in the same frame ends it
@@ -557,6 +559,13 @@ public:
 	// and stacking contexts of their ancestors, each with a ::backdrop box behind it. Adding an element that is already in it
 	// moves it to the front. Removing an element from the document (or moving it) takes it, and what is below it, out.
 	// A transform (or a filter) came or went, and nothing else that layout reads.
+	// The element's style changed in a way that needs layout. p_geometry_only: nothing that changed is one of what the boxes are made from (see
+	// STYLE_DIFF_LAYOUT_SHAPE), and no other layout cause has marked the element since the layout last cleared it, so the layout may keep its boxes.
+	void mark_layout_dirty(NodeId p_node, bool p_geometry_only) {
+		const bool only = p_geometry_only && (!(nodes[p_node].dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || nodes[p_node].layout_geometry_only);
+		mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+		nodes[p_node].layout_geometry_only = only;
+	}
 	void mark_containing_dirty(NodeId p_node) {
 		const bool only = !(nodes[p_node].dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || nodes[p_node].layout_containing_only;
 		mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
