@@ -26,6 +26,19 @@
 		func percent() -&gt; float:
 		    return value * 100.0
 		[/codeblock]
+		[b]Exported variables are the component's properties.[/b] A variable the script exports ([code]@export var max_hp := 3[/code], or a C# member with [code][Export][/code]) is set from the host's attribute of the same name, in kebab-case ([code]max-hp="5"[/code]; a C# [code]MaxHp[/code] is [code]max-hp[/code] too), converted to the variable's type: [int], [float], [bool] ([code]"true"[/code], [code]"false"[/code], or the attribute with no value), [String], [Color] (any CSS colour), an enum by name, a vector as numbers separated by spaces ([code]offset="3 4.5"[/code]), an [Array] or [Dictionary] as JSON, a [Resource] as its [code]res://[/code] path. The variables are set before [method _ready], and again when the attribute is set, changed or removed with [method HtmlElement.set_attribute] or [method HtmlElement.remove_attribute]; removing it puts back the value the variable had. A value that does not fit the type is one console problem at the attribute (file, line and column, what is wrong and what to write), and the variable keeps its value. A variable that is not exported cannot be set from a page. [method _attribute_changed] still runs for every attribute and runs [i]after[/i] the exported variable is updated, so a script written the old way, reading [method HtmlElement.get_attribute] itself, keeps working.
+		[code]bind:attr.max-hp="expr"[/code] on the host gives the exported variable the [i]value[/i] of the expression, not its text: an [Array], a [Dictionary], a [Resource] or any other object arrives as it is. The binding's first value arrives after [method _ready]. Such a value is not written to the attribute, and [method _attribute_changed] is called with the attribute's name and two empty strings.
+		The designer's Inspector lists the selected component's exported variables as it lists a node's exports and writes them back as attributes; the language server completes them as attributes, with their types.
+		[codeblock]
+		# Used in a page as &lt;hp-bar value="0.5" tint="tomato"&gt;&lt;/hp-bar&gt;, or &lt;hp-bar bind:attr.value="player.hp"&gt;&lt;/hp-bar&gt;.
+		extends HtmlComponent
+
+		@export var value := 0.0
+		@export var tint := Color.WHITE
+
+		func _attribute_changed(_name: String, _old: String, _new: String) -&gt; void:
+		    host.notify_changed("")  # the variables hold the new values already
+		[/codeblock]
 		Attributes set from script before the element joins the page are seen by [method _ready]; [method _attribute_changed] reports only [method HtmlElement.set_attribute] and [method HtmlElement.remove_attribute], not a change of [code]class[/code] made with [method HtmlElement.add_class]. Component scripts run in a game, and in the editor only when they are [code]@tool[/code]. An export must include the component's [code].html[/code], script and [code].css[/code] files, because nothing references them by path.
 	</description>
 	<tutorials>
@@ -37,7 +50,7 @@
 			<param index="1" name="old_value" type="String" />
 			<param index="2" name="new_value" type="String" />
 			<description>
-				Called when [method HtmlElement.set_attribute] or [method HtmlElement.remove_attribute] changes an attribute of the host. The value is [code]""[/code] when the attribute was absent.
+				Called when [method HtmlElement.set_attribute] or [method HtmlElement.remove_attribute] changes an attribute of the host, also when the attribute only appears or disappears ([code]&lt;ui-x disabled&gt;[/code]: the old and new values are both [code]""[/code]). The value is [code]""[/code] when the attribute was absent. If the script exports a variable of that name, the variable already holds the new value.
 			</description>
 		</method>
 		<method name="_ready" qualifiers="virtual">

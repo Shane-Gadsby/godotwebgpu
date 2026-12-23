@@ -203,6 +203,34 @@ const ComponentDefinition *ComponentRegistry::find(const StringName &p_tag) {
 	return it ? &it->value.def : nullptr;
 }
 
+Ref<Script> ComponentRegistry::load_script(const StringName &p_tag) {
+	ensure_scanned();
+	const ComponentDefinition *def = find(p_tag);
+	if (!def) {
+		return Ref<Script>();
+	}
+	if (def->script.is_valid()) {
+		return def->script;
+	}
+	Vector<String> candidates;
+	if (!def->script_path.is_empty()) {
+		candidates.push_back(def->script_path);
+	} else if (!def->html_path.is_empty()) {
+		const String base = def->html_path.get_basename();
+		candidates.push_back(base + ".gd");
+		candidates.push_back(base + ".gdb");
+	}
+	for (const String &c : candidates) {
+		if (ResourceLoader::exists(c) || FileAccess::exists(c)) {
+			Ref<Script> s = ResourceLoader::load(c);
+			if (s.is_valid()) {
+				return s;
+			}
+		}
+	}
+	return Ref<Script>();
+}
+
 Vector<String> ComponentRegistry::get_tags() {
 	ensure_scanned();
 	Vector<String> tags;
@@ -629,6 +657,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 			}
 		}
 	}
+	ComponentProps::collect(r_template.script, r_template.exports);
 	return true;
 }
 
@@ -953,6 +982,10 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		if (base) {
 			base->set_host(host);
 		}
+		_apply_attributes(p_view, f.node);
+		if (!dom.is_alive(f.node, f.generation)) {
+			continue;
+		}
 		const Variant args[3] = { host, Variant(), Variant() };
 		_call(p_view, object.ptr(), SNAME("_ready"), args, 1);
 	}
@@ -1005,8 +1038,99 @@ void ViewComponents::clear(HtmlView &p_view, bool p_notify) {
 	}
 }
 
-void ViewComponents::attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new) {
-	if (p_old == p_new) {
+const Vector<ComponentExport> *ViewComponents::_exports_of(NodeId p_node) const {
+	HashMap<NodeId, Instance>::ConstIterator it = instances.find(p_node);
+	if (!it || it->value.object.is_null()) {
+		return nullptr;
+	}
+	HashMap<StringName, Template>::ConstIterator t = templates.find(it->value.tag);
+	return t && !t->value.exports.is_empty() ? &t->value.exports : nullptr;
+}
+
+void ViewComponents::_assign_export(HtmlView &p_view, NodeId p_node, const ComponentExport &p_export, const StringName &p_attribute, const String *p_text, const Variant *p_value) {
+	HashMap<NodeId, Instance>::Iterator it = instances.find(p_node);
+	if (!it || it->value.object.is_null()) {
+		return;
+	}
+	const Ref<RefCounted> object = it->value.object;
+	const StringName tag = it->value.tag;
+	Variant value;
+	String what, fix;
+	bool ok = true;
+	bool reset = false;
+	if (p_text) {
+		ok = ComponentProps::from_text(p_export, *p_text, value, what, fix);
+	} else if (p_value && !(p_value->get_type() == Variant::NIL && p_export.type != Variant::OBJECT && !p_export.is_variant)) {
+		ok = ComponentProps::from_value(p_export, *p_value, value, what, fix);
+	} else {
+		reset = true; // The attribute is gone (or a binding gave null to a variable that is not an object): the default comes back.
+		HashMap<StringName, Variant>::Iterator d = it->value.defaults.find(p_export.name);
+		if (!d) {
+			return; // Never set: it still has its default.
+		}
+		value = d->value;
+	}
+	if (!ok) {
+		String shown = p_text ? *p_text : String();
+		if (p_value) {
+			shown = String(*p_value);
+			if (shown.length() > 60) {
+				shown = shown.left(57) + "...";
+			}
+		}
+		int line = 0, column = 0;
+		p_view.source_place(p_node, p_attribute, line, column);
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<%s %s=\"%s\">", String(tag), String(p_attribute), shown), what + " It keeps its default.", fix);
+		return;
+	}
+	if (!reset && !it->value.defaults.has(p_export.name)) {
+		it->value.defaults[p_export.name] = object->get(p_export.name);
+	}
+	bool valid = false;
+	object->set(p_export.name, value, &valid); // The script's setter may run anything: the instance map is not touched after this.
+	if (!valid) {
+		int line = 0, column = 0;
+		p_view.source_place(p_node, p_attribute, line, column);
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<%s %s>", String(tag), String(p_attribute)), vformat("the script's variable '%s' did not take the value (it is %s).", String(p_export.name), ComponentProps::describe_type(p_export)), "Pass a value of the variable's type.");
+	}
+}
+
+// Every attribute of a new instance's host that names an exported variable sets it, before `_ready`.
+void ViewComponents::_apply_attributes(HtmlView &p_view, NodeId p_node) {
+	const Vector<ComponentExport> *exports = _exports_of(p_node);
+	if (!exports) {
+		return;
+	}
+	const Vector<ComponentExport> list = *exports; // Copied: a setter may change the templates.
+	Dom &dom = p_view.get_dom();
+	struct Pair {
+		StringName name;
+		String value;
+	};
+	Vector<Pair> pairs;
+	const uint32_t count = dom.get(p_node).attributes.size();
+	for (uint32_t i = 0; i < count; i++) {
+		const Attribute &a = dom.get(p_node).attributes[i];
+		if (String(a.name).contains_char(':')) {
+			continue; // bind: and on: are the page's own.
+		}
+		pairs.push_back({ a.name, a.value });
+	}
+	const NodeId node = p_node;
+	const uint32_t generation = dom.get(p_node).generation;
+	for (const Pair &pair : pairs) {
+		if (const ComponentExport *e = ComponentProps::find(list, pair.name)) {
+			if (!dom.is_alive(node, generation)) {
+				return;
+			}
+			use_site = node;
+			_assign_export(p_view, node, *e, pair.name, &pair.value, nullptr);
+		}
+	}
+}
+
+void ViewComponents::attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new, bool p_was_present, bool p_is_present) {
+	if (p_old == p_new && p_was_present == p_is_present) {
 		return;
 	}
 	HashMap<NodeId, Instance>::Iterator it = instances.find(p_node);
@@ -1014,8 +1138,56 @@ void ViewComponents::attribute_changed(HtmlView &p_view, NodeId p_node, const St
 		return;
 	}
 	Ref<RefCounted> object = it->value.object;
+	if (!from_binding && !p_name.contains_char(':')) {
+		if (const Vector<ComponentExport> *exports = _exports_of(p_node)) {
+			if (const ComponentExport *e = ComponentProps::find(*exports, p_name)) {
+				const ComponentExport copy = *e;
+				_assign_export(p_view, p_node, copy, StringName(p_name), p_is_present ? &p_new : nullptr, nullptr);
+			}
+		}
+	}
 	const Variant args[3] = { p_name, p_old, p_new };
 	_call(p_view, object.ptr(), SNAME("_attribute_changed"), args, 3);
+}
+
+ViewComponents::BindResult ViewComponents::bind_value(HtmlView &p_view, NodeId p_node, const String &p_name, const Variant &p_value) {
+	const Vector<ComponentExport> *exports = _exports_of(p_node);
+	if (!exports) {
+		return BIND_NONE;
+	}
+	const ComponentExport *e = ComponentProps::find(*exports, p_name);
+	if (!e) {
+		return BIND_NONE;
+	}
+	const ComponentExport copy = *e;
+	_assign_export(p_view, p_node, copy, StringName("bind:" + p_name), nullptr, &p_value);
+	switch (p_value.get_type()) {
+		case Variant::ARRAY:
+		case Variant::DICTIONARY:
+		case Variant::OBJECT:
+		case Variant::CALLABLE:
+		case Variant::SIGNAL:
+		case Variant::PACKED_BYTE_ARRAY:
+		case Variant::PACKED_INT32_ARRAY:
+		case Variant::PACKED_INT64_ARRAY:
+		case Variant::PACKED_FLOAT32_ARRAY:
+		case Variant::PACKED_FLOAT64_ARRAY:
+		case Variant::PACKED_STRING_ARRAY:
+		case Variant::PACKED_VECTOR2_ARRAY:
+		case Variant::PACKED_VECTOR3_ARRAY:
+		case Variant::PACKED_COLOR_ARRAY:
+		case Variant::PACKED_VECTOR4_ARRAY: {
+			HashMap<NodeId, Instance>::Iterator it = instances.find(p_node);
+			if (it && it->value.ready && it->value.object.is_valid()) {
+				Ref<RefCounted> object = it->value.object;
+				const Variant args[3] = { p_name, String(), String() };
+				_call(p_view, object.ptr(), SNAME("_attribute_changed"), args, 3);
+			}
+			return BIND_DONE;
+		}
+		default:
+			return BIND_TEXT;
+	}
 }
 
 Object *ViewComponents::find_handler_object(NodeId p_node, const StringName &p_method) const {

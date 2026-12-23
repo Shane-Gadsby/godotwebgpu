@@ -565,7 +565,8 @@ static LangHoverCard symbol_card(const Ref<LangDocument> &p_doc, const LangSymbo
 					}
 					String attributes;
 					for (const String &p : info->props) {
-						attributes += (attributes.is_empty() ? "" : ", ") + String("`") + p + "`";
+						const LangComponentExport *ex = info->find_export(p);
+						attributes += (attributes.is_empty() ? "" : ", ") + String("`") + p + (ex && !ex->type.is_empty() ? ": " + ex->type : String()) + "`";
 					}
 					if (!attributes.is_empty()) {
 						add_fact(card, "Attributes", attributes);
@@ -837,6 +838,23 @@ static LangHoverCard html_token_card(const Ref<LangDocument> &p_doc, const LangP
 		case TOKEN_HTML_ATTRIBUTE_NAME: {
 			const String name = p_text.to_lower();
 			const LangDocEntry e = LangDocs::get_attribute(p_info.tag, name);
+			const LangComponentInfo *component = p_context.snapshot.is_valid() ? p_context.snapshot->find_component(p_info.tag) : nullptr;
+			const LangComponentExport *exported = component ? component->find_export(name) : nullptr;
+			if (exported) {
+				// An exported variable of the component's script (task 636): the type and the default come with the name.
+				set_card(card, LANG_HOVER_ATTRIBUTE, "Component property", name, range);
+				card.syntax = vformat("%s=\"...\" (%s)", name, exported->type.is_empty() ? String("Variant") : exported->type);
+				card.description = vformat("Sets the exported variable `%s` of the component's script%s, in the variable's own type: a number, a bool, a color, an enum's name, a vector as `x y`. `bind:attr.%s` passes a real value.", exported->variable, exported->default_text.is_empty() ? String() : vformat(" (default `%s`)", exported->default_text), name);
+				card.has_support = true;
+				card.support = LANG_SUPPORT_EXTENSION;
+				card.doc_url = LangCatalog::get_component_docs_url();
+				add_fact(card, "Type", exported->type.is_empty() ? String("Variant") : exported->type);
+				if (!exported->default_text.is_empty()) {
+					add_fact(card, "Default", exported->default_text);
+				}
+				add_fact(card, "Script", component->script_path);
+				break;
+			}
 			set_card(card, LANG_HOVER_ATTRIBUTE, e.support == LANG_SUPPORT_EXTENSION ? "Godot attribute" : "HTML attribute", name, range);
 			if (e.found) {
 				card.description = e.description;

@@ -114,9 +114,10 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	const StringName name(normalize_attribute_name(p_name));
 	const String *old_ptr = view->dom.get_attribute(node, name); // components: attribute_changed needs the old value
 	const String old = old_ptr ? *old_ptr : String();
+	const bool had = old_ptr != nullptr;
 	view->dom.set_attribute(node, name, p_value);
 	view->note_node_changed(node);
-	view->components.attribute_changed(*view, node, String(name), old, p_value);
+	view->components.attribute_changed(*view, node, String(name), old, p_value, had, true);
 	if (String(name).begins_with("bind:")) {
 		view->bindings.attribute_changed(*view, node, name); // binding
 	}
@@ -130,7 +131,7 @@ void HtmlElement::remove_attribute(const String &p_name) {
 	view->dom.remove_attribute(node, name);
 	view->note_node_changed(node);
 	if (old_ptr) {
-		view->components.attribute_changed(*view, node, String(name), old, String());
+		view->components.attribute_changed(*view, node, String(name), old, String(), true, false);
 		if (String(name).begins_with("bind:")) {
 			view->bindings.attribute_changed(*view, node, name); // binding
 		}

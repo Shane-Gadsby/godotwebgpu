@@ -252,22 +252,43 @@ Component: the tag is the file name, which needs a hyphen. Inside its template, 
 ```gdscript res://components/ui-bar.gd
 extends HtmlComponent
 # The base class already has `host` (the element): declaring it again is a parse error and the component loses its script.
-var value := 0.0
+@export var value := 0.0  # set by <ui-bar value="0.5">, as a float, before _ready
 
 
-func _ready(_host: HtmlElement) -> void:
-	value = float(host.get_attribute("value"))
-
-
-func _attribute_changed(name: String, _old: String, new: String) -> void:
-	if name == "value":
-		value = float(new)
+func _attribute_changed(name: String, _old: String, _new: String) -> void:
+	if name == "value":  # `value` already holds the new number
 		host.notify_changed("")
 
 
 func scale_x() -> String:
 	return "scaleX(%f)" % value
 ```
+
+**Component properties.** A component script's exported variables (`@export var max_hp := 3`, C# `[Export]`) are its properties: the host's attribute of
+the same name sets them, converted to the variable's type, before `_ready`, and again whenever the attribute is set, changed or removed.
+A plain `var` is not reachable from the page.
+
+- The attribute is the variable's name in kebab-case: `max_hp` is `max-hp` (`max_hp="..."` and any capitals work too; a C# `MaxHp` is `max-hp`).
+- Removing the attribute puts back the value the variable had before the attribute first set it (its default).
+- `int` (`"3"`), `float` (`"0.5"`), `bool` (`"true"`, `"false"`, `"1"`, `"0"`, `"yes"`, `"no"`, `"on"`, `"off"`, or the attribute with no value: `<ui-x disabled>`),
+  `String`, `StringName`, `NodePath`, `Color` (any CSS colour: `#rrggbb`, `rgb()`, `tomato`), an enum **by name** (`mode="big"`, case and `-`/`_`
+  do not matter; its number also works), `Vector2`/`Vector3`/`Vector4`/`Rect2` and their `i` forms as numbers separated by spaces or commas
+  (`offset="3 4.5"`), `Array`, `Dictionary` and the packed arrays as JSON (`items="[1, 2, 3]"`), a `Resource` as its `res://` path, an untyped variable as the text.
+- A value that does not fit is one console problem at the attribute (`res://ui/menu.html:12:9 <ui-bar max-hp="lots">: "lots" is not an int, which 'max_hp' is. It keeps its default. Write a whole number...`)
+  and the variable keeps what it had. Nothing crashes.
+- `_attribute_changed(name, old, new)` still runs for every attribute, the exported ones too, **after** the variable is updated, so a
+  component written the old way (reading `host.get_attribute()` by hand) keeps working, and one can drop its parsing without dropping its hook.
+- Plain attributes are applied before `_ready`. `bind:attr.<name>` values arrive when the binding first runs, which is after `_ready`: do the
+  work that depends on them in a `set(value)` block of the variable or in `_attribute_changed`.
+- `bind:attr.<name>="expr"` on a component passes the **real value** to the exported variable: an Array, a Dictionary, a Resource, an Object, not
+  their text (`<ui-list bind:attr.items="inventory.items" bind:attr.icon="item.icon"></ui-list>`). An Array, Dictionary or Object is not written to
+  the attribute at all, and `_attribute_changed` is called with the name and two empty strings. An int bound to a `String` variable becomes its
+  text, a text bound to an `int` variable is parsed like an attribute, and a value of the wrong type is a console problem. `null` puts back the default
+  (for an Object variable it is `null`).
+- The designer's Inspector lists the selected component's exports under the element's id and classes, each with the editor of its type (a number, a
+  checkbox, a colour picker, an enum dropdown), and writes the attribute into the page. The language server completes `max-hp` (with its type) on the
+  component's tag, and `bind:attr.` offers the same names; hover shows the type and the default. An export of an Object type is not listed in the Inspector
+  (text cannot carry it): pass it with `bind:attr.`.
 
 In a scene, the node is `type="HtmlView"` with `document` set and full-rect anchors. From code: `add_child(view)` and
 `view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)`.
