@@ -170,6 +170,20 @@ struct CascadeResult {
 	}
 };
 
+// Scratch that one call at a time needs (the styles a value is checked against, the two sides of a comparison, the winners of one element's
+// cascade): kept per thread and shared by every engine on it, not carried by each view (58 KB of them in a view's engine). The style
+// engine is entered by one call at a time on a thread, and none of these is held across a call into another engine; the cascade is leased
+// (CascadeLease) because an update holds it while it styles element after element.
+struct StyleScratch {
+	ComputedStyle probe_a, probe_b; // inherited_differs()
+	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
+	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place())
+};
+StyleScratch &style_scratch(); // this thread's, made on first use
+CascadeResult *cascade_scratch_take(); // a CascadeResult of this thread's pool, empty
+void cascade_scratch_give(CascadeResult *p_cascade);
+void style_scratch_release(); // frees this thread's scratch (the module's shutdown, before the StringName table goes)
+
 // A valid @property registration (CSS Properties and Values API Level 1). `initial` is already a computed value.
 struct RegisteredProperty {
 	bool inherits = true;
@@ -400,6 +414,7 @@ struct StyleEngine::Impl {
 		if (starting_cascade_ptr) {
 			memdelete(starting_cascade_ptr);
 		}
+		memdelete(picker_parent_style_ptr);
 	}
 	bool ua_enabled = true;
 	Vector<StyleSheetEntry> sheets;
@@ -631,8 +646,7 @@ struct StyleEngine::Impl {
 	uint8_t invalidation_flags(const StyleInvalidation &p_entry) const;
 	void apply_invalidations(Dom &p_dom);
 	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom = nullptr);
-	ComputedStyle probe_a, probe_b;
-	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
+	// (probe_a, probe_b, expand_scratch, expand_scratch_part and anim_old_values are style_scratch()'s)
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
@@ -736,7 +750,13 @@ struct StyleEngine::Impl {
 	NodeId picker_parent_select = INVALID_NODE;
 	uint32_t picker_parent_class = 0;
 	bool picker_parent_used = false; // the picker is base-select: the options inherit from it
-	ComputedStyle picker_parent_style;
+	ComputedStyle *picker_parent_style_ptr = nullptr; // made with the first picker that is base-select (a view without one never has it)
+	ComputedStyle &picker_parent_style_ref() {
+		if (!picker_parent_style_ptr) {
+			picker_parent_style_ptr = memnew(ComputedStyle);
+		}
+		return *picker_parent_style_ptr;
+	}
 	int picker_parent_kw = 3;
 	HashMap<uint64_t, ElementShare> element_shares; // (fingerprint id << 32 | parent style class) -> the donor's share_key.
 	StyleEngine::SharingStats sharing_stats;
@@ -753,7 +773,6 @@ struct StyleEngine::Impl {
 	void forget_destroyed(Dom &p_dom);
 	bool animate_in_place = true; // StyleEngine::set_animate_in_place()
 	StyleEngine::AnimationTickStats anim_stats;
-	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place()).
 	LocalVector<uint16_t> anim_props; // Scratch of anim_update_in_place().
 	int32_t max_animations = 0; // Elements animating at once (dom/html_limits.h); 0: no limit.
 	bool warned_animations = false;
@@ -761,8 +780,25 @@ struct StyleEngine::Impl {
 	Vector<StyleEvent> anim_events; // finish, cancel and remove of Animation objects (uid set)
 	double now = 0.0;
 
-	// Scratch.
-	CascadeResult cascade;
+	// Scratch: the cascade of the element being styled, leased from the thread's pool by update() and compute_part_style() for as long as they run
+	// (an engine at rest holds none: 17 KB).
+	CascadeResult *cascade_ptr = nullptr;
+	struct CascadeLease {
+		Impl &impl;
+		const bool owns;
+		explicit CascadeLease(Impl &p_impl) :
+				impl(p_impl), owns(p_impl.cascade_ptr == nullptr) {
+			if (owns) {
+				impl.cascade_ptr = cascade_scratch_take();
+			}
+		}
+		~CascadeLease() {
+			if (owns) {
+				cascade_scratch_give(impl.cascade_ptr);
+				impl.cascade_ptr = nullptr;
+			}
+		}
+	};
 	// Two more cascades, 17 KB each (the winners of every longhand, twice), that a page seldom needs: made with the first `revert-layer` or
 	// @starting-style element, not with every view (task 526).
 	CascadeResult *rollback_cascade_ptr = nullptr; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)

@@ -955,7 +955,26 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 	if (hold.active && hold.mouse && !hold.completed && _alive(hold.node) && (p_new == INVALID_NODE || !dom.is_inclusive_ancestor(hold.node.id, p_new))) {
 		_hold_cancel(true); // the pointer left the element being held
 	}
-	LocalVector<NodeId> old_chain, new_chain;
+	// The two chains are kept between calls (a pointer move that changes what is hovered used to allocate both): a call made from inside
+	// one of the events below takes lists of its own.
+	LocalVector<NodeId> local_old, local_new;
+	const bool scratch_free = !hover_chains_busy;
+	LocalVector<NodeId> &old_chain = scratch_free ? hover_old_chain : local_old;
+	LocalVector<NodeId> &new_chain = scratch_free ? hover_new_chain : local_new;
+	struct ScratchGuard {
+		bool *busy;
+		LocalVector<NodeId> *a, *b;
+		~ScratchGuard() {
+			if (busy) {
+				a->clear();
+				b->clear();
+				*busy = false;
+			}
+		}
+	} guard{ scratch_free ? &hover_chains_busy : nullptr, &old_chain, &new_chain };
+	hover_chains_busy = hover_chains_busy || scratch_free;
+	old_chain.clear();
+	new_chain.clear();
 	ancestor_chain(dom, old, old_chain);
 	ancestor_chain(dom, p_new, new_chain);
 	for (NodeId n : old_chain) {
@@ -1197,7 +1216,7 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 		*r_contained = false;
 	}
 	BoxId b = INVALID_BOX;
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_start);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_start);
 	if (it) {
 		b = it->value;
 	}
@@ -1434,7 +1453,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 bool HtmlView::_page_scroll(int p_direction) {
 	NodeId start = _alive(focused) ? focused.id : (_top_modal() != INVALID_NODE ? _top_modal() : _root_element());
 	BoxId first_scrollable = INVALID_BOX;
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(start);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(start);
 	for (BoxId b = it ? it->value : INVALID_BOX; b != INVALID_BOX && b < layout_tree.boxes.size(); b = layout_tree.boxes[b].parent) {
 		const Vector2 max_scroll = _max_scroll(b);
 		const bool scrollable = max_scroll.x > 0.0f || max_scroll.y > 0.0f;
@@ -1561,7 +1580,7 @@ bool HtmlView::_is_focusable(NodeId p_node) const {
 		return false;
 	}
 	// Being rendered: a box exists (display: none has none) and it is not visibility: hidden.
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -1571,7 +1590,7 @@ bool HtmlView::_is_focusable(NodeId p_node) const {
 	}
 	// Inside content-visibility: hidden (hidden=until-found): the contents are skipped, so nothing in them takes focus.
 	for (NodeId a = dom.get(p_node).parent; a != INVALID_NODE && dom.is_alive(a) && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
-		HashMap<NodeId, BoxId>::ConstIterator ai = layout_tree.node_to_box.find(a);
+		NodeBoxMap::ConstIterator ai = layout_tree.node_to_box.find(a);
 		if (ai && layout_tree.boxes[ai->value].style && layout_tree.boxes[ai->value].style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN) {
 			return false;
 		}
@@ -1645,7 +1664,7 @@ void HtmlView::_on_files_dropped(const Vector<String> &p_files) {
 }
 
 Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
 	}
@@ -1658,7 +1677,7 @@ Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
 
 bool HtmlView::_visual_quad_of(NodeId p_node, bool p_apply_scroll, Vector2 *r_corners) const {
 	Vector2 pts[4];
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -2018,7 +2037,7 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 	update_now();
 	cv_pinned = p_node; // content-visibility: what it is in stays laid out (the view is on its way there)
 	_force_geometry(p_node);
-	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return;
 	}

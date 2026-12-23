@@ -197,6 +197,7 @@ void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringN
 			a.value = p_value;
 			a.span = SourceSpan();
 			a.value_span = SourceSpan();
+			p_view.get_forms().note_changed(p_node); // prepare() works its text out again
 			p_dom.note_touched(p_node, p_name); // sync_parts() looks at this control with the next change
 			p_dom.mark_dirty(p_node, DIRTY_PAINT);
 			p_view.queue_update();
@@ -437,6 +438,7 @@ void FormControls::_write_text_value(HtmlView &p_view, NodeId p_node, const Stri
 		const NodeId text = first_text_child(dom, p_node, only);
 		if (only && !toggles) {
 			dom.get_mut(text).text = p_value;
+			states.mark(p_node);
 			dom.mark_dirty(p_node, DIRTY_PAINT);
 		} else {
 			dom.set_text_content(p_node, p_value);
@@ -460,7 +462,14 @@ String FormControls::_display_string(const Dom &p_dom, NodeId p_node, const Stri
 	return p_value;
 }
 
+// The caret appeared or went (a blink): nothing of the control's value, validity or accessibility changed, only the paint of it.
+void FormControls::_touch_caret(HtmlView &p_view, NodeId p_node) {
+	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
+	p_view.queue_update();
+}
+
 void FormControls::_touch(HtmlView &p_view, NodeId p_node) {
+	states.mark(p_node);
 	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
 	p_view.queue_update();
 	p_view.a11y.mark_dirty(); // the caret and the selection are in the accessibility tree
@@ -1224,7 +1233,7 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	const bool rtl = rs && rs->direction == DIRECTION_RTL;
 	// A vertical slider (Chrome 159): Down moves along a track that runs down the page and Up along one that runs up it; Right adds and Left
 	// subtracts, the other way round in sideways-lr, whatever the direction.
-	HashMap<NodeId, BoxId>::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
 	const uint8_t frame = fit ? p_view.layout_tree.boxes[fit->value].frame : (uint8_t)FRAME_H;
 	const bool vertical = frame_vertical(frame);
 	const bool down = range_runs_down(rs, frame);
@@ -1269,7 +1278,7 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 
 bool FormControls::_set_range_from_point(HtmlView &p_view, NodeId p_node, Vector2 p_point, bool p_fire) {
 	Dom &dom = p_view.dom;
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -1280,11 +1289,11 @@ bool FormControls::_set_range_from_point(HtmlView &p_view, NodeId p_node, Vector
 	float thumb_w = 16.0f;
 	const NodeId track = _find_part(dom, p_node, "slider-track");
 	const NodeId thumb = _find_part(dom, p_node, "slider-thumb");
-	HashMap<NodeId, BoxId>::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : HashMap<NodeId, BoxId>::ConstIterator();
+	NodeBoxMap::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : NodeBoxMap::ConstIterator();
 	if (tit) {
 		c = p_view.layout_tree.boxes[tit->value].content_rect(); // the thumb travels inside the track's border
 	}
-	HashMap<NodeId, BoxId>::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : HashMap<NodeId, BoxId>::ConstIterator();
+	NodeBoxMap::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : NodeBoxMap::ConstIterator();
 	if (hit) {
 		const Box &tb = p_view.layout_tree.boxes[hit->value];
 		// the margin box: Chrome's thumb overhangs the track (and its border) by two pixels at each end
@@ -1423,7 +1432,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	if (kind == KIND_NONE || is_disabled(dom, node)) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
 	if (!it) {
 		return false;
 	}
@@ -1576,8 +1585,8 @@ bool FormControls::_switch_press(HtmlView &p_view, NodeId p_node, const Vector2 
 	if (track == INVALID_NODE || thumb == INVALID_NODE || is_disabled(dom, p_node)) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator tr = p_view.layout_tree.node_to_box.find(track);
-	HashMap<NodeId, BoxId>::ConstIterator th = p_view.layout_tree.node_to_box.find(thumb);
+	NodeBoxMap::ConstIterator tr = p_view.layout_tree.node_to_box.find(track);
+	NodeBoxMap::ConstIterator th = p_view.layout_tree.node_to_box.find(thumb);
 	if (!tr || !th) {
 		return false;
 	}
@@ -1646,7 +1655,8 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 	}
 	// Events fired below run script, which may add states: walk a copy of the keys.
 	LocalVector<NodeId> active;
-	for (const KeyValue<NodeId, State> &kv : states) {
+	const StateMap &const_states = states; // (a walk that writes nothing stamps no state)
+	for (const KeyValue<NodeId, State> &kv : const_states) {
 		if (kv.value.dragging || kv.value.range_dragging) {
 			active.push_back(kv.key);
 		}
@@ -1662,7 +1672,7 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 			st.range_dragging = false;
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
+		NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
 		if (!it) {
 			continue;
 		}
@@ -1729,7 +1739,7 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 		const NodeId node = cancel_node;
 		const NodeId part = cancel_part;
 		cancel_node = cancel_part = INVALID_NODE;
-		HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(part);
+		NodeBoxMap::ConstIterator pit = p_view.layout_tree.node_to_box.find(part);
 		if (dom.is_alive(node) && pit && p_view.layout_tree.boxes[pit->value].border_rect.has_point(p_event->get_position() + p_view._scroll_of_ancestors(pit->value)) && !_get_text_value(dom, node).is_empty()) {
 			State &cst = _state(dom, node);
 			_write_text_value(p_view, node, String());
@@ -2079,7 +2089,7 @@ bool FormControls::_spin_press(HtmlView &p_view, NodeId p_control, NodeId p_part
 
 // -1 for the lower half of the spin button (down), 1 for the upper (up), 0 when the part has no box.
 int FormControls::_spin_half(HtmlView &p_view, NodeId p_part, const Vector2 &p_pos) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_part);
 	if (!it) {
 		return 0;
 	}
@@ -2105,7 +2115,7 @@ void FormControls::hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p
 		dom.remove_attribute(spin_hover_part, half_attr);
 	}
 	spin_hover_part = part;
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
 	const Vector2 pos = it ? p_pos + p_view._scroll_of_ancestors(it->value) : p_pos;
 	const String want = _spin_half(p_view, part, pos) > 0 ? "up" : "down";
 	const String *cur = dom.get_attribute(part, half_attr);
@@ -2136,7 +2146,7 @@ void FormControls::tick(HtmlView &p_view, double p_delta) {
 	if (!is_text_field(p_view.dom, node)) {
 		return;
 	}
-	State *st = states.getptr(node);
+	State *st = states.peek(node); // (the blink and the IME position are not what prepare() works the text out from)
 	if (!st || st->generation != p_view.dom.get(node).generation) {
 		return;
 	}
@@ -2145,13 +2155,13 @@ void FormControls::tick(HtmlView &p_view, double p_delta) {
 		st->blink = 0.0;
 		if (!st->caret_on) {
 			st->caret_on = true;
-			_touch(p_view, node);
+			_touch_caret(p_view, node);
 		}
 	} else if (st->blink >= CARET_BLINK_HALF_PERIOD) {
 		st->blink = Math::fmod(st->blink, (double)CARET_BLINK_HALF_PERIOD);
 		st->caret_on = !st->caret_on;
 		if (st->anchor == st->caret) {
-			_touch(p_view, node);
+			_touch_caret(p_view, node); // a blink repaints the field: no validity, no accessibility tree
 		}
 	}
 	if (!_is_editable(p_view.dom, node)) {
@@ -2320,16 +2330,24 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 // ---------------------------------------------------------------------------------------------------------------------
 // prepare(): shape text, place the caret, the selection and the scroll
 
-void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh) {
-	// Forget the state of elements that are gone.
-	LocalVector<NodeId> dead;
-	for (const KeyValue<NodeId, State> &kv : states) {
-		if (!p_dom.is_alive(kv.key, kv.value.generation)) {
-			dead.push_back(kv.key);
+void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh, uint32_t p_style_stamp, bool p_force) {
+	// Whether anything a control's text is worked out from may have changed since the last time: the layout, the document's content (a
+	// value or placeholder written by a script, an option), a computed style, which control has the focus, or a new tree. When none did,
+	// only a control something stamped (the user typed in it, moved its caret, scrolled it) or whose box moved is worked out again.
+	const bool stable = prepared && !p_force && !p_layout_fresh && prepared_tree == &p_tree && text_boxes_tree == &p_tree && prepared_content_version == p_dom.get_content_version() && prepared_style_stamp == p_style_stamp && prepared_focus == p_focused;
+	prepared = false;
+	// Forget the state of elements that are gone (only a change of the document can make one).
+	if (!stable) {
+		LocalVector<NodeId> dead;
+		const StateMap &const_states = states;
+		for (const KeyValue<NodeId, State> &kv : const_states) {
+			if (!p_dom.is_alive(kv.key, kv.value.generation)) {
+				dead.push_back(kv.key);
+			}
 		}
-	}
-	for (NodeId n : dead) {
-		states.erase(n);
+		for (NodeId n : dead) {
+			states.erase(n);
+		}
 	}
 	if (!TextServerManager::get_singleton() || TextServerManager::get_singleton()->get_primary_interface().is_null()) {
 		return;
@@ -2357,10 +2375,24 @@ void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, Layout
 		if (box.type != BOX_REPLACED || box.node == INVALID_NODE || !p_dom.is_alive(box.node)) {
 			continue;
 		}
+		if (stable) {
+			const State *known = states.peek(box.node);
+			if (known && known->generation == p_dom.get(box.node).generation && !states.is_stale(*known) && known->built_style == box.style && known->built_rect == box.border_rect && box.text_fragments.size() >= known->lines.size() && (known->shaped_ok || !box.style)) {
+				continue; // as it was built: the text, the caret and the selection are what they were
+			}
+		}
 		const Kind kind = kind_of(p_dom, box.node);
 		State &st = _state(p_dom, box.node);
 		_build_text(p_dom, p_styles, p_tree, b, box.node, kind, st, p_focused);
+		st.built_style = box.style;
+		st.built_rect = box.border_rect;
+		states.built(st);
 	}
+	prepared = true;
+	prepared_tree = &p_tree;
+	prepared_content_version = p_dom.get_content_version();
+	prepared_style_stamp = p_style_stamp;
+	prepared_focus = p_focused;
 }
 
 // The grapheme boundaries of a shaped line, as x offsets from its visual left edge (0 first, the width last).
@@ -2460,6 +2492,7 @@ void FormControls::_apply_ellipsis(Box &p_box, State &p_state, const ComputedSty
 }
 
 void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused) {
+	cost_stats.text_builds++;
 	Box &box = p_tree.boxes[p_box];
 	const ComputedStyle *style = box.style;
 	TextServer *ts = TS.ptr();
@@ -2538,7 +2571,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			if (t != SNAME("-godot-pe-inner-spin-button") && t != SNAME("-godot-pe-search-cancel-button") && t != SNAME("-godot-pe-calendar-picker-indicator")) {
 				continue;
 			}
-			HashMap<NodeId, BoxId>::ConstIterator pit = p_tree.node_to_box.find(c);
+			NodeBoxMap::ConstIterator pit = p_tree.node_to_box.find(c);
 			if (!pit) {
 				continue;
 			}

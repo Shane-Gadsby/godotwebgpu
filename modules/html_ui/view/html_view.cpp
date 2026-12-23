@@ -96,11 +96,8 @@ HtmlView::HtmlView() {
 			},
 			this);
 	layout_engine.gate = &gate;
-	measure_engine.gate = &gate;
 	layout_engine.media = &media;
 	layout_engine.media_env = &last_env;
-	measure_engine.media_env = &last_env;
-	measure_engine.media = &media;
 	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
 	style_engine.set_max_animations(limits.max_animations);
 	localization.init(this); // localisation
@@ -123,6 +120,16 @@ void HtmlView::_on_children_changed() {
 void HtmlView::_on_child_renamed() {
 	slots_dirty = true;
 	queue_update();
+}
+
+HtmlView::Measure &HtmlView::_measure() {
+	if (!measure) {
+		measure = memnew(Measure);
+		measure->engine.gate = &gate;
+		measure->engine.media_env = &last_env;
+		measure->engine.media = &media;
+	}
+	return *measure;
 }
 
 HtmlView::~HtmlView() {
@@ -159,6 +166,8 @@ HtmlView::~HtmlView() {
 	if (document.is_valid()) {
 		document->disconnect_changed(callable_mp(this, &HtmlView::_on_document_changed));
 	}
+	memdelete(measure);
+	measure = nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -456,8 +465,10 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	layout_tree.reset_content_visibility();
 	layout_tree.clear();
 	cull_cache.invalidate();
-	measure_tree.reset_content_visibility();
-	measure_tree.clear();
+	if (measure) {
+		measure->tree.reset_content_visibility();
+		measure->tree.clear();
+	}
 	cv_pinned = HtmlUI::INVALID_NODE;
 	cv_signature = 0;
 	display_list.clear();
@@ -942,7 +953,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
 		if (layout_forced) {
 			layout_tree.retained = false; // Fonts, sheets or the like changed: no partial layout may reuse the tree.
-			measure_tree.retained = false;
+			if (measure) {
+				measure->tree.retained = false;
+			}
 		}
 		layout_tree.incremental_enabled = true;
 		layout_engine.base_path = _document_path();
@@ -1071,7 +1084,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		ctx.pointer_valid = pointer_inside;
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
-		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
+		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out, style_engine.get_computed_stamp(), paint_forced); // forms
 		ctx.text_fx = text_fx.sync(*this, laid_out, paint_forced || flags != 0); // the typewriter and text effects (view/html_view_text_fx.cpp)
 		if (find.active) {
 			if (laid_out) {
@@ -1134,7 +1147,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	}
 	_scan_and_clear_dirty(flags, true);
 	layout_tree.sync_styles(dom, style_result); // every tree that holds style pointers has seen the moves before they are dropped
-	measure_tree.sync_styles(dom, style_result);
+	if (measure) {
+		measure->tree.sync_styles(dom, style_result);
+	}
 	style_result.end_frame(); // the layout and paint have used the styles that moved: what was let go of this frame can be freed
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
@@ -1165,7 +1180,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 bool HtmlView::_sync_container_sizes() {
 	bool restyle = false;
 	for (const NodeId n : style_engine.get_query_containers()) {
-		HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(n);
+		NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(n);
 		const bool anchored = style_engine.is_anchored_container(n);
 		if (!it || it->value >= layout_tree.boxes.size() || layout_tree.boxes[it->value].node != n) {
 			if (anchored && style_engine.set_anchored_state(dom, n, StyleEngine::AnchoredState())) {
@@ -1301,6 +1316,27 @@ void HtmlView::_frame(double p_delta) {
 	}
 }
 
+bool HtmlView::covers_opaquely(const Rect2 &p_area) const {
+	if (!get_rect().encloses(p_area) || get_modulate().a < 1.0f || get_self_modulate().a < 1.0f || get_rotation() != 0.0f || get_scale() != Vector2(1, 1)) {
+		return false;
+	}
+	const NodeId root = _root_element();
+	if (root == INVALID_NODE) {
+		return false;
+	}
+	const ComputedStyle *root_style = _style_of(root);
+	const ComputedStyle *page = style_result.viewport_style(dom); // the colour of the page: html's, or the body's passed up to it
+	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->filter.is_empty() || root_style->has_transform()) {
+		return false;
+	}
+	const NodeId body = dom.get_body();
+	const ComputedStyle *body_style = body != INVALID_NODE ? _style_of(body) : nullptr;
+	if (body_style && body_style->opacity < 1.0f) {
+		return false;
+	}
+	return page->background_color.a >= 1.0f;
+}
+
 void HtmlView::_apply_scroll_offsets() {
 	_hit_changed();
 	if (layout_tree.boxes.is_empty()) {
@@ -1425,7 +1461,7 @@ void HtmlView::_position_slots() {
 			continue;
 		}
 		matched.insert(c);
-		HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(n);
+		NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(n);
 		if (!it) {
 			// display: none (or no box): the slot is not on screen.
 			if (c->is_visible() && !hidden_children.has(c->get_instance_id())) {
@@ -1490,6 +1526,8 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 	if (layout_tree.has_flows) {
 		// A box of another flow (a vertical block in a horizontal page) is measured by laying it out in its own frame, which leaves its subtree
 		// there: the view's own tree must not be the one measured, or its boxes stay turned (an input in a vertical div 158 x 21 instead of 21 x 158).
+		HtmlUI::LayoutEngine &measure_engine = _measure().engine;
+		HtmlUI::LayoutTree &measure_tree = _measure().tree;
 		measure_engine.base_path = _document_path();
 		measure_tree.incremental_enabled = true;
 		measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
@@ -1521,10 +1559,14 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		}
 		if (derive) {
 			// The scratch tree falls behind the document, so it is laid out in full the next time.
-			measure_tree.retained = false;
+			if (measure) {
+				measure->tree.retained = false;
+			}
 			min_size_derived++;
 		} else {
 			// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
+			HtmlUI::LayoutEngine &measure_engine = _measure().engine;
+			HtmlUI::LayoutTree &measure_tree = _measure().tree;
 			measure_engine.base_path = _document_path();
 			measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
 			measure_engine.layout(dom, style_result, Vector2(min_w, 0.0f), measure_tree);
@@ -1544,6 +1586,8 @@ void HtmlView::_measure_min_size_only() {
 	if (!dom.is_alive(dom.get_document()) || _root_element() == INVALID_NODE) {
 		return;
 	}
+	HtmlUI::LayoutEngine &measure_engine = _measure().engine;
+	HtmlUI::LayoutTree &measure_tree = _measure().tree;
 	measure_engine.base_path = _document_path();
 	measure_tree.retained = false;
 	measure_tree.incremental_enabled = true;
@@ -2291,7 +2335,7 @@ HtmlView::NodeRef HtmlView::_ref(NodeId p_node) const {
 Rect2 HtmlView::get_node_rect(NodeId p_node, bool p_apply_scroll) {
 	update_now();
 	_force_geometry(p_node); // inside content-visibility skipped contents: laid out for this question, as Chrome does
-	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
 	}
@@ -2312,7 +2356,7 @@ Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
 		update_now();
 	}
 	_force_geometry(p_node);
-	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
 	}

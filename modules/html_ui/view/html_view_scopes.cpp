@@ -1255,25 +1255,32 @@ void HtmlView::_sync_prompts() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Gamepad comforts
 
+static uint64_t input_action_checks = 0;
+
+uint64_t HtmlView::get_input_action_checks_for_test() {
+	return input_action_checks;
+}
+
 void HtmlView::ensure_input_actions() {
+	input_action_checks++;
 	InputMap *map = InputMap::get_singleton();
 	if (!map) {
 		return;
 	}
 	struct Def {
-		const char *name;
+		StringName name; // (made once: has_action() with a C string builds a name from the text every call)
 		JoyAxis axis;
 		float value;
 	};
 	static const Def defs[] = {
-		{ "html_ui_scroll_left", JoyAxis::RIGHT_X, -1.0f },
-		{ "html_ui_scroll_right", JoyAxis::RIGHT_X, 1.0f },
-		{ "html_ui_scroll_up", JoyAxis::RIGHT_Y, -1.0f },
-		{ "html_ui_scroll_down", JoyAxis::RIGHT_Y, 1.0f },
-		{ "html_ui_cursor_left", JoyAxis::LEFT_X, -1.0f },
-		{ "html_ui_cursor_right", JoyAxis::LEFT_X, 1.0f },
-		{ "html_ui_cursor_up", JoyAxis::LEFT_Y, -1.0f },
-		{ "html_ui_cursor_down", JoyAxis::LEFT_Y, 1.0f },
+		{ StringName("html_ui_scroll_left"), JoyAxis::RIGHT_X, -1.0f },
+		{ StringName("html_ui_scroll_right"), JoyAxis::RIGHT_X, 1.0f },
+		{ StringName("html_ui_scroll_up"), JoyAxis::RIGHT_Y, -1.0f },
+		{ StringName("html_ui_scroll_down"), JoyAxis::RIGHT_Y, 1.0f },
+		{ StringName("html_ui_cursor_left"), JoyAxis::LEFT_X, -1.0f },
+		{ StringName("html_ui_cursor_right"), JoyAxis::LEFT_X, 1.0f },
+		{ StringName("html_ui_cursor_up"), JoyAxis::LEFT_Y, -1.0f },
+		{ StringName("html_ui_cursor_down"), JoyAxis::LEFT_Y, 1.0f },
 	};
 	for (const Def &d : defs) {
 		if (map->has_action(d.name)) {
@@ -1354,7 +1361,7 @@ void HtmlView::_fire_context_menu_from_input() {
 	dispatch_event(ev, target);
 }
 
-static bool actions_exist(const char *const *p_names, int p_count) {
+static bool actions_exist(const StringName *p_names, int p_count) {
 	InputMap *map = InputMap::get_singleton();
 	if (!map) {
 		return false;
@@ -1370,14 +1377,16 @@ static bool actions_exist(const char *const *p_names, int p_count) {
 // The right stick scrolls the scroll container under the focus (else the document): the speed grows with the square of how far the
 // stick is pushed, and the dead zone is the InputMap's own, for the html_ui_scroll_* actions.
 void HtmlView::_tick_scroll_comfort(double p_delta) {
-	static const char *const names[4] = { "html_ui_scroll_left", "html_ui_scroll_right", "html_ui_scroll_up", "html_ui_scroll_down" };
+	static const StringName names[4] = { StringName("html_ui_scroll_left"), StringName("html_ui_scroll_right"), StringName("html_ui_scroll_up"), StringName("html_ui_scroll_down") };
 	Input *input = Input::get_singleton();
 	if (!input || !stick_scroll_enabled || view_inert || (!_alive(focused) && !has_focus() && modals.is_empty())) {
 		return;
 	}
-	ensure_input_actions();
-	if (!actions_exist(names, 4)) {
-		return;
+	if (!actions_exist(names, 4)) { // (the actions are made when a view enters the tree: looked for again only when they are not there)
+		ensure_input_actions();
+		if (!actions_exist(names, 4)) {
+			return;
+		}
 	}
 	const Vector2 v = input->get_vector(names[0], names[1], names[2], names[3]);
 	if (v == Vector2()) {
@@ -1464,7 +1473,7 @@ void HtmlView::_sync_cursor_element() {
 // The left stick moves the cursor (the html_ui_cursor_* actions): slower over something that takes focus, and when the stick rests
 // over one the cursor settles onto its centre.
 void HtmlView::_tick_virtual_cursor(double p_delta) {
-	static const char *const names[4] = { "html_ui_cursor_left", "html_ui_cursor_right", "html_ui_cursor_up", "html_ui_cursor_down" };
+	static const StringName names[4] = { StringName("html_ui_cursor_left"), StringName("html_ui_cursor_right"), StringName("html_ui_cursor_up"), StringName("html_ui_cursor_down") };
 	if (!virtual_cursor_enabled || view_inert) {
 		return;
 	}

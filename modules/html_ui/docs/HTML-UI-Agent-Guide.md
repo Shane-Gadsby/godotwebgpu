@@ -288,6 +288,14 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
+- The editor's UI screen has one command list (`modules/html_ui/editor/html_ui_editor_commands.cpp`, `HtmlUIEditor::build_commands()`): every
+  toolbar button, designer tool, panel tab, element action and Source command is one `EditorCommand` (id `html_ui/...`, name, group, default
+  keys, the contexts the keys work in, an enabled check that returns the reason when it cannot run, a callback). `HtmlUICommands` turns the
+  list into the rebindable shortcuts (Editor Settings > Shortcuts > HTML UI), the command palette entries ("HTML UI" heading) and the
+  right-click menus of the page and the element tree. Add an action there and nowhere else; `[HtmlUI][EditorTools][Commands]` fails when one
+  has no shortcut, palette entry or callback, or shares a default key with another command or with one of Godot's. Keys are Ctrl+Alt+letter
+  (Godot owns Alt+letter for docks); the full table is in the manual page "The UI main screen". Run the windowed check with
+  `modules/html_ui/tests/editor_commands/run.sh`.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
@@ -573,8 +581,9 @@ not the numbers.
     against 220 MB for the same game as Controls; 238 MB now). The process pays once for each painter shader: six canvas variants of a long
     fragment program in the driver, about 11 MB of heap for `painter_full`, about 2 MB each for `painter_simple` and the filter shader. Each
     is made by the first run that needs it, so a page of plain boxes and text never pays for `painter_full`, and the first frame with a
-    shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). A view costs about 60 KB for its
-    style engine and what its boxes and text shaped to; shaped paragraphs nobody shows any more are kept for the
+    shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). An empty `HtmlView` holds about 18 KB of heap (it was 75 KB until task 694: its style
+    engine carried 58 KB of scratch styles and a cascade, which the threads share now), and a one-element HUD about 160 KB once it has been
+    updated, most of that its computed styles (about 6 KB each, one per element) and boxes (about 1.1 KB each); shaped paragraphs nobody shows any more are kept for the
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
 
@@ -640,8 +649,10 @@ func _ready() -> void:
 func open_shop() -> void:
 	var shop := Shop.new()
 	shop.left_shop.connect(stack.pop.bind("left"))
-	stack.push(shop)  # {"hide_below": true} for a full-screen menu, {"blocks_input": false} for an overlay
+	stack.push(shop)  # {"blocks_input": false} for an overlay; {"hide_below": false} to keep the screens under a full-screen one running
 ```
+
+A screen that takes input and paints an opaque page (`html` or `body` with a solid `background`, not faded, upright) over the whole stack hides the screens under it once its enter transition is over: they are not drawn, updated or ticked (a CSS animation or a timer in a HUD under a full-screen pause menu stops) until it is popped. Say `{"hide_below": false}` when something under it must keep running, or `{"hide_below": true}` to hide below a screen that is not opaque.
 
 Animate them in CSS: `html { transition: opacity 0.2s } html.-godot-screen-entering, html.-godot-screen-leaving { opacity: 0 }`.
 

@@ -221,7 +221,7 @@ void HtmlView::_force_geometry(NodeId p_node) {
 	if (!layout_tree.has_skipped) {
 		return;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return;
 	}
