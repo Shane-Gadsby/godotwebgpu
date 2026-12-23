@@ -16,7 +16,7 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 3. 1 CSS px is 1 px of the view. `vw`, `vh` and `@media` read the **view's** size, not the window's. `rem` is 16 px.
 4. `.html` loads as `HtmlDocument`, `.css` as `CssStyleSheet`; both hot reload. `<link href>` and `url()` are relative to the file that
    names them, or `res://`.
-5. State flows one way: game data in `view.model`, shown by `bind:*` and `{{ }}`, announced with `notify_changed("path")`.
+5. State flows one way: game data in `view.model`, shown by `bind:*` and `{{ }}`, announced with `notify_changed("path")`, or by the model itself when it is an `@observable` `HtmlModel` (no call at all).
 6. Input flows back through `on:<event>="method(args)"`.
 7. Changes are lazy: any number of writes in a frame cost one style, layout and paint pass, and only over what changed.
 8. Reusable markup is a component: `res://components/<a-name>.html` plus an optional `.gd` of the same name.
@@ -539,7 +539,26 @@ a player typed first, or build the line with `create_element()` and `text_conten
   - A change to the list costs the window, not the list: `notify_list_changed("items")` after an insert, remove or move re-matches the 18 rows (an item inserted at the front of 100,000: 0 rows made, 1 recycled, about 6 evaluations), and `notify_changed("items[99000].name")` for a row that is not built costs nothing.
   - Counters: `get_binding_stats()["rows_recycled"]`.
 - Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
-- Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
+- Nothing updates if you forget to notify, unless the model announces itself (next bullet). `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix. A debug build finds the bug for you: every frame it evaluates a few bindings again, and one whose value changed with nothing announced warns once with the page line and the path (`its value changed without a notify_changed("items[3].count")`; the project setting `html_ui/debug/warn_unnotified_changes` turns it off, release builds never check, and the checks are not counted in `get_binding_stats()`). A value that changes on its own (the time) needs `bind_poll`.
+- **A model that notifies itself** (task 654): extend `HtmlModel` and mark variables `@observable` (or put `@observable` before `extends` for all of them): the compiler gives each a setter that calls `notify_property(&"name")`, so `gold += 10` updates what reads `gold` with no `notify_changed()`. It is the narrow notify: 500 bindings of which 2 read `gold` cost 2 evaluations. Works the same in `.gdb`.
+
+  ```gdscript
+  @observable
+  extends HtmlModel
+
+  var gold := 0
+  var items: Array = []        # replaced by assignment: announced
+  var _cache := {}             # underscore names are left alone
+
+  func pick_up(item) -> void:
+  	items.append(item)
+  	notify_property(&"items")    # in place: announce by hand (an Array and a Dictionary cannot tell)
+  ```
+
+  - Rows that are models update one row: `items[3].count += 1` with `HtmlModel` items evaluates row 3's bindings only. Rows that are Dictionaries cannot announce: `notify_changed("items[3].count")` as before.
+  - A derived property (a getter) and a method call on the model are evaluated on every announcement from that model, because they may read anything: keep them few on a model with many writes, or make the derived value a variable the script sets (it is then narrow).
+  - `HtmlView` itself as the model (the example in section 3) cannot extend `HtmlModel`: use `notify_changed()` there, or a separate model object.
+  - Any Object with a `property_changed(name)` signal works too, `name` being the property: a member that has a setter is then looked at alone; a plain variable the script announces by name, and any other first argument, evaluate every binding that reads the object (as `changed` does).
 - Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
 
 ### Godot elements and CSS
@@ -1282,6 +1301,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlUITester`: `create` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
 - `HtmlView3D`: `document` `size` `resolution` `shape` `redraw_mode` `get_view` `request_redraw` `mouse_input`
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
+- `HtmlModel`: `notify_property` `property_changed`
 
 Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examples: `modules/html_ui/examples/` (`data_binding`, `inventory_rows`,
 `context_menu`, `drag_drop`, `jam_ui`, `pause_menu` with tests, `style_variables`, `theme_stylesheet`, `theme_variants`); `examples/README.md` says what each shows, and every
@@ -1292,7 +1312,7 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
 | Symptom | Cause |
 | --- | --- |
 | A style has no effect | It was dropped: `get_css_warnings()`. Not listed? Another rule wins: `get_matched_declarations()` |
-| Data changed, page did not | No `notify_changed()`, or the wrong path |
+| Data changed, page did not | No `notify_changed()`, or the wrong path (a debug build warns with the path; an `@observable` `HtmlModel` needs none), or an Array or Dictionary changed in place on an `@observable` model without `notify_property(&"name")` |
 | Typed text or focus lost when a list updates | `bind:for` without `bind:key` |
 | `on_draw` draws nothing, or the old picture | The callback draws from the context `d` it is given (a kept one refuses to draw), and `queue_draw()` was not called after the state changed. A view with an `on_draw` is not taken back by the pool |
 | A component shows but does nothing | Its script failed to load (often a second `var host`); see the warning |

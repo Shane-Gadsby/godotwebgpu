@@ -273,7 +273,11 @@ struct ViewBindings::Binding {
 	ForState *for_state = nullptr;
 	IfState *if_state = nullptr;
 	InterpState *interp = nullptr;
-	LocalVector<ObjectID> observed_objects;
+#ifdef DEBUG_ENABLED
+	uint32_t sample_hash = 0; // Of the value the last evaluation produced: the unnotified-change detector compares it (task 654).
+	bool sampled = false;
+#endif
+	LocalVector<ObsRef> observed_refs; // The objects it reads through, and the member it reads of each (empty: whatever it is told changed).
 	LocalVector<StringName> root_keys;
 	LocalVector<Scope *> item_scopes; // Scopes whose item this reads / whose index this reads.
 	LocalVector<Scope *> index_scopes;
@@ -2123,10 +2127,22 @@ Variant ViewBindings::_get_model(HtmlView &p_view, NodeId p_root) {
 	return Variant();
 }
 
-void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id) {
+// Whether p_member of p_object has a setter, which is what lets a change to it be announced by name (task 654): a plain variable has no
+// setter, so a script that writes it announces nothing; a getter's value (a derived property) has none either, and it may read any member.
+// Both are re-evaluated by every announcement the object makes, as before.
+static bool member_announces_by_name(Object *p_object, const StringName &p_member) {
+	return p_object->has_method(StringName(vformat("@%s_setter", String(p_member))));
+}
+
+void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id, const StringName &p_member) {
 	const ObjectID oid = p_object->get_instance_id();
-	if (p_binding_id < slots.size() && slots[p_binding_id] && slots[p_binding_id]->observed_objects.find(oid) >= 0) {
-		return; // this binding already watches it: a path read again on every evaluation costs one look at a short list
+	Binding *watcher = p_binding_id < slots.size() ? slots[p_binding_id] : nullptr;
+	if (watcher) {
+		for (const ObsRef &r : watcher->observed_refs) {
+			if (r.object == oid && (r.member == p_member || r.member == StringName())) {
+				return; // this binding already watches it: a path read again on every evaluation costs one look at a short list
+			}
+		}
 	}
 	HashMap<ObjectID, Observed>::Iterator it = observed.find(oid);
 	if (!it) {
@@ -2146,9 +2162,19 @@ void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t 
 					break;
 				}
 			}
-			Callable callable = callable_mp(&p_view, &HtmlView::bound_object_changed).bind((uint64_t)oid);
-			if (argc > 0) {
-				callable = callable.unbind(argc);
+			Callable callable;
+			if (i == 1 && argc > 0) {
+				// The first argument says which property changed: only the bindings that read it are looked at (task 654).
+				callable = callable_mp(&p_view, &HtmlView::bound_property_changed).bind((uint64_t)oid);
+				if (argc > 1) {
+					callable = callable.unbind(argc - 1);
+				}
+				ob.names_property = true;
+			} else {
+				callable = callable_mp(&p_view, &HtmlView::bound_object_changed).bind((uint64_t)oid);
+				if (argc > 0) {
+					callable = callable.unbind(argc);
+				}
 			}
 			if (!p_object->is_connected(names[i], callable)) {
 				p_object->connect(names[i], callable);
@@ -2161,33 +2187,49 @@ void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t 
 		return;
 	}
 	it->value.bindings.insert(p_binding_id);
-	if (p_binding_id < slots.size() && slots[p_binding_id]) {
-		Binding &b = *slots[p_binding_id];
-		if (b.observed_objects.find(oid) < 0) {
-			b.observed_objects.push_back(oid);
-		}
+	StringName member;
+	if (p_member != StringName() && it->value.names_property && member_announces_by_name(p_object, p_member)) {
+		member = p_member;
+		it->value.by_member[member].insert(p_binding_id);
+	} else {
+		it->value.any.insert(p_binding_id);
+	}
+	if (watcher) {
+		ObsRef ref;
+		ref.object = oid;
+		ref.member = member;
+		watcher->observed_refs.push_back(ref);
 	}
 }
 
-void ViewBindings::_observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id) {
+void ViewBindings::_observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id, const StringName &p_member) {
 	if (p_value.get_type() != Variant::OBJECT) {
 		return;
 	}
 	if (Object *o = p_value.get_validated_object()) {
-		_observe_object(p_view, o, p_binding_id);
+		_observe_object(p_view, o, p_binding_id, p_member);
 	}
 }
 
 void ViewBindings::_unobserve_all(HtmlView &p_view, Binding &p_binding) {
-	for (const ObjectID oid : p_binding.observed_objects) {
-		if (HashMap<ObjectID, Observed>::Iterator it = observed.find(oid)) {
+	for (const ObsRef &ref : p_binding.observed_refs) {
+		if (HashMap<ObjectID, Observed>::Iterator it = observed.find(ref.object)) {
 			it->value.bindings.erase(p_binding.id);
+			it->value.any.erase(p_binding.id);
+			if (ref.member != StringName()) {
+				if (HashMap<StringName, HashSet<uint32_t>>::Iterator m = it->value.by_member.find(ref.member)) {
+					m->value.erase(p_binding.id);
+					if (m->value.is_empty()) {
+						it->value.by_member.remove(m);
+					}
+				}
+			}
 			if (it->value.bindings.is_empty()) {
 				observed.remove(it);
 			}
 		}
 	}
-	p_binding.observed_objects.clear();
+	p_binding.observed_refs.clear();
 }
 
 void ViewBindings::object_changed(HtmlView &p_view, ObjectID p_object) {
@@ -2195,12 +2237,33 @@ void ViewBindings::object_changed(HtmlView &p_view, ObjectID p_object) {
 	if (!it) {
 		return;
 	}
-	LocalVector<uint32_t> ids;
+	// _mark only queues, so the set is read in place.
 	for (const uint32_t id : it->value.bindings) {
-		ids.push_back(id);
-	}
-	for (const uint32_t id : ids) {
 		_mark_id(id);
+	}
+	p_view.queue_update();
+}
+
+// The object announced that p_name changed (its `property_changed(name)` signal): the bindings that read that member of it, and those
+// that read it whole or through something that may read anything (a getter, a method), are looked at. Any other name, or none, is a change
+// to everything, as `changed` is.
+void ViewBindings::object_property_changed(HtmlView &p_view, ObjectID p_object, const Variant &p_name) {
+	const Variant::Type t = p_name.get_type();
+	if (t != Variant::STRING_NAME && t != Variant::STRING) {
+		object_changed(p_view, p_object);
+		return;
+	}
+	HashMap<ObjectID, Observed>::Iterator it = observed.find(p_object);
+	if (!it) {
+		return;
+	}
+	for (const uint32_t id : it->value.any) {
+		_mark_id(id);
+	}
+	if (HashMap<StringName, HashSet<uint32_t>>::Iterator m = it->value.by_member.find(StringName(p_name))) {
+		for (const uint32_t id : m->value) {
+			_mark_id(id);
+		}
 	}
 	p_view.queue_update();
 }
@@ -2320,7 +2383,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 		bool valid = false;
 		if (m.get_type() != Variant::NIL) {
 			if (p_observe) {
-				_observe_value(p_view, m, p_binding_id);
+				_observe_value(p_view, m, p_binding_id, p_chain.root);
 			}
 			valid = read_member(m, p_chain.root, cur);
 		}
@@ -2339,15 +2402,15 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 			return ST_ERROR;
 		}
 	}
-	if (p_observe) {
-		_observe_value(p_view, cur, p_binding_id);
-	}
 	int count = p_chain.segs.size();
 	if (p_parent_only) {
 		count--;
 		if (r_last && count >= 0) {
 			*r_last = p_chain.segs[count];
 		}
+	}
+	if (p_observe) {
+		_observe_value(p_view, cur, p_binding_id, count > 0 && !p_chain.segs[0].is_index ? p_chain.segs[0].name : StringName());
 	}
 	for (int i = 0; i < count; i++) {
 		const BindSeg &seg = p_chain.segs[i];
@@ -2359,7 +2422,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 		}
 		cur = next;
 		if (p_observe) {
-			_observe_value(p_view, cur, p_binding_id);
+			_observe_value(p_view, cur, p_binding_id, i + 1 < count && !p_chain.segs[i + 1].is_index ? p_chain.segs[i + 1].name : StringName());
 		}
 	}
 	r_value = cur;
@@ -2421,8 +2484,8 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 			const Program::Input &in = p_program.inputs[p_program.fast_inputs[i]];
 			inputs[i] = in.is_event ? p_program.event : (in.is_index ? Variant(in.scope->index) : in.scope->item);
 		}
-		if (p_observe && m.get_type() != Variant::NIL) {
-			_observe_value(p_view, m, p_binding_id);
+		if (p_observe && m.get_type() != Variant::NIL && (p_program.wide || p_program.uses_format)) {
+			_observe_value(p_view, m, p_binding_id); // a call on the model may read anything of it; a path reads one member, which its own walk below observes
 		}
 		bool resolved = true;
 		bool unavailable = false;
@@ -2477,7 +2540,7 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 		return ST_ERROR;
 	}
 	if (observe_walk) {
-		if (m.get_type() != Variant::NIL) {
+		if (m.get_type() != Variant::NIL && (p_program.wide || p_program.uses_format)) {
 			_observe_value(p_view, m, p_binding_id);
 		}
 		for (const Chain &c : p_program.chains) {
@@ -2520,6 +2583,113 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 	}
 }
 
+#ifdef DEBUG_ENABLED
+// A value as the detector of unnotified changes compares it: its hash, which for an Array or Dictionary reads the entries (so an item
+// appended in place shows), up to a size where a sample would cost more than a debug build should spend (a longer one is compared by size).
+static uint32_t sample_hash_of(const Variant &p_value, bool p_shallow = false) {
+	constexpr int MAX_ENTRIES = 2048;
+	if (p_value.get_type() == Variant::ARRAY) {
+		const Array a = p_value;
+		if (a.size() > MAX_ENTRIES) {
+			return uint32_t(a.size());
+		}
+		if (p_shallow) {
+			// A list's own binding is about which entries it has, not what is inside them (that is what the bindings of its rows read).
+			uint32_t h = hash_murmur3_one_32(uint32_t(a.size()));
+			for (int i = 0; i < a.size(); i++) {
+				const Variant &e = a[i];
+				const uint64_t id = e.get_type() == Variant::DICTIONARY ? uint64_t((uintptr_t)Dictionary(e).id()) : e.get_type() == Variant::ARRAY ? uint64_t((uintptr_t)Array(e).id())
+						: e.get_type() == Variant::OBJECT																						   ? uint64_t(e.operator ObjectID())
+																																				   : uint64_t(e.hash());
+				h = hash_murmur3_one_64(id, h);
+			}
+			return h;
+		}
+		return p_value.hash();
+	}
+	if (p_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary d = p_value;
+		if (d.size() > MAX_ENTRIES) {
+			return uint32_t(d.size());
+		}
+		return p_shallow ? hash_murmur3_one_32(uint32_t(d.size())) : p_value.hash();
+	}
+	return p_value.hash();
+}
+
+// A model path as a notify_changed() takes it: `items[3].count` for the row 3 of a list.
+static String dep_path_text(const BindDep &p_dep) {
+	String out;
+	int wild_at = 0;
+	for (const StringName &seg : p_dep.path) {
+		if (seg == wildcard()) {
+			const int64_t *index = wild_at < p_dep.wild.size() ? p_dep.wild[wild_at] : nullptr;
+			wild_at++;
+			out += index ? vformat("[%d]", *index) : String("[*]");
+		} else if (String(seg).is_valid_int()) {
+			out += vformat("[%s]", String(seg));
+		} else {
+			out += (out.is_empty() ? "" : ".") + String(seg);
+		}
+	}
+	return out;
+}
+
+// Debug builds (task 654): every frame a few bindings that nothing announced are evaluated again, and one whose value is not the one it
+// last wrote is the model changed without notify_changed(). It says so once, with the page's line. Cost: a few evaluations per frame, not
+// counted in the stats; the project setting html_ui/debug/warn_unnotified_changes turns it off.
+void ViewBindings::_sample_unnotified(HtmlView &p_view) {
+	if (poll || preview || live_count == 0 || flushing || has_pending() || slots.is_empty() || !unnotified_check_on) {
+		return;
+	}
+	int budget = SAMPLES_PER_FRAME;
+	Dom &dom = p_view.get_dom();
+	for (uint32_t visited = 0; visited < slots.size() && budget > 0; visited++) {
+		sample_cursor = (sample_cursor + 1) % slots.size();
+		Binding *b = slots[sample_cursor];
+		if (!b || !b->sampled || b->dirty || b->warned || b->suspend > 0 || (!b->prog.ok && !b->interp) || b->kind == K_VALUE || b->kind == K_CHECKED || !dom.is_alive(b->node, b->node_generation)) {
+			continue;
+		}
+		budget--;
+		uint32_t hash = 0;
+		if (b->interp) {
+			String out = b->interp->literals[0];
+			bool ok = true;
+			for (uint32_t i = 0; i < b->interp->programs.size() && ok; i++) {
+				Variant value;
+				String error;
+				ok = _run(p_view, b->interp->programs[i], b->root_node, value, error, false, b->id) == ST_OK;
+				out += variant_to_text(value);
+				out += b->interp->literals[i + 1];
+			}
+			if (!ok) {
+				continue;
+			}
+			hash = out.hash();
+		} else {
+			Variant value;
+			String error;
+			if (_run(p_view, b->prog, b->root_node, value, error, false, b->id) != ST_OK) {
+				continue;
+			}
+			hash = sample_hash_of(value, b->kind == K_FOR);
+		}
+		if (hash == b->sample_hash) {
+			continue;
+		}
+		b->sample_hash = hash;
+		String paths;
+		int shown = 0;
+		for (const BindDep &d : b->deps) {
+			if (!d.path.is_empty() && shown < 3) {
+				paths += (shown++ ? ", " : "") + vformat("\"%s\"", dep_path_text(d));
+			}
+		}
+		_report(p_view, *b, shown ? vformat("its value changed without a notify_changed(%s): the page still shows the old one. Call it where the data changes, or make the model announce its own changes (HtmlModel and @observable). A value that changes on its own, such as the time, needs bind_poll.", paths) : String("its value changed without a notify_changed(): the page still shows the old one. Call it where the data changes, or make the model announce its own changes (HtmlModel and @observable). A value that changes on its own, such as the time, needs bind_poll."));
+	}
+}
+#endif // DEBUG_ENABLED
+
 void ViewBindings::_process(HtmlView &p_view, Binding &p_binding) {
 	p_binding.dirty = false;
 	Dom &dom = p_view.get_dom();
@@ -2549,6 +2719,10 @@ void ViewBindings::_process(HtmlView &p_view, Binding &p_binding) {
 		_report(p_view, p_binding, error);
 		return;
 	}
+#ifdef DEBUG_ENABLED
+	p_binding.sample_hash = sample_hash_of(value, p_binding.kind == K_FOR);
+	p_binding.sampled = true;
+#endif
 	_apply(p_view, p_binding, value);
 }
 
@@ -2616,6 +2790,10 @@ void ViewBindings::_process_interpolation(HtmlView &p_view, Binding &p_binding) 
 		out += variant_to_text(value);
 		out += state.literals[i + 1];
 	}
+#ifdef DEBUG_ENABLED
+	p_binding.sample_hash = out.hash();
+	p_binding.sampled = true;
+#endif
 	if (p_binding.has_last && String(p_binding.last) == out) {
 		return;
 	}
@@ -4571,6 +4749,13 @@ void ViewBindings::tick(HtmlView &p_view) {
 	if (poll && live_count > 0) {
 		_mark_all(true);
 	}
+#ifdef DEBUG_ENABLED
+	if (live_count > 0) {
+		const ProjectSettings *settings = ProjectSettings::get_singleton();
+		unnotified_check_on = settings && settings->has_setting("html_ui/debug/warn_unnotified_changes") ? bool(settings->get_setting("html_ui/debug/warn_unnotified_changes")) : true;
+		_sample_unnotified(p_view);
+	}
+#endif
 }
 
 void ViewBindings::flush(HtmlView &p_view) {
@@ -5286,7 +5471,7 @@ bool ViewBindings::pool_reset(HtmlView &p_view) {
 	observed.clear();
 	for (uint32_t i = 0; i < slots.size(); i++) {
 		if (slots[i]) {
-			slots[i]->observed_objects.clear();
+			slots[i]->observed_refs.clear();
 		}
 	}
 	// The rows of every list, at once (a row that was leaving goes too), and what a list made of its own template.

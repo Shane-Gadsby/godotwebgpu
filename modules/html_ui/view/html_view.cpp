@@ -3160,6 +3160,10 @@ void HtmlView::bound_object_changed(uint64_t p_object) {
 	bindings.object_changed(*this, ObjectID(p_object));
 }
 
+void HtmlView::bound_property_changed(const Variant &p_name, uint64_t p_object) {
+	bindings.object_property_changed(*this, ObjectID(p_object), p_name);
+}
+
 Dictionary HtmlView::get_binding_stats() const {
 	const ViewBindings::Stats &s = bindings.get_stats();
 	Dictionary d;

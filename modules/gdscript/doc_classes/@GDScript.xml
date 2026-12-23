@@ -775,6 +775,24 @@
 				[b]Note:[/b] Unlike most other annotations, the argument of the [annotation @icon] annotation must be a string literal (constant expressions are not supported).
 			</description>
 		</annotation>
+		<annotation name="@observable">
+			<return type="void" />
+			<description>
+				Marks a variable, or every variable of a script or inner class, as observable: writing it tells the [HtmlView] pages that read it, so the bindings that show it update with no [method HtmlView.notify_changed] call. The script must extend [HtmlModel] (or define a [code]notify_property(name: StringName)[/code] method).
+				The compiler gives each marked variable a setter that stores the value and calls [method HtmlModel.notify_property] with the variable's name. On a whole script or class it skips static variables, variables that have a getter or setter of their own, and names that start with an underscore. It works the same in braced GDScript ([code].gdb[/code]).
+				[codeblock]
+				@observable
+				extends HtmlModel
+
+				var gold := 0
+				var name := "Ada"
+
+				func earn(amount: int):
+				    gold += amount # a page that shows {{ gold }} updates
+				[/codeblock]
+				A variable that holds an [Array] or [Dictionary] announces only when it is assigned. After changing one in place, call [method HtmlModel.notify_property] with its name.
+			</description>
+		</annotation>
 		<annotation name="@onready">
 			<return type="void" />
 			<description>
