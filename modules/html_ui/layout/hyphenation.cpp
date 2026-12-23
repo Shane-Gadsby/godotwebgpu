@@ -34,13 +34,16 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
+#include "core/os/mutex.h"
+#include "core/string/ucaps.h"
 #include "core/templates/hash_map.h"
-#include "core/templates/hash_set.h"
-#include "core/templates/vector.h"
+#include "core/templates/local_vector.h"
 
 namespace HtmlUI {
 
 namespace {
+
+HyphenationStats hyphenation_stats;
 
 // Minikin's limits, which CSS may only make stricter.
 constexpr int MIN_PREFIX = 2;
@@ -49,141 +52,587 @@ constexpr int DEFAULT_MIN_WORD = 5;
 constexpr int DEFAULT_CSS_PREFIX = 2;
 constexpr int DEFAULT_CSS_SUFFIX = 2;
 
+// Words up to this long are stacked in the caller's frame and remembered; a longer one is worked out on the heap each time.
+constexpr int MEMO_WORD_MAX = 64;
+constexpr uint32_t NO_DIGITS = 0xFFFFFFFFu;
+
+// A dictionary is a few flat arrays and nothing else: the patterns as a trie (a node's children lie side by side, ordered by letter,
+// so a step down is a binary search in a few entries), the digits of every pattern in one pool, the alphabet as a sorted list of
+// letters, and the exceptions as a sorted list of words in one pool of letters. Reading one makes a handful of blocks, not three
+// for each of its 6,000 to 8,000 patterns, and looking a word up makes none.
 struct PatternDictionary {
-	HashMap<String, Vector<uint8_t>> patterns; // letters (and `.`) -> the digit between each pair of them, one more than there are letters
-	HashMap<String, Vector<int>> exceptions; // a whole word (lower case) -> the offsets it may break at, and nowhere else (Chrome's `.hyp.txt`)
-	HashSet<char32_t> alphabet;
-	int max_length = 0;
+	struct Node {
+		char32_t letter = 0;
+		uint32_t first_child = 0; // index of its first child in nodes
+		uint32_t child_count = 0;
+		uint32_t digits = NO_DIGITS; // where its pattern's digits begin in digit_pool (one more than the pattern has letters), if it ends one
+	};
+	struct Exception {
+		uint32_t word = 0; // where its letters begin in exception_letters
+		uint32_t length = 0;
+		uint32_t at = 0; // where its offsets begin in exception_at
+		uint32_t count = 0;
+	};
+
+	// Tight: sized to what they hold, filled once.
+	template <typename T>
+	using Flat = LocalVector<T, uint32_t, false, true>;
+	LocalVector<Node> nodes; // nodes[0] is the root
+	Flat<uint8_t> digit_pool;
+	Flat<char32_t> alphabet; // sorted, without the dot
+	Flat<Exception> exceptions; // sorted by word: a whole word (lower case) with the offsets it may break at, and nowhere else (Chrome's `.hyp.txt`)
+	Flat<char32_t> exception_letters;
+	Flat<uint16_t> exception_at;
+	uint32_t id = 0; // never reused, so what is remembered of a word cannot answer for another dictionary
 	bool english = false; // a capitalised word is left alone
 
-	void add(const String &p_pattern) {
-		String letters;
-		Vector<uint8_t> digits;
-		uint8_t pending = 0;
-		for (int i = 0; i < p_pattern.length(); i++) {
-			const char32_t c = p_pattern[i];
-			if (c >= '0' && c <= '9') {
-				pending = (uint8_t)(c - '0');
-				continue;
+	bool has_letter(char32_t p_c) const {
+		int lo = 0, hi = (int)alphabet.size() - 1;
+		while (lo <= hi) {
+			const int mid = (lo + hi) / 2;
+			if (alphabet[mid] == p_c) {
+				return true;
 			}
-			digits.push_back(pending);
-			pending = 0;
-			letters += String::chr(c);
-			if (c != '.') {
-				alphabet.insert(c);
-			}
-		}
-		digits.push_back(pending);
-		if (letters.is_empty()) {
-			return;
-		}
-		patterns[letters] = digits;
-		max_length = MAX(max_length, letters.length());
-	}
-
-	// "ta-ble": the word with the places it hyphenates at, which the patterns do not get to change.
-	void add_exception(const String &p_hyphenated) {
-		String word;
-		Vector<int> at;
-		for (int i = 0; i < p_hyphenated.length(); i++) {
-			const char32_t c = p_hyphenated[i];
-			if (c == '-') {
-				if (!word.is_empty() && (at.is_empty() || at[at.size() - 1] != word.length())) {
-					at.push_back(word.length());
-				}
+			if (alphabet[mid] < p_c) {
+				lo = mid + 1;
 			} else {
-				word += String::chr(c);
+				hi = mid - 1;
 			}
 		}
-		if (!word.is_empty()) {
-			exceptions[word.to_lower()] = at;
+		return false;
+	}
+
+	// The child of a node for a letter, or 0 (the root is nobody's child).
+	uint32_t child(uint32_t p_node, char32_t p_c) const {
+		const Node &n = nodes[p_node];
+		int lo = (int)n.first_child, hi = (int)(n.first_child + n.child_count) - 1;
+		while (lo <= hi) {
+			const int mid = (lo + hi) / 2;
+			const char32_t c = nodes[mid].letter;
+			if (c == p_c) {
+				return (uint32_t)mid;
+			}
+			if (c < p_c) {
+				lo = mid + 1;
+			} else {
+				hi = mid - 1;
+			}
+		}
+		return 0;
+	}
+
+	// Reads a hyph-utf8 pattern file (and the exceptions after a line `!exceptions`). Read line by line out of the text itself.
+	void parse(const String &p_text);
+
+	// Liang's algorithm over the lower case word w[0..n): the offsets before which it may be hyphenated, ascending, before the limits.
+	// r_out has room for n of them. Looks at no more than the patterns that apply, and allocates nothing for a word of MEMO_WORD_MAX letters.
+	int points(const char32_t *p_word, int p_n, int *r_out) const;
+};
+
+struct BuildNode {
+	char32_t letter = 0;
+	uint32_t first_child = 0;
+	uint32_t next_sibling = 0;
+	uint32_t digits = NO_DIGITS;
+};
+
+void PatternDictionary::parse(const String &p_text) {
+	// 1. A trie of linked nodes (index 0 is the root), the digits of each pattern, the alphabet.
+	LocalVector<BuildNode> build;
+	build.push_back(BuildNode());
+	LocalVector<uint8_t> pool; // the digits of every pattern
+	LocalVector<char32_t> seen_letters;
+	struct Pending {
+		uint32_t word;
+		uint32_t length;
+		uint32_t at;
+		uint32_t count;
+	};
+	LocalVector<Pending> pending_exceptions;
+	LocalVector<char32_t> pending_letters;
+	LocalVector<uint16_t> pending_at;
+	LocalVector<char32_t> letters; // the pattern being read
+	LocalVector<uint8_t> digits;
+
+	const char32_t *text = p_text.ptr();
+	const int length = p_text.length();
+	bool in_exceptions = false;
+	int pos = 0;
+	while (pos < length) {
+		int end = pos;
+		while (end < length && text[end] != '\n') {
+			end++;
+		}
+		int a = pos, b = end;
+		pos = end + 1;
+		while (a < b && text[a] <= 32) {
+			a++;
+		}
+		while (b > a && text[b - 1] <= 32) {
+			b--;
+		}
+		if (a == b) {
+			continue;
+		}
+		const char32_t *t = text + a;
+		const int tl = b - a;
+		auto begins = [&](const char *p_prefix) {
+			int i = 0;
+			for (; p_prefix[i]; i++) {
+				if (i >= tl || t[i] != (char32_t)p_prefix[i]) {
+					return false;
+				}
+			}
+			return true;
+		};
+		if (tl == 11 && begins("!exceptions")) {
+			in_exceptions = true;
+			continue;
+		}
+		if (in_exceptions) {
+			if (t[0] == '%') {
+				continue;
+			}
+			// "ta-ble": the word with the places it hyphenates at, which the patterns do not get to change.
+			const uint32_t word_start = pending_letters.size();
+			const uint32_t at_start = pending_at.size();
+			for (int i = 0; i < tl; i++) {
+				const char32_t c = t[i];
+				if (c == '-') {
+					const uint32_t word_length = pending_letters.size() - word_start;
+					if (word_length > 0 && (pending_at.size() == at_start || pending_at[pending_at.size() - 1] != word_length)) {
+						pending_at.push_back((uint16_t)word_length);
+					}
+				} else {
+					pending_letters.push_back(_find_lower(c));
+				}
+			}
+			const uint32_t word_length = pending_letters.size() - word_start;
+			if (word_length > 0) {
+				Pending e;
+				e.word = word_start;
+				e.length = word_length;
+				e.at = at_start;
+				e.count = pending_at.size() - at_start;
+				pending_exceptions.push_back(e);
+			} else {
+				pending_at.resize(at_start);
+			}
+			continue;
+		}
+		if (t[0] == '%' || t[0] == '#') {
+			continue;
+		}
+		// libhyphen dictionaries have a header (a charset and LEFTHYPHENMIN-like settings) and patterns with `/` and `=`, which are
+		// not Liang patterns: those lines are skipped.
+		bool skip = begins("UTF") || begins("ISO") || begins("LEFT") || begins("RIGHT");
+		for (int i = 0; i < tl && !skip; i++) {
+			skip = t[i] == '/' || t[i] == '=' || t[i] == ' ';
+		}
+		if (skip) {
+			continue;
+		}
+		letters.clear();
+		digits.clear();
+		uint8_t digit = 0;
+		for (int i = 0; i < tl; i++) {
+			const char32_t c = t[i];
+			if (c >= '0' && c <= '9') {
+				digit = (uint8_t)(c - '0');
+				continue;
+			}
+			digits.push_back(digit);
+			digit = 0;
+			letters.push_back(c);
+			if (c != '.') {
+				seen_letters.push_back(c);
+			}
+		}
+		digits.push_back(digit);
+		if (letters.is_empty()) {
+			continue;
+		}
+		hyphenation_stats.patterns_parsed++;
+		uint32_t node = 0;
+		for (uint32_t i = 0; i < letters.size(); i++) {
+			uint32_t kid = build[node].first_child;
+			while (kid != 0 && build[kid].letter != letters[i]) {
+				kid = build[kid].next_sibling;
+			}
+			if (kid == 0) {
+				kid = build.size();
+				BuildNode n;
+				n.letter = letters[i];
+				n.next_sibling = build[node].first_child;
+				build.push_back(n);
+				build[node].first_child = kid;
+			}
+			node = kid;
+		}
+		// A pattern met again replaces the one before it.
+		if (build[node].digits == NO_DIGITS) {
+			build[node].digits = pool.size();
+			for (uint8_t d : digits) {
+				pool.push_back(d);
+			}
+		} else {
+			for (uint32_t i = 0; i < digits.size(); i++) {
+				pool[build[node].digits + i] = digits[i];
+			}
 		}
 	}
 
-	void parse(const String &p_text) {
-		bool in_exceptions = false;
-		for (const String &line : p_text.split("\n", false)) {
-			const String t = line.strip_edges();
-			if (t == "!exceptions") {
-				in_exceptions = true;
-				continue;
+	// 2. The trie flattened breadth first, the children of each node side by side and in order of letter.
+	nodes.reserve(build.size());
+	nodes.push_back(Node());
+	LocalVector<uint32_t> source; // for each node made, the build node it comes from
+	source.push_back(0);
+	LocalVector<uint32_t> kids;
+	for (uint32_t o = 0; o < nodes.size(); o++) {
+		kids.clear();
+		for (uint32_t k = build[source[o]].first_child; k != 0; k = build[k].next_sibling) {
+			uint32_t at = kids.size();
+			kids.push_back(k);
+			while (at > 0 && build[kids[at - 1]].letter > build[k].letter) {
+				kids[at] = kids[at - 1];
+				at--;
 			}
-			if (in_exceptions) {
-				if (!t.is_empty() && !t.begins_with("%")) {
-					add_exception(t);
-				}
-				continue;
-			}
-			if (t.is_empty() || t.begins_with("%") || t.begins_with("#")) {
-				continue;
-			}
-			// libhyphen dictionaries have a header (a charset and LEFTHYPHENMIN-like settings) and patterns with `/` and `=`, which are
-			// not Liang patterns: those lines are skipped.
-			if (t.contains_char('/') || t.contains_char('=') || t.contains_char(' ') || t.begins_with("UTF") || t.begins_with("ISO") || t.begins_with("LEFT") || t.begins_with("RIGHT")) {
-				continue;
-			}
-			add(t);
+			kids[at] = k;
+		}
+		nodes[o].first_child = nodes.size();
+		nodes[o].child_count = kids.size();
+		for (uint32_t k : kids) {
+			Node n;
+			n.letter = build[k].letter;
+			n.digits = build[k].digits;
+			nodes.push_back(n);
+			source.push_back(k);
 		}
 	}
+	digit_pool.resize(pool.size());
+	for (uint32_t i = 0; i < pool.size(); i++) {
+		digit_pool[i] = pool[i];
+	}
 
-	// Liang's algorithm: the offsets before which the word may be hyphenated, ascending, before the limits.
-	void points(const String &p_word, LocalVector<int> &r_points) const {
-		const int n = p_word.length();
-		const Vector<int> *exception = exceptions.getptr(p_word);
-		if (exception) {
-			for (int k : *exception) {
-				if (k >= 1 && k < n) {
-					r_points.push_back(k);
+	// 3. The alphabet, sorted and without repeats.
+	LocalVector<char32_t> alpha;
+	for (char32_t c : seen_letters) {
+		uint32_t at = alpha.size();
+		bool have = false;
+		for (uint32_t i = 0; i < alpha.size(); i++) {
+			if (alpha[i] >= c) {
+				at = i;
+				have = alpha[i] == c;
+				break;
+			}
+		}
+		if (!have) {
+			alpha.push_back(c);
+			for (uint32_t i = alpha.size() - 1; i > at; i--) {
+				alpha[i] = alpha[i - 1];
+			}
+			alpha[at] = c;
+		}
+	}
+	alphabet.resize(alpha.size());
+	for (uint32_t i = 0; i < alpha.size(); i++) {
+		alphabet[i] = alpha[i];
+	}
+
+	// 4. The exceptions sorted by word (a word listed twice keeps its last line), their letters and offsets in two pools.
+	struct ByWord {
+		const LocalVector<char32_t> *letters;
+		const LocalVector<Pending> *list;
+		bool less(uint32_t p_a, uint32_t p_b) const { // by letters, then by position, so the last of a word sorts last
+			const Pending &x = (*list)[p_a];
+			const Pending &y = (*list)[p_b];
+			const uint32_t m = MIN(x.length, y.length);
+			for (uint32_t i = 0; i < m; i++) {
+				const char32_t cx = (*letters)[x.word + i], cy = (*letters)[y.word + i];
+				if (cx != cy) {
+					return cx < cy;
 				}
 			}
-			return;
+			if (x.length != y.length) {
+				return x.length < y.length;
+			}
+			return p_a < p_b;
 		}
-		const String w = "." + p_word + ".";
-		LocalVector<uint8_t> values;
-		values.resize(n + 3);
-		for (int i = 0; i < n + 3; i++) {
-			values[i] = 0;
+	};
+	const ByWord order = { &pending_letters, &pending_exceptions };
+	LocalVector<uint32_t> sorted;
+	for (uint32_t i = 0; i < pending_exceptions.size(); i++) {
+		sorted.push_back(i);
+	}
+	// Insertion into place by binary search keeps this a few lines; the lists are a thousand words or so, read once.
+	for (uint32_t i = 1; i < sorted.size(); i++) {
+		const uint32_t v = sorted[i];
+		int lo = 0, hi = (int)i;
+		while (lo < hi) {
+			const int mid = (lo + hi) / 2;
+			if (order.less(v, sorted[mid])) {
+				hi = mid;
+			} else {
+				lo = mid + 1;
+			}
 		}
-		for (int i = 0; i < n + 2; i++) {
-			for (int len = 1; len <= max_length && i + len <= n + 2; len++) {
-				const Vector<uint8_t> *d = patterns.getptr(w.substr(i, len));
-				if (!d) {
-					continue;
+		for (int j = (int)i; j > lo; j--) {
+			sorted[j] = sorted[j - 1];
+		}
+		sorted[lo] = v;
+	}
+	LocalVector<Exception> list;
+	LocalVector<char32_t> list_letters;
+	LocalVector<uint16_t> list_at;
+	for (uint32_t s = 0; s < sorted.size(); s++) {
+		const Pending &e = pending_exceptions[sorted[s]];
+		if (s + 1 < sorted.size()) {
+			const Pending &next = pending_exceptions[sorted[s + 1]];
+			bool same = next.length == e.length;
+			for (uint32_t i = 0; same && i < e.length; i++) {
+				same = pending_letters[e.word + i] == pending_letters[next.word + i];
+			}
+			if (same) {
+				continue; // replaced by the later line
+			}
+		}
+		Exception x;
+		x.word = list_letters.size();
+		x.length = e.length;
+		x.at = list_at.size();
+		x.count = e.count;
+		for (uint32_t i = 0; i < e.length; i++) {
+			list_letters.push_back(pending_letters[e.word + i]);
+		}
+		for (uint32_t i = 0; i < e.count; i++) {
+			list_at.push_back(pending_at[e.at + i]);
+		}
+		list.push_back(x);
+	}
+	exceptions.resize(list.size());
+	for (uint32_t i = 0; i < list.size(); i++) {
+		exceptions[i] = list[i];
+	}
+	exception_letters.resize(list_letters.size());
+	for (uint32_t i = 0; i < list_letters.size(); i++) {
+		exception_letters[i] = list_letters[i];
+	}
+	exception_at.resize(list_at.size());
+	for (uint32_t i = 0; i < list_at.size(); i++) {
+		exception_at[i] = list_at[i];
+	}
+	hyphenation_stats.dictionary_blocks += 7; // the object and its six arrays
+}
+
+int PatternDictionary::points(const char32_t *p_word, int p_n, int *r_out) const {
+	int count = 0;
+	// An exception is a whole word with the places it breaks at, and the patterns are not asked.
+	{
+		int lo = 0, hi = (int)exceptions.size() - 1;
+		while (lo <= hi) {
+			const int mid = (lo + hi) / 2;
+			const Exception &e = exceptions[mid];
+			int cmp = 0;
+			const int m = MIN((int)e.length, p_n);
+			for (int i = 0; i < m && cmp == 0; i++) {
+				const char32_t c = exception_letters[e.word + i];
+				cmp = c < p_word[i] ? -1 : (c > p_word[i] ? 1 : 0);
+			}
+			if (cmp == 0) {
+				cmp = (int)e.length < p_n ? -1 : ((int)e.length > p_n ? 1 : 0);
+			}
+			hyphenation_stats.probes++;
+			if (cmp == 0) {
+				for (uint32_t k = 0; k < e.count; k++) {
+					const int at = exception_at[e.at + k];
+					if (at >= 1 && at < p_n) {
+						r_out[count++] = at;
+					}
 				}
+				return count;
+			}
+			if (cmp < 0) {
+				lo = mid + 1;
+			} else {
+				hi = mid - 1;
+			}
+		}
+	}
+	hyphenation_stats.words_walked++;
+	// ".word.": values[m] sits between w[m - 1] and w[m]; w[k + 1] is p_word[k], so the break before p_word[k] is values[k + 1].
+	const int total = p_n + 2;
+	uint8_t stack_values[MEMO_WORD_MAX + 3];
+	LocalVector<uint8_t> heap_values;
+	uint8_t *values = stack_values;
+	if (p_n > MEMO_WORD_MAX) {
+		heap_values.resize(p_n + 3);
+		values = heap_values.ptr();
+	}
+	for (int i = 0; i < p_n + 3; i++) {
+		values[i] = 0;
+	}
+	for (int i = 0; i < total; i++) {
+		uint32_t node = 0;
+		for (int len = 1; i + len <= total; len++) {
+			const int j = i + len - 1;
+			const char32_t c = (j == 0 || j == total - 1) ? U'.' : p_word[j - 1];
+			hyphenation_stats.probes++;
+			node = child(node, c);
+			if (node == 0) {
+				break;
+			}
+			const uint32_t d = nodes[node].digits;
+			if (d != NO_DIGITS) {
 				for (int k = 0; k <= len; k++) {
-					values[i + k] = MAX(values[i + k], (*d)[k]);
+					values[i + k] = MAX(values[i + k], digit_pool[d + k]);
 				}
 			}
 		}
-		// values[m] sits between w[m - 1] and w[m]; w[k + 1] is p_word[k], so the break before p_word[k] is values[k + 1].
-		for (int k = 1; k < n; k++) {
-			if (values[k + 1] & 1) {
-				r_points.push_back(k);
+	}
+	for (int k = 1; k < p_n; k++) {
+		if (values[k + 1] & 1) {
+			r_out[count++] = k;
+		}
+	}
+	return count;
+}
+
+// What the words said before: for each (dictionary, word) its break points, in an open-addressing table with its letters and points
+// in two pools, so remembering a word and finding it again make no block of their own. When it is full it is emptied.
+struct WordMemo {
+	struct Entry {
+		uint32_t hash = 0;
+		uint32_t dictionary = 0;
+		uint32_t letters_at = 0;
+		uint32_t points_at = 0;
+		uint16_t length = 0; // 0: an empty place
+		uint16_t count = 0;
+	};
+	static constexpr uint32_t MAX_ENTRIES = 16384;
+	static constexpr uint32_t MAX_LETTERS = 262144;
+
+	LocalVector<Entry> table;
+	LocalVector<char32_t> letters;
+	LocalVector<uint16_t> points;
+	uint32_t used = 0;
+
+	static uint32_t hash_of(uint32_t p_dictionary, const char32_t *p_word, int p_n) {
+		uint32_t h = 2166136261u ^ p_dictionary;
+		for (int i = 0; i < p_n; i++) {
+			h = (h ^ (uint32_t)p_word[i]) * 16777619u;
+		}
+		return h;
+	}
+
+	const Entry *find(uint32_t p_dictionary, uint32_t p_hash, const char32_t *p_word, int p_n) const {
+		if (table.is_empty()) {
+			return nullptr;
+		}
+		const uint32_t mask = table.size() - 1;
+		for (uint32_t i = p_hash & mask;; i = (i + 1) & mask) {
+			const Entry &e = table[i];
+			if (e.length == 0) {
+				return nullptr;
+			}
+			if (e.hash == p_hash && e.dictionary == p_dictionary && e.length == p_n) {
+				bool same = true;
+				for (int k = 0; k < p_n && same; k++) {
+					same = letters[e.letters_at + k] == p_word[k];
+				}
+				if (same) {
+					return &e;
+				}
 			}
 		}
+	}
+
+	void place(const Entry &p_entry) {
+		const uint32_t mask = table.size() - 1;
+		uint32_t i = p_entry.hash & mask;
+		while (table[i].length != 0) {
+			i = (i + 1) & mask;
+		}
+		table[i] = p_entry;
+	}
+
+	void add(uint32_t p_dictionary, uint32_t p_hash, const char32_t *p_word, int p_n, const int *p_points, int p_count) {
+		if (used >= MAX_ENTRIES || letters.size() + p_n > MAX_LETTERS) {
+			clear();
+		}
+		if (table.is_empty()) {
+			table.resize(256);
+		} else if ((used + 1) * 2 > table.size()) {
+			LocalVector<Entry> old = std::move(table);
+			table = LocalVector<Entry>();
+			table.resize(old.size() * 2);
+			for (const Entry &e : old) {
+				if (e.length != 0) {
+					place(e);
+				}
+			}
+		}
+		Entry e;
+		e.hash = p_hash;
+		e.dictionary = p_dictionary;
+		e.letters_at = letters.size();
+		e.points_at = points.size();
+		e.length = (uint16_t)p_n;
+		e.count = (uint16_t)p_count;
+		for (int i = 0; i < p_n; i++) {
+			letters.push_back(p_word[i]);
+		}
+		for (int i = 0; i < p_count; i++) {
+			points.push_back((uint16_t)p_points[i]);
+		}
+		place(e);
+		used++;
+	}
+
+	void clear() {
+		table.reset();
+		letters.reset();
+		points.reset();
+		used = 0;
 	}
 };
 
-HashMap<String, PatternDictionary> registered;
-HashMap<String, PatternDictionary> builtin;
-bool builtin_loaded = false;
+Mutex hyphenation_lock;
+HashMap<String, PatternDictionary *> registered;
+HashMap<String, PatternDictionary *> builtin;
+HashMap<String, const PatternDictionary *> resolved; // a language as a page wrote it -> its dictionary (or none), so a page's lang is read once
+WordMemo memo;
 bool settings_loaded = false;
+uint32_t next_dictionary_id = 1;
 
 String normalise(const String &p_language) {
 	return p_language.strip_edges().to_lower().replace("_", "-");
 }
 
-void load_builtin() {
-	if (builtin_loaded) {
-		return;
+PatternDictionary *make_dictionary(const String &p_tag, const String &p_patterns) {
+	PatternDictionary *d = memnew(PatternDictionary);
+	d->parse(p_patterns);
+	d->english = p_tag.begins_with("en");
+	d->id = next_dictionary_id++;
+	return d;
+}
+
+// A built-in dictionary, read from its bytes the first time a page asks for it: a page in German does not pay for the English ones.
+const PatternDictionary *builtin_get(const String &p_tag) {
+	if (PatternDictionary *const *found = builtin.getptr(p_tag)) {
+		return *found;
 	}
-	builtin_loaded = true;
 	for (const HyphenationBuiltin &b : hyphenation_builtins) {
-		PatternDictionary d;
-		d.parse(String::utf8(b.patterns));
-		d.english = String(b.language).begins_with("en");
-		builtin[b.language] = d;
+		if (p_tag == b.language) {
+			PatternDictionary *d = make_dictionary(p_tag, String::utf8(b.patterns));
+			builtin[p_tag] = d;
+			return d;
+		}
 	}
+	return nullptr;
+}
+
+void forget_resolved() {
+	resolved.clear();
 }
 
 void load_settings() {
@@ -206,19 +655,18 @@ void load_settings() {
 }
 
 // The dictionary for a language: its own or the nearest parent tag (`fr-ca` -> `fr`), registered ones first; English locales as Blink
-// maps them (`en` and the American ones to en-us, the others to en-gb).
-const PatternDictionary *find(const String &p_language) {
-	load_settings();
-	load_builtin();
+// maps them (`en` and the American ones to en-us, the others to en-gb). The lock is held.
+const PatternDictionary *resolve(const String &p_language) {
+	hyphenation_stats.lookup_strings += 3;
 	String tag = normalise(p_language);
 	if (tag.is_empty()) {
 		return nullptr;
 	}
 	auto lookup = [&](const String &p_tag) -> const PatternDictionary * {
-		if (const PatternDictionary *d = registered.getptr(p_tag)) {
-			return d;
+		if (PatternDictionary *const *d = registered.getptr(p_tag)) {
+			return *d;
 		}
-		return builtin.getptr(p_tag);
+		return builtin_get(p_tag);
 	};
 	String t = tag;
 	while (true) {
@@ -244,6 +692,20 @@ const PatternDictionary *find(const String &p_language) {
 		return lookup("en-gb");
 	}
 	return nullptr;
+}
+
+// The lock is held.
+const PatternDictionary *find(const String &p_language) {
+	load_settings();
+	if (const PatternDictionary *const *known = resolved.getptr(p_language)) {
+		return *known;
+	}
+	const PatternDictionary *d = resolve(p_language);
+	if (resolved.size() >= 64) {
+		resolved.clear();
+	}
+	resolved[p_language] = d;
+	return d;
 }
 
 bool is_skip_leading(char32_t p_c) {
@@ -297,46 +759,113 @@ bool is_skip_trailing(char32_t p_c) {
 }
 
 bool is_upper(char32_t p_c) {
-	return String::chr(p_c).to_lower() != String::chr(p_c);
+	return (char32_t)_find_lower(p_c) != p_c;
+}
+
+// The break points of a lower case word, from the memory of earlier ones or by walking the dictionary (and remembering them). The lock
+// is held. p_emit is called with each offset, ascending.
+template <typename F>
+void word_points(const PatternDictionary *p_dictionary, const char32_t *p_word, int p_n, F p_emit) {
+	if (p_n <= MEMO_WORD_MAX) {
+		const uint32_t hash = WordMemo::hash_of(p_dictionary->id, p_word, p_n);
+		if (const WordMemo::Entry *e = memo.find(p_dictionary->id, hash, p_word, p_n)) {
+			hyphenation_stats.memo_hits++;
+			for (int i = 0; i < e->count; i++) {
+				p_emit((int)memo.points[e->points_at + i]);
+			}
+			return;
+		}
+		int found[MEMO_WORD_MAX];
+		const int count = p_dictionary->points(p_word, p_n, found);
+		memo.add(p_dictionary->id, hash, p_word, p_n, found, count);
+		for (int i = 0; i < count; i++) {
+			p_emit(found[i]);
+		}
+		return;
+	}
+	LocalVector<int> found;
+	found.resize(p_n);
+	const int count = p_dictionary->points(p_word, p_n, found.ptr());
+	for (int i = 0; i < count; i++) {
+		p_emit(found[i]);
+	}
 }
 
 } // namespace
 
+HyphenationStats &Hyphenation::stats() {
+	return hyphenation_stats;
+}
+
+void Hyphenation::reset_stats() {
+	hyphenation_stats = HyphenationStats();
+}
+
+void Hyphenation::unload_builtin() {
+	MutexLock guard(hyphenation_lock);
+	for (KeyValue<String, PatternDictionary *> &kv : builtin) {
+		memdelete(kv.value);
+	}
+	builtin.clear();
+	forget_resolved();
+	memo.clear();
+}
+
 void Hyphenation::register_patterns(const String &p_language, const String &p_patterns) {
 	const String tag = normalise(p_language);
 	ERR_FAIL_COND_MSG(tag.is_empty(), "Hyphenation: a dictionary needs a language.");
-	PatternDictionary d;
-	d.parse(p_patterns);
-	d.english = tag.begins_with("en");
+	MutexLock guard(hyphenation_lock);
+	PatternDictionary *d = make_dictionary(tag, p_patterns);
+	if (PatternDictionary **old = registered.getptr(tag)) {
+		memdelete(*old);
+	}
 	registered[tag] = d;
+	forget_resolved();
+	memo.clear();
 }
 
 void Hyphenation::clear_registered() {
+	MutexLock guard(hyphenation_lock);
+	for (KeyValue<String, PatternDictionary *> &kv : registered) {
+		memdelete(kv.value);
+	}
 	registered.clear();
 	settings_loaded = false;
+	forget_resolved();
+	memo.clear();
 }
 
 bool Hyphenation::has_dictionary(const String &p_language) {
+	MutexLock guard(hyphenation_lock);
 	return find(p_language) != nullptr;
 }
 
 void Hyphenation::hyphenate_word(const String &p_language, const String &p_word, LocalVector<int> &r_points) {
+	MutexLock guard(hyphenation_lock);
 	const PatternDictionary *d = find(p_language);
 	ERR_FAIL_NULL(d);
-	d->points(p_word.to_lower(), r_points);
+	const int n = p_word.length();
+	LocalVector<char32_t> lower;
+	lower.resize(n);
+	for (int i = 0; i < n; i++) {
+		lower[i] = _find_lower(p_word[i]);
+	}
+	word_points(d, lower.ptr(), n, [&](int p_point) { r_points.push_back(p_point); });
 }
 
 void Hyphenation::hyphenate_run(const String &p_language, const String &p_text, int p_begin, int p_end, const HyphenationLimits &p_limits, LocalVector<int> &r_points) {
+	MutexLock guard(hyphenation_lock);
 	const PatternDictionary *d = find(p_language);
 	if (!d) {
 		return;
 	}
+	const char32_t *text = p_text.ptr();
 	// The run less its spaces at the end, then the word of it: no leading spaces and opening punctuation, no trailing punctuation.
 	int begin = p_begin, end = p_end;
-	while (begin < end && is_skip_leading(p_text[begin])) {
+	while (begin < end && is_skip_leading(text[begin])) {
 		begin++;
 	}
-	while (end > begin && is_skip_trailing(p_text[end - 1])) {
+	while (end > begin && is_skip_trailing(text[end - 1])) {
 		end--;
 	}
 	const int length = end - begin;
@@ -352,26 +881,29 @@ void Hyphenation::hyphenate_run(const String &p_language, const String &p_text, 
 	if (length < min_word) {
 		return;
 	}
-	if (d->english && is_upper(p_text[begin])) {
+	if (d->english && is_upper(text[begin])) {
 		return;
 	}
-	String word = p_text.substr(begin, length).to_lower();
-	if (word.length() != length) {
-		return; // case mapping changed the length: leave it
+	char32_t stack_word[MEMO_WORD_MAX];
+	LocalVector<char32_t> heap_word;
+	char32_t *word = stack_word;
+	if (length > MEMO_WORD_MAX) {
+		heap_word.resize(length);
+		word = heap_word.ptr();
 	}
 	for (int i = 0; i < length; i++) {
-		if (!d->alphabet.has(word[i])) {
+		const char32_t c = _find_lower(text[begin + i]);
+		if (!d->has_letter(c)) {
 			return; // a digit, an apostrophe, a soft hyphen: not a word the dictionary can speak for
 		}
+		word[i] = c;
 	}
-	LocalVector<int> points;
-	d->points(word, points);
 	const int lo = MAX(MIN_PREFIX, before), hi = length - MAX(MIN_SUFFIX, after);
-	for (int p : points) {
-		if (p >= lo && p <= hi) {
-			r_points.push_back(begin + p);
+	word_points(d, word, length, [&](int p_point) {
+		if (p_point >= lo && p_point <= hi) {
+			r_points.push_back(begin + p_point);
 		}
-	}
+	});
 }
 
 } // namespace HtmlUI
