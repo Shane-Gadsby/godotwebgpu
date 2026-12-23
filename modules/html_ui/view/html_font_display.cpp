@@ -138,7 +138,7 @@ static Error load_font_file(const Ref<FontFile> &p_font, const String &p_path) {
 }
 
 void FontDisplay::_start(Pending &p) {
-	if (ResourceLoader::exists(p.path)) {
+	if (!p.plain && ResourceLoader::exists(p.path)) {
 		// An imported font (.fontdata) in an export, the import of a source file in a project: the resource loader's own threads.
 		if (ResourceLoader::load_threaded_request(p.path, "FontFile", true) == OK) {
 			p.as_resource = true;
@@ -204,14 +204,14 @@ bool FontDisplay::_poll(Pending &p, bool p_wait) {
 	return true;
 }
 
-void FontDisplay::add(const String &p_family, int p_weight, FontStyle p_style, const String &p_path, const Vector<Vector2i> &p_ranges, Display p_display, const String &p_sheet, int p_line) {
+void FontDisplay::add(const String &p_family, int p_weight, FontStyle p_style, const String &p_path, const Vector<Vector2i> &p_ranges, Display p_display, const String &p_sheet, int p_line, bool p_plain) {
 	const double delay = get_load_delay();
 	HashMap<String, Ref<Font>>::Iterator known = loaded.find(p_path);
 	if (known && delay <= 0.0) {
 		FontResolver::register_font_face(p_family, p_weight, p_style, known->value, p_ranges);
 		return;
 	}
-	if (!known && delay <= 0.0) {
+	if (!known && !p_plain && delay <= 0.0) {
 		// Another view (or the game) holds it already: there is nothing to wait for, and its text is not hidden meanwhile.
 		const Ref<Font> held = ResourceCache::get_ref(p_path);
 		if (held.is_valid()) {
@@ -229,6 +229,7 @@ void FontDisplay::add(const String &p_family, int p_weight, FontStyle p_style, c
 	p.display = p_display;
 	p.sheet = p_sheet;
 	p.line = p_line;
+	p.plain = p_plain;
 	p.delay = delay;
 	if (known) {
 		p.font = known->value;

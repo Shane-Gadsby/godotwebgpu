@@ -444,6 +444,11 @@ Vector<Object *> HtmlView::_handler_fallback_bases() {
 bool HtmlView::_resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error) {
 	const String &text = p_handler.receiver;
 	if (text.begins_with("%")) {
+		if (limits.sandbox) {
+			sandbox_blocked("node:" + text, vformat("'%s' names a node of the game's scene, which a sandboxed page may not reach.", text));
+			r_error = "a sandboxed page may not reach the game's scene.";
+			return false;
+		}
 		int end = 1;
 		while (end < text.length() && (is_unicode_identifier_continue(text[end]))) {
 			end++;
@@ -566,6 +571,16 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	Vector<const Variant *> ptrs;
 	for (int i = 0; i < values.size(); i++) {
 		ptrs.push_back(&values[i]);
+	}
+	if (limits.sandbox) {
+		// The one place every on:* call is made: what a sandboxed page may call is decided here, whichever way the receiver was found.
+		String reason;
+		Object *instance = p_handler.receiver.is_empty() ? receiver.get_validated_object() : nullptr; // a bare name: the object that was found
+		if (!sandbox_allows_call(receiver, p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), instance, reason)) {
+			const String text = vformat("%s=\"%s\" was not run: %s", String(p_handler.attribute), p_handler.method.strip_edges(), reason);
+			sandbox_blocked("call:" + String(p_handler.attribute) + ":" + p_handler.method, text);
+			return;
+		}
 	}
 	Callable::CallError ce;
 	Variant ret;

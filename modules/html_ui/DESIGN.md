@@ -369,6 +369,15 @@ An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fu
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
 
+The sandbox (tasks 611 and 612) has two gates. Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
+as `allows_path()` (extension allow list per `FileKind`, no `uid://`), and every loader then reads the file as bytes and decodes
+it itself (`ImageDecode::load_plain`, `FontDisplay` with `plain`, `HtmlView::_load_sheet_file`, `load_plain_sound`, a
+`VideoStreamTheora` made with `set_file`, an `<iframe>`'s text) and never calls `ResourceLoader`: a new loader for a page-named
+file must do the same when `gate.is_sandboxed()`. Calls: every expression runs with `Expression::set_call_filter()`
+(`binding_call_filter` in `view/html_binding.cpp`), every on:* handler passes `HtmlView::sandbox_allows_call()` in
+`_call_on_handler` before `callp`, and `ViewBindings::_get_global_for()` refuses autoloads and singletons, so there is no path
+that names a method without being checked. What is refused is told once with `HtmlView::sandbox_blocked()` (the console).
+
 ## Filters and blending (task 179)
 
 `DisplayList::filters` (`FilterSpec`) and `viewports` (`ViewportSpec`). A filter layer is a `PAINT_PUSH_LAYER` with

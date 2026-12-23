@@ -89,6 +89,12 @@ HtmlView::HtmlView() {
 	style_engine.set_user_agent_sheet_enabled(true);
 	limits = Limits::from_project_settings();
 	gate.set_limits(&limits);
+	gate.set_reporter(
+			[](void *p_view, const String &p_text) {
+				// What a sandbox refused goes to the view's console as well as the log.
+				static_cast<HtmlView *>(p_view)->console_page_entry(HtmlUI::HtmlConsole::LEVEL_WARNING, p_text.begins_with("HtmlView: ") ? p_text.substr(10) : p_text);
+			},
+			this);
 	layout_engine.gate = &gate;
 	measure_engine.gate = &gate;
 	layout_engine.media = &media;
@@ -352,7 +358,7 @@ void HtmlView::_collect_document_sheets() {
 				gate.warn_once("path:" + path, vformat("HtmlView: <link href> '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
 				continue;
 			}
-			Ref<CssStyleSheet> sheet = ResourceLoader::load(path, "CssStyleSheet");
+			Ref<CssStyleSheet> sheet = _load_sheet_file(path);
 			if (sheet.is_null()) {
 				print_verbose(vformat("HtmlView: stylesheet '%s' could not be loaded.", path));
 				continue;
@@ -2664,7 +2670,10 @@ void HtmlView::_register_font_faces() {
 		}
 		// The file loads off the main thread (view/html_font_display.h): through the resource loader when it knows the file (an exported
 		// project holds the imported .fontdata, not the source .woff2/.ttf), else by reading it on a worker.
-		font_display.add(family, weight, fstyle, path, ranges, display, sheet_file, sheet_line);
+		if (!gate.allows_file_kind(ResourceGate::FILE_FONT, path)) {
+			continue; // a sandboxed page loads font files only
+		}
+		font_display.add(family, weight, fstyle, path, ranges, display, sheet_file, sheet_line, gate.is_sandboxed());
 	}
 }
 

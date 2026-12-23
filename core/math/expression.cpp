@@ -1507,6 +1507,14 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 				argp.write[i] = &arr[i];
 			}
 
+			if (call_filter) {
+				String reason;
+				if (!call_filter(call_filter_user, base, call->method, (const Variant **)argp.ptr(), argp.size(), p_instance, reason)) {
+					r_error_str = vformat(RTR("On call to '%s': %s"), String(call->method), reason);
+					return true;
+				}
+			}
+
 			Callable::CallError ce;
 			if (p_const_calls_only) {
 				base.call_const(call->method, (const Variant **)argp.ptr(), argp.size(), r_ret, ce);

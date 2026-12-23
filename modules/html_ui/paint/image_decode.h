@@ -78,11 +78,16 @@ namespace ImageDecode {
 // The cache key html_ui_load_image() uses for a url: the data: URL stripped, or the resolved path. Empty for a url that names no file.
 String key_for(const String &p_url, const String &p_base_path);
 
+// A plain image file read and decoded by the image loaders (by extension, no ResourceLoader, nothing in the file runs). Null when
+// it is not one of those. A sandboxed page's files are loaded only this way.
+Ref<Image> load_plain(const String &p_path);
+
 // Whether a job for p_key is running (or finished and waiting for tick() to take it).
 bool is_pending(const String &p_key);
 int pending_count();
-// Starts a job (async mode only; the caller has done the gate's checks). A data: URL's bytes are decoded as p_mime.
-void start_file(const String &p_key, const String &p_path);
+// Starts a job (async mode only; the caller has done the gate's checks). A data: URL's bytes are decoded as p_mime. p_plain: the file
+// is only ever read and decoded as an image file, never handed to ResourceLoader (a sandboxed page's).
+void start_file(const String &p_key, const String &p_path, bool p_plain = false);
 void start_data(const String &p_key, const String &p_mime, const Vector<uint8_t> &p_bytes);
 // Takes the jobs that have finished and makes their textures, for at most p_budget_usec (one at least, if one has finished). A job
 // younger than the debug delay (`html_ui/debug/image_load_delay`) or any job while hold is set stays. Returns how many arrived.

@@ -275,6 +275,9 @@ private:
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
 	String _resolve_sheet_path(const String &p_href, const String &p_from_path) const;
+	// A style sheet file the page names (<link>, @import): ResourceLoader's for a page the game wrote, the plain text of a .css file
+	// for a sandboxed one. Null when it cannot be loaded.
+	Ref<CssStyleSheet> _load_sheet_file(const String &p_path);
 	static void _bind_limits_methods();
 
 	// ---- Test support (view/html_view_test_support.cpp; HtmlUITester) ----
@@ -1264,6 +1267,14 @@ public:
 #undef HTML_VIEW_LIMIT_ACCESSORS
 	void set_sandbox(bool p_sandbox);
 	bool get_sandbox() const { return limits.sandbox; }
+	// The sandbox's call check (DESIGN.md "Limits and sandbox"): whether a page expression or an on:* handler may call p_method on
+	// p_receiver. A sandboxed page may call methods its own view, component or model scripts define (on p_instance, the object a bare
+	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods
+	// of plain values (a String, an Array); never a method of another object (an engine singleton, an autoload, a node), and never
+	// with a Callable or Signal as argument, or on one. Always true when the view is not sandboxed.
+	bool sandbox_allows_call(const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_instance, String &r_reason) const;
+	// Tells the console, once per key, what a sandboxed page asked for that was refused and why.
+	void sandbox_blocked(const String &p_key, const String &p_text);
 	void set_allowed_roots(const PackedStringArray &p_roots);
 	PackedStringArray get_allowed_roots() const;
 	const HtmlUI::Limits &get_limits() const { return limits; }

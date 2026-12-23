@@ -28,11 +28,15 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "html_element.h"
+#include "html_event.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
+#include "core/object/script_language.h"
 
 // Limits and sandbox for HtmlView (dom/html_limits.h): the properties, the @import loader, the time budget's "keep the last
 // frame" behaviour. The caps themselves sit where the cost is: the parser (dom/html_parser.cpp), the CSS parser and selector
@@ -54,6 +58,73 @@ void HtmlView::_limits_changed() {
 void HtmlView::set_sandbox(bool p_sandbox) {
 	limits.sandbox = p_sandbox;
 	_limits_changed();
+}
+
+// ---- The sandbox's call check ----
+
+bool HtmlView::sandbox_allows_call(const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_instance, String &r_reason) const {
+	if (!limits.sandbox) {
+		return true;
+	}
+	for (int i = 0; i < p_argc; i++) {
+		const Variant::Type t = p_args[i]->get_type();
+		if (t == Variant::CALLABLE || t == Variant::SIGNAL) {
+			r_reason = vformat("'%s' was given a Callable or Signal, which a sandboxed page may not pass (it could call anything).", String(p_method));
+			return false;
+		}
+	}
+	switch (p_receiver.get_type()) {
+		case Variant::CALLABLE:
+		case Variant::SIGNAL:
+			r_reason = vformat("a sandboxed page may not call '%s' on a Callable or Signal.", String(p_method));
+			return false;
+		case Variant::OBJECT: {
+			Object *o = p_receiver.get_validated_object();
+			if (!o) {
+				return true; // freed: the call fails by itself
+			}
+			if (Object::cast_to<HtmlEvent>(o) || Object::cast_to<HtmlElement>(o)) {
+				return true; // the page's own event and elements
+			}
+			if (o == p_instance || o == this || o == get_owner()) {
+				ScriptInstance *si = o->get_script_instance();
+				if (si && si->has_method(p_method)) {
+					return true; // a method the game's own script wrote for the page
+				}
+				r_reason = vformat("'%s' is not a method of the %s's script: a sandboxed page may call only the methods its own view, component or model scripts define, not the engine's.", String(p_method), o->get_class());
+				return false;
+			}
+			r_reason = vformat("a sandboxed page may not call '%s' on a %s: it may call only the methods its own view, component or model scripts define (give the page a method on its model that does what it needs).", String(p_method), o->get_class());
+			return false;
+		}
+		default:
+			return true; // a String, an Array, a Vector2: nothing in them reaches outside the page
+	}
+}
+
+void HtmlView::sandbox_blocked(const String &p_key, const String &p_text) {
+	gate.blocked_once("sandbox:" + p_key, "HtmlView: " + p_text);
+}
+
+Ref<CssStyleSheet> HtmlView::_load_sheet_file(const String &p_path) {
+	if (!limits.sandbox) {
+		return ResourceLoader::load(p_path, "CssStyleSheet");
+	}
+	// A sandboxed page gets the text of a .css file and nothing else: a .tres named as a style sheet is a resource that can carry a script.
+	if (!gate.allows_file_kind(ResourceGate::FILE_STYLE, p_path) || !FileAccess::exists(p_path)) {
+		return Ref<CssStyleSheet>();
+	}
+	Error err = OK;
+	const String text = FileAccess::get_file_as_string(p_path, &err);
+	if (err != OK) {
+		return Ref<CssStyleSheet>();
+	}
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_path_cache(p_path); // its @imports and url()s are relative to the file; the cache is not touched
+	sheet->set_limits(limits);
+	sheet->set_source(text);
+	return sheet;
 }
 
 void HtmlView::set_allowed_roots(const PackedStringArray &p_roots) {
@@ -185,7 +256,7 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 			gate.warn_once("import_cycle:" + path, vformat("HtmlView: @import '%s' imports itself, directly or through another sheet; the repeat is skipped.", path));
 			continue;
 		}
-		Ref<CssStyleSheet> imported = ResourceLoader::load(path, "CssStyleSheet");
+		Ref<CssStyleSheet> imported = _load_sheet_file(path);
 		if (imported.is_null()) {
 			print_verbose(vformat("HtmlView: @import '%s' could not be loaded.", path));
 			continue;
