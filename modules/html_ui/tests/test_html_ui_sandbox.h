@@ -45,7 +45,8 @@
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
-// The sandbox (view/html_view_limits.cpp, view/html_binding.cpp; task 611): a sandboxed page may call only what its own scripts define.
+// The sandbox (dom/html_limits.h, view/html_view_limits.cpp; tasks 611 and 612): a sandboxed page may call only what its own scripts
+// define, and may name only plain files of the kinds it is allowed, never a Godot resource (which can carry a script).
 
 namespace TestHtmlUISandbox {
 
@@ -104,6 +105,28 @@ static int console_count(HtmlView *p_view, const String &p_part) {
 }
 
 static const String TEST_DIR = "user://html_ui_sandbox_test";
+
+static void write_file(const String &p_name, const String &p_text) {
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(TEST_DIR));
+	Ref<FileAccess> f = FileAccess::open(TEST_DIR.path_join(p_name), FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string(p_text);
+}
+
+// A text resource that is a texture and carries a script: loading it runs `_init()`, which sets the environment variable.
+static void write_evil_tres(const String &p_name, const String &p_variable) {
+	write_file(p_name,
+			"[gd_resource type=\"GradientTexture2D\" load_steps=3 format=3]\n"
+			"[sub_resource type=\"Gradient\" id=\"g\"]\n"
+			"[sub_resource type=\"GDScript\" id=\"s\"]\n"
+			"script/source = \"extends GradientTexture2D\\nfunc _init():\\n\\tOS.set_environment('" +
+					p_variable + "', 'ran')\\n\"\n"
+								 "[resource]\n"
+								 "script = SubResource(\"s\")\n"
+								 "width = 64\n"
+								 "height = 64\n"
+								 "gradient = SubResource(\"g\")\n");
+}
 
 TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot call an engine singleton from a handler or a binding (task 611)") {
 	OS::get_singleton()->set_environment("HTMLUI_SBX_SECRET", "hunter2");
@@ -192,6 +215,85 @@ TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot reach the game's scene or c
 	CHECK(console_count(view, "poke") >= 1);
 	CHECK(console_count(view, "scene") >= 1);
 	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Sandbox] a Godot resource named as a file is never loaded by a sandboxed page (task 612)") {
+	ScriptingOn scripting;
+	const char *kinds[] = { "img", "link", "import", "iframe", "font", "sound" };
+	for (const char *kind : kinds) {
+		write_evil_tres(String("evil_") + kind + ".tres", String("HTMLUI_SBX_FILE_") + String(kind).to_upper());
+	}
+	write_file("import.css", "@import url('evil_import.tres'); #p{width:10px}");
+	write_file("evil.png.import", "[remap]\nimporter=\"texture\"\npath=\"user://html_ui_sandbox_test/evil_img.tres\"\n");
+	write_file("evil.png", "this is no png");
+	write_file("ok.css", "#p{width:33px}");
+	Ref<Image> png = Image::create_empty(30, 30, false, Image::FORMAT_RGBA8);
+	png->save_png(ProjectSettings::get_singleton()->globalize_path(TEST_DIR.path_join("ok.png")));
+	const String doc = TEST_DIR.path_join("page.html");
+	const String html = "<link rel='stylesheet' href='evil_link.tres'><link rel='stylesheet' href='import.css'><link rel='stylesheet' href='ok.css'>"
+						"<style>@font-face { font-family: 'Evil'; src: url('evil_font.tres'); }</style>"
+						"<body style='margin:0'><p id='p' style='font-family: Evil'>x</p>"
+						"<img id='evil' src='evil_img.tres'><img id='remap' src='evil.png'><img id='ok' src='ok.png'>"
+						"<iframe id='f' src='evil_iframe.tres'></iframe></body>";
+	for (const bool sandbox : { false, true }) {
+		for (const char *kind : kinds) {
+			OS::get_singleton()->unset_environment(String("HTMLUI_SBX_FILE_") + String(kind).to_upper());
+		}
+		HtmlView *view = make_view(html, sandbox, Variant(), doc);
+		view->update_now();
+		view->get_ui_sound_stream(TEST_DIR.path_join("evil_sound.tres"));
+		const auto ran = [&](const char *p_kind) {
+			return !OS::get_singleton()->get_environment(String("HTMLUI_SBX_FILE_") + String(p_kind).to_upper()).is_empty();
+		};
+		if (sandbox) {
+			for (const char *kind : kinds) {
+				CHECK_MESSAGE(!ran(kind), "a sandboxed page loaded this as a resource: " << kind);
+			}
+			CHECK(view->get_element_by_id("evil")->get_bounding_rect().size.x != 64.0f);
+			// What is plain still works: the .css, the .png.
+			CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") == "33px");
+			CHECK(view->get_element_by_id("ok")->get_bounding_rect().size.x == 30.0f);
+			CHECK(console_count(view, "evil_img.tres") == 1);
+			CHECK(console_count(view, "plain") >= 4);
+		} else {
+			// The control: not sandboxed, the same files are Godot resources, and the first four run their script.
+			CHECK(ran("img"));
+			CHECK(ran("link"));
+			CHECK(ran("import"));
+		}
+		memdelete(view);
+		html_ui_clear_image_cache();
+	}
+}
+
+TEST_CASE("[HtmlUI][Sandbox] ResourceGate: the plain file types of each kind") {
+	using G = ResourceGate;
+	CHECK(G::plain_file_ok(G::FILE_IMAGE, "user://mods/a/x.PNG"));
+	CHECK(G::plain_file_ok(G::FILE_IMAGE, "x.svg"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "x.tres"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "x.png.import"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "x.png.remap"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "uid://abcd"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "noextension"));
+	CHECK(G::plain_file_ok(G::FILE_FONT, "a.woff2"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_FONT, "a.fontdata"));
+	CHECK(G::plain_file_ok(G::FILE_SOUND, "a.ogg"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_SOUND, "a.tres"));
+	CHECK(G::plain_file_ok(G::FILE_VIDEO, "a.ogv"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_VIDEO, "a.tscn"));
+	CHECK(G::plain_file_ok(G::FILE_STYLE, "a.css"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_STYLE, "a.tres"));
+	CHECK(G::plain_file_ok(G::FILE_DOCUMENT, "a.html"));
+	CHECK_FALSE(G::plain_file_ok(G::FILE_DOCUMENT, "a.gd"));
+
+	// Not sandboxed: no file type is refused.
+	Limits limits;
+	G gate;
+	gate.set_limits(&limits);
+	CHECK(gate.allows_file_kind(G::FILE_IMAGE, "x.tres"));
+	limits.sandbox = true;
+	CHECK_FALSE(gate.allows_file_kind(G::FILE_IMAGE, "x.tres"));
+	CHECK(gate.allows_file_kind(G::FILE_IMAGE, "x.png"));
 }
 
 } // namespace TestHtmlUISandbox

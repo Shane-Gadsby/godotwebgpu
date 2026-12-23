@@ -629,7 +629,7 @@ Containers that cover the screen need `pointer-events: none`, and their controls
 grows to what it needs at that size, not at 0 x 0.
 
 **Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading. A sandboxed page:
-- reads only inside its roots; `-godot-stylebox`, `-godot-material` and `shader()` are off.
+- reads only inside its roots, and only **plain files**, as bytes, never as Godot resources (a `.tres` can carry a script): images `png jpg jpeg webp bmp svg`, fonts `ttf otf woff woff2`, sounds `wav ogg mp3`, video `ogv`, style sheets `css`, frames `html htm`. No `uid://`, no `.import`/`.remap`, no imported `.ctex`: a mod ships its source files, in `user://` or beside the game. `-godot-stylebox`, `-godot-material` and `shader()` are off.
 - cannot name an autoload or engine singleton (`OS`, `Input`, `Engine`, `PlayerSettings`) in a handler or binding, cannot use `%Name`, and may call only methods its own view, component or model **script** defines (not `call()`, `set()`, `queue_free()`, `get_tree()`), the methods of its own `HtmlEvent` and `HtmlElement`, and those of plain values (`name.to_upper()`). A method of any other object is refused, and so is a `Callable` or `Signal` argument. To let a mod do more, add a method to the model that does exactly that: `func buy(id): shop.buy(id)`.
 - gets one console entry for each blocked call or file, naming it and why; the page carries on without it.
 

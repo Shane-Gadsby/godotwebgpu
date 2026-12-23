@@ -33,6 +33,7 @@
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
@@ -103,6 +104,27 @@ bool HtmlView::sandbox_allows_call(const Variant &p_receiver, const StringName &
 
 void HtmlView::sandbox_blocked(const String &p_key, const String &p_text) {
 	gate.blocked_once("sandbox:" + p_key, "HtmlView: " + p_text);
+}
+
+Ref<CssStyleSheet> HtmlView::_load_sheet_file(const String &p_path) {
+	if (!limits.sandbox) {
+		return ResourceLoader::load(p_path, "CssStyleSheet");
+	}
+	// A sandboxed page gets the text of a .css file and nothing else: a .tres named as a style sheet is a resource that can carry a script.
+	if (!gate.allows_file_kind(ResourceGate::FILE_STYLE, p_path) || !FileAccess::exists(p_path)) {
+		return Ref<CssStyleSheet>();
+	}
+	Error err = OK;
+	const String text = FileAccess::get_file_as_string(p_path, &err);
+	if (err != OK) {
+		return Ref<CssStyleSheet>();
+	}
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_path_cache(p_path); // its @imports and url()s are relative to the file; the cache is not touched
+	sheet->set_limits(limits);
+	sheet->set_source(text);
+	return sheet;
 }
 
 void HtmlView::set_allowed_roots(const PackedStringArray &p_roots) {
@@ -226,7 +248,7 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 			gate.warn_once("import_cycle:" + path, vformat("HtmlView: @import '%s' imports itself, directly or through another sheet; the repeat is skipped.", path));
 			continue;
 		}
-		Ref<CssStyleSheet> imported = ResourceLoader::load(path, "CssStyleSheet");
+		Ref<CssStyleSheet> imported = _load_sheet_file(path);
 		if (imported.is_null()) {
 			print_verbose(vformat("HtmlView: @import '%s' could not be loaded.", path));
 			continue;

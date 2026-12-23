@@ -497,6 +497,9 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
 			return nullptr;
 		}
+		if (!p_gate->allows_file_kind(ResourceGate::FILE_IMAGE, path)) {
+			return nullptr;
+		}
 		if (!p_gate->count_image(path)) {
 			return nullptr;
 		}

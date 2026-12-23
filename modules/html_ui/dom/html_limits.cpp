@@ -168,6 +168,46 @@ void ResourceGate::blocked_once(const String &p_key, const String &p_message) co
 	}
 }
 
+String ResourceGate::plain_file_types(FileKind p_kind) {
+	switch (p_kind) {
+		case FILE_IMAGE:
+			return "png, jpg, jpeg, webp, bmp, svg";
+		case FILE_FONT:
+			return "ttf, otf, woff, woff2";
+		case FILE_SOUND:
+			return "wav, ogg, mp3";
+		case FILE_VIDEO:
+			return "ogv";
+		case FILE_STYLE:
+			return "css";
+		case FILE_DOCUMENT:
+			return "html, htm";
+	}
+	return String();
+}
+
+bool ResourceGate::plain_file_ok(FileKind p_kind, const String &p_path) {
+	// The extension is of the name as it was written: no resolving of uid:// or remaps, which are what the sandbox does not follow.
+	if (p_path.begins_with("uid://")) {
+		return false;
+	}
+	const String ext = p_path.get_extension().to_lower();
+	for (const String &allowed : plain_file_types(p_kind).split(", ")) {
+		if (ext == allowed) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ResourceGate::allows_file_kind(FileKind p_kind, const String &p_path) const {
+	if (!is_sandboxed() || plain_file_ok(p_kind, p_path)) {
+		return true;
+	}
+	blocked_once("kind:" + p_path, vformat("HtmlView: '%s' is not loaded: a sandboxed page may only load plain %s files (sandbox is on), because other files are loaded as Godot resources, which can run scripts.", p_path, plain_file_types(p_kind)));
+	return false;
+}
+
 bool ResourceGate::count_image(const String &p_path) const {
 	if (!limits || images_seen.has(p_path)) {
 		return true;

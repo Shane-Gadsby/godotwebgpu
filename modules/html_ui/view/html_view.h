@@ -275,6 +275,9 @@ private:
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
 	String _resolve_sheet_path(const String &p_href, const String &p_from_path) const;
+	// A style sheet file the page names (<link>, @import): ResourceLoader's for a page the game wrote, the plain text of a .css file
+	// for a sandboxed one. Null when it cannot be loaded.
+	Ref<CssStyleSheet> _load_sheet_file(const String &p_path);
 	static void _bind_limits_methods();
 
 	// ---- Test support (view/html_view_test_support.cpp; HtmlUITester) ----

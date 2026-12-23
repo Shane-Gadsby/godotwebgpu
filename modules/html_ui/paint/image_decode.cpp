@@ -33,7 +33,9 @@
 #include "image_atlas.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/io/image_loader.h"
 #include "core/io/resource_loader.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
@@ -68,6 +70,18 @@ void ImageDecodeScope::note_pending(const String &p_key) {
 
 namespace ImageDecode {
 
+Ref<Image> load_plain(const String &p_path) {
+	if (p_path.is_empty() || !FileAccess::exists(p_path)) {
+		return Ref<Image>();
+	}
+	Ref<Image> img;
+	img.instantiate();
+	if (ImageLoader::load_image(p_path, img) != OK || img->is_empty()) {
+		return Ref<Image>();
+	}
+	return img;
+}
+
 namespace {
 
 // One picture on its way. The worker task reads path/mime/bytes and writes image/error; the main thread reads those after the task
@@ -80,6 +94,7 @@ struct Job {
 	Ref<Image> image;
 	Ref<Texture2D> resource; // a ResourceLoader result
 	bool as_resource = false; // loaded by ResourceLoader's threaded request
+	bool plain = false; // only ever read as an image file (a sandboxed page's), never by ResourceLoader
 	int64_t task = -1; // -1: nothing runs, tick() decodes it in place (no threads)
 	bool decoded = false; // the inline decode has run
 	uint64_t started = 0; // usec, for the debug delay
@@ -121,7 +136,7 @@ void decode_job(Job *p_job) {
 	img.instantiate();
 	Error err = ERR_FILE_UNRECOGNIZED;
 	if (!p_job->path.is_empty()) {
-		img = Image::load_from_file(p_job->path);
+		img = p_job->plain ? load_plain(p_job->path) : Image::load_from_file(p_job->path);
 		err = img.is_valid() ? OK : ERR_FILE_CANT_READ;
 	} else if (p_job->mime == "image/png") {
 		err = img->load_png_from_buffer(p_job->bytes);
@@ -182,7 +197,7 @@ void complete(State &s, Job *p_job) {
 		p_job->task = -1;
 	} else if (!p_job->decoded) {
 		p_job->decoded = true;
-		if (!p_job->path.is_empty() && ResourceLoader::exists(p_job->path)) {
+		if (!p_job->plain && !p_job->path.is_empty() && ResourceLoader::exists(p_job->path)) {
 			Ref<Resource> r = ResourceLoader::load(p_job->path, "Texture2D");
 			p_job->resource = r;
 		}
@@ -251,7 +266,7 @@ int pending_count() {
 	return (int)state().jobs.size();
 }
 
-void start_file(const String &p_key, const String &p_path) {
+void start_file(const String &p_key, const String &p_path, bool p_plain) {
 	State &s = state();
 	if (s.jobs.has(p_key)) {
 		return;
@@ -259,11 +274,12 @@ void start_file(const String &p_key, const String &p_path) {
 	Job *job = memnew(Job);
 	job->key = p_key;
 	job->path = p_path;
+	job->plain = p_plain;
 	enqueue(s, job);
 	if (!can_thread()) {
 		return;
 	}
-	if (ResourceLoader::exists(p_path) && ResourceLoader::load_threaded_request(p_path, "Texture2D", true) == OK) {
+	if (!p_plain && ResourceLoader::exists(p_path) && ResourceLoader::load_threaded_request(p_path, "Texture2D", true) == OK) {
 		job->as_resource = true;
 		return;
 	}

@@ -326,6 +326,9 @@ static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_
 			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
 			return Ref<Texture2D>();
 		}
+		if (!p_gate->allows_file_kind(ResourceGate::FILE_IMAGE, path)) {
+			return Ref<Texture2D>(); // a sandboxed page decodes plain image files only, never a Godot resource
+		}
 		if (!p_gate->count_image(path)) {
 			return Ref<Texture2D>();
 		}
@@ -366,18 +369,20 @@ static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_
 			cache[path] = Ref<Texture2D>(); // nothing to wait for: it is broken at once
 			return Ref<Texture2D>();
 		}
-		ImageDecode::start_file(path, path);
+		ImageDecode::start_file(path, path, p_gate && p_gate->is_sandboxed());
 		ImageDecodeScope::note_pending(path);
 		r_pending = true;
 		return Ref<Texture2D>();
 	}
 	Ref<Texture2D> tex;
-	if (ResourceLoader::exists(path)) {
+	const bool plain = p_gate && p_gate->is_sandboxed() && !registered_image_urls().has(path);
+	if (!plain && ResourceLoader::exists(path)) {
 		tex = ResourceLoader::load(path, "Texture2D");
 	}
 	if (tex.is_null()) {
 		// Unimported image files next to the document (or no resource loader for the path): read the bytes directly.
-		Ref<Image> img = Image::load_from_file(path);
+		// (A sandboxed page gets only this: ImageLoader reads the file by its extension and never runs anything in it.)
+		Ref<Image> img = plain ? ImageDecode::load_plain(path) : Image::load_from_file(path);
 		if (img.is_valid() && !img->is_empty()) {
 			tex = ImageTexture::create_from_image(img);
 		}
