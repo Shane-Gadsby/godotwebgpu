@@ -474,6 +474,9 @@ private:
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
+	// The elements whose style read a font's own measures (ch, ex, cap, ic, lh lengths) and that are set in one of these families (all of them
+	// when p_all) are marked for a restyle, and what the engine shares between elements is let go of. True when any was marked (task 736).
+	bool _restyle_font_readers(const Vector<String> &p_families, bool p_all);
 	void _apply_autofocus();
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
@@ -609,6 +612,10 @@ private:
 	bool stick_scroll_enabled = true;
 	float stick_scroll_speed = 900.0f;
 	bool virtual_cursor_enabled = false;
+	uint8_t nav_held = 0; // the directions (bit 0 up, 1 down, 2 left, 3 right) a pad has held since their first press stepped once
+	int nav_repeat_dir = -1; // the held direction that repeats, or -1
+	double nav_repeat_wait = 0.0;
+	Ref<InputEvent> nav_repeat_event; // the press that started it
 	float virtual_cursor_speed = 700.0f;
 	Vector2 cursor_pos;
 	bool cursor_pos_valid = false;
@@ -904,6 +911,13 @@ private:
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
+	// One step of a navigation action: the open picker, the virtual cursor, a page scroll, a range or select that owns the direction,
+	// else the focus. True when it was used. A held D-pad direction or stick repeats it from _nav_repeat_tick (html_view_input.cpp).
+	bool _nav_step(const Ref<InputEvent> &p_event, int p_direction);
+	int _pad_direction_of(const Ref<InputEvent> &p_event) const;
+	void _nav_release(const Ref<InputEvent> &p_event);
+	void _nav_reset();
+	void _nav_repeat_tick(double p_delta);
 	void _activate(HtmlUI::NodeId p_node, bool p_from_keyboard);
 	void _default_click_action(HtmlUI::NodeId p_node);
 	void _text_input(HtmlUI::NodeId p_node, const Ref<InputEventKey> &p_event);

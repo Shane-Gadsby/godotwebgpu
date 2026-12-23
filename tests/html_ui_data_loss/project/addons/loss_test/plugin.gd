@@ -28,6 +28,10 @@ func _find_all(node: Node, cls: String, out: Array) -> Array:
 		out.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, out)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, out)
+		_find_all(node.get_styles_dock(), cls, out)
 	return out
 
 func _find(cls: String) -> Node:
@@ -77,6 +81,7 @@ func _type(text: String) -> void:
 		await _frames(1)
 
 func _code_edit() -> CodeEdit:
+	_show_source_dock()
 	for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
 		if e.is_visible_in_tree() and e.text.contains("Inventory"):
 			return e
@@ -149,12 +154,16 @@ func _run() -> void:
 	await _shot("00_opened")
 
 	# 1. A Styles step, typing in the Source view, then Undo.
+	await _seconds(1.0) # The bottom panel has opened for the Source, and the page has settled in what is left.
 	await _click_at(_element_point("#footer"))
-	await _seconds(0.3)
+	ed.show_styles(true) # The Styles pane is a tab of the bottom panel (task 733): it builds its rows once it is on screen.
+	await _seconds(0.5)
 	_check("step: edit made", ed.test_style_edit("set_value", "element.style", "color", "red") or ed.test_style_edit("set_value", "#footer", "color", "red"))
 	await _seconds(0.3)
 	var after_step := _disk()
 	_check("step: the file has the new colour", after_step.contains("color: red"), "")
+	ed.show_source(true) # Back to the Source: one tab of the bottom panel at a time.
+	await _seconds(0.5)
 	code.grab_focus()
 	_caret_to(code, '<h1 id="title">', 0)
 	await _type("<!-- my note -->\n")
@@ -271,3 +280,10 @@ func _run() -> void:
 	_check("keep: the question is closed", not ed.has_external_clash())
 	print("[LP-TEST] DONE %d" % failures)
 	get_tree().quit(1 if failures else 0)
+
+
+# Source is a tab of the bottom panel (task 733): the tests that type in it show it first.
+func _show_source_dock() -> void:
+	var a: Array = _find_all(EditorInterface.get_base_control(), "HtmlUIEditor", [])
+	if not a.is_empty():
+		a[0].show_source(true)

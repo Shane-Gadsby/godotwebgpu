@@ -1741,9 +1741,12 @@ void HtmlUIDesigner::draw(Control *p_overlay) {
 // Building, switching on and off
 
 void HtmlUIDesigner::build_toolbar(Container *p_bar) {
-	toggle = memnew(CheckButton);
-	toggle->set_text(TTR("Design"));
-	toggle->set_tooltip_text(TTR("Design on the canvas: click, Shift-click or drag a box to select, drag a selected element to move it (placed by offsets) or to another place in the page, drag the handles to size it, the green and orange grips for padding and margin, the pink bars for the gaps of a flex or grid container. Everything is written as CSS and HTML text. Shift keeps proportions or one axis, Alt grows from the centre or copies, Ctrl turns snapping off."));
+	toggle = memnew(Button);
+	toggle->set_name("DesignTool");
+	toggle->set_toggle_mode(true);
+	toggle->set_theme_type_variation("FlatButton");
+	toggle->set_accessibility_name(TTRC("Design"));
+	toggle->set_tooltip_text(TTR("Design on the Canvas: click, Shift-click or drag a box to select, drag a selected element to move it (placed by offsets) or to another place in the page, drag the handles to size it, the green and orange grips for padding and margin, the pink bars for the gaps of a flex or grid container. Everything is written as CSS and HTML text. Shift keeps proportions or one axis, Alt grows from the centre or copies, Ctrl turns snapping off."));
 	toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIDesigner::_toggled));
 	p_bar->add_child(toggle);
 }

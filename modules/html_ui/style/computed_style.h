@@ -1519,6 +1519,9 @@ struct ComputedStyle {
 	uint8_t position_visibility = POSITION_VISIBILITY_ANCHORS_VISIBLE;
 	// The inset or size of this box is an anchor() / anchor-size() expression (set by the parse of those properties).
 	bool uses_anchor_functions = false;
+	// A length of this style was worked out from the font's own measures (ex, ch, cap, ic, lh): a face that arrives after it restyles the
+	// element, and nothing else (a style that read none keeps what it has). Not inherited; no part of what styles compare equal by.
+	bool reads_font_metrics = false;
 	bool uses_anchor_positioning() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED ? (uses_anchor_functions || position_area.is_set || !position_try_fallbacks.is_empty() || position_anchor_none || !position_anchor.is_empty() || position_anchor_auto || justify_self.value == ALIGN_ANCHOR_CENTER || align_self.value == ALIGN_ANCHOR_CENTER) : false; }
 
 	// Scroll snapping, overscroll, scrollbars and scroll timelines (view/html_view_scroll.cpp).
@@ -1667,6 +1670,7 @@ public:
 		uint32_t klass = 0;
 		uint8_t keyword = 3;
 		uint8_t uses_customs = 0;
+		bool reads_viewport = false; // computing the style read the viewport's size (a vw or vh unit, env()): a resize computes it again (task 687)
 		bool donor = false; // the style sharing table hands it out under share_key: it is not written, and it lives while the table keeps it
 		uint64_t share_key = 0;
 		bool parked = false; // released, freed when the frame ends
@@ -1708,6 +1712,7 @@ public:
 	uint32_t &klass(int32_t p_slot) { return entries[p_slot].klass; }
 	uint8_t &keyword(int32_t p_slot) { return entries[p_slot].keyword; }
 	uint8_t &uses_customs(int32_t p_slot) { return entries[p_slot].uses_customs; }
+	bool &reads_viewport(int32_t p_slot) { return entries[p_slot].reads_viewport; }
 
 	// A new slot holding p_style, with one element on it (the caller points one at it). Returns the slot.
 	int32_t add(const ComputedStyle &p_style);

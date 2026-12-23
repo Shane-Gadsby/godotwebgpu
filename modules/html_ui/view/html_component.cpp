@@ -657,6 +657,7 @@ NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) 
 	}
 	const StringName tag = dom.get(p_source).tag;
 	const NodeId clone = dom.create_element(tag);
+	dom.materialize_style_text(p_source);
 	for (uint32_t i = 0; i < dom.get(p_source).attributes.size(); i++) {
 		const Attribute a = dom.get(p_source).attributes[i];
 		dom.set_attribute(clone, a.name, a.value);

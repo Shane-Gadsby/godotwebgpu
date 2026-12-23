@@ -103,6 +103,7 @@ struct Fixture {
 		}
 		editor = memnew(HtmlUIEditor);
 		SceneTree::get_singleton()->get_root()->add_child(editor);
+		editor->test_attach_docks(); // Source is a dock of the bottom panel (task 733): in the tree, its code editor is active, as when its tab shows.
 		editor->set_size(Size2(1200, 800));
 		Ref<Resource> doc;
 		doc.instantiate();
@@ -112,6 +113,7 @@ struct Fixture {
 	~Fixture() {
 		editor->clear_document();
 		SceneTree::get_singleton()->get_root()->remove_child(editor);
+		editor->test_detach_docks();
 		memdelete(editor);
 		HtmlUIStyleFiles::test_unsaved_buffers().clear();
 	}

@@ -38,6 +38,7 @@
 #include "html_code_editor.h"
 #include "html_preview_map.h"
 #include "html_source_patcher.h"
+#include "html_ui_bottom_docks.h"
 #include "html_ui_changes_pane.h"
 #include "html_ui_computed_pane.h"
 #include "html_ui_designer.h"
@@ -85,6 +86,7 @@
 #include "scene/gui/line_edit.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/scroll_container.h"
+#include "scene/gui/separator.h"
 #include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
 #include "scene/gui/tab_container.h"
@@ -754,6 +756,15 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_context_menu"), &HtmlUIEditor::get_context_menu);
 	ClassDB::bind_method(D_METHOD("get_elements_dock"), &HtmlUIEditor::get_elements_dock);
 	ClassDB::bind_method(D_METHOD("get_element_properties"), &HtmlUIEditor::get_element_properties);
+	ClassDB::bind_method(D_METHOD("get_source_dock"), &HtmlUIEditor::get_source_dock);
+	ClassDB::bind_method(D_METHOD("get_styles_dock"), &HtmlUIEditor::get_styles_dock);
+	ClassDB::bind_method(D_METHOD("get_tabs"), &HtmlUIEditor::get_tabs);
+	ClassDB::bind_method(D_METHOD("is_source_shown"), &HtmlUIEditor::is_source_shown);
+	ClassDB::bind_method(D_METHOD("is_styles_shown"), &HtmlUIEditor::is_styles_shown);
+	ClassDB::bind_method(D_METHOD("show_source", "show"), &HtmlUIEditor::show_source, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("show_styles", "show"), &HtmlUIEditor::show_styles, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("is_source_floating"), &HtmlUIEditor::is_source_floating);
+	ClassDB::bind_method(D_METHOD("get_source_position"), &HtmlUIEditor::get_source_position);
 	ClassDB::bind_method(D_METHOD("get_dom_tree"), &HtmlUIEditor::get_dom_tree);
 	ClassDB::bind_method(D_METHOD("get_dom_filter"), &HtmlUIEditor::get_dom_filter);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
@@ -768,6 +779,11 @@ HtmlUIEditor::HtmlUIEditor() {
 	set_default_slot(EditorDock::DOCK_SLOT_MAIN_SCREEN);
 	cdp = memnew(HtmlUICdp(this));
 	elements_dock = memnew(HtmlUIElementsDock);
+	source_dock = memnew(HtmlUISourceDock);
+	styles_dock = memnew(HtmlUIStylesDock);
+	elements_dock_id = elements_dock->get_instance_id();
+	source_dock_id = source_dock->get_instance_id();
+	styles_dock_id = styles_dock->get_instance_id();
 	element_properties = memnew(HtmlUIElementProperties);
 	element_properties->set_host(this);
 	_build_ui();
@@ -817,6 +833,22 @@ void HtmlUIEditor::_build_ui() {
 	clash_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_reopen_external_clash));
 	bar->add_child(clash_button);
 
+	// The tools come first, as icons with their keys in the tooltips (the 2D screen's way): pick an element, design on the canvas, move and resize,
+	// snap. Source and the cascade are not here: they are tabs of the bottom panel (task 733), one key or one click away.
+	pick_button = memnew(Button);
+	pick_button->set_name("PickTool");
+	pick_button->set_toggle_mode(true);
+	pick_button->set_theme_type_variation("FlatButton");
+	pick_button->set_accessibility_name(TTRC("Pick Element"));
+	pick_button->set_tooltip_text(TTR("Pick Element: point at an element of the preview to see its box model and name, click it to select it here and in the source. Esc cancels."));
+	pick_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_pick_toggled));
+	bar->add_child(pick_button);
+	tools = memnew(HtmlUIEditorTools(this));
+	designer = memnew(HtmlUIDesigner(this));
+	designer->build_toolbar(bar);
+	tools->build_toolbar(bar);
+	bar->add_child(memnew(VSeparator));
+
 	device_option = memnew(OptionButton);
 	for (int i = 0; i < DEVICE_COUNT; i++) {
 		device_option->add_item(DEVICES[i].name, i);
@@ -856,42 +888,8 @@ void HtmlUIEditor::_build_ui() {
 	page_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_page_selected));
 	bar->add_child(page_option);
 
-	file_option = memnew(OptionButton);
-	file_option->set_tooltip_text(TTR("The file the source shows: this page, or a style sheet it links. The preview stays on the page."));
-	file_option->set_fit_to_longest_item(false);
-	file_option->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
-	file_option->hide();
-	file_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_file_selected));
-	bar->add_child(file_option);
-
-	source_toggle = memnew(CheckButton);
-	source_toggle->set_text(TTR("Source"));
-	source_toggle->set_pressed_no_signal(true);
-	source_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_source_toggled));
-	bar->add_child(source_toggle);
-	beside_button = memnew(Button);
-	beside_button->set_toggle_mode(true);
-	beside_button->set_pressed_no_signal(true);
-	beside_button->set_text(TTR("Side by side"));
-	beside_button->set_tooltip_text(TTR("Show the source beside the preview. Under it when the window is too narrow to keep the preview a usable size."));
-	beside_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_beside_toggled));
-	bar->add_child(beside_button);
-	pick_button = memnew(Button);
-	pick_button->set_toggle_mode(true);
-	pick_button->set_text(TTR("Pick element"));
-	pick_button->set_tooltip_text(TTR("Point at an element of the preview to see its box model and name, click it to select it here and in the source. Esc cancels."));
-	pick_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_pick_toggled));
-	bar->add_child(pick_button);
-	tools = memnew(HtmlUIEditorTools(this));
-	tools->build_toolbar(bar);
-	designer = memnew(HtmlUIDesigner(this));
-	designer->build_toolbar(bar);
-
-	main_split = memnew(HSplitContainer);
-	main_split->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	main_split->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_update_layout));
-	root->add_child(main_split);
-
+	// The page is the whole screen under the bar. The element tree is the HTML dock below Scene (html_ui_elements_dock.h), the properties are in
+	// the Inspector, Source and the cascade are the bottom panel's tabs (html_ui_bottom_docks.h).
 	// The element tree and the Elements list are not on this screen: they are in the HTML dock below Scene (html_ui_elements_dock.h), so the
 	// page gets the whole width. Built here because the tree is the screen's: its selection, drops and menus.
 	VSplitContainer *left = memnew(VSplitContainer);
@@ -974,26 +972,13 @@ void HtmlUIEditor::_build_ui() {
 	after->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_palette_insert).bind(false));
 	palette_buttons->add_child(after);
 
-	// Centre: preview over the source.
-	SplitContainer *right_split = memnew(SplitContainer);
-	right_split->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	main_split->add_child(right_split);
-	panels_split = right_split;
-
-	// The preview and the source: side by side, or one over the other when the window is too narrow to keep the preview usable.
-	centre = memnew(SplitContainer);
-	centre->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	centre->set_vertical(false);
-	centre->set_stretch_ratio(2.2); // Under the preview the Styles pane gets the smaller share.
-	right_split->add_child(centre);
-
+	// The page: the whole of the screen under the bar. The scroll bars only show when the page at its zoom is bigger than the room.
 	preview_scroll = memnew(ScrollContainer);
 	preview_scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	preview_scroll->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	preview_scroll->set_stretch_ratio(1.7); // The preview gets more of the room than the source.
-	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE); // The layout (PreviewLayout) keeps it larger.
+	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE);
 	preview_scroll->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_preview_resized));
-	centre->add_child(preview_scroll);
+	root->add_child(preview_scroll);
 
 	holder = memnew(Control);
 	holder->set_clip_contents(true);
@@ -1046,7 +1031,25 @@ void HtmlUIEditor::_build_ui() {
 	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
 	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_code_text_changed));
 	code_edit->connect("caret_changed", callable_mp(this, &HtmlUIEditor::_caret_moved));
-	centre->add_child(code_edit);
+	// The Source dock: a header (which file the view holds, where the caret is) over the code. The file menu is hidden until the page links a
+	// style sheet; the caret line is what the Source tab of the bottom panel has no room to say.
+	VBoxContainer *source_box = memnew(VBoxContainer);
+	source_dock->add_child(source_box);
+	HBoxContainer *source_header = memnew(HBoxContainer);
+	source_box->add_child(source_header);
+	file_option = memnew(OptionButton);
+	file_option->set_tooltip_text(TTR("The file the source shows: this page, or a style sheet it links. The preview stays on the page."));
+	file_option->set_fit_to_longest_item(false);
+	file_option->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	file_option->hide();
+	file_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_file_selected));
+	source_header->add_child(file_option);
+	source_position = memnew(Label);
+	source_position->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	source_position->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_RIGHT);
+	source_position->add_theme_color_override(SceneStringName(font_color), Color(0.7, 0.7, 0.7));
+	source_header->add_child(source_position);
+	source_box->add_child(code_edit);
 	// The same editor behaviour as the script editor's text tab: colours, folding, matching, comment toggle, smart typing.
 	html_code_editor = HtmlCodeEditor::attach(code_edit, "res://source.html");
 	// The Source view has no menus of its own: its context menu gets the comment, match, folding and reformat commands.
@@ -1070,18 +1073,14 @@ void HtmlUIEditor::_build_ui() {
 	caret_timer->connect("timeout", callable_mp(this, &HtmlUIEditor::_sync_from_caret));
 	add_child(caret_timer);
 
-	// Right: panels.
-	// Its width is its splitter's (remembered), never its contents': every page sits in a scroll container (_wrap_tab_pages), and
-	// _update_layout() sets the least size.
+	// The cascade: the Styles dock of the bottom panel holds these tabs. What a page of them needs scrolls (every page sits in a scroll
+	// container, _wrap_tab_pages), so a tab never makes the dock, the bottom panel or the editor taller or wider than its room.
 	tabs = memnew(TabContainer);
-	tabs->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_PANELS_NARROW, 0) * EDSCALE);
-	right_split->add_child(tabs);
-	right_split->connect("drag_ended", callable_mp(this, &HtmlUIEditor::_panels_drag_ended));
-	if (EditorSettings::get_singleton()) {
-		panels_width_pref = CLAMP((float)EditorSettings::get_singleton()->get_project_metadata("html_ui", "panels_width", HtmlUI::PreviewLayout::MIN_PANELS), HtmlUI::PreviewLayout::MIN_PANELS_NARROW, HtmlUI::PreviewLayout::MAX_PANELS);
-	}
+	tabs->set_custom_minimum_size(Size2(0, 0));
+	styles_dock->add_child(tabs);
 
-	VBoxContainer *styles_box = memnew(VBoxContainer);
+	// Styles: the rules on the left (they are wide and short, the shape of the bottom panel), the box model on the right.
+	HSplitContainer *styles_box = memnew(HSplitContainer);
 	styles_box->set_name(TTR("Styles"));
 	tabs->add_child(styles_box);
 	styles_pane = memnew(HtmlUIStylesPane);
@@ -1089,6 +1088,7 @@ void HtmlUIEditor::_build_ui() {
 	styles_pane->connect("style_op", callable_mp(this, &HtmlUIEditor::_style_op));
 	styles_pane->connect("source_requested", callable_mp(this, &HtmlUIEditor::_source_requested));
 	styles_pane->connect("forced_state_changed", callable_mp(this, &HtmlUIEditor::_forced_state_changed));
+	styles_pane->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	styles_box->add_child(styles_pane);
 	box_model = memnew(HtmlUIBoxModel);
 	box_model->set_editable(true);
@@ -1217,16 +1217,39 @@ void HtmlUIEditor::_notification(int p_what) {
 				memdelete(tools);
 				tools = nullptr;
 			}
-			// The element tree's dock belongs to the dock manager once it was added (open or closed, it has a parent); one that never was
-			// (a screen made without an editor, in the tests) is ours to free. Its widgets keep nothing of this screen but their callables.
-			if (elements_dock && !elements_dock->get_parent()) {
-				memdelete(elements_dock);
-			}
+			// A dock belongs to the dock manager once it has one (open or closed, it has a parent); one it never had (a screen made
+			// without an editor, in the tests) is ours to free. The editor can have freed them already.
+			const auto free_unowned = [](ObjectID p_id) {
+				Node *dock = Object::cast_to<Node>(ObjectDB::get_instance(p_id));
+				if (dock && !dock->get_parent()) {
+					memdelete(dock);
+				}
+			};
+			free_unowned(elements_dock_id);
+			free_unowned(source_dock_id);
+			free_unowned(styles_dock_id);
 			elements_dock = nullptr;
+			source_dock = nullptr;
+			styles_dock = nullptr;
 		} break;
 		case NOTIFICATION_THEME_CHANGED: {
 			if (dom_add_button) {
 				dom_add_button->set_button_icon(get_editor_theme_icon(SNAME("Add")));
+			}
+			// The tools of the bar are icons (the 2D screen's way), each with its key in the tooltip.
+			const auto icon = [this](Control *p_tool, const StringName &p_icon) {
+				Button *b = Object::cast_to<Button>(p_tool);
+				if (b) {
+					b->set_button_icon(get_editor_theme_icon(p_icon));
+				}
+			};
+			icon(pick_button, SNAME("ColorPick"));
+			if (designer) {
+				icon(designer->get_toggle(), SNAME("ToolSelect"));
+			}
+			if (tools) {
+				icon(tools->get_edit_toggle(), SNAME("ToolMove"));
+				icon(tools->get_snap_check(), SNAME("Snap"));
 			}
 		} break;
 		case NOTIFICATION_READY: {
@@ -2370,11 +2393,6 @@ void HtmlUIEditor::_preview_resized() {
 	}
 }
 
-void HtmlUIEditor::_source_toggled(bool p_on) {
-	code_edit->set_visible(p_on);
-	_update_layout();
-}
-
 // ---- Selection ----
 
 String HtmlUIEditor::_computed(const Variant &p_element, const String &p_property) const {
@@ -2467,8 +2485,8 @@ void HtmlUIEditor::test_click_node(int p_node) {
 	_select_node(p_node);
 	if (was_picking) {
 		pick_button->set_pressed(false);
-		if (p_node >= 0 && !source_toggle->is_pressed()) {
-			source_toggle->set_pressed(true);
+		if (p_node >= 0 && !is_source_shown()) {
+			show_source(true);
 		}
 	}
 }
@@ -2826,6 +2844,7 @@ void HtmlUIEditor::_refresh_computed() {
 
 // A declaration under a computed property was chosen: the Styles pane shows its rule, and the file view where it is.
 void HtmlUIEditor::_computed_rule_requested(const String &p_rule_key, const String &p_file, int p_line) {
+	show_styles();
 	tabs->set_current_tab(0);
 	styles_pane->reveal_rule(p_rule_key);
 	_source_requested(p_file, p_line);
@@ -3410,6 +3429,9 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	EditorDockManager::get_singleton()->add_dock(editor);
 	// The element tree: a dock below Scene, with FileSystem (Editor > Editor Layout keeps where the user put it).
 	EditorDockManager::get_singleton()->add_dock(editor->get_elements_dock());
+	// Source and the cascade: two tabs of the bottom panel, beside Output and Debugger, closed until chosen so the page has the screen.
+	EditorDockManager::get_singleton()->add_dock(editor->get_source_dock());
+	EditorDockManager::get_singleton()->add_dock(editor->get_styles_dock());
 	// The colour variables of the project's style sheets in every colour picker (stylesheet_colors.h); after the editor has finished
 	// starting, since it reads EditorFileSystem.
 	callable_mp_static(&EditorStylesheetColors::create).call_deferred();

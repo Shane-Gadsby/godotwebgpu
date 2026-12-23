@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The UI screen fits its slot at 1280x720, 1920x1080 and 2560x1440: before and after an element is selected, after the window is made
-# smaller, and with the right panel at one width on every tab. A windowed editor on a hidden display (Xvfb), driven by
+# smaller, with every tab of the cascade shown in its dock, and (task 733) the page with the whole screen: the size of the page view is printed
+# ("PAGE ... page view WxH of a WxH window") with the bottom panel closed and with Source or Styles open, and the docks are remembered by the
+# layout. A windowed editor on a hidden display (Xvfb), driven by
 # driver/addons/fit_driver, on a scratch copy of examples/jam_ui with its own editor settings. Prints "[FIT-TEST] PASS|FAIL ..." per check
 # and exits with the number that failed.
 #

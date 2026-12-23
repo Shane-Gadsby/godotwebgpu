@@ -37,6 +37,10 @@ func _find_all(node: Node, cls: String, out: Array) -> Array:
 		out.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, out)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, out)
+		_find_all(node.get_styles_dock(), cls, out)
 	return out
 
 
@@ -280,11 +284,17 @@ func _ui_screen_test() -> void:
 	if panes.is_empty():
 		return
 	var pane: Control = panes[0]
-	var screen: Node = pane
-	while screen and screen.get_class() != "HtmlUIEditor":
-		screen = screen.get_parent()
-	var trees := _find_all(screen, "Tree", [])
-	var dom: Tree = trees[0]
+	# The Styles pane is in the bottom panel (task 733) and the element tree is a dock below Scene (task 730): the screen knows both.
+	var screen: Node = _find_all(base, "HtmlUIEditor", [])[0]
+	screen.show_styles(true)
+	# The bottom panel opens at a strip: a taller one, as a user would drag it, so the rules and their swatches are on screen.
+	var split: Node = screen.get_styles_dock().get_parent()
+	while split != null and not split is SplitContainer:
+		split = split.get_parent()
+	if split != null:
+		split.split_offset = -460
+	await _frames(30)
+	var dom: Tree = screen.get_dom_tree()
 	var item := _find_item(dom.get_root(), "#box")
 	_check("the DOM tree has #box", item != null)
 	if item == null:
@@ -302,6 +312,13 @@ func _ui_screen_test() -> void:
 	var swatch: Control = swatches[0]
 	_check("a var() value shows the colour it resolves to", swatch.get_tooltip(Vector2()).begins_with("var(--text)"), swatch.get_tooltip(Vector2()))
 	await _pause()
+	# The pane is in the bottom panel (task 733), a strip: scroll the swatch into it, as a user would.
+	var holder: Node = swatch.get_parent()
+	while holder != null and not holder is ScrollContainer:
+		holder = holder.get_parent()
+	if holder != null:
+		holder.ensure_control_visible(swatch)
+		await _frames(5)
 	await _click(swatch)
 	await _frames(10)
 	var popup: Window = null
