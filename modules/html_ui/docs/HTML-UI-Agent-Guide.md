@@ -531,6 +531,41 @@ Measure with `view.get_update_stats()`: `total` and the stage times are microsec
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
+### Known cliffs (not fixed yet)
+
+Each costs nothing on the 1,000-cell pages measured above and a lot on the page that hits it. Each names the board task that fixes it:
+delete the line when that task lands.
+
+- **Nested flex with a block between the levels** (row flex, a `.card` block, a row flex again, which is how menus get written). A stretched,
+  auto-height flex item is laid out twice, so every level doubles the work below it. Block layouts on a full layout of a page of 52 boxes:
+  2 levels 17, 6 levels 317, 10 levels 5,117, 12 levels 20,477, and past that the update budget freezes the view. Flex directly in flex: 13 to
+  183. Write instead: `align-items: flex-start` or a definite `height` on each row (10 levels: 32), or make the card itself the flex
+  container. Task 621.
+- **`-godot-typewriter`, `-godot-text-effect` and `mix-blend-mode`.** While any element has a typewriter (also after it has finished) or a text
+  effect, or text is selected or found, incremental paint and culling are off for the whole view. Any `mix-blend-mode` on the page does the same
+  for every change. At 2,000 cells the painter reconciled twice the items of a plain page (500 against 250) and the display list stage grew
+  with the page instead of staying flat. A dialogue box on a HUD is the usual victim. Write instead: put the dialogue or the glow sprite in a
+  small `HtmlView` of its own, so only that view repaints whole, and keep blend modes off pages that change every frame (pre-blended art does not have the cliff). Task 622.
+- **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
+  made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
+  `bind:for` with `item, i in list`) on any page that changes while it is shown. Tasks 622 and 630.
+- **`:has()`** is quadratic in the number of siblings, and its budget of 50,000 selector steps runs out without a warning: the match then
+  fails, so `:not(:has(.x))` turns true. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 624.
+- **`:nth-of-type`, `:nth-child` and the other position selectors** walk the siblings of every element they test. Fine on a menu, slow
+  on 2,000 rows. Write instead: a class per row, or let the model say which row is which. Task 624.
+- **Big pages** (2,000 rows, a language switch that rewrites everything). The DOM is walked on every change for video controls (when the
+  page has a `video`, `audio`, slot or Lottie picture), slot positions and input prompts. `get_element_by_id()` rebuilds the whole id index
+  after any insert or remove, so do not alternate inserting and looking up in a loop. A running transition keeps two computed styles, about
+  12 KB per property. Write instead: fewer elements (rule 7), and look up once after the batch. Task 624.
+- **Making an `HtmlView` during play** (damage numbers, name tags, ghosts). Each new view repeats the parse, DOM, cascade, boxes, display list
+  and its own ops texture and materials: 1,310 microseconds on the main thread for Tuckr's flying ghosts against 997 for the same thing in
+  Controls (31% behind). Write instead: one view with a `bind:for` row per figure, or keep spare views hidden (`visible = false`, rule 12) and
+  reuse them. Task 625.
+- **A list of thousands of rows.** Every row is a DOM node (about 14 KB each, 200,000 at most). `content-visibility: auto` skips the layout and
+  paint of rows off screen but they still exist. Write instead: page the list or keep what is shown to a few hundred rows. Task 631.
+- **Content-sized things that change** (rule 1): a size change climbs the tree until a box with a definite px size stops it; Control stops at
+  the first parent whose size did not change. Rule 1 stays until task 623 lands.
+
 ## 7. Recipes
 
 **Screens.** The stack handles focus memory, inert layers below and back (Escape, pad B, Android back). The stack itself takes no mouse input
