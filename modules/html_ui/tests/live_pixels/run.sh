@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# A page changed by a script every frame against the same page made in its last state, pixel for pixel, on Vulkan Forward+ and OpenGL
+# A page changed by a script every frame against the same page made in its last state, pixel for pixel, on Vulkan Forward+, Vulkan Forward Mobile and OpenGL (Compatibility)
 # (windowed under Xvfb, about a minute). OUT=<folder> keeps the two pictures of a failing seed.
 #
-#   run.sh [<godot editor binary>] [forward_plus|gl_compatibility ...]
+#   run.sh [<godot editor binary>] [forward_plus|mobile|gl_compatibility ...]   (all three by default; task 619 added mobile)
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 binary="${1:-$(cd "$here/../../../.." && pwd)/bin/godot.linuxbsd.editor.x86_64}"
 shift || true
 methods=("$@")
-[ ${#methods[@]} -eq 0 ] && methods=(forward_plus gl_compatibility)
+[ ${#methods[@]} -eq 0 ] && methods=(forward_plus mobile gl_compatibility)
 status=0
 for m in "${methods[@]}"; do
 	driver=vulkan
