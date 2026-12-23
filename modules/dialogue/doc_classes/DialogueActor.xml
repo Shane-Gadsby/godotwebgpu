@@ -1,0 +1,290 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueActor" inherits="Node" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Says "this node in the scene is that speaker": where a bark's bubble and voice come from, which way it faces, and how long it stays quiet.
+	</brief_description>
+	<description>
+		Put a [DialogueActor] under a character (a [Node3D] or [Node2D]) and give it a [member speaker_id], the id a [code].talk[/code] file's lines are spoken by. A bark that [DialogueBarks] picks for that speaker is then shown over the character.
+		[b]Barks.[/b] [method bark] asks for a bark by name ([code]actor.bark("greeting", {"listener": player})[/code]) and says one line of the [code]pool greeting[/code] of the files added to [DialogueBarks] (an actor's [member barks] are added when it enters the tree). The most specific line whose conditions pass is chosen, then the actor is asked: one that is already showing a bark of the same or a higher priority, or that holds its bark, or that is still quiet from its last one, says nothing, and [method DialogueBarks.why_not] says why. A bark that ends by itself starts the actor's quiet time ([member bark_cooldown]).
+		[b]The bubble.[/b] [member bubble_mode] picks what the player sees. [constant BUBBLE_FLOATING_TEXT] (the default) is [FloatingText]: the line as plain text rising from the [member bubble_anchor] (its parent by default), cheap and one line long. [constant BUBBLE_HTML] is a page in an [HtmlView3D] that follows the anchor and turns to face the camera ([member bubble_billboard]); the actor is the page's model, so the page binds [member bubble_html], [member speaker_name], [member bubble_color], [member bubble_mood] and [member barking], and [signal changed] says when they change. [member bubble_page] replaces the built-in page with your own. [constant BUBBLE_NONE] shows nothing: listen to [signal bark_started] and draw it yourself (a UI kit bubble, a subtitle, a sound).
+		[b]Facing.[/b] With [member face_listener] on, a bark started with a [code]"listener"[/code] in its context (a [Node3D], [Node2D], [Vector3] or [Vector2]) turns the actor's parent (or [member face_node]) around the Y axis to face it, at [member face_speed], and [signal facing_changed] tells a 2D game which way to flip its sprite.
+		[b]Voice.[/b] [method get_voice_position] is where the voice is heard from ([member voice_anchor]). Give the actor a [member voice_bank] (or set [member DialogueBarks.voice_bank] once) and a bark whose line has an id with a recording plays it from the voice anchor: a positional player on a [Node3D] or [Node2D] anchor, and the bubble stays up as long as the recording. A conversation's line is played from the actor of its speaker when [member DialogueRunner.voice_from_actors] is on. A line with no recording is not an error: it shows its text.
+		[b]Mouth.[/b] A [DialogueLipSync] under the actor moves a mouth to what the voice says and keeps [member mouth_shape], [member mouth_open] and [member mouth_class] up to date, so a bubble or portrait page can bind them.
+		The line a bark says is a [Dictionary] like the one [method DialogueRunner.get_line] returns ([code]id[/code], [code]speaker[/code], [code skip-lint]speaker_name[/code], [code]text[/code], [code]html[/code], [code]plain[/code], [code skip-lint]mood[/code], [code]color[/code], [code]tags[/code]...) with the [code]concept[/code] it answered, the [code]pool[/code] it came from and its [code]priority[/code]. Nothing here runs in the editor.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="bark">
+			<return type="Dictionary" />
+			<param index="0" name="concept" type="String" />
+			<param index="1" name="context" type="Variant" default="null" />
+			<description>
+				Asks [DialogueBarks] for a bark called [param concept] spoken by this actor, the same as [code]DialogueBarks.bark(self, concept, context)[/code]. Returns what that returns: a [Dictionary] with [code]played[/code], [code]reason[/code] and the rest of the trace.
+			</description>
+		</method>
+		<method name="face_toward">
+			<return type="void" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				Turns toward [param target] (a [Node3D], [Node2D], [Vector3] or [Vector2]) at [member face_speed], and keeps turning toward a [Node] while it is barking. Emits [signal facing_changed].
+			</description>
+		</method>
+		<method name="get_actor_key" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the name cooldowns kept per actor are filed under: the node's path in the tree, or its name and speaker id outside one. Two actors with the same path cannot share a scene, so this tells actors apart.
+			</description>
+		</method>
+		<method name="get_actor_node" qualifiers="const">
+			<return type="Node" />
+			<description>
+				Returns the node that turns and that a camera frames: [member face_node], or this actor's parent. [code]null[/code] outside the tree. [DialogueStaging] uses it to find where an actor stands.
+			</description>
+		</method>
+		<method name="get_bark_duration" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="line" type="Dictionary" />
+			<description>
+				Returns how many seconds the bark [param line] shows: [member bubble_time], or when that is [code]0[/code], 1.2 seconds and 0.045 seconds for each character, at most 12.
+			</description>
+		</method>
+		<method name="get_bubble_position" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				Returns where the bubble's bottom edge is: in the world for a 3D anchor ([member bubble_offset] above it), on the screen's canvas for a 2D one (with [member bubble_offset_2d], [code]z[/code] is [code]0[/code]).
+			</description>
+		</method>
+		<method name="get_current_bark" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the line being said, or the last one said, as a [Dictionary]; empty before the first.
+			</description>
+		</method>
+		<method name="get_effective_voice_bank" qualifiers="const">
+			<return type="DialogueVoiceBank" />
+			<description>
+				Returns the bank this actor takes recordings from: its own [member voice_bank], or else [member DialogueBarks.voice_bank]. [code]null[/code] when neither is set.
+			</description>
+		</method>
+		<method name="get_voice_line_id" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the id of the line whose recording was played last.
+			</description>
+		</method>
+		<method name="get_voice_position" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				Returns where this actor's voice is heard from: the [member voice_anchor] (its parent by default) in the world, or for a 2D anchor its position with [code]z[/code] [code]0[/code].
+			</description>
+		</method>
+		<method name="get_voice_stream" qualifiers="const">
+			<return type="AudioStream" />
+			<description>
+				Returns the recording played last, or [code]null[/code].
+			</description>
+		</method>
+		<method name="is_barking" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a bark is showing.
+			</description>
+		</method>
+		<method name="is_quiet" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] during the quiet time after a bark ([member bark_cooldown]). A bark of a higher priority than the last one is not held back by it.
+			</description>
+		</method>
+		<method name="is_voice_playing" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a recording is playing from the voice anchor.
+			</description>
+		</method>
+		<method name="play_voice">
+			<return type="bool" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="stream" type="AudioStream" />
+			<param index="2" name="bus" type="StringName" default="&amp;&quot;&quot;" />
+			<description>
+				Plays [param stream] for the line [param line_id] from the voice anchor, on [param bus] (or [member voice_bus] when empty). A 3D anchor makes an [AudioStreamPlayer3D], a 2D one an [AudioStreamPlayer2D], and no anchor an [AudioStreamPlayer] that is not positional; the player is made once and lives under the anchor. Returns [code]false[/code] and plays nothing when [member voice_enabled] is off or the actor is outside the tree. A bark with a recording and [member DialogueRunner.voice_from_actors] call it for you. Emits [signal voice_started].
+			</description>
+		</method>
+		<method name="set_mouth_state">
+			<return type="void" />
+			<param index="0" name="shape" type="String" />
+			<param index="1" name="open" type="float" />
+			<description>
+				Sets the mouth. A [DialogueLipSync] calls it; a game that draws the mouth itself can too. Emits [signal changed] when the shape changes, so a page that binds [member mouth_class] updates.
+			</description>
+		</method>
+		<method name="stop_bark">
+			<return type="void" />
+			<description>
+				Ends the bark that is showing, as an interruption ([signal bark_ended] with [code]interrupted[/code] [code]true[/code]). Does nothing when the actor is not barking.
+			</description>
+		</method>
+		<method name="stop_voice">
+			<return type="void" />
+			<description>
+				Stops the recording that is playing, if any.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="bark_cooldown" type="float" setter="set_bark_cooldown" getter="get_bark_cooldown" default="0.0">
+			Seconds this actor stays quiet after a bark ends by itself: a bark of the same or a lower priority than that one waits. [code]0[/code] means no quiet time.
+		</member>
+		<member name="barking" type="bool" setter="" getter="is_barking">
+			[code]true[/code] while a bark is showing. Read-only; part of the model of a bubble page.
+		</member>
+		<member name="barks" type="DialogueResource[]" setter="set_barks" getter="get_barks" default="[]">
+			The [code].talk[/code] files whose pools this actor barks from. They are added to [DialogueBarks] when the actor enters the tree, and stay added.
+		</member>
+		<member name="bubble_anchor" type="NodePath" setter="set_bubble_anchor" getter="get_bubble_anchor" default="NodePath(&quot;&quot;)">
+			The [Node3D], [Node2D] or [Control] the bubble floats from. Empty means this actor's parent.
+		</member>
+		<member name="bubble_billboard" type="bool" setter="set_bubble_billboard" getter="get_bubble_billboard" default="true">
+			If [code]true[/code], the [constant BUBBLE_HTML] page turns to face the camera every frame it shows.
+		</member>
+		<member name="bubble_color" type="String" setter="" getter="get_bubble_color">
+			The speaker's colour as the file declared it ([code]#e6b450[/code]), or empty. Read-only; part of the model of a bubble page.
+		</member>
+		<member name="bubble_html" type="String" setter="" getter="get_bubble_html">
+			The line as markup an [HtmlView] accepts (BBCode turned into tags). Read-only; part of the model of a bubble page.
+		</member>
+		<member name="bubble_mode" type="int" setter="set_bubble_mode" getter="get_bubble_mode" enum="DialogueActor.BubbleMode" default="1">
+			What shows a bark: nothing, [FloatingText], or an [HtmlView3D] page.
+		</member>
+		<member name="bubble_mood" type="String" setter="" getter="get_bubble_mood">
+			The mood the line was written with ([code]dockhand (annoyed): ...[/code]). Read-only; part of the model of a bubble page.
+		</member>
+		<member name="bubble_offset" type="Vector3" setter="set_bubble_offset" getter="get_bubble_offset" default="Vector3(0, 2, 0)">
+			Where the bubble's bottom edge is from a 3D anchor, in the anchor's own space (metres, so the default is two metres above it).
+		</member>
+		<member name="bubble_offset_2d" type="Vector2" setter="set_bubble_offset_2d" getter="get_bubble_offset_2d" default="Vector2(0, -48)">
+			The same for a 2D anchor, in pixels.
+		</member>
+		<member name="bubble_page" type="String" setter="set_bubble_page" getter="get_bubble_page" default="&quot;&quot;">
+			A [code].html[/code] file for the [constant BUBBLE_HTML] bubble, with the actor as its model. Empty uses the built-in page.
+		</member>
+		<member name="bubble_plain" type="String" setter="" getter="get_bubble_plain">
+			The line with no markup, as plain text. Read-only; part of the model of a bubble page.
+		</member>
+		<member name="bubble_resolution" type="Vector2i" setter="set_bubble_resolution" getter="get_bubble_resolution" default="Vector2i(720, 240)">
+			The pixel size of the [HtmlView3D] page.
+		</member>
+		<member name="bubble_size" type="Vector2" setter="set_bubble_size" getter="get_bubble_size" default="Vector2(1.8, 0.6)">
+			The size of the [HtmlView3D] page in metres.
+		</member>
+		<member name="bubble_style" type="StringName" setter="set_bubble_style" getter="get_bubble_style" default="&amp;&quot;&quot;">
+			The [method FloatingText.set_style] name used by [constant BUBBLE_FLOATING_TEXT]. Empty uses a plain style that takes the speaker's colour.
+		</member>
+		<member name="bubble_text" type="String" setter="" getter="get_bubble_text">
+			The line as written, with its BBCode. Read-only; part of the model of a bubble page.
+		</member>
+		<member name="bubble_time" type="float" setter="set_bubble_time" getter="get_bubble_time" default="0.0">
+			Seconds a bark shows. [code]0[/code] works it out from the length of the line, see [method get_bark_duration].
+		</member>
+		<member name="display_name" type="String" setter="set_display_name" getter="get_display_name" default="&quot;&quot;">
+			The name this actor's bubbles show. Empty uses the speaker's name from the file, or the [member speaker_id] capitalised.
+		</member>
+		<member name="face_listener" type="bool" setter="set_face_listener" getter="get_face_listener" default="false">
+			If [code]true[/code], a bark started with a [code]"listener"[/code] in its context turns the actor toward it.
+		</member>
+		<member name="face_node" type="NodePath" setter="set_face_node" getter="get_face_node" default="NodePath(&quot;&quot;)">
+			The [Node3D] that turns. Empty means this actor's parent.
+		</member>
+		<member name="face_speed" type="float" setter="set_face_speed" getter="get_face_speed" default="540.0">
+			How fast the actor turns, in degrees per second. [code]0[/code] turns at once.
+		</member>
+		<member name="mood" type="String" setter="set_mood" getter="get_mood" default="&quot;&quot;">
+			How the actor is now ([code]"calm"[/code], [code]"afraid"[/code]). A bark's conditions read it as [code skip-lint]mood[/code], so a pool can have a line for each.
+		</member>
+		<member name="mouth_class" type="String" setter="" getter="get_mouth_class">
+			The CSS class for the mouth, [code]mouth-a[/code] to [code]mouth-h[/code] and [code]mouth-x[/code] (rest). Read-only; part of the model of a bubble or portrait page: [code]bind:class="mouth_class"[/code]. Set by a [DialogueLipSync].
+		</member>
+		<member name="mouth_open" type="float" setter="" getter="get_mouth_open">
+			How open the mouth is, [code]0.0[/code] to [code]1.0[/code]. Read-only; set by a [DialogueLipSync].
+		</member>
+		<member name="mouth_shape" type="String" setter="" getter="get_mouth_shape">
+			The mouth shape: [code]"A"[/code] to [code]"H"[/code], or [code]"X"[/code] for rest. Read-only; set by a [DialogueLipSync].
+		</member>
+		<member name="speaker_id" type="String" setter="set_speaker_id" getter="get_speaker_id" default="&quot;&quot;">
+			The id of the speaker this node is ([code]dockhand[/code]), as [code]speaker dockhand "Dockhand"[/code] in a file. A bark for this actor uses only the pool's lines spoken by this id.
+		</member>
+		<member name="speaker_name" type="String" setter="" getter="get_speaker_name">
+			The name to show: [member display_name], or the line's speaker name. Read-only; part of the model of a bubble page.
+		</member>
+		<member name="voice_anchor" type="NodePath" setter="set_voice_anchor" getter="get_voice_anchor" default="NodePath(&quot;&quot;)">
+			The [Node3D] or [Node2D] the voice is heard from. Empty means this actor's parent.
+		</member>
+		<member name="voice_auto_play" type="bool" setter="set_voice_auto_play" getter="is_voice_auto_play" default="true">
+			If [code]true[/code], a recording is played as soon as it is found. Turn it off to play it yourself from [signal voice_started].
+		</member>
+		<member name="voice_bank" type="DialogueVoiceBank" setter="set_voice_bank" getter="get_voice_bank">
+			Where this actor's recordings are. A bark whose line has an id and a recording there plays it from the [member voice_anchor], and stays up as long as the recording. When empty, [member DialogueBarks.voice_bank] is used.
+		</member>
+		<member name="voice_bus" type="StringName" setter="set_voice_bus" getter="get_voice_bus" default="&amp;&quot;Master&quot;">
+			The audio bus the voice plays on.
+		</member>
+		<member name="voice_enabled" type="bool" setter="set_voice_enabled" getter="is_voice_enabled" default="true">
+			If [code]false[/code], this actor says its lines without sound.
+		</member>
+		<member name="voice_locale" type="String" setter="set_voice_locale" getter="get_voice_locale" default="&quot;&quot;">
+			The locale recordings are looked for in. Empty means the game's locale; a locale with no recording falls back as [DialogueVoiceBank] says.
+		</member>
+	</members>
+	<signals>
+		<signal name="bark_ended">
+			<param index="0" name="line" type="Dictionary" />
+			<param index="1" name="interrupted" type="bool" />
+			<description>
+				Emitted when a bark ends, by time or because another bark or [method stop_bark] cut it off ([param interrupted]).
+			</description>
+		</signal>
+		<signal name="bark_started">
+			<param index="0" name="line" type="Dictionary" />
+			<description>
+				Emitted when this actor starts a bark. A game with [constant BUBBLE_NONE] draws its own from this.
+			</description>
+		</signal>
+		<signal name="changed">
+			<description>
+				Emitted when what a bubble page binds changes.
+			</description>
+		</signal>
+		<signal name="facing_changed">
+			<param index="0" name="direction" type="Variant" />
+			<description>
+				Emitted when a bark makes the actor face a listener: [param direction] is a unit [Vector3] on the ground (3D) or a [Vector2] (2D) from the actor toward it.
+			</description>
+		</signal>
+		<signal name="voice_finished">
+			<param index="0" name="line_id" type="String" />
+			<description>
+				Emitted when the recording of [param line_id] has played to the end. Not emitted when it was stopped.
+			</description>
+		</signal>
+		<signal name="voice_started">
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="stream" type="AudioStream" />
+			<description>
+				Emitted when a recording is handed to the voice player, before it plays. A game that turned [member voice_auto_play] off plays [param stream] itself.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="BUBBLE_NONE" value="0" enum="BubbleMode">
+			Shows nothing. The game listens to [signal bark_started].
+		</constant>
+		<constant name="BUBBLE_FLOATING_TEXT" value="1" enum="BubbleMode">
+			The line as plain text through [FloatingText], one line long, that cannot be taken back once it is shown.
+		</constant>
+		<constant name="BUBBLE_HTML" value="2" enum="BubbleMode">
+			A page in an [HtmlView3D] over a 3D anchor. Over a 2D anchor, or in a build without HTML UI, it is [constant BUBBLE_FLOATING_TEXT].
+		</constant>
+	</constants>
+</class>

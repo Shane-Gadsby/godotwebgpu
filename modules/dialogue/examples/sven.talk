@@ -1,0 +1,31 @@
+// res://dialogue/sven.talk
+// From the Wild Jam #81 game (sven.dtl), shortened.
+use cast "res://dialogue/jam.cast"
+speaker sven "Sven" portrait:res://art/sven.png
+
+node intro {
+    set mood = ["hungry", "showoff"].pick_random()
+    narrator: Another longship pulls alongside. It's Sven, from your old village, with a newer boat, and he'd like you to notice.  #id:sve-0001
+    sven (smug): "Nice boat," says Sven, eyeing your stores.  [if mood == "hungry"]  #id:sve-0002
+    sven (smug): "Nice boat," says Sven, flexing. "Did your mum pick it?"  [if mood == "showoff"]  #id:sve-0003
+    narrator: The crew are looking at his cup holders. You need to do something.  #id:sve-0004
+    cue show_item_selection
+}
+
+node use_sandwich  when grade in ["fine", "great"] and mood == "hungry" {
+    narrator: You share your food. Sven's crew weep openly.  #id:sve-0020
+    if grade == "great" {
+        narrator: They hand over a plank and some nails, and promise not to tell Sven.  #id:sve-0021
+        captain (grinning): Same time next pillage?  #id:sve-0022
+    } else {
+        narrator: Sven says his mum does them with the crusts off.  #id:sve-0023
+    }
+}
+
+node use_beach_ball  when grade in ["fine", "great"] and mood == "showoff" {
+    narrator: You challenge them to a match. Sven is all style and no defence. Your lot win eleven to two.  #id:sve-0030
+    if grade == "great" {
+        narrator: Sven sails home to think about things. Your crew are unbearable for the rest of the day.  #id:sve-0031
+        set Crew.morale += 1
+    }
+}

@@ -1,0 +1,48 @@
+{
+  "Settings": { "set_Id": "x" },
+  "Project": { "Name": "Lantern", "TechnicalName": "Lantern" },
+  "GlobalVariables": [
+    { "Namespace": "Quest", "Description": "", "Variables": [
+      { "Variable": "lantern", "Type": "String", "Value": "none", "Description": "" },
+      { "Variable": "coins", "Type": "Integer", "Value": "3", "Description": "" }
+    ] }
+  ],
+  "Packages": [ { "Name": "Dialogue", "Models": [
+    { "Type": "Entity", "Properties": { "Id": "0x0100000000000010", "TechnicalName": "Marra", "DisplayName": "Marra", "Color": { "r": 0.9, "g": 0.7, "b": 0.3 } } },
+    { "Type": "Entity", "Properties": { "Id": "0x0100000000000011", "TechnicalName": "Sven", "DisplayName": "Sven" } },
+    { "Type": "Dialogue", "Properties": { "Id": "0x0100000000000100", "TechnicalName": "Lantern_Dlg", "DisplayName": "Lantern",
+      "InputPins": [ { "Id": "0x0100000000000101", "Owner": "0x0100000000000100", "Connections": [ { "Target": "0x0100000000000200", "TargetPin": "0x0100000000000201" } ] } ],
+      "OutputPins": [ { "Id": "0x0100000000000102", "Owner": "0x0100000000000100", "Connections": [ { "Target": "0x0100000000000900", "TargetPin": "0x0100000000000901" } ] } ] } },
+    { "Type": "DialogueFragment", "Properties": { "Id": "0x0100000000000200", "Parent": "0x0100000000000100", "Speaker": "0x0100000000000010", "Text": "The lantern is failing.", "StageDirections": "She holds it up.",
+      "InputPins": [ { "Id": "0x0100000000000201", "Owner": "0x0100000000000200" } ],
+      "OutputPins": [ { "Id": "0x0100000000000202", "Owner": "0x0100000000000200", "Connections": [
+        { "Target": "0x0100000000000300", "TargetPin": "0x0100000000000301" },
+        { "Target": "0x0100000000000400", "TargetPin": "0x0100000000000401" },
+        { "Target": "0x0100000000000500", "TargetPin": "0x0100000000000501" } ] } ] } },
+    { "Type": "DialogueFragment", "Properties": { "Id": "0x0100000000000300", "Speaker": "0x0100000000000010", "MenuText": "I will.", "Text": "Then take it.",
+      "InputPins": [ { "Id": "0x0100000000000301", "Owner": "0x0100000000000300" } ],
+      "OutputPins": [ { "Id": "0x0100000000000302", "Owner": "0x0100000000000300", "Connections": [ { "Target": "0x0100000000000600", "TargetPin": "0x0100000000000601" } ] } ] } },
+    { "Type": "Condition", "Properties": { "Id": "0x0100000000000400", "Expression": "Quest.coins >= 3 && Quest.lantern != \"carried\"",
+      "InputPins": [ { "Id": "0x0100000000000401", "Owner": "0x0100000000000400" } ],
+      "OutputPins": [
+        { "Id": "0x0100000000000402", "Owner": "0x0100000000000400", "Connections": [ { "Target": "0x0100000000000410", "TargetPin": "0x0100000000000411" } ] },
+        { "Id": "0x0100000000000403", "Owner": "0x0100000000000400", "Connections": [] } ] } },
+    { "Type": "DialogueFragment", "Properties": { "Id": "0x0100000000000410", "Speaker": "0x0100000000000010", "MenuText": "I can buy oil.", "Text": "Good.",
+      "InputPins": [ { "Id": "0x0100000000000411", "Owner": "0x0100000000000410" } ],
+      "OutputPins": [ { "Id": "0x0100000000000412", "Owner": "0x0100000000000410", "Connections": [ { "Target": "0x0100000000000700", "TargetPin": "0x0100000000000701" } ] } ] } },
+    { "Type": "DialogueFragment", "Properties": { "Id": "0x0100000000000500", "Speaker": "0x0100000000000011", "MenuText": "Not today.", "Text": "",
+      "InputPins": [ { "Id": "0x0100000000000501", "Owner": "0x0100000000000500" } ],
+      "OutputPins": [ { "Id": "0x0100000000000502", "Owner": "0x0100000000000500", "Connections": [ { "Target": "0x0100000000000100", "TargetPin": "0x0100000000000102" } ] } ] } },
+    { "Type": "Hub", "Properties": { "Id": "0x0100000000000600", "DisplayName": "Join",
+      "InputPins": [ { "Id": "0x0100000000000601", "Owner": "0x0100000000000600" } ],
+      "OutputPins": [ { "Id": "0x0100000000000602", "Owner": "0x0100000000000600", "Connections": [ { "Target": "0x0100000000000800", "TargetPin": "0x0100000000000801" } ] } ] } },
+    { "Type": "Instruction", "Properties": { "Id": "0x0100000000000700", "Expression": "Quest.coins -= 3;\nQuest.lantern = \"fuelled\";\nGame.ping(1)",
+      "InputPins": [ { "Id": "0x0100000000000701", "Owner": "0x0100000000000700" } ],
+      "OutputPins": [ { "Id": "0x0100000000000702", "Owner": "0x0100000000000700", "Connections": [ { "Target": "0x0100000000000600", "TargetPin": "0x0100000000000601" } ] } ] } },
+    { "Type": "DialogueFragment", "Properties": { "Id": "0x0100000000000800", "Speaker": "0x0100000000000011", "Text": "Mind the <b>wick</b>.<br>Really.",
+      "InputPins": [ { "Id": "0x0100000000000801", "Owner": "0x0100000000000800" } ],
+      "OutputPins": [ { "Id": "0x0100000000000802", "Owner": "0x0100000000000800", "Connections": [ { "Target": "0x0100000000000100", "TargetPin": "0x0100000000000102" } ] } ] } },
+    { "Type": "Jump", "Properties": { "Id": "0x0100000000000900", "Target": "0x0100000000000200", "TargetPin": "0x0100000000000201",
+      "InputPins": [ { "Id": "0x0100000000000901", "Owner": "0x0100000000000900" } ] } }
+  ] } ]
+}

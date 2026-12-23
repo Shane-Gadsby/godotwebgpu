@@ -342,6 +342,12 @@
 /modules/html_ui/doc_classes/                 @godotengine/gui-nodes @godotengine/documentation
 /modules/html_ui/editor/                      @godotengine/gui-nodes @godotengine/editor
 /modules/html_ui/editor/*.py                  @godotengine/gui-nodes @godotengine/editor @godotengine/buildsystem
+/modules/dialogue/                             @godotengine/gui-nodes
+/modules/dialogue/tests/                       @godotengine/gui-nodes @godotengine/tests
+/modules/dialogue/**/*.py                      @godotengine/gui-nodes @godotengine/buildsystem
+/modules/dialogue/**/SCsub                     @godotengine/gui-nodes @godotengine/buildsystem
+/modules/dialogue/doc_classes/                 @godotengine/gui-nodes @godotengine/documentation
+/modules/dialogue/editor/                      @godotengine/gui-nodes @godotengine/editor
 /modules/freetype/                            @godotengine/buildsystem
 /modules/msdfgen/                             @godotengine/buildsystem
 /modules/text_server_adv/                     @godotengine/gui-nodes

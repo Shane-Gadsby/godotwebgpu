@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Talk: choice wheel</title>
+	<link rel="stylesheet" href="../dialogue/base.css">
+	<link rel="stylesheet" href="../dialogue/wheel.css">
+</head>
+<body>
+	<!-- Template 4, the choice wheel. The list says how many replies it has (data-n); the stylesheet knows where the nth of n goes on the
+	     ring, so from 1 to 8 replies lay out with no script. -->
+	<main class="dlg dlg-wheel" bind:show="active" bind:attr.data-mood="mood" bind:attr.data-speaker="speaker_id" bind:class.has-choices="has_choices">
+		<div class="dlg-scrim" bind:show="has_choices" aria-hidden="true"></div>
+		<div class="dlg-wheel-ring" bind:show="has_choices" role="group" aria-label="Replies">
+			<div class="dlg-hub" aria-hidden="true">
+				<div class="dlg-portrait">
+					<img bind:if="portrait != ''" bind:attr.src="portrait" alt="">
+					<span bind:if="portrait == ''" bind:text="speaker.left(1)"></span>
+				</div>
+			</div>
+			<ul id="choices" class="dlg-choices" bind:attr.data-n="choices.size()">
+				<template bind:for="c in choices" bind:key="c.index">
+					<li>
+						<button class="dlg-choice" bind:class.locked="c.locked" bind:attr.aria-disabled="'true' if c.locked else false" bind:attr.data-index="c.index" on:click="choose(c.index)">
+							<span class="dlg-n" aria-hidden="true" bind:text="c.index + 1"></span>
+							<span class="dlg-choice-text" bind:html="c.html"></span>
+							<small class="dlg-reason" bind:if="c.reason != ''" bind:text="c.reason"></small>
+						</button>
+					</li>
+				</template>
+			</ul>
+			<div class="dlg-timer" aria-hidden="true"><div id="timer" class="dlg-timer-fill"></div></div>
+		</div>
+		<section class="dlg-panel" role="dialog" aria-labelledby="speaker" aria-describedby="said">
+			<h1 id="speaker" class="dlg-name" bind:style.color="color" bind:text="speaker"></h1>
+			<p id="text" class="dlg-text" aria-hidden="true" bind:html="html" on:click="advance()"></p>
+			<button id="advance" class="dlg-advance" bind:show="can_advance" on:click="advance()"><godot-input action="ui_accept"></godot-input> <span id="advance-text">Continue</span></button>
+		</section>
+		<p id="said" class="dlg-sr" aria-live="polite" bind:text="plain"></p>
+	</main>
+</body>
+</html>

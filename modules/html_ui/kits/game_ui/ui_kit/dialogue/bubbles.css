@@ -1,0 +1,58 @@
+/*
+ * Template 2, speech bubbles over the speakers: a bubble that follows whoever speaks (a Node2D, a Node3D as the camera sees it, a
+ * Control), and the replies as bubbles of their own, beside the player or at the foot of the screen.
+ * Parts: .dlg-bubble (.dlg-name .dlg-text .dlg-tail), .dlg-replies > .dlg-choices (.dlg-choice > .dlg-n .dlg-choice-text .dlg-reason), .dlg-timer.
+ * Its own variables: --dlg-bubble-bg, --dlg-bubble-fg, --dlg-bubble-radius, --dlg-bubble-max-width, --dlg-bubble-tail (the tail's size),
+ * --dlg-bubble-reply-bg and --dlg-bubble-reply-fg (the replies' colours), --dlg-reply-width (the reply stack's width at the foot of the screen).
+ * The bubble is placed by Element.follow(): it carries data-follow="shown|edge|hidden" and --follow-angle, so a look can follow them. A
+ * speaker with no anchor gets data-free on the bubble: a bubble at the top centre.
+ */
+.dlg-bubbles .dlg-bubble {
+	position: absolute;
+	left: 0;
+	top: 0;
+	box-sizing: border-box;
+	width: max-content;
+	max-width: var(--dlg-bubble-max-width, 22rem);
+	padding: 0.7rem 1.1rem 0.8rem;
+	border: var(--dlg-border-width, 1px) solid var(--dlg-border, var(--ui-border-strong));
+	border-radius: var(--dlg-bubble-radius, 1.2rem);
+	background: var(--dlg-bubble-bg, var(--dlg-bg, var(--ui-panel-background)));
+	color: var(--dlg-bubble-fg, var(--dlg-fg, var(--ui-text)));
+	box-shadow: var(--dlg-shadow, var(--ui-shadow));
+	cursor: pointer;
+}
+.dlg-bubbles .dlg-bubble[data-free] { left: 50%; top: 2.5rem; translate: -50% 0; }
+.dlg-bubbles .dlg-bubble[data-follow="hidden"] { display: none; }
+.dlg-bubbles .dlg-bubble .dlg-name { font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; }
+.dlg-bubbles .dlg-bubble .dlg-text { min-height: 0; font-size: var(--dlg-text-size, 1.05rem); line-height: 1.4; }
+.dlg-bubbles .dlg-tail {
+	position: absolute;
+	left: 50%;
+	bottom: calc(var(--dlg-bubble-tail, 0.9rem) / -2 - 1px);
+	width: var(--dlg-bubble-tail, 0.9rem);
+	height: var(--dlg-bubble-tail, 0.9rem);
+	translate: -50% 0;
+	rotate: 45deg;
+	border-right: var(--dlg-border-width, 1px) solid var(--dlg-border, var(--ui-border-strong));
+	border-bottom: var(--dlg-border-width, 1px) solid var(--dlg-border, var(--ui-border-strong));
+	background: var(--dlg-bubble-bg, var(--dlg-bg, var(--ui-panel-background)));
+}
+.dlg-bubbles .dlg-bubble[data-free] .dlg-tail,
+.dlg-bubbles .dlg-bubble[data-follow="edge"] .dlg-tail { display: none; }
+.dlg-bubbles .dlg-advance { margin: 0 -0.4rem -0.4rem auto; min-height: 0; padding: 0 0.5rem; color: var(--dlg-accent, var(--ui-accent)); font-size: 0.9rem; line-height: 1.4; }
+
+.dlg-bubbles .dlg-replies {
+	position: absolute;
+	left: 50%;
+	bottom: 2rem;
+	translate: -50% 0;
+	width: min(var(--dlg-reply-width, 28rem), 92%);
+}
+.dlg-bubbles .dlg-replies[data-follow] { left: 0; bottom: auto; top: 0; translate: none; width: var(--dlg-reply-width, 24rem); }
+.dlg-bubbles .dlg-choice {
+	background: var(--dlg-bubble-reply-bg, var(--dlg-choice-bg, var(--ui-button-background)));
+	color: var(--dlg-bubble-reply-fg, var(--dlg-choice-fg, var(--ui-text)));
+	border-radius: var(--dlg-bubble-radius, 1.2rem);
+}
+.dlg-bubbles .dlg-more::before { content: "\25BE"; }

@@ -1,0 +1,21 @@
+label intro
+character_narrator: The water opens. A damp bloke in thongs rises out of it, holding your seashell. He looks sheepish.
+character_overworldly_voice: [speed=25]you found my phone
+character_overworldly_voice: [speed=25]name it. anything. within reason
+[signal arg_type="dict" arg="{"event_name":"show item selection"}"]
+
+label rumour
+character_narrator: ...
+
+label scout
+character_narrator: Steve salutes. You did not know that he could do that.
+
+label use @food great
+character_narrator: You give him the [color=green]{picked_item_name}[/color]. Davo gets a bit teary, and says your ship's welcome to stay afloat.
+character_overworldly_voice: [speed=25]nobody brings lunch
+
+label use beach_ball hilarious
+character_narrator: You give Davo the ball. The whole sea floor cheers. There are more people down there than you would like.
+
+label use seashell fine
+character_narrator: You give him another shell. Now he has two phones. He looks at you as if you've given him homework.

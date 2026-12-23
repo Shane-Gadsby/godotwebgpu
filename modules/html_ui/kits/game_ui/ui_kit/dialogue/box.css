@@ -1,0 +1,14 @@
+/*
+ * Template 1, the classic box: a panel at the bottom with a portrait, a name, the line and a continue prompt; the replies stack above it.
+ * Parts: .dlg-choices (.dlg-choice > .dlg-n .dlg-choice-text .dlg-reason), .dlg-timer, .dlg-panel (.dlg-portrait, .dlg-body > .dlg-name
+ * .dlg-text .dlg-advance).
+ * Its own variables: --dlg-box-width (the box's widest, default --dlg-max-width), --dlg-box-gap (between the replies and the box),
+ * --dlg-box-align (flex-start, center or flex-end: where the box sits across the screen).
+ */
+.dlg-box { justify-content: flex-end; align-items: var(--dlg-box-align, center); gap: var(--dlg-box-gap, 0.8rem); }
+.dlg-box > :is(.dlg-replies, .dlg-panel) { width: 100%; max-width: var(--dlg-box-width, var(--dlg-max-width, 60rem)); }
+.dlg-box .dlg-panel { display: flex; gap: var(--dlg-gap, 1.4rem); align-items: flex-start; }
+.dlg-box .dlg-body { flex: 1 1 auto; min-width: 0; }
+.dlg-box .dlg-portrait { align-self: flex-start; }
+.dlg-box .dlg-choices { order: -1; }
+/* The mood and the speaker are attributes of the page, so a look can follow them:  .dlg-box[data-mood="afraid"] .dlg-text { color: #ff9a9a; } */

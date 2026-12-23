@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueFuzzer" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Plays [code].talk[/code] conversations many times with made-up state, and reports what is never reached.
+	</brief_description>
+	<description>
+		A playthrough fuzzer. It runs the real [DialogueRunner], headless, from each entry point of each file ([code]start[/code] and every pool, or the nodes in [member entries]), [member runs] times. Each run gets its own variable values and picks its choices at random, leaning towards the choices taken least so far, so a path that random picks keep missing still gets its turn.
+		[b]Made-up values.[/b] The fuzzer reads the file's expressions. A name that is compared with a number ([code]Player.coins &gt;= 3[/code]) gets numbers: the one it is tested against, one more and one less, and some others. A name compared with a string gets those strings. Any other name is true, false or nothing. A name used in arithmetic or an ordering is always a number, because [code]null &gt;= 3[/code] is an error and the fuzzer should not make one. The first run of an entry point starts with everything false or zero, the second with everything set.
+		[b]What is not run.[/b] [code]do[/code] commands are skipped, and an expression that calls a method ([code]Lighthouse.has_oil()[/code]) or indexes something is answered at random, because a tool has no game to call. A condition like that is never reported as never true or never false.
+		[b]What it reports.[/b] Each finding has a file, a line, a column, a severity ([code]"error"[/code], [code]"warning"[/code] or [code]"info"[/code]), a [code]code[/code] and a message:
+		[codeblock lang=text]
+		line.unreached          a line that was never said
+		choice.never_shown      a choice that was never shown
+		choice.always_locked    a choice that was shown, and only ever locked
+		choice.never_taken      (info) a choice that was shown and never picked
+		node.unreached          a node nothing the fuzzer did entered
+		condition.never_true    a condition that was never true (the lines under it are not reported again)
+		condition.never_false   (info) a condition that was always true
+		dead_end                the conversation stopped because every guard of a jump's target failed, or a pool had nothing to say
+		choices.none_available  a group of choices where nothing could be picked
+		loop.no_exit            a run was still going after max_steps, or a loop of jumps showed nothing for 200,000 steps
+		runtime.error           an expression that failed, with the file, line and column of the statement
+		fuzz.skipped            (info) a file with syntax errors, which cannot be played
+		[/codeblock]
+		A condition is only judged when the fuzzer read it at least 8 times. A node that another file jumps into is not reached when its file is fuzzed alone: give the fuzzer both files.
+		A run is seeded, so the same [member seed] on the same file gives the same report (an expression that calls [code]randi()[/code] is not seeded).
+		[codeblock]
+		var fuzzer := DialogueFuzzer.new()
+		fuzzer.runs = 300
+		var report := fuzzer.fuzz([load("res://dialogue/marra.talk")])
+		print(fuzzer.get_text())
+		[/codeblock]
+		From the command line: [code]godot --headless --dialogue-check --fuzz 300[/code]. The Dialogue editor has a Coverage tab, and tints the graph.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="fuzz">
+			<return type="Dictionary" />
+			<param index="0" name="resources" type="Array" />
+			<description>
+				Fuzzes [param resources] (an array of [DialogueResource]; a [code].cast[/code] file is skipped), as they are now, saved or not, and returns the report. The resources are not changed. Files they jump into are read from disk. The report is a [Dictionary] with [code skip-lint]runs[/code], [code]runs_per_entry[/code], [code]entry_points[/code], [code]steps[/code], [code skip-lint]seed[/code], [code skip-lint]max_steps[/code], [code]finish_reasons[/code] (how many runs ended each way), [code]files[/code] (for each file: [code]file[/code], [code]lines_total[/code], [code]lines_reached[/code], [code]choices_total[/code], [code]choices_taken[/code], [code]conditions_total[/code], [code]conditions_both[/code]), [code]findings[/code] (see [method get_findings]) and [code]coverage[/code] (see [method get_coverage]).
+			</description>
+		</method>
+		<method name="fuzz_files">
+			<return type="Dictionary" />
+			<param index="0" name="paths" type="PackedStringArray" />
+			<description>
+				Reads the files at [param paths] and calls [method fuzz] with them.
+			</description>
+		</method>
+		<method name="get_coverage" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				What the last [method fuzz] saw, by file path. Each file has [code]lines[/code] (source line to how many times it was said), [code]choices[/code] (source line to [code]{ shown, enabled, taken }[/code]), [code]conditions[/code] (source line to [code]{ true, false, external }[/code]), [code]nodes[/code] (node key to [code]{ line, entered, lines_total, lines_reached, pool }[/code]), [code]lines_total[/code] and [code]lines_reached[/code]. The lines are those of the text the fuzzer read ([method DialogueResource.write]), which is what the editor shows.
+			</description>
+		</method>
+		<method name="get_findings" qualifiers="const">
+			<return type="Array" />
+			<description>
+				The findings of the last [method fuzz], sorted by file and line. Each is a [Dictionary] with [code]file[/code], [code]line[/code], [code]column[/code], [code]severity[/code], [code]code[/code], [code]message[/code] and [code]count[/code] (how many times the fuzzer met it).
+			</description>
+		</method>
+		<method name="get_report" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				The report [method fuzz] returned.
+			</description>
+		</method>
+		<method name="get_text" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="include_info" type="bool" default="true" />
+			<description>
+				The last run as text: a summary line, a line for each file with how much of it was reached, and each finding on a line of its own, in the form [code]--dialogue-check[/code] prints.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="entries" type="PackedStringArray" setter="set_entries" getter="get_entries" default="PackedStringArray()">
+			The nodes and pools to start from, in every file that has them. Empty means [code]start[/code] (or the first node when there is none) and every pool.
+		</member>
+		<member name="max_steps" type="int" setter="set_max_steps" getter="get_max_steps" default="400">
+			How many lines and choices one run may go through before the fuzzer calls it a loop with no way out ([code]loop.no_exit[/code]). Raise it for a very long conversation.
+		</member>
+		<member name="runs" type="int" setter="set_runs" getter="get_runs" default="200">
+			How many runs to make from each entry point.
+		</member>
+		<member name="seed" type="int" setter="set_seed" getter="get_seed" default="1">
+			The seed of the made-up values and the random choices. The same seed on the same files gives the same report.
+		</member>
+	</members>
+</class>

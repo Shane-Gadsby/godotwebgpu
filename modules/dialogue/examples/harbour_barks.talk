@@ -1,0 +1,19 @@
+// res://dialogue/harbour_barks.talk
+// Invented. Ambient lines a dockworker says as you walk past. Nobody waits for them.
+use cast "res://dialogue/harbour.cast"
+
+pool dockhand_passing  [cooldown 20s] {
+    dockhand: Morning.  [if Clock.hour < 12]  #id:dok-0001
+    dockhand: Evening.  [if Clock.hour >= 18]  #id:dok-0002
+    dockhand: Mind the rope.  #id:dok-0003
+    dockhand (annoyed): You again.  [if seen("dockhand_passing") > 5]  #id:dok-0004
+    dockhand (surprised): Is that a real lantern?  [once] [if Quest.lantern == "carried"]  #id:dok-0005
+    dockhand: Rain by noon, they say.  [if Weather.raining == false]  #id:dok-0006
+}
+
+node shout_from_boat {
+    set Harbour.noise += 1
+    skipper: Oi! Hands off the nets!  #id:dok-0010
+    call shared:crew_groan
+    -> END
+}
