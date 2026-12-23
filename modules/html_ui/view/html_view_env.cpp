@@ -48,16 +48,18 @@ static String px_text(float p_value) {
 void HtmlView::set_env_variable(const String &p_name, const String &p_value) {
 	const StringName key = StringName(p_name.strip_edges().to_lower());
 	if (p_value.strip_edges().is_empty()) {
-		env_overrides.erase(key);
+		if (rare.is_made()) {
+			rare->env_overrides.erase(key);
+		}
 	} else {
-		env_overrides[key] = p_value.strip_edges();
+		rare.make().env_overrides[key] = p_value.strip_edges();
 	}
 	env_overrides_serial++;
 	queue_update();
 }
 
 String HtmlView::get_env_variable(const String &p_name) const {
-	const String *v = env_overrides.getptr(StringName(p_name.strip_edges().to_lower()));
+	const String *v = rare.is_made() ? rare->env_overrides.getptr(StringName(p_name.strip_edges().to_lower())) : nullptr;
 	return v ? *v : String();
 }
 
@@ -121,8 +123,10 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 		v[SNAME("keyboard-inset-right")] = "0px";
 		v[SNAME("keyboard-inset-width")] = px_text(view_size.x);
 	}
-	for (const KeyValue<StringName, String> &kv : env_overrides) {
-		v[kv.key] = kv.value;
+	if (rare.is_made()) {
+		for (const KeyValue<StringName, String> &kv : rare->env_overrides) {
+			v[kv.key] = kv.value;
+		}
 	}
 	cache.valid = true;
 	cache.system_serial = SystemEnvironment::get_serial();

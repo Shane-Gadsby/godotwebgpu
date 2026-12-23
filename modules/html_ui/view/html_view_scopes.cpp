@@ -269,12 +269,15 @@ bool HtmlView::dialog_is_modal(NodeId p_dialog) const {
 }
 
 String HtmlView::dialog_get_return_value(NodeId p_dialog) const {
-	HashMap<NodeId, String>::ConstIterator it = dialog_return_values.find(p_dialog);
+	if (!rare.is_made()) {
+		return String();
+	}
+	HashMap<NodeId, String>::ConstIterator it = rare->dialog_return_values.find(p_dialog);
 	return it ? it->value : String();
 }
 
 void HtmlView::dialog_set_return_value(NodeId p_dialog, const String &p_value) {
-	dialog_return_values[p_dialog] = p_value;
+	rare.make().dialog_return_values[p_dialog] = p_value;
 }
 
 void HtmlView::dialog_show(NodeId p_dialog, bool p_modal) {
@@ -338,7 +341,7 @@ void HtmlView::dialog_close(NodeId p_dialog, const String *p_return_value) {
 		return;
 	}
 	if (p_return_value) {
-		dialog_return_values[p_dialog] = *p_return_value;
+		rare.make().dialog_return_values[p_dialog] = *p_return_value;
 	}
 	_ui_sound(ComputedStyle::SOUND_CLOSE, p_dialog);
 	NodeRef previous;
@@ -434,7 +437,7 @@ void HtmlView::_remember_group_focus(NodeId p_node) {
 	for (NodeId n = dom.get(p_node).parent; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
 		const ComputedStyle *st = _style_of(n);
 		if (st && (st->focus_group & ComputedStyle::FOCUS_GROUP)) {
-			group_memory[n] = _ref(p_node);
+			rare.make().group_memory[n] = _ref(p_node);
 		}
 	}
 }
@@ -454,7 +457,7 @@ NodeId HtmlView::_entry_redirect(NodeId p_from, NodeId p_to) const {
 		if (p_from != INVALID_NODE && dom.is_inclusive_ancestor(g, p_from)) {
 			continue;
 		}
-		HashMap<NodeId, NodeRef>::ConstIterator it = group_memory.find(g);
+		HashMap<NodeId, NodeRef>::ConstIterator it = rare.is_made() ? rare->group_memory.find(g) : HashMap<NodeId, NodeRef>::ConstIterator();
 		if (it && _alive(it->value) && dom.is_inclusive_ancestor(g, it->value.id) && _is_focusable(it->value.id)) {
 			return it->value.id;
 		}
@@ -791,7 +794,7 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 	}
 	// The accept of a dialogue: a typewriter that is still typing, or waiting for it, takes the press, and nothing else does (the
 	// focused button is not also activated); with none running it goes on to whatever accept does.
-	if (typewriter_accept && text_fx.has_running() && _is_typewriter_accept(p_action) && text_fx.advance_all(*this)) {
+	if (typewriter_accept && rare.is_made() && rare->text_fx.has_running() && _is_typewriter_accept(p_action) && rare->text_fx.advance_all(*this)) {
 		return true;
 	}
 	if (String(p_action) == "html_ui_context_menu") {

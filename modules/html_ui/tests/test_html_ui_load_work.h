@@ -294,6 +294,57 @@ TEST_CASE("[HtmlUI][LoadWork] a view carries what it uses") {
 	}
 }
 
+// Task 742: what few views use is in a record made on first use. A page that only shows, hovers, clicks, types and scrolls never makes it; the
+// first use of a feature that needs state does.
+TEST_CASE("[HtmlUI][LoadWork] a plain view never makes the record of rarely used state") {
+	Ref<HtmlUITester> t = HtmlUITester::from_html("<style>body{margin:0}#hud{height:80px;overflow:auto}p{margin:0;height:30px}</style><div id=hud><p>HP 100</p><p>MP 20</p><p>XP 5</p><button id=ok>OK</button><input id=name value=x></div>", Vector2(300, 200));
+	HtmlView *v = t->get_view();
+	REQUIRE(v != nullptr);
+	CHECK_FALSE(v->has_rare_state());
+	t->hover("#ok");
+	t->click("#ok");
+	t->focus("#ok");
+	t->press_key(Key::ENTER); // ui_accept on a focused element that cannot be dragged
+	t->type_text("abc", "#name");
+	t->scroll("#hud", Vector2(0, 30));
+	t->hover("#hud");
+	t->advance(0.5);
+	v->set_env_variable("none", ""); // clearing what was never set
+	CHECK(v->get_env_variable("none").is_empty());
+	CHECK(v->get_selected_text().is_empty());
+	CHECK_FALSE(v->has_rare_state());
+}
+
+TEST_CASE("[HtmlUI][LoadWork] the record of rarely used state is made by the features that need it") {
+	// Each of these makes it, and the feature works through it.
+	SUBCASE("a typewriter") {
+		Ref<HtmlUITester> t = HtmlUITester::from_html("<style>#a{-godot-typewriter: 40ms}</style><p id=a>Hello there</p>", Vector2(300, 200));
+		t->advance(0.1);
+		CHECK(t->get_view()->has_rare_state());
+		CHECK(t->get_view()->get_element_by_id("a")->get_typewriter_count() > 0);
+	}
+	SUBCASE("a draggable element pressed") {
+		Ref<HtmlUITester> t = HtmlUITester::from_html("<div id=a draggable=true style='height:50px'>A</div><div id=b style='height:50px'>B</div>", Vector2(300, 200));
+		t->hover("#b");
+		t->click("#b");
+		CHECK_FALSE(t->get_view()->has_rare_state());
+		t->click("#a");
+		CHECK(t->get_view()->has_rare_state());
+	}
+	SUBCASE("a setting that is kept") {
+		Ref<HtmlUITester> t = HtmlUITester::from_html("<p>x</p>", Vector2(300, 200));
+		t->get_view()->set_env_variable("Scene", " menu ");
+		CHECK(t->get_view()->has_rare_state());
+		CHECK(t->get_view()->get_env_variable("scene") == "menu");
+	}
+	SUBCASE("a selected text") {
+		Ref<HtmlUITester> t = HtmlUITester::from_html("<p>some words</p>", Vector2(300, 200));
+		t->get_view()->select_all_text();
+		CHECK(t->get_view()->has_rare_state());
+		CHECK(t->get_view()->get_selected_text().contains("some words"));
+	}
+}
+
 // Tasks 714 and 738. A display item is one PaintOp; a chunk is a DisplayChunk with its ops and its items. What a list of 2,000 items holds, in bytes
 // and heap blocks, is counted by building one from a laid out page, and the first update of a one element view by what it allocates and keeps.
 struct ListCost {

@@ -1987,9 +1987,10 @@ void FormControls::ime_update(HtmlView &p_view) {
 	}
 	String t;
 	Vector2i sel;
-	if (p_view.ime_test_override) {
-		t = p_view.ime_test_text;
-		sel = p_view.ime_test_selection;
+	const bool ime_test = p_view.rare.is_made() && p_view.rare->ime_test_override;
+	if (ime_test) {
+		t = p_view.rare->ime_test_text;
+		sel = p_view.rare->ime_test_selection;
 	} else {
 		DisplayServer *ds = DisplayServer::get_singleton();
 		if (!ds) {
@@ -2005,7 +2006,7 @@ void FormControls::ime_update(HtmlView &p_view) {
 	}
 	// A composition that starts while the window is not the focused one belongs to another window (LineEdit ignores it too).
 	const Window *w = p_view.get_window();
-	if (w && !p_view.ime_test_override && !w->has_focus() && !t.is_empty()) {
+	if (w && !ime_test && !w->has_focus() && !t.is_empty()) {
 		return;
 	}
 	st.ime_text = t;

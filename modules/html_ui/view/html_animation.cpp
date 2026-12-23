@@ -722,9 +722,11 @@ void HtmlAnimation::set_keyframes(const Variant &p_keyframes) {
 HtmlAnimation::~HtmlAnimation() {
 	HtmlView *view = _view();
 	if (view) {
-		HashMap<uint32_t, HtmlAnimation *>::Iterator it = view->animation_handles.find(uid);
-		if (it && it->value == this) {
-			view->animation_handles.remove(it);
+		if (view->rare.is_made()) {
+			HashMap<uint32_t, HtmlAnimation *>::Iterator it = view->rare->animation_handles.find(uid);
+			if (it && it->value == this) {
+				view->rare->animation_handles.remove(it);
+			}
 		}
 		(void)view->style_engine.animation_command(view->dom, node, uid, ANIM_RELEASE);
 	}
@@ -813,7 +815,8 @@ TypedArray<HtmlAnimation> HtmlView::_wrap_animations(const Vector<AnimationHandl
 }
 
 Ref<HtmlAnimation> HtmlView::get_animation_handle(NodeId p_node, uint32_t p_uid, AnimationHandle::Kind p_kind) {
-	HashMap<uint32_t, HtmlAnimation *>::Iterator it = animation_handles.find(p_uid);
+	Rare &r = rare.make();
+	HashMap<uint32_t, HtmlAnimation *>::Iterator it = r.animation_handles.find(p_uid);
 	if (it) {
 		return Ref<HtmlAnimation>(it->value);
 	}
@@ -823,14 +826,17 @@ Ref<HtmlAnimation> HtmlView::get_animation_handle(NodeId p_node, uint32_t p_uid,
 	a->node = p_node;
 	a->uid = p_uid;
 	a->kind = p_kind;
-	animation_handles[p_uid] = a.ptr();
+	r.animation_handles[p_uid] = a.ptr();
 	(void)style_engine.animation_command(dom, p_node, p_uid, ANIM_RETAIN);
 	return a;
 }
 
 // The engine said an animation finished, was cancelled or was replaced: its handle's signal.
 void HtmlView::_deliver_animation_event(const StyleEvent &p_event) {
-	HashMap<uint32_t, HtmlAnimation *>::Iterator it = animation_handles.find(p_event.uid);
+	if (!rare.is_made()) {
+		return; // no script holds a handle
+	}
+	HashMap<uint32_t, HtmlAnimation *>::Iterator it = rare->animation_handles.find(p_event.uid);
 	if (!it) {
 		return;
 	}

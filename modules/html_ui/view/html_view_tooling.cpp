@@ -206,10 +206,10 @@ void HtmlView::_tooling_warn_css() {
 			const String file = loc["file"];
 			const int line = w.offset >= 0 ? int(loc["line"]) : w.line;
 			const String key = vformat("%s:%d:%d:%s", file, line, w.column, w.message);
-			if (warned_css.has(key)) {
+			if (rare.make().warned_css.has(key)) {
 				continue;
 			}
-			warned_css.insert(key);
+			rare->warned_css.insert(key);
 			if (css_warnings_quiet) {
 				continue;
 			}
@@ -705,7 +705,7 @@ String HtmlView::edit_sheet_source(int p_sheet_index, const String &p_text) {
 				SheetOverride keep;
 				keep.text = text;
 				keep.modified = FileAccess::get_modified_time(origin->file);
-				sheet_overrides[origin->file] = keep;
+				rare.make().sheet_overrides[origin->file] = keep;
 			}
 			s->set_source(text);
 			return String();
