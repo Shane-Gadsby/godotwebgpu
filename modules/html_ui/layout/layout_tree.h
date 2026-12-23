@@ -693,6 +693,8 @@ public:
 	Vector2 retained_viewport;
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
+	mutable uint32_t hit_test_count = 0; // Statistics (task 705): hit_test() calls, and rebuilds of hit_special. Not reset by clear().
+	mutable uint32_t hit_special_rebuilds = 0;
 	uint32_t region_layouts = 0; // Statistics: confined regions laid out alone by incremental layouts (the page around them kept). Not reset by clear().
 	uint32_t region_cache_layouts = 0; // ... of which regions of a fixed size laid out with the layout cache on, so that only the chain to the change was laid out again (task 698). Not reset by clear().
 	uint32_t soft_region_layouts = 0; // ... of which regions whose size comes from their content: laid out again, found the same size, intrinsic widths and baselines, and nothing above was touched (task 623). Not reset by clear().
@@ -722,9 +724,10 @@ public:
 	void clear(); // frees shaped text RIDs and anonymous styles
 	~LayoutTree() { clear(); }
 
-	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the computed styles
-	// (StyleEngine::get_computed_stamp()): the children a hit test may leave out depend on which boxes have a transform, and an animation
-	// can give one without a layout. The tests that build a tree by hand pass none.
+	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the styles hit testing
+	// prunes by (StyleEngine::get_hit_stamp()): the children a hit test may leave out depend on which boxes have a transform, are fixed or
+	// sticky, and a style can gain one without a layout. It moves only then, not with every frame of an animation. The tests that build a
+	// tree by hand pass none.
 	BoxId hit_test(const Vector2 &p_point, uint32_t p_style_stamp = 0) const;
 	// Bumped by every layout (it is when each box's hit_ink was settled) and by clear().
 	uint32_t layout_stamp = 1;
@@ -732,6 +735,8 @@ public:
 	// What the pruning knows (layout_tree.cpp): per box, whether the box or something under it has a transform, is fixed or sticky,
 	// which makes where it can be hit differ from its ink. Rebuilt when the layout or the styles changed.
 	mutable LocalVector<uint8_t> hit_special;
+	mutable LocalVector<uint64_t> hit_scratch; // the children a hit test is walking, level by level (kept so a test allocates nothing)
+	mutable LocalVector<BoxId> hit_order; // refresh_hit_special()'s walk
 	mutable uint32_t hit_key_layout = 0, hit_key_style = 0, hit_key_boxes = 0;
 	void refresh_hit_special(uint32_t p_style_stamp) const;
 	Dictionary dump(const Dom &p_dom) const; // the parity harness's JSON shape, see DESIGN.md "Layout dump"

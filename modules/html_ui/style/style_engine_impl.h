@@ -483,6 +483,7 @@ struct StyleEngine::Impl {
 	uint32_t index_builds = 0; // (tests)
 	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
+	uint32_t hit_stamp = 1; // bumped when a style gains or loses what hit testing prunes by (ComputedStyle::hit_special())
 	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
 	bool has_structural_from_end = false; // A structural pseudo-class that counts from the end (:nth-last-child, :last-of-type, :only-of-type): a child added or taken at the end restyles every sibling.

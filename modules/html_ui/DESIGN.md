@@ -475,7 +475,7 @@ the viewport).
 `HtmlView` per `<iframe>` capped by `max_iframe_depth`). `paint/svg_raster.{h,cpp}`: SVG info, root rewrite, an LRU raster cache
 keyed on (source, size, view box) bounded by `max_svg_cache_bytes` and shared by all views, the file loader and the inline
 serialiser (inline `<svg>` is written back out with the cascade's `fill`/`stroke`/`stroke-width`/`color` and rasterised by ThorVG
-at box size times the device scale). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
+at box size times the device scale; the text and its hash are kept per element in `PaintCache::svg_texts` until the DOM's content changes or a node at or under the svg is on the dirty list, and not at all for an svg that pulled in something from elsewhere in the document: an unchanged icon is one look-up, task 719). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
 `styles`, `media`, `raster_scale`; `MediaEnvironment.env_vars`, `StyleContext.device_pixel_ratio`, `VarLookup.env_vars`,
 `BackgroundLayer.image_resolution` are new. `HtmlView.device_pixel_ratio` is the raster scale (display or window/canvas scale,
 whichever is larger; `set_raster_scale()` overrides). @font-face `unicode-range` faces of one family/weight/style form a composite
@@ -839,7 +839,7 @@ the hit rect across the whole bar), `thin` and `start_disabled`/`end_disabled`; 
 the mouse. Snapping uses `snap_flow(frame, rtl)` for the container's axes and start side, converting candidates with `scroll_min`.
 `Box::hit_ink` (set in `compute_overflow`) and `LayoutTree::refresh_hit_special` let `hit_box` skip children whose ink cannot hold the
 pointer (not under transform, fixed, sticky, perspective, preserve-3d or anchors); `layout_stamp` and
-`StyleEngine::get_computed_stamp()` invalidate it, and `hit_pruning` can be switched off for the exactness test (7.46 ms to 0.04 ms on
+`StyleEngine::get_hit_stamp()` invalidate it (the hit stamp moves when an element gains or loses a transform, `backface-visibility: hidden`, `position: fixed` or `sticky`, not with every frame of an animation: `ComputedStyle::hit_special()` is what it watches, task 705), and `hit_pruning` can be switched off for the exactness test (7.46 ms to 0.04 ms on
 5,000 rows). `Box::rel_shift` records the relative offset, so end padding (now scrollable overflow, as Chrome) counts a box where the
 flow put it. Pointer motion and press use `_update_if_pending()`. The `animation` shorthand takes no timeline and resets
 `animation-timeline`/`animation-range`. Pixel harness: `<meta name="pixel-actions">` (scroll, move, down, up, wait), `sb_*` fixtures
