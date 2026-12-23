@@ -6723,15 +6723,14 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	if (!full) {
 		if (root->content == specs[0].content && !rows_dirty) {
 			if (use_chunks) {
-				// _build_specs_chunks() replaced chunk_buckets with unbound entries; drop the map so the next change reconciles cleanly.
-				chunk_map_valid = false;
-				chunk_buckets.clear();
-				chunk_to_bucket.clear();
-				chunk_to_clip.clear();
-				chunk_clips.clear();
-				chunk_to_layer.clear();
-				chunk_layers.clear();
-				non_bucket_chunk_hash.clear();
+				// _build_specs_chunks() replaced chunk_buckets with unbound entries. The tree is what the specs say (the content keys are
+				// equal), so each bucket is bound to the node that has its key and the maps stay valid: the next change takes the fast path
+				// instead of a replay of the whole list (task 711). A node that does not match stays unbound, which is only slower.
+				_bind_kept(root, 0);
+				_rebuild_chunk_to_bucket(p_list);
+				chunk_map_valid = true;
+				last_list_ptr = &p_list;
+				last_list_serial = p_list.build_serial;
 			}
 			active_tables = nullptr;
 			using_chunk_ops = false;

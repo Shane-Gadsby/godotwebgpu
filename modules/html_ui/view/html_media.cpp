@@ -280,11 +280,14 @@ void MediaHost::update_canvas(NodeId p_node) {
 	}
 	if (c->image_texture->get_size() != Vector2(c->image->get_size())) {
 		c->image_texture->set_image(c->image);
-	} else {
-		c->image_texture->update(c->image);
+		view->paint_forced = true; // a new size: the box may take it, and the item draws another texture
+		view->queue_update();
+		return;
 	}
-	view->paint_forced = true;
-	view->queue_update();
+	// The same size: the pixels of the texture the item already draws change in place. No display list work is needed (the builder marks the
+	// item as one that is drawn "without a repaint", so what holds it is never a picture rendered once); the renderer draws the new pixels
+	// on its next frame (task 711).
+	c->image_texture->update(c->image);
 }
 
 Ref<Texture2D> MediaHost::get_media_texture(NodeId p_node) const {

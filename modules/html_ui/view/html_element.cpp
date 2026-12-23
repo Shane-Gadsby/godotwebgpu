@@ -390,7 +390,9 @@ void HtmlElement::set_shader_parameter(const String &p_name, const Variant &p_va
 	} else {
 		params[StringName(p_name)] = p_value;
 	}
-	view->paint_forced = true;
+	// The element's own paint is what changed: its chunk is painted again and nothing else (task 711). Every place a script value can reach is
+	// in the boxes of this node, which is what DIRTY_PAINT names.
+	view->dom.mark_dirty(node, DIRTY_PAINT);
 	view->queue_update();
 }
 
