@@ -70,6 +70,13 @@ sheet 'res://ui/theme.css' does not exist, so the page is drawn without it. Chec
 view's console (`get_console()`, the DevTools Console) counts the repeats. `view.get_css_warnings()` lists the dropped CSS, and a `<link>` to a
 style sheet that is not there, with `file`, `line`, `column`, `kind` and `message`.
 
+A script call that cannot do what it was asked says so the same way (once, with what was probably meant), and does what it always did
+otherwise: `set_style("backgroundColor", "red")` (not a property: `'background-color'`) or `set_style("width", "10")` (a length needs a unit)
+changes nothing, prints a warning, and is listed by `get_css_warnings()` with `"source": "script"` and line 0; a write (`set_attribute()`,
+`add_class()`, `set_style()`, ...) on an `HtmlElement` that is gone prints one warning per method (check `is_valid()` first);
+`add_event_listener("clck", ...)` and a misspelt key of the options of `push()` or `replace()` (`hide_bellow`) are named. A warning is the
+whole of the change: nothing is thrown, and a custom event name with a dash (`inventory-full`) or no near neighbour is never remarked on.
+
 Then, in order of cost:
 
 - **Behaviour**: an `HtmlUITester` script (section 8), also headless. It owns the clock, so waiting for an animation takes no real time.
@@ -432,7 +439,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   while the page is unchanged or no picture pane is open. A screenshot (`Page.captureScreenshot`) and the pane are refused with a
   message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
   breakpoint.
-- From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
+- From script: `el.add_event_listener("click", callable)` (a name one slip from a real event, `"clck"` or `"onclick"`, is warned about and still added).
+  A link that goes elsewhere is the game's to follow: `<a href="https://...">` (any `href` that is not a `#fragment`) emits
+  `view.link_clicked(href, element)` and the engine opens nothing. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
   A handler may rebuild the page it is called from (remove its own row, add new elements): the event goes on along the path it had when
   it started, an element removed on the way hears nothing more and an element made in the handler never hears this event. `focus()` on
   another element inside a `blur` or `focusout` handler wins over the focus change that was under way (as in Chrome).
@@ -901,7 +910,7 @@ func _ready() -> void:
 func open_shop() -> void:
 	var shop := Shop.new()
 	shop.left_shop.connect(stack.pop.bind("left"))
-	stack.push(shop)  # {"blocks_input": false} for an overlay; {"hide_below": false} to keep the screens under a full-screen one running
+	stack.push(shop)  # {"blocks_input": false} for an overlay; {"hide_below": false} to keep the screens under a full-screen one running (a misspelt key is warned about)
 ```
 
 A screen that takes input and paints an opaque page (`html` or `body` with a solid `background`, not faded, upright) over the whole stack hides the screens under it once its enter transition is over: they are not drawn, updated or ticked (a CSS animation or a timer in a HUD under a full-screen pause menu stops) until it is popped. Say `{"hide_below": false}` when something under it must keep running, or `{"hide_below": true}` to hide below a screen that is not opaque.
@@ -1134,10 +1143,10 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 
 <!-- check:api -->
 - `HtmlView` content: `document` `stylesheets` `load_html_string` `add_stylesheet_string` `clear_stylesheet_strings` `register_component` `register_component_source` `rescan_components` `register_property` `set_env_variable`
-- `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` `scroll_to` `scroll_to_fragment` `find_text`
+- `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` (`get_element_at` is its old name) `scroll_to` `scroll_to_fragment` `find_text`
 - `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
 - `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
-- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `painted`
+- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `link_clicked` `painted`
 - `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
 - `HtmlElement` content: `text_content` `inner_html` `insert_adjacent_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
@@ -1162,6 +1171,8 @@ Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examp
 | Typed text or focus lost when a list updates | `bind:for` without `bind:key` |
 | A component shows but does nothing | Its script failed to load (often a second `var host`); see the warning |
 | A component has no size | Custom tags are `display: inline`: set `:host { display: block }` |
+| An `<a href="https://...">` does nothing | The engine follows no link but a `#fragment`: connect `view.link_clicked(href, element)` and decide (`OS.shell_open()` after checking the address) |
+| `set_style()` changes nothing | A warning names why (a property that is not CSS, a length with no unit); `get_css_warnings()` lists it with `"source": "script"` |
 | An element is null | `bind:if` took it out, or the page has not loaded. Check `is_valid()` on a handle kept over an `await` |
 | Percent height does nothing | The parent has no definite height: `html, body { height: 100% }` |
 | Pad A and B work in the page but not in your own code | Godot's `ui_accept` and `ui_cancel` have no pad button by default; the page handles A and B itself. Add them to the InputMap |

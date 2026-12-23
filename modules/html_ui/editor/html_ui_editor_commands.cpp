@@ -331,7 +331,7 @@ void HtmlUIEditor::open_page_context_menu(const Point2 &p_point, Control *p_from
 	if (!hv || !p_from || document.is_null() || pick_active) {
 		return;
 	}
-	const Ref<HtmlElement> element = hv->get_element_at(p_point);
+	const Ref<HtmlElement> element = hv->get_element_at_point(p_point);
 	const int node = element.is_valid() ? _node_for_element(Variant(element)) : -1;
 	if (node >= 0 && !selection.has(node)) {
 		_select_node(node);

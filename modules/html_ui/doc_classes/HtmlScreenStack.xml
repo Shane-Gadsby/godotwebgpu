@@ -63,7 +63,7 @@
 			<param index="0" name="screen" type="Variant" />
 			<param index="1" name="options" type="Dictionary" default="{}" />
 			<description>
-				Pushes a screen: an [HtmlView], an [HtmlDocument], the path of a [code].html[/code] file, or the tag of a registered component. The screen below becomes inert and its focus is remembered. [param options] may hold [code]blocks_input[/code] ([code]true[/code] by default; [code]false[/code] leaves the screen below active) and [code]hide_below[/code] ([code]true[/code] stops drawing and updating the screens under this one once its enter transition is over, and shows them again as soon as it is popped; [code]false[/code] keeps them; left out, the screens under stay out of the way by themselves when this screen takes input and paints an opaque page ([code]html[/code] or [code]body[/code] with a solid background that is not faded) over the whole stack, which a see-through or smaller screen never does). Returns the new screen's view.
+				Pushes a screen: an [HtmlView], an [HtmlDocument], the path of a [code].html[/code] file, or the tag of a registered component. The screen below becomes inert and its focus is remembered. [param options] may hold [code]blocks_input[/code] ([code]true[/code] by default; [code]false[/code] leaves the screen below active) and [code]hide_below[/code] ([code]true[/code] stops drawing and updating the screens under this one once its enter transition is over, and shows them again as soon as it is popped; [code]false[/code] keeps them; left out, the screens under stay out of the way by themselves when this screen takes input and paints an opaque page ([code]html[/code] or [code]body[/code] with a solid background that is not faded) over the whole stack, which a see-through or smaller screen never does). Returns the new screen's view. A key of [param options] that is none of these two prints a warning that names it and the one it is probably meant to be ([code]hide_bellow[/code] for [code]hide_below[/code]); the option is ignored.
 			</description>
 		</method>
 		<method name="replace">
@@ -71,7 +71,7 @@
 			<param index="0" name="screen" type="Variant" />
 			<param index="1" name="options" type="Dictionary" default="{}" />
 			<description>
-				Pops the top screen and pushes [param screen] in its place; the screen below stays covered throughout.
+				Pops the top screen and pushes [param screen] in its place; the screen below stays covered throughout. [param options] are those of [method push], and a misspelt key is warned about the same way.
 			</description>
 		</method>
 		<method name="route_action">

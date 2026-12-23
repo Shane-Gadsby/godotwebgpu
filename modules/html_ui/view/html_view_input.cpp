@@ -2543,6 +2543,11 @@ void HtmlView::_default_click_action(NodeId p_node) {
 			if (href && href->begins_with("#")) {
 				// In-page link: the target element is scrolled to (and gets :target).
 				scroll_to_fragment(href->substr(1));
+			} else if (href && !href->strip_edges().is_empty()) {
+				// Any other link is the game's to follow (task 650): the engine never opens a page, a file or a program by itself, above all
+				// not for a link in text a player or a server wrote. The signal carries the href as written.
+				const String target = *href;
+				emit_signal(SNAME("link_clicked"), target, get_element_handle(n));
 			}
 			return;
 		}
