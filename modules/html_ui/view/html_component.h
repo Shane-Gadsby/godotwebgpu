@@ -150,6 +150,8 @@ public:
 	void attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new);
 	// The component script object `on:click="method"` on p_node resolves to, or nullptr.
 	Object *find_handler_object(NodeId p_node, const StringName &p_method) const;
+	// The script object of the component whose template made this node, or null (no component, or one with no script).
+	Object *get_scope_object(NodeId p_node) const;
 	Ref<RefCounted> get_component(NodeId p_node) const;
 	// The host whose template p_node was cloned from, or INVALID_NODE for a node of the page (binding).
 	NodeId get_scope_host(NodeId p_node) const {

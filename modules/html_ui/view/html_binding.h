@@ -313,6 +313,7 @@ public:
 	Variant get_model() const { return model; }
 	void set_node_model(HtmlView &p_view, NodeId p_node, const Variant &p_model);
 	Variant get_node_model(NodeId p_node) const;
+	bool has_node_models() const { return !node_models.is_empty(); }
 	void set_poll(bool p_poll) { poll = p_poll; }
 	bool get_poll() const { return poll; }
 	void set_preview(HtmlView &p_view, bool p_preview);

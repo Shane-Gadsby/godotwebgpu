@@ -50,7 +50,7 @@ godot --headless --path <project> --html-check res://ui/shop.html --size=1280x72
 ```
 
 It reads each file the way the editor's Problems do (syntax errors, a file that is not there, a handler, component, id or variable nothing
-declares), then loads every page that is not a component's template at each `--size` (default 1280x720) and `--check-locale`, and says what the
+declares; a handler that is nowhere gets the nearest method's name: `Did you mean 'buy_item'?`), then loads every page that is not a component's template at each `--size` (default 1280x720) and `--check-locale`, and says what the
 view says: CSS the engine drops, what the console holds (a style sheet that is missing, a component that does not load, a refused file), text that
 does not fit its box, accessibility errors. Each finding is one line, `res://ui/shop.html:12:5: error: ...`, with the page, the line and what to do.
 
@@ -265,8 +265,13 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `HtmlElement.model`, then `HtmlView.model`.
 - A receiver can be named: `on:click="gm.load_scene('menu')"` where `gm` is a model member, autoload or engine singleton;
   `%UniqueNode.method()` also works.
-- A misspelt method only warns when the event first fires, so click every button in a test. The engine prints the warning once per
-  handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
+- A bare method that no receiver has is told at load, not at the first click (debug builds, so an editor run and a debug export; a release export does
+  not look): once per `on:` attribute, as `res://ui/shop.html:12:5: on:click="buy_itme": no such method 'buy_itme' ... Did you mean 'buy_item'?`, in the
+  console too. It is checked at the end of the first update, and again when a model is set (`view.model`, `HtmlElement.model`), the view enters the tree
+  (its scene owner is known) or the page loads again (a hot reload). It stays quiet, and says so only with `--verbose`, while nothing a handler could be on is
+  set, and while a page with bindings is still waiting for its model, so a receiver given from script later is not a mistake. A handler that names its receiver
+  (`gm.load_scene('menu')`) is read when the event fires, and a row or a component made after the first update is looked at when its handler first runs: there
+  the old rule stands, and the engine prints the warning once per handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
 - The editor's UI screen has one command list (`modules/html_ui/editor/html_ui_editor_commands.cpp`, `HtmlUIEditor::build_commands()`): every

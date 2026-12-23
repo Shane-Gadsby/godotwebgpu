@@ -482,6 +482,10 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	update_suspended = false;
 	warned_budget = false;
+	handlers_due = false;
+	if (rare.is_made()) {
+		rare->reported_handlers.clear(); // the page is another one, or the same one changed: its handlers are told again
+	}
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
 	media.clear(); // the players and frames of the old document
 	video_controls.clear();
@@ -558,6 +562,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
+	schedule_handler_check();
 	localization.reset(); // localisation
 	tooltips.clear();
 	localization.apply_root_attributes(dom);
@@ -1876,6 +1881,7 @@ void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			_tooling_enter_tree();
+			schedule_handler_check(); // the scene owner is known now
 			env_vars_cache.valid = false;
 			set_process_internal(true);
 			ensure_input_actions();

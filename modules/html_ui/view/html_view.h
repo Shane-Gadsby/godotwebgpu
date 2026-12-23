@@ -283,6 +283,7 @@ private:
 	uint64_t suspended_version = 0;
 	Size2 suspended_size;
 	bool warned_budget = false;
+	bool handlers_due = false; // the on:* handlers are looked for at the end of the next update (task 637): a page loaded, a model or a scene owner that came
 	void _limits_changed();
 	bool _sandbox_call_listed(Object *p_object, const StringName &p_method) const;
 	void _suspend_update(const char *p_stage);
@@ -762,6 +763,7 @@ private:
 		HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
 		HashMap<String, SheetOverride> sheet_overrides;
 		HashSet<String> warned_css; // the lint findings already reported to the debugger
+		HashSet<String> reported_handlers; // the on:* handlers the load check found no method for, by attribute, method and place (task 637): told once
 		// Test seams: stand in for what the display server answers about the IME (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
 		bool ime_test_override = false;
 		String ime_test_text;
@@ -900,6 +902,13 @@ private:
 	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
+	// A handler no receiver has (task 637): the words about it, shared by the load check and the first event; the nearest method name is the fix.
+	void _unresolved_handler_texts(HtmlUI::NodeId p_node, const StringName &p_method, String &r_what, String &r_fix);
+	String _unresolved_handler_key(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method_text) const;
+	void _check_handlers(); // every on:* method of the page exists on a receiver it can reach (debug builds, once, and again when a receiver is set)
+public:
+	void schedule_handler_check(); // a receiver came or the page changed: look again at the end of the next update
+private:
 	bool _fire(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE); // built and dispatched only when something could see it (true: not prevented)
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
 	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);

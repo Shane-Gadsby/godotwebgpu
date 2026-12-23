@@ -339,6 +339,9 @@ Dictionary HtmlView::get_update_stats() const {
 }
 
 void HtmlView::_tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted) {
+	if (handlers_due) {
+		_check_handlers(); // (after the bindings and components of this update made their rows and instances: task 637)
+	}
 	tooling.update_serial++;
 	tooling.restyled_last = style_engine.get_restyled_element_count() - p_restyled_before;
 	tooling.laid_out_last = p_laid_out;

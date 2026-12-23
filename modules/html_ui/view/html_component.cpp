@@ -1027,6 +1027,18 @@ Object *ViewComponents::find_handler_object(NodeId p_node, const StringName &p_m
 	return si && si->has_method(p_method) ? it->value.object.ptr() : nullptr;
 }
 
+Object *ViewComponents::get_scope_object(NodeId p_node) const {
+	if (scope_of.is_empty()) {
+		return nullptr;
+	}
+	HashMap<NodeId, NodeId>::ConstIterator s = scope_of.find(p_node);
+	if (!s) {
+		return nullptr;
+	}
+	HashMap<NodeId, Instance>::ConstIterator it = instances.find(s->value);
+	return it && it->value.object.is_valid() && it->value.object->get_script_instance() ? it->value.object.ptr() : nullptr;
+}
+
 Ref<RefCounted> ViewComponents::get_component(NodeId p_node) const {
 	HashMap<NodeId, Instance>::ConstIterator it = instances.find(p_node);
 	return it ? it->value.object : Ref<RefCounted>();
