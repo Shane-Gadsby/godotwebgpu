@@ -11,11 +11,11 @@ concurrency:
 
 jobs:
   # First stage: Only static checks, fast and prevent expensive builds from running.
-  # Gated on refs/heads/main so a manually-dispatched run on another branch is a no-op
-  # (push events are already restricted to main above).
+  # Push events are restricted to main above. A manual dispatch (Actions tab, or `gh workflow run runner.yml --ref webgpu-4.8`)
+  # runs the whole matrix on any branch, so a failure shows before the merge to main; only the draft release is main's alone.
 
   static-checks:
-    if: ${{ github.ref == 'refs/heads/main' && (!vars.DISABLE_GODOT_CI || github.run_attempt > 1 || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !vars.DISABLE_GODOT_CI || github.run_attempt > 1 || github.event_name == 'workflow_dispatch' }}
     name: 📊 Static checks
     uses: ./.github/workflows/static_checks.yml
 
@@ -80,11 +80,12 @@ jobs:
 
   # Third stage: every build succeeded on main, so draft a release with all their artifacts.
   # A job with `needs` on this list only runs if every one of them succeeded (the default
-  # behavior without an explicit always()/success() condition), so no extra guard is needed
-  # beyond the branch restriction already enforced upstream via static-checks.
+  # behavior without an explicit always()/success() condition). A dispatched run on another
+  # branch stops before this stage: only main drafts a release.
 
   draft-release:
     name: 📦 Draft release
+    if: github.ref == 'refs/heads/main'
     needs:
       - static-checks
       - android-build
