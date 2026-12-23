@@ -1725,6 +1725,21 @@ static void add_inv_key(LocalVector<StyleEngine::Impl::InvKey> &r_keys, const St
 	r_keys.push_back(p_key);
 }
 
+// What a change of a name inside `of S` of :nth-child(n of S) or :nth-last-child(n of S) restyles: the elements that count the matches of S,
+// which are after it (nth-child) or before it (nth-last-child) among the siblings.
+static uint8_t nth_of_flags(const SimpleSelector &p_simple) {
+	if (p_simple.type != SEL_PSEUDO_CLASS || !p_simple.argument) {
+		return 0;
+	}
+	if (p_simple.pseudo == PSEUDO_NTH_CHILD) {
+		return 2; // INV_SIBLINGS
+	}
+	if (p_simple.pseudo == PSEUDO_NTH_LAST_CHILD) {
+		return 8; // INV_PREVIOUS
+	}
+	return 0;
+}
+
 // p_key: what the subject of the selector is and what it can be reached by from here, when the compound this simple selector is in is
 // on a path to it that the keys can follow; null when this simple selector reads more than its own element, or the subject has no key.
 void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed, const InvKey *p_key) {
@@ -1814,9 +1829,10 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				const bool own_element = p_simple.pseudo == PSEUDO_IS || p_simple.pseudo == PSEUDO_WHERE || p_simple.pseudo == PSEUDO_NOT;
 				// (their states are the compound's own when it took them into its state set: register_invalidation())
 				const bool states_indexed = p_state_indexed && state_only_argument_bits(p_simple) != 0;
+				const uint8_t counted = nth_of_flags(p_simple);
 				for (const Selector &inner : p_simple.argument->selectors) {
 					const bool single = inner.compounds.size() == 1;
-					register_invalidation_all(inner, p_flags | (single ? 0 : (INV_DESCENDANTS | INV_SIBLINGS)), own_element && single ? p_key : nullptr, states_indexed);
+					register_invalidation_all(inner, p_flags | counted | (single ? 0 : (INV_DESCENDANTS | INV_SIBLINGS)), own_element && single ? p_key : nullptr, states_indexed);
 				}
 			}
 		} break;
@@ -1959,10 +1975,13 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 				}
 			} else if (ss.type == SEL_PSEUDO_CLASS && ss.argument && ss.pseudo != PSEUDO_HAS) {
 				// The subject's own :not(.a) reads this element only; a complex argument reads its surroundings.
+				const uint8_t counted = nth_of_flags(ss);
 				for (const Selector &inner : ss.argument->selectors) {
 					if (inner.compounds.size() > 1) {
-						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS);
+						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS | counted);
 						has_structural_nonsubject = has_structural_nonsubject || selector_is_structural(inner);
+					} else if (counted) {
+						register_invalidation_all(inner, counted); // `:nth-child(2 of .hot)`: a class on a sibling moves the places
 					}
 				}
 			}
@@ -2493,6 +2512,16 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 		}
 		if (f & INV_SIBLINGS) {
 			for (NodeId s = p_dom.get(e.node).next_sibling; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
+				if (p_dom.get(s).type == NODE_ELEMENT) {
+					p_dom.mark_dirty(s, DIRTY_STYLE);
+					if (has_ancestor_deps) {
+						p_dom.add_dirty_bits(s, DIRTY_SUBTREE_STYLE);
+					}
+				}
+			}
+		}
+		if ((f & INV_PREVIOUS) && p_dom.get(e.node).parent != INVALID_NODE) {
+			for (NodeId s = p_dom.get(p_dom.get(e.node).parent).first_child; s != INVALID_NODE && s != e.node; s = p_dom.get(s).next_sibling) {
 				if (p_dom.get(s).type == NODE_ELEMENT) {
 					p_dom.mark_dirty(s, DIRTY_STYLE);
 					if (has_ancestor_deps) {

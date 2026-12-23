@@ -712,6 +712,7 @@ struct StyleEngine::Impl {
 		INV_DESCENDANTS = 1,
 		INV_SIBLINGS = 2,
 		INV_SIBLING_DESCENDANTS = 4, // (keyed entries only) the subject can be below a following sibling
+		INV_PREVIOUS = 8, // the elements before it: a :nth-last-child(n of S) counts the matches of S after its element
 	};
 	// A name that a selector reads from an element that is not its subject, with what the subject is: a change of the name on an element
 	// restyles the elements below it, after it, or below what is after it (flags) that are the subject's id, class or tag, instead of every
