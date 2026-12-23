@@ -358,7 +358,7 @@ public:
 	// box's frame has its border box at the origin). Returns the content height (captions included). p_min_height: the
 	// content height the table's own `height` asks for, or -1.
 	float layout_table(BoxId p_table, float p_min_height);
-	float table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode); // border box
+	float table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode, float &r_other); // border box; r_other is the width of the other mode (the grid gives both)
 	void resolve_collapsed_borders(BoxId p_table); // sets border_override on a border-collapse: collapse table and its cells
 
 	// ---- positioned_layout.cpp ----

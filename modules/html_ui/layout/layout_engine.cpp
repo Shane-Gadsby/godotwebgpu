@@ -30,6 +30,7 @@
 
 #include "../dom/html_limits.h"
 #include "layout_internal.h"
+#include "layout_work_stats.h"
 #include "paragraph_cache.h"
 #include "transform_context.h"
 
@@ -271,15 +272,20 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 		Box &bx = b(p_box);
 		float cached = p_mode == INTRINSIC_MIN ? bx.cached_min_content : bx.cached_max_content;
 		if (cached >= 0.0f) {
+			// What a parent has read of the box (the incremental layout compares it): a width that came with the other one's work counts
+			// from the first time it is asked.
+			(p_mode == INTRINSIC_MIN ? bx.seen_min_content : bx.seen_max_content) = cached;
 			return cached;
 		}
 	}
 	if (UpdateBudget::exceeded()) {
 		return 0.0f; // The update is over time (dom/html_limits.h): the view throws this layout away.
 	}
+	layout_work().intrinsic_computes++;
 	const ComputedStyle &s = st(p_box);
 	float bp = horizontal_bp(s, -1.0f) + b(p_box).scrollbar.left + b(p_box).scrollbar.right;
 	float result = 0.0f;
+	float other = -1.0f; // the width of the other mode, when the work that gave result gave it too: kept in the box's cache for the next question
 	BoxType type = b(p_box).type;
 	float contained = 0.0f;
 	if (type != BOX_REPLACED && (size_axes(p_box) & CONTAINER_AXIS_INLINE)) {
@@ -315,8 +321,9 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 		} break;
 		case BOX_BLOCK_CONTAINER: {
 			float content = 0.0f;
+			float content_other = -1.0f;
 			if (is_table_box(p_box)) {
-				result = table_intrinsic_width(p_box, p_mode);
+				result = table_intrinsic_width(p_box, p_mode, other);
 				break;
 			}
 			if (b(p_box).first_child == INVALID_BOX && b(p_box).intrinsic_size.x >= 0.0f) {
@@ -325,6 +332,7 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 				float mn, mx;
 				inline_intrinsic(p_box, mn, mx);
 				content = p_mode == INTRINSIC_MIN ? mn : mx;
+				content_other = p_mode == INTRINSIC_MIN ? mx : mn; // one paragraph gives both (task 700)
 			} else {
 				for (BoxId c = b(p_box).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
 					if (is_out_of_flow(c)) {
@@ -341,8 +349,17 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 				const int count = MAX(1, s.column_count);
 				const float gap = s.column_gap.kind == Length::FIXED ? MAX(0.0f, s.column_gap.resolve(0.0f)) : s.font_size;
 				content = content * (float)count + gap * (float)(count - 1);
+				if (content_other >= 0.0f) {
+					if (s.column_width.kind != Length::AUTO) {
+						content_other = MAX(content_other, s.column_width.px);
+					}
+					content_other = content_other * (float)count + gap * (float)(count - 1);
+				}
 			}
 			result = content + bp;
+			if (content_other >= 0.0f) {
+				other = content_other + bp;
+			}
 			// A box with a definite specified width contributes it, content notwithstanding (handled by the caller);
 			// the intrinsic size itself stays content-based.
 		} break;
@@ -355,9 +372,15 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 	if (p_mode == INTRINSIC_MIN) {
 		bx.cached_min_content = result;
 		bx.seen_min_content = result;
+		if (other >= 0.0f) {
+			bx.cached_max_content = snap_lu(other);
+		}
 	} else {
 		bx.cached_max_content = result;
 		bx.seen_max_content = result;
+		if (other >= 0.0f) {
+			bx.cached_min_content = snap_lu(other);
+		}
 	}
 	return result;
 }
@@ -3361,9 +3384,11 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	r_tree.last_layout_regional = false;
 	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
 		r_tree.incremental_layouts++;
+		layout_work().incremental_layouts++;
 		r_tree.retained_viewport = p_viewport;
 		return;
 	}
+	layout_work().full_layouts++;
 	const bool incremental = r_tree.incremental_enabled;
 	const bool soft_regions = r_tree.soft_regions_enabled;
 	const bool region_cache = r_tree.region_cache_enabled;

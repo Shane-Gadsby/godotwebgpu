@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "layout_work_stats.h"
 
 // Table layout (CSS 2 section 17). The box tree (box_tree.cpp) already holds the anonymous rows and cells of section 17.2.1:
 // a table box has captions, column groups, columns, row groups and rows as children, a row group has rows, a row has cells.
@@ -924,7 +925,8 @@ void FlowCtx::resolve_collapsed_borders(BoxId p_table) {
 	tb2.has_border_override = true;
 }
 
-float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
+float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode, float &r_other) {
+	layout_work().table_grids++;
 	const ComputedStyle &s = st(p_table);
 	const Box &tb = b(p_table);
 	Grid g;
@@ -940,7 +942,7 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
 		min_sum += c.min_w;
 		max_sum += c.max_w;
 	}
-	float result = 0.0f;
+	float result_min = 0.0f, result_max = 0.0f;
 	const float spacing_total = n > 0 ? (n + 1) * sp : 0.0f;
 	if (s.table_layout_fixed && s.width.kind == Length::FIXED) {
 		// Fixed layout sizes from the specified columns only.
@@ -956,9 +958,9 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
 		min_sum = fixed_sum;
 		max_sum = fixed_sum;
 	}
-	if (p_mode == INTRINSIC_MIN) {
-		result = min_sum + spacing_total + bp;
-	} else {
+	// Both widths come from the one grid (task 700): the box keeps the one that was not asked for.
+	result_min = min_sum + spacing_total + bp;
+	{
 		// Percentage columns need the table wide enough that their share of it covers their content.
 		float pct_total = 0.0f;
 		float non_pct_max = 0.0f;
@@ -975,17 +977,19 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
 		if (pct_total > 0.0f) {
 			grid_max = pct_total >= 100.0f ? MAX(need, max_sum) : MAX(need, non_pct_max * 100.0f / (100.0f - pct_total));
 		}
-		result = MAX(grid_max, min_sum) + spacing_total + bp;
+		result_max = MAX(grid_max, min_sum) + spacing_total + bp;
 	}
 	// Captions only add to the minimum: they wrap to the table's width.
 	for (int pass = 0; pass < 2; pass++) {
 		const LocalVector<BoxId> &caps = pass == 0 ? g.cap_top : g.cap_bottom;
 		for (BoxId cap : caps) {
 			const float cw = intrinsic_contribution(cap, INTRINSIC_MIN, -1.0f);
-			result = MAX(result, cw);
+			result_min = MAX(result_min, cw);
+			result_max = MAX(result_max, cw);
 		}
 	}
-	return result;
+	r_other = p_mode == INTRINSIC_MIN ? result_max : result_min;
+	return p_mode == INTRINSIC_MIN ? result_min : result_max;
 }
 
 // Whether any box under a table cell has a height, min-height or max-height in percent: those resolve against the cell once the row

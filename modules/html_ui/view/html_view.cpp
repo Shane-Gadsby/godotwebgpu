@@ -32,6 +32,7 @@
 
 #include "../layout/hyphenation.h"
 #include "../layout/layout_used_values.h"
+#include "../layout/layout_work_stats.h"
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
 #include "../paint/image_decode.h"
@@ -125,6 +126,7 @@ void HtmlView::_on_child_renamed() {
 HtmlView::Measure &HtmlView::_measure() {
 	if (!measure) {
 		measure = memnew(Measure);
+		HtmlUI::layout_work().min_size_trees++;
 		measure->engine.gate = &gate;
 		measure->engine.media_env = &last_env;
 		measure->engine.media = &media;
@@ -1545,6 +1547,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		HtmlUI::LayoutTree &measure_tree = _measure().tree;
 		measure_engine.base_path = _document_path();
 		measure_tree.incremental_enabled = true;
+		HtmlUI::layout_work().min_size_layouts++;
 		measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
 		min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
 		measure_tree.retained = false;
@@ -1578,12 +1581,14 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 				measure->tree.retained = false;
 			}
 			min_size_derived++;
+			HtmlUI::layout_work().min_size_answers++;
 		} else {
 			// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
 			HtmlUI::LayoutEngine &measure_engine = _measure().engine;
 			HtmlUI::LayoutTree &measure_tree = _measure().tree;
 			measure_engine.base_path = _document_path();
 			measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
+			HtmlUI::layout_work().min_size_layouts++;
 			measure_engine.layout(dom, style_result, Vector2(min_w, 0.0f), measure_tree);
 			min_h = measure_tree.root() != INVALID_BOX ? content_height_of(measure_tree) : 0.0f;
 		}
@@ -1606,11 +1611,13 @@ void HtmlView::_measure_min_size_only() {
 	measure_engine.base_path = _document_path();
 	measure_tree.retained = false;
 	measure_tree.incremental_enabled = true;
+	HtmlUI::layout_work().min_size_layouts++;
 	measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
 	const float min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
 	float min_h = 0.0f;
 	if (!style_engine.is_viewport_height_dependent()) {
 		measure_tree.retained = false;
+		HtmlUI::layout_work().min_size_layouts++;
 		measure_engine.layout(dom, style_result, Vector2(min_w, 0.0f), measure_tree);
 		min_h = measure_tree.root() != INVALID_BOX ? content_height_of(measure_tree) : 0.0f;
 	}
