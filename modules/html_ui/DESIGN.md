@@ -553,7 +553,11 @@ HtmlView's `painted` signal (emitted when `CanvasPainter::Stats::untouched` is f
 frame; Controls in slots are watched through draw, visibility_changed and item_rect_changed. A panel no camera sees is not drawn
 and its page is paused. With mipmaps the render target is blitted into a DrawableTexture2D in a `request_frame_drawn_callback` and
 `generate_mipmaps()` runs (one frame behind); headless, mock, dummy and Compatibility have none. The page is premultiplied, so the
-surface blends premultiplied. Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
+surface blends premultiplied: a transparent surface scales `SPECULAR` by the page's alpha (the blend adds lighting as it is, so the
+default specular term showed the sky as a faint lighter rectangle where the page is empty), and the blit into the DrawableTexture2D is
+a `texture_blit` shader with `blend_disabled` (`BLIT_SHADER_CODE`, listed for the bake as `html_view_3d_blit`): the default blit blended,
+which multiplied the premultiplied edges by their alpha again and kept whatever the texture held where the page is empty, scrambled
+glyphs from a new texture's memory included (task 770; `tests/view3d_pixels/run.sh`). Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
 `InputEventMouse*` with `push_input(e, true)`, one owner at a time (a held button keeps the page); `view/html_pointer_3d.*` is the
 laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
 modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.

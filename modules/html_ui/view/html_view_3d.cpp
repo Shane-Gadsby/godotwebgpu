@@ -62,6 +62,8 @@ const double HDR_POLL_SECONDS = 0.25;
 // The page is premultiplied (a canvas draws into a transparent viewport as src * alpha), so a transparent surface blends
 // premultiplied; an opaque one ignores alpha. The sampler hint asks for the viewport's anisotropic level, and the mipmapped
 // copy gives it levels to filter between, which is what keeps small text readable at a slant.
+// A transparent surface also scales SPECULAR by the page's alpha: the premultiplied blend adds the surface's lighting as it is, so the
+// default specular term (the sky reflected in the quad) would show as a faint lighter rectangle wherever the page is empty (task 770).
 const char *const SHADER_TEMPLATE = R"(shader_type spatial;
 render_mode %CULL%, %BLEND%;
 uniform sampler2D page : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -75,6 +77,18 @@ void fragment() {
 	EMISSION = c.rgb * (emission_amount * brightness);
 	ROUGHNESS = 0.6;
 	%ALPHA%
+}
+)";
+
+// The copy of the viewport into the mipmapped texture. The engine's default blit blends (blend_mix: src.rgb * src.a + dst * (1 - src.a)), which is
+// wrong twice for this copy: the page is already premultiplied, so its soft edges (text, shadows, translucent boxes) were multiplied by their
+// alpha a second time, and the old contents of the texture showed through wherever the page is empty, so whatever a new texture's memory held
+// (or a blit that ran before the viewport drew) stayed on the panel for good, as scrambled glyphs (task 770). This one replaces.
+const char *const BLIT_SHADER_CODE = R"(shader_type texture_blit;
+render_mode blend_disabled;
+uniform sampler2D source_texture0 : hint_blit_source0;
+void blit() {
+	COLOR0 = texture(source_texture0, UV) * MODULATE;
 }
 )";
 
@@ -162,6 +176,7 @@ HtmlView3D::~HtmlView3D() {
 
 void HtmlView3D::free_shared_shaders() {
 	shared_shaders.clear();
+	blit_material.unref();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -520,7 +535,7 @@ String HtmlView3D::_shader_code(bool p_double_sided, bool p_transparent) {
 	String code = SHADER_TEMPLATE;
 	code = code.replace("%CULL%", p_double_sided ? "cull_disabled" : "cull_back");
 	code = code.replace("%BLEND%", p_transparent ? "blend_premul_alpha" : "blend_mix");
-	code = code.replace("%ALPHA%", p_transparent ? "ALPHA = c.a;" : "");
+	code = code.replace("%ALPHA%", p_transparent ? "ALPHA = c.a;\n\tSPECULAR = 0.5 * c.a;" : "");
 	return code;
 }
 
@@ -528,6 +543,7 @@ void HtmlView3D::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
 	for (int key = 0; key < 4; key++) {
 		r_codes.push_back(Pair<String, String>(vformat("html_view_3d_%d", key), _shader_code((key & 1) != 0, (key & 2) != 0)));
 	}
+	r_codes.push_back(Pair<String, String>("html_view_3d_blit", BLIT_SHADER_CODE));
 }
 
 void HtmlView3D::_rebuild_material() {
@@ -906,7 +922,14 @@ void HtmlView3D::_do_blit() {
 		return;
 	}
 	blit_pending = false;
-	drawable->blit_rect(Rect2i(Vector2i(), resolution), viewport->get_texture(), Color(1, 1, 1, 1));
+	if (blit_material.is_null()) {
+		Ref<Shader> blit_shader;
+		blit_shader.instantiate();
+		blit_shader->set_code(BLIT_SHADER_CODE);
+		blit_material.instantiate();
+		blit_material->set_shader(blit_shader);
+	}
+	drawable->blit_rect(Rect2i(Vector2i(), resolution), viewport->get_texture(), Color(1, 1, 1, 1), 0, blit_material);
 	drawable->generate_mipmaps();
 	blit_count++;
 	if (!drawable_ready) {

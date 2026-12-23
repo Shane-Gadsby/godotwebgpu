@@ -92,6 +92,11 @@ webgpu_tests/html_rider_format/run.sh
 # (windowed under Xvfb, ~1 min; after any change to html_ui's painter, incremental layout or inline styles):
 modules/html_ui/tests/live_pixels/run.sh
 
+# A transparent HtmlView3D over a plain sky (task 770), windowed under Xvfb, ~20 s a renderer, all three by default: the empty part of the panel is the
+# sky, the mipmapped copy shows the page as the viewport's own texture does, and a redraw writes over what the copy held (after any change to
+# HtmlView3D's shader, its blit or the texture it shows):
+modules/html_ui/tests/view3d_pixels/run.sh
+
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
 # judged by the same Chrome shots with the numbers of tolerances.json plus tolerances_<renderer>.json (each override says why it is right) and the
