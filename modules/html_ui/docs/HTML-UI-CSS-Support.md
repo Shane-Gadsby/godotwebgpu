@@ -352,6 +352,8 @@ where the focus goes, so a grid navigates as a grid.
   lets a page hand focus to a Godot Control next to it.
 - Elements with `display: none`, `visibility: hidden` or `disabled` are skipped.
 - Tab and Shift+Tab move through the page in document order, with `tabindex` honoured.
+- `nav-up`, `nav-down`, `nav-left` and `nav-right` (`auto` or `#id`, the CSS UI 4 draft properties) say where a direction goes from an
+  element. A target that is missing, hidden, disabled or inert is no answer, and the direction goes by position.
 
 ### Godot properties
 

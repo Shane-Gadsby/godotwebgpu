@@ -187,7 +187,13 @@ void relabel_style(ComputedStyle &r_dst, const ComputedStyle &p_src, uint8_t p_f
 		r_dst.border_style[i] = p_src.border_style[map[i]];
 		r_dst.border_color[i] = p_src.border_color[map[i]];
 		r_dst.scroll_margin[i] = p_src.scroll_margin[map[i]];
-		r_dst.scroll_padding[i] = p_src.scroll_padding[map[i]];
+	}
+	if (p_src.rare_box.is_valid() || r_dst.rare_box.is_valid()) {
+		ScrollPaddingSides sides;
+		for (int i = 0; i < 4; i++) {
+			sides.v[i] = p_src.rare().scroll_padding.v[map[i]];
+		}
+		r_dst.set_rare(&RareStyle::scroll_padding, sides);
 	}
 	if (frame_vertical(p_from) != frame_vertical(p_to)) {
 		SWAP(r_dst.width, r_dst.height);

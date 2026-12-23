@@ -85,6 +85,13 @@ double attr_number(const Dom &p_dom, NodeId p_node, const StringName &p_name, do
 	return s.is_valid_float() ? s.to_float() : p_default;
 }
 
+// The parts a control makes while it shows them (the validation bubble, the context menu of a text field): not among the parts the
+// control is made of, so syncing those leaves them alone.
+static bool is_overlay_part(const StringName &p_tag) {
+	static const StringName bubble("-godot-pe-validation-bubble"), menu("-godot-pe-context-menu");
+	return p_tag == bubble || p_tag == menu;
+}
+
 StringName part_tag(const char *p_name) {
 	return StringName(String("-godot-pe-") + p_name);
 }
@@ -184,7 +191,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	// The parts are nearly always there, in order: walked without keeping a list of them.
 	{
 		auto next_part = [&](NodeId p_from) {
-			while (p_from != INVALID_NODE && (!dom.get(p_from).internal || dom.get(p_from).type != NODE_ELEMENT || dom.get(p_from).tag == SNAME("-godot-pe-validation-bubble"))) {
+			while (p_from != INVALID_NODE && (!dom.get(p_from).internal || dom.get(p_from).type != NODE_ELEMENT || is_overlay_part(dom.get(p_from).tag))) {
 				p_from = dom.get(p_from).next_sibling;
 			}
 			return p_from;
@@ -214,7 +221,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	auto push_children = [&](NodeId p_parent) {
 		LocalVector<NodeId> kids;
 		for (NodeId c = dom.get(p_parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag != SNAME("-godot-pe-validation-bubble")) {
+			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && !is_overlay_part(dom.get(c).tag)) {
 				kids.push_back(c);
 			}
 		}
@@ -244,7 +251,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	// Remove every part of the host and make them again.
 	LocalVector<NodeId> doomed;
 	for (NodeId c = dom.get(p_host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		if (dom.get(c).internal && dom.get(c).tag != SNAME("-godot-pe-validation-bubble")) {
+		if (dom.get(c).internal && !is_overlay_part(dom.get(c).tag)) {
 			doomed.push_back(c);
 		}
 	}
@@ -574,7 +581,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			}
 			bool has_parts = false;
 			for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !has_parts; c = dom.get(c).next_sibling) {
-				has_parts = dom.get(c).internal && dom.get(c).tag != SNAME("-godot-pe-validation-bubble");
+				has_parts = dom.get(c).internal && !is_overlay_part(dom.get(c).tag);
 			}
 			if (has_parts) {
 				LocalVector<NodeId> none;

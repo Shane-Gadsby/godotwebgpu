@@ -461,6 +461,66 @@ TEST_CASE("[HtmlUI][LoadWork][Footprint] the first update of a one element view 
 	}
 }
 
+// Task 682: what a computed style costs. A page of 400 elements whose styles all differ (a margin of its own each) keeps one style apiece, and a
+// page of 400 elements with one class keeps one in all. The heap a view keeps for the first page, divided by its elements, is the cost of a style
+// and what hangs from it.
+static int64_t kept_by_page(const String &p_html, int &r_elements, StyleEngine::StyleCounts &r_counts) {
+	HtmlView *first = new_view();
+	first->load_html_string("<style>p{margin:0}</style><p>one</p>");
+	first->update_now();
+	HtmlView *v = new_view();
+	v->set_size(Size2(600, 400));
+	const uint64_t m0 = Memory::get_mem_usage();
+	v->load_html_string(p_html);
+	v->update_now();
+	const int64_t bytes = (int64_t)(Memory::get_mem_usage() - m0);
+	r_counts = v->get_style_engine().count_styles(v->get_dom(), v->get_style_result());
+	r_elements = (int)r_counts.styled_nodes;
+	memdelete(v);
+	memdelete(first);
+	return bytes;
+}
+
+TEST_CASE("[HtmlUI][LoadWork][StyleSize] a computed style is half of what it was and an element keeps little of it") {
+	String distinct = "<body>";
+	String same = "<style>.c{margin:3px;padding:2px;color:#123456}</style><body>";
+	for (int i = 0; i < 400; i++) {
+		distinct += vformat("<div style=\"margin:%dpx\">x</div>", i + 1);
+		same += "<div class=c>x</div>";
+	}
+	int distinct_elements = 0;
+	int same_elements = 0;
+	StyleEngine::StyleCounts distinct_counts;
+	StyleEngine::StyleCounts same_counts;
+	const int64_t distinct_bytes = kept_by_page(distinct, distinct_elements, distinct_counts);
+	const int64_t same_bytes = kept_by_page(same, same_elements, same_counts);
+	print_line(vformat("STYLESIZE sizeof(ComputedStyle) %d", (int64_t)sizeof(ComputedStyle)));
+	print_line(vformat("STYLESIZE 400 distinct styles: %d bytes kept for %d elements (%d a element), %d unique styles of %d instances", distinct_bytes, (int64_t)distinct_elements, distinct_bytes / MAX(distinct_elements, 1), distinct_counts.unique_styles, distinct_counts.total()));
+	print_line(vformat("STYLESIZE 400 alike: %d bytes kept for %d elements (%d a element), %d unique styles of %d instances", same_bytes, (int64_t)same_elements, same_bytes / MAX(same_elements, 1), same_counts.unique_styles, same_counts.total()));
+	// Before the change: sizeof(ComputedStyle) 6,168 (14,333 bytes an element of the page of distinct styles).
+	CHECK_MESSAGE(sizeof(ComputedStyle) <= 3084, "the computed style carries members that almost no element sets");
+}
+
+// Task 682: the anonymous boxes made one after another under a parent share one style (they were a heap style each).
+TEST_CASE("[HtmlUI][LoadWork][StyleSize] the anonymous boxes of one parent share a style") {
+	HtmlView *v = page_view("<div id=d>one<p>a</p>two<p>b</p>three<p>c</p>four</div>");
+	const LayoutTree &tree = v->get_layout_tree();
+	const NodeId div = v->get_element_by_id("d")->get_node();
+	HashSet<const ComputedStyle *> styles;
+	int anonymous = 0;
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+		const Box &b = tree.boxes[i];
+		if (b.anonymous && b.type == BOX_BLOCK_CONTAINER && b.style && b.parent != INVALID_BOX && tree.boxes[b.parent].node == div) {
+			anonymous++;
+			styles.insert(b.style);
+		}
+	}
+	print_line(vformat("STYLESIZE %d anonymous block boxes of %d styles", anonymous, (int64_t)styles.size()));
+	CHECK(anonymous >= 4);
+	CHECK(styles.size() == 1);
+	memdelete(v);
+}
+
 static double median_of(Vector<double> &p_values) {
 	p_values.sort();
 	return p_values[p_values.size() / 2];

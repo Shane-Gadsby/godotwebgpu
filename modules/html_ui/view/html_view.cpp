@@ -1089,6 +1089,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			// Every one runs (no short circuit): each places its own part.
 			bool placed = forms.place_popup(*this);
 			placed |= forms.place_bubble(*this);
+			placed |= forms.place_context_menu(*this);
 			placed |= forms.place_resizers(*this);
 			placed |= tooltips.sync_side(*this);
 			const bool video_fit = video_controls.fit_parts(*this); // which controls fit the video's width is known once it is laid out
@@ -2032,6 +2033,8 @@ void HtmlView::_notification(int p_what) {
 		case NOTIFICATION_FOCUS_ENTER: {
 			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
 				_set_focus(remembered_focus.id, keyboard_modality);
+			} else if (!_alive(focused) && !view_inert) {
+				_focus_on_entry();
 			}
 		} break;
 		case NOTIFICATION_FOCUS_EXIT: {

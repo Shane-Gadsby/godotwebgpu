@@ -1,0 +1,13 @@
+<!doctype html><html><head><style>
+/* One black bar per blur radius on white (task 619): the edge of each bar is read back as a Gaussian, whose variance is the radius squared
+   in Chrome; tests/blur_table/edges.py reports how far each renderer's is from it. */
+body{margin:0;background:#fff}
+.r{position:absolute;left:60px;width:280px;height:30px;background:#000}
+</style></head><body>
+<div class=r style="top:10px;filter:blur(1.5px)"></div>
+<div class=r style="top:56px;filter:blur(3px)"></div>
+<div class=r style="top:102px;filter:blur(5px)"></div>
+<div class=r style="top:148px;filter:blur(8px)"></div>
+<div class=r style="top:194px;filter:blur(12px)"></div>
+<div class=r style="top:240px;filter:blur(20px)"></div>
+</body></html>

@@ -766,6 +766,14 @@ views. `MediaProvider` gained `is_lottie`, `get_lottie_texture(node, px)` and `m
 `fit_object` size times `raster_scale`, capped at 8 M px. Cost: +127 KB wasm (55 KB in the zip). Not done: offscreen culling (a
 playing animation redraws while its box exists), dotLottie zips, expressions, text layers.
 
+## The rare record of a computed style (task 682)
+
+`ComputedStyle::rare_box` is a `Ref<RareStyleBox>` holding what almost no element sets: `clip-path`, the mask border, `-webkit-box-reflect`,
+`border-image-*`, `list-style-image` (inherited) and the marker box's `generated_gradient`. It is null while all of them are initial,
+copy-on-write through `rare_mut()`, read through `rare()` (a static default when null), written by `set_rare(&RareStyle::member, value)`
+(an initial value into a style with no record writes nothing, so `border:` and `list-style:` make none). `sizeof(ComputedStyle)` 6,168 to 3,216.
+`css_diff_styles()` skips the record when two styles hold the same one.
+
 ## Motion path and binding leftovers (tasks 250, 251)
 
 `ComputedStyle::motion_box` is a `Ref<MotionStyleBox>`: null when all five offset-* longhands are initial, copy-on-write through
@@ -3836,6 +3844,13 @@ events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_updat
   is cancelled (`Pointers::cancel_pointer()`: `pointercancel`, no `pointerup`). Chrome fires `contextmenu` and `selectionchange` on
   Android; a game has no use for either, and `-godot-long-press` already says it happened. No event announces the selection: ask
   `get_selected_text()`.
+- **Fields have a menu of their own (task 633).** Text selected by touch leaves fields alone (above); a long press on an `<input>` or `<textarea>`
+  fires `contextmenu` as before, and its default action (`FormControls::context_menu_show()`, `view/form_context_menu.cpp`) opens the field's
+  context menu as a `touch` bar of what can be done (Paste on an empty field), whether or not `touch_text_selection` is on. The same default action
+  follows a right click (`mouse`), the Menu key and Shift+F10 (`keyboard`) and pad Y (`gamepad`). The menu is a part of the field in the top layer
+  (`-godot-pe-context-menu`, rows `-godot-pe-context-item`, `-godot-pe-context-separator`, kept out of the sync of the field's own parts like
+  the validation bubble), made when it opens and gone when it closes; state in `HtmlView::Rare::context_menu`. A web paste waits for the
+  asynchronous clipboard (`_paste_poll()`).
 - **Fingers.** `touch_input()` runs before the scrollbar and the pointers: a press on a handle (a 48 px square around its circle,
   nearest wins) or on the bar is consumed, so the page sees no pointer event and nothing scrolls; the emulated mouse press that comes
   before the touch (Godot sends it first) is judged by position in `swallows_mouse()`, and its motion and release are swallowed with it.

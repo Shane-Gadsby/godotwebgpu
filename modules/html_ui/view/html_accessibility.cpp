@@ -32,6 +32,7 @@
 
 #include "html_view.h"
 
+#include "core/input/input_map.h"
 #include "core/math/math_funcs.h"
 #include "core/os/os.h"
 #include "core/string/translation_server.h"
@@ -290,6 +291,24 @@ public:
 	// ---- DOM helpers ----
 	// The attribute names are StringNames made once (SNAME) at each place that asks, so a probe is a table lookup and no name is built.
 	const String *attr(NodeId p_node, const StringName &p_name) const { return dom.get_attribute(p_node, p_name); }
+	// The text of the first key (else the first input) an InputMap action is bound to; empty when there is no such action.
+	static String shortcut_of_action(const String &p_action) {
+		InputMap *map = InputMap::get_singleton();
+		if (p_action.is_empty() || !map || !map->has_action(p_action)) {
+			return String();
+		}
+		const List<Ref<InputEvent>> *events = map->action_get_events(p_action);
+		if (!events || events->is_empty()) {
+			return String();
+		}
+		for (const Ref<InputEvent> &ev : *events) {
+			if (Object::cast_to<InputEventKey>(ev.ptr())) {
+				return ev->as_text();
+			}
+		}
+		return events->front()->get()->as_text();
+	}
+
 	String attr_str(NodeId p_node, const StringName &p_name) const {
 		const String *s = attr(p_node, p_name);
 		return s ? *s : String();
@@ -1137,7 +1156,18 @@ public:
 		n.language = attr_str(e, SNAME("lang")).strip_edges();
 		n.shortcut = attr_str(e, SNAME("aria-keyshortcuts"));
 		if (n.shortcut.is_empty()) {
-			n.shortcut = attr_str(e, SNAME("accesskey"));
+			// accesskey="k" is pressed as Alt+K (Ctrl+Alt+K on macOS), data-shortcut="action" as the keys the action is bound to.
+			const Vector<String> access = attr_str(e, SNAME("accesskey")).split_spaces();
+			if (!access.is_empty() && access[0].length() == 1) {
+#ifdef MACOS_ENABLED
+				n.shortcut = "Control+Alt+" + access[0].to_upper();
+#else
+				n.shortcut = "Alt+" + access[0].to_upper();
+#endif
+			}
+		}
+		if (n.shortcut.is_empty()) {
+			n.shortcut = shortcut_of_action(attr_str(e, SNAME("data-shortcut")).strip_edges());
 		}
 		n.role_description = attr_str(e, SNAME("aria-roledescription")).strip_edges();
 		if (tag == "a" || tag == "area") {
@@ -1491,7 +1521,7 @@ public:
 
 	// Whether a generic element (no role) is kept as a node: it names itself, is focusable, or is a live region.
 	bool keep_generic(NodeId e) const {
-		return has_click_handler(e) || has_attr(e, SNAME("aria-label")) || has_attr(e, SNAME("aria-labelledby")) || has_attr(e, SNAME("aria-live")) || has_attr(e, SNAME("aria-owns")) || has_attr(e, SNAME("aria-describedby")) || has_attr(e, SNAME("title")) || view._is_focusable(e) || has_attr(e, SNAME("accesskey")) || has_attr(e, SNAME("aria-roledescription")) || has_attr(e, SNAME("tabindex"));
+		return has_click_handler(e) || has_attr(e, SNAME("aria-label")) || has_attr(e, SNAME("aria-labelledby")) || has_attr(e, SNAME("aria-live")) || has_attr(e, SNAME("aria-owns")) || has_attr(e, SNAME("aria-describedby")) || has_attr(e, SNAME("title")) || view._is_focusable(e) || has_attr(e, SNAME("accesskey")) || has_attr(e, SNAME("data-shortcut")) || has_attr(e, SNAME("aria-roledescription")) || has_attr(e, SNAME("tabindex"));
 	}
 
 	void walk_children(NodeId p_node, int p_parent) {

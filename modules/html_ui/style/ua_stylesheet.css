@@ -264,6 +264,17 @@ input[type=radio] { margin: 3px 3px 0px 5px }
 ::-godot-validation-bubble { display: block; position: fixed; left: 0; top: 0; box-sizing: border-box; max-width: 320px; margin: 0; padding: 8px 12px 8px 34px; background-color: #ffffff; color: #000000; border: 1px solid #d0d0d0; border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); font: 13.3333px system-ui; line-height: normal; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: normal }
 ::-godot-validation-bubble::before { content: "!"; position: absolute; left: 10px; top: 8px; width: 16px; height: 16px; border-radius: 50%; background-color: #e8710a; color: #ffffff; font-size: 12px; font-weight: bold; line-height: 16px; text-align: center }
 
+/* The context menu of a text field (view/form_context_menu.cpp makes it on a right click, a long press or the Menu key, as a part of the field in the top layer; the
+   rows are made with what they can do then: `[aria-disabled=true]` is one that cannot, `:focus-visible` the one the keyboard, the pad or the pointer is on). A
+   touch menu (`[data-godot-pointer=touch]`) is a bar of the items that can be chosen, above the finger. A page themes it as it does any part: `input::-godot-context-menu`. */
+::-godot-context-menu { display: block; position: fixed; left: 0; top: 0; box-sizing: border-box; min-width: 168px; margin: 0; padding: 4px 0; background-color: Canvas; color: CanvasText; border: 1px solid light-dark(#c8c8c8, #5a5a5a); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); font: 13.3333px system-ui; line-height: normal; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: pre; cursor: default; user-select: none }
+::-godot-context-menu[data-godot-pointer=touch] { display: flex; flex-direction: row; min-width: 0; padding: 0; border-radius: 8px; font-size: 15px }
+::-godot-context-item { display: block; padding: 5px 24px 5px 14px }
+::-godot-context-item[data-godot-pointer=touch] { padding: 12px 16px }
+::-godot-context-item[aria-disabled=true] { color: light-dark(#8a8a8a, #7a7a7a) }
+::-godot-context-item:focus-visible { outline: none; background-color: highlight; color: highlighttext }
+::-godot-context-separator { display: block; height: 1px; margin: 4px 0; background-color: light-dark(#d4d4d4, #555555) }
+
 /* date, time, datetime-local, month and week: the fields are parts, the calendar is the picker. Chrome's shadow tree is a flex row (the edit area,
    the picker indicator) of fields (inline, padding 1px) and separators; the area is as wide as the widest values it can hold (see _sync_datetime). */
 input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week] { display: inline-flex; align-items: center; padding-block: 0; padding-inline: 1px 0; font-family: monospace; white-space: pre; text-align: start; cursor: default }

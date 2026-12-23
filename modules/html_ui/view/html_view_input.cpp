@@ -1204,6 +1204,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_set_hover(node, p_event);
 	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
+	forms.context_menu_hover(*this, node); // forms: so is the item of a text field's context menu
 	forms.hover_parts(*this, node, p_event->get_position()); // forms: the spin button's half under the pointer
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
@@ -1255,6 +1256,14 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			// Another button dismisses the popovers it is outside of at once, before its own events: a `contextmenu` listener
 			// that shows a menu at the new place is not undone by the release.
 			_popover_hide_all_until(_nearest_open_popover(node), false);
+		}
+		if (forms.context_menu_is_open(*this) && !forms.context_menu_owns(*this, node)) {
+			// Light dismiss, as for a picker: a press outside the menu closes it, and a left press is not the press of what is underneath.
+			forms.context_menu_close(*this);
+			if (button == 0) {
+				accept_event();
+				return;
+			}
 		}
 		if (button == 0 && forms.popup_open() && !forms.popup_owns(dom, node)) {
 			// Light dismiss: a press outside the open picker closes it and is not the press of whatever is underneath.
@@ -1313,8 +1322,8 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			}
 			_haptic_for(node);
 		}
-		if (button == 2) {
-			_fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button);
+		if (button == 2 && _fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button)) {
+			forms.context_menu_show(*this, node, p_event->get_position(), "mouse"); // the default action of a contextmenu nobody cancelled
 		}
 		press_settled_version = dom.get_version();
 		accept_event();
@@ -2235,10 +2244,10 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 		const ComputedStyle *container_style = b == 0 ? _style_of(_root_element()) : layout_tree.boxes[b].style;
 		if (container_style) {
 			const float pad[4] = {
-				container_style->scroll_padding[0].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[0].resolve(client.size.y),
-				container_style->scroll_padding[1].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[1].resolve(client.size.x),
-				container_style->scroll_padding[2].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[2].resolve(client.size.y),
-				container_style->scroll_padding[3].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[3].resolve(client.size.x),
+				container_style->rare().scroll_padding.v[0].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[0].resolve(client.size.y),
+				container_style->rare().scroll_padding.v[1].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[1].resolve(client.size.x),
+				container_style->rare().scroll_padding.v[2].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[2].resolve(client.size.y),
+				container_style->rare().scroll_padding.v[3].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[3].resolve(client.size.x),
 			};
 			client.position += Vector2(pad[3], pad[0]);
 			client.size -= Vector2(pad[3] + pad[1], pad[0] + pad[2]);
@@ -2537,6 +2546,72 @@ void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Keyboard, gamepad and the entry point
 
+// accesskey (HTML): Alt plus the key the attribute names, as Chrome does on Linux and Windows (Ctrl+Alt on macOS, where Alt types
+// symbols). The element takes focus and, unless it is something typed into, is clicked; several with one key take turns. A page's own
+// keydown listener has seen the key first and can prevent it.
+bool HtmlView::_access_key(const Ref<InputEventKey> &p_event) {
+	if (p_event->is_echo() || !p_event->is_alt_pressed() || p_event->is_meta_pressed()) {
+		return false;
+	}
+#ifdef MACOS_ENABLED
+	if (!p_event->is_ctrl_pressed()) {
+		return false;
+	}
+#else
+	if (p_event->is_ctrl_pressed()) { // Ctrl+Alt is AltGr on many layouts: it types
+		return false;
+	}
+#endif
+	const int code = (int)p_event->get_keycode();
+	if (code < 0x21 || code > 0x7E) {
+		return false;
+	}
+	const char32_t wanted = String::char_lowercase((char32_t)code);
+	static const AttrName accesskey("accesskey");
+	LocalVector<NodeId> matches;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		const String *keys = dom.get_attribute(n, accesskey);
+		if (!keys) {
+			continue;
+		}
+		bool named = false;
+		for (const String &k : keys->split_spaces()) {
+			if (k.length() == 1 && String::char_lowercase(k[0]) == wanted) {
+				named = true;
+				break;
+			}
+		}
+		// What can be pressed: focusable, or (a label, a div with a click listener) drawn, not inert and not disabled.
+		if (named && !_is_inert(n) && !_is_disabled_control(n) && layout_tree.node_to_box.has(n)) {
+			matches.push_back(n);
+		}
+	}
+	if (matches.is_empty()) {
+		return false;
+	}
+	NodeId target = matches[0];
+	if (_alive(focused)) {
+		for (uint32_t i = 0; i < matches.size(); i++) {
+			if (matches[i] == focused.id) {
+				target = matches[(i + 1) % matches.size()];
+				break;
+			}
+		}
+	}
+	keyboard_modality = true;
+	const bool typed = _is_text_input(target) || dom.get(target).tag == names().select || (dom.get(target).tag == names().input && dom.get_attribute(target, names().type) && dom.get_attribute(target, names().type)->to_lower() == "range");
+	if (_is_focusable(target)) {
+		_focus_node(target, true, true);
+	}
+	if (!typed) {
+		_activate(target, true);
+	}
+	return true;
+}
+
 void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	_update_if_pending(); // (not update_now(): a key press is no reason to run the whole pass again)
 	keyboard_modality = true;
@@ -2561,6 +2636,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	const Key kc = p_event->get_keycode();
 	const NodeId f = _alive(focused) ? focused.id : INVALID_NODE;
 	if (p_event->is_pressed()) {
+		if (_access_key(p_event)) {
+			accept_event();
+			return;
+		}
 		if (kc == Key::TAB) {
 			if (navigate_tab(p_event->is_shift_pressed())) {
 				accept_event();
@@ -2736,7 +2815,7 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 }
 
 bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
-	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
+	if (forms.context_menu_nav(*this, p_event) || forms.popup_nav(*this, p_event)) { // forms: the open context menu or select picker owns up, down, accept and cancel
 		return true;
 	}
 	if (virtual_cursor_enabled) {
