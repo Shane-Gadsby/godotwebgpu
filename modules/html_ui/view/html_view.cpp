@@ -777,7 +777,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		localization_seen = localization.get_signature();
 	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
-	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && scrolled_boxes.is_empty() && !style_full && (!p_force || _is_settled(p_measure_only))) {
+	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !paint_soft && scrolled_boxes.is_empty() && !style_full && (!p_force || _is_settled(p_measure_only))) {
 		return;
 	}
 	updating = true;
@@ -1018,7 +1018,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			paint_forced = true;
 		}
 	}
-	if (root != INVALID_NODE && (laid_out || paint_forced || !scrolled_boxes.is_empty() || (flags & DIRTY_PAINT))) {
+	if (root != INVALID_NODE && (laid_out || paint_forced || paint_soft || !scrolled_boxes.is_empty() || (flags & DIRTY_PAINT))) {
 		DisplayListContext ctx;
 		ctx.dom = &dom;
 		ctx.base_path = _document_path();
@@ -1047,7 +1047,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
-		ctx.text_fx = text_fx.sync(*this, laid_out); // the typewriter and text effects (view/html_view_text_fx.cpp)
+		ctx.text_fx = text_fx.sync(*this, laid_out, paint_forced || flags != 0); // the typewriter and text effects (view/html_view_text_fx.cpp)
 		if (find.active) {
 			if (laid_out) {
 				_find_rebuild(true); // the page changed under the matches: look again
@@ -1082,6 +1082,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
+		paint_soft = false;
 		painted = true;
 		painted_changed = !painter.get_stats().untouched;
 	}

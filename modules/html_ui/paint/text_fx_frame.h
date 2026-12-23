@@ -52,6 +52,7 @@ struct TextFxRoot {
 	bool typewriter = false;
 	int revealed = 0; // typewriter: the graphemes with a char_index below this are shown
 	float elapsed = 0.0f; // seconds since the text appeared
+	bool settled = false; // its effects are past their last change: elapsed no longer makes a difference to what is drawn
 	Vector<float> revealed_at; // per grapheme: the elapsed time it appeared at (empty: all at 0)
 	// Runs of graphemes [x, y) that belong to a nested typewriter: this root's reveal does not hide them (the nested one does, until it
 	// is their turn).

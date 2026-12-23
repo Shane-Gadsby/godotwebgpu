@@ -382,7 +382,7 @@ int HtmlView::_find_go(int p_index) {
 		}
 	}
 	_find_set_highlights();
-	paint_forced = true;
+	paint_soft = true; // the display list sees which boxes' matches changed (task 622)
 	queue_update();
 	if (find.reported_current != find.current || find.reported_count != find.matches.size()) {
 		find.reported_current = find.current;
@@ -435,7 +435,7 @@ void HtmlView::clear_find() {
 	find.matches.clear();
 	find.highlights.boxes.clear();
 	find.current = -1;
-	paint_forced = true;
+	paint_soft = true;
 	queue_update();
 	if (was_active || find.reported_count != 0 || find.reported_current != -1) {
 		find.reported_current = -1;

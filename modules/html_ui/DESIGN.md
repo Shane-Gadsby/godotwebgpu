@@ -1056,8 +1056,8 @@ serialised source), `text_fx_eval()` (one glyph, all effects), `text_fx_settle_t
 
 `view/html_view_text_fx.{h,cpp}` (`HtmlUI::TextFx`, a friend of `HtmlView`, member `text_fx`): `sync()` (in `_update`, before the display
 list is built: finds the elements with either property from the boxes, rebuilds the graphemes of each root's text when layout ran or the
-set changed, writes the per-root state into a `TextFxFrame`), `tick()` (in `_frame`: advances `elapsed` and the typewriter, forces a
-paint while anything changes), `flush_events()` (after `_update`). State is per root element (a `HashMap<NodeId, Root>` checked by node
+set changed, writes the per-root state into a `TextFxFrame`; the boxes are looked through again only when layout ran or something was dirty,
+not for a tick of the clock), `tick()` (in `_frame`: advances `elapsed` and the typewriter, sets `paint_soft` while anything changes), `flush_events()` (after `_update`). State is per root element (a `HashMap<NodeId, Root>` checked by node
 generation); a root without a box is forgotten, so it starts again when it comes back. Text identity is a hash of the boxes' text: a
 change restarts a typewriter. `HtmlView::advance_typewriters()`, `register_text_effect()`, `HtmlElement::typewriter_*` are the API;
 `view/html_text_effect.{h,cpp}` are `HtmlTextEffect` and `HtmlGlyphFx`.
@@ -2862,6 +2862,12 @@ to what changed rather than walking the whole page.
   changed from ancestor `DIRTY_PAINT` bubbles so paint-only edits do not invalidate ancestor boxes. `StyleResult::may_have_blend`
   lets `find_isolated_contexts()` short-circuit when no box uses `mix-blend-mode`. `LayoutTree::damage_tracking = false` disables
   recording for tests.
+- **Text effects, find, selection and blend in the incremental pass (task 622).** `HtmlView::paint_soft` asks for a display list build
+  without dropping the paint cache (`paint_forced` drops it). The builder keeps in `PaintCache::prev_fx_sig` a signature per text box of what
+  the typewriter, the text effects, find and the touch selection show in it (`compute_fx_state()`: a settled effect, a finished typewriter
+  and a time that moves nothing do not change it; a script effect always does), and in `prev_isolated` the boxes `find_isolated_contexts()`
+  isolated. `try_incremental_build()` paints again the owning chunk of each box whose signature or isolation differs (steps 4b and 4c)
+  and nothing else for these. Text boxes a text effect moves are not plain for culling (`fx_nonplain`, `CullCache::fx_hash`).
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`

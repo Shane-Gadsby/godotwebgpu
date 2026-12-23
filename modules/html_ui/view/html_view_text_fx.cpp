@@ -635,14 +635,18 @@ void TextFx::_refresh_frame() {
 		fr.revealed_at = kv.value.revealed_at;
 		fr.program = kv.value.program;
 		fr.typewriter = kv.value.typewriter;
+		fr.settled = kv.value.settled;
 	}
 }
 
-const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out) {
+const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out, bool p_changed) {
 	const LayoutTree &t = p_view.layout_tree;
+	const bool look = p_changed || p_laid_out || !found_valid || structure_dirty;
 	Vector<NodeId> found;
-	pseudo_box.clear();
-	for (uint32_t i = 0; p_view.style_result.may_have_text_fx && i < t.boxes.size(); i++) { // (no style has an effect or a typewriter: no box to find)
+	if (look) {
+		pseudo_box.clear();
+	}
+	for (uint32_t i = 0; look && p_view.style_result.may_have_text_fx && i < t.boxes.size(); i++) { // (no style has an effect or a typewriter: no box to find)
 		const Box &b = t.boxes[i];
 		if (b.node == INVALID_NODE || b.type == BOX_TEXT || !b.style) {
 			continue;
@@ -670,6 +674,12 @@ const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out) {
 			continue;
 		}
 		found.push_back(b.node);
+	}
+	if (look) {
+		found_roots = found;
+		found_valid = true;
+	} else {
+		found = found_roots; // nothing but the clock moved: the same roots
 	}
 	if (found.is_empty()) {
 		if (!roots.is_empty() || !frame.roots.is_empty()) {
@@ -727,6 +737,7 @@ void TextFx::clear() {
 	frame_of.clear();
 	pending.clear();
 	structure_dirty = true;
+	found_valid = false;
 }
 
 // ---- Time ----
@@ -976,7 +987,7 @@ void TextFx::tick(HtmlView &p_view, double p_delta) {
 		p_view._ui_sound(ComputedStyle::SOUND_TYPE, element, true);
 	}
 	if (paint) {
-		p_view.paint_forced = true;
+		p_view.paint_soft = true; // the display list names what changed itself (the signatures of the boxes the text effects are in)
 		p_view.queue_update();
 	}
 }
@@ -1025,7 +1036,7 @@ bool TextFx::restart(HtmlView &p_view, NodeId p_node) {
 		return false;
 	}
 	_restart(p_view, *r);
-	p_view.paint_forced = true;
+	p_view.paint_soft = true;
 	p_view.queue_update();
 	return true;
 }
@@ -1041,7 +1052,7 @@ bool TextFx::skip(HtmlView &p_view, NodeId p_node) {
 		_queue(p_view, p_node, "typewriterstart", String(), 0, 0.0f);
 	}
 	_finish(p_view, p_node, *r, "skipped");
-	p_view.paint_forced = true;
+	p_view.paint_soft = true;
 	p_view.queue_update();
 	return true;
 }
