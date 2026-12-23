@@ -166,6 +166,7 @@
 #endif // MODULE_GDSCRIPT_ENABLED
 #if defined(TOOLS_ENABLED) && defined(MODULE_DIALOGUE_ENABLED)
 #include "modules/dialogue/dialogue_check.h"
+#include "modules/dialogue/dialogue_diff.h"
 #endif
 #if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
 #include "modules/html_ui/editor/theme_to_stylesheet.h"
@@ -710,6 +711,7 @@ void Main::print_help(const char *p_binary) {
 #endif
 #if defined(MODULE_DIALOGUE_ENABLED)
 	print_help_option("--dialogue-check [paths]", DialogueCheck::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--dialogue-diff <old> <new>", DialogueDiff::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
 #if defined(MODULE_HTML_UI_ENABLED)
 	print_help_option("--html-ui-web-types <file>", HtmlUI::LangCli::get_web_types_help(), CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1794,7 +1796,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			main_args.push_back(arg);
 #endif // MODULE_GDSCRIPT_ENABLED
 #ifdef MODULE_DIALOGUE_ENABLED
-		} else if (arg == "--dialogue-check") {
+		} else if (arg == "--dialogue-check" || arg == "--dialogue-diff") {
 			// Handled in start(): a command-line tool with no window or audio, and nothing but its own output on standard output.
 			cmdline_tool = true;
 			audio_driver = NULL_AUDIO_DRIVER;
@@ -4244,7 +4246,7 @@ int Main::start() {
 #endif // TOOLS_ENABLED && MODULE_GDSCRIPT_ENABLED
 
 #if defined(TOOLS_ENABLED) && defined(MODULE_DIALOGUE_ENABLED)
-	if (args.find("--dialogue-check")) {
+	if (args.find("--dialogue-check") || args.find("--dialogue-diff")) {
 		return DialogueCheck::run(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 #endif // TOOLS_ENABLED && MODULE_DIALOGUE_ENABLED

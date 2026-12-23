@@ -30,6 +30,7 @@
 
 #include "dialogue_check.h"
 
+#include "dialogue_diff.h"
 #include "dialogue_fuzz.h"
 #include "dialogue_localisation.h"
 #include "dialogue_resource.h"
@@ -296,6 +297,9 @@ String DialogueCheck::format_json(const Vector<Problem> &p_problems, int p_files
 }
 
 int DialogueCheck::run(const List<String> &p_args) {
+	if (p_args.find("--dialogue-diff")) {
+		return DialogueDiff::run(p_args); // task 767: the same entry in main.cpp serves both
+	}
 	Options options;
 	bool seen = false;
 	for (const List<String>::Element *E = p_args.front(); E; E = E->next()) {
