@@ -90,6 +90,9 @@ static Vector<StringName> compared_properties() {
 // A description of the first difference between what the two rigs computed, or an empty string. The DOMs are the same
 // document, node for node.
 static String compare_rigs(Rig &p_on, Rig &p_off) {
+	// (an update leaves the elements below a subtree no element of which read a changed custom property on the old map: settled, the styles are compared slot by slot)
+	p_on.engine.settle_custom_maps(p_on.dom, p_on.result);
+	p_off.engine.settle_custom_maps(p_off.dom, p_off.result);
 	const Vector<StringName> props = compared_properties();
 	for (uint32_t i = 0; i < p_on.dom.size(); i++) {
 		if (p_on.dom.is_alive(i) != p_off.dom.is_alive(i)) {

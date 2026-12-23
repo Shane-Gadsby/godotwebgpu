@@ -388,7 +388,7 @@ void html_ui_css_shader_params(const CssShader &p_shader, const ComputedStyle &p
 	ctx.style = const_cast<ComputedStyle *>(&p_style);
 	ctx.font_basis = &p_style;
 	ctx.base_path = &p_base_path;
-	const HashMap<StringName, CssTokenList> *customs = p_style.custom_properties.is_valid() ? &p_style.custom_properties->values : nullptr;
+	const CustomPropertyMap *customs = p_style.custom_properties.ptr();
 	for (const CssShaderUniform &u : p_shader.uniforms) {
 		ShaderParam sp;
 		sp.name = u.name;
@@ -433,9 +433,9 @@ void html_ui_css_shader_params(const CssShader &p_shader, const ComputedStyle &p
 		if (done || !customs) {
 			continue;
 		}
-		const CssTokenList *tokens = customs->getptr(StringName(html_ui_css_shader_property(u.name)));
+		const CssTokenList *tokens = customs->get(StringName(html_ui_css_shader_property(u.name)));
 		if (!tokens && name.contains_char('_')) {
-			tokens = customs->getptr(StringName("--shader-" + name.replace("_", "-")));
+			tokens = customs->get(StringName("--shader-" + name.replace("_", "-")));
 		}
 		if (!tokens) {
 			continue;
