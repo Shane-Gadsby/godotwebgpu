@@ -484,6 +484,10 @@ not the numbers.
    under a tenth of the time). An edit that changes the size (a text that wraps to another line) climbs to the box above as before, so a
    definite size stays the cheapest. It does not apply to a box that floats, sits beside a float, is a table or in columns, or has an
    absolutely positioned box in it, or to a page with sticky, anchored or top-layer boxes.
+   Tables: the cells of a table (not one with `border-collapse: collapse`, which is laid out again whole) that did not change answer from the layout
+   cache, so one edited cell of a 30 x 20 table lays out 1 cell, not 600; a `table-layout: fixed` table with a `width` takes its column widths from
+   the styles and never measures the text in its cells; a grid whose tracks are fixed (`repeat(8, 64px)`, `grid-auto-rows: 64px`) does not
+   measure its items at all, and a track reads only the item sizes its own size functions ask for (`auto` reads the minimum, `max-content` the max-content).
 2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass. When nothing is pending they run none, so reading a
    rectangle every frame (a marker that follows an element) costs the read and no update; before, each read forced a full one on an idle view,
    359 updates in 360 frames on Tuckr's inventory bar.

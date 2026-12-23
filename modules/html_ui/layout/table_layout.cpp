@@ -61,7 +61,7 @@ struct TCell {
 	float natural_h = 0.0f; // the border box height laid out at the column width
 	float content_h = 0.0f; // the border box height its content needs, a specified height aside: what vertical-align places in the row
 	bool fixed_h = false; // a specified `height` in px: the row it is in is not given the table's extra height
-	bool pct_below = false; // a box below it has a percentage height (or min/max height): it is laid out again at the row's height
+	bool kept = false; // the cell answered from the layout cache (Box::cell_dy is what the table moved its content by)
 	float baseline = NAN; // from the border box top
 };
 
@@ -112,11 +112,11 @@ struct Grid {
 
 const int MAX_SPAN = 1000;
 
-int attr_int(const Dom &p_dom, NodeId p_node, const char *p_name, int p_default, int p_min, int p_max) {
+int attr_int(const Dom &p_dom, NodeId p_node, const StringName &p_name, int p_default, int p_min, int p_max) {
 	if (p_node == INVALID_NODE || !p_dom.is_alive(p_node)) {
 		return p_default;
 	}
-	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+	const String *v = p_dom.get_attribute(p_node, p_name);
 	if (!v || !v->strip_edges().is_valid_int()) {
 		return p_default;
 	}
@@ -145,6 +145,7 @@ float style_border_h(const ComputedStyle &p_s) {
 }
 
 void build_grid(FlowCtx &p_ctx, BoxId p_table, Grid &r_grid) {
+	layout_work().table_grid_builds++;
 	const Dom &dom = p_ctx.dom;
 	// Row sources in document order; thead rows first and tfoot rows last (CSS 2 section 17.2).
 	struct RowSrc {
@@ -173,7 +174,7 @@ void build_grid(FlowCtx &p_ctx, BoxId p_table, Grid &r_grid) {
 						TColBox cbx;
 						cbx.box = k;
 						cbx.group = c;
-						cbx.span = attr_int(dom, kb.node, "span", 1, 1, MAX_SPAN);
+						cbx.span = attr_int(dom, kb.node, SNAME("span"), 1, 1, MAX_SPAN);
 						r_grid.col_boxes.push_back(cbx);
 						any = true;
 					}
@@ -182,7 +183,7 @@ void build_grid(FlowCtx &p_ctx, BoxId p_table, Grid &r_grid) {
 					TColBox cbx;
 					cbx.box = INVALID_BOX;
 					cbx.group = c;
-					cbx.span = attr_int(dom, cb.node, "span", 1, 1, MAX_SPAN);
+					cbx.span = attr_int(dom, cb.node, SNAME("span"), 1, 1, MAX_SPAN);
 					r_grid.col_boxes.push_back(cbx);
 				}
 				loose_group = -1;
@@ -190,7 +191,7 @@ void build_grid(FlowCtx &p_ctx, BoxId p_table, Grid &r_grid) {
 			case DISPLAY_TABLE_COLUMN: {
 				TColBox cbx;
 				cbx.box = c;
-				cbx.span = attr_int(dom, cb.node, "span", 1, 1, MAX_SPAN);
+				cbx.span = attr_int(dom, cb.node, SNAME("span"), 1, 1, MAX_SPAN);
 				r_grid.col_boxes.push_back(cbx);
 			} break;
 			case DISPLAY_TABLE_ROW_GROUP:
@@ -272,12 +273,13 @@ void build_grid(FlowCtx &p_ctx, BoxId p_table, Grid &r_grid) {
 			cell.row = ri;
 			cell.col = col;
 			if (is_cell_element(dom, cb)) {
-				cell.colspan = MIN(attr_int(dom, cb.node, "colspan", 1, 1, MAX_SPAN), MAX_SPAN - col);
-				const int rs = attr_int(dom, cb.node, "rowspan", 1, 0, 65534);
+				cell.colspan = MIN(attr_int(dom, cb.node, SNAME("colspan"), 1, 1, MAX_SPAN), MAX_SPAN - col);
+				const int rs = attr_int(dom, cb.node, SNAME("rowspan"), 1, 0, 65534);
 				const int to_group_end = grp.last_row - ri + 1;
 				cell.rowspan = rs == 0 ? to_group_end : MIN(rs, to_group_end);
 			}
-			for (int rr = ri; rr < ri + cell.rowspan; rr++) {
+			// (What this row's own cells take is passed by `col`: only the rows below are marked.)
+			for (int rr = ri + 1; rr < ri + cell.rowspan; rr++) {
 				LocalVector<uint8_t> &occ = occupied[rr];
 				while ((int)occ.size() < col + cell.colspan) {
 					occ.push_back(0);
@@ -402,13 +404,22 @@ float cell_style_adjust(const Box &p_cell) {
 	return p_cell.border_override.left + p_cell.border_override.right - style_border_h(*p_cell.style);
 }
 
-void measure_cells(FlowCtx &p_ctx, Grid &p_grid) {
+// The widths the cells ask for: the style's (`width` in px or percent) always, the content's (min-content and max-content, a paragraph
+// built for each cell with text) only when p_content: a table-layout: fixed table sizes its columns from the styles and never reads
+// the content (task 702).
+void measure_cells(FlowCtx &p_ctx, Grid &p_grid, bool p_content = true) {
 	for (TCell &c : p_grid.cells) {
 		const Box &cb = p_ctx.b(c.box);
 		const ComputedStyle &s = *cb.style;
 		const float adj = cell_style_adjust(cb);
-		c.min_w = MAX(0.0f, p_ctx.intrinsic_border_width(c.box, INTRINSIC_MIN) + adj);
-		c.max_w = MAX(c.min_w, p_ctx.intrinsic_border_width(c.box, INTRINSIC_MAX) + adj);
+		if (p_content) {
+			layout_work().table_cells_measured++;
+			c.min_w = MAX(0.0f, p_ctx.intrinsic_border_width(c.box, INTRINSIC_MIN) + adj);
+			c.max_w = MAX(c.min_w, p_ctx.intrinsic_border_width(c.box, INTRINSIC_MAX) + adj);
+		} else {
+			c.min_w = 0.0f;
+			c.max_w = 0.0f;
+		}
 		c.fixed_w = -1.0f;
 		c.pct = -1.0f;
 		if (s.width.kind == Length::FIXED && !s.width.has_percent()) {
@@ -935,8 +946,21 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode, float 
 	const int n = g.ncols;
 	float bp = s.border_collapse ? 0.0f : MAX(0.0f, resolve_len(s.padding[1], -1.0f)) + MAX(0.0f, resolve_len(s.padding[3], -1.0f)); // the padding of a collapsed-borders table does not apply
 	bp += tb.has_border_override ? tb.border_override.left + tb.border_override.right : style_border_h(s);
-	measure_cells(*this, g);
+	const bool fixed_table = s.table_layout_fixed && s.width.kind == Length::FIXED;
+	measure_cells(*this, g, !fixed_table);
 	compute_column_constraints(g, sp);
+	if (fixed_table) {
+		// The columns come from the styles alone; only the max-content width of a table with percentage columns reads what is in the cells
+		// (the table must be wide enough for the share each of them is given).
+		bool any_pct = false;
+		for (const TCol &c : g.cols) {
+			any_pct = any_pct || c.pct > 0.0f;
+		}
+		if (any_pct) {
+			measure_cells(*this, g, true);
+			compute_column_constraints(g, sp);
+		}
+	}
 	float min_sum = 0.0f, max_sum = 0.0f;
 	for (const TCol &c : g.cols) {
 		min_sum += c.min_w;
@@ -1047,10 +1071,10 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 	const float inner_w = MAX(0.0f, border_w - tb.border.left - tb.border.right - tb.padding.left - tb.padding.right);
 
 	// ---- Columns.
-	measure_cells(*this, g);
+	const bool fixed_layout = s.table_layout_fixed && s.width.kind == Length::FIXED;
+	measure_cells(*this, g, !fixed_layout);
 	compute_column_constraints(g, sp_h);
 	const float target = MAX(0.0f, inner_w - (n > 0 ? (n + 1) * sp_h : 0.0f));
-	const bool fixed_layout = s.table_layout_fixed && s.width.kind == Length::FIXED;
 	if (n > 0) {
 		if (fixed_layout) {
 			distribute_fixed(*this, g, target, sp_h);
@@ -1102,56 +1126,77 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			w += g.cols[k].w;
 		}
 		Box &cb = b(c.box);
-		cb.border_rect = Rect2();
+		if (!cb.cache_cur.valid) {
+			cb.border_rect = Rect2(); // (a cell that may answer from the layout cache stays where it is: nothing moves it there and back)
+		}
 		cb.forced_width = -1.0f;
 		AvailableSpace sp;
 		sp.width = w;
 		sp.forced_width = snap_lu(w);
+		// A cell whose inputs did not change answers from the layout cache (task 702): its content is as the table left it (moved by
+		// Box::cell_dy), and the placement below moves it by what is different now.
+		const int64_t cells_before = layout_work().table_cells_laid_out;
+		eng.table_cell_cache = true;
 		eng.layout_box(c.box, sp, inner_w, -1.0f);
+		eng.table_cell_cache = false;
+		c.kept = layout_work().table_cells_laid_out == cells_before;
 		Box &cb2 = b(c.box);
 		c.natural_h = cb2.border_rect.size.y;
 		c.content_h = MAX(0.0f, cb2.content_height) + cb2.border.top + cb2.border.bottom + cb2.padding.top + cb2.padding.bottom;
 		c.baseline = cb2.first_baseline;
 		const Length &ch = st(c.box).height;
 		c.fixed_h = ch.kind == Length::FIXED && !ch.has_percent();
-		c.pct_below = has_percent_height_below(*this, c.box);
 	}
 
-	// ---- Row heights.
-	for (int ri = 0; ri < nrows; ri++) {
-		TRow &row = g.rows[ri];
-		const ComputedStyle &rs = st(row.box);
-		float h = 0.0f;
-		if (rs.height.kind == Length::FIXED && !rs.height.has_percent()) {
-			h = rs.height.px;
-			row.fixed_h = true;
-		} else if (rs.height.kind == Length::FIXED && rs.height.percent > 0.0f && !rs.height.calc.is_valid()) {
-			row.pct_h = rs.height.percent;
-		}
-		float asc = 0.0f, desc = 0.0f;
-		bool any_baseline = false;
+	// ---- Row heights: one pass over the cells (each is looked at once, not once for each row), then one over the rows.
+	{
+		struct RowAcc {
+			float h = 0.0f;
+			float asc = 0.0f;
+			float desc = 0.0f;
+			bool any_baseline = false;
+			bool fixed_h = false;
+		};
+		LocalVector<RowAcc> acc;
+		acc.resize(nrows);
 		for (const TCell &c : g.cells) {
-			if (c.row != ri || c.rowspan != 1) {
+			layout_work().table_row_cell_visits++;
+			if (c.rowspan != 1 || c.row < 0 || c.row >= nrows) {
 				continue;
 			}
-			row.fixed_h = row.fixed_h || c.fixed_h;
+			RowAcc &a = acc[c.row];
+			a.fixed_h = a.fixed_h || c.fixed_h;
 			const VerticalAlign::Kind va = b(c.box).frag_top ? VerticalAlign::TOP : st(c.box).vertical_align.kind;
 			const bool by_baseline = va != VerticalAlign::TOP && va != VerticalAlign::MIDDLE && va != VerticalAlign::BOTTOM;
 			if (by_baseline) {
 				const float bl = Math::is_nan(c.baseline) ? 0.0f : c.baseline - b(c.box).border_rect.position.y;
-				asc = MAX(asc, bl);
-				desc = MAX(desc, c.natural_h - bl);
-				any_baseline = true;
+				a.asc = MAX(a.asc, bl);
+				a.desc = MAX(a.desc, c.natural_h - bl);
+				a.any_baseline = true;
 			} else {
-				h = MAX(h, c.natural_h);
+				a.h = MAX(a.h, c.natural_h);
 			}
 		}
-		if (any_baseline) {
-			h = MAX(h, asc + desc);
+		for (int ri = 0; ri < nrows; ri++) {
+			TRow &row = g.rows[ri];
+			const ComputedStyle &rs = st(row.box);
+			float h = 0.0f;
+			if (rs.height.kind == Length::FIXED && !rs.height.has_percent()) {
+				h = rs.height.px;
+				row.fixed_h = true;
+			} else if (rs.height.kind == Length::FIXED && rs.height.percent > 0.0f && !rs.height.calc.is_valid()) {
+				row.pct_h = rs.height.percent;
+			}
+			const RowAcc &a = acc[ri];
+			row.fixed_h = row.fixed_h || a.fixed_h;
+			h = MAX(h, a.h);
+			if (a.any_baseline) {
+				h = MAX(h, a.asc + a.desc);
+			}
+			row.baseline = a.asc;
+			row.has_baseline_cells = a.any_baseline;
+			row.height = h;
 		}
-		row.baseline = asc;
-		row.has_baseline_cells = any_baseline;
-		row.height = h;
 	}
 	// Cells that span rows add what the rows below them lack, as Blink's DistributeRowspanCellToRows() does: the cells in the order
 	// of CompareRowspanCellsInHeightDistributionOrder (an enclosed cell first, the lower start row first), each one growing rows.
@@ -1291,7 +1336,9 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		}
 		const TRow &row = g.rows[c.row];
 		const VerticalAlign::Kind va = b(c.box).frag_top ? VerticalAlign::TOP : st(c.box).vertical_align.kind;
-		if (c.pct_below && h > c.natural_h + 0.01f) {
+		bool relaid = false;
+		if (h > c.natural_h + 0.01f && has_percent_height_below(*this, c.box)) {
+			relaid = true;
 			// Blink lays a cell the row stretched out again at the height the row gave it (one that is as tall as it measured keeps what
 			// the first layout made of a percentage height, which was auto): a percentage height below resolves against that, not
 			// against the content the first layout measured. What vertical-align places (c.content_h) stays the first layout's.
@@ -1308,6 +1355,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			sp2.forced_height = snap_lu(h);
 			eng.layout_box(c.box, sp2, inner_w, -1.0f);
 		}
+		const bool kept = c.kept && !relaid;
 		float dy = 0.0f;
 		if (va == VerticalAlign::MIDDLE) {
 			dy = snap_lu(MAX(0.0f, h - c.content_h) / 2.0f);
@@ -1318,15 +1366,22 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			dy = MAX(0.0f, row.baseline - bl);
 		}
 		Box &cb = b(c.box);
-		if (dy != 0.0f) {
+		// The content (the children and the lines) is where the last placement left it, `cb.cell_dy` down, when the cell answered from the
+		// cache; a cell laid out now has none of it (layout_block() clears it).
+		const float content_shift = dy - cb.cell_dy;
+		if (content_shift != 0.0f) {
 			for (BoxId k = cb.first_child; k != INVALID_BOX; k = b(k).next_sibling) {
-				shift_subtree(k, Vector2(0.0f, dy), false);
+				shift_subtree(k, Vector2(0.0f, content_shift), false);
 			}
 			Box &cb3 = b(c.box);
 			for (int i = 0; i < cb3.lines.size(); i++) {
-				cb3.lines.write[i].rect.position.y += dy;
-				cb3.lines.write[i].baseline += dy;
+				cb3.lines.write[i].rect.position.y += content_shift;
+				cb3.lines.write[i].baseline += content_shift;
 			}
+		}
+		if (dy != 0.0f) {
+			// (The baselines are what the layout or the cache gave, without the shift.)
+			Box &cb3 = b(c.box);
 			if (!Math::is_nan(cb3.first_baseline)) {
 				cb3.first_baseline += dy;
 			}
@@ -1335,8 +1390,17 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			}
 		}
 		Box &cb4 = b(c.box);
-		cb4.border_rect.size.y = MAX(h, c.natural_h);
-		eng.move_box(c.box, Vector2(g.cols[c.col].x, row.y));
+		const float final_h = MAX(h, c.natural_h);
+		if (kept && eng.cache_enabled && (content_shift != 0.0f || final_h != cb4.cell_h)) {
+			// Kept geometry that the table changed: what moved inside the cell (or its size) is not what the painter has, nor what its overflow
+			// was worked out from.
+			tree.damage.mark_subtree(c.box);
+			cb4.hit_ink_valid = false;
+		}
+		cb4.cell_dy = dy;
+		cb4.cell_h = final_h;
+		cb4.border_rect.size.y = final_h;
+		eng.move_box(c.box, Vector2(g.cols[c.col].x, row.y) - cb4.border_rect.position);
 	}
 
 	// The grid lines a border-collapse table's borders are painted along (resolve_collapsed_borders() made the edges).

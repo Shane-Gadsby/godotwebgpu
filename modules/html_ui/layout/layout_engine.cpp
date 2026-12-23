@@ -928,8 +928,9 @@ FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_
 	// (An out-of-flow box answers too, task 398: the flow overwrites its rectangle with the static position before it is placed, but
 	// cache_apply() puts the geometry back at its anchor with the size it had, and layout_one_positioned() reads the static position and
 	// moves the box from there as after a layout. Its key holds what its size depends on, as a box in flow's does.)
-	if (bx.style && bx.style->display == DISPLAY_TABLE_CELL) {
-		return CACHE_MISS; // The table moves a cell's content for its vertical alignment after the cell is laid out: kept geometry would be moved again.
+	const bool is_cell = bx.style && bx.style->display == DISPLAY_TABLE_CELL;
+	if (is_cell && !eng.table_cell_cache) {
+		return CACHE_MISS; // Only the table asks, for it moves a cell's content for its vertical alignment after the cell is laid out (Box::cell_dy)
 	}
 	if (!bx.establishes_bfc) {
 		// A box that does not make a block formatting context of its own is laid out among the floats of the one it is in: it adds the
@@ -942,7 +943,7 @@ FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_
 	if (keys_match(eng, bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
 		return CACHE_HIT;
 	}
-	if (eng.cache_enabled && bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(eng, bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
+	if (!is_cell && eng.cache_enabled && bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(eng, bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
 		return CACHE_SUMMARY;
 	}
 	return CACHE_MISS;
