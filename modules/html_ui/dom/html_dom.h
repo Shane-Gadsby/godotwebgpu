@@ -152,6 +152,68 @@ struct SiblingReads {
 	HashMap<StringName, uint8_t> ids; // lower case when quirks
 	bool quirks = false;
 	uint8_t any = ALL; // the union of every entry above
+	const void *owner = nullptr; // whose it is (Dom::set_sibling_reads())
+	uint64_t serial = 0; // which version of the owner's rules
+};
+
+// A value made on first use and copied deep: for tables a view with no rule that needs them should not pay for (an empty one costs its
+// pointer). A copy of a made one is made too.
+template <class T>
+class LazyBox {
+	T *ptr = nullptr;
+
+public:
+	LazyBox() = default;
+	LazyBox(const LazyBox &p_other) {
+		if (p_other.ptr) {
+			ptr = memnew(T(*p_other.ptr));
+		}
+	}
+	LazyBox(LazyBox &&p_other) noexcept :
+			ptr(p_other.ptr) {
+		p_other.ptr = nullptr;
+	}
+	LazyBox &operator=(const LazyBox &p_other) {
+		if (this != &p_other) {
+			T *copy = p_other.ptr ? memnew(T(*p_other.ptr)) : nullptr;
+			if (ptr) {
+				memdelete(ptr);
+			}
+			ptr = copy;
+		}
+		return *this;
+	}
+	LazyBox &operator=(LazyBox &&p_other) noexcept {
+		if (this != &p_other) {
+			if (ptr) {
+				memdelete(ptr);
+			}
+			ptr = p_other.ptr;
+			p_other.ptr = nullptr;
+		}
+		return *this;
+	}
+	~LazyBox() {
+		if (ptr) {
+			memdelete(ptr);
+		}
+	}
+	T &make() { // the value, made now if there is none
+		if (!ptr) {
+			ptr = memnew(T);
+		}
+		return *ptr;
+	}
+	void reset() {
+		if (ptr) {
+			memdelete(ptr);
+			ptr = nullptr;
+		}
+	}
+	bool is_made() const { return ptr != nullptr; }
+	const T *get() const { return ptr; }
+	T *operator->() const { return ptr; }
+	T &operator*() const { return *ptr; }
 };
 
 // The name an attribute is stored and looked up under: lower-case for HTML elements, except what follows `bind:class.`
@@ -395,9 +457,8 @@ private:
 	void _mark_last_element_style_dirty(NodeId p_prev);
 	void _mark_siblings_for_change(NodeId p_parent, NodeId p_prev, NodeId p_next);
 	uint8_t _sibling_reads_of(const Node &p_node) const;
-	SiblingReads sibling_reads;
-	const void *sibling_reads_owner = nullptr;
-	uint64_t sibling_reads_serial = 0;
+	LazyBox<SiblingReads> sibling_reads; // made when the style engine gives it (a Dom with no style engine reads every sibling)
+	const SiblingReads &_reads() const;
 	NodeId _alloc_node(NodeType p_type);
 	void _unlink(NodeId p_child);
 	void _link(NodeId p_parent, NodeId p_child, NodeId p_reference);
@@ -644,11 +705,12 @@ public:
 	// The style engine sets it from its rules at each update (p_owner and p_serial say whose it is and which version of the rules), and
 	// until then every sibling after the change is marked.
 	void set_sibling_reads(const SiblingReads &p_reads, const void *p_owner, uint64_t p_serial) {
-		sibling_reads = p_reads;
-		sibling_reads_owner = p_owner;
-		sibling_reads_serial = p_serial;
+		SiblingReads &r = sibling_reads.make();
+		r = p_reads;
+		r.owner = p_owner;
+		r.serial = p_serial;
 	}
-	bool has_sibling_reads_from(const void *p_owner, uint64_t p_serial) const { return sibling_reads_owner == p_owner && sibling_reads_serial == p_serial; }
+	bool has_sibling_reads_from(const void *p_owner, uint64_t p_serial) const { return sibling_reads.is_made() && sibling_reads->owner == p_owner && sibling_reads->serial == p_serial; }
 	void mark_all_dirty(uint8_t p_flags);
 
 	// Serialisation (innerHTML/outerHTML): HTML syntax, escaping per the HTML spec's serialisation algorithm.

@@ -464,29 +464,23 @@ struct StyleEngine::Impl {
 			LocalVector<int> list;
 			uint32_t pseudo_mask = 0; // for a pseudo-element list: one bit for each PseudoElement with a selector in it
 		};
+		struct Keyed { // made by finalize_rule_index(): a view with no rule of its own never has one
+			HashMap<StringName, KeyedList> alt_by_id;
+			HashMap<StringName, KeyedList> alt_by_class;
+			HashMap<StringName, KeyedList> alt_by_tag;
+			HashMap<StringName, KeyedList> alt_by_attr;
+			LocalVector<int> universal_rest; // `universal` less what the lists above hold: the selectors that may match any element
+			HashMap<StringName, KeyedList> pe_by_id;
+			HashMap<StringName, KeyedList> pe_by_class;
+			HashMap<StringName, KeyedList> pe_by_tag;
+			HashMap<StringName, KeyedList> pe_by_attr;
+			KeyedList pe_universal;
+		};
 		bool finalized = false;
-		HashMap<StringName, KeyedList> alt_by_id;
-		HashMap<StringName, KeyedList> alt_by_class;
-		HashMap<StringName, KeyedList> alt_by_tag;
-		HashMap<StringName, KeyedList> alt_by_attr;
-		LocalVector<int> universal_rest; // `universal` less what the lists above hold: the selectors that may match any element
-		HashMap<StringName, KeyedList> pe_by_id;
-		HashMap<StringName, KeyedList> pe_by_class;
-		HashMap<StringName, KeyedList> pe_by_tag;
-		HashMap<StringName, KeyedList> pe_by_attr;
-		KeyedList pe_universal;
+		LazyBox<Keyed> keyed;
 		void clear() {
 			finalized = false;
-			alt_by_id.clear();
-			alt_by_class.clear();
-			alt_by_tag.clear();
-			alt_by_attr.clear();
-			universal_rest.clear();
-			pe_by_id.clear();
-			pe_by_class.clear();
-			pe_by_tag.clear();
-			pe_by_attr.clear();
-			pe_universal = KeyedList();
+			keyed.reset();
 			sets.clear();
 			selectors.clear();
 			empty_sets.clear();
@@ -564,14 +558,17 @@ struct StyleEngine::Impl {
 	bool initial_container_restyle = false;
 	uint64_t walk_children = 0; // children update()'s walk read, for tests.
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
-	StyleEngine::MatchStats match_stats; // work counters of each_match(), for tests (task 681)
-	LocalVector<uint32_t> match_stamps[2]; // for each selector of the user-agent index and the author's: the epoch of the cascade that tried it from a list a selector can be in twice
-	uint32_t match_epoch = 0;
+	struct MatchScratch { // made by the first cascade: a view that has not been styled has none
+		StyleEngine::MatchStats stats; // work counters of each_match(), for tests (task 681)
+		LocalVector<uint32_t> stamps[2]; // for each selector of the user-agent index and the author's: the epoch of the cascade that tried it from a list a selector can be in twice
+		uint32_t epoch = 0;
+	};
+	LazyBox<MatchScratch> match_scratch;
 	static void finalize_rule_index(RuleIndex &r_index, bool p_quirks); // makes the keyed lists of an index that was built or read
 	uint32_t pseudo_candidates_mask(const Dom &p_dom, NodeId p_node) const; // the pseudo-elements an element can have a rule for: one bit each
 	// What the rules read of an element's place among its siblings (Dom::set_sibling_reads()): made from the indexes when they are built,
 	// given to the Dom at the next update().
-	SiblingReads sibling_reads;
+	LazyBox<SiblingReads> sibling_reads; // made when a rule is read
 	uint64_t sibling_reads_serial = 0;
 	bool sibling_reads_valid = false;
 	void apply_sibling_reads(Dom &p_dom);

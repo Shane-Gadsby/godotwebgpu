@@ -380,8 +380,13 @@ void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
 }
 
 // What the style sheets read of a sibling like this one (SiblingReads), by its tag, its classes and its id.
+const SiblingReads &Dom::_reads() const {
+	static const SiblingReads everything;
+	return sibling_reads.is_made() ? *sibling_reads.get() : everything;
+}
+
 uint8_t Dom::_sibling_reads_of(const Node &p_node) const {
-	const SiblingReads &r = sibling_reads;
+	const SiblingReads &r = _reads();
 	uint8_t bits = r.unkeyed;
 	if (bits == SiblingReads::ALL) {
 		return bits;
@@ -417,7 +422,7 @@ void Dom::_mark_siblings_for_change(NodeId p_parent, NodeId p_prev, NodeId p_nex
 		_set_dirty(c, DIRTY_STYLE);
 		nodes[c].style_structural = true;
 	}
-	const uint8_t any = sibling_reads.any;
+	const uint8_t any = _reads().any;
 	if (any == 0) {
 		return;
 	}
