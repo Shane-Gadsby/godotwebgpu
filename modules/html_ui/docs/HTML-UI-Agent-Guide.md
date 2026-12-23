@@ -312,6 +312,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
   breakpoint.
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
+  A handler may rebuild the page it is called from (remove its own row, add new elements): the event goes on along the path it had when
+  it started, an element removed on the way hears nothing more and an element made in the handler never hears this event. `focus()` on
+  another element inside a `blur` or `focusout` handler wins over the focus change that was under way (as in Chrome).
 - A disabled button, input, select or textarea (or one in a disabled `fieldset`) gets no `mousedown`, `mouseup` or `click`, and nothing above
   it does either: no check in the handler is needed. Pointer and hover events still come.
 
@@ -595,6 +598,10 @@ func open_shop() -> void:
 ```
 
 Animate them in CSS: `html { transition: opacity 0.2s } html.-godot-screen-entering, html.-godot-screen-leaving { opacity: 0 }`.
+
+A screen is an ordinary node: `stack.get_top().free()` (or `queue_free()`) takes it off the stack with no `screen_popped`, and the screen under
+it is the top and active again next frame. A handler may `push`, `pop`, `clear` or free screens while the stack is routing an action or firing
+`screen-leave`, `screen-enter` or `screen_removed`; the stack goes on with the screens that are left.
 
 **Tooltip or menu at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
 `#m { position-anchor: --m; position-area: bottom; position-try-fallbacks: flip-block; margin: 0 }`. From script: `el.show_popover(source)`.

@@ -59,8 +59,10 @@ public:
 	};
 
 private:
+	// A screen is held by the id of its view, never by a pointer: the game owns the node and may free it (`stack.get_top().free()`) or
+	// `queue_free()` it, and a handler running inside the stack may clear or push. view() is null for a screen that is gone.
 	struct Screen {
-		HtmlView *view = nullptr;
+		ObjectID id;
 		State state = STATE_ENTERING;
 		int frames = 0;
 		float time = 0.0f;
@@ -68,6 +70,8 @@ private:
 		bool hides_below = false; // push option `hide_below`: once active, the screens under it are not drawn
 		bool hidden = false; // the stack hid it (a screen above hides_below)
 		Variant result;
+
+		HtmlView *view() const { return ObjectDB::get_instance<HtmlView>(id); }
 	};
 
 	Vector<Screen> screens; // bottom to top
@@ -79,6 +83,11 @@ private:
 	bool handle_back = true;
 
 	HtmlView *_make_view(const Variant &p_screen);
+	// Whether the screen can still be driven: its view exists, is not queued to be freed, and is still a child of the stack.
+	bool _is_live(const Screen &p_screen) const;
+	// Drops the screens the game freed (or took out of the stack) from both lists.
+	void _prune(bool p_activate);
+	int _find_screen(ObjectID p_id) const;
 	void _set_state(Screen &p_screen, State p_state);
 	void _fire(HtmlView *p_view, const String &p_type);
 	void _activate_top();
@@ -107,7 +116,7 @@ public:
 	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f);
 	void clear();
 	HtmlView *get_top() const;
-	int get_depth() const { return screens.size(); }
+	int get_depth() const;
 	TypedArray<HtmlView> get_screens() const;
 	State get_screen_state(HtmlView *p_view) const;
 

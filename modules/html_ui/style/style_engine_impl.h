@@ -841,6 +841,9 @@ struct StyleEngine::Impl {
 	void adopt_ua_index(const UaIndex &p_index);
 
 	void ensure_index();
+	// Drops the entries whose sheet was parsed again since set_sheets() (and those with `@import` rules, which point into sheets that
+	// may be the edited one), so the index never reads rules that were freed. The view sets the sheets again at its next update.
+	void drop_edited_sheets();
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports = nullptr);
 	bool import_conditions_match(const CssRule &p_import) const;
