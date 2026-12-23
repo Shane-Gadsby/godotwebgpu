@@ -1,0 +1,17 @@
+/*
+ * The starter's own sheet: only where the parts go. How they look is base.css and the --dlg-* variables (a theme, or the rule below).
+ * Delete what you do not use and add what you want. This sheet is a good place for per-speaker looks:
+ *
+ *   .dlg-starter[data-speaker="marra"] { --dlg-accent: #e6b450; }
+ *   .dlg-starter[data-mood="afraid"] .dlg-text { color: #ff9a9a; }
+ */
+
+/* A column at the foot of the screen: the replies above the line. */
+.dlg-starter { justify-content: flex-end; align-items: center; gap: 0.8rem; }
+.dlg-starter > :is(.dlg-choices, .dlg-panel) { width: 100%; max-width: var(--dlg-max-width, 48rem); }
+
+/* Your variables for this screen go here, on the root, never on :root (a theme sets those). */
+.dlg-starter {
+	/* --dlg-text-size: 1.3rem; */
+	/* --dlg-radius: 4px; */
+}

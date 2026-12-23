@@ -1,0 +1,73 @@
+/*
+ * Template 3, a visual novel: character sprites on a stage, a full-width band at the foot with a name plate, replies in the middle, and
+ * Auto, Skip and Log buttons. A sprite that is not speaking is dimmed; a speaker's side comes from the speaker's `side:` property.
+ * Parts: .dlg-stage > .dlg-sprite (data-side, data-mood, .speaking), .dlg-toolbar > .dlg-tool, .dlg-choices, .dlg-band (.dlg-name
+ * .dlg-text .dlg-advance), #backlog (a <dialog>) > .dlg-log > .dlg-msg.
+ * Its own variables: --dlg-vn-band-bg, --dlg-vn-band-height (least height), --dlg-vn-sprite-height, --dlg-vn-dim (a speaking sprite's
+ * brightness is 1; the others', 0.5), --dlg-vn-name-skew (the name plate's slant), --dlg-vn-text-size, --dlg-vn-choice-radius, --dlg-vn-name-fg (the name plate's text).
+ */
+.dlg-novel { padding: 0; justify-content: flex-end; position: relative; overflow: hidden; }
+
+.dlg-novel .dlg-stage { position: absolute; inset: 0 0 0 0; pointer-events: none; }
+.dlg-novel .dlg-sprite {
+	position: absolute;
+	bottom: 0;
+	transition: filter var(--dlg-speed, 0.2s), opacity var(--dlg-speed, 0.2s), translate var(--dlg-speed, 0.2s);
+	filter: brightness(var(--dlg-vn-dim, 0.5));
+}
+.dlg-novel .dlg-sprite.speaking { filter: none; }
+.dlg-novel .dlg-sprite img { display: block; height: var(--dlg-vn-sprite-height, 92vh); width: auto; }
+.dlg-novel .dlg-sprite[data-side="left"] { left: 4%; }
+.dlg-novel .dlg-sprite[data-side="right"] { right: 4%; }
+.dlg-novel .dlg-sprite[data-side="center"] { left: 50%; translate: -50% 0; }
+@starting-style { .dlg-novel .dlg-sprite { opacity: 0; } }
+.dlg-novel .dlg-sprite[data-mood="afraid"].speaking { animation: dlg-tremble 0.12s linear 4; }
+@keyframes dlg-tremble { 0% { translate: -2px 0; } 50% { translate: 2px 0; } 100% { translate: 0 0; } }
+
+.dlg-novel .dlg-toolbar { position: absolute; top: 1rem; right: 1.2rem; display: flex; gap: 0.5rem; }
+
+.dlg-novel .dlg-replies { position: absolute; left: 50%; top: 42%; translate: -50% -50%; width: min(34rem, 88%); }
+.dlg-novel .dlg-choices { align-items: stretch; }
+.dlg-novel .dlg-choice { justify-content: center; text-align: center; border-radius: var(--dlg-vn-choice-radius, 999px); padding: 0.55rem 1.6rem; }
+.dlg-novel .dlg-choice .dlg-n { display: none; }
+.dlg-novel .dlg-reason { margin-left: 0; text-align: center; }
+
+.dlg-novel .dlg-band {
+	position: relative;
+	box-sizing: border-box;
+	min-height: var(--dlg-vn-band-height, 11rem);
+	padding: 2.2rem max(4rem, 8%) 1.4rem;
+	background: var(--dlg-vn-band-bg, linear-gradient(to bottom, transparent, color-mix(in srgb, var(--dlg-bg, var(--ui-panel-background)) 88%, transparent) 28%));
+	cursor: pointer;
+}
+.dlg-novel .dlg-band .dlg-name {
+	position: absolute;
+	left: max(3rem, 6%);
+	top: -0.2rem;
+	display: inline-block;
+	margin: 0;
+	padding: 0.2rem 1.6rem;
+	background: var(--dlg-accent, var(--ui-accent));
+	color: var(--dlg-vn-name-fg, #14161c);
+	transform: skewX(calc(var(--dlg-vn-name-skew, 12) * -1deg));
+}
+.dlg-novel .dlg-band .dlg-text { font-size: var(--dlg-vn-text-size, var(--dlg-text-size, 1.45rem)); max-width: 62rem; }
+.dlg-novel .dlg-band .dlg-advance { position: absolute; right: max(3rem, 6%); bottom: 1rem; margin: 0; }
+
+.dlg-novel #backlog { width: min(46rem, 92%); max-height: 80%; padding: 1.2rem 1.4rem; border: var(--dlg-border-width, 1px) solid var(--dlg-border, var(--ui-border-strong)); border-radius: var(--dlg-radius, var(--ui-radius-large)); background: var(--dlg-bg, var(--ui-panel-background)); color: var(--dlg-fg, var(--ui-text)); }
+.dlg-novel #backlog::backdrop { background: var(--dlg-scrim, var(--ui-scrim)); }
+.dlg-novel #backlog h2 { margin: 0 0 0.6rem; font-size: 1rem; color: var(--dlg-muted, var(--ui-text-muted)); text-transform: uppercase; letter-spacing: 0.1em; }
+.dlg-novel #backlog .dlg-log { max-height: 22rem; margin: 0 0 1rem; padding: 0; overflow-y: auto; list-style: none; }
+.dlg-novel #backlog .dlg-msg { margin: 0 0 0.7rem; }
+.dlg-novel #backlog .dlg-msg .dlg-name { margin: 0; font-size: 0.85rem; }
+.dlg-novel #backlog .dlg-msg[data-kind="reply"] { color: var(--dlg-muted, var(--ui-text-muted)); font-style: italic; }
+.dlg-novel #backlog .dlg-msg[data-kind="reply"]::before { content: "\2192\00a0"; }
+
+@media (max-width: 820px), (orientation: portrait) {
+	.dlg-novel .dlg-band { padding: 2.2rem 1rem 1rem; }
+	.dlg-novel .dlg-band .dlg-name { left: 1rem; }
+	.dlg-novel .dlg-sprite img { height: 55vh; }
+	.dlg-novel .dlg-sprite[data-side="left"] { left: -10%; }
+	.dlg-novel .dlg-sprite[data-side="right"] { right: -10%; }
+	.dlg-novel .dlg-replies { top: 38%; }
+}

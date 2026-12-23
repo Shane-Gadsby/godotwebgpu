@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Talk: chat log</title>
+	<link rel="stylesheet" href="../dialogue/base.css">
+	<link rel="stylesheet" href="../dialogue/chat.css">
+</head>
+<body>
+	<!-- Template 6, a chat log. #log is a list whose rows (the history) come from talk_chat.gd, which also shows #typing before each message and
+	     keeps the list scrolled to the newest one. The header and the replies are bound to the runner. -->
+	<main class="dlg dlg-chat" bind:show="active" bind:attr.data-speaker="speaker_id" bind:class.has-choices="has_choices">
+		<section class="dlg-window" role="region" aria-label="Conversation">
+			<header class="dlg-chat-head"><h1 id="speaker" class="dlg-name" bind:style.color="color" bind:text="speaker"></h1></header>
+			<ol id="log" class="dlg-log" role="log" aria-live="polite" tabindex="0" aria-label="Messages">
+				<template bind:for="m in entries" bind:key="m.n">
+					<li class="dlg-msg" bind:attr.data-side="m.side" bind:attr.data-kind="m.kind" bind:attr.data-speaker="m.speaker_id">
+						<span class="dlg-avatar dlg-portrait" aria-hidden="true" bind:if="m.kind == 'line'">
+							<img bind:if="m.portrait != ''" bind:attr.src="m.portrait" alt="">
+							<span bind:if="m.portrait == ''" bind:text="m.speaker.left(1)"></span>
+						</span>
+						<div class="dlg-bubble-text">
+							<span class="dlg-name" bind:if="m.kind == 'line'" bind:style.color="m.color" bind:text="m.speaker"></span>
+							<span class="dlg-msg-text" bind:html="m.html"></span>
+						</div>
+					</li>
+				</template>
+			</ol>
+			<button id="more" class="dlg-tool" hidden on:click="scroll_to_newest()">New messages</button>
+			<div id="typing" class="dlg-typing" role="status" aria-label="Typing" hidden><i></i><i></i><i></i></div>
+			<div class="dlg-replies" bind:show="has_choices">
+				<ul id="choices" class="dlg-choices" aria-label="Replies">
+					<template bind:for="c in choices" bind:key="c.index">
+						<li>
+							<button class="dlg-choice" bind:class.locked="c.locked" bind:attr.aria-disabled="'true' if c.locked else false" on:click="choose(c.index)">
+								<span class="dlg-n" aria-hidden="true" bind:text="c.index + 1"></span>
+								<span class="dlg-choice-text" bind:html="c.html"></span>
+								<small class="dlg-reason" bind:if="c.reason != ''" bind:text="c.reason"></small>
+							</button>
+						</li>
+					</template>
+				</ul>
+				<div class="dlg-timer" aria-hidden="true"><div id="timer" class="dlg-timer-fill"></div></div>
+			</div>
+		</section>
+	</main>
+</body>
+</html>

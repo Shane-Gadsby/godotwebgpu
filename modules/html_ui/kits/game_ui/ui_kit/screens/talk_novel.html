@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Talk: visual novel</title>
+	<link rel="stylesheet" href="../dialogue/base.css">
+	<link rel="stylesheet" href="../dialogue/novel.css">
+</head>
+<body>
+	<!-- Template 3, a visual novel. #stage's sprites come from talk_novel.gd (who is on stage, which side, which mood); the rest is bound to
+	     the runner. The backlog is a <dialog> over the history of the conversation. -->
+	<main class="dlg dlg-novel" bind:show="active" bind:attr.data-mood="mood" bind:attr.data-speaker="speaker_id" bind:class.has-choices="has_choices">
+		<div id="stage" class="dlg-stage" aria-hidden="true">
+			<template bind:for="s in slots" bind:key="s.side">
+				<div class="dlg-sprite" bind:attr.data-side="s.side" bind:attr.data-mood="s.mood" bind:attr.data-speaker="s.id" bind:class.speaking="s.speaking">
+					<img bind:if="s.image != ''" bind:attr.src="s.image" alt="">
+				</div>
+			</template>
+		</div>
+		<div class="dlg-toolbar" role="toolbar" aria-label="Dialogue controls">
+			<button id="auto-button" class="dlg-tool" aria-pressed="false" on:click="toggle_auto()">Auto</button>
+			<button id="skip-button" class="dlg-tool" aria-pressed="false" on:click="toggle_skip()">Skip</button>
+			<button id="log-button" class="dlg-tool" on:click="open_backlog()">Log</button>
+		</div>
+		<div class="dlg-replies" bind:show="has_choices">
+			<ul id="choices" class="dlg-choices" aria-label="Replies">
+				<template bind:for="c in choices" bind:key="c.index">
+					<li>
+						<button class="dlg-choice" bind:class.locked="c.locked" bind:attr.aria-disabled="'true' if c.locked else false" on:click="choose(c.index)">
+							<span class="dlg-n" aria-hidden="true" bind:text="c.index + 1"></span>
+							<span class="dlg-choice-text" bind:html="c.html"></span>
+							<small class="dlg-reason" bind:if="c.reason != ''" bind:text="c.reason"></small>
+						</button>
+					</li>
+				</template>
+			</ul>
+			<div class="dlg-timer" aria-hidden="true"><div id="timer" class="dlg-timer-fill"></div></div>
+		</div>
+		<section class="dlg-band" role="dialog" aria-labelledby="speaker" aria-describedby="said">
+			<h1 id="speaker" class="dlg-name" bind:style.background="color" bind:text="speaker"></h1>
+			<p id="text" class="dlg-text" aria-hidden="true" bind:html="html" on:click="advance()"></p>
+			<button id="advance" class="dlg-advance" bind:show="can_advance" on:click="advance()"><godot-input action="ui_accept"></godot-input> <span id="advance-text">Continue</span></button>
+		</section>
+		<p id="said" class="dlg-sr" aria-live="polite" bind:text="plain"></p>
+		<dialog id="backlog" aria-labelledby="backlog-title">
+			<h2 id="backlog-title">Backlog</h2>
+			<ol id="log" class="dlg-log" role="log" tabindex="0" aria-label="Conversation so far">
+				<template bind:for="m in entries" bind:key="m.n">
+					<li class="dlg-msg" bind:attr.data-kind="m.kind">
+						<span class="dlg-name" bind:if="m.speaker != ''" bind:style.color="m.color" bind:text="m.speaker"></span>
+						<span class="dlg-msg-text" bind:html="m.html"></span>
+					</li>
+				</template>
+			</ol>
+			<button id="backlog-close" class="dlg-tool" autofocus on:click="close_backlog()">Close</button>
+		</dialog>
+	</main>
+</body>
+</html>

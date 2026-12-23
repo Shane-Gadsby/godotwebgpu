@@ -2,37 +2,44 @@
 <html lang="en">
 <head>
 	<meta charset="utf-8">
-	<title>Talk</title>
+	<title>Talk: classic box</title>
+	<link rel="stylesheet" href="../dialogue/base.css">
+	<link rel="stylesheet" href="../dialogue/box.css">
 </head>
 <body>
-	<!-- A dialogue box played by a DialogueRunner (the page's model). Everything it shows is bound: there is no script that fills it.
-	     To make another box, copy this file and talk.gd, keep the bound names (speaker, html, portrait, choices ...) and change the
-	     markup and the CSS. The classes dlg-* and the variables --dlg-* in kit.css are what a theme sets. -->
-	<main class="ui-dialogue ui-talk" bind:show="active" bind:attr.data-mood="mood" bind:attr.data-speaker="speaker_id">
-		<section class="ui-panel dlg-box" role="dialog" aria-labelledby="speaker" aria-describedby="text">
+	<!-- Template 1, the classic box with a portrait, played by a DialogueRunner (the page's model). Everything it shows is bound, so with
+	     no script at all `view.model = runner` is enough. To make another box, copy this file and keep the bound names (speaker, html,
+	     portrait, choices ...); change the markup and the CSS. The parts are the dlg-* classes, the looks the --dlg-* variables
+	     (ui_kit/dialogue/CUSTOMISING.md lists both). -->
+	<main class="dlg dlg-box ui-talk" bind:show="active" bind:attr.data-mood="mood" bind:attr.data-speaker="speaker_id" bind:class.has-choices="has_choices">
+		<div class="dlg-replies" bind:show="has_choices">
+			<ul id="choices" class="dlg-choices" aria-label="Replies">
+				<template bind:for="c in choices" bind:key="c.index">
+					<li>
+						<button class="dlg-choice" bind:class.locked="c.locked" bind:attr.aria-disabled="'true' if c.locked else false" on:click="choose(c.index)">
+							<span class="dlg-n" aria-hidden="true" bind:text="c.index + 1"></span>
+							<span class="dlg-choice-text" bind:html="c.html"></span>
+							<small class="dlg-reason" bind:if="c.reason != ''" bind:text="c.reason"></small>
+						</button>
+					</li>
+				</template>
+			</ul>
+			<div class="dlg-timer" aria-hidden="true"><div id="timer" class="dlg-timer-fill"></div></div>
+		</div>
+		<section class="dlg-panel" role="dialog" aria-labelledby="speaker" aria-describedby="said">
 			<div id="portrait" class="dlg-portrait" aria-hidden="true" on:click="advance()">
 				<img bind:if="portrait != ''" bind:attr.src="portrait" alt="">
 				<span bind:if="portrait == ''" class="dlg-initial" bind:text="speaker.left(1)"></span>
 			</div>
 			<div class="dlg-body">
-				<h1 id="speaker" class="dlg-speaker" bind:style.color="color" bind:text="speaker"></h1>
-				<p id="text" class="dlg-text" aria-live="polite" bind:html="html" on:click="advance()"></p>
-				<ul id="choices" class="dlg-choices" aria-label="Replies" bind:show="has_choices">
-					<template bind:for="c in choices" bind:key="c.index">
-						<li>
-							<button class="dlg-choice" bind:class.locked="c.locked" bind:attr.disabled="not c.enabled" on:click="pick(c.index)">
-								<span class="n" bind:text="c.index + 1"></span>
-								<span class="dlg-choice-text" bind:html="c.html"></span>
-								<small class="dlg-reason" bind:if="c.reason != ''" bind:text="c.reason"></small>
-							</button>
-						</li>
-					</template>
-				</ul>
-				<p id="advance" class="dlg-advance" bind:show="can_advance" on:click="advance()">
+				<h1 id="speaker" class="dlg-name" bind:style.color="color" bind:text="speaker"></h1>
+				<p id="text" class="dlg-text" aria-hidden="true" bind:html="html" on:click="advance()"></p>
+				<button id="advance" class="dlg-advance" bind:show="can_advance" on:click="advance()">
 					<godot-input action="ui_accept"></godot-input> <span id="advance-text">Continue</span>
-				</p>
+				</button>
 			</div>
 		</section>
+		<p id="said" class="dlg-sr" aria-live="polite" bind:text="plain"></p>
 	</main>
 </body>
 </html>
