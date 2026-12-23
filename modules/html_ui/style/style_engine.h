@@ -221,6 +221,10 @@ public:
 	void set_user_agent_sheet_enabled(bool p_enabled); // Default on: the HTML UA stylesheet (style/ua_stylesheet.css)
 	void set_quirks_mode(bool p_quirks); // The document is in quirks mode: the quirks UA rules apply (tables do not inherit the font, forms have a margin)
 	void set_sheets(const Vector<StyleSheetEntry> &p_sheets); // Author sheets (<link>, <style>, HtmlView.stylesheets)
+	// The same list with one sheet at its end that is new or written again, and that only matches elements which do not exist yet (the view
+	// transition's rules for its own pseudo-elements): the rule index is made again, but no element is restyled for it (set_sheets() restyles
+	// all of them).
+	void set_sheets_adding_unmatched(const Vector<StyleSheetEntry> &p_sheets);
 	// Returns whether the styles may be different now, so every element restyles; false when only the viewport's size changed and nothing
 	// styled so far was computed from it (a view resized by the user restyles nothing then).
 	bool set_environment(const MediaEnvironment &p_env);
@@ -269,6 +273,9 @@ public:
 	// Changes whenever a computed style may have changed, animations included (the style serial leaves those out): what a cache of
 	// something read from the styles (a hit test's list of boxes with transforms) is keyed on.
 	uint32_t get_computed_stamp() const;
+	// What LayoutTree::hit_test() is keyed on: moves when an element gains or loses a transform, backface-visibility: hidden, or position: fixed or
+	// sticky (also on a pseudo-element), and not with a style that only changed a value.
+	uint32_t get_hit_stamp() const;
 	bool has_pseudo_rules_for(PseudoElement p_pseudo);
 	bool compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style);
 
@@ -427,6 +434,19 @@ public:
 	uint64_t get_restyled_element_count() const;
 	uint32_t get_unkeyed_state_reads() const; // the state bits some selector reads on an element of any kind (a test hook: the rest are read on named ids, classes or tags only)
 	uint64_t get_style_walk_children() const; // children the update's walk looked at since the engine was made (a work counter for the tests)
+	// What the rule matcher did since the engine was made (work counters for the tests, task 681): elements cascaded, selectors looked at
+	// in the buckets and in the universal one, calls of the selector matcher, and the ones for a pseudo-element.
+	struct MatchStats {
+		uint64_t elements = 0; // cascades of an element's own style
+		uint64_t candidates = 0; // selectors looked at, in every bucket
+		uint64_t universal = 0; // of them, in the bucket every element looks at
+		uint64_t tests = 0; // calls of the selector matcher
+		uint64_t pseudo_candidates = 0; // selectors looked at for a pseudo-element
+		uint64_t pseudo_tests = 0; // calls of the selector matcher for a pseudo-element
+		uint64_t pseudo_cascades = 0; // cascades made for a pseudo-element
+	};
+	MatchStats get_match_stats() const;
+	void set_brute_force_matching_for_test(bool p_on); // tests: every selector is tried against every element (the oracle for the buckets)
 	uint32_t get_transition_style_copies() const; // ComputedStyle copies the running transitions hold between them (a count for the tests)
 	uint64_t get_has_invalidation_steps() const; // anchors the :has() invalidation looked at since the process began (a work counter for the tests)
 	uint64_t get_patched_element_count() const; // of them, the ones whose inline values were written into their style without a cascade

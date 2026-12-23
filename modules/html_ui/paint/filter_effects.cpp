@@ -299,6 +299,10 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 		mix(&st.rect, sizeof(Rect2));
 		mix(&st.hash, sizeof(uint64_t));
 	}
+	{
+		const uint8_t quiet = p_spec.is_static ? 1 : 0; // (rendered once per change, not every frame: task 720)
+		mix(&quiet, 1);
+	}
 	if (p_spec.projected) {
 		mix(p_spec.matrix, sizeof(p_spec.matrix));
 		mix(&p_spec.resolution, sizeof(float));

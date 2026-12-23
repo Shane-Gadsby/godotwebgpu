@@ -60,8 +60,8 @@
 #include "servers/display/display_server.h"
 #include "servers/text/text_server.h"
 
-// Not under AddressSanitizer: its allocator answers mallinfo2() with zeros, so the method says -1 (not available) there.
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED)
+// Not under AddressSanitizer and ThreadSanitizer: their allocators answer mallinfo2() with zeros, so the method says -1 (not available) there.
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
 #include <malloc.h>
 #define HTML_UI_HAVE_MALLINFO2 1
 #endif
@@ -236,6 +236,10 @@ void HtmlView::_watch_shaders() {
 	if (display_list.chunks_valid && display_list.chunks_with_shaders == 0 && watched_shaders.is_empty()) {
 		return;
 	}
+	if (display_list.chunks_valid && display_list.watch_serial == watched_shader_serial) {
+		return; // no chunk with a shader or a stylebox came or went since the last look
+	}
+	watched_shader_serial = display_list.watch_serial;
 	const Callable on_changed = callable_mp(this, &HtmlView::_on_shader_changed);
 	Vector<Ref<Shader>> now;
 	display_list.collect_shaders(now);
@@ -256,6 +260,10 @@ void HtmlView::_watch_styleboxes() {
 	if (display_list.chunks_valid && display_list.chunks_with_styleboxes == 0 && watched_styleboxes.is_empty()) {
 		return;
 	}
+	if (display_list.chunks_valid && display_list.watch_serial == watched_stylebox_serial) {
+		return; // no chunk with a shader or a stylebox came or went since the last look
+	}
+	watched_stylebox_serial = display_list.watch_serial;
 	const Callable on_changed = callable_mp(this, &HtmlView::_on_stylebox_changed);
 	Vector<Ref<StyleBox>> now;
 	display_list.collect_styleboxes(now);
@@ -803,7 +811,6 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	if (updating) {
 		return;
 	}
-	_hit_changed(); // (the page may move under the pointer)
 	if (_update_blocked(p_force)) {
 		return; // The last update ran over its time budget and nothing has changed since (view/html_view_limits.cpp).
 	}
@@ -813,6 +820,13 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
 	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !paint_soft && scrolled_boxes.is_empty() && !style_full && (!p_force || _is_settled(p_measure_only))) {
 		return;
+	}
+	// The hit memo is keyed on the pointer, the content, the layouts, the styles and the document's scroll, so a pass that has none of those
+	// to do (an animation's frame between two mouse moves) leaves it alone: the second look at the same pointer position is the memo's.
+	// What moves content without any of them (a scrolled container) clears it where it happens (_apply_scroll_offsets()).
+	const bool page_changed = update_queued || dom.get_version() != seen_version || sheets_dirty || layout_forced || paint_forced || !scrolled_boxes.is_empty() || style_full || p_force;
+	if (page_changed) {
+		_hit_changed(); // (the page may move under the pointer)
 	}
 	updating = true;
 	update_queued = false;
@@ -867,6 +881,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		_tooling_warn_css();
 		style_engine.set_sheets(sheet_entries);
 		sheets_dirty = false;
+		sheet_rebuilds++;
 		fonts_dirty = true;
 		style_full = true;
 	}
@@ -1140,6 +1155,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	update_timings.paint = painted ? t_paint_done - t_list_done : 0;
 	UpdateBudget::end();
 	update_serial++;
+	if (page_changed) {
+		_hit_changed(); // (whatever asked where the pointer is while the pass ran saw it half way)
+	}
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
@@ -1338,8 +1356,9 @@ bool HtmlView::covers_opaquely(const Rect2 &p_area) const {
 }
 
 void HtmlView::_apply_scroll_offsets() {
-	_hit_changed();
+	bool moved = false; // a scroll offset changed: the memo cannot see that (the document's own is in its key)
 	if (layout_tree.boxes.is_empty()) {
+		_hit_changed();
 		return;
 	}
 	const Vector2 viewport = get_size();
@@ -1352,6 +1371,7 @@ void HtmlView::_apply_scroll_offsets() {
 	if (layout_tree.boxes[0].scroll_offset != document_scroll) {
 		layout_tree.boxes[0].scroll_offset = document_scroll;
 		_mark_scrolled_box(0);
+		moved = true;
 	}
 	for (const BoxId i : layout_tree.scroll_containers) { // (the scroll containers the layout found, not every box)
 		Box &b = layout_tree.boxes[i];
@@ -1368,9 +1388,13 @@ void HtmlView::_apply_scroll_offsets() {
 		}
 		if (b.scroll_offset != prev) {
 			_mark_scrolled_box(i);
+			moved = true;
 		}
 	}
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
+	if (moved) {
+		_hit_changed();
+	}
 }
 
 Vector2 HtmlView::_max_scroll(BoxId p_box) const {
@@ -2290,7 +2314,7 @@ BoxId HtmlView::_hit_box(const Vector2 &p_pos) const {
 	if (m.filled && m.pos == p_pos && m.content_version == dom.get_content_version() && m.layouts == layouts && m.stamp == stamp && m.scroll == scroll) {
 		return m.box;
 	}
-	const BoxId b = layout_tree.hit_test(p_pos, stamp);
+	const BoxId b = layout_tree.hit_test(p_pos, style_engine.get_hit_stamp()); // (the memo asks again with every frame of an animation; the pruning does not)
 	m.filled = true;
 	m.pos = p_pos;
 	m.box = b;

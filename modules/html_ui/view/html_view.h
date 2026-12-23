@@ -308,6 +308,7 @@ private:
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
 	bool sheets_dirty = true;
+	uint32_t sheet_rebuilds = 0; // how often the sheets were collected and handed to the style engine again (a restyle of the whole page follows each)
 
 	bool style_full = true;
 	bool layout_forced = true;
@@ -763,6 +764,8 @@ private:
 	// ---- Internals ----
 	void _on_document_changed();
 	void _on_sheet_changed();
+	uint64_t watched_stylebox_serial = UINT64_MAX; // DisplayList::watch_serial when the styleboxes were last looked for
+	uint64_t watched_shader_serial = UINT64_MAX;
 	Vector<Ref<StyleBox>> watched_styleboxes; // the -godot-stylebox resources the display list draws: a change in one repaints
 	void _watch_styleboxes();
 	void _on_stylebox_changed();
@@ -1389,6 +1392,8 @@ public:
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
 	uint32_t get_a11y_dirty_marks_for_test() const { return a11y.get_dirty_marks_for_test(); } // how often something asked for an accessibility rebuild
+	const HtmlUI::ViewTransitions &view_transitions_for_test() const { return view_transitions; }
+	HtmlUI::ViewTransitions &view_transitions_for_test() { return view_transitions; }
 	uint64_t get_display_list_serial_for_test() const { return display_list_serial; } // tests: how many display lists were built (a frame that builds none leaves it)
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
@@ -1487,6 +1492,8 @@ public:
 	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
 	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
+	bool has_point_for_test(const Point2 &p_point) const { return has_point(p_point); } // what Godot asks first to find the Control under the mouse
+	uint64_t get_lottie_visibility_tests_for_test() const { return media.get_lottie_visibility_tests(); }
 	HtmlUI::TouchSelection &touch_selection_for_test() { return touch_selection; }
 	void process_frame_for_test(double p_delta) {
 		pointers.advance_test_clock(p_delta);

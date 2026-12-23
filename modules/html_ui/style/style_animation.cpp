@@ -1853,8 +1853,15 @@ bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 			remove.push_back(kv.key);
 			continue;
 		}
+		// An animation moves a transform's value every frame; it is only when the element gains or loses one that hit testing's pruning changes.
+		const int32_t slot_before = p_dom.is_alive(kv.key) ? p_dom.get(kv.key).style_index : -1;
+		const bool special_before = r_result.styles.has_slot(slot_before) && r_result.styles[slot_before].hit_special();
 		if (I.anim_update_element(p_dom, r_result, kv.key, kv.value, &remove)) {
 			running = true;
+		}
+		const int32_t slot_after = p_dom.is_alive(kv.key) ? p_dom.get(kv.key).style_index : -1;
+		if (special_before != (r_result.styles.has_slot(slot_after) && r_result.styles[slot_after].hit_special())) {
+			I.hit_stamp++;
 		}
 		if (kv.value.had_scripts && kv.value.transitions.is_empty() && kv.value.animations.is_empty() && kv.value.scripts.is_empty() && kv.value.custom_values.is_empty() && kv.value.custom_applied.is_empty()) {
 			remove.push_back(kv.key);

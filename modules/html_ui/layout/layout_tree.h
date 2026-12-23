@@ -569,6 +569,9 @@ public:
 	// The computed styles of that document, kept with it: whether the element a url(#id) names is rendered (display) is read from here.
 	const struct StyleResult *styles = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
+	// The ::first-line styles of each block that has them, in anonymous_styles: a layout of the block writes its styles into these again
+	// instead of making new ones (task 707, TXT-15), so a block laid out a thousand times keeps the styles of one layout.
+	HashMap<uint64_t, LocalVector<ComputedStyle *>> first_line_styles; // key: the block's node (its box is made again by an edit of its content), or its box when it has none
 	NodeBoxMap node_to_box; // principal box of each element / text node that generated one (an array by node id: layout/node_box_map.h)
 	// Boxes the box tree builder made and then left out of their parent's list of children (white space between blocks, white space
 	// only items of a flex container), by parent. They keep their node_to_box entry; an incremental rebuild frees them with the parent.
@@ -680,6 +683,7 @@ public:
 	HashMap<uint64_t, const ComputedStyle *> frame_views;
 	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.
 	bool soft_regions_enabled = true; // An incremental layout may stop at a box whose size comes from its content when it comes out the size it was (task 623). Kept by clear(), like incremental_enabled; the tests turn it off to count what it saves.
+	bool pass_memo_enabled = true; // A layout from scratch answers a box laid out twice with the same inputs from its first layout in the pass (task 672, LayoutEngine::pass_memo). Kept by clear(); the tests turn it off for a control run.
 	bool region_cache_enabled = true; // An incremental layout of a region of a fixed size answers the boxes inside it that did not change from the layout cache (task 698). Kept by clear(); the tests turn it off to count what it saves.
 	bool retained = false;
 	uint64_t retained_epoch = 0; // StylePool::epoch() at the time: the boxes' style pointers are good while it is the same
@@ -689,6 +693,8 @@ public:
 	Vector2 retained_viewport;
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
+	mutable uint32_t hit_test_count = 0; // Statistics (task 705): hit_test() calls, and rebuilds of hit_special. Not reset by clear().
+	mutable uint32_t hit_special_rebuilds = 0;
 	uint32_t region_layouts = 0; // Statistics: confined regions laid out alone by incremental layouts (the page around them kept). Not reset by clear().
 	uint32_t region_cache_layouts = 0; // ... of which regions of a fixed size laid out with the layout cache on, so that only the chain to the change was laid out again (task 698). Not reset by clear().
 	uint32_t soft_region_layouts = 0; // ... of which regions whose size comes from their content: laid out again, found the same size, intrinsic widths and baselines, and nothing above was touched (task 623). Not reset by clear().
@@ -703,6 +709,8 @@ public:
 	uint32_t child_rebuilds = 0; // Statistics: owners whose changed children were rebuilt alone / all of whose children were rebuilt. Not reset by clear().
 	uint32_t owner_rebuilds = 0;
 	uint32_t overflow_boxes = 0; // Statistics: boxes whose overflow the last layout worked out (a subtree the cache kept is not walked again, so this is far below the box count)
+	uint32_t shift_calls = 0; // Statistics: shift_subtree() calls that moved something, and the boxes they visited (placing a box walks everything in it). Not reset by clear().
+	uint32_t shift_boxes = 0;
 	uint32_t blocks_laid_out = 0; // Statistics: boxes whose own layout ran (block, flex, grid and replaced boxes the cache did not answer for). Not reset by clear().
 	uint32_t child_kind_counts[3] = { 0, 0, 0 }; // ... of which children replaced, removed (display: none) and inserted (shown)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
@@ -718,9 +726,10 @@ public:
 	void clear(); // frees shaped text RIDs and anonymous styles
 	~LayoutTree() { clear(); }
 
-	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the computed styles
-	// (StyleEngine::get_computed_stamp()): the children a hit test may leave out depend on which boxes have a transform, and an animation
-	// can give one without a layout. The tests that build a tree by hand pass none.
+	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the styles hit testing
+	// prunes by (StyleEngine::get_hit_stamp()): the children a hit test may leave out depend on which boxes have a transform, are fixed or
+	// sticky, and a style can gain one without a layout. It moves only then, not with every frame of an animation. The tests that build a
+	// tree by hand pass none.
 	BoxId hit_test(const Vector2 &p_point, uint32_t p_style_stamp = 0) const;
 	// Bumped by every layout (it is when each box's hit_ink was settled) and by clear().
 	uint32_t layout_stamp = 1;
@@ -728,6 +737,8 @@ public:
 	// What the pruning knows (layout_tree.cpp): per box, whether the box or something under it has a transform, is fixed or sticky,
 	// which makes where it can be hit differ from its ink. Rebuilt when the layout or the styles changed.
 	mutable LocalVector<uint8_t> hit_special;
+	mutable LocalVector<uint64_t> hit_scratch; // the children a hit test is walking, level by level (kept so a test allocates nothing)
+	mutable LocalVector<BoxId> hit_order; // refresh_hit_special()'s walk
 	mutable uint32_t hit_key_layout = 0, hit_key_style = 0, hit_key_boxes = 0;
 	void refresh_hit_special(uint32_t p_style_stamp) const;
 	Dictionary dump(const Dom &p_dom) const; // the parity harness's JSON shape, see DESIGN.md "Layout dump"
@@ -762,8 +773,13 @@ public:
 	// are answered from their cached geometry. cache_pass names that layout, block_hit says whether the layout_block() call
 	// that just returned kept the cached subtree.
 	bool cache_enabled = false;
+	// A layout from scratch (nothing kept from before: every entry was stored in this pass) answers a box from its own layout earlier in
+	// the same pass when the inputs are the same (task 672: the measuring layout of a flex or grid item and the one at its stretched size
+	// ask the boxes below the same thing). No damage, no summaries: only an exact answer of this pass is used.
+	bool pass_memo = false;
 	uint32_t cache_pass = 0;
 	bool block_hit = false;
+	LocalVector<BoxId> shift_stack; // FlowCtx::shift_subtree()'s work list, kept so a move allocates nothing
 	LocalVector<BoxId> summary_boxes; // boxes that answered from cache_prev in this layout (must be asked again with cache_cur's inputs)
 	struct Step5Hit {
 		BoxId box = INVALID_BOX;
@@ -963,5 +979,10 @@ public:
 	static Ref<Font> get_msdf_twin(const Ref<Font> &p_font);
 	static int get_msdf_twin_count();
 };
+
+// The style of the initial containing block, the same for every layout tree (it inherits from nothing and nothing writes to it): one for the
+// module rather than 6 KB in each tree, and in each measuring tree of a view (task 738). Freed by release_shared_icb_style() at shutdown.
+const ComputedStyle *shared_icb_style();
+void release_shared_icb_style();
 
 } // namespace HtmlUI

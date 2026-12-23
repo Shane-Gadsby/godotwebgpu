@@ -1365,7 +1365,14 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	bool material_screen_texture_cached = false;
 	bool material_screen_texture_mipmaps_cached = false;
 
-	Rect2 back_buffer_rect;
+	Rect2i back_buffer_rect;
+	// What the last copy of the render target for a screen texture filled: all of it (an empty region), or a rectangle that an item with its
+	// own copy_back_buffer asked for. An item that reads the screen texture inside that rectangle takes the copy as it is, and one that reaches
+	// past it asks for a copy of the whole target.
+	bool screen_texture_full = true;
+	Rect2i screen_texture_region;
+	int backbuffer_copies = 0; // for the verbose log: how many copies of the render target, and the pixels they covered
+	int64_t backbuffer_copy_pixels = 0;
 	bool backbuffer_copy = false;
 	bool backbuffer_gen_mipmaps = false;
 
@@ -1484,9 +1491,13 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			backbuffer_copy = true;
 
 			if (ci->copy_back_buffer->full) {
-				back_buffer_rect = Rect2();
+				back_buffer_rect = Rect2i();
 			} else {
-				back_buffer_rect = ci->copy_back_buffer->rect;
+				// The rectangle in the render target's pixels (the item's own transform and the canvas' applied, and cut to what is visible).
+				const Rect2 &screen = ci->copy_back_buffer->screen_rect;
+				const Point2i from = Point2i(Math::floor(screen.position.x), Math::floor(screen.position.y));
+				const Point2i to = Point2i(Math::ceil(screen.position.x + screen.size.x), Math::ceil(screen.position.y + screen.size.y));
+				back_buffer_rect = Rect2i(from, Size2i(MAX(to.x - from.x, 1), MAX(to.y - from.y, 1)));
 			}
 		}
 
@@ -1496,9 +1507,16 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
 			if (md && md->shader_data->is_valid()) {
 				if (md->shader_data->uses_screen_texture && canvas_group_owner == nullptr) {
-					if (!material_screen_texture_cached) {
+					// What of the item can be seen: its rectangle cut to the render target (and to its clip).
+					Rect2 visible = ci->global_rect_cache.grow(1.0f);
+					if (ci->final_clip_owner) {
+						visible = visible.intersection(ci->final_clip_rect);
+					}
+					const Rect2i item_rect = Rect2i(visible).intersection(Rect2i(Point2i(), texture_storage->render_target_get_size(p_to_render_target)));
+					const bool covered = material_screen_texture_cached && (screen_texture_full || item_rect.size == Size2i() || screen_texture_region.encloses(item_rect));
+					if (!covered) {
 						backbuffer_copy = true;
-						back_buffer_rect = Rect2();
+						back_buffer_rect = Rect2i();
 						backbuffer_gen_mipmaps = md->shader_data->uses_screen_texture_mipmaps;
 					} else if (!material_screen_texture_mipmaps_cached) {
 						backbuffer_gen_mipmaps = md->shader_data->uses_screen_texture_mipmaps;
@@ -1606,9 +1624,17 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			item_count = 0;
 
 			texture_storage->render_target_copy_to_back_buffer(p_to_render_target, back_buffer_rect, backbuffer_gen_mipmaps);
+			backbuffer_copies++;
+			{
+				const Size2i target_size = texture_storage->render_target_get_size(p_to_render_target);
+				const Rect2i copied = back_buffer_rect == Rect2i() ? Rect2i(Point2i(), target_size) : Rect2i(Point2i(), target_size).intersection(back_buffer_rect);
+				backbuffer_copy_pixels += (int64_t)copied.size.x * copied.size.y;
+			}
 
 			backbuffer_copy = false;
-			material_screen_texture_cached = true; // After a backbuffer copy, screen texture makes no further copies.
+			material_screen_texture_cached = true; // After a backbuffer copy, screen texture makes no further copies of what it covers.
+			screen_texture_full = back_buffer_rect == Rect2i();
+			screen_texture_region = back_buffer_rect;
 			material_screen_texture_mipmaps_cached = backbuffer_gen_mipmaps;
 			backbuffer_gen_mipmaps = false;
 		}
@@ -1646,6 +1672,10 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 	if (groups_alone + run_groups_drawn > 0 && OS::get_singleton()->is_stdout_verbose()) {
 		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer, %d runs drawn before the items waiting, %d runs cleared in their pass, %d plans reused, %d plans made, %d of them resumed, %d us planning", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted, runs_first, runs_cleared, group_run_plans_reused, group_run_plans_made, group_run_plans_resumed, (int)group_run_plan_usec));
+	}
+
+	if (backbuffer_copies > 0 && OS::get_singleton()->is_stdout_verbose()) {
+		print_verbose(vformat("Back buffer copies: %d, %d pixels", backbuffer_copies, (int)backbuffer_copy_pixels));
 	}
 
 	lighting_2d.end(r_render_info);

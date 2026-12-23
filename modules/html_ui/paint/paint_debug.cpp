@@ -47,15 +47,15 @@ Rect2 paint_op_bounds(const LayoutTree &p_tree, const PaintOp &p_op) {
 			return p_op.shape.rect;
 		}
 		case PAINT_SHADOW: {
-			if (p_op.shadow.color.a <= 0.0f) {
+			if (p_op.x().shadow.color.a <= 0.0f) {
 				return Rect2();
 			}
-			if (p_op.shadow.inset) {
+			if (p_op.x().shadow.inset) {
 				return p_op.shape.rect;
 			}
-			const float grow = MAX(0.0f, p_op.shadow.spread) + p_op.shadow.blur;
+			const float grow = MAX(0.0f, p_op.x().shadow.spread) + p_op.x().shadow.blur;
 			Rect2 r = p_op.shape.rect.grow(grow);
-			r.position += Vector2(p_op.shadow.offset_x, p_op.shadow.offset_y);
+			r.position += Vector2(p_op.x().shadow.offset_x, p_op.x().shadow.offset_y);
 			return r;
 		}
 		case PAINT_GRADIENT:
@@ -79,8 +79,8 @@ Rect2 paint_op_bounds(const LayoutTree &p_tree, const PaintOp &p_op) {
 }
 
 Rect2 paint_layer_map_rect(const DisplayList &p_list, const PaintOp &p_layer, const Rect2 &p_rect) {
-	if (p_layer.viewport_index >= 0 && p_layer.viewport_index < p_list.viewports.size()) {
-		const ViewportSpec &vs = p_list.viewports[p_layer.viewport_index];
+	if (p_layer.x().viewport_index >= 0 && p_layer.x().viewport_index < p_list.viewports.size()) {
+		const ViewportSpec &vs = p_list.viewports[p_layer.x().viewport_index];
 		if (vs.projected) {
 			const ProjectedQuad quad = html_ui_project_quad(Matrix4::from_floats(vs.matrix), p_rect);
 			if (!quad.visible || quad.points.is_empty()) {
@@ -92,9 +92,9 @@ Rect2 paint_layer_map_rect(const DisplayList &p_list, const PaintOp &p_layer, co
 			}
 			return r;
 		}
-		return vs.transform.xform(p_layer.transform.xform(p_rect));
+		return vs.transform.xform(p_layer.x().transform.xform(p_rect));
 	}
-	return p_layer.transform.xform(p_rect);
+	return p_layer.x().transform.xform(p_rect);
 }
 
 namespace {

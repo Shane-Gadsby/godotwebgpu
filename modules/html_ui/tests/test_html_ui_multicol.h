@@ -454,6 +454,41 @@ TEST_CASE("[HtmlUI][Multicol] incremental layout inside columns: random edits eq
 	CHECK_MESSAGE(incremental > 0, vformat("only %d of %d layouts were incremental", incremental, laid_out));
 }
 
+TEST_CASE("[HtmlUI][Multicol] incremental layout inside columns: a grid cut over the columns that is laid out again is cut once (task 737)") {
+	// Found by the random edits at HTML_UI_INC_SOAK=4 (seed 32, edit 140) and shrunk to these five. A grid container (`p4`) holds anonymous
+	// items that run over two columns of an absolutely positioned multicol box; the last edit lays the grid out again without the layout
+	// cache, and its block_fragments, the pieces of the placement before, were not cleared as a block container's are: the columns then
+	// moved those pieces once more and the grid's rectangle (the union of its pieces) came out a column to the right.
+	using namespace TestHtmlUIIncremental;
+	IncPage page(multicol_soak_html(), "");
+	apply_edit(page, { "p5", "t", "alpha a lorem beta supercalifragilistic wrap dolor sit lorem ipsum beta " });
+	CHECK_MESSAGE(page.diff_from_scratch().is_empty(), "after the text of p5");
+	apply_edit(page, { "p4", "s", "display: grid" });
+	CHECK_MESSAGE(page.diff_from_scratch().is_empty(), "after display: grid on p4");
+	apply_edit(page, { "p5", "c", "flex" });
+	CHECK_MESSAGE(page.diff_from_scratch().is_empty(), "after display: flex on p5");
+	apply_edit(page, { "mc", "c", "abs" });
+	CHECK_MESSAGE(page.diff_from_scratch().is_empty(), "after position: absolute on the container");
+	// A paragraph appended to the <i> inside p5.
+	NodeId inline_in_p5 = INVALID_NODE;
+	for (NodeId c = page.dom.get(page.id("p5")).first_child; c != INVALID_NODE && inline_in_p5 == INVALID_NODE; c = page.dom.get(c).next_sibling) {
+		if (page.dom.get(c).type == NODE_ELEMENT && page.dom.get(c).tag == StringName("i")) {
+			inline_in_p5 = c;
+		}
+	}
+	REQUIRE(inline_in_p5 != INVALID_NODE);
+	NodeId added = page.dom.create_element("p");
+	page.dom.set_attribute(added, "class", "pad");
+	page.dom.append_child(added, page.dom.create_text("delta x x delta delta gamma supercalifragilistic delta x x beta beta a gamma x beta lorem x alpha supercalifragilistic ipsum "));
+	page.dom.append_child(inline_in_p5, added);
+	page.update();
+	const String d = page.diff_from_scratch();
+	CHECK_MESSAGE(d.is_empty(), vformat("after the paragraph in the <i>: %s", d));
+	// The grid's rectangle is the union of its pieces: it starts in the first column.
+	const BoxId grid = page.tree.node_to_box[page.id("p4")];
+	CHECK_MESSAGE(page.tree.boxes[grid].block_fragments.size() == 2, "the grid has one piece in each of two columns, not ", page.tree.boxes[grid].block_fragments.size());
+}
+
 TEST_CASE("[HtmlUI][Multicol] column-height and column-wrap (Multicol 2): rows of columns") {
 	// Eight 30px blocks, two columns 100px tall, a 14px gap between the rows (font-size 14 is the normal row gap).
 	HtmlView *view = make_view("<style>body{margin:0;font-size:14px}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;column-height:100px}</style><div id='mc'>" + blocks(8) + "</div>");
