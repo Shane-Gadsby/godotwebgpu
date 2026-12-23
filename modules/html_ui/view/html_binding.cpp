@@ -2850,7 +2850,7 @@ Vector2 ViewBindings::Slide::get_offset() const {
 }
 
 static bool row_rect(HtmlView &p_view, NodeId p_node, Rect2 &r_rect) {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.get_layout_tree().node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.get_layout_tree().node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}

@@ -284,7 +284,7 @@ struct Walk {
 				continue;
 			}
 			if (cn.type == NODE_TEXT) {
-				HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(c);
+				NodeBoxMap::ConstIterator it = tree.node_to_box.find(c);
 				if (it && it->value < tree.boxes.size()) {
 					const Box &b = tree.boxes[it->value];
 					if (b.type == BOX_TEXT && b.node == c && b.pseudo == PSEUDO_ELEMENT_NONE && !b.text.is_empty()) {
@@ -293,7 +293,7 @@ struct Walk {
 				}
 			} else if (cn.type == NODE_ELEMENT) {
 				// An element with a typewriter of its own is typed by it, when this one gets to it.
-				HashMap<NodeId, BoxId>::ConstIterator cb = tree.node_to_box.find(c);
+				NodeBoxMap::ConstIterator cb = tree.node_to_box.find(c);
 				const ComputedStyle *cs = cb && cb->value < tree.boxes.size() ? tree.boxes[cb->value].style : nullptr;
 				const bool nested = cs && cs->typewriter_interval > 0.0f && root_node != INVALID_NODE;
 				const bool effect = cs && cs->typewriter_interval <= 0.0f && cs->text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
@@ -669,7 +669,7 @@ const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out, bool p_change
 		if (b.pseudo != PSEUDO_ELEMENT_NONE) {
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(b.node);
+		NodeBoxMap::ConstIterator it = t.node_to_box.find(b.node);
 		if (!it || it->value != i) {
 			continue;
 		}

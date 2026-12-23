@@ -908,7 +908,7 @@ bool DragDrop::_autoscroll(HtmlView &p_view, double p_delta) {
 		return false;
 	}
 	const NodeId hit = _hit(p_view, pos);
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(hit);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(hit);
 	BoxId b = it ? it->value : 0;
 	for (; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
 		const Box &box = p_view.layout_tree.boxes[b];
@@ -967,7 +967,7 @@ Rect2 DragDrop::capture_element(HtmlView &p_view, NodeId p_node, bool p_drag_ima
 		p_view.dom.set_state(p_node, STATE_DRAG_IMAGE, true);
 	}
 	p_view.update_now();
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	Rect2 rect;
 	r_list.clear();
 	Rect2 visual;

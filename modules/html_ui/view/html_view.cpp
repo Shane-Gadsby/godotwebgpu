@@ -1164,7 +1164,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 bool HtmlView::_sync_container_sizes() {
 	bool restyle = false;
 	for (const NodeId n : style_engine.get_query_containers()) {
-		HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(n);
+		NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(n);
 		const bool anchored = style_engine.is_anchored_container(n);
 		if (!it || it->value >= layout_tree.boxes.size() || layout_tree.boxes[it->value].node != n) {
 			if (anchored && style_engine.set_anchored_state(dom, n, StyleEngine::AnchoredState())) {
@@ -1424,7 +1424,7 @@ void HtmlView::_position_slots() {
 			continue;
 		}
 		matched.insert(c);
-		HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(n);
+		NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(n);
 		if (!it) {
 			// display: none (or no box): the slot is not on screen.
 			if (c->is_visible() && !hidden_children.has(c->get_instance_id())) {
@@ -2290,7 +2290,7 @@ HtmlView::NodeRef HtmlView::_ref(NodeId p_node) const {
 Rect2 HtmlView::get_node_rect(NodeId p_node, bool p_apply_scroll) {
 	update_now();
 	_force_geometry(p_node); // inside content-visibility skipped contents: laid out for this question, as Chrome does
-	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
 	}
@@ -2311,7 +2311,7 @@ Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
 		update_now();
 	}
 	_force_geometry(p_node);
-	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
 	}
