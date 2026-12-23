@@ -292,6 +292,13 @@ webgpu_tests/audio_rays/run.sh
 # regenerate the table between README.md's perf-table markers (never hand-edit it):
 cd webgpu_tests/benchmark && ./run_ramp.sh && python3 readme_perf_table.py results_ramp/<date> --write
 
+# Release preflight, once before a pull request to main (task 666; building.md "Release preflight"): in pool worktrees through bq on
+# CHI, the CI builds this machine can make and their tests: a release template with the whole unit suite, the double precision editor,
+# the template without 3D, the minimal template, the GCC sanitizer editor's link, and the Mono editor's --doctool check plus a clang
+# -Wconditional-uninitialized pass over the files changed since origin/main (MSVC's C4701). One summary line and one log per build;
+# about 40 minutes warm, over an hour cold (WT_PREFIX=pf- WT_COUNT=6 for a pool of its own when the standing slots are taken):
+webgpu_tests/release_preflight.sh --task <board id>
+
 # Full local CI (rebuilds engine + runs everything, mirrors CI):
 ./webgpu_tests/local_ci.sh                 # rebuild + re-export + full suite
 ./webgpu_tests/local_ci.sh --quick          # shader corpus + scene smoketest only, no rebuild
