@@ -766,7 +766,7 @@ DesignerAlignResult DesignerGeometry::distribute(const Vector<DesignerAlignItem>
 	}
 	struct ByPosition {
 		const Vector<DesignerAlignItem> *items;
-		bool horizontal;
+		bool horizontal = false;
 		bool operator()(int p_a, int p_b) const {
 			const Rect2 &a = (*items)[p_a].target.border_rect;
 			const Rect2 &b = (*items)[p_b].target.border_rect;

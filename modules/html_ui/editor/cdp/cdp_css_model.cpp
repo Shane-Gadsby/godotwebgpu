@@ -108,7 +108,7 @@ int CdpTextIndex::utf16_length() const {
 }
 
 Dictionary CdpTextIndex::range(int p_begin, int p_end) const {
-	int sl, sc, el, ec;
+	int sl = 0, sc = 0, el = 0, ec = 0;
 	position(p_begin, sl, sc);
 	position(p_end, el, ec);
 	Dictionary r;
@@ -402,7 +402,7 @@ Dictionary cdp_build_style(const String &p_style_sheet_id, const CdpTextIndex &p
 	const String &css = p_index.get_text();
 	const bool ranges = !p_style_sheet_id.is_empty();
 	struct Item {
-		int begin;
+		int begin = 0;
 		Dictionary property;
 	};
 	Vector<Item> items;

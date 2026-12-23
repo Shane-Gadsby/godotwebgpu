@@ -94,9 +94,9 @@ static bool _is_valid_utf8(const uint8_t *p_data, size_t p_size) {
 			i++;
 			continue;
 		}
-		int extra;
-		uint32_t minimum;
-		uint32_t code;
+		int extra = 0;
+		uint32_t minimum = 0;
+		uint32_t code = 0;
 		if ((c & 0xE0) == 0xC0) {
 			extra = 1, minimum = 0x80, code = c & 0x1F;
 		} else if ((c & 0xF0) == 0xE0) {

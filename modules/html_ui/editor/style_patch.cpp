@@ -305,7 +305,7 @@ bool StylePatch::css_edits(const String &p_css, const StyleTarget &p_target, con
 		r_edits = CssSourcePatcher::add_declaration(p_css, sheet, rule, p_op.name.strip_edges(), value, important, &r_error);
 		return r_error.is_empty();
 	}
-	int rule, decl;
+	int rule = 0, decl = 0;
 	if (!locate_declaration(p_css, sheet, p_target, rule, decl)) {
 		r_error = _declaration_gone(p_target);
 		return false;

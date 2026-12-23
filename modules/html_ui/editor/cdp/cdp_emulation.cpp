@@ -62,7 +62,7 @@ static bool _finite_number(const Dictionary &p_params, const char *p_key, double
 }
 
 static void _set_device_metrics_override(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	double width, height, ratio;
+	double width = 0, height = 0, ratio = 0;
 	if (!_finite_number(p_params, "width", width, r_response) || !_finite_number(p_params, "height", height, r_response) || !_finite_number(p_params, "deviceScaleFactor", ratio, r_response)) {
 		return;
 	}
@@ -118,7 +118,7 @@ static void _clear_device_metrics_override(CdpSession &p_session, const Dictiona
 // One media feature: the text the protocol uses, and what HtmlView calls it. A feature a client names with an empty value is not emulated.
 struct MediaValue {
 	const char *text;
-	int value;
+	int value = 0;
 };
 struct MediaFeature {
 	const char *name;

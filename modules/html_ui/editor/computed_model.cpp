@@ -206,8 +206,8 @@ Array ComputedModel::build_rows(const Dictionary &p_computed, const Array &p_def
 		const Vector<String> categories = get_categories();
 		struct RowLess {
 			Vector<String> categories;
-			bool set_first;
-			bool group;
+			bool set_first = false;
+			bool group = false;
 			bool operator()(const Dictionary &a, const Dictionary &b) const {
 				if (group) {
 					const int ca = categories.find(String(a["group"])), cb = categories.find(String(b["group"]));

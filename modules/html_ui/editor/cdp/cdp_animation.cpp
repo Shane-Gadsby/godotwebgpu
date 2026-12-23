@@ -275,7 +275,7 @@ static bool _named_animations(CdpSession &p_session, const Variant &p_ids, Vecto
 	}
 	const Vector<AnimationSnapshot> all = view->get_animation_snapshots(false);
 	for (const Variant &id : Array(p_ids)) {
-		uint32_t uid;
+		uint32_t uid = 0;
 		const AnimationSnapshot *s = _uid_of(id, uid) ? _find(all, uid) : nullptr;
 		if (!s) {
 			r_response.fail(CDP_ERROR_SERVER, "Could not find an animation with the given id: it has ended.");

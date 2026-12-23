@@ -646,8 +646,8 @@ namespace {
 
 struct DevicePreset {
 	const char *name;
-	int w;
-	int h;
+	int w = 0;
+	int h = 0;
 };
 const DevicePreset DEVICES[] = {
 	{ "1920 x 1080", 1920, 1080 },
@@ -1648,7 +1648,7 @@ void HtmlUIEditor::_refresh_dom_tree() {
 	TreeItem *root = dom_tree->create_item();
 	// Elements only, depth first.
 	struct Frame {
-		int node;
+		int node = 0;
 		TreeItem *item;
 	};
 	Vector<Frame> stack;
@@ -1974,7 +1974,7 @@ void HtmlUIEditor::_select_source_location(int p_node) {
 		return;
 	}
 	const HtmlUI::SourceSpan span = tree.get(p_node).start_tag_span;
-	int l1, c1, l2, c2;
+	int l1 = 0, c1 = 0, l2 = 0, c2 = 0;
 	HtmlUI::css_offset_to_line_column(source, span.begin, l1, c1);
 	HtmlUI::css_offset_to_line_column(source, span.end, l2, c2);
 	updating_ui = true;

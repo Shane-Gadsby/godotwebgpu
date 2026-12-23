@@ -512,7 +512,7 @@ static void _capture_screenshot(CdpSession &p_session, const Dictionary &p_param
 	double clip_scale = 1.0;
 	if (p_params.has("clip")) {
 		const Variant *v = p_params.getptr("clip");
-		double x, y, w, h, s;
+		double x = 0, y = 0, w = 0, h = 0, s = 0;
 		if (v->get_type() != Variant::DICTIONARY) {
 			r_response.fail_params("clip must be an object");
 			return;

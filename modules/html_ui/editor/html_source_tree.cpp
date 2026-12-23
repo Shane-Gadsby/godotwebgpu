@@ -109,7 +109,7 @@ static bool _is_alpha(char32_t p_c) {
 namespace {
 struct Scanner {
 	const String &src;
-	int len;
+	int len = 0;
 	HtmlSourceTree &tree;
 	Vector<int> stack;
 
@@ -236,7 +236,7 @@ struct Scanner {
 				while (j < gt && SourceText::is_space(src[j])) {
 					j++;
 				}
-				int vb, ve;
+				int vb = 0, ve = 0;
 				if (j < gt && (src[j] == '"' || src[j] == '\'')) {
 					char32_t q = src[j];
 					attr.quote = q;
