@@ -557,6 +557,16 @@ webgpu_tests/web_mouse_buttons/run.sh
 Swallows chosen `mouseup` events in the page, as Vivaldi does with back, forward and its mouse gestures, and fails if the
 project still sees the button held. Ordinary clicks, chords and touches must get one release each, when they end.
 
+### 20b. Web touch and mouse (the editor and the nothreads dlink release template; Chrome on Xvfb)
+
+```bash
+webgpu_tests/web_touch_mouse/run.sh          # CONTROL=1 serves the export without the fix: it must fail
+```
+
+Drives a touch drag with CDP's `Input.dispatchTouchEvent`: with `Input.emulate_mouse_from_touch` off the project must get
+screen drags and no `InputEventMouseMotion` (the browser's `pointermove` of a finger is not a mouse move); with it on, only
+the engine's own mouse events (`DEVICE_ID_EMULATION`). A real mouse move must still arrive.
+
 ### 20. HtmlPointer3D with OpenXR (the native editor; Vulkan on Xvfb; Monado built once)
 
 ```bash
