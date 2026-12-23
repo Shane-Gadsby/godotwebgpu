@@ -308,6 +308,7 @@ private:
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
 	bool sheets_dirty = true;
+	uint32_t sheet_rebuilds = 0; // how often the sheets were collected and handed to the style engine again (a restyle of the whole page follows each)
 
 	bool style_full = true;
 	bool layout_forced = true;
@@ -1391,6 +1392,8 @@ public:
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
 	uint32_t get_a11y_dirty_marks_for_test() const { return a11y.get_dirty_marks_for_test(); } // how often something asked for an accessibility rebuild
+	const HtmlUI::ViewTransitions &view_transitions_for_test() const { return view_transitions; }
+	HtmlUI::ViewTransitions &view_transitions_for_test() { return view_transitions; }
 	uint64_t get_display_list_serial_for_test() const { return display_list_serial; } // tests: how many display lists were built (a frame that builds none leaves it)
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }

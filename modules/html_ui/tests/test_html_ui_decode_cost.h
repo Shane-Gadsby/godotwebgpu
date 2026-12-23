@@ -310,6 +310,52 @@ TEST_CASE("[HtmlUI][Lottie][LottieCost] a file that changed is read again, one t
 	DirAccess::remove_absolute(path);
 }
 
+TEST_CASE("[HtmlUI][Lottie][LottieCost] forty copies of one file look at the disk once, and a file that changed between two syncs is read again (task 739)") {
+	SKIP_WITHOUT_LOTTIE_COST();
+	TestHtmlUIUserDir::ensure();
+	const String path = "user://lottie_cost_checks.json";
+	const Vector<uint8_t> circle = FileAccess::get_file_as_bytes("res://modules/html_ui/tests/lottie/samples/circle.json");
+	const Vector<uint8_t> other = FileAccess::get_file_as_bytes("res://modules/html_ui/tests/lottie/samples/tiles.json");
+	REQUIRE(circle.size() != other.size());
+	auto write = [&](const Vector<uint8_t> &p_bytes) {
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_buffer(p_bytes);
+	};
+	write(circle);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(800, 600));
+	view->set_raster_scale(1.0f);
+	String html = "<body style='margin:0'>";
+	for (int i = 0; i < 40; i++) {
+		html += "<lottie id=l" + itos(i) + " src='" + path + "' style='width:20px;height:20px'></lottie>";
+	}
+	const uint64_t checks_before = MediaHost::get_lottie_file_checks();
+	const uint64_t reads_before = MediaHost::get_lottie_file_reads();
+	view->load_html_string(html + "</body>");
+	view->update_now();
+	const uint64_t checks = MediaHost::get_lottie_file_checks() - checks_before;
+	CHECK_MESSAGE(checks == 1, checks, " disk look-ups for 40 elements of one file (old 40)");
+	CHECK(MediaHost::get_lottie_file_reads() - reads_before == 1);
+	for (int i = 0; i < 40; i++) {
+		CHECK(view->get_element_by_id("l" + itos(i))->get_frame_count() == 60.0);
+	}
+	// The file is rewritten, and the elements are asked again in a later pass: it is looked at again, and read.
+	write(other);
+	for (int i = 0; i < 40; i++) {
+		view->get_element_by_id("l" + itos(i))->set_attribute("src", "");
+	}
+	view->update_now();
+	for (int i = 0; i < 40; i++) {
+		view->get_element_by_id("l" + itos(i))->set_attribute("src", path);
+	}
+	view->update_now();
+	CHECK(MediaHost::get_lottie_file_reads() - reads_before == 2);
+	CHECK(view->get_element_by_id("l39")->get_frame_count() != 60.0);
+	memdelete(view);
+	DirAccess::remove_absolute(path);
+}
+
 // The timing job of task 719 (bq, machine media). Set HTMLUI_BENCH=1 to run it for real: it prints `BENCH719 {...}`, microseconds, the median of the
 // rounds. svg_list: the display list stage of a full record (the page is a pixel wider each round) of a page of 60 inline icons. lottie_frame: one
 // frame of 40 paused Lotties of one file. lottie_load: loading a page of those 40. Without HTMLUI_BENCH a few rounds run as a test.

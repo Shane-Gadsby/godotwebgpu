@@ -881,6 +881,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		_tooling_warn_css();
 		style_engine.set_sheets(sheet_entries);
 		sheets_dirty = false;
+		sheet_rebuilds++;
 		fonts_dirty = true;
 		style_full = true;
 	}
