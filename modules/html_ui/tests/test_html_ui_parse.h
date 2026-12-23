@@ -1530,28 +1530,26 @@ TEST_CASE("[HtmlUI][Parse] Selectors: state, form, language and scope pseudo-cla
 	CHECK(css_selector_list_matches(root_list, dom, root_div, root_div));
 }
 
-TEST_CASE("[HtmlUI][Parse] Selectors: ancestor hashes") {
+// (Task 693: Selector::ancestor_hashes was written at parse and read by nothing; the style engine makes its own hashes. What the case
+// covered of the parse, the compounds and combinators it made, stays.)
+TEST_CASE("[HtmlUI][Parse] Selectors: a chain of compounds keeps its combinators") {
 	SelectorList list;
 	REQUIRE(css_parse_selector_list("#a .b > c d, e + f g, h", list));
+	REQUIRE(list.selectors.size() == 3);
 	const Selector &first = list.selectors[0];
-	// Subject d is excluded; its ancestors are c, .b, #a (right to left).
-	CHECK(first.ancestor_hashes[0] == css_ancestor_hash('t', "c"));
-	CHECK(first.ancestor_hashes[1] == css_ancestor_hash('.', "b"));
-	CHECK(first.ancestor_hashes[2] == css_ancestor_hash('#', "a"));
-	CHECK(first.ancestor_hashes[3] == 0);
-	// Only `g`'s direct ancestor chain counts: f, but `e + f` is a sibling relation, so e is not an ancestor.
+	REQUIRE(first.compounds.size() == 4);
+	CHECK(first.compounds[0].combinator == COMBINATOR_NONE);
+	CHECK(first.compounds[1].combinator == COMBINATOR_DESCENDANT);
+	CHECK(first.compounds[2].combinator == COMBINATOR_CHILD);
+	CHECK(first.compounds[3].combinator == COMBINATOR_DESCENDANT);
+	CHECK(first.compounds[0].simple[0].type == SEL_ID);
+	CHECK(first.compounds[0].simple[0].name == StringName("a"));
+	CHECK(first.compounds[3].simple[0].type == SEL_TYPE);
 	const Selector &second = list.selectors[1];
-	CHECK(second.ancestor_hashes[0] == css_ancestor_hash('t', "f"));
-	CHECK(second.ancestor_hashes[1] == 0);
-	// No ancestor requirement.
-	CHECK(list.selectors[2].ancestor_hashes[0] == 0);
-	// Distinct kinds hash differently; a hash is never 0.
-	CHECK(css_ancestor_hash('#', "a") != css_ancestor_hash('.', "a"));
-	CHECK(css_ancestor_hash('.', "a") != css_ancestor_hash('t', "a"));
-	CHECK(css_ancestor_hash('.', "") != 0);
-	// Four slots at most.
-	REQUIRE(css_parse_selector_list(".a .b .c .d .e .f", list));
-	CHECK(list.selectors[0].ancestor_hashes[3] == css_ancestor_hash('.', "b"));
+	REQUIRE(second.compounds.size() == 3);
+	CHECK(second.compounds[1].combinator == COMBINATOR_NEXT_SIBLING);
+	CHECK(second.compounds[2].combinator == COMBINATOR_DESCENDANT);
+	CHECK(list.selectors[2].compounds.size() == 1);
 }
 
 } // namespace TestHtmlUIParse

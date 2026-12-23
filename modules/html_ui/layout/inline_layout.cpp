@@ -1957,14 +1957,14 @@ bool FlowCtx::patch_text(BoxId p_text) {
 		if (text.length() != old_text.length() && tb.style->white_space_collapse == WS_COLLAPSE) {
 			text = collapse_inner_spaces(text);
 		}
-		if (!dom.get(tb.node).display_paragraph && paragraph_cache_set_digits(b(root).paragraph, text)) {
+		if (!dom.is_display_paragraph(tb.node) && paragraph_cache_set_digits(b(root).paragraph, text)) {
 			// A copy this box made with the first change, which nobody else holds: the new digits are written into it.
 			b(p_text).text = text;
 			tree.damage.mark_subtree(root);
 			tree.text_patches++;
 			return true;
 		}
-		const RID made = dom.get(tb.node).display_paragraph ? RID() : paragraph_cache_with_digits(b(root).paragraph, text);
+		const RID made = dom.is_display_paragraph(tb.node) ? RID() : paragraph_cache_with_digits(b(root).paragraph, text);
 		if (made.is_valid() && paragraph_cache_hold(made)) {
 			paragraph_cache_release(b(root).paragraph);
 			paragraph_cache_release(tb.text_fragments[0].shaped);
@@ -1984,7 +1984,7 @@ bool FlowCtx::patch_text(BoxId p_text) {
 	const TextFragment &old = b(p_text).text_fragments[0];
 	const int item = simple_text_item(ifc);
 	const float eps = 1.0f / 4096.0f;
-	if (item < 0 || ifc.items[item].box != p_text || !ifc.para.is_valid() || dom.get(b(p_text).node).display_paragraph ||
+	if (item < 0 || ifc.items[item].box != p_text || !ifc.para.is_valid() || dom.is_display_paragraph(b(p_text).node) ||
 			Math::abs(line_width(ifc, 0, ifc.text.length()) - old.line_max) > eps || Math::abs(ifc_min_width(ifc) - old.line_min) > eps || ceil_lu(text_advance(ifc)) != old.rect.size.x) {
 		paragraph_cache_release(ifc.para);
 		b(p_text).text = old_text;

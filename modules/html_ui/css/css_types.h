@@ -261,7 +261,6 @@ struct Selector {
 	Vector<CompoundSelector> compounds; // Left to right; the last is the subject.
 	uint32_t specificity = 0; // (a << 20) | (b << 10) | c, each clamped to 1023.
 	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
-	uint32_t ancestor_hashes[4] = {}; // Bloom filter hints (ids/classes/tags of required ancestors), 0 = unused.
 };
 
 struct SelectorList {
@@ -331,8 +330,15 @@ struct CssDroppedRule {
 };
 
 // A parsed stylesheet. Top-level rules are listed in `top_level`; every rule (nested included) lives in `rules`.
+// The text of the built-in sheet that a CssStyleSheetData::ua_source names (1 the standard one, 2 the quirks one): made when a tool asks.
+String css_user_agent_source(bool p_quirks);
+
 struct CssStyleSheetData {
-	String source;
+	String source; // Empty for a built-in sheet (ua_source): read the text through get_source().
+	// The built-in sheets do not keep their text, which is 340 KB of UTF-32 that only a tool reads (task 693): 1 for the standard sheet, 2
+	// for the quirks one. get_source() makes the text from the embedded copy.
+	uint8_t ua_source = 0;
+	String get_source() const { return ua_source ? css_user_agent_source(ua_source == 2) : source; }
 	String source_path; // res:// path, or "" for inline <style>.
 	Vector<CssRule> rules;
 	Vector<int> top_level;
@@ -383,10 +389,6 @@ struct CssSelectorLimitScope {
 	explicit CssSelectorLimitScope(int32_t p_max);
 	~CssSelectorLimitScope();
 };
-// The hash a Selector::ancestor_hashes entry holds for an id ('#'), class ('.') or type (any other char, use 't') name, and so
-// the one to put in a Bloom filter for each ancestor of the element being matched (css/selectors.cpp: FNV-1a over the name's
-// code points, seeded per kind, never 0).
-uint32_t css_ancestor_hash(char p_kind, const StringName &p_name);
 // Selector matching (css/selectors.cpp). p_scope is the :scope element or INVALID_NODE.
 bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);

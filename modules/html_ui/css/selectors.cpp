@@ -53,18 +53,6 @@ public:
 	SelectorList list;
 };
 
-// ---- Ancestor hashes ----
-
-// FNV-1a over the code points, seeded by the kind of name ('#' id, '.' class, anything else a type), never 0.
-uint32_t css_ancestor_hash(char p_kind, const StringName &p_name) {
-	uint32_t h = 2166136261u ^ ((uint32_t)(uint8_t)p_kind * 0x9E3779B1u);
-	for (const char32_t *s = p_name.get_data(); *s; s++) {
-		h ^= (uint32_t)*s;
-		h *= 16777619u;
-	}
-	return h ? h : 1u;
-}
-
 namespace {
 
 // ---- Parsing ----
@@ -1085,28 +1073,6 @@ private:
 			}
 		}
 		r_selector.specificity = _pack_specificity(a, b, c);
-
-		// Ancestor hashes: id, class and type of the compounds that must be ancestors of the subject, i.e. those
-		// reached through descendant and child combinators only.
-		int slot = 0;
-		for (int idx = r_selector.compounds.size() - 1; idx > 0 && slot < 4; idx--) {
-			const Combinator comb = r_selector.compounds[idx].combinator;
-			if (comb != COMBINATOR_DESCENDANT && comb != COMBINATOR_CHILD) {
-				break;
-			}
-			for (const SimpleSelector &s : r_selector.compounds[idx - 1].simple) {
-				if (slot >= 4) {
-					break;
-				}
-				if (s.type == SEL_ID) {
-					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('#', s.name);
-				} else if (s.type == SEL_CLASS) {
-					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('.', s.name);
-				} else if (s.type == SEL_TYPE) {
-					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('t', s.name);
-				}
-			}
-		}
 	}
 
 	bool parse_complex(Selector &r_selector) {
