@@ -17,17 +17,30 @@ var _tab := "video"
 var _keep_left := 0.0
 var _keep_before := {}
 var _built_bindings := false
+# What the page shows, read by its bindings.
+var resolution_options: Array[Dictionary] = []
+var locale_options: Array[Dictionary] = []
+var binding_rows: Array[Dictionary] = []
+var capture_title := ""
+var capture_text := ""
+var conflict_text := ""
+var keep_text := ""
 
 
 func _init() -> void:
 	super()
 	document = preload("settings.html")
+	model = self
 
 
 func _ready() -> void:
 	var settings: RefCounted = kit.settings
 	_fill_resolutions()
 	_fill_locales()
+	_build_bindings()
+	notify_list_changed("resolution_options")
+	notify_list_changed("locale_options")
+	update_now()  # the options and rows the bindings make must exist before a control is given its value
 	for element in query_selector_all("[data-setting]"):
 		_bind_setting(element)
 		var key := element.get_attribute("data-setting")
@@ -35,26 +48,15 @@ func _ready() -> void:
 	var style_select := el("style")
 	if style_select:
 		style_select.value = kit.style
-		style_select.add_event_listener("change", _on_style_changed)
 	if not kit.allow_style_choice and el("style-row"):
 		el("style-row").remove()
 	# The tab list is the engine's: arrows, Home and End, the shoulder buttons and Ctrl+Page Up and Down change tab, and the panels follow
-	# (aria-controls). Only the name of the tab that is opening is kept here.
-	el("tabs").add_event_listener("change", _on_tab_changed)
-	el("reset").add_event_listener("click", _on_reset)
-	el("back").add_event_listener("click", _on_back)
-	el("capture-cancel").add_event_listener("click", func(_e): kit.input.cancel_capture())
-	el("conflict-swap").add_event_listener("click", func(_e): _resolve("swap"))
-	el("conflict-replace").add_event_listener("click", func(_e): _resolve("replace"))
-	el("conflict-cancel").add_event_listener("click", func(_e): _resolve("cancel"))
-	el("keep-yes").add_event_listener("click", func(_e): _end_keep(true))
-	el("keep-no").add_event_listener("click", func(_e): _end_keep(false))
+	# (aria-controls). Only the name of the tab that is opening is kept here (on:change on the list).
 	# Up and Down move between rows even from a <select> (which would step its options): Left and Right change a row, Enter opens a list.
 	get_document_element().add_event_listener("keydown", _on_keydown, true)
 	kit.input.capture_started.connect(_on_capture_started)
 	kit.input.capture_ended.connect(_on_capture_ended)
 	settings.changed.connect(_on_setting_changed)
-	_build_bindings()
 	set_process(true)
 
 
@@ -105,9 +107,8 @@ func _input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if _keep_left > 0.0:
 		_keep_left -= delta
-		var count := el("keep-text")
-		if count:
-			count.text_content = tr("Going back in %d seconds.") % maxi(ceili(_keep_left), 0)
+		keep_text = tr("Going back in %d seconds.") % maxi(ceili(_keep_left), 0)
+		notify_changed("keep_text")
 		if _keep_left <= 0.0:
 			_end_keep(false)
 	if kit.input.is_capturing() and kit.input.get_capture_age() > kit.input.CAPTURE_TIMEOUT:
@@ -119,27 +120,19 @@ func _process(delta: float) -> void:
 
 
 func _fill_resolutions() -> void:
-	var select := el("resolution")
-	if select == null:
-		return
 	var screen := DisplayServer.screen_get_size()
-	var html := "<option value=\"\">%s</option>" % tr("Project default")
+	resolution_options = [{"key": "default", "value": "", "label": tr("Project default")}]
 	for res: String in kit.settings.RESOLUTIONS:
 		var parts := res.split("x")
 		if DisplayServer.get_name() != "headless" and (int(parts[0]) > screen.x or int(parts[1]) > screen.y):
 			continue
-		html += "<option value=\"%s\">%s</option>" % [res, res.replace("x", " × ")]
-	select.inner_html = html
+		resolution_options.append({"key": res, "value": res, "label": res.replace("x", " × ")})
 
 
 func _fill_locales() -> void:
-	var select := el("locale")
-	if select == null:
-		return
-	var html := "<option value=\"\">%s</option>" % tr("System language")
+	locale_options = [{"key": "system", "value": "", "label": tr("System language")}]
 	for code in kit.get_locales():
-		html += "<option value=\"%s\">%s</option>" % [code, LOCALE_NAMES.get(code, code)]
-	select.inner_html = html
+		locale_options.append({"key": code, "value": code, "label": LOCALE_NAMES.get(code, code)})
 
 
 ## The kind of control a row has: "switch" (a button), "range" or "select".
@@ -233,7 +226,8 @@ func _on_style_changed(_event: HtmlEvent) -> void:
 
 func _begin_keep() -> void:
 	_keep_left = KEEP_SECONDS
-	el("keep-text").text_content = tr("Going back in %d seconds.") % int(KEEP_SECONDS)
+	keep_text = tr("Going back in %d seconds.") % int(KEEP_SECONDS)
+	notify_changed("keep_text")
 	el("keep").show_modal()
 
 
@@ -256,31 +250,26 @@ func _build_bindings() -> void:
 	if _built_bindings:
 		return
 	_built_bindings = true
-	var host := el("bindings")
-	var head := create_element("div")
-	head.add_class("ui-rebind")
-	head.add_class("-head")
-	head.set_attribute("aria-hidden", "true")
-	head.inner_html = "<span>%s</span><span>%s</span><span>%s</span><span></span>" % [tr("Action"), tr("Keyboard and mouse"), tr("Gamepad")]
-	host.append_child(head)
 	var group := ""
+	binding_rows = []
 	for a in kit.input.get_actions():
 		if a.group != group:
 			group = a.group
-			var title := create_element("h3")
-			title.add_class("ui-group-title")
-			title.text_content = group
-			host.append_child(title)
-		var row := create_element("ui-rebind")
-		row.add_class("ui-rebind")
-		row.set_attribute("action", a.action)
-		host.append_child(row)
+			binding_rows.append({"key": "group:" + group, "is_group": true, "title": group, "action": ""})
+		binding_rows.append({"key": "action:" + a.action, "is_group": false, "title": "", "action": a.action})
+	notify_list_changed("binding_rows")
+
+
+func _on_capture_cancel() -> void:
+	kit.input.cancel_capture()
 
 
 func _on_capture_started(action: String, slot: String) -> void:
 	var slot_name := tr("Keyboard and mouse") if slot == "keyboard" else tr("Gamepad")
-	el("capture-title").text_content = "%s: %s" % [tr(kit.input.get_label(action)), slot_name]
-	el("capture-text").text_content = tr("Press a key or click a mouse button. Escape cancels.") if slot == "keyboard" else tr("Press a button or move a stick. Back cancels.")
+	capture_title = "%s: %s" % [tr(kit.input.get_label(action)), slot_name]
+	capture_text = tr("Press a key or click a mouse button. Escape cancels.") if slot == "keyboard" else tr("Press a button or move a stick. Back cancels.")
+	notify_changed("capture_title")
+	notify_changed("capture_text")
 	el("capture").show_modal()
 
 
@@ -289,7 +278,8 @@ func _on_capture_ended(status: String) -> void:
 		el("capture").close(status)
 	if status == "conflict":
 		var p: Dictionary = kit.input.get_pending_conflict()
-		el("conflict-text").text_content = tr("%s is already used by %s.") % [kit.input.describe(p.event), tr(p.other_label)]
+		conflict_text = tr("%s is already used by %s.") % [kit.input.describe(p.event), tr(p.other_label)]
+		notify_changed("conflict_text")
 		el("conflict").show_modal()
 
 

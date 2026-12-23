@@ -7,24 +7,33 @@
 	<link rel="stylesheet" href="leaderboard.css">
 </head>
 <body>
-	<main class="page">
+	<main class="page" aria-labelledby="title">
 		<section class="panel">
 			<header class="screen-head">
-				<h1>Leaderboard</h1>
+				<h1 id="title">Leaderboard</h1>
 				<div class="head-buttons">
 					<button class="btn" on:click="_on_find_me">Find me</button>
 					<button class="btn" on:click="_on_back">Back</button>
 				</div>
 			</header>
 
-			<div class="cols head">
+			<div class="cols head" aria-hidden="true">
 				<span>Rank</span>
 				<span>Player</span>
 				<span class="num">Score</span>
 			</div>
 
-			<!-- This is the scrolling part: a fixed height with overflow-y: auto. The script adds the rows. -->
-			<ol class="rows" id="rows"></ol>
+			<!-- The scrolling part: a fixed height with overflow-y: auto. bind:virtual builds only the rows in view (each is 40px tall),
+			     so 40 entries or 40,000 cost the same. Rows come from the `rows` list in leaderboard.gd. -->
+			<div class="rows" id="rows" role="list" aria-label="Scores" tabindex="0">
+				<template bind:for="row in rows" bind:key="row.rank" bind:virtual="40px">
+					<div class="cols" role="listitem" bind:class.top="row.rank <= 3" bind:class.me="row.me" bind:class.odd="row.rank % 2 == 0" bind:attr.aria-label="row.label">
+						<span class="rank">{{ row.rank }}</span>
+						<span>{{ row.name }}</span>
+						<span class="num">{{ row.score }}</span>
+					</div>
+				</template>
+			</div>
 		</section>
 	</main>
 </body>

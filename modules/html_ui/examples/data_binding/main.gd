@@ -31,11 +31,11 @@ func _on_sort() -> void:
 	notify_changed("inventory")  # the rows move, they are not rebuilt (focus and hover stay)
 
 
-func _on_slot_clicked(event: HtmlEvent) -> void:
-	# The row variable of the clicked slot: the item it was made from.
-	var item: GameModel.Item = event.current_target.get_binding_variable("item")
-	game.selected_id = item.id
+## `on:click="select(item.id)"` in ui.html: the handler gets what the row says, and never looks at the DOM.
+func select(id: int) -> void:
+	game.select(id)
 	notify_changed("selected_id")
+	notify_changed("selected_name")
 
 
 func _on_consume_selected() -> void:
@@ -45,8 +45,9 @@ func _on_consume_selected() -> void:
 	item.count -= 1
 	if item.count <= 0:
 		game.inventory.erase(item)
-		game.selected_id = -1
+		game.select(-1)
 		notify_changed("selected_id")
+		notify_changed("selected_name")
 		notify_changed("inventory")
 	else:
 		notify_changed("inventory")  # the count shown in the row (a narrower path would do: "inventory[2].count")

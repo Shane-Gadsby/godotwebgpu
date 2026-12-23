@@ -698,6 +698,29 @@ TEST_CASE("[HtmlUI][Language] diagnostics: CSS in a <style> element and a style 
 	CHECK(doc->get_diagnostics().size() == 3);
 }
 
+TEST_CASE("[HtmlUI][Language] diagnostics: :host in a component's template is not an invalid selector, in a page it is") {
+	const String html = "<style>:host { display: block; } :host(:hover), :host(.on) { color: red; } :host-context(.x) { color: blue; } .a:host { color: green; }</style><div></div>";
+	const Ref<LangDocument> component = analyse("res://components/ui-bar.html", html);
+	int in_component = 0;
+	for (const LangDiagnostic &d : component->get_diagnostics()) {
+		if (d.code == "css.invalid-selector") {
+			in_component++;
+			const String text = ranged(component, d.range);
+			const bool expected = text.begins_with(":host-context") || text.begins_with(".a:host");
+			CHECK_MESSAGE(expected, text);
+		}
+	}
+	CHECK_EQ(in_component, 2); // :host-context() and `.a:host` are still reported
+	int in_page = 0;
+	const Ref<LangDocument> page = analyse("res://page.html", html);
+	for (const LangDiagnostic &d : page->get_diagnostics()) {
+		if (d.code == "css.invalid-selector") {
+			in_page++;
+		}
+	}
+	CHECK_EQ(in_page, 4);
+}
+
 TEST_CASE("[HtmlUI][Language] diagnostics: markup problems") {
 	{
 		const String html = "<div><span>text</div>\n</p>\n<input disabled disabled>\n<p bind:wat=\"x\" on:click=\"\"></p>\n";
@@ -717,6 +740,9 @@ TEST_CASE("[HtmlUI][Language] diagnostics: markup problems") {
 		const LangDiagnostic *empty = find_diagnostic(doc, "html.empty-handler");
 		REQUIRE(empty != nullptr);
 		CHECK(ranged(doc, empty->range) == "on:click=\"\"");
+		// The kinds that go beside bind:for are known (bind:virtual was once reported as a typo).
+		const Ref<LangDocument> beside_for = analyse("res://m.html", "<ul><template bind:for=\"i in items\" bind:key=\"i\" bind:virtual=\"48px\" bind:overscan=\"6\" bind:move=\"1s\" bind:leave=\"1s\"><li>{{ i }}</li></template></ul>");
+		CHECK(find_diagnostic(beside_for, "html.unknown-binding") == nullptr);
 		// A <p> and <li> need no end tag.
 		CHECK(find_diagnostic(analyse("res://m.html", "<ul><li>a<li>b</ul><p>x"), "html.unclosed-tag") == nullptr);
 	}
@@ -1099,7 +1125,7 @@ TEST_CASE("[HtmlUI][Language] the token at a caret: inside wins, then the one be
 	CHECK(!LangCatalog::is_known_binding("style"));
 	CHECK(!LangCatalog::is_known_binding("text.x"));
 	CHECK(!LangCatalog::is_known_binding("wat"));
-	CHECK(LangCatalog::get_binding_kinds().size() == 14);
+	CHECK(LangCatalog::get_binding_kinds().size() == 16);
 }
 
 // ---- The index ----

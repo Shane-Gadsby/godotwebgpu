@@ -2,7 +2,8 @@ extends Control
 ## The kit's demo: a main menu, a fake game with a HUD, and every other screen reachable from it.
 ##
 ##   Main menu: New game / Continue start the game. In the game:
-##     Escape or gamepad Start: pause menu     I: inventory     T: talk to Marra     B: shop     H: take some damage
+##     Escape or gamepad Start: pause menu     I: inventory     T: talk to Marra     B: shop     H: take some damage (at 0: game over)
+##     F5: save slots     L: leaderboard     C: credits.   Continue picks a save, then shows the loading screen.
 ##
 ## Run with `-- --style=scifi` (or fantasy) for another look, `-- --menu` to start in the main menu without the game behind it.
 ## This file is the glue a game writes: it creates screens, listens for their signals and hands them the game's data.
@@ -15,6 +16,11 @@ const Hud := preload("res://ui_kit/screens/hud.gd")
 const Inventory := preload("res://ui_kit/screens/inventory.gd")
 const Dialogue := preload("res://ui_kit/screens/dialogue.gd")
 const Shop := preload("res://ui_kit/screens/shop.gd")
+const Loading := preload("res://ui_kit/screens/loading.gd")
+const SaveSlots := preload("res://ui_kit/screens/save_slots.gd")
+const Credits := preload("res://ui_kit/screens/credits.gd")
+const GameOver := preload("res://ui_kit/screens/game_over.gd")
+const Leaderboard := preload("res://ui_kit/screens/leaderboard.gd")
 
 @onready var stack: HtmlScreenStack = $Stack
 @onready var hud_layer: Control = $Hud
@@ -108,7 +114,7 @@ func _show_main_menu() -> void:
 	var menu := MainMenu.new()
 	menu.has_save = true
 	menu.set_version("demo")
-	menu.continue_requested.connect(_start_game)
+	menu.continue_requested.connect(_open_load_slots)
 	menu.new_game_requested.connect(_start_game)
 	menu.settings_requested.connect(func(): _open_settings())
 	menu.quit_requested.connect(get_tree().quit)
@@ -141,10 +147,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		_open_dialogue()
 	elif _is_key(event, KEY_B):
 		_open_shop()
+	elif _is_key(event, KEY_F5):
+		_open_save_slots("save")
+	elif _is_key(event, KEY_L):
+		_open_leaderboard()
+	elif _is_key(event, KEY_C):
+		_open_credits()
 	elif _is_key(event, KEY_H):
 		health = maxf(health - 30.0, 0.0)
 		hud.set_meter("health", health, 100)
 		hud.notify("You took a hit", "danger")
+		if health <= 0.0:
+			_open_game_over()
 
 
 func _is_key(event: InputEvent, key: Key) -> bool:
@@ -239,3 +253,81 @@ func _open_shop() -> void:
 ## The HUD shows while nothing is open over the game.
 func _sync_hud() -> void:
 	hud.visible = playing and stack.get_depth() == 0
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Loading, save slots, game over, leaderboard, credits
+
+
+## What a game would read from its save folder. `saved_at` is a Unix time and `playtime` is seconds.
+func _demo_saves() -> Array:
+	return [
+		{"id": "auto", "name": "Autosave", "location": "Hollow Gate", "playtime": 8040, "saved_at": 1797100800, "auto": true},
+		{"id": "slot1", "name": "Before the bridge", "location": "The Fen", "playtime": 3725, "saved_at": 1797000000},
+	]
+
+
+func _open_load_slots() -> void:
+	_open_save_slots("load")
+
+
+func _open_save_slots(mode: String) -> void:
+	var slots := SaveSlots.new()
+	stack.push(slots)
+	slots.open(mode, _demo_saves(), 6)
+	slots.closed.connect(func(): stack.pop())
+	slots.load_requested.connect(func(_id: String): _show_loading())
+	slots.save_requested.connect(func(id: String): hud.notify("Saved to " + id, "success"); stack.pop())
+
+
+## A fake load: the bar fills over a couple of seconds, and the game starts when the player says so.
+func _show_loading() -> void:
+	var loading := Loading.new()
+	loading.game_name = "Lantern Run"
+	loading.wait_for_input = true
+	loading.set_tips([tr("A lantern burns longer when you walk slowly."), tr("Marra sells maps. Orrin buys pelts.")])
+	stack.clear()
+	stack.push(loading)
+	loading.set_progress(0.0, tr("Lighting the lanterns"))
+	loading.finished.connect(_start_game)
+	var tween := create_tween()
+	tween.tween_method(func(value: float): loading.set_progress(value, tr("Building the forest") if value > 0.5 else ""), 0.0, 1.0, 2.0)
+
+
+func _open_game_over() -> void:
+	var over := GameOver.new()
+	stack.push(over)
+	over.show_result({"heading": tr("You fell"), "reason": tr("The light went out in the Hollow."), "stats": {tr("Gold"): str(gold)}, "can_load": true})
+	over.retry_requested.connect(_start_game)
+	over.load_requested.connect(func(): _open_save_slots("load"))
+	over.menu_requested.connect(_show_main_menu)
+
+
+func _open_leaderboard() -> void:
+	var board := Leaderboard.new()
+	stack.push(board)
+	board.set_scopes([{"id": "world", "label": tr("World")}, {"id": "friends", "label": tr("Friends")}])
+	board.closed.connect(func(): stack.pop())
+	board.scope_changed.connect(func(id: String): _fill_leaderboard(board, id))
+	_fill_leaderboard(board, "world")
+
+
+func _fill_leaderboard(board: Leaderboard, scope: String) -> void:
+	var list: Array = []
+	var count := 5000 if scope == "world" else 6
+	for i in count:
+		list.append({"name": "Player %d" % (i + 1), "score": 120000 - i * 11, "me": i == count / 3})
+	board.set_entries(list)
+
+
+func _open_credits() -> void:
+	var credits := Credits.new()
+	credits.game_name = "Lantern Run"
+	stack.push(credits)
+	credits.set_sections([
+		{"title": tr("Design"), "people": [{"role": tr("Director"), "name": "Ada Marsh"}, {"role": tr("Level design"), "name": "Joss Reed"}]},
+		{"title": tr("Thanks"), "people": [{"role": tr("Fonts"), "name": "Inter", "url": "https://rsms.me/inter/"}]},
+	])
+	credits.closed.connect(func(): stack.pop())
+	credits.finished.connect(func(): stack.pop())
+	credits.link_requested.connect(func(url: String): hud.notify(url))
