@@ -150,6 +150,25 @@ void HtmlUICdp::game_relay(uint32_t p_connection, const String &p_text) {
 	_game_send(c->session, "cdp_in", args);
 }
 
+void HtmlUICdp::game_table(const Array &p_table, int p_session) {
+	HashSet<int> sessions;
+	if (p_session >= 0) {
+		sessions.insert(p_session);
+	} else {
+		for (const GameView &v : game_views) {
+			sessions.insert(v.session);
+		}
+		for (const KeyValue<uint32_t, GameConnection> &kv : game_connections) {
+			sessions.insert(kv.value.session);
+		}
+	}
+	Array args;
+	args.push_back(p_table);
+	for (int session : sessions) {
+		_game_send(session, "cdp_breakpoints", args);
+	}
+}
+
 void HtmlUICdp::relay_closed(uint32_t p_connection) {
 	const GameConnection *c = game_connections.getptr(p_connection);
 	if (!c) {
@@ -182,6 +201,9 @@ void HtmlUICdp::game_views_changed(int p_session, const Array &p_views) {
 		}
 	}
 	// A client whose view is gone stays: the view may come back at the same path (the scene is loaded again), and the game tells it.
+	if (game_sources && !p_views.is_empty()) {
+		game_sources->send_table(p_session); // A game that started after the breakpoints were set knows their conditions now.
+	}
 }
 
 void HtmlUICdp::game_stopped(int p_session) {

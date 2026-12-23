@@ -214,6 +214,60 @@ async function main() {
 	await ws.rpc('Debugger.resume', {});
 	check('(and the call finishes)', (await gameAnswer(held))?.gold === 130);
 
+	// A conditional breakpoint stops the game only when its condition is true (an expression of the frame's names), a logpoint writes its message to
+	// the console and never stops, and a condition that is a mistake stops, so the mistake is seen.
+	const setAt = (condition) => ws.rpc('Debugger.setBreakpointByUrl', { lineNumber: body, url: heroUrl, columnNumber: 0, condition });
+	const clearAt = async (...ids) => { for (const id of ids) await ws.rpc('Debugger.removeBreakpoint', { breakpointId: id }); await sleep(400); };
+	const resumeAndWait = async () => { const at = ws.events.length; await ws.rpc('Debugger.resume', {}); await ws.waitEvent('Debugger.resumed', 4000, at); };
+	const stoppedSince = (at) => ws.events.slice(at).some((e) => e.method === 'Debugger.paused');
+	const cond = await setAt('n == 7');
+	await sleep(500);
+	mark = ws.events.length;
+	const g5 = await gameAnswer(gameSend({ cmd: 'gold', n: 5 }));
+	check('a conditional breakpoint does not stop the game while its condition is false', typeof g5?.gold === 'number' && !stoppedSince(mark), JSON.stringify(g5));
+	const goldNow = g5?.gold ?? 0;
+	const held7 = gameSend({ cmd: 'gold', n: 7 });
+	const stop7 = await ws.waitEvent('Debugger.paused', 8000, mark);
+	check('and stops it when it is true, as that breakpoint', !!stop7 && stop7.params.hitBreakpoints?.includes(cond.result.breakpointId), JSON.stringify(stop7?.params.hitBreakpoints));
+	await resumeAndWait();
+	check('(and the call finishes)', (await gameAnswer(held7))?.gold === goldNow + 7);
+	await clearAt(cond.result.breakpointId);
+	const bad = await setAt('no_such_name > 1');
+	await sleep(500);
+	mark = ws.events.length;
+	const heldBad = gameSend({ cmd: 'gold', n: 1 });
+	const stopBad = await ws.waitEvent('Debugger.paused', 8000, mark);
+	check('a condition that cannot be evaluated stops the game', !!stopBad);
+	await resumeAndWait();
+	await gameAnswer(heldBad);
+	await clearAt(bad.result.breakpointId);
+	const logpoint = await setAt('/** DEVTOOLS_LOGPOINT */ console.log("gold is", gold, n)');
+	await sleep(500);
+	mark = ws.events.length;
+	const heldLog = gameSend({ cmd: 'gold', n: 3 });
+	const before3 = (await gameAnswer(heldLog))?.gold ?? 0;
+	check('a logpoint does not stop the game', !stoppedSince(mark));
+	const said = await ws.until(() => ws.events.slice(mark).some((e) => JSON.stringify(e).includes(`gold is ${before3 - 3} 3`)), 4000);
+	check('and writes its message, with the values of the frame, to the console', said, JSON.stringify(ws.events.slice(mark).map((e) => e.method)));
+	await sleep(800); // the console's other copy of the same message
+	await ws.rpc('Debugger.setBreakpointsActive', { active: false });
+	mark = ws.events.length;
+	await gameAnswer(gameSend({ cmd: 'gold', n: 4 }));
+	await sleep(800);
+	check('with the breakpoints deactivated a logpoint says nothing', !ws.events.slice(mark).some((e) => JSON.stringify(e).includes('gold is')), JSON.stringify(ws.events.slice(mark)).slice(0, 400));
+	await ws.rpc('Debugger.setBreakpointsActive', { active: true });
+	const plain = await setAt('');
+	await sleep(500);
+	mark = ws.events.length;
+	const heldPlain = gameSend({ cmd: 'gold', n: 1 });
+	check('a plain breakpoint on the same line as a logpoint stops the game', !!(await ws.waitEvent('Debugger.paused', 8000, mark)));
+	await resumeAndWait();
+	await gameAnswer(heldPlain);
+	await clearAt(plain.result.breakpointId, logpoint.result.breakpointId);
+	mark = ws.events.length;
+	await gameAnswer(gameSend({ cmd: 'gold', n: 1 }));
+	check('and with all of them removed the line runs free', !stoppedSince(mark));
+
 	// Pause on exceptions: Godot stops at a script error unless errors are ignored (the bell of the Debugger panel), and DevTools' button is that switch.
 	// The setting a frontend sends when it attaches is no choice of the user: it changes nothing.
 	await ws.rpc('Debugger.setPauseOnExceptions', { state: 'none' });

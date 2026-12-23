@@ -68,9 +68,11 @@ static const int MAX_NAMES = 600;
 // The names an expression can use
 
 // The language whose call stack the game is stopped in (a breakpoint, a step or an error), null while it runs.
+static ScriptLanguage *g_condition_language = nullptr; // While a breakpoint's condition is evaluated: the language of the script that runs the line.
 static ScriptLanguage *_stack_language() {
 	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
-	return debugger ? debugger->get_break_language() : nullptr;
+	ScriptLanguage *language = debugger ? debugger->get_break_language() : nullptr;
+	return language ? language : g_condition_language;
 }
 
 // The base object of every expression: a bare name in an Expression is a property of its base, so `model`, `tree` and `Engine` are
@@ -1895,6 +1897,117 @@ static void _set_frame_variable(CdpSession &p_session, const Dictionary &p_param
 	}
 	if (!error.is_empty()) {
 		r_response.fail(CDP_ERROR_SERVER, error);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Conditional breakpoints and logpoints (board task 671)
+
+namespace {
+struct ConditionEntry {
+	bool log = false;
+	String text;
+};
+HashMap<String, Vector<ConditionEntry>> g_conditions; // "res://hero.gd:12" -> what the line's breakpoints ask for.
+bool g_in_condition = false; // A condition that runs script that reaches a breakpoint is not asked again.
+} // namespace
+
+// An expression of a breakpoint, evaluated with the names of the top frame of the script that runs: its locals, its members, the autoloads.
+static bool _evaluate_in_top_frame(const String &p_text, Variant &r_value, String &r_error) {
+	Ref<Expression> expression;
+	expression.instantiate();
+	if (expression->parse(_rewrite(p_text)) != OK) {
+		r_error = expression->get_error_text();
+		return false;
+	}
+	CdpScope *scope = memnew(CdpScope);
+	scope->set_session(nullptr);
+	{
+		NoErrorBreaks no_breaks;
+		r_value = expression->execute(Array(), scope, false);
+	}
+	memdelete(scope);
+	if (expression->has_execute_failed()) {
+		r_error = expression->get_error_text();
+		return false;
+	}
+	return true;
+}
+
+// `/** DEVTOOLS_LOGPOINT */` was taken off already: what is left is `console.log(a, b)` (or an expression of its own).
+static String _logpoint_arguments(const String &p_text) {
+	const int open = p_text.find("console.log(");
+	if (open < 0) {
+		return p_text;
+	}
+	const int begin = open + String("console.log(").length();
+	const int end = p_text.rfind(")");
+	return end > begin ? p_text.substr(begin, end - begin) : String();
+}
+
+static bool _breakpoint_filter(int p_line, const StringName &p_source) {
+	const Vector<ConditionEntry> *entries = g_conditions.getptr(vformat("%s:%d", String(p_source), p_line));
+	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
+	if (!entries || g_in_condition || (debugger && debugger->is_skipping_breakpoints())) {
+		return true;
+	}
+	g_in_condition = true;
+	if (!g_condition_language) {
+		for (int i = 0; i < ScriptServer::get_language_count(); i++) {
+			if (ScriptServer::get_language(i)->get_name() == "GDScript") {
+				g_condition_language = ScriptServer::get_language(i);
+			}
+		}
+	}
+	bool stop = false;
+	for (const ConditionEntry &entry : *entries) {
+		Variant value;
+		String error;
+		if (entry.log) {
+			String arguments = _logpoint_arguments(entry.text);
+			if (!_evaluate_in_top_frame("[" + arguments + "]", value, error)) {
+				value = "Logpoint: " + error;
+			}
+			String message;
+			if (value.get_type() == Variant::ARRAY) {
+				for (const Variant &part : Array(value)) {
+					message += (message.is_empty() ? "" : " ") + (part.get_type() == Variant::STRING ? String(part) : _variant_text(part));
+				}
+			} else {
+				message = value;
+			}
+			ScriptLanguage *language = g_condition_language;
+			cdp_output_game_log()->add(error.is_empty() ? CdpOutputLog::LEVEL_LOG : CdpOutputLog::LEVEL_WARNING, message,
+					language ? language->debug_get_stack_level_function(0) : String(), String(p_source), p_line);
+		} else if (!_evaluate_in_top_frame(entry.text, value, error)) {
+			// A condition that cannot be evaluated stops the game, so the mistake shows where it is.
+			cdp_output_game_log()->add(CdpOutputLog::LEVEL_WARNING, "Breakpoint condition `" + entry.text + "`: " + error, String(), String(p_source), p_line);
+			stop = true;
+		} else if (value.booleanize()) {
+			stop = true;
+		}
+	}
+	g_condition_language = nullptr;
+	g_in_condition = false;
+	return stop;
+}
+
+void cdp_set_breakpoint_conditions(const Array &p_table) {
+	g_conditions.clear();
+	for (const Variant &r : p_table) {
+		const Dictionary row = r;
+		Vector<ConditionEntry> entries;
+		for (const Variant &e : Array(row.get("entries", Array()))) {
+			const Dictionary entry = e;
+			ConditionEntry c;
+			c.log = entry.get("log", false);
+			c.text = entry.get("text", String());
+			entries.push_back(c);
+		}
+		g_conditions[vformat("%s:%d", String(row.get("path", String())), int(row.get("line", 0)))] = entries;
+	}
+	if (ScriptDebugger *debugger = EngineDebugger::get_script_debugger()) {
+		debugger->set_breakpoint_filter(g_conditions.is_empty() ? nullptr : &_breakpoint_filter);
 	}
 }
 

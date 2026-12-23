@@ -103,6 +103,11 @@ void cdp_evaluate_tick(CdpSession &p_session);
 // group "godot-scope": an object, a list or a Vector2 in it is opened as in the console, and a member can be edited.
 bool cdp_evaluate_frame_scope(CdpSession &p_session, int p_frame, int p_scope, Array &r_result);
 
+// The conditions and logpoints of the editor's breakpoints (cdp_debugger.h tells them with "cdp_breakpoints"): rows of {path, line, entries:
+// [{log, text}]}. A line that has a row stops only when an entry's condition is true, a logpoint writes to the console and never stops, and a
+// line that has none stops as before. An empty table takes the check off the game's script debugger.
+void cdp_set_breakpoint_conditions(const Array &p_table);
+
 // Runtime.compileScript, Runtime.globalLexicalScopeNames, Runtime.callFunctionOn, and the two methods of the editor's debugger bridge:
 // Godot.frameThis {frames} (the `this` of each of the first frames of a stopped game as remote objects) and Godot.setFrameVariable {frame,
 // scopeNumber, variableName, newValue} (what Debugger.setVariableValue becomes: a member is written, a local or a global is refused).

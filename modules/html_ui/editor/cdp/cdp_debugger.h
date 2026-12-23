@@ -59,6 +59,8 @@ class CdpGameDebugger : public Object {
 	GDCLASS(CdpGameDebugger, Object);
 
 public:
+	// Tells every game the conditions and logpoints of the breakpoints (a game that starts later gets them with p_session).
+	void send_table(int p_session = -1);
 	// The lines (1-based) where the engine stops at a breakpoint: the first line of each statement the compiler gives a line marker to (the body of
 	// each function, the initial value of a member, the branches of a match). False when the script does not parse or the GDScript module is not built.
 	static bool statement_lines(const String &p_source, const String &p_path, HashSet<int> &r_lines);
@@ -101,7 +103,11 @@ private:
 		String path;
 		int line = 0; // 1-based, as Godot's.
 		uint32_t connection = 0;
+		String condition; // The expression that must be true to stop there, or the message of a logpoint, empty for a plain breakpoint.
+		bool log = false; // A logpoint: the condition is the message, and the game never stops there.
 	};
+	// What the games are told of the conditions: the lines that have no plain breakpoint and so stop only when their conditions say so.
+	Array _breakpoint_table() const;
 
 	CdpServer *server = nullptr;
 	HtmlUICdp *cdp = nullptr;

@@ -573,6 +573,48 @@ int CdpGameDebugger::_frame_of(const Client &p_client, const String &p_id) const
 // ---------------------------------------------------------------------------------------------------------------------
 // Breakpoints
 
+Array CdpGameDebugger::_breakpoint_table() const {
+	struct Row {
+		String path;
+		int line = 0;
+		bool plain = false; // A breakpoint with no condition is on the line (a client's, or Godot's own): the game always stops there.
+		Array entries;
+	};
+	HashMap<String, Row> rows;
+	for (const KeyValue<String, Breakpoint> &kv : breakpoints) {
+		const Breakpoint &bp = kv.value;
+		Row &row = rows[vformat("%s:%d", bp.path, bp.line)];
+		row.path = bp.path;
+		row.line = bp.line;
+		if (bp.condition.is_empty()) {
+			row.plain = true;
+		} else {
+			Dictionary entry;
+			entry["log"] = bp.log;
+			entry["text"] = bp.condition;
+			row.entries.push_back(entry);
+		}
+	}
+	Array table;
+	for (const KeyValue<String, Row> &kv : rows) {
+		if (kv.value.plain || godot_had.has(kv.key)) {
+			continue;
+		}
+		Dictionary row;
+		row["path"] = kv.value.path;
+		row["line"] = kv.value.line;
+		row["entries"] = kv.value.entries;
+		table.push_back(row);
+	}
+	return table;
+}
+
+void CdpGameDebugger::send_table(int p_session) {
+	if (cdp) {
+		cdp->game_table(_breakpoint_table(), p_session);
+	}
+}
+
 // A client's breakpoint is gone. The line goes from Godot when no other id is on it and Godot did not have it before a client set it.
 void CdpGameDebugger::_remove_breakpoint(const String &p_id) {
 	const Breakpoint *found = breakpoints.getptr(p_id);
@@ -587,7 +629,7 @@ void CdpGameDebugger::_remove_breakpoint(const String &p_id) {
 	}
 	for (const KeyValue<String, Breakpoint> &kv : breakpoints) {
 		if (kv.value.path == bp.path && kv.value.line == bp.line) {
-			return;
+			return; // The caller tells the games.
 		}
 	}
 	EditorDebuggerNode *node = EditorDebuggerNode::get_singleton();
@@ -752,6 +794,13 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 			bp.path = path;
 			bp.line = line + 1;
 			bp.connection = p_connection;
+			// A condition, or the logpoint DevTools makes of a message: `/** DEVTOOLS_LOGPOINT */ console.log(a, b)`.
+			String condition = String(params.get("condition", String())).strip_edges();
+			if (condition.begins_with("/** DEVTOOLS_LOGPOINT */")) {
+				condition = condition.substr(String("/** DEVTOOLS_LOGPOINT */").length()).strip_edges();
+				bp.log = true;
+			}
+			bp.condition = condition;
 			breakpoints[breakpoint_id] = bp;
 			client.breakpoints.push_back(breakpoint_id);
 			Dictionary location;
@@ -764,6 +813,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 		result["breakpointId"] = breakpoint_id;
 		result["locations"] = locations;
 		_result(p_connection, id, result);
+		send_table();
 		return true;
 	}
 	if (method == "Debugger.removeBreakpoint") {
@@ -773,6 +823,7 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 		}
 		_remove_breakpoint(breakpoint_id);
 		_result(p_connection, id);
+		send_table();
 		return true;
 	}
 	if (method == "Debugger.setBreakpointsActive") {
@@ -870,6 +921,9 @@ void CdpGameDebugger::client_closed(uint32_t p_connection) {
 		}
 		for (const String &id : own) {
 			_remove_breakpoint(id);
+		}
+		if (!own.is_empty()) {
+			send_table();
 		}
 	}
 	int session = -1;
