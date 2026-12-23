@@ -82,6 +82,7 @@ struct Job {
 	bool as_resource = false; // loaded by ResourceLoader's threaded request
 	int64_t task = -1; // -1: nothing runs, tick() decodes it in place (no threads)
 	bool decoded = false; // the inline decode has run
+	bool fresh = false; // the file changed since it was last loaded: the resource loader's own cache is not asked
 	uint64_t started = 0; // usec, for the debug delay
 };
 
@@ -90,6 +91,8 @@ struct State {
 	LocalVector<Job *> order; // in the order they were requested, so a flood of pictures arrives in the order it was asked for
 	LocalVector<String> log;
 	uint64_t log_base = 0;
+	LocalVector<String> changed_log; // the keys whose cached picture was dropped (note_invalidated())
+	uint64_t changed_base = 0;
 	bool hold = false;
 	bool force_inline = false;
 	void (*store)(const String &, const Ref<Texture2D> &, const Ref<Image> &) = nullptr;
@@ -183,7 +186,7 @@ void complete(State &s, Job *p_job) {
 	} else if (!p_job->decoded) {
 		p_job->decoded = true;
 		if (!p_job->path.is_empty() && ResourceLoader::exists(p_job->path)) {
-			Ref<Resource> r = ResourceLoader::load(p_job->path, "Texture2D");
+			Ref<Resource> r = ResourceLoader::load(p_job->path, "Texture2D", p_job->fresh ? ResourceLoader::CACHE_MODE_IGNORE : ResourceLoader::CACHE_MODE_REUSE);
 			p_job->resource = r;
 		}
 		if (p_job->resource.is_null()) {
@@ -251,7 +254,7 @@ int pending_count() {
 	return (int)state().jobs.size();
 }
 
-void start_file(const String &p_key, const String &p_path) {
+void start_file(const String &p_key, const String &p_path, bool p_fresh) {
 	State &s = state();
 	if (s.jobs.has(p_key)) {
 		return;
@@ -259,11 +262,12 @@ void start_file(const String &p_key, const String &p_path) {
 	Job *job = memnew(Job);
 	job->key = p_key;
 	job->path = p_path;
+	job->fresh = p_fresh;
 	enqueue(s, job);
 	if (!can_thread()) {
 		return;
 	}
-	if (ResourceLoader::exists(p_path) && ResourceLoader::load_threaded_request(p_path, "Texture2D", true) == OK) {
+	if (ResourceLoader::exists(p_path) && ResourceLoader::load_threaded_request(p_path, "Texture2D", true, p_fresh ? ResourceLoader::CACHE_MODE_IGNORE : ResourceLoader::CACHE_MODE_REUSE) == OK) {
 		job->as_resource = true;
 		return;
 	}
@@ -342,6 +346,8 @@ void clear() {
 	}
 	s.log.clear();
 	s.log_base = 0;
+	s.changed_base += s.changed_log.size(); // (the serial only grows: a view that was told of fewer changes is not told of fewer again)
+	s.changed_log.clear();
 	s.hold = false;
 	s.force_inline = false;
 }
@@ -370,6 +376,35 @@ bool arrivals_since(uint64_t p_since, Vector<String> &r_keys) {
 	}
 	for (uint64_t i = p_since - s.log_base; i < s.log.size(); i++) {
 		r_keys.push_back(s.log[i]);
+	}
+	return true;
+}
+
+void note_invalidated(const String &p_key) {
+	State &s = state();
+	s.changed_log.push_back(p_key);
+	if (s.changed_log.size() > LOG_LIMIT) {
+		const uint32_t drop = s.changed_log.size() / 2;
+		for (uint32_t i = drop; i < s.changed_log.size(); i++) {
+			s.changed_log[i - drop] = s.changed_log[i];
+		}
+		s.changed_log.resize(s.changed_log.size() - drop);
+		s.changed_base += drop;
+	}
+}
+
+uint64_t invalidation_serial() {
+	const State &s = state();
+	return s.changed_base + s.changed_log.size();
+}
+
+bool invalidations_since(uint64_t p_since, Vector<String> &r_keys) {
+	const State &s = state();
+	if (p_since < s.changed_base) {
+		return false;
+	}
+	for (uint64_t i = p_since - s.changed_base; i < s.changed_log.size(); i++) {
+		r_keys.push_back(s.changed_log[i]);
 	}
 	return true;
 }

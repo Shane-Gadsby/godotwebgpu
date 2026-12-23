@@ -82,7 +82,8 @@ String key_for(const String &p_url, const String &p_base_path);
 bool is_pending(const String &p_key);
 int pending_count();
 // Starts a job (async mode only; the caller has done the gate's checks). A data: URL's bytes are decoded as p_mime.
-void start_file(const String &p_key, const String &p_path);
+// p_fresh: the file changed since it was last loaded, so a resource the loader still holds for the path is not reused.
+void start_file(const String &p_key, const String &p_path, bool p_fresh = false);
 void start_data(const String &p_key, const String &p_mime, const Vector<uint8_t> &p_bytes);
 // Takes the jobs that have finished and makes their textures, for at most p_budget_usec (one at least, if one has finished). A job
 // younger than the debug delay (`html_ui/debug/image_load_delay`) or any job while hold is set stays. Returns how many arrived.
@@ -103,6 +104,13 @@ void set_force_inline(bool p_inline);
 // log no longer reaches back that far (the caller treats every key it waits for as arrived).
 uint64_t serial();
 bool arrivals_since(uint64_t p_since, Vector<String> &r_keys);
+
+// The log of dropped pictures: html_ui_load_image() forgets a cached picture when its file changed on disk or the script asked
+// (HtmlView.reload_image()), and says so here, so every view that uses the key lays out and paints it again (and loads it afresh).
+// invalidations_since() is false when the log no longer reaches back that far (the caller treats every picture as dropped).
+void note_invalidated(const String &p_key);
+uint64_t invalidation_serial();
+bool invalidations_since(uint64_t p_since, Vector<String> &r_keys);
 
 // Where finished pictures go: html_ui_load_image()'s cache (set by display_list_builder.cpp). A picture the resource loader made comes
 // as p_resource, one the decoder made as p_image (the store makes its texture, or places it in the atlas, paint/image_atlas.h); a

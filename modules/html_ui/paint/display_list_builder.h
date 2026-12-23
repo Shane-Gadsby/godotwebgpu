@@ -202,6 +202,18 @@ Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p
 // (paint/image_atlas.h); every other caller gets a texture of the picture alone.
 Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr, enum ImageState *p_state = nullptr, bool p_atlas_ok = false);
 void html_ui_clear_image_cache();
+// The image cache (task 617). A picture is loaded again when its file changed on disk (looked at once a second, the file's modified
+// times and length), and one that was missing when the file turns up. A picture no view draws any more is dropped, least recently used
+// first, once the cached pictures are over html_ui/images/cache_megabytes. html_ui_forget_image() drops one by its cache key
+// (ImageDecode::key_for()): every view that uses it lays out and paints it again, loading the file afresh.
+void html_ui_forget_image(const String &p_key);
+// Looks at a few of the files the cache holds (a throttled sweep, from the frame of each view): the changed ones are forgotten.
+void html_ui_images_refresh();
+// Tests: the byte budget (below zero: the project setting), how often a file is looked at (msec; below zero: never), and what is cached.
+void html_ui_set_image_cache_budget(int64_t p_bytes);
+void html_ui_set_image_recheck_msec(int64_t p_msec);
+void html_ui_image_cache_stats(int &r_pictures, uint64_t &r_bytes);
+bool html_ui_image_is_cached(const String &p_key);
 // Makes an `src` / url() of the form `scheme://name` (one that contains "://") resolve to p_texture, for images that are not
 // files (input glyphs). A null texture forgets the url.
 void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture);
