@@ -1477,8 +1477,8 @@ String LangServer::_hover_attribute(const LangPositionInfo &p_info) const {
 }
 
 LangServerReply LangServer::_hover(const Dictionary &p_params) {
-	// Minimal: what is known without a feature of its own. TODO(task 280): replace with MDN-style hover docs for properties, values,
-	// selectors and elements; keep the signature, the rest of the server does not depend on it.
+	// The hover card of lang_hover.h (task 280) answers first; what it has nothing on falls back to the property facts, symbol counts and
+	// attribute notes below.
 	String path;
 	Ref<LangDocument> doc;
 	int offset = 0;

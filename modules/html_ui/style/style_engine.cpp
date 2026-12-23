@@ -1310,6 +1310,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	has_starting_rules = has_starting_rules || set.starting;
 	const String *base = building_ua_index ? nullptr : (p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path); // (the shared user-agent index outlives the view whose address it would hold)
 	const bool ua_checked = building_ua_index || is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
+	has_author_starting_rules = has_author_starting_rules || (set.starting && !ua_checked);
 	// What a rule's declarations expand to does not depend on the view when the sheet is a file (its url()s resolve against its own
 	// path), so every view that links the same file shares one expansion instead of checking each value again.
 	const bool shareable = !building_ua_index && !ua_checked && p_sheet->revision != 0 && !p_sheet->source_path.is_empty();
@@ -3403,6 +3404,7 @@ void StyleEngine::Impl::rebuild_index() {
 	ua_index = nullptr;
 	index_saw_media = false;
 	keyframes.clear();
+	keyframes_epoch++;
 	position_try.clear();
 	font_faces.clear();
 	registered.clear();
@@ -3445,6 +3447,7 @@ void StyleEngine::Impl::rebuild_index() {
 	scope_stack.clear();
 	starting_depth = 0;
 	has_starting_rules = false;
+	has_author_starting_rules = false;
 	// Author declarations number from 256 up: a presentational hint ranks below every one of them by its small index.
 	next_seq = 256;
 	inline_cache.clear();
@@ -3555,6 +3558,7 @@ bool StyleEngine::Impl::adopt_cached_index() {
 	inherit_known = p.inherit_known;
 	has_attr_function = p.has_attr_function;
 	has_starting_rules = p.has_starting_rules;
+	has_author_starting_rules = p.has_author_starting_rules;
 	has_cq_units = p.has_cq_units;
 	custom_cq = p.custom_cq;
 	next_seq = p.next_seq;
@@ -3569,6 +3573,7 @@ bool StyleEngine::Impl::adopt_cached_index() {
 	inv_state_siblings = p.inv_state_siblings;
 	has_has_selectors = p.has_has_selectors;
 	keyframes = p.keyframes;
+	keyframes_epoch++;
 	position_try = p.position_try;
 	font_faces = p.font_faces;
 	registered = p.registered;
@@ -3608,6 +3613,7 @@ void StyleEngine::Impl::publish_index() {
 	p->inherit_known = inherit_known;
 	p->has_attr_function = has_attr_function;
 	p->has_starting_rules = has_starting_rules;
+	p->has_author_starting_rules = has_author_starting_rules;
 	p->has_cq_units = has_cq_units;
 	p->custom_cq = custom_cq;
 	p->next_seq = next_seq;
@@ -3654,6 +3660,7 @@ void StyleEngine::Impl::adopt_ua_index(const UaIndex &p_index) {
 	inherit_known = p_index.inherit_known;
 	has_attr_function = p_index.has_attr_function;
 	has_starting_rules = p_index.has_starting_rules;
+	has_author_starting_rules = p_index.has_author_starting_rules;
 	has_cq_units = p_index.has_cq_units;
 	custom_cq = p_index.custom_cq;
 	next_seq = p_index.next_seq;
@@ -3716,6 +3723,7 @@ StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index_of(bool p_quirks, 
 	u->inherit_known = scratch->inherit_known;
 	u->has_attr_function = scratch->has_attr_function;
 	u->has_starting_rules = scratch->has_starting_rules;
+	u->has_author_starting_rules = scratch->has_author_starting_rules;
 	u->has_cq_units = scratch->has_cq_units;
 	u->custom_cq = scratch->custom_cq;
 	u->next_seq = scratch->next_seq;
@@ -5297,6 +5305,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		r_result.may_have_resize = false;
 		r_result.may_have_text_fx = false;
 		r_result.may_have_blend = false;
+		r_result.may_have_backdrop = false;
 		// The styles of before stay for the pass, so a transition can start from them (Chrome transitions across any restyle).
 		const bool keep_old = !I.suppress_transitions && r_result.styles.used_count() > 0;
 		r_result.clear_styles(keep_old ? &I.prev_pool : nullptr);
@@ -5554,8 +5563,21 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			// to the viewport). @starting-style only matters to an element that animates, which this is not.
 			int32_t adopt_slot = -1;
 			bool adopt_possible_for_new = false; // a style computed here would be adoptable: it is registered as the donor itself
+			// A style that declares transitions is taken too while nothing can start from the change (task 685): the style of the element
+			// before it (or the one a full restyle kept for it) has the same transitioned values, and @starting-style is not in play.
 			auto adoptable = [&](const ComputedStyle &p_style) {
-				return I.pooling_enabled && p_style.transitions.is_empty() && p_style.animations.is_empty() && !I.anims.getptr(child) && p_dom.get(child).tag != body_tag;
+				if (!I.pooling_enabled || !p_style.animations.is_empty() || I.anims.getptr(child) || p_dom.get(child).tag == body_tag) {
+					return false;
+				}
+				if (p_style.transitions.is_empty()) {
+					return true;
+				}
+				// @starting-style: the built-in sheet's are for the media controls' parts; any other sheet's may be for this element.
+				if (I.has_author_starting_rules || (I.has_starting_rules && p_dom.get(child).internal) || html_ui_animation_legacy_for_test()) {
+					return false;
+				}
+				const ComputedStyle *before = slot >= 0 ? &r_result.styles[slot] : (child < I.prev_index.size() ? I.prev_pool.get_or_null(I.prev_index[child]) : nullptr);
+				return !I.anim_change_may_start(before, p_style);
 			};
 			// A hit of the sharing table: the donor's slot, when the entry is still true.
 			auto find_donor = [&](uint64_t p_key) -> int32_t {
@@ -5734,6 +5756,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					I.anim_style_changed(p_dom, child, parent_style, was, ns, was != nullptr);
 				}
 				I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, (*I.cascade_ptr), ns, kw);
+				if (adopt_possible_for_new && I.anims.getptr(child)) {
+					adopt_possible_for_new = false; // it declares transitions and one started after all: the style is its own
+				}
 				// Query containers: record this element's type, names and font size after animations/transitions settle its
 				// displayed display (an allow-discrete transition leaving display: none keeps it a container until it hides).
 				if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {

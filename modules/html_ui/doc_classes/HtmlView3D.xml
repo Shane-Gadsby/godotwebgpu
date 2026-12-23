@@ -50,7 +50,7 @@
 			<return type="Vector2" />
 			<param index="0" name="pointer_id" type="int" />
 			<description>
-				Where the pointer is on the page, in page pixels.
+				Where the pointer with [param pointer_id] last was on the page, in page pixels from the top-left corner of the page ([member resolution] is its size). Returns [code]Vector2(0, 0)[/code] for an id that has never pointed at this surface; check [method is_pointer_inside] first if that matters.
 			</description>
 		</method>
 		<method name="get_redraw_count" qualifiers="const" experimental="">
@@ -184,7 +184,7 @@
 			<return type="Vector2" />
 			<param index="0" name="world_position" type="Vector3" />
 			<description>
-				The page position of a world point on the surface.
+				The page position, in page pixels from the top-left corner (the same space as [member resolution]), of [param world_position], a point in world space. The point is taken as lying on the surface: it is projected onto it, so a point in front of or behind the page gives the position of the place straight above or below it. The result may lie outside [code](0, 0)[/code] to [member resolution] for a point beyond the edge.
 			</description>
 		</method>
 	</methods>

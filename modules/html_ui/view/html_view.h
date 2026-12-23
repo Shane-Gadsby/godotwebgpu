@@ -1049,6 +1049,7 @@ public:
 	bool get_report_text_overflow() const { return report_text_overflow; }
 	Array find_text_overflows() const;
 	void notify_changed(const String &p_path = String());
+	void notify_list_changed(const String &p_path);
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.

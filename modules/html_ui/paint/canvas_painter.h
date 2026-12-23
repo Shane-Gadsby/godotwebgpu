@@ -98,6 +98,7 @@ public:
 		int viewport_renders_armed = 0; // times a layer's viewport was set to render once (a new layer or size, or a change below it): the others render only when something re-arms them
 		int row_scans = 0; // rows of the data texture the last replay looked at while it placed runs (first fit, _alloc_range())
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
+		int layer_item_calls = 0; // RenderingServer calls _apply_layer() made for plain layers (transform, group mode, modulate): a changed number sends its own call only
 		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
@@ -129,6 +130,10 @@ private:
 		bool nearest = false; // RUN: its item samples with nearest filtering
 		uint64_t content = 0; // key and the keys of everything below (and, for a layer, its params)
 		uint64_t params = 0; // LAYER: the transform and the exact opacity, which a match updates in place instead of recording again
+		Transform2D layer_xform; // LAYER: the transform its item was last given (layer_xform_sent), so a change of the opacity alone does not send it again
+		float layer_alpha = 1.0f; // LAYER: the modulate its item was last given (layer_mode 2)
+		uint8_t layer_mode = 0; // LAYER: the canvas group mode its item was last given: 0 none yet, 1 a group, 2 a modulate its items inherit
+		bool layer_xform_sent = false;
 		uint64_t kids = 0; // VIEWPORT: what is drawn into its viewport (the keys of everything below), apart from the node's own spec
 		int vp_width = 0; // VIEWPORT, projected: the size its viewport was last given (a new size is a new texture, which is empty)
 		int vp_height = 0;
@@ -445,7 +450,8 @@ private:
 	bool _try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
 	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_clip_checked = false);
 	void _invalidate_ancestors_and_viewports(Node *p_parent);
-	uint64_t _hash_chunk_own_ops(const DisplayChunk *p_c, bool p_layer_params = true) const;
+	// r_with_params: the hash a call with p_layer_params would give, made in the same walk; r_layers: the plain layers pushed in the chunk.
+	uint64_t _hash_chunk_own_ops(const DisplayChunk *p_c, bool p_layer_params = true, uint64_t *r_with_params = nullptr, int *r_layers = nullptr) const;
 	void _rebuild_chunk_to_bucket(const DisplayList &p_list);
 	int _add_spec(int p_parent, const Spec &p_spec);
 	uint64_t _hash_op(const PaintOp &p_op) const;
@@ -576,6 +582,8 @@ public:
 	int test_alloc_rows(int p_count) { return _alloc_range(p_count); }
 	void test_free_rows(int p_start, int p_count) { _free_range(p_start, p_count); }
 	void test_set_fit_hints(bool p_enabled) { fit_hints = p_enabled; }
+	void test_set_resend_layers(bool p_enabled) { test_resend_layers = p_enabled; } // tests only: set a layer item's transform, group mode and modulate on every apply, as before task 724
+	bool test_resend_layers = false;
 	void set_quiet_layers(bool p_enabled) {
 		quiet_layers = p_enabled;
 		chunk_map_valid = false;

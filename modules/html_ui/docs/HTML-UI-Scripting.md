@@ -1,10 +1,12 @@
-> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder instead: it is checked against the engine, and parts of this page are older.
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
 
 How GDScript reads and changes an HTML UI: the `HtmlView`, the `HtmlElement` handles it gives you, and the events that
 come back.
 
 Names and behaviour follow the browser DOM where there is an equivalent, so DOM documentation answers most questions.
-Method names are `snake_case`, as in the rest of Godot.
+Method names are `snake_case`, as in the rest of Godot. The tables here are the everyday members; the class reference
+(`HtmlView`, `HtmlElement`, `HtmlEvent`, `HtmlComponent`, `HtmlScreenStack`, `HtmlUITester` and the rest) lists them all, with
+units, defaults and what happens on failure.
 
 ## HtmlView
 
@@ -16,6 +18,9 @@ Method names are `snake_case`, as in the rest of Godot.
 | `stylesheets: Array[CssStyleSheet]` | Shared author stylesheets, applied before the ones the page links, so the page wins a tie. `add_stylesheet_string()` is what comes after |
 | `user_agent_stylesheet: bool` | Default `true`: the built-in defaults (headings are bold, buttons look like buttons) |
 | `focus_on_click: bool` | Default `true`: clicking a focusable element focuses it |
+| `mouse_passthrough_empty: bool` | Default `true`: a point over nothing but a transparent root or body lets the mouse through to what is under the view, so a HUD does not block the game |
+| `model` | The object the page's data bindings read ([Data binding](#data-binding)) |
+| `notify_changed(path = "")`, `notify_list_changed(path)` | Tell the bindings that the data at a path changed, or that a list's entries came, went or moved |
 | `load_html_string(html, base_path = "")` | Load a page from a string. `base_path` is what relative links resolve against |
 | `add_stylesheet_string(css)` | Add a stylesheet from a string |
 | `clear_stylesheet_strings()` | Remove the ones added that way |
@@ -26,7 +31,10 @@ Method names are `snake_case`, as in the rest of Godot.
 | `query_selector_all(selectors)` | All matches, as `Array[HtmlElement]` |
 | `create_element(tag)` | A new element, not yet in the page. Add it with `append_child()` |
 | `get_computed_style(element, property)` | The resolved value as a string, as `getComputedStyle` gives it |
+| `get_css_warnings()` | Every declaration, rule or selector the engine dropped, with file, line and reason. Look at it after each edit |
 | `update_now()` | Run style and layout now instead of at the end of the frame |
+| `focus_next_element(backward = false)` | Move focus like Tab (Shift+Tab with `true`) |
+| `move_focus(direction)` | Move focus spatially: the nearest focusable element up, down, left or right (`HtmlView.DIR_UP`, ...) |
 | `get_update_timings()` | Where the last update spent its time, in microseconds: `{sheets, style, layout, display_list, paint}` |
 | `dump_layout()` | A `Dictionary` of every box, for tests |
 | signal `html_event(event)` | Every dispatched event, after it has gone through the page, unless it was stopped |
@@ -118,9 +126,13 @@ gamepad.
 
 ### Form controls
 
-`input` (text, password, number, email, search, url, tel, checkbox, radio, range, button types), `textarea`, `select`,
-`progress` and `meter` are drawn by the view and styled by CSS. Text fields have a caret, selection, clipboard (Ctrl+A, C,
-X, V), undo (Ctrl+Z, Ctrl+Y), the IME and the virtual keyboard on phones and the web.
+`input` (text, password, number, email, search, url, tel, checkbox, radio, range, button, submit, reset, date, time,
+datetime-local, month, week, color and file), `textarea`, `select` (a drop-down, or a list box with `multiple` or `size`),
+`datalist`, `progress` and `meter` are drawn by the view and styled by CSS ([Forms](HTML-UI-CSS-Support#forms)). Text
+fields have a caret, selection, clipboard (Ctrl+A, C, X, V), undo (Ctrl+Z, Ctrl+Y), the IME and the virtual keyboard on
+phones and the web. Constraint validation works as in a browser (`required`, `pattern`, `min`, `max`, `step`, the field's
+type): `check_validity()` and `set_custom_validity()` are on the element, `:invalid` and `:user-invalid` match, and a form
+with an invalid control is not submitted.
 
 | Member | Meaning |
 | --- | --- |
@@ -148,7 +160,7 @@ An event is a `RefCounted` object passed to your handler.
 | `stop_propagation()` | No further elements get the event |
 | `stop_immediate_propagation()` | Also stop the other listeners on this element |
 | `prevent_default()` | Cancel the built-in action (for example a link being followed) |
-| `position` | `Vector2`, view space |
+| `position` | `Vector2`: where a pointer event happened, in pixels from the view's top-left corner (the view's own local space, the same as `get_bounding_rect()`, with scrolling applied, so it is what `getBoundingClientRect()` and `clientX`/`clientY` give in a browser). Not the window's or the screen's |
 | `button`, `buttons` | Mouse button that changed, and the buttons held |
 | `key`, `code`, `keycode` | `key` is the DOM string (`"Enter"`, `"a"`), `code` is the physical key (`"KeyA"`), `keycode` is Godot's `Key` |
 | `shift_key`, `ctrl_key`, `alt_key`, `meta_key` | Modifiers |
@@ -157,7 +169,11 @@ An event is a `RefCounted` object passed to your handler.
 
 Event types: `click`, `dblclick`, `contextmenu`, `mousedown`, `mouseup`, `mousemove`, `mouseover`, `mouseout`,
 `mouseenter`, `mouseleave`, `pointerdown`, `pointerup`, `pointermove`, `wheel`, `keydown`, `keyup`, `focus`, `blur`,
-`focusin`, `focusout`, `input`, `change`, `submit`, `scroll`, `transitionend` and `animationend`.
+`focusin`, `focusout`, `input`, `change`, `submit`, `scroll`, `scrollend`, `toggle`, `transitionend` and `animationend`,
+the drag events (`dragstart`, `dragover`, `drop`, ...), `cancel` and `close` of a `<dialog>`, and the game's own: `action`
+for an `InputMap` action (`on:action.jump`), `holdstart`, `holdprogress`, `holdcomplete` and `holdcancel`, and the touch
+gestures `-godot-swipe`, `-godot-pinch`, `-godot-rotate`, `-godot-long-press` and `-godot-doubletap`. The class reference
+of `HtmlEvent` has the whole list and the extra members each one carries.
 
 ## Handling events
 
@@ -180,12 +196,15 @@ func _on_slot_hover(event: HtmlEvent) -> void:
 	print(event.current_target.get_attribute("data-index"))
 ```
 
-The attribute works for every event type: `on:` followed by the type. The method is looked up on the script of the
-`HtmlView` first, then on the scene's owner. If neither has it, you get a warning the first time the event fires. The
-method may take the event or nothing.
+The attribute works for every event type: `on:` followed by the type. A bare method name is looked for on the script of the
+component whose template the element is in, then the script of the `HtmlView`, then the scene's owner, then the nearest
+`HtmlElement.model`, then `HtmlView.model`. If none has it, you get a warning the first time the event fires. The method
+may take the event or nothing.
 
 The value is a method name or a call with arguments: `on:click="buy"`, `on:click="select(3)"`, `on:click="key($event.key)"`.
-`$event` is the event, and inside a `bind:for` the row's own names can be used: `on:click="select(item.id)"`.
+`$event` is the event, and inside a `bind:for` the row's own names (and `$index`) can be used: `on:click="select(item.id)"`.
+The arguments are read when the event fires, and the event itself is passed last if the method has a parameter left for it,
+so `func select(id)` and `func select(id, event)` both work. A receiver can be named: `on:click="gm.load_scene('menu')"`.
 
 ```html
 <button on:click="_on_level(3)">Level 3</button>
@@ -269,8 +288,76 @@ Godot's own `ui_accept` and `ui_cancel` actions have no gamepad button in this e
 add: test for `InputEventJoypadButton` with `JOY_BUTTON_B` in `_unhandled_input()`, as `screens/screen_base.gd` in the
 `jam_ui` example does.
 
+Spatial navigation, giving a screen a starting focus, handing focus to a neighbouring Control, and styling the focus ring
+for a gamepad (`:-godot-gamepad`, `@media (input: gamepad)`) are described under
+[Godot extensions](HTML-UI-CSS-Support#gamepad-navigation).
+
 Handle Escape or a hotkey in the usual Godot way with `_unhandled_input()` on the script; the view does not consume keys
 it has no use for.
+
+## `<godot-slot>`
+
+`<godot-slot name="minimap"></godot-slot>` reserves a box in the page for a normal Godot `Control`. Add the Control as a
+**child of the `HtmlView`** and give it the same name as the slot (`name="minimap"` matches a node called `minimap`). The
+view sizes it to the slot's content box and moves it with the page, including inside a scrolling container.
+
+```html
+<godot-slot name="minimap" class="minimap"></godot-slot>
+```
+
+```css
+godot-slot { display: block; }
+.minimap { width: 9rem; height: 9rem; border: 3px solid #36426e; border-radius: 50%; }
+```
+
+```
+HtmlView
+└─ minimap (TextureRect)
+```
+
+Things to know:
+
+- The slot is an ordinary box. Style it like a `div`: size, margin, flex item, `display: none` to hide it. A hidden slot
+  hides its Control.
+- A child Control of the view that no slot names is hidden. The view lays out the page, so a stray child would draw at
+  `(0, 0)` over it.
+- The Control draws above the page, whatever the slot's `z-index`. Backgrounds and borders on the slot itself draw below it,
+  which makes them a good frame. `border-radius` and `overflow` do not clip a Control.
+- Use it for what HTML is bad at: a `SubViewportContainer` with a 3D preview, a `TextureRect` minimap, a `GraphEdit`, a
+  video player, a custom `_draw()` control.
+
+## Data binding
+
+Instead of finding elements and writing `text_content`, give the view a `model` (an `Object`, `Resource`, `Dictionary` or
+`Array`) and bind the page to it, then announce what changed:
+
+```html
+<b>{{ gold }} gold</b>
+<ul><template bind:for="item in items" bind:key="item.id"><li bind:class.rare="item.rare">{{ item.name }}</li></template></ul>
+<button bind:attr.disabled="gold < price" on:click="buy">Buy</button>
+```
+
+```gdscript
+extends HtmlView
+
+var gold := 120
+var price := 40
+var items: Array[Dictionary] = []
+
+func _init() -> void:
+	model = self
+
+func buy() -> void:
+	gold -= price
+	notify_changed("gold")             # the narrowest path that changed
+```
+
+`{{ expr }}` and `bind:text`, `bind:html`, `bind:attr.<name>`, `bind:class`, `bind:style.<property>`, `bind:if`, `bind:show`,
+`bind:for` (always with a `bind:key`), `bind:value` and `bind:checked` read the model. Expressions are Godot `Expression`s
+and may only read. Nothing updates if you forget `notify_changed()`, and `notify_changed("")` runs every binding. When
+entries of a list only came, went or moved, call `notify_list_changed("items")`, which costs the rows that changed and not
+every binding of every row. The table of attributes, the costs and the traps are in the
+[Agent Guide](HTML-UI-Agent-Guide#bindings).
 
 ## Timers and the lifetime of a screen
 
@@ -288,6 +375,12 @@ func _on_health_changed(hp: int, max_hp: int) -> void:
 	health_fill.toggle_class("low", hp * 100 <= max_hp * 30)
 	health_text.text_content = "%d / %d" % [hp, max_hp]
 ```
+
+Data bindings follow the same rule: call `notify_changed()` when the model changes, but not from something a binding
+reads. A method used by `bind:if="shown() and n >= 0"` that calls `notify_changed("n")` marks its own binding dirty on every
+evaluation, which is a cycle. An update stops after 64 passes and drops the rest of that update, and the first binding still
+waiting is reported once in the log and the view's console, with the binding, the page file and line, and the element path. A
+method that changes another value once and announces it is not a cycle, and still updates what reads it.
 
 Cache the elements you update often in variables (in `_ready()`) instead of calling `query_selector` each time. A CSS
 `transition` on the `width` makes the bar slide without any tween code.
@@ -335,7 +428,8 @@ it. A custom element is `display: inline` by default, so most components start w
 into a slot sits inside the element and can be reached by the component's selectors. `@keyframes` names are global.
 
 **The script.** One instance of `name.gd` is made for each element. It can extend `RefCounted` or `HtmlComponent`, which
-adds a `host` property. All three methods are optional:
+adds a `host` property (do not declare `var host` yourself in a script that extends `HtmlComponent`: that is a parse error
+and the component loses its script). All three methods are optional:
 
 ```gdscript
 extends HtmlComponent

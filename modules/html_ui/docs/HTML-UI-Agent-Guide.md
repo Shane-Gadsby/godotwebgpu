@@ -5,8 +5,8 @@ the human docs. Every code block that names a `res://` file, every CSS list in s
 engine by `modules/html_ui/tests/agent_guide/run.sh`. Working on the module's own C++? Read `modules/html_ui/DESIGN.md` instead.
 
 When sources disagree, trust them in this order: the engine itself (section 2), `doc_classes/*.xml`, `style/properties.json`, this guide, the
-wiki and the other files in this folder. Parts of those human docs still describe the first release (they list `:has()`, filters, 3D
-transforms, popovers and handler arguments as missing; all of them work).
+wiki and the other files in this folder. Those human docs were brought up to date against the engine on 23 December 2026 (task 645) and are
+checked by hand, not by a test, so a claim in them that this guide contradicts is the one to doubt.
 
 ## 1. The model in ten lines
 
@@ -209,7 +209,7 @@ func buy() -> void:
 	notify_changed("gold")
 	if items[i].stock <= 0.0:
 		items.remove_at(i)
-		notify_changed("items")  # the list changed shape
+		notify_list_changed("items")  # entries came or went, none changed in place: costs the one row, not the list
 	else:
 		notify_changed("items[%d].stock" % i)  # one field of one row
 	_update_affordable()
@@ -426,6 +426,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - Choose between two values with `a if x else b` or `x ? a : b`: `bind:text="'On' if music else 'Off'"`. Only the chosen side is evaluated, so `item.name if item else ''` is safe when `item` is null (a path that does not resolve on the side not taken is no error). `and` and `or` evaluate both sides. An evaluation reads every path its text names once, the side not taken too, however often the text repeats the path: `hp + hp * 2` runs the getter of `hp` once, so a getter on the model is a script call per evaluation, not per mention.
 - The model can be an Object, Resource, Dictionary or Array. A `Resource` that calls `emit_changed()` needs no `notify_changed()`.
 - `notify_changed("items[3].count")` runs the bindings that read that path, anything under it or over it. `notify_changed("")` runs all.
+- A change to one field of one row costs that row (`notify_changed("items[3].count")`: the bindings of row 3 and what reads that path are looked at, not the other rows). `notify_changed("items")` means "anything under items may have changed", so it asks every binding in every row (2,000 rows of 6 bindings: 12,000). When entries only came, went or moved and none changed in place, call `notify_list_changed("items")` (`HtmlView` or `HtmlElement`): the list is matched with its rows again and what reads the list as a whole (`items.size()`, `items[0].name`) is re-evaluated, the bindings inside the rows are not (a row more in 2,000: 8 evaluations, not 12,000). Rows are cloned by the DOM in one walk, and bindings with the same expression text share one parsed `Expression`.
 - Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
 - Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
 - Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
@@ -545,7 +546,21 @@ not the numbers.
    costs the element's own ops and not the content's (a panel of 12 cells that hold a chunk each: 13 chunks a frame to 1 for a slide, 25 to 1 for a scale or a fade; a scroller of 120 rows that hold chunks: 121 to 1; a culled list of 900 rows: 36 to 5). Content that reads them is recorded as before: a group layer
    (a `filter`, a `mask`, a blend, an `opacity` over overlapping boxes) inside a fading panel, a shader that reads the pointer, `content-visibility: auto`,
    a scale that takes text between the bitmap and MSDF drawing, and a box that is culled on a long page and is culled or shown by the move.
+   The same holds for an element with children, with text in it, or on a page that culls: the layer is set in place when the content below it is
+   what a build for the new matrix would give (the class of the matrix, the part of the page that shows in it, what the cull would drop), which
+   is asked of the chunk with the environment it would have inside the moved layer (a panel of 40 cells slid 8 times: 1 chunk and 3 ops rebuilt a
+   step, now none; on a page of 900 rows that culls: 2 chunks and 15 ops, now none). A chunk below it that is to be built again, text that reads
+   the class of the matrix, or a rotation that changes that class is recorded as before. A plain layer sets on its item only what changed
+   (a transform, the group mode, the modulate): a fade step is 1 call, was 3. A page with no `backdrop-filter` does not look through a rounded clip for one.
    `get_update_stats().chunks_rebuilt` and `ops_rebuilt` count it. A scroller of plain rows (no chunk of their own) is no longer recorded again by a scroll step: the scroll layer and the scrollbars are set in place (306 ops to 2 for 150 plain rows). So is a paint change (a colour, a background, a hover, a border, a decoration) to one row of a plain block list that is one chunk: only that row's ops are written again (802 ops to 4 for a 200 row list). The `PaintCache` counters `box_patches`, `scroll_patches` and `ops_patched` count them (`ops_rebuilt` includes `ops_patched`). Not set in place, so the chunk is recorded again as before: a text edit (the text box is made new), a change of size, an outline, a page long enough to cull (about 1,500 boxes), and chunks with a filter, mask, 3D, fixed or escaped child, or a backdrop reader.
+   Declaring a `transition` or an `animation` costs nothing until one runs. Rows that declare `transition: background-color 0.15s` share one
+   style, as they would without it, for as long as a change leaves the properties the transition names alone (a class that changes `cursor`
+   or `color` on them restyles them as it would without the declaration, makes no per-element animation record, and copies no style); the
+   change that does alter a transitioned property gives that element a style of its own and starts the transition, as before. `transition: all`
+   compares only the longhands that can animate. A CSS animation whose keyframes are plain numbers, px, deg, times, `%` and colours (no `em`,
+   `rem`, `calc()`, `var()`, `currentcolor` or `inherit`) is not built again when something else about its element restyles it, and an
+   animation that has ended (`forwards`) or is paused is not ticked until something touches it. `element.animate()` on opacity, colours,
+   lengths, `transform`, `translate`, `rotate`, `scale`, filters, shadows and radii is ticked in place, like a CSS animation of them..
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to

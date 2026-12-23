@@ -2912,6 +2912,10 @@ void HtmlView::notify_changed(const String &p_path) {
 	bindings.notify_changed(*this, p_path, INVALID_NODE, p_path.strip_edges().is_empty());
 }
 
+void HtmlView::notify_list_changed(const String &p_path) {
+	bindings.notify_list_changed(*this, p_path, INVALID_NODE);
+}
+
 void HtmlView::bound_object_changed(uint64_t p_object) {
 	bindings.object_changed(*this, ObjectID(p_object));
 }
@@ -2929,6 +2933,11 @@ Dictionary HtmlView::get_binding_stats() const {
 	d["write_backs"] = (int64_t)s.write_backs;
 	d["errors"] = (int64_t)s.errors;
 	d["flushes"] = (int64_t)s.flushes;
+	const auto lc = bindings.get_list_counts();
+	d["dep_tests"] = (int64_t)lc.dep_tests;
+	d["candidates"] = (int64_t)lc.candidates;
+	d["parses"] = (int64_t)lc.parses;
+	d["reconcile_hashes"] = (int64_t)lc.reconcile_hashes;
 	return d;
 }
 
@@ -3080,6 +3089,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_bind_preview", "enabled"), &HtmlView::set_bind_preview);
 	ClassDB::bind_method(D_METHOD("get_bind_preview"), &HtmlView::get_bind_preview);
 	ClassDB::bind_method(D_METHOD("notify_changed", "path"), &HtmlView::notify_changed, DEFVAL(""));
+	ClassDB::bind_method(D_METHOD("notify_list_changed", "path"), &HtmlView::notify_list_changed);
 	ClassDB::bind_method(D_METHOD("get_binding_stats"), &HtmlView::get_binding_stats);
 	ADD_PROPERTY(PropertyInfo(Variant::NIL, "model", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_model", "get_model");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_poll"), "set_bind_poll", "get_bind_poll");

@@ -1,11 +1,11 @@
-> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder instead: it is checked against the engine, and parts of this page are older.
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
 
 Build game UI in HTML and CSS, drawn and driven by the engine, with no browser inside it.
 
 `html_ui` is a module of this fork. An `HtmlView` node loads an `.html` file and its `.css` files, runs the style
-cascade and layout (block, inline, flex, grid, positioning) itself, and paints the result as ordinary canvas items. Mouse,
-touch, keyboard and gamepad input go through a DOM-style event system, and GDScript talks to the page through a small
-set of classes. There is no JavaScript and no web engine: the page is a layout and styling language for your UI, and
+cascade and layout (block, inline, flex, grid, multi-column, floats, tables, positioning) itself, and paints the result as
+ordinary canvas items. Mouse, touch, keyboard and gamepad input go through a DOM-style event system, and GDScript talks to
+the page through a small set of classes. There is no JavaScript and no web engine: the page is a layout and styling language for your UI, and
 your game logic stays in GDScript.
 
 ## Why
@@ -25,7 +25,7 @@ your game logic stays in GDScript.
 | `CssStyleSheet` | The `.css` resource. Loads and saves as text |
 | `HtmlElement` | A handle to one element, for GDScript: classes, attributes, styles, text, children, listeners |
 | `HtmlEvent` | The event object your handlers receive |
-| `<godot-slot name="...">` | A box in the page where a normal Godot Control is placed. See [CSS Support](HTML-UI-CSS-Support) |
+| `<godot-slot name="...">` | A box in the page where a normal Godot Control is placed. See [Scripting](HTML-UI-Scripting#godot-slot) |
 
 ## Quick start
 
@@ -61,7 +61,8 @@ your game logic stays in GDScript.
 
 Run the scene and click the button. The `on:click="_on_hello"` attribute calls `_on_hello` on the script of the `HtmlView`,
 or, if that script has no such method, on the owner of the scene. The method may take the event, as above, or no
-arguments at all.
+arguments at all. The attribute can also be a call with arguments, `on:click="select(item.id)"`, and the event is passed
+last if the method has a parameter left for it ([Scripting](HTML-UI-Scripting#handling-events)).
 
 ## How a screen is put together
 
@@ -102,8 +103,9 @@ font, declare it with `@font-face` and a path to a font file in the project:
 - One CSS pixel is one pixel of the Control. With the project's stretch mode set to `canvas_items`, the whole UI scales
   with the window like any other 2D UI.
 - The `background` of `html` and `body` is transparent unless you set one, so a HUD can sit over a 3D scene.
-- A view takes all mouse input inside its rectangle. For a view that must not block the game behind it, such as a HUD,
-  set `mouse_filter` to `Ignore`.
+- A view takes all mouse input inside its rectangle, except over nothing but a transparent root or body, which lets the
+  mouse through to what is under the view while `mouse_passthrough_empty` is on (the default). For a view that must never
+  block the game behind it, set `mouse_filter` to `Ignore`.
 - A button, a link with an `href`, an input, or any element with a `tabindex` takes keyboard focus. Tab moves focus,
   Enter and Space activate it, and the `ui_*` actions move it on a gamepad (see
   [CSS Support](HTML-UI-CSS-Support#godot-extensions)).
@@ -117,8 +119,9 @@ restyles without a restart. Script changes still need a restart, as for any scen
 ## Limits worth knowing before a jam
 
 - There is no JavaScript. `<script>` elements do nothing, and `javascript:` links do nothing.
-- Filters, 3D transforms, `:has()` and a few other things are not supported yet. The full list is in
-  [CSS Support](HTML-UI-CSS-Support#not-supported-yet), so check it before you design around one.
+- A short list of CSS is not supported (`zoom`, `will-change`, `shape-outside`, `@container style()` and a few others);
+  filters, 3D transforms, `:has()`, masks, multi-column layout and the rest of the modern list work. The full list is in
+  [CSS Support](HTML-UI-CSS-Support#not-supported), so check it before you design around one.
 - Layout is not free. A screen with a few hundred elements is fine. A list of thousands of rows is not; page it, or only
   create the rows that are visible.
 
@@ -126,6 +129,7 @@ restyles without a restart. Script changes still need a restart, as for any scen
 
 | Page | Contents |
 | --- | --- |
+| [Agent Guide](HTML-UI-Agent-Guide) | One file with the rules, a complete example, the dialect, what CSS does not work, costs and traps. Run against the engine by a test |
 | [Manual](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI-Manual) (wiki) | Step by step tutorials for building menus, HUDs, settings screens and more |
 | [Scripting](HTML-UI-Scripting) | `HtmlView`, `HtmlElement` and `HtmlEvent`, `on:<event>` attributes, listeners, capture and bubble |
 | [CSS Support](HTML-UI-CSS-Support) | Selectors, properties, units and at-rules that work, what does not yet, and the Godot extensions |
