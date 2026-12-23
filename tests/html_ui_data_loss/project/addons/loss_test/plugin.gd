@@ -106,6 +106,37 @@ func _undo() -> void:
 	var ed := _find("HtmlUIEditor")
 	ur.get_history_undo_redo(ur.get_object_history_id(ed)).undo()
 
+func _clash_dialog() -> ConfirmationDialog:
+	for w in _find_all(EditorInterface.get_base_control(), "ConfirmationDialog", []):
+		if w.title == "File changed outside the editor":
+			return w
+	return null
+
+# The real key: the dialog's own X window is focused (no window manager runs here) and xdotool types Esc into it. A dialog embedded in
+# the editor window gets the key pushed into it instead.
+func _press_escape(dlg: Window) -> void:
+	var out := []
+	var found := OS.execute("xdotool", ["search", "--name", "File changed outside the editor"], out) == 0 and not String(out[0]).strip_edges().is_empty()
+	if found:
+		var win := String(out[0]).strip_edges().split("\n")[0]
+		OS.execute("xdotool", ["windowfocus", "--sync", win], [])
+		await _frames(3)
+		OS.execute("xdotool", ["key", "Escape"], [])
+		print("[LP-TEST] note: Esc sent to X window ", win)
+		return
+	var key_esc := InputEventKey.new()
+	key_esc.pressed = true
+	key_esc.keycode = KEY_ESCAPE
+	key_esc.physical_keycode = KEY_ESCAPE
+	dlg.push_input(key_esc)
+	print("[LP-TEST] note: Esc pushed into the embedded dialog")
+
+func _check_still_mine(label: String, ed: Node, code: CodeEdit, typed_here: String) -> void:
+	_check("%s: the Source view keeps the typing" % label, code.text == typed_here and code.text.contains("MINE"), "")
+	_check("%s: the file on disk is not written" % label, _disk().contains("THEIRS") and not _disk().contains("MINE"), "")
+	_check("%s: still marked unsaved" % label, ed.has_unsaved_source())
+	_check("%s: the question is still open" % label, ed.has_external_clash())
+
 func _run() -> void:
 	await _seconds(4.0)
 	get_window().size = Vector2i(1600, 1000)
@@ -182,5 +213,61 @@ func _run() -> void:
 		if w.visible:
 			dialog_up = true
 	_check("clash: a dialog asks (new)", dialog_up and ed.has_external_clash())
+	var typed_here := code.text
+
+	# 5. Esc is "decide later" (task 676): the typing stays, nothing is written, the question stays open.
+	_check("esc: the dialog is up before Esc", _clash_dialog() != null and _clash_dialog().visible)
+	await _press_escape(_clash_dialog())
+	await _frames(4)
+	_check("esc: the dialog closed", _clash_dialog() != null and not _clash_dialog().visible)
+	await _seconds(2.5) # Longer than the save timer: it must not write either.
+	await _shot("06_after_esc")
+	await _check_still_mine("esc", ed, code, typed_here)
+
+	# 6. The close button is the same. The bar offers the question again.
+	var again_ok := false
+	if ed.has_method("ask_external_clash_again"):
+		ed.ask_external_clash_again()
+		await _frames(6)
+		again_ok = _clash_dialog() != null and _clash_dialog().visible
+	_check("close: the question can be asked again after Esc", again_ok)
+	var dlg := _clash_dialog()
+	if dlg:
+		dlg.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST) # What the window manager sends for the X button.
+	await _frames(4)
+	_check("close button: the dialog closed", _clash_dialog() != null and not _clash_dialog().visible)
+	await _seconds(2.5)
+	await _check_still_mine("close button", ed, code, typed_here)
+
+	# 7. Show differences: both texts side by side.
+	if ed.has_method("ask_external_clash_again"):
+		ed.ask_external_clash_again()
+		await _frames(6)
+	dlg = _clash_dialog()
+	var diff_button: Button = null
+	if dlg:
+		for b in _find_all(dlg, "Button", []):
+			if b.text == "Show differences":
+				diff_button = b
+	_check("differences: the dialog has a Show differences button", diff_button != null)
+	if diff_button:
+		diff_button.pressed.emit()
+		await _frames(8)
+	var diff: Dictionary = ed.get_external_differences() if ed.has_method("get_external_differences") else {}
+	_check("differences: the view is shown", diff.get("visible", false) and diff.get("dialog_visible", false))
+	_check("differences: your side has your text", String(diff.get("mine", "")).contains("MINE") and not String(diff.get("mine", "")).contains("THEIRS"), "")
+	_check("differences: the file's side has the file's text", String(diff.get("disk", "")).contains("THEIRS") and not String(diff.get("disk", "")).contains("MINE"), "")
+	_check("differences: showing them wrote nothing", not _disk().contains("MINE") and code.text == typed_here)
+	await _shot("07_differences")
+	if not dir.is_empty():
+		OS.execute("import", ["-window", "root", dir + "/07b_differences_root.png"])
+
+	# 8. Keep my text (the dialog's own button) writes the typing over the file.
+	dlg = _clash_dialog()
+	if dlg:
+		dlg.get_ok_button().pressed.emit()
+	await _frames(6)
+	_check("keep: the typing is in the file", _disk().contains("MINE") and not _disk().contains("THEIRS"), "")
+	_check("keep: the question is closed", not ed.has_external_clash())
 	print("[LP-TEST] DONE %d" % failures)
 	get_tree().quit(1 if failures else 0)
