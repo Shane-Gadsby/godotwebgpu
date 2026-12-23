@@ -2418,6 +2418,72 @@ void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Keyboard, gamepad and the entry point
 
+// accesskey (HTML): Alt plus the key the attribute names, as Chrome does on Linux and Windows (Ctrl+Alt on macOS, where Alt types
+// symbols). The element takes focus and, unless it is something typed into, is clicked; several with one key take turns. A page's own
+// keydown listener has seen the key first and can prevent it.
+bool HtmlView::_access_key(const Ref<InputEventKey> &p_event) {
+	if (p_event->is_echo() || !p_event->is_alt_pressed() || p_event->is_meta_pressed()) {
+		return false;
+	}
+#ifdef MACOS_ENABLED
+	if (!p_event->is_ctrl_pressed()) {
+		return false;
+	}
+#else
+	if (p_event->is_ctrl_pressed()) { // Ctrl+Alt is AltGr on many layouts: it types
+		return false;
+	}
+#endif
+	const int code = (int)p_event->get_keycode();
+	if (code < 0x21 || code > 0x7E) {
+		return false;
+	}
+	const char32_t wanted = String::char_lowercase((char32_t)code);
+	static const AttrName accesskey("accesskey");
+	LocalVector<NodeId> matches;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		const String *keys = dom.get_attribute(n, accesskey);
+		if (!keys) {
+			continue;
+		}
+		bool named = false;
+		for (const String &k : keys->split_spaces()) {
+			if (k.length() == 1 && String::char_lowercase(k[0]) == wanted) {
+				named = true;
+				break;
+			}
+		}
+		// What can be pressed: focusable, or (a label, a div with a click listener) drawn, not inert and not disabled.
+		if (named && !_is_inert(n) && !_is_disabled_control(n) && layout_tree.node_to_box.has(n)) {
+			matches.push_back(n);
+		}
+	}
+	if (matches.is_empty()) {
+		return false;
+	}
+	NodeId target = matches[0];
+	if (_alive(focused)) {
+		for (uint32_t i = 0; i < matches.size(); i++) {
+			if (matches[i] == focused.id) {
+				target = matches[(i + 1) % matches.size()];
+				break;
+			}
+		}
+	}
+	keyboard_modality = true;
+	const bool typed = _is_text_input(target) || dom.get(target).tag == names().select || (dom.get(target).tag == names().input && dom.get_attribute(target, names().type) && dom.get_attribute(target, names().type)->to_lower() == "range");
+	if (_is_focusable(target)) {
+		_focus_node(target, true, true);
+	}
+	if (!typed) {
+		_activate(target, true);
+	}
+	return true;
+}
+
 void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	_update_if_pending(); // (not update_now(): a key press is no reason to run the whole pass again)
 	keyboard_modality = true;
@@ -2442,6 +2508,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	const Key kc = p_event->get_keycode();
 	const NodeId f = _alive(focused) ? focused.id : INVALID_NODE;
 	if (p_event->is_pressed()) {
+		if (_access_key(p_event)) {
+			accept_event();
+			return;
+		}
 		if (kc == Key::TAB) {
 			if (navigate_tab(p_event->is_shift_pressed())) {
 				accept_event();

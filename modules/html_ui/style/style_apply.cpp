@@ -965,6 +965,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			return;
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
+			CP(CSS_PROP_NAV_UP, nav_target[0])
+			CP(CSS_PROP_NAV_DOWN, nav_target[1])
+			CP(CSS_PROP_NAV_LEFT, nav_target[2])
+			CP(CSS_PROP_NAV_RIGHT, nav_target[3])
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
 			CP(CSS_PROP__GODOT_HAPTIC, haptic)
 			CP(CSS_PROP__GODOT_SOUND_HOVER, sound[ComputedStyle::SOUND_HOVER])
@@ -4724,6 +4728,23 @@ _NO_INLINE_ int css_apply_longhand_group28(CssProp p, TokenReader &r, const Styl
 			s.focus_group = bits;
 			return true;
 		}
+		case CSS_PROP_NAV_UP:
+		case CSS_PROP_NAV_DOWN:
+		case CSS_PROP_NAV_LEFT:
+		case CSS_PROP_NAV_RIGHT: {
+			// auto | #<id>: the element a direction goes to from this one (CSS UI 4 draft; the draft's target-name is not read).
+			StringName &target = s.nav_target[p - CSS_PROP_NAV_UP];
+			if (r.accept_ident("auto")) {
+				target = StringName();
+				return r.at_end();
+			}
+			const CssToken *k = r.next();
+			if (!k || k->type != CSS_TOKEN_HASH || k->value.is_empty() || !r.at_end()) {
+				return false;
+			}
+			target = StringName(k->value);
+			return true;
+		}
 		case CSS_PROP_CONTAINER_NAME: {
 			// none | <custom-ident>+
 			Vector<StringName> names;
@@ -5402,6 +5423,10 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		case CSS_PROP_ANIMATION_RANGE_END:
 		case CSS_PROP__GODOT_HOLD_DURATION:
 		case CSS_PROP__GODOT_FOCUS_GROUP:
+		case CSS_PROP_NAV_UP:
+		case CSS_PROP_NAV_DOWN:
+		case CSS_PROP_NAV_LEFT:
+		case CSS_PROP_NAV_RIGHT:
 		case CSS_PROP_CONTAINER_NAME:
 			handled = css_apply_longhand_group28(p, r, ctx, s);
 			break;
@@ -6085,6 +6110,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	PAINT(scheme_dark)
 	OTHER(focus_wrap)
 	OTHER(focus_group)
+	for (int i = 0; i < 4; i++) {
+		OTHER(nav_target[i])
+	}
 	OTHER(hold_duration)
 	OTHER(haptic)
 	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {

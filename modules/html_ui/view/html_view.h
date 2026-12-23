@@ -690,6 +690,9 @@ private:
 	HtmlUI::NodeId _entry_redirect(HtmlUI::NodeId p_from, HtmlUI::NodeId p_to) const;
 	void _remember_group_focus(HtmlUI::NodeId p_node);
 	bool _route_input_actions(const Ref<InputEvent> &p_event);
+	bool _action_can_be_shortcut(const StringName &p_action, const Ref<InputEvent> &p_event) const; // data-shortcut
+	bool _access_key(const Ref<InputEventKey> &p_event); // accesskey: Alt+key (Ctrl+Alt on macOS)
+	void _focus_on_entry(); // focus arrived from a Control: the autofocus element, else the first one
 	bool _is_typewriter_accept(const StringName &p_action) const;
 	bool _cursor_joy_click(const Ref<InputEvent> &p_event);
 	bool _on_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);

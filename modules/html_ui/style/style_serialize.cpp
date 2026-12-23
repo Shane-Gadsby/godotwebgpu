@@ -1403,6 +1403,13 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_serialize_color(s.edge_color);
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
+		case CSS_PROP_NAV_UP:
+		case CSS_PROP_NAV_DOWN:
+		case CSS_PROP_NAV_LEFT:
+		case CSS_PROP_NAV_RIGHT: {
+			const StringName &target = s.nav_target[p - CSS_PROP_NAV_UP];
+			return target == StringName() ? String("auto") : "#" + String(target);
+		}
 		case CSS_PROP__GODOT_HAPTIC:
 			return css_keyword_name(s.haptic, kw_haptic);
 		case CSS_PROP__GODOT_SOUND_HOVER:

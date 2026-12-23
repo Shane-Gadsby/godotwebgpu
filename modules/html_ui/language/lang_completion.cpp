@@ -199,6 +199,8 @@ const WordDoc GLOBAL_ATTRIBUTES[] = {
 	{ "contenteditable", "The content can be edited." },
 	{ "draggable", "The element can be dragged." },
 	{ "autofocus", "The element takes the focus when the page opens." },
+	{ "accesskey", "A key that focuses or presses the element when held with Alt." },
+	{ "data-shortcut", "An input action that presses the element." },
 	{ "inert", "The element and its content take no input." },
 	{ "aria-label", "A label for assistive technology." },
 	{ "aria-labelledby", "The id of the element that labels this one." },

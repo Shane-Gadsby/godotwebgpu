@@ -47,7 +47,7 @@ using namespace HtmlUI;
 
 namespace {
 struct ScopeNames {
-	AttrName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" };
+	AttrName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" }, data_shortcut{ "data-shortcut" };
 	AttrName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
 	AttrName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
 	AttrName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
@@ -532,6 +532,20 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 		return true;
 	}
 	const NodeId f = focused.id;
+	// nav-up, nav-down, nav-left, nav-right: the author's answer for this element and direction replaces the guess. A target that is
+	// missing, hidden, disabled or inert (a modal is open) is no answer: the direction goes on by position.
+	if (const ComputedStyle *fs = _style_of(f)) {
+		const StringName &to = fs->nav_target[p_direction];
+		if (to != StringName()) {
+			const NodeId target = dom.get_element_by_id(to);
+			if (target != INVALID_NODE && target != f && candidates.find(target) >= 0) {
+				const NodeId entered = _entry_redirect(f, target);
+				_set_focus(entered, true);
+				scroll_node_into_view(entered);
+				return true;
+			}
+		}
+	}
 	const Rect2 cur = rotate_for_direction(p_direction, _focus_rect(f));
 	// The best candidate in the direction of travel: the smallest distance along it, plus a penalty for sideways offset, minus a
 	// bonus for overlapping the current element's extent. p_inside limits the search to a subtree, p_outside leaves one out.
@@ -664,6 +678,19 @@ void HtmlView::focus_first(bool p_visible) {
 		focus_node(target, p_visible);
 		scroll_node_into_view(target);
 	}
+}
+
+// Focus arrives at the view from a Control (Tab into it, a script's grab_focus()): something in the page takes it, so the keys and the pad
+// have a place to start: the `autofocus` element, else the first one of the tab order. A click does not come here (the press picks its own
+// element, and Godot hides the focus ring for it); nor does the view's own first focus (its screen asks focus_first() itself).
+void HtmlView::_focus_on_entry() {
+	Input *input = Input::get_singleton();
+	if (!is_inside_tree() || !has_focus(true) || (input && input->is_mouse_button_pressed(MouseButton::LEFT))) {
+		return;
+	}
+	// The ring shows after Tab, and for a pad or a finger; a script's grab_focus() with the mouse and keyboard in use leaves it for the first key.
+	const bool tabbed = input && (input->is_action_pressed("ui_focus_next") || input->is_action_pressed("ui_focus_prev"));
+	focus_first(tabbed || HtmlInputDevice::get_device() != HtmlInputDevice::DEVICE_KEYBOARD);
 }
 
 bool HtmlView::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo) {
@@ -802,23 +829,34 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 		_fire_context_menu_from_input();
 		return true;
 	}
-	// An element that asks to be held for this action.
-	if (!hold.active) {
+	// An element that asks to be held for this action (hold-action), and the first one that takes it as its shortcut (data-shortcut).
+	NodeId shortcut_target = INVALID_NODE;
+	const bool wants_shortcut = _action_can_be_shortcut(p_action, p_event);
+	if (!hold.active || wants_shortcut) {
 		const NodeId scope = _top_modal();
 		const NodeId start = scope != INVALID_NODE ? scope : dom.get_document();
 		for (NodeId n = dom.next_in_tree_order(start, start); n != INVALID_NODE; n = dom.next_in_tree_order(n, start)) {
 			if (dom.get(n).type != NODE_ELEMENT) {
 				continue;
 			}
-			const String *wanted = dom.get_attribute(n, sn().hold_action);
-			if (!wanted || StringName(wanted->strip_edges()) != p_action) {
+			const String *wanted = hold.active ? nullptr : dom.get_attribute(n, sn().hold_action);
+			const String *shortcut = shortcut_target == INVALID_NODE && wants_shortcut ? dom.get_attribute(n, sn().data_shortcut) : nullptr;
+			const bool holds = wanted && StringName(wanted->strip_edges()) == p_action;
+			const bool shortcuts = shortcut && StringName(shortcut->strip_edges()) == p_action;
+			if (!holds && !shortcuts) {
 				continue;
 			}
 			if (_is_inert(n) || !layout_tree.node_to_box.has(n)) {
 				continue;
 			}
-			if (_hold_start(n, p_action, false)) {
+			if (holds && _hold_start(n, p_action, false)) {
 				return true;
+			}
+			if (shortcuts && !_is_disabled_control(n)) {
+				shortcut_target = n;
+				if (hold.active) {
+					break; // nothing else to look for
+				}
 			}
 		}
 	}
@@ -827,7 +865,54 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 		request_cancel();
 		return true;
 	}
+	if (shortcut_target != INVALID_NODE) {
+		// An element that holds to confirm starts its hold, released with the action; any other is clicked, as a press of it would.
+		if (_hold_duration_of(shortcut_target) > 0.0f) {
+			return _hold_start(shortcut_target, p_action, false);
+		}
+		_activate(shortcut_target, p_event.is_valid() && p_event->is_class("InputEventKey"));
+		return true;
+	}
 	return false;
+}
+
+// data-shortcut="<action>": whether a press of this action may press an element. The view's own steering is not up for hire
+// (accept activates the focused element, the arrows and Tab move the focus, the page keys scroll), and a focused text field
+// keeps the keys it types with. A page that wants either calls preventDefault() on the `action` event, which comes first.
+bool HtmlView::_action_can_be_shortcut(const StringName &p_action, const Ref<InputEvent> &p_event) const {
+	static const char *const OWN[] = { "ui_accept", "ui_select", "ui_up", "ui_down", "ui_left", "ui_right", "ui_focus_next", "ui_focus_prev", "ui_page_up", "ui_page_down", "ui_home", "ui_end", "html_ui_page_previous", "html_ui_page_next", "html_ui_context_menu" };
+	const String name = p_action;
+	for (const char *own : OWN) {
+		if (name == own) {
+			return false;
+		}
+	}
+	if (name.begins_with("ui_text_")) {
+		return false; // editing actions mean something only inside a field
+	}
+	Ref<InputEventKey> key = p_event;
+	if (key.is_valid() && _alive(focused) && _is_text_input(focused.id) && !(key->is_ctrl_pressed() || key->is_alt_pressed() || key->is_meta_pressed())) {
+		const int code = (int)key->get_keycode();
+		const bool printable = code >= 0x20 && code <= 0x7E;
+		switch (key->get_keycode()) {
+			case Key::BACKSPACE:
+			case Key::KEY_DELETE:
+			case Key::ENTER:
+			case Key::KP_ENTER:
+			case Key::LEFT:
+			case Key::RIGHT:
+			case Key::UP:
+			case Key::DOWN:
+			case Key::HOME:
+			case Key::END:
+			case Key::PAGEUP:
+			case Key::PAGEDOWN:
+				return false;
+			default:
+				return !printable;
+		}
+	}
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
