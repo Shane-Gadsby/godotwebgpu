@@ -30,6 +30,7 @@
 
 #include "register_types.h"
 
+#include "layout/layout_tree.h"
 #include "layout/paragraph_cache.h"
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
@@ -195,6 +196,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #endif
 	// Pictures decode off the main thread and arrive when they are ready (paint/image_decode.h); off, a view decodes them in place.
 	GLOBAL_DEF("html_ui/images/async_decode", true);
+	// A web export without thread support hands png, jpeg and webp files to the browser's decoder (a worker) instead of decoding them on the main thread.
+	GLOBAL_DEF("html_ui/images/web_decode", true);
 	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default:
 	// with the painter ordering a run by texture (task 715), a list of icons drew 120 calls with the atlas off and on alike.
 	GLOBAL_DEF("html_ui/images/atlas", false);
@@ -300,6 +303,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::FontResolver::release_all();
 	HtmlUI::StyleEngine::release_shared_sheets();
 	HtmlUI::paragraph_cache_clear();
+	HtmlUI::release_shared_icb_style();
 	HtmlUI::css_selector_cache_clear();
 	HtmlUI::css_motion_cache_clear();
 	HtmlUI::css_text_effects_cache_clear();

@@ -101,7 +101,7 @@ TEST_CASE("[HtmlUI][Paint] a translucent text stroke is one group that fades onc
 			strokes += op.text_part == 1 ? 1 : 0;
 			whole += op.text_part == 0 ? 1 : 0;
 			if (op.text_part == 1) {
-				CHECK_MESSAGE(op.stroke_color.a == 1.0f, "the group applies the stroke's opacity, so its colour is opaque");
+				CHECK_MESSAGE(op.x().stroke_color.a == 1.0f, "the group applies the stroke's opacity, so its colour is opaque");
 			}
 		}
 	}
@@ -112,7 +112,7 @@ TEST_CASE("[HtmlUI][Paint] a translucent text stroke is one group that fades onc
 	for (const PaintOp &op : list.ops) {
 		if (op.type == PAINT_PUSH_LAYER && op.group_opacity) {
 			found_group = true;
-			CHECK(op.opacity == doctest::Approx(0.5f));
+			CHECK(op.x().opacity == doctest::Approx(0.5f));
 		}
 	}
 	CHECK(found_group);
@@ -132,7 +132,7 @@ TEST_CASE("[HtmlUI][Paint] a translucent text stroke has a group for each glyph 
 			text++;
 		}
 		if (op.type == PAINT_TEXT && op.text_part == 1) {
-			ranges[text - 1].push_back(Vector2i(op.glyph_from, op.glyph_to));
+			ranges[text - 1].push_back(Vector2i(op.x().glyph_from, op.x().glyph_to));
 		}
 	}
 	REQUIRE(ranges[0].size() == 1);

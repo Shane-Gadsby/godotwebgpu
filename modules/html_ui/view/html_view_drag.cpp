@@ -1002,12 +1002,12 @@ Rect2 DragDrop::capture_element(HtmlView &p_view, NodeId p_node, bool p_drag_ima
 				case PAINT_PUSH_CLIP:
 				case PAINT_PUSH_LAYER:
 				default: {
-					if (op.type == PAINT_PUSH_LAYER && ancestor_layers.has(op.box) && (op.viewport_index >= 0 || op.transform != Transform2D())) {
+					if (op.type == PAINT_PUSH_LAYER && ancestor_layers.has(op.box) && (op.x().viewport_index >= 0 || op.x().transform != Transform2D())) {
 						PaintOp bare = op;
-						bare.opacity = 1.0f;
-						bare.ancestor_alpha = 1.0f;
-						bare.filter_index = -1;
-						bare.mask_index = -1;
+						bare.xw().opacity = 1.0f;
+						bare.xw().ancestor_alpha = 1.0f;
+						bare.xw().filter_index = -1;
+						bare.xw().mask_index = -1;
 						bare.resource_index = -1;
 						included.push_back(true);
 						r_list.ops.push_back(bare);

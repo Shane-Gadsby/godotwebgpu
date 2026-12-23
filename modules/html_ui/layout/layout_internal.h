@@ -283,6 +283,7 @@ public:
 
 	// ---- layout_engine.cpp ----
 	void layout_everything(const Vector2 &p_viewport);
+	bool build_for_measure(const Vector2 &p_viewport); // layout_everything() up to the frames: the boxes and nothing laid out (false: there are vertical flows)
 	// The end of a page's layout, once its boxes are in the page's frame: overflow, scroll containers and the document's scroll size.
 	void finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	// finish_page() after a layout that laid out only the regions p_tops (boxes that nothing outside them reads, in a page of one flow): the
@@ -358,7 +359,7 @@ public:
 	// box's frame has its border box at the origin). Returns the content height (captions included). p_min_height: the
 	// content height the table's own `height` asks for, or -1.
 	float layout_table(BoxId p_table, float p_min_height);
-	float table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode); // border box
+	float table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode, float &r_other); // border box; r_other is the width of the other mode (the grid gives both)
 	void resolve_collapsed_borders(BoxId p_table); // sets border_override on a border-collapse: collapse table and its cells
 
 	// ---- positioned_layout.cpp ----

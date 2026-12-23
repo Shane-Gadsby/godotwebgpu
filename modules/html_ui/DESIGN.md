@@ -2169,7 +2169,7 @@ per animating panel per frame; for a wall of always-redrawing panels turn `mipma
 
 **Decode scope** (`paint/image_decode.{h,cpp}`). `html_ui_load_image()` is synchronous unless an `ImageDecodeScope(true)` is open on the main thread; `HtmlView::_update()` opens one for every update that is not forced (`async_image_decode && !p_force`), so a frame never decodes a picture in place while `update_now()` (a forced update) still does. In the scope a picture that is not cached becomes a decode job and the call answers `IMAGE_PENDING` (`html_ui_load_image(url, base, gate, &state)`; `ImageState` is `IMAGE_READY`, `IMAGE_PENDING` or `IMAGE_FAILED`) with a null texture. The gate's checks (path, count, header size) still run first and synchronously; a file that is neither a resource nor on disk is `IMAGE_FAILED` at once, with nothing to wait for.
 
-**Jobs.** `ImageDecode::start_file()` / `start_data()`: a `ResourceLoader` threaded request when the path is an imported resource, else a `WorkerThreadPool` task that reads and decodes into an `Image` (a data: URL's bytes likewise), else, with no threads (`!THREADS_ENABLED`, or no pool threads, or one processor: a web export without thread support), a job `tick()` decodes in place. `ImageDecode::tick(budget_usec = 2000)` (each view calls it every frame) takes finished jobs in the order they were requested, makes their textures (or places them in the atlas) on the main thread, stops for the frame when the budget is spent (one job is always taken), and uploads the dirty atlas pages once. The result goes into the image cache; a failed decode is cached as null, as the synchronous path does. `wait_for(key)` / `wait_all()` finish jobs now (hold and delay do not apply), and a synchronous request for a key whose job is running waits for it. `html_ui_clear_image_cache()` waits for the tasks and drops every job. `set_hold(true)` keeps finished jobs from `tick()` (tests); the project setting `html_ui/debug/image_load_delay` (seconds) keeps each picture pending at least that long (looks, slow-disk simulation).
+**Jobs.** `ImageDecode::start_file()` / `start_data()`: a `ResourceLoader` threaded request when the path is an imported resource, else a `WorkerThreadPool` task that reads and decodes into an `Image` (a data: URL's bytes likewise), else, with no threads (`!THREADS_ENABLED`, or no pool threads, or one processor: a web export without thread support), a job `tick()` decodes in place, except that on the web (`WEB_ENABLED`) a png, jpeg or webp file that is not an imported resource, or a data: URL of those types, is handed to the browser (task 740: `godot_js_html_ui_image_decode_*` in `library_godot_html_ui.js`: a worker runs `createImageBitmap` with `premultiplyAlpha: none`, `colorSpaceConversion: none` and `imageOrientation: none`, uploads the bitmap to a WebGL 2 texture unpremultiplied and reads it back, so the RGBA pixels equal the engine decoders'; `Job::web_id`, `ready()` polls, `complete()` takes the pixels or, when the browser failed or a synchronous request cannot wait, cancels and decodes in place; project setting `html_ui/images/web_decode`, on; `Module['htmlUiImageStats']` counts started, ready, failed and cancelled for the web test). `ImageDecode::tick(budget_usec = 2000)` (each view calls it every frame) takes finished jobs in the order they were requested, makes their textures (or places them in the atlas) on the main thread, stops for the frame when the budget is spent (one job is always taken), and uploads the dirty atlas pages once. The result goes into the image cache; a failed decode is cached as null, as the synchronous path does. `wait_for(key)` / `wait_all()` finish jobs now (hold and delay do not apply), and a synchronous request for a key whose job is running waits for it. `html_ui_clear_image_cache()` waits for the tasks and drops every job. `set_hold(true)` keeps finished jobs from `tick()` (tests); the project setting `html_ui/debug/image_load_delay` (seconds) keeps each picture pending at least that long (looks, slow-disk simulation).
 
 **Arrival.** Every arrival is appended to a log (`ImageDecode::serial()`, `arrivals_since()`, 4,096 entries; a reader that fell behind treats everything it waits for as arrived). A view collects the keys it found pending during its updates (`image_waits`); `HtmlView::_images_poll()` (each `_frame`, and `update_now()` with a wait) takes the arrivals that are its own and `_images_arrived()` (`view/html_view_images.cpp`) marks only the elements that use them: an `<img>`, `input type=image` or `<video poster>` by its attribute, and any element or pseudo-element style by `generated_image_url`, `list-style-image` and `content: url()` (layout and paint), `background-image`, `mask-image`, `mask-border-source` and `border-image-source` (paint only). The images are one job per key however many views and elements want it.
 
@@ -2919,6 +2919,16 @@ to what changed rather than walking the whole page.
   for the painter, which is unchanged. A scroller with chunks below it gets `env_moved_serial`, so a later edit in a child builds it once.
   `PaintCache::test_no_patch` gives the old rule for tests. Not done: a text edit (the text box is made new), culled pages, DL-6's
   z-list reuse and cull-by-position, PNT-10 (`canvas_painter.cpp`).
+- **A display item is 232 bytes, and a small chunk is two heap blocks (task 714, DL-4 and DL-9).** `PaintOp` was 360 bytes of every field of every
+  kind. The fields few kinds use are `PaintOpExt` (`display_list.h`, 128 bytes), owned by `PaintOp::ext` and made only for an op that needs it: a
+  layer's (`opacity`, `transform`, `filter_index`, `ancestor_alpha`, `viewport_index`, `mask_index`), a clip's `polygon_index`, a stroked, moved or
+  glyph-effect text's (`stroke_width`, `stroke_color`, `text_shift`, `glyph_from`, `glyph_to`, `fx_begin`, `fx_count`) and a box-shadow's `shadow`.
+  `op.x()` reads them (the defaults when the op has none) and `op.xw()` makes them for a write; a copy of an op copies its ext, and the painter's
+  hash reads the same values, so it covers them. A plain box, text or image op has no ext. A chunk keeps its first item in the chunk
+  (`InlineVec<ChunkItem, 1>`), reserves room for two ops when it is made, and the `ChunkPatchData` every chunk is given while it is built (task
+  713) is taken from and returned to a small per thread pool when the chunk is too small to keep it. Not done: an exact-size `ops` array (a
+  chunk grows by half, so a big one holds about a third more room than ops), per-kind records instead of one struct (the other 232 bytes), a
+  repeated background as one op, `DisplayList::ops` (the flat copy) kept after it is asked for.
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`
@@ -3715,6 +3725,56 @@ always did.
   interrupted), `Debugger` breakpoints and stepping (phase 3).
 
 Tests: `[HtmlUI][DevTools][Console]` in `tests/test_html_ui_devtools_console.h` and the console block and the breakpoint block of `game_test.mjs`.
+
+### Sources debugging of the game's GDScript (task 671, phase 3)
+
+Chrome's Sources panel debugs the GDScript of a game run from the editor. The design is the board document `devtools-live-console-2026-12-23`,
+"Phase 3". Code: `editor/cdp/cdp_debugger.{h,cpp}` (`CdpGameDebugger`, owned by `HtmlUICdp`, made when a client first sends a Debugger message),
+the frame evaluation in `cdp_evaluate.cpp`, the conditions in the game (`cdp_set_breakpoint_conditions`, `game_devtools.cpp`), and one hook in
+`core/debugger/script_debugger.h`.
+
+- **The editor is the debugger.** `Debugger.*` of a game's page is answered in the editor from `EditorDebuggerNode` and the `ScriptEditorDebugger` of the
+  game's tab (the session number of a game is its tab's index), so a stop, a step and a breakpoint are the same ones in Godot's Debugger panel and in
+  Chrome, and a Continue pressed in Godot shows in Chrome. Every `.gd` and `.gdb` file of the project is a `Debugger.scriptParsed` (id
+  `gd:res://x.gd`, url `file://<absolute path>`, so Sources files them under the project's folders); a message the class does not take goes to the game.
+- **Several games.** A stop is per game (`Stop`: frames, serial, reason), each client belongs to the game of its page, and a step or resume acts on that
+  game only. A breakpoint is Godot's, so it is set in every game; the stop is told to the clients of the game that hit it.
+- **Breakpoints belong to the DevTools that set them.** Each `setBreakpointByUrl` has an id of its own (the frontend asks again for a moved line and
+  removes the first request: the line stays set until the last id on it goes). When a client closes, its breakpoints are taken back from Godot unless
+  Godot had the line before (a click in the script editor's gutter): `godot_had` is checked at set time with `EditorDebuggerNode::has_breakpoint()`.
+  A DevTools breakpoint is also shown in the gutter of Godot's script editor (the signal `breakpoint_set_in_tree`, which keeps it for a script that is
+  not open).
+- **Where a breakpoint can be.** The lines of the statements as the GDScript parser (`GDScriptParser`, with `MODULE_GDSCRIPT_ENABLED`) and the
+  compiler's line markers see them (`CdpGameDebugger::statement_lines()`): the statements of function bodies and of the branches of `if`, `elif`,
+  `for`, `while` and `match`, the first value of a member, inline setters and getters, and the lines inside a statement that holds a lambda. An `else:`,
+  a comment, a header or the continuation of a multi-line value is not a place, and a click there moves to the next statement (ten lines at most). A script
+  that does not parse falls back to a guess from the text. Cached by the md5 of the text.
+- **Variables are read in the game.** The game is stopped in its debug loop and answers its page's DevTools messages there. The scopes of a frame
+  (`godot-scope:<serial>:<frame>:<scope>`; locals, members as "closure", globals) are objects the console lists (`cdp_evaluate_frame_scope`), so an
+  object, an array, a Vector2 or an autoload opens in the Scope pane as in the console, and a member can be edited. `this` of a frame is asked with the
+  private method `Godot.frameThis` (editor questions to the game have ids from `1 << 40` and their answers are swallowed). `Debugger.evaluateOnCallFrame`
+  is `Runtime.evaluate` with `godotFrame` (the Console and the Watch pane use the selected frame), `Debugger.setVariableValue` is
+  `Godot.setFrameVariable` (a member is written; a local or a global is refused with the reason, since Godot keeps them on the stack). When the game runs
+  again the objects of the stop are released.
+- **Pause on exceptions** is Godot's "ignore error breaks" switch: `none` ignores errors, any other state stops at them (Godot reports only errors nothing
+  caught). The state a frontend sends when it attaches changes nothing (it is not a choice), and Godot's own setting is given back when the DevTools that
+  changed it closes. A stop at an error is `reason: "exception"` with the error's words as `data.description`.
+- **Conditions and logpoints.** `condition` of `setBreakpointByUrl` is a Godot `Expression` over the frame's locals, members and the autoloads (the
+  frontend adds a `//# sourceURL=` line, which is cut off), and a logpoint arrives as `/** DEVTOOLS_LOGPOINT */ console.log(a, b)`. Godot's breakpoint
+  table has no conditions, so the editor sends the games a table (`html_ui:cdp_breakpoints`) of the lines that have no plain breakpoint, and
+  `ScriptDebugger::set_breakpoint_filter()` lets the game ask before a breakpoint stops (a pointer test on a line that has a breakpoint, nothing
+  otherwise): a true condition stops, a condition that cannot be evaluated stops and says why in the console, a logpoint writes its message to the
+  console with the script and line and never stops, and with breakpoints deactivated neither is evaluated.
+- **Two traps.** The `Debugger.pause` the frontend sends while it attaches (between `Page.waitForDebugger` and `Runtime.runIfWaitingForDebugger`)
+  must be ignored, or every game stops when DevTools opens. Two editors on one machine share the debugger port 6007, so a test editor sets its own
+  `network/debug/remote_port` (the cdp_test plugin uses the listener's port plus 7; `cdp_test` itself uses plus 1).
+- **What cannot be done from the server.** The hover popover only works where the file parses as JavaScript: the frontend finds the hovered name in the
+  syntax tree of the file parsed with the mime of its url (`.gd` is JavaScript to it), so an identifier inside a `func name(n: int) -> int:` body sits
+  under a parse error and gets no popover (class-level `var x := ...` lines and a selected name do). The colours are the JavaScript mode's for the same
+  reason. Godot reports no await stack, so there is none. Serving the files under another url would change the names Sources shows.
+- Tests: `tests/cdp_devtools/debugger_test.mjs` (real editor, real game, raw CDP; `project/addons/cdp_test/plugin.gd` has commands to set a breakpoint in
+  Godot's own gutter and to list the gutters and the Breakpoints lists), `debugger_multi_test.mjs` (Run Instances with two games, `run.sh` writes the
+  metadata), and `[HtmlUI][DevTools][Debugger]` (`tests/test_html_ui_devtools_debugger.h`, the statement lines).
 
 ## Selecting page text by touch (task 520)
 

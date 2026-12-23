@@ -67,6 +67,14 @@ static const int MAX_NAMES = 600;
 // ---------------------------------------------------------------------------------------------------------------------
 // The names an expression can use
 
+// The language whose call stack the game is stopped in (a breakpoint, a step or an error), null while it runs.
+static ScriptLanguage *g_condition_language = nullptr; // While a breakpoint's condition is evaluated: the language of the script that runs the line.
+static ScriptLanguage *_stack_language() {
+	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
+	ScriptLanguage *language = debugger ? debugger->get_break_language() : nullptr;
+	return language ? language : g_condition_language;
+}
+
 // The base object of every expression: a bare name in an Expression is a property of its base, so `model`, `tree` and `Engine` are
 // answered here, and a call with no object (`$('x')` written `_q('x')`) is a method of it. It is the console's global object, which is
 // what the frontend's completion asks for as `globalThis`.
@@ -78,21 +86,22 @@ class CdpScope : public Object {
 	Dictionary frame;
 	HashSet<String> frame_members;
 
+	int level = 0; // The stack frame the names are read from.
 	void _load_frame() {
 		frame.clear();
 		frame_members.clear();
-		ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
-		ScriptLanguage *language = debugger ? debugger->get_break_language() : nullptr;
-		if (!language || language->debug_get_stack_level_count() <= 0) {
+		level = session ? session->get_console_state().eval.frame_level : 0;
+		ScriptLanguage *language = _stack_language();
+		if (!language || level < 0 || level >= language->debug_get_stack_level_count()) {
 			return;
 		}
 		List<String> names;
 		List<Variant> values;
-		language->debug_get_stack_level_members(0, &names, &values);
+		language->debug_get_stack_level_members(level, &names, &values);
 		_take_frame(names, values, true);
 		names.clear();
 		values.clear();
-		language->debug_get_stack_level_locals(0, &names, &values);
+		language->debug_get_stack_level_locals(level, &names, &values);
 		_take_frame(names, values, false);
 	}
 	void _take_frame(const List<String> &p_names, const List<Variant> &p_values, bool p_members) {
@@ -240,6 +249,7 @@ public:
 		_load_frame();
 	}
 	const Dictionary &get_frame() const { return frame; }
+	int get_level() const { return level; }
 	bool is_frame_member(const String &p_name) const { return frame_members.has(p_name); }
 
 	// The names an input can use. With p_classes the global classes too (they are not listed when the scope is opened: reading one
@@ -959,9 +969,8 @@ static void _keep_members(CdpSession &p_session, CdpScope *p_scope, const Dictio
 	if (p_scope->get_frame().is_empty()) {
 		return;
 	}
-	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
-	ScriptLanguage *language = debugger ? debugger->get_break_language() : nullptr;
-	ScriptInstance *instance = language ? language->debug_get_stack_level_instance(0) : nullptr;
+	ScriptLanguage *language = _stack_language();
+	ScriptInstance *instance = language && p_scope->get_level() < language->debug_get_stack_level_count() ? language->debug_get_stack_level_instance(p_scope->get_level()) : nullptr;
 	if (!instance) {
 		return;
 	}
@@ -1122,7 +1131,20 @@ static void _run_statements(CdpSession &p_session, const Dictionary &p_params, c
 	_notify_view(p_session);
 }
 
+namespace {
+// An evaluation of a stopped game's frame (Debugger.evaluateOnCallFrame) reads the names of that frame, and only while it runs.
+struct EvaluationFrame {
+	CdpEvalState &state;
+	EvaluationFrame(CdpSession &p_session, const Dictionary &p_params) :
+			state(p_session.get_console_state().eval) {
+		state.frame_level = p_params.has("godotFrame") ? int(p_params["godotFrame"]) : 0;
+	}
+	~EvaluationFrame() { state.frame_level = 0; }
+};
+} // namespace
+
 void cdp_evaluate_expression(CdpSession &p_session, const Dictionary &p_params, const String &p_text, CdpResponse &r_response) {
+	EvaluationFrame frame_level(p_session, p_params);
 	CdpPage *page = p_session.get_page();
 	if (!page->get_view()) {
 		cdp_evaluate_throws(r_response, "Error", "No page is open here.");
@@ -1780,9 +1802,220 @@ static void _call_function_on(CdpSession &p_session, const Dictionary &p_params,
 	r_response.result["result"] = result;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The frames of a stopped game (board task 671)
+
+bool cdp_evaluate_frame_scope(CdpSession &p_session, int p_frame, int p_scope, Array &r_result) {
+	ScriptLanguage *language = _stack_language();
+	if (!language || p_frame < 0 || p_frame >= language->debug_get_stack_level_count() || p_scope < 0 || p_scope > 2) {
+		return false;
+	}
+	List<String> names;
+	List<Variant> values;
+	ScriptInstance *instance = language->debug_get_stack_level_instance(p_frame);
+	Object *owner = instance ? instance->get_owner() : nullptr;
+	if (p_scope == 0) {
+		language->debug_get_stack_level_locals(p_frame, &names, &values);
+	} else if (p_scope == 1) {
+		language->debug_get_stack_level_members(p_frame, &names, &values);
+	} else {
+		language->debug_get_globals(&names, &values);
+	}
+	List<Variant>::ConstIterator v = values.begin();
+	for (const String &name : names) {
+		if (v == values.end() || r_result.size() >= MAX_PROPERTIES) {
+			break;
+		}
+		Provenance from;
+		if (p_scope == 1 && owner) {
+			from.owner = owner->get_instance_id(); // A part of a member (a Vector2's x) is written back to it.
+			from.key = name;
+		}
+		r_result.push_back(_property_row(name, _remote(p_session, *v, "godot-scope", true, from), p_scope == 1 && owner));
+		++v;
+	}
+	return true;
+}
+
+// `this` of each of the first frames, for the stop that is being told to the client.
+static void _frame_this(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	ScriptLanguage *language = _stack_language();
+	if (!language) {
+		r_response.fail(CDP_ERROR_SERVER, "The game is not stopped.");
+		return;
+	}
+	const int count = MIN(int(p_params.get("frames", 0)), language->debug_get_stack_level_count());
+	Array result;
+	for (int i = 0; i < count; i++) {
+		ScriptInstance *instance = language->debug_get_stack_level_instance(i);
+		Object *owner = instance ? instance->get_owner() : nullptr;
+		if (owner) {
+			result.push_back(_remote(p_session, Variant(owner), "godot-scope", true, Provenance()));
+		} else {
+			Dictionary none;
+			none["type"] = "undefined";
+			result.push_back(none);
+		}
+	}
+	r_response.result["this"] = result;
+}
+
+// Debugger.setVariableValue: a member of the frame's object is written as the console writes a property. A local is a copy of what the
+// engine keeps on its stack (there is no way to write one), and a global is an object whose properties are the thing to change.
+static void _set_frame_variable(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	ScriptLanguage *language = _stack_language();
+	const int frame = p_params.get("frame", -1);
+	if (!language || frame < 0 || frame >= language->debug_get_stack_level_count()) {
+		r_response.fail(CDP_ERROR_SERVER, "The game is not stopped in that frame.");
+		return;
+	}
+	const int scope = p_params.get("scopeNumber", 0);
+	const String name = p_params.get("variableName", String());
+	if (scope == 0) {
+		r_response.fail(CDP_ERROR_SERVER, vformat("'%s' is a local of a paused frame: Godot keeps it on the stack and cannot write it. Change a member, or an object's property, or use the Console.", name));
+		return;
+	}
+	if (scope != 1) {
+		r_response.fail(CDP_ERROR_SERVER, vformat("'%s' is a global: change one of its properties.", name));
+		return;
+	}
+	ScriptInstance *instance = language->debug_get_stack_level_instance(frame);
+	Object *owner = instance ? instance->get_owner() : nullptr;
+	if (!owner) {
+		r_response.fail(CDP_ERROR_SERVER, "This frame has no object to write a member of.");
+		return;
+	}
+	Variant value;
+	String error;
+	if (!_argument_value(p_session, p_params.get("newValue", Dictionary()), value, error)) {
+		r_response.fail(CDP_ERROR_SERVER, error);
+		return;
+	}
+	{
+		NoErrorBreaks no_breaks;
+		error = _set_property(owner, name, value);
+	}
+	if (!error.is_empty()) {
+		r_response.fail(CDP_ERROR_SERVER, error);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Conditional breakpoints and logpoints (board task 671)
+
+namespace {
+struct ConditionEntry {
+	bool log = false;
+	String text;
+};
+HashMap<String, Vector<ConditionEntry>> g_conditions; // "res://hero.gd:12" -> what the line's breakpoints ask for.
+bool g_in_condition = false; // A condition that runs script that reaches a breakpoint is not asked again.
+} // namespace
+
+// An expression of a breakpoint, evaluated with the names of the top frame of the script that runs: its locals, its members, the autoloads.
+static bool _evaluate_in_top_frame(const String &p_text, Variant &r_value, String &r_error) {
+	Ref<Expression> expression;
+	expression.instantiate();
+	if (expression->parse(_rewrite(p_text)) != OK) {
+		r_error = expression->get_error_text();
+		return false;
+	}
+	CdpScope *scope = memnew(CdpScope);
+	scope->set_session(nullptr);
+	{
+		NoErrorBreaks no_breaks;
+		r_value = expression->execute(Array(), scope, false);
+	}
+	memdelete(scope);
+	if (expression->has_execute_failed()) {
+		r_error = expression->get_error_text();
+		return false;
+	}
+	return true;
+}
+
+// `/** DEVTOOLS_LOGPOINT */` was taken off already: what is left is `console.log(a, b)` (or an expression of its own).
+static String _logpoint_arguments(const String &p_text) {
+	const int open = p_text.find("console.log(");
+	if (open < 0) {
+		return p_text;
+	}
+	const int begin = open + String("console.log(").length();
+	const int end = p_text.rfind(")");
+	return end > begin ? p_text.substr(begin, end - begin) : String();
+}
+
+static bool _breakpoint_filter(int p_line, const StringName &p_source) {
+	const Vector<ConditionEntry> *entries = g_conditions.getptr(vformat("%s:%d", String(p_source), p_line));
+	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
+	if (!entries || g_in_condition || (debugger && debugger->is_skipping_breakpoints())) {
+		return true;
+	}
+	g_in_condition = true;
+	if (!g_condition_language) {
+		for (int i = 0; i < ScriptServer::get_language_count(); i++) {
+			if (ScriptServer::get_language(i)->get_name() == "GDScript") {
+				g_condition_language = ScriptServer::get_language(i);
+			}
+		}
+	}
+	bool stop = false;
+	for (const ConditionEntry &entry : *entries) {
+		Variant value;
+		String error;
+		if (entry.log) {
+			String arguments = _logpoint_arguments(entry.text);
+			if (!_evaluate_in_top_frame("[" + arguments + "]", value, error)) {
+				value = "Logpoint: " + error;
+			}
+			String message;
+			if (value.get_type() == Variant::ARRAY) {
+				for (const Variant &part : Array(value)) {
+					message += (message.is_empty() ? "" : " ") + (part.get_type() == Variant::STRING ? String(part) : _variant_text(part));
+				}
+			} else {
+				message = value;
+			}
+			ScriptLanguage *language = g_condition_language;
+			cdp_output_game_log()->add(error.is_empty() ? CdpOutputLog::LEVEL_LOG : CdpOutputLog::LEVEL_WARNING, message,
+					language ? language->debug_get_stack_level_function(0) : String(), String(p_source), p_line);
+		} else if (!_evaluate_in_top_frame(entry.text, value, error)) {
+			// A condition that cannot be evaluated stops the game, so the mistake shows where it is.
+			cdp_output_game_log()->add(CdpOutputLog::LEVEL_WARNING, "Breakpoint condition `" + entry.text + "`: " + error, String(), String(p_source), p_line);
+			stop = true;
+		} else if (value.booleanize()) {
+			stop = true;
+		}
+	}
+	g_condition_language = nullptr;
+	g_in_condition = false;
+	return stop;
+}
+
+void cdp_set_breakpoint_conditions(const Array &p_table) {
+	g_conditions.clear();
+	for (const Variant &r : p_table) {
+		const Dictionary row = r;
+		Vector<ConditionEntry> entries;
+		for (const Variant &e : Array(row.get("entries", Array()))) {
+			const Dictionary entry = e;
+			ConditionEntry c;
+			c.log = entry.get("log", false);
+			c.text = entry.get("text", String());
+			entries.push_back(c);
+		}
+		g_conditions[vformat("%s:%d", String(row.get("path", String())), int(row.get("line", 0)))] = entries;
+	}
+	if (ScriptDebugger *debugger = EngineDebugger::get_script_debugger()) {
+		debugger->set_breakpoint_filter(g_conditions.is_empty() ? nullptr : &_breakpoint_filter);
+	}
+}
+
 void cdp_register_evaluate(CdpMethodTable &r_methods) {
 	r_methods["Runtime.compileScript"] = _compile_script;
 	r_methods["Runtime.globalLexicalScopeNames"] = _global_lexical_scope_names;
+	r_methods["Godot.frameThis"] = _frame_this;
+	r_methods["Godot.setFrameVariable"] = _set_frame_variable;
 	r_methods["Runtime.callFunctionOn"] = _call_function_on;
 }
 

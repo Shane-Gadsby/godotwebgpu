@@ -855,6 +855,10 @@ public:
 
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
+	// The min-content width of the page worked out from its boxes alone: the box tree is made as layout() makes it, and nothing is laid out.
+	// The number is the one min_content_width() gives the root after layout(). False (nothing set) for a page with vertical flows, whose
+	// boxes need their frames' layout: the caller lays it out. Leaves the tree needing a full layout (task 701).
+	bool measure_min_content_width(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree, float &r_width);
 	void layout_pass(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// The incremental part of layout() (layout_engine.cpp): lays out only the regions the DOM's DIRTY_LAYOUT_SELF bits point
@@ -899,6 +903,10 @@ public:
 	void move_box(BoxId p_box, const Vector2 &p_delta); // translates a laid-out box and everything in it
 	float min_content_width(BoxId p_box); // border-box, cached
 	float max_content_width(BoxId p_box);
+	// Whether no box of the laid-out tree can read the height of the initial containing block: the page lays out the same at any viewport
+	// height (the layout cache's own reads_cb_height() for each block box, and nothing but static, auto-height, non-table boxes qualifies).
+	// False when unsure (quirks mode, vertical flows, a box without a style). The view's minimum height from the layout it just made (task 701).
+	bool layout_ignores_viewport_height(LayoutTree &r_tree);
 	// Height for a given border-box width (used by flex/grid for content-based heights): lays the box out at that width.
 	float height_for_width(BoxId p_box, float p_border_box_width);
 	// Resolves margin/border/padding into the box's EdgeSizes (percentages of the containing block width).
@@ -1022,5 +1030,10 @@ public:
 	static Ref<Font> get_msdf_twin(const Ref<Font> &p_font);
 	static int get_msdf_twin_count();
 };
+
+// The style of the initial containing block, the same for every layout tree (it inherits from nothing and nothing writes to it): one for the
+// module rather than 6 KB in each tree, and in each measuring tree of a view (task 738). Freed by release_shared_icb_style() at shutdown.
+const ComputedStyle *shared_icb_style();
+void release_shared_icb_style();
 
 } // namespace HtmlUI

@@ -36,7 +36,8 @@
 
 namespace HtmlUI {
 struct DesignerWrite;
-}
+class CdpGameDebugger;
+} //namespace HtmlUI
 
 class HtmlUIEditor;
 
@@ -137,6 +138,7 @@ class HtmlUICdp : public HtmlUI::CdpViewPage, public HtmlUI::CdpRelay {
 	ObjectID game_debugger; // The debugger plugin that reaches the games.
 	Vector<GameView> game_views;
 	HashMap<uint32_t, GameConnection> game_connections;
+	HtmlUI::CdpGameDebugger *game_sources = nullptr; // Sources debugging of a game's scripts (cdp_debugger.h), made when a client first needs it.
 	String _game_target_id(int p_session, const String &p_path) const;
 	void _game_send(int p_session, const String &p_message, const Array &p_args);
 	void _game_write(const Array &p_args);
@@ -150,7 +152,11 @@ public:
 
 	// What the debugger plugin hears from a game.
 	void set_game_debugger(ObjectID p_debugger) { game_debugger = p_debugger; }
+	// A message for a client's page in its game (what relay_receive sends on), for the editor's own questions to the game.
+	void game_relay(uint32_t p_connection, const String &p_text);
 	void game_views_changed(int p_session, const Array &p_views);
+	// The conditions and logpoints of the breakpoints (cdp_debugger.h) to the game of p_session, or to every game with a page.
+	void game_table(const Array &p_table, int p_session = -1);
 	void game_stopped(int p_session);
 	// The "cdp_" messages of a game (game_devtools.h lists them). False: not one of them.
 	bool game_message(int p_session, const String &p_message, const Array &p_args);

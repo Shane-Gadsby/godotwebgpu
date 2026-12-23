@@ -135,17 +135,17 @@ struct Dialog {
 			Vector<bool> visible;
 			visible.resize(len);
 			for (int i = 0; i < len; i++) {
-				visible.write[i] = op.fx_begin < 0;
+				visible.write[i] = op.x().fx_begin < 0;
 			}
-			if (op.fx_begin >= 0) {
+			if (op.x().fx_begin >= 0) {
 				const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
 				const Vector2i range = TS->shaped_text_get_range(frag.shaped);
-				for (int i = 0; i < op.fx_count; i++) {
+				for (int i = 0; i < op.x().fx_count; i++) {
 					const Glyph &g = glyphs[i];
 					if (g.flags & TextServer::GRAPHEME_IS_VIRTUAL) {
 						continue;
 					}
-					if (list.glyph_fx[op.fx_begin + i].visible) {
+					if (list.glyph_fx[op.x().fx_begin + i].visible) {
 						for (int c = g.start - range.x; c < g.end - range.x; c++) {
 							if (c >= 0 && c < len) {
 								visible.write[c] = true;
@@ -167,8 +167,8 @@ struct Dialog {
 		int n = 0;
 		for (const PaintOp &op : list.ops) {
 			if (op.type == PAINT_TEXT && n++ == p_op_text_index) {
-				for (int i = 0; i < op.fx_count; i++) {
-					r.push_back(list.glyph_fx[op.fx_begin + i]);
+				for (int i = 0; i < op.x().fx_count; i++) {
+					r.push_back(list.glyph_fx[op.x().fx_begin + i]);
 				}
 			}
 		}
