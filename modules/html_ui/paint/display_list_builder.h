@@ -223,6 +223,8 @@ void html_ui_set_patch_min_ops_for_test(int p_ops);
 // Task 720 (DL-26): how many glyph outlines a translucent text stroke has fetched from the text server (a glyph asked for again is a lookup),
 // and, for tests, that lookup turned off.
 uint64_t html_ui_glyph_contour_fetches();
+// Task 720 (DL-25): how many times the whole chunk tree was walked to collect styleboxes or shaders.
+uint64_t html_ui_collect_walks();
 void html_ui_set_glyph_outline_cache_for_test(bool p_enabled);
 // The image cache (task 617). A picture is loaded again when its file changed on disk (looked at once a second, the file's modified
 // times and length), and one that was missing when the file turns up. A picture no view draws any more is dropped, least recently used

@@ -5520,6 +5520,29 @@ class Builder {
 		}
 	}
 
+	// What a chunk gives the view to watch (its styleboxes and shaders), as a number the chunks of a list add up (task 720, DL-25): a chunk
+	// rebuilt with the same resources adds and takes away the same number, so the list's sum stays and the view does not look again.
+	static uint64_t watch_fingerprint(const DisplayChunk *p_c) {
+		uint64_t sum = 0;
+		if (!p_c->tables || !(p_c->has_shaders || p_c->has_styleboxes)) {
+			return sum;
+		}
+		auto mix = [](const void *p_ptr, uint64_t p_salt) {
+			uint64_t x = (uint64_t)(uintptr_t)p_ptr * 0x9E3779B97F4A7C15ULL + p_salt;
+			x ^= x >> 31;
+			x *= 0xBF58476D1CE4E5B9ULL;
+			x ^= x >> 29;
+			return x;
+		};
+		for (const Ref<StyleBox> &sb : p_c->tables->styleboxes) {
+			sum += mix(sb.ptr(), 1);
+		}
+		for (const Ref<Shader> &sh : p_c->tables->shaders) {
+			sum += mix(sh.ptr(), 2);
+		}
+		return sum;
+	}
+
 	void account_chunk_add(const DisplayChunk *p_c) {
 		out.chunks_total++;
 		if (p_c->uses_time) {
@@ -5534,6 +5557,7 @@ class Builder {
 		if (p_c->has_styleboxes) {
 			out.chunks_with_styleboxes++;
 		}
+		out.watch_serial += watch_fingerprint(p_c);
 		if (p_c->has_shader_pictures) {
 			out.has_shader_pictures = true;
 		}
@@ -5555,6 +5579,7 @@ class Builder {
 		if (p_c->has_styleboxes && out.chunks_with_styleboxes > 0) {
 			out.chunks_with_styleboxes--;
 		}
+		out.watch_serial -= watch_fingerprint(p_c);
 	}
 
 	void unmount_chunk_subtree(BoxId p_root) {
@@ -8359,6 +8384,7 @@ DisplayList &DisplayList::operator=(const DisplayList &p_other) {
 	chunks_using_pointer = p_other.chunks_using_pointer;
 	chunks_with_shaders = p_other.chunks_with_shaders;
 	chunks_with_styleboxes = p_other.chunks_with_styleboxes;
+	watch_serial = p_other.watch_serial;
 	has_shader_pictures = p_other.has_shader_pictures;
 	prev_had_blend = p_other.prev_had_blend;
 	prev_cull_on = p_other.prev_cull_on;
@@ -8412,6 +8438,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	chunks_using_pointer = p_other.chunks_using_pointer;
 	chunks_with_shaders = p_other.chunks_with_shaders;
 	chunks_with_styleboxes = p_other.chunks_with_styleboxes;
+	watch_serial = p_other.watch_serial;
 	has_shader_pictures = p_other.has_shader_pictures;
 	prev_had_blend = p_other.prev_had_blend;
 	prev_cull_on = p_other.prev_cull_on;
@@ -8430,6 +8457,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	p_other.chunks_using_pointer = 0;
 	p_other.chunks_with_shaders = 0;
 	p_other.chunks_with_styleboxes = 0;
+	p_other.watch_serial = 0;
 	return *this;
 }
 
@@ -8594,6 +8622,12 @@ void DisplayList::_materialize_flat() {
 	flat_dirty = false;
 }
 
+static uint64_t collect_walk_count = 0;
+
+uint64_t html_ui_collect_walks() {
+	return collect_walk_count;
+}
+
 void DisplayList::collect_shaders(Vector<Ref<Shader>> &r_out) const {
 	r_out.clear();
 	if (!chunks_valid) {
@@ -8603,6 +8637,7 @@ void DisplayList::collect_shaders(Vector<Ref<Shader>> &r_out) const {
 	if (chunks_with_shaders == 0 || chunks.is_empty() || !chunks[0]) {
 		return;
 	}
+	collect_walk_count++;
 	LocalVector<const DisplayChunk *> stack;
 	stack.push_back(chunks[0]);
 	while (!stack.is_empty()) {
@@ -8632,6 +8667,7 @@ void DisplayList::collect_styleboxes(Vector<Ref<StyleBox>> &r_out) const {
 	if (chunks_with_styleboxes == 0 || chunks.is_empty() || !chunks[0]) {
 		return;
 	}
+	collect_walk_count++;
 	LocalVector<const DisplayChunk *> stack;
 	stack.push_back(chunks[0]);
 	while (!stack.is_empty()) {

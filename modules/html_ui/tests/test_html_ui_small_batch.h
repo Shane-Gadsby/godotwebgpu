@@ -164,4 +164,38 @@ TEST_CASE("[HtmlUI][SmallBatch] a translucent text stroke fetches each glyph's o
 	html_ui_set_glyph_outline_cache_for_test(true);
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] a stylebox page is not walked for styleboxes after a build that did not touch one (DL-25)") {
+	const String dir = TestUtils::get_temp_path("html_ui_small_batch");
+	DirAccess::make_dir_recursive_absolute(dir);
+	Ref<StyleBoxFlat> box;
+	box.instantiate();
+	box->set_bg_color(Color(0, 1, 0));
+	const String file = dir.path_join("box.tres");
+	REQUIRE(ResourceSaver::save(box, file) == OK);
+	HtmlView *view = make_view("<div id=a style=\"width:80px;height:40px;-godot-stylebox:url('" + file + "')\"></div><div id=b style='width:80px;height:20px;background:#357'>text</div>");
+	const DisplayList &list = view->get_display_list();
+	REQUIRE_MESSAGE(list.chunks_with_styleboxes > 0, "the page holds a stylebox chunk");
+	const uint64_t serial = list.watch_serial;
+	const uint64_t walks = html_ui_collect_walks();
+	for (int i = 0; i < 4; i++) {
+		view->get_element_by_id("b")->set_style("background", i % 2 ? "#357" : "#753");
+		view->update_now();
+	}
+	CHECK_MESSAGE(list.watch_serial == serial, "the chunks were rebuilt with the same styleboxes");
+	CHECK_MESSAGE(html_ui_collect_walks() == walks, "so no build walked the chunks to collect styleboxes");
+	view->get_element_by_id("a")->set_style("width", "90px");
+	view->update_now();
+	CHECK_MESSAGE(list.watch_serial == serial, "the box rebuilt with the same stylebox is still nothing new to watch");
+	Ref<StyleBoxFlat> other;
+	other.instantiate();
+	other->set_bg_color(Color(1, 0, 0));
+	const String file2 = dir.path_join("box2.tres");
+	REQUIRE(ResourceSaver::save(other, file2) == OK);
+	view->get_element_by_id("a")->set_style("-godot-stylebox", "url('" + file2 + "')");
+	view->update_now();
+	CHECK_MESSAGE(list.watch_serial != serial, "another stylebox is a change to look at");
+	CHECK(html_ui_collect_walks() > walks);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUISmallBatch
