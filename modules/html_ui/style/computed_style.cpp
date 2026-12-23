@@ -269,6 +269,7 @@ ComputedStyle *StyleResult::writable(Dom &p_dom, NodeId p_node) {
 	styles.klass(copy) = old.klass;
 	styles.keyword(copy) = old.keyword;
 	styles.uses_customs(copy) = old.uses_customs;
+	styles.reads_viewport(copy) = old.reads_viewport;
 	move_to_slot(p_dom, p_node, copy);
 	return &styles.write(copy);
 }

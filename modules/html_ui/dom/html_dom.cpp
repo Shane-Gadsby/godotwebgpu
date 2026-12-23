@@ -30,6 +30,8 @@
 
 #include "html_dom.h"
 
+#include "../css/css_stats.h"
+
 #include "core/error/error_macros.h"
 #include "core/variant/variant.h"
 
@@ -1033,6 +1035,9 @@ void Dom::refresh_attribute_caches(NodeId p_node) {
 const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const {
 	ERR_FAIL_COND_V(!is_alive(p_node), nullptr);
 	const StringName name = _lower_name(p_name);
+	if (nodes[p_node].style_text_lazy && name == SNAME("style")) {
+		materialize_style_text(p_node);
+	}
 	for (const Attribute &a : nodes[p_node].attributes) {
 		if (a.name == name) {
 			return &a.value;
@@ -1047,6 +1052,9 @@ uint64_t Dom::get_name_normalisation_count() {
 
 const String *Dom::get_attribute_lowered(NodeId p_node, const StringName &p_name) const {
 	ERR_FAIL_COND_V(!is_alive(p_node), nullptr);
+	if (nodes[p_node].style_text_lazy && p_name == SNAME("style")) {
+		materialize_style_text(p_node);
+	}
 	for (const Attribute &a : nodes[p_node].attributes) {
 		if (a.name == p_name) {
 			return &a.value;
@@ -1057,6 +1065,9 @@ const String *Dom::get_attribute_lowered(NodeId p_node, const StringName &p_name
 
 const String *Dom::get_attribute(NodeId p_node, const AttrName &p_name) const {
 	ERR_FAIL_COND_V(!is_alive(p_node), nullptr);
+	if (nodes[p_node].style_text_lazy && p_name == SNAME("style")) {
+		materialize_style_text(p_node);
+	}
 	for (const Attribute &a : nodes[p_node].attributes) {
 		if (a.name == p_name) {
 			return &a.value;
@@ -1069,12 +1080,49 @@ bool Dom::has_attribute(NodeId p_node, const StringName &p_name) const {
 	return get_attribute(p_node, p_name) != nullptr;
 }
 
+Dom::~Dom() {
+	if (style_text_provider) {
+		style_text_provider->dom_gone(this);
+	}
+}
+
+void Dom::materialize_style_text(NodeId p_node) const {
+	if (!is_alive(p_node) || !nodes[p_node].style_text_lazy) {
+		return;
+	}
+	Node &n = const_cast<Node &>(nodes[p_node]);
+	n.style_text_lazy = false; // (before the text is asked for: the engine reads the attribute through the accessors above)
+	static const StringName style_name("style");
+	const String text = style_text_provider ? style_text_provider->style_text_for(p_node) : String();
+	for (Attribute &a : n.attributes) {
+		if (a.name == style_name) {
+			a.value = text;
+			a.span = SourceSpan();
+			a.value_span = SourceSpan();
+			break;
+		}
+	}
+}
+
+// What set_attribute("style", text) does besides storing the text, for a write that left the text unmade: the attribute must exist already.
+void Dom::note_style_text_written(NodeId p_node) {
+	ERR_FAIL_COND(!is_alive(p_node));
+	static const StringName style_name("style");
+	nodes[p_node].style_text_lazy = true;
+	_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, style_name);
+	_mark_dirty_up(p_node, DIRTY_STYLE);
+	_bump_touched(p_node, style_name);
+}
+
 void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p_value) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	ERR_FAIL_COND_MSG(nodes[p_node].type != NODE_ELEMENT, "Dom: attributes belong to elements.");
 	const StringName name = _lower_name(p_name);
 	static const StringName id_name("id");
 	static const StringName class_name("class");
+	if (name == SNAME("style")) {
+		css_work_add(g_css_work.style_attribute_sets);
+	}
 
 	Node &n = nodes[p_node];
 	bool found = false;
@@ -1083,10 +1131,13 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 	if (name == class_name) {
 		old_classes = n.classes;
 	}
+	// The text a typed write left unmade is replaced by this one: whatever it says now, the write is a change.
+	const bool replaces_lazy = n.style_text_lazy && name == SNAME("style");
+	n.style_text_lazy = n.style_text_lazy && !replaces_lazy;
 	for (Attribute &a : n.attributes) {
 		if (a.name == name) {
 			found = true;
-			if (a.value == p_value) {
+			if (a.value == p_value && !replaces_lazy) {
 				return;
 			}
 			a.value = p_value;
@@ -1144,6 +1195,9 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 	static const StringName class_name("class");
 
 	Node &n = nodes[p_node];
+	if (name == SNAME("style")) {
+		n.style_text_lazy = false;
+	}
 	for (uint32_t i = 0; i < n.attributes.size(); i++) {
 		if (n.attributes[i].name == name) {
 			n.attributes.remove_at(i);
@@ -1633,6 +1687,7 @@ static void _serialize_open(const Dom &p_dom, NodeId p_id, String &r_out, bool &
 	r_descend = false;
 	switch (n.type) {
 		case NODE_ELEMENT: {
+			p_dom.materialize_style_text(p_id);
 			r_out += "<";
 			r_out += n.tag;
 			for (const Attribute &a : n.attributes) {

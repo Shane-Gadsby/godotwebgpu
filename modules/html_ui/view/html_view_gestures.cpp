@@ -74,12 +74,12 @@ void Pointers::_long_press(HtmlView &p_view, Touch &p_touch) {
 		return;
 	}
 	// A draggable element is picked up; anything else gets the context menu a long press asks for on a touch screen.
-	if (p_view.drag_drop.touch_hold(p_view, copy.index)) {
+	if (p_view.rare.is_made() && p_view.rare->drag_drop.touch_hold(p_view, copy.index)) {
 		return;
 	}
 	// On a touch screen a long press on text selects the word under the finger (HtmlView.touch_text_selection): it is the long press's
 	// answer, so the context menu is not asked for as well.
-	if (p_view.touch_selection.begin_from_long_press(p_view, copy.start, copy.index)) {
+	if (p_view.touch_text_selection && p_view.rare.make().touch_selection.begin_from_long_press(p_view, copy.start, copy.index)) { // (it is off unless the page or the project turned it on: no state before)
 		return;
 	}
 	if (!p_view.dom.is_alive(target)) {

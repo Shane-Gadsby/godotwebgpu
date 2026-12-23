@@ -143,9 +143,9 @@ class HtmlUIEditorTools : public Object {
 	HtmlUIEditor *editor = nullptr;
 
 	// Visual editing.
-	CheckButton *edit_toggle = nullptr;
+	Button *edit_toggle = nullptr; // An icon tool of the bar (toggle mode).
 	OptionButton *write_target = nullptr;
-	CheckBox *snap_check = nullptr;
+	Button *snap_check = nullptr; // An icon tool of the bar (toggle mode).
 	HtmlUIVisualOverlay *visual = nullptr;
 	Vector<String> live_properties; // inline properties the drag is previewing on the element
 

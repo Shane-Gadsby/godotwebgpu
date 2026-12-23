@@ -301,8 +301,24 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
 - The element tree is not on the UI screen: it is in the **HTML dock**, an `EditorDock` (`editor/html_ui_elements_dock.h`) in the lower left slot, below Scene, with FileSystem
   that holds the filter, the tree, its Delete, Duplicate, Up and Down buttons and the Elements list. The screen builds what is inside it
   (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
-  dock system places, floats, closes and remembers it (Editor > Editor Layout). The screen's width now counts no room for it
-  (`PreviewLayout::compute` is called with `p_prefer_dom` false). A new tree action is a command in the table, never a handler of its own.
+  dock system places, floats, closes and remembers it (Editor > Editor Layout). A new tree action is a command in the table, never a handler of its own.
+- The UI screen is the toolbar, the page and a status line, and nothing else: Source and the cascade are two docks of Godot's **bottom panel**
+  (`editor/html_ui_bottom_docks.h`: `HtmlUISourceDock` "HTML Source" holding the `CodeEdit` under a header with the file menu and `Ln, Col`, and
+  `HtmlUIStylesDock` "HTML Styles" holding the `tabs` `TabContainer`: Styles, Computed, Layout, Changes, Events, Warnings, Animations, Design,
+  Accessibility), each an `EditorDock` (default slot `DOCK_SLOT_BOTTOM`, all layouts) added by `HtmlUIEditorPlugin`, built by `HtmlUIEditor::_build_ui`
+  like the elements dock. The page (`preview_scroll`) is the screen's only expanding child; there is no splitter, no beside-or-under choice and no
+  panel width (`PreviewLayout` and the `panels_width` project metadata are gone). Use `show_source()`, `show_styles()`, `is_source_shown()`
+  and `is_styles_shown()`, never `code_edit->set_visible()`: a dock is shown when its tab is the bottom panel's, or it floats, or sits in a side slot
+  (`is_visible()`), and a screen with no dock manager (a doctest) keeps them as plain controls, shown. Commands that need a pane bring its dock up
+  (`show_tab_of()`, the Show ... Panel commands, Show in Source, a rule's file:line link, Design); they never toggle one off. `html_ui/toggle_source`
+  (Ctrl+Alt+S) shows or hides the Source tab; `html_ui/source_beside_preview` (Ctrl+Alt+B) floats the Source dock into a window beside the page and puts
+  it back. Godot remembers the slot, the order and the bottom panel's height in the editor layout, so the screen keeps nothing of its own. The bar's
+  tools (`PickTool`, `DesignTool`, `MoveResizeTool`, `SnapTool`) are icon `Button`s in toggle mode with their key in the tooltip; a new tool is a
+  command first, then an icon here. Windowed tests find the cascade with `get_tabs()` and the Source with `get_source_dock()`, not by walking the screen, and
+  bring a pane up with `show_source()` or `show_styles()` first (a dock that is not the bottom panel's tab has no size, so a click on it misses); the bottom
+  panel opens at the docks' 220 px minimum, so a test that reads the box model or clicks a swatch drags it taller (`split_offset` of the `SplitContainer`
+  above the dock) or scrolls the control into the strip. A doctest that needs the code editor active (it analyses text only while in a tree) calls
+  `editor->test_attach_docks()` after `add_child(editor)` and `test_detach_docks()` before it frees the screen, which frees the docks.
 - The selected element is shown in Godot's own **Inspector**, as a selected node is (`editor/html_ui_element_inspector.h`, `HtmlUIElementProperties`,
   an `Object` the screen keeps for its life and pushes with `EditorInterface::inspect_object(..., inspector_only)` in `_select_node`). Its
   properties are made from the selected element: `element/id` and `element/class`, `text/content` (only on an element that holds just text),
@@ -327,8 +343,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   cannot disagree; Up, Down and Page Up/Down move, Tab or Enter takes the selected word, Esc closes, Ctrl+Space opens it without typing. The list is a
   `PanelContainer` of the pane (not a window) that hangs under the field; the fields keep the focus. Colour swatches open the picker, `+ New rule` adds a
   rule for the element's selector, the filter box hides what does not match, and `:hov` holds `:hover`, `:active` or `:focus` on the element. The
-  pane sits in the UI screen's right-hand tab for now; Source and the cascade move to the bottom panel in task 733 (A5), and the pane is one self-contained
-  widget (`set_sections()` in, `style_op` and `source_requested` out) so the move is one `add_child`. The conditions are read for rules in `<style>` elements as for `.css` files. Not done: a `.cls` class toggler.
+  pane is the Styles tab of the Styles dock in the bottom panel (task 733, A5), the rules on the left and the box model on the right of one `HSplitContainer`:
+  rules are wide and short, the shape of the bottom panel, and the Inspector's column is left to the element's own properties. It is one self-contained
+  widget (`set_sections()` in, `style_op` and `source_requested` out). The conditions are read for rules in `<style>` elements as for `.css` files. Not done: a `.cls` class toggler.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
@@ -442,6 +459,10 @@ leave it off body text). Style the highlight with `::selection { background-colo
   browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do.
 - Focus: arrows and D-pad move spatially with no set-up. `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
+- A held D-pad direction or stick steps once, then repeats after 0.4 s every 0.14 s (project settings `html_ui/input/pad_repeat_delay` and
+  `pad_repeat_interval`) until it is let go; a stick's stream of motion events is one push. A focused `<input type="range">` takes left and right
+  from the pad (up and down on a vertical one) and changes its value, and a closed `<select>` takes left and right and changes its option, both
+  repeating while held; the other directions still move the focus off them. A list box (`multiple` or `size` above 1) keeps the focus moving.
 - Hold to confirm: `-godot-hold-duration: 0.8s`, `on:holdcomplete`, and `var(--hold-progress)` from 0 to 1.
 - `text-decoration` also draws on the text of the elements inside, but not on floats, absolutely positioned boxes or inline-blocks. `text-decoration: none` on a child does not remove it.
 - Check boxes and radio buttons are drawn as Chrome draws them: the mark is a share of the box and grows with `width` and `height`, and a box that is not square gets a square of its shorter side, centred. A `<button>` whose height comes from `min-height` centres its text in it. `outline: none` and `outline: 0` draw no focus ring (an unstyled control keeps the default one).
@@ -525,6 +546,10 @@ not the numbers.
    under a tenth of the time). An edit that changes the size (a text that wraps to another line) climbs to the box above as before, so a
    definite size stays the cheapest. It does not apply to a box that floats, sits beside a float, is a table or in columns, or has an
    absolutely positioned box in it, or to a page with sticky, anchored or top-layer boxes.
+   Tables: the cells of a table (not one with `border-collapse: collapse`, which is laid out again whole) that did not change answer from the layout
+   cache, so one edited cell of a 30 x 20 table lays out 1 cell, not 600; a `table-layout: fixed` table with a `width` takes its column widths from
+   the styles and never measures the text in its cells; a grid whose tracks are fixed (`repeat(8, 64px)`, `grid-auto-rows: 64px`) does not
+   measure its items at all, and a track reads only the item sizes its own size functions ask for (`auto` reads the minimum, `max-content` the max-content).
 2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass. When nothing is pending they run none, so reading a
    rectangle every frame (a marker that follows an element) costs the read and no update; before, each read forced a full one on an idle view,
    359 updates in 360 frames on Tuckr's inventory bar.
@@ -618,6 +643,12 @@ not the numbers.
     `@layer`, `@scope`, `@container` or `@counter-style`, or an `@import` that has a condition, keeps an index of its own, as before. A view that is resized, or that enters a tree at another size, keeps its rule index
     unless a media query in its sheets reads the size: a `vh` or `vw` in a value only restyles. On Tuckr's two-element ghost the style stage of
     its first update went from 138 to 113 us (median of four interleaved runs).
+    A resize is an ordinary change since task 687: the elements that read the size (a `vw`, `vh`, `vmin`, `vmax` or `env()` value, or a media
+    query that now answers differently) are restyled and nothing else, a media query that still gives the answer it gave costs no restyle
+    and no new rule index, a box with a width of its own in `px` is not laid out again when its parent gets wider or narrower, and the
+    display list keeps every chunk that does not read the size of the view. On a page of 2,000 elements a width step with no unit that reads
+    the size lays out 3 boxes, not 1,003, and a height step builds 7 chunks, not 190. A tooltip anchored with `anchor-name` is placed again on
+    a scroll only when what it was placed by moved (its anchor, its containing block, the view), not each of fifty at every scroll.
 12. A view that is hidden (`visible = false` on it or an ancestor) costs nothing per change: while it is not shown it flushes no bindings and
     runs no style, layout or paint, so a closed cookbook or inventory can stay in the tree and keep its `notify_changed()` calls. The first
     frame after it is shown catches up. `update_now()` still brings it up to date while hidden, so call it before reading a hidden view's
@@ -688,7 +719,22 @@ not the numbers.
     Such a picture is not the game's shared `CompressedTexture2D` but a texture of the page's own, so a picture that the page and a script
     both use is held twice. A synchronous request (`update_now()`) cannot wait for the worker, so it decodes that picture itself.
 
-Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), `shift_calls_total` and `shift_boxes_total` count the moves that place boxes and the boxes they visited (a box is visited once for each ancestor that places it), `restyled_elements_total` the elements restyled, `sheet_rebuilds` the times the page's style sheets were collected again (each restyles every element: a view transition no longer causes one), and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
+17. Write numbers, colours and pairs as values, not as text (task 690): `el.css.set_value("width", 120.0)`, `el.css:opacity = 0.5` and a Tween on
+    `"css:width"`, `"css:opacity"`, `"css:translate"` or `"css:background-color"` hand the engine the number, the `Color` or the `Vector2`. Where the
+    element's `style` already has that property in that form (a number with the unit the property takes, `rgba(r, g, b, a)`, a pair of px), the number
+    goes into the style as it is: no CSS text is made of it, none is tokenised, and the text of the `style` attribute is made only when something reads
+    it (`get_attribute("style")`, `get_style()`, `outer_html`, a rule such as `[style*="..."]`, devtools). A write of 30 widths made 90 tokeniser runs,
+    180 tokens, 60 validity checks and 30 style texts; it now makes none. The first write of a property, or one that changes its form (a `0` after a
+    length, `rgb()` or a name for a colour, an `!important`), is made through text as before, and so is `set_style("width", "120px")`; both give the same
+    style, text and picture. Write in one form (`px` numbers, `rgba` colours): author the starting value in the page's `style` in the same form
+    (`style="width:10px"`, `style="color:rgba(0, 0, 0, 1)"`). A number is rounded to 6 significant digits, as its text always was.
+
+18. A length in `ch`, `ex` or `cap` is the font's own measure, so it follows the font that is really used (task 736). A page whose `@font-face` face arrives
+    after its first style (or in the first update, where the style is worked out before the faces are registered) gets those lengths again from the face
+    that arrived: only the elements whose style read such a unit are restyled (`get_update_stats()["restyled_elements"]`), the rest of the page keeps its
+    styles. `ic` is the font size here, whatever the font, so it never changes.
+
+Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), `shift_calls_total` and `shift_boxes_total` count the moves that place boxes and the boxes they visited (a box is visited once for each ancestor that places it), `restyled_elements_total` the elements restyled, `sheet_rebuilds` the times the page's style sheets were collected again (each restyles every element: a view transition no longer causes one), `boxes_built_total` and `boxes_dropped_total` count the boxes the builder made (and made, then dropped) since the view was made, `white_space_skipped_total` the white space between tags that got no box, `geometry_keeps` the elements that kept their boxes for a change of size, margin, padding, border width, gap or flex factor, and `child_batches` the parents whose several changed children were each handled alone. and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
 A class, an id or an attribute change restyles only the elements a selector can reach from that name (Chrome's invalidation sets): with `.dark .card` in a sheet, adding `dark` to an element restyles the `.card` elements below it and nothing else, and with no rule that names `dark` it restyles that one element. A hover, focus or active flip restyles the element only if some rule has that state on a selector that can match it, and a write to `title`, `tabindex`, `role`, `aria-*` or `data-*` (not `data-godot-*`) only if some rule names that attribute. So `restyled_elements` counts elements whose rules were read again, not the subtree under the change. Keep the last compound of a rule that depends on a class or state a class, an id or a tag (`.dark .card`, not `.dark *` or `.dark :not(.x)`): a rule whose last compound names nothing makes every change of the names before it reach every element below. The engine test hooks `get_style_walk_children()` (children whose style the walk read) and `Dom::get_dirty_ancestor_steps()` (steps a dirty mark climbed) count the work.
 Putting a child into a list or taking one out restyles only the siblings a rule can see that from: `:first-child` and `+` the next one, `:last-child` and `:only-child` the one before, `:nth-child()`, `:first-of-type` and `~` the ones after it (and only those the rule's last compound names: `li:nth-child(odd)` leaves a `<p>` alone), `:empty` the parent. A sheet with no such rule restyles none of them: taking the first of 500 rows out restyles 0 of the other 499 (it was 499), and 200 rows of 4 elements added in one frame restyle the new elements and not the page. Rules that count from the end (`:nth-last-child()`, `:last-of-type`) still restyle every child of that list. An element you build (`create_element` and its attributes) logs nothing for the style engine until it is in the page.
 Rule matching tries a rule only on the elements it can match: a rule whose last compound is `:is(.a, .b)`, a nested `&:hover` or `[hidden]` is found by the names it needs, and an element no `::before`, `::after`, `::first-line` or other pseudo-element rule can name is not cascaded for them (a page of plain `div`s and `span`s tries about 2 rules per element from the built-in sheet where it tried 20, and none for a pseudo-element where it tried 8 to 30).

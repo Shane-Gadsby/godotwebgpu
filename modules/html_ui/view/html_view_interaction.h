@@ -196,6 +196,8 @@ private:
 
 public:
 	static NodeId draggable_for(HtmlView &p_view, NodeId p_node); // the draggable element at or above p_node, or none
+	static NodeId pickable_for(HtmlView &p_view, NodeId p_node); // what pick_up() carries for p_node: draggable_for(), else the first draggable inside it
+	static bool is_pick_up_input(const Ref<InputEvent> &p_event); // the key or button that picks the focused element up (ui_html_pick_up, else accept)
 	int get_glide_count() const { return glides.size(); }
 	bool is_active() const { return phase == PHASE_ACTIVE; }
 	bool is_pending() const { return phase == PHASE_PENDING; }

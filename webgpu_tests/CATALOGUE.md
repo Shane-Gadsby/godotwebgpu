@@ -259,6 +259,11 @@ webgpu_tests/text_atlas_staging/run.sh
 # Threaded loads with sub-threads load each sub-resource once (headless, ~20 s, TASKS.md 4.125):
 webgpu_tests/resource_subthreads/run.sh
 
+# SceneTree.transition_to_scene() always finishes (tasks 600, 604, 608): 30 starts each of a change that loads a prefab on the main
+# thread (blocking, and load_threaded_request) while the new scene's script preloads it, 8 processes at a time, headless, ~10 s.
+# The editor of 22 December (e9c203c08) hangs in every one, the fix (cec7761980c, ResourceLoader waits give up the unlockable locks) in none:
+webgpu_tests/scene_transition_threads/run.sh [godot binary]
+
 # VRAM-compressed textures (2D, normal, HDR, array, cubemap, 3D) still load from a Web preset that exports no VRAM format
 # (TextureFormatExportPlugin): exports run on lavapipe under Xvfb, no GPU, ~30 s (TASKS.md 4.132):
 webgpu_tests/texture_compression_fallback/run.sh

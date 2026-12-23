@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "flexgrid_common.h"
+#include "layout_work_stats.h"
 
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
@@ -400,7 +401,7 @@ public:
 	void run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h);
 	void run_masonry(float p_cb_h);
 	void run_masonry_rows(float p_cb_h);
-	float intrinsic_width(bool p_max);
+	float intrinsic_width(bool p_max, float *r_other = nullptr);
 };
 
 // ---------------------------------------------------------------- Setup
@@ -934,6 +935,7 @@ void GridLayout::fetch_imports() {
 }
 
 void GridLayout::prepare() {
+	layout_work().grid_setups++;
 	rtl = style.direction == DIRECTION_RTL;
 	for (int ax = 0; ax < 2; ax++) {
 		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
@@ -1191,6 +1193,7 @@ float GridLayout::measure_content_height(GridItem &p_it) {
 	if (p_it.content_h >= 0.0f) {
 		return p_it.content_h;
 	}
+	layout_work().grid_height_measures++;
 	const float w = p_it.used_w >= 0.0f ? p_it.used_w : e.max_content_width(p_it.id);
 	p_it.content_h = snap(e.height_for_width(p_it.id, w));
 	const Box &b = e.box(p_it.id);
@@ -1203,6 +1206,7 @@ float GridLayout::measure_content_height(GridItem &p_it) {
 // The outer size an item contributes to a track in one axis (CSS Grid 6.6, 11.5.1): kind 0 min-content contribution,
 // 1 max-content contribution, 2 minimum contribution.
 float GridLayout::contribution(GridItem &p_it, int p_ax, int p_kind) {
+	layout_work().grid_contributions++;
 	const Box &b = e.box(p_it.id);
 	const ComputedStyle &s = *b.style;
 	const float margins = margin_sum(p_it, p_ax);
@@ -1598,6 +1602,8 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 	if (n == 0) {
 		return;
 	}
+	layout_work().grid_axes_sized++;
+	layout_work().grid_tracks_sized += n;
 	// The items of the subgrids in this axis size the tracks instead of the subgrids themselves.
 	struct VirtualItems {
 		LocalVector<GridItem> &items;
@@ -1650,9 +1656,18 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 			continue;
 		}
 		has_item[i] = 1;
-		acc_minimum[i] = MAX(acc_minimum[i], contribution(it, p_ax, 2));
-		acc_minc[i] = MAX(acc_minc[i], contribution(it, p_ax, 0));
-		acc_maxc[i] = MAX(acc_maxc[i], contribution(it, p_ax, 1));
+		// Only the contributions the track's functions read below (task 704): a track of a fixed size reads none of them, and an item of it is not
+		// measured (a text item would build a paragraph for each, a stretched one would be laid out to find a height nobody reads).
+		const Track &rt = T[i];
+		if (rt.min_fn == Track::AUTO) {
+			acc_minimum[i] = MAX(acc_minimum[i], contribution(it, p_ax, 2));
+		}
+		if (rt.min_fn == Track::MIN_CONTENT || rt.max_fn == Track::MIN_CONTENT) {
+			acc_minc[i] = MAX(acc_minc[i], contribution(it, p_ax, 0));
+		}
+		if (rt.min_fn == Track::MAX_CONTENT || rt.max_fn == Track::MAX_CONTENT || rt.max_fn == Track::AUTO || rt.max_fn == Track::FIT_CONTENT) {
+			acc_maxc[i] = MAX(acc_maxc[i], contribution(it, p_ax, 1));
+		}
 	}
 	for (int i = 0; i < n; i++) {
 		Track &t = T[i];
@@ -2676,7 +2691,7 @@ void GridLayout::run_masonry_rows(float p_cb_h) {
 	set_baselines();
 }
 
-float GridLayout::intrinsic_width(bool p_max) {
+float GridLayout::intrinsic_width(bool p_max, float *r_other) {
 	intrinsic = true;
 	const ComputedStyle &s = style;
 	cs.pbh = style_pb(s, true);
@@ -2707,7 +2722,17 @@ float GridLayout::intrinsic_width(bool p_max) {
 	for (const Track &t : tracks[0]) {
 		total += t.base + t.gutter_after;
 	}
-	return snap(total + cs.pbh);
+	const float result = snap(total + cs.pbh);
+	if (r_other) {
+		// The other width from the same set-up (task 704): the tracks are sized again, the template and the placement are not made again.
+		size_axis(0, -1.0f, !p_max);
+		float other_total = 0.0f;
+		for (const Track &t : tracks[0]) {
+			other_total += t.base + t.gutter_after;
+		}
+		*r_other = snap(other_total + cs.pbh);
+	}
+	return result;
 }
 
 } // namespace
@@ -2717,12 +2742,12 @@ void LayoutEngine::layout_grid_container(BoxId p_box, const AvailableSpace &p_sp
 	layout.run(p_space, p_cb_width, p_cb_height);
 }
 
-float LayoutEngine::grid_intrinsic_width(BoxId p_box, bool p_max) {
+float LayoutEngine::grid_intrinsic_width(BoxId p_box, bool p_max, float *r_other) {
 	if (size_axes(p_box) & CONTAINER_AXIS_INLINE) {
 		return FlexGrid::snap(FlexGrid::style_pb(*box(p_box).style, true) + contain_intrinsic(p_box, true)); // Inline-size containment: no content size, contain-intrinsic-size instead.
 	}
 	GridLayout layout(*this, p_box);
-	return layout.intrinsic_width(p_max);
+	return layout.intrinsic_width(p_max, r_other);
 }
 
 } // namespace HtmlUI

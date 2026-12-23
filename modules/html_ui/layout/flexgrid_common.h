@@ -205,14 +205,19 @@ inline ContainerSizes resolve_container_sizes(LayoutEngine &e, BoxId p_box, cons
 		const float avail = p_space.width_kind == AvailableSpace::DEFINITE ? MAX(0.0f, p_space.width - margins) : -1.0f;
 		w = length_to_border_box(e, p_box, s.width, true, p_cb_w, avail);
 		if (w < 0.0f) {
+			// The widths the box keeps (task 704): the parent that measured it has asked already, and one question gives both. A subgrid takes the
+			// tracks of its parent, which the kept widths were not made with, and a box of another flow has its widths worked out in its own frame.
+			const bool direct = e.get_tree().has_flows || (p_grid && (s.grid_template_columns.subgrid || s.grid_template_rows.subgrid));
+			auto min_w = [&]() { return direct ? (p_grid ? e.grid_intrinsic_width(p_box, false) : e.flex_intrinsic_width(p_box, false)) : e.min_content_width(p_box); };
+			auto max_w = [&]() { return direct ? (p_grid ? e.grid_intrinsic_width(p_box, true) : e.flex_intrinsic_width(p_box, true)) : e.max_content_width(p_box); };
 			if (p_space.width_kind == AvailableSpace::MIN_CONTENT) {
-				w = p_grid ? e.grid_intrinsic_width(p_box, false) : e.flex_intrinsic_width(p_box, false);
+				w = min_w();
 			} else if (p_space.width_kind == AvailableSpace::MAX_CONTENT) {
-				w = p_grid ? e.grid_intrinsic_width(p_box, true) : e.flex_intrinsic_width(p_box, true);
+				w = max_w();
 			} else if (s.is_inline_level() || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED || s.float_side != 0) {
 				// Shrink-to-fit: min(max(min-content, available), max-content).
-				const float mn = p_grid ? e.grid_intrinsic_width(p_box, false) : e.flex_intrinsic_width(p_box, false);
-				const float mx = p_grid ? e.grid_intrinsic_width(p_box, true) : e.flex_intrinsic_width(p_box, true);
+				const float mn = min_w();
+				const float mx = max_w();
 				w = MIN(MAX(mn, avail < 0.0f ? mx : avail), mx);
 			} else {
 				w = avail;

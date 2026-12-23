@@ -335,7 +335,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 			p_view.keyboard_modality = false;
 		}
 		// A drag by touch owns the fingers: a second one does not scroll, pinch or tap while it goes on (the drag keeps its own).
-		tr.ignored = !touches.is_empty() && p_view.drag_drop.is_active() && p_view.drag_drop.get_kind() == DragDrop::KIND_TOUCH;
+		tr.ignored = !touches.is_empty() && p_view.rare.is_made() && p_view.rare->drag_drop.is_active() && p_view.rare->drag_drop.get_kind() == DragDrop::KIND_TOUCH;
 		_fire_pointer(p_view, "pointerdown", node, id, &tr, true);
 		// Touches are captured by the element they land on until they lift (Pointer Events: implicit capture).
 		if (requested.find(id)) {
@@ -348,14 +348,18 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 			return 0;
 		}
 		if (touches.size() == 1) {
-			p_view.drag_drop.touch_down(p_view, node, index, pos, tr.touch_action);
+			if (p_view.rare.is_made() || DragDrop::draggable_for(p_view, node) != INVALID_NODE) { // (no drag state for a view that never had a draggable element touched)
+				p_view.rare.make().drag_drop.touch_down(p_view, node, index, pos, tr.touch_action);
+			}
 		} else if (touches.size() == 2) {
 			// A second finger turns the touches into a pinch and rotate gesture: nothing else is pending.
 			for (Touch &other : touches) {
 				other.moved = true;
 				other.long_press_done = true;
 			}
-			p_view.drag_drop.touch_up(p_view, touches[0].index, touches[0].pos, true);
+			if (p_view.rare.is_made()) {
+				p_view.rare->drag_drop.touch_up(p_view, touches[0].index, touches[0].pos, true);
+			}
 			pinch_started = false;
 			const Vector2 a = touches[0].pos, b = touches[1].pos;
 			pinch_center = (a + b) * 0.5f;
@@ -387,7 +391,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 		tr->pos = t->get_position();
 		const Touch copy = *tr;
 		const bool cancel = t->is_canceled();
-		const bool drag_took = p_view.drag_drop.touch_up(p_view, index, copy.pos, cancel);
+		const bool drag_took = p_view.rare.is_made() && p_view.rare->drag_drop.touch_up(p_view, index, copy.pos, cancel);
 		const NodeId target = retarget(p_view, id, ref_alive(p_view.dom, copy.down) ? copy.down.id : INVALID_NODE);
 		if (!copy.cancelled && !drag_took) {
 			_fire_pointer(p_view, cancel ? "pointercancel" : "pointerup", target, id, &copy, !cancel);
@@ -421,7 +425,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 			tr->moved = true;
 		}
 		const Vector2 pos = tr->pos;
-		if (p_view.drag_drop.touch_move(p_view, index, pos)) {
+		if (p_view.rare.is_made() && p_view.rare->drag_drop.touch_move(p_view, index, pos)) {
 			tr = _find(index);
 			return 0; // a drag holds this touch
 		}
@@ -487,7 +491,9 @@ void Pointers::scroll_started(HtmlView &p_view, int p_index) {
 		_release_now(p_view, id);
 		active.erase(id);
 	}
-	p_view.drag_drop.touch_up(p_view, p_index, tr->pos, true);
+	if (p_view.rare.is_made()) {
+		p_view.rare->drag_drop.touch_up(p_view, p_index, tr->pos, true);
+	}
 }
 
 void Pointers::cancel_pointer(HtmlView &p_view, int p_id) {

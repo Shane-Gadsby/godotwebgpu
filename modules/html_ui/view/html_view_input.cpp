@@ -1029,7 +1029,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 		accept_event();
 		return;
 	}
-	if (drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
+	if (rare.is_made() && rare->drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
 		accept_event();
 		return;
 	}
@@ -1116,7 +1116,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pressed_target[button] = _ref(node);
 		}
 		_set_active_chain(node, true);
-		drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
+		if (rare.is_made() || HtmlUI::DragDrop::draggable_for(*this, node) != INVALID_NODE) { // (a view that never had a draggable element pressed has no drag state)
+			rare.make().drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
+		}
 		if (ok && button == 0 && focus_on_click) {
 			if (is_inside_tree() && !has_focus() && get_focus_mode() != FOCUS_NONE) { // like any Control: FOCUS_NONE takes clicks and never focus (grab_focus() would print an error)
 				grab_focus();
@@ -1156,7 +1158,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		press_settled_version = dom.get_version();
 		accept_event();
 	} else {
-		if (drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
+		if (rare.is_made() && rare->drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
 			accept_event();
 			return;
 		}
@@ -1375,7 +1377,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
 	// A finger on a selection's handle or its copy bar belongs to the selection: the page and the scroll never see it.
-	if (touch_selection.touch_input(*this, p_event)) {
+	if (rare.is_made() && rare->touch_selection.touch_input(*this, p_event)) {
 		accept_event();
 		return;
 	}
@@ -1400,6 +1402,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	if (t.is_valid()) {
 		if (t->is_pressed()) {
 			update_now();
+			TouchScroll &touch = rare.make().touch;
 			touch.active = true;
 			touch.inertia = false;
 			touch.index = t->get_index();
@@ -1423,7 +1426,8 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				}
 				touch.choose = touch.box != INVALID_BOX; // until the finger moves, the container under it (a lift snaps it)
 			}
-		} else if (touch.active && touch.index == t->get_index()) {
+		} else if (rare.is_made() && rare->touch.active && rare->touch.index == t->get_index()) {
+			TouchScroll &touch = rare->touch;
 			touch.active = false;
 			touch.velocity = touch.release_velocity(t->get_position(), pointers.now(), touch.velocity);
 			touch.inertia = touch.box != INVALID_BOX && touch.velocity.length() > 60.0f;
@@ -1432,7 +1436,8 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				scroller.fling(*this, touch.box, touch.velocity);
 			}
 		}
-	} else if (d.is_valid() && touch.active && touch.index == d->get_index()) {
+	} else if (d.is_valid() && rare.is_made() && rare->touch.active && rare->touch.index == d->get_index()) {
+		TouchScroll &touch = rare->touch;
 		if (touch.box != INVALID_BOX) {
 			const Vector2 move = pointers.scroll_movement(*this, d->get_index(), d->get_relative(), allowed);
 			if (move != Vector2() && touch.choose) {
@@ -2144,14 +2149,18 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		if (hold.active && _alive(hold.node) && hold.node.id == n) {
 			_hold_cancel(false);
 		}
-		group_memory.erase(n);
-		dialog_return_values.erase(n);
+		if (rare.is_made()) {
+			rare->group_memory.erase(n);
+			rare->dialog_return_values.erase(n);
+		}
 		dialog_previous_focus.erase(n);
 		prompt_states.erase(n);
 		_drop_listeners(n);
 		HtmlConsole::detach_handlers(get_instance_id());
 		on_handlers.erase(n);
-		drag_drop.node_removed(*this, n);
+		if (rare.is_made()) {
+			rare->drag_drop.node_removed(*this, n);
+		}
 		pointers.node_removed(*this, n);
 		scroll_positions.erase(n);
 		scroller.node_removed(n);
@@ -2172,13 +2181,17 @@ void HtmlView::_clear_interaction_state() {
 	}
 	hidden_children.clear();
 	forms.clear(); // forms
-	drag_drop.clear(*this);
+	if (rare.is_made()) {
+		rare->drag_drop.clear(*this);
+	}
 	pointers.clear();
 	modals.clear();
 	inert_roots.clear();
 	dialog_previous_focus.clear();
-	dialog_return_values.clear();
-	group_memory.clear();
+	if (rare.is_made()) {
+		rare->dialog_return_values.clear();
+		rare->group_memory.clear();
+	}
 	prompt_states.clear();
 	prompts_seen_version = UINT64_MAX;
 	scroller.clear();
@@ -2450,6 +2463,82 @@ static bool _is_joy_accept(const Ref<InputEvent> &p_event) {
 	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
 }
 
+// The four directions a pad can hold: the action, the way the focus moves and the key a form control gets for it.
+static const struct {
+	const char *action;
+	HtmlView::Direction direction;
+	Key key;
+} NAV_DIRS[4] = {
+	{ "ui_up", HtmlView::DIR_UP, Key::UP },
+	{ "ui_down", HtmlView::DIR_DOWN, Key::DOWN },
+	{ "ui_left", HtmlView::DIR_LEFT, Key::LEFT },
+	{ "ui_right", HtmlView::DIR_RIGHT, Key::RIGHT },
+};
+
+// 0 to 3 (up, down, left, right) when the event is a D-pad button or stick tilt that presses a direction, else -1. Keys echo by themselves.
+int HtmlView::_pad_direction_of(const Ref<InputEvent> &p_event) const {
+	if (!p_event->is_class("InputEventJoypadButton") && !p_event->is_class("InputEventJoypadMotion")) {
+		return -1;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (p_event->is_action_pressed(NAV_DIRS[i].action, true)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void HtmlView::_nav_reset() {
+	nav_held = 0;
+	nav_repeat_dir = -1;
+	nav_repeat_event.unref();
+}
+
+// A pad event that lets a held direction go (the button up, or the stick back under its dead zone or across to the other side).
+void HtmlView::_nav_release(const Ref<InputEvent> &p_event) {
+	if (!nav_held) {
+		return;
+	}
+	for (int i = 0; i < 4; i++) {
+		if ((nav_held & (1 << i)) && p_event->is_action_released(NAV_DIRS[i].action)) {
+			nav_held &= ~(1 << i);
+			if (nav_repeat_dir == i) {
+				nav_repeat_dir = -1;
+				nav_repeat_event.unref();
+			}
+		}
+	}
+}
+
+// A stick sends a stream of motion events while it is held over: the step is made on the first, then repeats on a timer (the same rate
+// as a drag's, html_ui/input/pad_repeat_*), until the direction is let go. What no event reports (focus lost, the view hidden) is
+// caught by asking the input map whether the action is still down.
+void HtmlView::_nav_repeat_tick(double p_delta) {
+	if (!nav_held) {
+		return;
+	}
+	Input *input = Input::get_singleton();
+	for (int i = 0; i < 4; i++) {
+		if ((nav_held & (1 << i)) && (view_inert || !input || !input->is_action_pressed(NAV_DIRS[i].action))) {
+			nav_held &= ~(1 << i);
+			if (nav_repeat_dir == i) {
+				nav_repeat_dir = -1;
+				nav_repeat_event.unref();
+			}
+		}
+	}
+	if (nav_repeat_dir < 0 || nav_repeat_event.is_null()) {
+		return;
+	}
+	nav_repeat_wait -= p_delta;
+	if (nav_repeat_wait <= 0.0) {
+		const double interval = interaction_setting("html_ui/input/pad_repeat_interval", 0.14f);
+		nav_repeat_wait = MAX(nav_repeat_wait + interval, 0.0);
+		const Ref<InputEvent> event = nav_repeat_event; // the step may run script that lets go
+		_nav_step(event, nav_repeat_dir);
+	}
+}
+
 bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key) {
 	if ((!p_allow_key && p_event->is_class("InputEventKey")) || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		return false;
@@ -2458,54 +2547,72 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 	if (released.is_valid() && !released->is_pressed() && released->get_button_index() == JoyButton::A) {
 		_hold_release(false, StringName(ACTION_ACCEPT_NAME));
 	}
+	_nav_release(p_event);
 	if (!p_event->is_pressed() || !InputMap::get_singleton()) {
 		return false;
 	}
-	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
+	ensure_input_actions();
+	const int pad_dir = _pad_direction_of(p_event);
+	if (pad_dir >= 0) {
+		if (nav_held & (1 << pad_dir)) {
+			accept_event(); // the stick is still over: this is one more of its stream of motion events, not another push
+			return true;
+		}
+		// The left stick moves the virtual cursor, not the focus: nothing to repeat.
+		Ref<InputEventJoypadMotion> jm = p_event;
+		if (!(virtual_cursor_enabled && jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y))) {
+			nav_held |= 1 << pad_dir;
+			nav_repeat_dir = pad_dir;
+			nav_repeat_event = p_event;
+			nav_repeat_wait = interaction_setting("html_ui/input/pad_repeat_delay", 0.4f);
+		}
+	}
+	if (_nav_step(p_event, pad_dir)) {
 		accept_event();
+		return true;
+	}
+	return false; // nothing further that way: Godot's own focus navigation may move on to the next Control
+}
+
+bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
+	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
 		return true;
 	}
 	if (virtual_cursor_enabled) {
 		// The left stick moves the virtual cursor, not the focus.
 		Ref<InputEventJoypadMotion> jm = p_event;
 		if (jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y)) {
-			accept_event();
 			return true;
 		}
 	}
-	ensure_input_actions();
 	if (p_event->is_action_pressed("html_ui_page_previous", true) || p_event->is_action_pressed("html_ui_page_next", true)) {
-		if (_page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1)) {
-			accept_event();
-			return true;
+		return _page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1);
+	}
+	int dir = p_direction;
+	if (dir < 0) { // a key (its own echoes repeat it)
+		for (int i = 0; i < 4 && dir < 0; i++) {
+			if (p_event->is_action_pressed(NAV_DIRS[i].action, true)) {
+				dir = i;
+			}
+		}
+	}
+	if (dir < 0) {
+		if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
+			if (_alive(focused)) {
+				_activate(focused.id, true);
+				return true;
+			}
 		}
 		return false;
 	}
-	Direction d;
-	if (p_event->is_action_pressed("ui_up", true)) {
-		d = DIR_UP;
-	} else if (p_event->is_action_pressed("ui_down", true)) {
-		d = DIR_DOWN;
-	} else if (p_event->is_action_pressed("ui_left", true)) {
-		d = DIR_LEFT;
-	} else if (p_event->is_action_pressed("ui_right", true)) {
-		d = DIR_RIGHT;
-	} else if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
-		if (_alive(focused)) {
-			_activate(focused.id, true);
-			accept_event();
+	// A range slider and a drop-down select own the directions their keys use: the pad changes the value instead of leaving.
+	if (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion")) {
+		if (_alive(focused) && forms.pad_step(*this, focused.id, NAV_DIRS[dir].key)) {
 			return true;
 		}
-		return false;
-	} else {
-		return false;
 	}
 	bool trapped = false;
-	if (_spatial_impl(d, trapped) || trapped) {
-		accept_event();
-		return true;
-	}
-	return false; // nothing further that way: Godot's own focus navigation may move on to the next Control
+	return _spatial_impl(NAV_DIRS[dir].direction, trapped) || trapped;
 }
 
 void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
@@ -2522,11 +2629,12 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}
-	if (touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
+	if (rare.is_made() && rare->touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
 		accept_event();
 		return;
 	}
-	if (drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
+	// (a view with no drag state has only the pick up of a focused draggable element to start one)
+	if ((rare.is_made() || (_alive(focused) && HtmlUI::DragDrop::is_pick_up_input(p_event) && HtmlUI::DragDrop::pickable_for(*this, focused.id) != INVALID_NODE)) && rare.make().drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
 		accept_event();
 		return;
 	}

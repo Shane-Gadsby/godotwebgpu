@@ -37,6 +37,7 @@
 			<param index="1" name="value" type="Variant" />
 			<description>
 				Writes one property to the element's inline style, as [method HtmlElement.set_style] does, converting [param value] as described above ([code]""[/code] removes the declaration). Pushes an error and changes nothing for a name that is not a CSS property this view supports, or when the element has been removed. A value that the property cannot parse (a string such as [code]"banana"[/code] for [code]width[/code]) is ignored without a warning, and the declaration keeps what it had.
+				A number, a [Color] or a [Vector2] written to a property the element's own style already has in that form (written before from script, or in its [code]style[/code] attribute as a number with the same unit, [code]rgba(r, g, b, a)[/code] or a pair) goes into the style as the value it is: no CSS text is made of it and none is parsed, and the text of the [code]style[/code] attribute is only made when something reads it ([method HtmlElement.get_attribute], [method HtmlElement.get_style], [code]outer_html[/code], a selector such as [code][style*="..."][/code]). The first write of a property, or one that changes its form (a [code]0[/code] after a length, a [code]rgb()[/code] colour), goes through the text. What reads back is the same either way.
 			</description>
 		</method>
 	</methods>

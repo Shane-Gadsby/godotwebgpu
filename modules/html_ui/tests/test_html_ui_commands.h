@@ -265,10 +265,10 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Commands] a command that cannot run 
 	const int b = node_with_id(editor, "b");
 	REQUIRE(b > 0);
 
-	// Show or Hide Source flips the code view.
-	CHECK(editor->get_code_edit()->is_visible());
+	// Show or Hide Source flips the Source dock (a tab of the bottom panel).
+	CHECK(editor->is_source_shown());
 	CHECK(HtmlUICommands::run(editor, index_of("html_ui/toggle_source")));
-	CHECK_FALSE(editor->get_code_edit()->is_visible());
+	CHECK_FALSE(editor->is_source_shown());
 	// A command about the Source says to show it first, and runs once it is shown.
 	CHECK(HtmlUICommands::unavailable(editor, index_of("html_ui/toggle_comment")) == "Show the Source first.");
 	CHECK(HtmlUICommands::run(editor, index_of("html_ui/toggle_source")));

@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../css/css_stats.h"
 #include "../dom/html_limits.h"
 #include "presentational_hints.h"
 #include "style_engine_impl.h"
@@ -713,6 +714,7 @@ void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingRea
 // ---- Validation helpers shared with @supports and script-set properties ----
 
 bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_value) {
+	css_work_add(g_css_work.validity_checks);
 	if (String(p_name).begins_with("--")) {
 		return true;
 	}
@@ -3024,6 +3026,22 @@ StyleEngine::Impl::RegistrationError StyleEngine::Impl::make_registration(const 
 	return REG_OK;
 }
 
+// A media query of the sheets the index is made from. One that reads the viewport is kept with its answer: a resize asks it again and
+// makes the index again only when an answer is another.
+bool StyleEngine::Impl::media_matches(const CssTokenList &p_prelude) const {
+	const uint32_t before = css_viewport_read_count();
+	const bool matches = css_media_query_matches(p_prelude, env);
+	const uint32_t reads = css_viewport_read_count() - before;
+	if (reads != 0) {
+		media_reads_of_index += reads;
+		MediaCheck check;
+		check.prelude = p_prelude;
+		check.result = matches;
+		const_cast<Impl *>(this)->media_checks.push_back(check);
+	}
+	return matches;
+}
+
 void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth) {
 	if (p_depth > 32 || p_rule < 0 || p_rule >= p_sheet->rules.size()) {
 		return;
@@ -3038,7 +3056,7 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			break;
 		case CSS_RULE_MEDIA:
 			index_saw_media = true;
-			if (css_media_query_matches(r.prelude, env)) {
+			if (media_matches(r.prelude)) {
 				for (int c : r.child_rules) {
 					walk_rule(p_sheet, c, p_origin, p_depth + 1);
 				}
@@ -3251,7 +3269,7 @@ bool StyleEngine::Impl::import_conditions_match(const CssRule &p_import) const {
 	for (const CssToken &tok : media) {
 		any = any || tok.type != CSS_TOKEN_WHITESPACE;
 	}
-	return !any || css_media_query_matches(media, env);
+	return !any || media_matches(media);
 }
 
 void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports) {
@@ -3374,17 +3392,26 @@ bool StyleEngine::Impl::scoped_match(const Dom &p_dom, NodeId p_node, const Sele
 
 namespace {
 
-// Whether anything styled or indexed while it lives was computed from the viewport's size (see Impl::viewport_dependent).
+// Whether anything styled or indexed while it lives was computed from the viewport's size (see Impl::viewport_dependent). The reads an
+// element's own computation notes (ElementReadScope) and the ones an index build sorts out for itself (p_units false) are not counted
+// against it: what is left was read where nothing knows which element depends on it.
 template <typename T>
 struct ViewportReadWatch {
 	T &impl;
 	const uint32_t before = css_viewport_read_count();
 	const uint32_t height_before = css_viewport_height_read_count();
-	explicit ViewportReadWatch(T &p_impl) :
-			impl(p_impl) {}
+	const uint32_t tracked_before;
+	const bool units;
+	explicit ViewportReadWatch(T &p_impl, bool p_units = true) :
+			impl(p_impl), tracked_before(p_impl.tracked_viewport_reads), units(p_units) {}
 	~ViewportReadWatch() {
-		if (css_viewport_read_count() != before) {
-			impl.viewport_dependent = true;
+		const uint32_t reads = css_viewport_read_count() - before;
+		if (units) {
+			if (reads > impl.tracked_viewport_reads - tracked_before) {
+				impl.viewport_dependent = true;
+			}
+		} else {
+			impl.tracked_viewport_reads += reads;
 		}
 		if (css_viewport_height_read_count() != height_before) {
 			impl.viewport_height_dependent = true;
@@ -3392,12 +3419,32 @@ struct ViewportReadWatch {
 	}
 };
 
+// The reads the computation of one element's style makes: it is a reader of the viewport (its slot says so), and the update's watch
+// leaves them out.
+template <typename T>
+struct ElementReadScope {
+	T &impl;
+	bool &reads;
+	const uint32_t before = css_viewport_read_count();
+	ElementReadScope(T &p_impl, bool &r_reads) :
+			impl(p_impl), reads(r_reads) {}
+	~ElementReadScope() {
+		const uint32_t n = css_viewport_read_count() - before;
+		if (n != 0) {
+			reads = true;
+			impl.tracked_viewport_reads += n;
+		}
+	}
+};
+
 } // namespace
 
 void StyleEngine::Impl::rebuild_index() {
-	ViewportReadWatch<Impl> watch(*this);
+	ViewportReadWatch<Impl> watch(*this, false);
 	const uint32_t index_reads_before = css_viewport_read_count();
 	validation_viewport_reads = 0;
+	media_reads_of_index = 0;
+	media_checks.clear();
 	index_builds++;
 	drop_shared_index();
 	ix.clear();
@@ -3450,6 +3497,7 @@ void StyleEngine::Impl::rebuild_index() {
 	has_author_starting_rules = false;
 	// Author declarations number from 256 up: a presentational hint ranks below every one of them by its small index.
 	next_seq = 256;
+	flush_lazy_style_text(); // the attributes a typed write left unmade say what the entries say, and the entries go
 	inline_cache.clear();
 	hint_cache.clear();
 	forget_shared_styles();
@@ -3483,8 +3531,15 @@ void StyleEngine::Impl::rebuild_index() {
 	for (const KeyValue<StringName, RegisteredProperty> &kv : script_registered) {
 		registered[kv.key] = kv.value;
 	}
-	if (css_viewport_read_count() - index_reads_before > validation_viewport_reads) {
-		index_viewport_dependent = true; // something besides the checking of values (a media query) read the size
+	const uint32_t index_reads = css_viewport_read_count() - index_reads_before;
+	if (index_reads > validation_viewport_reads + media_reads_of_index) {
+		// Something besides the checking of values and the media queries read the size (a keyframe or a registered value made with it):
+		// nothing says which element holds it, so a resize makes the index and every style again.
+		index_viewport_dependent = true;
+		viewport_dependent = true;
+	}
+	if (media_reads_of_index != 0) {
+		media_viewport_dependent = true;
 	}
 	index_valid = true;
 }
@@ -4038,6 +4093,13 @@ void StyleEngine::Impl::apply_sibling_reads(Dom &p_dom) {
 }
 
 const DeclSet *StyleEngine::Impl::get_inline_set(const Dom &p_dom, NodeId p_node) {
+	if (p_dom.is_style_text_lazy(p_node)) {
+		// A typed write changed the declarations and left the attribute's text to be made when it is read: the entry is the truth.
+		const InlineEntry *lazy = inline_cache.getptr(p_node);
+		if (lazy && lazy->set.origin == ORIGIN_INLINE) {
+			return &lazy->set;
+		}
+	}
 	const String *style = p_dom.get_attribute(p_node, SNAME("style"));
 	if (!style || style->is_empty()) {
 		if (!inline_cache.is_empty()) {
@@ -4399,6 +4461,18 @@ void StyleEngine::Impl::apply_plain_declarations(const Vector<CssDeclaration> &p
 }
 
 void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, PseudoElement p_pseudo, CascadeResult &cr, ComputedStyle &s, int &r_kw) {
+	// Whether a length of this style asked the font for a measure (task 736): the style says so, to be worked out again when a face arrives.
+	struct FontReadNote {
+		ComputedStyle &style;
+		bool &seen;
+		const uint32_t before = css_font_metric_read_count();
+		~FontReadNote() {
+			if (css_font_metric_read_count() != before) {
+				style.reads_font_metrics = true;
+				seen = true;
+			}
+		}
+	} font_read_note{ s, font_readers_seen };
 	s = css_initial_style();
 	bool is_root = !p_parent && p_pseudo == PSEUDO_ELEMENT_NONE;
 	if (p_parent) {
@@ -4825,16 +4899,37 @@ bool StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	if (same) {
 		return false;
 	}
-	if (same_but_size && !impl->viewport_dependent) {
+	if (same_but_size && !impl->viewport_dependent && !impl->media_viewport_dependent && !impl->has_viewport_readers) {
 		return false; // Only the size (and what env() reads from the view's place) changed, and nothing that was styled has read either.
 	}
+	if (same_but_size && impl->resize_selective && !impl->viewport_dependent && impl->index_valid) {
+		// Every read of the size is a media query or a style whose slot knows it. A query that says what it said leaves the index as it is.
+		bool flipped = false;
+		for (const Impl::MediaCheck &check : impl->media_checks) {
+			if (css_media_query_matches(check.prelude, p_env) != check.result) {
+				flipped = true;
+				break;
+			}
+		}
+		if (!flipped) {
+			if (impl->has_viewport_readers) {
+				impl->style_serial++;
+				impl->pending_viewport_restyle = true; // the next update() restyles the elements that read the size, and what inherits from them
+			}
+			return false;
+		}
+	}
 	impl->style_serial++;
-	if (!same_but_size || impl->index_viewport_dependent) {
+	if (!same_but_size || impl->index_viewport_dependent || impl->media_viewport_dependent) {
 		impl->index_valid = false;
 	} else {
 		impl->force_full = true; // a size that only values were computed from: they are computed again, and the index stays
 	}
 	return true;
+}
+
+void StyleEngine::set_resize_selective(bool p_enabled) {
+	impl->resize_selective = p_enabled;
 }
 
 void StyleEngine::set_style_sharing_enabled(bool p_enabled) {
@@ -5238,6 +5333,29 @@ void StyleEngine::Impl::clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, 
 	}
 }
 
+// Marks for restyle the elements whose style (or a pseudo-element's) was computed from the viewport's size.
+void StyleEngine::Impl::mark_viewport_readers(Dom &p_dom, StyleResult &r_result) {
+	for (uint32_t i = 0; i < p_dom.size(); i++) {
+		if (!p_dom.is_alive(i)) {
+			continue;
+		}
+		const Node &n = p_dom.get(i);
+		if (n.type != NODE_ELEMENT || n.style_index < 0 || !r_result.styles.has_slot(n.style_index)) {
+			continue;
+		}
+		if (r_result.styles.entry(n.style_index).reads_viewport) {
+			p_dom.mark_dirty(i, DIRTY_STYLE);
+			viewport_restyled_marks++;
+		}
+	}
+	for (const StyleResult::PseudoStyle &ps : r_result.pseudo_styles) {
+		if (ps.style_index >= 0 && r_result.styles.has_slot(ps.style_index) && r_result.styles.entry(ps.style_index).reads_viewport && p_dom.is_alive(ps.element)) {
+			p_dom.mark_dirty(ps.element, DIRTY_STYLE);
+			viewport_restyled_marks++;
+		}
+	}
+}
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	Impl::CascadeLease cascade_lease(I);
@@ -5299,6 +5417,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	I.pending_donor_drops.clear();
 	if (full) {
+		I.has_viewport_readers = false; // (the styles that read the size are made again below, and say so)
+		I.pending_viewport_restyle = false;
 		I.shared_styles.clear(); // its donors go with the pool
 		r_result.may_have_content_visibility = false;
 		r_result.may_have_flows = false;
@@ -5339,6 +5459,15 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			drop_shared_table();
 			I.element_shares.clear();
 		}
+	}
+	if (I.pending_viewport_restyle) {
+		// The size changed and no media query flipped: the elements whose style was computed from the size are computed again (what
+		// inherits a value that moved restyles through the walk as for any change), and the shared styles that were made from the old
+		// size are not handed out.
+		I.pending_viewport_restyle = false;
+		drop_shared_table();
+		I.element_shares.clear();
+		I.mark_viewport_readers(p_dom, r_result);
 	}
 	bool any_change = false;
 	bool force_below = false;
@@ -5480,8 +5609,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			if (patch_diff & STYLE_DIFF_LAYOUT) {
 				const Node &pn = p_dom.get(child);
 				const bool width_only = I.patched_width_only && (!(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_width_only);
+				const bool geometry_only = !(patch_diff & STYLE_DIFF_LAYOUT_SHAPE) && (!(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_geometry_only);
 				p_dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
 				p_dom.get_mut(child).layout_width_only = width_only;
+				p_dom.get_mut(child).layout_geometry_only = geometry_only;
 			} else if (patch_diff & STYLE_DIFF_CONTAINING) {
 				p_dom.mark_containing_dirty(child);
 			} else if (patch_diff & STYLE_DIFF_PAINT) {
@@ -5544,8 +5675,12 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			uint64_t inline_hash = 0;
 			if (shareable) {
 				static const StringName style_attribute("style");
-				const String *inline_style = p_dom.get_attribute(child, style_attribute);
-				if (inline_style && !inline_style->is_empty()) {
+				// (one a typed write left without its text has a style of its own, as the comment says, and its text is not made for this)
+				const bool lazy_text = p_dom.is_style_text_lazy(child);
+				const String *inline_style = lazy_text ? nullptr : p_dom.get_attribute(child, style_attribute);
+				if (lazy_text) {
+					shareable = false;
+				} else if (inline_style && !inline_style->is_empty()) {
 					// Both hashes: String's alone gives texts that differ in two neighboring characters the same value too easily.
 					const uint32_t mixed = hash_murmur3_buffer(inline_style->ptr(), inline_style->length() * sizeof(char32_t));
 					inline_hash = MAX(inline_style->hash64() * 0x9E3779B97F4A7C15ull ^ ((uint64_t)mixed << 32 | mixed), 1u); // 0: none
@@ -5558,6 +5693,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			uint32_t style_class = 0;
 			bool uses_customs = false;
+			bool reads_vp = false; // computing the style read the size of the viewport (the slot says so)
 			// A style the element can take whole, from a donor of the pool, when nothing below would change it: no animation entry
 			// (transitions, animations, script animations, animated custom properties), none declared, not the body (its overflow goes
 			// to the viewport). @starting-style only matters to an element that animates, which this is not.
@@ -5592,6 +5728,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				kw = de.keyword;
 				style_class = de.klass;
 				uses_customs = de.uses_customs != 0;
+				reads_vp = de.reads_viewport;
 				if (adoptable(*de.style)) {
 					adopt_slot = p_donor;
 				} else {
@@ -5655,7 +5792,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const bool got_donor = style_class != 0;
 				uses_customs = got_donor ? uses_customs : cascade_uses_customs((*I.cascade_ptr));
 				if (!got_donor) {
-					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns, kw);
+					{
+						ElementReadScope<StyleEngine::Impl> reads(I, reads_vp);
+						I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns, kw);
+					}
 					style_class = I.next_style_class++;
 					if (shareable) {
 						if (adoptable(ns)) {
@@ -5669,6 +5809,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 							r_result.styles.klass(donor) = style_class;
 							r_result.styles.keyword(donor) = (uint8_t)kw;
 							r_result.styles.uses_customs(donor) = uses_customs ? 1 : 0;
+							r_result.styles.reads_viewport(donor) = reads_vp;
 							StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
 							entry.slot = donor;
 							entry.epoch = r_result.styles.epoch();
@@ -5712,7 +5853,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						inherits_changed = false;
 					}
 				} else {
-					diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					diff = STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 					r_result.styles.retain(adopt_slot);
 					cn.style_index = adopt_slot;
 					slot = adopt_slot;
@@ -5741,6 +5882,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						starting_cascade.clear();
 						I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, starting_cascade, parent_style, true);
 						int starting_kw = kw;
+						ElementReadScope<StyleEngine::Impl> reads(I, reads_vp);
 						I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, starting_cascade, starting_style, starting_kw);
 						if (ElementAnim *running = I.anims.getptr(child)) {
 							running->base = starting_style;
@@ -5799,7 +5941,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						slot = p_dom.get(child).style_index; // a shared style was copied first
 					}
 				} else {
-					diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					diff = STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 					r_result.note_style(ns);
 					slot = r_result.styles.add(std::move(ns));
 					cn.style_index = slot;
@@ -5807,6 +5949,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				r_result.styles.keyword(slot) = (uint8_t)kw;
 				r_result.styles.klass(slot) = style_class;
 				r_result.styles.uses_customs(slot) = uses_customs ? 1 : 0;
+				r_result.styles.reads_viewport(slot) = reads_vp;
+				if (reads_vp) {
+					I.has_viewport_readers = true;
+				}
 				if (adopt_possible_for_new) {
 					if (I.shared_styles.size() > 4096) {
 						drop_shared_table();
@@ -5820,7 +5966,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			// Pseudo-elements: skipped on display: none elements (they generate no boxes; on-demand readers compute them if asked).
 			if (I.skip_hidden_subtrees && r_result.styles[slot].display == DISPLAY_NONE) {
 				if (I.clear_pseudo_styles(r_result, child)) {
-					diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					diff |= STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 					I.hit_stamp++; // (a pseudo-element's box had a style: it may have been one hit testing prunes by)
 				}
 			} else {
@@ -5841,7 +5987,14 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						if (!(*I.cascade_ptr).touched.is_empty()) {
 							ComputedStyle ps;
 							int pkw = 0;
-							I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, (*I.cascade_ptr), ps, pkw);
+							bool pseudo_reads = false;
+							{
+								ElementReadScope<StyleEngine::Impl> reads(I, pseudo_reads);
+								I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, (*I.cascade_ptr), ps, pkw);
+							}
+							if (pseudo_reads) {
+								I.has_viewport_readers = true;
+							}
 							if ((pe != PSEUDO_ELEMENT_BEFORE && pe != PSEUDO_ELEMENT_AFTER) || !ps.content_none) {
 								present = true;
 								if (existing && r_result.pseudo_styles[*existing].style_index >= 0) {
@@ -5850,11 +6003,16 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 									if (r_result.styles[ps_slot].hit_special() != ps.hit_special()) {
 										I.hit_stamp++;
 									}
-									diff |= css_diff_styles(r_result.styles[ps_slot], ps);
+									{
+										// (A pseudo-element's box is built from its own style: a change of it is never one of geometry alone for the element.)
+										const uint8_t ps_diff = css_diff_styles(r_result.styles[ps_slot], ps);
+										diff |= (ps_diff & STYLE_DIFF_LAYOUT) ? (ps_diff | STYLE_DIFF_LAYOUT_SHAPE) : ps_diff;
+									}
 									r_result.note_style(ps);
 									r_result.styles.write(ps_slot) = ps;
 									r_result.styles.klass(ps_slot) = I.next_style_class++;
 									r_result.styles.uses_customs(ps_slot) = 0;
+									r_result.styles.reads_viewport(ps_slot) = pseudo_reads;
 								} else {
 									r_result.note_style(ps);
 									if (ps.hit_special()) {
@@ -5864,6 +6022,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 									r_result.styles.keyword(ps_slot) = (uint8_t)pkw;
 									r_result.styles.klass(ps_slot) = I.next_style_class++;
 									r_result.styles.uses_customs(ps_slot) = 0;
+									r_result.styles.reads_viewport(ps_slot) = pseudo_reads;
 									if (existing) {
 										r_result.pseudo_styles.write[*existing].style_index = ps_slot;
 										r_result.pseudo_styles.write[*existing].declared = (*I.cascade_ptr).touched;
@@ -5876,7 +6035,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 										r_result.pseudo_index[key] = r_result.pseudo_styles.size();
 										r_result.pseudo_styles.push_back(entry);
 									}
-									diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+									diff |= STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 								}
 							}
 						}
@@ -5887,7 +6046,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						}
 						r_result.styles.release(r_result.pseudo_styles[*existing].style_index);
 						r_result.pseudo_styles.write[*existing].style_index = -1;
-						diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+						diff |= STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 					}
 				}
 			}
@@ -5902,7 +6061,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				es.sibling_dependent = css_selector_sibling_combinator_steps() != sibling_steps_before;
 			}
 			if (diff & STYLE_DIFF_LAYOUT) {
-				p_dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
+				p_dom.mark_layout_dirty(child, !(diff & STYLE_DIFF_LAYOUT_SHAPE));
 			} else if (diff & STYLE_DIFF_CONTAINING) {
 				p_dom.mark_containing_dirty(child);
 			} else if (diff & STYLE_DIFF_PAINT) {
@@ -5968,6 +6127,15 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	I.prev_index.clear();
 	p_dom.note_dirty_cleared();
 	return any_change;
+}
+
+bool StyleEngine::has_font_metric_readers() const {
+	return impl->font_readers_seen;
+}
+
+void StyleEngine::note_fonts_changed() {
+	impl->forget_shared_styles();
+	impl->element_shares.clear();
 }
 
 uint32_t StyleEngine::get_computed_stamp() const {
@@ -6042,6 +6210,7 @@ bool StyleEngine::is_skip_hidden_subtrees_enabled() const {
 // ---- Script-set inline style ----
 
 static String _declarations_to_text(const Vector<CssDeclaration> &p_decls) {
+	css_work_add(g_css_work.declaration_texts);
 	String s;
 	for (const CssDeclaration &d : p_decls) {
 		if (!s.is_empty()) {
@@ -6288,6 +6457,222 @@ void StyleEngine::set_inline_number(Dom &p_dom, NodeId p_node, const StringName 
 	I.end_inline_write(p_dom, p_node, only_inline, d);
 }
 
+// ---- Typed writes (task 690) ----
+
+// Whether the entry is what the node's style attribute says: its text has not been made yet (a typed write), or it is the text of the entry.
+bool StyleEngine::Impl::inline_entry_current(const Dom &p_dom, NodeId p_node, const InlineEntry &p_entry) const {
+	if (p_dom.is_style_text_lazy(p_node)) {
+		return true;
+	}
+	const String *cur = p_dom.get_attribute(p_node, SNAME("style"));
+	return cur && p_entry.source == *cur;
+}
+
+String StyleEngine::Impl::style_text_for(NodeId p_node) {
+	const InlineEntry *e = inline_cache.getptr(p_node);
+	ERR_FAIL_NULL_V(e, String());
+	InlineEntry &entry = inline_cache[p_node];
+	entry.source = _declarations_to_text(entry.declarations); // (what the next reader of the cache compares the attribute with)
+	return entry.source;
+}
+
+void StyleEngine::Impl::dom_gone(Dom *p_dom) {
+	if (lazy_dom == p_dom) {
+		lazy_dom = nullptr;
+	}
+}
+
+void StyleEngine::Impl::flush_lazy_style_text() {
+	if (!lazy_dom) {
+		return;
+	}
+	LocalVector<NodeId> nodes;
+	for (const KeyValue<NodeId, InlineEntry> &kv : inline_cache) {
+		if (lazy_dom->is_style_text_lazy(kv.key)) {
+			nodes.push_back(kv.key);
+		}
+	}
+	for (const NodeId n : nodes) {
+		lazy_dom->materialize_style_text(n);
+	}
+}
+
+void StyleEngine::Impl::release_lazy_dom() {
+	if (lazy_dom) {
+		flush_lazy_style_text();
+		lazy_dom->set_style_text_provider(nullptr);
+		lazy_dom = nullptr;
+	}
+}
+
+// Whether the declaration the typed write targets has the tokens a value of that kind is written with.
+static bool typed_shape_fits(StyleEngine::InlineTypedValue::Kind p_kind, const CssTokenList &p_tokens) {
+	typedef StyleEngine::InlineTypedValue V;
+	const CssToken *t = p_tokens.ptr();
+	switch (p_kind) {
+		case V::NUMBER:
+			return p_tokens.size() == 1 && t[0].type == CSS_TOKEN_NUMBER;
+		case V::LENGTH_PX:
+			return p_tokens.size() == 1 && t[0].type == CSS_TOKEN_DIMENSION && t[0].value == "px";
+		case V::ANGLE_DEG:
+			return p_tokens.size() == 1 && t[0].type == CSS_TOKEN_DIMENSION && t[0].value == "deg";
+		case V::PAIR_PX:
+			return p_tokens.size() == 3 && t[0].type == CSS_TOKEN_DIMENSION && t[0].value == "px" && t[1].type == CSS_TOKEN_WHITESPACE && t[2].type == CSS_TOKEN_DIMENSION && t[2].value == "px";
+		case V::PAIR_NUMBER:
+			return p_tokens.size() == 3 && t[0].type == CSS_TOKEN_NUMBER && t[1].type == CSS_TOKEN_WHITESPACE && t[2].type == CSS_TOKEN_NUMBER;
+		case V::COLOR:
+			return p_tokens.size() == 12 && t[0].type == CSS_TOKEN_FUNCTION && t[0].value == "rgba" && t[1].type == CSS_TOKEN_NUMBER && t[2].type == CSS_TOKEN_COMMA && t[3].type == CSS_TOKEN_WHITESPACE && t[4].type == CSS_TOKEN_NUMBER && t[5].type == CSS_TOKEN_COMMA && t[6].type == CSS_TOKEN_WHITESPACE && t[7].type == CSS_TOKEN_NUMBER && t[8].type == CSS_TOKEN_COMMA && t[9].type == CSS_TOKEN_WHITESPACE && t[10].type == CSS_TOKEN_NUMBER && t[11].type == CSS_TOKEN_CLOSE_PAREN;
+	}
+	return false;
+}
+
+// The tokens of a kind that carry a number, and how many numbers it has.
+static int typed_slots(StyleEngine::InlineTypedValue::Kind p_kind, int *r_index) {
+	typedef StyleEngine::InlineTypedValue V;
+	switch (p_kind) {
+		case V::NUMBER:
+		case V::LENGTH_PX:
+		case V::ANGLE_DEG:
+			r_index[0] = 0;
+			return 1;
+		case V::PAIR_PX:
+		case V::PAIR_NUMBER:
+			r_index[0] = 0;
+			r_index[1] = 2;
+			return 2;
+		case V::COLOR:
+			r_index[0] = 1;
+			r_index[1] = 4;
+			r_index[2] = 7;
+			r_index[3] = 10;
+			return 4;
+	}
+	return 0;
+}
+
+bool StyleEngine::set_inline_typed(Dom &p_dom, NodeId p_node, const StringName &p_property, const InlineTypedValue &p_value, bool &r_handled) {
+	r_handled = false;
+	if (!p_dom.is_alive(p_node) || p_dom.get(p_node).type != NODE_ELEMENT) {
+		return false;
+	}
+	Impl &I = *impl;
+	Impl::InlineEntry *e = I.inline_cache.getptr(p_node);
+	if (!e || e->set.origin != ORIGIN_INLINE || (I.lazy_dom && I.lazy_dom != &p_dom) || !I.inline_entry_current(p_dom, p_node, *e)) {
+		return false; // no entry yet: the first write is a text one, which makes it
+	}
+	// The one declaration of the property, not important, with the shape this kind of value has.
+	int target = -1;
+	for (int i = 0; i < e->declarations.size(); i++) {
+		if (e->declarations[i].name == p_property) {
+			if (target >= 0) {
+				return false; // a dead earlier one: the text path drops it
+			}
+			target = i;
+		}
+	}
+	if (target < 0 || e->declarations[target].important || !typed_shape_fits(p_value.kind, e->declarations[target].value)) {
+		return false;
+	}
+	int index[4] = { 0, 0, 0, 0 };
+	const int slots = typed_slots(p_value.kind, index);
+	double number[4] = { 0.0, 0.0, 0.0, 0.0 };
+	bool integer[4] = { false, false, false, false };
+	for (int i = 0; i < slots; i++) {
+		if (!css_round_number(p_value.v[i], number[i], integer[i])) {
+			return false; // NaN, infinity: the text path says what they are
+		}
+	}
+	// The expanded declaration is the same tokens under the property's own name (a shorthand, or a value with var(), is not).
+	ExpandedDecl *expanded = nullptr;
+	const bool custom = String(p_property).begins_with("--");
+	const CssProp prop = custom ? CSS_PROP_CUSTOM : css_property_from_name(p_property);
+	if (prop == CSS_PROP_INVALID || (!custom && (css_is_shorthand(prop) || prop >= CSS_PROP_LONGHAND_COUNT))) {
+		return false;
+	}
+	for (ExpandedDecl &x : e->set.decls) {
+		if (x.decl_index == target) {
+			if (expanded || x.prop != prop || x.has_var || x.revert_layer || (custom && x.custom != p_property)) {
+				return false;
+			}
+			expanded = &x;
+		}
+	}
+	if (!expanded) {
+		return false;
+	}
+	const int last = e->declarations.size() - 1;
+	const bool moves = target != last;
+	if (moves) {
+		// The text path puts the property last. Where nothing after it reaches the same property that is only the order of the text, and
+		// it is kept; where something does (a shorthand, a logical alias), the text path decides.
+		const CssProp physical = custom ? CSS_PROP_CUSTOM : css_logical_to_physical(prop, false, 0);
+		for (const ExpandedDecl &x : e->set.decls) {
+			if (&x == expanded) {
+				continue;
+			}
+			if (x.has_var && x.prop != CSS_PROP_CUSTOM) {
+				return false;
+			}
+			if (custom ? (x.prop == CSS_PROP_CUSTOM && x.custom == p_property) : (x.prop != CSS_PROP_CUSTOM && (x.prop == prop || css_logical_to_physical((CssProp)x.prop, false, 0) == physical || css_is_shorthand((CssProp)x.prop)))) {
+				return false;
+			}
+		}
+	}
+	// Does it say what the declaration says? (A number written out by the tokenizer keeps its text: it is the same value when the text is.)
+	bool same = !moves;
+	{
+		const CssTokenList &tokens = e->declarations[target].value;
+		for (int i = 0; i < slots && same; i++) {
+			const CssToken &t = tokens[index[i]];
+			same = t.number == number[i] && t.number_is_integer == integer[i] && (t.value.is_empty() || t.type == CSS_TOKEN_DIMENSION || t.value == css_format_number(number[i]));
+		}
+	}
+	if (same) {
+		r_handled = true;
+		return false;
+	}
+	bool only_inline = false;
+	I.begin_inline_write(p_dom, p_node, only_inline);
+	// Written into the tokens. The expanded declaration shares them with the entry's: it lets go first, so the write is in place when nothing
+	// else holds them (a computed custom property does, and then it is copied, as any shared value is).
+	expanded->value = CssTokenList();
+	CssDeclaration &decl = e->declarations.write[target];
+	CssToken *tokens = decl.value.ptrw();
+	for (int i = 0; i < slots; i++) {
+		CssToken &t = tokens[index[i]];
+		t.number = number[i];
+		t.number_is_integer = integer[i];
+		if (t.type != CSS_TOKEN_DIMENSION) {
+			t.value = String(); // (written out from the number when the text is made)
+		}
+	}
+	expanded->value = decl.value;
+	if (moves) {
+		// The declaration goes last, as the text path puts it, and the others' places in the list move up one.
+		CssDeclaration moved = e->declarations[target];
+		for (int i = target; i < last; i++) {
+			e->declarations.write[i] = e->declarations[i + 1];
+		}
+		e->declarations.write[last] = moved;
+		for (ExpandedDecl &x : e->set.decls) {
+			if (x.decl_index == target) {
+				x.decl_index = last;
+				x.seq = I.next_seq++;
+			} else if (x.decl_index > target) {
+				x.decl_index--;
+			}
+		}
+	}
+	if (!I.lazy_dom) {
+		I.lazy_dom = &p_dom;
+		p_dom.set_style_text_provider(&I);
+	}
+	p_dom.note_style_text_written(p_node);
+	I.end_inline_write(p_dom, p_node, only_inline, e->declarations[last]);
+	r_handled = true;
+	return true;
+}
+
 // An inline value a script writes can go straight into the element's style when that is all that changed: nothing the element matches
 // changed, no declaration beats an inline one, and the property is a field of its own. The writes of a frame are listed
 // (InlineEntry::patched), the node says they are all there is (Node::style_inline_only: any other mark for the style takes that back),
@@ -6307,9 +6692,8 @@ void StyleEngine::Impl::end_inline_write(Dom &p_dom, NodeId p_node, bool p_only,
 		return;
 	}
 	InlineEntry *e = inline_cache.getptr(p_node);
-	const String *cur = p_dom.get_attribute(p_node, SNAME("style"));
 	const CssProp prop = css_property_from_name(p_decl.name);
-	if (!e || !cur || e->source != *cur || prop >= CSS_PROP_LONGHAND_COUNT || ((important_props[prop] || important_logical) && !e->won.has(prop)) || !css_is_patchable(prop, p_decl.value.ptr(), p_decl.value.size())) {
+	if (!e || !inline_entry_current(p_dom, p_node, *e) || prop >= CSS_PROP_LONGHAND_COUNT || ((important_props[prop] || important_logical) && !e->won.has(prop)) || !css_is_patchable(prop, p_decl.value.ptr(), p_decl.value.size())) {
 		return;
 	}
 	for (const CssDeclaration &d : e->declarations) {
@@ -6325,8 +6709,7 @@ void StyleEngine::Impl::end_inline_write(Dom &p_dom, NodeId p_node, bool p_only,
 
 bool StyleEngine::Impl::patch_inline(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, StyleResult &r_result, uint8_t &r_diff) {
 	InlineEntry *e = inline_cache.getptr(p_node);
-	const String *cur = p_dom.get_attribute(p_node, SNAME("style"));
-	if (!e || !cur || e->patched.is_empty() || e->source != *cur || has_inherit_keyword || has_attr_function || env.forced_colors || tix().inv_attr.has(SNAME("style")) || anims.getptr(p_node)) {
+	if (!e || e->patched.is_empty() || !inline_entry_current(p_dom, p_node, *e) || has_inherit_keyword || has_attr_function || env.forced_colors || tix().inv_attr.has(SNAME("style")) || anims.getptr(p_node)) {
 		return false;
 	}
 	{
