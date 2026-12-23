@@ -133,7 +133,6 @@ struct Feature {
 	bool settle = false; // run the clock until the typewriters and effects are done before measuring
 	bool frames = false; // a frame of the clock is one of the changes
 	bool find = false; // find in page is on, and going to the next match is one of the changes
-	bool known_cliff = false; // the work does grow with the page today (agent guide, "Known cliffs"); its guard may fail until that is fixed
 };
 
 static Vector<Feature> features() {
@@ -156,8 +155,8 @@ static Vector<Feature> features() {
 	}
 	add("text effect", "", "<p id='fx' style='-godot-text-effect: wave() rainbow()'>Waving words of a title</p>", "").frames = true;
 	add("blend mode", "", "<div id='bl' style='width: 50px; height: 20px; background: #e80; mix-blend-mode: multiply'></div>", "");
-	// A page with CSS counters is laid out from nothing for a text edit or a new row: the cliff the agent guide lists. Its own test case (may_fail).
-	add("css counters", "#list { counter-reset: n; } .row::before { counter-increment: n; content: counter(n) '. '; }", "", "").known_cliff = true;
+	// (Task 745: with counters a text edit or a new row laid out the whole page, 503 blocks at 1,000 elements and 4,003 at 8,000.)
+	add("css counters", "#list { counter-reset: n; } .row::before { counter-increment: n; content: counter(n) '. '; }", "", "");
 	add("input prompts", "", "<p><godot-input action='ui_accept'></godot-input> <godot-input action='ui_cancel'></godot-input></p>", "<p><godot-input action='ui_accept'></godot-input></p>");
 	add("slots", "", "<godot-slot name='a'></godot-slot><godot-slot name='b'></godot-slot>", "<godot-slot name='c'></godot-slot>");
 	add("find in page", "", "<p id='n1'>one needle here</p>", "<p id='n2'>another needle there</p>").find = true;
@@ -318,21 +317,8 @@ static String check_one_change(const Feature &p_feature) {
 
 TEST_CASE("[HtmlUI][Scale][Guard] one change costs the same on a page of 250 elements and of 8,000, with each page feature") {
 	for (const Feature &f : features()) {
-		if (!f.known_cliff) {
-			const String bad = check_one_change(f);
-			CHECK_MESSAGE(bad.is_empty(), bad);
-		}
-	}
-}
-
-// Known cliffs: the work follows the page today (the agent guide's "Known cliffs" says what to write instead). The same guard, in a case that
-// may fail: it prints what grows, and the day the cliff is fixed it passes and the feature moves to the list above (clear known_cliff).
-TEST_CASE("[HtmlUI][Scale][Guard][Cliff]" * doctest::may_fail()) {
-	for (const Feature &f : features()) {
-		if (f.known_cliff) {
-			const String bad = check_one_change(f);
-			CHECK_MESSAGE(bad.is_empty(), bad);
-		}
+		const String bad = check_one_change(f);
+		CHECK_MESSAGE(bad.is_empty(), bad);
 	}
 }
 

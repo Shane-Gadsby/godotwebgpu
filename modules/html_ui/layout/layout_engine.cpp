@@ -2269,8 +2269,11 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			return true;
 		}
 	}
-	if (r_tree.counters_author || r_tree.counters_exotic) {
-		return false; // A counter's value depends on the whole document before it.
+	// A counter's value depends on the whole document before it. A page with counters of its own is laid out in part when the counters at
+	// every element are known (LayoutTree::counter_states): a rebuilt subtree starts from them, and is checked against what it left (task 745).
+	const bool counter_mode = r_tree.counters_author && !r_tree.counters_exotic && r_tree.counter_states_usable() && p_dom.get_top_layer().is_empty() && r_tree.top_layer_nodes.is_empty();
+	if ((r_tree.counters_author || r_tree.counters_exotic) && !counter_mode) {
+		return false;
 	}
 	// The top layer and anchored boxes are placed against the whole view, and against boxes anywhere on the page. A change that a region
 	// confines moves nothing outside it, so they stand, unless the region holds one of them or an anchor (below).
@@ -2296,6 +2299,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	attach(r_tree, p_dom, p_styles);
 	height_memo.clear();
 	FlowCtx ctx(*this);
+	ctx.record_counters = counter_mode;
 	if (r_tree.has_sticky) {
 		undo_sticky_offsets(r_tree); // the geometry the cache holds is the layout's, not what scrolling made of it (the view applies the offsets again after)
 	}
@@ -2755,6 +2759,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				}
 			}
 			// The children the DOM took away (their indexes below count the list without them).
+			if (counter_mode && !plan.gone.is_empty()) {
+				ctx.counters_failed = true; // (a child the DOM took away: what it did to the counters is not known)
+			}
 			for (BoxId g : plan.gone) {
 				SubtreeShape gone;
 				doom(g, gone);
@@ -2773,9 +2780,12 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				}
 				r_tree.child_kind_counts[kind == FlowCtx::CHILD_REBUILD_REPLACE ? 0 : (kind == FlowCtx::CHILD_REBUILD_REMOVE ? 1 : 2)]++;
 				BoxId nb = INVALID_BOX;
+				if (kind == FlowCtx::CHILD_REBUILD_REMOVE && counter_mode) {
+					ctx.counters_removed(plan.children[k]);
+				}
 				if (kind != FlowCtx::CHILD_REBUILD_REMOVE) {
 					const uint32_t first_new = r_tree.boxes.size();
-					nb = ctx.rebuild_child(ob, plan.children[k]);
+					nb = ctx.rebuild_child(ob, plan.children[k], kind == FlowCtx::CHILD_REBUILD_INSERT);
 					SubtreeShape new_shape;
 					if (nb != INVALID_BOX) {
 						new_shape.add(r_tree, nb, false);
@@ -2809,8 +2819,8 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				ctx.set_child_boxes(ob, kids);
 			}
 		}
-		if (r_tree.counters_author || r_tree.counters_exotic) {
-			return false; // The rebuilt part brought counters in.
+		if (r_tree.counters_exotic || (r_tree.counters_author && !counter_mode) || ctx.counters_failed) {
+			return false; // The rebuilt part brought counters in, or changed what the rest of the page reads of them.
 		}
 		// Intrinsic sizes of the owner and of every ancestor up to the root depend on what changed. So do the heights measured
 		// for them and the layouts they cached, up to the region root (a confined change cannot be seen above it).

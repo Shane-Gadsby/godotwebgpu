@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../style/computed_style.h"
+#include "css_counters.h"
 #include "node_box_map.h"
 
 #include "core/math/rect2.h"
@@ -564,6 +565,28 @@ private:
 	}
 };
 
+// The CSS counters in scope at every element of the page, as the last build left them (task 745): `entry` is what stood before the element
+// applied its own counter properties, `exit` what the element after it sees. A rebuild of one subtree starts from `entry`, and is
+// told apart from a rebuild that changed what the rest of the page sees by `exit`. Made by FlowCtx while it builds a page whose styles
+// have counters (StyleResult::may_have_counters); `complete` says every element built since the last full build is in it.
+struct CounterStates {
+	struct Pair {
+		LocalVector<CounterScope::Instance> entry;
+		LocalVector<CounterScope::Instance> exit;
+	};
+	HashMap<NodeId, Pair> nodes;
+	uint32_t instances = 0; // counters held, over every entry and exit
+	bool complete = true;
+	// What it may hold: a page that nests deep with many counters would make the snapshots outgrow the page. Past this a page is laid out in full.
+	static constexpr uint32_t MAX_INSTANCES = 1u << 19;
+
+	void clear() {
+		nodes.clear();
+		instances = 0;
+		complete = true;
+	}
+};
+
 class LayoutTree {
 public:
 	LocalVector<Box> boxes; // boxes[0] is the initial containing block (viewport); its child is the root element's box
@@ -785,8 +808,11 @@ public:
 	uint32_t child_batches = 0; // owners whose several changed children (more than one added, removed or changed) were rebuilt together, each alone (task 696)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
 	// subtree cannot know: a document that sets counters itself, or numbers a list item outside a list, lays out in full.
+	// A page with author counters is laid out in part when `counter_states` holds the counters at every element (task 745): see CounterStates.
 	bool counters_author = false;
 	bool counters_exotic = false;
+	CounterStates *counter_states = nullptr;
+	bool counter_states_usable() const { return counter_states && counter_states->complete; }
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	// Re-points the boxes of the elements whose style moved to another slot since the last call (StyleResult::moves): a box holds its
@@ -796,6 +822,9 @@ public:
 	void clear(); // frees shaped text RIDs and anonymous styles
 	~LayoutTree() {
 		clear();
+		if (counter_states) {
+			memdelete(counter_states);
+		}
 		if (anchor_reuse_state) {
 			memdelete(anchor_reuse_state);
 		}

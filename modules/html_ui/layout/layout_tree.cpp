@@ -205,6 +205,10 @@ void LayoutTree::clear() {
 	dead_boxes = 0;
 	counters_author = false;
 	counters_exotic = false;
+	if (counter_states) {
+		memdelete(counter_states);
+		counter_states = nullptr;
+	}
 	damage.mark_full();
 }
 
