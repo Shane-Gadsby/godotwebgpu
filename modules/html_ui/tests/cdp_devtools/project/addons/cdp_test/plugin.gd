@@ -28,6 +28,7 @@ extends EditorPlugin
 #   {"cmd": "play"} / {"cmd": "stop"}     the game (game.tscn) is run, in a window of its own, and the stop button
 #   {"cmd": "godot_breakpoint", "path": "res://hero.gd", "line": 12, "on": true}   a click in the gutter of Godot's own script editor (1-based line)
 #   {"cmd": "godot_gutter", "path": "res://hero.gd"}   the lines (1-based) the gutter of Godot's script editor shows as breakpoints for that script
+#   {"cmd": "show_script", "path": "res://hero.gd", "line": 12}   the script editor opens on that script (it stays on that screen, for a screenshot)
 #   {"cmd": "godot_breakpoints"}          what the Breakpoints list of each debugger tab holds: {"trees": [{path: [lines]}, ...]}
 #   {"cmd": "quit"}
 
@@ -188,6 +189,10 @@ func _do(cmd: Dictionary) -> Dictionary:
 				rows.push_back(row + 1)
 			EditorInterface.set_main_screen_editor("UI")
 			return {"lines": rows}
+		"show_script":
+			# Godot's script editor shows a script (a look at its gutter), and stays on that screen.
+			var edit := await _script_editor_for(load(cmd.path) as Script, int(cmd.get("line", 1)))
+			return {} if edit != null else {"error": "no code editor shows " + str(cmd.path)}
 		"godot_breakpoints":
 			var trees := []
 			for t in _find_all(EditorInterface.get_base_control(), "Tree", []):

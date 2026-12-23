@@ -305,8 +305,12 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
   files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
   For a game run from the editor Sources also lists the project's `.gd` and `.gdb` files: a breakpoint set there stops the game, the stop shows
-  the stack and the scopes of each frame, and resume, step over, step into, step out and pause go to the editor's own debugger (a spike, task 671:
-  no object opening in the Scope pane, no conditional breakpoints or logpoints, no pause on exceptions).
+  the stack and the scopes of each frame (objects, arrays and `this` open in the Scope pane, Watch and the Console use the selected frame), and
+  resume, step over, step into, step out and pause go to the editor's own debugger, so Godot's Debugger panel and Chrome show the same stop. Breakpoints
+  can be conditional (a Godot expression of the frame's names) or logpoints, "Pause on exceptions" is Godot's ignore-errors switch, several games run at
+  once each have their own stop, and a breakpoint set in Chrome goes from Godot when that DevTools closes (and shows in the script editor's gutter).
+  Limits: no hover popover inside function bodies (Chrome reads the file as JavaScript), no colours of its own, no await stacks, and a local cannot be
+  edited (a member can).
   The Elements panel's Event Listeners pane lists an element's `on:*` attributes (with the line of the page that writes them) and the
   listeners a script added (with the script and line of the method). The Properties pane and, in the Console, `$0.listeners`, `$0.bindings` and `$0.pointer` (also on
   `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
