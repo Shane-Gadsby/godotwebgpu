@@ -11,7 +11,7 @@ self_test=0
 args=()
 for a in "$@"; do if [ "$a" = "--self-test" ]; then self_test=1; else args+=("$a"); fi; done
 editor="$(realpath "${args[0]:-$root/bin/godot.linuxbsd.editor.x86_64}")"
-default_guides="Box3D-Agent-Guide.md Braced-GDScript-Agent-Guide.md MetaHuman-Agent-Guide.md Engine-Additions-Agent-Guide.md Editor-Changes-Agent-Guide.md"
+default_guides="Box3D-Agent-Guide.md Braced-GDScript-Agent-Guide.md MetaHuman-Agent-Guide.md Engine-Additions-Agent-Guide.md Editor-Changes-Agent-Guide.md Dialogue-Agent-Guide.md"
 [ -x "$editor" ] || { echo "no editor binary at $editor"; exit 2; }
 # Keep this run's sound off the speakers when the helper exists.
 [ -f "$root/webgpu_tests/lib/silent.sh" ] && source "$root/webgpu_tests/lib/silent.sh"

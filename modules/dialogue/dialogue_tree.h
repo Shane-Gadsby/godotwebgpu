@@ -1,0 +1,243 @@
+/**************************************************************************/
+/*  dialogue_tree.h                                                       */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/string/ustring.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
+#include "core/templates/vector.h"
+#include "core/variant/dictionary.h"
+#include "core/variant/variant.h"
+
+// The tree of a `.talk` file (braces syntax) and everything that works on it as text: the parser, the writer, the checker and the
+// edit operations. The tree keeps what a writer typed (comments, translator notes, blank lines, line IDs, layout), so
+// parse -> write -> parse gives the same tree and an editor that builds or changes the tree without text writes a file a writer
+// can read. The runner (dialogue_runner.h) reads this tree as it is: it never has a second form of it.
+
+namespace DialogueTalk {
+
+enum StmtType {
+	ST_COMMENT,
+	ST_USE_CAST,
+	ST_SPEAKER,
+	ST_NODE,
+	ST_POOL,
+	ST_LINE,
+	ST_CHOICES, // A run of choices (and comments between them) in one block: block 0 holds ST_CHOICE and ST_COMMENT.
+	ST_CHOICE,
+	ST_IF, // Block 0 is the "then" branch, block 1 (when there is one) the "else" branch.
+	ST_SET,
+	ST_DO,
+	ST_CUE,
+	ST_JUMP,
+	ST_CALL,
+	ST_TYPE_COUNT,
+};
+
+struct Pair {
+	String key;
+	String value;
+};
+
+struct Diagnostic {
+	enum Severity {
+		SEV_ERROR,
+		SEV_WARNING,
+		SEV_INFO,
+	};
+	int line = 0; // 1-based; 0 when the problem is not at a place
+	int column = 0; // 1-based
+	Severity severity = SEV_ERROR;
+	String code;
+	String message;
+
+	Dictionary to_dictionary(const String &p_path = String()) const;
+	String to_string(const String &p_path = String()) const;
+};
+
+struct Stmt {
+	typedef LocalVector<Stmt *> Block;
+
+	int id = 0;
+	StmtType type = ST_COMMENT;
+	int line = 0; // Where it was read from (0 for a statement made by code).
+	int column = 0;
+	bool blank_before = false; // A blank line in the text before it.
+
+	String name; // node, pool, speaker id, cue name, set target, use cast path
+	String display; // speaker: the name shown
+	String speaker; // line: speaker id
+	String mood; // line: the `(mood)` of the speaker
+	String text; // line, choice and comment text
+	String expr; // node `when`, pool `when`, if condition, set right-hand side, do expression
+	String op; // set: "=", "+=", "-=", "*=", "/="
+	String target; // jump and call: `node`, `file:node`, `END`
+	Vector<String> args; // cue arguments
+	Vector<String> notes; // translator notes (`//:`) written above a line or choice
+	String cond; // the `[if ...]` modifier of a line or choice
+	bool once = false;
+	bool fallback = false;
+	bool locked = false; // `[locked "reason"]`
+	String locked_reason;
+	double cooldown = 0.0; // seconds, from `[cooldown 20s]`
+	bool braced = false; // a choice written with a body `{ }`
+	bool elif = false; // an `if` written as `else if`
+	bool is_note = false; // a comment that is a translator note (`//:`) not attached to a line
+	Vector<Pair> tags; // `#id:mar-0001`, in the order written
+	Vector<Pair> props; // speaker declarations: `portrait:res://a.png`
+
+	LocalVector<Block> blocks;
+	Stmt *parent = nullptr;
+	int parent_block = 0;
+
+	String get_tag(const String &p_key) const;
+	bool has_tag(const String &p_key) const;
+	void set_tag(const String &p_key, const String &p_value);
+	void remove_tag(const String &p_key);
+	String get_prop(const String &p_key) const;
+	bool has_body() const { return blocks.size() > 0; }
+};
+
+// What the checker asks about other files.
+class FileInfoProvider {
+public:
+	virtual ~FileInfoProvider() {}
+	// Finds the file a jump or call names from the file at p_from_path. Returns false when it cannot be found.
+	virtual bool lookup(const String &p_from_path, const String &p_file, String &r_path, HashSet<String> &r_nodes) = 0;
+};
+
+class Tree {
+	void _free_block(Stmt::Block &p_block);
+
+public:
+	Stmt::Block root;
+	HashMap<int, Stmt *> index;
+	int next_stmt_id = 1;
+	int next_line_id = 0; // The highest line ID number given by assign_line_ids(): an ID is never given twice.
+
+	struct LayoutEntry {
+		String name;
+		double x = 0.0;
+		double y = 0.0;
+	};
+	Vector<LayoutEntry> layout;
+
+	Tree() {}
+	~Tree();
+	Tree(const Tree &) = delete;
+	Tree &operator=(const Tree &) = delete;
+
+	void clear();
+	Stmt *make(StmtType p_type);
+	Stmt *get(int p_id) const;
+
+	// Text. parse() replaces the content; the diagnostics are the parse problems.
+	void parse(const String &p_text, Vector<Diagnostic> &r_diagnostics);
+	String write() const;
+	// The tree the other one has, ignoring where each was read from and the statement numbers.
+	bool equals(const Tree &p_other) const;
+	void copy_from(const Tree &p_other);
+
+	// Editing without text.
+	Error insert(Stmt *p_parent, int p_block, int p_index, Stmt *p_stmt); // p_parent null: the file's top level
+	void detach(Stmt *p_stmt);
+	void erase_detached(Stmt *p_stmt); // frees a statement that is in no block
+	void erase(Stmt *p_stmt); // detaches and frees it and everything inside it
+	Error move(Stmt *p_stmt, Stmt *p_parent, int p_block, int p_index);
+	Stmt::Block *get_block(Stmt *p_parent, int p_block);
+	int get_line_count_of(const Stmt *p_stmt) const;
+
+	Vector<Stmt *> find_all(StmtType p_type) const; // Anywhere in the file, in the order written.
+	Stmt *find_top(StmtType p_type, const String &p_name) const;
+	void get_layout(const String &p_name, double &r_x, double &r_y, bool &r_found) const;
+	void set_layout(const String &p_name, double p_x, double p_y);
+	void remove_layout(const String &p_name);
+
+	// Gives every line and choice that has no `#id` one: `<prefix>-<4 digits>`, above every number used before. Returns how many.
+	int assign_line_ids(const String &p_prefix);
+	// Renames a node and every jump and call in this file that names it. Returns how many targets changed.
+	int rename_target(const String &p_old, const String &p_new);
+
+	// Problems that need no other file: a line without an ID, a jump to a node this file has not got, an expression that does not
+	// parse, a second node of the same name that can never start. p_provider (may be null) answers for jumps into other files.
+	void check(const String &p_path, FileInfoProvider *p_provider, Vector<Diagnostic> &r_diagnostics) const;
+};
+
+// Helpers shared with the runner and the editor.
+String stmt_type_name(StmtType p_type);
+StmtType stmt_type_from_name(const String &p_name, bool &r_ok);
+Dictionary stmt_to_dictionary(const Stmt *p_stmt);
+Error stmt_apply_dictionary(Stmt *p_stmt, const Dictionary &p_spec);
+// Splits `file:node`. The node part is empty when the target names only a file (or only a node: then r_file is empty).
+void split_target(const String &p_target, String &r_file, String &r_node);
+// A duration such as `20s`, `500ms`, `2m`: seconds, or -1 when it is not one.
+double parse_duration(const String &p_text);
+String format_duration(double p_seconds);
+bool is_identifier(const String &p_text);
+// Line text with `{expr}` markers: the expression texts and where each one is in the text.
+struct Interpolation {
+	int start = 0;
+	int end = 0; // one past the closing brace
+	String expr;
+};
+void find_interpolations(const String &p_text, Vector<Interpolation> &r_found);
+// BBCode as written in line text, turned into markup the HtmlView accepts (text escaped), and into plain text.
+String bbcode_to_html(const String &p_text);
+String bbcode_to_plain(const String &p_text);
+
+// Colours for one line of text (the script editor's highlighter reads them; a line needs nothing from the lines around it).
+enum HighlightKind {
+	HK_TEXT,
+	HK_COMMENT,
+	HK_NOTE, // a translator note, `//:`
+	HK_KEYWORD,
+	HK_NAME, // a node, pool or target name
+	HK_SPEAKER,
+	HK_MOOD,
+	HK_STRING,
+	HK_MODIFIER, // `[once]`, `[if ...]`
+	HK_TAG,
+	HK_ID, // the `#id:` tag
+	HK_INTERP, // `{expr}` in text
+	HK_BBCODE, // `[color=green]` in text
+	HK_PUNCT,
+};
+
+struct HighlightSpan {
+	int start = 0;
+	int end = 0;
+	HighlightKind kind = HK_TEXT;
+};
+
+void highlight_line(const String &p_line, Vector<HighlightSpan> &r_spans);
+
+} // namespace DialogueTalk

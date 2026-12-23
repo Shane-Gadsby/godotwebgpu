@@ -1,0 +1,54 @@
+// res://dialogue/marra.talk
+// Invented. The lantern keeper at the top of the lighthouse stairs.
+use cast "res://dialogue/lighthouse.cast"
+speaker marra "Marra" portrait:res://art/marra.png color:#e6b450 voice:marra_low
+
+node start {
+    cue camera close_up marra
+    marra (tired): The lantern is failing.  #id:mar-0001
+    //: She means the lamp, not a person. Keep "lantern" in the translation.
+    marra (hopeful): Will you carry it?  #id:mar-0002
+    - I will.  #id:mar-0003 {
+        set Quest.lantern = "carried"
+        cue anim marra hand_over
+        do Lighthouse.dim_lamp()
+        marra: Then take it, and mind the wick.  #id:mar-0004
+        -> END
+    }
+    - Not today.  [once]  #id:mar-0005 {
+        marra (tired): Then it goes dark with me.  #id:mar-0006
+        -> start
+    }
+    - What happened to the last keeper?  [if Quest.met_keeper]  #id:mar-0007 {
+        -> keeper
+    }
+    - I can buy oil.  [if Player.coins >= 3] [locked "Costs 3 coins"]  #id:mar-0008 {
+        set Player.coins -= 3
+        set Lighthouse.oil += 1
+        marra (hopeful): That will last the night. Perhaps two.  #id:mar-0009
+        -> start
+    }
+    - [fallback]  #id:mar-0010 {
+        marra: You have said all there is to say. Go on up.
+        -> END
+    }
+}
+
+node keeper {
+    if seen("keeper") {
+        marra: I told you. Do not make me say it twice.  #id:mar-0011
+        -> start
+    }
+    marra (tired): Orsk kept it forty years.  #id:mar-0012
+    marra: One night he went down to the rocks, and the lamp stayed lit without him.  #id:mar-0013
+    cue sound lamp_hum
+    marra (afraid): It has not gone out since, and it should have.  #id:mar-0014
+    set Quest.keeper_story = true
+    -> keeper_hall:start
+}
+
+pool marra_greeting {
+    marra: Still burning, I see.  [if Quest.lantern == "carried"]  #id:mar-0101
+    marra (tired): Mind the dark.  #id:mar-0102
+    marra: Orsk would have liked you.  [once] [if Quest.keeper_story]  #id:mar-0103
+}

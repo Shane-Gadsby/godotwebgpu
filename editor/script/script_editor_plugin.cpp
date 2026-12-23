@@ -2596,7 +2596,7 @@ Ref<TextFile> DocumentEditorContainer::_load_text_file(const String &p_path, Err
 
 	text_file->set_file_path(local_path);
 	const String resource_type = ResourceLoader::get_resource_type(local_path);
-	if (resource_type == "CssStyleSheet" || resource_type == "HtmlDocument") {
+	if (resource_type == "CssStyleSheet" || resource_type == "HtmlDocument" || resource_type == "DialogueResource") {
 		// A style sheet or an HTML document is also a resource loaded from this path by HtmlViews, Themes and the inspector's
 		// pickers: it keeps the cache slot. Taking it would hand them this TextFile, so a picker refuses the file and an edit
 		// here never reaches them. (Other text files, .json included, keep upstream's behaviour.)
@@ -4868,8 +4868,8 @@ void ScriptEditorPlugin::edit(Object *p_object) {
 		script_editor->edit(p_script);
 	} else if (Object::cast_to<JSON>(p_object) || Object::cast_to<TextFile>(p_object)) {
 		script_editor->edit(Object::cast_to<Resource>(p_object));
-	} else if (p_object->is_class("CssStyleSheet")) {
-		// HTML UI: a .css file is text; open it as a TextFile here instead of in the inspector.
+	} else if (p_object->is_class("CssStyleSheet") || p_object->is_class("DialogueResource")) {
+		// HTML UI and dialogue: a .css, .talk or .cast file is text; open it as a TextFile here instead of in the inspector.
 		const Resource *res = Object::cast_to<Resource>(p_object);
 		if (res && !res->get_path().is_empty()) {
 			script_editor->open_file(res->get_path());
@@ -4888,8 +4888,8 @@ bool ScriptEditorPlugin::handles(Object *p_object) const {
 		}
 	} else if (Object::cast_to<TextFile>(p_object)) {
 		return true;
-	} else if (p_object->is_class("CssStyleSheet")) {
-		return true; // HTML UI, see edit().
+	} else if (p_object->is_class("CssStyleSheet") || p_object->is_class("DialogueResource")) {
+		return true; // HTML UI and dialogue, see edit().
 	}
 
 	return p_object->is_class("Script");
