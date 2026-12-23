@@ -287,6 +287,11 @@ private:
 	mutable uint64_t sibling_cache_version = UINT64_MAX;
 	mutable LocalVector<int32_t> sibling_cache_position;
 	mutable LocalVector<int32_t> sibling_cache_total;
+	// The same among the siblings of one tag, for :nth-of-type() and :first-of-type (the parts of a control are left out, as the
+	// selectors leave them out), filled a parent at a time like the two above and thrown away with them.
+	mutable LocalVector<int32_t> type_cache_position;
+	mutable LocalVector<int32_t> type_cache_total;
+	void _sibling_cache_validate() const;
 	// Work counters for the tests that hold a cost flat as a page grows (nodes and siblings visited, not time).
 	mutable uint64_t sibling_scan_steps = 0;
 	mutable uint64_t id_index_walk_steps = 0;
@@ -462,6 +467,9 @@ public:
 	NodeId get_element_by_id(const StringName &p_id) const;
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.
 	void get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
+	// The same among the element siblings that have the node's tag and are not parts of a control. For an element that is not itself a
+	// part of a control (a part has no cached position: false is returned and the caller counts by hand).
+	bool get_element_type_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
 	// Cost counters, for the tests: siblings walked to find a position (:nth-child(), :nth-of-type(), :first-of-type ...), nodes walked to
 	// build the id index, and nodes walked by the whole-page scans of the view (slots and media, prompts, video controls).
 	uint64_t get_sibling_scan_steps() const { return sibling_scan_steps; }

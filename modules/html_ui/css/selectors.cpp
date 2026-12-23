@@ -1538,6 +1538,11 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_ONLY_OF_TYPE: {
 			const bool before = p_simple.pseudo != PSEUDO_LAST_OF_TYPE;
 			const bool after = p_simple.pseudo != PSEUDO_FIRST_OF_TYPE;
+			// The place among the siblings of the type, from the cache the Dom keeps for the pass (a walk per element is quadratic on a long list).
+			int32_t type_start = 0, type_end = 0;
+			if (p_dom.get_element_type_position(p_element, type_start, type_end)) {
+				return (!before || type_start == 1) && (!after || type_end == 1);
+			}
 			if (before) {
 				for (NodeId n = _prev_element(p_dom, p_element); n != INVALID_NODE; n = _prev_element(p_dom, n)) {
 					p_dom.note_sibling_scan(1);
@@ -1568,6 +1573,12 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			}
 			const bool from_end = p_simple.pseudo == PSEUDO_NTH_LAST_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
 			const bool of_type = p_simple.pseudo == PSEUDO_NTH_OF_TYPE || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
+			if (of_type && !p_simple.argument) {
+				int32_t type_start = 0, type_end = 0;
+				if (p_dom.get_element_type_position(p_element, type_start, type_end)) {
+					return _anb_matches(p_simple.nth_a, p_simple.nth_b, from_end ? type_end : type_start);
+				}
+			}
 			if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope)) {
 				return false;
 			}

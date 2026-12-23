@@ -558,8 +558,6 @@ delete the line when that task lands.
   `bind:for` with `item, i in list`) on any page that changes while it is shown. Tasks 622 and 630.
 - **`:has()`** is quadratic in the number of siblings, and its budget of 50,000 selector steps runs out without a warning: the match then
   fails, so `:not(:has(.x))` turns true. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 624.
-- **`:nth-of-type`, `:nth-child` and the other position selectors** walk the siblings of every element they test. Fine on a menu, slow
-  on 2,000 rows. Write instead: a class per row, or let the model say which row is which. Task 624.
 - **Big pages** (2,000 rows, a language switch that rewrites everything). The DOM is walked on every change for video controls (when the
   page has a `video`, `audio`, slot or Lottie picture), slot positions and input prompts. `get_element_by_id()` rebuilds the whole id index
   after any insert or remove, so do not alternate inserting and looking up in a loop. A running transition keeps two computed styles, about
