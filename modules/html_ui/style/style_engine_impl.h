@@ -48,9 +48,111 @@ struct ExpandedDecl {
 	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
 	StringName custom; // CSS_PROP_CUSTOM: the property name.
 	CssTokenList value;
+	// The value typed ahead of time (task 678): a style in which only this property's fields are set, made when the rule's index was
+	// finalised, for a value that means the same to every element (css_value_is_context_free()). The cascade copies the property out of it
+	// instead of parsing the tokens again for each element. Null: not typed (a var(), an em, a url() ...), parse it. Owned by the
+	// PreparedValues of the RuleIndex the declaration is in, which is held for as long as the declaration is.
+	const ComputedStyle *prepared = nullptr;
 	int decl_index = -1; // Index in the source rule's (or style attribute's) declaration list.
 	uint32_t seq = 0; // Source order, global across sheets.
 	const String *base_path = nullptr; // For url() resolution.
+};
+
+// The styles that hold the typed values of an index's declarations (ExpandedDecl::prepared). A style holds one value of each property, so
+// the values of a property go into different styles ("banks"): the first of a property in the first bank, its second distinct value in the
+// second ... and a bank costs a style, not one per declaration; equal values of a property (a hundred `display: block`) share a place. Made
+// once when the index is finalised and never changed after, so views read it without a lock. Reference counted, because an index is copied
+// (a view's tables become the shared index) and its declarations keep pointing into the banks.
+class PreparedValues {
+	struct Block {
+		LocalVector<ComputedStyle *> banks;
+		uint16_t used[CSS_PROP_LONGHAND_COUNT] = {}; // banks holding a value of the property
+		HashMap<String, const ComputedStyle *> by_value; // (property, tokens) -> the bank
+		SafeNumeric<uint32_t> refs;
+		~Block() {
+			for (ComputedStyle *b : banks) {
+				memdelete(b);
+			}
+		}
+	};
+	Block *block = nullptr;
+
+	void release() {
+		if (block && block->refs.decrement() == 0) {
+			memdelete(block);
+		}
+		block = nullptr;
+	}
+
+public:
+	static constexpr uint32_t MAX_BANKS = 1024; // 4 MB: a page with more distinct values of one property than that parses the rest
+	PreparedValues() {}
+	PreparedValues(const PreparedValues &p_other) :
+			block(p_other.block) {
+		if (block) {
+			block->refs.increment();
+		}
+	}
+	PreparedValues &operator=(const PreparedValues &p_other) {
+		if (this != &p_other) {
+			if (p_other.block) {
+				p_other.block->refs.increment();
+			}
+			release();
+			block = p_other.block;
+		}
+		return *this;
+	}
+	~PreparedValues() { release(); }
+	void clear() { release(); }
+	void ensure() {
+		if (!block) {
+			begin();
+		}
+	}
+	void begin() {
+		release();
+		block = memnew(Block);
+		block->refs.set(1);
+	}
+	uint32_t bank_count() const { return block ? block->banks.size() : 0; }
+	// The bank that holds the value (key made by value_key()), or null when it has not been typed yet.
+	const ComputedStyle *find(const String &p_key) const {
+		const ComputedStyle *const *f = block ? block->by_value.getptr(p_key) : nullptr;
+		return f ? *f : nullptr;
+	}
+	// A bank with room for a value of p_prop (null when the cap is reached). The caller applies the value to it and then add()s it.
+	ComputedStyle *take(CssProp p_prop) {
+		if (!block) {
+			return nullptr;
+		}
+		const uint32_t slot = block->used[p_prop];
+		if (slot >= block->banks.size()) {
+			if (block->banks.size() >= MAX_BANKS) {
+				return nullptr;
+			}
+			ComputedStyle *bank = memnew(ComputedStyle);
+			*bank = css_initial_style();
+			block->banks.push_back(bank);
+		}
+		return block->banks[slot];
+	}
+	void keep(CssProp p_prop, const String &p_key, const ComputedStyle *p_bank) {
+		block->used[p_prop]++;
+		block->by_value.insert(p_key, p_bank);
+	}
+	void remember_untyped(const String &p_key) { block->by_value.insert(p_key, nullptr); }
+	bool knows(const String &p_key, const ComputedStyle *&r_bank) const {
+		if (!block) {
+			return false;
+		}
+		HashMap<String, const ComputedStyle *>::ConstIterator it = block->by_value.find(p_key);
+		if (!it) {
+			return false;
+		}
+		r_bank = it->value;
+		return true;
+	}
 };
 
 struct DeclSet {
@@ -478,10 +580,14 @@ struct StyleEngine::Impl {
 		};
 		bool finalized = false;
 		LazyBox<Keyed> keyed;
+		PreparedValues prepared; // what the declarations' `prepared` points into (prepare_rule_values())
+		bool values_prepared = false; // prepare_rule_values() has run on this index
 		void clear() {
 			finalized = false;
+			values_prepared = false;
 			keyed.reset();
-			sets.clear();
+			sets.clear(); // (before the values they point into)
+			prepared.clear();
 			selectors.clear();
 			empty_sets.clear();
 			empty_selectors.clear();
@@ -575,6 +681,14 @@ struct StyleEngine::Impl {
 	bool sibling_reads_valid = false;
 	void apply_sibling_reads(Dom &p_dom);
 	bool brute_force_matching = false; // tests: each_match() tries every selector of both indexes (the oracle for the buckets)
+	bool prepared_values_enabled = true; // tests: false parses every declaration for every element
+	bool visit_every_longhand = false; // tests: compute_style() looks at all 361 longhands for each element
+	uint64_t compute_visits = 0;
+	// A page of fewer elements than this does not type its own rules' values: a bank is a style of 5.7 KB and a small view would pay more
+	// for it than it saves (the heap tests of an empty and of a one element view). The shared user-agent index is always typed.
+	uint32_t prepare_min_elements = 256;
+	uint32_t prepare_hint = 0; // the element count of the page being styled, for the index built in ensure_index()
+	static void prepare_rule_values(RuleIndex &r_index, bool p_quirks); // types the context free declarations of an index (finalize_rule_index())
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
 	// A full restyle starts again with no styles, but a transition starts from the style of before: the old pool is kept until the pass
@@ -596,6 +710,7 @@ struct StyleEngine::Impl {
 		INV_DESCENDANTS = 1,
 		INV_SIBLINGS = 2,
 		INV_SIBLING_DESCENDANTS = 4, // (keyed entries only) the subject can be below a following sibling
+		INV_PREVIOUS = 8, // the elements before it: a :nth-last-child(n of S) counts the matches of S after its element
 	};
 	// A name that a selector reads from an element that is not its subject, with what the subject is: a change of the name on an element
 	// restyles the elements below it, after it, or below what is after it (flags) that are the subject's id, class or tag, instead of every
