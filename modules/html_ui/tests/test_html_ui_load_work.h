@@ -289,7 +289,7 @@ TEST_CASE("[HtmlUI][LoadWork] a view carries what it uses") {
 	CHECK_MESSAGE(sizeof(StyleEngine::Impl) <= 6000, "the style engine carries scratch");
 	CHECK_MESSAGE(sizeof(HtmlView) <= 13500, "the view carries sub-systems it does not use");
 	if (h0 != 0) {
-		CHECK_MESSAGE(per_empty <= 20000, "an empty view carries too much");
+		CHECK_MESSAGE(per_empty <= 19000, "an empty view carries too much");
 		CHECK_MESSAGE(per_hud <= 175000, "a simple view carries too much");
 	}
 }
