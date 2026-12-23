@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "cdp_evaluate.h"
+#include "cdp_output.h"
 #include "cdp_protocol.h"
 
 #include "core/templates/hash_map.h"
@@ -63,6 +65,10 @@ struct CdpConsoleState {
 	HashMap<String, Vector<int64_t>> lists;
 	Vector<String> list_order;
 	int next_list = 1;
+
+	// The values of the game the client holds (cdp_evaluate.h), and what it was told of the game's output (cdp_output.h).
+	CdpEvalState eval;
+	CdpOutputState output;
 };
 
 // A client enabled Runtime or Log: it is told the notice about the preview, the entries from before it attached, and the style warnings.

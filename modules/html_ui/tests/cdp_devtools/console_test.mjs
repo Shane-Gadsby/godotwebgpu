@@ -126,7 +126,7 @@ async function main() {
 	r = await ev1('$0');
 	check('$0 is the element selected in the preview', r.result?.result?.subtype === 'node' && /sell/.test(JSON.stringify(await a.rpc('DOM.describeNode', { objectId: r.result.result.objectId }))), JSON.stringify(r));
 	r = await ev1('1 + 1');
-	check('anything else gets a clear answer that there is no JavaScript', !!r.result?.exceptionDetails && /no JavaScript/i.test(r.result.result.description) && !r.error, JSON.stringify(r));
+	check('anything else gets a clear answer that the preview runs no expressions, and what it does take', !!r.result?.exceptionDetails && /runs no expressions/i.test(r.result.result.description) && /model\.gold/.test(r.result.result.description) && !r.error, JSON.stringify(r));
 	r = await ev1("$('[')");
 	check('a selector that is not valid is a SyntaxError that says so', /not a valid selector/.test(r.result?.result?.description || ''), JSON.stringify(r));
 	for (const [name, expression] of [['an unterminated string', "$('abc"], ['a missing bracket', "$('a'"], ['trailing text', "$('a') + 1"], ['a call of something else', "document.body.remove()"], ['an escape that does not exist', "$('\\q')"], ['a new line in a string', "$('a\nb')"], ['the empty expression', ''], ['only spaces', '   '], ['a name that starts like a query', '$0x'], ['$ alone', '$'], ['a template string', '$(`a`)'], ['two statements', "$('a'); $('b')"]]) {
@@ -144,7 +144,7 @@ async function main() {
 		check(`Runtime.evaluate ${JSON.stringify(bad)} is an error or a plain answer, not a crash`, !!r.error || !!r.result, JSON.stringify(r).slice(0, 200));
 	}
 	r = await a.rpc('Runtime.callFunctionOn', { functionDeclaration: 'function(){}', objectId: `node:${buyNode.nodeId}` });
-	check('Runtime.callFunctionOn answers that there is no JavaScript', !!r.error && /JavaScript/.test(r.error.message), JSON.stringify(r));
+	check('Runtime.callFunctionOn answers with the console\'s red error, not a result', !r.error && !!r.result?.exceptionDetails && /does not change/.test(r.result.result.description), JSON.stringify(r));
 	r = await a.rpc('Runtime.getProperties', { objectId: 'list:999' });
 	check('Runtime.getProperties of a list that is not there is an error', !!r.error, JSON.stringify(r));
 	for (let i = 0; i < 40; i++) await ev1("$$('li')");

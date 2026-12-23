@@ -198,6 +198,59 @@ async function main() {
 	check('an answer of 1.5 million characters arrives in pieces and whole', long.result?.outerHTML.length > 1500000 && long.result.outerHTML.includes('</p>'), `${long.result?.outerHTML.length}`);
 	check('a message that is not the protocol is an error, as it is for the editor\'s page', await (async () => { ws.send((await import('./cdp_client.mjs')).frame(1, 'nonsense')); return ws.until(() => ws.frames.some((f) => f.message?.error)); })());
 
+	// The console reads the game (board task 669): expressions with the game's names, objects that open, and what the game prints.
+	const ev = (expression, extra = {}) => ws.rpc('Runtime.evaluate', { expression, ...extra });
+	const ok = async (expression, extra) => { const r = await ev(expression, extra); return r.result?.exceptionDetails ? null : r.result?.result; };
+	const thrown = async (expression, extra) => (await ev(expression, extra)).result?.exceptionDetails ? (await ev(expression, extra)).result.result.description : '';
+	check('the console reads a live value of the game: model.gold * 2', (await ok('model.gold * 2'))?.value === 240);
+	check('an autoload by its name', (await ok('Stats.level'))?.value === 7);
+	check('an element of the page through a call', (await ok("view.get_element_by_id('title').text_content"))?.value === 'HUD');
+	check('and $(\'selector\') inside a longer expression', (await ok("$('#title').text_content + '!'"))?.value === 'HUD!');
+	check('an engine singleton', (await ok('Engine.get_frames_drawn() > 0'))?.value === true);
+	check('the scene tree and its root', (await ok('tree.root.name'))?.value === 'root' && (await ok('scene.name'))?.value === 'Game');
+	check('a name that does not exist is a ReferenceError', /^ReferenceError: nosuchname is not defined/.test(await thrown('nosuchname')), await thrown('nosuchname'));
+	check('what the frontend asks while typing (throwOnSideEffect) does not run a script method', /EvalError/.test(await thrown('model.add_gold(5)', { throwOnSideEffect: true, timeout: 500 })) && (await game({ cmd: 'hero' })).gold === 120);
+	check('pressing Enter runs it', (await ok('model.add_gold(5)'))?.value === 125 && (await game({ cmd: 'hero' })).gold === 125);
+	await ok('model.add_gold(-5)');
+	const hero = await ok('model', { generatePreview: true, objectGroup: 'console' });
+	check('the model is an object named by its script class, with a preview of its variables', hero?.className === 'Hero' && hero.preview?.properties.map((p) => p.name).join() === 'gold,items,position,label', JSON.stringify(hero));
+	const own = (await ws.rpc('Runtime.getProperties', { objectId: hero.objectId, ownProperties: true, generatePreview: true })).result;
+	check('it opens to its script variables, then its methods, with the script and class as internal rows', own.result[0].name === 'gold' && own.result[0].value.value === 120 && own.result.some((p) => p.name === 'add_gold' && p.value.type === 'function') && own.internalProperties.some((p) => p.name === '[[script]]' && p.value.value === 'res://hero.gd'), JSON.stringify(own).slice(0, 400));
+	check('the accessor call gets no rows, so none is listed twice', (await ws.rpc('Runtime.getProperties', { objectId: hero.objectId, accessorPropertiesOnly: true })).result.result.length === 0);
+	const pos = own.result.find((p) => p.name === 'position').value;
+	check('a Vector2 is its own text, and opens to its components', pos.description === 'Vector2(3, 4)' && (await ws.rpc('Runtime.getProperties', { objectId: pos.objectId })).result.result.map((p) => p.name + '=' + p.value.value).join() === 'x=3,y=4');
+	await ws.rpc('Runtime.releaseObjectGroup', { objectGroup: 'console' });
+	check('a group let go is no object any more', !!(await ws.rpc('Runtime.getProperties', { objectId: hero.objectId })).error);
+	check('the globals the frontend completes from', (await ws.rpc('Runtime.globalLexicalScopeNames', { executionContextId: 1 })).result.names.some((n) => n === 'Stats') && (await ws.rpc('Runtime.globalLexicalScopeNames', { executionContextId: 1 })).result.names.includes('Hero'));
+	await game({ cmd: 'temp' });
+	const temp = await ok("root.get_node('Game/Temp')", { objectGroup: 'console' });
+	check('a node is an object with its name', /Temp/.test(temp?.description || ''), JSON.stringify(temp));
+	await game({ cmd: 'temp_free' });
+	const freed = (await ws.rpc('Runtime.getProperties', { objectId: temp.objectId })).result;
+	check('a node that was freed says so, and nothing breaks', freed.result.length === 0 && freed.internalProperties[0].name === '[[state]]');
+	check('and the console still answers', (await ok('model.gold'))?.value === 120);
+	// What the game prints.
+	const readyLine = fs.readFileSync(path.join(PROJECT, 'game.gd'), 'utf8').split('\n').findIndex((l) => l.includes('print("game ready')) ;
+	const calls = () => ws.events.filter((e) => e.method === 'Runtime.consoleAPICalled');
+	const textOf = (e) => e.params.args.map((a) => a.value).join('|');
+	const ready = calls().find((e) => /game ready/.test(textOf(e)));
+	check('a print() from before the client attached is listed, with its script and line', !!ready && ready.params.type === 'log' && ready.params.stackTrace?.callFrames[0].url.endsWith('/game.gd') && ready.params.stackTrace.callFrames[0].lineNumber === readyLine, JSON.stringify(ready));
+	check('its text is a value after a fixed "%s", so a % in it is not a format', ready?.params.args[0].value === '%s');
+	let n = calls().length;
+	await game({ cmd: 'say', kind: 'print', text: 'a 100%d and %c here' });
+	await game({ cmd: 'say', kind: 'warn', text: 'a warning' });
+	await game({ cmd: 'say', kind: 'error', text: 'an error' });
+	check('print, push_warning and push_error arrive as log, warning and error', await ws.until(() => calls().length >= n + 3, 6000), `${calls().length - n}`);
+	const fresh = calls().slice(n);
+	check('in order, with the text as written', fresh.map((e) => e.params.type).join() === 'log,warning,error' && textOf(fresh[0]).includes('a 100%d and %c here') && /a warning/.test(textOf(fresh[1])), JSON.stringify(fresh.map(textOf)));
+	check('push_error of a script has the script and the line of the call', /game\.gd$/.test(fresh[2].params.stackTrace?.callFrames[0].url || '') && fresh[2].params.stackTrace.callFrames[0].lineNumber > 0, JSON.stringify(fresh[2].params.stackTrace));
+	n = calls().length;
+	await game({ cmd: 'flood', n: 600 });
+	await sleep(2500);
+	const flood = calls().slice(n);
+	check('a flood of 600 prints reaches the client capped, with the count of what was dropped', flood.length > 20 && flood.length < 400 && flood.some((e) => /messages of the game were not shown/.test(textOf(e))), `${flood.length}`);
+	check('and the game and the console go on', (await ok('model.gold'))?.value === 120);
+
 	// Stopped at a breakpoint, the game draws no frame and its page still answers.
 	await game({ cmd: 'count', on: true });
 	await game({ cmd: 'break' });
@@ -206,6 +259,7 @@ async function main() {
 	const one = await still();
 	await sleep(500);
 	check('a game stopped at a breakpoint answers, and stands still', !!one && one === await still(), `${one}`);
+	check('and its console reads a value and answers an expression', (await ok('model.gold * 3'))?.value === 360);
 
 	// The game ends, and runs again.
 	await editor({ cmd: 'stop' });

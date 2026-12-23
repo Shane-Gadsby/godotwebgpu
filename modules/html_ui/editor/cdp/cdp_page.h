@@ -47,6 +47,7 @@ class HtmlView;
 namespace HtmlUI {
 
 class CdpScreencaster;
+class CdpOutputLog;
 
 // One style sheet of the page, as the editor has it: the text of the file (or of the <style> element) the screen would patch.
 struct CdpSheet {
@@ -229,6 +230,11 @@ public:
 	virtual String get_console_notice() = 0;
 	// Moves on every time the page is loaded again, so a client's style warnings are read again.
 	virtual uint32_t get_reload_count() const = 0;
+	// Whether Runtime.evaluate runs expressions here (`model.gold * 2`): the pages of a running game do. The UI screen's preview answers only
+	// the queries ($0, $('selector'), ...): its editor is no place for an expression that can reach the whole process.
+	virtual bool console_runs_expressions() const { return false; }
+	// What the running game printed, or nullptr when this page is not in a game (cdp_output.h).
+	virtual CdpOutputLog *get_output_log() { return nullptr; }
 
 	// A client left (or was dropped): the page undoes what that client asked for, and may undo what it did.
 	virtual void session_closed(uint32_t p_connection, int p_sessions_left) = 0;

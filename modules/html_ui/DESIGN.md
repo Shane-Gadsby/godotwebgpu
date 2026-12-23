@@ -3011,7 +3011,7 @@ Files, one per piece so a stage adds a domain with one file and one line in `Cdp
 - `cdp_session.{h,cpp}`: one client's messages: JSON parse, the command table, replies and the events of the domains it enabled.
 - `cdp_protocol.h`, `cdp_page.h`, `cdp_domains.h`: the shared types, the page interface the domains see, the registration functions.
 - `cdp_browser.cpp` (Browser, Target, Page, Runtime, Inspector, Log, Network, Debugger and the "enable" commands the frontend sends
-  at start; `Runtime.evaluate` answers that there is no JavaScript), `cdp_dom.cpp` (DOM read), `cdp_overlay.cpp` (highlight, pick
+  at start; `Runtime.evaluate` answers that the preview runs no expressions), `cdp_dom.cpp` (DOM read), `cdp_overlay.cpp` (highlight, pick
   mode), `cdp_css.cpp` (the CSS domain, below) with `cdp_css_model.{h,cpp}` (the pure parts: line/column index, range and text checks,
   the CSSStyle builders) and `html_ui_cdp_css.cpp` (the screen's half of the CSS interface), `cdp_dom_edit.cpp` (the DOM editing
   commands, below) with `html_ui_cdp_dom.cpp` (the screen's half: the source patches and the undo mapping) and
@@ -3344,8 +3344,9 @@ frontend's own "file not found" rather than the source.
 `document.querySelectorAll('selector')`, strictly: one call, a string literal in quotes (escapes `\\`, `\'`, `\"`, `\n`), an optional `;`,
 at most 1024 characters of selector and 4096 of expression, no NUL. A valid query gives a node `RemoteObject` (null for no match) or a
 `NodeList(n)` array whose items `Runtime.getProperties` lists (at most 2000 nodes, 32 lists per client; the oldest are forgotten). Anything
-else is answered, with a result and `exceptionDetails`, that there is no JavaScript in a page of this screen; a query with a bad selector or
-a syntax slip is a `SyntaxError` and bad parameters are `-32602`. `Runtime.callFunctionOn` is the same no-JavaScript error.
+else is answered, in the UI screen's preview, with a result and `exceptionDetails` that it runs no expressions (a running game's page runs a Godot
+`Expression`: "Values in the console", below); a query with a bad selector or a syntax slip is a `SyntaxError` and bad parameters are `-32602`.
+`Runtime.callFunctionOn` answers the console's red error that the console does not change values (the edit of a value is the next phase).
 `Log.startViolationsReport` validates its config and does nothing (there are no long tasks to report).
 
 What the preview does not run. The editor's preview sets `script_handlers_enabled` to false and binds the page to its `html-sample-model`;
@@ -3577,6 +3578,54 @@ gets a warning in its console. Edits of elements, attributes, text and the style
 its scripts made of the file, so there is no place in the file to write them to. DevTools' undo works for both.
 
 Tests: `game_test.mjs`, the tenth part of the CDP `run.sh` (a real game run by the editor), and `[HtmlUI][DevTools][Game]`.
+
+### Values in the console (task 669)
+
+The Console of a game's page (`CdpPage::console_runs_expressions()`, true for `GamePage` and false for the UI screen's preview, where the editor
+process is not a place to run what a client types) reads the live values of the running game. The design is the board document
+`devtools-live-console-2026-12-23`, phase 1; phase 2 (statements, assignment, editing in place, autocomplete of methods, the paused frame) plugs into
+the seams named below. Code: `editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_output.{h,cpp}`, and the routing in `cdp_console.cpp`.
+
+- **What the frontend sends** (recorded from Chrome 159 against a game; the table is in the board document, "What the frontend sends"). At every
+  key it sends `Runtime.evaluate` with `throwOnSideEffect: true` (`timeout: 500`, `generatePreview: true`) for the grey preview, and
+  `Runtime.compileScript`, which only has to answer without an error. For completion it evaluates the text left of the dot into the object group
+  `completion` and asks `Runtime.getProperties` with `nonIndexedPropertiesOnly: true`; for the first word it evaluates `globalThis` the same way and
+  asks `Runtime.globalLexicalScopeNames`. A live expression repeats the evaluation four times a second (`throwOnSideEffect`, `timeout: 250`).
+  Opening an object asks `getProperties` twice: `accessorPropertiesOnly: true` (answered with no rows, or each row is listed twice) and
+  `ownProperties: true`. The edit of a value sends `Runtime.callFunctionOn` with `function(a, b) { this[a] = b; }`.
+- **The language** is Godot's `Expression` (`CdpScope` is its base object, so a bare name is one of ours: `view`, `model`, `tree`, `root`, `scene`,
+  an autoload, an engine singleton, a global class, `document` and `globalThis`, which are the scope itself). `$0` to `$4` are Expression's own
+  inputs (the selected element, then the four selected before it, kept by `DOM.setInspectedNode`); `$_`, `$('x')` and `$$('x')` are rewritten
+  outside strings to `_last`, `_q('x')` and `_qa('x')`. The five queries (`$0`, `$('x')`, `$$('x')`, `document.querySelector(All)()`, with
+  `.listeners` and the other members) are still parsed first, exactly as before, and keep their node objects.
+- **Two modes.** With `throwOnSideEffect` (the preview, a live expression, completion) Expression runs with const calls only and with a call filter
+  (`PreviewFilter`) that refuses a method a script defines (a script's method is not const to Expression: it runs and may write), a Callable and a
+  Signal; the utility functions that write (`print`, `push_error`, `randomize`, ...) are refused by name. The answer is `EvalError: Possible
+  side-effect in debug-evaluate`, which the frontend shows as no preview. Without it, an Enter, every call runs as the game's own code would. A script
+  error stops Godot's debugger at the line, so error breaks are switched off for the length of the call (`NoErrorBreaks`).
+- **Remote objects** (`cdp_remote_object()`): numbers, booleans, strings and null by value; an Array (and the Packed arrays) and a Dictionary as an
+  object with a preview; a built-in value (`Vector2`, `Color`, ...) as Godot's own text with its components as the properties; an `Object` by its
+  script's class name, else the script file, else the engine class, with a preview of its script variables; an `HtmlElement` of the page as the node
+  object `$0` already was. Values are held per client under `obj:N` ids (`CdpEvalState`, 512 at most, the oldest goes first); a RefCounted a client
+  holds stays alive, an Object is held by id and checked on every use (a freed one lists a `[[state]]: freed` row). `releaseObject` and
+  `releaseObjectGroup` free them, which matters because every preview makes one.
+- **`Runtime.getProperties`** lists an Object's script variables first, then its engine properties that the editor shows, then the script's methods as
+  functions, and puts `[[script]]`, `[[class]]`, `[[parent]]`, `[[children]]` and `[[signals]]` in `internalProperties`. An Array lists 2000 entries and
+  its `length`, a Dictionary 2000 keys; `nonIndexedPropertiesOnly` leaves out the indexes. Reading calls the getters, as Godot's remote inspector does.
+- **Seams for phase 2.** `Held::owner` and `Held::key` say where a value was read from (the object and the property) for the write behind
+  `Runtime.callFunctionOn`, whose answer is now the console's red error; `cdp_evaluate_expression()` is where a statement route is tried when the text
+  is not an Expression; `Runtime.globalLexicalScopeNames` and the scope's property list already give completion its names.
+
+#### The game's output
+
+`CdpOutputLog` keeps the last 500 lines of what the game printed, from the moment it starts (`html_debugger_initialize()` installs a print handler and
+an error handler when the game has a debugger connection, that is, when the editor ran it). It is the game's, not a page's: `GamePage::get_output_log()`
+gives it to every page's sessions. A client that has the Runtime domain is told the last 200 on `Runtime.enable` and the rest once a frame as
+`Runtime.consoleAPICalled` (`log`, `warning` or `error`) with the script and line of the call (a backtrace taken for the first 20 prints of a
+16 ms window) as the stack trace. The text goes as the second argument after a fixed `"%s"`, so a `%d` or `%c` in what the game wrote is shown as
+written. A client is told 40 a frame and 300 a second at most; the rest are counted and one warning says how many (once a second). An error that raised
+inside an event handler is the page's own console entry (`HtmlConsole`) and is not told twice. The editor's own debugger still gets the output as it
+always did.
 
 ## Selecting page text by touch (task 520)
 

@@ -171,7 +171,7 @@ async function main() {
 	await ok('Runtime.releaseObjectGroup', { objectGroup: 'x' });
 	{
 		const m = await ws.rpc('Runtime.evaluate', { expression: '1+1' });
-		check('Runtime.evaluate answers that there is no JavaScript', !m.error && !!m.result?.exceptionDetails && /JavaScript/.test(m.result.result.description), JSON.stringify(m));
+		check('Runtime.evaluate of an expression in the UI screen\'s preview answers that it runs none', !m.error && !!m.result?.exceptionDetails && /runs no expressions/.test(m.result.result.description), JSON.stringify(m));
 	}
 	await ok('Inspector.enable', {});
 	await ok('Log.enable', {});

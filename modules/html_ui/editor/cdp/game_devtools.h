@@ -188,6 +188,8 @@ public:
 	virtual void clear_overlays(uint32_t p_connection) override;
 	virtual String get_console_notice() override;
 	virtual uint32_t get_reload_count() const override { return epoch; }
+	virtual bool console_runs_expressions() const override { return true; }
+	virtual CdpOutputLog *get_output_log() override;
 	virtual void session_closed(uint32_t p_connection, int p_sessions_left) override;
 };
 
