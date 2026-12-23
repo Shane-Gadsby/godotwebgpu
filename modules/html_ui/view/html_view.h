@@ -304,8 +304,30 @@ private:
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
-	bool sheets_dirty = true;
+	// The sheets must be handed to the style engine again before the next update. Any assignment (`sheets_dirty = true`) asks for the
+	// whole job: collect the document's sheets, make the entries, restyle every element. note_edit() asks for less, and only when
+	// nothing asked for the whole job: a sheet's text changed, or a value of the theme did (task 688; _update_sheets_incrementally()).
+	struct SheetsDirty {
+		bool dirty = true;
+		bool edits_only = false;
+		SheetsDirty &operator=(bool p_dirty) {
+			dirty = p_dirty;
+			edits_only = false;
+			return *this;
+		}
+		operator bool() const { return dirty; }
+		void note_edit() {
+			if (!dirty) {
+				dirty = true;
+				edits_only = true;
+			}
+		}
+	};
+	SheetsDirty sheets_dirty;
 	uint32_t sheet_rebuilds = 0; // how often the sheets were collected and handed to the style engine again (a restyle of the whole page follows each)
+	uint32_t sheet_edits = 0; // how often an edit of a sheet or a theme value was taken without that: only the elements the changed rules reach restyled
+	uint32_t sheet_edit_marked = 0; // the elements the last of those marked for a restyle
+	uint32_t font_faces_kept = 0; // how often the sheets were handed over again and the faces they declare were the ones registered
 
 	bool style_full = true;
 	bool layout_forced = true;
@@ -457,6 +479,8 @@ private:
 	String pending_fragment; // a #fragment in the base path of the document being loaded: navigated to once it is laid out
 	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
+	uint64_t font_faces_signature = 0; // what the @font-face rules said when the faces were last registered (_font_faces_signature()); 0: never
+	uint64_t _font_faces_signature();
 	uint64_t face_list = 0; // the faces this view registered (HtmlUI::FontResolver::get_face_list()); 0 before it has
 	void _note_face_list(uint64_t p_list); // (the resolver keeps what it resolved against a list some view holds)
 	void _use_font_faces(); // the list in force is the last view's: this view's faces are put back before it lays out or draws
@@ -802,6 +826,9 @@ private:
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
 	void _rebuild_sheet_entries();
+	// view/html_view_sheet_edits.cpp: an edit of a sheet's text or of a theme value, without the whole page restyled.
+	bool _update_sheets_incrementally();
+	bool _refresh_document_sheets_in_place();
 	// The theme as --theme-<Type>-<item> custom properties (view/html_view_theme.cpp).
 	Ref<CssStyleSheet> theme_variables_sheet;
 	String _make_theme_variable_source();
@@ -1521,6 +1548,7 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
+	static bool sheet_edits_incremental; // (tests) false: every edit of a sheet or a theme value restyles the whole page, as it did before task 688
 	static uint64_t get_input_action_checks_for_test(); // how often a frame or an event looked the html_ui input actions up (process-wide)
 	uint32_t get_events_made_for_test() const { return events_made; } // every DOM event built so far, by any path (one nothing listens to is not)
 	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far

@@ -168,8 +168,12 @@ public:
 	// expression that is neither var(--name) nor font-face("Family").
 	static bool set_link(Object *p_object, const String &p_property, const String &p_expression);
 	// Reads every link of the object again; true when a property changed.
-	static bool apply_links(Object *p_object);
-	static void apply_all();
+	// p_only_variable: only the links to that variable are read again (a value that moved says which; the property list of the object
+	// is not asked for the others, task 688). Empty: every link.
+	static bool apply_links(Object *p_object, const String &p_only_variable = String());
+	static void apply_all(const String &p_only_variable = String());
+	static uint64_t get_links_read_for_test(); // the links apply_links() has read so far, in the process (tests count what a value that moved reads)
+	static bool read_only_moved_variable; // (tests) false: a value that moved reads every link of every object again (before task 688)
 
 	// What var(--name) is to the object: the nearest Theme in scope, then the fallback.
 	static bool find_variable(const Object *p_object, const String &p_name, Variable &r_variable);

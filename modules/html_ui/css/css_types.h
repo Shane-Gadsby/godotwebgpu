@@ -342,6 +342,18 @@ struct CssStyleSheetData {
 	// Which parse this is, numbered from one counter for the whole process (view/css_style_sheet.cpp). The style engine keeps what it
 	// worked out about a sheet's rules for every view that links the sheet, and drops it when the number moves. 0: not numbered.
 	uint64_t revision = 0;
+	// What the sheet was before its last parse (CssStyleSheet::set_source() keeps one generation, with its own `previous` cut): a view that
+	// finds the sheet edited compares the two, so it restyles the elements that the rules that differ can reach and no others (task 688).
+	// Null for a sheet that was never edited. Read it only when `previous->data.revision` is the revision the view handed to the engine.
+	Ref<RefCounted> previous;
+};
+
+// The old parse of an edited sheet, held by CssStyleSheetData::previous.
+class CssPreviousSheet : public RefCounted {
+public:
+	CssStyleSheetData *data = nullptr;
+	CssPreviousSheet() { data = memnew(CssStyleSheetData); }
+	~CssPreviousSheet() { memdelete(data); }
 };
 
 enum CascadeOrigin : uint8_t {
