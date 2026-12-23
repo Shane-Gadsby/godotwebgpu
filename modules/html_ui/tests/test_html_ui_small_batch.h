@@ -198,4 +198,57 @@ TEST_CASE("[HtmlUI][SmallBatch] a stylebox page is not walked for styleboxes aft
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] StyleBoxCss builds the meshes of a size once and shifts them for another place (DOM-20)") {
+	Ref<StyleBoxFlat> base;
+	base.instantiate();
+	base->set_bg_color(Color(1, 1, 1, 0.5f)); // not opaque: the shadow is cut out of the box
+	base->set_corner_radius_all(8);
+	Vector<StyleBoxCss::ShadowSpec> shadows;
+	StyleBoxCss::ShadowSpec s;
+	s.color = Color(0, 0, 0, 0.6f);
+	s.offset = Vector2(2, 3);
+	s.blur = 10.0f;
+	s.spread = 1.0f;
+	shadows.push_back(s);
+	Ref<StyleBoxCss> box;
+	box.instantiate();
+	box->set_base(base);
+	box->set_shadows(shadows);
+	Vector<StyleBoxCss::Triangles> first, second, fresh;
+	box->build_meshes(Rect2(10, 10, 100, 50), 0, first);
+	CHECK(box->get_mesh_builds() == 1);
+	box->build_meshes(Rect2(40, 90, 100, 50), 0, second);
+	CHECK_MESSAGE(box->get_mesh_builds() == 1, "the same size elsewhere takes the meshes it has");
+	REQUIRE(first.size() == second.size());
+	REQUIRE(first.size() > 0);
+	// Against a box that never saw another place.
+	Ref<StyleBoxCss> other;
+	other.instantiate();
+	other->set_base(base);
+	other->set_shadows(shadows);
+	other->build_meshes(Rect2(40, 90, 100, 50), 0, fresh);
+	REQUIRE(fresh.size() == second.size());
+	for (int m = 0; m < fresh.size(); m++) {
+		REQUIRE(fresh[m].points.size() == second[m].points.size());
+		CHECK(fresh[m].indices == second[m].indices);
+		for (int i = 0; i < fresh[m].points.size(); i++) {
+			REQUIRE(fresh[m].points[i].is_equal_approx(second[m].points[i]));
+		}
+	}
+	// What the meshes read from the box changes them: a new radius is a new build.
+	base->set_corner_radius_all(14);
+	Vector<StyleBoxCss::Triangles> rounder;
+	box->build_meshes(Rect2(40, 90, 100, 50), 0, rounder);
+	CHECK(box->get_mesh_builds() == 2);
+	// And draw() itself: the parts it had not asked for are built once, and a redraw elsewhere builds nothing.
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID item = rs->canvas_item_create();
+	box->draw(item, Rect2(40, 90, 100, 50));
+	const uint32_t builds = box->get_mesh_builds();
+	box->draw(item, Rect2(41, 91, 100, 50));
+	box->draw(item, Rect2(60, 20, 100, 50));
+	CHECK(box->get_mesh_builds() == builds);
+	rs->free_rid(item);
+}
+
 } // namespace TestHtmlUISmallBatch
