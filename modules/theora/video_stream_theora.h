@@ -33,6 +33,7 @@
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/os/thread.h"
+#include "core/templates/safe_refcount.h"
 #include "scene/resources/video_stream.h"
 
 #include <theora/theoradec.h>
@@ -90,8 +91,8 @@ class VideoStreamPlaybackTheora : public VideoStreamPlayback {
 	int pp_level = 0;
 	int pp_inc = 0;
 
-	bool playing = false;
-	bool paused = false;
+	SafeFlag playing; // Read by the audio thread (VideoStreamPlayer::_mix_audio) while the main thread sets it.
+	SafeFlag paused;
 
 	bool dup_frame = false;
 	bool has_video = false;

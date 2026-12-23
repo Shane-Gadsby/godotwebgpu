@@ -60,8 +60,8 @@
 #include "servers/display/display_server.h"
 #include "servers/text/text_server.h"
 
-// Not under AddressSanitizer: its allocator answers mallinfo2() with zeros, so the method says -1 (not available) there.
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED)
+// Not under AddressSanitizer and ThreadSanitizer: their allocators answer mallinfo2() with zeros, so the method says -1 (not available) there.
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
 #include <malloc.h>
 #define HTML_UI_HAVE_MALLINFO2 1
 #endif
@@ -236,6 +236,10 @@ void HtmlView::_watch_shaders() {
 	if (display_list.chunks_valid && display_list.chunks_with_shaders == 0 && watched_shaders.is_empty()) {
 		return;
 	}
+	if (display_list.chunks_valid && display_list.watch_serial == watched_shader_serial) {
+		return; // no chunk with a shader or a stylebox came or went since the last look
+	}
+	watched_shader_serial = display_list.watch_serial;
 	const Callable on_changed = callable_mp(this, &HtmlView::_on_shader_changed);
 	Vector<Ref<Shader>> now;
 	display_list.collect_shaders(now);
@@ -256,6 +260,10 @@ void HtmlView::_watch_styleboxes() {
 	if (display_list.chunks_valid && display_list.chunks_with_styleboxes == 0 && watched_styleboxes.is_empty()) {
 		return;
 	}
+	if (display_list.chunks_valid && display_list.watch_serial == watched_stylebox_serial) {
+		return; // no chunk with a shader or a stylebox came or went since the last look
+	}
+	watched_stylebox_serial = display_list.watch_serial;
 	const Callable on_changed = callable_mp(this, &HtmlView::_on_stylebox_changed);
 	Vector<Ref<StyleBox>> now;
 	display_list.collect_styleboxes(now);

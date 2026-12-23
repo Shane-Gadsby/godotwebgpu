@@ -764,6 +764,8 @@ private:
 	// ---- Internals ----
 	void _on_document_changed();
 	void _on_sheet_changed();
+	uint64_t watched_stylebox_serial = UINT64_MAX; // DisplayList::watch_serial when the styleboxes were last looked for
+	uint64_t watched_shader_serial = UINT64_MAX;
 	Vector<Ref<StyleBox>> watched_styleboxes; // the -godot-stylebox resources the display list draws: a change in one repaints
 	void _watch_styleboxes();
 	void _on_stylebox_changed();

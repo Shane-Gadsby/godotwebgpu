@@ -33,11 +33,16 @@
 #include "css_values.h"
 
 #include "core/math/math_funcs.h"
+#include "core/os/mutex.h"
 #include "core/templates/local_vector.h"
 
 namespace HtmlUI {
 
 namespace {
+
+bool motion_stats_on = false;
+MotionPathStats motion_stats;
+bool motion_optimise_on = true;
 
 struct MotionContour {
 	LocalVector<Vector2> pts;
@@ -79,6 +84,7 @@ struct MotionContour {
 struct MotionOutline {
 	LocalVector<MotionContour> contours;
 	bool wraps = false; // a closed outline on its own: the distance goes round
+	double total = 0.0; // length(), kept by seal() so a query does not add the contours up
 	double length() const {
 		double l = 0.0;
 		for (const MotionContour &c : contours) {
@@ -86,12 +92,12 @@ struct MotionOutline {
 		}
 		return l;
 	}
+	void seal() { total = length(); }
 	// The point and direction (degrees) at p_distance along the contours one after the other.
 	bool at(double p_distance, Vector2 &r_point, double &r_angle) const {
 		if (contours.is_empty()) {
 			return false;
 		}
-		const double total = length();
 		double d = p_distance;
 		if (wraps && total > 0.0) {
 			d = Math::fmod(d, total);
@@ -114,11 +120,17 @@ struct MotionOutline {
 				return true;
 			}
 			d = MIN(d, len);
-			// The segment that holds d (the later one at a vertex, the last at the end).
-			uint32_t i = 1;
-			while (i + 1 < c.pts.size() && c.cum[i] <= d) {
-				i++;
+			// The segment that holds d (the later one at a vertex, the last at the end): the first vertex past d, by bisection.
+			uint32_t lo = 1, hi = c.pts.size() - 1;
+			while (lo < hi) {
+				const uint32_t mid = (lo + hi) / 2;
+				if (c.cum[mid] > d) {
+					hi = mid;
+				} else {
+					lo = mid + 1;
+				}
 			}
+			const uint32_t i = lo;
 			const Vector2 a = c.pts[i - 1], b = c.pts[i];
 			const double seg = c.cum[i] - c.cum[i - 1];
 			const double t = seg > 0.0 ? (d - c.cum[i - 1]) / seg : 0.0;
@@ -285,6 +297,9 @@ void motion_add_arc(MotionContour &r_c, const Vector2 &p_from, double rx, double
 }
 
 bool motion_parse_svg_path(const String &p_data, const Vector2 &p_origin, MotionOutline &r_out) {
+	if (motion_stats_on) {
+		motion_stats.path_parses++;
+	}
 	MotionPathReader r(p_data);
 	MotionContour cur;
 	bool have_cur = false;
@@ -521,13 +536,76 @@ void motion_add_rounded_rect(MotionOutline &r_out, const Rect2 &p_rect, const Ve
 	r_out.wraps = true;
 }
 
-bool motion_build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p_element, MotionOutline &r_out) {
+// ---- The outline cache (task 691) ----
+// What an outline is made of, as numbers (and the text of a path): two queries with the same spec get the same outline, so it is made once
+// and asked many times, whatever else about the element changes (offset-distance above all, which an animation moves every frame).
+struct MotionNums {
+	float small[32] = {};
+	LocalVector<float> big;
+	uint32_t n = 0;
+	void push(float p_v) {
+		if (n < 32) {
+			small[n] = p_v;
+		} else {
+			if (n == 32) {
+				for (uint32_t i = 0; i < 32; i++) {
+					big.push_back(small[i]);
+				}
+			}
+			big.push_back(p_v);
+		}
+		n++;
+	}
+	void push(const Vector2 &p_v) {
+		push(p_v.x);
+		push(p_v.y);
+	}
+	const float *data() const { return n <= 32 ? small : big.ptr(); }
+};
+
+struct MotionSpec {
+	enum Kind : uint8_t {
+		SPEC_PATH, // nums: the origin; text: the path data
+		SPEC_ELLIPSE, // nums: centre, radii (not equal: a circle is a formula)
+		SPEC_ROUNDED_RECT, // nums: the rectangle (position, size), the four corner radii
+		SPEC_POLYGON, // nums: the points
+	};
+	Kind kind = SPEC_PATH;
+	String text;
+	MotionNums nums;
+	uint64_t hash() const {
+		uint64_t h = 14695981039346656037ULL ^ kind;
+		const float *d = nums.data();
+		for (uint32_t i = 0; i < nums.n; i++) {
+			uint32_t bits = 0;
+			memcpy(&bits, &d[i], sizeof(bits));
+			h = (h ^ bits) * 1099511628211ULL;
+		}
+		return (h ^ (uint64_t)text.hash()) * 1099511628211ULL;
+	}
+};
+
+struct MotionCircle {
+	Vector2 centre;
+	double radius = 0.0;
+};
+
+enum MotionShapeResult {
+	SHAPE_NONE, // does not make a path
+	SHAPE_SPEC,
+	SHAPE_CIRCLE,
+};
+
+MotionShapeResult motion_shape_spec(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p_element, MotionSpec &r_spec, MotionCircle &r_circle) {
 	const BasicShape &s = m.shape;
 	const Vector2 size = p_ref.size;
 	switch (s.kind) {
 		case BasicShape::PATH:
 			// A path() is measured from the element's own box (Chrome), whatever the coordinate box.
-			return motion_parse_svg_path(s.path, p_element.position, r_out);
+			r_spec.kind = MotionSpec::SPEC_PATH;
+			r_spec.text = s.path;
+			r_spec.nums.push(p_element.position);
+			return SHAPE_SPEC;
 		case BasicShape::CIRCLE:
 		case BasicShape::ELLIPSE: {
 			const Vector2 c = p_ref.position + Vector2(s.center[0].resolve(size.x), s.center[1].resolve(size.y));
@@ -551,26 +629,64 @@ bool motion_build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p
 				}
 				rad[a] = MAX(rad[a], 0.0);
 			}
-			motion_add_ellipse(r_out, c, rad[0], s.kind == BasicShape::CIRCLE ? rad[0] : rad[1]);
-			return true;
+			const double ry = s.kind == BasicShape::CIRCLE ? rad[0] : rad[1];
+			if (rad[0] == ry && motion_optimise_on) {
+				r_circle.centre = c;
+				r_circle.radius = rad[0];
+				return SHAPE_CIRCLE;
+			}
+			r_spec.kind = MotionSpec::SPEC_ELLIPSE;
+			r_spec.nums.push(c);
+			r_spec.nums.push((float)rad[0]);
+			r_spec.nums.push((float)ry);
+			return SHAPE_SPEC;
 		}
 		case BasicShape::INSET: {
 			const float top = s.edge[0].resolve(size.y), right = s.edge[1].resolve(size.x), bottom = s.edge[2].resolve(size.y), left = s.edge[3].resolve(size.x);
 			Rect2 box(p_ref.position + Vector2(left, top), Vector2(MAX(0.0f, size.x - left - right), MAX(0.0f, size.y - top - bottom)));
-			Vector2 radii[4];
+			r_spec.kind = MotionSpec::SPEC_ROUNDED_RECT;
+			r_spec.nums.push(box.position);
+			r_spec.nums.push(box.size);
 			for (int i = 0; i < 4; i++) {
-				radii[i] = Vector2(s.corner[i][0].resolve(box.size.x), s.corner[i][1].resolve(box.size.y));
+				r_spec.nums.push(Vector2(s.corner[i][0].resolve(box.size.x), s.corner[i][1].resolve(box.size.y)));
 			}
-			motion_add_rounded_rect(r_out, box, radii);
-			return true;
+			return SHAPE_SPEC;
 		}
 		case BasicShape::POLYGON: {
 			if (s.points.size() < 4) {
-				return false;
+				return SHAPE_NONE;
 			}
-			MotionContour k;
+			r_spec.kind = MotionSpec::SPEC_POLYGON;
 			for (int i = 0; i + 1 < s.points.size(); i += 2) {
-				k.add(p_ref.position + Vector2(s.points[i].resolve(size.x), s.points[i + 1].resolve(size.y)));
+				r_spec.nums.push(p_ref.position + Vector2(s.points[i].resolve(size.x), s.points[i + 1].resolve(size.y)));
+			}
+			return SHAPE_SPEC;
+		}
+	}
+	return SHAPE_NONE;
+}
+
+// The outline a spec describes; false when the data does not parse.
+bool motion_build_spec(const MotionSpec &p_spec, MotionOutline &r_out) {
+	const float *n = p_spec.nums.data();
+	switch (p_spec.kind) {
+		case MotionSpec::SPEC_PATH:
+			return motion_parse_svg_path(p_spec.text, Vector2(n[0], n[1]), r_out);
+		case MotionSpec::SPEC_ELLIPSE:
+			motion_add_ellipse(r_out, Vector2(n[0], n[1]), n[2], n[3]);
+			return true;
+		case MotionSpec::SPEC_ROUNDED_RECT: {
+			Vector2 radii[4];
+			for (int i = 0; i < 4; i++) {
+				radii[i] = Vector2(n[4 + i * 2], n[5 + i * 2]);
+			}
+			motion_add_rounded_rect(r_out, Rect2(n[0], n[1], n[2], n[3]), radii);
+			return true;
+		}
+		case MotionSpec::SPEC_POLYGON: {
+			MotionContour k;
+			for (uint32_t i = 0; i + 1 < p_spec.nums.n; i += 2) {
+				k.add(Vector2(n[i], n[i + 1]));
 			}
 			k.add(k.pts[0]);
 			k.closed = true;
@@ -581,6 +697,145 @@ bool motion_build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p
 		}
 	}
 	return false;
+}
+
+struct MotionCacheEntry {
+	uint64_t hash = 0;
+	MotionSpec::Kind kind = MotionSpec::SPEC_PATH;
+	String text;
+	LocalVector<float> nums;
+	bool ok = false; // the data made an outline (a path that does not parse is remembered too)
+	MotionOutline outline;
+	uint64_t stamp = 0;
+	bool matches(const MotionSpec &p_spec, uint64_t p_hash) const {
+		return hash == p_hash && kind == p_spec.kind && nums.size() == p_spec.nums.n && (nums.is_empty() || memcmp(nums.ptr(), p_spec.nums.data(), sizeof(float) * nums.size()) == 0) && text == p_spec.text;
+	}
+};
+
+const uint32_t MOTION_CACHE_MAX = 24;
+Mutex motion_cache_lock;
+LocalVector<MotionCacheEntry *> motion_cache;
+uint64_t motion_cache_clock = 0;
+
+MotionCacheEntry *motion_cache_find(const MotionSpec &p_spec, uint64_t p_hash) {
+	for (MotionCacheEntry *e : motion_cache) {
+		if (e->matches(p_spec, p_hash)) {
+			e->stamp = ++motion_cache_clock;
+			return e;
+		}
+	}
+	return nullptr;
+}
+
+// Where the outline of a spec puts a distance: the outline is made on the first query and kept (a few, the least recently asked for
+// go first), so the next is a bisection.
+bool motion_sample_spec(const MotionSpec &p_spec, const MotionStyle &m, Vector2 &r_point, double &r_angle, double &r_length) {
+	if (!motion_optimise_on) {
+		// As it was made before the cache: the outline made for this query alone.
+		MotionOutline o;
+		const bool made = motion_build_spec(p_spec, o) && !o.contours.is_empty();
+		o.seal();
+		if (motion_stats_on) {
+			motion_stats.outline_builds++;
+			for (const MotionContour &c : o.contours) {
+				motion_stats.outline_points += c.pts.size();
+			}
+		}
+		if (!made) {
+			return false;
+		}
+		r_length = o.total;
+		return o.at(m.distance.px + m.distance.percent / 100.0 * r_length, r_point, r_angle);
+	}
+	const uint64_t h = p_spec.hash();
+	{
+		MutexLock lock(motion_cache_lock);
+		if (const MotionCacheEntry *e = motion_cache_find(p_spec, h)) {
+			if (!e->ok) {
+				return false;
+			}
+			r_length = e->outline.total;
+			return e->outline.at(m.distance.px + m.distance.percent / 100.0 * r_length, r_point, r_angle);
+		}
+	}
+	MotionCacheEntry *fresh = memnew(MotionCacheEntry);
+	fresh->hash = h;
+	fresh->kind = p_spec.kind;
+	fresh->text = p_spec.text;
+	for (uint32_t i = 0; i < p_spec.nums.n; i++) {
+		fresh->nums.push_back(p_spec.nums.data()[i]);
+	}
+	fresh->ok = motion_build_spec(p_spec, fresh->outline) && !fresh->outline.contours.is_empty();
+	fresh->outline.seal();
+	if (motion_stats_on) {
+		motion_stats.outline_builds++;
+		for (const MotionContour &c : fresh->outline.contours) {
+			motion_stats.outline_points += c.pts.size();
+		}
+	}
+	MutexLock lock(motion_cache_lock);
+	if (const MotionCacheEntry *kept = motion_cache_find(p_spec, h)) { // another thread made it meanwhile
+		memdelete(fresh);
+		fresh = nullptr;
+		if (!kept->ok) {
+			return false;
+		}
+		r_length = kept->outline.total;
+		return kept->outline.at(m.distance.px + m.distance.percent / 100.0 * r_length, r_point, r_angle);
+	}
+	fresh->stamp = ++motion_cache_clock;
+	if (motion_cache.size() >= MOTION_CACHE_MAX) {
+		uint32_t oldest = 0;
+		for (uint32_t i = 1; i < motion_cache.size(); i++) {
+			if (motion_cache[i]->stamp < motion_cache[oldest]->stamp) {
+				oldest = i;
+			}
+		}
+		memdelete(motion_cache[oldest]);
+		motion_cache[oldest] = fresh;
+	} else {
+		motion_cache.push_back(fresh);
+	}
+	if (!fresh->ok) {
+		return false;
+	}
+	r_length = fresh->outline.total;
+	return fresh->outline.at(m.distance.px + m.distance.percent / 100.0 * r_length, r_point, r_angle);
+}
+
+// A circle as the 720 sided polygon motion_add_ellipse() makes of it (what Chrome's numbers were tuned on), without making it: the
+// vertices are on the circle at equal angles, so the segment a distance falls on is a division, and the direction between the
+// directions at its ends is the tangent there.
+void motion_sample_circle(const MotionCircle &p_circle, const MotionStyle &m, Vector2 &r_point, double &r_angle, double &r_length) {
+	const int n = 720;
+	const Vector2 c = p_circle.centre;
+	const double r = p_circle.radius;
+	auto vertex = [&](int k) {
+		const double a = Math::TAU * k / n;
+		return Vector2((float)(c.x + r * Math::cos(a)), (float)(c.y + r * Math::sin(a)));
+	};
+	const double chord = 2.0 * r * Math::sin(Math::PI / n);
+	r_length = chord * n;
+	if (!(r_length > 0.0)) {
+		r_point = vertex(0); // no length: the point it sits on, facing along +x
+		r_angle = 0.0;
+		return;
+	}
+	double d = Math::fmod(m.distance.px + m.distance.percent / 100.0 * r_length, r_length);
+	if (d < 0.0) {
+		d += r_length;
+	}
+	const int i = CLAMP((int)Math::floor(d / chord) + 1, 1, n);
+	const double t = CLAMP((d - (i - 1) * chord) / chord, 0.0, 1.0);
+	const Vector2 a = vertex(i - 1), b = vertex(i);
+	r_point = a + (b - a) * (float)t;
+	auto tangent = [&](int k) {
+		const double ang = Math::TAU * k / n;
+		return Vector2((float)-Math::sin(ang), (float)Math::cos(ang));
+	};
+	const Vector2 d0 = tangent(i - 1), d1 = tangent(i);
+	const Vector2 dir = d0 + (d1 - d0) * (float)t;
+	r_angle = Math::rad_to_deg(Math::atan2((double)dir.y, (double)dir.x));
 }
 
 struct MotionSample {
@@ -605,6 +860,9 @@ Rect2 motion_reference_box(const MotionStyle &m, const MotionBoxes &p_boxes) {
 MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, const MotionBoxes &p_boxes_in) {
 	const MotionStyle &m = p_style.motion();
 	MotionSample out;
+	if (motion_stats_on) {
+		motion_stats.queries++;
+	}
 	MotionBoxes boxes = p_boxes_in;
 	if (!boxes.valid) {
 		boxes.border = boxes.padding = boxes.content = p_rect;
@@ -678,8 +936,7 @@ MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, c
 		case MotionStyle::PATH_URL:
 		case MotionStyle::PATH_SHAPE:
 		case MotionStyle::PATH_BOX: {
-			MotionOutline o;
-			bool ok = false;
+			MotionSpec spec;
 			if (m.path == MotionStyle::PATH_URL) {
 				// A reference to another document (url(a.svg#p)) moves nothing, as in Chrome; a fragment of this one is measured
 				// as a path() of that element's geometry, and one that names nothing is an empty path: a point at its origin.
@@ -691,21 +948,29 @@ MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, c
 					out.ok = true;
 					return out;
 				}
-				ok = motion_parse_svg_path(boxes.url_path, p_rect.position, o);
+				spec.kind = MotionSpec::SPEC_PATH;
+				spec.text = boxes.url_path;
+				spec.nums.push(p_rect.position);
 			} else if (m.path == MotionStyle::PATH_BOX) {
-				Vector2 zero[4];
-				motion_add_rounded_rect(o, ref, zero);
-				ok = true;
+				spec.kind = MotionSpec::SPEC_ROUNDED_RECT;
+				spec.nums.push(ref.position);
+				spec.nums.push(ref.size);
+				for (int i = 0; i < 8; i++) {
+					spec.nums.push(0.0f);
+				}
 			} else {
-				ok = motion_build_shape(m, ref, p_rect, o);
+				MotionCircle circle;
+				const MotionShapeResult shape = motion_shape_spec(m, ref, p_rect, spec, circle);
+				if (shape == SHAPE_NONE) {
+					return out;
+				}
+				if (shape == SHAPE_CIRCLE) {
+					motion_sample_circle(circle, m, out.point, out.angle, out.length);
+					out.ok = true;
+					return out;
+				}
 			}
-			if (!ok || o.contours.is_empty()) {
-				return out;
-			}
-			out.length = o.length();
-			const double d = m.distance.px + m.distance.percent / 100.0 * out.length;
-			ok = o.at(d, out.point, out.angle);
-			out.ok = ok;
+			out.ok = motion_sample_spec(spec, m, out.point, out.angle, out.length);
 			return out;
 		}
 		default:
@@ -714,6 +979,30 @@ MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, c
 }
 
 } // namespace
+
+void css_motion_cache_clear() {
+	MutexLock lock(motion_cache_lock);
+	for (MotionCacheEntry *e : motion_cache) {
+		memdelete(e);
+	}
+	motion_cache.clear();
+}
+
+void css_motion_optimise_enable(bool p_enable) {
+	motion_optimise_on = p_enable;
+}
+
+void css_motion_stats_enable(bool p_enable) {
+	motion_stats_on = p_enable;
+}
+
+MotionPathStats css_motion_stats() {
+	return motion_stats;
+}
+
+void css_motion_stats_reset() {
+	motion_stats = MotionPathStats();
+}
 
 bool css_motion_point(const ComputedStyle &p_style, const Rect2 &p_border_rect, const MotionBoxes &p_boxes, Vector2 &r_point, double &r_angle, double &r_length) {
 	const MotionSample mo = compute_motion(p_style, p_border_rect, p_boxes);

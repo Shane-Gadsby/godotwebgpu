@@ -63,6 +63,13 @@ namespace HtmlUI {
 // painter falls back to the old way: free everything and record the whole list.
 class CanvasPainter {
 public:
+	// What a filter material was last given, by group of uniforms (apply_filter_uniforms()): the next change sends the groups that differ.
+	struct FilterSent {
+		static constexpr int PARTS = 7;
+		RID material;
+		uint64_t parts[PARTS] = {};
+	};
+
 	struct Level {
 		RID item; // The item children attach to.
 		RID run; // Item currently receiving draw commands (a child of `item`, or `item` itself for a clip mask).
@@ -86,6 +93,10 @@ public:
 		int run_batches_paint_order = 0; // the same runs counted as if their commands were in paint order (what run_batches is with _plan_run() off)
 		float shadow_quad_area = 0.0f; // px^2 the box-shadows recorded by the last replay put on the canvas (each pixel runs the shadow's fragment code)
 		int rows = 0; // rows of the data texture in use
+		int grown_in_place = 0; // times the data texture grew taller without a full replay (_grow_in_place())
+		int filter_params_set = 0; // material_set_param() calls the last replay made for filter uniforms (a changed blur sends its own number, not all of them)
+		int viewport_renders_armed = 0; // times a layer's viewport was set to render once (a new layer or size, or a change below it): the others render only when something re-arms them
+		int row_scans = 0; // rows of the data texture the last replay looked at while it placed runs (first fit, _alloc_range())
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
 		bool full = false; // the last replay recorded everything
@@ -122,6 +133,7 @@ private:
 		int vp_width = 0; // VIEWPORT, projected: the size its viewport was last given (a new size is a new texture, which is empty)
 		int vp_height = 0;
 		bool vp_static = false; // its viewport renders once per change (UPDATE_ONCE), not every frame
+		bool nested_viewport = false; // VIEWPORT: another VIEWPORT node is below it (then it renders every frame: _set_viewport_update())
 		LocalVector<int32_t> run_order; // RUN: the order its ops were drawn in when it is not paint order (_plan_run()), each counted from the first op of the run; empty: paint order
 		Rect2 copy_rect; // BACKDROP, VIEWPORT with a blend: the part of the render target its item asks the engine to copy (empty with copy_full: all of it)
 		bool copy_full = false;
@@ -141,6 +153,7 @@ private:
 		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
 		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
 		uint64_t material_hash = 0; // the MaterialSpec::params_hash (or FilterSpec::hash) last applied to it
+		FilterSent filter_sent; // a filter's own material (not a pooled one): the uniforms it holds
 		uint64_t filter_key = 0; // LAYER with a filter: html_ui_filter_material_key() of the pooled material it holds (0: it has none, `material` is its own)
 		LocalVector<StringName> material_params; // the uniforms last set on it
 		Node *parent = nullptr; // parent in the retained painter tree (null for root)
@@ -292,6 +305,10 @@ private:
 	Vector<uint8_t> ops_bytes; // RGBA8 image data of the whole data texture.
 	LocalVector<uint8_t> row_used; // one flag per row of the texture
 	int row_hint = 0; // no free row below this one
+	static constexpr int FIT_CLASSES = 16; // _alloc_range(): the size classes of the start hints (1 row, 2, ... 15, 16 or more)
+	bool fit_hints = true; // tests: _alloc_range() without its start hints
+	LocalVector<int> fit_hint; // by size class: no free run of that many rows (or more) starts before this row
+	static constexpr uint32_t UPRIGHT_ORIGINS_MAX = 8192;
 	int rows_used_count = 0; // maintained incrementally by _alloc_range/_free_range
 	int next_row = 0; // rows handed out to the node being recorded (page-major: page = row / tex_rows)
 	int row_limit = 0;
@@ -306,6 +323,7 @@ private:
 	bool split_boxes = true;
 	bool order_by_texture = _env_on("GODOT_HTML_UI_ORDER"); // _plan_run(): a run draws its ops grouped by texture where their ink does not overlap
 	bool shadow_rings = _env_on("GODOT_HTML_UI_SHADOW_RING"); // _draw_shadow(): an outer shadow is drawn as the frame around the part of its box that hides it
+	bool quiet_layers = _env_on("GODOT_HTML_UI_QUIET_LAYERS"); // _set_viewport_update(): a layer whose content stands still renders once per change, not every frame
 	bool copy_rects = _env_on("GODOT_HTML_UI_COPY_RECT"); // _record_backdrop(), _apply_viewport(): a backdrop copy is the element's rectangle, not the whole render target
 	// What the painter has seen change, by op (_track_ops()): the runs are cut around ops that changed lately so that one changing text
 	// does not record its neighbours again. The key is the op's box, type, fragment and place among the ops of the same three.
@@ -399,6 +417,8 @@ private:
 	RID _full_material();
 	float *_alloc_rows(int p_count, int &r_row);
 	void _ensure_capacity(int p_rows);
+	bool _grow_in_place(int p_rows);
+	bool grow_in_place = _env_on("GODOT_HTML_UI_GROW"); // _grow_in_place(): the data texture grows taller under the same RID, with nothing recorded again
 	void _upload();
 	void _draw_quad(RID p_item, const Rect2 &p_rect, int p_row);
 	static bool _env_on(const char *p_name); // true unless the environment variable is set to 0
@@ -493,6 +513,7 @@ private:
 	void _record_stages(Node *p_node, const ViewportSpec &p_spec);
 	void _apply_stages(Node *p_node, const ViewportSpec &p_spec);
 	void _apply_viewport(Node *p_node, const ViewportSpec &p_spec);
+	void _set_viewport_update(Node *p_node, bool p_static, int p_width, int p_height, bool p_guard_nesting);
 	uint64_t _viewport_hash(const ViewportSpec &p_spec) const;
 	void _record_backdrop(Node *p_node, const Spec &p_spec);
 	void _record_shader(Node *p_node, const Spec &p_spec);
@@ -547,6 +568,16 @@ public:
 	// off for every painter); set them before the first replay.
 	void set_order_by_texture(bool p_enabled) {
 		order_by_texture = p_enabled;
+		chunk_map_valid = false;
+	}
+	void set_grow_in_place(bool p_enabled) { grow_in_place = p_enabled; }
+	// Tests: the allocator of the data texture's rows on its own (the rows scanned are in get_stats().row_scans).
+	void test_reserve_rows(int p_rows) { _ensure_capacity(p_rows); }
+	int test_alloc_rows(int p_count) { return _alloc_range(p_count); }
+	void test_free_rows(int p_start, int p_count) { _free_range(p_start, p_count); }
+	void test_set_fit_hints(bool p_enabled) { fit_hints = p_enabled; }
+	void set_quiet_layers(bool p_enabled) {
+		quiet_layers = p_enabled;
 		chunk_map_valid = false;
 	}
 	void set_shadow_rings(bool p_enabled) {

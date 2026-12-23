@@ -393,22 +393,36 @@ int64_t TextServerAdvanced::_get_features() const {
 }
 
 void TextServerAdvanced::_free_rid(const RID &p_rid) {
+	if (shaped_owner.owns(p_rid)) {
+		// The shaped text's own lock comes before the server's, the order every shaped_text_*() getter takes them in (a getter shapes a
+		// text that is not shaped yet, and shaping takes the server's lock). The other way round is a lock-order inversion.
+		ShapedTextDataAdvanced *sd = shaped_owner.get_or_null(p_rid);
+		{
+			MutexLock lock(sd->mutex);
+			_THREAD_SAFE_METHOD_
+			shaped_owner.free(p_rid);
+		}
+		memdelete(sd);
+		return;
+	}
 	_THREAD_SAFE_METHOD_
 	if (font_owner.owns(p_rid)) {
-		MutexLock ftlock(ft_mutex);
-
 		FontAdvanced *fd = font_owner.get_or_null(p_rid);
+		// The font's lock comes before ft_mutex, the order every font function takes them in (_font_set_data_ptr() clears the cache under
+		// the font's lock, which takes ft_mutex). The other way round is a lock-order inversion.
+		fd->mutex.lock();
+		ft_mutex.lock();
+
 		for (const KeyValue<Vector2i, FontForSizeAdvanced *> &ffsd : fd->cache) {
 			OversamplingLevel *ol = oversampling_levels.getptr(ffsd.value->viewport_oversampling);
 			if (ol != nullptr) {
 				ol->fonts.erase(ffsd.value);
 			}
 		}
-		{
-			MutexLock lock(fd->mutex);
-			font_owner.free(p_rid);
-		}
+		font_owner.free(p_rid);
+		fd->mutex.unlock();
 		memdelete(fd);
+		ft_mutex.unlock();
 	} else if (font_var_owner.owns(p_rid)) {
 		MutexLock ftlock(ft_mutex);
 
@@ -417,13 +431,6 @@ void TextServerAdvanced::_free_rid(const RID &p_rid) {
 			font_var_owner.free(p_rid);
 		}
 		memdelete(fdv);
-	} else if (shaped_owner.owns(p_rid)) {
-		ShapedTextDataAdvanced *sd = shaped_owner.get_or_null(p_rid);
-		{
-			MutexLock lock(sd->mutex);
-			shaped_owner.free(p_rid);
-		}
-		memdelete(sd);
 	}
 }
 
