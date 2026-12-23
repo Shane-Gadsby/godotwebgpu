@@ -340,7 +340,31 @@ void HtmlUI::html_ui_parse_on_value(const String &p_text, String &r_method, Stri
 // Where an on:* method is looked for, first hit wins: the script of the component whose template the element is in, the view's
 // own script, the scene owner's (as a signal connected in the editor would reach it), then the models: the nearest model set on an
 // element around it, then HtmlView.model. The models come last so a handler that worked before keeps its target.
-Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, bool &r_via_model) {
+Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved) {
+	if (r_resolved) {
+		*r_resolved = p_method;
+	}
+	if (Object *found = _find_on_target_exact(p_node, p_method, r_via_model)) {
+		return found;
+	}
+	// A C# method is named in PascalCase (`SelectItem`), the page's `on:click="select_item"` is the GDScript spelling: when nothing has
+	// the name as written, the PascalCase form of it is looked for too (task 642). The name as written always wins.
+	const String written = String(p_method);
+	if (!written.is_empty() && is_ascii_lower_case(written[0])) {
+		const StringName pascal = StringName(written.to_pascal_case());
+		if (pascal != p_method) {
+			if (Object *found = _find_on_target_exact(p_node, pascal, r_via_model)) {
+				if (r_resolved) {
+					*r_resolved = pascal;
+				}
+				return found;
+			}
+		}
+	}
+	return nullptr;
+}
+
+Object *HtmlView::_find_on_target_exact(NodeId p_node, const StringName &p_method, bool &r_via_model) {
 	r_via_model = false;
 	if (Object *c = components.find_handler_object(p_node, p_method)) {
 		return c;
@@ -391,9 +415,10 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 		return stored();
 	}
 	bool via_model = false;
-	const StringName method = h.method_name;
-	Object *target = _find_on_target(p_node, method, via_model);
+	StringName method = h.method_name;
+	Object *target = _find_on_target(p_node, method, via_model, &method);
 	if (target) {
+		h.method_name = method; // the C# spelling when that is what was found
 		h.callable = Callable(target, method);
 		h.object = target->get_instance_id();
 		h.via_model = via_model;

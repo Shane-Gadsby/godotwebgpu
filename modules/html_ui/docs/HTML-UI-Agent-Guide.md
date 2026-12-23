@@ -271,6 +271,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
 - The `HtmlEvent` is passed last if the method has a parameter left that can take it. `func select(id)` and `func select(id, event)` both work.
 - A bare method is looked for on: the component's script (inside its template), the view's script, the scene's owner, the nearest
   `HtmlElement.model`, then `HtmlView.model`.
+- A bare name that nothing has as written is tried again in PascalCase, so `on:click="select_item"` finds a C# method `SelectItem`
+  (the name as written always wins; a named receiver is not renamed).
 - A receiver can be named: `on:click="gm.load_scene('menu')"` where `gm` is a model member, autoload or engine singleton;
   `%UniqueNode.method()` also works.
 - A misspelt method only warns when the event first fires, so click every button in a test. The engine prints the warning once per
@@ -875,6 +877,25 @@ stops short of the view's bottom edge. A view that a container sizes to its mini
 - gets one console entry for each blocked call or file, naming it and why; the page carries on without it.
 
 **Player text.** Use `{{ }}`, `bind:text` or `text_content`. Never join it into `inner_html` or `load_html_string()`.
+
+### From C# and GDExtension
+
+The API is bound through ClassDB, so C# and GDExtension use the same classes and the same pages. Both are tested (`modules/html_ui/tests/csharp/run.sh` on a mono
+editor, `modules/html_ui/tests/gdextension/run.sh` with godot-cpp built from this build's `--dump-extension-api`), so read this as what runs, not what should.
+
+- **Works in C#:** `new HtmlView()`, `LoadHtmlString`, `GetElementById(..).TextContent`, `Click()`, `NotifyChanged`, `HtmlUITester`; a model that is a `GodotObject`/`RefCounted`
+  (`partial`, in a file named after the class) or a `Godot.Collections.Dictionary`; `bind:for` over a `Godot.Collections.Array`; `[Signal]`s; a `partial class Shop : HtmlView`
+  as its own handler target and `Model = this`; a component script `partial class UiBar : HtmlComponent` with `_Ready(HtmlElement host)`, registered with
+  `HtmlView.RegisterComponentSource("ui-bar", html, GD.Load<Script>("res://UiBar.cs"))` (the `.cs` beside the `.html` is not found by itself: only `.gd` and `.gdb` are).
+- **Names are the C# ones.** Write `{{ Gold }}`, `bind:for="item in Items"`, `on:click="Buy"`, `on:click="Select(item.id)"` and `NotifyChanged("Gold")`: properties need no `[Export]`.
+  Only a handler name is also tried in PascalCase (`on:click="buy"` finds `Buy`); `{{ gold }}` and `notify_changed("gold")` do not find `Gold`.
+- **Does not work in C#:** a plain C# object or a `List<T>` as the model or in one: they cannot be a `Variant`, so `Variant.From` throws. Use a `GodotObject`
+  (or a `Godot.Collections.Dictionary`) and `Godot.Collections.Array`. A named receiver (`on:click="gm.load_scene()"`) needs the C# name of the method. A component script
+  stays registered after the view is gone: call `HtmlView.UnregisterComponent(tag)` before a test run quits, or the exit can crash (it did in the C# test).
+- **GDExtension (C++, godot-cpp):** `memnew(HtmlView)`, `load_html_string`, `set_model(Ref<YourModel>)` and `notify_changed` work; a model's methods and properties are bound with
+  `ClassDB::bind_method` and `ADD_PROPERTY` and used by their bound (snake_case) names; a handler may take `HtmlEvent`. A component's script must be a `Script` resource
+  (GDScript or C#): a native extension class cannot be one, so put its logic in the model. Generate the bindings from your own build's `--dump-extension-api`,
+  as the fork's classes are not in the stock one. The first `--import` of a project with a new extension aborts the editor once; run it twice.
 
 ## 8. Testing
 
