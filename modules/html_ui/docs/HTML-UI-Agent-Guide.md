@@ -5,8 +5,8 @@ the human docs. Every code block that names a `res://` file, every CSS list in s
 engine by `modules/html_ui/tests/agent_guide/run.sh`. Working on the module's own C++? Read `modules/html_ui/DESIGN.md` instead.
 
 When sources disagree, trust them in this order: the engine itself (section 2), `doc_classes/*.xml`, `style/properties.json`, this guide, the
-wiki and the other files in this folder. Parts of those human docs still describe the first release (they list `:has()`, filters, 3D
-transforms, popovers and handler arguments as missing; all of them work).
+wiki and the other files in this folder. Those human docs were brought up to date against the engine on 23 December 2026 (task 645) and are
+checked by hand, not by a test, so a claim in them that this guide contradicts is the one to doubt.
 
 ## 1. The model in ten lines
 

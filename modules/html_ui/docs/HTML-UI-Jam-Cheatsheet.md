@@ -1,4 +1,4 @@
-> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder instead: it is checked against the engine, and parts of this page are older.
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
 
 Ten things a game UI needs, as snippets to paste. Every one is used in the `jam_ui` example project
 (`modules/html_ui/examples/jam_ui/`), where you can see it working.
@@ -120,6 +120,9 @@ func _on_slot(_event: HtmlEvent, index: int) -> void:
 	print("picked ", index)
 ```
 
+For rows that follow game data, `bind:for` with a `bind:key` on a `<template>` is shorter and cheaper than building elements
+by hand ([Scripting](HTML-UI-Scripting#data-binding)).
+
 ## 8. A tooltip
 
 ```html
@@ -133,7 +136,9 @@ func _on_slot(_event: HtmlEvent, index: int) -> void:
 .slot:hover .tip, .slot:focus-visible .tip { display: block; }
 ```
 
-Pure CSS. The same two lines make it show for keyboard and gamepad focus.
+Pure CSS. The same two lines make it show for keyboard and gamepad focus. For a plain tooltip, `title="Rusty key"` on the
+element is enough, and a menu or a tooltip that must stay on screen is a `popover` with anchor positioning
+([Agent Guide](HTML-UI-Agent-Guide), section 7).
 
 ## 9. A toggle and a segmented choice
 
