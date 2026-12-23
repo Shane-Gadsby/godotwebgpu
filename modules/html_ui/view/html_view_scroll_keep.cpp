@@ -173,6 +173,9 @@ void HtmlView::_scroll_keep_arm() {
 		if (b.node == INVALID_NODE || !b.style || !b.style->is_scroll_container() || b.style->overflow_anchor != 0) {
 			continue;
 		}
+		if (rare.is_made() && rare->virtual_lists.has(b.node)) {
+			continue; // a bind:virtual list keeps its own offset exact: its spacers and recycled rows are not content that moved
+		}
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
 		if (!it) {
 			continue; // never scrolled: at its start

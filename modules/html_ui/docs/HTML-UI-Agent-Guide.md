@@ -481,7 +481,7 @@ Logs and chats. Three things a log needs, each cheap. (1) `-godot-scroll-follow:
 scrolls up to read and it stays put, and when they scroll back to the end it follows again (the `scroll` event is raised when it moves it). (2) Scroll
 anchoring is on as in Chrome (`overflow-anchor: auto`): when something above what a container shows grows, shrinks or arrives (a line inserted above, an
 image that loads), the scroll offset moves with it, so what is being read does not jump; `overflow-anchor: none` turns it off for a container or a box.
-A container at its start is not anchored, and following the end takes the place of anchoring while it is pinned. It works on the vertical axis only.
+A container at its start is not anchored, and following the end takes the place of anchoring while it is pinned. A `bind:virtual` list is never anchored: it keeps its own offset exact as rows are recycled. It works on the vertical axis only.
 (3) `element.insert_adjacent_html("beforeend", "<div class='line'>...</div>")` adds a fragment at `"beforebegin"`, `"afterbegin"`, `"beforeend"` or
 `"afterend"` of an element: only the fragment is parsed, and only its nodes are styled and laid out, so one line costs the same in a log of 5,000 lines as
 in one of 250 (`[HtmlUI][Scale][Guard][ScrollKeep]` counts it). `inner_html` on the log replaces and rebuilds all of it: do not use it to append. Escape what

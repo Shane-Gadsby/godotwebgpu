@@ -1532,7 +1532,7 @@ void HtmlView::_apply_scroll_offsets() {
 		const Vector2 prev = b.scroll_offset;
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
 		const bool follow = b.style->scroll_follow != 0;
-		const bool anchor = b.style->overflow_anchor == 0 && it && it->value.y > 0.5f;
+		const bool anchor = b.style->overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
 		bool kept_moved = false;
 		if (follow || (anchor && !scroll_anchors.is_empty())) {
 			// Pinned to the end, or kept where its anchor is (view/html_view_scroll_keep.cpp).
