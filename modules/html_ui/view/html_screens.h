@@ -67,7 +67,7 @@ private:
 		int frames = 0;
 		float time = 0.0f;
 		bool blocks_input = true;
-		bool hides_below = false; // push option `hide_below`: once active, the screens under it are not drawn
+		int8_t hide_mode = -1; // push option `hide_below`: 1 once active the screens under it are not drawn, 0 they are, -1 not said (they are not when this one is opaque and covers the stack)
 		bool hidden = false; // the stack hid it (a screen above hides_below)
 		Variant result;
 

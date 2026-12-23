@@ -628,8 +628,10 @@ func _ready() -> void:
 func open_shop() -> void:
 	var shop := Shop.new()
 	shop.left_shop.connect(stack.pop.bind("left"))
-	stack.push(shop)  # {"hide_below": true} for a full-screen menu, {"blocks_input": false} for an overlay
+	stack.push(shop)  # {"blocks_input": false} for an overlay; {"hide_below": false} to keep the screens under a full-screen one running
 ```
+
+A screen that takes input and paints an opaque page (`html` or `body` with a solid `background`, not faded, upright) over the whole stack hides the screens under it once its enter transition is over: they are not drawn, updated or ticked (a CSS animation or a timer in a HUD under a full-screen pause menu stops) until it is popped. Say `{"hide_below": false}` when something under it must keep running, or `{"hide_below": true}` to hide below a screen that is not opaque.
 
 Animate them in CSS: `html { transition: opacity 0.2s } html.-godot-screen-entering, html.-godot-screen-leaving { opacity: 0 }`.
 

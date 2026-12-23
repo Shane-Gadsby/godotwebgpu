@@ -187,11 +187,14 @@ void ScrollController::cancel(HtmlView &p_view, BoxId p_box) {
 }
 
 bool ScrollController::_listens(HtmlView &p_view, NodeId p_node, const char *p_type) const {
+	// (only `scrollsnapchanging` is asked about: its names are made once, not from text on each call)
+	static const StringName snap_type("scrollsnapchanging"), snap_attribute("on:scrollsnapchanging");
+	const bool snap = strcmp(p_type, "scrollsnapchanging") == 0;
 	const NodeId n = p_node == INVALID_NODE ? p_view._root_element() : p_node;
 	if (n == INVALID_NODE || !p_view.dom.is_alive(n)) {
 		return false;
 	}
-	const StringName type(p_type);
+	const StringName type = snap ? snap_type : StringName(p_type);
 	if (const Vector<HtmlView::Listener> *l = p_view.listeners.getptr(n)) {
 		for (const HtmlView::Listener &li : *l) {
 			if (li.type == type) {
@@ -199,7 +202,7 @@ bool ScrollController::_listens(HtmlView &p_view, NodeId p_node, const char *p_t
 			}
 		}
 	}
-	return p_view.dom.has_attribute(n, StringName(String("on:") + p_type));
+	return p_view.dom.has_attribute(n, snap ? snap_attribute : StringName(String("on:") + p_type));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -599,7 +602,7 @@ void ScrollController::tick(HtmlView &p_view, double p_delta) {
 			pan.idle += p_delta;
 			if (pan.idle >= 0.06) {
 				pan.active = false;
-				const bool momentum = ProjectSettings::get_singleton() && (bool)GLOBAL_GET("html_ui/scrolling/trackpad_momentum");
+				const bool momentum = ProjectSettings::get_singleton() && (interaction_setting_int("html_ui/scrolling/trackpad_momentum", 0) != 0);
 				if (momentum && pan.velocity.length() > FLING_MIN_SPEED && pan.box < p_view.layout_tree.boxes.size()) {
 					if (!fling(p_view, pan.box, -pan.velocity)) { // a snapping container picks where to land; the rest coasts
 						pan.coasting = true;
@@ -761,7 +764,7 @@ bool ViewScrollbars::classic() const {
 	if (view->scrollbar_style != HtmlView::SCROLLBAR_STYLE_AUTO) {
 		return view->scrollbar_style == HtmlView::SCROLLBAR_STYLE_CLASSIC;
 	}
-	return ProjectSettings::get_singleton() && (int)GLOBAL_GET("html_ui/scrollbars/style") == 1;
+	return interaction_setting_int("html_ui/scrollbars/style", 0) == 1;
 }
 
 bool ViewScrollbars::has_custom_rules() const {

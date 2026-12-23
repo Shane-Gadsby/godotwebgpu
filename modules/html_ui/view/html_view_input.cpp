@@ -955,7 +955,26 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 	if (hold.active && hold.mouse && !hold.completed && _alive(hold.node) && (p_new == INVALID_NODE || !dom.is_inclusive_ancestor(hold.node.id, p_new))) {
 		_hold_cancel(true); // the pointer left the element being held
 	}
-	LocalVector<NodeId> old_chain, new_chain;
+	// The two chains are kept between calls (a pointer move that changes what is hovered used to allocate both): a call made from inside
+	// one of the events below takes lists of its own.
+	LocalVector<NodeId> local_old, local_new;
+	const bool scratch_free = !hover_chains_busy;
+	LocalVector<NodeId> &old_chain = scratch_free ? hover_old_chain : local_old;
+	LocalVector<NodeId> &new_chain = scratch_free ? hover_new_chain : local_new;
+	struct ScratchGuard {
+		bool *busy;
+		LocalVector<NodeId> *a, *b;
+		~ScratchGuard() {
+			if (busy) {
+				a->clear();
+				b->clear();
+				*busy = false;
+			}
+		}
+	} guard{ scratch_free ? &hover_chains_busy : nullptr, &old_chain, &new_chain };
+	hover_chains_busy = hover_chains_busy || scratch_free;
+	old_chain.clear();
+	new_chain.clear();
 	ancestor_chain(dom, old, old_chain);
 	ancestor_chain(dom, p_new, new_chain);
 	for (NodeId n : old_chain) {
