@@ -409,8 +409,8 @@ String LayoutModel::line_label(const LayoutGridLine &p_line, int p_mode, bool p_
 namespace {
 
 struct Axes {
-	int main;
-	int cross;
+	int main = 0;
+	int cross = 0;
 	Rect2 make(float p_main_start, float p_main_end, float p_cross_start, float p_cross_end) const {
 		Vector2 pos, size;
 		pos[main] = p_main_start;

@@ -224,8 +224,8 @@ void HtmlUIEditor::_refresh_layout(bool p_force) {
 	Vector<HtmlUILayoutOverlay::Flex> flexes;
 	// The pane's, then the client's, each element once. An element is a container of the kind it was asked for only while its display says so.
 	struct Wanted {
-		int node;
-		bool has_color;
+		int node = 0;
+		bool has_color = false;
 		Color color;
 	};
 	Vector<Wanted> grid_nodes, flex_nodes;

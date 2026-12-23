@@ -930,7 +930,7 @@ void HtmlCodeEditor::_update_menu() {
 	// none to show).
 	if (EditorSettings *settings = EditorSettings::get_singleton()) {
 		const struct {
-			int id;
+			int id = 0;
 			const char *shortcut;
 		} shortcuts[] = {
 			{ MENU_TOGGLE_COMMENT, "script_text_editor/toggle_comment" },

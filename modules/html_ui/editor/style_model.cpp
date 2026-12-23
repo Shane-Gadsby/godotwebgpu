@@ -262,7 +262,7 @@ Array build_rules(const Array &p_entries, bool p_inherited, int p_node, const In
 				target.rule_index = acc.rule_index;
 				const int rule = StylePatch::locate_rule(st.css, sheet, target);
 				if (rule >= 0 && sheet.rules[rule].prelude_span.is_valid()) {
-					int l, c;
+					int l = 0, c = 0;
 					css_offset_to_line_column(st.coords, st.base + sheet.rules[rule].prelude_span.begin, l, c);
 					line = l;
 					Vector<DisabledDeclaration> disabled;
@@ -271,7 +271,7 @@ Array build_rules(const Array &p_entries, bool p_inherited, int p_node, const In
 						if (p_inherited && !css_property_name_is_inherited(dd.name)) {
 							continue;
 						}
-						int dl, dc;
+						int dl = 0, dc = 0;
 						css_offset_to_line_column(st.coords, st.base + dd.begin, dl, dc);
 						acc.decls.push_back(make_disabled_decl(dd, dl, dc));
 					}

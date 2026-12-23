@@ -115,7 +115,7 @@ static void _mouse(CdpSession &p_session, const Dictionary &p_params, CdpRespons
 		r_response.fail_params("type must be mousePressed, mouseReleased, mouseMoved or mouseWheel");
 		return;
 	}
-	double x, y;
+	double x = 0, y = 0;
 	if (!cdp_get_number(p_params, "x", x) || !cdp_get_number(p_params, "y", y) || !Math::is_finite(x) || !Math::is_finite(y) || Math::abs(x) > 1e7 || Math::abs(y) > 1e7) {
 		r_response.fail_params("x and y must be numbers");
 		return;

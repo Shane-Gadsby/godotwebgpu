@@ -217,7 +217,7 @@ static String _outer_html(CdpSession &p_session, const Dom &p_dom, NodeId p_node
 	}
 	html = p_dom.serialize(p_node);
 	// An element the parser made, or a text node: the page's own copy, without the editor's mark.
-	int at;
+	int at = 0;
 	while ((at = html.find(String(" ") + SOURCE_MARK + "=\"")) >= 0) {
 		const int end = html.find_char('"', at + String(SOURCE_MARK).length() + 3);
 		if (end < 0) {
@@ -372,7 +372,7 @@ static void _dom_get_box_model(CdpSession &p_session, const Dictionary &p_params
 }
 
 static void _dom_get_node_for_location(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	double x, y;
+	double x = 0, y = 0;
 	if (!cdp_get_number(p_params, "x", x) || !cdp_get_number(p_params, "y", y)) {
 		r_response.fail_params("x and y must be numbers");
 		return;

@@ -719,7 +719,7 @@ static void _set_style_texts(CdpSession &p_session, const Dictionary &p_params, 
 		if (!_resolve_target(p_session, sheets, edit.getptr("styleSheetId") ? *edit.getptr("styleSheetId") : Variant(), pe.target, r_response) || !_check_editable(pe.target, sheets, r_response)) {
 			return;
 		}
-		int64_t sl, sc, el, ec;
+		int64_t sl = 0, sc = 0, el = 0, ec = 0;
 		if (!cdp_read_range(edit.getptr("range") ? *edit.getptr("range") : Variant(), sl, sc, el, ec)) {
 			r_response.fail_params("range must have startLine, startColumn, endLine and endColumn");
 			return;
@@ -859,7 +859,7 @@ static void _set_rule_selector(CdpSession &p_session, const Dictionary &p_params
 	if (!_resolve_target(p_session, sheets, p_params.getptr("styleSheetId") ? *p_params.getptr("styleSheetId") : Variant(), target, r_response, false) || !_check_editable(target, sheets, r_response)) {
 		return;
 	}
-	int64_t sl, sc, el, ec;
+	int64_t sl = 0, sc = 0, el = 0, ec = 0;
 	if (!cdp_read_range(p_params.getptr("range") ? *p_params.getptr("range") : Variant(), sl, sc, el, ec)) {
 		r_response.fail_params("range must have startLine, startColumn, endLine and endColumn");
 		return;
@@ -950,7 +950,7 @@ static void _set_keyframe_key(CdpSession &p_session, const Dictionary &p_params,
 	if (!_resolve_target(p_session, sheets, p_params.getptr("styleSheetId") ? *p_params.getptr("styleSheetId") : Variant(), target, r_response, false) || !_check_editable(target, sheets, r_response)) {
 		return;
 	}
-	int64_t sl, sc, el, ec;
+	int64_t sl = 0, sc = 0, el = 0, ec = 0;
 	if (!cdp_read_range(p_params.getptr("range") ? *p_params.getptr("range") : Variant(), sl, sc, el, ec)) {
 		r_response.fail_params("range must have startLine, startColumn, endLine and endColumn");
 		return;
@@ -1061,7 +1061,7 @@ static void _add_rule(CdpSession &p_session, const Dictionary &p_params, CdpResp
 	if (!_read_text_param(p_params, "ruleText", MAX_STYLE_TEXT, rule_text, r_response)) {
 		return;
 	}
-	int64_t sl, sc, el, ec;
+	int64_t sl = 0, sc = 0, el = 0, ec = 0;
 	if (!cdp_read_range(p_params.getptr("location") ? *p_params.getptr("location") : Variant(), sl, sc, el, ec)) {
 		r_response.fail_params("location must have startLine, startColumn, endLine and endColumn");
 		return;
@@ -1279,7 +1279,7 @@ Dictionary CdpCssState::make_header(CdpPage &p_page, const CdpServer &p_server, 
 	h["startLine"] = p_sheet.start_line;
 	h["startColumn"] = p_sheet.start_column;
 	h["length"] = index.utf16_length();
-	int end_line, end_column;
+	int end_line = 0, end_column = 0;
 	index.position(p_sheet.text.length(), end_line, end_column);
 	h["endLine"] = end_line;
 	h["endColumn"] = end_column;

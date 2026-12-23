@@ -47,7 +47,7 @@ bool cdp_get_number(const Dictionary &p_params, const String &p_key, double &r_v
 }
 
 bool cdp_get_int(const Dictionary &p_params, const String &p_key, int64_t &r_value) {
-	double d;
+	double d = 0;
 	if (!cdp_get_number(p_params, p_key, d) || !Math::is_finite(d) || Math::abs(d) >= 9007199254740992.0) {
 		return false;
 	}

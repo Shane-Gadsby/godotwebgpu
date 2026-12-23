@@ -44,7 +44,7 @@ namespace {
 
 struct CssScan {
 	const String &src;
-	int len;
+	int len = 0;
 	CssStyleSheetData &sheet;
 
 	CssScan(const String &p_src, CssStyleSheetData &p_sheet) :
@@ -594,7 +594,7 @@ Vector<SourceEdit> CssSourcePatcher::add_declaration(const String &p_source, con
 	if (!_valid_span(p_source, rule.block_span)) {
 		return _fail(r_error, "The rule has no block in the source.");
 	}
-	int ib, ie;
+	int ib = 0, ie = 0;
 	_interior(p_source, rule, ib, ie);
 	String name = p_name.begins_with("--") ? p_name : p_name.to_lower();
 	return _add_declaration(p_source, rule.declarations, ib, ie, rule.span.begin, name, p_value, p_important);
@@ -610,7 +610,7 @@ Vector<SourceEdit> CssSourcePatcher::remove_declaration(const String &p_source, 
 		return _fail(r_error, "The declaration has no source span.");
 	}
 	int b = d.span.begin, e = d.span.end;
-	int ib, ie;
+	int ib = 0, ie = 0;
 	_interior(p_source, rule, ib, ie);
 	Vector<SourceEdit> edits;
 	if (only_space_before_on_line(p_source, b) && only_space_after_on_line(p_source, e) && line_content_end(p_source, e) <= ie) {
@@ -839,7 +839,7 @@ void CssSourcePatcher::find_disabled_declarations(const String &p_source, const 
 		return;
 	}
 	const CssRule &rule = p_sheet.rules[p_rule];
-	int ib, ie;
+	int ib = 0, ie = 0;
 	_interior(p_source, rule, ib, ie);
 	Vector<SourceSpan> skip;
 	for (const CssDeclaration &d : rule.declarations) {

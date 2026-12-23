@@ -501,10 +501,10 @@ Vector<String> PreviewMap::pages_using_component(const Vector<Ref<LangDocument>>
 
 PreviewLayout PreviewLayout::compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom, float p_min_source) {
 	struct Step {
-		bool beside;
-		bool dom;
-		float panels;
-		bool panels_beside;
+		bool beside = false;
+		bool dom = false;
+		float panels = 0;
+		bool panels_beside = false;
 	};
 	const bool want_beside = p_prefer_beside && p_source;
 	const Step steps[] = {
