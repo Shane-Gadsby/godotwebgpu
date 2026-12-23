@@ -334,6 +334,7 @@ public:
 	// took one another made, how many were made, this engine's (null: its own), and a switch that makes it register its sheets itself.
 	static uint64_t get_shared_index_hits_for_test();
 	static uint64_t get_shared_index_builds_for_test();
+	uint32_t get_index_builds_for_test() const; // how many times this engine made its rule index (a sheet edit makes it again)
 	static uint32_t get_shared_index_count_for_test(); // the indexes the cache holds
 	const void *get_shared_index_for_test();
 	void set_author_index_shared_for_test(bool p_shared);
