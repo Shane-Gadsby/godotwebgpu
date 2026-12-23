@@ -823,6 +823,64 @@ Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p
 
 // ---- The builder ----
 
+// The box around a glyph's outline in its own coordinates, by (font, size, glyph): the same glyph is asked for on every build of every chunk
+// that holds the text, and the text server hands its contours back as a Dictionary of arrays each time (task 720, DL-26). A font RID is
+// never given out twice, so an entry cannot be taken for another font's.
+struct GlyphOutlineBox {
+	Rect2 box;
+	bool has_box = false;
+};
+
+static HashMap<uint64_t, GlyphOutlineBox> &glyph_outline_cache() {
+	static HashMap<uint64_t, GlyphOutlineBox> cache;
+	return cache;
+}
+
+static uint64_t glyph_contour_fetches = 0;
+static bool glyph_outline_cache_on = true;
+
+uint64_t html_ui_glyph_contour_fetches() {
+	return glyph_contour_fetches;
+}
+
+void html_ui_set_glyph_outline_cache_for_test(bool p_enabled) {
+	glyph_outline_cache_on = p_enabled;
+	glyph_outline_cache().clear();
+}
+
+static bool glyph_outline_box(const RID &p_font, int p_size, int32_t p_index, Rect2 &r_box) {
+	const uint64_t key = ((uint64_t)p_font.get_id() * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)(uint32_t)p_size << 40) ^ (uint64_t)(uint32_t)p_index;
+	if (glyph_outline_cache_on) {
+		if (const GlyphOutlineBox *found = glyph_outline_cache().getptr(key)) {
+			r_box = found->box;
+			return found->has_box;
+		}
+	}
+	glyph_contour_fetches++;
+	GlyphOutlineBox made;
+	const Dictionary contours = TS->font_get_glyph_contours(p_font, p_size, p_index);
+	if (contours.has("points")) {
+		const PackedVector3Array points = contours["points"];
+		for (int k = 0; k < points.size(); k++) {
+			const Vector2 pt = Vector2(points[k].x, points[k].y);
+			if (made.has_box) {
+				made.box.expand_to(pt);
+			} else {
+				made.box = Rect2(pt, Vector2());
+				made.has_box = true;
+			}
+		}
+	}
+	if (glyph_outline_cache_on) {
+		if (glyph_outline_cache().size() >= 16384) {
+			glyph_outline_cache().clear();
+		}
+		glyph_outline_cache().insert(key, made);
+	}
+	r_box = made.box;
+	return made.has_box;
+}
+
 // A translucent text stroke blends once where one glyph's own outline overlaps itself (it is one path) but twice where two glyphs' strokes
 // overlap (Chrome strokes each glyph on its own). The glyphs of a shaped text, in runs that go in one canvas group each: a glyph starts a
 // new run when the ink of its stroke (the glyph's outline box grown by half the stroke, and a little more for the miter tips) meets that
@@ -846,19 +904,7 @@ static void text_stroke_glyph_runs(const RID &p_shaped, float p_stroke_width, fl
 		Rect2 box;
 		bool has_box = false;
 		if (drawn && g.font_rid.is_valid()) {
-			const Dictionary contours = TS->font_get_glyph_contours(g.font_rid, g.font_size, g.index);
-			if (contours.has("points")) {
-				const PackedVector3Array points = contours["points"];
-				for (int k = 0; k < points.size(); k++) {
-					const Vector2 pt = Vector2(points[k].x, points[k].y);
-					if (has_box) {
-						box.expand_to(pt);
-					} else {
-						box = Rect2(pt, Vector2());
-						has_box = true;
-					}
-				}
-			}
+			has_box = glyph_outline_box(g.font_rid, g.font_size, g.index, box);
 			if (has_box) {
 				box.position += Vector2(pen + g.x_off, g.y_off);
 				box = box.grow(reach);

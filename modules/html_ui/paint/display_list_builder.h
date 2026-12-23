@@ -220,6 +220,10 @@ void html_ui_clear_image_cache();
 void html_ui_set_follow_up_rounds_for_test(int p_rounds);
 // Tests: how many ops a chunk has to hold for a change to one box of it to be set in place rather than the chunk painted again (24 by default; task 713).
 void html_ui_set_patch_min_ops_for_test(int p_ops);
+// Task 720 (DL-26): how many glyph outlines a translucent text stroke has fetched from the text server (a glyph asked for again is a lookup),
+// and, for tests, that lookup turned off.
+uint64_t html_ui_glyph_contour_fetches();
+void html_ui_set_glyph_outline_cache_for_test(bool p_enabled);
 // The image cache (task 617). A picture is loaded again when its file changed on disk (looked at once a second, the file's modified
 // times and length), and one that was missing when the file turns up. A picture no view draws any more is dropped, least recently used
 // first, once the cached pictures are over html_ui/images/cache_megabytes. html_ui_forget_image() drops one by its cache key

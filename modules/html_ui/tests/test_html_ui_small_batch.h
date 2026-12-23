@@ -140,4 +140,28 @@ TEST_CASE("[HtmlUI][SmallBatch] the cull test reads one bit of the node, set for
 	CHECK_MESSAGE(dom.get(upper).special_paint, "the tag is lower-cased before the bit is set");
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] a translucent text stroke fetches each glyph's outline once, not on every build (DL-26)") {
+	const String html = "<div id=a style='font:40px sans-serif;-webkit-text-stroke:6px rgba(0,0,255,.5);color:#222'>Hello Stroke</div>";
+	html_ui_set_glyph_outline_cache_for_test(true);
+	HtmlView *view = make_view(html);
+	const uint64_t first = html_ui_glyph_contour_fetches();
+	CHECK_MESSAGE(first > 0, "the first build asks the text server");
+	for (int i = 0; i < 3; i++) {
+		view->get_element_by_id("a")->set_style("color", i % 2 ? "#333" : "#444");
+		view->update_now();
+	}
+	CHECK_MESSAGE(html_ui_glyph_contour_fetches() == first, "three rebuilds of the same text ask for no glyph again");
+	memdelete(view);
+	html_ui_set_glyph_outline_cache_for_test(false);
+	HtmlView *off = make_view(html);
+	const uint64_t off_first = html_ui_glyph_contour_fetches();
+	for (int i = 0; i < 3; i++) {
+		off->get_element_by_id("a")->set_style("color", i % 2 ? "#333" : "#444");
+		off->update_now();
+	}
+	CHECK_MESSAGE(html_ui_glyph_contour_fetches() >= off_first + 3 * 10, "without the lookup every rebuild asks for every glyph");
+	memdelete(off);
+	html_ui_set_glyph_outline_cache_for_test(true);
+}
+
 } // namespace TestHtmlUISmallBatch
