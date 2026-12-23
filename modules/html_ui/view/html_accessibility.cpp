@@ -1202,7 +1202,8 @@ public:
 				lvl = 2;
 			}
 			n.level = lvl;
-		} else if (role == "treeitem" || role == "listitem") {
+		} else if (role == "treeitem" || role == "listitem" || role == "row") {
+			// A tree's rows (role=row in a treegrid, role=treeitem in a tree) tell how deep they are (task 635).
 			const String *al = attr(e, SNAME("aria-level"));
 			if (al && al->strip_edges().is_valid_int()) {
 				n.level = al->strip_edges().to_int();
@@ -1388,12 +1389,27 @@ public:
 			if (it) {
 				n.table_rows = it->value.x;
 				n.table_columns = it->value.y;
+			} else {
+				// A grid made of divs (a tree with columns, which is a bind:virtual list: only the rows in view are built) says its size itself.
+				const String *rc = attr(e, SNAME("aria-rowcount"));
+				const String *cc = attr(e, SNAME("aria-colcount"));
+				if (rc && rc->strip_edges().is_valid_int()) {
+					n.table_rows = rc->strip_edges().to_int();
+				}
+				if (cc && cc->strip_edges().is_valid_int()) {
+					n.table_columns = cc->strip_edges().to_int();
+				}
 			}
 		}
 		if (role == "row") {
 			HashMap<NodeId, int>::ConstIterator it = row_position.find(e);
 			if (it) {
 				n.row_index = it->value;
+			} else {
+				const String *ri = attr(e, SNAME("aria-rowindex"));
+				if (ri && ri->strip_edges().is_valid_int()) {
+					n.row_index = ri->strip_edges().to_int();
+				}
 			}
 		}
 		if (role == "cell" || role == "gridcell" || role == "columnheader" || role == "rowheader") {
@@ -1403,6 +1419,22 @@ public:
 				n.column_index = it->value.y;
 				n.row_span = cell_span[e].x;
 				n.column_span = cell_span[e].y;
+			} else {
+				const String *ci = attr(e, SNAME("aria-colindex"));
+				if (ci && ci->strip_edges().is_valid_int()) {
+					n.column_index = ci->strip_edges().to_int();
+				}
+			}
+		}
+		if (role == "treeitem" || role == "row") {
+			// The place among the siblings, for a tree whose rows are not all built.
+			const String *ps = attr(e, SNAME("aria-posinset"));
+			const String *ss = attr(e, SNAME("aria-setsize"));
+			if (ps && ps->strip_edges().is_valid_int()) {
+				n.list_index = ps->strip_edges().to_int();
+			}
+			if (ss && ss->strip_edges().is_valid_int()) {
+				n.list_count = ss->strip_edges().to_int();
 			}
 		}
 		if (role == "listitem" || role == "option") {
