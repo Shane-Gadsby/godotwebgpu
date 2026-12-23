@@ -163,8 +163,8 @@ static Vector<Feature> features() {
 	add("find in page", "", "<p id='n1'>one needle here</p>", "<p id='n2'>another needle there</p>").find = true;
 	add("video controls", "video { display: block; width: 200px; height: 100px; }", "<video id='vid' controls></video>", "");
 	add("selectors :nth-child()", ".row:nth-child(even) { background: #232a3a; }", "", "");
-	// Found by this guard: a new row on a page whose last row is styled by :last-child lays the whole page out from nothing. Its own case (may_fail).
-	add("selectors :last-child", ".row:last-child { border-bottom: 1px solid #fff; }", "", "").known_cliff = true;
+	// (Task 746: a new row on a page whose last row is styled by :last-child laid the whole page out, 1,509 boxes at 1,000 elements and 12,009 at 8,000.)
+	add("selectors :last-child", ".row:last-child { border-bottom: 1px solid #fff; }", "", "");
 	add("selectors :has()", ".row:has(> .hot) { color: #f88; }", "", "");
 	return v;
 }
