@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlBreadcrumbBar" inherits="Control" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The bar under an [code].html[/code] or [code].css[/code] text that shows where the caret is, as a trail of elements or rules.
+		The bar under an [code].html[/code] or [code].css[/code] text that shows where the caret is, as a trail of elements or rules. Editor only, internal.
 	</brief_description>
 	<description>
 		Draws one clickable crumb for each element or rule that contains the caret, for example [code]html &gt; body &gt; div.card &gt; p[/code]. It is created and filled by [HtmlBreadcrumbs] and is used internally by the editor.

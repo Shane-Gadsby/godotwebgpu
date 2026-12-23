@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlGoToDialog" inherits="ConfirmationDialog" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The dialog that searches the symbols or the files of the project's HTML and CSS and goes to the one you choose.
+		The dialog that searches the symbols or the files of the project's HTML and CSS and goes to the one you choose. Editor only, internal.
 	</brief_description>
 	<description>
 		Lists the classes, IDs, custom properties, keyframes, components, handlers, and rules of the project's [code].html[/code] and [code].css[/code] files, or the files themselves, and filters them as you type. At most 200 results are shown. Confirming opens the file at the chosen place. It is used internally by the editor.

@@ -205,6 +205,12 @@ public:
 	virtual bool timeline_progress(NodeId p_subject, const AnimationDef &p_def, double &r_progress) = 0;
 };
 
+// Tests only (tasks 685 and 686): on, the animation code does what it did before them (an entry and whole-style copies for every change of an
+// element that declares a transition, keyframes and segments built again, settled entries ticked, script animations on the whole-style
+// path, and the view's extra pass after a change), so one process shows the counts and the values before and after.
+void html_ui_set_animation_legacy_for_test(bool p_legacy);
+bool html_ui_animation_legacy_for_test();
+
 class StyleEngine {
 public:
 	struct Impl;
@@ -255,6 +261,14 @@ public:
 		uint64_t style_diffs = 0; // css_diff_styles() calls.
 		uint64_t property_writes = 0; // Single longhands saved and reset in place.
 		uint64_t property_diffs = 0; // Single longhands compared in place.
+		// Tasks 685 and 686: what a style change of an element that declares a transition or an animation, and a tick, cost.
+		uint64_t change_entries_made = 0; // ElementAnim entries anim_style_changed() made (and, when nothing started, took away again).
+		uint64_t change_style_copies = 0; // Whole styles anim_style_changed() constructed or assigned.
+		uint64_t change_longhand_compares = 0; // Longhand values it compared between the before-change and the after-change style.
+		uint64_t change_text_compares = 0; // Of those, the ones done by serialising both to text.
+		uint64_t keyframe_builds = 0; // Keyframe styles built (anim_build_keyframe()).
+		uint64_t segment_builds = 0; // Per-property keyframe segment lists built.
+		uint64_t entries_ticked = 0; // Entries of the animation map animate() took a tick of.
 	};
 	AnimationTickStats get_animation_tick_stats() const;
 	void reset_animation_tick_stats();

@@ -5,8 +5,8 @@ the human docs. Every code block that names a `res://` file, every CSS list in s
 engine by `modules/html_ui/tests/agent_guide/run.sh`. Working on the module's own C++? Read `modules/html_ui/DESIGN.md` instead.
 
 When sources disagree, trust them in this order: the engine itself (section 2), `doc_classes/*.xml`, `style/properties.json`, this guide, the
-wiki and the other files in this folder. Parts of those human docs still describe the first release (they list `:has()`, filters, 3D
-transforms, popovers and handler arguments as missing; all of them work).
+wiki and the other files in this folder. Those human docs were brought up to date against the engine on 23 December 2026 (task 645) and are
+checked by hand, not by a test, so a claim in them that this guide contradicts is the one to doubt.
 
 ## 1. The model in ten lines
 
@@ -553,6 +553,14 @@ not the numbers.
    the class of the matrix, or a rotation that changes that class is recorded as before. A plain layer sets on its item only what changed
    (a transform, the group mode, the modulate): a fade step is 1 call, was 3. A page with no `backdrop-filter` does not look through a rounded clip for one.
    `get_update_stats().chunks_rebuilt` and `ops_rebuilt` count it. A scroller of plain rows (no chunk of their own) is no longer recorded again by a scroll step: the scroll layer and the scrollbars are set in place (306 ops to 2 for 150 plain rows). So is a paint change (a colour, a background, a hover, a border, a decoration) to one row of a plain block list that is one chunk: only that row's ops are written again (802 ops to 4 for a 200 row list). The `PaintCache` counters `box_patches`, `scroll_patches` and `ops_patched` count them (`ops_rebuilt` includes `ops_patched`). Not set in place, so the chunk is recorded again as before: a text edit (the text box is made new), a change of size, an outline, a page long enough to cull (about 1,500 boxes), and chunks with a filter, mask, 3D, fixed or escaped child, or a backdrop reader.
+   Declaring a `transition` or an `animation` costs nothing until one runs. Rows that declare `transition: background-color 0.15s` share one
+   style, as they would without it, for as long as a change leaves the properties the transition names alone (a class that changes `cursor`
+   or `color` on them restyles them as it would without the declaration, makes no per-element animation record, and copies no style); the
+   change that does alter a transitioned property gives that element a style of its own and starts the transition, as before. `transition: all`
+   compares only the longhands that can animate. A CSS animation whose keyframes are plain numbers, px, deg, times, `%` and colours (no `em`,
+   `rem`, `calc()`, `var()`, `currentcolor` or `inherit`) is not built again when something else about its element restyles it, and an
+   animation that has ended (`forwards`) or is paused is not ticked until something touches it. `element.animate()` on opacity, colours,
+   lengths, `transform`, `translate`, `rotate`, `scale`, filters, shadows and radii is ticked in place, like a CSS animation of them..
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
