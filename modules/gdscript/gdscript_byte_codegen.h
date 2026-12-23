@@ -115,6 +115,7 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	RBMap<GDScriptUtilityFunctions::FunctionPtr, int> gds_utilities_map;
 	RBMap<const MethodBind *, int> method_bind_map;
 	RBMap<GDScriptFunction *, int> lambdas_map;
+	static void _forget_lambda(GDScript *p_script, const GDScriptFunction *p_lambda);
 
 #ifdef DEBUG_ENABLED
 	// Keep method and property names for pointer and validated operations.

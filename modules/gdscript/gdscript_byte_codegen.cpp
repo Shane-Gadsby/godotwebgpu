@@ -2068,8 +2068,23 @@ bool GDScriptByteCodeGenerator::is_local_dirty(const Address &p_address) const {
 	return dirty_locals.has(p_address.address);
 }
 
+// The script lists every lambda it compiled by pointer; drop the entries of a lambda and of the ones inside it before they are freed.
+void GDScriptByteCodeGenerator::_forget_lambda(GDScript *p_script, const GDScriptFunction *p_lambda) {
+	for (const GDScriptFunction *sublambda : p_lambda->lambdas) {
+		_forget_lambda(p_script, sublambda);
+	}
+	p_script->lambda_info.erase(const_cast<GDScriptFunction *>(p_lambda));
+}
+
 GDScriptByteCodeGenerator::~GDScriptByteCodeGenerator() {
 	if (!ended && function != nullptr) {
+		// A function that did not finish (a compile error after a lambda was compiled) owns the lambdas written so far: they
+		// are only handed over to the function in `write_end()`. Left alone they stay alive, and in `function_list`, forever.
+		GDScript *script = function->get_script();
+		for (const KeyValue<GDScriptFunction *, int> &E : lambdas_map) {
+			_forget_lambda(script, E.key);
+			memdelete(E.key);
+		}
 		memdelete(function);
 	}
 }
