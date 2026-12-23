@@ -2030,6 +2030,8 @@ void HtmlView::_notification(int p_what) {
 		case NOTIFICATION_FOCUS_ENTER: {
 			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
 				_set_focus(remembered_focus.id, keyboard_modality);
+			} else if (!_alive(focused) && !view_inert) {
+				_focus_on_entry();
 			}
 		} break;
 		case NOTIFICATION_FOCUS_EXIT: {

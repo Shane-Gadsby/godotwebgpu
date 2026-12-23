@@ -466,6 +466,20 @@ leave it off body text). Style the highlight with `::selection { background-colo
   browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do.
 - Focus: arrows and D-pad move spatially with no set-up. `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
+- Where a direction goes: `nav-up`, `nav-down`, `nav-left`, `nav-right` (`auto` or `#id`, CSS UI 4's draft properties) on an element decide where that
+  direction goes from it, for the arrows, the D-pad and `move_focus()`: `#play { nav-down: #quit }`. A target that is missing, hidden, disabled or
+  inert gives no answer, and the direction goes by position as it would have.
+- Shortcuts: `accesskey="k"` acts on Alt+K (Ctrl+Alt+K on macOS), as Chrome does: the element takes focus and is clicked; a text field, select or
+  range is only focused; elements sharing a key take turns. `data-shortcut="action"` (the counterpart of `BaseButton.shortcut`) clicks the element
+  when that InputMap action is pressed, key or pad, while the view has focus or is the top screen of an `HtmlScreenStack`. The rules: the first
+  enabled, drawn, non-inert element that names the action is pressed (a dialog that is open limits it to the dialog); a focused text field keeps
+  the keys it types with (a letter, Backspace, Enter, the arrows), but F-keys, Escape and Ctrl combinations still reach the shortcut; the view's
+  own actions (`ui_accept`, the four directions, `ui_focus_next`/`ui_focus_prev`, the page keys, `ui_text_*`) are never shortcuts; an open popover
+  or dialog takes `ui_cancel` first; a `action` listener that calls `prevent_default()` stops it. The accessibility tree shows the keys. An
+  element with `-godot-hold-duration` starts its hold instead of a click.
+- Focus entry: when focus comes to the view from a Control (Tab into it, or `grab_focus()`), the element that had it last takes it, else the
+  `autofocus` element, else the first of the tab order. A click picks its own element. Tab past the last (Shift+Tab before the first) goes on to
+  the next Control.
 - A held D-pad direction or stick steps once, then repeats after 0.4 s every 0.14 s (project settings `html_ui/input/pad_repeat_delay` and
   `pad_repeat_interval`) until it is let go; a stick's stream of motion events is one push. A focused `<input type="range">` takes left and right
   from the pad (up and down on a vertical one) and changes its value, and a closed `<select>` takes left and right and changes its option, both
@@ -500,7 +514,7 @@ Works, so use it:
 `transition-behavior: allow-discrete`, `color: oklch(0.7 0.1 200)`, `color: light-dark(red, blue)`, `color: color-mix(in oklab, red, blue)`,
 `text-wrap: balance`, `line-clamp: 2`, `scroll-snap-type: x mandatory`, `content-visibility: auto`, `contain-intrinsic-size: auto 40px`,
 `image-rendering: pixelated`, `user-select: none`, `writing-mode: vertical-rl`, `scrollbar-width: thin`, `padding: env(safe-area-inset-top)`,
-`translate: 4px`, `scale: 1.1`, `rotate: 4deg`, `-godot-focus-group: group up down`, `-godot-focus-wrap: wrap`, `-godot-hold-duration: 0.8s`,
+`translate: 4px`, `scale: 1.1`, `rotate: 4deg`, `-godot-focus-group: group up down`, `-godot-focus-wrap: wrap`, `-godot-hold-duration: 0.8s`, `nav-down: #quit`,
 `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf`, `-godot-haptic: light`
 
 Also: `:has()`, `:is()`, `:where()`, nesting, `@layer`, `@scope`, `@container`, `@property`, `@starting-style`, `@supports`, `@font-face`, `calc()` and `clamp()`.
