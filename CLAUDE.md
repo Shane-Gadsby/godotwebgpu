@@ -51,8 +51,8 @@ done until the docs that describe it say so. Update them as part of the same pie
 ```bash
 source misc/scripts/ccache_env.sh       # before any scons run by hand, and again after emsdk_env.sh. Never set CCACHE_DIR
 
-# Native editor: fast, checks all shared engine code. Never compiles drivers/webgpu:
-scons platform=linuxbsd target=editor dev_build=yes -j$(nproc)
+# Native editor, with CI's flags (werror, extra warnings, tests) in every tree, so the shared ccache hits. Never compiles drivers/webgpu:
+scons platform=linuxbsd target=editor webgpu=yes dev_mode=yes -j$(nproc)
 
 # Web template (Emscripten 6.0.12), the only build that compiles the WebGPU driver:
 source ~/emsdk/emsdk_env.sh && source misc/scripts/ccache_env.sh
@@ -64,8 +64,9 @@ scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=
 
 - **Never start `scons` while another runs in the same tree**, not even a no-op (`pgrep -ax scons` first): they share
   `.sconsign5.dblite`.
-- **CI builds with `dev_mode=yes` (`warnings=extra werror=yes`); the commands above do not.** Run
-  `./webgpu_tests/local_ci.sh --dev-mode` before taking a local green as CI's answer.
+- **One flag set in every tree**: the line above. Another flag set (`dev_build`, a separate `werror` build) is a full compile that
+  shares nothing. Workers start builds with `bq run --cpus 4 --cwd <tree> -- ...`, so the queue keeps builds from running out of
+  memory together. Run `./webgpu_tests/local_ci.sh --dev-mode` before taking a local green as CI's answer.
 - A worker's tree comes from the pool: `misc/scripts/worktree_pool.sh take <task>`, and `give` after the merge. Never remove a slot.
   A "before" build comes from `worktree_pool.sh baseline path`. Details: `webgpu_notes/guide/building.md`.
 - Editor and templates must come from the same shader toolchain, or an export loads no baked shaders.
@@ -80,8 +81,7 @@ everything is merged: one `werror` build, the full suites and the full benchmark
 in every worker brief from the start.
 
 - Find the tier for your change in `webgpu_tests/CATALOGUE.md`: `grep -n -i "<feature or folder>" webgpu_tests/CATALOGUE.md`.
-- Engine unit tests: `bin/godot.linuxbsd.editor.dev.x86_64 --headless --test --test-case="*[HtmlUI]*"` (build with `tests=yes`;
-  without `dev_build=yes` the name has no `.dev`). Tag editor-tool
+- Engine unit tests: `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI]*"`. Tag editor-tool
   tests `[EditorTools]`, never `[Editor]`.
 - Anything that opens a window runs on a hidden display: `xvfb-run -a -s "-screen 0 1920x1080x24" <command>`. A `--headless` editor
   has a 2x2 viewport and cannot be driven through its UI.
