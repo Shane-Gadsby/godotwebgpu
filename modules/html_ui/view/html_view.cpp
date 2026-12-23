@@ -81,6 +81,7 @@ HtmlView::HtmlView() {
 		msdf_min_size = MAX(1.0f, (float)GLOBAL_GET("html_ui/text/msdf_min_size"));
 		async_image_decode = (bool)GLOBAL_GET("html_ui/images/async_decode") && !Engine::get_singleton()->is_editor_hint();
 		touch_text_selection = (bool)GLOBAL_GET("html_ui/gestures/touch_text_selection");
+		mouse_text_selection = (bool)GLOBAL_GET("html_ui/gestures/mouse_text_selection");
 	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
@@ -1042,6 +1043,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		}
 		layout_tree.incremental_enabled = true;
 		layout_engine.base_path = _document_path();
+		_scroll_keep_arm(); // what each scrolled container keeps still while this layout moves things (overflow-anchor)
 		_layout_main(size);
 		laid_out_size = size;
 		layout_forced = false;
@@ -1244,6 +1246,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
+	_fire_layout_scrolls(); // `scroll` for the containers the layout moved (the anchor, the end that is followed)
 	if (!ui_sound.deferred_close.is_empty()) {
 		Vector<NodeRef> closed = ui_sound.deferred_close;
 		ui_sound.deferred_close.clear();
@@ -1309,6 +1312,16 @@ void HtmlView::set_touch_text_selection(bool p_enabled) {
 	touch_text_selection = p_enabled;
 	if (!p_enabled && rare.is_made()) {
 		rare->touch_selection.clear(*this);
+	}
+}
+
+void HtmlView::set_mouse_text_selection(bool p_enabled) {
+	if (mouse_text_selection == p_enabled) {
+		return;
+	}
+	mouse_text_selection = p_enabled;
+	if (!p_enabled && rare.is_made()) {
+		rare->touch_selection.mouse_option_off(*this);
 	}
 }
 
@@ -1449,6 +1462,27 @@ void HtmlView::_apply_scroll_offsets() {
 		last_document_scroll_min = layout_tree.boxes[0].scroll_min;
 		document_scroll = -last_document_scroll_min; // a document that grows leftwards starts at its right end
 	}
+	{
+		// Scroll anchoring and following the end for the document (the root's or the body's style).
+		const NodeId root = _root_element();
+		const ComputedStyle *root_style = root != INVALID_NODE ? _style_of(root) : nullptr;
+		const NodeId body = dom.get_body();
+		const ComputedStyle *body_style = body != INVALID_NODE ? _style_of(body) : nullptr;
+		const bool follow = (root_style && root_style->scroll_follow != 0) || (body_style && body_style->scroll_follow != 0);
+		const ComputedStyle *viewport_st = style_result.viewport_style(dom);
+		const bool anchor = !viewport_st || viewport_st->overflow_anchor == 0;
+		Vector2 kept = document_scroll.clamp(Vector2(), max_doc);
+		if ((follow || anchor || !scroll_anchors.is_empty()) && root != INVALID_NODE && _scroll_keep(0, dom.get_document(), follow, anchor, kept) && kept.clamp(Vector2(), max_doc) != document_scroll.clamp(Vector2(), max_doc)) {
+			document_scroll = kept;
+			ScrollMoved m;
+			m.node = _ref(root);
+			m.document = true;
+			scroll_moved_by_layout.push_back(m);
+		}
+		if (!follow && rare.is_made() && !rare->scroll_follow.is_empty()) {
+			rare->scroll_follow.erase(dom.get_document());
+		}
+	}
 	document_scroll = document_scroll.clamp(Vector2(), max_doc);
 	if (layout_tree.boxes[0].scroll_offset != document_scroll) {
 		layout_tree.boxes[0].scroll_offset = document_scroll;
@@ -1462,6 +1496,20 @@ void HtmlView::_apply_scroll_offsets() {
 		}
 		const Vector2 prev = b.scroll_offset;
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
+		const bool follow = b.style->scroll_follow != 0;
+		const bool anchor = b.style->overflow_anchor == 0 && it && it->value.y > 0.5f;
+		bool kept_moved = false;
+		if (follow || (anchor && !scroll_anchors.is_empty())) {
+			// Pinned to the end, or kept where its anchor is (view/html_view_scroll_keep.cpp).
+			Vector2 kept = it ? it->value : (-b.scroll_min).clamp(Vector2(), _max_scroll(i));
+			if (_scroll_keep(i, b.node, follow, anchor, kept)) {
+				scroll_positions[b.node] = kept;
+				it = scroll_positions.find(b.node);
+				kept_moved = true;
+			}
+		} else if (rare.is_made() && !rare->scroll_follow.is_empty()) {
+			rare->scroll_follow.erase(b.node); // it follows no more
+		}
 		if (it) {
 			b.scroll_offset = it->value.clamp(Vector2(), _max_scroll(i));
 			it->value = b.scroll_offset;
@@ -1471,6 +1519,11 @@ void HtmlView::_apply_scroll_offsets() {
 		if (b.scroll_offset != prev) {
 			_mark_scrolled_box(i);
 			moved = true;
+			if (kept_moved) {
+				ScrollMoved m;
+				m.node = _ref(b.node);
+				scroll_moved_by_layout.push_back(m);
+			}
 		}
 	}
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
@@ -3110,12 +3163,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "seconds"), &HtmlView::set_tooltip_delay);
 	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "get_title_tooltips");
+	ClassDB::bind_method(D_METHOD("set_mouse_text_selection", "enabled"), &HtmlView::set_mouse_text_selection);
+	ClassDB::bind_method(D_METHOD("get_mouse_text_selection"), &HtmlView::get_mouse_text_selection);
 	ClassDB::bind_method(D_METHOD("set_touch_text_selection", "enabled"), &HtmlView::set_touch_text_selection);
 	ClassDB::bind_method(D_METHOD("get_touch_text_selection"), &HtmlView::get_touch_text_selection);
 	ClassDB::bind_method(D_METHOD("get_selected_text"), &HtmlView::get_selected_text);
 	ClassDB::bind_method(D_METHOD("clear_selection"), &HtmlView::clear_selection);
 	ClassDB::bind_method(D_METHOD("select_all_text"), &HtmlView::select_all_text);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "touch_text_selection"), "set_touch_text_selection", "get_touch_text_selection");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_text_selection"), "set_mouse_text_selection", "get_mouse_text_selection");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5,0.05,or_greater,suffix:s"), "set_tooltip_delay", "get_tooltip_delay");
 	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);

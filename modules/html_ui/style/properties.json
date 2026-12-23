@@ -302,6 +302,8 @@
 {"name": "scroll-padding-left", "inherited": 0, "initial": "auto", "anim": "none"},
 {"name": "overscroll-behavior-x", "inherited": 0, "initial": "auto", "anim": "none"},
 {"name": "overscroll-behavior-y", "inherited": 0, "initial": "auto", "anim": "none"},
+{"name": "overflow-anchor", "inherited": 0, "initial": "auto", "anim": "none"},
+{"name": "-godot-scroll-follow", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "scrollbar-width", "inherited": 0, "initial": "auto", "anim": "none"},
 {"name": "scrollbar-color", "inherited": 1, "initial": "auto", "anim": "none"},
 {"name": "scrollbar-gutter", "inherited": 0, "initial": "auto", "anim": "none"},

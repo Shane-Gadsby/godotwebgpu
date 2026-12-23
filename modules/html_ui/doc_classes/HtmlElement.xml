@@ -465,6 +465,16 @@
 				Hides a showing popover, and the popovers opened from it above it first. Fires [code]beforetoggle[/code] (not cancelable) and [code]toggle[/code], and gives the focus back to what had it before the popover showed, when it was inside.
 			</description>
 		</method>
+		<method name="insert_adjacent_html">
+			<return type="void" />
+			<param index="0" name="position" type="String" />
+			<param index="1" name="html" type="String" />
+			<description>
+				Parses [param html] as a fragment and puts the result at one of four places around this element, as the DOM method of the same name does: [code]"beforebegin"[/code] (as the previous sibling), [code]"afterbegin"[/code] (as the first children), [code]"beforeend"[/code] (as the last children) or [code]"afterend"[/code] (as the next sibling). The position is not case sensitive. The fragment may be text and elements, and is parsed as the children of the element it goes into.
+				It is the cheap way to add to a long list or a log. Only the fragment is parsed, and only the nodes it makes are styled and laid out: nothing already in the page is read again, which [member inner_html] on the parent (it replaces everything it holds) cannot say. One new line in a log of 5,000 costs what it does in a log of 250.
+				Prints an error and does nothing if [param position] is none of the four, or if the position is before or after an element that has no parent element (the root). An empty [param html] does nothing.
+			</description>
+		</method>
 		<method name="insert_before">
 			<return type="void" />
 			<param index="0" name="child" type="HtmlElement" />

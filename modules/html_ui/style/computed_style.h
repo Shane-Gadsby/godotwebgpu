@@ -1531,6 +1531,8 @@ struct ComputedStyle {
 	uint8_t scroll_snap_stop = 0; // 0 normal, 1 always
 	Length scroll_padding[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) }; // top, right, bottom, left
 	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
+	uint8_t overflow_anchor = 0; // overflow-anchor: 0 auto, 1 none (scroll anchoring: view/html_view_scroll_follow.cpp)
+	uint8_t scroll_follow = 0; // -godot-scroll-follow: 0 none, 1 end (a scroll container that stays at its end as content grows)
 	uint8_t scrollbar_width = 0; // 0 auto, 1 thin, 2 none
 	uint8_t scrollbar_gutter = 0; // SCROLLBAR_GUTTER_* bits
 	bool scrollbar_color_auto = true; // scrollbar-color (inherited): auto, or a thumb and a track colour

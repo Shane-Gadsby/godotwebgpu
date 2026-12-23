@@ -258,6 +258,48 @@ void HtmlElement::set_inner_html(const String &p_html) {
 	view->bindings.scan(*view, node); // binding
 }
 
+// Parses p_html as a fragment and puts it at one of the four places around this element (as in a browser): "beforebegin" (before the
+// element), "afterbegin" (its first children), "beforeend" (its last children) and "afterend" (after the element). Only the fragment
+// is parsed, and only the nodes it makes are styled and laid out: what is already in the page is not scanned or rebuilt, which is what
+// set_inner_html() and a rebuilt list cannot say (task 638).
+void HtmlElement::insert_adjacent_html(const String &p_position, const String &p_html) {
+	ELEMENT_VIEW_VOID();
+	const String where = p_position.to_lower();
+	Dom &dom = view->dom;
+	NodeId parent = INVALID_NODE;
+	NodeId reference = INVALID_NODE; // the node the fragment goes before (INVALID_NODE: at the end)
+	if (where == "beforebegin" || where == "afterend") {
+		parent = dom.get(node).parent;
+		ERR_FAIL_COND_MSG(parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT, "insert_adjacent_html(): the element has no parent element to put the fragment in.");
+		reference = where == "beforebegin" ? node : dom.public_next_sibling(node);
+	} else if (where == "afterbegin" || where == "beforeend") {
+		parent = node;
+		reference = where == "afterbegin" ? dom.public_first_child(node) : INVALID_NODE;
+	} else {
+		ERR_FAIL_MSG(vformat("insert_adjacent_html(): '%s' is not a position (beforebegin, afterbegin, beforeend or afterend).", p_position));
+	}
+	if (p_html.is_empty()) {
+		return;
+	}
+	Vector<NodeId> fresh;
+	const Error err = html_parse_fragment(p_html, dom, parent, fresh);
+	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
+	for (const NodeId n : fresh) {
+		if (reference == INVALID_NODE) {
+			dom.append_child(parent, n);
+		} else {
+			dom.insert_before(parent, n, reference);
+		}
+	}
+	for (const NodeId n : fresh) {
+		view->note_node_changed(n);
+		if (dom.get(n).type == NODE_ELEMENT) {
+			view->components.expand_subtree(*view, n); // components
+			view->bindings.scan(*view, n); // binding
+		}
+	}
+}
+
 String HtmlElement::get_inner_html() const {
 	ELEMENT_VIEW(String());
 	return view->dom.serialize_children(node);
@@ -1225,6 +1267,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_text_content"), &HtmlElement::get_text_content);
 	ClassDB::bind_method(D_METHOD("set_inner_html", "html"), &HtmlElement::set_inner_html);
 	ClassDB::bind_method(D_METHOD("get_inner_html"), &HtmlElement::get_inner_html);
+	ClassDB::bind_method(D_METHOD("insert_adjacent_html", "position", "html"), &HtmlElement::insert_adjacent_html);
 	ClassDB::bind_method(D_METHOD("get_outer_html"), &HtmlElement::get_outer_html);
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "text_content"), "set_text_content", "get_text_content");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "inner_html"), "set_inner_html", "get_inner_html");

@@ -92,6 +92,7 @@ public:
 	void set_text_content(const String &p_text);
 	String get_text_content() const;
 	void set_inner_html(const String &p_html);
+	void insert_adjacent_html(const String &p_position, const String &p_html);
 	String get_inner_html() const;
 	String get_outer_html() const;
 

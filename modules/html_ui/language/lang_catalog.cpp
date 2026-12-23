@@ -201,6 +201,7 @@ static const CssDocEntry property_docs[] = {
 	{ "-godot-material-margin", "How far past the element's border box a `-godot-material` layer draws, so an effect that spills out is not cut off.", "#godot-extensions" },
 	{ "-godot-edge-color", "A 1px ring drawn on the border box edge, over the background and under the content. The built-in form control look uses it.", "#godot-extensions" },
 	{ "-godot-focus-wrap", "`wrap` makes gamepad and keyboard focus wrap round at the edges of this container.", "#godot-extensions" },
+	{ "-godot-scroll-follow", "`end` keeps a scroll container at its end as content is added (a log, a chat), until the user scrolls away from the end; scrolling back to the end follows it again.", "#godot-extensions" },
 	{ "-godot-focus-group", "Keeps the arrow keys and D-pad inside this container, leaving only by the directions listed (`group [left] [right] [up] [down]`), and remembers its last focused child.", "#godot-extensions" },
 	{ "-godot-hold-duration", "Makes the element hold to confirm: the time the player has to hold it. Raises `holdstart`, `holdprogress`, `holdcomplete` and `holdcancel`, and sets `--hold-progress` from 0 to 1.", "#godot-extensions" },
 	{ "-godot-haptic", "A haptic preset (`tick`, `light`, `medium`, `heavy` or `rumble`) played on the gamepad when the element is activated.", "#godot-extensions" },

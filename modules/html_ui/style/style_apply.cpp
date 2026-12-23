@@ -651,6 +651,14 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		to.scroll_snap_strict = from.scroll_snap_strict;
 		return;
 	}
+	if (p == CSS_PROP_OVERFLOW_ANCHOR) {
+		to.overflow_anchor = from.overflow_anchor;
+		return;
+	}
+	if (p == CSS_PROP__GODOT_SCROLL_FOLLOW) {
+		to.scroll_follow = from.scroll_follow;
+		return;
+	}
 	if (p == CSS_PROP_OVERSCROLL_BEHAVIOR_X || p == CSS_PROP_OVERSCROLL_BEHAVIOR_Y) {
 		const int axis = p == CSS_PROP_OVERSCROLL_BEHAVIOR_X ? 0 : 1;
 		to.overscroll_behavior[axis] = from.overscroll_behavior[axis];
@@ -4524,6 +4532,18 @@ _NO_INLINE_ int css_apply_longhand_group26(CssProp p, TokenReader &r, const Styl
 			}
 			s.scroll_snap_stop = (uint8_t)v;
 			return true;
+		case CSS_PROP_OVERFLOW_ANCHOR:
+			if (!kw_only(r, kw_overflow_anchor, v)) {
+				return false;
+			}
+			s.overflow_anchor = (uint8_t)v;
+			return true;
+		case CSS_PROP__GODOT_SCROLL_FOLLOW:
+			if (!kw_only(r, kw_scroll_follow, v)) {
+				return false;
+			}
+			s.scroll_follow = (uint8_t)v;
+			return true;
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
 			if (!kw_only(r, kw_overscroll, v)) {
@@ -5384,6 +5404,8 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		case CSS_PROP_SCROLL_SNAP_STOP:
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
+		case CSS_PROP_OVERFLOW_ANCHOR:
+		case CSS_PROP__GODOT_SCROLL_FOLLOW:
 		case CSS_PROP_SCROLLBAR_WIDTH:
 		case CSS_PROP_SCROLLBAR_COLOR:
 			handled = css_apply_longhand_group26(p, r, ctx, s);
@@ -6103,6 +6125,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	OTHER(scroll_snap_align[0])
 	OTHER(scroll_snap_align[1])
 	OTHER(scroll_snap_stop)
+	OTHER(overflow_anchor)
+	LAYOUT(scroll_follow) // (a container that now follows its end is pinned by the layout pass it makes)
 	OTHER(overscroll_behavior[0])
 	OTHER(overscroll_behavior[1])
 	LAYOUT(scrollbar_width)

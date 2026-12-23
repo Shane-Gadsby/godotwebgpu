@@ -946,6 +946,13 @@
 		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
 			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
 		</member>
+		<member name="mouse_text_selection" type="bool" setter="set_mouse_text_selection" getter="get_mouse_text_selection" default="false">
+			If [code]true[/code], the mouse selects page text. Pressing on text and dragging selects from there to the pointer by character; a double click selects the word and dragging after it goes by word; a triple click selects the block (the text of one paragraph or list item), and dragging after it goes by block; Shift+click extends the selection from its fixed end; a click elsewhere ends it; and Ctrl+C (Cmd+C) copies it to the clipboard ([method get_selected_text] returns the same text). The selection is drawn as a touch selection is, with the [code]::selection[/code] background of its element or a translucent blue, and has no handles and no bar. The view scrolls when the pointer is held near the edge of the container the text is in.
+			[code]user-select[/code] is honoured: [code]none[/code] text is not selected (a child of it with [code]text[/code] is), and a click on [code]all[/code] text selects the whole element. Text in fields (which select their own), buttons, links and draggable elements is not selected by a press on it.
+			The page keeps every pointer and mouse event: they are raised as if the option were off, and a [code]mousedown[/code] or [code]pointerdown[/code] listener that calls [code]prevent_default()[/code] keeps the press from selecting anything, as in a browser.
+			This is off by default because a game's interface is mostly not text to be selected: a press and a drag on a label, a panel or a heads-up display would start a selection and highlight what the page meant as a button or a handle for dragging. Turn it on for views that are documents, logs and chats. Touch screens have [member touch_text_selection] for the same job.
+			The default is the project setting [member ProjectSettings.html_ui/gestures/mouse_text_selection].
+		</member>
 		<member name="msdf_min_size" type="float" setter="set_msdf_min_size" getter="get_msdf_min_size" default="64.0" experimental="">
 			With [member text_rendering] set to [constant TEXT_RENDERING_AUTO], text whose size on screen (its [code]font-size[/code] times the scale of the transforms above it) is at least this many pixels is drawn from MSDF glyphs. The project setting [code]html_ui/text/msdf_min_size[/code] gives the default.
 		</member>
