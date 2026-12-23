@@ -1,0 +1,5 @@
+config_version=5
+
+[application]
+config/name="html_ui GDExtension probe"
+run/main_scene=""

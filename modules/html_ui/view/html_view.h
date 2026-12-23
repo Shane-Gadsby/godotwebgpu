@@ -891,7 +891,8 @@ private:
 	Vector<Object *> _handler_fallback_bases();
 	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
-	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
+	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved = nullptr);
+	Object *_find_on_target_exact(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
 	bool _fire(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE); // built and dispatched only when something could see it (true: not prevented)
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
 	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);
