@@ -177,6 +177,11 @@ void LayoutTree::clear() {
 	anchor_trial = false;
 	anchor_trial_deferred.clear();
 	anchor_index.clear();
+	anchor_memo.clear();
+	anchor_options.clear();
+	anchor_lookups.clear();
+	anchor_index_epoch = 0;
+	anchor_epoch++;
 	has_anchored = false;
 	has_flows = false;
 	sticky_boxes.clear();

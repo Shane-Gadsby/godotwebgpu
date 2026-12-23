@@ -603,6 +603,7 @@ bool LayoutEngine::layout_skipped_contents(const Dom &p_dom, const StyleResult &
 	const Vector2 size_before = bx.border_rect.size;
 	const EdgeSizes margin_before = bx.margin; // the parent's resolution of auto margins
 	cache_pass++; // a layout of its own: what the boxes below keep from an earlier one is not this one's
+	r_tree.anchor_epoch++; // (boxes inside it moved or changed size)
 	layout_box(p_box, key.space, key.cb_width, key.cb_height);
 	Box &after = r_tree.boxes[p_box];
 	after.forced_width = saved_fw;
@@ -3398,6 +3399,7 @@ void LayoutEngine::collect_content_visibility(LayoutTree &r_tree, const LocalVec
 
 void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	cache_pass++; // names this layout, whichever way it goes
+	r_tree.anchor_epoch++; // what anchored boxes remember of their last placement dates from one layout (anchor_layout.cpp)
 	r_tree.last_layout_regional = false;
 	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
 		r_tree.incremental_layouts++;

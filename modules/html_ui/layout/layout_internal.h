@@ -393,8 +393,11 @@ public:
 	bool anchored_ready(BoxId p_anchor); // lays out the waiting boxes an anchor is, or is inside, first; false on a cycle
 	void layout_anchored_box(BoxId p_box);
 	bool anchor_clipped(BoxId p_box, BoxId p_anchor);
+	Rect2 anchor_visual_rect(BoxId p_box, BoxId p_anchor, bool p_fixed); // where an anchor is drawn for p_box: its box less the scroll of the containers it is in
+	bool anchor_memo_holds(BoxId p_box); // a re-placement may leave the box where it is: nothing its last placement read has moved
 	BoxId lookup_anchor(BoxId p_box, const StringName &p_name); // the anchor p_box finds under a name (anchor-scope applied), or INVALID_BOX
 	BoxId anchor_scope_of(BoxId p_box, const StringName &p_name);
+	BoxId lookup_anchor_uncached(BoxId p_box, const StringName &p_name, const LocalVector<BoxId> &p_list);
 	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
 };
 
