@@ -67,6 +67,13 @@
 // The test is skipped with this, run pending tests with `--test --no-skip`.
 #define TEST_CASE_PENDING(name) TEST_CASE(name *doctest::skip())
 
+// A timing test: its limits are for a normal build, so a sanitizer build (5 to 20 times slower) skips it, and runs it with `--no-skip`.
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED) || defined(MSAN_ENABLED)
+#define TEST_CASE_TIMING(name) TEST_CASE(name *doctest::skip())
+#else
+#define TEST_CASE_TIMING(name) TEST_CASE(name)
+#endif
+
 // The test case is marked as failed, but does not fail the entire test run.
 #define TEST_CASE_MAY_FAIL(name) TEST_CASE(name *doctest::may_fail())
 
