@@ -1942,7 +1942,7 @@ TEST_CASE("[HtmlUI][Language][Index] a snapshot taken before an edit does not se
 	CHECK(usages_after_in_page == 0);
 }
 
-TEST_CASE("[HtmlUI][Language][Index] cost: a 200 file project is indexed in one batch, one changed file is patched, a query takes microseconds") {
+TEST_CASE_TIMING("[HtmlUI][Language][Index] cost: a 200 file project is indexed in one batch, one changed file is patched, a query takes microseconds") {
 	// 90 pages of 40 elements, 70 sheets of 150 rules, 40 scripts of 12 functions: 200 files.
 	Vector<String> paths;
 	Vector<String> texts;

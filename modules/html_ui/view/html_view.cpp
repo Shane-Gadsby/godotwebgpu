@@ -60,8 +60,8 @@
 #include "servers/display/display_server.h"
 #include "servers/text/text_server.h"
 
-// Not under AddressSanitizer: its allocator answers mallinfo2() with zeros, so the method says -1 (not available) there.
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED)
+// Not under AddressSanitizer and ThreadSanitizer: their allocators answer mallinfo2() with zeros, so the method says -1 (not available) there.
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
 #include <malloc.h>
 #define HTML_UI_HAVE_MALLINFO2 1
 #endif
