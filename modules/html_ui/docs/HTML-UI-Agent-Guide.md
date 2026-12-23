@@ -445,7 +445,10 @@ not the numbers.
 | Text of one cell while a popover, dialog or tooltip is open, or an anchored box shows | 0.05 to 0.09 ms | |
 
 1. **Give whatever changes at runtime a definite px width and height** (slots, bars, counters, panels). It is the largest single win: 25 times
-   here. Percentages and `auto` do not count. A box without one is not left to the whole page, though: an edit inside a content-sized block
+   here. Percentages and `auto` do not count. An edit inside a fixed-size box that is a flex or grid item (one that scrolls or clips, or a
+   slot) or has `contain: layout` is laid out from the row it is in up to that box and no further, with every other box in it moved, not
+   laid out again, and only what changed is repainted (one row's text in a panel of 150 rows: 2 blocks laid out and 12 boxes damaged, not
+   151 and 912). A box without a definite size is not left to the whole page, though: an edit inside a content-sized block
    lays that block out alone first, and when it comes out the same size, with the same baselines and the same min-content and max-content
    widths, nothing above it is touched (one row's text in a list of 2,000 rows under 8 content-sized wrappers: 1 block laid out, not 11, and
    under a tenth of the time). An edit that changes the size (a text that wraps to another line) climbs to the box above as before, so a
