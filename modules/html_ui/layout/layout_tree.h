@@ -889,7 +889,7 @@ public:
 	void layout_flex_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // flex_layout.cpp (flexgrid)
 	float flex_intrinsic_width(BoxId p_box, bool p_max); // flex_layout.cpp
 	void layout_grid_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // grid_layout.cpp (flexgrid)
-	float grid_intrinsic_width(BoxId p_box, bool p_max); // grid_layout.cpp
+	float grid_intrinsic_width(BoxId p_box, bool p_max, float *r_other = nullptr); // grid_layout.cpp (r_other: the other mode's width from the same set-up, when asked for)
 	void layout_replaced(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // block_layout.cpp (flow)
 	// content-visibility and contain-intrinsic-size. cv_is_skipped: the box's contents are skipped (hidden, or auto and not in
 	// LayoutTree::cv_relevant). size_axes: the axes with size containment (the style's: container-type, hidden; both while an auto box

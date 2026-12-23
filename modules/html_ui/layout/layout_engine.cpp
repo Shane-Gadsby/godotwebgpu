@@ -296,9 +296,11 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 		case BOX_FLEX:
 			result = eng.flex_intrinsic_width(p_box, p_mode == INTRINSIC_MAX);
 			break;
-		case BOX_GRID:
-			result = eng.grid_intrinsic_width(p_box, p_mode == INTRINSIC_MAX);
-			break;
+		case BOX_GRID: {
+			float grid_other = -1.0f;
+			result = eng.grid_intrinsic_width(p_box, p_mode == INTRINSIC_MAX, tree.has_flows ? nullptr : &grid_other); // (both widths from one set-up: task 704; not with vertical flows, where the box's widths are another frame's)
+			other = grid_other;
+		} break;
 		case BOX_REPLACED: {
 			const Box &bx = b(p_box);
 			float content = 0.0f;
