@@ -1,0 +1,13 @@
+#!/usr/bin/env python
+# The GDExtension probe of task 642: godot-cpp (third_party/, fetched by run.sh at the commit it pins) built against the
+# extension_api.json that this build dumped, so HtmlView and its classes are in the C++ bindings.
+import os
+
+godot_cpp = ARGUMENTS.get("godot_cpp", "third_party/godot-cpp")
+env = SConscript(os.path.join(godot_cpp, "SConstruct"), {"api_version": "4.8"})
+
+env.Append(CPPPATH=["src/"])
+sources = Glob("src/*.cpp")
+library = env.SharedLibrary("build/libhtml_ui_probe{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=sources)
+env.NoCache(library)
+Default(library)

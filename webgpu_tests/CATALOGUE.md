@@ -61,6 +61,13 @@ webgpu_tests/doc_xml/run.sh
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
 
+# Chrome DevTools on the UI main screen and on a running game (modules/html_ui/editor/cdp), a raw CDP client in Node against windowed
+# editors under Xvfb, one part per area at the same time (PARTS="mcp_test" runs one; KEEP=1 keeps the scratch copies). mcp_test.mjs is
+# the browser endpoint (/devtools/browser/<id>: Target.*, flattened sessions, auto-attach, discovery events) by hand and then a real
+# chrome-devtools-mcp (--browserUrl: list_pages, take_snapshot, evaluate_script as a clear error, list_console_messages,
+# take_screenshot); it needs chrome-devtools-mcp in the npx cache or MCP_SERVER=<its bin js>, else only the by-hand half runs (~1 min):
+modules/html_ui/tests/cdp_devtools/run.sh
+
 # The HTML UI main screen's live preview and picking both ways in a windowed editor under Xvfb (clicks, caret, typing into the
 # source and a style sheet, the layout with the Styles pane open; SHOTS=/VIDEO= for looks):
 tests/html_ui_live_preview/run.sh
@@ -318,6 +325,13 @@ webgpu_tests/audio_rays/run.sh
 # Vulkan/Compatibility, stock WebGL 4.7.2, WebGPU Mobile/Forward+ and Firefox (~63 min, needs an idle real GPU), then
 # regenerate the table between README.md's perf-table markers (never hand-edit it):
 cd webgpu_tests/benchmark && ./run_ramp.sh && python3 readme_perf_table.py results_ramp/<date> --write
+
+# Release preflight, once before a pull request to main (task 666; building.md "Release preflight"): in pool worktrees through bq on
+# CHI, the CI builds this machine can make and their tests: a release template with the whole unit suite, the double precision editor,
+# the template without 3D, the minimal template, the GCC sanitizer editor's link, and the Mono editor's --doctool check plus a clang
+# -Wconditional-uninitialized pass over the files changed since origin/main (MSVC's C4701). One summary line and one log per build;
+# about 40 minutes warm, over an hour cold (WT_PREFIX=pf- WT_COUNT=6 for a pool of its own when the standing slots are taken):
+webgpu_tests/release_preflight.sh --task <board id>
 
 # Full local CI (rebuilds engine + runs everything, mirrors CI):
 ./webgpu_tests/local_ci.sh                 # rebuild + re-export + full suite

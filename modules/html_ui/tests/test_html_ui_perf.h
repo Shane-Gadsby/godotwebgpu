@@ -830,7 +830,7 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; }
 	// A sticky box is moved by scrolling (what the view applies after each layout) and put back before the next one.
 	page.tree.boxes[page.tree.node_to_box[page.id("sc")]].scroll_offset = Vector2(0, 30);
 	page.layout.apply_sticky_offsets(page.dom, page.result, page.tree);
-	REQUIRE(page.tree.boxes[page.tree.node_to_box[page.id("stk")]].sticky_shift.y > 0.0f);
+	REQUIRE(page.tree.boxes[page.tree.node_to_box[page.id("stk")]].rare().sticky_shift.y > 0.0f);
 	const NodeId tall = add("a1", "tall");
 	check("a tall child in a slot of the scroll container (a sticky box put back)");
 	CHECK(page.tree.boxes[page.tree.node_to_box[page.id("sc")]].scroll_size.y > 400.0f);

@@ -674,9 +674,9 @@ TEST_CASE("[HtmlUI][FlexGrid] out-of-flow child static position") {
 	sc.item(c, 50, 20);
 	sc.run(c, 400, 100);
 	CHECK(sc.B(abs).has_static_area);
-	CHECK(sc.B(abs).static_area == Rect2(0, 0, 400, 100));
-	CHECK(sc.B(abs).static_align_x == 1);
-	CHECK(sc.B(abs).static_align_y == 2);
+	CHECK(sc.B(abs).rare().static_area == Rect2(0, 0, 400, 100));
+	CHECK(sc.B(abs).rare().static_align_x == 1);
+	CHECK(sc.B(abs).rare().static_align_y == 2);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Grid
@@ -1109,10 +1109,10 @@ TEST_CASE("[HtmlUI][FlexGrid] out-of-flow children in a grid") {
 	place(sc.S(placed), line(2), line(3), line(1), line(2));
 	sc.run(g, 300);
 	CHECK(sc.B(placed).has_abspos_cb);
-	CHECK(sc.B(placed).abspos_cb == Rect2(100, 0, 100, 50));
+	CHECK(sc.B(placed).rare().abspos_cb == Rect2(100, 0, 100, 50));
 	CHECK(!sc.B(free_abs).has_abspos_cb);
 	CHECK(sc.B(free_abs).has_static_area);
-	CHECK(sc.B(free_abs).static_area == Rect2(0, 0, 300, 100));
+	CHECK(sc.B(free_abs).rare().static_area == Rect2(0, 0, 300, 100));
 }
 
 // Baseline alignment in a row: A (20 high, baseline 15) and B (40 high, baseline 10) share a baseline, so B is shimmed down

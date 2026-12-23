@@ -757,7 +757,7 @@ static void _runtime_evaluate(CdpSession &p_session, const Dictionary &p_params,
 			return;
 		}
 		// What the frontend sends to itself at start (completion probes, `1+1`) and what a person types.
-		cdp_evaluate_throws(r_response, "Error", "The UI screen's preview runs no expressions. This console answers $0, $('selector'), $$('selector'), document.querySelector('selector') and document.querySelectorAll('selector'); a running game's page also takes expressions such as model.gold * 2.");
+		cdp_evaluate_throws(r_response, "Error", "The UI screen's preview runs no expressions, and a page runs no JavaScript. This console answers $0, $('selector'), $$('selector'), document.querySelector('selector') and document.querySelectorAll('selector'); a running game's page also takes expressions such as model.gold * 2.");
 		return;
 	}
 	_evaluate_query(p_session, query, r_response);

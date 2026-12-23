@@ -81,6 +81,7 @@ everything is merged: one `werror` build, the full suites and the full benchmark
 in every worker brief from the start.
 
 - Find the tier for your change in `webgpu_tests/CATALOGUE.md`: `grep -n -i "<feature or folder>" webgpu_tests/CATALOGUE.md`.
+- Once before a pull request to `main`: `webgpu_tests/release_preflight.sh` (the CI builds this machine can make, with their tests; `webgpu_notes/guide/building.md`).
 - Engine unit tests: `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI]*"`. Tag editor-tool
   tests `[EditorTools]`, never `[Editor]`.
 - Anything that opens a window runs on a hidden display: `xvfb-run -a -s "-screen 0 1920x1080x24" <command>`. A `--headless` editor

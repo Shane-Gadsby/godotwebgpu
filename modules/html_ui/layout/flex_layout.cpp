@@ -899,9 +899,9 @@ void FlexLayout::place_out_of_flow(const Vector2 &p_content_origin) {
 		const uint8_t main_phys = physical(mp, main_rev);
 		const uint8_t cross_phys = physical(cp, cross_rev);
 		b.has_static_area = true;
-		b.static_area = Rect2(p_content_origin, Vector2(w, h));
-		b.static_align_x = row ? main_phys : cross_phys;
-		b.static_align_y = row ? cross_phys : main_phys;
+		b.rare_mut().static_area = Rect2(p_content_origin, Vector2(w, h));
+		b.rare_mut().static_align_x = row ? main_phys : cross_phys;
+		b.rare_mut().static_align_y = row ? cross_phys : main_phys;
 		b.border_rect.position = p_content_origin;
 	}
 }

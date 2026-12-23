@@ -287,10 +287,21 @@ TEST_CASE("[HtmlUI][LoadWork] a view carries what it uses") {
 	memdelete(first);
 	// Before the change: sizeof(HtmlView) 15,648, sizeof(StyleEngine::Impl) 58,416, 75,106 bytes of heap for an empty view and 217,535 for the HUD.
 	CHECK_MESSAGE(sizeof(StyleEngine::Impl) <= 6000, "the style engine carries scratch");
-	CHECK_MESSAGE(sizeof(HtmlView) <= 13500, "the view carries sub-systems it does not use");
+	// A double precision build (precision=double) holds 64-bit reals in styles, boxes and ops, so it has its own bounds: each is its measured
+	// figure (14,336; 19,858; 151,706) with the headroom the float bound has over its figure (13,392; 18,858; 146,596).
+#ifdef REAL_T_IS_DOUBLE
+	const size_t view_bound = 14450;
+	const int64_t empty_bound = 20000;
+	const int64_t hud_bound = 181000;
+#else
+	const size_t view_bound = 13500;
+	const int64_t empty_bound = 19000;
+	const int64_t hud_bound = 175000;
+#endif
+	CHECK_MESSAGE(sizeof(HtmlView) <= view_bound, "the view carries sub-systems it does not use");
 	if (h0 != 0) {
-		CHECK_MESSAGE(per_empty <= 19000, "an empty view carries too much");
-		CHECK_MESSAGE(per_hud <= 175000, "a simple view carries too much");
+		CHECK_MESSAGE(per_empty <= empty_bound, "an empty view carries too much");
+		CHECK_MESSAGE(per_hud <= hud_bound, "a simple view carries too much");
 	}
 }
 
@@ -423,10 +434,18 @@ TEST_CASE("[HtmlUI][LoadWork][Footprint] a display item is slim and a display li
 	print_line(vformat("FOOTPRINT sizeof(PaintOp) %d sizeof(DisplayChunk) %d sizeof(ChunkItem) %d", (int64_t)sizeof(PaintOp), (int64_t)sizeof(DisplayChunk), (int64_t)sizeof(ChunkItem)));
 	print_line(vformat("FOOTPRINT list of %d ops: %d bytes, %d blocks, %d chunks; %d chunks: %d bytes, %d blocks (%.2f blocks a chunk)", (int64_t)list.ops, (int64_t)list.bytes, (int64_t)list.blocks, (int64_t)list.chunks, (int64_t)many.chunks, (int64_t)many.bytes, (int64_t)many.blocks, per_chunk));
 	// Before the change: sizeof(PaintOp) 360, a list of 2,001 ops 952,264 bytes, 5.19 heap blocks a chunk.
-	CHECK_MESSAGE(sizeof(PaintOp) <= 240, "a display item carries what only some kinds use");
+	// Double precision: sizeof(PaintOp) 296 and 399 bytes an op (float: 232 and 322), with the float bounds' headroom.
+#ifdef REAL_T_IS_DOUBLE
+	const size_t op_bound = 306;
+	const uint64_t list_bytes_per_op = 421;
+#else
+	const size_t op_bound = 240;
+	const uint64_t list_bytes_per_op = 340;
+#endif
+	CHECK_MESSAGE(sizeof(PaintOp) <= op_bound, "a display item carries what only some kinds use");
 	if (Memory::get_mem_usage() != 0) {
 		CHECK_MESSAGE(list.ops >= 2000, "the page makes at least 2,000 items");
-		CHECK_MESSAGE(list.bytes <= (uint64_t)list.ops * 340, "a display list is too large");
+		CHECK_MESSAGE(list.bytes <= (uint64_t)list.ops * list_bytes_per_op, "a display list is too large");
 		CHECK_MESSAGE(per_chunk <= 2.5, "a chunk takes too many heap blocks");
 	}
 }
@@ -520,6 +539,56 @@ TEST_CASE("[HtmlUI][LoadWork][Footprint][FootprintBench] benchmark: a display li
 	memdelete(list_view);
 	memdelete(many_view);
 	memdelete(busy_view);
+}
+
+// Task 699: a layout box is small, and what few boxes use is in side records. The bytes a page's boxes take: the array of boxes, plus the side
+// records the boxes made, counted per box, for a page of plain blocks, a busy flex page and a page that uses a little of everything.
+static String mixed_page() {
+	String page = "<style>body{margin:0;font:14px sans-serif} .g{display:grid;grid-template-columns:repeat(4,60px);gap:2px} table{border-collapse:collapse} td{border:1px solid #000;padding:2px} .s{position:sticky;top:0} .a{position:absolute;left:3px;top:4px} .m{column-count:2;width:300px} .sc{height:40px;overflow:auto}</style>";
+	for (int i = 0; i < 20; i++) {
+		page += vformat("<ul><li>one %d</li><li>two <b>bold</b> <i>italic</i></li></ul>", i);
+		page += "<div class=g><div>a</div><div>b</div><div>c</div><div>d</div><div>e</div><div>f</div></div>";
+		page += "<table><tr><td>1</td><td>2</td><td>3</td></tr><tr><td>4</td><td>5</td><td>6</td></tr></table>";
+		page += "<div class=m><p>Some words that wrap over the two columns of this block, again and again.</p></div>";
+		page += "<div class=sc><p>scrolled</p><p>text</p><p>more</p></div><div class=s>sticky</div><div style='position:relative;left:2px'>rel<span class=a>abs</span></div>";
+		page += "<ruby>base<rt>ann</rt></ruby> <input value=x> <button>b</button>";
+	}
+	return page;
+}
+
+static String busy_rows_page() {
+	String busy = "<style>body{margin:0;font:14px sans-serif} .row{height:22px;display:flex;gap:4px;background:#223} .row b{width:60px;color:#fc0} .row i{opacity:.8}</style><div id='l'>";
+	for (int i = 0; i < 300; i++) {
+		busy += vformat("<div class='row' id='r%d'><b>%d</b><i>item %d</i><span>score</span></div>", i, i, i);
+	}
+	return busy + "</div>";
+}
+
+static void box_memory(const char *p_name, const String &p_html, int64_t &r_boxes, int64_t &r_bytes_per_box) {
+	HtmlView *v = page_view(p_html);
+	const LayoutTree &tree = v->get_layout_tree();
+	uint64_t bytes = (uint64_t)tree.boxes.get_capacity() * sizeof(Box);
+	for (const Box &b : tree.boxes) {
+		bytes += b.side_bytes();
+	}
+	r_boxes = (int64_t)tree.boxes.size();
+	r_bytes_per_box = r_boxes > 0 ? (int64_t)(bytes / (uint64_t)r_boxes) : 0;
+	print_line(vformat("LOADWORK box memory %s: %d boxes, %d bytes per box (the array of boxes and the side records)", p_name, r_boxes, r_bytes_per_box));
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][LoadWork][BoxSize] a layout box is small") {
+	print_line(vformat("LOADWORK sizeof(Box) %d", (int64_t)sizeof(Box)));
+	int64_t boxes = 0, plain = 0, busy = 0, mixed = 0;
+	box_memory("plain blocks", rows_page(1000), boxes, plain);
+	box_memory("busy flex rows", busy_rows_page(), boxes, busy);
+	box_memory("a little of everything", mixed_page(), boxes, mixed);
+	CHECK(boxes > 500);
+	// Before the change: sizeof(Box) 1144 and about that many bytes per box (the array doubles, so a little more).
+	CHECK_MESSAGE(sizeof(Box) <= 700, "a layout box carries what few boxes use");
+	CHECK_MESSAGE(plain <= 900, "plain blocks take too much");
+	CHECK_MESSAGE(busy <= 1000, "flex rows take too much");
+	CHECK_MESSAGE(mixed <= 1000, "a page of everything takes too much");
 }
 
 } // namespace TestHtmlUILoadWork

@@ -2784,7 +2784,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	// the previous line's spare space under its content, or how far its own annotations overflowed. Only a paragraph with ruby columns keeps it.
 	bool ann_any = false;
 	for (const Item &ai : ifc.items) {
-		if (ai.kind == ITEM_ATOMIC && b(ai.box).ruby == 1 && b(ai.box).ruby_two) {
+		if (ai.kind == ITEM_ATOMIC && b(ai.box).ruby == 1 && b(ai.box).rare().ruby_two) {
 			ann_any = true;
 			break;
 		}
@@ -3440,7 +3440,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		for (int pi = 0; pi < (int)pieces.size(); pi++) {
 			Piece &p = pieces[pi];
 			p.oh_start = p.oh_end = 0.0f;
-			if (p.kind != PK_ATOMIC || b(p.box).ruby != 1 || b(p.box).ruby_ann_w <= b(p.box).ruby_base_w || st(p.box).ruby_overhang != RUBY_OVERHANG_AUTO) {
+			if (p.kind != PK_ATOMIC || b(p.box).ruby != 1 || b(p.box).rare().ruby_ann_w <= b(p.box).rare().ruby_base_w || st(p.box).ruby_overhang != RUBY_OVERHANG_AUTO) {
 				continue;
 			}
 			const Box &col = b(p.box);
@@ -3460,7 +3460,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				}
 				return false;
 			};
-			const float want = MIN((col.ruby_ann_w - col.ruby_base_w) / 2.0f, col.ruby_ann_size / 2.0f);
+			const float want = MIN((col.rare().ruby_ann_w - col.rare().ruby_base_w) / 2.0f, col.rare().ruby_ann_size / 2.0f);
 			p.oh_start = text_beside(pi - 1, -1) ? want : 0.0f;
 			p.oh_end = text_beside(pi + 1, 1) ? want : 0.0f;
 			p.w -= p.oh_start + p.oh_end;
@@ -3656,18 +3656,18 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			float max_base[2] = { 0.0f, 0.0f }, max_ann[2] = { 0.0f, 0.0f };
 			bool any_ruby = false;
 			for (const Piece &p : pieces) {
-				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).ruby_two) {
+				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).rare().ruby_two) {
 					const Box &col = b(p.box);
-					const int side = col.ruby_before ? 0 : 1;
-					max_base[side] = MAX(max_base[side], col.ruby_em_base);
-					max_ann[side] = MAX(max_ann[side], col.ruby_em_ann);
+					const int side = col.rare().ruby_before ? 0 : 1;
+					max_base[side] = MAX(max_base[side], col.rare().ruby_em_base);
+					max_ann[side] = MAX(max_ann[side], col.rare().ruby_em_ann);
 					any_ruby = true;
 				}
 			}
 			for (int pi = 0; any_ruby && pi < (int)pieces.size(); pi++) {
 				const Piece &p = pieces[pi];
-				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).ruby_two) {
-					const int side = b(p.box).ruby_before ? 0 : 1;
+				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).rare().ruby_two) {
+					const int side = b(p.box).rare().ruby_before ? 0 : 1;
 					layout_ruby_level(p.box, max_base[side] + max_ann[side], ruby_ex_top[pi], ruby_ex_bot[pi]);
 				}
 			}
@@ -3744,12 +3744,12 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						// A ruby annotation reaches past the base's line box. The line box is the base's; what the annotation needs beyond it is the
 						// line's overflow (settled below, once the line's own extent is known).
 						const Box &col = b(p.box);
-						A -= col.ruby_top + ruby_ex_top[pi];
-						D -= col.ruby_bottom + ruby_ex_bot[pi];
-						if (col.ruby_two) {
-							ann_ext = col.ruby_ann_ext;
-							base_up = col.ruby_base_up;
-							base_down = col.ruby_base_down;
+						A -= col.rare().ruby_top + ruby_ex_top[pi];
+						D -= col.rare().ruby_bottom + ruby_ex_bot[pi];
+						if (col.rare().ruby_two) {
+							ann_ext = col.rare().ruby_ann_ext;
+							base_up = col.rare().ruby_base_up;
+							base_down = col.rare().ruby_base_down;
 						}
 					}
 					const bool lr = ifc.frame == FRAME_LR; // (see get_metrics: the over side is the frame's bottom there)
@@ -3798,10 +3798,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						top_rel = MIN(top_rel, sh - A);
 						bottom_rel = MAX(bottom_rel, sh + D);
 						if (ann_any) {
-							if (ab_ruby(p.box) && b(p.box).ruby_two) {
+							if (ab_ruby(p.box) && b(p.box).rare().ruby_two) {
 								cont_over = MIN(cont_over, sh - base_up);
 								cont_under = MAX(cont_under, sh + base_down);
-								if (b(p.box).ruby_before) {
+								if (b(p.box).rare().ruby_before) {
 									cont_over = MIN(cont_over, sh - ann_ext);
 									ann_over = true;
 								} else {

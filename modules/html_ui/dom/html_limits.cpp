@@ -189,12 +189,24 @@ bool ResourceGate::allows_path(const String &p_path) const {
 	return false;
 }
 
+// "HtmlView: '<file>' is outside ..." becomes "HtmlView: res://ui/a.html: '<file>' is outside ...": the page is always named.
+static String _with_page(const String &p_page, const String &p_message) {
+	static const String prefix = "HtmlView: ";
+	if (p_page.is_empty()) {
+		return p_message;
+	}
+	return prefix + p_page + ": " + (p_message.begins_with(prefix) ? p_message.substr(prefix.length()) : p_message);
+}
+
 void ResourceGate::warn_once(const String &p_key, const String &p_message) const {
 	if (warned.has(p_key)) {
 		return;
 	}
 	warned.insert(p_key);
-	WARN_PRINT(p_message);
+	if (reporter) {
+		reporter(reporter_user, p_message); // the console, as for a refusal
+	}
+	WARN_PRINT(_with_page(page, p_message));
 }
 
 void ResourceGate::blocked_once(const String &p_key, const String &p_message) const {
@@ -204,9 +216,9 @@ void ResourceGate::blocked_once(const String &p_key, const String &p_message) co
 	warned.insert(p_key);
 	if (reporter) {
 		reporter(reporter_user, p_message);
-		print_verbose(p_message);
+		print_verbose(_with_page(page, p_message));
 	} else {
-		WARN_PRINT(p_message);
+		WARN_PRINT(_with_page(page, p_message));
 	}
 }
 

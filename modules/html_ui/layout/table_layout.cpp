@@ -401,7 +401,7 @@ float cell_style_adjust(const Box &p_cell) {
 	if (!p_cell.has_border_override) {
 		return 0.0f;
 	}
-	return p_cell.border_override.left + p_cell.border_override.right - style_border_h(*p_cell.style);
+	return p_cell.rare().border_override.left + p_cell.rare().border_override.right - style_border_h(*p_cell.style);
 }
 
 // The widths the cells ask for: the style's (`width` in px or percent) always, the content's (min-content and max-content, a paragraph
@@ -913,10 +913,10 @@ void FlowCtx::resolve_collapsed_borders(BoxId p_table) {
 			bt = MAX(bt, edge_value(hedge[(cell.row + cell.rowspan) * ncols + c]));
 		}
 		Box &cb = b(cell.box);
-		cb.border_override.left = l / 2.0f;
-		cb.border_override.right = r / 2.0f;
-		cb.border_override.top = t / 2.0f;
-		cb.border_override.bottom = bt / 2.0f;
+		cb.rare_mut().border_override.left = l / 2.0f;
+		cb.rare_mut().border_override.right = r / 2.0f;
+		cb.rare_mut().border_override.top = t / 2.0f;
+		cb.rare_mut().border_override.bottom = bt / 2.0f;
 		cb.has_border_override = true;
 	}
 	float tl = 0, tr = 0, tt = 0, tbm = 0;
@@ -929,10 +929,10 @@ void FlowCtx::resolve_collapsed_borders(BoxId p_table) {
 		tbm = MAX(tbm, edge_value(hedge[nrows * ncols + c]));
 	}
 	Box &tb2 = b(p_table);
-	tb2.border_override.left = tl / 2.0f;
-	tb2.border_override.right = tr / 2.0f;
-	tb2.border_override.top = tt / 2.0f;
-	tb2.border_override.bottom = tbm / 2.0f;
+	tb2.rare_mut().border_override.left = tl / 2.0f;
+	tb2.rare_mut().border_override.right = tr / 2.0f;
+	tb2.rare_mut().border_override.top = tt / 2.0f;
+	tb2.rare_mut().border_override.bottom = tbm / 2.0f;
 	tb2.has_border_override = true;
 }
 
@@ -945,7 +945,7 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode, float 
 	const float sp = s.border_collapse ? 0.0f : s.border_spacing_h;
 	const int n = g.ncols;
 	float bp = s.border_collapse ? 0.0f : MAX(0.0f, resolve_len(s.padding[1], -1.0f)) + MAX(0.0f, resolve_len(s.padding[3], -1.0f)); // the padding of a collapsed-borders table does not apply
-	bp += tb.has_border_override ? tb.border_override.left + tb.border_override.right : style_border_h(s);
+	bp += tb.has_border_override ? tb.rare().border_override.left + tb.rare().border_override.right : style_border_h(s);
 	const bool fixed_table = s.table_layout_fixed && s.width.kind == Length::FIXED;
 	measure_cells(*this, g, !fixed_table);
 	compute_column_constraints(g, sp);
@@ -1366,9 +1366,9 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			dy = MAX(0.0f, row.baseline - bl);
 		}
 		Box &cb = b(c.box);
-		// The content (the children and the lines) is where the last placement left it, `cb.cell_dy` down, when the cell answered from the
+		// The content (the children and the lines) is where the last placement left it, `cb.rare().cell_dy` down, when the cell answered from the
 		// cache; a cell laid out now has none of it (layout_block() clears it).
-		const float content_shift = dy - cb.cell_dy;
+		const float content_shift = dy - cb.rare().cell_dy;
 		if (content_shift != 0.0f) {
 			for (BoxId k = cb.first_child; k != INVALID_BOX; k = b(k).next_sibling) {
 				shift_subtree(k, Vector2(0.0f, content_shift), false);
@@ -1391,14 +1391,14 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		}
 		Box &cb4 = b(c.box);
 		const float final_h = MAX(h, c.natural_h);
-		if (kept && eng.cache_enabled && (content_shift != 0.0f || final_h != cb4.cell_h)) {
+		if (kept && eng.cache_enabled && (content_shift != 0.0f || final_h != cb4.rare().cell_h)) {
 			// Kept geometry that the table changed: what moved inside the cell (or its size) is not what the painter has, nor what its overflow
 			// was worked out from.
 			tree.damage.mark_subtree(c.box);
 			cb4.hit_ink_valid = false;
 		}
-		cb4.cell_dy = dy;
-		cb4.cell_h = final_h;
+		cb4.rare_mut().cell_dy = dy;
+		cb4.rare_mut().cell_h = final_h;
 		cb4.border_rect.size.y = final_h;
 		eng.move_box(c.box, Vector2(g.cols[c.col].x, row.y) - cb4.border_rect.position);
 	}

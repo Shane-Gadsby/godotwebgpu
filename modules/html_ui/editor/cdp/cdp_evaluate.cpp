@@ -1759,7 +1759,7 @@ static bool _argument_value(CdpSession &p_session, const Variant &p_argument, Va
 // function is recognised and done: `this[name] = value` on the held object, whatever it is. Any other function is JavaScript, and there is none.
 static void _call_function_on(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	if (!p_session.get_page()->console_runs_expressions()) {
-		cdp_evaluate_throws(r_response, "Error", "The UI screen's preview runs no expressions.");
+		cdp_evaluate_throws(r_response, "Error", "The UI screen's preview runs no expressions, and a page runs no JavaScript.");
 		return;
 	}
 	String declaration = cdp_get_string(p_params, "functionDeclaration");
@@ -1767,7 +1767,7 @@ static void _call_function_on(CdpSession &p_session, const Dictionary &p_params,
 		declaration = declaration.replace(space, "");
 	}
 	if (declaration != "function(a,b){this[a]=b;}" && declaration != "function(a,b){this[a]=b}") {
-		cdp_evaluate_throws(r_response, "Error", "This console edits the values of the game; it does not run JavaScript functions.");
+		cdp_evaluate_throws(r_response, "Error", "A page runs no JavaScript: this console edits the values of the game and does not run JavaScript functions.");
 		return;
 	}
 	const String id = cdp_get_string(p_params, "objectId");

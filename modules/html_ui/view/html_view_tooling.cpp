@@ -32,6 +32,7 @@
 // the per-update counters the profiler graphs, the debug draw modes (overdraw, paint flashing), the inspector's highlight and
 // picking an element at a point. The debugger side (view/html_inspector.cpp) and the editor's panels are built on these.
 
+#include "../dom/html_message.h"
 #include "../paint/paint_debug.h"
 #include "../style/css_lint.h"
 #include "../style/css_values.h"
@@ -40,6 +41,7 @@
 #include "core/config/project_settings.h"
 #include "core/debugger/engine_debugger.h"
 #include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -163,6 +165,39 @@ Array HtmlView::get_css_warnings() {
 				loc["column"] = w.column;
 			}
 			add_warning_dict(result, w, loc);
+		}
+	}
+	// A <link rel="stylesheet"> to a file that is not there: no sheet was made for it, so the loop above never saw it (task 646).
+	{
+		static const StringName link_tag("link"), rel_attr("rel"), href_attr("href");
+		const String doc_path = _document_path();
+		for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+			const HtmlUI::Node &node = dom.get(n);
+			if (node.type != NODE_ELEMENT || node.tag != link_tag) {
+				continue;
+			}
+			const String *rel = dom.get_attribute(n, rel_attr);
+			const String *href = dom.get_attribute(n, href_attr);
+			if (!rel || !href || !(" " + rel->to_lower() + " ").contains(" stylesheet ") || href->begins_with("http:") || href->begins_with("https:") || href->begins_with("data:") || href->begins_with("//")) {
+				continue;
+			}
+			String path = *href;
+			if (!path.contains("://") && !path.begins_with("/") && !doc_path.is_empty()) {
+				path = doc_path.get_base_dir().path_join(path).simplify_path();
+			}
+			if (!gate.allows_path(path) || FileAccess::exists(path) || ResourceLoader::exists(path)) {
+				continue;
+			}
+			int line = 0, column = 0;
+			source_place(n, href_attr, line, column);
+			Dictionary d = make_location(base_path, line, column);
+			d["kind"] = String("missing-file");
+			d["message"] = vformat("the style sheet '%s' does not exist, so the page is drawn without it. Check the href: it is relative to this page's folder.", path);
+			d["property"] = String();
+			d["value"] = *href;
+			d["selector"] = String("link");
+			d["severity"] = String("error");
+			result.push_back(d);
 		}
 	}
 	// style="" attributes.
@@ -551,7 +586,7 @@ bool HtmlView::get_box_model(NodeId p_node, Dictionary &r_model) const {
 	Rect2 border = bx.border_rect;
 	border.position -= _scroll_of_ancestors(it->value);
 	const EdgeSizes &m = bx.margin;
-	const EdgeSizes &b = bx.has_border_override ? bx.border_override : bx.border;
+	const EdgeSizes &b = bx.has_border_override ? bx.rare().border_override : bx.border;
 	const EdgeSizes &p = bx.padding;
 	const Rect2 margin = border.grow_individual(m.left, m.top, m.right, m.bottom);
 	const Rect2 padding = border.grow_individual(-b.left, -b.top, -b.right, -b.bottom);
@@ -764,7 +799,7 @@ Array HtmlView::get_sheet_list() const {
 
 Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
 	Array inherited;
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), inherited, "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), inherited, HTML_ELEMENT_NOT_VALID("get_inherited_declarations"));
 	update_now();
 	int depth = 0;
 	for (NodeId a = dom.get(p_element->node).parent; a != INVALID_NODE && depth < 64; a = dom.get(a).parent, depth++) {
@@ -817,7 +852,7 @@ Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
 
 Dictionary HtmlView::get_computed_styles(const Ref<HtmlElement> &p_element) {
 	Dictionary computed;
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), computed, "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), computed, HTML_ELEMENT_NOT_VALID("get_computed_styles"));
 	update_now();
 	const ComputedStyle *style = style_result.get(dom, p_element->node);
 	ComputedStyle *owned = nullptr;
@@ -844,7 +879,7 @@ Dictionary HtmlView::get_computed_styles(const Ref<HtmlElement> &p_element) {
 
 PackedStringArray HtmlView::get_default_computed_properties(const Ref<HtmlElement> &p_element) {
 	PackedStringArray defaults;
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), defaults, "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), defaults, HTML_ELEMENT_NOT_VALID("get_default_computed_properties"));
 	update_now();
 	// What each property serialises to on a style nothing has touched: the initial value.
 	static HashMap<StringName, String> initial;
