@@ -33,6 +33,7 @@
 #include "hyphenation.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
+#include "text_stats.h"
 #include "text_transform_data.h"
 
 #include "servers/text/text_server.h"
@@ -933,7 +934,7 @@ struct InlineBuilder {
 					signature = mix64(signature, 0x6F + s.text_orientation);
 				}
 				if (s.lang != StringName()) {
-					signature = mix64(signature, String(s.lang).hash64()); // the language picks glyph forms (locl) and fallback faces
+					signature = mix64(signature, (uint64_t)s.lang.hash()); // the language picks glyph forms (locl) and fallback faces
 				}
 				signature = mix64(signature, FontResolver::unicode_range_key(s)); // which faces draw which characters (0: no unicode-range family)
 				if (!s.font_variant.is_default()) {
@@ -942,14 +943,17 @@ struct InlineBuilder {
 				if (!s.font_feature_settings.is_empty()) {
 					signature = mix64(signature, s.font_feature_settings.hash64());
 				}
-				const String text = ctx.b(it.box).text.substr(it.box_offset, it.end - it.start);
-				signature = mix64(signature, text.hash64());
-				signature = mix64(signature, (uint64_t)text.length());
+				// (the run is hashed where it stands: a copy of every run of every build, to be hashed, was a String made for nothing)
+				const String &box_text = ctx.b(it.box).text;
+				const int run_from = MIN(it.box_offset, box_text.length());
+				const int run_length = MIN(it.end - it.start, box_text.length() - run_from);
+				const char32_t *run_chars = box_text.ptr() + run_from;
+				signature = mix64(signature, ((uint64_t)hash_murmur3_buffer(run_chars, run_length * (int)sizeof(char32_t), 0x9E3779B9u) << 32) | hash_murmur3_buffer(run_chars, run_length * (int)sizeof(char32_t), 0x85EBCA6Bu));
+				signature = mix64(signature, (uint64_t)run_length);
 			} else if (it.kind == ITEM_ATOMIC) {
+				// An atomic inline is a place in the text, whatever its box or size: layout gives its character its own width afterwards
+				// (ifc.adv), so the text beside an icon is shaped once for every icon, and for every row that has the same label.
 				signature = mix64(signature, 0x41);
-				signature = mix64(signature, (uint64_t)it.box);
-				signature = mix64(signature, (uint64_t)hash_murmur3_one_float(it.w));
-				signature = mix64(signature, (uint64_t)hash_murmur3_one_float(MAX(it.h, 1.0f)));
 			} else if (it.kind == ITEM_BIDI) {
 				const ComputedStyle &s = ctx.st(it.box);
 				FontMetricsPx fm = ctx.font_metrics(s);
@@ -974,7 +978,9 @@ struct InlineBuilder {
 		ifc.para = paragraph_cache_acquire(signature);
 		const bool fresh = !ifc.para.is_valid();
 		Vector<Ref<Font>> shaped_with; // what the cache keeps alive for the paragraph's glyphs
+		int objects = 0; // the atomic inlines added so far: each is told apart by its place in the paragraph
 		if (fresh) {
+			text_work().paragraphs_shaped++;
 			ifc.para = ts->create_shaped_text(ifc.plaintext ? TextServer::DIRECTION_AUTO : (ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR));
 			for (const Item &it : ifc.items) {
 				if (it.kind == ITEM_TEXT) {
@@ -1000,7 +1006,7 @@ struct InlineBuilder {
 						add_text_run(piece, fm.font->get_rids(), fm.size, s);
 					}
 				} else if (it.kind == ITEM_ATOMIC) {
-					ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
+					ts->shaped_text_add_object(ifc.para, (int64_t)objects++, Size2(1.0f, 1.0f), INLINE_ALIGNMENT_CENTER, 1, 0.0);
 				} else if (it.kind == ITEM_BREAK) {
 					const ComputedStyle &s = ctx.st(it.box);
 					FontMetricsPx fm = ctx.font_metrics(s);
@@ -1098,8 +1104,13 @@ struct InlineBuilder {
 		ifc.used_fonts.clear();
 		// The run a glyph belongs to: its style's primary font and its extent, for the used-fonts check below.
 		int run = -1;
+		int run_hint = 0; // the item the last glyph was found in: the next run is looked for from there (the glyphs come in the order of the text)
 		RID run_primary;
 		float run_asc = 0.0f, run_desc = 0.0f, run_fs = 0.0f;
+		// The metrics of the last fallback font asked about, at the size of the run (a page of Japanese or emoji is drawn by a fallback font, the
+		// same one for most of its glyphs).
+		RID fallback_font;
+		float fallback_fs = -1.0f, fallback_asc = 0.0f, fallback_desc = 0.0f;
 		for (int i = 0; i < gc; i++) {
 			const Glyph &g = glyphs[i];
 			if (g.start < 0 || g.start >= n) {
@@ -1109,10 +1120,14 @@ struct InlineBuilder {
 				if (run < 0 || g.start < ifc.items[run].start || g.start >= ifc.items[run].end) {
 					run = -1;
 					run_primary = RID();
-					for (int k = 0; k < (int)ifc.items.size(); k++) {
+					const int item_count = (int)ifc.items.size();
+					for (int step = 0; step < item_count; step++) {
+						text_work().run_search_steps++;
+						const int k = run_hint + step < item_count ? run_hint + step : run_hint + step - item_count; // (a glyph is in one text item only, so where the search starts does not change what it finds)
 						const Item &it = ifc.items[k];
 						if (it.kind == ITEM_TEXT && g.start >= it.start && g.start < it.end) {
 							run = k;
+							run_hint = k;
 							const ComputedStyle &rs = istyle(it);
 							if (rs.line_height.kind == LineHeight::NORMAL) {
 								const FontMetricsPx fm = ctx.font_metrics(rs);
@@ -1130,8 +1145,15 @@ struct InlineBuilder {
 				}
 				if (run_primary.is_valid() && g.font_rid != run_primary) {
 					// Unhinted metrics are linear in the size (as in measure_font_metrics()): measure big, scale to the fractional size.
-					const float a = Math::round(ts->font_get_ascent(g.font_rid, 1000) * run_fs / 1000.0f);
-					const float d = Math::round(ts->font_get_descent(g.font_rid, 1000) * run_fs / 1000.0f);
+					if (g.font_rid != fallback_font || run_fs != fallback_fs) {
+						text_work().fallback_metric_calls += 2;
+						fallback_font = g.font_rid;
+						fallback_fs = run_fs;
+						fallback_asc = Math::round(ts->font_get_ascent(g.font_rid, 1000) * run_fs / 1000.0f);
+						fallback_desc = Math::round(ts->font_get_descent(g.font_rid, 1000) * run_fs / 1000.0f);
+					}
+					const float a = fallback_asc;
+					const float d = fallback_desc;
 					if (a > run_asc || d > run_desc) {
 						ifc.used_fonts.push_back({ g.start, a, d });
 					}
@@ -1457,6 +1479,7 @@ struct InlineBuilder {
 	}
 
 	bool build(float p_content_width) {
+		text_work().ifc_builds++;
 		ifc.cb_width = p_content_width;
 		ifc.rtl = ctx.st(ifc.root).direction == DIRECTION_RTL;
 		const ComputedStyle &rs = ctx.st(ifc.root);
@@ -2052,9 +2075,22 @@ static void build_first_line_plan(FlowCtx &p_ctx, BoxId p_root, FirstLinePlan &r
 		return;
 	}
 	const ComputedStyle &root_style = p_ctx.st(p_root);
-	ComputedStyle *root_fl = memnew(ComputedStyle);
+	// The styles of this block's first line are the ones its last layout made, written again (a block whose text changes every frame
+	// would otherwise add a copy of each to the tree at every layout, and the tree frees them only when it is cleared).
+	const NodeId root_node = p_ctx.tree.boxes[p_root].node;
+	LocalVector<ComputedStyle *> &slots = p_ctx.tree.first_line_styles[root_node != INVALID_NODE ? (uint64_t)root_node : ((uint64_t)1 << 40) | (uint64_t)p_root];
+	uint32_t next_slot = 0;
+	auto slot = [&]() {
+		if (next_slot == slots.size()) {
+			ComputedStyle *made = memnew(ComputedStyle);
+			p_ctx.tree.anonymous_styles.push_back(made);
+			slots.push_back(made);
+			text_work().first_line_style_copies++;
+		}
+		return slots[next_slot++];
+	};
+	ComputedStyle *root_fl = slot();
 	*root_fl = root_style;
-	p_ctx.tree.anonymous_styles.push_back(root_fl);
 	for (const FlowCtx::FirstLineSource &src : sources) {
 		for (uint16_t prop : *src.declared) {
 			css_copy_property((CssProp)prop, *src.style, *root_fl);
@@ -2078,8 +2114,8 @@ static void build_first_line_plan(FlowCtx &p_ctx, BoxId p_root, FirstLinePlan &r
 			}
 		}
 		if (any) {
-			ComputedStyle *decor = memnew(ComputedStyle);
-			p_ctx.tree.anonymous_styles.push_back(decor);
+			ComputedStyle *decor = slot();
+			*decor = ComputedStyle();
 			for (const FlowCtx::FirstLineSource &src : sources) {
 				for (uint16_t prop : *src.declared) {
 					if (prop >= CSS_PROP_BACKGROUND_COLOR && prop <= CSS_PROP_BACKGROUND_ATTACHMENT) {
@@ -2116,9 +2152,8 @@ static void build_first_line_plan(FlowCtx &p_ctx, BoxId p_root, FirstLinePlan &r
 		} else if (const ComputedStyle *const *found = variants.getptr(bx.style)) {
 			variant = *found;
 		} else {
-			ComputedStyle *copy = memnew(ComputedStyle);
+			ComputedStyle *copy = slot();
 			*copy = *bx.style;
-			p_ctx.tree.anonymous_styles.push_back(copy);
 			for (const FlowCtx::FirstLineSource &src : sources) {
 				for (uint16_t prop : *src.declared) {
 					if (css_is_inherited((CssProp)prop) && css_styles_equal_property((CssProp)prop, *bx.style, root_style)) {
@@ -4047,6 +4082,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						if (p_lo == 0 && p_hi == ifc.text.length() && p.extra <= 0.0f && b(p_root).ruby == 0 && shaped_end(p_lo, p_hi) == p_hi) {
 							f.shaped = whole_line_text(ts.ptr(), ifc, fs);
 						} else {
+							text_work().line_substrs++;
 							f.shaped = ts->shaped_text_substr(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);
 						}
 						if (p.extra > 0.0f && f.shaped.is_valid() && p_lo == p.lo && p_hi == p.hi) {
