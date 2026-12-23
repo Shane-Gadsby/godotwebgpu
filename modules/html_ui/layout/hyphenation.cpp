@@ -30,7 +30,9 @@
 
 #include "hyphenation.h"
 
+#ifndef HTML_UI_HYPHENATION_DISABLED // html_ui_hyphenation=no leaves the built-in patterns out of an export template (task 626)
 #include "hyphenation_data.gen.h"
+#endif
 
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
@@ -621,6 +623,11 @@ const PatternDictionary *builtin_get(const String &p_tag) {
 	if (PatternDictionary *const *found = builtin.getptr(p_tag)) {
 		return *found;
 	}
+#ifdef HTML_UI_HYPHENATION_DISABLED
+	if (p_tag.begins_with("en")) { // (the built-in patterns are English only)
+		WARN_PRINT_ONCE("HtmlView: this build has no built-in hyphenation patterns (built with html_ui_hyphenation=no), so `hyphens: auto` breaks no word in a language the project has not registered patterns for.");
+	}
+#else
 	for (const HyphenationBuiltin &b : hyphenation_builtins) {
 		if (p_tag == b.language) {
 			PatternDictionary *d = make_dictionary(p_tag, String::utf8(b.patterns));
@@ -628,6 +635,7 @@ const PatternDictionary *builtin_get(const String &p_tag) {
 			return d;
 		}
 	}
+#endif
 	return nullptr;
 }
 

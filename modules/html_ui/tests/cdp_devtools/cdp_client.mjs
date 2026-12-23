@@ -148,9 +148,9 @@ export class Ws {
 	end() { this.socket.destroy(); }
 }
 
-export function handshakeRequest({ id = ctx.target, key = crypto.randomBytes(16).toString('base64'), headers = {}, version = '13' } = {}) {
+export function handshakeRequest({ id = ctx.target, path = '', key = crypto.randomBytes(16).toString('base64'), headers = {}, version = '13' } = {}) {
 	const h = { Host: `127.0.0.1:${ctx.port}`, Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': version, ...headers };
-	let req = `GET /devtools/page/${id} HTTP/1.1\r\n`;
+	let req = `GET ${path || '/devtools/page/' + id} HTTP/1.1\r\n`;
 	for (const [k, v] of Object.entries(h)) if (v !== null) req += `${k}: ${v}\r\n`;
 	return req + '\r\n';
 }

@@ -61,6 +61,13 @@ webgpu_tests/doc_xml/run.sh
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
 
+# Chrome DevTools on the UI main screen and on a running game (modules/html_ui/editor/cdp), a raw CDP client in Node against windowed
+# editors under Xvfb, one part per area at the same time (PARTS="mcp_test" runs one; KEEP=1 keeps the scratch copies). mcp_test.mjs is
+# the browser endpoint (/devtools/browser/<id>: Target.*, flattened sessions, auto-attach, discovery events) by hand and then a real
+# chrome-devtools-mcp (--browserUrl: list_pages, take_snapshot, evaluate_script as a clear error, list_console_messages,
+# take_screenshot); it needs chrome-devtools-mcp in the npx cache or MCP_SERVER=<its bin js>, else only the by-hand half runs (~1 min):
+modules/html_ui/tests/cdp_devtools/run.sh
+
 # The HTML UI main screen's live preview and picking both ways in a windowed editor under Xvfb (clicks, caret, typing into the
 # source and a style sheet, the layout with the Styles pane open; SHOTS=/VIDEO= for looks):
 tests/html_ui_live_preview/run.sh
@@ -177,7 +184,29 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[NewView]*"
 # HtmlView's first update in a baked web export in real-GPU Chrome, against the Control port: compile trace, CPU profile, rounds
 # (README.md there; TASKS.md 4.156):
 webgpu_tests/html_web_first_update/
+
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*CanvasLighting2D*"
+
+# Scaling guards for HtmlView (task 627, counts and no timings, so they run in the CI unit tests and need no GPU): one change (a text edit, a
+# style change, an appended row, a frame of the clock, the next find match) is made on a page of 250 elements and on one of 8,000, once for each
+# page feature (typewriter running and finished, text effect, blend mode, CSS counters, input prompts, slots, find in page), and what it cost
+# (elements restyled, boxes laid out again, blocks laid out, chunks and ops recorded, nodes walked) must not have grown with the page; the first
+# update may follow the page, not outrun it; nested flex and nested blocks cost in proportion to the depth, and the edit of a leaf not to the depth.
+# A control case shows the check does flag a change that reaches every row. A new page feature is one more row of features() in the header.
+# The counts are printed (COUNTS scale guard ...) with --verbose; the older counter tests beside the code they guard are [Scale][Has], [Scale][Nth],
+# [Scale][Ids], [Scale][Registry], [Scale][Transitions], [Perf][Counts][FlexNesting] and [Paint][Chunks]:
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI][Scale]*"
+
+# The benchmark's two newer screens (task 627), dialogue (a typewriter line, CSS counters, an input prompt, a blended glow over 300 chips) and
+# deep_nesting (40 panels inside each other and a six-level row, card, row menu), run beside the others by modules/html_ui/tests/bench_vs_control/run.sh
+# (--only dialogue,deep_nesting). The benchmark needs a real GPU and a quiet machine, so it is not in the CI unit tests: it goes through the build
+# queue on the media server (`pb proc media-bench`; webgpu_notes/pending/627.md has the job file) and --check compares it with baseline.json:
+modules/html_ui/tests/bench_vs_control/run.sh --only dialogue,deep_nesting --check
+
+# The slim build options of html_ui (task 626, webgpu_notes/guide/building.md "Slimming the HtmlView module"): a web template built with
+# html_ui_tester, html_ui_3d, html_ui_video_controls, html_ui_hyphenation or lottie off exports a page that uses every part, draws it in real-GPU
+# Chrome, and says once in the console for each part that is missing (and nothing for those that are there). --left-out names what the template lacks:
+xvfb-run -a -s "-screen 0 1280x720x24" node modules/html_ui/tests/slim_web/run.mjs --template <godot.web.template_release.wasm32.nothreads.dlink.zip> --left-out tester,3d,video,hyphenation,lottie
 
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
