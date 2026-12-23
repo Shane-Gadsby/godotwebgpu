@@ -178,7 +178,7 @@ Editing a style sheet is not a new page. A `CssStyleSheet.source` that changes, 
 runtime (`ThemeDB.set_style_variable()`, a Theme's variable override) parse only the sheet that changed and restyle only the elements the changed rules
 can reach: the rules at the front and at the back of the sheet that are the same text are the same, and the elements the ones between match (old
 rules and new) restyle, with what they pass on to their children. A custom property that moved restyles only the elements that read that name with `var()`,
-and a value no rule or markup of the page names costs the root. The whole page restyles, as before, when the edit adds, removes or moves a sheet
+and a value no rule or markup of the page names costs the root. The elements below that read no custom property stay on the styles they shared (one copy per distinct style, not one per element), and an element that declares nothing different from what it inherits holds its parent's map of custom properties, not its own. The whole page restyles, as before, when the edit adds, removes or moves a sheet
 (a new `<style>`, `add_stylesheet_string()`, another `<link>`), when a rule that changed is an at-rule (`@media`, `@keyframes`, `@font-face`, `@layer`,
 `@container`...) or has rules nested in it, when it styles a `::-webkit-scrollbar` part, when more than 256 rules differ, or when a sheet was edited twice
 between two updates. Put the rules a script will change at run time in a sheet of their own, outside `@media`, and the edit stays small. `get_update_stats()`

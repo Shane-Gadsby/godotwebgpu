@@ -716,6 +716,8 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	// shown, not a style change, so the next update() starts no transitions.
 	bool initial_container_restyle = false;
 	uint64_t walk_children = 0; // children update()'s walk read, for tests.
+	StyleEngine::CustomCounts custom_counts; // task 684
+	bool shared_custom_slots = true; // task 684: tests turn it off for the control
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
 	struct MatchScratch { // made by the first cascade: a view that has not been styled has none
 		StyleEngine::MatchStats stats; // work counters of each_match(), for tests (task 681)

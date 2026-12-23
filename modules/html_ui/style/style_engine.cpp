@@ -1152,6 +1152,32 @@ static uint16_t custom_map_changes(const Ref<CustomPropertyMap> &p_old, const Re
 	return bloom;
 }
 
+static bool custom_tokens_equal(const CssTokenList &a, const CssTokenList &b) {
+	if (a.size() != b.size()) {
+		return false;
+	}
+	for (int i = 0; i < a.size(); i++) {
+		if (a[i].type != b[i].type || a[i].number != b[i].number || a[i].value != b[i].value) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Whether two maps hold the same names with the same values (the style sharing compares maps like this too).
+static bool custom_maps_equal(const CustomPropertyMap &a, const CustomPropertyMap &b) {
+	if (a.values.size() != b.values.size()) {
+		return false;
+	}
+	for (const KeyValue<StringName, CssTokenList> &kv : a.values) {
+		const CssTokenList *o = b.values.getptr(kv.key);
+		if (!o || !custom_tokens_equal(kv.value, *o)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated) {
 	ExpandedDecl e;
 	e.important = d.important;
@@ -4602,11 +4628,25 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	bool build_custom = !cr.custom.is_empty() || (!p_parent && !registered.is_empty()) || custom_anim;
 	if (!build_custom && p_parent && !registered.is_empty()) {
+		const CustomPropertyMap *pm = p_parent->custom_properties.ptr();
 		for (const KeyValue<StringName, RegisteredProperty> &kv : registered) {
-			if (!kv.value.inherits) {
+			if (kv.value.inherits) {
+				continue;
+			}
+			if (!shared_custom_slots || !pm) {
 				build_custom = true;
 				break;
 			}
+			// A property that does not inherit starts from its initial value in every element. When the parent's map already holds
+			// that for every one of them, the map this element would build is the parent's: it takes the parent's (task 684).
+			const CssTokenList *pv = pm->values.getptr(kv.key);
+			if (kv.value.has_initial ? (!pv || !custom_tokens_equal(*pv, kv.value.initial)) : pv != nullptr) {
+				build_custom = true;
+				break;
+			}
+		}
+		if (!build_custom) {
+			custom_counts.maps_reused++;
 		}
 	}
 	CustomResolver cres;
@@ -4642,7 +4682,15 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				cres.out->values[kv.key] = kv.value;
 			}
 		}
-		s.custom_properties = cres.out;
+		if (shared_custom_slots && !custom_anim && cres.parent && cres.font_dependent.is_empty() && custom_maps_equal(*cres.out.ptr(), *cres.parent)) {
+			// Nothing it declared or reset differs from what it inherits: the parent's map, held once. (Not with a font relative
+			// registered value: the font size writes into the element's own map afterwards.)
+			s.custom_properties = p_parent->custom_properties;
+			custom_counts.maps_reused++;
+		} else {
+			s.custom_properties = cres.out;
+			custom_counts.maps_built++;
+		}
 	}
 
 	CustomLookup lookup(s.custom_properties.ptr());
@@ -5259,6 +5307,14 @@ uint64_t StyleEngine::get_style_walk_children() const {
 	return impl->walk_children;
 }
 
+StyleEngine::CustomCounts StyleEngine::get_custom_counts() const {
+	return impl->custom_counts;
+}
+
+void StyleEngine::set_shared_custom_slots_for_test(bool p_on) {
+	impl->shared_custom_slots = p_on;
+}
+
 uint64_t StyleEngine::get_restyled_element_count() const {
 	return impl->restyled_elements;
 }
@@ -5797,6 +5853,40 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		uint16_t customs_bloom = 0; // With customs_only: the custom properties (custom_map_changes()) whose value is not what the children's styles were made with.
 	};
 	LocalVector<Frame> stack;
+	// Task 684: elements that read no custom property and sit on one shared style take the same new inherited map. The first makes the
+	// copy of the style with that map, the others move to it: U distinct styles stay U, not one per element. Per old slot: the map, the
+	// style made for it and that style's class (a slot that has been let go of and made again has another).
+	struct CustomsMove {
+		Ref<CustomPropertyMap> map;
+		int32_t to;
+		uint32_t klass;
+	};
+	HashMap<int32_t, LocalVector<CustomsMove>> customs_moves;
+	auto inherit_customs = [&](NodeId p_node, int32_t p_slot, const Ref<CustomPropertyMap> &p_map) {
+		if (I.shared_custom_slots) {
+			if (LocalVector<CustomsMove> *moves = customs_moves.getptr(p_slot)) {
+				for (const CustomsMove &m : *moves) {
+					if (m.map == p_map && r_result.styles.has_slot(m.to) && !r_result.styles.entry(m.to).parked && r_result.styles.entry(m.to).klass == m.klass) {
+						r_result.styles.retain(m.to);
+						r_result.move_to_slot(p_dom, p_node, m.to);
+						I.custom_counts.slot_moves++;
+						return m.to;
+					}
+				}
+			}
+		}
+		const bool shared = r_result.styles.refs(p_slot) > 1 || r_result.styles.is_donor(p_slot);
+		r_result.writable(p_dom, p_node)->custom_properties = p_map;
+		const int32_t slot = p_dom.get(p_node).style_index; // a shared style was copied first
+		r_result.styles.klass(slot) = I.next_style_class++;
+		if (shared) {
+			I.custom_counts.slot_copies++;
+			if (I.shared_custom_slots) {
+				customs_moves[p_slot].push_back({ p_map, slot, r_result.styles.entry(slot).klass });
+			}
+		}
+		return slot;
+	};
 	auto frame_fp = [&](uint32_t p_frame) {
 		uint32_t known = p_frame;
 		while (!stack[known].fp_known) {
@@ -5910,9 +6000,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			// map of custom properties it inherits.
 			const Ref<CustomPropertyMap> inherited = r_result.styles[parent_slot].custom_properties;
 			if (r_result.styles[slot].custom_properties != inherited) {
-				r_result.writable(p_dom, child)->custom_properties = inherited;
-				slot = p_dom.get(child).style_index; // a shared style was copied first
-				r_result.styles.klass(slot) = I.next_style_class++;
+				slot = inherit_customs(child, slot, inherited);
 			}
 			customs_only = true;
 			customs_bloom = parent_customs_bloom; // (its map is its parent's, so what moved in it is what moved in the parent's)

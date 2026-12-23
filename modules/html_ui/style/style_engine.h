@@ -494,6 +494,18 @@ public:
 	uint64_t get_restyled_element_count() const;
 	uint32_t get_unkeyed_state_reads() const; // the state bits some selector reads on an element of any kind (a test hook: the rest are read on named ids, classes or tags only)
 	uint64_t get_style_walk_children() const; // children the update's walk looked at since the engine was made (a work counter for the tests)
+	// Custom properties without a private style copy for every descendant (task 684). `maps_built` is the number of custom property maps
+	// made since the engine was made, `slot_copies` the style copies a changed inherited map made, `slot_moves` the elements that took
+	// the copy another had made for the same old style and the same new map. `set_shared_custom_slots_for_test(false)` is the control:
+	// every element a changed map reaches copies its style, and an element with nothing to add builds a map as it did.
+	struct CustomCounts {
+		uint64_t maps_built = 0;
+		uint64_t maps_reused = 0;
+		uint64_t slot_copies = 0;
+		uint64_t slot_moves = 0;
+	};
+	CustomCounts get_custom_counts() const;
+	void set_shared_custom_slots_for_test(bool p_on);
 	// What the rule matcher did since the engine was made (work counters for the tests, task 681): elements cascaded, selectors looked at
 	// in the buckets and in the universal one, calls of the selector matcher, and the ones for a pseudo-element.
 	struct MatchStats {
