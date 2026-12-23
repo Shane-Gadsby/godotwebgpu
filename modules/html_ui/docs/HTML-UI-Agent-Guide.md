@@ -544,11 +544,6 @@ overruns; `is_update_suspended()` tells you.
 Each costs nothing on the 1,000-cell pages measured above and a lot on the page that hits it. Each names the board task that fixes it:
 delete the line when that task lands.
 
-- **Nested flex with a block between the levels** (row flex, a `.card` block, a row flex again, which is how menus get written). A stretched,
-  auto-height flex item is laid out twice, so every level doubles the work below it. Block layouts on a full layout of a page of 52 boxes:
-  2 levels 17, 6 levels 317, 10 levels 5,117, 12 levels 20,477, and past that the update budget freezes the view. Flex directly in flex: 13 to
-  183. Write instead: `align-items: flex-start` or a definite `height` on each row (10 levels: 32), or make the card itself the flex
-  container. Task 621.
 - **`-godot-typewriter`, `-godot-text-effect` and `mix-blend-mode`.** While any element has a typewriter (also after it has finished) or a text
   effect, or text is selected or found, incremental paint and culling are off for the whole view. Any `mix-blend-mode` on the page does the same
   for every change. At 2,000 cells the painter reconciled twice the items of a plain page (500 against 250) and the display list stage grew
