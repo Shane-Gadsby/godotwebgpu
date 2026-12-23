@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>anim_interpolate_size</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+/* interpolate-size and calc-size(): animations to and from auto, min-content and max-content. Paused with a negative delay, so the page holds one frame */
+@keyframes h-auto{from{height:0}to{height:auto}}
+@keyframes h-from-auto{from{height:auto}to{height:0}}
+@keyframes h-px-auto{from{height:100px}to{height:auto}}
+@keyframes w-max{from{width:0}to{width:max-content}}
+@keyframes w-min{from{width:10px}to{width:min-content}}
+@keyframes w-fit{from{width:0}to{width:fit-content}}
+@keyframes h-calc{from{height:0}to{height:calc-size(auto, size + 40px)}}
+@keyframes h-calc2{from{height:calc-size(auto, size * 2)}to{height:calc-size(auto, size + 10px)}}
+@keyframes mh-none{from{max-height:0}to{max-height:none}}
+@keyframes mh-max{from{max-height:0}to{max-height:max-content}}
+.box{overflow:hidden;background:#ccc;margin-bottom:4px}
+.inner{height:100px;width:120px}
+.allow{interpolate-size:allow-keywords}
+#a1{animation:h-auto 1s linear -0.5s paused both}
+#a2{animation:h-auto 1s linear -0.3s paused both}
+#a3{animation:h-from-auto 1s linear -0.25s paused both}
+#a4{animation:h-px-auto 1s linear -0.5s paused both}
+#a5{animation:h-auto 1s linear -0.3s paused both}
+#a6{animation:h-calc 1s linear -0.5s paused both}
+#a7{animation:h-calc2 1s linear -0.5s paused both}
+#a8{animation:h-auto 1s linear -0.5s paused both;padding:10px;box-sizing:border-box}
+#a9{animation:h-auto 1s linear -0.5s paused both;padding:10px;border:2px solid #000}
+#a10{animation:h-auto 1s linear -0.9s paused both}
+#a11{animation:mh-none 1s linear -0.7s paused both}
+#a13{animation:mh-max 1s linear -0.5s paused both}
+#wrap{interpolate-size:allow-keywords}
+#wrap #a12{animation:h-auto 1s linear -0.5s paused both}
+.wbox{background:#cc9;margin-bottom:4px;height:10px}
+#w1{animation:w-max 1s linear -0.5s paused both;width:0}
+#w2{animation:w-min 1s linear -0.5s paused both}
+#w3{animation:w-fit 1s linear -0.25s paused both}
+#w4{animation:w-max 1s linear -0.5s paused both;display:inline-block}
+#fl{display:flex;flex-direction:column;width:200px;background:#9cc}
+#fl>.item{animation:h-auto 1s linear -0.5s paused both;overflow:hidden;background:#c9c}
+#st1{height:calc-size(auto, size * 2);background:#9c9}
+#st2{width:calc-size(max-content, size + 20px);background:#9c9;display:block;float:left;clear:left}
+#st3{height:calc-size(30px, size * 2);background:#9c9}
+#st4{height:calc-size(any, 33px);background:#9c9}
+#cb{height:300px;width:200px;background:#eee}
+#st5{height:calc-size(auto, 50%);background:#9c9}
+#st6{height:calc-size(calc-size(auto, size * 2), size * 2);background:#9c9}
+#st7{height:calc-size(auto, size / 2 + 5px);background:#9c9}
+#st8{width:calc-size(auto, size / 2);background:#9c9}
+#st9{height:calc-size(auto, size + 10px);background:#9c9;padding:5px;box-sizing:border-box}
+#st10{height:calc-size(auto, size);background:#9c9}
+</style>
+</head>
+<body>
+<div class="box allow" id="a1"><div class="inner"></div></div>
+<div class="box" id="a2"><div class="inner"></div></div>
+<div class="box allow" id="a3"><div class="inner"></div></div>
+<div class="box allow" id="a4"><div class="inner" style="height:200px"></div></div>
+<div class="box allow" id="a5"><div class="inner" style="height:80px"></div></div>
+<div class="box allow" id="a6"><div class="inner"></div></div>
+<div class="box allow" id="a7"><div class="inner"></div></div>
+<div class="box allow" id="a8"><div class="inner"></div></div>
+<div class="box allow" id="a9"><div class="inner"></div></div>
+<div class="box allow" id="a10"><div class="inner" style="height:40px"></div></div>
+<div class="box allow" id="a11"><div class="inner" style="height:60px"></div></div>
+<div class="box allow" id="a13"><div class="inner"></div></div>
+<div id="wrap"><div class="box" id="a12"><div class="inner"></div></div></div>
+<div class="allow">
+<div class="wbox" id="w1"><div style="width:120px;height:10px"></div></div>
+<div class="wbox" id="w2"><div style="width:120px;height:10px"></div></div>
+<div class="wbox" id="w3"><div style="width:120px;height:10px"></div></div>
+<div class="wbox" id="w4"><div style="width:120px;height:10px"></div></div>
+</div>
+<div class="allow" id="fl"><div class="item"><div class="inner"></div></div><div class="item" style="animation-delay:-0.25s"><div class="inner" style="height:40px"></div></div></div>
+<div id="st1"><div class="inner"></div></div>
+<div id="st2"><div class="inner"></div></div>
+<div id="st3"><div class="inner"></div></div>
+<div id="st4"><div class="inner"></div></div>
+<div id="cb"><div id="st5"><div class="inner"></div></div></div>
+<div id="st6"><div class="inner"></div></div>
+<div id="st7"><div class="inner"></div></div>
+<div style="width:200px"><div id="st8" style="height:10px"><div class="inner" style="width:60px"></div></div></div>
+<div id="st9"><div class="inner"></div></div>
+<div id="st10"><div class="inner" style="height:70px"></div></div>
+</body>
+</html>

@@ -220,6 +220,7 @@ const FunctionProbe FUNCTION_PROBES[] = {
 	{ "var", "--x", "var(--<name>, <fallback>?)" },
 	{ "env", "safe-area-inset-top", "env(<name>)" },
 	{ "attr", "x", "attr(<name>)" },
+	{ "calc-size", "auto, size", "calc-size(<basis>, <calc-sum>)" },
 	{ "sibling-index", "", "sibling-index()" },
 	{ "sibling-count", "", "sibling-count()" },
 	{ "url", "a.png", "url(<path>)" },

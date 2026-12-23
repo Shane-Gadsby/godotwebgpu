@@ -118,6 +118,16 @@ inline float length_to_border_box(LayoutEngine &e, BoxId p_box, const Length &p_
 	}
 }
 
+// An auto height the content gave (p_content_border: the border box height it makes): the box's own height when it has a calc-size() on a
+// keyword, the sum over what the content gave, within min-height and max-height.
+inline float container_auto_height(LayoutEngine &e, BoxId p_box, float p_content_border, float p_pbv, float p_cb_h) {
+	const ComputedStyle &s = *e.box(p_box).style;
+	if (s.height.kind == Length::FIXED || s.height.calc.is_null()) {
+		return p_content_border;
+	}
+	return e.clamp_height(p_box, LayoutEngine::apply_calc_size(s.height, p_content_border, p_pbv, s.box_sizing == BOX_SIZING_BORDER_BOX, p_cb_h), p_cb_h, p_content_border);
+}
+
 // The preferred aspect ratio (width / height) of the box, 0 when it has none.
 inline float effective_ratio(const Box &p_box) {
 	const ComputedStyle &s = *p_box.style;
@@ -222,6 +232,9 @@ inline ContainerSizes resolve_container_sizes(LayoutEngine &e, BoxId p_box, cons
 			} else {
 				w = avail;
 			}
+		}
+		if (s.width.kind != Length::FIXED && s.width.calc.is_valid()) {
+			w = LayoutEngine::apply_calc_size(s.width, w, r.pbh, s.box_sizing == BOX_SIZING_BORDER_BOX, p_cb_w); // calc-size() on a keyword
 		}
 		w = e.clamp_width(p_box, w, p_cb_w);
 	}

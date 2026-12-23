@@ -160,7 +160,7 @@ Anchor positioning: `anchor-name`, `anchor-scope`, `position-anchor`, `position-
   `matrix`, and the 3D functions (`translateZ`, `rotateX/Y/Z`, `scale3d()`, `matrix3d()`, `perspective()`), the
   individual `translate`, `rotate` and `scale` properties, and `perspective`, `perspective-origin`, `transform-style:
   preserve-3d` and `backface-visibility`. Motion along a path: `offset-path`, `offset-distance`, `offset-rotate`.
-- `cursor`, `pointer-events`, `user-select` (`none`, `text` and `all` decide what the mouse and touch selections take, see `HtmlView.mouse_text_selection`), `touch-action`, `appearance`, `accent-color`, `caret-color`, `resize`,
+- `interpolate-size` (`allow-keywords` lets `height`, `width`, `min-*`, `max-*` and `flex-basis` animate to and from `auto`, `min-content`, `max-content` and `fit-content`), `field-sizing: content` (inputs of text-like types, textareas and single-line selects take the size of what they show), `cursor`, `pointer-events`, `user-select` (`none`, `text` and `all` decide what the mouse and touch selections take, see `HtmlView.mouse_text_selection`), `touch-action`, `appearance`, `accent-color`, `caret-color`, `resize`,
   `color-scheme`.
 - `content` on `::before`, `::after` and `::marker` (strings, `attr()`, quotes, `counter()` and `counters()`).
 
@@ -229,7 +229,7 @@ palette and spacing scale of the whole UI.
 | Grid | `fr` |
 | Angles | `deg`, `rad`, `grad`, `turn` |
 | Time | `s`, `ms` |
-| Functions | `calc()`, `min()`, `max()`, `clamp()`, `round()`, `var()`, `url()`, `env()`, `attr()` in `content`, `sibling-index()` and `sibling-count()` (as a number in `calc()` or where a number is taken) |
+| Functions | `calc()`, `min()`, `max()`, `clamp()`, `round()`, `var()`, `url()`, `env()`, `attr()` in `content`, `calc-size()` (in `width`, `height`, `min-*`, `max-*` and `flex-basis`), `sibling-index()` and `sibling-count()` (as a number in `calc()` or where a number is taken) |
 | Colours | `#rgb`, `#rrggbb`, `#rrggbbaa`, named colours, `transparent`, `currentColor`, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color-mix()`, `light-dark()` |
 | Global keywords | `inherit`, `initial`, `unset` |
 
@@ -417,8 +417,6 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | `zoom` | Scale with `transform`. |
 | `all: unset` | Reset properties by name. |
 | `will-change` | Nothing: the engine decides. |
-| `interpolate-size`, `calc-size()` | Give a panel that opens a fixed height to animate to. |
-| `field-sizing: content` | Size the field yourself. |
 | `text-box-trim`, `text-box-edge`, `initial-letter`, `text-autospace`, `hanging-punctuation`, `text-justify`, `font-synthesis`, `font-optical-sizing`, `font-size-adjust`, `font-palette` | Use another font or adjust the line height. |
 | `corner-shape` | Use `border-radius` or `clip-path`. |
 | `shape-outside`, `shape-margin` | Text does not wrap around a shape. |

@@ -37,8 +37,7 @@
 #include "modules/html_ui/tests/test_html_ui_style_sharing.h"
 
 // sibling-index() and sibling-count() (CSS Values 5, section 8.2; task 639): the place of an element among the elements of its parent,
-// read where a property uses it, kept up as the list changes, never shared between two elements, and never a reason to give each cell a
-// style of its own by hand.
+// read where a property uses it, kept up as the list changes, and shared only between elements that read the same numbers.
 
 namespace TestHtmlUISiblingIndex {
 
@@ -150,6 +149,27 @@ TEST_CASE("[HtmlUI][SiblingIndex] putting an item in or taking one out restyles 
 		rig.dom.insert_before(u, rig.dom.create_text("text"), rig.dom.get_element_by_id("c"));
 		rig.update();
 		CHECK(prop(rig, "c", "width") == "20px");
+	}
+}
+
+TEST_CASE("[HtmlUI][SiblingIndex] a rule that reads only the place, or only the count, is restyled by the change it reads") {
+	for (bool sharing : { true, false }) {
+		const char *html = "<ul id='u'><li id='a'>a</li><li id='b'>b</li><li id='c'>c</li></ul>";
+		Rig place(html, "li { width: calc(sibling-index() * 10px) }", sharing);
+		place.update(true);
+		Rig count(html, "li { width: calc(sibling-count() * 10px) }", sharing);
+		count.update(true);
+		for (Rig *rig : { &place, &count }) {
+			const NodeId n = rig->dom.create_element("li");
+			rig->dom.set_attribute(n, "id", "n");
+			rig->dom.insert_before(rig->dom.get_element_by_id("u"), n, rig->dom.get_element_by_id("b"));
+			rig->update();
+		}
+		CHECK(prop(place, "a", "width") == "10px");
+		CHECK(prop(place, "b", "width") == "30px"); // after the new one: the place moved
+		CHECK(prop(place, "c", "width") == "40px");
+		CHECK(prop(count, "a", "width") == "40px"); // before it: the count moved
+		CHECK(prop(count, "c", "width") == "40px");
 	}
 }
 

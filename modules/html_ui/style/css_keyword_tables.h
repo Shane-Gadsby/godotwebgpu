@@ -120,6 +120,8 @@ static const CssKeyword kw_cursor[] = {
 	{ "s-resize", 23 }, { "se-resize", 24 }, { "sw-resize", 25 }, { "w-resize", 26 }, { "ew-resize", 27 }, { "ns-resize", 28 }, { "nesw-resize", 29 },
 	{ "nwse-resize", 30 }, { "col-resize", 31 }, { "row-resize", 32 }, { "all-scroll", 33 }, { "zoom-in", 34 }, { "zoom-out", 35 }
 };
+static const CssKeyword kw_interpolate_size[] = { { "numeric-only", 0 }, { "allow-keywords", 1 } };
+static const CssKeyword kw_field_sizing[] = { { "fixed", 0 }, { "content", 1 } };
 static const CssKeyword kw_user_select[] = { { "auto", 0 }, { "none", 1 }, { "text", 2 }, { "all", 3 }, { "contain", 2 } };
 // -godot-text-rendering: which glyph source draws text (0 auto, 1 bitmap, 2 msdf); the values are HtmlView.TextRendering.
 static const CssKeyword kw_appearance[] = { { "auto", 0 }, { "none", 1 }, { "base-select", 2 }, { "base", 2 }, { "button", 0 }, { "textfield", 0 }, { "menulist", 0 }, { "menulist-button", 0 }, { "checkbox", 0 }, { "radio", 0 }, { "searchfield", 0 }, { "textarea", 0 }, { "listbox", 0 }, { "push-button", 0 }, { "slider-horizontal", 0 }, { "square-button", 0 }, { "meter", 0 }, { "progress-bar", 0 }, { "inner-spin-button", 0 }, { "slider-vertical", 0 }, { "sliderthumb-horizontal", 0 }, { "sliderthumb-vertical", 0 }, { "media-slider", 0 }, { "caret", 0 }, { "menulist-text", 0 }, { "menulist-textfield", 0 }, { "scrollbarbutton-down", 0 } };

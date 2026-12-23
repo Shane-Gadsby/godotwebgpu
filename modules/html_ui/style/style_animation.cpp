@@ -68,7 +68,80 @@ Color lerp_color(const Color &a, const Color &b, double t) {
 	return Color((float)r, (float)g, (float)bl, (float)ar);
 }
 
-Length lerp_length(const Length &a, const Length &b, double t) {
+// interpolate-size: allow-keywords (CSS Values 5, 10.3): a size and a size keyword mix the way two calc-size() with the same basis do. Each side
+// is a sum over `size` (a length is a sum that does not use it, a keyword is `size`, a calc-size() is its own sum), the result is the weighted
+// sum of the two, of the keyword's kind, and the layout works out `size` for it. Two different keywords, and none, change at 50% as they do
+// without it. False when the pair does not mix this way.
+static bool lerp_size_keywords(const Length &a, const Length &b, double t, Length &r_out) {
+	auto basis_of = [](const Length &l, Length::Kind &r_kind) {
+		switch (l.kind) {
+			case Length::FIXED:
+				return true; // (no basis: a length)
+			case Length::AUTO:
+			case Length::MIN_CONTENT:
+			case Length::MAX_CONTENT:
+				r_kind = l.kind;
+				return true;
+			case Length::FIT_CONTENT:
+				if (l.px != 0.0f || l.percent != 0.0f) {
+					return false; // fit-content(<length>) is not a basis
+				}
+				r_kind = l.kind;
+				return true;
+			default:
+				return false;
+		}
+	};
+	Length::Kind ka = Length::FIXED;
+	Length::Kind kb = Length::FIXED;
+	if (!basis_of(a, ka) || !basis_of(b, kb) || (ka == Length::FIXED && kb == Length::FIXED) || (ka != Length::FIXED && kb != Length::FIXED && ka != kb)) {
+		return false;
+	}
+	if (t <= 0.0) {
+		r_out = a;
+		return true;
+	}
+	if (t >= 1.0) {
+		r_out = b;
+		return true;
+	}
+	auto node = [](const Length &l) {
+		if (l.calc.is_valid()) {
+			return Ref<CalcNode>(Object::cast_to<CalcNode>(l.calc.ptr()));
+		}
+		if (l.kind != Length::FIXED) {
+			Ref<CalcNode> size;
+			size.instantiate();
+			size->op = CalcNode::OP_SIZE;
+			return size;
+		}
+		return CalcNode::make_leaf(l.px, l.percent);
+	};
+	Ref<CalcNode> sa, sb, sum;
+	sa.instantiate();
+	sa->op = CalcNode::OP_SCALE;
+	sa->scale = (float)(1.0 - t);
+	sa->args.push_back(node(a));
+	sb.instantiate();
+	sb->op = CalcNode::OP_SCALE;
+	sb->scale = (float)t;
+	sb->args.push_back(node(b));
+	sum.instantiate();
+	sum->op = CalcNode::OP_SUM;
+	sum->args.push_back(sa);
+	sum->args.push_back(sb);
+	r_out = Length::make(ka != Length::FIXED ? ka : kb);
+	r_out.calc = sum;
+	return true;
+}
+
+Length lerp_length(const Length &a, const Length &b, double t, bool p_size_keywords = false) {
+	if (p_size_keywords) {
+		Length mixed;
+		if (lerp_size_keywords(a, b, t, mixed)) {
+			return mixed;
+		}
+	}
 	if (a.kind != Length::FIXED || b.kind != Length::FIXED) {
 		return t < 0.5 ? a : b;
 	}
@@ -439,7 +512,21 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			}
 			Length *lf = css_length_field(p, f);
 			if (lf) {
-				*css_length_field(p, out) = lerp_length(*lf, *css_length_field(p, o), t);
+				bool size_keywords = false;
+				switch (p) {
+					case CSS_PROP_WIDTH:
+					case CSS_PROP_HEIGHT:
+					case CSS_PROP_MIN_WIDTH:
+					case CSS_PROP_MIN_HEIGHT:
+					case CSS_PROP_MAX_WIDTH:
+					case CSS_PROP_MAX_HEIGHT:
+					case CSS_PROP_FLEX_BASIS:
+						size_keywords = out.interpolate_size_keywords; // (the element's own value: a keyframe style only has what it declares)
+						break;
+					default:
+						break;
+				}
+				*css_length_field(p, out) = lerp_length(*lf, *css_length_field(p, o), t, size_keywords);
 				return true;
 			}
 			float *ff = css_float_field(p, f);

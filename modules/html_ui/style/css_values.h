@@ -191,6 +191,7 @@ public:
 		OP_CLAMP, // max(args[0], min(args[1], args[2]))
 		OP_ANCHOR, // anchor(<name>? <side>, <fallback>?): the edge of an anchor box; args[0] is the fallback when there is one
 		OP_ANCHOR_SIZE, // anchor-size(<name>? <size>, <fallback>?)
+		OP_SIZE, // `size` inside calc-size(): the size the basis keyword stands for (eval()'s p_size)
 	};
 	// anchor()'s side and anchor-size()'s size keywords.
 	enum AnchorSide : uint8_t {
@@ -232,7 +233,11 @@ public:
 	float scale = 1.0f;
 	Vector<Ref<CalcNode>> args;
 
-	float eval(float p_basis) const;
+	// p_size is what `size` stands for in a calc-size() (the intrinsic size the basis keyword gives); 0 elsewhere.
+	float eval(float p_basis, float p_size = 0.0f) const;
+	bool uses_size() const; // an OP_SIZE leaf somewhere
+	// A copy of this tree with every `size` leaf replaced by p_with (calc-size() with a length or another calc-size() as its basis).
+	Ref<CalcNode> substitute_size(const Ref<CalcNode> &p_with) const;
 	String to_text() const; // The inside of calc(): "10px + 50%", used for serialisation.
 	static bool equal(const CalcNode *p_a, const CalcNode *p_b);
 	static Ref<CalcNode> make_leaf(float p_px, float p_pct);

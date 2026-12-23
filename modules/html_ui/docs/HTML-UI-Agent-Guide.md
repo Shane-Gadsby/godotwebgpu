@@ -585,6 +585,7 @@ Works, so use it:
 `image-rendering: pixelated`, `user-select: none`, `writing-mode: vertical-rl`, `scrollbar-width: thin`, `padding: env(safe-area-inset-top)`,
 `translate: 4px`, `scale: 1.1`, `rotate: 4deg`, `-godot-focus-group: group up down`, `-godot-focus-wrap: wrap`, `-godot-hold-duration: 0.8s`, `nav-down: #quit`,
 `overflow-anchor: none`, `-godot-scroll-follow: end`, `margin-left: calc(sibling-index() * 8px)`, `transition-delay: calc(sibling-index() * 50ms)`, `order: calc(sibling-count() - sibling-index())`,
+`interpolate-size: allow-keywords`, `height: calc-size(auto, size + 40px)`, `field-sizing: content`,
 `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf`, `-godot-haptic: light`
 
 Also: `:has()`, `:is()`, `:where()`, nesting, `@layer`, `@scope`, `@container`, `@property`, `@starting-style`, `@supports`, `@font-face`, `calc()` and `clamp()`.
@@ -596,14 +597,29 @@ how many there are, so one rule staggers a list: `.card { transition-delay: calc
 that reads it through `var()` counts, so `--i: sibling-index()` on a list is read by each item as its own place. A pseudo-element counts as its
 element. Putting an item in or taking one out restyles the items after it (all of them for `sibling-count()`).
 
+A panel that opens to its content height needs no fixed height to animate to. Put `interpolate-size: allow-keywords` on the page (it is inherited),
+and `height`, `width`, `min-*`, `max-*` and `flex-basis` transition and animate between a length and `auto`, `min-content`, `max-content` or
+`fit-content`: `.panel { height: 0; overflow: hidden; transition: height 0.2s } .panel.open { height: auto }`. Without it `auto` still flips at the
+half, as in Chrome. `calc-size(<basis>, <sum>)` works a size out of the size a keyword gives (`size` in the sum): `height: calc-size(auto, size + 40px)`,
+`width: calc-size(max-content, size * 0.5)`; the basis is `auto`, `min-content`, `max-content`, `fit-content`, a length, `any` or another `calc-size()`, and
+percentages in the sum are of the containing block. It is valid where the sizing keywords are (`width`, `height`, their `min-` and `max-`, `flex-basis`) and
+nowhere inside another `calc()`. `max-height: none` does not mix with a length (use `max-height: max-content`). Layout limits: the sum applies to blocks,
+flex containers and items and grid containers; a grid item (and an intrinsic width taken by a parent) sees the keyword alone, and a `min-height` or `max-height` with a keyword
+basis counts the auto height of a block.
+
+`field-sizing: content` makes an `<input>` (text, search, url, tel, email, password), a `<textarea>` and a single-line `<select>` as big as what they show,
+and they follow it as the player types: an input is as wide as its value (its placeholder while empty, 1px for neither), a textarea has the longest line and one row per
+line of its text (`rows` and `cols` are left out; with a `width` or a `max-width` the lines wrap and it grows downward, until `max-height`), a select is as wide as the
+option it shows. `width`, `max-width` and padding apply as they do to any box; the height of an input is still its line.
+
 Does not, and is dropped with a warning:
 
 <!-- check:unsupported -->
-`zoom: 2`, `all: unset`, `will-change: transform`, `interpolate-size: allow-keywords`, `width: calc-size(auto, size)`, `field-sizing: content`, `text-box-trim: both`,
+`zoom: 2`, `all: unset`, `will-change: transform`, `text-box-trim: both`,
 `corner-shape: squircle`, `shape-outside: circle(50%)`, `initial-letter: 2`, `height: stretch`, `width: if(style(--a: 1): 1px; else: 2px)`,
 `width: random(1px, 2px)`
 
-Instead: scale with `transform`; reset properties by name; give a panel that opens a fixed height to animate to. HTML's `command` and `commandfor` do nothing either: use `popovertarget`, or `on:click` with `show_modal()`.
+Instead: scale with `transform`; reset properties by name. HTML's `command` and `commandfor` do nothing either: use `popovertarget`, or `on:click` with `show_modal()`.
 
 Fixed limits (not settings) that a generated sheet can hit, each with one warning in the console, none a crash: a grid keeps 10000 tracks (so
 `repeat(10000, ...)` written twice is 10000, not 20000) and clamps line numbers and spans to +-10000, as Chrome does; a table has 1000 columns;
