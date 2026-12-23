@@ -85,5 +85,7 @@ bool cdp_get_number(const Dictionary &p_params, const String &p_key, double &r_v
 bool cdp_get_int(const Dictionary &p_params, const String &p_key, int64_t &r_value);
 bool cdp_get_bool(const Dictionary &p_params, const String &p_key, bool p_default = false);
 String cdp_get_string(const Dictionary &p_params, const String &p_key);
+// Whether a message nests arrays and objects deeper than the limit (checked before it is parsed).
+bool cdp_nests_too_deep(const String &p_text, int p_limit);
 
 } // namespace HtmlUI

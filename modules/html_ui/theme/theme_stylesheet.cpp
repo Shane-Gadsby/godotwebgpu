@@ -2406,7 +2406,15 @@ public:
 
 		// Variables first: they are the same answer for any rule.
 		const String index_path = path.is_empty() ? String("<theme stylesheet>") : path;
-		StylesheetFileScan scan = StylesheetVariables::scan_text(data.source, index_path);
+		// (scan_text() parses the text a third time; the rules of the parse that is held are what it would find)
+		StylesheetFileScan scan;
+		if (ThemeStylesheet::merge_overrides_without_parse && !StylesheetVariables::is_html_path(index_path)) {
+			Vector<StylesheetVariables::ParsedSheet> parsed;
+			parsed.push_back({ &data, 0 });
+			scan = StylesheetVariables::scan_parsed(data.source, index_path, parsed);
+		} else {
+			scan = StylesheetVariables::scan_text(data.source, index_path);
+		}
 		if (!out.variable_overrides.is_empty()) {
 			// A value set at runtime is the only declaration of its name the index sees: the rule the sheet appended wins over a
 			// declaration in the rule that uses it, which the index would otherwise prefer.
@@ -2870,6 +2878,45 @@ ThemeStylesheet::ResolveStats ThemeStylesheet::get_last_resolve_stats(const Ref<
 	return stats;
 }
 
+bool ThemeStylesheet::merge_overrides_without_parse = true;
+
+// The sheet followed by the rules the variables set at runtime make, without reading the sheet's text again: its own parse is the one
+// the CssStyleSheet keeps, and only the few rules of the overrides are parsed and put after it (their places in the text shifted, so a
+// warning names the line it did). False: this cannot be told from the text parsed whole (a sheet with errors, where an unclosed block
+// would take the overrides in), and the caller parses the text whole.
+static bool _merge_overrides(const CssStyleSheetData &p_sheet, const String &p_overrides, CssStyleSheetData &r_merged) {
+	if (!ThemeStylesheet::merge_overrides_without_parse || !p_sheet.errors.is_empty()) {
+		return false;
+	}
+	CssStyleSheetData extra;
+	css_parse_stylesheet(p_overrides, extra);
+	if (extra.rules.size() != 1 || extra.top_level.size() != 1 || !extra.errors.is_empty() || !extra.rules[0].nested_rules.is_empty() || extra.rules[0].type != CSS_RULE_STYLE) {
+		return false;
+	}
+	const int shift = p_sheet.source.length();
+	const auto move_span = [shift](SourceSpan &r_span) {
+		if (r_span.is_valid()) {
+			r_span.begin += shift;
+			r_span.end += shift;
+		}
+	};
+	CssRule rule = extra.rules[0];
+	move_span(rule.span);
+	move_span(rule.prelude_span);
+	move_span(rule.block_span);
+	for (int i = 0; i < rule.declarations.size(); i++) {
+		move_span(rule.declarations.write[i].span);
+		move_span(rule.declarations.write[i].value_span);
+	}
+	r_merged = p_sheet; // (the vectors are shared, not copied)
+	r_merged.previous.unref();
+	r_merged.revision = 0;
+	r_merged.source = p_sheet.source + p_overrides;
+	r_merged.top_level.push_back(r_merged.rules.size());
+	r_merged.rules.push_back(rule);
+	return true;
+}
+
 void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result) {
 	Ref<CssStyleSheet> sheet = p_sheet;
 	if (sheet.is_null()) {
@@ -2910,9 +2957,14 @@ void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRe
 			return;
 		}
 		CssStyleSheetData merged;
-		merged.source = sheet->get_data().source + overrides;
-		merged.source_path = sheet->get_path();
-		css_parse_stylesheet(merged.source, merged);
+		if (_merge_overrides(sheet->get_data(), overrides, merged)) {
+			merged.source_path = sheet->get_path();
+		} else {
+			merged = CssStyleSheetData();
+			merged.source = sheet->get_data().source + overrides;
+			merged.source_path = sheet->get_path();
+			css_parse_stylesheet(merged.source, merged);
+		}
 		Resolver resolver(merged, sheet->get_path(), r_result);
 		resolver.reuse = &reuse;
 		resolver.run();

@@ -46,6 +46,7 @@ struct ExpandedDecl {
 	bool has_var = false;
 	bool revert_layer = false; // the value is `revert-layer`: the computed value depends on rules lower in the cascade than the winner
 	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
+	uint16_t var_names = 0; // has_var: which custom properties the value reads (style_engine.cpp var_names_bloom(); 0: not known, any of them)
 	StringName custom; // CSS_PROP_CUSTOM: the property name.
 	CssTokenList value;
 	// The value typed ahead of time (task 678): a style in which only this property's fields are set, made when the rule's index was

@@ -153,7 +153,7 @@ class MediaHost : public MediaProvider {
 	Vector<PendingMachineEvent> machine_events;
 
 	void _sync_video(NodeId p_node);
-	Ref<VideoStream> _load_video_stream(const String &p_src, bool p_warn);
+	Ref<VideoStream> _load_video_stream(const String &p_src, bool p_warn, NodeId p_node = INVALID_NODE);
 	void _sync_frame(NodeId p_node);
 	void _sync_lottie(NodeId p_node);
 	void _free_lottie(NodeId p_node);

@@ -2111,9 +2111,9 @@ void GridLayout::place_out_of_flow(const Vector2 &p_content_origin) {
 				al[ax] = phys;
 			}
 			b.has_static_area = true;
-			b.static_area = Rect2(p_content_origin, Vector2(cs.content_w, content_size[1] >= 0.0f ? content_size[1] : 0.0f));
-			b.static_align_x = al[0];
-			b.static_align_y = al[1];
+			b.rare_mut().static_area = Rect2(p_content_origin, Vector2(cs.content_w, content_size[1] >= 0.0f ? content_size[1] : 0.0f));
+			b.rare_mut().static_align_x = al[0];
+			b.rare_mut().static_align_y = al[1];
 			b.border_rect.position = p_content_origin;
 		}
 		if (b.containing_block != id) {
@@ -2160,7 +2160,7 @@ void GridLayout::place_out_of_flow(const Vector2 &p_content_origin) {
 		}
 		if (any) {
 			b.has_abspos_cb = true;
-			b.abspos_cb = Rect2(Vector2(lo[0], lo[1]), Vector2(MAX(0.0f, hi[0] - lo[0]), MAX(0.0f, hi[1] - lo[1])));
+			b.rare_mut().abspos_cb = Rect2(Vector2(lo[0], lo[1]), Vector2(MAX(0.0f, hi[0] - lo[0]), MAX(0.0f, hi[1] - lo[1])));
 		}
 	}
 }
@@ -2220,7 +2220,7 @@ void GridLayout::set_baselines() {
 void GridLayout::record_used_tracks() {
 	Box &self = e.box(id);
 	for (int ax = 0; ax < 2; ax++) {
-		GridUsedAxis &u = self.grid_used[ax];
+		GridUsedAxis &u = self.rare_mut().grid_used[ax];
 		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
 		if (list.masonry || (list.subgrid && !sub_axis[ax]) || tracks[ax].is_empty()) {
 			u.valid = false;
@@ -2277,12 +2277,16 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	const bool lanes_rows = style.display_grid_lanes && (style.grid_lanes_direction == 1 || (style.grid_lanes_direction == 0 && !style.grid_template_rows.none && style.grid_template_columns.none));
 	const bool lanes = style.display_grid_lanes && !lanes_rows;
 	if (lanes_rows) {
-		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
+		if (e.box(id).has_rare()) {
+			e.box(id).rare_mut().grid_used[0].valid = e.box(id).rare_mut().grid_used[1].valid = false;
+		}
 		run_masonry_rows(p_cb_h);
 		return;
 	}
 	if (lanes || (style.grid_template_rows.masonry && !style.grid_template_columns.masonry)) {
-		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
+		if (e.box(id).has_rare()) {
+			e.box(id).rare_mut().grid_used[0].valid = e.box(id).rare_mut().grid_used[1].valid = false;
+		}
 		run_masonry(p_cb_h);
 		return;
 	}
@@ -2316,7 +2320,9 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		registered.push_back(Pair<int, BoxId>(0, it.id));
 		Box &sbx = e.box(it.id);
 		sbx.cache_cur.valid = false;
-		sbx.cache_prev.valid = false;
+		if (sbx.has_cache_prev()) {
+			sbx.cache_prev_mut().valid = false;
+		}
 		sbx.summary_state = false;
 		sbx.hfw_valid = false;
 	}
@@ -2388,7 +2394,9 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		if (it.sub[0] || it.sub[1]) {
 			Box &sbx = e.box(it.id);
 			sbx.cache_cur.valid = false; // what it lays out depends on the tracks, which its cache key does not hold
-			sbx.cache_prev.valid = false;
+			if (sbx.has_cache_prev()) {
+				sbx.cache_prev_mut().valid = false;
+			}
 			sbx.summary_state = false;
 			sbx.hfw_valid = false;
 		}

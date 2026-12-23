@@ -548,7 +548,7 @@ static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_
 	if (p_gate && !registered_image_urls().has(path)) {
 		// The gate runs before the cache: another view may have loaded the file, which does not make it this view's to read.
 		if (!p_gate->allows_path(path)) {
-			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			return Ref<Texture2D>();
 		}
 		if (!p_gate->allows_file_kind(ResourceGate::FILE_IMAGE, path)) {
@@ -639,7 +639,7 @@ static bool gate_allows_resource(const ResourceGate *p_gate, const String &p_pat
 		return false;
 	}
 	if (!p_gate->allows_path(p_path)) {
-		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", p_path));
+		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", p_path));
 		return false;
 	}
 	return true;
@@ -3134,7 +3134,7 @@ class Builder {
 	// number counts from the right edge, the top of the glyphs), filled (disc,
 	// square) or stroked 1 px around the same rectangle (circle), in the text colour. Its ascent is the font's rounded one.
 	void emit_marker_shape(BoxId p_id, const Box &p_box, const TextFragment &p_fragment, const ComputedStyle &p_style) {
-		const int asc = p_box.marker_ascent;
+		const int asc = p_box.rare().marker_ascent;
 		const int size = (asc * 2 / 3 + 1) / 2;
 		const int across = 3 * (asc - asc * 2 / 3) / 2; // along the ascent
 		const bool vertical = p_fragment.baseline_x;
@@ -3142,9 +3142,9 @@ class Builder {
 		float x, y;
 		if (vertical) {
 			x = p_fragment.rect.get_end().x - across - size; // (the glyphs' top is on the right of a vertical line, so the ascent runs from there)
-			y = p_fragment.rect.position.y + p_box.marker_start_shift + 1;
+			y = p_fragment.rect.position.y + p_box.rare().marker_start_shift + 1;
 		} else {
-			x = (rtl ? p_fragment.rect.position.x + p_fragment.rect.size.x - (size + 2) - p_box.marker_start_shift : p_fragment.rect.position.x + p_box.marker_start_shift) + 1;
+			x = (rtl ? p_fragment.rect.position.x + p_fragment.rect.size.x - (size + 2) - p_box.rare().marker_start_shift : p_fragment.rect.position.x + p_box.rare().marker_start_shift) + 1;
 			y = p_fragment.baseline - asc + across;
 		}
 		PaintOp op;

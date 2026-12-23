@@ -127,7 +127,7 @@ Ref<AudioStream> HtmlView::_ui_sound_stream(const String &p_key) {
 		// that may not read res://secret.ogg gets no sound from it, whoever loaded it first. A uid:// is looked at as the path it names.
 		const String path = p_key.begins_with("uid://") ? ResourceUID::ensure_path(p_key) : p_key;
 		if (!gate.allows_path(path)) {
-			gate.warn_once("sound:" + path, vformat("HtmlView: the UI sound '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			gate.warn_once("sound:" + path, vformat("HtmlView: the UI sound '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			return Ref<AudioStream>();
 		}
 		if (!gate.allows_file_kind(ResourceGate::FILE_SOUND, path)) {
@@ -144,8 +144,7 @@ Ref<AudioStream> HtmlView::_ui_sound_stream(const String &p_key) {
 			stream = ResourceLoader::load(path, "AudioStream");
 		}
 		if (stream.is_null()) {
-			console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("the UI sound '%s' is not an audio stream.", path), path);
-			WARN_PRINT_ONCE(vformat("HtmlView: the UI sound '%s' is not an audio stream.", path));
+			report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, "UI sound", vformat("'%s' is not an audio stream (a missing file, or not .ogg, .wav or .mp3), so it is not played.", path), "Check the file named by -godot-sound-* in the CSS (or by the HtmlSoundTheme): the path, and that it is a .wav, .ogg or .mp3.");
 		}
 		ui_sound.streams[path] = stream;
 		return stream;

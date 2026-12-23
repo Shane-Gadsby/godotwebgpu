@@ -100,6 +100,7 @@ static bool _is_nth_pseudo(PseudoClass p_pseudo) {
 }
 
 static thread_local int32_t g_selector_complexity_limit = 0;
+static thread_local int32_t g_selector_complexity_hit = 0; // the limit the last parse failed on, 0 when it failed for another reason
 
 // The number of simple selectors of a selector, arguments included; stops counting once it passes p_cap (a nesting selector can
 // make the full count exponential).
@@ -2232,8 +2233,13 @@ CssSelectorLimitScope::~CssSelectorLimitScope() {
 	g_selector_complexity_limit = previous;
 }
 
+int32_t css_selector_complexity_failure() {
+	return g_selector_complexity_hit;
+}
+
 bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, int p_end, SelectorList &r_list, const SelectorList *p_parent) {
 	r_list.selectors.clear();
+	g_selector_complexity_hit = 0;
 	ERR_FAIL_COND_V(p_begin < 0 || p_end > p_tokens.size() || p_begin > p_end, false);
 	SelectorParser parser(p_tokens.ptr(), p_begin, p_end, p_parent);
 	if (!parser.parse_list(r_list, false)) {
@@ -2245,6 +2251,7 @@ bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, in
 			one.selectors.push_back(sel);
 			if (_selector_complexity(one, g_selector_complexity_limit) > g_selector_complexity_limit) {
 				r_list.selectors.clear();
+				g_selector_complexity_hit = g_selector_complexity_limit;
 				return false; // "invalid selector, rule ignored"
 			}
 		}

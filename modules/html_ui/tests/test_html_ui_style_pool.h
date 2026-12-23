@@ -173,9 +173,10 @@ TEST_CASE("[HtmlUI][StylePool] a change moves only the element it is for") {
 }
 
 TEST_CASE("[HtmlUI][StylePool] a paint-only change right after a full layout moves the boxes too") {
-	// Author counters make every layout a full one (nothing of the tree is kept): the boxes are made again, and the next change
-	// of a style that moves has to find them in the state they are in. A background is paint only: the boxes stay.
-	HtmlView *view = make_view("<style>body { counter-reset: c; } li.bg { background: rgb(250, 200, 200); }</style>" + rows_html(10));
+	// A numbered list item outside a list makes every layout a full one (nothing of the tree is kept; task 745: author counters no longer do):
+	// the boxes are made again, and the next change of a style that moves has to find them in the state they are in. A background is paint
+	// only: the boxes stay.
+	HtmlView *view = make_view("<style>li.bg { background: rgb(250, 200, 200); }</style><div style='display: list-item; list-style-type: decimal'>x</div>" + rows_html(10));
 	const int32_t shared = slot_of(view, "r0");
 	view->get_element_by_id("r1")->add_class("wide"); // layout, in full
 	view->update_now();

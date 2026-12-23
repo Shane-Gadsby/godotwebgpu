@@ -67,7 +67,11 @@ style engine; `style/css_registered.cpp` parses `syntax` strings and computes an
 Animated custom properties are injected into the cascade through `ElementAnim::custom_applied`, so every `var()` reader and
 inheriting descendant follows them. Counters live in `layout/css_counters.{h,cpp}`, driven by the box-tree build in
 document order; `ComputedStyle` carries `counter_reset`, `counter_increment`, `counter_set` and `content_items`. A document
-with author counters lays out in full (`LayoutTree::counters_author`, `counters_exotic`); plain lists stay incremental.
+with author counters (`LayoutTree::counters_author`) keeps the counters in scope at every element (`LayoutTree::counter_states`,
+made by the build when `StyleResult::may_have_counters`): a subtree built again starts from them, and the layout stays in part when what
+it leaves for the rest of the page is what it left before, or changed only where nothing after it reads that counter (the states of the
+elements after it follow); else it is made in full. A list item numbered outside a list (`counters_exotic`), a page with a top layer
+and one past `CounterStates::MAX_INSTANCES` lay out in full; plain lists stay incremental on their own.
 
 MSDF text: text is drawn from the text server's bitmap glyph atlas at the rendered size, or from multichannel signed
 distance field glyphs. Layout always measures with the bitmap fonts, so geometry is identical in every mode; only paint
@@ -3131,6 +3135,18 @@ Security (any website the user visits can try `ws://127.0.0.1:<port>`):
   past 32 levels refused before it is parsed, ten messages in a row that are not CDP close the connection (1008).
 - WebSocket framing is strict: client frames must be masked, no reserved bits or opcodes, control frames at most 125 bytes and
   not fragmented, text must be UTF-8, binary is refused (1003); an upgrade key that is not 16 bytes of base64 is 400.
+
+The browser endpoint (task 744). `/json/version` carries `webSocketDebuggerUrl`, `ws://127.0.0.1:<port>/devtools/browser/<id>` (128 random
+bits like the target id, the same Host and Origin rules, at most 2 such connections), which a tool that attaches to a browser rather than to
+one page connects to (`chrome-devtools-mcp --browserUrl`, Puppeteer's `connect()`). It answers `Browser.getVersion`, `Target.getTargets`,
+`getTargetInfo`, `setDiscoverTargets` (`targetCreated`, `targetInfoChanged`, `targetDestroyed` as the title or url changes or a game's
+page comes and goes), `setAutoAttach`, `attachToTarget` and `detachFromTarget` (flattened sessions only), and says no to `createTarget`,
+`createBrowserContext` and `Browser.close`. A message with a `sessionId` goes to that session: the UI screen's page gets a `CdpSession` as
+the per-page endpoint makes, a game's page is relayed as the per-page endpoint relays it; what it sends goes out tagged with the id. A
+session is a `Connection` with no socket (`parent`, `session_id`), so the page's per-client state (emulation, the pointer, the
+screencast) keys on it as on any client, and the sessions end with the browser connection. Unknown methods are CDP errors. A page has
+no JavaScript: `Runtime.evaluate` and `callFunctionOn` answer that as an error (so an MCP `evaluate_script` fails clearly).
+Code: `editor/cdp/cdp_browser_endpoint.cpp`.
 
 Test: `modules/html_ui/tests/cdp_devtools/run.sh` (a raw CDP client in Node against a windowed editor under Xvfb).
 

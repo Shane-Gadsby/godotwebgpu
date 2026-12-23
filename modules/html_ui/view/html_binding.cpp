@@ -31,6 +31,7 @@
 #include "html_binding.h"
 
 #include "../dom/html_parser.h"
+#include "../language/lang_problems.h"
 #include "form_controls.h"
 #include "html_locale_format.h"
 #include "html_view.h"
@@ -2142,6 +2143,30 @@ static bool read_member(const Variant &p_model, const StringName &p_name, Varian
 	return valid;
 }
 
+// " Did you mean 'gold'?" for a name a model, or a value on the way along a path, does not have (task 637): the nearest property, or key
+// of a Dictionary, or empty when none is near.
+static String did_you_mean_member(const Variant &p_owner, const String &p_name) {
+	Vector<String> names;
+	if (Object *o = p_owner.get_validated_object()) {
+		List<PropertyInfo> properties;
+		o->get_property_list(&properties);
+		for (const PropertyInfo &pi : properties) {
+			if (!(pi.usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP)) && !pi.name.is_empty() && !pi.name.contains_char('/')) {
+				names.push_back(pi.name);
+			}
+		}
+	} else if (p_owner.get_type() == Variant::DICTIONARY) {
+		const Dictionary d = p_owner;
+		for (const Variant &k : d.keys()) {
+			if (k.get_type() == Variant::STRING || k.get_type() == Variant::STRING_NAME) {
+				names.push_back(String(k));
+			}
+		}
+	}
+	const Vector<String> nearest = lang_nearest_names(p_name, names, 1);
+	return nearest.is_empty() ? String() : vformat(" Did you mean '%s'?", nearest[0]);
+}
+
 bool ViewBindings::is_global_name(const StringName &p_name) {
 	if (p_name == StringName()) {
 		return false;
@@ -2233,7 +2258,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 			if (m.get_type() == Variant::NIL) {
 				return ST_UNAVAILABLE;
 			}
-			r_error = vformat("'%s' is not a property of the model (%s), an autoload or an engine singleton.", String(p_chain.root), Variant::get_type_name(m.get_type()));
+			r_error = vformat("'%s' is not a property of the model (%s), an autoload or an engine singleton.%s", String(p_chain.root), Variant::get_type_name(m.get_type()), did_you_mean_member(m, String(p_chain.root)));
 			return ST_ERROR;
 		}
 	}
@@ -2252,7 +2277,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 		bool valid = false;
 		Variant next = seg.is_index ? cur.get(Variant(seg.index), &valid) : cur.get_named(seg.name, valid);
 		if (!valid) {
-			r_error = vformat("cannot read '%s' of a %s value.", String(seg.name), Variant::get_type_name(cur.get_type()));
+			r_error = vformat("cannot read '%s' of a %s value.%s", String(seg.name), Variant::get_type_name(cur.get_type()), seg.is_index ? String() : did_you_mean_member(cur, String(seg.name)));
 			return ST_ERROR;
 		}
 		cur = next;
@@ -2877,7 +2902,7 @@ NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	}
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
-		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
 		return INVALID_NODE;
 	}
 	LocalVector<NodeId> pairs;
@@ -2892,7 +2917,7 @@ NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
-		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
 		return INVALID_NODE;
 	}
 	const NodeType type = dom.get(p_source).type;
@@ -3307,7 +3332,11 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			const int32_t room = dom.get_max_nodes();
 			do {
 				if ((int32_t)items.size() >= room) {
-					WARN_PRINT_ONCE(vformat("HtmlView: a bind:for source has more than %d items (html_ui/limits/max_dom_nodes); only that many are read.", room));
+					{
+						int line = 0, column = 0;
+						p_view.source_place(p_binding.node, p_binding.attr_name, line, column);
+						p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_binding.node, "bind:for", vformat("the source has more than %d items (html_ui/limits/max_dom_nodes), so only that many are read.", room), "Raise the limit, or give bind:for a page of the items rather than all of them.");
+					}
 					break;
 				}
 				items.push_back(p_source.iter_get(iter, valid));
@@ -3492,7 +3521,11 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		if (!next_rows[i]) {
 			if (dom.is_full()) {
 				// max_dom_nodes (dom/html_limits.h): no room for another row, so this one and the rest are not made.
-				WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); the list shows only the rows that fit.", dom.get_max_nodes()));
+				{
+					int line = 0, column = 0;
+					p_view.source_place(p_binding.node, p_binding.attr_name, line, column);
+					p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_binding.node, "bind:for", vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes), so the list shows only the rows that fit.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
+				}
 				capped = true;
 				continue;
 			}
@@ -3814,6 +3847,7 @@ void ViewBindings::set_model(HtmlView &p_view, const Variant &p_model) {
 		}
 	}
 	model = p_model;
+	p_view.schedule_handler_check(); // a receiver for on:* handlers (task 637)
 	if (live_count > 0) {
 		for (uint32_t i = 0; i < slots.size(); i++) {
 			if (slots[i] && slots[i]->root_node == INVALID_NODE) {
@@ -3845,6 +3879,7 @@ void ViewBindings::set_node_model(HtmlView &p_view, NodeId p_node, const Variant
 	} else {
 		node_models[p_node] = p_model;
 	}
+	p_view.schedule_handler_check(); // a receiver for on:* handlers (task 637)
 	// Everything below it now has this root.
 	for (NodeId n = dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = dom.next_in_tree_order(n, p_node)) {
 		if (HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(n)) {

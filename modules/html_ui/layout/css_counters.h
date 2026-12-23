@@ -60,6 +60,14 @@ public:
 		marks.clear();
 		isolated.clear();
 	}
+	// The counters in scope now, and a scope made from such a list (task 745: an incremental layout starts a rebuilt subtree where the
+	// document stood at it). The frames are not part of it: only what is made after set_instances() can be popped.
+	const LocalVector<Instance> &get_instances() const { return stack; }
+	void set_instances(const LocalVector<Instance> &p_instances) {
+		stack = p_instances;
+		marks.clear();
+		isolated.clear();
+	}
 	// An element's own scope: counters its children create end with it.
 	void push_frame() { marks.push_back(stack.size()); }
 	void pop_frame();

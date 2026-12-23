@@ -1255,8 +1255,8 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 		const BoxId cbx = sb.containing_block != INVALID_BOX ? sb.containing_block : 0;
 		const ComputedStyle *cbs = b(cbx).pstyle ? b(cbx).pstyle : b(cbx).style;
 		const bool inline_rtl = cbs && cbs->direction == DIRECTION_RTL;
-		sb.static_corner_x = was_frame == FRAME_RL ? 2 : 0;
-		sb.static_corner_y = (was_frame == FRAME_SLR) != inline_rtl ? 2 : 0;
+		sb.rare_mut().static_corner_x = was_frame == FRAME_RL ? 2 : 0;
+		sb.rare_mut().static_corner_y = (was_frame == FRAME_SLR) != inline_rtl ? 2 : 0;
 	}
 	tree.anchored_state[p_box] = 2;
 	const bool saved_trial = tree.anchor_trial;

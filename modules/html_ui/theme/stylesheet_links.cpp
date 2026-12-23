@@ -41,6 +41,7 @@
 #include "core/object/message_queue.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_set.h"
+#include "core/templates/safe_refcount.h"
 #include "scene/gui/control.h"
 #include "scene/main/node.h"
 #include "scene/main/window.h"
@@ -567,7 +568,7 @@ static Vector<Ref<Theme>> _themes_in_scope(const Object *p_object) {
 
 // A value set through ThemeDB: every link reads it at once (the signal comes after the themes took it).
 static void _style_variable_changed(const String &p_name, const Ref<Theme> &p_theme) {
-	StylesheetLinks::apply_all();
+	StylesheetLinks::apply_all(StylesheetLinks::read_only_moved_variable ? p_name : String());
 }
 
 void StylesheetLinks::_watch_style_variables() {
@@ -961,7 +962,14 @@ static bool _same_value(const Variant &p_a, const Variant &p_b) {
 	return p_a == p_b;
 }
 
-bool StylesheetLinks::apply_links(Object *p_object) {
+static SafeNumeric<uint64_t> links_read;
+bool StylesheetLinks::read_only_moved_variable = true;
+
+uint64_t StylesheetLinks::get_links_read_for_test() {
+	return links_read.get();
+}
+
+bool StylesheetLinks::apply_links(Object *p_object, const String &p_only_variable) {
 	ERR_FAIL_NULL_V(p_object, false);
 	const Dictionary links = _meta_links(p_object);
 	if (links.is_empty()) {
@@ -969,6 +977,14 @@ bool StylesheetLinks::apply_links(Object *p_object) {
 	}
 	bool changed = false;
 	for (const KeyValue<Variant, Variant> &kv : links) {
+		if (!p_only_variable.is_empty()) {
+			// A link to a variable that did not move reads what it read last time (a font face is not a variable).
+			const LinkTarget target = parse_expression(kv.value);
+			if (target.variable != p_only_variable) {
+				continue;
+			}
+		}
+		links_read.increment();
 		const String property = kv.key;
 		PathTarget target;
 		if (!_resolve_path(p_object, property, target)) {
@@ -991,7 +1007,7 @@ bool StylesheetLinks::apply_links(Object *p_object) {
 	return changed;
 }
 
-void StylesheetLinks::apply_all() {
+void StylesheetLinks::apply_all(const String &p_only_variable) {
 	_reapply_pending = false;
 	Vector<ObjectID> ids;
 	{
@@ -1007,7 +1023,7 @@ void StylesheetLinks::apply_all() {
 			dead.push_back(id);
 			continue;
 		}
-		apply_links(object);
+		apply_links(object, p_only_variable);
 	}
 	if (!dead.is_empty()) {
 		MutexLock lock(_registry_mutex());

@@ -30,6 +30,7 @@
 
 #include "html_view.h"
 
+#include "../dom/html_message.h"
 #include "../layout/hyphenation.h"
 #include "../layout/layout_used_values.h"
 #include "../layout/layout_work_stats.h"
@@ -93,7 +94,8 @@ HtmlView::HtmlView() {
 	gate.set_reporter(
 			[](void *p_view, const String &p_text) {
 				// What a sandbox refused goes to the view's console as well as the log.
-				static_cast<HtmlView *>(p_view)->console_page_entry(HtmlUI::HtmlConsole::LEVEL_WARNING, p_text.begins_with("HtmlView: ") ? p_text.substr(10) : p_text);
+				HtmlView *view = static_cast<HtmlView *>(p_view);
+				view->console_page_entry(HtmlUI::HtmlConsole::LEVEL_WARNING, p_text.begins_with("HtmlView: ") ? p_text.substr(10) : p_text, view->get_base_path());
 			},
 			this);
 	layout_engine.gate = &gate;
@@ -222,7 +224,7 @@ void HtmlView::_disconnect_sheet(const Ref<CssStyleSheet> &p_sheet) {
 }
 
 void HtmlView::_on_sheet_changed() {
-	sheets_dirty = true;
+	sheets_dirty.note_edit();
 	queue_update();
 }
 
@@ -378,13 +380,21 @@ void HtmlView::_collect_document_sheets() {
 			if (!path.contains("://") && !path.begins_with("/") && !doc_path.is_empty()) {
 				path = doc_path.get_base_dir().path_join(path).simplify_path();
 			}
+			int link_line = 0, link_column = 0;
+			source_place(n, href_attr, link_line, link_column);
+			const String link_subject = vformat("<link href=\"%s\">", *href);
 			if (!gate.allows_path(path)) {
-				gate.warn_once("path:" + path, vformat("HtmlView: <link href> '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+				report_problem(HtmlConsole::LEVEL_WARNING, String(), link_line, link_column, n, link_subject, vformat("'%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path), "Move the file into an allowed folder, or add its folder to html_ui/security/allowed_roots.");
+				continue;
+			}
+			if (!FileAccess::exists(path) && !ResourceLoader::exists(path)) {
+				// The likeliest first mistake: say it here, with the page and the line, rather than the loader's own "Failed loading resource".
+				report_problem(HtmlConsole::LEVEL_ERROR, String(), link_line, link_column, n, link_subject, vformat("the style sheet '%s' does not exist, so the page is drawn without it.", path), "Check the href: it is relative to this page's folder, and file names are case sensitive on Linux and in an export.");
 				continue;
 			}
 			Ref<CssStyleSheet> sheet = _load_sheet_file(path);
 			if (sheet.is_null()) {
-				print_verbose(vformat("HtmlView: stylesheet '%s' could not be loaded.", path));
+				report_problem(HtmlConsole::LEVEL_ERROR, String(), link_line, link_column, n, link_subject, vformat("the style sheet '%s' could not be loaded, so the page is drawn without it.", path), "Check that it is a plain .css file (a sandboxed page loads nothing else) and that Godot can read it.");
 				continue;
 			}
 			HashMap<String, SheetOverride>::Iterator edited = rare.is_made() ? rare->sheet_overrides.find(path) : HashMap<String, SheetOverride>::Iterator();
@@ -472,6 +482,10 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	update_suspended = false;
 	warned_budget = false;
+	handlers_due = false;
+	if (rare.is_made()) {
+		rare->reported_handlers.clear(); // the page is another one, or the same one changed: its handlers are told again
+	}
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
 	media.clear(); // the players and frames of the old document
 	video_controls.clear();
@@ -523,13 +537,23 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 		Vector<String> errors;
 		const Error err = html_parse_document(p_html, dom, &errors);
 		if (err != OK) {
-			console_page_entry(HtmlConsole::LEVEL_ERROR, vformat("could not parse the document (error %d).", (int)err), base_path);
-			ERR_PRINT(vformat("HtmlView: could not parse the document (error %d).", (int)err));
+			report_problem(HtmlConsole::LEVEL_ERROR, base_path, 0, 0, INVALID_NODE, String(), vformat("the document could not be parsed (error %d).", (int)err), "Check that the file is valid UTF-8 text.");
 		}
 		for (const String &e : errors) {
-			print_verbose("HtmlView: HTML parse error: " + e);
+			// "line:column: message". A limit that cut the page short is a warning with its own fix; the rest is what a browser recovers from.
+			const int c1 = e.find_char(':');
+			const int c2 = c1 < 0 ? -1 : e.find_char(':', c1 + 1);
+			const int line = c2 < 0 ? 0 : e.substr(0, c1).to_int();
+			const int column = c2 < 0 ? 0 : e.substr(c1 + 1, c2 - c1 - 1).to_int();
+			const String message = c2 < 0 ? e : e.substr(c2 + 1).strip_edges();
+			if (message.contains("(html_ui/limits/")) {
+				report_problem(HtmlConsole::LEVEL_WARNING, base_path, 0, 0, INVALID_NODE, String(), message, String());
+			} else {
+				print_verbose(html_author_message(base_path, line, column, String(), "HTML parse error: " + message, String()));
+			}
 		}
 	}
+	gate.set_page(base_path);
 	style_engine.set_document_base_path(base_path);
 	style_engine.set_quirks_mode(dom.is_quirks_mode());
 	_collect_document_sheets();
@@ -538,12 +562,14 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	}
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
+	schedule_handler_check();
 	localization.reset(); // localisation
 	tooltips.clear();
 	localization.apply_root_attributes(dom);
 	variant_attr_applied = false; // a new document: its own data-theme is the page's again
 	_sync_theme_variant_attribute();
 	sheets_dirty = true;
+	font_faces_signature = 0; // another page: its faces are registered, whatever they say
 	style_full = true;
 	layout_forced = true;
 	paint_forced = true;
@@ -613,11 +639,11 @@ void HtmlView::note_node_changed(NodeId p_node) {
 		// A <style> element's text lives in a child node.
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.tag == style_tag || node.tag == link_tag || (node.type == NODE_TEXT && node.parent != INVALID_NODE && dom.get(node.parent).tag == style_tag)) {
-			sheets_dirty = true;
+			sheets_dirty.note_edit(); // (the same <style> and <link> elements in the same order: only the text of one changed)
 		}
 		for (NodeId c = node.first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 			if (dom.get(c).tag == style_tag || dom.get(c).tag == link_tag) {
-				sheets_dirty = true;
+				sheets_dirty.note_edit();
 			}
 		}
 	}
@@ -916,14 +942,22 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 
 	// 2. Sheets.
 	if (sheets_dirty) {
-		_collect_document_sheets();
-		_rebuild_sheet_entries();
-		_tooling_warn_css();
-		style_engine.set_sheets(sheet_entries);
-		sheets_dirty = false;
-		sheet_rebuilds++;
-		fonts_dirty = true;
-		style_full = true;
+		if (sheets_dirty.edits_only && _update_sheets_incrementally()) {
+			sheets_dirty = false;
+			sheet_edits++;
+		} else {
+			_collect_document_sheets();
+			_rebuild_sheet_entries();
+			_tooling_warn_css();
+			for (StyleSheetEntry &e : sheet_entries) {
+				e.revision = e.sheet ? e.sheet->revision : 0; // (what an edit of the sheet is told from)
+			}
+			style_engine.set_sheets(sheet_entries);
+			sheets_dirty = false;
+			sheet_rebuilds++;
+			fonts_dirty = true;
+			style_full = true;
+		}
 	}
 
 	t_sheets_done = OS::get_singleton()->get_ticks_usec();
@@ -944,8 +978,16 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		if (changed || style_engine.has_active_animations()) {
 			animating = true; // transitions may have started (a new one shows its old value, so it changes nothing yet)
 		}
+		// The sheets were handed over again, but the @font-face rules say what they did (src, descriptors, the file they are relative to)
+		// and nobody else registered faces since: the faces are the ones the page has, and nothing is measured again for them (task 688).
+		const uint64_t faces_signature = fonts_dirty ? _font_faces_signature() : 0;
+		if (fonts_dirty && sheet_edits_incremental && faces_signature == font_faces_signature && face_list == FontResolver::get_face_list() && !font_display.is_loading()) {
+			fonts_dirty = false;
+			font_faces_kept++;
+		}
 		if (fonts_dirty) {
 			fonts_dirty = false;
+			font_faces_signature = faces_signature;
 			_register_font_faces();
 			layout_forced = true;
 			// The view's first layout waits for the faces too where that is free (no worker threads: the loads ran on this thread inside
@@ -1583,8 +1625,7 @@ void HtmlView::_position_slots() {
 		}
 		if (!warned_children.has(c->get_instance_id())) {
 			warned_children.insert(c->get_instance_id());
-			console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("child Control '%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())));
-			WARN_PRINT(vformat("HtmlView: child Control '%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())));
+			report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, "child Control", vformat("'%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())), vformat("Add <godot-slot name=\"%s\"></godot-slot> where it should go, or move the Control out of the HtmlView.", String(c->get_name())));
 		}
 	}
 }
@@ -1857,6 +1898,7 @@ void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			_tooling_enter_tree();
+			schedule_handler_check(); // the scene owner is known now
 			env_vars_cache.valid = false;
 			set_process_internal(true);
 			ensure_input_actions();
@@ -1955,7 +1997,7 @@ void HtmlView::_notification(int p_what) {
 		case NOTIFICATION_THEME_CHANGED: {
 			// A page that reads --theme-* variables styles again with the theme's new values.
 			if (theme_variables_used || theme_variables_pending) {
-				sheets_dirty = true;
+				sheets_dirty.note_edit();
 				queue_update();
 			}
 			// A Theme above the page moved it to another variant (Theme.stylesheet_variant).
@@ -2194,7 +2236,7 @@ Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
 }
 
 String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property) {
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), HTML_ELEMENT_NOT_VALID("get_computed_style"));
 	update_now();
 	if (anim_dirty) {
 		anim_dirty = false;
@@ -2215,7 +2257,7 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 }
 
 String HtmlView::get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), HTML_ELEMENT_NOT_VALID("get_part_computed_style"));
 	update_now();
 	const Vector<String> pieces = p_part.to_lower().split(":", false);
 	ERR_FAIL_COND_V_MSG(pieces.is_empty(), String(), "The part is empty.");
@@ -2274,7 +2316,7 @@ void HtmlView::cancel_drag() {
 }
 
 bool HtmlView::pick_up(const Ref<HtmlElement> &p_element) {
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), false, "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), false, HTML_ELEMENT_NOT_VALID("pick_up"));
 	return rare.make().drag_drop.pick_up(*this, p_element->get_node());
 }
 
@@ -2495,7 +2537,7 @@ bool HtmlView::has_point(const Point2 &p_point) const {
 
 Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 	Array result;
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), result, "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), result, HTML_ELEMENT_NOT_VALID("get_matched_declarations"));
 	update_now();
 	// The engine lists one entry per longhand a declaration expands to (`gap: 8px` is row-gap and column-gap): one row per
 	// declaration as written, overridden only when every longhand of it is.
@@ -2766,6 +2808,29 @@ int HtmlView::_style_element_index(const CssStyleSheetData *p_sheet) const {
 
 // @font-face rules in effect: load each face's file (relative to the sheet that declared it) and hand it to the resolver
 // layout and paint both use.
+// The @font-face rules of the page as one number: each rule's descriptors, as written, and the file it is relative to.
+uint64_t HtmlView::_font_faces_signature() {
+	uint64_t signature = 1469598103934665603ull;
+	const auto mix = [&](const String &p_text) {
+		signature = (signature ^ uint64_t(p_text.hash())) * 1099511628211ull;
+	};
+	for (const CssRule *rule : style_engine.get_font_face_rules()) {
+		String base = _document_path();
+		for (const StyleSheetEntry &e : sheet_entries) {
+			if (e.sheet && !e.sheet->rules.is_empty() && rule >= &e.sheet->rules[0] && rule < &e.sheet->rules[0] + e.sheet->rules.size() && !e.sheet->source_path.is_empty()) {
+				base = e.sheet->source_path;
+			}
+		}
+		mix(base);
+		for (const CssDeclaration &decl : rule->declarations) {
+			mix(String(decl.name));
+			mix(css_serialize_tokens(decl.value));
+		}
+		mix(String("}"));
+	}
+	return signature == 0 ? 1 : signature; // (0 is "never")
+}
+
 void HtmlView::_register_font_faces() {
 	FontResolver::clear_font_faces();
 	font_display.begin();
@@ -2852,9 +2917,7 @@ void HtmlView::_register_font_faces() {
 		const String sheet_file = place.get("file", String());
 		const int sheet_line = place.get("line", 0);
 		if (!gate.allows_path(path)) {
-			const String text = vformat("@font-face '%s': '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", family, path);
-			gate.warn_once("path:" + path, "HtmlView: " + text);
-			console_page_entry(HtmlConsole::LEVEL_WARNING, text, sheet_file, sheet_line);
+			report_problem(HtmlConsole::LEVEL_WARNING, sheet_file, sheet_line, int(place.get("column", 0)), INVALID_NODE, vformat("@font-face '%s'", family), vformat("'%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path), "Move the file into an allowed folder, or add its folder to that setting.");
 			continue;
 		}
 		// The file loads off the main thread (view/html_font_display.h): through the resource loader when it knows the file (an exported

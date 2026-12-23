@@ -67,7 +67,7 @@ String cdp_get_string(const Dictionary &p_params, const String &p_key) {
 
 // Whether the text nests arrays and objects deeper than the limit, ignoring what is inside strings. Counted before parsing, so a
 // message made of a million brackets costs a scan and not a parser's recursion.
-static bool _nests_too_deep(const String &p_text, int p_limit) {
+bool cdp_nests_too_deep(const String &p_text, int p_limit) {
 	int depth = 0;
 	bool in_string = false;
 	bool escaped = false;
@@ -140,7 +140,7 @@ bool CdpSession::handle_message(const String &p_text) {
 	Dictionary reply;
 	Dictionary error;
 	// What Chrome answers to a message it cannot read: an error with no id.
-	if (_nests_too_deep(p_text, MAX_PARAMS_DEPTH)) {
+	if (cdp_nests_too_deep(p_text, MAX_PARAMS_DEPTH)) {
 		error["code"] = CDP_ERROR_PARSE;
 		error["message"] = "Message is nested too deeply";
 		reply["error"] = error;

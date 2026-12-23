@@ -256,6 +256,8 @@ struct Finder {
 	HashSet<String> declared[SYMBOL_KIND_COUNT];
 	HashSet<String> used[SYMBOL_KIND_COUNT];
 	HashMap<int, LangRange> declaration_scopes; // Declaration start (file offset) -> through its ';'.
+	Vector<String> handler_names; // the methods of the scripts the page can reach, made when the first unknown handler needs them
+	bool handler_names_made = false;
 
 	Finder(const LangDocument &p_doc, const ProjectIndexSnapshot *p_snapshot, const LangProblemOptions &p_options) :
 			doc(p_doc), snap(p_snapshot), options(p_options), text(p_doc.get_text()) {}
@@ -420,7 +422,15 @@ void Finder::check_names() {
 				if (called_on_something(text, s.range.begin) && is_engine_method_name(s.name)) {
 					break; // `get_tree().quit()`, `items.clear()`: what it is called on is not known here, and the engine has such a method
 				}
-				add(SEVERITY_WARNING, s.range, "html.unknown-handler", vformat("No script of the project has a method '%s'.", s.name));
+				// The nearest method of the scripts this page can reach (its component's, its screen's, then every other), told as the engine does (task 637).
+				if (!handler_names_made) {
+					handler_names_made = true;
+					for (const LangSymbolLocation &m : snap->get_handler_candidates(doc.get_path())) {
+						handler_names.push_back(m.symbol.name);
+					}
+				}
+				const Vector<String> nearest = lang_nearest_names(s.name, handler_names, 1);
+				add(SEVERITY_WARNING, s.range, "html.unknown-handler", vformat("No script of the project has a method '%s'.%s", s.name, nearest.is_empty() ? String() : vformat(" Did you mean '%s'?", nearest[0])));
 			} break;
 			case SYMBOL_COMPONENT: {
 				if (s.site != SITE_HTML_TAG || s.detail != "start tag" || known(SYMBOL_COMPONENT, s.name)) {

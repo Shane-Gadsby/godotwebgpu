@@ -248,7 +248,7 @@ bool layout_used_value_text(const LayoutTree &p_tree, const ComputedStyle &p_sty
 			if (b.type != BOX_GRID) {
 				return false;
 			}
-			const GridUsedAxis &u = b.grid_used[p_prop == CSS_PROP_GRID_TEMPLATE_ROWS ? 1 : 0];
+			const GridUsedAxis &u = b.rare().grid_used[p_prop == CSS_PROP_GRID_TEMPLATE_ROWS ? 1 : 0];
 			if (!u.valid) {
 				return false;
 			}
