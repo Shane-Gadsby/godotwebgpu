@@ -111,10 +111,11 @@ Dictionary HtmlView::_locate_inline(NodeId p_node, int p_offset) const {
 	static const StringName style_attr("style");
 	if (p_node != INVALID_NODE && dom.is_alive(p_node)) {
 		dom.materialize_style_text(p_node);
-		for (const Attribute &a : dom.get(p_node).attributes) {
-			if (a.name == style_attr && a.value_span.is_valid()) {
+		for (uint32_t i = 0; i < dom.get(p_node).attributes.size(); i++) {
+			const SourceSpan value_span = dom.get_attribute_value_span(p_node, i);
+			if (dom.get(p_node).attributes[i].name == style_attr && value_span.is_valid()) {
 				int line = 1, column = 1;
-				css_offset_to_line_column(html_source, a.value_span.begin + p_offset, line, column);
+				css_offset_to_line_column(html_source, value_span.begin + p_offset, line, column);
 				return make_location(base_path, line, column);
 			}
 		}
@@ -123,11 +124,11 @@ Dictionary HtmlView::_locate_inline(NodeId p_node, int p_offset) const {
 }
 
 Dictionary HtmlView::get_source_location(NodeId p_node) const {
-	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || !dom.get(p_node).start_tag_span.is_valid()) {
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || !dom.get_start_tag_span(p_node).is_valid()) {
 		return make_location(base_path, 0, 0);
 	}
 	int line = 1, column = 1;
-	css_offset_to_line_column(html_source, dom.get(p_node).start_tag_span.begin, line, column);
+	css_offset_to_line_column(html_source, dom.get_start_tag_span(p_node).begin, line, column);
 	return make_location(base_path, line, column);
 }
 

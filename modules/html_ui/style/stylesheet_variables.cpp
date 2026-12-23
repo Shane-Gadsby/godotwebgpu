@@ -87,16 +87,16 @@ void scan_sheet(const CssStyleSheetData &sheet, int p_base, const LineTable &p_l
 		if (rule.type == CSS_RULE_PROPERTY) {
 			// `@property --name { initial-value: ... }`: the variable's default, listed with the rule's own selector.
 			for (const CssDeclaration &decl : rule.declarations) {
-				if (decl.name != SNAME("initial-value") || !String(rule.name).begins_with("--") || rule.name.length() <= 2) {
+				if (decl.name != SNAME("initial-value") || !String(rule.at().name).begins_with("--") || rule.at().name.length() <= 2) {
 					continue;
 				}
 				StylesheetVariable v;
-				v.name = rule.name;
+				v.name = rule.at().name;
 				v.file = p_path;
 				v.offset = p_base + MAX(0, decl.span.begin);
 				v.end_offset = p_base + MAX(0, decl.span.end);
 				p_lines.locate(v.offset, v.line, v.column);
-				v.selector = "@property " + rule.name;
+				v.selector = "@property " + rule.at().name;
 				v.rule = rule_id;
 				v.initial_value = true;
 				v.tokens = decl.value;
@@ -261,11 +261,12 @@ StylesheetFileScan StylesheetVariables::scan_text(const String &p_text, const St
 		// A <style> holds one text node: raw text, so its source is what the CSS parser reads.
 		for (NodeId c = n.first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 			const Node &t = dom.get(c);
-			if (t.type == NODE_TEXT && t.span.is_valid()) {
+			const SourceSpan text_span = dom.get_span(c);
+			if (t.type == NODE_TEXT && text_span.is_valid()) {
 				CssStyleSheetData sheet;
 				css_parse_stylesheet(t.text, sheet);
-				scan_sheet(sheet, t.span.begin, lines, p_path, rule_counter, scan.variables);
-				scan_faces(sheet, t.span.begin, lines, p_path, scan.font_faces);
+				scan_sheet(sheet, text_span.begin, lines, p_path, rule_counter, scan.variables);
+				scan_faces(sheet, text_span.begin, lines, p_path, scan.font_faces);
 			}
 		}
 	}

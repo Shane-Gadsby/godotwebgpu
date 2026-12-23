@@ -39,11 +39,12 @@
 // HTML parsing into the Dom, by lexbor's tree builder (WHATWG HTML parsing: implied <html>/<head>/<body>, misnested
 // formatting elements, table foster parenting, raw text elements).
 //
-// Source spans are code point offsets into the String that was parsed (see SourceSpan). For an element, `start_tag_span`
-// is the start tag `<div class="a">`, `span` runs from there through its end tag (or, without one, to the end of its last
-// descendant); an attribute's `span` is `name="value"` and `value_span` the value between its quotes; a text node's span
-// is its source text (character references not decoded); a comment's the whole `<!-- ... -->`. Nodes the parser implied
-// (<html>, <head>, <body>, <tbody>, the clones of the adoption agency) have invalid spans.
+// Source spans are code point offsets into the String that was parsed (see SourceSpan), kept beside the nodes and read through
+// Dom::get_span() and the others beside it. For an element, the start tag span is the start tag `<div class="a">`, and the span
+// runs from there through its end tag (or, without one, to the end of its last descendant); an attribute's span is `name="value"`
+// and its value span the value between its quotes; a text node's span is its source text (character references not decoded); a
+// comment's the whole `<!-- ... -->`. Nodes the parser implied (<html>, <head>, <body>, <tbody>, the clones of the adoption agency)
+// have invalid spans.
 //
 // `<template>` contents become ordinary children of the template element, which has no layout box.
 

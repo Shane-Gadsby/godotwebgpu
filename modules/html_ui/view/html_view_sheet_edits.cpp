@@ -192,8 +192,8 @@ bool HtmlView::_refresh_document_sheets_in_place() {
 			}
 			SheetOrigin &origin = sheet_origins.write[index];
 			origin.text_offset = -1;
-			if (node.first_child != INVALID_NODE && dom.get(node.first_child).type == NODE_TEXT && dom.get(node.first_child).span.is_valid() && node.first_child == node.last_child) {
-				origin.text_offset = dom.get(node.first_child).span.begin;
+			if (node.first_child != INVALID_NODE && dom.get(node.first_child).type == NODE_TEXT && dom.get_span(node.first_child).is_valid() && node.first_child == node.last_child) {
+				origin.text_offset = dom.get_span(node.first_child).begin;
 			}
 			index++;
 		}

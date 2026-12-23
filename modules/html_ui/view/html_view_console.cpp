@@ -75,15 +75,17 @@ int HtmlView::_console_attribute_line(NodeId p_node, const StringName &p_attribu
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
 		return 0;
 	}
-	for (const Attribute &a : dom.get(p_node).attributes) {
-		if (a.name != p_attribute || !a.value_span.is_valid()) {
+	for (uint32_t k = 0; k < dom.get(p_node).attributes.size(); k++) {
+		const Attribute &a = dom.get(p_node).attributes[k];
+		const SourceSpan value_span = dom.get_attribute_value_span(p_node, k);
+		if (a.name != p_attribute || !value_span.is_valid()) {
 			continue;
 		}
-		if (a.value_span.begin < 0 || a.value_span.end > html_source.length() || html_source.substr(a.value_span.begin, a.value_span.end - a.value_span.begin) != a.value) {
+		if (value_span.begin < 0 || value_span.end > html_source.length() || html_source.substr(value_span.begin, value_span.end - value_span.begin) != a.value) {
 			return 0;
 		}
 		int line = 1;
-		for (int i = 0; i < a.value_span.begin; i++) {
+		for (int i = 0; i < value_span.begin; i++) {
 			if (html_source[i] == '\n') {
 				line++;
 			}
@@ -353,23 +355,25 @@ bool HtmlView::source_place(NodeId p_node, const StringName &p_attribute, int &r
 	const HtmlUI::Node &node = dom.get(p_node);
 	int begin = -1;
 	if (p_attribute == StringName()) {
-		if (node.type != NODE_ELEMENT || !node.start_tag_span.is_valid()) {
+		if (node.type != NODE_ELEMENT || !dom.get_start_tag_span(p_node).is_valid()) {
 			return false;
 		}
-		begin = node.start_tag_span.begin;
+		begin = dom.get_start_tag_span(p_node).begin;
 		const String tag = String(node.tag);
 		if (begin < 0 || begin + 1 + tag.length() > html_source.length() || html_source[begin] != '<' || html_source.substr(begin + 1, tag.length()).nocasecmp_to(tag) != 0) {
 			return false; // the offsets are into some other text
 		}
 	} else {
-		for (const Attribute &a : node.attributes) {
-			if (a.name != p_attribute || !a.value_span.is_valid()) {
+		for (uint32_t k = 0; k < node.attributes.size(); k++) {
+			const Attribute &a = node.attributes[k];
+			const SourceSpan value_span = dom.get_attribute_value_span(p_node, k);
+			if (a.name != p_attribute || !value_span.is_valid()) {
 				continue;
 			}
-			if (a.value_span.begin < 0 || a.value_span.end > html_source.length() || html_source.substr(a.value_span.begin, a.value_span.end - a.value_span.begin) != a.value) {
+			if (value_span.begin < 0 || value_span.end > html_source.length() || html_source.substr(value_span.begin, value_span.end - value_span.begin) != a.value) {
 				return false;
 			}
-			begin = a.value_span.begin;
+			begin = value_span.begin;
 			break;
 		}
 		if (begin < 0) {

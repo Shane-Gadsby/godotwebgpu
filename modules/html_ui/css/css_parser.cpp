@@ -46,6 +46,11 @@
 
 namespace HtmlUI {
 
+const CssAtRuleFields &css_empty_at_rule() {
+	static const CssAtRuleFields none;
+	return none;
+}
+
 CssWorkCounters g_css_work;
 
 namespace {
@@ -1012,7 +1017,7 @@ class StyleSheetParser {
 				}
 				if (p_top_level && at != "import" && at != "charset") {
 					// An @layer statement (a list of names, no block) does not end the place for @import; a layer block does.
-					const bool layer_statement = at == "layer" && r_out.size() > before && sheet.rules[r_out[r_out.size() - 1]].type == CSS_RULE_LAYER && !sheet.rules[r_out[r_out.size() - 1]].layer_names.is_empty();
+					const bool layer_statement = at == "layer" && r_out.size() > before && sheet.rules[r_out[r_out.size() - 1]].type == CSS_RULE_LAYER && !sheet.rules[r_out[r_out.size() - 1]].at().layer_names.is_empty();
 					imports_allowed = imports_allowed && layer_statement && !imports_seen;
 				}
 			} else if (type == CSS_TOKEN_SEMICOLON) {
@@ -1135,7 +1140,8 @@ class StyleSheetParser {
 		int after = has_block ? (close < p_end ? close + 1 : p_end) : (stop < p_end ? stop + 1 : p_end);
 
 		CssRule rule;
-		rule.at_name = StringName(name);
+		CssAtRuleFields &at = rule.at_mut();
+		at.at_name = StringName(name);
 		rule.span.begin = begin_of(i);
 		if (has_block) {
 			rule.block_span = block_span(stop, close, p_end);
@@ -1147,7 +1153,7 @@ class StyleSheetParser {
 			rule.prelude_span.begin = begin_of(prelude_begin);
 			rule.prelude_span.end = end_of(prelude_end - 1);
 			for (int k = prelude_begin; k < prelude_end; k++) {
-				rule.prelude.push_back(T[k]);
+				at.prelude.push_back(T[k]);
 			}
 		} else {
 			rule.prelude_span.begin = rule.prelude_span.end = end_of(i);
@@ -1159,7 +1165,7 @@ class StyleSheetParser {
 
 		if (name == "layer" && !has_block) {
 			rule.type = CSS_RULE_LAYER;
-			if (!layer_names_in(prelude_begin, prelude_end, rule.layer_names) || p_parent) {
+			if (!layer_names_in(prelude_begin, prelude_end, at.layer_names) || p_parent) {
 				errors.add(begin_of(i), "@layer needs a list of layer names");
 				keep = false;
 			}
@@ -1198,7 +1204,7 @@ class StyleSheetParser {
 			bool ok = true;
 			if (k < prelude_end) {
 				if (T[k].type == CSS_TOKEN_OPEN_PAREN) {
-					ok = group(k, rule.scope_start);
+					ok = group(k, at.scope_start);
 				}
 				if (ok && k < prelude_end) {
 					ok = T[k].type == CSS_TOKEN_IDENT && T[k].value.to_lower() == "to";
@@ -1207,13 +1213,13 @@ class StyleSheetParser {
 						while (k < prelude_end && T[k].type == CSS_TOKEN_WHITESPACE) {
 							k++;
 						}
-						ok = group(k, rule.scope_end) && k >= prelude_end;
-						rule.has_scope_end = ok;
+						ok = group(k, at.scope_end) && k >= prelude_end;
+						at.has_scope_end = ok;
 					}
 				}
 			}
-			if (ok && p_parent && rule.scope_start.selectors.is_empty()) {
-				css_parse_selector_list(":not(*)", rule.scope_start); // no root: nothing is in the scope
+			if (ok && p_parent && at.scope_start.selectors.is_empty()) {
+				css_parse_selector_list(":not(*)", at.scope_start); // no root: nothing is in the scope
 			}
 			if (!ok) {
 				errors.add(begin_of(i), "@scope needs (<start>) and optionally to (<end>)");
@@ -1230,7 +1236,7 @@ class StyleSheetParser {
 				const int inner_index = new_rule();
 				parse_block_contents(stop + 1, body_end, inner.declarations, &inner.nested_rules, &inner.selectors);
 				sheet.rules.write[inner_index] = inner;
-				rule.child_rules.push_back(inner_index);
+				at.child_rules.push_back(inner_index);
 			}
 		} else if (name == "view-transition") {
 			rule.type = CSS_RULE_VIEW_TRANSITION;
@@ -1243,8 +1249,8 @@ class StyleSheetParser {
 		} else if (is_conditional_group(name) || (name == "layer" && has_block)) {
 			rule.type = name == "media" ? CSS_RULE_MEDIA : (name == "container" ? CSS_RULE_CONTAINER : (name == "layer" ? CSS_RULE_LAYER : (name == "starting-style" ? CSS_RULE_STARTING_STYLE : CSS_RULE_SUPPORTS)));
 			if (name == "layer") {
-				rule.name = layer_name_in(prelude_begin, prelude_end); // Empty: an anonymous layer.
-				if (prelude_begin < prelude_end && rule.name.is_empty()) {
+				at.name = layer_name_in(prelude_begin, prelude_end); // Empty: an anonymous layer.
+				if (prelude_begin < prelude_end && at.name.is_empty()) {
 					errors.add(begin_of(i), "@layer needs a valid layer name");
 					keep = false;
 				}
@@ -1254,16 +1260,16 @@ class StyleSheetParser {
 				errors.add(begin_of(i), "@" + name + " needs a block");
 				keep = false;
 			} else {
-				if (rule.type == CSS_RULE_CONTAINER && !rule.prelude.is_empty()) {
+				if (rule.type == CSS_RULE_CONTAINER && !at.prelude.is_empty()) {
 					// <container-name>? <container-condition>
-					const CssToken &first = rule.prelude[0];
+					const CssToken &first = at.prelude[0];
 					if (first.type == CSS_TOKEN_IDENT && first.value.to_lower() != "not") {
 						int next = 1;
-						while (next < rule.prelude.size() && rule.prelude[next].type == CSS_TOKEN_WHITESPACE) {
+						while (next < at.prelude.size() && at.prelude[next].type == CSS_TOKEN_WHITESPACE) {
 							next++;
 						}
-						if (next < rule.prelude.size() && next > 1 && (rule.prelude[next].type == CSS_TOKEN_OPEN_PAREN || rule.prelude[next].type == CSS_TOKEN_FUNCTION)) {
-							rule.name = first.value;
+						if (next < at.prelude.size() && next > 1 && (at.prelude[next].type == CSS_TOKEN_OPEN_PAREN || at.prelude[next].type == CSS_TOKEN_FUNCTION)) {
+							at.name = first.value;
 						}
 					}
 				}
@@ -1277,19 +1283,19 @@ class StyleSheetParser {
 					const int inner_index = new_rule();
 					parse_block_contents(stop + 1, body_end, inner.declarations, &inner.nested_rules, &inner.selectors);
 					sheet.rules.write[inner_index] = inner;
-					rule.child_rules.push_back(inner_index);
+					at.child_rules.push_back(inner_index);
 				} else {
-					parse_rule_list(stop + 1, body_end, false, rule.child_rules);
+					parse_rule_list(stop + 1, body_end, false, at.child_rules);
 				}
 			}
 		} else if (name == "keyframes" || name == "-webkit-keyframes") {
 			rule.type = CSS_RULE_KEYFRAMES;
-			if (!has_block || rule.prelude.size() != 1 || (rule.prelude[0].type != CSS_TOKEN_IDENT && rule.prelude[0].type != CSS_TOKEN_STRING)) {
+			if (!has_block || at.prelude.size() != 1 || (at.prelude[0].type != CSS_TOKEN_IDENT && at.prelude[0].type != CSS_TOKEN_STRING)) {
 				errors.add(begin_of(i), "@keyframes needs a name and a block");
 				keep = false;
 			} else {
-				rule.name = rule.prelude[0].value;
-				parse_keyframes(stop + 1, body_end, rule.keyframes);
+				at.name = at.prelude[0].value;
+				parse_keyframes(stop + 1, body_end, at.keyframes);
 			}
 		} else if (name == "font-face") {
 			rule.type = CSS_RULE_FONT_FACE;
@@ -1301,29 +1307,29 @@ class StyleSheetParser {
 			}
 		} else if (name == "property") {
 			rule.type = CSS_RULE_PROPERTY;
-			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT || !rule.prelude[0].value.begins_with("--")) {
+			if (!has_block || at.prelude.size() != 1 || at.prelude[0].type != CSS_TOKEN_IDENT || !at.prelude[0].value.begins_with("--")) {
 				errors.add(begin_of(i), "@property needs a custom property name and a block");
 				keep = false;
 			} else {
-				rule.name = rule.prelude[0].value;
+				at.name = at.prelude[0].value;
 				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
 			}
 		} else if (name == "counter-style") {
 			rule.type = CSS_RULE_COUNTER_STYLE;
-			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT) {
+			if (!has_block || at.prelude.size() != 1 || at.prelude[0].type != CSS_TOKEN_IDENT) {
 				errors.add(begin_of(i), "@counter-style needs a name and a block");
 				keep = false;
 			} else {
-				rule.name = rule.prelude[0].value;
+				at.name = at.prelude[0].value;
 				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
 			}
 		} else if (name == "position-try") {
 			rule.type = CSS_RULE_POSITION_TRY;
-			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT || !rule.prelude[0].value.begins_with("--")) {
+			if (!has_block || at.prelude.size() != 1 || at.prelude[0].type != CSS_TOKEN_IDENT || !at.prelude[0].value.begins_with("--")) {
 				errors.add(begin_of(i), "@position-try needs a dashed name and a block");
 				keep = false;
 			} else {
-				rule.name = rule.prelude[0].value;
+				at.name = at.prelude[0].value;
 				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
 			}
 		} else if (name == "import") {
@@ -1332,7 +1338,7 @@ class StyleSheetParser {
 			// The url, then the layer, then the supports condition, in that order, each once; what follows is the media query list (an
 			// invalid one makes the import match nothing, see StyleEngine::Impl::import_conditions_match). A rule that comes after
 			// other rules, sits inside another rule, has a block, or names an invalid layer is dropped, as Chrome does.
-			const int pn = rule.prelude.size();
+			const int pn = at.prelude.size();
 			int k = 0;
 			if (has_block || pn == 0) {
 				errors.add(begin_of(i), "@import needs a url or a string");
@@ -1340,20 +1346,20 @@ class StyleSheetParser {
 			} else if (!imports_allowed || p_parent || nest_depth > 1) {
 				errors.add(begin_of(i), "@import must come before every rule except @charset and @layer statements");
 				keep = false;
-			} else if (rule.prelude[0].type == CSS_TOKEN_URL || rule.prelude[0].type == CSS_TOKEN_STRING) {
-				rule.name = rule.prelude[0].value;
+			} else if (at.prelude[0].type == CSS_TOKEN_URL || at.prelude[0].type == CSS_TOKEN_STRING) {
+				at.name = at.prelude[0].value;
 				k = 1;
-			} else if (rule.prelude[0].type == CSS_TOKEN_FUNCTION && rule.prelude[0].value.to_lower() == "url") {
+			} else if (at.prelude[0].type == CSS_TOKEN_FUNCTION && at.prelude[0].value.to_lower() == "url") {
 				// url("...") with a quoted string: the argument is the next token.
 				int depth = 0;
 				for (; k < pn; k++) {
-					if (rule.prelude[k].type == CSS_TOKEN_FUNCTION || rule.prelude[k].type == CSS_TOKEN_OPEN_PAREN) {
+					if (at.prelude[k].type == CSS_TOKEN_FUNCTION || at.prelude[k].type == CSS_TOKEN_OPEN_PAREN) {
 						depth++;
-					} else if (rule.prelude[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
+					} else if (at.prelude[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
 						k++;
 						break;
-					} else if (depth == 1 && rule.prelude[k].type == CSS_TOKEN_STRING && rule.name.is_empty()) {
-						rule.name = rule.prelude[k].value;
+					} else if (depth == 1 && at.prelude[k].type == CSS_TOKEN_STRING && at.name.is_empty()) {
+						at.name = at.prelude[k].value;
 					}
 				}
 			} else {
@@ -1361,15 +1367,15 @@ class StyleSheetParser {
 				keep = false;
 			}
 			if (keep) {
-				while (k < pn && rule.prelude[k].type == CSS_TOKEN_WHITESPACE) {
+				while (k < pn && at.prelude[k].type == CSS_TOKEN_WHITESPACE) {
 					k++;
 				}
 				// `layer` or `layer(name)` right after the url: the imported sheet's rules go into that layer.
-				if (k < pn && rule.prelude[k].type == CSS_TOKEN_IDENT && rule.prelude[k].value.to_lower() == "layer") {
-					rule.import_has_layer = true;
-				} else if (k < pn && rule.prelude[k].type == CSS_TOKEN_FUNCTION && rule.prelude[k].value.to_lower() == "layer") {
+				if (k < pn && at.prelude[k].type == CSS_TOKEN_IDENT && at.prelude[k].value.to_lower() == "layer") {
+					at.import_has_layer = true;
+				} else if (k < pn && at.prelude[k].type == CSS_TOKEN_FUNCTION && at.prelude[k].value.to_lower() == "layer") {
 					int close_at = k + 1;
-					while (close_at < pn && rule.prelude[close_at].type != CSS_TOKEN_CLOSE_PAREN) {
+					while (close_at < pn && at.prelude[close_at].type != CSS_TOKEN_CLOSE_PAREN) {
 						close_at++;
 					}
 					const String layer = layer_name_in(prelude_begin + k + 1, prelude_begin + close_at);
@@ -1377,8 +1383,8 @@ class StyleSheetParser {
 						errors.add(begin_of(i), "@import layer() needs a layer name");
 						keep = false;
 					} else {
-						rule.import_has_layer = true;
-						rule.import_layer = layer;
+						at.import_has_layer = true;
+						at.import_layer = layer;
 					}
 				}
 			}
@@ -1387,7 +1393,7 @@ class StyleSheetParser {
 		}
 
 		if (keep) {
-			sheet.rules.write[index] = rule;
+			sheet.rules.write[index] = std::move(rule);
 			r_out.push_back(index);
 		} else {
 			// Every rejection happens before any child rule is parsed, so the reserved slot is the last one.
@@ -1396,7 +1402,7 @@ class StyleSheetParser {
 			dropped.prelude_span = rule.prelude_span;
 			dropped.block_span = rule.block_span;
 			dropped.at_rule = true;
-			dropped.at_name = rule.at_name;
+			dropped.at_name = at.at_name;
 			sheet.dropped_rules.push_back(dropped);
 			sheet.rules.resize(index);
 		}

@@ -166,15 +166,15 @@ void css_lint_sheet(const CssStyleSheetData &p_sheet, Vector<CssWarning> &r_warn
 				}
 			} break;
 			case CSS_RULE_KEYFRAMES: {
-				for (const CssKeyframe &k : rule.keyframes) {
+				for (const CssKeyframe &k : rule.at().keyframes) {
 					for (const CssDeclaration &d : k.declarations) {
-						lint_declaration(src, d, "@keyframes " + rule.name, found);
+						lint_declaration(src, d, "@keyframes " + rule.at().name, found);
 					}
 				}
 			} break;
 			case CSS_RULE_MEDIA: {
 				Vector<CssMediaProblem> problems;
-				css_media_query_problems(rule.prelude, problems);
+				css_media_query_problems(rule.at().prelude, problems);
 
 				const String prelude = slice(src, rule.prelude_span);
 				for (const CssMediaProblem &p : problems) {
@@ -191,14 +191,14 @@ void css_lint_sheet(const CssStyleSheetData &p_sheet, Vector<CssWarning> &r_warn
 				}
 			} break;
 			case CSS_RULE_UNKNOWN_AT: {
-				const String name = rule.at_name;
+				const String name = rule.at().at_name;
 				if (name == "charset") {
 					break; // The text was decoded already.
 				}
 				CssWarning w;
 				w.kind = CssWarning::UNSUPPORTED_AT_RULE;
 				w.selector = "@" + name + (rule.prelude_span.is_valid() ? " " + slice(src, rule.prelude_span) : String());
-				w.message = vformat("@%s is not supported, the rule%s is ignored.", name, rule.child_rules.is_empty() ? String() : String(" and the rules inside it"));
+				w.message = vformat("@%s is not supported, the rule%s is ignored.", name, rule.at().child_rules.is_empty() ? String() : String(" and the rules inside it"));
 				w.offset = rule.span.begin;
 				w.range_begin = rule.span.begin;
 				w.range_end = rule.span.begin + 1 + name.length();

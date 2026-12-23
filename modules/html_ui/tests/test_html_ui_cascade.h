@@ -196,18 +196,18 @@ TEST_CASE("[HtmlUI][Cascade] layers and @import parse") {
 	REQUIRE(sheet.top_level.size() == 6);
 	const CssRule &stmt = sheet.rules[sheet.top_level[0]];
 	CHECK(stmt.type == CSS_RULE_LAYER);
-	REQUIRE(stmt.layer_names.size() == 2);
-	CHECK(stmt.layer_names[1] == "base.theme");
+	REQUIRE(stmt.at().layer_names.size() == 2);
+	CHECK(stmt.at().layer_names[1] == "base.theme");
 	const CssRule &imp = sheet.rules[sheet.top_level[1]];
 	CHECK(imp.type == CSS_RULE_IMPORT);
-	CHECK(imp.import_has_layer);
-	CHECK(imp.import_layer == "lib.core");
-	CHECK(sheet.rules[sheet.top_level[2]].import_has_layer);
-	CHECK(sheet.rules[sheet.top_level[2]].import_layer.is_empty());
-	CHECK_FALSE(sheet.rules[sheet.top_level[3]].import_has_layer);
-	CHECK(sheet.rules[sheet.top_level[4]].name.is_empty());
-	CHECK(sheet.rules[sheet.top_level[4]].child_rules.size() == 1);
-	CHECK(sheet.rules[sheet.top_level[5]].name == "fw");
+	CHECK(imp.at().import_has_layer);
+	CHECK(imp.at().import_layer == "lib.core");
+	CHECK(sheet.rules[sheet.top_level[2]].at().import_has_layer);
+	CHECK(sheet.rules[sheet.top_level[2]].at().import_layer.is_empty());
+	CHECK_FALSE(sheet.rules[sheet.top_level[3]].at().import_has_layer);
+	CHECK(sheet.rules[sheet.top_level[4]].at().name.is_empty());
+	CHECK(sheet.rules[sheet.top_level[4]].at().child_rules.size() == 1);
+	CHECK(sheet.rules[sheet.top_level[5]].at().name == "fw");
 	CHECK(sheet.errors.size() == 1); // the invalid name
 	// After a layer block, or an @layer statement that follows an import, an @import is dropped with an error.
 	CssStyleSheetData late;

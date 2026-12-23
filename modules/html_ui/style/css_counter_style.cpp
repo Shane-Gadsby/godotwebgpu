@@ -596,7 +596,7 @@ String ethiopic_text(int64_t p_value) {
 // ---- Rules ----
 
 bool css_counter_style_parse_rule(const CssRule &p_rule, String &r_name, CounterStyleDef &r_def, bool p_predefined) {
-	if (p_rule.name.is_empty() || (!p_predefined && is_reserved_name(p_rule.name))) {
+	if (p_rule.at().name.is_empty() || (!p_predefined && is_reserved_name(p_rule.at().name))) {
 		return false;
 	}
 	CounterStyleDef d;
@@ -701,7 +701,7 @@ bool css_counter_style_parse_rule(const CssRule &p_rule, String &r_name, Counter
 	if (d.system == CounterStyleDef::SYS_ADDITIVE || d.system == CounterStyleDef::SYS_EXTENDS) {
 		d.symbols.clear();
 	}
-	r_name = p_rule.name;
+	r_name = p_rule.at().name;
 	r_def = d;
 	return true;
 }

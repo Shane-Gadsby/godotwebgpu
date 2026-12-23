@@ -110,13 +110,14 @@ int HtmlUICdp::_source_leaf_for(NodeId p_node) {
 		return -1;
 	}
 	const HtmlUI::Node &n = view->get_dom().get(p_node);
-	if ((n.type != NODE_TEXT && n.type != NODE_COMMENT) || !n.span.is_valid() || n.internal || n.from_template) {
+	if ((n.type != NODE_TEXT && n.type != NODE_COMMENT) || !view->get_dom().get_span(p_node).is_valid() || n.internal || n.from_template) {
 		return -1;
 	}
 	if (mark_at.is_empty() && leaf_by_begin.is_empty()) {
 		_rebuild_marks();
 	}
-	const int begin = _source_offset(n.span.begin), end = _source_offset(n.span.end);
+	const SourceSpan leaf_span = view->get_dom().get_span(p_node);
+	const int begin = _source_offset(leaf_span.begin), end = _source_offset(leaf_span.end);
 	HashMap<int, int>::ConstIterator it = leaf_by_begin.find(begin);
 	if (begin < 0 || end < 0 || !it) {
 		return -1;

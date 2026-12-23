@@ -406,8 +406,8 @@ TEST_CASE("[HtmlUI][EditorTools] The CSS scanner records rule and declaration sp
 	CHECK_EQ(src.substr(a.declarations[1].value_span.begin, a.declarations[1].value_span.end - a.declarations[1].value_span.begin), String("1px"));
 	const CssRule &media = sheet.rules[sheet.top_level[1]];
 	CHECK_EQ(media.type, CSS_RULE_MEDIA);
-	REQUIRE_EQ(media.child_rules.size(), 1);
-	const CssRule &c = sheet.rules[media.child_rules[0]];
+	REQUIRE_EQ(media.at().child_rules.size(), 1);
+	const CssRule &c = sheet.rules[media.at().child_rules[0]];
 	REQUIRE_EQ(c.declarations.size(), 1);
 	CHECK_EQ(src.substr(c.declarations[0].span.begin, c.declarations[0].span.end - c.declarations[0].span.begin), String("x: \"a;b\""));
 }

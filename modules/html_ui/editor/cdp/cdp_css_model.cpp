@@ -312,7 +312,7 @@ void cdp_scan_blocks(const String &p_css, CssStyleSheetData &r_sheet, Vector<Cdp
 	parent.resize(r_sheet.rules.size());
 	parent.fill(-1);
 	for (int i = 0; i < r_sheet.rules.size(); i++) {
-		for (int c : r_sheet.rules[i].child_rules) {
+		for (int c : r_sheet.rules[i].at().child_rules) {
 			if (c >= 0 && c < parent.size()) {
 				parent.write[c] = i;
 			}
@@ -372,8 +372,8 @@ void cdp_scan_keyframes(const String &p_css, CssStyleSheetData &r_sheet, Vector<
 		if (rule.type != CSS_RULE_KEYFRAMES) {
 			continue;
 		}
-		for (int f = 0; f < rule.keyframes.size(); f++) {
-			const SourceSpan &span = rule.keyframes[f].span;
+		for (int f = 0; f < rule.at().keyframes.size(); f++) {
+			const SourceSpan &span = rule.at().keyframes[f].span;
 			if (!span.is_valid() || span.end > length || span.end <= span.begin) {
 				continue;
 			}

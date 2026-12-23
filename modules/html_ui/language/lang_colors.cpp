@@ -342,7 +342,7 @@ Vector<LangColorSpan> lang_find_colors(const LangDocument &p_doc, const Styleshe
 			for (const CssDeclaration &d : rule.declarations) {
 				find_in_declaration(ctx, d);
 			}
-			for (const CssKeyframe &k : rule.keyframes) {
+			for (const CssKeyframe &k : rule.at().keyframes) {
 				for (const CssDeclaration &d : k.declarations) {
 					find_in_declaration(ctx, d);
 				}
@@ -782,11 +782,11 @@ Vector<LangSheetLink> lang_find_sheet_links(const LangDocument &p_doc) {
 		int tie = 0;
 		for (const int ri : sheet.data.top_level) {
 			const CssRule &rule = sheet.data.rules[ri];
-			if (rule.type != CSS_RULE_IMPORT || rule.import_has_layer) {
+			if (rule.type != CSS_RULE_IMPORT || rule.at().import_has_layer) {
 				continue;
 			}
 			// `url(x.css)`, "x.css" or url("x.css") and nothing else: a condition after it (media, supports()) is not asked about here.
-			const CssTokenList &t = rule.prelude;
+			const CssTokenList &t = rule.at().prelude;
 			int i = 0;
 			while (i < t.size() && t[i].type == CSS_TOKEN_WHITESPACE) {
 				i++;
@@ -840,7 +840,7 @@ void collect_reachable_rules(const CssStyleSheetData &p_data, int p_rule, Vector
 		r_out[p_rule] = r_chain;
 	} else if (rule.type == CSS_RULE_MEDIA) {
 		r_chain.push_back(p_rule);
-		for (const int child : rule.child_rules) {
+		for (const int child : rule.at().child_rules) {
 			if (child >= 0 && child < p_data.rules.size()) {
 				collect_reachable_rules(p_data, child, r_chain, r_out);
 			}
@@ -1019,7 +1019,7 @@ Vector<LangDiagnostic> lang_find_cascade_contrast_problems(const LangDocument &p
 	}
 	const auto applies = [&](const Candidate &p_candidate, const MediaEnvironment &p_env) {
 		for (const int media : *p_candidate.media) {
-			if (!css_media_query_matches(refs[p_candidate.ref].sheet->data.rules[media].prelude, p_env)) {
+			if (!css_media_query_matches(refs[p_candidate.ref].sheet->data.rules[media].at().prelude, p_env)) {
 				return false;
 			}
 		}
