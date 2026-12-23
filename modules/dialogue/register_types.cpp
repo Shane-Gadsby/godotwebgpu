@@ -30,6 +30,7 @@
 
 #include "register_types.h"
 
+#include "dialogue_import.h"
 #include "dialogue_localisation.h"
 #include "dialogue_resource.h"
 #include "dialogue_runner.h"
@@ -51,6 +52,7 @@ void initialize_dialogue_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(DialogueRunner);
 		GDREGISTER_CLASS(DialogueVoiceBank);
 		GDREGISTER_ABSTRACT_CLASS(DialogueLocalisation);
+		GDREGISTER_ABSTRACT_CLASS(DialogueImporter);
 		GLOBAL_DEF(PropertyInfo(Variant::STRING, "dialogue/voice/folder", PROPERTY_HINT_DIR), "res://dialogue/voice");
 		GDREGISTER_INTERNAL_CLASS(DialogueScope);
 

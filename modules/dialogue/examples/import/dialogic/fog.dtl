@@ -1,0 +1,43 @@
+label intro
+character_narrator: A fog rolls in so thick that you can't see your own beard.
+character_narrator: Somewhere nearby, something that is probably a rock is being very quiet.
+[signal arg_type="dict" arg="{"event_name":"show item selection"}"]
+
+label rumour
+character_narrator: Nobody's come back to say.
+
+label scout
+character_narrator: Steve flies off to look. He comes back from the other side, surprised to see you.
+
+label use seashell great
+character_narrator: You hold the shell aloft. It hums a note, and the fog parts, looking a bit embarrassed.
+character_overworldly_voice: [speed=25]left a bit
+
+label use box_of_chips bad, great if {steve}==yes
+if {grade}==great character_narrator: You rattle the chips. Out of the murk comes a confident SKREE, and Steve leads you through, one chip at a time.
+if {grade}==bad character_narrator: You rattle the chips. Something out in the fog rattles back. Nobody sleeps, and the chips go soggy.
+
+label use packet_of_chips bad, great if {steve}==yes
+if {grade}==great character_narrator: One crinkle. Steve is there before the second, and knows a shortcut.
+if {grade}==bad character_narrator: You crinkle the packet for help. Forty voices ask if you're sharing.
+
+label use shovel fine
+character_narrator: You prod the fog with the shovel until it goes clang. Then you go the other way.
+
+label use beach_ball fine
+character_narrator: You throw the ball ahead and listen. Splash is good. Boing is a rock. There is one boing.
+
+label use spare_sail hilarious
+character_narrator: You try to fan the fog away with the sail. After an hour you have moved roughly one fog.
+character_narrator: It comes back with friends.
+
+label talk bad
+character_narrator: "Hello?" you call. "Hello," says the fog.
+character_narrator: Nobody wants to be the one to answer.
+
+label sing fine
+character_narrator: You make an enormous racket, and steer away from the echoes.
+character_narrator: It works. Your ears will not.
+
+label row
+character_narrator: You row bravely forward. You find the rock. The rock was not hard to find, in the end.
