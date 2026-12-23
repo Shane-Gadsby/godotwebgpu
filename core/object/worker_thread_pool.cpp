@@ -465,26 +465,6 @@ Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {
 	return OK;
 }
 
-void WorkerThreadPool::_lock_unlockable_mutexes() {
-#ifdef THREADS_ENABLED
-	for (uint32_t i = 0; i < MAX_UNLOCKABLE_LOCKS; i++) {
-		if (unlockable_locks[i].ulock) {
-			unlockable_locks[i].ulock->lock();
-		}
-	}
-#endif
-}
-
-void WorkerThreadPool::_unlock_unlockable_mutexes() {
-#ifdef THREADS_ENABLED
-	for (uint32_t i = 0; i < MAX_UNLOCKABLE_LOCKS; i++) {
-		if (unlockable_locks[i].ulock) {
-			unlockable_locks[i].ulock->unlock();
-		}
-	}
-#endif
-}
-
 void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, Task *p_task) {
 	// Keep processing tasks until the condition to stop waiting is met.
 
@@ -811,6 +791,22 @@ uint32_t WorkerThreadPool::_thread_enter_unlock_allowance_zone(THREADING_NAMESPA
 		}
 	}
 	ERR_FAIL_V_MSG(UINT32_MAX, "No more unlockable lock slots available. Engine bug.");
+}
+
+void WorkerThreadPool::thread_relock_unlockable_mutexes() {
+	for (uint32_t i = 0; i < MAX_UNLOCKABLE_LOCKS; i++) {
+		if (unlockable_locks[i].ulock) {
+			unlockable_locks[i].ulock->lock();
+		}
+	}
+}
+
+void WorkerThreadPool::thread_unlock_unlockable_mutexes() {
+	for (uint32_t i = 0; i < MAX_UNLOCKABLE_LOCKS; i++) {
+		if (unlockable_locks[i].ulock) {
+			unlockable_locks[i].ulock->unlock();
+		}
+	}
 }
 
 void WorkerThreadPool::thread_exit_unlock_allowance_zone(uint32_t p_zone_id) {
