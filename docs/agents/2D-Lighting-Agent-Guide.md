@@ -246,7 +246,9 @@ second has no effect and shows a configuration warning. A `SubViewport` has its 
 - **Ambient occlusion** darkens the `CanvasModulate` term near occluders, using the viewport's signed distance field. Only
   occluders with `LightOccluder2D.sdf_collision` (default true) count. Lights are not darkened, they still punch through. **A canvas
   with no `CanvasModulate` has a white ambient term, so turning AO on darkens everything near an occluder:** add a
-  `CanvasModulate` first. The SDF is kept rendered while AO is on, at `rendering/2d/sdf/scale` (read only at startup).
+  `CanvasModulate` first. **Only canvases that hold occluders take it:** the viewport's canvas and each `CanvasLayer` are separate
+  canvases, and one with no enabled `LightOccluder2D` (with `sdf_collision`) of its own, such as a HUD layer, is left alone, whatever lies
+  behind it. Put the occluders on the same layer as the items they should darken. The SDF is kept rendered while AO is on, at `rendering/2d/sdf/scale` (read only at startup).
 - **Volumetric beams** need the environment switch, a light with `volumetric_intensity > 0`, and `shadow_enabled` on the light if
   occluders should cut the beam. The beam is the light's own texture drawn over the scene, so a shaped light gives a shaped beam.
   A beam's brightness is `volumetric_intensity` regardless of `energy`, unless `volumetric_use_energy` is on (then it is also
