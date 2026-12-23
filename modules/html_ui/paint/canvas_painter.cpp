@@ -38,6 +38,7 @@
 #include "projection_layer.h"
 
 #include "core/io/image.h"
+#include "core/os/os.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/text/text_server.h"
@@ -3793,6 +3794,215 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 	}
 }
 
+// True unless the environment variable is set to 0: the A/B switches of the painter's speed-ups (GODOT_HTML_UI_ORDER, GODOT_HTML_UI_SHADOW_RING,
+// GODOT_HTML_UI_COPY_RECT).
+bool CanvasPainter::_env_on(const char *p_name) {
+	OS *os = OS::get_singleton();
+	return !os || os->get_environment(p_name) != "0";
+}
+
+// What the engine batches a command of an op with: the key of the texture (and font, and shader variant) it is drawn from, and the box its
+// ink stays inside. The engine starts a draw call at every change of texture inside an item (renderer_canvas_render_rd.cpp), so a run that
+// goes data texture, font atlas, image, data texture... costs a draw call for each. False for an op that draws nothing. The ink of an op
+// that cannot be bounded cheaply is r_bounded = false: nothing is moved across it.
+bool CanvasPainter::_plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink, bool &r_bounded) const {
+	r_ink = Rect2();
+	r_bounded = true;
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_OUTLINE:
+		case PAINT_FOCUS_RING:
+			r_key = 0xDA7A7E87ULL; // the data texture the painter's shader reads
+			r_ink = snap_box_rect(p_op.shape.rect).grow(1.0f); // the quad _draw_box() draws
+			return true;
+		case PAINT_GRADIENT:
+			r_key = 0xDA7A7E87ULL;
+			r_ink = p_op.shape.rect.grow(1.5f);
+			return true;
+		case PAINT_SHADOW: {
+			if (p_op.shadow.color.a <= 0.0f) {
+				return false;
+			}
+			r_key = 0xDA7A7E87ULL;
+			if (p_op.shadow.inset) {
+				r_ink = p_op.shape.rect.grow(1.5f);
+			} else {
+				// The quad is the casting box moved, grown by the spread and by three deviations of the blur (and a pixel).
+				const float grow = p_op.shadow.spread + 1.5f * MAX(p_op.shadow.blur, 0.0f) + 1.5f;
+				r_ink = Rect2(p_op.shape.rect.position + Vector2(p_op.shadow.offset_x, p_op.shadow.offset_y), p_op.shape.rect.size).grow(grow);
+			}
+			return true;
+		}
+		case PAINT_IMAGE:
+			if (!p_op.texture.is_valid()) {
+				return false;
+			}
+			r_key = hmix(0x14A6E000ULL, p_op.texture.get_id());
+			r_ink = p_op.shape.rect.grow(0.5f);
+			return true;
+		case PAINT_STYLEBOX:
+			r_key = hmix(0x57701E80ULL, (uint64_t)p_op.resource_index);
+			r_bounded = false; // a stylebox draws its margins around the rectangle
+			return true;
+		case PAINT_TEXT: {
+			if (p_op.box == INVALID_BOX || (uint32_t)p_op.box >= tree->boxes.size()) {
+				return false;
+			}
+			const Box &box = tree->boxes[p_op.box];
+			if (p_op.text_fragment < 0 || p_op.text_fragment >= box.text_fragments.size()) {
+				return false;
+			}
+			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
+			if (!frag.shaped.is_valid()) {
+				return false;
+			}
+			const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
+			const int64_t count = TS->shaped_text_get_glyph_count(frag.shaped);
+			if (count <= 0 || !glyphs) {
+				return false;
+			}
+			r_key = hmix(hmix(0x7E87000ULL, glyphs[0].font_rid.get_id()), (uint64_t)glyphs[0].font_size | (p_op.text_msdf ? (1ULL << 40) : 0));
+			const ComputedStyle *style = frag.style ? frag.style : box.style;
+			if (p_op.stroke_width > 0.0f || p_op.fx_count != 0 || frag.flow != FRAME_H || !style) {
+				r_bounded = false;
+				return true;
+			}
+			// The line box, and what the glyphs reach above and below the baseline (a small line-height lets them out of it).
+			const float ascent = (float)TS->shaped_text_get_ascent(frag.shaped);
+			const float descent = (float)TS->shaped_text_get_descent(frag.shaped);
+			const float side = 2.0f + 0.25f * style->font_size; // (an italic's overhang)
+			Rect2 ink = frag.rect;
+			ink = ink.merge(Rect2(frag.rect.position.x, frag.baseline - ascent, frag.rect.size.x, ascent + descent));
+			ink = ink.grow_individual(side, 1.0f, side, 1.0f);
+			const float shift = MAX(Math::abs(p_op.text_shift.x), Math::abs(p_op.text_shift.y));
+			Rect2 all = ink.grow(shift);
+			for (const Shadow &sh : style->text_shadow) {
+				// (a shadow's blur is not drawn: it is the glyphs again, moved)
+				all = all.merge(Rect2(ink.position + Vector2(sh.offset_x, sh.offset_y), ink.size).grow(shift));
+			}
+			r_ink = all;
+			return true;
+		}
+		default:
+			return false; // a slot, or an op with its own item
+	}
+}
+
+// The order a run draws its ops in. A run is one canvas item whose commands the engine draws in order, and starts a draw call at every
+// change of texture; a list of rows with a background, a text and an icon each alternates between the data texture, a font atlas and an
+// image, a draw call for each. Ops whose ink does not overlap draw the same in any order, so they are grouped by texture: an op joins the
+// latest batch with its texture, unless something that is drawn after that batch, and was painted before the op, overlaps it. An op
+// that cannot be bounded stays behind everything painted before it. r_order is empty when that is the paint order.
+void CanvasPainter::_plan_run(const Spec &p_spec, LocalVector<int32_t> &r_order, int &r_batches, int &r_batches_paint_order) const {
+	struct Batch {
+		uint64_t key = 0;
+		Rect2 bounds; // the union of the ink in it
+		bool has_ink = false;
+		bool unbounded = false;
+		LocalVector<Rect2> inks;
+		LocalVector<int32_t> ops;
+	};
+	static const int PLAN_MAX_OPS = 1024;
+	r_order.clear();
+	r_batches = 0;
+	r_batches_paint_order = 0;
+	const int n = p_spec.op_end - p_spec.op_begin;
+	if (n <= 0) {
+		return;
+	}
+	LocalVector<Batch *> batches;
+	uint64_t paint_key = 0;
+	bool paint_has_key = false;
+	const bool plan = order_by_texture && n <= PLAN_MAX_OPS && n >= 3;
+	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+		_select_tables(i);
+		uint64_t key = 0;
+		Rect2 ink;
+		bool bounded = true;
+		if (!_plan_key(_op_at(i), key, ink, bounded)) {
+			if (plan) {
+				if (batches.is_empty()) {
+					batches.push_back(memnew(Batch));
+				}
+				batches[batches.size() - 1]->ops.push_back(i);
+			}
+			continue;
+		}
+		if (!paint_has_key || paint_key != key) {
+			r_batches_paint_order++;
+		}
+		paint_key = key;
+		paint_has_key = true;
+		if (!plan) {
+			continue;
+		}
+		const bool has_ink = ink.size.x > 0.0f && ink.size.y > 0.0f;
+		int target = -1;
+		for (int j = (int)batches.size() - 1; j >= 0; j--) {
+			const Batch *b = batches[j];
+			if (b->key == key) {
+				target = j; // nothing drawn after it has been found in the way
+				break;
+			}
+			// Going further back puts the op before this batch: only when nothing in it overlaps the op.
+			bool conflict = b->unbounded || (!bounded && b->has_ink);
+			if (!conflict && has_ink && b->has_ink && b->bounds.intersects(ink, false)) {
+				for (const Rect2 &r : b->inks) {
+					if (r.intersects(ink, false)) {
+						conflict = true;
+						break;
+					}
+				}
+			}
+			if (conflict) {
+				break;
+			}
+		}
+		if (target < 0) {
+			Batch *b = memnew(Batch);
+			b->key = key;
+			batches.push_back(b);
+			target = (int)batches.size() - 1;
+		}
+		Batch *b = batches[target];
+		b->ops.push_back(i);
+		if (!bounded) {
+			b->unbounded = true;
+		} else if (has_ink) {
+			b->bounds = b->has_ink ? b->bounds.merge(ink) : ink;
+			b->has_ink = true;
+			b->inks.push_back(ink);
+		}
+	}
+	if (plan) {
+		bool moved = false;
+		int at = p_spec.op_begin;
+		uint64_t last_key = 0;
+		bool has_last = false;
+		for (Batch *b : batches) {
+			for (int32_t op : b->ops) {
+				r_order.push_back(op - p_spec.op_begin); // relative: the patch of a bucket numbers its ops from 0
+				moved = moved || op != at;
+				at++;
+			}
+			if (!b->ops.is_empty() && b->key != 0) {
+				if (!has_last || last_key != b->key) {
+					r_batches++;
+				}
+				last_key = b->key;
+				has_last = true;
+			}
+			memdelete(b);
+		}
+		if (!moved) {
+			r_order.clear();
+			r_batches = r_batches_paint_order;
+		}
+	} else {
+		r_batches = r_batches_paint_order;
+	}
+}
+
 // A layer whose children land on the same device pixels as they would without it: a plain layer (no viewport, material, filter, mask or
 // group picture, no fade) that moves them by a whole number of device pixels (a scroll position, or no move at all). A plain rectangle
 // or an interior inside it keeps its whole-pixel edges.
@@ -3887,16 +4097,29 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 	p_node->row_start = start;
 	p_node->row_count = rows;
 	_begin_record(p_node->item, start, rows);
-	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
-		_select_tables(i);
-		const PaintOp &op = _op_at(i);
-		if (track_repaints) {
-			const Rect2 bounds = paint_op_bounds(*tree, op);
+	int batches = 0;
+	int batches_paint = 0;
+	_plan_run(p_spec, p_node->run_order, batches, batches_paint);
+	stats.run_batches += batches;
+	stats.run_batches_paint_order += batches_paint;
+	if (track_repaints) {
+		for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+			_select_tables(i);
+			if (_op_at(i).type == PAINT_PUSH_CLIP || _op_at(i).type == PAINT_POP_CLIP) {
+				continue; // an empty pair inside a run
+			}
+			const Rect2 bounds = paint_op_bounds(*tree, _op_at(i));
 			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
 				stats.repainted.push_back(bounds);
 				stats.repainted_ops.push_back(i);
 			}
 		}
+	}
+	const int op_total = p_spec.op_end - p_spec.op_begin;
+	for (int k = 0; k < op_total; k++) {
+		const int i = p_spec.op_begin + (p_node->run_order.is_empty() ? k : p_node->run_order[k]);
+		_select_tables(i);
+		const PaintOp &op = _op_at(i);
 		switch (op.type) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
@@ -4592,7 +4815,14 @@ bool CanvasPainter::_rewrite_rows(Node *p_node, const Spec &p_spec) {
 	rows_only = true;
 	next_row = p_node->row_start;
 	row_limit = p_node->row_start + p_node->row_count;
-	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+	const int op_total = p_spec.op_end - p_spec.op_begin;
+	if (!p_node->run_order.is_empty() && (int)p_node->run_order.size() != op_total) {
+		rows_only = false;
+		alloc_failed = had_failed;
+		return false; // the run is not what it was planned for: record it again
+	}
+	for (int k = 0; k < op_total; k++) {
+		const int i = p_spec.op_begin + (p_node->run_order.is_empty() ? k : p_node->run_order[k]);
 		_select_tables(i);
 		const PaintOp &op = _op_at(i);
 		switch (op.type) {
@@ -5247,6 +5477,13 @@ bool CanvasPainter::_ops_range_is_bucketable(const DisplayChunk *p_c, uint32_t p
 		const PaintOp &op = p_c->ops[i];
 		switch (op.type) {
 			case PAINT_PUSH_CLIP:
+				if (i + 1 < p_end && p_c->ops[i + 1].type == PAINT_POP_CLIP) {
+					// A clip with nothing inside (an <img> has one after its picture) clips nothing: it draws nothing and
+					// must not cut the run the picture is in.
+					i++;
+					continue;
+				}
+				return false;
 			case PAINT_POP_CLIP:
 			case PAINT_PUSH_LAYER:
 			case PAINT_POP_LAYER:
@@ -5607,6 +5844,11 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		}
 		f.end = p_i + 1;
 		f.count++;
+		if (op.type == PAINT_PUSH_CLIP || op.type == PAINT_POP_CLIP) {
+			// An empty clip pair inside a run (_ops_range_is_bucketable): nothing is drawn, nothing is in the way.
+			f.key = hmix(f.key, h);
+			return;
+		}
 		uint64_t key_h = h;
 		Rect2 inner;
 		bool hoist = !p_whole && !p_fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
@@ -6258,7 +6500,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 				text_still = text_still || (had_facts && op.type == PAINT_TEXT && f.hash == hash_before);
 				f.command = !fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW);
 				f.has_interior = !s.whole && !fill && r_bucket.layers_open == 0 && _box_interior(op, f.interior);
-				f.bounded = _ink_bounds(op, f.ink);
+				f.bounded = op.type == PAINT_PUSH_CLIP || op.type == PAINT_POP_CLIP || _ink_bounds(op, f.ink); // (an empty clip pair draws nothing: as in feed_draw_op)
 				f.commands = f.command ? _hash_op_commands(op, f.hash, nullptr) : f.hash;
 				// A hash that takes in something besides the chunk (a StyleBox that changed under the page) is worked out every time.
 				keep = keep && op.paint_hash != 0;

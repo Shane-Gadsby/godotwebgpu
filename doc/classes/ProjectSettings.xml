@@ -1618,8 +1618,8 @@
 		<member name="html_ui/images/async_decode" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], images are decoded off the main thread and show when they are ready. If [code]false[/code], a view decodes them in place. Has no effect in the editor.
 		</member>
-		<member name="html_ui/images/atlas" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], small images that arrive are copied into shared atlas pages, which takes one upload for each page in a frame instead of one for each image.
+		<member name="html_ui/images/atlas" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], small images (at most 64 by 64 pixels) that an [code]&lt;img&gt;[/code] shows are copied into shared atlas pages, which takes one upload for each page in a frame instead of one for each image, and lets the icons of a list draw in one draw call: a view draws the pictures of a run of elements together when they come from the same texture. Images that CSS uses (backgrounds, masks, border images, list markers) and the ones the resource loader hands over keep textures of their own. Set it to [code]false[/code] to give every picture a texture of its own. The environment variable [code]GODOT_HTML_UI_ATLAS[/code] set to [code]0[/code] or [code]1[/code] overrides it for a run.
 		</member>
 		<member name="html_ui/input/device_switch/axis_engage" type="float" setter="" getter="" default="0.5">
 			How far, from [code]0.0[/code] to [code]1.0[/code], a gamepad stick or trigger must be pushed for [code]&lt;godot-input&gt;[/code] prompts to switch to showing the gamepad.

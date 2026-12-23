@@ -495,6 +495,16 @@ not the numbers.
    and count of a bar is cheap (Tuckr's café went from 5 render passes to 3). Elements with the same `filter` and the same size also draw their group in one call, not one each
    (Tuckr's inventory bar went from 68 to 38 draw calls), so give the icons of a row one filter value and one size. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask` and 3D keep a pass each.
    A `filter` or group `opacity` whose picture has no free place in the buffer (one big element over most of the screen, a page under lights) also keeps its own.
+   Draw calls: the engine starts a new one at every change of texture, and a list of rows with a background, a text and an icon each switches three times a row. The painter
+   therefore draws the ops of a run grouped by texture where their ink does not overlap (a run takes up to eight elements' chunks and 32 ops, so a list of rows costs about three draws for every
+   three or four rows and not three a row: 60 rows of a background, a text and an icon went from 255 to 120 draws in `tests/gpu_paint`), and an empty clip an `<img>` leaves after its picture no longer ends the run. Overlapping
+   elements keep their paint order (a text over a box over a text is as many draws as before), and so does anything the painter cannot bound cheaply (a text with a stroke, an effect or a
+   vertical flow, a `-godot-stylebox`). The icons of a run are one draw only when they come from one texture: the image atlas (`html_ui/images/atlas`, **on** by default since task 715; no change in draws was measured with it on the list above, only fewer textures) puts every `<img>`
+   of at most 64 x 64 px in shared 512 x 512 pages, one upload a page a frame. A picture CSS asks for (`background-image`, `mask`, `border-image`, list markers), a bigger one and one from `res://`
+   keeps a texture of its own. `GODOT_HTML_UI_ORDER=0` in the environment turns the ordering off (A/B runs and the pixel tests), `GODOT_HTML_UI_ATLAS=0` the atlas.
+   An outer `box-shadow` is drawn as the frame around the part of its box that hides it, not as a quad under the whole box (the test page of cards with `0 2px 8px` shades 35% of the pixels it did), and the shader
+   reads its numbers once a vertex. A `backdrop-filter` or `mix-blend-mode` layer copies its own rectangle of the render target (grown by the blur's reach), not the whole target: three frosted panels no longer
+   copy and blur three screens. `GODOT_HTML_UI_SHADOW_RING=0` and `GODOT_HTML_UI_COPY_RECT=0` turn those two off.
    An `<img>` whose `filter` is only `drop-shadow()`s with no blur (the 1 px or 2 px icon outline: four shadows) needs no group at all: it draws as
    the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
    batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or
