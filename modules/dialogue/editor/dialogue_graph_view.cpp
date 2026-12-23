@@ -543,7 +543,8 @@ Control *DialogueGraphView::_make_row(const Stmt *p_s, int p_depth, bool p_else,
 			who->connect(SceneStringName(item_selected), callable_mp(this, &DialogueGraphView::_speaker_selected).bind((int64_t)who->get_instance_id()));
 			_field(row, p_s->mood, TTR("mood"), "mood", 52, false, TTR("How they say it: `marra (tired): ...`"));
 			_field(row, p_s->text, TTR("What they say"), "text", 240, true);
-			Button *d = _button(row, p_s->once || !p_s->cond.is_empty() || p_s->cooldown > 0.0 ? "[*]" : "[ ]", TTR("Once, only if, translator note, tags..."), Callable());
+			const bool bark_rules = p_s->actor_cooldown > 0.0 || p_s->has_priority || !Math::is_equal_approx(p_s->weight, 1.0) || p_s->interrupt || p_s->hold;
+			Button *d = _button(row, p_s->once || !p_s->cond.is_empty() || p_s->cooldown > 0.0 || bark_rules ? "[*]" : "[ ]", TTR("Once, only if, bark rules (cooldown, priority, weight, interrupt), translator note, tags..."), Callable());
 			d->connect(SceneStringName(pressed), callable_mp(this, &DialogueGraphView::_open_details).bind(p_s->id));
 			menu_button();
 		} break;
@@ -1299,6 +1300,39 @@ void DialogueGraphView::_ensure_dialogs() {
 	d_cooldown->set_max(3600);
 	d_cooldown->set_step(0.5);
 	grid->add_child(d_cooldown);
+	label(TTR("Actor cooldown (s)"));
+	d_actor_cooldown = memnew(SpinBox);
+	d_actor_cooldown->set_max(3600);
+	d_actor_cooldown->set_step(0.5);
+	d_actor_cooldown->set_tooltip_text(TTR("Bark rule: the same actor does not use this line (or pool) again for this long. The plain cooldown is for everyone."));
+	grid->add_child(d_actor_cooldown);
+	label(TTR("Priority"));
+	HBoxContainer *prio = memnew(HBoxContainer);
+	d_priority_on = memnew(CheckBox);
+	d_priority_on->set_text(TTR("Set"));
+	d_priority_on->set_tooltip_text(TTR("Bark rule: a higher priority is picked first and cuts off a lower bark that is showing. A line with none takes its pool's."));
+	prio->add_child(d_priority_on);
+	d_priority = memnew(SpinBox);
+	d_priority->set_min(-100);
+	d_priority->set_max(100);
+	d_priority->set_step(1);
+	prio->add_child(d_priority);
+	grid->add_child(prio);
+	label(TTR("Weight"));
+	d_weight = memnew(SpinBox);
+	d_weight->set_min(0.1);
+	d_weight->set_max(100);
+	d_weight->set_step(0.1);
+	d_weight->set_tooltip_text(TTR("Bark rule: among lines that match equally well, how likely this one is to be picked."));
+	grid->add_child(d_weight);
+	label(TTR("Interrupt"));
+	d_interrupt = memnew(CheckBox);
+	d_interrupt->set_text(TTR("May cut off a bark of the same priority"));
+	grid->add_child(d_interrupt);
+	label(TTR("Hold"));
+	d_hold = memnew(CheckBox);
+	d_hold->set_text(TTR("Nothing cuts this bark off while it shows"));
+	grid->add_child(d_hold);
 	label(TTR("Translator note"));
 	d_notes = memnew(TextEdit);
 	d_notes->set_custom_minimum_size(Size2(320, 60));
@@ -1374,6 +1408,29 @@ void DialogueGraphView::_rename_confirmed() {
 	}
 }
 
+Control *DialogueGraphView::get_detail_field(const String &p_name) const {
+	if (p_name == "cond") {
+		return d_cond;
+	} else if (p_name == "once") {
+		return d_once;
+	} else if (p_name == "cooldown") {
+		return d_cooldown;
+	} else if (p_name == "actor_cooldown") {
+		return d_actor_cooldown;
+	} else if (p_name == "priority_on") {
+		return d_priority_on;
+	} else if (p_name == "priority") {
+		return d_priority;
+	} else if (p_name == "weight") {
+		return d_weight;
+	} else if (p_name == "interrupt") {
+		return d_interrupt;
+	} else if (p_name == "hold") {
+		return d_hold;
+	}
+	return nullptr;
+}
+
 void DialogueGraphView::_open_details(int p_sid) {
 	_ensure_dialogs();
 	const Dictionary d = res->get_statement(p_sid);
@@ -1382,9 +1439,26 @@ void DialogueGraphView::_open_details(int p_sid) {
 	}
 	details_sid = p_sid;
 	const bool choice = String(d["type"]) == "choice";
-	details_dialog->set_title(choice ? TTR("Choice details") : TTR("Line details"));
+	const bool pool = String(d["type"]) == "pool";
+	details_dialog->set_title(choice ? TTR("Choice details") : (pool ? TTR("Pool details") : TTR("Line details")));
 	d_cond->set_text(d["cond"]);
+	d_cond->set_editable(!pool);
 	d_once->set_pressed(d["once"]);
+	d_once->set_disabled(pool);
+	d_notes->set_editable(!pool);
+	d_tags->set_editable(!pool);
+	d_actor_cooldown->set_value(d["actor_cooldown"]);
+	d_actor_cooldown->set_editable(!choice);
+	d_priority_on->set_pressed(d["has_priority"]);
+	d_priority_on->set_disabled(choice);
+	d_priority->set_value(d["priority"]);
+	d_priority->set_editable(!choice);
+	d_weight->set_value(d["weight"]);
+	d_weight->set_editable(!choice && !pool);
+	d_interrupt->set_pressed(d["interrupt"]);
+	d_interrupt->set_disabled(choice);
+	d_hold->set_pressed(d["hold"]);
+	d_hold->set_disabled(choice);
 	d_fallback->set_pressed(d["fallback"]);
 	d_fallback->set_disabled(!choice);
 	d_fallback->set_tooltip_text(choice ? String() : TTR("Only a choice can be a fallback."));
@@ -1395,7 +1469,7 @@ void DialogueGraphView::_open_details(int p_sid) {
 	d_reason->set_editable(choice);
 	d_cooldown->set_value(d["cooldown"]);
 	d_cooldown->set_editable(!choice);
-	d_cooldown->set_tooltip_text(choice ? TTR("Only a line in a pool has a cooldown.") : String());
+	d_cooldown->set_tooltip_text(choice ? TTR("Only a line in a pool has a cooldown.") : (pool ? TTR("The pool is not used again for this long, by anyone.") : TTR("This line is not said again for this long.")));
 	String notes;
 	const Array n = d["notes"];
 	for (int i = 0; i < n.size(); i++) {
@@ -1412,8 +1486,10 @@ void DialogueGraphView::_open_details(int p_sid) {
 
 void DialogueGraphView::_details_confirmed() {
 	Dictionary spec;
-	spec["cond"] = d_cond->get_text().strip_edges();
-	spec["once"] = d_once->is_pressed();
+	if (d_cond->is_editable()) {
+		spec["cond"] = d_cond->get_text().strip_edges();
+		spec["once"] = d_once->is_pressed();
+	}
 	if (!d_fallback->is_disabled()) {
 		spec["fallback"] = d_fallback->is_pressed();
 		spec["locked"] = d_locked->is_pressed();
@@ -1421,6 +1497,18 @@ void DialogueGraphView::_details_confirmed() {
 	}
 	if (d_cooldown->is_editable()) {
 		spec["cooldown"] = d_cooldown->get_value();
+		spec["actor_cooldown"] = d_actor_cooldown->get_value();
+		spec["has_priority"] = d_priority_on->is_pressed();
+		spec["priority"] = int(d_priority->get_value());
+		spec["interrupt"] = d_interrupt->is_pressed();
+		spec["hold"] = d_hold->is_pressed();
+		if (d_weight->is_editable()) {
+			spec["weight"] = d_weight->get_value();
+		}
+	}
+	if (!d_notes->is_editable()) {
+		op_update(details_sid, spec);
+		return;
 	}
 	Array notes;
 	const Vector<String> lines = d_notes->get_text().split("\n");
@@ -1496,6 +1584,9 @@ void DialogueGraphView::_build_menu(int p_sid, bool p_else, const String &p_key)
 	if (s->parent == nullptr) {
 		// A node or a pool.
 		menu->add_item(TTR("Play from here"), M_PLAY);
+		if (s->type == ST_POOL) {
+			menu->add_item(TTR("Bark rules..."), M_DETAILS);
+		}
 		menu->add_separator();
 		kinds(TTR("Add to the end"), M_BASE_END, "end");
 		menu->add_item(TTR("Rename..."), M_RENAME);

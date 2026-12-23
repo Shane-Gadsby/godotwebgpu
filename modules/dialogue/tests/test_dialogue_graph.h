@@ -33,8 +33,12 @@
 #ifdef TOOLS_ENABLED
 
 #include "core/os/os.h"
+#include "scene/gui/check_box.h"
 #include "scene/gui/graph_node.h"
 #include "scene/gui/line_edit.h"
+#include "scene/gui/spin_box.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "tests/test_macros.h"
 
 #include "modules/dialogue/dialogue_resource.h"
@@ -432,6 +436,61 @@ TEST_CASE("[SceneTree][Dialogue][EditorTools][Graph] 300 nodes: what the graph h
 	CHECK(controls > 300 * 8);
 	// One wire for each jump that names a node: 299 "Go on" jumps and 98 "Skip" jumps (every third node, while n+7 exists); the rest end.
 	CHECK(wires == 299 + 98);
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][Dialogue][EditorTools][Graph] a bark pool and its rules are made from the graph alone, and they are the text a writer would type") {
+	Ref<DialogueResource> r;
+	r.instantiate();
+	DialogueGraphView *view = make_view(r);
+	SceneTree::get_singleton()->get_root()->add_child(view); // the details dialog pops up, which needs a tree
+	CHECK(view->op_add_speaker("guard", "Guard") > 0);
+	const int pool = view->op_add_node("crowd", Vector2(0, 0), true);
+	REQUIRE(pool > 0);
+	const int l1 = view->op_add("line", pool, 0, -1);
+	const int l2 = view->op_add("line", pool, 0, -1);
+	REQUIRE((l1 > 0 && l2 > 0));
+	CHECK(view->op_update(l1, Dictionary({ { "speaker", "guard" }, { "text", "Stop right there!" } })));
+	CHECK(view->op_update(l2, Dictionary({ { "speaker", "guard" }, { "text", "Move along." } })));
+
+	// The pool's rules, as the "Bark rules..." dialog sets them.
+	view->open_details(pool);
+	Object::cast_to<SpinBox>(view->get_detail_field("cooldown"))->set_value(20);
+	Object::cast_to<SpinBox>(view->get_detail_field("actor_cooldown"))->set_value(8);
+	Object::cast_to<CheckBox>(view->get_detail_field("priority_on"))->set_pressed(true);
+	Object::cast_to<SpinBox>(view->get_detail_field("priority"))->set_value(1);
+	Object::cast_to<CheckBox>(view->get_detail_field("interrupt"))->set_pressed(true);
+	CHECK_FALSE(Object::cast_to<SpinBox>(view->get_detail_field("weight"))->is_editable()); // a pool has no weight of its own
+	view->confirm_details();
+
+	// A line's.
+	view->open_details(l1);
+	Object::cast_to<LineEdit>(view->get_detail_field("cond"))->set_text("Alert.level > 1 and Player.armed");
+	Object::cast_to<SpinBox>(view->get_detail_field("cooldown"))->set_value(3);
+	Object::cast_to<SpinBox>(view->get_detail_field("actor_cooldown"))->set_value(1.5);
+	Object::cast_to<CheckBox>(view->get_detail_field("priority_on"))->set_pressed(true);
+	Object::cast_to<SpinBox>(view->get_detail_field("priority"))->set_value(3);
+	Object::cast_to<SpinBox>(view->get_detail_field("weight"))->set_value(2.5);
+	Object::cast_to<CheckBox>(view->get_detail_field("hold"))->set_pressed(true);
+	view->confirm_details();
+
+	CHECK(view->op_add_line_ids() > 0);
+	const String written = r->get_source();
+	CHECK(written.contains("pool crowd  [cooldown 20s] [actor_cooldown 8s] [priority 1] [interrupt] {"));
+	CHECK(written.contains("guard: Stop right there!  [if Alert.level > 1 and Player.armed] [cooldown 3s] [actor_cooldown 1.5s] [priority 3] [weight 2.5] [hold]  #id:"));
+	CHECK(written.contains("guard: Move along.  #id:")); // a line with no rules has none written
+	CHECK(r->is_valid());
+	CHECK(same_tree(r));
+
+	// Opened again, the dialog shows what the text holds; "Set" off takes the priority away.
+	view->open_details(l1);
+	CHECK(Object::cast_to<CheckBox>(view->get_detail_field("priority_on"))->is_pressed());
+	CHECK(Object::cast_to<SpinBox>(view->get_detail_field("priority"))->get_value() == 3);
+	Object::cast_to<CheckBox>(view->get_detail_field("priority_on"))->set_pressed(false);
+	view->confirm_details();
+	CHECK_FALSE(r->get_source().contains("[priority 3]"));
+	CHECK(same_tree(r));
+	SceneTree::get_singleton()->get_root()->remove_child(view);
 	memdelete(view);
 }
 

@@ -109,6 +109,12 @@ private:
 	CheckBox *d_locked = nullptr;
 	LineEdit *d_reason = nullptr;
 	SpinBox *d_cooldown = nullptr;
+	SpinBox *d_actor_cooldown = nullptr;
+	CheckBox *d_priority_on = nullptr;
+	SpinBox *d_priority = nullptr;
+	SpinBox *d_weight = nullptr;
+	CheckBox *d_interrupt = nullptr;
+	CheckBox *d_hold = nullptr;
 	TextEdit *d_notes = nullptr;
 	LineEdit *d_tags = nullptr;
 	int details_sid = 0;
@@ -203,6 +209,10 @@ public:
 	GraphNode *get_graph_node(const String &p_key) const;
 	GraphNode *get_cast_node() const { return cast_node; }
 	int get_control_count() const;
+	// The details dialog (a line's, a choice's or a pool's rules) opened and applied as its buttons do, for tests.
+	void open_details(int p_sid) { _open_details(p_sid); }
+	void confirm_details() { _details_confirmed(); }
+	Control *get_detail_field(const String &p_name) const;
 	int get_connection_total() const;
 	void select_entry(const String &p_key, bool p_scroll = true);
 	String entry_key_at_line(int p_line) const;

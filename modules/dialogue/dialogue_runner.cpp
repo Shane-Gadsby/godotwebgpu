@@ -237,6 +237,9 @@ int DialogueRunner::_seen(const String &p_name) const {
 }
 
 void DialogueRunner::_report(const String &p_message, const Ref<DialogueResource> &p_res, const Stmt *p_where) {
+	if (quiet_depth > 0) {
+		return;
+	}
 	const String file = _key(p_res);
 	const int line_no = p_where ? p_where->line : 0;
 	if (has_connections(SNAME("error_raised"))) {
@@ -566,13 +569,71 @@ bool DialogueRunner::_present_choices(const Ref<DialogueResource> &p_res, const 
 	return true;
 }
 
-const Stmt *DialogueRunner::_pick_pool_line(const Ref<DialogueResource> &p_res, const Stmt *p_pool) {
-	struct Candidate {
-		const Stmt *stmt = nullptr;
-		int score = 0;
-		int said = -1;
-	};
-	Vector<Candidate> cands;
+PackedStringArray DialogueRunner::_failed_parts(const String &p_expr, const Ref<DialogueResource> &p_res, const Stmt *p_where) {
+	PackedStringArray failed;
+	const Vector<String> parts = split_conditions(p_expr);
+	quiet_depth++;
+	for (const String &part : parts) {
+		Variant v;
+		if (!_eval(part, v, p_res, p_where)) {
+			failed.push_back(part + " (could not be worked out)");
+		} else if (!v.booleanize()) {
+			failed.push_back(part);
+		}
+	}
+	quiet_depth--;
+	if (failed.is_empty() && !parts.is_empty()) {
+		failed.push_back(p_expr);
+	}
+	return failed;
+}
+
+double DialogueRunner::get_pool_wait(const Ref<DialogueResource> &p_res, const Stmt *p_pool, const String &p_actor) const {
+	double wait = 0.0;
+	if (p_pool->cooldown > 0.0) {
+		const String k = _key(p_res) + "#cooldown#" + p_pool->name;
+		if (memory.has(k)) {
+			wait = MAX(wait, p_pool->cooldown - (clock - double(memory[k])));
+		}
+	}
+	if (p_pool->actor_cooldown > 0.0 && !p_actor.is_empty()) {
+		const String k = _key(p_res) + "#acd#" + p_pool->name + "#" + p_actor;
+		if (memory.has(k)) {
+			wait = MAX(wait, p_pool->actor_cooldown - (clock - double(memory[k])));
+		}
+	}
+	return MAX(wait, 0.0);
+}
+
+void DialogueRunner::weigh_pool(const Ref<DialogueResource> &p_res, const Stmt *p_pool, const String &p_speaker, const String &p_actor, PoolStatus &r_status, LocalVector<BarkCandidate> &r_candidates) {
+	r_status.res = p_res;
+	r_status.pool = p_pool;
+	r_status.verdict = "ok";
+	r_status.detail = String();
+	r_status.wait = 0.0;
+	if (!p_pool->expr.is_empty() && !_condition(p_pool->expr, p_res, p_pool)) {
+		r_status.verdict = "when";
+		r_status.detail = "its `when` is false: " + p_pool->expr;
+		const PackedStringArray f = _failed_parts(p_pool->expr, p_res, p_pool);
+		if (!f.is_empty()) {
+			r_status.detail = "its `when` is false: " + String(", ").join(f);
+		}
+	} else {
+		const double shared = p_pool->cooldown > 0.0 ? get_pool_wait(p_res, p_pool, String()) : 0.0;
+		const double per_actor = (p_pool->actor_cooldown > 0.0 && !p_actor.is_empty()) ? get_pool_wait(p_res, p_pool, p_actor) : 0.0;
+		if (shared > 0.0) {
+			r_status.verdict = "cooldown";
+			r_status.wait = shared;
+			r_status.detail = vformat("the pool is cooling down (%.1f s left of %s)", shared, format_duration(p_pool->cooldown));
+		} else if (per_actor > 0.0) {
+			r_status.verdict = "actor_cooldown";
+			r_status.wait = per_actor;
+			r_status.detail = vformat("%s used this pool a moment ago (%.1f s left of %s)", p_actor, per_actor, format_duration(p_pool->actor_cooldown));
+		}
+	}
+	if (p_pool->blocks.is_empty()) {
+		return;
+	}
 	const Stmt::Block &block = p_pool->blocks[0];
 	for (uint32_t i = 0; i < block.size(); i++) {
 		const Stmt *l = block[i];
@@ -580,52 +641,146 @@ const Stmt *DialogueRunner::_pick_pool_line(const Ref<DialogueResource> &p_res, 
 			continue;
 		}
 		const String k = _stmt_key(p_res, l);
-		if (l->once && bool(memory.get(k + "#once", false))) {
-			continue;
-		}
-		if (!l->cond.is_empty() && !_condition(l->cond, p_res, l)) {
-			continue;
-		}
-		Candidate c;
+		BarkCandidate c;
+		c.res = p_res;
+		c.pool = p_pool;
 		c.stmt = l;
-		c.score = (l->cond.is_empty() ? 0 : 1) + (l->once ? 1 : 0);
 		c.said = int(memory.get(k + "#said", -1));
-		cands.push_back(c);
+		c.priority = l->has_priority ? l->priority : (p_pool->has_priority ? p_pool->priority : 0);
+		c.weight = l->weight;
+		c.interrupt = l->interrupt || p_pool->interrupt;
+		c.hold = l->hold || p_pool->hold;
+		c.specificity = (l->once ? 1 : 0);
+		if (!l->cond.is_empty()) {
+			c.specificity += MAX(split_conditions(l->cond).size(), 1);
+		}
+		if (r_status.verdict != "ok") {
+			c.verdict = "pool";
+			r_candidates.push_back(c);
+			continue;
+		}
+		if (!p_speaker.is_empty() && l->speaker != p_speaker) {
+			c.verdict = "speaker";
+		} else if (l->once && bool(memory.get(k + "#once", false))) {
+			c.verdict = "once";
+		} else if (l->cooldown > 0.0 && memory.has(k + "#cd") && clock - double(memory[k + "#cd"]) < l->cooldown) {
+			c.verdict = "cooldown";
+			c.wait = l->cooldown - (clock - double(memory[k + "#cd"]));
+		} else if (l->actor_cooldown > 0.0 && !p_actor.is_empty() && memory.has(k + "#acd#" + p_actor) && clock - double(memory[k + "#acd#" + p_actor]) < l->actor_cooldown) {
+			c.verdict = "actor_cooldown";
+			c.wait = l->actor_cooldown - (clock - double(memory[k + "#acd#" + p_actor]));
+		} else if (!l->cond.is_empty() && !_condition(l->cond, p_res, l)) {
+			c.verdict = "condition";
+			c.failed = _failed_parts(l->cond, p_res, l);
+		}
+		r_candidates.push_back(c);
 	}
-	if (cands.is_empty()) {
-		return nullptr;
+}
+
+int DialogueRunner::select_candidate(LocalVector<BarkCandidate> &r_candidates) {
+	LocalVector<int> viable;
+	for (uint32_t i = 0; i < r_candidates.size(); i++) {
+		if (r_candidates[i].verdict == "ok") {
+			viable.push_back(i);
+		}
+	}
+	if (viable.is_empty()) {
+		return -1;
 	}
 	// Not the line just said, when there is another to say.
-	if (cands.size() > 1) {
+	if (viable.size() > 1) {
 		int newest = -1;
-		for (int i = 0; i < cands.size(); i++) {
-			if (cands[i].said >= 0 && (newest < 0 || cands[i].said > cands[newest].said)) {
+		for (uint32_t i = 0; i < viable.size(); i++) {
+			const BarkCandidate &c = r_candidates[viable[i]];
+			if (c.said >= 0 && (newest < 0 || c.said > r_candidates[viable[newest]].said)) {
 				newest = i;
 			}
 		}
-		if (newest >= 0 && cands[newest].said == said_counter) {
-			cands.remove_at(newest);
+		if (newest >= 0 && r_candidates[viable[newest]].said == said_counter) {
+			r_candidates[viable[newest]].verdict = "just_said";
+			viable.remove_at(newest);
 		}
 	}
-	int best_score = -1;
-	for (const Candidate &c : cands) {
-		best_score = MAX(best_score, c.score);
+	int best_priority = INT32_MIN;
+	for (int v : viable) {
+		best_priority = MAX(best_priority, r_candidates[v].priority);
+	}
+	int best_specificity = -1;
+	for (int v : viable) {
+		if (r_candidates[v].priority == best_priority) {
+			best_specificity = MAX(best_specificity, r_candidates[v].specificity);
+		}
 	}
 	int oldest = INT32_MAX;
-	for (const Candidate &c : cands) {
-		if (c.score == best_score) {
-			oldest = MIN(oldest, c.said);
+	for (int v : viable) {
+		if (r_candidates[v].priority == best_priority && r_candidates[v].specificity == best_specificity) {
+			oldest = MIN(oldest, r_candidates[v].said);
 		}
 	}
-	Vector<const Stmt *> tied;
-	for (const Candidate &c : cands) {
-		if (c.score == best_score && c.said == oldest) {
-			tied.push_back(c.stmt);
+	LocalVector<int> tied;
+	double total = 0.0;
+	for (int v : viable) {
+		const BarkCandidate &c = r_candidates[v];
+		if (c.priority == best_priority && c.specificity == best_specificity && c.said == oldest) {
+			tied.push_back(v);
+			total += c.weight;
 		}
 	}
-	const Stmt *picked = tied[rng->randi() % tied.size()];
+	double roll = rng->randf() * total;
+	for (int v : tied) {
+		roll -= r_candidates[v].weight;
+		if (roll < 0.0) {
+			return v;
+		}
+	}
+	return tied[tied.size() - 1];
+}
+
+Dictionary DialogueRunner::say_candidate(const BarkCandidate &p_candidate, const String &p_actor) {
+	const Ref<DialogueResource> &res = p_candidate.res;
+	const Stmt *l = p_candidate.stmt;
+	const Stmt *pool = p_candidate.pool;
+	const String k = _stmt_key(res, l);
 	said_counter++;
-	memory[_stmt_key(p_res, picked) + "#said"] = said_counter;
+	memory[k + "#said"] = said_counter;
+	if (l->cooldown > 0.0) {
+		memory[k + "#cd"] = clock;
+	}
+	const String visits = _key(res) + "#node#" + pool->name;
+	memory[visits] = int(memory.get(visits, 0)) + 1;
+	if (l->actor_cooldown > 0.0 && !p_actor.is_empty()) {
+		memory[k + "#acd#" + p_actor] = clock;
+	}
+	if (pool->cooldown > 0.0) {
+		memory[_key(res) + "#cooldown#" + pool->name] = clock;
+	}
+	if (pool->actor_cooldown > 0.0 && !p_actor.is_empty()) {
+		memory[_key(res) + "#acd#" + pool->name + "#" + p_actor] = clock;
+	}
+	_present_line(res, l);
+	Dictionary d = line.duplicate();
+	d["pool"] = pool->name;
+	d["priority"] = p_candidate.priority;
+	d["hold"] = p_candidate.hold;
+	d["interrupt"] = p_candidate.interrupt;
+	return d;
+}
+
+const Stmt *DialogueRunner::_pick_pool_line(const Ref<DialogueResource> &p_res, const Stmt *p_pool) {
+	PoolStatus status;
+	LocalVector<BarkCandidate> cands;
+	weigh_pool(p_res, p_pool, String(), String(), status, cands);
+	const int at = select_candidate(cands);
+	if (at < 0) {
+		return nullptr;
+	}
+	const Stmt *picked = cands[at].stmt;
+	const String k = _stmt_key(p_res, picked);
+	said_counter++;
+	memory[k + "#said"] = said_counter;
+	if (picked->cooldown > 0.0) {
+		memory[k + "#cd"] = clock;
+	}
 	if (p_pool->cooldown > 0.0) {
 		memory[_key(p_res) + "#cooldown#" + p_pool->name] = clock;
 	}

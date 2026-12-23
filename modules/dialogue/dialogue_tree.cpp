@@ -167,8 +167,85 @@ double parse_duration(const String &p_text) {
 	return number.to_float() * scale;
 }
 
+static String _format_number(double p_value) {
+	// 20 and not 20.0, so what a writer typed is what is written back.
+	String t = rtos(p_value);
+	if (t.contains(".") && !t.contains("e")) {
+		t = t.rstrip("0").rstrip(".");
+	}
+	return t;
+}
+
 String format_duration(double p_seconds) {
-	return rtos(p_seconds) + "s";
+	return _format_number(p_seconds) + "s";
+}
+
+Vector<String> split_conditions(const String &p_expr) {
+	Vector<String> parts;
+	const String e = p_expr.strip_edges();
+	if (e.is_empty()) {
+		return parts;
+	}
+	const int n = e.length();
+	int depth = 0;
+	char32_t quote = 0;
+	int start = 0;
+	bool has_or = false;
+	Vector<int> cuts; // [from, to) of each separator
+	auto is_word_char = [](char32_t p_c) {
+		return (p_c >= 'a' && p_c <= 'z') || (p_c >= 'A' && p_c <= 'Z') || (p_c >= '0' && p_c <= '9') || p_c == '_' || p_c == '.';
+	};
+	for (int i = 0; i < n; i++) {
+		const char32_t c = e[i];
+		if (quote) {
+			if (c == '\\') {
+				i++;
+			} else if (c == quote) {
+				quote = 0;
+			}
+			continue;
+		}
+		if (c == '"' || c == '\'') {
+			quote = c;
+		} else if (c == '(' || c == '[' || c == '{') {
+			depth++;
+		} else if (c == ')' || c == ']' || c == '}') {
+			depth--;
+		} else if (depth == 0) {
+			if (c == '&' && i + 1 < n && e[i + 1] == '&') {
+				cuts.push_back(i);
+				cuts.push_back(i + 2);
+				i++;
+			} else if (c == '|' && i + 1 < n && e[i + 1] == '|') {
+				has_or = true;
+			} else if ((c == 'a' || c == 'o') && (i == 0 || !is_word_char(e[i - 1]))) {
+				if (c == 'a' && i + 3 <= n && e.substr(i, 3) == "and" && (i + 3 == n || !is_word_char(e[i + 3]))) {
+					cuts.push_back(i);
+					cuts.push_back(i + 3);
+					i += 2;
+				} else if (c == 'o' && i + 2 <= n && e.substr(i, 2) == "or" && (i + 2 == n || !is_word_char(e[i + 2]))) {
+					has_or = true;
+					i += 1;
+				}
+			}
+		}
+	}
+	if (has_or || cuts.is_empty()) {
+		parts.push_back(e);
+		return parts;
+	}
+	for (int i = 0; i < cuts.size(); i += 2) {
+		const String piece = e.substr(start, cuts[i] - start).strip_edges();
+		if (!piece.is_empty()) {
+			parts.push_back(piece);
+		}
+		start = cuts[i + 1];
+	}
+	const String last = e.substr(start).strip_edges();
+	if (!last.is_empty()) {
+		parts.push_back(last);
+	}
+	return parts;
 }
 
 void split_target(const String &p_target, String &r_file, String &r_node) {
@@ -525,6 +602,8 @@ static bool _stmt_equal(const Stmt *p_a, const Stmt *p_b) {
 			p_a->op != p_b->op || p_a->target != p_b->target || p_a->args != p_b->args || p_a->notes != p_b->notes ||
 			p_a->cond != p_b->cond || p_a->once != p_b->once || p_a->fallback != p_b->fallback || p_a->locked != p_b->locked ||
 			p_a->locked_reason != p_b->locked_reason || !Math::is_equal_approx(p_a->cooldown, p_b->cooldown) ||
+			!Math::is_equal_approx(p_a->actor_cooldown, p_b->actor_cooldown) || p_a->has_priority != p_b->has_priority || (p_a->has_priority && p_a->priority != p_b->priority) ||
+			!Math::is_equal_approx(p_a->weight, p_b->weight) || p_a->interrupt != p_b->interrupt || p_a->hold != p_b->hold ||
 			p_a->braced != p_b->braced || p_a->elif != p_b->elif || p_a->is_note != p_b->is_note ||
 			!_pairs_equal(p_a->tags, p_b->tags) || !_pairs_equal(p_a->props, p_b->props) || p_a->blocks.size() != p_b->blocks.size()) {
 		return false;
@@ -784,6 +863,42 @@ struct Parser {
 				return true;
 			}
 			p_stmt->cooldown = d;
+			return true;
+		}
+		if (p_body.begins_with("actor_cooldown ") || p_body.begins_with("actor_cooldown\t")) {
+			const double d = parse_duration(p_body.substr(15));
+			if (d < 0.0) {
+				error(p_line, p_col, "parse.cooldown", "An actor cooldown is a duration such as 8s, 500ms or 2m.");
+				return true;
+			}
+			p_stmt->actor_cooldown = d;
+			return true;
+		}
+		if (p_body.begins_with("priority ") || p_body.begins_with("priority\t")) {
+			const String v = p_body.substr(9).strip_edges();
+			if (!v.is_valid_int()) {
+				error(p_line, p_col, "parse.priority", "A priority is a whole number, such as [priority 2].");
+				return true;
+			}
+			p_stmt->has_priority = true;
+			p_stmt->priority = v.to_int();
+			return true;
+		}
+		if (p_body.begins_with("weight ") || p_body.begins_with("weight\t")) {
+			const String v = p_body.substr(7).strip_edges();
+			if (!v.is_valid_float() || v.to_float() <= 0.0) {
+				error(p_line, p_col, "parse.weight", "A weight is a number above zero, such as [weight 3].");
+				return true;
+			}
+			p_stmt->weight = v.to_float();
+			return true;
+		}
+		if (p_body == "interrupt") {
+			p_stmt->interrupt = true;
+			return true;
+		}
+		if (p_body == "hold") {
+			p_stmt->hold = true;
 			return true;
 		}
 		return false;
@@ -1527,6 +1642,21 @@ struct Writer {
 		if (p_s->cooldown > 0.0) {
 			mods.push_back("[cooldown " + format_duration(p_s->cooldown) + "]");
 		}
+		if (p_s->actor_cooldown > 0.0) {
+			mods.push_back("[actor_cooldown " + format_duration(p_s->actor_cooldown) + "]");
+		}
+		if (p_s->has_priority) {
+			mods.push_back("[priority " + itos(p_s->priority) + "]");
+		}
+		if (!Math::is_equal_approx(p_s->weight, 1.0)) {
+			mods.push_back("[weight " + _format_number(p_s->weight) + "]");
+		}
+		if (p_s->interrupt) {
+			mods.push_back("[interrupt]");
+		}
+		if (p_s->hold) {
+			mods.push_back("[hold]");
+		}
 		Vector<String> parts;
 		if (!p_text.is_empty()) {
 			parts.push_back(p_text);
@@ -1769,6 +1899,12 @@ Dictionary stmt_to_dictionary(const Stmt *p_stmt) {
 	d["locked"] = p_stmt->locked;
 	d["locked_reason"] = p_stmt->locked_reason;
 	d["cooldown"] = p_stmt->cooldown;
+	d["actor_cooldown"] = p_stmt->actor_cooldown;
+	d["has_priority"] = p_stmt->has_priority;
+	d["priority"] = p_stmt->priority;
+	d["weight"] = p_stmt->weight;
+	d["interrupt"] = p_stmt->interrupt;
+	d["hold"] = p_stmt->hold;
 	d["braced"] = p_stmt->braced;
 	d["elif"] = p_stmt->elif;
 	d["is_note"] = p_stmt->is_note;
@@ -1822,6 +1958,9 @@ Error stmt_apply_dictionary(Stmt *p_stmt, const Dictionary &p_spec) {
 	SPEC_BOOL("once", once)
 	SPEC_BOOL("fallback", fallback)
 	SPEC_BOOL("locked", locked)
+	SPEC_BOOL("has_priority", has_priority)
+	SPEC_BOOL("interrupt", interrupt)
+	SPEC_BOOL("hold", hold)
 	SPEC_BOOL("braced", braced)
 	SPEC_BOOL("elif", elif)
 	SPEC_BOOL("is_note", is_note)
@@ -1829,6 +1968,21 @@ Error stmt_apply_dictionary(Stmt *p_stmt, const Dictionary &p_spec) {
 #undef SPEC_BOOL
 	if (p_spec.has("cooldown")) {
 		p_stmt->cooldown = double(p_spec["cooldown"]);
+	}
+	if (p_spec.has("actor_cooldown")) {
+		p_stmt->actor_cooldown = double(p_spec["actor_cooldown"]);
+	}
+	if (p_spec.has("priority")) {
+		p_stmt->priority = int(p_spec["priority"]);
+		if (!p_spec.has("has_priority")) {
+			p_stmt->has_priority = true; // giving a priority sets one
+		}
+	}
+	if (p_spec.has("weight")) {
+		p_stmt->weight = MAX(double(p_spec["weight"]), 0.001);
+	}
+	if (!p_stmt->has_priority) {
+		p_stmt->priority = 0; // a priority that is not set is not kept: the text cannot say it
 	}
 	if (p_spec.has("args")) {
 		p_stmt->args = Vector<String>();
@@ -2220,9 +2374,22 @@ struct Checker {
 		}
 	}
 
+	// The bark modifiers mean something on a pool and on a line directly in one; a pool uses only its lines.
+	void check_bark_parts(const Stmt *p_s) {
+		const bool in_pool = p_s->parent && p_s->parent->type == ST_POOL;
+		const bool bark_only = p_s->has_priority || !Math::is_equal_approx(p_s->weight, 1.0) || p_s->interrupt || p_s->hold || p_s->actor_cooldown > 0.0;
+		if (bark_only && p_s->type != ST_POOL && !(p_s->type == ST_LINE && in_pool)) {
+			add(p_s, Diagnostic::SEV_WARNING, "bark.misplaced", "`priority`, `weight`, `interrupt`, `hold` and `actor_cooldown` only mean something on a pool or on a line in a pool.");
+		}
+		if (in_pool && p_s->type != ST_LINE && p_s->type != ST_COMMENT) {
+			add(p_s, Diagnostic::SEV_WARNING, "pool.statement", "A pool uses only its lines, so this is never run. Put it in a node and `call` that.");
+		}
+	}
+
 	void walk(const Stmt::Block &p_block) {
 		for (uint32_t i = 0; i < p_block.size(); i++) {
 			const Stmt *s = p_block[i];
+			check_bark_parts(s);
 			switch (s->type) {
 				case ST_LINE: {
 					if (s->get_tag("id").is_empty()) {

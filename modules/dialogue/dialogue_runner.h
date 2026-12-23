@@ -142,6 +142,8 @@ private:
 	void _present_line(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_stmt, bool p_replay = false);
 	bool _present_choices(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_group);
 	const DialogueTalk::Stmt *_pick_pool_line(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_pool);
+	PackedStringArray _failed_parts(const String &p_expr, const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_where);
+	int quiet_depth = 0; // above 0, a failing expression is not reported (it already was, or the trace is only asking which part failed)
 
 	// Returns OK, ERR_DOES_NOT_EXIST (no such node) or ERR_UNAVAILABLE (every `when` failed, or the pool is cooling down).
 	Error _enter(const Ref<DialogueResource> &p_res, const String &p_name, bool p_call, bool p_jump);
@@ -206,6 +208,38 @@ public:
 	void set_seed(int64_t p_seed);
 	void tick(double p_delta);
 	double get_clock() const { return clock; }
+
+	// Barks: the lines of a pool, weighed one by one (what DialogueBarks does; a pool entered in a conversation takes the same road).
+	struct BarkCandidate {
+		Ref<DialogueResource> res;
+		const DialogueTalk::Stmt *pool = nullptr;
+		const DialogueTalk::Stmt *stmt = nullptr;
+		String verdict = "ok"; // "ok", or why not: speaker, once, cooldown, actor_cooldown, condition, just_said
+		PackedStringArray failed; // the parts of its condition that were false
+		double wait = 0.0; // seconds until the cooldown that stops it ends
+		int specificity = 0; // how many things it asks of the moment: parts of its condition, and `once`
+		int priority = 0;
+		double weight = 1.0;
+		bool interrupt = false;
+		bool hold = false;
+		int said = -1; // the order it was last said in (-1: never)
+	};
+	struct PoolStatus {
+		Ref<DialogueResource> res;
+		const DialogueTalk::Stmt *pool = nullptr;
+		String verdict = "ok"; // "ok", "when", "cooldown", "actor_cooldown"
+		String detail;
+		double wait = 0.0;
+	};
+	// Weighs every line of one pool for p_speaker (empty: anyone) and p_actor (a name for cooldowns kept per actor; empty: none). Changes nothing.
+	void weigh_pool(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_pool, const String &p_speaker, const String &p_actor, PoolStatus &r_status, LocalVector<BarkCandidate> &r_candidates);
+	// The one to say among the candidates with verdict "ok": highest priority, then most specific, then said longest ago, then by weight. -1 when none.
+	// Not the line said last, when there is another: that one gets the verdict "just_said".
+	int select_candidate(LocalVector<BarkCandidate> &r_candidates);
+	// Records that a candidate is being said: its cooldowns, once, the visit count of its pool and the order. Returns the line as a conversation shows it.
+	Dictionary say_candidate(const BarkCandidate &p_candidate, const String &p_actor);
+	// The wait left on a pool's cooldown (0: none).
+	double get_pool_wait(const Ref<DialogueResource> &p_res, const DialogueTalk::Stmt *p_pool, const String &p_actor) const;
 
 	Dictionary get_save_state() const;
 	Error set_save_state(const Dictionary &p_state, const Ref<DialogueResource> &p_resource = Ref<DialogueResource>(), const Variant &p_context = Variant());

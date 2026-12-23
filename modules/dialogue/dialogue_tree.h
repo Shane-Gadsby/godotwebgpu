@@ -109,7 +109,14 @@ struct Stmt {
 	bool fallback = false;
 	bool locked = false; // `[locked "reason"]`
 	String locked_reason;
-	double cooldown = 0.0; // seconds, from `[cooldown 20s]`
+	double cooldown = 0.0; // seconds, from `[cooldown 20s]`: a line of a pool is not said again for that long, a pool is not used again
+	// Barks (a line of a pool, or the pool itself):
+	double actor_cooldown = 0.0; // `[actor_cooldown 8s]`: the same actor does not use this line (or pool) again for that long
+	bool has_priority = false; // `[priority 2]`: set; a line without one takes its pool's
+	int priority = 0; // what a bark may interrupt: a higher one cuts a lower one off, and is picked before a lower one
+	double weight = 1.0; // `[weight 3]`: among lines that match equally well, how likely this one is
+	bool interrupt = false; // `[interrupt]`: may also cut off a bark of the same priority
+	bool hold = false; // `[hold]`: nothing cuts this bark off while it shows
 	bool braced = false; // a choice written with a body `{ }`
 	bool elif = false; // an `if` written as `else if`
 	bool is_note = false; // a comment that is a translator note (`//:`) not attached to a line
@@ -221,6 +228,8 @@ Dictionary stmt_to_dictionary(const Stmt *p_stmt);
 Error stmt_apply_dictionary(Stmt *p_stmt, const Dictionary &p_spec);
 // Splits `file:node`. The node part is empty when the target names only a file (or only a node: then r_file is empty).
 void split_target(const String &p_target, String &r_file, String &r_node);
+// The `and` (or `&&`) parts of a condition, outside brackets and strings: `a and b && c` gives three. A condition with none is empty.
+Vector<String> split_conditions(const String &p_expr);
 // A duration such as `20s`, `500ms`, `2m`: seconds, or -1 when it is not one.
 double parse_duration(const String &p_text);
 String format_duration(double p_seconds);
