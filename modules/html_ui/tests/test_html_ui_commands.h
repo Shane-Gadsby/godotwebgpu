@@ -112,7 +112,12 @@ TEST_CASE("[HtmlUI][EditorTools][Commands] every action has a name, a shortcut, 
 
 	// The palette: the entries one palette gets from the list.
 	const Vector<HtmlUICommands::PaletteEntry> in_palette = HtmlUICommands::palette_entries();
-	CHECK(in_palette.size() == list.size());
+	int menu_only = 0;
+	for (const EditorCommand &c : list) {
+		menu_only += c.menu_only ? 1 : 0;
+	}
+	CHECK(menu_only == HtmlUIEditor::get_palette_size()); // The twelve "Add <tag> Inside Selection" rows, which only a menu has.
+	CHECK(in_palette.size() == list.size() - menu_only);
 	HashSet<String> palette_keys;
 	for (const HtmlUICommands::PaletteEntry &entry : in_palette) {
 		CHECK(entry.run.is_valid());
@@ -133,6 +138,13 @@ TEST_CASE("[HtmlUI][EditorTools][Commands] every action has a name, a shortcut, 
 		CHECK_FALSE(names.has(c.name)); // Two commands with one name could not be told apart in the palette.
 		names.insert(c.name);
 		CHECK(c.run != nullptr);
+		if (c.menu_only) {
+			// In a menu and nowhere else: no shortcut to rebind and no palette entry (one command, "Add Element Inside Selection...", asks which).
+			CHECK(HtmlUICommands::get_shortcut(i).is_null());
+			CHECK_FALSE(palette_keys.has(c.id));
+			CHECK((c.menus & EditorCommand::ADD_MENU) != 0);
+			continue;
+		}
 		// A shortcut entry (Editor Settings > Shortcuts), unbound or not.
 		const Ref<Shortcut> shortcut = HtmlUICommands::get_shortcut(i);
 		REQUIRE(shortcut.is_valid());
@@ -322,6 +334,18 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Commands] the page's and the element
 	CHECK(page_menu->get_item_tooltip(item).begins_with("Select an element first"));
 	CHECK(page_menu->get_item_shortcut(item).is_valid());
 	CHECK(page_menu->get_item_shortcut(item)->get_as_text().contains("Delete"));
+
+	// "Add Element Inside Selection..." is the one command that asks which element; its menu is flat and has the same twelve.
+	const int ask = index_of("html_ui/add_element");
+	CHECK_FALSE(HtmlUICommands::get_shortcut(ask).is_null());
+	PopupMenu *ask_menu = memnew(PopupMenu);
+	HtmlUICommands::fill_menu(ask_menu, editor, EditorCommand::ADD_MENU, Callable());
+	CHECK(ask_menu->get_item_count() == HtmlUIEditor::get_palette_size());
+	for (int i = 0; i < ask_menu->get_item_count(); i++) {
+		CHECK_FALSE(ask_menu->get_item_submenu_node(i));
+		CHECK(ask_menu->get_item_text(i) == HtmlUIEditor::get_palette_label(i));
+	}
+	memdelete(ask_menu);
 
 	// The same commands in both menus: one list.
 	const Vector<int> page_ids = ids_of(page_menu);
