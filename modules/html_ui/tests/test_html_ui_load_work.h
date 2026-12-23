@@ -99,12 +99,15 @@ static String dom_dump(const Dom &p_dom) {
 	String out;
 	for (NodeId i = 0; i < p_dom.size(); i++) {
 		const HtmlUI::Node &n = p_dom.get(i);
-		out += vformat("N%d t%d %s p%d f%d l%d s%d id=%s %d..%d %d..%d text=%s |", (int)i, (int)n.type, String(n.tag), (int)n.parent, (int)n.first_child, (int)n.last_child, (int)n.next_sibling, String(n.id), n.span.begin, n.span.end, n.start_tag_span.begin, n.start_tag_span.end, n.text);
+		out += vformat("N%d t%d %s p%d f%d l%d s%d id=%s %d..%d %d..%d text=%s |", (int)i, (int)n.type, String(n.tag), (int)n.parent, (int)n.first_child, (int)n.last_child, (int)n.next_sibling, String(n.id), p_dom.get_span(i).begin, p_dom.get_span(i).end, p_dom.get_start_tag_span(i).begin, p_dom.get_start_tag_span(i).end, n.text);
 		for (const StringName &c : n.classes) {
 			out += " ." + String(c);
 		}
-		for (const Attribute &a : n.attributes) {
-			out += vformat(" [%s=%s %d..%d %d..%d]", String(a.name), a.value, a.span.begin, a.span.end, a.value_span.begin, a.value_span.end);
+		for (uint32_t k = 0; k < n.attributes.size(); k++) {
+			const Attribute &a = n.attributes[k];
+			const SourceSpan span = p_dom.get_attribute_span(i, k);
+			const SourceSpan value_span = p_dom.get_attribute_value_span(i, k);
+			out += vformat(" [%s=%s %d..%d %d..%d]", String(a.name), a.value, span.begin, span.end, value_span.begin, value_span.end);
 		}
 		out += "\n";
 	}

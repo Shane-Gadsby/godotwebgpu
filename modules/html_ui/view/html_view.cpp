@@ -426,8 +426,8 @@ void HtmlView::_collect_document_sheets() {
 			origin.data = &sheet->get_data();
 			origin.file = doc_path;
 			origin.style_node = n;
-			if (node.first_child != INVALID_NODE && dom.get(node.first_child).type == NODE_TEXT && dom.get(node.first_child).span.is_valid() && node.first_child == node.last_child) {
-				origin.text_offset = dom.get(node.first_child).span.begin;
+			if (node.first_child != INVALID_NODE && dom.get(node.first_child).type == NODE_TEXT && dom.get_span(node.first_child).is_valid() && node.first_child == node.last_child) {
+				origin.text_offset = dom.get_span(node.first_child).begin;
 			}
 			sheet_origins.push_back(origin);
 		}

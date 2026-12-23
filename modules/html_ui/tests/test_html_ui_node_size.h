@@ -62,6 +62,9 @@ TEST_CASE("[HtmlUI][LoadWork][NodeSize] a node and a selector carry what they us
 	// Before task 769: sizeof(CssRule) 232 (every style rule held the at-rule's name, prelude, child list, layer names, two scope selector lists, import
 	// layer and keyframes).
 	CHECK_MESSAGE(sizeof(CssRule) <= 104, "a style rule carries what only an at-rule uses");
+	// Before task 769: sizeof(Node) 128 and sizeof(Attribute) 32 (the source spans of both, 16 bytes each, were in them).
+	CHECK_MESSAGE(sizeof(HtmlUI::Node) <= 112, "a node carries where it was in the text");
+	CHECK_MESSAGE(sizeof(Attribute) <= 16, "an attribute carries where it was in the text");
 }
 
 // An at-rule keeps its fields in a block the rule owns (task 769): a style rule holds none, and a copy of a sheet (the style engine keeps the
@@ -252,6 +255,167 @@ TEST_CASE("[HtmlUI][LoadWork][NodeSize] the white space between tags is shared")
 	CHECK(text == expected);
 	CHECK(text.contains("\n\t\t"));
 	CHECK(text.length() > rows * 10);
+}
+
+static NodeId node_size_find(const Dom &p_dom, const char *p_tag) {
+	for (NodeId n = 0; n != INVALID_NODE; n = p_dom.next_in_tree_order(n, 0)) {
+		if (p_dom.get(n).type == NODE_ELEMENT && p_dom.get(n).tag == p_tag) {
+			return n;
+		}
+	}
+	return INVALID_NODE;
+}
+
+static String node_size_text(const String &p_source, const SourceSpan &p_span) {
+	return p_span.is_valid() ? p_source.substr(p_span.begin, p_span.end - p_span.begin) : String("<none>");
+}
+
+// Where a node came from in the parsed text is kept beside the nodes (task 769), and follows what happens to the node and its attributes.
+TEST_CASE("[HtmlUI][LoadWork][NodeSize] the spans follow the attributes that are removed, changed and added") {
+	const String src = "<div id=\"a\" class=\"b\" title=\"c\">x</div>";
+	Dom dom;
+	REQUIRE(html_parse_document(src, dom) == OK);
+	const NodeId div = node_size_find(dom, "div");
+	REQUIRE(div != INVALID_NODE);
+	CHECK(node_size_text(src, dom.get_span(div)) == src.substr(0, src.length()));
+	CHECK(node_size_text(src, dom.get_start_tag_span(div)) == "<div id=\"a\" class=\"b\" title=\"c\">");
+	REQUIRE(dom.get(div).attributes.size() == 3);
+	CHECK(node_size_text(src, dom.get_attribute_span(div, 1)) == "class=\"b\"");
+	CHECK(node_size_text(src, dom.get_attribute_value_span(div, 2)) == "c");
+	CHECK_FALSE(dom.get_attribute_value_span(div, 3).is_valid()); // past the attributes
+
+	// The one in the middle goes: the one after it moves up with its spans.
+	dom.remove_attribute(div, "class");
+	REQUIRE(dom.get(div).attributes.size() == 2);
+	CHECK(node_size_text(src, dom.get_attribute_value_span(div, 0)) == "a");
+	CHECK(node_size_text(src, dom.get_attribute_value_span(div, 1)) == "c");
+	CHECK(node_size_text(src, dom.get_attribute_span(div, 1)) == "title=\"c\"");
+	// A new value is not what the text says: that attribute has no spans, the others keep theirs.
+	dom.set_attribute(div, "title", "d");
+	CHECK_FALSE(dom.get_attribute_value_span(div, 1).is_valid());
+	CHECK_FALSE(dom.get_attribute_span(div, 1).is_valid());
+	CHECK(node_size_text(src, dom.get_attribute_value_span(div, 0)) == "a");
+	// A new attribute has none either, and the old ones are where they were.
+	dom.set_attribute(div, "lang", "en");
+	REQUIRE(dom.get(div).attributes.size() == 3);
+	CHECK_FALSE(dom.get_attribute_value_span(div, 2).is_valid());
+	CHECK(node_size_text(src, dom.get_attribute_value_span(div, 0)) == "a");
+	// New text is not what the text says either.
+	const NodeId text = dom.get(div).first_child;
+	REQUIRE(text != INVALID_NODE);
+	CHECK(node_size_text(src, dom.get_span(text)) == "x");
+	dom.set_text(text, "y");
+	CHECK_FALSE(dom.get_span(text).is_valid());
+
+	// A clone keeps what an error message needs, the line of an attribute's value, and not the whole attribute's.
+	LocalVector<NodeId> pairs;
+	const NodeId copy = dom.clone_subtree(div, pairs);
+	REQUIRE(copy != INVALID_NODE);
+	CHECK(node_size_text(src, dom.get_attribute_value_span(copy, 0)) == "a");
+	CHECK_FALSE(dom.get_attribute_span(copy, 0).is_valid());
+	CHECK_FALSE(dom.get_span(copy).is_valid());
+
+	// A slot given to a new node does not hand it the spans of the node that was in it.
+	dom.destroy_subtree(div);
+	const NodeId again = dom.create_element("p");
+	dom.set_attribute(again, "id", "z");
+	CHECK_FALSE(dom.get_span(again).is_valid());
+	CHECK_FALSE(dom.get_start_tag_span(again).is_valid());
+	CHECK_FALSE(dom.get_attribute_value_span(again, 0).is_valid());
+}
+
+// Nodes a script makes have no record, and a page of them costs nothing of this. The records of nodes that are freed are closed up.
+TEST_CASE("[HtmlUI][LoadWork][NodeSize] nodes made by script have no spans, and freed ones leave none behind") {
+	String page = "<!DOCTYPE html><html><body>";
+	const int rows = 300;
+	for (int i = 0; i < rows; i++) {
+		page += vformat("<div class=\"row\" id=\"r%d\"><span title=\"t\">%d</span><b>x</b></div>", i, i);
+	}
+	page += "</body></html>";
+	Dom dom;
+	const uint64_t before = Memory::get_mem_usage();
+	REQUIRE(html_parse_document(page, dom) == OK);
+	const int64_t parsed = (int64_t)(Memory::get_mem_usage() - before);
+	const uint64_t spans = dom.get_source_bytes();
+	int64_t attributes = 0;
+	for (NodeId i = 0; i < dom.size(); i++) {
+		attributes += dom.get(i).attributes.size();
+	}
+	// What the same spans took in the nodes before: 16 bytes in each node and 16 in each attribute.
+	const int64_t inline_before = (int64_t)dom.size() * 16 + attributes * 16;
+	print_line(vformat("NODESIZE a parsed page of %d nodes and %d attributes: %d bytes of heap, spans beside the nodes %d bytes (inline before: %d bytes), sizeof(Node) %d, sizeof(Attribute) %d",
+			(int64_t)dom.size(), attributes, parsed, (int64_t)spans, inline_before, (int64_t)sizeof(HtmlUI::Node), (int64_t)sizeof(Attribute)));
+	CHECK(spans > 0);
+	// An element's spans take 4 bytes more than they did in the node (its place in the table), a text node's 4 less.
+	CHECK_MESSAGE(spans <= (uint64_t)(inline_before + (int64_t)dom.size() * 4), "the spans take more than they did in the nodes");
+
+	// A thousand nodes made by script, with attributes: the spans take nothing more.
+	const NodeId body = dom.get_body();
+	for (int i = 0; i < 1000; i++) {
+		const NodeId n = dom.create_element("p");
+		dom.set_attribute(n, "class", "x");
+		dom.append_child(body, n);
+	}
+	CHECK(dom.get_source_bytes() == spans);
+
+	// Nodes with spans made and freed over and over (a row from a template keeps its text's span): the table does not grow with the turnover.
+	const uint64_t start = dom.get_source_bytes();
+	uint64_t most = start;
+	for (int round = 0; round < 3000; round++) {
+		const NodeId row = dom.create_element("div");
+		dom.set_attribute(row, "class", "x");
+		dom.set_attribute_spans(row, 0, SourceSpan{ 1, 5 }, SourceSpan{ 3, 4 });
+		dom.set_start_tag_span(row, SourceSpan{ 1, 9 });
+		dom.set_span(row, SourceSpan{ 1, 20 });
+		const NodeId text = dom.create_text("t");
+		dom.set_span(text, SourceSpan{ 9, 10 });
+		dom.append_child(row, text);
+		dom.append_child(body, row);
+		CHECK(dom.get_attribute_value_span(row, 0).begin == 3);
+		dom.destroy_subtree(row);
+		most = MAX(most, dom.get_source_bytes());
+	}
+	print_line(vformat("NODESIZE after 3000 rows made and freed: %d bytes of spans, at most %d, from %d", (int64_t)dom.get_source_bytes(), (int64_t)most, (int64_t)start));
+	CHECK_MESSAGE(most < start + 200000, "the spans of freed nodes pile up");
+	// The parsed page's own spans are where they were.
+	const NodeId first = node_size_find(dom, "span");
+	REQUIRE(first != INVALID_NODE);
+	CHECK(node_size_text(page, dom.get_attribute_value_span(first, 0)) == "t");
+	CHECK(node_size_text(page, dom.get_span(first)).begins_with("<span title"));
+}
+
+// What flat selector storage (a selector's simple selectors in one block, DOM-13) would save on the built-in sheet, counted off the sheet: the blocks a
+// selector is made of now (its compounds, and the simple selectors of each) and the one block it would be. Not a check of the code, a number for the board.
+static void node_size_count_selectors(const SelectorList &p_list, int64_t &r_selectors, int64_t &r_compounds, int64_t &r_simples) {
+	for (const Selector &sel : p_list.selectors) {
+		r_selectors++;
+		r_compounds += sel.compounds.size();
+		for (const CompoundSelector &c : sel.compounds) {
+			r_simples += c.simple.size();
+			for (const SimpleSelector &ss : c.simple) {
+				if (ss.argument) {
+					node_size_count_selectors(*ss.argument, r_selectors, r_compounds, r_simples);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][LoadWork][NodeSize] selector storage of the built-in sheet") {
+	StyleEngine::release_shared_sheets();
+	const CssStyleSheetData *sheet = StyleEngine::get_user_agent_sheet_for_test(false);
+	REQUIRE(sheet != nullptr);
+	int64_t selectors = 0, compounds = 0, simples = 0;
+	for (const CssRule &r : sheet->rules) {
+		node_size_count_selectors(r.selectors, selectors, compounds, simples);
+	}
+	// Now: the Selector (24) in its list, a block for its compounds (16 + 24 each) and a block for each compound's simple selectors (16 + 48 each).
+	// Flat: the Selector (24) and one block (16 + 48 for each simple selector).
+	const int64_t now = selectors * 24 + selectors * 16 + compounds * 24 + compounds * 16 + simples * 48;
+	const int64_t flat = selectors * 24 + selectors * 16 + simples * 48;
+	print_line(vformat("NODESIZE built-in sheet: %d selectors, %d compounds, %d simple selectors: about %d bytes in %d blocks now, %d bytes in %d blocks flat", selectors, compounds, simples, now, selectors + compounds, flat, selectors));
+	CHECK(selectors > 100);
+	StyleEngine::release_shared_sheets();
 }
 
 } // namespace TestHtmlUINodeSize

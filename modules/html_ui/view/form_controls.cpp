@@ -189,14 +189,14 @@ bool is_disabled(const Dom &p_dom, NodeId p_node) {
 // Writes an attribute without marking style or layout dirty: only the paint changes (a typed value, a range thumb).
 void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringName &p_name, const String &p_value) {
 	Node &node = p_dom.get_mut(p_node);
-	for (Attribute &a : node.attributes) {
+	for (uint32_t i = 0; i < node.attributes.size(); i++) {
+		Attribute &a = node.attributes[i];
 		if (a.name == p_name) {
 			if (a.value == p_value) {
 				return;
 			}
 			a.value = p_value;
-			a.span = SourceSpan();
-			a.value_span = SourceSpan();
+			p_dom.set_attribute_spans(p_node, i, SourceSpan(), SourceSpan());
 			p_view.get_forms().note_changed(p_node); // prepare() works its text out again
 			p_dom.note_touched(p_node, p_name); // sync_parts() looks at this control with the next change
 			p_dom.mark_dirty(p_node, DIRTY_PAINT);

@@ -85,6 +85,24 @@ static const Attribute *find_attribute(const Dom &p_dom, NodeId p_node, const ch
 	return nullptr;
 }
 
+static SourceSpan attribute_span(const Dom &p_dom, NodeId p_node, const char *p_name) {
+	for (uint32_t i = 0; i < p_dom.get(p_node).attributes.size(); i++) {
+		if (p_dom.get(p_node).attributes[i].name == p_name) {
+			return p_dom.get_attribute_span(p_node, i);
+		}
+	}
+	return SourceSpan();
+}
+
+static SourceSpan attribute_value_span(const Dom &p_dom, NodeId p_node, const char *p_name) {
+	for (uint32_t i = 0; i < p_dom.get(p_node).attributes.size(); i++) {
+		if (p_dom.get(p_node).attributes[i].name == p_name) {
+			return p_dom.get_attribute_value_span(p_node, i);
+		}
+	}
+	return SourceSpan();
+}
+
 static String body_html(const String &p_source) {
 	Dom dom;
 	parse_doc(dom, p_source);
@@ -742,32 +760,32 @@ TEST_CASE("[HtmlUI][Parse] Spans: elements, start tags and attributes") {
 	parse_doc(dom, src);
 
 	const NodeId div = find_tag(dom, "div");
-	CHECK(sub(src, dom.get(div).span) == "<div id=\"a\" class='b c' hidden data-x=y>Hello &amp; <b>bold</b><br>tail</div>");
-	CHECK(sub(src, dom.get(div).start_tag_span) == "<div id=\"a\" class='b c' hidden data-x=y>");
+	CHECK(sub(src, dom.get_span(div)) == "<div id=\"a\" class='b c' hidden data-x=y>Hello &amp; <b>bold</b><br>tail</div>");
+	CHECK(sub(src, dom.get_start_tag_span(div)) == "<div id=\"a\" class='b c' hidden data-x=y>");
 
 	const Attribute *id = find_attribute(dom, div, "id");
 	REQUIRE(id);
-	CHECK(sub(src, id->span) == "id=\"a\"");
-	CHECK(sub(src, id->value_span) == "a");
+	CHECK(sub(src, attribute_span(dom, div, "id")) == "id=\"a\"");
+	CHECK(sub(src, attribute_value_span(dom, div, "id")) == "a");
 	const Attribute *cls = find_attribute(dom, div, "class");
 	REQUIRE(cls);
-	CHECK(sub(src, cls->span) == "class='b c'");
-	CHECK(sub(src, cls->value_span) == "b c");
+	CHECK(sub(src, attribute_span(dom, div, "class")) == "class='b c'");
+	CHECK(sub(src, attribute_value_span(dom, div, "class")) == "b c");
 	const Attribute *hidden = find_attribute(dom, div, "hidden");
 	REQUIRE(hidden);
-	CHECK(sub(src, hidden->span) == "hidden");
-	CHECK_FALSE(hidden->value_span.is_valid());
+	CHECK(sub(src, attribute_span(dom, div, "hidden")) == "hidden");
+	CHECK_FALSE(attribute_value_span(dom, div, "hidden").is_valid());
 	const Attribute *data = find_attribute(dom, div, "data-x");
 	REQUIRE(data);
-	CHECK(sub(src, data->span) == "data-x=y");
-	CHECK(sub(src, data->value_span) == "y");
+	CHECK(sub(src, attribute_span(dom, div, "data-x")) == "data-x=y");
+	CHECK(sub(src, attribute_value_span(dom, div, "data-x")) == "y");
 
-	CHECK(sub(src, dom.get(find_tag(dom, "b")).span) == "<b>bold</b>");
-	CHECK(sub(src, dom.get(find_tag(dom, "b")).start_tag_span) == "<b>");
-	CHECK(sub(src, dom.get(find_tag(dom, "br")).span) == "<br>");
-	CHECK(sub(src, dom.get(find_text(dom, "Hello & ")).span) == "Hello &amp; ");
-	CHECK(sub(src, dom.get(find_text(dom, "bold")).span) == "bold");
-	CHECK(sub(src, dom.get(find_text(dom, "tail")).span) == "tail");
+	CHECK(sub(src, dom.get_span(find_tag(dom, "b"))) == "<b>bold</b>");
+	CHECK(sub(src, dom.get_start_tag_span(find_tag(dom, "b"))) == "<b>");
+	CHECK(sub(src, dom.get_span(find_tag(dom, "br"))) == "<br>");
+	CHECK(sub(src, dom.get_span(find_text(dom, "Hello & "))) == "Hello &amp; ");
+	CHECK(sub(src, dom.get_span(find_text(dom, "bold"))) == "bold");
+	CHECK(sub(src, dom.get_span(find_text(dom, "tail"))) == "tail");
 
 	NodeId comment = INVALID_NODE;
 	for (NodeId n = 0; n != INVALID_NODE; n = dom.next_in_tree_order(n, 0)) {
@@ -777,7 +795,7 @@ TEST_CASE("[HtmlUI][Parse] Spans: elements, start tags and attributes") {
 	}
 	REQUIRE(comment != INVALID_NODE);
 	CHECK(dom.get(comment).text == " c ");
-	CHECK(sub(src, dom.get(comment).span) == "<!-- c -->");
+	CHECK(sub(src, dom.get_span(comment)) == "<!-- c -->");
 }
 
 TEST_CASE("[HtmlUI][Parse] Spans: implied elements have none, implied ends reach the last content") {
@@ -785,40 +803,40 @@ TEST_CASE("[HtmlUI][Parse] Spans: implied elements have none, implied ends reach
 	Dom dom;
 	parse_doc(dom, src);
 
-	CHECK_FALSE(dom.get(dom.get_head()).span.is_valid()); // Implied.
-	CHECK_FALSE(dom.get(dom.get_head()).start_tag_span.is_valid());
-	CHECK(sub(src, dom.get(find_tag(dom, "title")).span) == "<title>T</title>");
-	CHECK(sub(src, dom.get(find_tag(dom, "p", 0)).span) == "<p>one");
-	CHECK(sub(src, dom.get(find_tag(dom, "p", 1)).span) == "<p class=x>two");
-	CHECK(sub(src, dom.get(find_tag(dom, "p", 1)).start_tag_span) == "<p class=x>");
-	CHECK(sub(src, dom.get(find_text(dom, "two")).span) == "two");
+	CHECK_FALSE(dom.get_span(dom.get_head()).is_valid()); // Implied.
+	CHECK_FALSE(dom.get_start_tag_span(dom.get_head()).is_valid());
+	CHECK(sub(src, dom.get_span(find_tag(dom, "title"))) == "<title>T</title>");
+	CHECK(sub(src, dom.get_span(find_tag(dom, "p", 0))) == "<p>one");
+	CHECK(sub(src, dom.get_span(find_tag(dom, "p", 1))) == "<p class=x>two");
+	CHECK(sub(src, dom.get_start_tag_span(find_tag(dom, "p", 1))) == "<p class=x>");
+	CHECK(sub(src, dom.get_span(find_text(dom, "two"))) == "two");
 
 	// An explicit body and html cover their end tags, even though those pop nothing.
 	const String src2 = "<html><body><p>x</p></body></html>";
 	parse_doc(dom, src2);
-	CHECK(sub(src2, dom.get(dom.get_body()).span) == "<body><p>x</p></body>");
-	CHECK(sub(src2, dom.get(dom.get_document_element()).span) == src2);
+	CHECK(sub(src2, dom.get_span(dom.get_body())) == "<body><p>x</p></body>");
+	CHECK(sub(src2, dom.get_span(dom.get_document_element())) == src2);
 
 	// Elements the parser made out of thin air (tbody) have no span; their content does.
 	const String src3 = "<table><tr><td>x</td></tr></table>";
 	parse_doc(dom, src3);
-	CHECK_FALSE(dom.get(find_tag(dom, "tbody")).span.is_valid());
-	CHECK(sub(src3, dom.get(find_tag(dom, "table")).span) == src3);
-	CHECK(sub(src3, dom.get(find_tag(dom, "tr")).span) == "<tr><td>x</td></tr>");
+	CHECK_FALSE(dom.get_span(find_tag(dom, "tbody")).is_valid());
+	CHECK(sub(src3, dom.get_span(find_tag(dom, "table"))) == src3);
+	CHECK(sub(src3, dom.get_span(find_tag(dom, "tr"))) == "<tr><td>x</td></tr>");
 }
 
 TEST_CASE("[HtmlUI][Parse] Spans: count code points, not bytes") {
 	const String src = String::utf8("<p>\xC3\xA9\xE6\x97\xA5\xE6\x9C\xAC</p><i title=\"\xF0\x9F\x98\x80\">\xF0\x9F\x98\x80x</i><b>y</b>");
 	Dom dom;
 	parse_doc(dom, src);
-	CHECK(sub(src, dom.get(find_tag(dom, "p")).span) == String::utf8("<p>\xC3\xA9\xE6\x97\xA5\xE6\x9C\xAC</p>"));
-	CHECK(sub(src, dom.get(find_tag(dom, "b")).span) == "<b>y</b>");
+	CHECK(sub(src, dom.get_span(find_tag(dom, "p"))) == String::utf8("<p>\xC3\xA9\xE6\x97\xA5\xE6\x9C\xAC</p>"));
+	CHECK(sub(src, dom.get_span(find_tag(dom, "b"))) == "<b>y</b>");
 	const NodeId i = find_tag(dom, "i");
-	CHECK(sub(src, dom.get(i).start_tag_span) == String::utf8("<i title=\"\xF0\x9F\x98\x80\">"));
+	CHECK(sub(src, dom.get_start_tag_span(i)) == String::utf8("<i title=\"\xF0\x9F\x98\x80\">"));
 	const Attribute *title = find_attribute(dom, i, "title");
 	REQUIRE(title);
-	CHECK(sub(src, title->value_span) == String::utf8("\xF0\x9F\x98\x80"));
-	CHECK(sub(src, dom.get(find_text(dom, String::utf8("\xF0\x9F\x98\x80x"))).span) == String::utf8("\xF0\x9F\x98\x80x"));
+	CHECK(sub(src, attribute_value_span(dom, i, "title")) == String::utf8("\xF0\x9F\x98\x80"));
+	CHECK(sub(src, dom.get_span(find_text(dom, String::utf8("\xF0\x9F\x98\x80x")))) == String::utf8("\xF0\x9F\x98\x80x"));
 }
 
 TEST_CASE("[HtmlUI][Parse] Spans: tag scanning copes with awkward attributes") {
@@ -826,19 +844,19 @@ TEST_CASE("[HtmlUI][Parse] Spans: tag scanning copes with awkward attributes") {
 	Dom dom;
 	parse_doc(dom, src);
 	const NodeId a = find_tag(dom, "a");
-	CHECK(sub(src, dom.get(a).start_tag_span) == "<a title=\"x > y\" data-q='1\">2' href=/p/q?r=1 onclick = \"f()\"  >");
-	CHECK(sub(src, dom.get(a).span) == "<a title=\"x > y\" data-q='1\">2' href=/p/q?r=1 onclick = \"f()\"  >link</a>");
-	CHECK(sub(src, find_attribute(dom, a, "title")->value_span) == "x > y");
-	CHECK(sub(src, find_attribute(dom, a, "data-q")->value_span) == "1\">2");
-	CHECK(sub(src, find_attribute(dom, a, "href")->span) == "href=/p/q?r=1");
+	CHECK(sub(src, dom.get_start_tag_span(a)) == "<a title=\"x > y\" data-q='1\">2' href=/p/q?r=1 onclick = \"f()\"  >");
+	CHECK(sub(src, dom.get_span(a)) == "<a title=\"x > y\" data-q='1\">2' href=/p/q?r=1 onclick = \"f()\"  >link</a>");
+	CHECK(sub(src, attribute_value_span(dom, a, "title")) == "x > y");
+	CHECK(sub(src, attribute_value_span(dom, a, "data-q")) == "1\">2");
+	CHECK(sub(src, attribute_span(dom, a, "href")) == "href=/p/q?r=1");
 
 	const NodeId input = find_tag(dom, "input");
-	CHECK(sub(src, dom.get(input).span) == "<input value=\"\" disabled/>");
+	CHECK(sub(src, dom.get_span(input)) == "<input value=\"\" disabled/>");
 	const Attribute *value = find_attribute(dom, input, "value");
 	REQUIRE(value);
-	CHECK(value->span.is_valid());
-	CHECK(sub(src, value->span) == "value=\"\"");
-	CHECK(sub(src, value->value_span) == "");
+	CHECK(attribute_span(dom, input, "value").is_valid());
+	CHECK(sub(src, attribute_span(dom, input, "value")) == "value=\"\"");
+	CHECK(sub(src, attribute_value_span(dom, input, "value")) == "");
 }
 
 TEST_CASE("[HtmlUI][Parse] Fragments: inner_html parsing in a context") {
@@ -856,10 +874,10 @@ TEST_CASE("[HtmlUI][Parse] Fragments: inner_html parsing in a context") {
 	CHECK(dom.serialize(nodes[0]) == "<li class=\"a\">one</li>");
 	CHECK(dom.serialize(nodes[1]) == "<li>two <b>x</b></li>");
 	CHECK(dom.get(nodes[2]).type == NODE_TEXT);
-	CHECK(sub(src, dom.get(nodes[0]).span) == "<li class=a>one</li>");
-	CHECK(sub(src, dom.get(nodes[1]).span) == "<li>two <b>x</b></li>");
-	CHECK(sub(src, dom.get(nodes[2]).span) == "tail");
-	CHECK(sub(src, find_attribute(dom, nodes[0], "class")->value_span) == "a");
+	CHECK(sub(src, dom.get_span(nodes[0])) == "<li class=a>one</li>");
+	CHECK(sub(src, dom.get_span(nodes[1])) == "<li>two <b>x</b></li>");
+	CHECK(sub(src, dom.get_span(nodes[2])) == "tail");
+	CHECK(sub(src, attribute_value_span(dom, nodes[0], "class")) == "a");
 
 	// The context element decides the rules: rows in a table get a tbody, options stay options.
 	nodes.clear();

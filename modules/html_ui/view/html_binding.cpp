@@ -1488,9 +1488,9 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 
 	const auto warn = [&](const String &p_message) {
 		int offset = -1;
-		for (const Attribute &a : dom.get(p_node).attributes) {
-			if (a.name == p_attr) {
-				offset = a.value_span.begin;
+		for (uint32_t i = 0; i < dom.get(p_node).attributes.size(); i++) {
+			if (dom.get(p_node).attributes[i].name == p_attr) {
+				offset = dom.get_attribute_value_span(p_node, i).begin;
 			}
 		}
 		const String text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_node, offset, p_text), attr, p_text, p_message);
@@ -1865,11 +1865,12 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	}
 	const String for_text = *dom.get_attribute(p_node, SNAME("bind:for"));
 	SourceSpan for_span, key_span;
-	for (const Attribute &a : dom.get(p_node).attributes) {
-		if (a.name == SNAME("bind:for")) {
-			for_span = a.value_span;
-		} else if (a.name == SNAME("bind:key")) {
-			key_span = a.value_span;
+	for (uint32_t i = 0; i < dom.get(p_node).attributes.size(); i++) {
+		const StringName &attribute_name = dom.get(p_node).attributes[i].name;
+		if (attribute_name == SNAME("bind:for")) {
+			for_span = dom.get_attribute_value_span(p_node, i);
+		} else if (attribute_name == SNAME("bind:key")) {
+			key_span = dom.get_attribute_value_span(p_node, i);
 		}
 	}
 	const String *key = dom.get_attribute(p_node, SNAME("bind:key"));
@@ -1887,8 +1888,8 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 			dom.remove_attribute(p_node, name);
 		}
 	}
-	for (Attribute &a : dom.get_mut(tmpl).attributes) {
-		a.value_span = a.name == SNAME("bind:for") ? for_span : key_span; // messages find their line through it
+	for (uint32_t i = 0; i < dom.get(tmpl).attributes.size(); i++) {
+		dom.set_attribute_spans(tmpl, i, SourceSpan(), dom.get(tmpl).attributes[i].name == SNAME("bind:for") ? for_span : key_span); // messages find their line through it
 	}
 	dom.remove_attribute(p_node, SNAME("bind:for"));
 	dom.remove_attribute(p_node, SNAME("bind:key"));
@@ -1981,7 +1982,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		} else if (dom.get(n).type == NODE_TEXT && dom.get(n).text.find("{{") >= 0) {
 			// Only text that came from markup: a row's template text (p_has_context), a component template's, or a parsed one. Text a script made with
 			// set_text_content() is data and is never an expression.
-			if (p_has_context || dom.get(n).span.is_valid() || dom.get(n).from_template) {
+			if (p_has_context || dom.get_span(n).is_valid() || dom.get(n).from_template) {
 				found_text.push_back(n);
 			}
 		}
@@ -2001,12 +2002,15 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		}
 		Vector<Attribute> attrs;
 		Vector<Attribute> interpolated;
+		Vector<int32_t> interpolated_offsets; // where each one's value is in the text (its span's begin)
 		dom.materialize_style_text(n);
-		for (const Attribute &a : dom.get(n).attributes) {
+		for (uint32_t i = 0; i < dom.get(n).attributes.size(); i++) {
+			const Attribute &a = dom.get(n).attributes[i];
 			if (a.name.string().begins_with("bind:")) {
 				attrs.push_back(a);
 			} else if (is_interpolated_attribute(a)) {
 				interpolated.push_back(a);
+				interpolated_offsets.push_back(dom.get_attribute_value_span(n, i).begin);
 			}
 		}
 		// Structure before the rest, so a for binding exists before anything that would read its row variables.
@@ -2021,8 +2025,9 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			}
 		}
 		if (dom.get(n).tag != tag_template()) {
-			for (const Attribute &a : interpolated) {
-				_register_interpolation(p_view, n, a.name, a.value, a.value_span.begin, p_scope, p_root, p_has_context, r_created);
+			for (int i = 0; i < interpolated.size(); i++) {
+				const Attribute &a = interpolated[i];
+				_register_interpolation(p_view, n, a.name, a.value, interpolated_offsets[i], p_scope, p_root, p_has_context, r_created);
 			}
 		}
 	}
@@ -2042,7 +2047,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			}
 		}
 		if (!in_html) {
-			_register_interpolation(p_view, n, StringName(), dom.get(n).text, dom.get(n).span.begin, p_scope, p_root, p_has_context, r_created);
+			_register_interpolation(p_view, n, StringName(), dom.get(n).text, dom.get_span(n).begin, p_scope, p_root, p_has_context, r_created);
 		}
 	}
 }
@@ -2498,9 +2503,10 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 	} else {
 		int offset = -1;
 		String expect;
-		for (const Attribute &a : dom.get(p_binding.node).attributes) {
+		for (uint32_t i = 0; i < dom.get(p_binding.node).attributes.size(); i++) {
+			const Attribute &a = dom.get(p_binding.node).attributes[i];
 			if (a.name == p_binding.attr_name) {
-				offset = a.value_span.begin;
+				offset = dom.get_attribute_value_span(p_binding.node, i).begin;
 				expect = a.value;
 			}
 		}
@@ -3011,7 +3017,7 @@ NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p
 	const NodeType type = dom.get(p_source).type;
 	if (type == NODE_TEXT) {
 		const NodeId text = dom.create_text(dom.get(p_source).text);
-		dom.get_mut(text).span = dom.get(p_source).span; // `{{ }}` in it and the line of an error in it
+		dom.set_span(text, dom.get_span(p_source)); // `{{ }}` in it and the line of an error in it
 		return text;
 	}
 	if (type != NODE_ELEMENT) {
@@ -3024,9 +3030,7 @@ NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p
 		const Attribute a = dom.get(p_source).attributes[i];
 		dom.set_attribute(clone, a.name, a.value);
 	}
-	for (uint32_t i = 0; i < dom.get(p_source).attributes.size() && i < dom.get(clone).attributes.size(); i++) {
-		dom.get_mut(clone).attributes[i].value_span = dom.get(p_source).attributes[i].value_span; // the line of an error in it
-	}
+	dom.copy_attribute_value_spans(p_source, clone); // the line of an error in it
 	p_view.components.adopt_scope(clone, p_source);
 	for (NodeId c = dom.get(p_source).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 		const NodeId child = _clone_by_calls(p_view, c, p_like);
@@ -5123,9 +5127,10 @@ void ViewBindings::report_attribute_error(HtmlView &p_view, NodeId p_node, const
 	}
 	int offset = -1;
 	String value;
-	for (const Attribute &a : dom.get(p_node).attributes) {
+	for (uint32_t i = 0; i < dom.get(p_node).attributes.size(); i++) {
+		const Attribute &a = dom.get(p_node).attributes[i];
 		if (a.name == p_attr) {
-			offset = a.value_span.begin;
+			offset = dom.get_attribute_value_span(p_node, i).begin;
 			value = a.value;
 		}
 	}

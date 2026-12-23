@@ -226,8 +226,7 @@ bool attribute_read_by_selectors_only(const StringName &p_name);
 struct Attribute {
 	StringName name; // Lower-case for HTML elements (see normalize_attribute_name()).
 	String value;
-	SourceSpan span; // The whole `name="value"` text.
-	SourceSpan value_span; // The value only, without quotes.
+	// Where the attribute was in the parsed text is not here: Dom::get_attribute_span() and get_attribute_value_span() (task 769).
 };
 
 struct Node {
@@ -279,8 +278,7 @@ struct Node {
 	NodeId last_child = INVALID_NODE;
 	NodeId prev_sibling = INVALID_NODE;
 	NodeId next_sibling = INVALID_NODE;
-	SourceSpan span; // Start tag through end tag (or the text / comment).
-	SourceSpan start_tag_span;
+	// Where the node was in the parsed text (its span, its start tag's, its attributes') is not here: Dom::get_span() and the others (task 769).
 
 	// Elements.
 	StringName tag; // Lower-case local name ("div", "inventory-slot").
@@ -360,6 +358,24 @@ private:
 	StyleTextProvider *style_text_provider = nullptr;
 	Vector<String> view_transition_types; // set_view_transition()
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
+	// Where nodes and attributes came from in the parsed text (task 769), kept beside the nodes and not in them: a node made by script has none and
+	// pays only a slot it may not even have (source_slot ends at the last node that has a record). A node's record in source_pool is its span
+	// (begin, end); an element's goes on with the end of its start tag (which begins where the element does), the count of attribute entries n,
+	// and 4 ints for each: the attribute's span and its value's, in the order of Node::attributes. source_slot[id] is the record's place in the pool plus one, 0 for none.
+	// A record that moved or went leaves a hole, which source_garbage counts: _source_compact() closes them.
+	LocalVector<uint32_t> source_slot;
+	LocalVector<int32_t> source_pool;
+	uint32_t source_garbage = 0;
+	uint32_t _source_size(bool p_element, int32_t p_attributes) const { return p_element ? 4 + 4 * (uint32_t)p_attributes : 2; }
+	uint32_t _source_record(NodeId p_node, bool p_make, int32_t p_attributes);
+	void _source_erase(NodeId p_node, NodeType p_type);
+	void _source_compact();
+	void _source_remove_attribute(NodeId p_node, uint32_t p_index);
+	void _source_clear() {
+		source_slot.clear();
+		source_pool.clear();
+		source_garbage = 0;
+	}
 	LocalVector<NodeId> free_list;
 	LocalVector<NodeId> destroyed_elements; // for the style engine to forget, because their slots are given to new nodes at once (take_destroyed_elements())
 	LocalVector<int32_t> released_styles; // the style slots of destroyed nodes, for the style engine to let go of (take_released_styles())
@@ -610,6 +626,25 @@ public:
 	static uint64_t get_name_normalisation_count(); // tests: attribute names read for capital letters on this thread since it began
 	bool has_attribute(NodeId p_node, const AttrName &p_name) const { return get_attribute(p_node, p_name) != nullptr; }
 	void set_attribute(NodeId p_node, const StringName &p_name, const String &p_value);
+	// Where the node came from in the parsed text (code points, see SourceSpan): invalid for a node made by script or implied by the parser, and
+	// again once its text or an attribute's value is changed. An element's span runs from its start tag through its end tag; the span of an
+	// attribute is `name="value"`, and its value's span is the value between the quotes (invalid for a bare attribute). An element's start tag
+	// begins where the element does (set_span() and set_start_tag_span() refuse a different begin once the other is set).
+	SourceSpan get_span(NodeId p_node) const;
+	SourceSpan get_start_tag_span(NodeId p_node) const;
+	SourceSpan get_attribute_span(NodeId p_node, uint32_t p_index) const;
+	SourceSpan get_attribute_value_span(NodeId p_node, uint32_t p_index) const;
+	void set_span(NodeId p_node, SourceSpan p_span);
+	void set_start_tag_span(NodeId p_node, SourceSpan p_span);
+	// Makes room for p_count attributes' spans (the parser, before it sets them).
+	void reserve_attribute_spans(NodeId p_node, uint32_t p_count);
+	void set_attribute_spans(NodeId p_node, uint32_t p_index, SourceSpan p_span, SourceSpan p_value_span);
+	// Gives p_to the value spans of p_from's attributes (a clone: its attributes are the same, in the same order).
+	void copy_attribute_value_spans(NodeId p_from, NodeId p_to);
+	// Writes the spans of the nodes again with no room to spare (a parse that is done: the vectors grow by half again as they fill).
+	void trim_source() { _source_compact(); }
+	// The heap the spans of the nodes take, for the tests.
+	uint64_t get_source_bytes() const { return (uint64_t)source_slot.size() * 4 + (uint64_t)source_pool.size() * 4; }
 	void remove_attribute(NodeId p_node, const StringName &p_name);
 	// The `style` attribute written from script as typed values (StyleEngine::set_inline_typed()) is not turned into text until it is read:
 	// every accessor above does that for the node asked about, and so must a reader that walks Node::attributes itself
