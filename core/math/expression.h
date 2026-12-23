@@ -258,6 +258,8 @@ protected:
 	Vector<String> input_names;
 
 	bool execution_error = false;
+	bool (*call_filter)(void *, const Variant &, const StringName &, const Variant **, int, Object *, String &) = nullptr;
+	void *call_filter_user = nullptr;
 	bool _execute(const Array &p_inputs, Object *p_instance, Expression::ENode *p_node, Variant &r_ret, bool p_const_calls_only, String &r_error_str);
 
 protected:
@@ -266,6 +268,15 @@ protected:
 public:
 	Error parse(const String &p_expression, const Vector<String> &p_input_names = Vector<String>());
 	Variant execute(const Array &p_inputs = Array(), Object *p_base = nullptr, bool p_show_error = true, bool p_const_calls_only = false);
+	// A check every method call goes through before it runs (not exposed to scripts). The filter gets the object or value the
+	// method is called on, the method, the arguments and the base object of the execution (what a bare call is made on); it
+	// returns false, with the reason in the last parameter, to refuse the call: the execution then fails with that reason.
+	// Null (the default) is no check. The HTML UI sandbox is the user.
+	typedef bool (*CallFilter)(void *p_user, const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_base, String &r_reason);
+	void set_call_filter(CallFilter p_filter, void *p_user = nullptr) {
+		call_filter = p_filter;
+		call_filter_user = p_user;
+	}
 	bool has_execute_failed() const;
 	String get_error_text() const;
 

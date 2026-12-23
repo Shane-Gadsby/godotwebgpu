@@ -155,6 +155,19 @@ void ResourceGate::warn_once(const String &p_key, const String &p_message) const
 	WARN_PRINT(p_message);
 }
 
+void ResourceGate::blocked_once(const String &p_key, const String &p_message) const {
+	if (warned.has(p_key)) {
+		return;
+	}
+	warned.insert(p_key);
+	if (reporter) {
+		reporter(reporter_user, p_message);
+		print_verbose(p_message);
+	} else {
+		WARN_PRINT(p_message);
+	}
+}
+
 bool ResourceGate::count_image(const String &p_path) const {
 	if (!limits || images_seen.has(p_path)) {
 		return true;

@@ -72,9 +72,17 @@ class ResourceGate {
 	const Limits *limits = nullptr;
 	mutable HashSet<String> images_seen;
 	mutable HashSet<String> warned;
+	void (*reporter)(void *, const String &) = nullptr;
+	void *reporter_user = nullptr;
 
 public:
 	void set_limits(const Limits *p_limits) { limits = p_limits; }
+	// Where a block is told to besides the log: the view's console (HtmlView sets it), called once per kind and file.
+	void set_reporter(void (*p_reporter)(void *, const String &), void *p_user) {
+		reporter = p_reporter;
+		reporter_user = p_user;
+	}
+	bool is_sandboxed() const { return limits && limits->sandbox; }
 	const Limits *get_limits() const { return limits; }
 	void reset() {
 		images_seen.clear();
@@ -86,6 +94,8 @@ public:
 	bool allows_path(const String &p_path) const;
 	// Warns once per (kind, what), so a page that names the same bad file a thousand times costs one line.
 	void warn_once(const String &p_key, const String &p_message) const;
+	// What a sandbox refuses: once per key, to the reporter (the view's console) when there is one, else as a warning.
+	void blocked_once(const String &p_key, const String &p_message) const;
 	// Called with each image the page asks for: false when it is a new one and the page already uses max_images.
 	bool count_image(const String &p_path) const;
 	// p_check_pixels is false for a vector image, whose declared size is not what is allocated (it is rasterised at the box it fills).

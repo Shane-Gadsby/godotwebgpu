@@ -307,6 +307,7 @@ public:
 	static bool is_global_name(const StringName &p_name);
 	// The autoload node or engine singleton named p_name, when it exists now (autoloads are only in the tree when the game runs).
 	static bool get_global(const StringName &p_name, Variant &r_value);
+	static bool _get_global_for(HtmlView &p_view, const StringName &p_name, Variant &r_value);
 	// The object of the nearest model (a model set on an element around p_node, then the view's) that has a method of that name, for an
 	// on:* handler the view's script and its scene owner do not have. Null when none does.
 	Object *find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method);

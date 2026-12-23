@@ -89,6 +89,12 @@ HtmlView::HtmlView() {
 	style_engine.set_user_agent_sheet_enabled(true);
 	limits = Limits::from_project_settings();
 	gate.set_limits(&limits);
+	gate.set_reporter(
+			[](void *p_view, const String &p_text) {
+				// What a sandbox refused goes to the view's console as well as the log.
+				static_cast<HtmlView *>(p_view)->console_page_entry(HtmlUI::HtmlConsole::LEVEL_WARNING, p_text.begins_with("HtmlView: ") ? p_text.substr(10) : p_text);
+			},
+			this);
 	layout_engine.gate = &gate;
 	measure_engine.gate = &gate;
 	layout_engine.media = &media;

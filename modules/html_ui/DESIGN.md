@@ -364,6 +364,11 @@ to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside cont
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
 
+The sandbox (task 611) checks calls: every expression runs with `Expression::set_call_filter()`
+(`binding_call_filter` in `view/html_binding.cpp`), every on:* handler passes `HtmlView::sandbox_allows_call()` in
+`_call_on_handler` before `callp`, and `ViewBindings::_get_global_for()` refuses autoloads and singletons, so there is no path
+that names a method without being checked. What is refused is told once with `HtmlView::sandbox_blocked()` (the console).
+
 ## Filters and blending (task 179)
 
 `DisplayList::filters` (`FilterSpec`) and `viewports` (`ViewportSpec`). A filter layer is a `PAINT_PUSH_LAYER` with

@@ -628,7 +628,10 @@ Containers that cover the screen need `pointer-events: none`, and their controls
 **View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
 grows to what it needs at that size, not at 0 x 0.
 
-**Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading.
+**Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading. A sandboxed page:
+- reads only inside its roots; `-godot-stylebox`, `-godot-material` and `shader()` are off.
+- cannot name an autoload or engine singleton (`OS`, `Input`, `Engine`, `PlayerSettings`) in a handler or binding, cannot use `%Name`, and may call only methods its own view, component or model **script** defines (not `call()`, `set()`, `queue_free()`, `get_tree()`), the methods of its own `HtmlEvent` and `HtmlElement`, and those of plain values (`name.to_upper()`). A method of any other object is refused, and so is a `Callable` or `Signal` argument. To let a mod do more, add a method to the model that does exactly that: `func buy(id): shop.buy(id)`.
+- gets one console entry for each blocked call or file, naming it and why; the page carries on without it.
 
 **Player text.** Use `{{ }}`, `bind:text` or `text_content`. Never join it into `inner_html` or `load_html_string()`.
 
