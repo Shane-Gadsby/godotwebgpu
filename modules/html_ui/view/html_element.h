@@ -185,6 +185,12 @@ public:
 	void blur();
 	void click();
 	void scroll_into_view();
+	// The scroll container of a bind:virtual list (task 631): scrolls so that item p_index is in view (p_align "start", "center", "end" or
+	// "nearest"), the rows built so far (the first index and one past the last; (0, 0) when it is not a virtual list's container), and the
+	// element of the row of item p_index (null when that row is not built).
+	bool scroll_to_index(int p_index, const String &p_align = "start");
+	Vector2i get_virtual_range() const;
+	Ref<HtmlElement> get_virtual_row(int p_index) const;
 
 	// <canvas>, <video> and <iframe> (view/html_media.cpp). A canvas shows a Texture2D, a SubViewport or an Image of its own; a
 	// video plays through a VideoStreamPlayer; an iframe is a nested HtmlView.

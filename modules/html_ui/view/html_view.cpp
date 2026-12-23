@@ -3094,6 +3094,7 @@ Dictionary HtmlView::get_binding_stats() const {
 	d["rows_created"] = (int64_t)s.rows_created;
 	d["rows_removed"] = (int64_t)s.rows_removed;
 	d["rows_moved"] = (int64_t)s.rows_moved;
+	d["rows_recycled"] = (int64_t)s.rows_recycled;
 	d["write_backs"] = (int64_t)s.write_backs;
 	d["errors"] = (int64_t)s.errors;
 	d["flushes"] = (int64_t)s.flushes;

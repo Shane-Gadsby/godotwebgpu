@@ -1112,6 +1112,24 @@ void HtmlElement::scroll_into_view() {
 	view->scroll_node_into_view(node);
 }
 
+bool HtmlElement::scroll_to_index(int p_index, const String &p_align) {
+	ELEMENT_VIEW(false);
+	ERR_FAIL_COND_V_MSG(p_align != "start" && p_align != "center" && p_align != "end" && p_align != "nearest", false, "scroll_to_index(): align is \"start\", \"center\", \"end\" or \"nearest\".");
+	return view->bindings.virtual_scroll_to(*view, node, p_index, p_align);
+}
+
+Vector2i HtmlElement::get_virtual_range() const {
+	ELEMENT_VIEW(Vector2i());
+	int first = 0, last = 0;
+	return view->bindings.get_virtual_range(*view, node, first, last) ? Vector2i(first, last) : Vector2i();
+}
+
+Ref<HtmlElement> HtmlElement::get_virtual_row(int p_index) const {
+	ELEMENT_VIEW(Ref<HtmlElement>());
+	const HtmlUI::NodeId row = view->bindings.get_virtual_row(*view, node, p_index);
+	return row == HtmlUI::INVALID_NODE ? Ref<HtmlElement>() : view->get_element_handle(row);
+}
+
 void HtmlElement::scroll_to(const Vector2 &p_position, int p_behavior) {
 	ELEMENT_VIEW_VOID();
 	view->scroll_node_to(node, p_position, (HtmlView::ScrollBehavior)CLAMP(p_behavior, 0, 2));
@@ -1385,6 +1403,9 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlElement::scroll_to, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlElement::scroll_by, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("scroll_to_index", "index", "align"), &HtmlElement::scroll_to_index, DEFVAL("start"));
+	ClassDB::bind_method(D_METHOD("get_virtual_range"), &HtmlElement::get_virtual_range);
+	ClassDB::bind_method(D_METHOD("get_virtual_row", "index"), &HtmlElement::get_virtual_row);
 	ClassDB::bind_method(D_METHOD("get_scroll_position"), &HtmlElement::get_scroll_position);
 	ClassDB::bind_method(D_METHOD("get_scroll_size"), &HtmlElement::get_scroll_size);
 	ClassDB::bind_method(D_METHOD("get_client_size"), &HtmlElement::get_client_size);

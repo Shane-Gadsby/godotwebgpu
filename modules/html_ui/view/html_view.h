@@ -345,6 +345,9 @@ private:
 	bool paint_soft = false;
 	LocalVector<HtmlUI::BoxId> scrolled_boxes; // scroll containers whose scroll offset or scrollbar visual changed since the last build
 	void _mark_scrolled_box(HtmlUI::BoxId p_box) {
+		if (unlikely(rare.is_made() && !rare->virtual_lists.is_empty() && p_box < layout_tree.boxes.size())) {
+			bindings.virtual_scrolled(*this, layout_tree.boxes[p_box].node); // a bind:virtual list builds the rows the new offset shows
+		}
 		if (p_box != HtmlUI::INVALID_BOX && !scrolled_boxes.has(p_box)) {
 			scrolled_boxes.push_back(p_box);
 		}
@@ -811,6 +814,7 @@ private:
 		HashMap<HtmlUI::NodeId, String> dialog_return_values;
 		HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
 		HashMap<HtmlUI::NodeId, HtmlUI::ScrollFollowState> scroll_follow; // -godot-scroll-follow: end (view/html_view_scroll_keep.cpp)
+		HashMap<HtmlUI::NodeId, uint32_t> virtual_lists; // the scroll container of a bind:virtual list -> its bind:for binding (view/html_binding.cpp, task 631)
 		HashMap<String, SheetOverride> sheet_overrides;
 		HashSet<String> warned_css; // the lint findings already reported to the debugger
 		HashSet<String> reported_handlers; // the on:* handlers the load check found no method for, by attribute, method and place (task 637): told once
