@@ -37,6 +37,45 @@ each WebGPU pair (`build-linux.sh --skip-webgl` / `--web-renderers`, `build.sh` 
 (`Engine.chooseRenderer()` in `platform/web/js/engine/engine.js`) and the WebGL half runs with `--rendering-method
 gl_compatibility --rendering-driver opengl3`. Check engine JS changes with Closure (`use_closure_compiler=yes`, trap 138). What each fork module adds to a web template (html_ui 1.7 MB gzipped, raycast 0.26, Box3D 0.25, MetaHuman 0.22) and how to build without it: `webgpu_notes/TASKS.md` §4.149.
 
+## Slimming the HtmlView module (web templates and other export templates)
+
+`modules/html_ui` adds about 1.5 MB gzipped to a web template (§4.149, §4.156). Most of that is the module itself (style, layout and paint), which a
+game that uses `HtmlView` needs whole. What a game may not need can be left out with SCons options (`modules/html_ui/config.py`), each **on by
+default**, so a plain build changes nothing. Measured on the template of the line above (WebGPU, `dlink_enabled=yes`, `threads=no`, release; the
+module's `-Oz` as always), the `godot.side.web...wasm` that holds the module, `gzip -9`, one build per row (board task 626):
+
+| option (off) | what goes | wasm raw | gzipped | zip |
+|---|---|---|---|---|
+| none (the baseline) | | 53,516,041 | 15,627,313 | 16,629,485 |
+| `html_ui_tester=no` | `HtmlUITester`, the class that drives a view for a game's own tests | -67,302 | -20,841 | -20,275 |
+| `html_ui_3d=no` | `HtmlView3D` and `HtmlPointer3D`, the page on a quad in the 3D world | -74,057 | -24,832 | -25,765 |
+| `html_ui_video_controls=no` | the control bar of `<video controls>` | -17,474 | -9,025 | -8,944 |
+| `html_ui_hyphenation=no` | the built-in English patterns of `hyphens: auto` | -100,390 | -50,852 | -52,323 |
+| the four above | | -259,187 | -103,307 | -102,040 |
+| `lottie=no` (`modules/svg`, there before) | ThorVG's Lottie loader; `<lottie>` stays empty | -183,550 | -73,888 | -74,821 |
+| `html_ui_input_glyphs=no` (there before) | the Kenney button and key glyphs `<godot-input>` draws | -110,873 | -35,434 | -35,639 |
+| all of the six | | -554,285 | -210,685 | -212,994 |
+
+So the options together take 0.21 MB off a 15.6 MB download: 1.4 % of the template, a seventh of what the module adds. The main wasm
+(`godot.web...wasm`, 1.4 MB raw) does not move. Rebuild with the same options in every tree that exports (editor and templates need the same
+shader toolchain, not the same module options: a game exported with a slim template runs the page in the editor with every part).
+
+- **A part left out says so.** A page that uses one gets a console message once, never a crash: `<lottie>` ("this build has no Lottie support"),
+  `<video controls>` ("this build has no video control bar", the video plays with no bar), `hyphens: auto` on an English page ("no built-in
+  hyphenation patterns"; patterns a project registers with `html_ui/text/hyphenation_dictionaries` still work), `<godot-input>` (text instead
+  of glyphs, `HtmlInputGlyphs.has_builtin_glyphs()`). A script that names `HtmlUITester`, `HtmlView3D` or `HtmlPointer3D` does not parse, as for
+  any class a build leaves out; a scene that holds one loads it as a missing node.
+- **Editor builds ignore the options** (they print one line saying so): the editor, its tests and its tooling use every part.
+- A flipped option recompiles three files (`register_types.cpp`, `view/video_controls.cpp`, `layout/hyphenation.cpp`), not the module: they are
+  built in a clone of the environment that carries the defines (`HTML_UI_TESTER_DISABLED`, `HTML_UI_3D_DISABLED`,
+  `HTML_UI_VIDEO_CONTROLS_DISABLED`, `HTML_UI_HYPHENATION_DISABLED`); a part that owns whole files (`html_ui_tester`, `html_ui_3d`) is not compiled.
+- Checked in real-GPU Chrome: `modules/html_ui/tests/slim_web/run.mjs --template <zip> --left-out tester,3d,video,hyphenation,lottie` exports a
+  page that uses every part and checks what is drawn and what the console says (catalogue: `webgpu_tests/CATALOGUE.md`).
+- **Not an option, and why.** The editor, DevTools (`editor/cdp`) and the language service are already compiled only into editor builds
+  (`SCsub`), so a template has none of them. The accessibility tree (about 0.2 MB of objects) is held by `HtmlView` itself (`a11y` member,
+  text scale and colour vision share its file), and the UA sheet, the style, layout and paint code are what every page runs: leaving them out
+  needs edits in `view/html_view.h` and stubs behind each, which a later task can do if 0.05 MB more is worth it.
+
 ## `wgsl_convert_cli`
 
 `bin/wgsl_convert_cli` (the standalone host tool that does build-time SPIR-V→WGSL precompilation (our passes + SPIRV-Cross's WGSL backend)) is a **separate native build**, independent of Emscripten and of the two builds above:
