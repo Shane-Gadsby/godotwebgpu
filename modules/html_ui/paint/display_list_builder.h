@@ -167,10 +167,9 @@ struct DisplayListContext {
 // state, test switches and per-build statistics.
 struct PaintCache {
 	uint64_t epoch = 0; // what the build as a whole depended on (text mode, scale, viewport, full layouts, stylebox serial)
-	Vector2 prev_viewport; // the viewport's size the last build was made for (a resize builds the root again, task 687)
+	uint32_t prev_viewport_key = 0xFFFFFFFF; // the viewport's size the last build was made for (a resize builds the root again, task 687): see viewport_key()
+	NodeId prev_focus_node = INVALID_NODE; // (before the 8 byte members, so that no word is lost to padding)
 	uint64_t prev_focus_key = 0;
-	NodeId prev_focus_node = INVALID_NODE;
-	bool prev_pointer_valid = false;
 	Vector2 prev_pointer;
 	uint32_t reused = 0; // chunks kept unchanged from the last build
 	uint32_t recorded = 0; // chunks built (full rebuild) or total mounted chunks
@@ -181,6 +180,14 @@ struct PaintCache {
 	uint32_t chunks_kept = 0; // chunks kept without rebuilding on the last build
 	uint32_t ops_rebuilt = 0; // PaintOps emitted by rebuilt chunks on the last build
 	bool full_rebuild = true; // whether the last build took the full chunk-tree path
+	// The flags together, so that they take one word (a view carries this struct whether it uses it or not).
+	bool prev_pointer_valid = false;
+	bool enabled = true; // the tests turn it off to compare against a fresh build
+	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
+	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
+	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
+	bool test_viewport_epoch = false; // tests only: a resize builds the whole list again, as before task 687
+	bool test_no_patch = false; // tests only: paint a chunk again whole for a change to some of its boxes or to its scroll offset, as before task 713
 	// What the last build showed of the typewriter, the text effects, find and a touch selection in each text box (a signature of it), and the
 	// boxes it isolated for a blending descendant: the next build paints again the boxes whose answer is not the same (task 622).
 	HashMap<BoxId, uint64_t> prev_fx_sig;
@@ -198,15 +205,9 @@ struct PaintCache {
 		uint32_t generation = 0;
 	};
 	HashMap<NodeId, SvgText> svg_texts;
-	bool enabled = true; // the tests turn it off to compare against a fresh build
-	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
-	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
-	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
 	uint32_t env_reused = 0; // chunks of the last incremental build kept for an environment other than the one they were built in (task 712)
-	bool test_viewport_epoch = false; // tests only: a resize builds the whole list again, as before task 687
 	static inline uint32_t backdrop_walks = 0; // subtree_has_backdrop() walks of boxes since the cache was made (a page with no backdrop-filter makes none)
 	static inline bool test_old_moved_patch = false; // tests only: patch the layer of a moved element only when it is a leaf box on a page that does not cull, as before task 724 (DL-7)
-	bool test_no_patch = false; // tests only: paint a chunk again whole for a change to some of its boxes or to its scroll offset, as before task 713
 	uint32_t box_patches = 0; // chunks of the last incremental build whose ops of a few boxes were set in place (task 713)
 	uint32_t scroll_patches = 0; // chunks of the last incremental build whose scroll layer and scrollbars were set in place (task 713)
 	uint32_t ops_patched = 0; // PaintOps emitted again by those patches

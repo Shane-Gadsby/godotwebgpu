@@ -6499,8 +6499,13 @@ class Builder {
 	}
 
 	// The size of the viewport the list was built for: the layout's, which a page in a vertical flow keeps in its own axes.
-	Vector2 viewport_now() const {
-		return Vector2(tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x, tree.viewport_height > 0.0f ? tree.viewport_height : ctx.viewport_size.y);
+	// A size in whole pixels fits one word; another one is never the same as the last, so the root is built again for it (a small chunk).
+	uint32_t viewport_now() const {
+		const Vector2 v(tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x, tree.viewport_height > 0.0f ? tree.viewport_height : ctx.viewport_size.y);
+		if (v.x < 0.0f || v.y < 0.0f || v.x > 65534.0f || v.y > 65534.0f || v.x != Math::floor(v.x) || v.y != Math::floor(v.y)) {
+			return 0xFFFFFFFF;
+		}
+		return (uint32_t(v.x) << 16) | uint32_t(v.y);
 	}
 
 	bool cull_should_run() const {
@@ -7736,7 +7741,7 @@ class Builder {
 
 		// The canvas is as big as the viewport, and so is the part that can be seen: the root's own ops (the canvas background) and what the
 		// chunks below read of the visible rectangle (can_reuse_chunk()) are the builds that a resize changes.
-		if (pc->prev_viewport != viewport_now()) {
+		if (pc->prev_viewport_key != viewport_now() || pc->prev_viewport_key == 0xFFFFFFFF) {
 			dirty_self.insert(0);
 		}
 		// 1. LayoutTree::damage (skipped when test_ignore_sig is set, so geometry test checks can fail).
@@ -8356,7 +8361,7 @@ class Builder {
 			out.ensure_flat();
 		}
 
-		pc->prev_viewport = viewport_now();
+		pc->prev_viewport_key = viewport_now();
 		pc->prev_focus_key = ctx.focus_key;
 		pc->prev_focus_node = cur_focus_node;
 		pc->prev_pointer_valid = ctx.pointer_valid;
@@ -8457,7 +8462,7 @@ class Builder {
 		}
 		if (pc) {
 			pc->epoch = cache_epoch;
-			pc->prev_viewport = viewport_now();
+			pc->prev_viewport_key = viewport_now();
 			pc->prev_focus_key = ctx.focus_key;
 			pc->prev_focus_node = ctx.focus_key ? (NodeId)((ctx.focus_key & 0xFFFFFFFFULL) - 1) : INVALID_NODE;
 			pc->prev_pointer_valid = ctx.pointer_valid;
