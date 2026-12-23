@@ -1046,6 +1046,7 @@ TEST_CASE("[HtmlUI][Perf][Incremental] the item that fills a fixed-size row is l
 		const bool grid = String(c.in).contains("grid-area");
 		const String html = vformat("<div id=\"top\" style=\"%s\"><p id=\"above\">above</p><div class=\"in\" id=\"in\" style=\"%s\"><div class=\"tr\" id=\"tr\" style=\"%s\"><div class=\"p\" id=\"a\">a</div><div class=\"th\"></div><div class=\"p\" id=\"b\">b</div></div>%s</div></div>", grid ? "display:grid" : "", c.in, c.track, c.after);
 		IncPage page(html, CSS);
+		page.tree.soft_regions_enabled = false; // (this is the rule for a region of a fixed size: a box that sizes by its content has its own test, [SoftRegions])
 		CHECK(page.diff_from_scratch().is_empty());
 		const BoxId track = page.tree.node_to_box.find(page.id("tr"))->value;
 		const char *styles[] = { "flex-grow:0.2", "flex-grow:0.9", "flex-grow:0", "flex-grow:0.5;width:700px;flex-basis:auto" };
@@ -1108,6 +1109,7 @@ TEST_CASE("[HtmlUI][Perf][Incremental] the box of an empty element is made new i
 TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region, and the layout stays right") {
 	// No fixed size: the item's size is the content's, so a change inside it moves the grid (never confined).
 	IncPage page(slot_grid_html("", 24), SLOT_CSS);
+	page.tree.soft_regions_enabled = false; // (the rule for a region of a fixed size: a box that sizes by its content has its own test, [SoftRegions])
 	CHECK(page.diff_from_scratch().is_empty());
 	const uint32_t before = page.tree.region_layouts;
 	for (int i = 0; i < 6; i++) {
@@ -1118,6 +1120,7 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region
 	CHECK(page.tree.region_layouts == before);
 	// Baseline-aligned fixed-size items read the baseline inside them.
 	IncPage base_page(slot_grid_html("width:48px;height:48px;align-self:baseline", 12), SLOT_CSS);
+	base_page.tree.soft_regions_enabled = false;
 	for (int i = 0; i < 4; i++) {
 		Fixture::Edit e = { "n2", "t", i % 2 ? "x" : "y" };
 		apply_edit(base_page, e);

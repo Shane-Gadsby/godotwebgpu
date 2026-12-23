@@ -287,7 +287,13 @@ public:
 	void finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	// finish_page() after a layout that laid out only the regions p_tops (boxes that nothing outside them reads, in a page of one flow): the
 	// overflow of the boxes inside them is settled again, then the boxes above them, up to where one's does not change.
-	void finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical, const LocalVector<BoxId> *p_transformed = nullptr);
+	// p_soft: regions whose overflow was already settled when they were laid out (with what their ink and hit rectangles were before).
+	struct SoftRegion {
+		BoxId box;
+		Rect2 ink;
+		Rect2 hit_ink;
+	};
+	void finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical, const LocalVector<BoxId> *p_transformed = nullptr, const LocalVector<SoftRegion> *p_soft = nullptr);
 	void settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	void layout_root(const Vector2 &p_viewport); // layout_everything() without the box tree build: the layout from the ICB down
 	// The layout cache. cache_lookup() says whether the subtree below p_box is still what laying it out with these inputs would

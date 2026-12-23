@@ -354,8 +354,10 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 	Box &bx = b(p_box);
 	if (p_mode == INTRINSIC_MIN) {
 		bx.cached_min_content = result;
+		bx.seen_min_content = result;
 	} else {
 		bx.cached_max_content = result;
+		bx.seen_max_content = result;
 	}
 	return result;
 }
@@ -1398,7 +1400,7 @@ void FlowCtx::finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physic
 	settle_document_overflow(compute_overflow(*this, 0, &tree.scroll_containers, skip_kept), root_frame, p_viewport_physical);
 }
 
-void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical, const LocalVector<BoxId> *p_transformed) {
+void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical, const LocalVector<BoxId> *p_transformed, const LocalVector<SoftRegion> *p_soft) {
 	tree.layout_stamp++;
 	tree.overflow_boxes = 0;
 	// What the boxes above a region read of it that this changes (compute_overflow()): its ink and where it can be hit. (Its border box,
@@ -1407,8 +1409,19 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 		Rect2 ink, hit_ink;
 	};
 	LocalVector<Seen> before;
+	auto soft_of = [&](BoxId p_box) -> const SoftRegion * {
+		if (p_soft) {
+			for (const SoftRegion &r : *p_soft) {
+				if (r.box == p_box) {
+					return &r;
+				}
+			}
+		}
+		return nullptr;
+	};
 	for (BoxId t : p_tops) {
-		before.push_back({ b(t).ink_rect(), b(t).hit_rect() });
+		const SoftRegion *soft = soft_of(t);
+		before.push_back(soft ? Seen{ soft->ink, soft->hit_ink } : Seen{ b(t).ink_rect(), b(t).hit_rect() });
 	}
 	// The scroll containers inside the regions (and the boxes the rebuild dropped) go from the list: the walk of each region brings its own.
 	uint32_t kept = 0;
@@ -1416,7 +1429,7 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 		const BoxId id = tree.scroll_containers[i];
 		bool keep = tree.boxes[id].style && tree.boxes[id].parent != INVALID_BOX;
 		for (BoxId a = id; a != INVALID_BOX && keep; a = tree.boxes[a].parent) {
-			keep = !p_tops.has(a);
+			keep = !p_tops.has(a) || soft_of(a); // (a region that settled its own overflow when it was laid out has its scroll containers in the list)
 		}
 		if (keep) {
 			tree.scroll_containers[kept++] = id;
@@ -1424,7 +1437,9 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 	}
 	tree.scroll_containers.resize(kept);
 	for (BoxId t : p_tops) {
-		(void)compute_overflow(*this, t, &tree.scroll_containers);
+		if (!soft_of(t)) {
+			(void)compute_overflow(*this, t, &tree.scroll_containers);
+		}
 	}
 	// Then the boxes above them, each from its children's (the ones that did not change are what they were), until one's own ink and hit ink
 	// are what they were: nothing higher reads anything else of it. All regions are done first, so a box above two of them sees both.
@@ -2002,6 +2017,35 @@ static bool may_contain_positioned(const FlowCtx &p_ctx, const LayoutTree &p_tre
 	return false;
 }
 
+// Whether a box can be laid out again on its own with the inputs of its last layout, and stand if what its parents read of it comes out
+// as it was (task 623): its size, its baselines, its margins as a block (what collapses through it) and its min-content and max-content
+// widths. A box in flow with a box of its own and the result of that last layout in the cache, with nothing below it that is positioned
+// (what it contains is then all in it) and no float in it or beside it (a float reaches across its siblings). Unlike a region of a fixed
+// size, its size comes from its content.
+static bool soft_region_ok(FlowCtx &p_ctx, const LayoutTree &p_tree, BoxId p_box) {
+	const Box &rb = p_tree.boxes[p_box];
+	if (rb.anonymous || rb.node == INVALID_NODE || rb.pseudo != PSEUDO_ELEMENT_NONE || !rb.style || rb.parent == INVALID_BOX || rb.parent == 0) {
+		return false;
+	}
+	if ((rb.type != BOX_BLOCK_CONTAINER && rb.type != BOX_FLEX && rb.type != BOX_GRID) || rb.inline_level) {
+		return false;
+	}
+	if (!rb.cache_cur.valid || rb.cache_cur.key.style != rb.style || rb.cache_cur.float_dependent || rb.cache_cur.key.plan != 0 || rb.contains_float || rb.cache_prev.valid || rb.hfw_valid) {
+		return false; // (one that its parent asked for more than one result, or measured at a width, was read for more than the last result)
+	}
+	if (p_ctx.is_out_of_flow(p_box) || rb.style->float_side != 0 || rb.contents_skipped || rb.ruby != 0 || rb.orthogonal || rb.summary_state || rb.frame != rb.view_frame) {
+		return false;
+	}
+	if (rb.style->is_multicol() || inside_multicol(p_ctx, p_box) || (rb.style->display >= DISPLAY_TABLE && rb.style->display <= DISPLAY_TABLE_CAPTION)) {
+		return false; // (columns cut what is in them after it is laid out: layout_multicol() runs over all of its content)
+	}
+	const Box &parent = p_tree.boxes[rb.parent];
+	if (parent.style && (parent.style->is_multicol() || (parent.style->display >= DISPLAY_TABLE && parent.style->display <= DISPLAY_TABLE_CAPTION))) {
+		return false;
+	}
+	return !may_contain_positioned(p_ctx, p_tree, p_box);
+}
+
 bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	r_tree.sync_styles(p_dom, p_styles);
 	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_epoch != p_styles.styles.epoch()) {
@@ -2267,13 +2311,20 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
 	// 2. The region root of each owner: the nearest box that is isolated (see above). When some owner has none, the change is
 	// not confined and the page is laid out from the initial containing block with the cache.
+	// A box whose size comes from its content is no region root, yet it can be tried before the climb goes further (task 623): laid out
+	// again with the inputs it had, it may come out the size it was (and with the baselines and intrinsic widths it had), and then nothing
+	// above it can tell. Those are the soft candidates of an owner, the nearest first, below its region root when it has one.
+	const bool soft_page = r_tree.soft_regions_enabled && !placed_apart && !r_tree.has_flows && !r_tree.has_sticky && !r_tree.has_skipped && !r_tree.has_cv_auto && r_tree.regional_overflow && !viewport_changed && r_tree.anchored.is_empty();
 	bool confined = true;
-	LocalVector<BoxId> regions;
-	for (BoxId ob : kept) {
+	LocalVector<BoxId> regions; // the region root of each kept owner, or INVALID_BOX when it has candidates only
+	LocalVector<LocalVector<BoxId>> soft_chains;
+	soft_chains.resize(kept.size());
+	for (uint32_t ki = 0; ki < kept.size(); ki++) {
+		const BoxId ob = kept[ki];
 		BoxId root = ob;
+		bool found = false;
 		while (true) {
 			if (root == INVALID_BOX || root == 0) {
-				confined = false;
 				break;
 			}
 			const Box &rb = ctx.b(root);
@@ -2286,22 +2337,50 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				isolated = (rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE) || filler || grid_item_ignores_content(ctx, root);
 			}
 			if (isolated || (positioned_stands_alone(ctx, r_tree, root) && !inside_multicol(ctx, root))) {
+				found = true;
 				break;
+			}
+			if (soft_page && soft_region_ok(ctx, r_tree, root)) {
+				soft_chains[ki].push_back(root);
 			}
 			root = rb.parent;
 		}
-		if (!confined) {
+		if (!found && soft_chains[ki].is_empty()) {
+			confined = false;
 			break;
 		}
-		regions.push_back(root);
+		regions.push_back(found ? root : INVALID_BOX);
 	}
-	// A region inside another is covered by it.
-	LocalVector<BoxId> tops;
+	// What a soft candidate was laid out with and what came of it, as it is before anything is rebuilt: the inputs of its last layout (the
+	// cache's entry, which the rebuild drops), and the widths its parents last read of it.
+	struct SoftPlan {
+		CacheEntry old;
+		float seen_min = -1.0f;
+		float seen_max = -1.0f;
+	};
+	HashMap<BoxId, SoftPlan> soft_plans;
 	if (confined) {
+		for (const LocalVector<BoxId> &chain : soft_chains) {
+			for (BoxId c : chain) {
+				SoftPlan plan;
+				plan.old = ctx.b(c).cache_cur;
+				plan.seen_min = ctx.b(c).seen_min_content;
+				plan.seen_max = ctx.b(c).seen_max_content;
+				soft_plans[c] = plan;
+			}
+		}
+	}
+	// The region roots to lay out, each covering the ones inside it. A region inside another is covered by it.
+	LocalVector<BoxId> tops;
+	auto find_tops = [&]() {
+		tops.clear();
 		for (BoxId r : regions) {
+			if (r == INVALID_BOX) {
+				continue;
+			}
 			bool nested = false;
 			for (BoxId other : regions) {
-				if (other == r) {
+				if (other == r || other == INVALID_BOX) {
 					continue;
 				}
 				for (BoxId a = ctx.b(r).parent; a != INVALID_BOX && !nested; a = ctx.b(a).parent) {
@@ -2312,6 +2391,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				tops.push_back(r);
 			}
 		}
+	};
+	if (confined) {
+		find_tops();
 	}
 
 	if (placed_apart) {
@@ -2509,7 +2591,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		}
 		// Intrinsic sizes of the owner and of every ancestor up to the root depend on what changed. So do the heights measured
 		// for them and the layouts they cached, up to the region root (a confined change cannot be seen above it).
-		const BoxId stop = confined ? regions[ki] : INVALID_BOX;
+		const BoxId stop = !confined ? INVALID_BOX : (!soft_chains[ki].is_empty() ? soft_chains[ki][0] : regions[ki]);
 		bool below_stop = true;
 		for (BoxId a = ob; a != INVALID_BOX; a = ctx.b(a).parent) {
 			Box &ab = ctx.b(a);
@@ -2622,6 +2704,208 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		r_tree.document_scroll_size = p_viewport;
 		phys_viewport = p_viewport;
 		r_tree.damage.mark_self(0);
+	}
+
+	// 4a. The soft candidates (task 623): each owner's nearest box whose size comes from its content is laid out again with the inputs it
+	// had. When it comes out the size it was, with the same baselines and the same min-content and max-content widths, what is above it
+	// reads the same and is not touched. Otherwise the next candidate is tried, then the owner's region root, and without one the page
+	// is laid out from the initial containing block as before.
+	LocalVector<FlowCtx::SoftRegion> soft_done;
+	bool soft_abort = false;
+	{
+		bool any_soft = false;
+		for (const LocalVector<BoxId> &chain : soft_chains) {
+			any_soft = any_soft || !chain.is_empty();
+		}
+		const bool soft_possible = confined && any_soft && !r_tree.has_flows && !r_tree.has_skipped && !positioned_changed && !viewport_changed && !had_flows;
+		for (uint32_t ki = 0; ki < kept.size() && confined && any_soft; ki++) {
+			const LocalVector<BoxId> &chain = soft_chains[ki];
+			if (chain.is_empty()) {
+				continue;
+			}
+			bool settled = false;
+			BoxId tried = INVALID_BOX; // the last candidate laid out, which came out another size
+			// (Two tries: a size that changed climbs through every content-sized box above, so the third box that comes out another size is
+			// not worth laying out alone before the page is laid out from the top, which lays it out again.)
+			// A box that came out another size twice in a row is skipped for the next two edits of it, then tried again: an edit that always
+			// changes the size would lay it out alone for nothing every time.
+			bool skip = false;
+			if (soft_possible && ctx.b(chain[0]).soft_misses >= 2) {
+				ctx.b(chain[0]).soft_misses--;
+				skip = true;
+			}
+			for (uint32_t ci = 0; soft_possible && !skip && !settled && ci < chain.size() && ci < 2; ci++) {
+				const BoxId cand = chain[ci];
+				// A candidate that an earlier owner's attempt covered (it is inside a box laid out above) stands with that one.
+				bool covered = false;
+				for (const FlowCtx::SoftRegion &d : soft_done) {
+					for (BoxId a = cand; a != INVALID_BOX && !covered; a = ctx.b(a).parent) {
+						covered = a == d.box;
+					}
+				}
+				if (covered) {
+					settled = true;
+					break;
+				}
+				// What stands between the box laid out last and this one is laid out again with it.
+				for (BoxId a = tried; a != INVALID_BOX; a = ctx.b(a).parent) { // (the box tried before too: measuring the next one left what is inside it as it measured it)
+					ctx.cache_invalidate(a);
+					ctx.b(a).cached_min_content = -1.0f;
+					ctx.b(a).cached_max_content = -1.0f;
+					if (a == cand) {
+						break;
+					}
+				}
+				// Every owner below it has its layouts dropped up to it: the box is laid out with the changes of all of them.
+				for (const BoxId other : kept) {
+					bool below = false;
+					for (BoxId a = other; a != INVALID_BOX && !below; a = ctx.b(a).parent) {
+						below = a == cand;
+					}
+					for (BoxId a = other; below && a != INVALID_BOX; a = ctx.b(a).parent) {
+						ctx.cache_invalidate(a);
+						ctx.b(a).cached_min_content = -1.0f;
+						ctx.b(a).cached_max_content = -1.0f;
+						if (a == cand) {
+							break;
+						}
+					}
+				}
+				Box &rb = ctx.b(cand);
+				const SoftPlan &plan = soft_plans[cand];
+				const LayoutCacheKey &key = plan.old.key;
+				const Vector2 old_size = rb.border_rect.size;
+				const Rect2 was_ink = rb.ink_rect(), was_hit = rb.hit_rect();
+				const EdgeSizes margin_before = rb.margin;
+				// The widths its parents read of it, taken first as they are when a parent asks (before it is laid out): measuring leaves the
+				// boxes inside as they were measured, and the layout that follows puts them right.
+				const float now_min = plan.seen_min >= 0.0f ? ctx.intrinsic_border_width(cand, INTRINSIC_MIN) : -1.0f;
+				const float now_max = plan.seen_max >= 0.0f ? ctx.intrinsic_border_width(cand, INTRINSIC_MAX) : -1.0f;
+				ctx.b(cand).forced_width = key.forced_width;
+				ctx.b(cand).forced_height = key.forced_height;
+				cache_pass++;
+				height_memo.clear();
+				step5_hits.clear();
+				r_tree.damage.limit = MAX(LayoutDamage::MIN_LIMIT, r_tree.boxes.size() / 5);
+				const uint32_t summary_start = summary_boxes.size();
+				// A box that does not make a formatting context of its own is laid out among the floats of the one it is in: there are none (its
+				// last layout was not beside any), and none comes of it (checked below).
+				FloatContext no_floats;
+				float_ctx = rb.establishes_bfc ? nullptr : &no_floats;
+				float_origin = Vector2();
+				cache_enabled = true;
+				layout_box(cand, key.space, key.cb_width, key.cb_height);
+				ctx.apply_relative_offsets(cand);
+				ctx.settle_summaries(summary_start);
+				cache_enabled = false;
+				float_ctx = nullptr;
+				Box &after = ctx.b(cand);
+				after.margin = margin_before;
+				after.forced_width = -1.0f;
+				after.forced_height = -1.0f;
+				for (const Step5Hit &hit : step5_hits) {
+					const Box &hb = ctx.b(hit.box);
+					if (hb.hit_pass == cache_pass && hb.border_rect.position != hit.pre_pos) {
+						r_tree.damage.mark_subtree(hit.box);
+					}
+				}
+				step5_hits.clear();
+				for (uint32_t i = summary_start; i < summary_boxes.size(); i++) {
+					if (ctx.b(summary_boxes[i]).summary_state) {
+						soft_abort = true; // (settle_summaries() lays each of them out again: this is a guard)
+					}
+				}
+				if (soft_abort) {
+					break;
+				}
+				// The overflow of what was laid out (a subtree the cache kept is not walked again).
+				{
+					uint32_t kept_scrolls = 0;
+					for (uint32_t i = 0; i < r_tree.scroll_containers.size(); i++) {
+						const BoxId id = r_tree.scroll_containers[i];
+						bool keep = r_tree.boxes[id].style && r_tree.boxes[id].parent != INVALID_BOX;
+						for (BoxId a = id; a != INVALID_BOX && keep; a = r_tree.boxes[a].parent) {
+							keep = a != cand;
+						}
+						if (keep) {
+							r_tree.scroll_containers[kept_scrolls++] = id;
+						}
+					}
+					r_tree.scroll_containers.resize(kept_scrolls);
+					(void)compute_overflow(ctx, cand, &r_tree.scroll_containers, true);
+				}
+				// What its parents read of it: the entry its layout left in the cache holds the size, the baselines and the margins it reports.
+				const CacheEntry &now = after.cache_cur;
+				bool same = now.valid && !now.float_dependent && !after.contains_float && after.border_rect.size == old_size && now.size == plan.old.size && floats_equal_or_both_nan(now.first_baseline, plan.old.first_baseline) && floats_equal_or_both_nan(now.last_baseline, plan.old.last_baseline) && now.through == plan.old.through;
+				for (int m = 0; m < 4 && same; m++) {
+					same = now.margins[m] == plan.old.margins[m];
+				}
+				if (same && plan.seen_min >= 0.0f) {
+					same = now_min == plan.seen_min;
+				}
+				if (same && plan.seen_max >= 0.0f) {
+					same = now_max == plan.seen_max;
+				}
+				if (same) {
+					soft_done.push_back({ cand, was_ink, was_hit });
+					settled = true;
+					r_tree.soft_region_layouts++;
+					ctx.b(cand).soft_misses = 0;
+				} else {
+					r_tree.soft_region_climbs++;
+					tried = cand;
+					ctx.b(cand).soft_misses = MIN(3, ctx.b(cand).soft_misses + 1);
+				}
+			}
+			if (soft_abort) {
+				break;
+			}
+			if (settled) {
+				regions[ki] = INVALID_BOX; // nothing above the candidate was touched, and no region root is laid out for this owner
+			} else if (regions[ki] == INVALID_BOX) {
+				confined = false;
+			} else if (tried != INVALID_BOX) {
+				// The region root is laid out in full: what stands between it and the last candidate has its layouts dropped.
+				for (BoxId a = ctx.b(tried).parent; a != INVALID_BOX; a = ctx.b(a).parent) {
+					ctx.cache_invalidate(a);
+					ctx.b(a).cached_min_content = -1.0f;
+					ctx.b(a).cached_max_content = -1.0f;
+					if (a == regions[ki]) {
+						break;
+					}
+				}
+			} else {
+				// Not tried at all: the region root's chain is as the first rebuild left it, up to the first candidate only.
+				for (BoxId a = ctx.b(chain[0]).parent; a != INVALID_BOX; a = ctx.b(a).parent) {
+					ctx.cache_invalidate(a);
+					ctx.b(a).cached_min_content = -1.0f;
+					ctx.b(a).cached_max_content = -1.0f;
+					if (a == regions[ki]) {
+						break;
+					}
+				}
+			}
+		}
+		if (soft_abort) {
+			return false; // (a full layout)
+		}
+		if (confined) {
+			find_tops();
+			// A soft region inside a region root that is laid out is laid out with it.
+			uint32_t kept_soft = 0;
+			for (uint32_t i = 0; i < soft_done.size(); i++) {
+				bool inside = false;
+				for (BoxId t : tops) {
+					for (BoxId a = soft_done[i].box; a != INVALID_BOX && !inside; a = ctx.b(a).parent) {
+						inside = a == t;
+					}
+				}
+				if (!inside) {
+					soft_done[kept_soft++] = soft_done[i];
+				}
+			}
+			soft_done.resize(kept_soft);
+		}
 	}
 
 	// 4. Lay the confined regions out again.
@@ -2754,7 +3038,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			}
 		}
 		if (done) {
-			r_tree.region_layouts += tops.size();
+			r_tree.region_layouts += tops.size() + soft_done.size();
 		}
 	}
 
@@ -2811,9 +3095,16 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	if (r_tree.has_flows || !r_tree.regional_overflow) {
 		ctx.finish_page(root_frame, p_viewport);
 	} else {
-		ctx.finish_regions(tops, root_frame, p_viewport);
+		LocalVector<BoxId> laid;
+		for (BoxId t : tops) {
+			laid.push_back(t);
+		}
+		for (const FlowCtx::SoftRegion &d : soft_done) {
+			laid.push_back(d.box);
+		}
+		ctx.finish_regions(laid, root_frame, p_viewport, nullptr, &soft_done);
 		r_tree.last_layout_regional = true;
-		r_tree.last_regions = tops;
+		r_tree.last_regions = laid;
 	}
 	return true;
 }
@@ -2946,11 +3237,13 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 		return;
 	}
 	const bool incremental = r_tree.incremental_enabled;
+	const bool soft_regions = r_tree.soft_regions_enabled;
 	const uint32_t inc_count = r_tree.incremental_layouts, full_count = r_tree.full_layouts + 1;
 	r_tree.clear();
 	r_tree.incremental_layouts = inc_count;
 	r_tree.full_layouts = full_count;
 	r_tree.incremental_enabled = incremental;
+	r_tree.soft_regions_enabled = soft_regions;
 	attach(r_tree, p_dom, p_styles);
 	height_memo.clear();
 	FlowCtx ctx(*this);
