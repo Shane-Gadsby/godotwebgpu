@@ -1359,9 +1359,16 @@ void HtmlView::_position_slots() {
 	slots_dirty = false;
 	HashSet<Control *> matched;
 	media.begin_sync();
-	// (A page that never had a slot or a media element has nothing to walk for: most of them.)
-	for (NodeId n = dom.has_seen_media_or_slot() ? dom.next_in_tree_order(dom.get_document(), dom.get_document()) : INVALID_NODE; n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		dom.note_page_walk(1);
+	// The slots and the elements that play or show media come from the Dom's registry (a page that never had one has nothing to look at:
+	// most of them), not from a walk of the page on every change. A copy: syncing an element may change the page.
+	LocalVector<NodeId> candidates;
+	if (dom.has_seen_media_or_slot()) {
+		candidates = dom.get_registry(Dom::REGISTRY_MEDIA_SLOT);
+	}
+	for (NodeId n : candidates) {
+		if (!dom.is_alive(n)) {
+			continue;
+		}
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.type == NODE_ELEMENT && media.wants_sync(n)) {
 			media.sync_node(n);

@@ -560,8 +560,7 @@ delete the line when that task lands.
   `body:has(.x)` is a walk of the page and `li:has(~ .x)` on 2,000 rows costs about 2,000 steps a row when nothing matches. One match gives up
   after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says so once. Write instead: set a class where the data is
   known (`bind:class.<name>`) and select on that. Task 624.
-- **Big pages** (2,000 rows, a language switch that rewrites everything). The DOM is walked on every change for video controls (when the
-  page has a `video`, `audio`, slot or Lottie picture), slot positions and input prompts. A running transition keeps two computed styles, about
+- **Big pages** (2,000 rows, a language switch that rewrites everything). A running transition keeps two computed styles, about
   12 KB per property. Write instead: fewer elements (rule 7). Task 624.
 - **Making an `HtmlView` during play** (damage numbers, name tags, ghosts). Each new view repeats the parse, DOM, cascade, boxes, display list
   and its own ops texture and materials: 1,310 microseconds on the main thread for Tuckr's flying ghosts against 997 for the same thing in

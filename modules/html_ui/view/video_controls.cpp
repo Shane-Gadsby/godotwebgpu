@@ -269,8 +269,9 @@ void VideoControls::sync_parts(HtmlView &p_view) {
 		return; // (no <video> was ever created: most pages, and this runs on every change)
 	}
 	LocalVector<NodeId> videos;
-	for (NodeId i = 1; i < dom.size(); i++) {
-		dom.note_page_walk(1);
+	LocalVector<NodeId> all_videos;
+	dom.get_video_nodes(all_videos); // the <video> elements there are, by node index: no walk of the page
+	for (NodeId i : all_videos) {
 		if (dom.is_alive(i) && has_controls(dom, i)) {
 			videos.push_back(i);
 		}

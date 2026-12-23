@@ -162,6 +162,10 @@ struct Node {
 	// selectors all skip it. Its tag is the reserved name of the part (`-godot-pe-slider-thumb`), which is what the
 	// pseudo-element selectors (`input::-webkit-slider-thumb`) match.
 	bool internal = false;
+	// An element the view places or syncs with a whole-page scan of its own (Dom::get_registry()): a <godot-slot>, <video>, <iframe> or
+	// <lottie>, and an <img> that has named an animation as its src (sticky: the view still has to let go of the animation when the src
+	// changes to something else).
+	bool media_candidate = false;
 	// A text node a component's template made: markup the author wrote, so a `{{ }}` in it is an interpolation (binding scans text
 	// nodes that were parsed, which have a source span, or came from a row or a template).
 	bool from_template = false;
@@ -270,7 +274,16 @@ private:
 	uint64_t top_layer_version = 0;
 	HashMap<NodeId, NodeId> implicit_anchors; // popover -> the element that invoked it (position-anchor: auto)
 	void _top_layer_prune(NodeId p_removed_root);
-	void _note_src(const String &p_value);
+
+	// The elements the view's whole-page scans look for, in tree order, so a change to the page does not walk it to find them again
+	// (task 624): rebuilt by one walk of the document the first time they are asked for after an element of the kind came into the
+	// document or went out of it, and left alone by every other change.
+	mutable LocalVector<NodeId> registries[2];
+	mutable bool registry_dirty[2] = { true, true };
+	HashSet<NodeId> video_nodes; // every <video> that is alive, attached or not (video controls are made for those too)
+	uint8_t _registry_bits(NodeId p_node) const;
+	void _registry_subtree_changed(NodeId p_root, NodeId p_parent);
+	void _note_src(NodeId p_node, const String &p_value);
 	void _note_attribute_name(const StringName &p_name);
 	int32_t max_nodes = INT32_MAX; // Limits (dom/html_limits.h); the parser and script-made nodes stop here.
 	int32_t max_depth = INT32_MAX;
@@ -481,6 +494,14 @@ public:
 	// The same among the element siblings that have the node's tag and are not parts of a control. For an element that is not itself a
 	// part of a control (a part has no cached position: false is returned and the caller counts by hand).
 	bool get_element_type_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
+	enum RegistryKind {
+		REGISTRY_MEDIA_SLOT, // what HtmlView::_position_slots() places or syncs: slots, <video>, <iframe>, <lottie>, an <img> of an animation
+		REGISTRY_PROMPT, // <godot-input>
+	};
+	// The elements of the document of that kind, in tree order (rebuilt by one walk when the set changed).
+	const LocalVector<NodeId> &get_registry(RegistryKind p_kind) const;
+	// Every <video> element that is alive, in the order they were made (node index), in the document or not.
+	void get_video_nodes(LocalVector<NodeId> &r_nodes) const;
 	// Cost counters, for the tests: siblings walked to find a position (:nth-child(), :nth-of-type(), :first-of-type ...), nodes walked to
 	// build the id index, and nodes walked by the whole-page scans of the view (slots and media, prompts, video controls).
 	uint64_t get_sibling_scan_steps() const { return sibling_scan_steps; }
