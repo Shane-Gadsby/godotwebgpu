@@ -9,13 +9,15 @@
 		[b]What is not dropped quietly.[/b] Every importer returns a [i]report[/i], an array of dictionaries with [code]file[/code], [code]line[/code] (in the source, 0 when it has no line), [code]severity[/code] ([code]"error"[/code]: the result is not a valid file; [code]"warning"[/code]: the meaning may differ, or the game must provide something; [code]"info"[/code]: converted, worth knowing), [code]code[/code] (for example [code]dialogic.voice[/code]), [code]what[/code] (what it was and what became of it) and [code]todo[/code] (what to do about it). Things with no equivalent are kept as a comment or a [code]cue[/code] where that keeps the information, and listed. After converting, the result is written and read back and checked: a problem the checker finds in it (an expression that does not parse, a jump to a node that is not there) is added to the report with the source line it came from.
 		[b]Options[/b] (the [code skip-lint]options[/code] dictionary): [code]file[/code] (the name used in the report), [code]assign_ids[/code] (default [code]true[/code]), [code]id_prefix[/code] (prefix for the new IDs), [code]variable_scope[/code] (a name such as [code]"Vars"[/code]: every variable [code]x[/code] becomes [code]Vars.x[/code]), [code]narrator[/code] (the speaker for text with no speaker, default [code]"narrator"[/code]). Dialogic: [code]strip_prefix[/code] (default [code]"character_"[/code], taken off character names), [code]folder[/code] (where to look for [code].dch[/code] character files, for the speakers' names and colours; [method convert_file] sets it), [code]label_words[/code] and [code]fall_through[/code] (see below). Ink: [code]speaker_lines[/code] (default [code]true[/code]: [code]Name: text[/code] is spoken by [code]name[/code]) and [code]player[/code] (the speaker of what a choice says, default [code]"player"[/code]).
 		[b]Dialogic.[/b] Each [code]label[/code] is a node (text before the first is [code]start[/code]), [code]jump[/code] is [code]-&gt;[/code], [code]if[/code]/[code]elif[/code]/[code]else[/code], choices with [code][if][/code] and [code][else="disable" alt_text="..."][/code], [code]set[/code], [code][signal][/code] and the other shortcodes ([code]background[/code], [code]music[/code], [code]wait[/code], [code]join[/code], [code]leave[/code]...) become [code]cue[/code] lines for the game to handle. A label falls into the next in Dialogic, so with [code]fall_through[/code] (default) a node that does not end in a jump ends with one to the next. The game of the Unleashed jam writes an [code]if[/code] with the whole event on its line and labels of several words ([code]label use shovel great, fine if {mood}==full[/code]: an action, an item, the grades it works for); with [code]label_words[/code] (default: when a file has such a label) these become a node [code]use_shovel[/code] with a [code]when[/code].
-		[codeblock]
+		[codeblocks]
+		[gdscript]
 		var result := DialogueImporter.convert("yarn", FileAccess.get_file_as_string("res://story.yarn"))
 		print(DialogueImporter.format_report(result.report, false))   # what to look at
 		if result.ok:
-		    var f := FileAccess.open("res://dialogue/story.talk", FileAccess.WRITE)
-		    f.store_string(result.source)
-		[/codeblock]
+			var f := FileAccess.open("res://dialogue/story.talk", FileAccess.WRITE)
+			f.store_string(result.source)
+		[/gdscript]
+		[/codeblocks]
 		In the editor: the Dialogue screen's [b]Node &gt; Import dialogue...[/b]. From the command line: [code]godot --headless --dialogue-import yarn story.yarn story.talk[/code] ([code]--all[/code] adds the notes, [code]--json[/code] prints JSON, [code]--strict[/code] fails on a warning).
 	</description>
 	<tutorials>

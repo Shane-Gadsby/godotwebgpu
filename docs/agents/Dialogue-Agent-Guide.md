@@ -35,13 +35,15 @@ from code, show one in an `HtmlView`, or build an editor or tool that edits dial
 
 ```text
 // res://dialogue/marra.talk
-use cast "res://dialogue/lighthouse.cast"          // speakers declared in another file
+// A comment is a line of its own: a `//` after something else on the line is part of that line.
+// Speakers declared in another file:
+use cast "res://dialogue/lighthouse.cast"
 speaker marra "Marra" portrait:res://art/marra.png color:#e6b450 voice:marra_low
 
 node start {
     cue camera close_up marra
     marra (tired): The lantern is failing.  #id:mar-0001
-    //: She means the lamp, not a person.        (a note for the translator, kept with the next line)
+    //: She means the lamp, not a person. A note for the translator, kept with the next line.
     marra (hopeful): Will you carry it?  #id:mar-0002
     - I will.  #id:mar-0003 {
         set Quest.lantern = "carried"
@@ -56,25 +58,28 @@ node start {
         set Player.coins -= 3
     }
     - [fallback]  #id:mar-0007 {
-        marra: Go on up.
+        marra: Go on up.  #id:mar-0008
     }
 }
 
-node keeper  when Quest.met_keeper {                    // a guard: the first node of this name whose `when` passes starts
+// A guard: the first node of this name whose `when` passes is the one that starts.
+node keeper  when Quest.met_keeper {
     if seen("keeper") {
-        marra: I told you.
+        marra: I told you.  #id:mar-0009
     } else if Player.coins > 10 {
-        marra: You look rich.
+        marra: You look rich.  #id:mar-0010
     } else {
-        marra: Welcome.
+        marra: Welcome.  #id:mar-0011
     }
-    call shared:crew_groan                              // runs another node and comes back
+    // Runs another node and comes back.
+    call shared:crew_groan
 }
 
-pool marra_greeting  [cooldown 20s] {                   // barks: one line is picked, not played in order (section 9)
-    marra: Evening.  [once]
-    marra: Cold, isn't it?  [if Player.coins == 0 and Weather.raining]  [priority 1]
-    marra: Mind the stairs.  [cooldown 60s] [weight 3]
+// Barks: one line is picked, not played in order (section 9).
+pool marra_greeting  [cooldown 20s] {
+    marra: Evening.  [once]  #id:mar-0012
+    marra: Cold, isn't it?  [if Player.coins == 0 and Weather.raining]  [priority 1]  #id:mar-0013
+    marra: Mind the stairs.  [cooldown 60s] [weight 3]  #id:mar-0014
 }
 ```
 
@@ -85,7 +90,7 @@ pool marra_greeting  [cooldown 20s] {                   // barks: one line is pi
   instead, `[once]` removes it after it is taken, `[fallback]` shows only when nothing else can be chosen.
 - **Commands:** `set path = expr` (also `+= -= *= /=`), `do expr` (awaited when it returns a `Signal` or a coroutine), `cue name args...`,
   `if / else if / else`, `-> node`, `-> file:node`, `-> END`, `call node` (runs it and returns).
-- **Comments:** `//` is a comment; `//:` is a note for the translator, attached to the next line or choice. Two footer lines are kept
+- **Comments:** `//` on a line of its own is a comment (after anything else on a line it is part of that line, so `set x = 1 // note` is an error); `//:` is a note for the translator, attached to the next line or choice. Two footer lines are kept
   by the tools: `//@layout name x y` (a graph's node positions) and `//@next-id N`. A writer can leave them alone.
 - **Files:** `file:node` names `file.talk` beside this file or in `res://dialogue/`. `use cast` loads speakers from a `.cast` file,
   which holds only `speaker` lines.
@@ -258,6 +263,9 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
 - **`do` waits for a `Signal` or a coroutine and nothing else.** A `do` that returns a number or an object does not wait.
 - **A name that nothing has is `null`**, not an error: `Quest.met_keeper` with no `Quest` in the context is falsy, and `set` on it reports an error
   through `error_raised` (or prints it) and the conversation goes on.
+- **A `Dictionary` context must hold every key the file reads.** `Quest` missing from the context is `null` and falsy, but `Quest` present as a Dictionary with no `met_keeper` key is
+  an error (`Invalid named index`, sent to `error_raised`): give every key a value, `false` and `0` included.
+- **A `//` after code is not a comment.** `set x = 1 // note` is a bad expression and `-> start // again` a jump to a node called `start // again`. Comments go on lines of their own.
 - **`RichTextLabel` BBCode:** `[b] [i] [u] [s] [color] [font_size]` and the like become HTML; `[pause=500]` becomes a typewriter pause, `[wait]` a pause until accept; `[speed=..]` is dropped. Use `plain` for a log or a screen reader.
 - **A template is a screen, not a node you place.** It needs the kit's tokens and `kit.css` (its own sheets are linked by the page); a project that does not use the kit
   copies a page and `ui_kit/dialogue/base.css` and styles them itself.
@@ -483,14 +491,20 @@ There is **no new syntax**: these are ordinary `cue` lines, so the text, the gra
 
 ```text
 node meeting {
-    cue face_each_other marra hero         # both turn to the other (3+ names: everyone turns to the first)
-    cue camera two_shot marra hero cut     # `cut`, or a number of seconds, ends the arguments
+    // Both turn to the other (3 or more names: everyone turns to the first).
+    cue face_each_other marra hero
+    // `cut`, or a number of seconds, ends the arguments.
+    cue camera two_shot marra hero cut
     marra: You came.
-    cue camera close_up hero marra 0.6     # the camera goes to hero, with marra as the other party
+    // The camera goes to hero, with marra as the other party.
+    cue camera close_up hero marra 0.6
     hero: I said I would.
-    cue look_at hero camera                # an actor turns to another actor, or to the camera
-    cue shot goodbye                       # plays shots["goodbye"]
-    cue camera auto                        # follow the speaker again
+    // An actor turns to another actor, or to the camera.
+    cue look_at hero camera
+    // Plays shots["goodbye"].
+    cue shot goodbye
+    // Follow the speaker again.
+    cue camera auto
 }
 ```
 

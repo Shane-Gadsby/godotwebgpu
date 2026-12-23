@@ -20,10 +20,10 @@
 		        set Quest.lantern = "carried"
 		        do Lighthouse.dim_lamp()
 		        marra: Then take it.  #id:mar-0004
-		        -> END
+		        -&gt; END
 		    }
 		    - Not today.  [once]  #id:mar-0005 {
-		        -> start
+		        -&gt; start
 		    }
 		    - I can buy oil.  [if Player.coins &gt;= 3] [locked "Costs 3 coins"]  #id:mar-0006 {
 		        set Player.coins -= 3
@@ -37,6 +37,33 @@
 		[b]Editing without text.[/b] Every statement of the tree has a number. [method get_statement] returns one as a [Dictionary], [method add_statement], [method update_statement], [method move_statement] and [method remove_statement] change the tree, and [member source] (or [method write]) writes it as text a writer can read: comments, translator notes, blank lines, line IDs and node positions are all kept, and reading the written text gives the same tree back. A graph editor uses exactly these.
 		[b]Node positions[/b] for a graph are kept in the file as [code]//@layout name x y[/code] lines at the end, which a writer can ignore. [code]//@next-id[/code] there records the highest line ID number given, so an ID is never given twice.
 		[b]Other files.[/b] [code]file:node[/code] names [code]file.talk[/code] beside this file or in [code]res://dialogue/[/code]. Loading a file never fails because of what is in it: [method get_problems] lists what is wrong, and a runner refuses a file with errors.
+		Reading, checking and making a file from code:
+		[codeblocks]
+		[gdscript]
+		var talk := DialogueResource.new()
+		talk.source = """
+		speaker marra "Marra"
+		node start {
+		    marra: The lantern is failing.  #id:mar-0001
+		    - I will.  #id:mar-0002 {
+		        -&gt; END
+		    }
+		}
+		"""
+		print(talk.is_valid())          # true: the file reads with no errors
+		print(talk.get_node_names())    # ["start"]
+		print(talk.get_problems())      # [] (each problem is a Dictionary: file, line, column, severity, code, message)
+
+		# The same file made without text, then written out as text:
+		var built := DialogueResource.new()
+		built.add_speaker("marra", "Marra")
+		var start := built.add_node("start")
+		built.add_line(start, "marra", "The lantern is failing.")
+		built.add_jump(built.add_choice(start, "I will."), "END")
+		built.assign_line_ids("mar")
+		print(built.write())            # the text of the file, ready to save
+		[/gdscript]
+		[/codeblocks]
 	</description>
 	<tutorials>
 	</tutorials>
@@ -116,7 +143,7 @@
 				Gives every line and choice that has no [code]#id[/code] one, [code]prefix-0001[/code] and up, above every number used before, and above any number given before even if that line was deleted. An empty [param prefix] is the prefix the file's IDs already have, or else the first three letters of the file's name made different from every other conversation's prefix in the project (a translation or a recording is found by the ID alone, so IDs must not repeat across files). Returns how many IDs were made.
 			</description>
 		</method>
-		<method name="find_node_id">
+		<method name="find_node_id" qualifiers="const">
 			<return type="int" />
 			<param index="0" name="name" type="String" />
 			<description>
@@ -228,7 +255,7 @@
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
-				Forgets the node's position.
+				Forgets the position saved for [param node] (its [code]//@layout[/code] line is removed from the file when it is next written). The graph editor then lays that node out again automatically.
 			</description>
 		</method>
 		<method name="remove_statement">

@@ -8,12 +8,25 @@
 		[b]How a translation is found.[/b] At run time the [DialogueRunner] asks the project's translations for the line by its ID (a CSV key), and if there is none by the text with the ID as context (a PO [code]msgctxt[/code]); with neither, the text in the file shows. Speaker names are keyed [code]speaker.&lt;id&gt;[/code] and a locked choice's reason [code]&lt;choice id&gt;.locked[/code]. So an edit to a line keeps its translation (the ID did not change) and the translator is told with [code]changed[/code] in the CSV's [code]_status[/code] column.
 		[b]Translation files.[/b] [method make_pot] writes a PO template (context is the line ID, the comments say who speaks, in which node, what came before and any translator note), and [method make_csv] a CSV that Godot's CSV importer reads, with the context in [code]_[/code] columns it ignores, merging with what a translator has already filled in.
 		[b]Recording scripts.[/b] [method make_recording_script] and [method save_recording_scripts] give each actor (the speaker's [code]actor:[/code] property, or the speaker) a sheet of ID, file name, speaker, line, context, direction and status. [method make_snapshot] records what every line says on a day; a later export given that snapshot as [code]since[/code] lists only the lines that are new or changed, the pickups.
-		[codeblock]
+		[codeblocks]
+		[gdscript]
 		# A script, for the actor of Marra, with what has been recorded already marked:
 		var options := {"actor": "marra", "format": "html", "voice_bank": DialogueVoiceBank.new()}
 		var page := DialogueLocalisation.make_recording_script(PackedStringArray(["res://dialogue"]), options)
-		[/codeblock]
+		[/gdscript]
+		[/codeblocks]
 		From the command line, [code]godot --headless --dialogue-check --missing-translations --missing-audio[/code] reports the same gaps.
+		Making a translation template and a pseudo-localised line:
+		[codeblocks]
+		[gdscript]
+		var files := PackedStringArray(["res://dialogue/marra.talk"])
+		var pot := DialogueLocalisation.make_pot(files)                  # a PO template: msgctxt is the line ID
+		var csv := DialogueLocalisation.make_csv(files, PackedStringArray(["de", "fr"]))
+		print(pot.contains("mar-0001"), " ", csv.begins_with("keys,"))   # true true
+
+		print(DialogueLocalisation.pseudo_localise("Hello [b]you[/b]", DialogueLocalisation.PSEUDO_BOTH))
+		[/gdscript]
+		[/codeblocks]
 	</description>
 	<tutorials>
 	</tutorials>
@@ -114,14 +127,14 @@
 		<method name="pseudo_localise" qualifiers="static">
 			<return type="String" />
 			<param index="0" name="text" type="String" />
-			<param index="1" name="mode" type="int" enum="DialogueLocalisation.PseudoMode" default="3" />
+			<param index="1" name="mode" type="int" default="3" />
 			<description>
 				Returns [param text] accented and/or lengthened, to test layouts. BBCode tags, [code]{expression}[/code] markers and backslash escapes are left as they are. [constant PSEUDO_ACCENTS] swaps letters for accented look-alikes ([code]Hello[/code] becomes [code]Héllo[/code]); [constant PSEUDO_LONG] doubles vowels, adds filler words to about 40% more characters and wraps the text in [code]«[/code] and [code]»[/code], so a box that clips the end is seen clipping the closing mark.
 			</description>
 		</method>
 		<method name="save_recording_scripts" qualifiers="static">
 			<return type="PackedStringArray" />
-			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="0" name="files" type="PackedStringArray" />
 			<param index="1" name="folder" type="String" />
 			<param index="2" name="options" type="Dictionary" default="{}" />
 			<description>
@@ -140,7 +153,7 @@
 	</methods>
 	<constants>
 		<constant name="PSEUDO_OFF" value="0" enum="PseudoMode">
-			The text as written.
+			The text is left as written. This is the default of [member DialogueRunner.pseudo_localisation].
 		</constant>
 		<constant name="PSEUDO_ACCENTS" value="1" enum="PseudoMode">
 			Letters are swapped for accented look-alikes.
@@ -149,7 +162,7 @@
 			Words are lengthened and the text is wrapped in [code]«[/code] and [code]»[/code].
 		</constant>
 		<constant name="PSEUDO_BOTH" value="3" enum="PseudoMode">
-			Both of the above.
+			Accents and extra length together, the usual way to test a box: the line is accented and about 40% longer, wrapped in [code]«[/code] and [code]»[/code] so a clipped line shows its missing end.
 		</constant>
 	</constants>
 </class>
