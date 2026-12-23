@@ -1537,6 +1537,7 @@ struct ComputedStyle {
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits
+	uint8_t godot_layer = 0; // -godot-layer: 0 auto, 1 view, 2 viewport (which rectangle a top layer element is laid out in and may be drawn over)
 	float hold_duration = 0.0f; // -godot-hold-duration in seconds (0: not a hold-to-confirm element)
 	uint8_t haptic = 0; // -godot-haptic (inherited): index of kw_haptic, 0 none
 	// UI sounds (-godot-sound-*, all inherited, view/html_view_sound.cpp). A name from the sound theme, or a url (res://, uid://, user://),

@@ -1208,7 +1208,7 @@ bool FlowCtx::anchor_memo_holds(BoxId p_box) {
 		return false;
 	}
 	const BoxId cb_id = bx.containing_block != INVALID_BOX ? bx.containing_block : 0;
-	if (Vector2(tree.viewport_width, tree.viewport_height) != it->value.viewport || positioned_cb_rect(cb_id) != it->value.cbr) {
+	if (Vector2(tree.viewport_width, tree.viewport_height) != it->value.viewport || positioned_cb_rect_for(p_box, cb_id) != it->value.cbr) {
 		tree.ar().miss[Vector2(tree.viewport_width, tree.viewport_height) != it->value.viewport ? 3 : 4]++;
 		return false;
 	}
@@ -1289,7 +1289,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 		}
 	}
 	const BoxId cb_id = bx.containing_block != INVALID_BOX ? bx.containing_block : 0;
-	const Rect2 cbr = positioned_cb_rect(cb_id);
+	const Rect2 cbr = positioned_cb_rect_for(p_box, cb_id);
 	const Vector2 viewport(tree.viewport_width, tree.viewport_height);
 	const WritingDir cb_writing = WritingDir::of(containing_block_style(*this, p_box, base));
 

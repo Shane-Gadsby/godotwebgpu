@@ -648,6 +648,9 @@ void HtmlView::note_input_event(const Ref<InputEvent> &p_event) {
 
 void HtmlView::input(const Ref<InputEvent> &p_event) {
 	note_input_event(p_event);
+	if (layout_tree.layer_active) {
+		_popup_layer_outside_press(p_event);
+	}
 }
 
 bool HtmlView::dispatch_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event) {

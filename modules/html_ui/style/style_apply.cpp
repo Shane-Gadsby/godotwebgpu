@@ -990,6 +990,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.scheme_dark = from.scheme_dark;
 			return;
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
+			CP(CSS_PROP__GODOT_LAYER, godot_layer)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 		case CSS_PROP_NAV_UP:
 		case CSS_PROP_NAV_DOWN:
@@ -4387,6 +4388,12 @@ _NO_INLINE_ int css_apply_longhand_group24(CssProp p, TokenReader &r, const Styl
 			}
 			s.focus_wrap = (uint8_t)v;
 			return true;
+		case CSS_PROP__GODOT_LAYER:
+			if (!kw_only(r, kw_godot_layer, v)) {
+				return false;
+			}
+			s.godot_layer = (uint8_t)v;
+			return true;
 		case CSS_PROP__GODOT_HAPTIC:
 			if (!kw_only(r, kw_haptic, v)) {
 				return false;
@@ -5451,6 +5458,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		case CSS_PROP__GODOT_EDGE_COLOR:
 		case CSS_PROP_COLOR_SCHEME:
 		case CSS_PROP__GODOT_FOCUS_WRAP:
+		case CSS_PROP__GODOT_LAYER:
 		case CSS_PROP__GODOT_HAPTIC:
 		case CSS_PROP__GODOT_SOUND_HOVER:
 		case CSS_PROP__GODOT_SOUND_PRESS:
@@ -6185,6 +6193,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	PAINT(color_scheme)
 	PAINT(scheme_dark)
 	OTHER(focus_wrap)
+	LAYOUT(godot_layer)
 	OTHER(focus_group)
 	if (!same_rare && !eq(a.rare().nav_target, b.rare().nav_target)) {
 		d |= STYLE_DIFF_OTHER;

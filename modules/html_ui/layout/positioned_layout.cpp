@@ -86,8 +86,15 @@ void FlowCtx::layout_positioned(BoxId p_cb) {
 			defer_anchored(id); // placed against its anchors when everything else is (anchor_layout.cpp)
 			continue;
 		}
-		layout_one_positioned(id, cbr);
+		layout_one_positioned(id, p_cb == 0 && tree.layer_available && tree.in_viewport_layer(dom, id) ? tree.layer_rect : cbr);
 	}
+}
+
+Rect2 FlowCtx::positioned_cb_rect_for(BoxId p_box, BoxId p_cb) {
+	if (p_cb == 0 && tree.layer_available && tree.in_viewport_layer(dom, p_box)) {
+		return tree.layer_rect; // a popup in the viewport layer: the viewport as the view sees it, not the view
+	}
+	return positioned_cb_rect(p_cb);
 }
 
 Rect2 FlowCtx::positioned_cb_rect(BoxId p_cb) {

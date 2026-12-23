@@ -490,6 +490,48 @@ void LayoutTree::refresh_hit_special(uint32_t p_style_stamp) const {
 	}
 }
 
+bool LayoutTree::in_viewport_layer(const Dom &p_dom, BoxId p_box) const {
+	if (!layer_available || p_box >= boxes.size()) {
+		return false;
+	}
+	const Box *bx = &boxes[p_box];
+	if (!bx->top_layer || bx->node == INVALID_NODE) {
+		return false;
+	}
+	if (bx->pseudo == PSEUDO_ELEMENT_BACKDROP) {
+		const NodeBoxMap::ConstIterator it = node_to_box.find(bx->node); // the element's own box: its style decides
+		if (!it || it->value >= boxes.size()) {
+			return false;
+		}
+		bx = &boxes[it->value];
+	}
+	const ComputedStyle *st = bx->style;
+	if (!st || !p_dom.is_alive(bx->node)) {
+		return false;
+	}
+	if (st->godot_layer != 0) {
+		return st->godot_layer == 2;
+	}
+	// auto: what the engine makes itself (pickers, menus, bubbles, tooltips) and a popover placed against an anchor, which are popups;
+	// a dialog is a page of its own and stays in the view.
+	if (p_dom.get(bx->node).internal) {
+		return true;
+	}
+	return p_dom.get(bx->node).tag != SNAME("dialog") && st->uses_anchor_positioning();
+}
+
+bool LayoutTree::scan_viewport_layer(const Dom &p_dom) const {
+	if (!layer_available) {
+		return false;
+	}
+	for (const TopLayerEntry &e : top_layer) {
+		if ((e.box != INVALID_BOX && in_viewport_layer(p_dom, e.box)) || (e.backdrop != INVALID_BOX && in_viewport_layer(p_dom, e.backdrop))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 BoxId LayoutTree::hit_test(const Vector2 &p_point, uint32_t p_style_stamp) const {
 	hit_test_count++;
 	if (boxes.size() < 2) {
@@ -500,19 +542,24 @@ BoxId LayoutTree::hit_test(const Vector2 &p_point, uint32_t p_style_stamp) const
 	}
 	HitCtx ctx{ *this, p_point };
 	// The top layer, front to back: an element and what is inside it, then its backdrop, then the one below.
+	// Outside the view only what the viewport layer holds can be hit: the page, and what is laid out in the view, ends at its edge.
+	const bool outside = layer_active && dom && !Rect2(0, 0, viewport_width, viewport_height).has_point(p_point);
 	for (int i = (int)top_layer.size() - 1; i >= 0; i--) {
 		const TopLayerEntry &e = top_layer[i];
 		BoxId h = INVALID_BOX;
-		if (e.box != INVALID_BOX) {
+		if (e.box != INVALID_BOX && (!outside || in_viewport_layer(*dom, e.box))) {
 			const bool fixed = boxes[e.box].style && boxes[e.box].style->position == POSITION_FIXED;
 			h = hit_box(ctx, e.box, false, Rect2(), fixed ? Vector2() : boxes[0].scroll_position());
 		}
-		if (h == INVALID_BOX && e.backdrop != INVALID_BOX) {
+		if (h == INVALID_BOX && e.backdrop != INVALID_BOX && (!outside || in_viewport_layer(*dom, e.backdrop))) {
 			h = hit_box(ctx, e.backdrop, false, Rect2(), Vector2());
 		}
 		if (h != INVALID_BOX) {
 			return h;
 		}
+	}
+	if (outside) {
+		return INVALID_BOX;
 	}
 	BoxId h = hit_box(ctx, 1, false, Rect2(), boxes[0].scroll_position());
 	if (h == INVALID_BOX && Rect2(0, 0, viewport_width, viewport_height).has_point(p_point)) {

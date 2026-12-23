@@ -715,6 +715,15 @@ public:
 	HashMap<BoxId, CollapsedGrid> collapsed_grids;
 	float viewport_width = 0.0f;
 	float viewport_height = 0.0f;
+	// The viewport layer (task 632): the rectangle, in the view's own coordinates (it starts above and left of the view when the
+	// view is not at the corner of its viewport), that a top layer element in the viewport layer is laid out in instead of the view.
+	// The view sets both before a layout and a clear() does not touch them; layer_active is what the last layout found: some top
+	// layer element is in the viewport layer, so the page is clipped to the view by the paint and the hit test, not the view's own clip.
+	Rect2 layer_rect;
+	bool layer_available = false;
+	bool layer_active = false;
+	bool in_viewport_layer(const Dom &p_dom, BoxId p_box) const; // a box of the top layer (or its ::backdrop) that the viewport layer holds
+	bool scan_viewport_layer(const Dom &p_dom) const; // whether any entry of the top layer is in it
 	Vector2 document_scroll_size;
 	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
 	HashMap<BoxId, LocalVector<BoxId>> positioned_children;

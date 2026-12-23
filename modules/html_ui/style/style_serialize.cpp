@@ -1403,6 +1403,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_serialize_color(s.edge_color);
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
+		case CSS_PROP__GODOT_LAYER:
+			return css_keyword_name(s.godot_layer, kw_godot_layer);
 		case CSS_PROP_NAV_UP:
 		case CSS_PROP_NAV_DOWN:
 		case CSS_PROP_NAV_LEFT:
@@ -2010,6 +2012,7 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_resize)
 	CSS_VOCAB_TABLE(kw_text_rendering)
 	CSS_VOCAB_TABLE(kw_focus_wrap)
+	CSS_VOCAB_TABLE(kw_godot_layer)
 	CSS_VOCAB_TABLE(kw_overflow_anchor)
 	CSS_VOCAB_TABLE(kw_scroll_follow)
 	CSS_VOCAB_TABLE(kw_haptic)
