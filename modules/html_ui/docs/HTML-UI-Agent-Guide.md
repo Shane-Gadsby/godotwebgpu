@@ -773,6 +773,9 @@ Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examp
 ## 11. Keeping this file true
 
 Any change to `modules/html_ui` that a page or script author could notice (an API, attribute, CSS property or value, a default, an input or
-focus rule, a performance rule, a trap) updates this file in the same commit, next to the class docs and the wiki. Then run
+focus rule, a performance rule, a trap) updates this file in the same commit, next to the class docs and the wiki. The wiki's class
+pages (`HTML-CSS-UI-Class-*.md`) are generated from `doc_classes/*.xml`: after a class XML change run
+`python3 modules/html_ui/docs/make_wiki_class_ref.py` (writes into `../godotwebgpu.wiki`) and commit the wiki, never edit those pages by
+hand, and `make_wiki_class_ref.py --check` exits 1 when the wiki's pages are not what the XML gives. Then run
 `modules/html_ui/tests/agent_guide/run.sh` (headless, seconds). It fails when a snippet breaks, a name is gone, a "works" item stops
 working, or a "does not" item starts to. Prefer replacing a line to adding one: this guide is read whole, so it stays short.

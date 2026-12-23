@@ -5,17 +5,34 @@ One Markdown page per class, laid out like Godot's own class reference (docs.god
 property, method, signal, enum and constant tables, then each member described. The XML is the source of truth, so run
 this after changing a doc class and commit the result in the wiki:
 
-    python3 modules/html_ui/docs/make_wiki_class_ref.py ../godotwebgpu.wiki
+    python3 modules/html_ui/docs/make_wiki_class_ref.py [wiki folder]            write the pages
+    python3 modules/html_ui/docs/make_wiki_class_ref.py --check [wiki folder]    write nothing; exit 1 and print what differs
+                                                                                 when the wiki pages are not what the XML gives
+
+The wiki folder defaults to the godotwebgpu.wiki clone next to this repository. Never edit a generated page by hand: the next run
+undoes it (--check finds it). Put the text in the class XML, or fix this script when a page comes out wrong. Keep in mind:
+
+- Each line of a description is a paragraph of its own (Godot's own help does the same) and a line that starts with "- " is a list
+  item. Code blocks keep their indentation and everything inside [code] is left alone.
+- A member that only overrides a property of a base class (`overrides=`) has no description in the XML (doctool drops it): say
+  what it does in the class description.
+- Links to the engine's own classes go to docs.godotengine.org, links to classes in doc_classes/ stay in the wiki. A link in the
+  XML to a member of this module that does not exist makes the run fail.
 """
 
+import difflib
 import re
 import sys
+import textwrap
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 DOC_DIR = Path(__file__).resolve().parent.parent / "doc_classes"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_WIKI = REPO_ROOT.parent / "godotwebgpu.wiki"
 GODOT_DOCS = "https://docs.godotengine.org/en/stable/classes/class_{}.html"
 PAGE_PREFIX = "HTML-CSS-UI-Class-"
+INDEX_PAGE = PAGE_PREFIX + "Reference.md"
 
 
 def own_classes():
@@ -23,6 +40,24 @@ def own_classes():
 
 
 OWN = set(own_classes())
+
+
+def own_members():
+    """{class: {kind: names}} for what each class of this module declares, kinds as the page anchors name them."""
+    found = {}
+    for p in DOC_DIR.glob("*.xml"):
+        root = ET.parse(p).getroot()
+        found[root.get("name")] = {
+            "property": {e.get("name") for e in root.findall("members/member")},
+            "method": {e.get("name") for e in root.findall("methods/method")},
+            "signal": {e.get("name") for e in root.findall("signals/signal")},
+            "constant": {e.get("name") for e in root.findall("constants/constant")},
+            "enum": {e.get("enum") for e in root.findall("constants/constant") if e.get("enum")},
+        }
+    return found
+
+
+OWN_MEMBERS = own_members()
 
 
 def class_link(name):
@@ -36,19 +71,24 @@ def class_link(name):
         return f"[{name}]({PAGE_PREFIX}{name})"
     if name in ("void",):
         return "void"
-    if name in ("int", "float", "bool"):
-        return f"[{name}]({GODOT_DOCS.format(name.lower())})"
     return f"[{name}]({GODOT_DOCS.format(name.lower())})"
+
+
+def enum_link(enum):
+    """A link for `Class.Enum`: this module's page, or the engine's class reference. A global enum (no class) is only named."""
+    cls, _, en = enum.rpartition(".")
+    if not cls:
+        return f"`{enum}`"
+    if cls in OWN:
+        return f"[{en}]({PAGE_PREFIX}{cls}#enum-{en.lower()})"
+    return f"[{en}]({GODOT_DOCS.format(cls.lower())}#enum-{cls.lower()}-{en.lower()})"
 
 
 def type_link(elem):
     t = elem.get("type", "void")
     enum = elem.get("enum")
     if enum:
-        cls, _, en = enum.rpartition(".")
-        if cls in OWN:
-            return f"[{en}]({PAGE_PREFIX}{cls}#enum-{en.lower()})"
-        return f"`{enum}`"
+        return enum_link(enum)
     return class_link(t)
 
 
@@ -58,6 +98,9 @@ def anchor(kind, name):
 
 def member_ref(cls, kind, name):
     target_cls, _, member = name.rpartition(".")
+    # A bare name is a member of this class, or else of a class that is not ours (`[enum Key]`, `[constant ERR_PARSE_ERROR]`)
+    if not target_cls and member not in OWN_MEMBERS[cls].get(kind, ()):
+        return f"`{name}`"
     target_cls = target_cls or cls
     if target_cls in OWN:
         page = "" if target_cls == cls else f"{PAGE_PREFIX}{target_cls}"
@@ -65,26 +108,24 @@ def member_ref(cls, kind, name):
     return f"`{name}`"
 
 
-def bbcode(text, cls):
-    if not text:
-        return ""
-    lines = [line.strip() for line in text.strip("\n").split("\n")]
-    text = "\n".join(lines)
+def code_span(text):
+    if "`" in text:
+        return "`` " + text + " ``"
+    return "`" + text + "`"
 
-    def codeblock(m):
-        body = m.group(2)
-        lang = m.group(1) or ""
-        return f"\n```{lang}\n{body.strip()}\n```\n"
 
-    text = re.sub(r"\[codeblocks\]\s*", "", text)
-    text = re.sub(r"\s*\[/codeblocks\]", "", text)
-    text = re.sub(r"\[(gdscript|csharp)\](.*?)\[/\1\]", lambda m: codeblock(m), text, flags=re.S)
-    text = re.sub(r"\[codeblock(?: lang=(\w+))?\](.*?)\[/codeblock\]", codeblock, text, flags=re.S)
-    text = re.sub(r"\[code(?: skip-lint)?\](.*?)\[/code\]", lambda m: "`" + m.group(1) + "`", text, flags=re.S)
-    text = re.sub(r"\[b\](.*?)\[/b\]", r"**\1**", text, flags=re.S)
-    text = re.sub(r"\[i\](.*?)\[/i\]", r"*\1*", text, flags=re.S)
-    text = re.sub(r"\[url=(.*?)\](.*?)\[/url\]", r"[\2](\1)", text, flags=re.S)
-    text = re.sub(r"\[param (\w+)\]", r"`\1`", text)
+def inline(text, cls):
+    """One paragraph of BBCode as Markdown. Everything that comes out as Markdown is parked while the rest is converted, so
+    a class name inside code, or the text of a link, is never taken for a class link."""
+    parked = []
+
+    def park(md):
+        parked.append(md)
+        return f"\x00{len(parked) - 1}\x00"
+
+    text = re.sub(r"\[code(?: skip-lint)?\](.*?)\[/code\]", lambda m: park(code_span(m.group(1))), text, flags=re.S)
+    text = re.sub(r"\[url=(.*?)\](.*?)\[/url\]", lambda m: park(f"[{m.group(2)}]({m.group(1)})"), text, flags=re.S)
+    text = re.sub(r"\[param (\w+)\]", lambda m: park(f"`{m.group(1)}`"), text)
     for kind, akind in (
         ("method", "method"),
         ("member", "property"),
@@ -93,15 +134,47 @@ def bbcode(text, cls):
         ("enum", "enum"),
         ("theme_item", "theme-item"),
     ):
-        text = re.sub(rf"\[{kind} ([\w.@]+)\]", lambda m, a=akind: member_ref(cls, a, m.group(1)), text)
-    text = re.sub(r"\[(\w+)\]", lambda m: class_link(m.group(1)) if m.group(1)[0].isupper() else m.group(0), text)
+        text = re.sub(rf"\[{kind} ([\w.@/]+)\]", lambda m, a=akind: park(member_ref(cls, a, m.group(1))), text)
+    text = re.sub(r"\[kbd\](.*?)\[/kbd\]", lambda m: park(f"<kbd>{m.group(1)}</kbd>"), text, flags=re.S)
+    text = re.sub(r"\[([A-Z]\w*)\](?!\()", lambda m: park(class_link(m.group(1))), text)
+    text = re.sub(r"\[b\](.*?)\[/b\]", r"**\1**", text, flags=re.S)
+    text = re.sub(r"\[i\](.*?)\[/i\]", r"*\1*", text, flags=re.S)
     text = text.replace("[br]", "  \n")
-    text = text.replace("&lt;", "<").replace("&gt;", ">")
-    return text.strip()
+    # Raw angle brackets and entities are HTML to Markdown
+    text = re.sub(r"<(?=[A-Za-z/!?])", "&lt;", text)
+    text = re.sub(r"&(?=#?\w+;)", "&amp;", text)
+    return re.sub("\x00(\\d+)\x00", lambda m: parked[int(m.group(1))], text)
+
+
+def bbcode(text, cls):
+    """A description as Markdown. Each line is a paragraph, a run of "- " lines is a list, code blocks keep their indentation."""
+    if not text:
+        return ""
+    text = re.sub(r"\[codeblocks\]\s*|\s*\[/codeblocks\]", "", text)
+    text = re.sub(r"\[(gdscript|csharp)\]", r"[codeblock lang=\1]", text)
+    text = re.sub(r"\[/(gdscript|csharp)\]", "[/codeblock]", text)
+    blocks = []
+    for i, part in enumerate(re.split(r"(\[codeblock(?: lang=\w+)?\].*?\[/codeblock\])", text, flags=re.S)):
+        m = re.fullmatch(r"\[codeblock(?: lang=(\w+))?\](.*?)\[/codeblock\]", part, flags=re.S)
+        if m:
+            # The lines carry the indent of the XML as well: take away what they all share
+            body = textwrap.dedent(m.group(2).strip("\n").rstrip()) if m.group(2).strip() else ""
+            blocks.append(f"```{m.group(1) or ''}\n{body}\n```")
+            continue
+        items = []
+        for line in (l.strip() for l in part.split("\n")):
+            if not line:
+                continue
+            if line.startswith("- ") and items and items[-1].startswith("- "):
+                items[-1] += "\n" + inline(line, cls)
+            else:
+                items.append(inline(line, cls))
+        blocks.extend(items)
+    return "\n\n".join(blocks).strip()
 
 
 def escape_cell(s):
-    return s.replace("|", "\\|").replace("\n", " ")
+    return re.sub(r"\s*\n\s*", " ", s).replace("|", "\\|")
 
 
 def signature(m, cls):
@@ -118,7 +191,22 @@ def signature(m, cls):
     return sig
 
 
-def write_class(path, out_dir):
+def experimental(elem, kind):
+    if elem.get("experimental") is None:
+        return []
+    return [f"**Experimental:** this {kind} may be changed or removed in future versions.", ""]
+
+
+def override_note(m):
+    base = m.get("overrides")
+    if base is None:
+        return []
+    ref = class_link(base)
+    return [f"Overrides the property of {ref} with the same name; only its default differs here.", ""]
+
+
+def write_class(path):
+    """Returns the page text of one class and its brief description."""
     root = ET.parse(path).getroot()
     cls = root.get("name")
     o = []
@@ -129,6 +217,7 @@ def write_class(path, out_dir):
     if inheritors:
         o.append(f"**Inherited by:** {', '.join(class_link(c) for c in inheritors)}")
     o.append("")
+    o.extend(experimental(root, "class"))
     o.append(bbcode(root.findtext("brief_description"), cls))
     o.append("")
     o.append("## Description")
@@ -157,7 +246,7 @@ def write_class(path, out_dir):
             default = m.get("default")
             o.append(
                 f"| {type_link(m)} | [{m.get('name')}](#{anchor('property', m.get('name'))}) | "
-                f"{('`' + escape_cell(default) + '`') if default is not None else ''} |"
+                f"{(code_span(escape_cell(default))) if default is not None else ''} |"
             )
         o.append("")
     if methods:
@@ -179,6 +268,7 @@ def write_class(path, out_dir):
             o.append(f'<a id="{anchor("signal", s.get("name"))}"></a>')
             o.append(f"### {s.get('name')}({params})")
             o.append("")
+            o.extend(experimental(s, "signal"))
             o.append(bbcode(s.findtext("description"), cls) or "*No description.*")
             o.append("")
     enums = {}
@@ -193,10 +283,13 @@ def write_class(path, out_dir):
             o.append(f"### enum {en}")
             o.append("")
             for c in items:
+                o.append(f'<a id="{anchor("constant", c.get("name"))}"></a>')
                 o.append(f"- **{c.get('name')}** = `{c.get('value')}`  ")
+                if c.get("experimental") is not None:
+                    o.append("  **Experimental:** this value may be changed or removed in future versions.")
                 desc = bbcode(c.text, cls)
                 if desc:
-                    o.append(f"  {desc}")
+                    o.append("  " + desc.replace("\n", "\n  "))
             o.append("")
     if plain:
         o.append("## Constants")
@@ -204,9 +297,11 @@ def write_class(path, out_dir):
         for c in plain:
             o.append(f'<a id="{anchor("constant", c.get("name"))}"></a>')
             o.append(f"- **{c.get('name')}** = `{c.get('value')}`  ")
+            if c.get("experimental") is not None:
+                o.append("  **Experimental:** this constant may be changed or removed in future versions.")
             desc = bbcode(c.text, cls)
             if desc:
-                o.append(f"  {desc}")
+                o.append("  " + desc.replace("\n", "\n  "))
         o.append("")
     if members:
         o.append("## Property Descriptions")
@@ -214,7 +309,9 @@ def write_class(path, out_dir):
         for m in members:
             o.append(f'<a id="{anchor("property", m.get("name"))}"></a>')
             default = m.get("default")
-            o.append(f"### {m.get('name')}: {type_link(m)}" + (f" = `{default}`" if default is not None else ""))
+            o.append(
+                f"### {m.get('name')}: {type_link(m)}" + (f" = {code_span(default)}" if default is not None else "")
+            )
             o.append("")
             setter, getter = m.get("setter"), m.get("getter")
             if setter or getter:
@@ -225,8 +322,12 @@ def write_class(path, out_dir):
                     acc.append(f"`{getter}()`")
                 o.append("Accessors: " + ", ".join(acc))
                 o.append("")
-            o.append(bbcode(m.text, cls) or "*No description.*")
-            o.append("")
+            o.extend(experimental(m, "property"))
+            o.extend(override_note(m))
+            desc = bbcode(m.text, cls)
+            if desc or m.get("overrides") is None:
+                o.append(desc or "*No description.*")
+                o.append("")
     if methods:
         o.append("## Method Descriptions")
         o.append("")
@@ -237,6 +338,7 @@ def write_class(path, out_dir):
             )
             o.append(f"### {type_link(m.find('return'))} {plain_sig}")
             o.append("")
+            o.extend(experimental(m, "method"))
             o.append(bbcode(m.findtext("description"), cls) or "*No description.*")
             o.append("")
     o.append("---")
@@ -245,15 +347,17 @@ def write_class(path, out_dir):
         + path.name
         + "` by `modules/html_ui/docs/make_wiki_class_ref.py`. Edit the XML, not this page.*"
     )
-    (out_dir / f"{PAGE_PREFIX}{cls}.md").write_text("\n".join(o) + "\n", encoding="utf-8")
-    return cls, bbcode(root.findtext("brief_description"), cls)
+    return cls, "\n".join(o) + "\n", bbcode(root.findtext("brief_description"), cls)
 
 
-def main():
-    out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(".")
+def generate():
+    """All pages as {file name: text}."""
+    pages = {}
     index = []
     for p in sorted(DOC_DIR.glob("*.xml")):
-        index.append(write_class(p, out_dir))
+        cls, text, brief = write_class(p)
+        pages[f"{PAGE_PREFIX}{cls}.md"] = text
+        index.append((cls, brief))
     lines = [
         "Every class the HTML and CSS UI module adds, in the layout of Godot's own class reference. These pages are",
         "generated from the module's documentation XML, the same text the editor's built-in help shows (press F1 and",
@@ -264,9 +368,73 @@ def main():
     ]
     for cls, brief in index:
         lines.append(f"| {class_link(cls)} | {escape_cell(brief)} |")
-    (out_dir / "HTML-CSS-UI-Class-Reference.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"wrote {len(index)} class pages and the index to {out_dir}")
+    pages[INDEX_PAGE] = "\n".join(lines) + "\n"
+    return pages
+
+
+def broken_links(pages):
+    """Links inside the generated pages (a member of this module, an enum) that point at an anchor no page has."""
+    ids = {name[:-3]: set(re.findall(r'<a id="([^"]+)"></a>', text)) for name, text in pages.items()}
+    bad = []
+    for name, text in pages.items():
+        for target, frag in re.findall(r"\]\(([\w-]*)#([\w-]+)\)", text):
+            page = target or name[:-3]
+            if page in ids and frag not in ids[page]:
+                bad.append(f"{name}: link to {page}#{frag} has no target")
+    return sorted(set(bad))
+
+
+def check(pages, wiki):
+    """Prints what differs between the generated pages and the wiki folder. Returns True when there is nothing."""
+    ok = True
+    for name, text in sorted(pages.items()):
+        f = wiki / name
+        have = f.read_text(encoding="utf-8") if f.exists() else None
+        if have == text:
+            continue
+        ok = False
+        if have is None:
+            print(f"missing in the wiki: {name}")
+            continue
+        print(f"differs: {name}")
+        diff = list(
+            difflib.unified_diff(have.splitlines(), text.splitlines(), "wiki", "from the XML", lineterm="", n=0)
+        )
+        for line in diff[:24]:
+            print("    " + (line if len(line) < 220 else line[:217] + "..."))
+        if len(diff) > 24:
+            print(f"    ... {len(diff) - 24} more lines")
+    for f in sorted(wiki.glob(PAGE_PREFIX + "*.md")):
+        if f.name not in pages:
+            ok = False
+            print(f"stale page, no class XML any more: {f.name}")
+    return ok
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a != "--check"]
+    do_check = "--check" in sys.argv[1:]
+    wiki = Path(args[0]) if args else DEFAULT_WIKI
+    if not wiki.is_dir():
+        print(f"no wiki folder at {wiki}: pass it as the argument")
+        return 2
+    pages = generate()
+    bad = broken_links(pages)
+    for b in bad:
+        print("broken link:", b)
+    if do_check:
+        ok = check(pages, wiki) and not bad
+        print(
+            "the wiki class pages match the XML"
+            if ok
+            else "the wiki class pages do not match the XML: run this script without --check and commit the wiki"
+        )
+        return 0 if ok else 1
+    for name, text in pages.items():
+        (wiki / name).write_text(text, encoding="utf-8")
+    print(f"wrote {len(pages) - 1} class pages and the index to {wiki}")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
