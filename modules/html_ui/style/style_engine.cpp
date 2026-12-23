@@ -955,10 +955,10 @@ const CssStyleSheetData *shared_ua_sheet(bool p_quirks) {
 		bool loaded = false;
 		if (css_ua_snapshot_size > 0 && !ua_snapshot_disabled) {
 			if (!p_quirks) {
-				loaded = UaSnapshot::read_standard(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, ua_sheet_source(false), *sheet, ua_snapshot_index[0]);
+				loaded = UaSnapshot::read_standard(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, String(), *sheet, ua_snapshot_index[0]);
 			} else {
 				const CssStyleSheetData *standard = shared_ua_sheet(false);
-				loaded = ua_snapshot_standard && UaSnapshot::read_quirks(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, ua_sheet_source(true), *standard, *ua_snapshot_standard, *sheet, ua_snapshot_index[1]);
+				loaded = ua_snapshot_standard && UaSnapshot::read_quirks(css_ua_snapshot_data, css_ua_snapshot_size, css_ua_sources_hash, String(), *standard, *ua_snapshot_standard, *sheet, ua_snapshot_index[1]);
 			}
 			ua_snapshot_loaded[p_quirks ? 1 : 0] = loaded;
 			if (loaded && !p_quirks) {
@@ -971,6 +971,10 @@ const CssStyleSheetData *shared_ua_sheet(bool p_quirks) {
 		if (!loaded) {
 			css_parse_stylesheet(ua_sheet_source(p_quirks), *sheet);
 		}
+		// The text is made again when a tool asks for it (CssStyleSheetData::get_source()): the sheet is shared by every view, and its text,
+		// widened to four bytes a character, was 340 KB of heap that no game reads.
+		sheet->source = String();
+		sheet->ua_source = p_quirks ? 2 : 1;
 	}
 	return sheet;
 }
@@ -981,6 +985,10 @@ bool is_shared_ua_sheet(const CssStyleSheetData *p_sheet) {
 }
 
 } // namespace
+
+String css_user_agent_source(bool p_quirks) {
+	return ua_sheet_source(p_quirks);
+}
 
 const CssStyleSheetData *StyleEngine::get_user_agent_sheet_for_test(bool p_quirks) {
 	return shared_ua_sheet(p_quirks);

@@ -252,8 +252,6 @@ struct Node {
 	// The dirty bits an ancestor climb has taken through this node in the epoch `climb_epoch` (Dom::note_dirty_cleared()): a climb that
 	// reaches such a node need not go on (everything above it carries them).
 	uint8_t climbed = 0;
-	uint32_t climb_epoch = 0;
-	uint32_t state = 0;
 	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
 	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
 	// is a child of its control, after the control's own children; children, innerHTML, textContent and the structural
@@ -267,36 +265,31 @@ struct Node {
 	// A text node a component's template made: markup the author wrote, so a `{{ }}` in it is an interpolation (binding scans text
 	// nodes that were parsed, which have a source span, or came from a row or a template).
 	bool from_template = false;
+	bool special_paint = false; // The tag is one the display list paints in its own way (a form control, a picture, a video, a label): set with the tag, so the cull test is one bit and not 19 name compares
+
+	// Everything of four bytes, together after the flags (the order of this struct is its size: task 693).
+	uint32_t climb_epoch = 0;
+	uint32_t state = 0;
 	uint32_t generation = 0;
+	// Per-node slot for the style engine (index into StyleEngine's computed style storage).
+	int32_t style_index = -1;
 
 	NodeId parent = INVALID_NODE;
 	NodeId first_child = INVALID_NODE;
 	NodeId last_child = INVALID_NODE;
 	NodeId prev_sibling = INVALID_NODE;
 	NodeId next_sibling = INVALID_NODE;
-
-	// Elements.
-	StringName tag; // Lower-case local name ("div", "inventory-slot").
-	bool special_paint = false; // The tag is one the display list paints in its own way (a form control, a picture, a video, a label): set with the tag, so the cull test is one bit and not 19 name compares
-	StringName id; // Cached from the id attribute.
-	LocalVector<StringName> classes; // Cached from the class attribute.
-	LocalVector<Attribute> attributes;
 	SourceSpan span; // Start tag through end tag (or the text / comment).
 	SourceSpan start_tag_span;
 
+	// Elements.
+	StringName tag; // Lower-case local name ("div", "inventory-slot").
+	StringName id; // Cached from the id attribute.
+	LocalVector<StringName> classes; // Cached from the class attribute.
+	LocalVector<Attribute> attributes;
+
 	// Text and comments.
 	String text;
-	// Localisation (view/html_localization.h): what a text node shows, cached against the source text it was made from and
-	// Dom::localization_generation. Reading it is Dom::get_display_text().
-	mutable String display_text;
-	mutable String display_source;
-	mutable uint32_t display_generation = 0;
-	mutable uint64_t display_version = 0; // paragraph translations (view/html_localization.cpp) depend on the siblings: see Dom::version
-	mutable bool display_paragraph = false;
-
-	// Per-node slot for the style engine (index into StyleEngine's computed style storage) and for script data.
-	int32_t style_index = -1;
-	uint64_t user_data = 0;
 };
 
 // A name the engine writes itself, in lower case: looking up an attribute by it does not read its letters, as it does for a script's name.
@@ -353,6 +346,17 @@ public:
 private:
 	LocalVector<Node> nodes;
 	TextLocalizer *localizer = nullptr;
+	// Localisation (view/html_localization.h): what a text node shows, cached against the source text it was made from and
+	// localization_generation. Kept here and not in the node, which almost never has one (a page without a localiser has none; a node's
+	// entry goes with the node). Reading it is get_display_text().
+	struct DisplayCache {
+		String text;
+		String source;
+		uint32_t generation = 0;
+		uint64_t version = 0; // paragraph translations (view/html_localization.cpp) depend on the siblings: see Dom::version
+		bool paragraph = false;
+	};
+	mutable HashMap<NodeId, DisplayCache> display_cache;
 	StyleTextProvider *style_text_provider = nullptr;
 	Vector<String> view_transition_types; // set_view_transition()
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
@@ -630,6 +634,11 @@ public:
 	void bump_localization() { localization_generation++; }
 	uint32_t get_localization_generation() const { return localization_generation; }
 	const String &get_display_text(NodeId p_text_node) const;
+	// The text was translated as a part of a paragraph (so a change to a sibling can change it): read it after get_display_text().
+	bool is_display_paragraph(NodeId p_text_node) const {
+		const DisplayCache *c = display_cache.getptr(p_text_node);
+		return c && c->paragraph;
+	}
 	String get_display_attribute(NodeId p_element, const StringName &p_name) const; // Empty when the attribute is absent.
 	String get_display_text_content(NodeId p_node) const; // get_text_content() of what is shown.
 	void set_text_content(NodeId p_node, const String &p_text); // Replaces all children with one text node.

@@ -2547,6 +2547,8 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 	// The engine lists one entry per longhand a declaration expands to (`gap: 8px` is row-gap and column-gap): one row per
 	// declaration as written, overridden only when every longhand of it is.
 	HashMap<String, int> by_declaration;
+	const CssStyleSheetData *text_sheet = nullptr; // the sheet whose text is in `sheet_text` (a built-in sheet's is made when asked for: CssStyleSheetData::get_source())
+	String sheet_text;
 	for (const MatchedDeclaration &m : style_engine.get_matched_declarations(dom, p_element->node)) {
 		if (m.declaration_index >= 0) {
 			const String key = vformat("%s:%d:%d:%d", itos((int64_t)(intptr_t)m.sheet), m.rule_index, m.declaration_index, (int)m.origin);
@@ -2597,8 +2599,12 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		}
 		if (m.sheet && m.rule_index >= 0 && m.rule_index < m.sheet->rules.size()) {
 			const CssRule &rule = m.sheet->rules[m.rule_index];
+			if (text_sheet != m.sheet) {
+				text_sheet = m.sheet;
+				sheet_text = m.sheet->get_source();
+			}
 			if (rule.prelude_span.is_valid()) {
-				selector = m.sheet->source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges();
+				selector = sheet_text.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges();
 			}
 			if (m.declaration_index >= 0 && m.declaration_index < rule.declarations.size()) {
 				const CssDeclaration &decl = rule.declarations[m.declaration_index];
@@ -2606,7 +2612,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 				important = decl.important;
 				location = _locate(m.sheet, decl.span.is_valid() ? decl.span.begin : rule.span.begin);
 				if (decl.value_span.is_valid()) {
-					value = m.sheet->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
+					value = sheet_text.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
 				}
 			}
 		}

@@ -82,7 +82,7 @@ static String list_text(const SelectorList &p_list) {
 }
 
 static String selector_text(const Selector &p_selector) {
-	String s = vformat("spec%d pe%d h%d/%d/%d/%d:", (int)p_selector.specificity, (int)p_selector.pseudo_element, (int)p_selector.ancestor_hashes[0], (int)p_selector.ancestor_hashes[1], (int)p_selector.ancestor_hashes[2], (int)p_selector.ancestor_hashes[3]);
+	String s = vformat("spec%d pe%d:", (int)p_selector.specificity, (int)p_selector.pseudo_element);
 	for (const CompoundSelector &c : p_selector.compounds) {
 		s += vformat("[c%d", (int)c.combinator);
 		for (const SimpleSelector &ss : c.simple) {
