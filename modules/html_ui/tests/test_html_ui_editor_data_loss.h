@@ -43,6 +43,7 @@
 
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
 #include "modules/html_ui/editor/html_ui_styles_pane.h"
+#include "modules/html_ui/editor/style_files.h"
 #include "modules/html_ui/editor/text_merge.h"
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
 
@@ -90,11 +91,15 @@ struct Fixture {
 	String page;
 	HtmlUIEditor *editor = nullptr;
 
-	Fixture(const String &p_name) {
+	Fixture(const String &p_name, const String &p_buffer = String()) {
 		TestHtmlUIUserDir::ensure();
 		DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_data_loss"));
 		page = "user://html_ui_data_loss/" + p_name + ".html";
 		write_text(page, PAGE);
+		HtmlUIStyleFiles::test_unsaved_buffers().clear();
+		if (!p_buffer.is_empty()) {
+			HtmlUIStyleFiles::test_unsaved_buffers()[page] = p_buffer; // The script editor has the page open, with typing not saved.
+		}
 		editor = memnew(HtmlUIEditor);
 		SceneTree::get_singleton()->get_root()->add_child(editor);
 		editor->set_size(Size2(1200, 800));
@@ -107,6 +112,7 @@ struct Fixture {
 		editor->clear_document();
 		SceneTree::get_singleton()->get_root()->remove_child(editor);
 		memdelete(editor);
+		HtmlUIStyleFiles::test_unsaved_buffers().clear();
 	}
 	// An edit of the Styles pane (one undo step), and the file's text after it.
 	String style_step(const String &p_selector, const String &p_value) {
@@ -324,6 +330,35 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] the Source view's save merg
 	k.editor->resolve_external_clash(false);
 	CHECK(k.editor->get_code_edit()->get_text() == k_start.replace("One", "Theirs"));
 	CHECK(read_text(k.page) == k_start.replace("One", "Theirs"));
+}
+
+// ---- A page with unsaved changes in the script editor ----
+
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] a page with unsaved changes in the script editor is read from the buffer and written into it without losing them (task 618)") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	// The script editor has the page open with a paragraph typed that is not saved to the file.
+	const String buffer = String(PAGE).replace("</body>", "<p id=\"c\">Typed in the script editor</p>\n</body>");
+	Fixture f("buffer", buffer);
+	// What the editor shows and patches is the buffer.
+	CHECK(f.editor->get_source() == buffer);
+	CHECK(f.editor->get_code_edit()->get_text() == buffer);
+
+	// A Styles edit goes into the buffer, with the typed paragraph, and the file is left alone.
+	f.style_step("#a", "green");
+	CHECK(HtmlUIStyleFiles::test_unsaved_buffers()[f.page] == buffer.replace("#a { color: red; }", "#a { color: green; }"));
+	CHECK(read_text(f.page) == String(PAGE));
+
+	// The script editor is typed in after the editor read it: the next write keeps that too.
+	const String typed_later = HtmlUIStyleFiles::test_unsaved_buffers()[f.page].replace("<body>", "<body>\n<!-- later -->");
+	HtmlUIStyleFiles::test_unsaved_buffers()[f.page] = typed_later;
+	f.style_step("#b", "teal");
+	const String now = HtmlUIStyleFiles::test_unsaved_buffers()[f.page];
+	CHECK(now.contains("#b { color: teal; }"));
+	CHECK(now.contains("<!-- later -->"));
+	CHECK(now.contains("Typed in the script editor"));
+	CHECK(read_text(f.page) == String(PAGE));
 }
 
 } // namespace TestHtmlUIEditorDataLoss

@@ -1211,14 +1211,14 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 			change_originals.clear(); // Another page: the changes of this session are of the one before.
 		}
 		path = file;
-		source = FileAccess::get_file_as_string(path);
+		source = _read_text(path); // An unsaved buffer of the script editor, else the file.
 		synced_text[path] = source;
 		code_text = source;
 		if (!change_originals.has(path)) {
 			change_originals[path] = source;
 		}
 	} else {
-		code_text = FileAccess::get_file_as_string(code_path);
+		code_text = _read_text(code_path);
 		synced_text[code_path] = code_text;
 		if (!change_originals.has(code_path)) {
 			change_originals[code_path] = code_text; // What typing in this sheet changes is measured from here.
@@ -1440,7 +1440,7 @@ String HtmlUIEditor::_read_text(const String &p_file) const {
 	if (p_file.contains("::")) {
 		return HtmlUIStyleFiles::TextSource().get_text(p_file); // A built-in sheet of a scene: its source.
 	}
-	return FileAccess::get_file_as_string(p_file);
+	return HtmlUIStyleFiles::TextSource().get_text(p_file); // An unsaved buffer of the script editor, else the file.
 }
 
 // The HtmlViews of the scene being edited that use the sheet being edited, as the pages the preview can show it on.
