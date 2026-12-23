@@ -4835,8 +4835,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			if (patch_diff & STYLE_DIFF_LAYOUT) {
 				const Node &pn = p_dom.get(child);
 				const bool width_only = I.patched_width_only && (!(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_width_only);
+				const bool geometry_only = !(patch_diff & STYLE_DIFF_LAYOUT_SHAPE) && (!(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_geometry_only);
 				p_dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
 				p_dom.get_mut(child).layout_width_only = width_only;
+				p_dom.get_mut(child).layout_geometry_only = geometry_only;
 			} else if (patch_diff & STYLE_DIFF_CONTAINING) {
 				p_dom.mark_containing_dirty(child);
 			} else if (patch_diff & STYLE_DIFF_PAINT) {
@@ -5054,7 +5056,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						inherits_changed = false;
 					}
 				} else {
-					diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					diff = STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 					r_result.styles.retain(adopt_slot);
 					cn.style_index = adopt_slot;
 					slot = adopt_slot;
@@ -5138,7 +5140,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						slot = p_dom.get(child).style_index; // a shared style was copied first
 					}
 				} else {
-					diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					diff = STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 					r_result.note_style(ns);
 					slot = r_result.styles.add(std::move(ns));
 					cn.style_index = slot;
@@ -5159,7 +5161,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			// Pseudo-elements: skipped on display: none elements (they generate no boxes; on-demand readers compute them if asked).
 			if (I.skip_hidden_subtrees && r_result.styles[slot].display == DISPLAY_NONE) {
 				if (I.clear_pseudo_styles(r_result, child)) {
-					diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					diff |= STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 					I.hit_stamp++; // (a pseudo-element's box had a style: it may have been one hit testing prunes by)
 				}
 			} else {
@@ -5187,7 +5189,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 									if (r_result.styles[ps_slot].hit_special() != ps.hit_special()) {
 										I.hit_stamp++;
 									}
-									diff |= css_diff_styles(r_result.styles[ps_slot], ps);
+									{
+										// (A pseudo-element's box is built from its own style: a change of it is never one of geometry alone for the element.)
+										const uint8_t ps_diff = css_diff_styles(r_result.styles[ps_slot], ps);
+										diff |= (ps_diff & STYLE_DIFF_LAYOUT) ? (ps_diff | STYLE_DIFF_LAYOUT_SHAPE) : ps_diff;
+									}
 									r_result.note_style(ps);
 									r_result.styles.write(ps_slot) = ps;
 									r_result.styles.klass(ps_slot) = I.next_style_class++;
@@ -5213,7 +5219,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 										r_result.pseudo_index[key] = r_result.pseudo_styles.size();
 										r_result.pseudo_styles.push_back(entry);
 									}
-									diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+									diff |= STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 								}
 							}
 						}
@@ -5224,7 +5230,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						}
 						r_result.styles.release(r_result.pseudo_styles[*existing].style_index);
 						r_result.pseudo_styles.write[*existing].style_index = -1;
-						diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+						diff |= STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 					}
 				}
 			}
@@ -5239,7 +5245,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				es.sibling_dependent = css_selector_sibling_combinator_steps() != sibling_steps_before;
 			}
 			if (diff & STYLE_DIFF_LAYOUT) {
-				p_dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
+				p_dom.mark_layout_dirty(child, !(diff & STYLE_DIFF_LAYOUT_SHAPE));
 			} else if (diff & STYLE_DIFF_CONTAINING) {
 				p_dom.mark_containing_dirty(child);
 			} else if (diff & STYLE_DIFF_PAINT) {

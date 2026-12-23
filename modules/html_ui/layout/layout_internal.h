@@ -262,12 +262,22 @@ public:
 		CHILD_REBUILD_REMOVE, // the child has a box and gets none (display: none)
 		CHILD_REBUILD_INSERT, // the child has none and gets one
 		CHILD_REBUILD_NOTHING, // it has none and gets none
+		CHILD_REBUILD_KEEP, // the child has a box and keeps it: only its size, margin, padding, border width, gap or flex factor changed (task 696)
 	};
 	// p_child is INVALID_NODE when children went from the owner and none came (p_gone: the boxes of the ones that went, see find_gone_children());
 	// with a p_child, p_gone are boxes taken out as well as the one that comes.
-	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone = nullptr);
+	// p_batch: p_child is one of several changed children of the owner (or children went too): a box that appears or goes away is taken without
+	// looking at the order of the owner's boxes, which batch_shape_ok() checks once for the whole list, and the boxes of the children that went
+	// do not stop a child from being replaced.
+	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone = nullptr, bool p_batch = false);
+	// Whether the owner's boxes are what a full build makes of it once p_children (with the kinds plan_child_rebuild() gave them, in p_batch mode) and p_gone are
+	// dealt with: every box that stays is a plain element box, in the DOM's order, and the owner keeps one in the flow when a box went.
+	bool batch_shape_ok(BoxId p_owner, const LocalVector<NodeId> &p_children, const LocalVector<ChildRebuild> &p_kinds, const LocalVector<BoxId> &p_gone);
+	// The owner's child boxes in the DOM's order of their elements: p_boxes_by_node gives the box a changed child now has (INVALID_BOX: none), every other box stays.
+	void order_child_boxes(BoxId p_owner, const LocalVector<NodeId> &p_children, const LocalVector<BoxId> &p_new_boxes, LocalVector<BoxId> &r_out);
 	ChildRebuild plan_children_gone(BoxId p_owner, const LocalVector<BoxId> &p_gone, int &r_index);
 	void find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone);
+	bool can_keep_boxes(NodeId p_node); // see plan_child_rebuild(): CHILD_REBUILD_KEEP
 	bool renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box);
 	BoxId rebuild_child(BoxId p_owner, NodeId p_child);
 	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);

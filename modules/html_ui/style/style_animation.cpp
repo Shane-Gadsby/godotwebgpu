@@ -1602,7 +1602,7 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 		// (No note_style(): it looks at fields none of these longhands is.)
 		r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
-			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+			p_dom.mark_layout_dirty(p_node, !(diff & STYLE_DIFF_LAYOUT_SHAPE));
 		} else if (diff & STYLE_DIFF_CONTAINING) {
 			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {
@@ -1696,7 +1696,7 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		slot = p_dom.get(p_node).style_index; // a shared style was copied first
 		r_result.styles.klass(slot) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
-			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+			p_dom.mark_layout_dirty(p_node, !(diff & STYLE_DIFF_LAYOUT_SHAPE));
 		} else if (diff & STYLE_DIFF_CONTAINING) {
 			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {

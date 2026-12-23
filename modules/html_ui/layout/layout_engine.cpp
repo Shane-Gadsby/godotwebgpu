@@ -2213,6 +2213,8 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		LocalVector<BoxId> gone; // boxes of children the DOM has taken from the owner (its child list changed: Dom::DIRTY_CHILD_LIST)
 		bool structural = false; // the owner's child list changed (its own box did not)
 		bool full = false; // the owner's boxes are all rebuilt
+		bool batch = false; // several children came, went or changed (or one did, and others went): each is handled alone (task 696)
+		bool reorder = false; // ... and one of them comes or goes, so the owner's list is put in the DOM's order (every box in it is a plain element box: batch_shape_ok())
 	};
 	LocalVector<OwnerPlan> plans;
 	// Nodes whose change of child list could not be taken child by child: they are owned by their parent, as a change of their own box is.
@@ -2242,7 +2244,8 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					return false;
 				}
 				const Node &on = p_dom.get(owner);
-				if ((on.dirty & DIRTY_LAYOUT_SELF) || demoted.has(owner)) {
+				// (An element whose geometry alone changed keeps its boxes, so what changed below it is its own to rebuild: its parent only has it laid out again.)
+				if (((on.dirty & DIRTY_LAYOUT_SELF) && !ctx.can_keep_boxes(owner)) || demoted.has(owner)) {
 					cur = owner;
 					owner = on.parent; // Its own box may change: its parent rebuilds it.
 					continue;
@@ -2302,15 +2305,41 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					continue;
 				}
 			}
+			pl.batch = r_tree.batch_children_enabled && (pl.children.size() > 1 || (!pl.children.is_empty() && !pl.gone.is_empty()));
 			for (NodeId c : pl.children) {
 				int index = -1;
-				const FlowCtx::ChildRebuild kind = ctx.plan_child_rebuild(pl.box, c, pl.children.size() == 1, index, pl.gone.is_empty() ? nullptr : &pl.gone);
+				const FlowCtx::ChildRebuild kind = ctx.plan_child_rebuild(pl.box, c, pl.children.size() == 1 || pl.batch, index, pl.gone.is_empty() ? nullptr : &pl.gone, pl.batch);
 				if (kind == FlowCtx::CHILD_REBUILD_NO) {
 					pl.full = true;
 					break;
 				}
 				pl.kinds.push_back(kind);
 				pl.indexes.push_back(index);
+			}
+			if (pl.structural && pl.gone.is_empty() && !pl.full) {
+				// The child list changed, and no box of a child that went was found: what went may be a part of inline content or white space, which
+				// only a rebuild of the owner takes out. Only when every box in the owner is a plain element box is there nothing of the kind.
+				LocalVector<BoxId> all_kids;
+				ctx.get_child_boxes(pl.box, all_kids);
+				for (BoxId k : all_kids) {
+					bool plain = ctx.b(k).node != INVALID_NODE;
+					plain = plain && !ctx.b(k).anonymous && ctx.b(k).pseudo == PSEUDO_ELEMENT_NONE && !ctx.b(k).inline_level;
+					if (!plain) {
+						pl.full = true;
+						break;
+					}
+				}
+			}
+			if (pl.batch && !pl.full) {
+				// One list of boxes comes of all of them: every box that stays must be a plain element box, in the DOM's order.
+				bool shape = !pl.gone.is_empty();
+				for (FlowCtx::ChildRebuild k : pl.kinds) {
+					shape = shape || k == FlowCtx::CHILD_REBUILD_INSERT || k == FlowCtx::CHILD_REBUILD_REMOVE;
+				}
+				if (shape && !ctx.batch_shape_ok(pl.box, pl.children, pl.kinds, pl.gone)) {
+					pl.full = true;
+				}
+				pl.reorder = shape;
 			}
 		}
 		for (const OwnerPlan &pl : plans) {
@@ -2332,7 +2361,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		} else {
 			for (uint32_t k = 0; k < pl.children.size(); k++) {
 				NodeBoxMap::ConstIterator it = r_tree.node_to_box.find(pl.children[k]);
-				if (it && pl.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT) {
+				if (it && pl.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT && pl.kinds[k] != FlowCtx::CHILD_REBUILD_KEEP) {
 					rebuilt_boxes.push_back(it->value);
 				}
 			}
@@ -2364,6 +2393,17 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	LocalVector<BoxId> regions; // the region root of each kept owner, or INVALID_BOX when it has candidates only
 	LocalVector<LocalVector<BoxId>> soft_chains;
 	soft_chains.resize(kept.size());
+	// The boxes of children that keep them with another geometry (task 696): laid out again with the new style by what is above them, so none is a
+	// region root or a soft candidate itself, whatever it is made of (a region is laid out with the inputs it had).
+	LocalVector<BoxId> geometry_kept;
+	for (const OwnerPlan &pl : plans) {
+		for (uint32_t k = 0; !pl.full && k < pl.kinds.size(); k++) {
+			NodeBoxMap::ConstIterator it = pl.kinds[k] == FlowCtx::CHILD_REBUILD_KEEP ? r_tree.node_to_box.find(pl.children[k]) : NodeBoxMap::ConstIterator();
+			if (it) {
+				geometry_kept.push_back(it->value);
+			}
+		}
+	}
 	for (uint32_t ki = 0; ki < kept.size(); ki++) {
 		const BoxId ob = kept[ki];
 		BoxId root = ob;
@@ -2373,6 +2413,10 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				break;
 			}
 			const Box &rb = ctx.b(root);
+			if (geometry_kept.has(root)) {
+				root = rb.parent;
+				continue;
+			}
 			const bool filler = rb.parent != INVALID_BOX && ctx.b(rb.parent).type == BOX_FLEX && flex_item_ignores_content(ctx, root);
 			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && (filler || length_is_fixed_px(rb.style->width) || (size_axes(root) & CONTAINER_AXIS_INLINE)) && (length_is_fixed_px(rb.style->height) || (size_axes(root) & CONTAINER_AXIS_BLOCK));
 			isolated = isolated && !inside_multicol(ctx, root) && !(rb.style->display >= DISPLAY_TABLE && rb.style->display <= DISPLAY_TABLE_CAPTION);
@@ -2555,9 +2599,19 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			r_tree.damage.structural = true;
 			r_tree.damage.mark_subtree(ob);
 		} else {
-			// Only the children the change reaches get new boxes; the others keep theirs (and what the layout cache holds for them).
-			r_tree.child_rebuilds++;
-			r_tree.damage.structural = true;
+			// Only the children the change reaches get new boxes; the others keep theirs (and what the layout cache holds for them). A child
+			// whose geometry alone changed keeps its own boxes as well, and has its layout dropped (task 696).
+			bool any_shape = !plan.gone.is_empty();
+			for (FlowCtx::ChildRebuild kind : plan.kinds) {
+				any_shape = any_shape || kind != FlowCtx::CHILD_REBUILD_KEEP;
+			}
+			if (any_shape) {
+				r_tree.child_rebuilds++;
+				r_tree.damage.structural = true;
+			}
+			if (plan.batch) {
+				r_tree.child_batches++;
+			}
 			r_tree.damage.mark_self(ob);
 			LocalVector<BoxId> kids;
 			ctx.get_child_boxes(ob, kids);
@@ -2578,13 +2632,28 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					r_tree.renewed_boxes++;
 					r_tree.child_kind_counts[0]++;
 					r_tree.damage.mark_subtree(olds[k]);
+				} else if (plan.kinds[k] == FlowCtx::CHILD_REBUILD_KEEP) {
+					// The boxes stay as they are; what was laid out of them is no longer so (the style may have changed in place, and so keep its
+					// address), and nothing above may answer for them from the cache.
+					renewed_count++;
+					Box &kb = ctx.b(olds[k]);
+					ctx.cache_invalidate(olds[k]);
+					kb.cached_min_content = -1.0f;
+					kb.cached_max_content = -1.0f;
+					if (kb.style) {
+						for (uint64_t f = 1; f < 4; f++) {
+							r_tree.frame_views.erase((uint64_t)(uintptr_t)kb.style | f);
+						}
+					}
+					r_tree.geometry_keeps++;
+					r_tree.damage.mark_subtree(olds[k]);
 				}
 			}
 			const bool same_list = renewed_count == olds.size() && plan.gone.is_empty(); // the owner keeps every box it has
 			LocalVector<SubtreeShape> old_shapes;
 			old_shapes.resize(olds.size());
 			for (uint32_t k = 0; k < olds.size(); k++) {
-				if (olds[k] != INVALID_BOX && !renewed[k]) {
+				if (olds[k] != INVALID_BOX && !renewed[k] && plan.kinds[k] != FlowCtx::CHILD_REBUILD_KEEP) {
 					doom(olds[k], old_shapes[k]);
 				}
 			}
@@ -2595,9 +2664,14 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				kids.erase(g);
 				r_tree.child_kind_counts[1]++;
 			}
+			LocalVector<BoxId> now_boxes; // the box each changed child has when this is done
+			now_boxes.resize(olds.size());
+			for (uint32_t k = 0; k < olds.size(); k++) {
+				now_boxes[k] = renewed[k] || plan.kinds[k] == FlowCtx::CHILD_REBUILD_KEEP ? olds[k] : INVALID_BOX;
+			}
 			for (uint32_t k = 0; k < olds.size(); k++) {
 				const FlowCtx::ChildRebuild kind = plan.kinds[k];
-				if (kind == FlowCtx::CHILD_REBUILD_NOTHING || renewed[k]) {
+				if (kind == FlowCtx::CHILD_REBUILD_NOTHING || kind == FlowCtx::CHILD_REBUILD_KEEP || renewed[k]) {
 					continue;
 				}
 				r_tree.child_kind_counts[kind == FlowCtx::CHILD_REBUILD_REPLACE ? 0 : (kind == FlowCtx::CHILD_REBUILD_REMOVE ? 1 : 2)]++;
@@ -2614,6 +2688,10 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					}
 					r_tree.damage.mark_subtree(nb);
 				}
+				now_boxes[k] = nb;
+				if (plan.reorder) {
+					continue; // (the list is made once, below)
+				}
 				if (kind == FlowCtx::CHILD_REBUILD_REPLACE) {
 					for (uint32_t i = 0; i < kids.size(); i++) {
 						if (kids[i] == olds[k]) {
@@ -2628,6 +2706,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				}
 			}
 			if (!same_list) {
+				if (plan.reorder) {
+					ctx.order_child_boxes(ob, plan.children, now_boxes, kids);
+				}
 				ctx.set_child_boxes(ob, kids);
 			}
 		}
