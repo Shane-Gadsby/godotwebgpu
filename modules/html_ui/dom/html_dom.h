@@ -273,6 +273,7 @@ struct Node {
 
 	// Elements.
 	StringName tag; // Lower-case local name ("div", "inventory-slot").
+	bool special_paint = false; // The tag is one the display list paints in its own way (a form control, a picture, a video, a label): set with the tag, so the cull test is one bit and not 19 name compares
 	StringName id; // Cached from the id attribute.
 	LocalVector<StringName> classes; // Cached from the class attribute.
 	LocalVector<Attribute> attributes;
@@ -306,6 +307,9 @@ public:
 #endif
 	}
 };
+
+// Whether the display list paints an element of this tag in its own way (Node::special_paint).
+bool html_ui_tag_paints_specially(const StringName &p_tag);
 
 class Dom;
 
