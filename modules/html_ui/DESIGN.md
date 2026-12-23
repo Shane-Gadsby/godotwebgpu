@@ -3346,7 +3346,7 @@ at most 1024 characters of selector and 4096 of expression, no NUL. A valid quer
 `NodeList(n)` array whose items `Runtime.getProperties` lists (at most 2000 nodes, 32 lists per client; the oldest are forgotten). Anything
 else is answered, in the UI screen's preview, with a result and `exceptionDetails` that it runs no expressions (a running game's page runs a Godot
 `Expression`: "Values in the console", below); a query with a bad selector or a syntax slip is a `SyntaxError` and bad parameters are `-32602`.
-`Runtime.callFunctionOn` answers the console's red error that the console does not change values (the edit of a value is the next phase).
+`Runtime.callFunctionOn` does one thing, the edit of a value in an opened object of a game ("Changing things in the console" below); any other function is the console's red error.
 `Log.startViolationsReport` validates its config and does nothing (there are no long tasks to report).
 
 What the preview does not run. The editor's preview sets `script_handlers_enabled` to false and binds the page to its `html-sample-model`;
@@ -3456,7 +3456,7 @@ member of nothing is the browser's "Cannot read properties of null").
 Limits. The preview runs no handler, so what is listed is what the page declares; a game's handlers (and `html_event` listeners that a game's
 script added) come with the relay. The click report is for one point (the centre, or a given point) and for the current layout: it is not a
 trace of an event that has happened, and a hover or press changes nothing in it. An element's other properties (the ones a browser lists:
-`className`, `offsetWidth`, ...) are not there, and `Runtime.callFunctionOn` stays the no-JavaScript error.
+`className`, `offsetWidth`, ...) are not there, and `Runtime.callFunctionOn` stays the no-JavaScript error (but for the edit of a value, "Changing things in the console").
 
 Test: `modules/html_ui/tests/test_html_ui_devtools_events.h` (`[HtmlUI][DevTools][Events]`: the view's three answers and the command table)
 and `events_test.mjs`, the seventh part of the CDP `run.sh` (page `events.html`; the editor plugin has an `add_listener` command that adds
@@ -3583,8 +3583,8 @@ Tests: `game_test.mjs`, the tenth part of the CDP `run.sh` (a real game run by t
 
 The Console of a game's page (`CdpPage::console_runs_expressions()`, true for `GamePage` and false for the UI screen's preview, where the editor
 process is not a place to run what a client types) reads the live values of the running game. The design is the board document
-`devtools-live-console-2026-12-23`, phase 1; phase 2 (statements, assignment, editing in place, autocomplete of methods, the paused frame) plugs into
-the seams named below. Code: `editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_output.{h,cpp}`, and the routing in `cdp_console.cpp`.
+`devtools-live-console-2026-12-23`: phase 1 (reading, task 669) and phase 2 (changing, task 670, "Changing things in the console" below). Code:
+`editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_snippet.{h,cpp}` (statements), `editor/cdp/cdp_output.{h,cpp}`, and the routing in `cdp_console.cpp`.
 
 - **What the frontend sends** (recorded from Chrome 159 against a game; the table is in the board document, "What the frontend sends"). At every
   key it sends `Runtime.evaluate` with `throwOnSideEffect: true` (`timeout: 500`, `generatePreview: true`) for the grey preview, and
@@ -3612,9 +3612,7 @@ the seams named below. Code: `editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_
 - **`Runtime.getProperties`** lists an Object's script variables first, then its engine properties that the editor shows, then the script's methods as
   functions, and puts `[[script]]`, `[[class]]`, `[[parent]]`, `[[children]]` and `[[signals]]` in `internalProperties`. An Array lists 2000 entries and
   its `length`, a Dictionary 2000 keys; `nonIndexedPropertiesOnly` leaves out the indexes. Reading calls the getters, as Godot's remote inspector does.
-- **Seams for phase 2.** `Held::owner` and `Held::key` say where a value was read from (the object and the property) for the write behind
-  `Runtime.callFunctionOn`, whose answer is now the console's red error; `cdp_evaluate_expression()` is where a statement route is tried when the text
-  is not an Expression; `Runtime.globalLexicalScopeNames` and the scope's property list already give completion its names.
+- **Phase 2** is the next part, "Changing things in the console".
 
 #### The game's output
 
@@ -3626,6 +3624,54 @@ gives it to every page's sessions. A client that has the Runtime domain is told 
 written. A client is told 40 a frame and 300 a second at most; the rest are counted and one warning says how many (once a second). An error that raised
 inside an event handler is the page's own console entry (`HtmlConsole`) and is not told twice. The editor's own debugger still gets the output as it
 always did.
+
+
+#### Changing things in the console (task 670)
+
+- **Statements.** `cdp_evaluate_expression()` parses the text as an `Expression` first, exactly as before. When it does not parse (and the request
+  is not a preview) the text is statements: `cdp_snippet_run()` (`cdp_snippet.cpp`) makes a small script, `extends RefCounted` with the console's
+  names as members (`view`, `model`, `tree`, `root`, `scene`, `document`, `_last`, `_0`..`_4`, the console's variables, the frame's names) and the
+  input as the body of `_run()`, validates it with the GDScript language's editor interface (`ScriptLanguage::get_editor_language()->validate()`, so
+  the error has a message and a line and nothing reaches the engine log), compiles it through `ClassDB::instantiate("GDScript")` (so the module
+  needs no dependency on `modules/gdscript`), sets the members, calls `_run()` and reads the members back. The shorthands are rewritten outside
+  strings and comments (`$0` to `_0`, `$_`, `$('x')` to `_q('x')`, `$$('x')` to `_qa('x')`). The value of the answer: when the last line is an
+  expression (tried as `return <line>`, kept if it validates) its value; when it is an assignment to a plain path (`model.gold += 5`) the value
+  read from that path afterwards, as a browser answers an assignment; else `undefined`. At most 400 lines.
+- **Console variables.** `var x = 3` at column 0 becomes a member and an assignment; the names are kept in `CdpEvalState::vars` (100 at most, per
+  client) and are read by `CdpScope::_get()` too, so `x * 2` is an Expression. Later inputs have them as members and what they assign stays.
+- **Errors.** A compile error is a `SyntaxError` with the line (and "(line N)" in the text for more than one line; `exceptionDetails.lineNumber`).
+  A script error of the run is raised through the engine's error handler, which cannot return it: `CdpErrorCapture` (`cdp_output.h`) collects
+  script errors of the main thread while the input runs, and the game's own error handler leaves those out, so the red answer is the only place
+  they appear. Errors that are not a script's (a `push_error()` inside) stay in the output. `NoErrorBreaks` keeps Godot's debugger from stopping at
+  generated code.
+- **`await`.** A coroutine's first call returns a `GDScriptFunctionState`; the answer is then deferred (`CdpResponse::deferred`,
+  `CdpSession::send_response()` with the message id taken by `get_current_id()`). `CdpAwait` connects `completed`, keeps the script object and the
+  state alive, and answers when it fires; `cdp_evaluate_tick()` (once a frame, from the console's delivery) gives up after
+  `CdpEvalState::await_seconds` (10) with an error. Eight at most per client; they are freed with the session. An error raised after the wait
+  goes to the game's output, as the capture ended when the input first returned.
+- **The prompt.** `Runtime.compileScript` answers a `SyntaxError: Unexpected end of input` exception when the text is not an Expression and
+  `cdp_snippet_incomplete()` says it is cut short (an open bracket or string, a last line that ends with an operator, `,`, `.`, `\`, `and`/`or`/...,
+  or the `:` of a block): the frontend then adds a line on Enter instead of running it. Everything else answers success, so a wrong line runs and
+  shows its own error.
+- **Editing in place.** `Held` also has `parent` (the id of the held list or object a value was a row of) beside `owner` and `key`;
+  `getProperties` fills them. `Runtime.callFunctionOn` recognises the one function `function(a, b) { this[a] = b; }` (whitespace ignored): the
+  held value is the object, the first argument the name, the second a value (`{value}`, `{unserializableValue}` or `{objectId}` of a held value).
+  `_assign()` sets a property of an Object (read-only and unknown names are errors), an entry of a Dictionary (an existing key by its row name,
+  else a new String key) or of an Array, an index of a Packed array or a part of a built-in value; for the last two the changed copy is written
+  back through `owner` / `parent`, recursively. `_convert()`: a whole float to an `int`, an int to a `float`, a string to a name, a path or a
+  colour; nothing else is guessed. Any other function answers the red "does not run JavaScript functions" error. After a write the page is told
+  (`notify_changed()`), and so is it after an Enter that ran a statement or an Expression with a call.
+- **Completion.** `getProperties` with `ownProperties: false` and `nonIndexedPropertiesOnly: true` (the frontend's completion; the other calls
+  do not have `ownProperties: false`) adds the methods as function rows: an Object's (`get_method_list()`), a built-in type's
+  (`Variant::get_builtin_method_list()`), the engine's utility functions (`print`, `str`, ...) for `globalThis`. Names that begin with `_` are left
+  out. Opening an object does not list them.
+- **The paused frame.** When `ScriptDebugger::get_break_language()` is set, `CdpScope` reads the top frame's members and locals
+  (`debug_get_stack_level_members/locals(0)`), which are names in Expressions and members of statements. After a statement the members that
+  changed are written to the frame's `ScriptInstance`; a local is a copy and is not written.
+- **Not done.** Defining a `func` or a `class` in the console (the body is a function), a timeout for an endless loop (GDScript cannot be
+  interrupted), `Debugger` breakpoints and stepping (phase 3).
+
+Tests: `[HtmlUI][DevTools][Console]` in `tests/test_html_ui_devtools_console.h` and the console block and the breakpoint block of `game_test.mjs`.
 
 ## Selecting page text by touch (task 520)
 
