@@ -110,13 +110,46 @@ func _show_typing(on: bool) -> void:
 		_scroll_after_update.call_deferred(true)
 
 
+## The log is not bound to the history: a row is added with `insert_adjacent_html` (only that row is parsed and laid out), and the
+## stylesheet's `-godot-scroll-follow: end` keeps the list at the newest message until the player scrolls up to read.
+func _bind_models() -> void:
+	pass
+
+
 func _add_history(entry: Dictionary) -> void:
 	var log := el("log")
 	var stick := true
+	var full := history.size() >= HISTORY_LIMIT
 	if log != null:
 		stick = _near_bottom(log)
 	super(entry)
-	_scroll_after_update.call_deferred(stick)
+	if log != null:
+		if full and log.get_child_count() > 0:
+			log.get_first_child().remove()
+		log.insert_adjacent_html("beforeend", _row_html(entry))
+	if not stick:
+		_scroll_after_update.call_deferred(false)
+
+
+func _row_html(entry: Dictionary) -> String:
+	var is_line := String(entry["kind"]) == "line"
+	var html := '<li class="dlg-msg" data-side="%s" data-kind="%s" data-speaker="%s">' % [
+		String(entry["side"]).xml_escape(true), String(entry["kind"]).xml_escape(true), String(entry["speaker_id"]).xml_escape(true)]
+	if is_line:
+		var portrait := String(entry["portrait"])
+		html += '<span class="dlg-avatar dlg-portrait" aria-hidden="true">'
+		if portrait != "":
+			html += '<img src="%s" alt="">' % portrait.xml_escape(true)
+		else:
+			html += "<span>%s</span>" % String(entry["speaker"]).left(1).xml_escape()
+		html += "</span>"
+	html += '<div class="dlg-bubble-text">'
+	if is_line:
+		var color := String(entry["color"])
+		var style := ' style="color: %s"' % color.xml_escape(true) if color != "" else ""
+		html += '<span class="dlg-name"%s>%s</span>' % [style, String(entry["speaker"]).xml_escape()]
+	html += '<span class="dlg-msg-text">%s</span></div></li>' % String(entry["html"])
+	return html
 
 
 func _near_bottom(log: HtmlElement) -> bool:

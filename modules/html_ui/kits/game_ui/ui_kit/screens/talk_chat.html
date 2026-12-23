@@ -7,24 +7,12 @@
 	<link rel="stylesheet" href="../dialogue/chat.css">
 </head>
 <body>
-	<!-- Template 6, a chat log. #log is a list whose rows (the history) come from talk_chat.gd, which also shows #typing before each message and
-	     keeps the list scrolled to the newest one. The header and the replies are bound to the runner. -->
+	<!-- Template 6, a chat log. #log is a list whose rows (the history) talk_chat.gd adds with insert_adjacent_html, one at a time (a row costs the same in a long
+	     log), and the stylesheet keeps it at the newest one (-godot-scroll-follow). The script also shows #typing before each message. The header and the replies are bound to the runner. -->
 	<main class="dlg dlg-chat" bind:show="active" bind:attr.data-speaker="speaker_id" bind:class.has-choices="has_choices">
 		<section class="dlg-window" role="region" aria-label="Conversation">
 			<header class="dlg-chat-head"><h1 id="speaker" class="dlg-name" bind:style.color="color" bind:text="speaker"></h1></header>
 			<ol id="log" class="dlg-log" role="log" aria-live="polite" tabindex="0" aria-label="Messages">
-				<template bind:for="m in entries" bind:key="m.n">
-					<li class="dlg-msg" bind:attr.data-side="m.side" bind:attr.data-kind="m.kind" bind:attr.data-speaker="m.speaker_id">
-						<span class="dlg-avatar dlg-portrait" aria-hidden="true" bind:if="m.kind == 'line'">
-							<img bind:if="m.portrait != ''" bind:attr.src="m.portrait" alt="">
-							<span bind:if="m.portrait == ''" bind:text="m.speaker.left(1)"></span>
-						</span>
-						<div class="dlg-bubble-text">
-							<span class="dlg-name" bind:if="m.kind == 'line'" bind:style.color="m.color" bind:text="m.speaker"></span>
-							<span class="dlg-msg-text" bind:html="m.html"></span>
-						</div>
-					</li>
-				</template>
 			</ol>
 			<button id="more" class="dlg-tool" hidden on:click="scroll_to_newest()">New messages</button>
 			<div id="typing" class="dlg-typing" role="status" aria-label="Typing" hidden><i></i><i></i><i></i></div>
