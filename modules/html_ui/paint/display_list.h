@@ -362,6 +362,22 @@ struct DisplayChunk {
 	bool has_styleboxes = false;
 	bool has_shader_pictures = false;
 
+	// What this chunk, and every chunk below it, read of the environment it was built in (task 712). The builder keeps a chunk that has chunks
+	// below it across a change of that environment (a scroll, a panel that slides or scales, a fade) when nothing below read what changed.
+	uint64_t env_serial = 0; // the build that made `env` or last checked it against this chunk's place
+	uint64_t env_moved_serial = 0; // the build that kept this chunk for another environment without visiting the chunks below it: their `env` is older
+	bool reads_alpha = false; // own ops hold the opacity the layers around pass down (a push-layer's ancestor_alpha, a viewport's)
+	bool reads_linear_exact = false; // own: something reads the whole matrix of the layers around, not only its class (a projected layer)
+	bool vis_inner = false; // own: a clip or a layer that changes what is visible below it, so the cull bounds are not in the frame of `env`
+	bool vis_link_altered = false; // a chunk below it was entered with another visible rectangle than this one was
+	bool sub_reads_alpha = false;
+	bool sub_reads_linear_exact = false;
+	bool sub_vis_unsafe = false; // a shader that reads the pointer, a shader image tested for visibility, content-visibility: auto, or a culled box
+	bool sub_vis_altered = false; // vis_inner or vis_link_altered here or below
+	bool sub_can_cull = false;
+	bool sub_has_cull_bounds = false;
+	Rect2 sub_cull_bounds; // the union of cull_bounds here and below
+
 	DisplayChunk() = default;
 	~DisplayChunk() {
 		if (tables) {
@@ -419,6 +435,19 @@ struct DisplayChunk {
 		has_shaders = p_other.has_shaders;
 		has_styleboxes = p_other.has_styleboxes;
 		has_shader_pictures = p_other.has_shader_pictures;
+		env_serial = p_other.env_serial;
+		env_moved_serial = p_other.env_moved_serial;
+		reads_alpha = p_other.reads_alpha;
+		reads_linear_exact = p_other.reads_linear_exact;
+		vis_inner = p_other.vis_inner;
+		vis_link_altered = p_other.vis_link_altered;
+		sub_reads_alpha = p_other.sub_reads_alpha;
+		sub_reads_linear_exact = p_other.sub_reads_linear_exact;
+		sub_vis_unsafe = p_other.sub_vis_unsafe;
+		sub_vis_altered = p_other.sub_vis_altered;
+		sub_can_cull = p_other.sub_can_cull;
+		sub_has_cull_bounds = p_other.sub_has_cull_bounds;
+		sub_cull_bounds = p_other.sub_cull_bounds;
 		return *this;
 	}
 	void reset_content() {
@@ -447,6 +476,17 @@ struct DisplayChunk {
 		has_shaders = false;
 		has_styleboxes = false;
 		has_shader_pictures = false;
+		reads_alpha = false;
+		reads_linear_exact = false;
+		vis_inner = false;
+		vis_link_altered = false;
+		sub_reads_alpha = false;
+		sub_reads_linear_exact = false;
+		sub_vis_unsafe = false;
+		sub_vis_altered = false;
+		sub_can_cull = false;
+		sub_has_cull_bounds = false;
+		sub_cull_bounds = Rect2();
 	}
 	ChunkTables &ensure_tables() {
 		if (!tables) {

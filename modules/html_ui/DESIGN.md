@@ -2885,6 +2885,24 @@ to what changed rather than walking the whole page.
   step 4d paints again the chunks with `uses_pointer` (`PaintCache::pointer_chunks_changed`). A page with `has_shader_pictures` (a shader
   as mask or border image) still builds in full. In the painter, a slow replay that finds the page as it was now binds the new buckets to
   the kept nodes (`_bind_kept()`) and keeps the chunk maps valid, so the next change takes the fast path (PNT-25).
+- **A scroll, a slide, a scale and a fade keep the chunks below them (task 712).** A chunk was kept only for the exact `ChunkEnv` it was built
+  in (a leaf also across a translation), so a layer above it that changed re-recorded everything below. `can_reuse_chunk()` now asks what the
+  chunk and the chunks below it read. Each `DisplayChunk` says what its own ops read (`reads_alpha`: a push-layer's `ancestor_alpha` or a
+  viewport's opacity; `reads_linear_exact`: a projected layer's resolution scale; `vis_inner`: a clip or layer that changes the visible
+  rectangle below it) and `finish_sub_flags()` / `propagate_child_flags_to_parent()` join them with the chunks below it into `sub_reads_alpha`,
+  `sub_reads_linear_exact`, `sub_vis_unsafe` (pointer shaders, shader images tested for visibility, `content-visibility: auto`, a culled
+  box), `sub_vis_altered` (a clip or layer between a chunk's visible rectangle and a chunk below it: `vis_link_altered`) and `sub_cull_bounds`.
+  A chunk is kept for another environment when the group and viewport depths, the parent type, the blend isolation and the validity of the
+  visible rectangle are the same; the matrix has the same class (`linear_class_same()`: the same matrix when text is bitmap, otherwise the
+  same `raster_factor_of()`) and nothing below reads it exactly; the inherited opacity is the same or nothing below holds it; and, where the
+  translation or the visible rectangle moved, nothing below is visible-sensitive and what is culled below stays inside the new visible
+  rectangle (`sub_cull_bounds`, only where no clip or layer lies between). A kept chunk with chunks below it is not visited, so their `env` is
+  older: `env_moved_serial` on it and `env_serial` on them say so (`chunk_env_stale()`), and `promote_stale_dirty()` builds a dirty chunk from the
+  nearest chunk above it with an environment it knows (a dirty chunk below a chunk that would be kept is also a reason not to keep it:
+  `dirty_ancestors`). A stale chunk that is still asked to be built alone (a follow-up round) aborts the incremental build, which then
+  records the whole list. `PaintCache::test_exact_env_only` gives the old rule for tests, `PaintCache::env_reused` counts the chunks kept
+  for another environment. Not done: a scroller still builds its own chunk for each step (an unculled walk of its rows and two passes over
+  them, DL-6), and an element that moved but has chunks below it is built again (its own ops only, DL-7).
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`
