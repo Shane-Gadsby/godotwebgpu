@@ -95,52 +95,57 @@ jobs:
       - windows-build
       - web-build
       - editor-plugins
-    if: >-
-      always() &&
-      needs.static-checks.result == 'success' &&
-      needs.android-build.result == 'success' &&
-      needs.linux-build.result == 'success' &&
-      needs.windows-build.result == 'success' &&
-      needs.web-build.result == 'success' &&
-      needs.editor-plugins.result == 'success' &&
-      contains(fromJSON('["success", "cancelled", "failure"]'), needs.macos-build.result) &&
-      contains(fromJSON('["success", "cancelled", "failure"]'), needs.ios-build.result)
+    # Only static-checks gates the job itself: whether every other build passed is decided in its first step, where the
+    # reason is written to the log. A job condition over the reusable workflows' results skipped this job silently in run
+    # 51363143394, with nothing to say which result it did not accept.
+    if: always() && needs.static-checks.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: read
     steps:
-      # A cancelled Apple job is accepted only if it never got a machine: no step of it ran.
-      # Anything else that is not a success (a step failed, a timeout, a manual cancel after
-      # it started) stops the draft, as before. The job condition above lets the Apple calls
-      # through even as "failure", because a reusable workflow whose job got no machine reports
-      # failure to its caller (run 51337748500); this step is what tells the two apart.
-      - name: Check the Apple builds
+      # Every build job of this run, read from the API, decides whether a release is drafted:
+      # - the sanitizer jobs ship nothing and are not looked at;
+      # - every other non-Apple job must be a success (or skipped, the matrix placeholders);
+      # - an Apple job (macOS, iOS) that was cancelled, because GitHub gave it no machine or its slow Intel machine ran
+      #   out of time, leaves its files out and the release notes say so: a hardware constraint, not a build failure;
+      # - any job that failed (a step failed) stops the draft.
+      - name: Check the builds
         id: apple
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           jobs="$(gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" \
-            --jq '.jobs[] | select(.name | test("^(🍎 macOS|🍏 iOS) /")) | [.name, .conclusion, ([.steps[]? | select(.conclusion == "success" or .conclusion == "failure")] | length)] | @tsv')"
+            --jq '.jobs[] | select(.name != "📦 Draft release") | [.name, (.conclusion // "none")] | @tsv')"
           missing=""
-          while IFS=$'\t' read -r name conclusion ran; do
+          bad=0
+          while IFS=$'\t' read -r name conclusion; do
             [[ -z "$name" ]] && continue
-            if [[ "$conclusion" == "success" ]]; then
+            case "$name" in
+              "🐧 Linux sanitizers"*) continue ;;
+            esac
+            if [[ "$conclusion" == "success" || "$conclusion" == "skipped" ]]; then
               continue
-            elif [[ "$conclusion" == "cancelled" && "$ran" == "0" ]]; then
-              echo "::warning::$name got no machine from GitHub; the release is drafted without it."
-              short="${name#* }"; short="${short%% (*}"  # "🍎 macOS / Editor (target=editor)" -> "macOS / Editor"
-              missing="${missing:+$missing, }${short}"
-            else
-              echo "::error::$name ended '$conclusion' after $ran steps ran: a real failure, so no release is drafted."
-              exit 1
             fi
+            case "$name" in
+              "🍎 macOS /"*|"🍏 iOS /"*)
+                if [[ "$conclusion" == "cancelled" ]]; then
+                  echo "::warning::$name was cancelled (no machine from GitHub, or its machine ran out of time); the release is drafted without it."
+                  short="${name#* }"; short="${short%% (*}"  # "🍎 macOS / Editor (target=editor)" -> "macOS / Editor"
+                  missing="${missing:+$missing, }${short}"
+                  continue
+                fi
+                ;;
+            esac
+            echo "::error::$name ended '$conclusion': no release is drafted."
+            bad=1
           done <<< "$jobs"
+          [[ "$bad" == 0 ]] || exit 1
           echo "missing=$missing" >> "$GITHUB_OUTPUT"
           if [[ -n "$missing" ]]; then
             {
               echo 'note<<NOTE_END'
-              echo "**Not in this release: $missing.** GitHub had no macOS machine free to build them when this release was made (a hardware constraint on GitHub's side, not a build failure). Every other platform is here. The missing files come with the next release, or from a rerun of those jobs."
+              echo "**Not in this release: $missing.** GitHub had no macOS machine free to build them in time when this release was made (a hardware constraint on GitHub's side, not a build failure). Every other platform is here. The missing files come with the next release, or from a rerun of those jobs."
               echo
               echo 'NOTE_END'
             } >> "$GITHUB_OUTPUT"

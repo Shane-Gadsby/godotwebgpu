@@ -17,7 +17,9 @@ jobs:
     # Both architectures are cross-compiled either way. Switch back to an arm64 image (and the arm64 smoke test) once it has room.
     runs-on: macos-15-intel
     name: ${{ matrix.name }}
-    timeout-minutes: 180
+    # The Intel image builds both architectures in about three hours, so 180 minutes ran out during the unit tests
+    # (run 51363143394). 330 leaves room under GitHub's 360-minute cap for a hosted job.
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
