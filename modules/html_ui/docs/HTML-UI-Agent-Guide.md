@@ -303,6 +303,18 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
   dock system places, floats, closes and remembers it (Editor > Editor Layout). The screen's width now counts no room for it
   (`PreviewLayout::compute` is called with `p_prefer_dom` false). A new tree action is a command in the table, never a handler of its own.
+- The selected element is shown in Godot's own **Inspector**, as a selected node is (`editor/html_ui_element_inspector.h`, `HtmlUIElementProperties`,
+  an `Object` the screen keeps for its life and pushes with `EditorInterface::inspect_object(..., inspector_only)` in `_select_node`). Its
+  properties are made from the selected element: `element/id` and `element/class`, `text/content` (only on an element that holds just text),
+  the beginner's groups `text/`, `box/`, `layout/` and `look/` (the `STYLE_SPECS` table in `html_ui_element_inspector.cpp`: a plain label, the
+  computed property it reads, the style property it writes, and the editor kind: text, length with its unit, colour, enum dropdown, number) and
+  `raw_attributes/<name>` for every other attribute plus an `_add` row. A style row shows the element's own `style` attribute when it says that
+  property and the computed value otherwise; setting it writes one declaration into the `style` attribute (the Styles pane's `StylePatch`),
+  an empty value takes it out (the revert arrow). The object is `_dont_undo_redo`: the Inspector sets the property and the screen's own
+  `_commit_step` makes the one undo step, so outside-change handling is unchanged. The editors commit when Enter is pressed, a field is left, a
+  dropdown is chosen, a slider is let go or a colour picker closes, never per keystroke. The screen's side is `html_ui_editor_inspector.cpp`
+  (`HtmlUIElementHost`). The old Attributes tab is hidden (its controls remain); `html_ui/show_attributes` and Add Class... go to the Inspector.
+  A new property is one row of `STYLE_SPECS`.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the

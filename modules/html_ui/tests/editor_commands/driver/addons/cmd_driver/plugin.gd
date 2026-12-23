@@ -366,6 +366,192 @@ func run_dock_checks(u: Control) -> void:
 		menu.hide()
 	await frames(3)
 
+# ---- The selected element in Godot's own Inspector (task 731) ----
+
+func prop_editor(path: String) -> Control:
+	for ep in EditorInterface.get_inspector().find_children("*", "EditorProperty", true, false):
+		if String(ep.get_edited_property()) == path:
+			return ep
+	return null
+
+func first_of(node: Node, cls: String) -> Node:
+	var found: Array = node.find_children("*", cls, true, false)
+	return found[0] if found.size() > 0 else null
+
+func page_source() -> String:
+	var ce: CodeEdit = code_edit()
+	return ce.text if ce else ""
+
+func run_inspector_checks(u: Control) -> void:
+	var props = u.get_element_properties()
+	check("the screen has an object for the Inspector", props != null)
+	if props == null:
+		return
+	var insp = EditorInterface.get_inspector()
+	var item: TreeItem = null
+	for it in items():
+		if it.get_text(0).begins_with("button"):
+			item = it
+			break
+	check("the tree has a button to select", item != null)
+	if item == null:
+		return
+	item.select(0)
+	await frames(10)
+	check("selecting an element in the dock shows it in the Inspector", insp.get_edited_object() == props, str(insp.get_edited_object()))
+	check("the Inspector's title is the element", str(props.call("_get_editor_name")).begins_with("button"), str(props.call("_get_editor_name")))
+	var paths: Array = []
+	for p in props.get_property_list():
+		if p.usage & PROPERTY_USAGE_EDITOR and not (p.usage & PROPERTY_USAGE_CATEGORY):
+			paths.append(p.name)
+	check("it has the groups of a beginner and the raw list", "element/id" in paths and "text/color" in paths and "box/width" in paths and "layout/display" in paths and "look/background_color" in paths and "raw_attributes/_add" in paths, str(paths.size()))
+	await shot("inspector_element")
+	check("the Inspector has built an editor for a row of each group", prop_editor("element/id") != null and prop_editor("text/color") != null and prop_editor("box/width") != null and prop_editor("layout/display") != null and prop_editor("look/background_color") != null)
+	var tabs: TabContainer = find_tabs()
+	var attributes_hidden := false
+	for i in tabs.get_tab_count():
+		if tabs.get_tab_title(i) == "Attributes":
+			attributes_hidden = tabs.is_tab_hidden(i)
+	check("the old Attributes tab is hidden, the Inspector has what it had", attributes_hidden)
+
+	# A colour edit: one undo step, undo restores it.
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var before: String = page_source()
+	var v0: int = hist.get_version()
+	var ed: Control = prop_editor("look/background_color")
+	var line: LineEdit = first_of(ed, "LineEdit") as LineEdit
+	check("the colour row has a text field and a picker", line != null and first_of(ed, "ColorPickerButton") != null)
+	if line == null:
+		return
+	line.text = "#336699"
+	line.text_submitted.emit("#336699")
+	await frames(10)
+	check("a colour typed in the Inspector is in the page's source", page_source().contains("background-color: #336699"), page_source().substr(0, 0))
+	check("the edit is one undo step with a name a person reads", hist.get_version() == v0 + 1 and hist.get_current_action_name() == "Set Background", "%d -> %d, '%s'" % [v0, hist.get_version(), hist.get_current_action_name()])
+	insp.scroll_vertical = 100000
+	await frames(4)
+	await shot("inspector_color_edit")
+	insp.scroll_vertical = 0
+	var undone_ok: bool = hist.undo()
+	await frames(8)
+	check("undo restores the source as it was", page_source() == before and hist.get_version() == v0, "undo %s, version %d" % [undone_ok, hist.get_version()])
+	check("undo with the Inspector open leaves it on the same element", insp.get_edited_object() == props and str(props.get("look/background_color")) != "#336699")
+	hist.redo()
+	await frames(8)
+	check("redo writes it again", page_source().contains("background-color: #336699"))
+	hist.undo()
+	await frames(6)
+
+	# The picker itself: open it, choose, close it.
+	var picker: ColorPickerButton = first_of(prop_editor("text/color"), "ColorPickerButton") as ColorPickerButton
+	if picker:
+		var v1: int = hist.get_version()
+		await click(picker.get_global_rect().get_center())
+		await frames(6)
+		check("the colour picker opens", picker.get_popup().visible)
+		await shot("inspector_color_picker")
+		var chosen := Color(1, 0.5, 0)
+		picker.get_picker().color = chosen
+		picker.get_picker().color_changed.emit(chosen)
+		await frames(3)
+		check("nothing is written while the picker is open", hist.get_version() == v1)
+		picker.get_popup().hide()
+		await frames(8)
+		check("choosing in the colour picker writes the page once, when it closes", hist.get_version() == v1 + 1 and page_source().contains("color: #ff8000"), "%d -> %d" % [v1, hist.get_version()])
+		hist.undo()
+		await frames(6)
+
+	# A number with its unit, and a dropdown.
+	var width: Control = prop_editor("box/padding_top")
+	var unit: OptionButton = first_of(width, "OptionButton") as OptionButton
+	var slider: Control = first_of(width, "EditorSpinSlider") as Control
+	check("a length is a number and a unit dropdown", unit != null and slider != null)
+	if unit and slider:
+		var v2: int = hist.get_version()
+		slider.set_value(240.0)
+		await frames(8)
+		check("a length typed as a number is written with its unit", hist.get_version() == v2 + 1 and page_source().contains("padding-top: 240px"), "%d -> %d" % [v2, hist.get_version()])
+		unit.select(1)
+		unit.item_selected.emit(1)
+		await frames(8)
+		check("changing the unit rewrites the length", page_source().contains("padding-top: 240%"), "")
+		hist.undo()
+		hist.undo()
+		await frames(8)
+	var display: OptionButton = first_of(prop_editor("layout/display"), "OptionButton") as OptionButton
+	if display:
+		var v3: int = hist.get_version()
+		var flex_index := -1
+		for i in display.item_count:
+			if display.get_item_text(i) == "flex":
+				flex_index = i
+		display.select(flex_index)
+		display.item_selected.emit(flex_index)
+		await frames(8)
+		check("an enum is a dropdown of words", flex_index >= 0 and hist.get_version() == v3 + 1 and page_source().contains("display: flex"), "%d" % flex_index)
+		hist.undo()
+		await frames(6)
+
+	# The raw attributes: add, edit, remove.
+	var add_row: Control = prop_editor("raw_attributes/_add")
+	check("the raw list has an Add Attribute row", add_row != null)
+	if add_row:
+		var lines: Array = add_row.find_children("*", "LineEdit", true, false)
+		var add_button: Button = first_of(add_row, "Button") as Button
+		var v4: int = hist.get_version()
+		lines[0].text = "data-test"
+		lines[1].text = "42"
+		add_button.pressed.emit()
+		await frames(10)
+		check("adding a raw attribute writes it, one undo step", page_source().contains('data-test="42"') and hist.get_version() == v4 + 1, "%d -> %d" % [v4, hist.get_version()])
+		var raw: Control = prop_editor("raw_attributes/data-test")
+		check("the new attribute is a row with its own name", raw != null)
+		props.open_section("raw_attributes", true)
+		await frames(6)
+		insp.scroll_vertical = 100000
+		await frames(4)
+		await shot("inspector_raw_attributes")
+		props.open_section("raw_attributes", false)
+		insp.scroll_vertical = 0
+		raw = prop_editor("raw_attributes/data-test") # The rows were built again when the group was opened.
+		if raw:
+			var raw_line: LineEdit = first_of(raw, "LineEdit") as LineEdit
+			raw_line.text = "43"
+			raw_line.text_submitted.emit("43")
+			await frames(8)
+			check("editing a raw attribute writes it", page_source().contains('data-test="43"'))
+			raw = prop_editor("raw_attributes/data-test")
+			var remove: Button = first_of(raw, "Button") as Button
+			remove.pressed.emit()
+			await frames(10)
+			check("removing a raw attribute takes it out of the page and the list", not page_source().contains("data-test") and prop_editor("raw_attributes/data-test") == null)
+			hist.undo()
+			hist.undo()
+			hist.undo()
+			await frames(8)
+	check("everything undone leaves the page as it was", page_source() == before)
+
+	# Add Class... asks in the Inspector.
+	check("Add Class runs", u.run_command("html_ui/add_class"))
+	await frames(10)
+	var class_row: Control = prop_editor("element/class")
+	var class_line: LineEdit = first_of(class_row, "LineEdit") as LineEdit
+	check("Add Class... puts the caret in the Inspector's Classes field", class_line != null and class_line.has_focus(), str(get_viewport().gui_get_focus_owner()))
+	await shot("inspector_add_class")
+	class_row.get_viewport().gui_release_focus()
+	# Selecting by another way (Select Parent) moves the Inspector too.
+	var tag_before: String = u.get_preview_state()["selected_tag"]
+	u.run_command("html_ui/select_parent")
+	await frames(10)
+	check("selecting another element changes what the Inspector shows", str(props.call("_get_editor_name")).begins_with(u.get_preview_state()["selected_tag"]) and not str(props.call("_get_editor_name")).begins_with(tag_before) and insp.get_edited_object() == props, str(props.call("_get_editor_name")))
+	# Show Attributes in the Inspector.
+	EditorInterface.inspect_object(EditorInterface.get_editor_settings(), "", true)
+	await frames(4)
+	u.run_command("html_ui/show_attributes")
+	await frames(8)
+	check("Show Attributes brings the element back to the Inspector", insp.get_edited_object() == props)
+
 func run_palette_and_settings() -> void:
 	var pal = EditorInterface.get_command_palette()
 	pal.popup_centered_clamped(Vector2i(640, 520))
@@ -461,6 +647,7 @@ func _run() -> void:
 	run_list_checks(u)
 	await run_key_checks(u)
 	await run_dock_checks(u)
+	await run_inspector_checks(u)
 	await run_menu_checks(u)
 	await run_palette_and_settings()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])

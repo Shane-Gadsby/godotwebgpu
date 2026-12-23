@@ -65,6 +65,7 @@
 #include "core/string/translation_server.h"
 #include "core/templates/hash_set.h"
 #include "editor/docks/editor_dock_manager.h"
+#include "editor/docks/inspector_dock.h"
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
@@ -737,6 +738,7 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_command_unavailable", "id"), &HtmlUIEditor::get_command_unavailable);
 	ClassDB::bind_method(D_METHOD("get_context_menu"), &HtmlUIEditor::get_context_menu);
 	ClassDB::bind_method(D_METHOD("get_elements_dock"), &HtmlUIEditor::get_elements_dock);
+	ClassDB::bind_method(D_METHOD("get_element_properties"), &HtmlUIEditor::get_element_properties);
 	ClassDB::bind_method(D_METHOD("get_dom_tree"), &HtmlUIEditor::get_dom_tree);
 	ClassDB::bind_method(D_METHOD("get_dom_filter"), &HtmlUIEditor::get_dom_filter);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
@@ -751,10 +753,23 @@ HtmlUIEditor::HtmlUIEditor() {
 	set_default_slot(EditorDock::DOCK_SLOT_MAIN_SCREEN);
 	cdp = memnew(HtmlUICdp(this));
 	elements_dock = memnew(HtmlUIElementsDock);
+	element_properties = memnew(HtmlUIElementProperties);
+	element_properties->set_host(this);
 	_build_ui();
 	set_process_shortcut_input(true);
 	if (!active_editor) {
 		active_editor = this;
+	}
+}
+
+HtmlUIEditor::~HtmlUIEditor() {
+	if (element_properties) {
+		// The Inspector must not be left holding what is about to go.
+		if (InspectorDock::get_singleton() && InspectorDock::get_inspector_singleton()->get_edited_object() == element_properties) {
+			InspectorDock::get_inspector_singleton()->edit(nullptr);
+		}
+		memdelete(element_properties);
+		element_properties = nullptr;
 	}
 }
 
@@ -1153,6 +1168,14 @@ void HtmlUIEditor::_build_ui() {
 	audit_box->add_child(audit_list);
 
 	_wrap_tab_pages();
+	// The Attributes tab is what the Inspector shows now (task 731: the selected element's id, classes, text, styles and every raw
+	// attribute, with the same undo steps). The controls stay, hidden, so nothing that reaches them is lost, but the tab is not offered.
+	{
+		const int attributes_tab = tabs->get_tab_idx_from_control(Object::cast_to<Control>(attributes_tree->get_parent()->get_parent()));
+		if (attributes_tab >= 0) {
+			tabs->set_tab_hidden(attributes_tab, true);
+		}
+	}
 
 	status_label = memnew(Label);
 	status_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
@@ -2556,6 +2579,9 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
 		updating_ui = false;
 	}
 	_refresh_selection_panels();
+	if (selected_node >= 0) {
+		_show_element_in_inspector(false);
+	}
 	if (p_reveal) {
 		_clear_rule_tint();
 		if (selected_node >= 0) {
@@ -2602,6 +2628,7 @@ void HtmlUIEditor::_refresh_selection_panels() {
 	_refresh_styles(); // And the Computed pane, which lists the declarations the Styles pane has.
 	_refresh_attributes();
 	_refresh_events();
+	_refresh_element_inspector();
 	tools->selection_changed();
 	designer->selection_changed();
 }
@@ -2807,18 +2834,10 @@ void HtmlUIEditor::_refresh_attributes() {
 			item->set_metadata(0, n.attributes[i].name);
 			item->add_button(1, get_editor_theme_icon(SNAME("Remove")), 0, false, TTR("Remove attribute"));
 		}
-		bool only_text = !HtmlSourceTree::is_void_tag(n.tag) && n.span.is_valid();
 		String text;
-		for (int i = 0; i < n.children.size(); i++) {
-			const HtmlSourceNode &c = tree.get(n.children[i]);
-			if (c.type == HtmlSourceNode::ELEMENT) {
-				only_text = false;
-			} else if (c.type == HtmlSourceNode::TEXT) {
-				text += source.substr(c.span.begin, c.span.end - c.span.begin);
-			}
-		}
+		const bool only_text = _selected_text(text);
 		element_text->set_editable(only_text);
-		element_text->set_text(only_text ? text.strip_edges().xml_unescape() : String());
+		element_text->set_text(only_text ? text : String());
 	}
 	updating_ui = false;
 }
@@ -3358,6 +3377,9 @@ void HtmlUIEditor::_audit_selected(int p_index) {
 
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	editor = memnew(HtmlUIEditor);
+	// The selected element's rows in the Inspector (html_ui_element_inspector.h).
+	element_inspector_plugin.instantiate();
+	add_inspector_plugin(element_inspector_plugin);
 	EditorDockManager::get_singleton()->add_dock(editor);
 	// The element tree: a dock below Scene, with FileSystem (Editor > Editor Layout keeps where the user put it).
 	EditorDockManager::get_singleton()->add_dock(editor->get_elements_dock());
@@ -3386,6 +3408,9 @@ void HtmlUIEditorPlugin::_add_panel_gizmo() {
 }
 
 HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
+	if (element_inspector_plugin.is_valid()) {
+		remove_inspector_plugin(element_inspector_plugin);
+	}
 	if (panel_gizmo.is_valid()) {
 		remove_node_3d_gizmo_plugin(panel_gizmo);
 	}

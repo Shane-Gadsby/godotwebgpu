@@ -137,13 +137,9 @@ void HtmlUIEditor::_cmd_add_class() {
 	if (selected_node < 0) {
 		return;
 	}
-	show_tab_of(new_attribute_name);
-	const HtmlSourceNode::Attr *classes = tree.get(selected_node).find_attribute("class");
-	const String existing = classes ? classes->value.strip_edges() : String();
-	new_attribute_name->set_text("class");
-	new_attribute_value->set_text(existing.is_empty() ? String() : existing + " ");
-	new_attribute_value->grab_focus();
-	new_attribute_value->set_caret_column(new_attribute_value->get_text().length());
+	// The class field of the Inspector: the Attributes tab it came from is hidden now (task 731).
+	_show_element_in_inspector(true);
+	element_properties->focus_property("element/class");
 	_show_status(TTR("Type the class name and press Enter."));
 }
 
@@ -206,6 +202,11 @@ void HtmlUIEditor::_cmd_choose_device(int p_index) {
 
 void HtmlUIEditor::_cmd_show_tab(int p_index) {
 	if (p_index >= 0 && p_index < tabs->get_tab_count()) {
+		if (tabs->is_tab_hidden(p_index)) {
+			// The Attributes panel is in the Inspector now.
+			_show_element_in_inspector(true);
+			return;
+		}
 		tabs->set_current_tab(p_index);
 	}
 }
@@ -462,7 +463,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		{ "show_computed", "Show Computed Panel" },
 		{ "show_layout", "Show Layout Panel" },
 		{ "show_changes", "Show Changes Panel" },
-		{ "show_attributes", "Show Attributes Panel" },
+		{ "show_attributes", "Show Attributes in the Inspector" },
 		{ "show_events", "Show Events Panel" },
 		{ "show_warnings", "Show Warnings Panel" },
 		{ "show_animations", "Show Animations Panel" },
