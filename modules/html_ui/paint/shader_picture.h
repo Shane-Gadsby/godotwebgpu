@@ -72,6 +72,8 @@ public:
 
 	// What the picture draws now (a spec the display list built): the uniforms are set, and it renders again when they changed.
 	void update(const MaterialSpec &p_spec, bool p_animated);
+	// The same place at another size (see html_ui_shader_picture()).
+	void resize(const Vector2 &p_css_size, float p_scale);
 
 	HtmlShaderPicture(uint64_t p_slot, const Vector2 &p_css_size, float p_scale, const MaterialSpec &p_spec, bool p_animated, RID p_parent_viewport);
 	~HtmlShaderPicture();
@@ -83,6 +85,8 @@ public:
 // requests with html_ui_shader_pictures_begin() and html_ui_shader_pictures_end(owner), which lets go of the pictures it did not ask for.
 Ref<Texture2D> html_ui_shader_picture(uint64_t p_owner, uint64_t p_slot, const Vector2 &p_css_size, float p_scale, const MaterialSpec &p_spec, bool p_animated, RID p_parent_viewport);
 void html_ui_shader_pictures_begin();
+// How many pictures (viewports) were made in this process: a box whose size animates makes one, not one for each size it passes through.
+uint64_t html_ui_shader_picture_creates();
 void html_ui_shader_pictures_end(uint64_t p_owner);
 // A page that is going away lets go of all of its pictures; the module lets go of every one at exit.
 void html_ui_shader_pictures_release(uint64_t p_owner);

@@ -430,6 +430,19 @@ public:
 	uint64_t get_restyled_element_count() const;
 	uint32_t get_unkeyed_state_reads() const; // the state bits some selector reads on an element of any kind (a test hook: the rest are read on named ids, classes or tags only)
 	uint64_t get_style_walk_children() const; // children the update's walk looked at since the engine was made (a work counter for the tests)
+	// What the rule matcher did since the engine was made (work counters for the tests, task 681): elements cascaded, selectors looked at
+	// in the buckets and in the universal one, calls of the selector matcher, and the ones for a pseudo-element.
+	struct MatchStats {
+		uint64_t elements = 0; // cascades of an element's own style
+		uint64_t candidates = 0; // selectors looked at, in every bucket
+		uint64_t universal = 0; // of them, in the bucket every element looks at
+		uint64_t tests = 0; // calls of the selector matcher
+		uint64_t pseudo_candidates = 0; // selectors looked at for a pseudo-element
+		uint64_t pseudo_tests = 0; // calls of the selector matcher for a pseudo-element
+		uint64_t pseudo_cascades = 0; // cascades made for a pseudo-element
+	};
+	MatchStats get_match_stats() const;
+	void set_brute_force_matching_for_test(bool p_on); // tests: every selector is tried against every element (the oracle for the buckets)
 	uint32_t get_transition_style_copies() const; // ComputedStyle copies the running transitions hold between them (a count for the tests)
 	uint64_t get_has_invalidation_steps() const; // anchors the :has() invalidation looked at since the process began (a work counter for the tests)
 	uint64_t get_patched_element_count() const; // of them, the ones whose inline values were written into their style without a cascade

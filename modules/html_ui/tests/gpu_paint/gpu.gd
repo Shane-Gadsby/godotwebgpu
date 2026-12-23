@@ -3,8 +3,8 @@
 #
 #   godot --path modules/html_ui/tests/gpu_paint -s res://gpu.gd -- [--scenes list_icons,shadows] [--warmup 40] [--frames 120] [--shots <dir>]
 #
-# Prints one line, `BENCH {"list_icons": {"draws": 70, "gpu_ms": 0.31}, ...}`, for the queue's metrics (draws is the canvas draw calls of
-# the viewport in a frame; gpu_ms the median of the viewport's measured GPU render time). run.sh is the check on the pictures and the counts.
+# Prints one line, `BENCH {"list_icons": {"draws": 70, "total_draws": 74, "gpu_ms": 0.31}, ...}`, for the queue's metrics (draws is the canvas draw calls of
+# the viewport in a frame, total_draws those of every viewport, the layers' own included; gpu_ms the median of the viewport's measured GPU render time). run.sh is the check on the pictures and the counts.
 extends SceneTree
 
 const SIZE := Vector2i(800, 600)
@@ -69,17 +69,19 @@ func _run() -> void:
 			await process_frame
 		var gpu := []
 		var draws := []
+		var total := []
 		for k in frames:
 			await process_frame
 			await RenderingServer.frame_post_draw
 			gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(vp))
 			draws.append(RenderingServer.viewport_get_render_info(vp, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
-		result[name] = {"draws": _median(draws), "gpu_ms": snappedf(_median(gpu), 0.0001)}
+			total.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		result[name] = {"draws": _median(draws), "total_draws": _median(total), "gpu_ms": snappedf(_median(gpu), 0.0001)}
 		if shots != "":
 			var img := root.get_texture().get_image()
 			img.convert(Image.FORMAT_RGBA8)
 			img.save_png("%s/%s.png" % [shots, name])
-		print("  %s: draws=%d gpu_ms=%.4f" % [name, int(result[name]["draws"]), result[name]["gpu_ms"]])
+		print("  %s: draws=%d total_draws=%d gpu_ms=%.4f" % [name, int(result[name]["draws"]), int(result[name]["total_draws"]), result[name]["gpu_ms"]])
 		root.remove_child(view)
 		view.free()
 		for k in 4:

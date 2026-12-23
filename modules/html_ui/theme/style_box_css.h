@@ -56,6 +56,15 @@ public:
 		bool inset = false;
 	};
 
+public:
+	struct Triangles {
+		Vector<Vector2> points;
+		Vector<Color> colors;
+		Vector<Vector2> uvs;
+		Vector<int> indices;
+		int texture_layer = -1; // for a layer's mesh: which of get_layers()
+	};
+
 private:
 	Ref<StyleBoxFlat> base; // the colour, border, radii and extras of the box, with no shadow
 	Ref<StyleBoxFlat> fill; // base without its border: draws the colour
@@ -64,6 +73,25 @@ private:
 	Vector<Ref<Texture2D>> layers; // in CSS order: the first is on top. Each is stretched over the padding box.
 
 	void _rebuild();
+	void _build_meshes_uncached(const Rect2 &p_rect, int p_part, Vector<Triangles> &r_meshes) const;
+
+	// The meshes of the last few sizes asked for (task 720, DOM-20): a mesh depends on the size of the rectangle and on what the base box
+	// says (radii, border widths, whether the centre is opaque), not on where the rectangle is, so a Control that redraws (a hover) or moves
+	// takes the triangles it had, shifted. Cleared whenever the shadows or layers change.
+	struct MeshKey {
+		Vector2 size;
+		int part = 0;
+		float numbers[8] = {};
+		bool see_through = false;
+		bool operator==(const MeshKey &p_other) const;
+	};
+	struct MeshCacheEntry {
+		MeshKey key;
+		Vector2 origin;
+		Vector<Triangles> meshes;
+	};
+	mutable LocalVector<MeshCacheEntry> mesh_cache;
+	mutable uint32_t mesh_builds = 0;
 
 protected:
 	static void _bind_methods();
@@ -88,12 +116,7 @@ public:
 
 	// The geometry, for tests: what draw() would add for p_rect, as the vertices and colours of its triangles in the order they are
 	// drawn (the part of the pass named by p_part: 0 shadows below the box, 1 background layers, 2 shadows above them).
-	struct Triangles {
-		Vector<Vector2> points;
-		Vector<Color> colors;
-		Vector<Vector2> uvs;
-		Vector<int> indices;
-		int texture_layer = -1; // for a layer's mesh: which of get_layers()
-	};
 	void build_meshes(const Rect2 &p_rect, int p_part, Vector<Triangles> &r_meshes) const;
+	// How many times a part's meshes were made, not taken from the last sizes (for tests).
+	uint32_t get_mesh_builds() const { return mesh_builds; }
 };
