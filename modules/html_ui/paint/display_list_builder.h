@@ -190,6 +190,12 @@ struct PaintCache {
 	bool enabled = true; // the tests turn it off to compare against a fresh build
 	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
 	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
+	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
+	uint32_t env_reused = 0; // chunks of the last incremental build kept for an environment other than the one they were built in (task 712)
+	bool test_no_patch = false; // tests only: paint a chunk again whole for a change to some of its boxes or to its scroll offset, as before task 713
+	uint32_t box_patches = 0; // chunks of the last incremental build whose ops of a few boxes were set in place (task 713)
+	uint32_t scroll_patches = 0; // chunks of the last incremental build whose scroll layer and scrollbars were set in place (task 713)
+	uint32_t ops_patched = 0; // PaintOps emitted again by those patches
 	void invalidate() {
 		epoch = 0;
 		prev_focus_key = 0;
@@ -212,6 +218,8 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 void html_ui_clear_image_cache();
 // Tests: how many follow-up rounds an incremental paint pass runs before it gives up and records the whole list (3 by default).
 void html_ui_set_follow_up_rounds_for_test(int p_rounds);
+// Tests: how many ops a chunk has to hold for a change to one box of it to be set in place rather than the chunk painted again (24 by default; task 713).
+void html_ui_set_patch_min_ops_for_test(int p_ops);
 // The image cache (task 617). A picture is loaded again when its file changed on disk (looked at once a second, the file's modified
 // times and length), and one that was missing when the file turns up. A picture no view draws any more is dropped, least recently used
 // first, once the cached pictures are over html_ui/images/cache_megabytes. html_ui_forget_image() drops one by its cache key

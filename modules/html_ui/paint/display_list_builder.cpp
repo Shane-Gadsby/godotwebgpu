@@ -887,6 +887,15 @@ void html_ui_set_follow_up_rounds_for_test(int p_rounds) {
 	follow_up_round_limit = p_rounds;
 }
 
+// A chunk with fewer ops than this is painted again whole for a change to one box of it (task 713): the ops it keeps ranges for are not worth the notes.
+static uint32_t patch_min_ops = 24;
+// The most boxes (with what is below them) one patch sets again before the chunk is painted again whole.
+static const uint32_t PATCH_MAX_BOXES = 96;
+
+void html_ui_set_patch_min_ops_for_test(int p_ops) {
+	patch_min_ops = p_ops;
+}
+
 class Builder {
 	const LayoutTree &tree;
 	const DisplayListContext &ctx;
@@ -931,6 +940,13 @@ class Builder {
 	int group_depth = 0;
 	int real_depth = 0;
 	float inherited_alpha = 1.0f;
+	// Reads the opacity the plain layers around pass down, and says the chunk being built holds it (a kept chunk is not built again for another one).
+	float read_alpha() {
+		if (cur_chunk) {
+			cur_chunk->reads_alpha = true;
+		}
+		return inherited_alpha;
+	}
 	// Inside a projected layer (a 3D transform): where the plane is on the page, for mapping the pointer back onto it. `outer` is the
 	// layer transform outside the projected layer, `base` the one inside it before anything else is pushed (the picture's resolution
 	// scale is in it, which is not geometry). A projected layer inside another (a plane in a plane) adds a level: the pointer is mapped
@@ -1133,7 +1149,7 @@ class Builder {
 	const Box &box(BoxId p_id) const { return tree.boxes[p_id]; }
 	const ComputedStyle *style(BoxId p_id) const { return tree.boxes[p_id].style; }
 	BoxId box_of(NodeId p_nid) const {
-		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_nid);
+		NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_nid);
 		return it ? it->value : INVALID_BOX;
 	}
 
@@ -1267,7 +1283,13 @@ class Builder {
 	uint32_t stats_chunks_rebuilt = 0;
 	uint32_t stats_chunks_patched = 0;
 	uint32_t stats_chunks_kept = 0;
+	uint32_t stats_env_reused = 0;
+	uint64_t build_clock = 0; // this build's number (DisplayChunk::env_serial)
+	HashSet<BoxId> dirty_ancestors; // the chunks that have a chunk to be built again somewhere below them
 	uint32_t stats_ops_rebuilt = 0;
+	uint32_t stats_box_patches = 0;
+	uint32_t stats_scroll_patches = 0;
+	uint32_t stats_ops_patched = 0;
 	uint32_t stats_copied_ops = 0;
 
 	Vector<PolygonSpec> &cur_polygons() { return cur_chunk->ensure_tables().polygons; }
@@ -1342,6 +1364,9 @@ class Builder {
 			}
 		}
 		emit(op);
+		if (cur_chunk) {
+			cur_chunk->vis_inner = true;
+		}
 		visible_stack.push_back(visible);
 		if (visible.valid) {
 			visible.rect = visible.rect.intersection(p_shape.rect);
@@ -1380,6 +1405,9 @@ class Builder {
 			}
 		}
 		emit(op);
+		if (cur_chunk) {
+			cur_chunk->vis_inner = true;
+		}
 		visible_stack.push_back(visible);
 		if (visible.valid) {
 			visible.rect = visible.rect.intersection(op.shape.rect);
@@ -1402,9 +1430,12 @@ class Builder {
 		op.viewport_index = p_viewport;
 		op.mask_index = p_mask;
 		op.group_opacity = p_group && p_viewport < 0 && p_material < 0 && p_filter < 0 && p_mask < 0 && p_opacity < 1.0f;
-		op.ancestor_alpha = inherited_alpha;
+		op.ancestor_alpha = read_alpha();
 		op.shape.rect = p_material_rect;
 		emit(op);
+		if (cur_chunk) {
+			cur_chunk->vis_inner = true;
+		}
 		LayerState saved;
 		saved.transform = layer_transform;
 		saved.group_depth = group_depth;
@@ -3695,6 +3726,33 @@ class Builder {
 		return is_positioned(p_id) || is_stacking_context(p_id);
 	}
 
+	// Task 713: the ops a box emits into the chunk being built are noted (BoxOpsRange), so that a paint change to the box can emit them again alone.
+	// What is painted twice into a chunk (the passes of a text shadow, a reflection, inside a projection) is not described by them.
+	void note_range(BoxId p_box, BoxOpsRange::Kind p_kind, uint32_t p_begin, bool p_outline) {
+		if (!cur_chunk) {
+			return;
+		}
+		if (text_shadow_on || reflect_depth > 0 || !proj_stack.is_empty()) {
+			ensure_patch(cur_chunk).ranges_bad = true;
+			return;
+		}
+		ChunkPatchData &pd = ensure_patch(cur_chunk);
+		BoxOpsRange r;
+		r.box = p_box;
+		r.kind = p_kind;
+		r.outline = p_outline;
+		r.begin = p_begin;
+		r.end = cur_chunk->ops.size();
+		pd.ranges.push_back(r);
+	}
+
+	static ChunkPatchData &ensure_patch(DisplayChunk *p_chunk) {
+		if (!p_chunk->patch) {
+			p_chunk->patch = memnew(ChunkPatchData);
+		}
+		return *p_chunk->patch;
+	}
+
 	void walk_blocks(BoxId p_parent) {
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
 			if (skipped_in_flow(c) || is_atomic(c) || culled(c)) {
@@ -3702,7 +3760,10 @@ class Builder {
 			}
 			const Box &cb = box(c);
 			if (cb.type == BOX_BLOCK_CONTAINER && !cb.inline_level) {
+				const uint32_t begin = cur_chunk->ops.size();
+				const int outlines = outline_ops.size();
 				emit_own(c);
+				note_range(c, BoxOpsRange::OWN, begin, outline_ops.size() != outlines);
 			}
 			walk_blocks(c);
 			if (cb.has_border_override && cb.style && cb.style->border_collapse) {
@@ -3742,18 +3803,23 @@ class Builder {
 				continue;
 			}
 			const Box &cb = box(c);
+			const uint32_t begin = cur_chunk->ops.size();
+			const int outlines = outline_ops.size();
 			switch (cb.type) {
 				case BOX_TEXT:
 					emit_text(c);
+					note_range(c, BoxOpsRange::TEXT, begin, outline_ops.size() != outlines);
 					break;
 				case BOX_INLINE:
 					emit_inline_decor(c);
+					note_range(c, BoxOpsRange::DECOR, begin, outline_ops.size() != outlines);
 					walk_inline(c);
 					break;
 				case BOX_BLOCK_CONTAINER:
 				case BOX_FLEX:
 				case BOX_GRID:
 					emit_first_line_decor(c);
+					note_range(c, BoxOpsRange::FIRST_LINE, begin, outline_ops.size() != outlines);
 					walk_inline(c);
 					break;
 				default:
@@ -4925,8 +4991,8 @@ class Builder {
 		}
 		ViewportSpec vs;
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
-		vs.opacity = inherited_alpha;
-		vs.inherited = inherited_alpha;
+		vs.opacity = read_alpha();
+		vs.inherited = read_alpha();
 		vs.blend = p_blend;
 		vs.hash = html_ui_hash_viewport_spec(vs);
 		cur_viewports().push_back(vs);
@@ -4956,8 +5022,8 @@ class Builder {
 		ViewportSpec vs;
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
 		vs.transform = p_transform;
-		vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f) * inherited_alpha; // the shader ignores what the page's items inherit
-		vs.inherited = inherited_alpha;
+		vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f) * read_alpha(); // the shader ignores what the page's items inherit
+		vs.inherited = read_alpha();
 		vs.blend = p_blend;
 		if (p_projection) {
 			// A projected layer is drawn like any item: what its ancestors' opacity does comes through the item, so only its own is here.
@@ -5231,7 +5297,7 @@ class Builder {
 		return env;
 	}
 
-	bool can_reuse_chunk(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
+	bool can_reuse_chunk_exact(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
 		if (p_c->env.exact_equal(p_env)) {
 			return true;
 		}
@@ -5250,6 +5316,168 @@ class Builder {
 			}
 		}
 		return false;
+	}
+
+	// The layers around two chunks are the same kind of layer when everything the builder asks of their matrix has the same answer: the text
+	// that is bitmap at its own size is the same only under the same matrix (text_uses_msdf() reads the scale to a thousandth), and anything else
+	// is a scale, a rotation or a skew, which draws its text from MSDF glyphs, forces masks and shadows to groups, and rasterises pictures at
+	// raster_factor_of() times their size.
+	static bool linear_class_same(const Transform2D &p_a, const Transform2D &p_b) {
+		if (p_a.columns[0] == p_b.columns[0] && p_a.columns[1] == p_b.columns[1]) {
+			return true;
+		}
+		if (text_transform_is_translation(p_a) || text_transform_is_translation(p_b)) {
+			return false;
+		}
+		return raster_factor_of(p_a) == raster_factor_of(p_b);
+	}
+
+	// Whether the chunk, built for the environment it holds (the layers above it), is what a build for p_env would make (task 712). Its own ops
+	// and what is below it read the translation of the layers around it only through the visible rectangle (culling, content-visibility: auto, the
+	// tiles of a shader image) and the pointer, the matrix only through its class (linear_class_same()), and the opacity they pass down only
+	// where a group layer or a viewport holds it (DisplayChunk::reads_alpha): the chunk keeps them across a change of the others.
+	bool can_reuse_chunk(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
+		const ChunkEnv &o = p_c->env;
+		if (o.exact_equal(p_env)) {
+			return true;
+		}
+		if (pc && pc->test_exact_env_only) {
+			return can_reuse_chunk_exact(p_c, p_env);
+		}
+		if (o.group_depth != p_env.group_depth || o.real_depth != p_env.real_depth || o.parent_box_type != p_env.parent_box_type || o.visible_valid != p_env.visible_valid || o.propagated_bg != p_env.propagated_bg || o.isolated != p_env.isolated) {
+			return false;
+		}
+		const bool below = p_c->child_chunk_count > 0;
+		if (below && (dirty_ancestors.has(p_c->box) || p_c->was_3d_context || p_c->was_3d_participant || p_c->was_fixed || p_c->was_top_layer || p_c->had_escaped_children || p_c->had_fixed_descendant)) {
+			return false; // a chunk below it is to be built again, and from an environment that is known only if this one is visited
+		}
+		if (o.layer_transform.columns[0] != p_env.layer_transform.columns[0] || o.layer_transform.columns[1] != p_env.layer_transform.columns[1]) {
+			if (p_c->sub_reads_linear_exact || p_c->sub_vis_unsafe || !linear_class_same(o.layer_transform, p_env.layer_transform)) {
+				return false;
+			}
+		}
+		if (o.inherited_alpha != p_env.inherited_alpha && p_c->sub_reads_alpha) {
+			return false;
+		}
+		if (o.layer_transform.columns[2] == p_env.layer_transform.columns[2] && (!p_env.visible_valid || o.visible_rect == p_env.visible_rect)) {
+			return true;
+		}
+		// Moved: the part of the page that can be seen is not the same, or it is somewhere else in the layers' own space.
+		if (p_c->sub_vis_unsafe) {
+			return false;
+		}
+		if (!below) {
+			if (!p_c->can_cull_desc) {
+				return true;
+			}
+			if (p_env.visible_valid && p_c->has_cull_bounds) {
+				// A clipping chunk intersects visible.rect with its padding box, so it must stay inside the ungrown visible rect
+				// for its inner visible.rect to remain non-empty and keep all plain descendants unculled.
+				const Rect2 guard = p_c->was_clips ? p_env.visible_rect : p_env.visible_rect.grow(VISIBLE_MARGIN);
+				return guard.encloses(p_c->cull_bounds);
+			}
+			return false;
+		}
+		if (!p_c->sub_can_cull) {
+			return true;
+		}
+		// What is culled below is judged against rectangles that are the same as this chunk's own only where no clip or layer lies between (a
+		// chunk below it that was entered with another visible rectangle, a clip or layer of its own): anywhere else it is built again.
+		if (p_c->sub_vis_altered || !p_env.visible_valid || !p_c->sub_has_cull_bounds) {
+			return false;
+		}
+		return p_env.visible_rect.grow(VISIBLE_MARGIN).encloses(p_c->sub_cull_bounds);
+	}
+
+	// A chunk whose ancestor was kept for another environment since its own was set: what `env` holds is the one it was built for, not the one it
+	// is in now. It can still be kept (see can_reuse_chunk()) but not built again alone.
+	bool chunk_env_stale(const DisplayChunk *p_c) const {
+		for (BoxId a = p_c->parent_chunk; a != INVALID_BOX;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				break;
+			}
+			const DisplayChunk *pa = out.chunks[a];
+			if (pa->env_moved_serial > p_c->env_serial) {
+				return true;
+			}
+			if (a == 0) {
+				break;
+			}
+			a = pa->parent_chunk;
+		}
+		return false;
+	}
+
+	// The chunks that are to be built again (dirty_self, dirty_subtree) and have no known environment are visited from the nearest chunk above
+	// them that has one: it and the chunks between are built again too, which sets theirs. Then works out which chunks have one below them.
+	void promote_stale_dirty() {
+		LocalVector<BoxId> queue;
+		for (BoxId c : dirty_subtree) {
+			queue.push_back(c);
+		}
+		for (BoxId c : dirty_self) {
+			queue.push_back(c);
+		}
+		for (uint32_t qi = 0; qi < queue.size(); qi++) {
+			const BoxId c = queue[qi];
+			if (c == 0 || c >= out.chunks.size() || !out.chunks[c] || !out.chunks[c]->mounted) {
+				continue;
+			}
+			const DisplayChunk *ch = out.chunks[c];
+			if (!chunk_env_stale(ch)) {
+				continue;
+			}
+			for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
+				if (a >= out.chunks.size() || !out.chunks[a]) {
+					break;
+				}
+				if (!dirty_self.has(a) && !dirty_subtree.has(a)) {
+					dirty_self.insert(a);
+					queue.push_back(a);
+				}
+				if (out.chunks[a]->env_moved_serial > ch->env_serial || a == 0) {
+					break;
+				}
+				a = out.chunks[a]->parent_chunk;
+			}
+		}
+		dirty_ancestors.clear();
+		auto climb = [&](BoxId p_c) {
+			if (p_c >= out.chunks.size() || !out.chunks[p_c]) {
+				return;
+			}
+			for (BoxId a = out.chunks[p_c]->parent_chunk; a != INVALID_BOX;) {
+				if (dirty_ancestors.has(a)) {
+					break;
+				}
+				dirty_ancestors.insert(a);
+				if (a >= out.chunks.size() || !out.chunks[a] || a == 0) {
+					break;
+				}
+				a = out.chunks[a]->parent_chunk;
+			}
+		};
+		for (BoxId c : dirty_subtree) {
+			climb(c);
+		}
+		for (BoxId c : dirty_self) {
+			climb(c);
+		}
+	}
+
+	// What a chunk and everything below it read of the layers around it: its own, joined to what the chunks below it passed up.
+	static void finish_sub_flags(DisplayChunk *p_c) {
+		p_c->sub_reads_alpha = p_c->sub_reads_alpha || p_c->reads_alpha;
+		p_c->sub_reads_linear_exact = p_c->sub_reads_linear_exact || p_c->reads_linear_exact || p_c->uses_pointer;
+		p_c->sub_vis_unsafe = p_c->sub_vis_unsafe || p_c->uses_pointer || p_c->has_shader_image_vis || p_c->has_cv_auto_desc || p_c->had_culled_desc;
+		p_c->sub_vis_altered = p_c->sub_vis_altered || p_c->vis_inner || p_c->vis_link_altered;
+		if (p_c->can_cull_desc) {
+			p_c->sub_can_cull = true;
+		}
+		if (p_c->has_cull_bounds) {
+			p_c->sub_cull_bounds = p_c->sub_has_cull_bounds ? p_c->sub_cull_bounds.merge(p_c->cull_bounds) : p_c->cull_bounds;
+			p_c->sub_has_cull_bounds = true;
+		}
 	}
 
 	void account_chunk_add(const DisplayChunk *p_c) {
@@ -5374,6 +5602,15 @@ class Builder {
 		if (p_child->had_backdrop_desc) {
 			p_parent->had_backdrop_desc = true;
 		}
+		p_parent->sub_reads_alpha = p_parent->sub_reads_alpha || p_child->sub_reads_alpha;
+		p_parent->sub_reads_linear_exact = p_parent->sub_reads_linear_exact || p_child->sub_reads_linear_exact;
+		p_parent->sub_vis_unsafe = p_parent->sub_vis_unsafe || p_child->sub_vis_unsafe;
+		p_parent->sub_vis_altered = p_parent->sub_vis_altered || p_child->sub_vis_altered;
+		p_parent->sub_can_cull = p_parent->sub_can_cull || p_child->sub_can_cull;
+		if (p_child->sub_has_cull_bounds) {
+			p_parent->sub_cull_bounds = p_parent->sub_has_cull_bounds ? p_parent->sub_cull_bounds.merge(p_child->sub_cull_bounds) : p_child->sub_cull_bounds;
+			p_parent->sub_has_cull_bounds = true;
+		}
 	}
 
 	DisplayChunk *build_chunk_for_box(BoxId p_id, BoxId p_parent_chunk, const ChunkEnv &p_env) {
@@ -5405,6 +5642,8 @@ class Builder {
 		ch->box = p_id;
 		ch->parent_chunk = p_parent_chunk;
 		ch->env = p_env;
+		ch->env_serial = build_clock;
+		ch->env_moved_serial = 0;
 		ch->mounted = true;
 
 		const Box &b = box(p_id);
@@ -5440,6 +5679,7 @@ class Builder {
 
 		paint_atomic_body(p_id, nullptr, nullptr);
 		flush_cur_ops();
+		finish_patch_data(ch);
 
 		ch->subtree_ops += ch->ops.size();
 		if (!ch->own_outlines) {
@@ -5450,6 +5690,7 @@ class Builder {
 		cur_op_cursor = saved_cursor;
 
 		note_child_chunks(ch, p_id, prev_children);
+		finish_sub_flags(ch);
 
 		const uint64_t ver = out.next_chunk_version++;
 		ch->version = ver;
@@ -5504,6 +5745,9 @@ class Builder {
 		parent->child_chunk_count++;
 
 		const ChunkEnv env = capture_env(p_id);
+		if (env.visible_valid != parent->env.visible_valid || (env.visible_valid && env.visible_rect != parent->env.visible_rect)) {
+			parent->vis_link_altered = true; // a clip or a layer of the parent's lies between its visible rectangle and this chunk's
+		}
 		DisplayChunk *existing = p_id < out.chunks.size() ? out.chunks[p_id] : nullptr;
 		const bool dirty_here = force_subtree_rebuild || dirty_subtree.has(p_id) || dirty_self.has(p_id);
 		bool pseudo_dirty = false;
@@ -5518,7 +5762,14 @@ class Builder {
 		}
 		if (incremental_mode && existing && !dirty_here && !pseudo_dirty && existing->parent_chunk == parent->box && can_reuse_chunk(existing, env)) {
 			existing->mounted = true;
+			if (!existing->env.exact_equal(env)) {
+				stats_env_reused++;
+				if (existing->child_chunk_count > 0) {
+					existing->env_moved_serial = build_clock; // what is below it is not visited: its `env` is now older than this one
+				}
+			}
 			existing->env = env;
+			existing->env_serial = build_clock;
 			parent->subtree_ops += existing->subtree_ops;
 			if (!existing->escaped_outlines.is_empty()) {
 				outline_ops.append_array(existing->escaped_outlines);
@@ -5544,6 +5795,36 @@ class Builder {
 			}
 			propagate_child_flags_to_parent(ch, parent);
 		}
+	}
+
+	// The scrollbars of a scroll container, over its content (the view's, or plain thumbs when it draws none).
+	void emit_scroll_furniture(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, const Rect2 &p_padding_rect) {
+		const bool v = p_style.overflow_y == OVERFLOW_SCROLL || p_style.overflow_y == OVERFLOW_AUTO;
+		const bool h = p_style.overflow_x == OVERFLOW_SCROLL || p_style.overflow_x == OVERFLOW_AUTO;
+		if (v || h || p_box.scrollbar.left != 0.0f || p_box.scrollbar.right != 0.0f || p_box.scrollbar.bottom != 0.0f) {
+			if (!emit_scrollbars(p_id)) {
+				emit_scrollbar_thumbs(p_padding_rect, p_box.scroll_size, p_box.scroll_offset, v, h, p_style.direction == DIRECTION_RTL);
+			}
+		}
+	}
+
+	// Where the content of the chunk being built begins (before its scroll layer, when it has one): what setting the ops of a box of it again
+	// starts from (task 713).
+	void capture_inner(BoxId p_id) {
+		if (!cur_chunk || cur_chunk->box != p_id) {
+			return;
+		}
+		ChunkPatchData &pd = ensure_patch(cur_chunk);
+		if (pd.has_inner) {
+			return; // (the scroll layer's capture, which comes first, is the one)
+		}
+		pd.has_inner = true;
+		pd.inner.layer_transform = layer_transform;
+		pd.inner.visible_rect = visible.rect;
+		pd.inner.visible_valid = visible.valid;
+		pd.inner.inherited_alpha = inherited_alpha;
+		pd.inner.group_depth = group_depth;
+		pd.inner.real_depth = real_depth;
 	}
 
 	// Paints p_id as a unit (CSS 2 Appendix E "as if it created a new stacking context"). p_plane: the box is a plane of a 3D rendering
@@ -5685,7 +5966,7 @@ class Builder {
 			const int vi = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, Transform2D());
 			if (vi >= 0) {
 				ViewportSpec &vs = cur_viewports().write[vi];
-				vs.opacity = inherited_alpha; // the group above faded it
+				vs.opacity = read_alpha(); // the group above faded it
 				if (outer_material >= 0) {
 					merge_viewport_rect(vi, material_rect);
 				}
@@ -5698,7 +5979,7 @@ class Builder {
 		auto fix_opacity = [&](int p_vi) {
 			if (taken && p_vi >= 0) {
 				ViewportSpec &vs = cur_viewports().write[p_vi];
-				vs.opacity = inherited_alpha;
+				vs.opacity = read_alpha();
 				vs.hash = html_ui_hash_viewport_spec(vs);
 			}
 		};
@@ -5725,7 +6006,7 @@ class Builder {
 				if (viewport_index >= 0) {
 					ViewportSpec &vs = cur_viewports().write[viewport_index];
 					vs.stages = chain_stages;
-					vs.inherited = inherited_alpha;
+					vs.inherited = read_alpha();
 					vs.hash = html_ui_hash_viewport_spec(vs);
 					fix_opacity(viewport_index);
 				}
@@ -5742,7 +6023,7 @@ class Builder {
 						ViewportSpec &vs = cur_viewports().write[viewport_index];
 						vs.filter = filter_index;
 						vs.filter_hash = fs.hash;
-						vs.inherited = inherited_alpha;
+						vs.inherited = read_alpha();
 						vs.hash = html_ui_hash_viewport_spec(vs);
 						fix_opacity(viewport_index);
 						filter_in_viewport = true;
@@ -5817,6 +6098,9 @@ class Builder {
 				const float res = cur_viewports()[viewport_index].resolution;
 				ProjectionLevel level;
 				level.outer = layer_transform;
+				if (cur_chunk) {
+					cur_chunk->reads_linear_exact = true; // the picture's resolution scales the whole matrix, and its raster factor follows
+				}
 				if (res > 1.0f) {
 					layer_transform = layer_transform * Transform2D().scaled(Vector2(res, res));
 				}
@@ -5884,8 +6168,8 @@ class Builder {
 					const Vector2 to(Math::ceil(r.position.x + r.size.x), Math::ceil(r.position.y + r.size.y));
 					if (to.x - from.x >= 1.0f && to.y - from.y >= 1.0f) {
 						vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
-						vs.opacity = inherited_alpha;
-						vs.inherited = inherited_alpha;
+						vs.opacity = read_alpha();
+						vs.inherited = read_alpha();
 						vs.hash = html_ui_hash_viewport_spec(vs);
 						cur_viewports().push_back(vs);
 						push_layer(p_id, 1.0f, Transform2D(), -1, vs.rect, -1, cur_viewports().size() - 1);
@@ -5893,11 +6177,16 @@ class Builder {
 					}
 				}
 			}
+			capture_inner(p_id); // (task 713)
 			if (st->is_scroll_container() && b.scroll_position() != Vector2()) {
+				if (cur_chunk && cur_chunk->box == p_id) {
+					ensure_patch(cur_chunk).scroll_op = (int)cur_chunk->ops.size();
+				}
 				push_layer(p_id, 1.0f, Transform2D().translated(-b.scroll_position()));
 				scrolled = true;
 			}
 		}
+		capture_inner(p_id);
 
 		if (!contents_skipped) {
 			paint_list(lists.neg);
@@ -5933,12 +6222,11 @@ class Builder {
 			if (scrolled) {
 				emit_simple(PAINT_POP_LAYER, p_id);
 			}
-			const bool v = st->overflow_y == OVERFLOW_SCROLL || st->overflow_y == OVERFLOW_AUTO;
-			const bool h = st->overflow_x == OVERFLOW_SCROLL || st->overflow_x == OVERFLOW_AUTO;
-			if (v || h || b.scrollbar.left != 0.0f || b.scrollbar.right != 0.0f || b.scrollbar.bottom != 0.0f) {
-				if (!emit_scrollbars(p_id)) {
-					emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h, st->direction == DIRECTION_RTL);
-				}
+			const uint32_t bars_begin = cur_chunk->ops.size();
+			emit_scroll_furniture(p_id, b, *st, padding.rect);
+			if (cur_chunk->box == p_id && cur_chunk->patch) {
+				cur_chunk->patch->bars_begin = bars_begin;
+				cur_chunk->patch->bars_end = cur_chunk->ops.size();
 			}
 			if (clip_viewport) {
 				emit_simple(PAINT_POP_LAYER, p_id);
@@ -6377,6 +6665,10 @@ class Builder {
 			return;
 		}
 		DisplayChunk *ch = out.chunks[p_id];
+		if (chunk_env_stale(ch)) {
+			incremental_abort = true; // its environment is not known (the chunks above it were kept for another): the caller records the whole list
+			return;
+		}
 		const BoxId parent_id = ch->parent_chunk;
 		const ChunkEnv env = ch->env;
 		const uint32_t old_subtree_ops = ch->subtree_ops;
@@ -6422,6 +6714,8 @@ class Builder {
 			ch->box = p_id;
 			ch->parent_chunk = parent_id;
 			ch->env = env;
+			ch->env_serial = build_clock;
+			ch->env_moved_serial = 0;
 			ch->mounted = true;
 			for (BoxId cid : prev_children) {
 				if (cid < out.chunks.size() && out.chunks[cid] && out.chunks[cid]->parent_chunk == p_id) {
@@ -6442,6 +6736,23 @@ class Builder {
 
 		const int64_t ops_delta = (int64_t)ch->subtree_ops - (int64_t)old_subtree_ops;
 		bubble_ops_and_version(parent_id, ops_delta, ch->subtree_version);
+		// What the chunk reads now is added to what the chunks above it hold of what is below them (it only grows, until they are built again).
+		for (BoxId a = parent_id; a != INVALID_BOX;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				break;
+			}
+			DisplayChunk *ac = out.chunks[a];
+			propagate_child_flags_to_parent(ch, ac);
+			if (cull_on && p_id < cull_plain.size() && cull_plain[p_id]) {
+				ac->sub_can_cull = true;
+				ac->sub_cull_bounds = ac->sub_has_cull_bounds ? ac->sub_cull_bounds.merge(cull_extent[p_id]) : cull_extent[p_id];
+				ac->sub_has_cull_bounds = true;
+			}
+			if (a == 0) {
+				break;
+			}
+			a = ac->parent_chunk;
+		}
 
 		if (!ch->own_outlines && !outline_lists_equal(old_escaped_outlines, ch->escaped_outlines)) {
 			for (BoxId a = parent_id; a != INVALID_BOX;) {
@@ -6516,7 +6827,7 @@ class Builder {
 		const DisplayChunk *ch = out.chunks[p_id];
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
-		if (!ch || !st || !ch->mounted || ch->box != p_id || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.first_child != INVALID_BOX || b.position_hidden) {
+		if (!ch || !st || !ch->mounted || ch->box != p_id || chunk_env_stale(ch) || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.first_child != INVALID_BOX || b.position_hidden) {
 			return false;
 		}
 		if (ch->child_chunk_count != 0 || ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
@@ -6699,6 +7010,450 @@ class Builder {
 		}
 	}
 
+	// ---- Task 713: the ops of a few boxes of a chunk, or its scroll offset, set in place ----
+	//
+	// A chunk of a plain block list holds every row, and a scroller holds its rows and its scroll layer. A paint change to one row, or a scroll
+	// step, painted the whole chunk again. The chunk now keeps, for each box its own walk painted, the ops the box emitted (BoxOpsRange), where its
+	// content began (ChunkInner) and where its scroll layer and scrollbars are. A change to a box emits that box (and what is below it that the chunk
+	// paints) again into a scratch chunk, with the builder in the state it was in there, and when that makes as many ops, no table entry, no
+	// outline and no flag the chunk lacks, the new ops go over the old ones. Anything else paints the chunk again as before.
+
+	struct PendingPatch {
+		BoxId chunk = INVALID_BOX;
+		LocalVector<uint32_t> range_idx; // the ranges of the boxes, in the order of `ops`
+		LocalVector<PaintOp> ops; // their new ops, range after range
+		bool scroll = false;
+		Transform2D scroll_xf;
+		LocalVector<PaintOp> bar_ops; // the scrollbars, again
+	};
+	LocalVector<PendingPatch> pending_patches;
+	HashMap<BoxId, LocalVector<BoxId>> patch_boxes; // chunk -> the boxes of it that changed
+	LocalVector<BoxId> patch_scrolls; // scroll containers whose scroll offset or scrollbars changed
+
+	static void finish_patch_data(DisplayChunk *p_ch) {
+		ChunkPatchData *pd = p_ch->patch;
+		if (!pd) {
+			return;
+		}
+		pd->ranges_ok = !pd->ranges_bad && pd->has_inner && !pd->ranges.is_empty() && p_ch->ops.size() >= patch_min_ops;
+		if (!pd->ranges_ok) {
+			pd->ranges.reset();
+		}
+		if (!pd->ranges_ok && pd->scroll_op < 0) {
+			memdelete(pd);
+			p_ch->patch = nullptr;
+		}
+	}
+
+	// The first range of each box, and a refusal when a box was painted twice (a range then no longer says where its ops are).
+	static bool build_range_index(ChunkPatchData &p_pd) {
+		if (p_pd.index_built) {
+			return !p_pd.ranges_bad;
+		}
+		p_pd.index_built = true;
+		p_pd.first_range.clear();
+		for (uint32_t i = 0; i < p_pd.ranges.size(); i++) {
+			BoxOpsRange &r = p_pd.ranges[i];
+			r.next_of_box = 0xFFFFFFFFu;
+			HashMap<BoxId, uint32_t>::Iterator it = p_pd.first_range.find(r.box);
+			if (!it) {
+				p_pd.first_range.insert(r.box, i);
+				continue;
+			}
+			uint32_t last = it->value;
+			while (true) {
+				if (p_pd.ranges[last].kind == r.kind) {
+					p_pd.ranges_bad = true; // twice
+					return false;
+				}
+				if (p_pd.ranges[last].next_of_box == 0xFFFFFFFFu) {
+					break;
+				}
+				last = p_pd.ranges[last].next_of_box;
+			}
+			p_pd.ranges[last].next_of_box = i;
+		}
+		return true;
+	}
+
+	// A flag the scratch chunk set that the chunk does not have: what the box makes now is something the chunk was not built with.
+	static bool flags_within(const DisplayChunk &p_scratch, const DisplayChunk &p_ch) {
+		return !p_scratch.tables &&
+				(!p_scratch.sensitive_to_desc_geometry || p_ch.sensitive_to_desc_geometry) &&
+				(!p_scratch.sensitive_to_desc_backdrop || p_ch.sensitive_to_desc_backdrop) &&
+				(!p_scratch.had_backdrop_desc || p_ch.had_backdrop_desc) &&
+				(!p_scratch.has_shader_image_vis || p_ch.has_shader_image_vis) &&
+				(!p_scratch.has_cv_auto_desc || p_ch.has_cv_auto_desc) &&
+				(!p_scratch.had_culled_desc || p_ch.had_culled_desc) &&
+				(!p_scratch.can_cull_desc || p_ch.can_cull_desc) &&
+				(!p_scratch.has_cull_bounds || p_ch.has_cull_bounds) &&
+				(!p_scratch.uses_time || p_ch.uses_time) &&
+				(!p_scratch.uses_pointer || p_ch.uses_pointer) &&
+				(!p_scratch.has_shaders || p_ch.has_shaders) &&
+				(!p_scratch.has_styleboxes || p_ch.has_styleboxes) &&
+				(!p_scratch.has_shader_pictures || p_ch.has_shader_pictures) &&
+				(!p_scratch.reads_alpha || p_ch.reads_alpha) &&
+				(!p_scratch.reads_linear_exact || p_ch.reads_linear_exact) &&
+				(!p_scratch.vis_inner || p_ch.vis_inner) &&
+				(!p_scratch.vis_link_altered || p_ch.vis_link_altered) &&
+				(!p_scratch.had_escaped_children || p_ch.had_escaped_children) &&
+				(!p_scratch.had_fixed_descendant || p_ch.had_fixed_descendant);
+	}
+
+	bool ancestors_sensitive(const DisplayChunk *p_ch) const {
+		for (BoxId a = p_ch->parent_chunk; a != INVALID_BOX;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				return true;
+			}
+			if (out.chunks[a]->sensitive_to_desc_geometry || out.chunks[a]->sensitive_to_desc_backdrop) {
+				return true;
+			}
+			if (a == 0) {
+				break;
+			}
+			a = out.chunks[a]->parent_chunk;
+		}
+		return false;
+	}
+
+	// A chunk that can have a box of it, or its scroll offset, set in place: one whose environment is known and whose ops do not read what a
+	// change of a box or of the scroll could change besides its own ops.
+	bool patch_chunk_usable(const DisplayChunk *p_ch, BoxId p_id) const {
+		return p_ch && p_ch->mounted && p_ch->box == p_id && p_id != 0 && p_ch->patch && !chunk_env_stale(p_ch) &&
+				!p_ch->was_3d_context && !p_ch->was_3d_participant && !p_ch->was_fixed && !p_ch->was_top_layer && !p_ch->had_escaped_children && !p_ch->had_fixed_descendant &&
+				!p_ch->can_cull_desc && !p_ch->has_cull_bounds && !p_ch->has_cv_auto_desc && !p_ch->had_culled_desc && !p_ch->has_shader_image_vis &&
+				!p_ch->sensitive_to_desc_geometry && !p_ch->sensitive_to_desc_backdrop && !p_ch->had_backdrop_desc && !p_ch->has_shader_pictures && !ancestors_sensitive(p_ch);
+	}
+
+	// Whether a change to p_box, which lies in chunk p_chunk, may be set in place (the rest is checked when the patch is worked out).
+	bool box_patch_wanted(BoxId p_box, BoxId p_chunk) const {
+		if (!pc || pc->test_no_patch || p_chunk == INVALID_BOX || p_chunk == 0 || p_chunk == p_box || p_box == root_box || p_box >= tree.boxes.size()) {
+			return false;
+		}
+		const DisplayChunk *ch = out.chunks[p_chunk];
+		if (!ch || !ch->patch || !ch->patch->ranges_ok) {
+			return false;
+		}
+		const Box &b = box(p_box);
+		if (!b.style || b.parent == root_box || b.pseudo != PSEUDO_ELEMENT_NONE || b.node == INVALID_NODE || out.extra_node_chunks.getptr(b.node)) {
+			return false;
+		}
+		return true;
+	}
+
+	void note_box_changed(BoxId p_box, BoxId p_chunk) {
+		if (box_patch_wanted(p_box, p_chunk)) {
+			LocalVector<BoxId> &v = patch_boxes[p_chunk];
+			if (!v.has(p_box)) {
+				v.push_back(p_box);
+			}
+		} else {
+			dirty_self.insert(p_chunk);
+		}
+	}
+
+	void note_scroll_changed(BoxId p_box, BoxId p_chunk) {
+		if (pc && !pc->test_no_patch && !pc->test_exact_env_only && p_chunk == p_box && p_box != 0 && p_box != root_box && out.chunks[p_chunk] && out.chunks[p_chunk]->patch && out.chunks[p_chunk]->patch->scroll_op >= 0) {
+			if (!patch_scrolls.has(p_box)) {
+				patch_scrolls.push_back(p_box);
+			}
+		} else {
+			dirty_self.insert(p_chunk);
+		}
+	}
+
+	void emit_range_kind(BoxId p_box, BoxOpsRange::Kind p_kind) {
+		switch (p_kind) {
+			case BoxOpsRange::OWN:
+				emit_own(p_box);
+				break;
+			case BoxOpsRange::TEXT:
+				emit_text(p_box);
+				break;
+			case BoxOpsRange::DECOR:
+				emit_inline_decor(p_box);
+				break;
+			case BoxOpsRange::FIRST_LINE:
+				emit_first_line_decor(p_box);
+				break;
+		}
+	}
+
+	// The builder as it was where the content of chunk p_ch began, with its scroll layer in (the one it has now).
+	void enter_chunk_inner(const DisplayChunk *p_ch, bool p_with_scroll) {
+		const ChunkInner &in = p_ch->patch->inner;
+		layer_transform = in.layer_transform;
+		visible.rect = in.visible_rect;
+		visible.valid = in.visible_valid;
+		inherited_alpha = in.inherited_alpha;
+		group_depth = in.group_depth;
+		real_depth = in.real_depth;
+		layer_stack.clear();
+		visible_stack.clear();
+		proj_stack.clear();
+		reflect_depth = 0;
+		text_shadow_on = false;
+		propagated_bg_box = out.prev_propagated_bg_box;
+		if (p_with_scroll) {
+			const Vector2 sp = box(p_ch->box).scroll_position();
+			layer_transform = layer_transform * Transform2D().translated(-sp);
+			if (visible.valid) {
+				visible.rect.position += sp;
+			}
+		}
+	}
+
+	// Works out what setting the ops of p_boxes of chunk p_chunk in place would put there. False when it cannot be done: the chunk is painted
+	// again whole.
+	bool eval_box_patch(BoxId p_chunk, const LocalVector<BoxId> &p_boxes, PendingPatch &r_patch) {
+		DisplayChunk *ch = out.chunks[p_chunk];
+		if (!patch_chunk_usable(ch, p_chunk) || !ch->patch->ranges_ok || !ch->patch->has_inner) {
+			return false;
+		}
+		ChunkPatchData &pd = *ch->patch;
+		if (!build_range_index(pd)) {
+			return false;
+		}
+		const Box &cb = box(p_chunk);
+		const bool scrolled = clips(p_chunk) && cb.style && cb.style->is_scroll_container() && cb.scroll_position() != Vector2();
+		if (scrolled != (pd.scroll_op >= 0)) {
+			return false; // the scroll layer comes or goes
+		}
+		HashSet<BoxId> seen;
+		LocalVector<BoxId> stack;
+		LocalVector<uint32_t> idx;
+		for (BoxId b : p_boxes) {
+			if (b >= tree.boxes.size() || skipped_in_flow(b) || is_atomic(b)) {
+				return false;
+			}
+			for (BoxId a = box(b).parent; a != p_chunk; a = box(a).parent) {
+				if (a == INVALID_BOX || skipped_in_flow(a) || is_atomic(a)) {
+					return false; // painted by a unit of its own (not walked by this chunk)
+				}
+			}
+			stack.push_back(b);
+			while (!stack.is_empty()) {
+				const BoxId x = stack[stack.size() - 1];
+				stack.resize(stack.size() - 1);
+				if (seen.has(x)) {
+					continue;
+				}
+				seen.insert(x);
+				if (seen.size() > PATCH_MAX_BOXES) {
+					return false;
+				}
+				if (x != b && x < out.chunks.size() && out.chunks[x] && out.chunks[x]->mounted) {
+					continue; // a chunk of its own: kept as it is, or painted again by its own change
+				}
+				const Box &xb = box(x);
+				if (x != b && (skipped_in_flow(x) || is_atomic(x))) {
+					return false;
+				}
+				if (xb.top_layer || xb.position_hidden || xb.contents_skipped || xb.has_border_override || (xb.style && xb.style->border_collapse)) {
+					return false;
+				}
+				HashMap<BoxId, uint32_t>::Iterator it = pd.first_range.find(x);
+				if (!it && xb.type != BOX_LINE_BREAK) {
+					return false; // a box the chunk's walk did not see
+				}
+				for (uint32_t r = it ? it->value : 0xFFFFFFFFu; r != 0xFFFFFFFFu; r = pd.ranges[r].next_of_box) {
+					if (pd.ranges[r].outline) {
+						return false;
+					}
+					idx.push_back(r);
+				}
+				for (BoxId c = xb.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+					stack.push_back(c);
+				}
+			}
+		}
+		if (idx.is_empty()) {
+			r_patch.chunk = p_chunk;
+			return true; // nothing the chunk paints of these boxes
+		}
+		DisplayChunk scratch;
+		DisplayChunk *saved_chunk = cur_chunk;
+		const uint32_t saved_cursor = cur_op_cursor;
+		Vector<PaintOp> saved_outlines = outline_ops;
+		outline_ops.clear();
+		cur_chunk = &scratch;
+		enter_chunk_inner(ch, scrolled);
+		bool ok = true;
+		for (uint32_t r : idx) {
+			const BoxOpsRange &range = pd.ranges[r];
+			const uint32_t before = scratch.ops.size();
+			emit_range_kind(range.box, range.kind);
+			if (scratch.ops.size() - before != range.end - range.begin || !outline_ops.is_empty() || incremental_abort) {
+				ok = false;
+				break;
+			}
+		}
+		ok = ok && flags_within(scratch, *ch);
+		cur_chunk = saved_chunk;
+		cur_op_cursor = saved_cursor;
+		outline_ops = saved_outlines;
+		if (!ok) {
+			return false;
+		}
+		r_patch.chunk = p_chunk;
+		r_patch.range_idx = idx;
+		r_patch.ops = scratch.ops;
+		return true;
+	}
+
+	// The scroll layer and the scrollbars of the scroll container p_chunk, as they are now. False: the chunk is painted again whole.
+	bool eval_scroll_patch(BoxId p_chunk, PendingPatch &r_patch) {
+		DisplayChunk *ch = out.chunks[p_chunk];
+		if (!patch_chunk_usable(ch, p_chunk) || !ch->patch->has_inner) {
+			return false;
+		}
+		ChunkPatchData &pd = *ch->patch;
+		const Box &b = box(p_chunk);
+		const ComputedStyle *st = b.style;
+		if (pd.scroll_op < 0 || (uint32_t)pd.scroll_op >= ch->ops.size() || ch->ops[pd.scroll_op].type != PAINT_PUSH_LAYER || pd.bars_end > ch->ops.size() || pd.bars_begin > pd.bars_end) {
+			return false;
+		}
+		if (p_chunk == root_box || !st || !clips(p_chunk) || !st->is_scroll_container() || b.scroll_position() == Vector2()) {
+			return false; // the layer comes or goes (the document's own scroll is the wrapper chunk's)
+		}
+		if (ch->sub_vis_unsafe || ch->sub_can_cull) {
+			return false; // something below reads the visible part of the page, which the scroll moves
+		}
+		// The chunks below it are kept as a scroll that moves them by a translation keeps them (can_reuse_chunk()): the ones that hold chunks of their own and
+		// are not plain are not.
+		LocalVector<BoxId> stack;
+		stack.push_back(p_chunk);
+		uint32_t visited = 0;
+		while (!stack.is_empty()) {
+			const BoxId id = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const DisplayChunk *dc = out.chunks[id];
+			for (const ChunkItem &it : dc->items) {
+				if (it.kind != ChunkItem::CHILD) {
+					continue;
+				}
+				const BoxId cid = it.begin;
+				if (cid >= out.chunks.size() || !out.chunks[cid] || !out.chunks[cid]->mounted || out.chunks[cid]->parent_chunk != id) {
+					continue;
+				}
+				const DisplayChunk *cc = out.chunks[cid];
+				if (++visited > 4096 || (cc->child_chunk_count > 0 && (cc->was_3d_context || cc->was_3d_participant || cc->was_fixed || cc->was_top_layer || cc->had_escaped_children || cc->had_fixed_descendant))) {
+					return false;
+				}
+				if (cc->child_chunk_count > 0) {
+					stack.push_back(cid);
+				}
+			}
+		}
+		DisplayChunk scratch;
+		DisplayChunk *saved_chunk = cur_chunk;
+		const uint32_t saved_cursor = cur_op_cursor;
+		Vector<PaintOp> saved_outlines = outline_ops;
+		outline_ops.clear();
+		cur_chunk = &scratch;
+		enter_chunk_inner(ch, false);
+		const RoundedRect padding = inset_shape(make_border_shape(b, *st), b.border);
+		emit_scroll_furniture(p_chunk, b, *st, padding.rect);
+		bool ok = scratch.ops.size() == pd.bars_end - pd.bars_begin && outline_ops.is_empty() && !incremental_abort && flags_within(scratch, *ch);
+		cur_chunk = saved_chunk;
+		cur_op_cursor = saved_cursor;
+		outline_ops = saved_outlines;
+		if (!ok) {
+			return false;
+		}
+		r_patch.chunk = p_chunk;
+		r_patch.scroll = true;
+		r_patch.scroll_xf = Transform2D().translated(-b.scroll_position());
+		r_patch.bar_ops = scratch.ops;
+		return true;
+	}
+
+	// Works out the patches the marks of this build asked for: a chunk whose patch cannot be made is painted again whole.
+	void evaluate_patches() {
+		pending_patches.clear();
+		LocalVector<BoxId> chunks;
+		for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : patch_boxes) {
+			chunks.push_back(kv.key);
+		}
+		for (BoxId sb : patch_scrolls) {
+			if (!patch_boxes.has(sb)) {
+				chunks.push_back(sb);
+			}
+		}
+		for (BoxId c : chunks) {
+			if (dirty_self.has(c) || dirty_subtree.has(c)) {
+				continue;
+			}
+			PendingPatch pp;
+			pp.chunk = c;
+			bool ok = true;
+			if (const LocalVector<BoxId> *bs = patch_boxes.getptr(c)) {
+				ok = eval_box_patch(c, *bs, pp);
+			}
+			if (ok && patch_scrolls.has(c)) {
+				PendingPatch sp;
+				ok = eval_scroll_patch(c, sp);
+				if (ok) {
+					pp.scroll = true;
+					pp.scroll_xf = sp.scroll_xf;
+					pp.bar_ops = sp.bar_ops;
+				}
+			}
+			if (ok) {
+				pending_patches.push_back(pp);
+			} else {
+				dirty_self.insert(c);
+			}
+		}
+		patch_boxes.clear();
+		patch_scrolls.clear();
+	}
+
+	// Puts the patches in the chunks that are not painted again whole.
+	void commit_patches() {
+		for (const PendingPatch &pp : pending_patches) {
+			if (dirty_self.has(pp.chunk) || dirty_subtree.has(pp.chunk)) {
+				continue; // painted again, which gives the same ops
+			}
+			DisplayChunk *ch = out.chunks[pp.chunk];
+			if (!ch || !ch->mounted || !ch->patch) {
+				continue;
+			}
+			ChunkPatchData &pd = *ch->patch;
+			uint32_t at = 0;
+			uint32_t emitted = 0;
+			for (uint32_t r : pp.range_idx) {
+				const BoxOpsRange &range = pd.ranges[r];
+				for (uint32_t i = range.begin; i < range.end; i++) {
+					ch->ops[i] = pp.ops[at++];
+					emitted++;
+				}
+			}
+			if (pp.scroll) {
+				ch->ops[pd.scroll_op].transform = pp.scroll_xf;
+				ch->ops[pd.scroll_op].paint_hash = 0;
+				for (uint32_t i = 0; i < pp.bar_ops.size(); i++) {
+					ch->ops[pd.bars_begin + i] = pp.bar_ops[i];
+				}
+				emitted += 1 + pp.bar_ops.size();
+				stats_scroll_patches++;
+			}
+			if (pp.range_idx.size() > 0) {
+				stats_box_patches++;
+			}
+			if (emitted == 0 && !pp.scroll) {
+				continue;
+			}
+			const uint64_t ver = out.next_chunk_version++;
+			ch->version = ver;
+			ch->subtree_version = ver;
+			out.changed_chunks.push_back(pp.chunk);
+			bubble_ops_and_version(ch->parent_chunk, 0, ver);
+			stats_ops_patched += emitted;
+		}
+		pending_patches.clear();
+	}
+
 	bool try_incremental_build() {
 		if (!out.chunks_valid || out.chunks.is_empty() || !out.chunks[0]) {
 			return false;
@@ -6754,6 +7509,9 @@ class Builder {
 		follow_up_dirty_self.clear();
 		escaped_ancestors.clear();
 		fixed_ancestors.clear();
+		patch_boxes.clear();
+		patch_scrolls.clear();
+		pending_patches.clear();
 		LocalVector<BoxId> touched_boxes;
 		HashSet<BoxId> touched_set;
 		auto note_touched = [&](BoxId p_b) {
@@ -6833,13 +7591,13 @@ class Builder {
 				note_touched(b);
 				const BoxId oc = owning_chunk(b);
 				if (oc != INVALID_BOX) {
-					dirty_self.insert(oc);
+					dirty_self.insert(oc); // (a box that layout changed: what is under it may not be what the chunk's ranges describe)
 				}
 			}
 		}
 
 		// 2. DOM paint-self dirty nodes (skipped when test_ignore_dirty is set, so dirty-bit test checks can fail).
-		auto mark_paint_box = [&](BoxId p_b) {
+		auto mark_paint_box = [&](BoxId p_b, bool p_patchable = false) {
 			if (p_b == INVALID_BOX || p_b >= tree.boxes.size()) {
 				return;
 			}
@@ -6849,7 +7607,11 @@ class Builder {
 			}
 			const BoxId oc = owning_chunk(p_b);
 			if (oc != INVALID_BOX) {
-				dirty_self.insert(oc);
+				if (p_patchable) {
+					note_box_changed(p_b, oc);
+				} else {
+					dirty_self.insert(oc);
+				}
 			}
 			if (box(p_b).style && box(p_b).style->border_collapse) {
 				BoxId a = box(p_b).parent;
@@ -6886,9 +7648,9 @@ class Builder {
 					continue;
 				}
 				if (primary != INVALID_BOX) {
-					mark_paint_box(primary);
+					mark_paint_box(primary, true);
 					for (BoxId c = box(primary).first_child; c != INVALID_BOX && box(c).node == nid; c = box(c).next_sibling) {
-						mark_paint_box(c);
+						mark_paint_box(c, true);
 					}
 				} else {
 					for (NodeId p = n.parent; p != INVALID_NODE && dom->is_alive(p); p = dom->get(p).parent) {
@@ -6921,7 +7683,7 @@ class Builder {
 				} else {
 					const BoxId oc = owning_chunk(sb);
 					if (oc != INVALID_BOX) {
-						dirty_self.insert(oc);
+						note_scroll_changed(sb, oc);
 					}
 				}
 			}
@@ -7065,6 +7827,18 @@ class Builder {
 		}
 		if (ctx.cull_cache) {
 			ctx.cull_cache->stacking_valid = true;
+		}
+
+		// 5b. The boxes of a chunk that changed, and the scroll containers that scrolled, are set in place in their chunks where that can be done (task 713).
+		{
+			const bool saved_mode = incremental_mode;
+			incremental_mode = true; // (a shader picture is not worked out here: it ends the incremental build, as in a chunk painted again)
+			evaluate_patches();
+			incremental_mode = saved_mode;
+			if (incremental_abort) {
+				incremental_abort = false;
+				return false;
+			}
 		}
 
 		// 6. Structural classification, 3D context, escaped descendants and ancestor sensitivity propagation.
@@ -7222,6 +7996,16 @@ class Builder {
 			}
 		}
 
+		// 6a. A scroller that is set in place does not visit the chunks below it, so their environment is not known any more: said before 6b looks.
+		for (const PendingPatch &pp : pending_patches) {
+			if (pp.scroll && !dirty_self.has(pp.chunk) && !dirty_subtree.has(pp.chunk) && out.chunks[pp.chunk]->child_chunk_count > 0) {
+				out.chunks[pp.chunk]->env_moved_serial = build_clock;
+			}
+		}
+
+		// 6b. A chunk to be built again whose environment is not known is built from the nearest chunk above it that has one (task 712).
+		promote_stale_dirty();
+
 		// 7. Prune redundant entries covered by a dirty_subtree ancestor, then rebuild top-down by chunk depth.
 		struct WorkItem {
 			BoxId id;
@@ -7269,8 +8053,14 @@ class Builder {
 		stats_chunks_rebuilt = 0;
 		stats_chunks_patched = 0;
 		stats_chunks_kept = 0;
+		stats_env_reused = 0;
 		stats_ops_rebuilt = 0;
 		stats_copied_ops = 0;
+
+		stats_box_patches = 0;
+		stats_scroll_patches = 0;
+		stats_ops_patched = 0;
+		commit_patches();
 
 		for (const MovedPatch &mp : moved_patches) {
 			DisplayChunk *ch = out.chunks[mp.box];
@@ -7305,6 +8095,7 @@ class Builder {
 				dirty_self.insert(c);
 			}
 			follow_up_dirty_self.clear();
+			promote_stale_dirty();
 			collect_sorted(work);
 			for (const WorkItem &w : work) {
 				if (UpdateBudget::exceeded() || incremental_abort) {
@@ -7348,11 +8139,15 @@ class Builder {
 		pc->chunks_total = out.chunks_total;
 		pc->chunks_rebuilt = stats_chunks_rebuilt;
 		pc->chunks_patched = stats_chunks_patched;
+		pc->box_patches = stats_box_patches;
+		pc->scroll_patches = stats_scroll_patches;
+		pc->ops_patched = stats_ops_patched;
+		pc->env_reused = stats_env_reused;
 		pc->chunks_kept = out.chunks_total > stats_chunks_rebuilt ? out.chunks_total - stats_chunks_rebuilt : 0;
-		pc->ops_rebuilt = stats_ops_rebuilt;
+		pc->ops_rebuilt = stats_ops_rebuilt + stats_ops_patched;
 		pc->recorded = out.chunks_total;
 		pc->reused = pc->chunks_kept;
-		pc->copied_ops = out.total_ops > stats_ops_rebuilt ? out.total_ops - stats_ops_rebuilt : 0;
+		pc->copied_ops = out.total_ops > pc->ops_rebuilt ? out.total_ops - pc->ops_rebuilt : 0;
 		pc->full_rebuild = false;
 		return true;
 	}
@@ -7444,6 +8239,9 @@ class Builder {
 			pc->chunks_total = out.chunks_total;
 			pc->chunks_rebuilt = stats_chunks_rebuilt;
 			pc->chunks_patched = 0;
+			pc->box_patches = 0;
+			pc->scroll_patches = 0;
+			pc->ops_patched = 0;
 			pc->chunks_kept = 0;
 			pc->ops_rebuilt = out.total_ops;
 			pc->recorded = out.chunks_total;
@@ -7478,6 +8276,8 @@ public:
 			return;
 		}
 		root_box = tree.root();
+		build_clock = out.build_serial + 1;
+		dirty_ancestors.clear();
 		compute_fx_state();
 		if (try_incremental_build()) {
 			out.build_serial++;

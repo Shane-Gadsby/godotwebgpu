@@ -260,12 +260,24 @@ void HtmlScreenStack::_activate_top() {
 	_fire(view, "screen-enter");
 }
 
-// The screens under the topmost one that is past its enter transition and `hide_below` are hidden (not drawn, not updated); the others show.
+// The screens under the topmost one that is past its enter transition and covers them are hidden (not drawn, not updated); the others
+// show. A screen covers them when it was pushed with `hide_below: true`, or, when it did not say, when it takes input and paints an opaque
+// page over the whole stack (`hide_below: false` keeps the screens below in either case).
 void HtmlScreenStack::_apply_hide_below() {
 	int cover = -1;
+	const Rect2 area(Point2(), get_size());
 	for (int i = screens.size() - 1; i >= 0 && cover < 0; i--) {
-		if (screens[i].hides_below && screens[i].state != STATE_ENTERING) {
+		const Screen &s = screens[i];
+		if (s.state == STATE_ENTERING) {
+			continue;
+		}
+		if (s.hide_mode == 1) {
 			cover = i;
+		} else if (s.hide_mode < 0 && s.blocks_input && i > 0) {
+			const HtmlView *v = s.view();
+			if (v && (v->is_visible() || s.hidden) && v->covers_opaquely(area)) { // (a screen the stack hid still covers: its page is as it was)
+				cover = i;
+			}
 		}
 	}
 	for (int i = 0; i < screens.size(); i++) {
@@ -322,7 +334,7 @@ HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_opt
 	Screen s;
 	s.id = view_id;
 	s.blocks_input = blocks;
-	s.hides_below = p_options.get("hide_below", false);
+	s.hide_mode = p_options.has("hide_below") ? ((bool)p_options["hide_below"] ? 1 : 0) : -1;
 	screens.push_back(s);
 	_set_state(screens.write[screens.size() - 1], STATE_ENTERING);
 	view->update_now(); // the entering style is computed before the active one replaces it, so the transition has a start
@@ -395,7 +407,7 @@ HtmlView *HtmlScreenStack::replace(const Variant &p_screen, const Dictionary &p_
 	Screen s;
 	s.id = view_id;
 	s.blocks_input = p_options.get("blocks_input", true);
-	s.hides_below = p_options.get("hide_below", false);
+	s.hide_mode = p_options.has("hide_below") ? ((bool)p_options["hide_below"] ? 1 : 0) : -1;
 	screens.push_back(s);
 	_set_state(screens.write[screens.size() - 1], STATE_ENTERING);
 	view->update_now();

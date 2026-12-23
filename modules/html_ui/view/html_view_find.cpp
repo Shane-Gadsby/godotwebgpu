@@ -145,7 +145,7 @@ void HtmlView::_find_rebuild(bool p_keep_current) {
 			String value;
 			if (!node.internal && (node.tag == SNAME("input") || node.tag == SNAME("textarea")) && forms.find_text(dom, n, value) && !value.is_empty()) {
 				const ComputedStyle *cs = _style_of(n);
-				HashMap<NodeId, BoxId>::ConstIterator cit = layout_tree.node_to_box.find(n);
+				NodeBoxMap::ConstIterator cit = layout_tree.node_to_box.find(n);
 				if (cs && cs->display != DISPLAY_NONE && cs->visibility == VISIBILITY_VISIBLE && cs->used_content_visibility() != CONTENT_VISIBILITY_HIDDEN && cit && cit->value < layout_tree.boxes.size()) {
 					flush();
 					FindSegment seg;
@@ -163,7 +163,7 @@ void HtmlView::_find_rebuild(bool p_keep_current) {
 			if (ps && ps->visibility == VISIBILITY_VISIBLE) {
 				String text;
 				BoxId box = INVALID_BOX;
-				HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(n);
+				NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(n);
 				if (it && it->value < layout_tree.boxes.size() && layout_tree.boxes[it->value].type == BOX_TEXT && !layout_tree.boxes[it->value].text_fragments.is_empty()) {
 					box = it->value;
 					text = layout_tree.boxes[box].text;

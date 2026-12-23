@@ -369,14 +369,23 @@ An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fu
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
 
-The sandbox (tasks 611 and 612) has two gates. Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
-as `allows_path()` (extension allow list per `FileKind`, no `uid://`), and every loader then reads the file as bytes and decodes
+The sandbox (tasks 611, 612 and 668) has two gates, each with an allow list the game owns, and `sandbox` itself is false by default
+(a test asserts it). Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
+as `allows_path()` (the extension list `Limits::sandbox_file_types`, default `Limits::default_sandbox_file_types()`, one list for
+every kind, `HtmlView.sandbox_file_types`, the project setting `html_ui/security/sandbox_file_types`; never a `uid://`; the kind only
+words the message), and every loader then reads the file as bytes and decodes
 it itself (`ImageDecode::load_plain`, `FontDisplay` with `plain`, `HtmlView::_load_sheet_file`, `load_plain_sound`, a
 `VideoStreamTheora` made with `set_file`, an `<iframe>`'s text) and never calls `ResourceLoader`: a new loader for a page-named
 file must do the same when `gate.is_sandboxed()`. Calls: every expression runs with `Expression::set_call_filter()`
 (`binding_call_filter` in `view/html_binding.cpp`), every on:* handler passes `HtmlView::sandbox_allows_call()` in
 `_call_on_handler` before `callp`, and `ViewBindings::_get_global_for()` refuses autoloads and singletons, so there is no path
-that names a method without being checked. What is refused is told once with `HtmlView::sandbox_blocked()` (the console).
+that names a method without being checked. The allow list for calls is `Limits::sandbox_allowed_calls` (`HtmlView.sandbox_allowed_calls`,
+the project setting `html_ui/security/sandbox_allowed_calls`, empty by default): entries `Name` or `Name.method` of an autoload or
+engine singleton. `HtmlView::_sandbox_call_listed()` (inside `sandbox_allows_call()`) compares the receiver with the object
+`ViewBindings::get_global(Name)` finds now, so a node of the same name, or an object a listed method returns, is not listed;
+`_get_global_for()` lets a page name a listed global (`sandbox_lists_global()`). Callable and Signal arguments are refused before the
+list is asked. An `<iframe sandbox>` in a page that is not sandboxed drops the call list (the frame's content is not the game's mod).
+A new path that names a method or a global must go through both, and a new loader through `allows_file_kind()`. What is refused is told once with `HtmlView::sandbox_blocked()` (the console).
 
 ## Filters and blending (task 179)
 
@@ -2876,6 +2885,36 @@ to what changed rather than walking the whole page.
   step 4d paints again the chunks with `uses_pointer` (`PaintCache::pointer_chunks_changed`). A page with `has_shader_pictures` (a shader
   as mask or border image) still builds in full. In the painter, a slow replay that finds the page as it was now binds the new buckets to
   the kept nodes (`_bind_kept()`) and keeps the chunk maps valid, so the next change takes the fast path (PNT-25).
+- **A scroll, a slide, a scale and a fade keep the chunks below them (task 712).** A chunk was kept only for the exact `ChunkEnv` it was built
+  in (a leaf also across a translation), so a layer above it that changed re-recorded everything below. `can_reuse_chunk()` now asks what the
+  chunk and the chunks below it read. Each `DisplayChunk` says what its own ops read (`reads_alpha`: a push-layer's `ancestor_alpha` or a
+  viewport's opacity; `reads_linear_exact`: a projected layer's resolution scale; `vis_inner`: a clip or layer that changes the visible
+  rectangle below it) and `finish_sub_flags()` / `propagate_child_flags_to_parent()` join them with the chunks below it into `sub_reads_alpha`,
+  `sub_reads_linear_exact`, `sub_vis_unsafe` (pointer shaders, shader images tested for visibility, `content-visibility: auto`, a culled
+  box), `sub_vis_altered` (a clip or layer between a chunk's visible rectangle and a chunk below it: `vis_link_altered`) and `sub_cull_bounds`.
+  A chunk is kept for another environment when the group and viewport depths, the parent type, the blend isolation and the validity of the
+  visible rectangle are the same; the matrix has the same class (`linear_class_same()`: the same matrix when text is bitmap, otherwise the
+  same `raster_factor_of()`) and nothing below reads it exactly; the inherited opacity is the same or nothing below holds it; and, where the
+  translation or the visible rectangle moved, nothing below is visible-sensitive and what is culled below stays inside the new visible
+  rectangle (`sub_cull_bounds`, only where no clip or layer lies between). A kept chunk with chunks below it is not visited, so their `env` is
+  older: `env_moved_serial` on it and `env_serial` on them say so (`chunk_env_stale()`), and `promote_stale_dirty()` builds a dirty chunk from the
+  nearest chunk above it with an environment it knows (a dirty chunk below a chunk that would be kept is also a reason not to keep it:
+  `dirty_ancestors`). A stale chunk that is still asked to be built alone (a follow-up round) aborts the incremental build, which then
+  records the whole list. `PaintCache::test_exact_env_only` gives the old rule for tests, `PaintCache::env_reused` counts the chunks kept
+  for another environment. Not done: a scroller still builds its own chunk for each step (an unculled walk of its rows and two passes over
+  them, DL-6), and an element that moved but has chunks below it is built again (its own ops only, DL-7).
+- **A paint change to a row of a plain block list and a scroll step are set in place (task 713, DL-5 and DL-6).** A chunk that records at least
+  `patch_min_ops` (24) ops keeps `ChunkPatchData` (`display_list.h`): the op range each box it walks itself wrote per phase (`BoxOpsRange`:
+  own, text, decoration, first line, and whether an outline followed), the builder state before its scroll layer (`ChunkInner`), the index of
+  its scroll op and the range of its scrollbars. `try_incremental_build()` sends a changed box (damage `self_boxes` or a DOM paint-dirty node)
+  to `note_box_changed()` and a scrolled box to `note_scroll_changed()` and, where the chunk can be patched (`patch_chunk_usable()`: mounted,
+  environment known, nothing that is culled, 3D, fixed, escaped, backdrop or `sensitive_to_*`), `evaluate_patches()` writes the box and what
+  is under it (to the next chunk) again into a scratch chunk with the state restored from `ChunkInner`; it is accepted only when every range
+  has the same number of ops, no outline appeared, the scratch has no side tables and its flags are within the chunk's. `commit_patches()`
+  then overwrites the ops in place (and the scroll op's transform and the scrollbars for a scroll), after which the chunk counts as changed
+  for the painter, which is unchanged. A scroller with chunks below it gets `env_moved_serial`, so a later edit in a child builds it once.
+  `PaintCache::test_no_patch` gives the old rule for tests. Not done: a text edit (the text box is made new), culled pages, DL-6's
+  z-list reuse and cull-by-position, PNT-10 (`canvas_painter.cpp`).
 - **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
   (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
   `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`
@@ -3346,7 +3385,7 @@ at most 1024 characters of selector and 4096 of expression, no NUL. A valid quer
 `NodeList(n)` array whose items `Runtime.getProperties` lists (at most 2000 nodes, 32 lists per client; the oldest are forgotten). Anything
 else is answered, in the UI screen's preview, with a result and `exceptionDetails` that it runs no expressions (a running game's page runs a Godot
 `Expression`: "Values in the console", below); a query with a bad selector or a syntax slip is a `SyntaxError` and bad parameters are `-32602`.
-`Runtime.callFunctionOn` answers the console's red error that the console does not change values (the edit of a value is the next phase).
+`Runtime.callFunctionOn` does one thing, the edit of a value in an opened object of a game ("Changing things in the console" below); any other function is the console's red error.
 `Log.startViolationsReport` validates its config and does nothing (there are no long tasks to report).
 
 What the preview does not run. The editor's preview sets `script_handlers_enabled` to false and binds the page to its `html-sample-model`;
@@ -3456,7 +3495,7 @@ member of nothing is the browser's "Cannot read properties of null").
 Limits. The preview runs no handler, so what is listed is what the page declares; a game's handlers (and `html_event` listeners that a game's
 script added) come with the relay. The click report is for one point (the centre, or a given point) and for the current layout: it is not a
 trace of an event that has happened, and a hover or press changes nothing in it. An element's other properties (the ones a browser lists:
-`className`, `offsetWidth`, ...) are not there, and `Runtime.callFunctionOn` stays the no-JavaScript error.
+`className`, `offsetWidth`, ...) are not there, and `Runtime.callFunctionOn` stays the no-JavaScript error (but for the edit of a value, "Changing things in the console").
 
 Test: `modules/html_ui/tests/test_html_ui_devtools_events.h` (`[HtmlUI][DevTools][Events]`: the view's three answers and the command table)
 and `events_test.mjs`, the seventh part of the CDP `run.sh` (page `events.html`; the editor plugin has an `add_listener` command that adds
@@ -3583,8 +3622,8 @@ Tests: `game_test.mjs`, the tenth part of the CDP `run.sh` (a real game run by t
 
 The Console of a game's page (`CdpPage::console_runs_expressions()`, true for `GamePage` and false for the UI screen's preview, where the editor
 process is not a place to run what a client types) reads the live values of the running game. The design is the board document
-`devtools-live-console-2026-12-23`, phase 1; phase 2 (statements, assignment, editing in place, autocomplete of methods, the paused frame) plugs into
-the seams named below. Code: `editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_output.{h,cpp}`, and the routing in `cdp_console.cpp`.
+`devtools-live-console-2026-12-23`: phase 1 (reading, task 669) and phase 2 (changing, task 670, "Changing things in the console" below). Code:
+`editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_snippet.{h,cpp}` (statements), `editor/cdp/cdp_output.{h,cpp}`, and the routing in `cdp_console.cpp`.
 
 - **What the frontend sends** (recorded from Chrome 159 against a game; the table is in the board document, "What the frontend sends"). At every
   key it sends `Runtime.evaluate` with `throwOnSideEffect: true` (`timeout: 500`, `generatePreview: true`) for the grey preview, and
@@ -3612,9 +3651,7 @@ the seams named below. Code: `editor/cdp/cdp_evaluate.{h,cpp}`, `editor/cdp/cdp_
 - **`Runtime.getProperties`** lists an Object's script variables first, then its engine properties that the editor shows, then the script's methods as
   functions, and puts `[[script]]`, `[[class]]`, `[[parent]]`, `[[children]]` and `[[signals]]` in `internalProperties`. An Array lists 2000 entries and
   its `length`, a Dictionary 2000 keys; `nonIndexedPropertiesOnly` leaves out the indexes. Reading calls the getters, as Godot's remote inspector does.
-- **Seams for phase 2.** `Held::owner` and `Held::key` say where a value was read from (the object and the property) for the write behind
-  `Runtime.callFunctionOn`, whose answer is now the console's red error; `cdp_evaluate_expression()` is where a statement route is tried when the text
-  is not an Expression; `Runtime.globalLexicalScopeNames` and the scope's property list already give completion its names.
+- **Phase 2** is the next part, "Changing things in the console".
 
 #### The game's output
 
@@ -3626,6 +3663,54 @@ gives it to every page's sessions. A client that has the Runtime domain is told 
 written. A client is told 40 a frame and 300 a second at most; the rest are counted and one warning says how many (once a second). An error that raised
 inside an event handler is the page's own console entry (`HtmlConsole`) and is not told twice. The editor's own debugger still gets the output as it
 always did.
+
+
+#### Changing things in the console (task 670)
+
+- **Statements.** `cdp_evaluate_expression()` parses the text as an `Expression` first, exactly as before. When it does not parse (and the request
+  is not a preview) the text is statements: `cdp_snippet_run()` (`cdp_snippet.cpp`) makes a small script, `extends RefCounted` with the console's
+  names as members (`view`, `model`, `tree`, `root`, `scene`, `document`, `_last`, `_0`..`_4`, the console's variables, the frame's names) and the
+  input as the body of `_run()`, validates it with the GDScript language's editor interface (`ScriptLanguage::get_editor_language()->validate()`, so
+  the error has a message and a line and nothing reaches the engine log), compiles it through `ClassDB::instantiate("GDScript")` (so the module
+  needs no dependency on `modules/gdscript`), sets the members, calls `_run()` and reads the members back. The shorthands are rewritten outside
+  strings and comments (`$0` to `_0`, `$_`, `$('x')` to `_q('x')`, `$$('x')` to `_qa('x')`). The value of the answer: when the last line is an
+  expression (tried as `return <line>`, kept if it validates) its value; when it is an assignment to a plain path (`model.gold += 5`) the value
+  read from that path afterwards, as a browser answers an assignment; else `undefined`. At most 400 lines.
+- **Console variables.** `var x = 3` at column 0 becomes a member and an assignment; the names are kept in `CdpEvalState::vars` (100 at most, per
+  client) and are read by `CdpScope::_get()` too, so `x * 2` is an Expression. Later inputs have them as members and what they assign stays.
+- **Errors.** A compile error is a `SyntaxError` with the line (and "(line N)" in the text for more than one line; `exceptionDetails.lineNumber`).
+  A script error of the run is raised through the engine's error handler, which cannot return it: `CdpErrorCapture` (`cdp_output.h`) collects
+  script errors of the main thread while the input runs, and the game's own error handler leaves those out, so the red answer is the only place
+  they appear. Errors that are not a script's (a `push_error()` inside) stay in the output. `NoErrorBreaks` keeps Godot's debugger from stopping at
+  generated code.
+- **`await`.** A coroutine's first call returns a `GDScriptFunctionState`; the answer is then deferred (`CdpResponse::deferred`,
+  `CdpSession::send_response()` with the message id taken by `get_current_id()`). `CdpAwait` connects `completed`, keeps the script object and the
+  state alive, and answers when it fires; `cdp_evaluate_tick()` (once a frame, from the console's delivery) gives up after
+  `CdpEvalState::await_seconds` (10) with an error. Eight at most per client; they are freed with the session. An error raised after the wait
+  goes to the game's output, as the capture ended when the input first returned.
+- **The prompt.** `Runtime.compileScript` answers a `SyntaxError: Unexpected end of input` exception when the text is not an Expression and
+  `cdp_snippet_incomplete()` says it is cut short (an open bracket or string, a last line that ends with an operator, `,`, `.`, `\`, `and`/`or`/...,
+  or the `:` of a block): the frontend then adds a line on Enter instead of running it. Everything else answers success, so a wrong line runs and
+  shows its own error.
+- **Editing in place.** `Held` also has `parent` (the id of the held list or object a value was a row of) beside `owner` and `key`;
+  `getProperties` fills them. `Runtime.callFunctionOn` recognises the one function `function(a, b) { this[a] = b; }` (whitespace ignored): the
+  held value is the object, the first argument the name, the second a value (`{value}`, `{unserializableValue}` or `{objectId}` of a held value).
+  `_assign()` sets a property of an Object (read-only and unknown names are errors), an entry of a Dictionary (an existing key by its row name,
+  else a new String key) or of an Array, an index of a Packed array or a part of a built-in value; for the last two the changed copy is written
+  back through `owner` / `parent`, recursively. `_convert()`: a whole float to an `int`, an int to a `float`, a string to a name, a path or a
+  colour; nothing else is guessed. Any other function answers the red "does not run JavaScript functions" error. After a write the page is told
+  (`notify_changed()`), and so is it after an Enter that ran a statement or an Expression with a call.
+- **Completion.** `getProperties` with `ownProperties: false` and `nonIndexedPropertiesOnly: true` (the frontend's completion; the other calls
+  do not have `ownProperties: false`) adds the methods as function rows: an Object's (`get_method_list()`), a built-in type's
+  (`Variant::get_builtin_method_list()`), the engine's utility functions (`print`, `str`, ...) for `globalThis`. Names that begin with `_` are left
+  out. Opening an object does not list them.
+- **The paused frame.** When `ScriptDebugger::get_break_language()` is set, `CdpScope` reads the top frame's members and locals
+  (`debug_get_stack_level_members/locals(0)`), which are names in Expressions and members of statements. After a statement the members that
+  changed are written to the frame's `ScriptInstance`; a local is a copy and is not written.
+- **Not done.** Defining a `func` or a `class` in the console (the body is a function), a timeout for an endless loop (GDScript cannot be
+  interrupted), `Debugger` breakpoints and stepping (phase 3).
+
+Tests: `[HtmlUI][DevTools][Console]` in `tests/test_html_ui_devtools_console.h` and the console block and the breakpoint block of `game_test.mjs`.
 
 ## Selecting page text by touch (task 520)
 

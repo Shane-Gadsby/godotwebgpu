@@ -318,6 +318,47 @@ struct ChunkEnv {
 	}
 };
 
+// The ops one box emitted into a chunk, in one phase of the painting order (task 713). A chunk keeps them so that a paint change to a box of it can
+// emit the ops of that box again and set them in place, without emitting the other boxes of the chunk again.
+struct BoxOpsRange {
+	enum Kind : uint8_t {
+		OWN, // walk_blocks(): the box's own background, borders, shadows and replaced content
+		TEXT, // walk_inline(): the glyphs of a text box
+		DECOR, // walk_inline(): the backgrounds and borders of an inline box, line by line
+		FIRST_LINE, // walk_inline(): the background of a block's ::first-line
+	};
+	BoxId box = INVALID_BOX;
+	Kind kind = OWN;
+	bool outline = false; // the call put an outline in the list that the end of the layer emits: not for setting in place
+	uint32_t begin = 0; // first index in DisplayChunk::ops
+	uint32_t end = 0; // exclusive
+	uint32_t next_of_box = 0xFFFFFFFFu; // the next range of the same box (the index is built when the first patch needs it)
+};
+
+// What the builder knew where a chunk's content begins, to set the ops of a box of it again as it would have made them (task 713).
+struct ChunkInner {
+	Transform2D layer_transform;
+	Rect2 visible_rect;
+	bool visible_valid = false;
+	float inherited_alpha = 1.0f;
+	int group_depth = 0;
+	int real_depth = 0;
+};
+
+// What a chunk keeps for setting things in it in place: the ops of a box, or the scroll layer and scrollbars of its own box (task 713).
+struct ChunkPatchData {
+	LocalVector<BoxOpsRange> ranges;
+	HashMap<BoxId, uint32_t> first_range; // box -> its first range (built when needed; empty until then)
+	bool index_built = false;
+	bool ranges_bad = false; // the same box was painted twice into the chunk, or by a path ranges do not describe
+	bool ranges_ok = false; // the chunk has ranges that a patch can use
+	bool has_inner = false;
+	ChunkInner inner; // before the scroll layer (and where the content begins when there is none)
+	int scroll_op = -1; // the index of the scroll layer's PUSH_LAYER in DisplayChunk::ops, or -1
+	uint32_t bars_begin = 0; // the scrollbars the chunk's box emitted: [bars_begin, bars_end) of DisplayChunk::ops
+	uint32_t bars_end = 0;
+};
+
 // One retained paint unit in DisplayList::chunks (indexed by BoxId; chunk 0 is the document root wrapper).
 struct DisplayChunk {
 	BoxId box = INVALID_BOX;
@@ -332,6 +373,7 @@ struct DisplayChunk {
 	ChunkTables *tables = nullptr;
 	Vector<PaintOp> escaped_outlines; // outlines emitted when !own_outlines, flushed by the enclosing own_outlines chunk
 
+	ChunkPatchData *patch = nullptr; // see ChunkPatchData; null for most chunks
 	ChunkEnv env;
 	Rect2 cull_bounds; // union of cull_extent for plain strict descendants inside this chunk (when culling is active)
 	bool has_cull_bounds = false;
@@ -362,11 +404,31 @@ struct DisplayChunk {
 	bool has_styleboxes = false;
 	bool has_shader_pictures = false;
 
+	// What this chunk, and every chunk below it, read of the environment it was built in (task 712). The builder keeps a chunk that has chunks
+	// below it across a change of that environment (a scroll, a panel that slides or scales, a fade) when nothing below read what changed.
+	uint64_t env_serial = 0; // the build that made `env` or last checked it against this chunk's place
+	uint64_t env_moved_serial = 0; // the build that kept this chunk for another environment without visiting the chunks below it: their `env` is older
+	bool reads_alpha = false; // own ops hold the opacity the layers around pass down (a push-layer's ancestor_alpha, a viewport's)
+	bool reads_linear_exact = false; // own: something reads the whole matrix of the layers around, not only its class (a projected layer)
+	bool vis_inner = false; // own: a clip or a layer that changes what is visible below it, so the cull bounds are not in the frame of `env`
+	bool vis_link_altered = false; // a chunk below it was entered with another visible rectangle than this one was
+	bool sub_reads_alpha = false;
+	bool sub_reads_linear_exact = false;
+	bool sub_vis_unsafe = false; // a shader that reads the pointer, a shader image tested for visibility, content-visibility: auto, or a culled box
+	bool sub_vis_altered = false; // vis_inner or vis_link_altered here or below
+	bool sub_can_cull = false;
+	bool sub_has_cull_bounds = false;
+	Rect2 sub_cull_bounds; // the union of cull_bounds here and below
+
 	DisplayChunk() = default;
 	~DisplayChunk() {
 		if (tables) {
 			memdelete(tables);
 			tables = nullptr;
+		}
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
 		}
 	}
 	DisplayChunk(const DisplayChunk &p_other) {
@@ -380,6 +442,10 @@ struct DisplayChunk {
 			memdelete(tables);
 			tables = nullptr;
 		}
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
+		}
 		box = p_other.box;
 		parent_chunk = p_other.parent_chunk;
 		version = p_other.version;
@@ -392,6 +458,9 @@ struct DisplayChunk {
 			tables = memnew(ChunkTables(*p_other.tables));
 		}
 		escaped_outlines = p_other.escaped_outlines;
+		if (p_other.patch) {
+			patch = memnew(ChunkPatchData(*p_other.patch));
+		}
 		env = p_other.env;
 		cull_bounds = p_other.cull_bounds;
 		has_cull_bounds = p_other.has_cull_bounds;
@@ -419,6 +488,19 @@ struct DisplayChunk {
 		has_shaders = p_other.has_shaders;
 		has_styleboxes = p_other.has_styleboxes;
 		has_shader_pictures = p_other.has_shader_pictures;
+		env_serial = p_other.env_serial;
+		env_moved_serial = p_other.env_moved_serial;
+		reads_alpha = p_other.reads_alpha;
+		reads_linear_exact = p_other.reads_linear_exact;
+		vis_inner = p_other.vis_inner;
+		vis_link_altered = p_other.vis_link_altered;
+		sub_reads_alpha = p_other.sub_reads_alpha;
+		sub_reads_linear_exact = p_other.sub_reads_linear_exact;
+		sub_vis_unsafe = p_other.sub_vis_unsafe;
+		sub_vis_altered = p_other.sub_vis_altered;
+		sub_can_cull = p_other.sub_can_cull;
+		sub_has_cull_bounds = p_other.sub_has_cull_bounds;
+		sub_cull_bounds = p_other.sub_cull_bounds;
 		return *this;
 	}
 	void reset_content() {
@@ -429,6 +511,10 @@ struct DisplayChunk {
 			tables = nullptr;
 		}
 		escaped_outlines.clear();
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
+		}
 		child_chunk_count = 0;
 		subtree_ops = 0;
 		cull_bounds = Rect2();
@@ -447,6 +533,17 @@ struct DisplayChunk {
 		has_shaders = false;
 		has_styleboxes = false;
 		has_shader_pictures = false;
+		reads_alpha = false;
+		reads_linear_exact = false;
+		vis_inner = false;
+		vis_link_altered = false;
+		sub_reads_alpha = false;
+		sub_reads_linear_exact = false;
+		sub_vis_unsafe = false;
+		sub_vis_altered = false;
+		sub_can_cull = false;
+		sub_has_cull_bounds = false;
+		sub_cull_bounds = Rect2();
 	}
 	ChunkTables &ensure_tables() {
 		if (!tables) {

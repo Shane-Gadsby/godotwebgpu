@@ -42,6 +42,9 @@
 #ifdef DEBUG_ENABLED
 static SafeNumeric<uint64_t> _current_mem_usage;
 static SafeNumeric<uint64_t> _max_mem_usage;
+// Allocation calls made by the calling thread (alloc_static and a realloc_static of live memory): tests count the allocations of one piece
+// of work by the difference of two reads. Declared by the tests that read it, not in memory.h, which every file includes.
+static thread_local uint64_t _thread_alloc_calls = 0;
 #endif
 
 void *Memory::alloc_aligned_static(size_t p_bytes, size_t p_alignment) {
@@ -95,6 +98,9 @@ void *Memory::alloc_static(size_t p_bytes, bool p_pad_align) {
 
 	ERR_FAIL_NULL_V(mem, nullptr);
 	GodotProfileAlloc(mem, p_bytes + (prepad ? DATA_OFFSET : 0));
+#ifdef DEBUG_ENABLED
+	_thread_alloc_calls++;
+#endif
 
 	if (prepad) {
 		uint8_t *s8 = (uint8_t *)mem;
@@ -121,6 +127,9 @@ void *Memory::realloc_static(void *p_memory, size_t p_bytes, bool p_pad_align) {
 	}
 
 	uint8_t *mem = (uint8_t *)p_memory;
+#ifdef DEBUG_ENABLED
+	_thread_alloc_calls++;
+#endif
 
 #ifdef DEBUG_ENABLED
 	bool prepad = true;
@@ -204,6 +213,18 @@ uint64_t Memory::get_mem_available() {
 uint64_t Memory::get_mem_usage() {
 #ifdef DEBUG_ENABLED
 	return _current_mem_usage.get();
+#else
+	return 0;
+#endif
+}
+
+namespace Memory {
+uint64_t get_thread_alloc_calls();
+} // namespace Memory
+
+uint64_t Memory::get_thread_alloc_calls() {
+#ifdef DEBUG_ENABLED
+	return _thread_alloc_calls;
 #else
 	return 0;
 #endif

@@ -372,7 +372,7 @@ public:
 
 	Rect2 rect_of(NodeId p_node) const { return view._rect_of(p_node, true); }
 	Rect2 text_rect_of(NodeId p_node) const {
-		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(p_node);
+		NodeBoxMap::ConstIterator it = layout.node_to_box.find(p_node);
 		if (!it) {
 			return Rect2();
 		}
@@ -640,7 +640,7 @@ public:
 		if (final_text != dom.get(p_text).text) {
 			return collapse_whitespace(final_text); // A number on its way: only where it ends is said.
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(p_text);
+		NodeBoxMap::ConstIterator it = layout.node_to_box.find(p_text);
 		if (it && layout.boxes[it->value].node == p_text && !layout.boxes[it->value].text.is_empty()) {
 			return layout.boxes[it->value].text;
 		}
@@ -1461,7 +1461,7 @@ public:
 				add(AS::ACTION_SET_VALUE);
 			}
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(e);
+		NodeBoxMap::ConstIterator it = layout.node_to_box.find(e);
 		if (it) {
 			const Vector2 max_scroll = view._max_scroll(it->value);
 			const ComputedStyle *st = style_of(e);
@@ -1530,7 +1530,7 @@ public:
 		if (!st || st->display != DISPLAY_LIST_ITEM) {
 			return;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(p_item);
+		NodeBoxMap::ConstIterator it = layout.node_to_box.find(p_item);
 		if (!it) {
 			return;
 		}
@@ -2352,7 +2352,7 @@ void Accessibility::perform_action(NodeId p_node, uint32_t p_generation, int p_a
 		case AS::ACTION_SCROLL_DOWN:
 		case AS::ACTION_SCROLL_LEFT:
 		case AS::ACTION_SCROLL_RIGHT: {
-			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(p_node);
+			NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_node);
 			if (!it) {
 				break;
 			}
