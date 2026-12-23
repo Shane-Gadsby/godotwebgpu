@@ -43,6 +43,14 @@ class ScriptDebugger {
 
 	HashMap<int, HashSet<StringName>> breakpoints;
 
+public:
+	// A breakpoint that is only sometimes a stop (a condition, a log message): called when a line that has a breakpoint runs, answers whether
+	// to stop. It runs in the thread of the script. None is set by default.
+	typedef bool (*BreakpointFilter)(int p_line, const StringName &p_source);
+
+private:
+	BreakpointFilter breakpoint_filter = nullptr;
+
 	static inline thread_local int lines_left = -1;
 	static inline thread_local int depth = -1;
 	static inline thread_local ScriptLanguage *break_lang = nullptr;
@@ -72,8 +80,12 @@ public:
 		if (likely(!breakpoints.has(p_line))) {
 			return false;
 		}
-		return breakpoints[p_line].has(p_source);
+		if (!breakpoints[p_line].has(p_source)) {
+			return false;
+		}
+		return !breakpoint_filter || breakpoint_filter(p_line, p_source);
 	}
+	void set_breakpoint_filter(BreakpointFilter p_filter) { breakpoint_filter = p_filter; }
 	void clear_breakpoints();
 	const HashMap<int, HashSet<StringName>> &get_breakpoints() const { return breakpoints; }
 

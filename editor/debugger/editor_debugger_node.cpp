@@ -727,6 +727,11 @@ void EditorDebuggerNode::set_breakpoint(const String &p_path, int p_line, bool p
 	emit_signal(SNAME("breakpoint_toggled"), p_path, p_line, p_enabled);
 }
 
+bool EditorDebuggerNode::has_breakpoint(const String &p_path, int p_line) const {
+	const bool *is_set = breakpoints.getptr(Breakpoint(p_path, p_line));
+	return is_set && *is_set;
+}
+
 void EditorDebuggerNode::set_breakpoints(const String &p_path, const Array &p_lines) {
 	for (int i = 0; i < p_lines.size(); i++) {
 		set_breakpoint(p_path, p_lines[i], true);

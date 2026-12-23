@@ -32,6 +32,7 @@
 #include "presentational_hints.h"
 
 #include "core/math/math_funcs.h"
+#include "core/templates/safe_refcount.h"
 
 // CSS Color 4: parsing (named, hex, rgb/hsl/hwb/lab/lch/oklab/oklch/color()/color-mix()), conversion and serialisation.
 
@@ -902,15 +903,86 @@ Vector<String> css_get_named_color_names() {
 	return out;
 }
 
-bool css_named_color(const String &p_name, Color &r_out) {
+static Color named_color_value(int p_index) {
+	const uint32_t v = named_colors[p_index].rgb;
+	return Color(((v >> 16) & 0xff) / 255.0f, ((v >> 8) & 0xff) / 255.0f, (v & 0xff) / 255.0f, 1.0f);
+}
+
+static SafeNumeric<uint64_t> named_color_compares;
+
+uint64_t css_named_color_compare_count() {
+	return named_color_compares.get();
+}
+
+bool css_named_color_by_scan(const String &p_name, Color &r_out) {
 	for (int i = 0; i < named_color_count; i++) {
 		if (css_ascii_eq(p_name, named_colors[i].name)) {
-			uint32_t v = named_colors[i].rgb;
-			r_out = Color(((v >> 16) & 0xff) / 255.0f, ((v >> 8) & 0xff) / 255.0f, (v & 0xff) / 255.0f, 1.0f);
+			r_out = named_color_value(i);
 			return true;
 		}
 	}
 	return false;
+}
+
+bool css_named_color(const String &p_name, Color &r_out) {
+	// The table in the order of its names (made once; the first of two spellings of a name keeps it, as the scan found the first).
+	struct Sorted {
+		int index[named_color_count];
+		int longest = 0;
+	};
+	static const Sorted sorted = [] {
+		Sorted t;
+		for (int i = 0; i < named_color_count; i++) {
+			t.index[i] = i;
+			t.longest = MAX(t.longest, (int)strlen(named_colors[i].name));
+		}
+		// (insertion sort, stable: the equal names stay in table order)
+		for (int i = 1; i < named_color_count; i++) {
+			const int v = t.index[i];
+			int j = i - 1;
+			while (j >= 0 && strcmp(named_colors[t.index[j]].name, named_colors[v].name) > 0) {
+				t.index[j + 1] = t.index[j];
+				j--;
+			}
+			t.index[j + 1] = v;
+		}
+		return t;
+	}();
+	const int length = p_name.length();
+	if (length == 0 || length > sorted.longest) {
+		return false;
+	}
+	// The name in lower case ASCII, in a buffer: no String is made for it.
+	char lower[32];
+	for (int i = 0; i < length; i++) {
+		const char32_t c = p_name[i];
+		if (c >= 0x80) {
+			return false;
+		}
+		lower[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : (char)c;
+	}
+	lower[length] = 0;
+	int lo = 0, hi = named_color_count - 1, found = -1;
+	uint64_t compares = 0;
+	while (lo <= hi) {
+		const int mid = (lo + hi) / 2;
+		compares++;
+		const int c = strcmp(lower, named_colors[sorted.index[mid]].name);
+		if (c == 0) {
+			found = mid;
+			hi = mid - 1; // the first of equal names, in table order
+		} else if (c < 0) {
+			hi = mid - 1;
+		} else {
+			lo = mid + 1;
+		}
+	}
+	named_color_compares.add(compares);
+	if (found < 0) {
+		return false;
+	}
+	r_out = named_color_value(sorted.index[found]);
+	return true;
 }
 
 bool css_parse_color(TokenReader &r_reader, const StyleContext &p_ctx, Color &r_out) {

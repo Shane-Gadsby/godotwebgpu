@@ -447,6 +447,17 @@ public:
 	};
 	MatchStats get_match_stats() const;
 	void set_brute_force_matching_for_test(bool p_on); // tests: every selector is tried against every element (the oracle for the buckets)
+	// Task 678: the value of a declaration that means the same to every element is parsed once, when its rule is indexed, and copied into
+	// the style of each element the rule reaches. False (tests): every declaration is parsed for every element, as before (the oracle).
+	void set_prepared_values_for_test(bool p_on);
+	// A page of fewer elements than this (256) does not type its own rules' values (the user-agent sheet's are always typed). Tests: 0 types them
+	// on any page.
+	void set_prepare_min_elements_for_test(uint32_t p_count);
+	uint32_t get_prepared_bank_count_for_test() const; // styles that hold the typed values of this engine's own index
+	// Longhands compute_style() looked at since the engine was made (a work counter for the tests): the ones a rule declared and the few
+	// that are always settled, not all of them.
+	uint64_t get_compute_visits() const;
+	void set_visit_every_longhand_for_test(bool p_on); // tests: look at every longhand for every element, as before (the control)
 	uint32_t get_transition_style_copies() const; // ComputedStyle copies the running transitions hold between them (a count for the tests)
 	uint64_t get_has_invalidation_steps() const; // anchors the :has() invalidation looked at since the process began (a work counter for the tests)
 	uint64_t get_patched_element_count() const; // of them, the ones whose inline values were written into their style without a cascade

@@ -332,6 +332,10 @@ String css_serialize_color(const Color &p_color); // "rgb(0, 0, 0)" / "rgba(0, 0
 // value: named colours become rgb() and a pair over 100% is scaled to it. Empty when the tokens are not one color-mix() function.
 String css_serialize_color_mix(const CssToken *p_tokens, int p_count, bool p_computed);
 bool css_named_color(const String &p_name, Color &r_out);
+// The names compared by css_named_color() since the process began (a work counter for the tests: a lookup is a search of the sorted
+// table, a handful of comparisons, not a scan of every name), and the lookup the old way (a scan of the table), the tests' oracle.
+uint64_t css_named_color_compare_count();
+bool css_named_color_by_scan(const String &p_name, Color &r_out);
 // Every named colour the parser knows (red, rebeccapurple ...), in the table's order: the names an editor offers for a colour value.
 Vector<String> css_get_named_color_names();
 // The name of an opaque colour that has one (`red`, `rebeccapurple`), empty for any other.
@@ -476,6 +480,13 @@ bool css_parse_syntax(const String &p_text, CssSyntax &r_syntax);
 // Matches a (var()-free) value against the syntax and writes its computed value: lengths in px, angles in deg, times in s,
 // colours resolved (currentcolor stays), numbers normalised. False when the value does not match any alternative.
 bool css_syntax_compute(const CssSyntax &p_syntax, const CssTokenList &p_value, const StyleContext &p_ctx, CssTokenList &r_computed);
+// The texts of computed values of registered properties that were tokenised since the process began (a work counter for the tests: a
+// value computed for a thousand elements is tokenised once).
+uint64_t css_registered_value_tokenise_count();
+// How many times the tokens of a computed value were asked for (what the tokenisations were before the texts were kept).
+uint64_t css_registered_value_token_asks();
+// The styles made to evaluate media and container conditions in (a work counter for the tests: a thread makes one and reuses it).
+uint64_t css_condition_style_make_count();
 // A value that depends on nothing outside itself (@property initial-value): no var(), env(), attr(), font or root relative
 // units, container units or currentcolor.
 bool css_value_is_computationally_independent(const CssTokenList &p_value);
@@ -530,6 +541,17 @@ bool css_expand_shorthand(CssProp p_shorthand, const CssTokenList &p_value, cons
 // Applies one longhand's value (tokens, without !important) to p_ctx.style. CSS-wide keywords are handled by the caller.
 // False when the tokens do not match the property's grammar.
 bool css_apply_longhand(CssProp p_prop, const CssToken *p_tokens, int p_count, const StyleContext &p_ctx);
+// How many times css_apply_longhand() has parsed a value (any thread). A declared value that a rule gives many elements is parsed once
+// when its rule is indexed (css_value_is_context_free()), so this count does not grow with the elements.
+uint64_t css_longhand_parse_count();
+// Whether the typed value of a declaration is the same for every element it reaches, whatever the element's font, colour, direction,
+// parent or the viewport are: only then may it be parsed once into a style (StyleEngine's prepared values) and copied. Judged from the
+// tokens and the property alone: a font-relative, viewport or container unit, var(), env(), attr(), url(), currentcolor, a system colour
+// and anything unknown say no. A logical property, a shorthand and the properties whose value reads the parent (font-size, font-weight,
+// text-align, float, clear, direction, writing-mode, color-scheme, ...) are never context free.
+bool css_value_is_context_free(CssProp p_prop, const CssToken *p_tokens, int p_count);
+// The position of each longhand in the order css_property_apply_order() gives (CSS_PROP_LONGHAND_COUNT entries).
+const uint16_t *css_property_apply_ranks();
 // Copies one longhand from p_from to p_to (inherit / initial / unset / animation).
 void css_copy_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &p_to);
 // Field accessors for animation and serialisation; nullptr when the property is not stored that way.

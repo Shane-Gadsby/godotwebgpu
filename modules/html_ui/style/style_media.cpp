@@ -31,6 +31,7 @@
 #include "css_values.h"
 
 #include "core/math/math_funcs.h"
+#include "core/templates/safe_refcount.h"
 
 // Media Queries 4 and @supports.
 
@@ -50,16 +51,52 @@ Tri tri_not(Tri t) {
 // and 200000 opening parentheses overflowed the stack.
 static constexpr int MAX_CONDITION_DEPTH = 32;
 
+SafeNumeric<uint64_t> condition_styles_made;
+
+// The style a condition's lengths are read against (only its font size is ever different from the initial one). A style is 4 KB to make
+// and to free, and every evaluation of a media or container condition used to make one: each thread keeps one for the evaluation in progress.
+struct ConditionStyle {
+	ComputedStyle *style = nullptr;
+	ComputedStyle *own = nullptr;
+	ConditionStyle() {
+		static thread_local ComputedStyle *kept = nullptr;
+		static thread_local bool in_use = false;
+		if (!kept) {
+			kept = memnew(ComputedStyle);
+			condition_styles_made.increment();
+		}
+		if (in_use) {
+			own = memnew(ComputedStyle); // (an evaluation inside another, which the engine does not make)
+			condition_styles_made.increment();
+			style = own;
+		} else {
+			in_use = true;
+			style = kept;
+			in_use_flag = &in_use;
+		}
+	}
+	~ConditionStyle() {
+		if (own) {
+			memdelete(own);
+		} else {
+			style->font_size = 16.0f;
+			*in_use_flag = false;
+		}
+	}
+	bool *in_use_flag = nullptr;
+};
+
 struct MediaEval {
 	const MediaEnvironment &env;
 	StyleContext ctx; // For length units: em = 16px, viewport from the environment.
-	ComputedStyle style;
+	ConditionStyle holder;
+	ComputedStyle &style;
 	const ContainerQueryInput *cq = nullptr; // Set when evaluating a container query: the features are the container's.
 	Vector<CssMediaProblem> *problems = nullptr; // Set by css_media_query_problems(): where a condition the engine cannot read is noted.
 	int depth = 0; // How many parentheses of a condition are open: past MAX_CONDITION_DEPTH the condition is unknown (and not recursed into).
 
 	MediaEval(const MediaEnvironment &p_env) :
-			env(p_env) {
+			env(p_env), style(*holder.style) {
 		ctx.style = &style;
 		ctx.root_font_size = 16.0f;
 		ctx.viewport_w = p_env.viewport_size.x;
@@ -650,6 +687,10 @@ Tri eval_condition(TokenReader &r, MediaEval &me, bool p_allow_or) {
 }
 
 } // namespace
+
+uint64_t css_condition_style_make_count() {
+	return condition_styles_made.get();
+}
 
 namespace {
 

@@ -295,7 +295,40 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   right-click menus of the page and the element tree. Add an action there and nowhere else; `[HtmlUI][EditorTools][Commands]` fails when one
   has no shortcut, palette entry or callback, or shares a default key with another command or with one of Godot's. Keys are Ctrl+Alt+letter
   (Godot owns Alt+letter for docks); the full table is in the manual page "The UI main screen". Run the windowed check with
-  `modules/html_ui/tests/editor_commands/run.sh`.
+  `modules/html_ui/tests/editor_commands/run.sh`. A command only a menu needs (`EditorCommand::menu_only`, the twelve "Add <tag> Inside
+  Selection" rows) has no shortcut and no palette entry; one command that asks (`html_ui/add_element`) is the way in from the keys and the
+  palette, so a list of near-identical rows never fills Editor Settings or the palette.
+- The element tree is not on the UI screen: it is in the **HTML dock**, an `EditorDock` (`editor/html_ui_elements_dock.h`) in the lower left slot, below Scene, with FileSystem
+  that holds the filter, the tree, its Delete, Duplicate, Up and Down buttons and the Elements list. The screen builds what is inside it
+  (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
+  dock system places, floats, closes and remembers it (Editor > Editor Layout). The screen's width now counts no room for it
+  (`PreviewLayout::compute` is called with `p_prefer_dom` false). A new tree action is a command in the table, never a handler of its own.
+- The selected element is shown in Godot's own **Inspector**, as a selected node is (`editor/html_ui_element_inspector.h`, `HtmlUIElementProperties`,
+  an `Object` the screen keeps for its life and pushes with `EditorInterface::inspect_object(..., inspector_only)` in `_select_node`). Its
+  properties are made from the selected element: `element/id` and `element/class`, `text/content` (only on an element that holds just text),
+  the beginner's groups `text/`, `box/`, `layout/` and `look/` (the `STYLE_SPECS` table in `html_ui_element_inspector.cpp`: a plain label, the
+  computed property it reads, the style property it writes, and the editor kind: text, length with its unit, colour, enum dropdown, number) and
+  `raw_attributes/<name>` for every other attribute plus an `_add` row. A style row shows the element's own `style` attribute when it says that
+  property and the computed value otherwise; setting it writes one declaration into the `style` attribute (the Styles pane's `StylePatch`),
+  an empty value takes it out (the revert arrow). The object is `_dont_undo_redo`: the Inspector sets the property and the screen's own
+  `_commit_step` makes the one undo step, so outside-change handling is unchanged. The editors commit when Enter is pressed, a field is left, a
+  dropdown is chosen, a slider is let go or a colour picker closes, never per keystroke. The screen's side is `html_ui_editor_inspector.cpp`
+  (`HtmlUIElementHost`). The old Attributes tab is hidden (its controls remain); `html_ui/show_attributes` and Add Class... go to the Inspector.
+  A new property is one row of `STYLE_SPECS`.
+- The **Styles pane** (`editor/html_ui_styles_pane.h`, `HtmlUIStylesPane`) is built to work like the Elements > Styles pane of Chrome DevTools, and
+  every edit is still a `style_op` the host turns into one `StylePatch` text patch and one undo step. Rows: `element.style` first, then every
+  matching rule strongest first with its file:line link, the at-rules it sits in (`conditions` in the rule dictionary, from `CssRule::child_rules`
+  of the parsed sheet: `@media (min-width: 640px)`, `@supports ...`, shown above the selector), overridden declarations struck through,
+  `Inherited from div#outer.wrap` sections, a checkbox that comments a declaration out. A name or a value is edited in place: Enter commits, Esc
+  puts back, **Tab** commits and moves name -> value -> the next declaration's name, after the last value of a rule it opens a blank declaration,
+  **Shift+Tab** goes back; Up and Down step the number at the caret. Typing in a field opens the **suggestion list**
+  (`editor/style_complete.h`, `StyleComplete::for_name` and `for_value`): it asks the language service (`lang_complete`) for the same words the Source
+  view offers at that place (property names, a property's keywords, functions, `var(--name)` with the variable's value and a colour swatch), so the two
+  cannot disagree; Up, Down and Page Up/Down move, Tab or Enter takes the selected word, Esc closes, Ctrl+Space opens it without typing. The list is a
+  `PanelContainer` of the pane (not a window) that hangs under the field; the fields keep the focus. Colour swatches open the picker, `+ New rule` adds a
+  rule for the element's selector, the filter box hides what does not match, and `:hov` holds `:hover`, `:active` or `:focus` on the element. The
+  pane sits in the UI screen's right-hand tab for now; Source and the cascade move to the bottom panel in task 733 (A5), and the pane is one self-contained
+  widget (`set_sections()` in, `style_op` and `source_requested` out) so the move is one `add_child`. The conditions are read for rules in `<style>` elements as for `.css` files. Not done: a `.cls` class toggler.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
   setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
   command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
@@ -304,6 +337,13 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   game only. Besides the Elements, Styles and Console, its Accessibility pane and
   "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
   files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
+  For a game run from the editor Sources also lists the project's `.gd` and `.gdb` files: a breakpoint set there stops the game, the stop shows
+  the stack and the scopes of each frame (objects, arrays and `this` open in the Scope pane, Watch and the Console use the selected frame), and
+  resume, step over, step into, step out and pause go to the editor's own debugger, so Godot's Debugger panel and Chrome show the same stop. Breakpoints
+  can be conditional (a Godot expression of the frame's names) or logpoints, "Pause on exceptions" is Godot's ignore-errors switch, several games run at
+  once each have their own stop, and a breakpoint set in Chrome goes from Godot when that DevTools closes (and shows in the script editor's gutter).
+  Limits: no hover popover inside function bodies (Chrome reads the file as JavaScript), no colours of its own, no await stacks, and a local cannot be
+  edited (a member can).
   The Elements panel's Event Listeners pane lists an element's `on:*` attributes (with the line of the page that writes them) and the
   listeners a script added (with the script and line of the method). The Properties pane and, in the Console, `$0.listeners`, `$0.bindings` and `$0.pointer` (also on
   `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
@@ -636,6 +676,7 @@ Measure with `view.get_update_stats()`: `total` and the stage times are microsec
 A class, an id or an attribute change restyles only the elements a selector can reach from that name (Chrome's invalidation sets): with `.dark .card` in a sheet, adding `dark` to an element restyles the `.card` elements below it and nothing else, and with no rule that names `dark` it restyles that one element. A hover, focus or active flip restyles the element only if some rule has that state on a selector that can match it, and a write to `title`, `tabindex`, `role`, `aria-*` or `data-*` (not `data-godot-*`) only if some rule names that attribute. So `restyled_elements` counts elements whose rules were read again, not the subtree under the change. Keep the last compound of a rule that depends on a class or state a class, an id or a tag (`.dark .card`, not `.dark *` or `.dark :not(.x)`): a rule whose last compound names nothing makes every change of the names before it reach every element below. The engine test hooks `get_style_walk_children()` (children whose style the walk read) and `Dom::get_dirty_ancestor_steps()` (steps a dirty mark climbed) count the work.
 Putting a child into a list or taking one out restyles only the siblings a rule can see that from: `:first-child` and `+` the next one, `:last-child` and `:only-child` the one before, `:nth-child()`, `:first-of-type` and `~` the ones after it (and only those the rule's last compound names: `li:nth-child(odd)` leaves a `<p>` alone), `:empty` the parent. A sheet with no such rule restyles none of them: taking the first of 500 rows out restyles 0 of the other 499 (it was 499), and 200 rows of 4 elements added in one frame restyle the new elements and not the page. Rules that count from the end (`:nth-last-child()`, `:last-of-type`) still restyle every child of that list. An element you build (`create_element` and its attributes) logs nothing for the style engine until it is in the page.
 Rule matching tries a rule only on the elements it can match: a rule whose last compound is `:is(.a, .b)`, a nested `&:hover` or `[hidden]` is found by the names it needs, and an element no `::before`, `::after`, `::first-line` or other pseudo-element rule can name is not cascaded for them (a page of plain `div`s and `span`s tries about 2 rules per element from the built-in sheet where it tried 20, and none for a pseudo-element where it tried 8 to 30).
+On a page of 256 elements or more, a declared value that means the same to every element is parsed once, when its rule is indexed, and copied into each element's style: keywords, `px`, `%` and other absolute lengths, numbers, literal colours (hex, `rgb()`, named), and lists of them (`box-shadow` with its colour, `transition`, `font-family`, `transform`, gradients, grid tracks). A value that reads the element (`em`, `rem`, `vw`, `calc()` with those, `currentcolor`, a system colour, `var()`, `url()`, a `box-shadow` with no colour, and the properties `font-size`, `font-weight`, `text-align`, `float`, `clear`, logical ones, and the `transition-*`, `animation-*`, `background-*` (but not `background-color`) and `mask-*` lists) is parsed for each element it reaches, as before; `StyleEngine`'s `css_longhand_parse_count()` counts the parses. For a long list this makes a class that sets many properties cost its distinct values, not one parse per element. Only the longhands a rule declares are looked at for each element. `:has(.x)` on nested anchors (a tree of folders or menus) and `:nth-child(n of S)` over a long list read what is below, or the list, once for the whole style update, not once for each anchor or each item.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
@@ -647,8 +688,8 @@ delete the line when that task lands.
 - **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
   made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
   `bind:for` with `item, i in list`) on any page that changes while it is shown. Task 630.
-- **`:has()` over a very large subtree.** `body:has(.x)` walks the page each time something reaches it, and a `:has(.x)` on anchors that nest
-  walks each anchor's subtree again. One match gives up after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says
+- **`:has()` over a very large subtree.** `body:has(.x)` walks the page each time something reaches it (anchors that nest
+  share their answers within a pass since task 735). One match gives up after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says
   so once. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 735.
 - **Making an `HtmlView` during play** (damage numbers, name tags, ghosts). Each new view repeats the parse, DOM, cascade, boxes, display list
   and its own ops texture and materials: 1,310 microseconds on the main thread for Tuckr's flying ghosts against 997 for the same thing in
