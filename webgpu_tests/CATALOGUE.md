@@ -177,7 +177,13 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[NewView]*"
 # HtmlView's first update in a baked web export in real-GPU Chrome, against the Control port: compile trace, CPU profile, rounds
 # (README.md there; TASKS.md 4.156):
 webgpu_tests/html_web_first_update/
+
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*CanvasLighting2D*"
+
+# The slim build options of html_ui (task 626, webgpu_notes/guide/building.md "Slimming the HtmlView module"): a web template built with
+# html_ui_tester, html_ui_3d, html_ui_video_controls, html_ui_hyphenation or lottie off exports a page that uses every part, draws it in real-GPU
+# Chrome, and says once in the console for each part that is missing (and nothing for those that are there). --left-out names what the template lacks:
+xvfb-run -a -s "-screen 0 1280x720x24" node modules/html_ui/tests/slim_web/run.mjs --template <godot.web.template_release.wasm32.nothreads.dlink.zip> --left-out tester,3d,video,hyphenation,lottie
 
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
