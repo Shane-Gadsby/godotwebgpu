@@ -242,6 +242,14 @@ pass, so moved rows keep identity, focus, form state and running transitions; te
 document. A hidden `bind:if` element is detached behind a comment placeholder with its bindings suspended. Hooks elsewhere
 are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
 
+Cost of a list (task 724): the dependencies of a binding in a row that read the row's own item (`r.name`, `index`) are filed under
+the row's scope (`Scope::row_bindings`), not in `by_root`, so a change to `rows[5].name` looks at the six bindings of row 5, not every
+binding of every row; `lists_by_root` finds the `for` bindings whose list a path runs through. Bindings of the same expression text share
+one parsed `Expression` (`_parse_shared`). `_apply_for` claims rows from both ends by key first, hashes only the middle, and clones a row
+with `Dom::clone_subtree()`. `notify_list_changed(path)` marks a path as a membership change: what reads the list as a whole runs, the
+rows' own bindings do not. `ViewBindings::test_old_lists` brings the old way back in the same binary (counters in the
+`[HtmlUI][Binding][Perf][Counts][Lists]` tests).
+
 Paint order note: a positioned box with `z-index: auto` is painted as a unit, but its positioned descendants belong to the
 nearest enclosing stacking context's lists, not to the box (`_collect_rec` recurses through it). The painter's root canvas
 item has draw index -1, so every hosted child Control draws above the page whatever its index. Slots are repositioned on

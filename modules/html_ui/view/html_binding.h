@@ -86,6 +86,10 @@ public:
 		uint64_t write_backs = 0; // Form values written into the model.
 		uint64_t errors = 0; // Evaluations that failed (each warns once per binding).
 		uint64_t flushes = 0; // flush() calls that did any work.
+		uint32_t dep_tests = 0; // Dependencies tested against a notified path (a candidate binding costs one test per dependency until one matches).
+		uint32_t candidates = 0; // Bindings a notified path looked at before testing them.
+		uint32_t parses = 0; // Expression texts parsed by Godot's Expression (a path read directly is never parsed; a text a list has parsed before is shared).
+		uint32_t reconcile_hashes = 0; // Variant keys hashed by a list reconcile (a lookup, an insert into the duplicate check).
 		uint64_t handler_compiles = 0; // on:* receivers and arguments compiled (evaluate_at with an event): one per handler until a row or the page changes (task 721).
 	};
 
@@ -172,6 +176,13 @@ private:
 
 	HashMap<NodeId, LocalVector<uint32_t>> by_node;
 	HashMap<StringName, HashSet<uint32_t>> by_root; // first segment of a dependency path -> bindings
+	// What a page with a list or a repeated expression needs and an empty view does not (made on first use, task 724).
+	struct ListTables {
+		HashMap<String, Ref<Expression>> expressions; // parsed texts shared by the bindings that have them (_parse_shared)
+		HashMap<StringName, LocalVector<uint32_t>> lists_by_root; // first word of the path of a list at the top level -> its bind:for bindings (their rows' bindings are found through them)
+	};
+	LazyBox<ListTables> list_tables;
+	static constexpr uint32_t MAX_SHARED_EXPRESSIONS = 4096;
 	HashSet<uint32_t> wide_bindings; // depend on everything (a call on the model, `self`)
 	struct Observed {
 		bool connected = false;
@@ -214,6 +225,7 @@ private:
 	// ---- Parsing and registration ----
 	void _scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
 	void _register_attribute(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
+	bool _parse_shared(Ref<Expression> &r_expr, const String &p_text, const Vector<String> &p_names, bool p_with_event);
 	bool _compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error, bool p_with_event = false, bool p_fast = true);
 	void _build_deps(const Program &p_program, bool p_shallow_first, Vector<BindDep> &r_deps) const;
 	NodeId _resolve_root(HtmlView &p_view, NodeId p_node) const;
@@ -254,6 +266,7 @@ private:
 	Row *_create_row(HtmlView &p_view, Binding &p_binding, const Variant &p_item, int p_index, const Variant &p_key);
 	void _destroy_row(HtmlView &p_view, Row *p_row);
 	NodeId _clone(HtmlView &p_view, NodeId p_source, NodeId p_like);
+	NodeId _clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p_like);
 	void _refresh_selects(HtmlView &p_view, NodeId p_from);
 	void _suspend_subtree(HtmlView &p_view, NodeId p_root, int p_delta, uint32_t p_except);
 
@@ -261,7 +274,9 @@ private:
 	void _mark(Binding &p_binding);
 	void _mark_id(uint32_t p_id);
 	void _mark_all(bool p_poll_only);
-	void _mark_path(const Vector<StringName> &p_path, NodeId p_root, bool p_any_root, uint32_t p_skip);
+	// p_membership: the entries of the list at p_path came, went or moved and none changed in place, so what reads inside them is left alone.
+	void _mark_path(const Vector<StringName> &p_path, NodeId p_root, bool p_any_root, uint32_t p_skip, bool p_membership = false);
+	void _register_deps(Binding *p_binding);
 	void _free_binding(HtmlView &p_view, Binding *p_binding, bool p_destroy_rows);
 	Binding *_get(uint32_t p_id, uint32_t p_serial) const;
 	void _observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id);
@@ -273,6 +288,10 @@ private:
 	bool _assign_row_variable(HtmlView &p_view, Scope *p_scope, const Variant &p_value, String &r_error);
 
 public:
+	// Tests only: the old ways, in the same binary, so a count can be shown to fail (task 724). Set before the view loads its page: every path of a
+	// list filed under its first word and scanned, an Expression parsed for every row, the whole of a list hashed by every reconcile, a row cloned
+	// through the public calls.
+	static inline bool test_old_lists = false;
 	bool is_active() const { return live_count > 0; }
 	bool has_pending() const { return !queues[0].is_empty() || !queues[1].is_empty() || !queues[2].is_empty(); }
 	const Stats &get_stats() const { return stats; }
@@ -297,6 +316,9 @@ public:
 	// Marks the bindings that read p_path (or something under or over it) dirty. An empty path marks them all. p_root is the
 	// model root (INVALID_NODE for the view's model); p_any_root widens an empty path to every root.
 	void notify_changed(HtmlView &p_view, const String &p_path, NodeId p_root, bool p_any_root);
+	// The entries of the list at p_path were added, removed or moved and none changed in place (task 724): the list is reconciled and what
+	// reads the list as a whole (its size) is evaluated, but not the bindings inside the rows.
+	void notify_list_changed(HtmlView &p_view, const String &p_path, NodeId p_root);
 	void object_changed(HtmlView &p_view, ObjectID p_object);
 
 	// Runs every dirty binding. Called at the start of HtmlView::_update().

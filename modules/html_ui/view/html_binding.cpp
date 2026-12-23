@@ -149,6 +149,9 @@ struct ViewBindings::Scope {
 	Vector<BindDep> source_deps; // When the path is not known: what the list expression read.
 	HashSet<uint32_t> item_users;
 	HashSet<uint32_t> index_users;
+	// The bindings sitting in this row whose model dependencies run through the row (`items.*.name`): a change to one entry looks only at
+	// its row's bindings, not at the bindings of every row (_register_deps, _mark_path). Only for the rows of a list at the top level.
+	LocalVector<uint32_t> row_bindings;
 	// The bind:for binding that made this row: where a write to the bare row variable goes (bind:value="item").
 	uint32_t for_id = UINT32_MAX;
 	uint32_t for_serial = 0;
@@ -255,6 +258,8 @@ struct ViewBindings::Binding {
 	LocalVector<StringName> root_keys;
 	LocalVector<Scope *> item_scopes; // Scopes whose item this reads / whose index this reads.
 	LocalVector<Scope *> index_scopes;
+	StringName list_root; // A list at the top level that rows' paths run through: listed in lists_by_root under this name.
+	bool row_indexed = false; // Listed in `scope->row_bindings`: its dependencies through the row are not in by_root.
 };
 
 // ---- Small helpers ----
@@ -743,7 +748,6 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 		r_program.ok = true;
 		return true;
 	}
-	r_program.expr.instantiate();
 	if (p_fast && !p_with_event && !raw.is_empty()) {
 		// Each distinct path becomes an input of the Expression, read once by _run: `hp + hp * 2` is `__html_p0__ + __html_p0__ * 2`.
 		Vector<String> names;
@@ -773,7 +777,7 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 			pos = rc.end;
 		}
 		rewritten += p_text.substr(pos);
-		if (r_program.expr->parse(rewritten, names) == OK) {
+		if (_parse_shared(r_program.expr, rewritten, names, p_with_event)) {
 			r_program.fast = true;
 			r_program.legacy_text = p_text;
 			r_program.ok = true;
@@ -783,12 +787,39 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 		r_program.slot_chain.clear();
 		r_program.fast_inputs.clear();
 	}
-	const Error err = r_program.expr->parse(p_text, r_program.input_names);
-	if (err != OK) {
-		r_error = r_program.expr->get_error_text();
+	if (!_parse_shared(r_program.expr, p_text, r_program.input_names, p_with_event)) {
+		r_error = r_program.expr.is_valid() ? r_program.expr->get_error_text() : String();
 		return false;
 	}
 	r_program.ok = true;
+	return true;
+}
+
+// The Expression of a text and its input names: parsed once for every binding that has them (the rows of a list have the same texts), the
+// Expression holding nothing that belongs to a run but its error text, which is read straight after the run. A failed parse is never shared.
+bool ViewBindings::_parse_shared(Ref<Expression> &r_expr, const String &p_text, const Vector<String> &p_names, bool p_with_event) {
+	String key;
+	const bool share = !p_with_event && !test_old_lists;
+	if (share) {
+		key = p_text;
+		for (const String &n : p_names) {
+			key += String::chr(1) + n;
+		}
+		if (list_tables.is_made()) {
+			if (HashMap<String, Ref<Expression>>::Iterator it = list_tables->expressions.find(key)) {
+				r_expr = it->value;
+				return true;
+			}
+		}
+	}
+	r_expr.instantiate();
+	stats.parses++;
+	if (r_expr->parse(p_text, p_names) != OK) {
+		return false;
+	}
+	if (share && list_tables.make().expressions.size() < MAX_SHARED_EXPRESSIONS) {
+		list_tables->expressions[key] = r_expr;
+	}
 	return true;
 }
 
@@ -925,6 +956,7 @@ void ViewBindings::clear(HtmlView &p_view) {
 	free_slots.clear();
 	by_node.clear();
 	by_root.clear();
+	list_tables.reset();
 	wide_bindings.clear();
 	node_models.clear();
 	anchors.clear();
@@ -972,7 +1004,7 @@ void ViewBindings::_mark_all(bool p_poll_only) {
 	}
 }
 
-void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, bool p_any_root, uint32_t p_skip) {
+void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, bool p_any_root, uint32_t p_skip, bool p_membership) {
 	if (p_path.is_empty()) {
 		for (uint32_t i = 0; i < slots.size(); i++) {
 			Binding *b = slots[i];
@@ -987,30 +1019,109 @@ void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, b
 		const String t = String(seg);
 		changed_index.push_back(t.is_valid_int() ? t.to_int() : -1);
 	}
-	LocalVector<uint32_t> candidates;
-	if (HashMap<StringName, HashSet<uint32_t>>::Iterator it = by_root.find(p_path[0])) {
-		for (const uint32_t id : it->value) {
-			candidates.push_back(id);
-		}
-	}
-	for (const uint32_t id : wide_bindings) {
-		candidates.push_back(id);
-	}
-	for (const uint32_t id : candidates) {
-		Binding *b = id < slots.size() ? slots[id] : nullptr;
-		if (!b || id == p_skip || b->dirty || (!p_any_root && b->root_node != p_root)) {
-			continue;
+	// _mark only queues, so the sets are read in place.
+	const auto consider = [&](uint32_t p_id) {
+		Binding *b = p_id < slots.size() ? slots[p_id] : nullptr;
+		stats.candidates++;
+		if (!b || p_id == p_skip || b->dirty || (!p_any_root && b->root_node != p_root)) {
+			return;
 		}
 		if (b->prog.wide) {
 			_mark(*b);
-			continue;
+			return;
 		}
 		for (const BindDep &d : b->deps) {
+			if (p_membership && d.path.size() > p_path.size() && d.path[p_path.size()] == wildcard()) {
+				continue; // It reads inside the entries, which a change of the list's membership leaves as they are.
+			}
+			stats.dep_tests++;
 			if (dep_matches(d, p_path, changed_index)) {
 				_mark(*b);
-				break;
+				return;
 			}
 		}
+	};
+	if (HashMap<StringName, HashSet<uint32_t>>::Iterator it = by_root.find(p_path[0])) {
+		for (const uint32_t id : it->value) {
+			consider(id);
+		}
+	}
+	for (const uint32_t id : wide_bindings) {
+		consider(id);
+	}
+	// The bindings of the rows of a list the path runs through: the row it names, or every row when it names the list or something above it.
+	HashMap<StringName, LocalVector<uint32_t>>::Iterator list_it = list_tables.is_made() ? list_tables->lists_by_root.find(p_path[0]) : HashMap<StringName, LocalVector<uint32_t>>::Iterator();
+	if (list_tables.is_made() && list_it) {
+		for (const uint32_t list_id : list_it->value) {
+			const Binding *lb = list_id < slots.size() ? slots[list_id] : nullptr;
+			if (!lb || !lb->for_state || (!p_any_root && lb->root_node != p_root)) {
+				continue;
+			}
+			const ForState &fs = *lb->for_state;
+			const int m = (int)fs.proto.item_path.size() - 1; // the list's own path: item_path ends in the `*` of its rows
+			bool through = true;
+			for (int i = 0; i < m && i < p_path.size() && through; i++) {
+				through = p_path[i] == fs.proto.item_path[i] || p_path[i] == wildcard();
+			}
+			if (!through) {
+				continue;
+			}
+			const auto all_rows = [&]() {
+				for (const Row *r : fs.rows) {
+					if (r->scope) {
+						for (const uint32_t id : r->scope->row_bindings) {
+							consider(id);
+						}
+					}
+				}
+			};
+			if (p_path.size() <= m) {
+				if (!p_membership) {
+					all_rows();
+				}
+			} else if (p_path[m] == wildcard()) {
+				all_rows();
+			} else if (changed_index[m] >= 0) {
+				const int64_t i = changed_index[m];
+				if (i < (int64_t)fs.rows.size() && fs.rows[i]->scope && fs.rows[i]->scope->index == i) {
+					for (const uint32_t id : fs.rows[i]->scope->row_bindings) {
+						consider(id);
+					}
+				} else {
+					all_rows(); // the rows are not where the model says yet (a change is waiting for the list to be reconciled)
+				}
+			}
+		}
+	}
+}
+
+// Files what a binding reads: by the first word of each path, or, for what runs through the rows of a list at the top level, under the row.
+void ViewBindings::_register_deps(Binding *b) {
+	Scope *s = b->scope;
+	const bool in_row = !test_old_lists && s && s->path_known && s->wild_indexes.size() == 1 && s->wild_indexes[0] == &s->index;
+	bool indexed = false;
+	for (const BindDep &d : b->deps) {
+		if (d.path.is_empty()) {
+			continue;
+		}
+		if (in_row && d.wild.size() == 1 && d.wild[0] == &s->index && d.path.size() >= s->item_path.size()) {
+			bool same = true;
+			for (int i = 0; i < s->item_path.size() && same; i++) {
+				same = d.path[i] == s->item_path[i];
+			}
+			if (same) {
+				indexed = true;
+				continue;
+			}
+		}
+		if (!b->root_keys.has(d.path[0])) {
+			b->root_keys.push_back(d.path[0]);
+			by_root[d.path[0]].insert(b->id);
+		}
+	}
+	if (indexed) {
+		s->row_bindings.push_back(b->id);
+		b->row_indexed = true;
 	}
 }
 
@@ -1513,6 +1624,10 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	if (b->for_state) {
 		_adopt_template_content(p_view, *b->for_state);
 	}
+	if (!test_old_lists && kind == K_FOR && b->for_state && b->prog.ok && b->for_state->proto.path_known && b->for_state->proto.wild_indexes.is_empty()) {
+		list_tables.make().lists_by_root[b->for_state->proto.item_path[0]].push_back(b->id);
+		b->list_root = b->for_state->proto.item_path[0];
+	}
 	// Row variables this reads: when the row's item or index changes, it is re-evaluated.
 	for (const Chain &c : b->prog.chains) {
 		if (c.scope) {
@@ -1526,12 +1641,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	if (b->prog.wide) {
 		wide_bindings.insert(b->id);
 	}
-	for (const BindDep &d : b->deps) {
-		if (!d.path.is_empty() && !b->root_keys.has(d.path[0])) {
-			b->root_keys.push_back(d.path[0]);
-			by_root[d.path[0]].insert(b->id);
-		}
-	}
+	_register_deps(b);
 	by_node[p_node].push_back(b->id);
 	if (kind == K_SHOW) {
 		b->original_display = p_view.get_style_engine().get_inline_property(dom, p_node, SNAME("display"));
@@ -1664,12 +1774,7 @@ void ViewBindings::_register_interpolation(HtmlView &p_view, NodeId p_node, cons
 	if (b->prog.wide) {
 		wide_bindings.insert(b->id);
 	}
-	for (const BindDep &d : b->deps) {
-		if (!d.path.is_empty() && !b->root_keys.has(d.path[0])) {
-			b->root_keys.push_back(d.path[0]);
-			by_root[d.path[0]].insert(b->id);
-		}
-	}
+	_register_deps(b);
 	by_node[p_node].push_back(b->id);
 	if (r_created) {
 		r_created->push_back(b->id);
@@ -2765,6 +2870,24 @@ void ViewBindings::_apply_value(HtmlView &p_view, Binding &p_binding, const Vari
 // Lists and conditionals
 
 NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
+	if (test_old_lists) {
+		return _clone_by_calls(p_view, p_source, p_like);
+	}
+	Dom &dom = p_view.get_dom();
+	if (dom.is_full()) {
+		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		return INVALID_NODE;
+	}
+	LocalVector<NodeId> pairs;
+	const NodeId clone = dom.clone_subtree(p_source, pairs);
+	for (uint32_t i = 0; i + 1 < pairs.size(); i += 2) {
+		p_view.components.adopt_scope(pairs[i + 1], pairs[i]);
+	}
+	return clone;
+}
+
+// The row's nodes one public call at a time (what a row cost before; kept for the tests, test_old_lists).
+NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
 		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
@@ -2790,7 +2913,7 @@ NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	}
 	p_view.components.adopt_scope(clone, p_source);
 	for (NodeId c = dom.get(p_source).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		const NodeId child = _clone(p_view, c, p_like);
+		const NodeId child = _clone_by_calls(p_view, c, p_like);
 		if (child != INVALID_NODE) {
 			dom.append_child(clone, child);
 		}
@@ -3217,49 +3340,115 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		}
 		fs.proto.item = Variant();
 	}
-	HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen;
-	for (int i = 0; i < count; i++) {
-		if (!keyed) {
-			keys[i] = Variant(int64_t(i));
-			continue;
+	const auto row_alive = [&](const Row *p_row) {
+		bool alive = !p_row->nodes.is_empty();
+		for (uint32_t j = 0; j < p_row->nodes.size() && alive; j++) {
+			alive = dom.is_alive(p_row->nodes[j], p_row->generations[j]) && dom.get(_placed(dom, p_row->nodes[j])).parent == parent; // (a root a bind:if hides is out of the tree: its placeholder stands for it there, task 507)
 		}
-		if (seen.has(keys[i])) {
-			if (!fs.dup_warned) {
-				fs.dup_warned = true;
-				_report(p_view, p_binding, vformat("two rows have the key %s; keys must be unique, so the repeats are treated as new rows each time.", String(keys[i])));
+		return alive;
+	};
+	const auto warn_duplicate = [&](const Variant &p_key) {
+		if (!fs.dup_warned) {
+			fs.dup_warned = true;
+			_report(p_view, p_binding, vformat("two rows have the key %s; keys must be unique, so the repeats are treated as new rows each time.", String(p_key)));
+		}
+	};
+	typedef HashMap<Variant, Row *, HashMapHasherDefault, StringLikeVariantComparator> RowsByKey;
+	LocalVector<Row *> old_rows;
+	LocalVector<Row *> next_rows;
+	fs.pass++;
+	if (test_old_lists) {
+		// The whole list through two hash maps, whatever changed.
+		HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen;
+		for (int i = 0; i < count; i++) {
+			if (!keyed) {
+				keys[i] = Variant(int64_t(i));
+				continue;
 			}
-			Array unique;
-			unique.push_back(keys[i]);
-			unique.push_back(i);
-			keys[i] = unique;
+			stats.reconcile_hashes += 2; // the lookup and the insert below
+			if (seen.has(keys[i])) {
+				warn_duplicate(keys[i]);
+				Array unique;
+				unique.push_back(keys[i]);
+				unique.push_back(i);
+				keys[i] = unique;
+			}
+			seen[keys[i]] = i;
 		}
-		seen[keys[i]] = i;
+		old_rows = fs.rows;
+		for (uint32_t i = 0; i < old_rows.size(); i++) {
+			old_rows[i]->old_pos = i;
+		}
+		next_rows.resize(count);
+		for (int i = 0; i < count; i++) {
+			next_rows[i] = nullptr;
+			stats.reconcile_hashes++;
+			RowsByKey::Iterator it = fs.by_key.find(keys[i]);
+			if (it && it->value->pass != fs.pass && row_alive(it->value)) {
+				it->value->pass = fs.pass;
+				next_rows[i] = it->value;
+			}
+		}
+	} else {
+		// Which old rows stay. The rows at the front and the back that are where they were are taken without a lookup (a list that did not
+		// change, one that grew or lost an entry: nothing is hashed but the entries between), and what is left goes through by_key. A key a row
+		// of this list already took, or that no row had and an earlier entry has, is a repeat (the duplicate check, with no map for the common case).
+		old_rows = fs.rows;
+		for (uint32_t i = 0; i < old_rows.size(); i++) {
+			old_rows[i]->old_pos = i;
+		}
+		next_rows.resize(count);
+		for (int i = 0; i < count; i++) {
+			next_rows[i] = nullptr;
+			if (!keyed) {
+				keys[i] = Variant(int64_t(i));
+			}
+		}
+		const int old_count = old_rows.size();
+		int front = 0;
+		int back_new = count;
+		int back_old = old_count;
+		while (front < count && front < old_count && StringLikeVariantComparator::compare(old_rows[front]->key, keys[front]) && row_alive(old_rows[front])) {
+			old_rows[front]->pass = fs.pass;
+			next_rows[front] = old_rows[front];
+			front++;
+		}
+		while (back_new > front && back_old > front && StringLikeVariantComparator::compare(old_rows[back_old - 1]->key, keys[back_new - 1]) && row_alive(old_rows[back_old - 1])) {
+			old_rows[back_old - 1]->pass = fs.pass;
+			next_rows[back_new - 1] = old_rows[back_old - 1];
+			back_new--;
+			back_old--;
+		}
+		HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen; // the keys no old row took
+		for (int i = front; i < back_new; i++) {
+			stats.reconcile_hashes++;
+			RowsByKey::Iterator it = fs.by_key.find(keys[i]);
+			if (keyed) {
+				bool repeat = it && it->value->pass == fs.pass;
+				if (!repeat && !seen.is_empty()) {
+					stats.reconcile_hashes++;
+					repeat = seen.has(keys[i]);
+				}
+				if (repeat) {
+					warn_duplicate(keys[i]);
+					Array unique;
+					unique.push_back(keys[i]);
+					unique.push_back(i);
+					keys[i] = unique;
+					stats.reconcile_hashes++;
+					it = fs.by_key.find(keys[i]);
+				}
+			}
+			if (it && it->value->pass != fs.pass && row_alive(it->value)) {
+				it->value->pass = fs.pass;
+				next_rows[i] = it->value;
+			} else if (keyed) {
+				stats.reconcile_hashes++;
+				seen[keys[i]] = i;
+			}
+		}
 	}
 
-	// Which old rows stay.
-	fs.pass++;
-	LocalVector<Row *> old_rows;
-	old_rows = fs.rows;
-	for (uint32_t i = 0; i < old_rows.size(); i++) {
-		old_rows[i]->old_pos = i;
-	}
-	LocalVector<Row *> next_rows;
-	next_rows.resize(count);
-	for (int i = 0; i < count; i++) {
-		next_rows[i] = nullptr;
-		HashMap<Variant, Row *, HashMapHasherDefault, StringLikeVariantComparator>::Iterator it = fs.by_key.find(keys[i]);
-		if (it && it->value->pass != fs.pass) {
-			Row *row = it->value;
-			bool alive = !row->nodes.is_empty();
-			for (uint32_t j = 0; j < row->nodes.size() && alive; j++) {
-				alive = dom.is_alive(row->nodes[j], row->generations[j]) && dom.get(_placed(dom, row->nodes[j])).parent == parent; // (a root a bind:if hides is out of the tree: its placeholder stands for it there, task 507)
-			}
-			if (alive) {
-				row->pass = fs.pass;
-				next_rows[i] = row;
-			}
-		}
-	}
 	// Where the rows are now, before anything changes (bind:move), and whether one that goes is seen leaving (bind:leave).
 	const bool still = p_view.is_reduced_motion_active();
 	if (const String *how = fs.has_key && !still && !old_rows.is_empty() ? dom.get_attribute(tmpl, SNAME("bind:move")) : nullptr) {
@@ -3314,21 +3503,13 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			Scope *s = next_rows[i]->scope;
 			if (!s->item.identity_compare(items[i])) {
 				s->item = items[i];
-				LocalVector<uint32_t> users;
-				for (const uint32_t u : s->item_users) {
-					users.push_back(u);
-				}
-				for (const uint32_t u : users) {
+				for (const uint32_t u : s->item_users) { // (_mark_id only queues)
 					_mark_id(u);
 				}
 			}
 			if (s->index != i) {
 				s->index = i;
-				LocalVector<uint32_t> users;
 				for (const uint32_t u : s->index_users) {
-					users.push_back(u);
-				}
-				for (const uint32_t u : users) {
 					_mark_id(u);
 				}
 			}
@@ -3380,8 +3561,17 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 	fs.rows = next_rows;
 	// New rows are in the document now: expand components in them, then bind what the expansion created.
 	for (const NodeId n : inserted) {
-		p_view.components.expand_subtree(p_view, n);
-		_scan_node(p_view, n, nullptr, INVALID_NODE, false, nullptr);
+		// A row with no component in it has nothing to expand and nothing new to bind: it is walked once, for its form controls.
+		bool has_component = false;
+		if (!ComponentRegistry::is_empty()) {
+			for (NodeId e = n; e != INVALID_NODE && !has_component; e = dom.next_in_tree_order(e, n)) {
+				has_component = dom.get(e).type == NODE_ELEMENT && ComponentRegistry::find(dom.get(e).tag) != nullptr;
+			}
+		}
+		if (has_component || test_old_lists) {
+			p_view.components.expand_subtree(p_view, n);
+			_scan_node(p_view, n, nullptr, INVALID_NODE, false, nullptr);
+		}
 		for (NodeId e = n; e != INVALID_NODE; e = dom.next_in_tree_order(e, n)) {
 			if (dom.get(e).type == NODE_ELEMENT) {
 				static const StringName tag_input("input"), tag_button("button"), tag_select("select"), tag_textarea("textarea");
@@ -3487,6 +3677,23 @@ void ViewBindings::_free_binding(HtmlView &p_view, Binding *p_binding, bool p_de
 		}
 	}
 	wide_bindings.erase(id);
+	if (b.row_indexed && b.scope) {
+		const int at = b.scope->row_bindings.find(id);
+		if (at >= 0) {
+			b.scope->row_bindings.remove_at_unordered(at);
+		}
+	}
+	if (b.list_root != StringName() && list_tables.is_made()) {
+		if (HashMap<StringName, LocalVector<uint32_t>>::Iterator it = list_tables->lists_by_root.find(b.list_root)) {
+			const int at = it->value.find(id);
+			if (at >= 0) {
+				it->value.remove_at_unordered(at);
+			}
+			if (it->value.is_empty()) {
+				list_tables->lists_by_root.remove(it);
+			}
+		}
+	}
 	_unobserve_all(p_view, b);
 	for (Scope *s : b.item_scopes) {
 		s->item_users.erase(id);
@@ -3659,6 +3866,12 @@ Variant ViewBindings::get_node_model(NodeId p_node) const {
 
 void ViewBindings::notify_changed(HtmlView &p_view, const String &p_path, NodeId p_root, bool p_any_root) {
 	_mark_path(parse_path_text(p_path), p_root, p_any_root, UINT32_MAX);
+	p_view.queue_update();
+}
+
+void ViewBindings::notify_list_changed(HtmlView &p_view, const String &p_path, NodeId p_root) {
+	const Vector<StringName> path = parse_path_text(p_path);
+	_mark_path(path, p_root, path.is_empty() && p_root == INVALID_NODE, UINT32_MAX, !test_old_lists);
 	p_view.queue_update();
 }
 

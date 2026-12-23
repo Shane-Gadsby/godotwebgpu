@@ -209,7 +209,7 @@ func buy() -> void:
 	notify_changed("gold")
 	if items[i].stock <= 0.0:
 		items.remove_at(i)
-		notify_changed("items")  # the list changed shape
+		notify_list_changed("items")  # entries came or went, none changed in place: costs the one row, not the list
 	else:
 		notify_changed("items[%d].stock" % i)  # one field of one row
 	_update_affordable()
@@ -386,6 +386,7 @@ leave it off body text). Style the highlight with `::selection { background-colo
 - Choose between two values with `a if x else b` or `x ? a : b`: `bind:text="'On' if music else 'Off'"`. Only the chosen side is evaluated, so `item.name if item else ''` is safe when `item` is null (a path that does not resolve on the side not taken is no error). `and` and `or` evaluate both sides. An evaluation reads every path its text names once, the side not taken too, however often the text repeats the path: `hp + hp * 2` runs the getter of `hp` once, so a getter on the model is a script call per evaluation, not per mention.
 - The model can be an Object, Resource, Dictionary or Array. A `Resource` that calls `emit_changed()` needs no `notify_changed()`.
 - `notify_changed("items[3].count")` runs the bindings that read that path, anything under it or over it. `notify_changed("")` runs all.
+- A change to one field of one row costs that row (`notify_changed("items[3].count")`: the bindings of row 3 and what reads that path are looked at, not the other rows). `notify_changed("items")` means "anything under items may have changed", so it asks every binding in every row (2,000 rows of 6 bindings: 12,000). When entries only came, went or moved and none changed in place, call `notify_list_changed("items")` (`HtmlView` or `HtmlElement`): the list is matched with its rows again and what reads the list as a whole (`items.size()`, `items[0].name`) is re-evaluated, the bindings inside the rows are not (a row more in 2,000: 8 evaluations, not 12,000). Rows are cloned by the DOM in one walk, and bindings with the same expression text share one parsed `Expression`.
 - Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
 - Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
 - Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
