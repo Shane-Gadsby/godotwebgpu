@@ -647,6 +647,14 @@ vec4 draw_box(ivec2 b, float aa) {
 }
 
 //@FULL_BEGIN
+// The Gaussian's cumulative distribution (Abramowitz and Stegun 7.1.26 for the error function, 1.5e-7 off).
+float gauss_cdf(float t) {
+	float x = abs(t) * 0.70710678;
+	float k = 1.0 / (1.0 + 0.3275911 * x);
+	float e = 1.0 - (((((1.061405429 * k - 1.453152027) * k) + 1.421413741) * k - 0.284496736) * k + 0.254829592) * k * exp(-x * x);
+	return t < 0.0 ? 0.5 * (1.0 - e) : 0.5 * (1.0 + e);
+}
+
 vec4 draw_shadow(float aa) {
 	vec4 s0 = v_b0;
 	vec4 r1 = v_b1;
@@ -661,6 +669,14 @@ vec4 draw_shadow(float aa) {
 	float g = 1.0 / (1.0 + exp(clamp(1.702 * d0 / sigma, -30.0, 30.0)));
 	if (prm.x <= 0.0) {
 		g = cov(d0, aa); // a shadow with no blur is a shape with an edge a pixel wide, as the box's own, not the logistic's tails
+	} else if (max(max(r1.x, r1.y), max(max(r1.z, r1.w), max(max(r2.x, r2.y), max(r2.z, r2.w)))) <= 0.0) {
+		// A box with square corners blurred by a Gaussian is the product of two one-dimensional blurs, exactly as Chrome makes it. The
+		// distance to the box (above) is right along a side but leaves creases along the diagonals of a big blur (task 747).
+		vec2 p = v_pos - s0.xy;
+		vec2 hw = max(s0.zw, vec2(0.0));
+		vec2 lo = vec2(gauss_cdf((p.x + hw.x) / sigma), gauss_cdf((p.y + hw.y) / sigma));
+		vec2 hi = vec2(gauss_cdf((p.x - hw.x) / sigma), gauss_cdf((p.y - hw.y) / sigma));
+		g = (lo.x - hi.x) * (lo.y - hi.y);
 	}
 	float m = cov(shape_sd(v_pos, s1, q1, q2), aa);
 	float a = prm.y > 0.5 ? (1.0 - g) * m : g * (1.0 - m);

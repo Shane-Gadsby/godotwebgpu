@@ -41,8 +41,5 @@
   "channel": 24,
   "off": 0.005,
   "mean": 0.6
- },
- "_known": {
-  "box_shadow_large_blur": "a box-shadow with a blur over about 10 px on a box with square corners is drawn from the distance to the box, which leaves creases along the diagonals; Chrome blurs the box itself (board task: box-shadow large blur on square corners)"
  }
 }
