@@ -213,6 +213,9 @@
 		<member name="variables" type="Dictionary" setter="set_variables" getter="get_variables" default="{}">
 			The conversation's own variables: bare names in an expression, and the target of [code]set name = ...[/code] when [code]name[/code] has no dot.
 		</member>
+		<member name="analytics_variables" type="PackedStringArray" setter="set_analytics_variables" getter="get_analytics_variables" default="PackedStringArray()">
+			The variables copied into the [code skip-lint]variables[/code] entry of a [signal choice_analytics] event, each as the name a conversation would write ([code]Quest.met_keeper[/code], [code]coins[/code]). Empty means none: a game shares nothing about its state unless it names it here. A new runner starts with the project setting [member ProjectSettings.dialogue/analytics/variables]. Objects are left out, so a snapshot is plain data.
+		</member>
 		<member name="pseudo_localisation" type="int" setter="set_pseudo_localisation" getter="get_pseudo_localisation" default="0">
 			Shows every line and choice through [method DialogueLocalisation.pseudo_localise] ([enum DialogueLocalisation.PseudoMode]): accented letters, longer words, or both, with the BBCode tags and [code]{expression}[/code] markers left alone. It is for testing how a box copes with other languages, and applies from the next line.
 		</member>
@@ -245,6 +248,30 @@
 			<param index="0" name="choice" type="Dictionary" />
 			<description>
 				Emitted when a choice was taken. [param choice] is its entry of [member choices].
+			</description>
+		</signal>
+		<signal name="choice_analytics">
+			<param index="0" name="event" type="Dictionary" />
+			<description>
+				Emitted right after [signal choice_made], and only when something is connected to it. It carries what an analytics sink needs and nothing else, and the runner does no network work: the game decides where the event goes. [param event] has:
+				[codeblock lang=text]
+				conversation    String   the file the conversation was started in
+				start_node      String   the node it was started at
+				file            String   the file the choice is in
+				node            String   the node the choice is in
+				line            int      the line of the choice in its file
+				line_id         String   the ID of the line said just before the choices ("" when none was)
+				choice_index    int      the index in the list the player saw
+				choice_id       String   the choice's #id ("" when it has none)
+				choice_text     String   what the player saw, as plain text
+				sequence        int      how many choices this conversation had before this one (0 for the first)
+				options         Array    every option shown: { index, id, locked }
+				options_shown   int      how many options were shown
+				options_locked  int      how many of them were locked
+				time_to_choose  float    seconds from showing the choices to choosing
+				variables       Dictionary  the values of [member analytics_variables], by name
+				[/codeblock]
+				A choice that is [code]locked[/code] cannot be chosen, so it appears in [code]options[/code] and never as the choice made.
 			</description>
 		</signal>
 		<signal name="choices_presented">

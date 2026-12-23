@@ -124,6 +124,15 @@ private:
 	Vector<Presented> presented;
 	Array choices_array;
 
+	// Choice analytics (task 765).
+	PackedStringArray analytics_variables;
+	uint64_t choices_shown_usec = 0;
+	String last_line_id;
+	String conversation_file;
+	String conversation_node;
+	int choices_made_count = 0;
+	Dictionary _analytics_event(int p_index);
+
 	// Translation, pseudo-localisation and voice-over (task 759).
 	bool use_translations = true;
 	int pseudo_mode = 0;
@@ -209,6 +218,9 @@ public:
 	String get_node_name() const { return current_node; }
 	String get_file() const;
 	String get_finish_reason() const { return last_reason; }
+
+	void set_analytics_variables(const PackedStringArray &p_names) { analytics_variables = p_names; }
+	PackedStringArray get_analytics_variables() const { return analytics_variables; }
 
 	void set_use_translations(bool p_enabled) { use_translations = p_enabled; }
 	bool is_using_translations() const { return use_translations; }

@@ -52,6 +52,7 @@ void initialize_dialogue_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(DialogueVoiceBank);
 		GDREGISTER_ABSTRACT_CLASS(DialogueLocalisation);
 		GLOBAL_DEF(PropertyInfo(Variant::STRING, "dialogue/voice/folder", PROPERTY_HINT_DIR), "res://dialogue/voice");
+		GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "dialogue/analytics/variables"), PackedStringArray());
 		GDREGISTER_INTERNAL_CLASS(DialogueScope);
 
 		resource_loader_dialogue.instantiate();
