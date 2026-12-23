@@ -705,6 +705,115 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// retarget_item_height (task 621)
+
+namespace {
+
+// Whether anything laid out from p_style on can read the height of the block it is in: a percentage (or calc() with one) in height,
+// min-height or max-height resolves against it, and so do the insets of a positioned box. Everything else here (flex and grid containers,
+// tables and multicol in the way) is decided by its own height and its width, so a container given another height leaves it as it is.
+bool style_reads_block_size(const ComputedStyle &p_style) {
+	if (p_style.position != POSITION_STATIC || p_style.is_multicol() || p_style.aspect_ratio > 0.0f) {
+		return true;
+	}
+	switch (p_style.display) {
+		case DISPLAY_TABLE:
+		case DISPLAY_INLINE_TABLE:
+		case DISPLAY_TABLE_ROW_GROUP:
+		case DISPLAY_TABLE_HEADER_GROUP:
+		case DISPLAY_TABLE_FOOTER_GROUP:
+		case DISPLAY_TABLE_ROW:
+		case DISPLAY_TABLE_CELL:
+			return true;
+		default:
+			break;
+	}
+	const Length *heights[3] = { &p_style.height, &p_style.min_height, &p_style.max_height };
+	for (const Length *l : heights) {
+		if (l->kind != Length::AUTO && l->kind != Length::NONE && (l->kind != Length::FIXED || l->has_percent())) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
+
+bool LayoutEngine::retarget_item_height(BoxId p_box, float p_width, float p_height, float p_cb_width, float p_cb_height) {
+	if (p_width < 0.0f || p_height < 0.0f || tree->has_flows || dom->is_quirks_mode() || UpdateBudget::exceeded()) {
+		return false;
+	}
+	Box &bx = tree->boxes[p_box];
+	// The box is as the measuring layout left it: a block that was laid out for exactly this width and an auto height.
+	if (bx.type != BOX_BLOCK_CONTAINER || !bx.establishes_bfc || !bx.style || bx.summary_state || bx.ruby != 0 || bx.contents_skipped || bx.orthogonal || !bx.has_last_input) {
+		return false;
+	}
+	if (bx.last_forced_width != p_width || bx.last_forced_height >= 0.0f || bx.last_cb_width != p_cb_width || bx.last_cb_height != p_cb_height) {
+		return false;
+	}
+	const ComputedStyle &s = *bx.style;
+	if (style_reads_block_size(s) || s.contains_layout() || size_axes(p_box) != 0 || (s.overflow_x == OVERFLOW_AUTO || s.overflow_x == OVERFLOW_SCROLL || s.overflow_y == OVERFLOW_AUTO || s.overflow_y == OVERFLOW_SCROLL)) {
+		return false;
+	}
+	if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && dom->is_alive(bx.node) && dom->get(bx.node).type == NODE_ELEMENT) {
+		const StringName tag = dom->get(bx.node).tag;
+		if (tag == SNAME("button") || tag == SNAME("input") || tag == SNAME("select") || tag == SNAME("textarea") || tag == SNAME("fieldset")) {
+			return false; // controls centre or place their contents by their own height
+		}
+	}
+	for (BoxId c = bx.first_child; c != INVALID_BOX; c = tree->boxes[c].next_sibling) {
+		if (tree->boxes[c].ruby != 0) {
+			return false;
+		}
+	}
+	// Everything below: the same test, over the subtree.
+	LocalVector<BoxId> stack;
+	for (BoxId c = bx.first_child; c != INVALID_BOX; c = tree->boxes[c].next_sibling) {
+		stack.push_back(c);
+	}
+	while (!stack.is_empty()) {
+		const BoxId id = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		const Box &d = tree->boxes[id];
+		if (d.ruby != 0 || d.contents_skipped || d.orthogonal || d.frame != d.view_frame) {
+			return false;
+		}
+		if (d.style && d.type != BOX_TEXT && d.type != BOX_LINE_BREAK && style_reads_block_size(*d.style)) {
+			return false;
+		}
+		for (BoxId c = d.first_child; c != INVALID_BOX; c = tree->boxes[c].next_sibling) {
+			stack.push_back(c);
+		}
+	}
+
+	AvailableSpace space; // what layout_forced() gives
+	space.width_kind = AvailableSpace::DEFINITE;
+	space.width = p_width;
+	space.height_kind = AvailableSpace::DEFINITE;
+	space.height = p_height;
+	const float new_height = snap_lu(p_height);
+	if (bx.cache_cur.valid && bx.cache_cur.key.forced_width == p_width && bx.cache_cur.key.forced_height < 0.0f && bx.cache_cur.key.style == bx.style && bx.cache_cur.key.cb_width == p_cb_width && bx.cache_cur.key.cb_height == p_cb_height) {
+		// What a layout at this height stores: the measuring layout's entry becomes the other call's (cache_prev), as cache_store() does.
+		CacheEntry e = bx.cache_cur;
+		e.key.space = space;
+		e.key.forced_height = p_height;
+		e.size.y = new_height;
+		bx.cache_prev = bx.cache_cur;
+		bx.cache_cur = e;
+	} else {
+		bx.cache_cur.valid = false;
+		bx.cache_prev.valid = false;
+	}
+	bx.border_rect.size.y = new_height;
+	bx.last_space = space;
+	bx.last_forced_height = p_height;
+	if (cache_enabled) {
+		tree->damage.mark_self(p_box);
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // The layout cache
 //
 // An incremental layout that cannot be confined to a region with a size of its own lays the page out again from the initial

@@ -816,6 +816,11 @@ public:
 	// p_origin_frame: the caller has put the box's top-left at the origin and will move_box() it into place without reading
 	// its position first (block flow does); a cached subtree is then left where it is and move_box() accounts for that.
 	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame = false);
+	// A flex item that was laid out at its used width and an auto height (the measuring layout) and is now given a height (stretch, or
+	// the line's cross size): when nothing inside can read that height, the box only gets taller and its contents stay where they are, so
+	// the second layout is not run (task 621: each level of a nested row, card, row laid its contents out twice). Returns false when
+	// the box or what is below it could depend on the height (the caller then lays it out as before); it has then changed nothing.
+	bool retarget_item_height(BoxId p_box, float p_width, float p_height, float p_cb_width, float p_cb_height);
 	// layout_box() of a box whose flow is not the one its parent is laid out in (layout_frame.cpp): it is laid out in its own frame and
 	// the result turned into the parent's. The parent's inputs and outputs are in the parent's frame.
 	void layout_cross(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame);
