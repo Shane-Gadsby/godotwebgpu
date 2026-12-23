@@ -613,6 +613,15 @@ not the numbers.
     parameter list on every call). A script reloaded with another argument count is seen at once; one reloaded with the same count and a
     different parameter type is seen when the object's script instance is made again.
 
+16. Pictures on the web without threads (task 740): a web export without thread support has no worker threads, so the engine decoded each
+    `png`, `jpg` and `webp` of a page on the main thread, in 2 ms slices. A page of 40 pictures (10 of them 1024 x 1024) spent about
+    100 ms of its first frames on that. Now the browser decodes them: the file's bytes go to a worker, `createImageBitmap` decodes them on
+    the browser's threads, WebGL hands the pixels back unpremultiplied, and the main thread only copies them in (the pixels are exactly the
+    engine decoder's, translucent ones included). Nothing changes in how a page is written; `html_ui/images/web_decode` (on) turns it off.
+    A picture the engine imports (a `.ctex`: every `res://` picture that has an `.import` file) is still decoded by the engine, because the
+    importer stores it as lossless WebP; ship a picture a page shows with the `Keep` importer (or from `user://`) to have the browser
+    decode it. A synchronous request (`update_now()`) cannot wait for the worker, so it decodes that picture itself.
+
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
 A class, an id or an attribute change restyles only the elements a selector can reach from that name (Chrome's invalidation sets): with `.dark .card` in a sheet, adding `dark` to an element restyles the `.card` elements below it and nothing else, and with no rule that names `dark` it restyles that one element. A hover, focus or active flip restyles the element only if some rule has that state on a selector that can match it, and a write to `title`, `tabindex`, `role`, `aria-*` or `data-*` (not `data-godot-*`) only if some rule names that attribute. So `restyled_elements` counts elements whose rules were read again, not the subtree under the change. Keep the last compound of a rule that depends on a class or state a class, an id or a tag (`.dark .card`, not `.dark *` or `.dark :not(.x)`): a rule whose last compound names nothing makes every change of the names before it reach every element below. The engine test hooks `get_style_walk_children()` (children whose style the walk read) and `Dom::get_dirty_ancestor_steps()` (steps a dirty mark climbed) count the work.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update

@@ -41,6 +41,18 @@
 #include "core/os/os.h"
 #include "scene/resources/image_texture.h"
 
+#ifdef WEB_ENABLED
+extern "C" {
+// library_godot_html_ui.js: the browser decodes a png, jpeg or webp file on a worker (task 740). start() answers a job id (0: the browser
+// cannot, decode it here); poll() is 0 while it runs, 1 when the RGBA pixels are ready (their size goes to r_size, two int32), -1 when
+// the browser failed; take() copies them to p_dst and ends the job; cancel() ends a job whose result nobody wants.
+extern int godot_js_html_ui_image_decode_start(const uint8_t *p_bytes, int p_len, const char *p_mime);
+extern int godot_js_html_ui_image_decode_poll(int p_id, int *r_size);
+extern void godot_js_html_ui_image_decode_take(int p_id, uint8_t *p_dst);
+extern void godot_js_html_ui_image_decode_cancel(int p_id);
+}
+#endif
+
 namespace HtmlUI {
 
 static bool s_async = false;
@@ -82,6 +94,106 @@ Ref<Image> load_plain(const String &p_path) {
 	return img;
 }
 
+// Whether the browser gives the pixels the engine's decoders would give for these bytes. Not when the file is not what its type says
+// (the engine's loader is picked by the extension and refuses it), when it is a CMYK jpeg (the engine refuses it), when it carries an
+// EXIF orientation (the browser turns the picture, the engine does not), or when it is a 16-bit png (the two round to 8 bits differently):
+// those the engine decodes, as before.
+bool browser_matches_engine(const Vector<uint8_t> &p_bytes, const String &p_mime) {
+	const uint8_t *b = p_bytes.ptr();
+	const int64_t n = p_bytes.size();
+	if (p_mime == "image/png") {
+		static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+		if (n < 8 || memcmp(b, sig, 8) != 0) {
+			return false;
+		}
+		// 16 bits a channel: the engine and the browser round it to 8 bits differently (by one level).
+		if (n >= 25 && b[24] == 16) {
+			return false;
+		}
+		// An eXIf chunk anywhere: the browser may turn the picture.
+		int64_t at = 8;
+		while (at + 8 <= n) {
+			const uint32_t len = ((uint32_t)b[at] << 24) | ((uint32_t)b[at + 1] << 16) | ((uint32_t)b[at + 2] << 8) | b[at + 3];
+			if (memcmp(b + at + 4, "eXIf", 4) == 0) {
+				return false;
+			}
+			at += 12 + (int64_t)len;
+		}
+		return true;
+	}
+	if (p_mime == "image/webp") {
+		if (n < 12 || memcmp(b, "RIFF", 4) != 0 || memcmp(b + 8, "WEBP", 4) != 0) {
+			return false;
+		}
+		int64_t at = 12;
+		while (at + 8 <= n) {
+			const uint32_t len = b[at + 4] | ((uint32_t)b[at + 5] << 8) | ((uint32_t)b[at + 6] << 16) | ((uint32_t)b[at + 7] << 24);
+			if (memcmp(b + at, "EXIF", 4) == 0) {
+				return false;
+			}
+			at += 8 + (int64_t)len + (len & 1);
+		}
+		return true;
+	}
+	if (p_mime != "image/jpeg") {
+		return false;
+	}
+	if (n < 4 || b[0] != 0xff || b[1] != 0xd8) {
+		return false;
+	}
+	int64_t at = 2;
+	while (at + 4 <= n) {
+		if (b[at] != 0xff) {
+			return false;
+		}
+		const uint8_t marker = b[at + 1];
+		if (marker == 0xff) {
+			at++; // fill byte
+			continue;
+		}
+		if (marker == 0xd8 || marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+			at += 2; // no length
+			continue;
+		}
+		if (marker == 0xda || marker == 0xd9) {
+			break; // the scan: no more headers
+		}
+		const int64_t len = ((int64_t)b[at + 2] << 8) | b[at + 3];
+		const int64_t body = at + 4;
+		if (len < 2 || at + 2 + len > n) {
+			return false;
+		}
+		if (marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc) {
+			if (len >= 8 && b[body + 5] == 4) {
+				return false; // four components: CMYK
+			}
+		} else if (marker == 0xe1 && len >= 16 && memcmp(b + body, "Exif\0\0", 6) == 0) {
+			// The TIFF header, then the first directory: is there an Orientation (0x0112) other than 1?
+			const uint8_t *t = b + body + 6;
+			const int64_t tn = len - 8;
+			const bool le = t[0] == 'I';
+			auto u16 = [&](int64_t o) { return le ? (uint32_t)(t[o] | (t[o + 1] << 8)) : (uint32_t)((t[o] << 8) | t[o + 1]); };
+			auto u32 = [&](int64_t o) { return le ? ((uint32_t)t[o] | ((uint32_t)t[o + 1] << 8) | ((uint32_t)t[o + 2] << 16) | ((uint32_t)t[o + 3] << 24)) : (((uint32_t)t[o] << 24) | ((uint32_t)t[o + 1] << 16) | ((uint32_t)t[o + 2] << 8) | t[o + 3]); };
+			if (tn < 8 || (t[0] != 'I' && t[0] != 'M')) {
+				return false;
+			}
+			const int64_t ifd = u32(4);
+			if (ifd + 2 > tn) {
+				return false;
+			}
+			const int64_t entries = u16(ifd);
+			for (int64_t e = 0; e < entries && ifd + 2 + (e + 1) * 12 <= tn; e++) {
+				const int64_t at_entry = ifd + 2 + e * 12;
+				if (u16(at_entry) == 0x0112 && u16(at_entry + 8) > 1) {
+					return false;
+				}
+			}
+		}
+		at += 2 + len;
+	}
+	return true;
+}
+
 namespace {
 
 // One picture on its way. The worker task reads path/mime/bytes and writes image/error; the main thread reads those after the task
@@ -99,6 +211,9 @@ struct Job {
 	bool decoded = false; // the inline decode has run
 	bool fresh = false; // the file changed since it was last loaded: the resource loader's own cache is not asked
 	uint64_t started = 0; // usec, for the debug delay
+#ifdef WEB_ENABLED
+	int web_id = 0; // > 0: the browser is decoding the bytes (godot_js_html_ui_image_decode_*)
+#endif
 };
 
 struct State {
@@ -134,6 +249,47 @@ bool can_thread() {
 #endif
 }
 
+#ifdef WEB_ENABLED
+// The media type the browser is given for a picture of this extension or data: URL type; empty for the ones it is not asked to decode.
+String web_mime_for(const String &p_type) {
+	const String t = p_type.to_lower();
+	if (t == "png" || t == "image/png") {
+		return "image/png";
+	}
+	if (t == "jpg" || t == "jpeg" || t == "image/jpg" || t == "image/jpeg") {
+		return "image/jpeg";
+	}
+	if (t == "webp" || t == "image/webp") {
+		return "image/webp";
+	}
+	return String();
+}
+
+// Where there are no threads the main thread would decode a picture in slices; the browser decodes it on its own threads instead.
+void web_start(Job *p_job, const String &p_mime, const Vector<uint8_t> &p_bytes) {
+	if (state().force_inline || p_mime.is_empty() || p_bytes.is_empty() || !(bool)GLOBAL_GET("html_ui/images/web_decode") || !browser_matches_engine(p_bytes, p_mime)) {
+		return;
+	}
+	p_job->web_id = godot_js_html_ui_image_decode_start(p_bytes.ptr(), (int)p_bytes.size(), p_mime.utf8().get_data());
+}
+
+// The browser's pixels as an Image, or nothing: a job that is not ready, or one the browser failed, is decoded by the engine as usual.
+void web_finish(Job *p_job) {
+	const int id = p_job->web_id;
+	p_job->web_id = 0;
+	int size[2] = { 0, 0 };
+	if (godot_js_html_ui_image_decode_poll(id, size) == 1 && size[0] > 0 && size[1] > 0 && (int64_t)size[0] * size[1] <= 67108864) {
+		Vector<uint8_t> data;
+		data.resize((int64_t)size[0] * size[1] * 4);
+		godot_js_html_ui_image_decode_take(id, data.ptrw());
+		p_job->image = Image::create_from_data(size[0], size[1], false, Image::FORMAT_RGBA8, data);
+		p_job->decoded = true;
+		return;
+	}
+	godot_js_html_ui_image_decode_cancel(id);
+}
+#endif
+
 void decode_job(Job *p_job) {
 	Ref<Image> img;
 	img.instantiate();
@@ -161,6 +317,12 @@ float debug_delay() {
 }
 
 void release(State &s, Job *p_job) {
+#ifdef WEB_ENABLED
+	if (p_job->web_id > 0) {
+		godot_js_html_ui_image_decode_cancel(p_job->web_id);
+		p_job->web_id = 0;
+	}
+#endif
 	if (p_job->task >= 0) {
 		WorkerThreadPool::get_singleton()->wait_for_task_completion(p_job->task); // (the task reads the job's memory)
 		p_job->task = -1;
@@ -182,11 +344,22 @@ bool ready(Job *p_job) {
 	if (p_job->task >= 0) {
 		return WorkerThreadPool::get_singleton()->is_task_completed(p_job->task);
 	}
+#ifdef WEB_ENABLED
+	if (p_job->web_id > 0) {
+		int size[2] = { 0, 0 };
+		return godot_js_html_ui_image_decode_poll(p_job->web_id, size) != 0;
+	}
+#endif
 	return true;
 }
 
 // Makes the texture of a finished job (waiting for it if p_wait), stores it, logs the arrival and drops the job.
 void complete(State &s, Job *p_job) {
+#ifdef WEB_ENABLED
+	if (p_job->web_id > 0) {
+		web_finish(p_job); // (a request that cannot wait for the browser cancels it and decodes below)
+	}
+#endif
 	if (p_job->as_resource) {
 		Ref<Resource> r = ResourceLoader::load_threaded_get(p_job->path);
 		p_job->as_resource = false;
@@ -281,6 +454,13 @@ void start_file(const String &p_key, const String &p_path, bool p_plain, bool p_
 	job->fresh = p_fresh;
 	enqueue(s, job);
 	if (!can_thread()) {
+#ifdef WEB_ENABLED
+		// A picture file the engine would read as it is (not an imported resource) goes to the browser's decoder.
+		const String mime = web_mime_for(p_path.get_extension());
+		if (!mime.is_empty() && (p_plain || !ResourceLoader::exists(p_path)) && FileAccess::exists(p_path)) {
+			web_start(job, mime, FileAccess::get_file_as_bytes(p_path));
+		}
+#endif
 		return;
 	}
 	if (!p_plain && ResourceLoader::exists(p_path) && ResourceLoader::load_threaded_request(p_path, "Texture2D", true, p_fresh ? ResourceLoader::CACHE_MODE_IGNORE : ResourceLoader::CACHE_MODE_REUSE) == OK) {
@@ -302,7 +482,11 @@ void start_data(const String &p_key, const String &p_mime, const Vector<uint8_t>
 	enqueue(s, job);
 	if (can_thread()) {
 		launch_task(job);
+		return;
 	}
+#ifdef WEB_ENABLED
+	web_start(job, web_mime_for(p_mime), p_bytes);
+#endif
 }
 
 int tick(uint64_t p_budget_usec) {
