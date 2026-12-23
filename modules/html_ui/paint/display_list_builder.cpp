@@ -1027,14 +1027,8 @@ class Builder {
 		}
 		if (p_box.node != INVALID_NODE && dom) {
 			const Node &n = dom->get(p_box.node);
-			static const StringName special[] = { "input", "select", "textarea", "progress", "meter", "details", "summary", "video", "audio", "canvas", "iframe", "object", "embed", "svg", "img", "picture", "dialog", "marquee", "label" };
-			if (n.internal) {
+			if (n.internal || n.special_paint) {
 				return false;
-			}
-			for (const StringName &t : special) {
-				if (n.tag == t) {
-					return false;
-				}
 			}
 		}
 		if (!st) {

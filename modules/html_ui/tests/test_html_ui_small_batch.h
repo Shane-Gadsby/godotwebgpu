@@ -123,4 +123,21 @@ TEST_CASE("[HtmlUI][SmallBatch] a box with no radius resolves none, one with a r
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] the cull test reads one bit of the node, set for the tags the list paints in their own way (DL-24)") {
+	Dom dom;
+	const char *special[] = { "input", "select", "textarea", "progress", "meter", "details", "summary", "video", "audio", "canvas", "iframe", "object", "embed", "svg", "img", "picture", "dialog", "marquee", "label" };
+	for (const char *tag : special) {
+		const NodeId id = dom.create_element(StringName(tag));
+		CHECK_MESSAGE(dom.get(id).special_paint, (String("<") + tag + "> is special"));
+		CHECK(html_ui_tag_paints_specially(StringName(tag)));
+	}
+	const char *plain[] = { "div", "span", "p", "button", "ul", "li", "a", "h1", "section", "godot-slot" };
+	for (const char *tag : plain) {
+		const NodeId id = dom.create_element(StringName(tag));
+		CHECK_MESSAGE(!dom.get(id).special_paint, (String("<") + tag + "> is not"));
+	}
+	const NodeId upper = dom.create_element(StringName("INPUT"));
+	CHECK_MESSAGE(dom.get(upper).special_paint, "the tag is lower-cased before the bit is set");
+}
+
 } // namespace TestHtmlUISmallBatch
