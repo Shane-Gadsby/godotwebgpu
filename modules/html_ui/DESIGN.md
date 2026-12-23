@@ -360,7 +360,12 @@ and `user://`, sandboxed pages set their own and lose `-godot-stylebox`/`-godot-
 style, layout, inline layout and paint: a stage that sees it exceeded returns early and the view suspends the update,
 keeping the last frame, until something changes. New loops over the page must poll it. Fixed caps: CSS blocks 32 deep,
 selector match 50000 steps, font-size 16384 px, lengths 2^25 px, numbers clamped to float range (`Length::resolve` maps NaN
-to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fuzzing:
+to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fixed limits that are not
+settings (task 613; each warns once, tests in `test_html_ui_limits.h`): 10000 grid tracks per list and grid lines clamped to +-10000
+(`css_grid_values.cpp`; the occupancy table in `grid_layout.cpp` stops at 16M cells), 1000 table columns (`table_layout.cpp`), 32
+nested parentheses in a media, container or supports condition (`style_media.cpp`), 256 chained custom properties and 65536 tokens in a
+substituted value (`css_values.h`), 256 sheets loaded by `@import` (`html_view_limits.cpp`), `bind:for` reads `max_dom_nodes` items,
+An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fuzzing:
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
 

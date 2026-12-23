@@ -128,6 +128,9 @@ String HtmlView::_resolve_sheet_path(const String &p_href, const String &p_from_
 	return from.get_base_dir().path_join(p_href).simplify_path();
 }
 
+// The most sheets the @imports of all of a view's sheets may load in one build of its style sheets.
+static constexpr int MAX_IMPORTED_SHEETS = 256;
+
 // Adds a sheet to the cascade after the sheets it @imports (which come first, so the importing sheet wins ties), within
 // max_import_depth and without going round in circles.
 // An import into a layer (`@import url(x.css) layer(a)`) puts all of the imported rules in that layer, inside the importing sheet's own;
@@ -167,6 +170,11 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 		if (p_import_depth >= limits.max_import_depth) {
 			gate.warn_once("import_depth", vformat("HtmlView: @import goes more than max_import_depth (%d) levels deep; '%s' and the imports below it are skipped.", limits.max_import_depth, rule.name));
 			continue;
+		}
+		if (import_sheets.size() >= MAX_IMPORTED_SHEETS) {
+			// Depth alone does not bound it: ten sheets that each import the same ten, eight levels down, is 10^8 loads.
+			gate.warn_once("import_count", vformat("HtmlView: the page's stylesheets @import more than %d sheets in all; '%s' and the imports after it are skipped.", MAX_IMPORTED_SHEETS, rule.name));
+			break;
 		}
 		const String path = _resolve_sheet_path(rule.name.strip_edges(), sheet_data.source_path);
 		if (!gate.allows_path(path)) {

@@ -52,6 +52,9 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 	if (p_depth > 24) {
 		return false;
 	}
+	if (r_out.size() > CSS_MAX_SUBSTITUTED_TOKENS) {
+		return false;
+	}
 	int i = 0;
 	while (i < p_count) {
 		const CssToken &t = p_tokens[i];
@@ -124,7 +127,13 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 			value = p_lookup.lookup(name);
 		}
 		if (value) {
-			// Values are already free of var() (resolved with their own element's properties).
+			// Values are already free of var() (resolved with their own element's properties). Ten references to a value of ten
+			// references to a value of ten... is a million tokens from 400 bytes: a value that grows past the limit is invalid at
+			// computed-value time (CSS Variables 1 lets the UA set such a limit).
+			if ((int64_t)r_out.size() + value->size() > CSS_MAX_SUBSTITUTED_TOKENS) {
+				WARN_PRINT_ONCE(vformat("HtmlView: a value built from var() is longer than %d tokens (html_ui limit); it is invalid.", CSS_MAX_SUBSTITUTED_TOKENS));
+				return false;
+			}
 			r_out.append_array(*value);
 		} else if (fb >= 0) {
 			if (!css_substitute_var(p_tokens + fb, end - fb, p_lookup, r_out, p_depth + 1)) {

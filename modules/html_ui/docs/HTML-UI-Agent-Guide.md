@@ -405,6 +405,13 @@ Does not, and is dropped with a warning:
 Instead: scale with `transform`; reset properties by name; pass an index as a custom property; give a panel that opens a fixed height to
 animate to. HTML's `command` and `commandfor` do nothing either: use `popovertarget`, or `on:click` with `show_modal()`.
 
+Fixed limits (not settings) that a generated sheet can hit, each with one warning in the console, none a crash: a grid keeps 10000 tracks (so
+`repeat(10000, ...)` written twice is 10000, not 20000) and clamps line numbers and spans to +-10000, as Chrome does; a table has 1000 columns;
+a condition in `@media`, `@container` or `@supports` nests 32 parentheses deep, past which it is never true; custom properties refer to each
+other 256 deep, past which the chain is invalid; a value made by `var()` has at most 65536 tokens, past which it is invalid; all the sheets
+`@import`ed by a page load at most 256 sheets; a `bind:for` reads at most `max_dom_nodes` items. An `an+b` number past the int range counts as
+the largest int.
+
 Cascade order, weakest first: the engine's defaults, `HtmlView.stylesheets`, the page's `<link>` and `<style>`, `add_stylesheet_string()`. So
 shared sheets in `stylesheets` lose to the page at equal specificity.
 

@@ -263,12 +263,15 @@ void build_grid(FlowCtx &p_ctx, BoxId p_table, Grid &r_grid) {
 			while (col < MAX_SPAN && (int)occupied[ri].size() > col && occupied[ri][col]) {
 				col++;
 			}
+			// A row of cells that each span 1000 columns made 1000 x its cell count columns. The table has at most MAX_SPAN columns
+			// (Chrome's kMaxColumns): a cell that starts past the last one stacks on it, and a span stops at it.
+			col = MIN(col, MAX_SPAN - 1);
 			TCell cell;
 			cell.box = c;
 			cell.row = ri;
 			cell.col = col;
 			if (is_cell_element(dom, cb)) {
-				cell.colspan = attr_int(dom, cb.node, "colspan", 1, 1, MAX_SPAN);
+				cell.colspan = MIN(attr_int(dom, cb.node, "colspan", 1, 1, MAX_SPAN), MAX_SPAN - col);
 				const int rs = attr_int(dom, cb.node, "rowspan", 1, 0, 65534);
 				const int to_group_end = grp.last_row - ri + 1;
 				cell.rowspan = rs == 0 ? to_group_end : MIN(rs, to_group_end);

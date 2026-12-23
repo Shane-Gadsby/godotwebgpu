@@ -56,4 +56,42 @@ write(
     "<div class=a><div class=b></div></div>",
     ".a{position:absolute;width:50%;height:calc(100% - 9999px)} .b{position:absolute;left:-9999999px;top:9999999px;width:200%}",
 )
+# Task 613: one line of CSS that took the game down.
+write(
+    "css_nth_int_edge",
+    "<ul><li>a</li><li>b</li></ul>",
+    "li:nth-child(-n-2147483647){color:red} li:nth-last-child(n+2147483647){color:red} li:nth-of-type(99999999999n-99999999999){color:red}",
+)
+write("grid_line_65536", "<div style='display:grid'><i style='grid-row:65536;grid-column:65536'>x</i><b>y</b></div>")
+write(
+    "grid_repeat_totals",
+    "<div class=g><i>a</i></div>",
+    ".g{display:inline-grid;grid-template-columns:" + "repeat(10000,1px) " * 40 + "}",
+)
+write("table_colspan_totals", "<table><tr>" + "<td colspan=1000>x</td>" * 200 + "</tr></table>")
+write(
+    "css_paren_nest_30000",
+    "<p>x</p>",
+    "@media "
+    + "(" * 30000
+    + "min-width:1px"
+    + ")" * 30000
+    + "{p{color:red}} @supports "
+    + "(" * 30000
+    + "display:block"
+    + ")" * 30000
+    + "{p{width:1px}}",
+)
+write(
+    "css_var_chain_5000",
+    "<p>x</p>",
+    ":root{" + "".join(f"--a{i}:var(--a{i + 1});" for i in range(5000)) + "--a5000:4px} p{width:var(--a0)}",
+)
+write(
+    "css_var_bomb",
+    "<p>x</p>",
+    ":root{--l0:1px 1px 1px 1px 1px 1px 1px 1px 1px 1px;"
+    + "".join(f"--l{i}:" + " ".join([f"var(--l{i - 1})"] * 10) + ";" for i in range(1, 7))
+    + "} p{margin:var(--l6)}",
+)
 print(f"{len(list(out.iterdir()))} files in {out}")
