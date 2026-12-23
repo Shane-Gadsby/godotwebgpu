@@ -311,6 +311,45 @@ TEST_CASE("[SceneTree][HtmlUI][NewView][.] cost of making a view during play") {
 	}
 }
 
+// The timing job of task 625 (bq, machine media). Set HTMLUI_BENCH=1 to run it for real: it prints `BENCH {...}`, microseconds, the median
+// and 90th percentile of one spawn of a ghost (made, sized, added, its first frame drawn, and the one it replaces freed), eight alive at a
+// time as the flying row has them. Without HTMLUI_BENCH a few rounds run as a test.
+TEST_CASE("[SceneTree][HtmlUI][NewView][NewViewBench] benchmark: the cost of one spawned ghost (task 625)") {
+	const bool real = OS::get_singleton()->has_environment("HTMLUI_BENCH");
+	const Ref<FontFile> font = write_fixture();
+	const int warmup = real ? 100 : 4;
+	const int count = real ? 1500 : 12;
+	Vector<HtmlView *> live;
+	Vector<double> cycle, first_frame;
+	for (int i = 0; i < warmup + count; i++) {
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		HtmlView *view = make_ghost(i % 2 == 0);
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		SceneTree::get_singleton()->process(0.016);
+		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		live.push_back(view);
+		if (live.size() > 8) {
+			SceneTree::get_singleton()->get_root()->remove_child(live[0]);
+			memdelete(live[0]);
+			live.remove_at(0);
+		}
+		const uint64_t t3 = OS::get_singleton()->get_ticks_usec();
+		if (i >= warmup) {
+			cycle.push_back(double(t3 - t0));
+			first_frame.push_back(double(t2 - t1));
+		}
+	}
+	for (HtmlView *v : live) {
+		SceneTree::get_singleton()->get_root()->remove_child(v);
+		memdelete(v);
+	}
+	cycle.sort();
+	first_frame.sort();
+	if (real) {
+		print_line(vformat("BENCH {\"spawn\":{\"p50\":%d,\"p90\":%d},\"first_frame\":{\"p50\":%d}}", (int64_t)cycle[cycle.size() / 2], (int64_t)cycle[cycle.size() * 9 / 10], (int64_t)first_frame[first_frame.size() / 2]));
+	}
+}
+
 // Tuckr's inventory bar: a grid of two flex rows of food (a picture and a count each, both outlined by a filter), where a ghost landing
 // changes one count.
 TEST_CASE("[SceneTree][HtmlUI][NewView][.] one count changes in an inventory bar") {
