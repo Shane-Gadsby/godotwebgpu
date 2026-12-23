@@ -20,9 +20,11 @@ binary="${1:-$root/bin/godot.linuxbsd.editor.x86_64}"
 work="$(mktemp -d)"
 cfg="$(mktemp -d)"
 trap 'rm -rf "$work" "$cfg"' EXIT
+# A colour-only filter (a bare brightness(0) icon) is folded into the colours and a rounded clip of runs is drawn by shader since task 717, and neither makes a group: the two switches keep the
+# counts below about this shortcut alone.
 shot() { # <out> <mode>
 	local out=$1 mode=$2
-	XDG_CONFIG_HOME="$cfg/c" XDG_DATA_HOME="$cfg/d" XDG_CACHE_HOME="$cfg/k" PULSE_SINK=claude_silent GODOT_HTML_UI_IMG_SHADOW="$mode" \
+	XDG_CONFIG_HOME="$cfg/c" XDG_DATA_HOME="$cfg/d" XDG_CACHE_HOME="$cfg/k" PULSE_SINK=claude_silent GODOT_HTML_UI_IMG_SHADOW="$mode" GODOT_HTML_UI_FOLD_FILTER=0 GODOT_HTML_UI_SHADER_CLIP=0 \
 		xvfb-run -a -s "-screen 0 1024x768x24" timeout 300 "$binary" --path "$root/modules/html_ui/tests/pixel" --rendering-driver vulkan \
 		--rendering-method forward_plus --resolution 400x300 --disable-vsync --verbose -s res://shot.gd -- img_shadow img_shadow_black img_shadow_keep --out "$out" 2>&1 |
 		grep -E "^  img_shadow|^shot:|^Canvas group runs|SHADER ERROR|^ERROR" | grep -v leaked

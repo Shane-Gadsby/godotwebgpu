@@ -621,6 +621,14 @@ not the numbers.
    A layer drawn through a viewport of its own (`mix-blend-mode`, `isolation`, a group over a projected plane) whose content has no `shader()`, Lottie, canvas, video or other moving part renders once, then only when something inside it changes
    (a change beside it renders it no more: `viewport_renders_armed` in the painter's stats), and the data texture of a list that outgrows its rows grows in place instead of recording the whole page again. `GODOT_HTML_UI_QUIET_LAYERS=0` and
    `GODOT_HTML_UI_GROW=0` turn those two off (A/B runs and the pixel tests).
+   A rounded `overflow: hidden` clip whose content is only boxes, text, images and plain layers (a transform or a fade of items that do not overlap) is no canvas group: its runs are drawn by the ambient variant of the
+   painter's shader, which takes each pixel to the clip's space and multiplies the colour by the same coverage the group's mask draw gave (an offscreen pass, a mask draw and a copy of the render target a frame, now none; a scroll layer inside it
+   moves with no update, since the clip is placed from the view's transform and the layers above it). The same variant applies a `filter` of colour functions that cannot clamp (`brightness(k <= 1)`, `grayscale`, `saturate(k <= 1)`,
+   `contrast(k <= 1)`, `invert`, in any chain: each stage is tried on the corners of the colour cube) to the runs of a flat layer, so a disabled or dimmed state needs no group, and a fade of the number sends a matrix, not a canvas item.
+   Anything else in the clip or the filter layer (another clip, a blur, a drop-shadow, a mask, a material, a blend layer, a backdrop-filter, a faded layer that overlaps, a `clip-path`) keeps the group, and so does a view that is not
+   the painter's parent (a transition's snapshot, a drag ghost). `get_paint_stats()` has `clip_groups`, `layer_groups`, `canvas_groups`, `offscreen_passes`, `shader_clips` and `folded_filters`. Where the two differ: a group multiplies the
+   picture of everything in it once, a shader multiplies each run, so where two runs overlap on the clip's curved rim the edge pixel has the clip's coverage twice (the same as Chrome, which clips each draw). `GODOT_HTML_UI_SHADER_CLIP=0` and
+   `GODOT_HTML_UI_FOLD_FILTER=0` turn them off (A/B runs and the pixel tests).
    An `<img>` whose `filter` is only `drop-shadow()`s with no blur (the 1 px or 2 px icon outline: four shadows) needs no group at all: it draws as
    the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
    batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or

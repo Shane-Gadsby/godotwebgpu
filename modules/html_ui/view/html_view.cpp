@@ -801,6 +801,16 @@ Dictionary HtmlView::get_paint_stats() const {
 	d["rows"] = st.rows;
 	d["full"] = st.full;
 	d["updates"] = (int64_t)update_serial;
+	int clip_groups = 0, layer_groups = 0, other_groups = 0, layer_viewports = 0, shader_clips = 0, folded_filters = 0;
+	painter.count_groups(clip_groups, layer_groups, other_groups, layer_viewports, shader_clips, folded_filters);
+	d["clip_groups"] = clip_groups;
+	d["layer_groups"] = layer_groups;
+	d["opacity_groups"] = other_groups;
+	d["viewport_layers"] = layer_viewports;
+	d["canvas_groups"] = clip_groups + layer_groups + other_groups;
+	d["offscreen_passes"] = clip_groups + layer_groups + other_groups + layer_viewports;
+	d["shader_clips"] = shader_clips;
+	d["folded_filters"] = folded_filters;
 	LocalVector<RID> viewports;
 	painter.get_viewport_rids(viewports);
 	Array rids;
@@ -1227,6 +1237,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		layout_tree.damage.clear();
 		scrolled_boxes.clear();
 		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
+		painter.set_world(get_global_transform(), view_transitions.paint_parent(get_canvas_item()) == get_canvas_item());
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
 		paint_soft = false;
@@ -1897,6 +1908,7 @@ void HtmlView::_update_self_texture_filter(RSE::CanvasItemTextureFilter p_textur
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
+			set_notify_transform(true); // a clip the painter draws by shader is placed by where the view is (CanvasPainter::set_world())
 			_tooling_enter_tree();
 			schedule_handler_check(); // the scene owner is known now
 			env_vars_cache.valid = false;
@@ -1985,6 +1997,9 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_ACCESSIBILITY_INVALIDATE: {
 			a11y.reset_sync();
+		} break;
+		case NOTIFICATION_TRANSFORM_CHANGED: {
+			painter.set_world(get_global_transform(), view_transitions.paint_parent(get_canvas_item()) == get_canvas_item());
 		} break;
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
