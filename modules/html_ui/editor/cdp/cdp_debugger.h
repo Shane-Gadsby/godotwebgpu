@@ -72,7 +72,12 @@ private:
 		HashSet<String> told; // The scripts (res:// paths) it was told of.
 		int64_t this_request = 0; // The id of the question to the game for `this` of each frame, 0 when none is open.
 		LocalVector<String> breakpoints; // The ids of the breakpoints it set: Godot takes them back when it leaves.
+		bool exceptions_seen = false; // Debugger.setPauseOnExceptions came (the frontend sends its setting when it attaches, which is no change).
+		bool exceptions_changed = false; // It changed whether the game stops at an error.
 	};
+	// What the Debugger panel's "ignore errors" switch of a game was before a client changed it, to give it back when the last of them leaves.
+	HashMap<int, bool> ignore_errors_before;
+	void _restore_error_breaks(int p_session);
 
 	// What the game's private questions (ids from GAME_ID_BASE up) are for.
 	struct Question {

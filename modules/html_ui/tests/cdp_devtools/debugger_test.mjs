@@ -214,6 +214,34 @@ async function main() {
 	await ws.rpc('Debugger.resume', {});
 	check('(and the call finishes)', (await gameAnswer(held))?.gold === 130);
 
+	// Pause on exceptions: Godot stops at a script error unless errors are ignored (the bell of the Debugger panel), and DevTools' button is that switch.
+	// The setting a frontend sends when it attaches is no choice of the user: it changes nothing.
+	await ws.rpc('Debugger.setPauseOnExceptions', { state: 'none' });
+	mark = ws.events.length;
+	const boom1 = gameSend({ cmd: 'boom' });
+	const err1 = await ws.waitEvent('Debugger.paused', 8000, mark);
+	check('an error stops the game as a pause on an exception, with its words', err1?.params.reason === 'exception' && /explode/.test(err1.params.data?.description ?? '') && err1.params.callFrames[0].functionName === '_boom', JSON.stringify(err1?.params).slice(0, 300));
+	await ws.rpc('Debugger.resume', {});
+	check('(the command itself was answered)', (await gameAnswer(boom1))?.boomed === true);
+	// Another DevTools turns the pause on exceptions off: errors no longer stop the game, until that DevTools is closed.
+	const muted = await wsConnect({ id: hud.id });
+	await muted.ws.rpc('Debugger.enable', {});
+	await muted.ws.rpc('Debugger.setPauseOnExceptions', { state: 'none' });
+	await muted.ws.rpc('Debugger.setPauseOnExceptions', { state: 'none' });
+	mark = ws.events.length;
+	await gameAnswer(gameSend({ cmd: 'boom' }));
+	await sleep(1200);
+	check('with pause on exceptions off an error does not stop the game', !ws.events.slice(mark).some((e) => e.method === 'Debugger.paused'));
+	muted.ws.end();
+	await sleep(600);
+	mark = ws.events.length;
+	gameSend({ cmd: 'boom' });
+	const err2 = await ws.waitEvent('Debugger.paused', 8000, mark);
+	check('and stops it again when that DevTools has closed (Godot\'s own setting is back)', err2?.params.reason === 'exception');
+	mark = ws.events.length;
+	await ws.rpc('Debugger.resume', {});
+	await ws.waitEvent('Debugger.resumed', 4000, mark);
+
 	// A pause asked for: the game stops wherever it is (the test game runs _process every frame).
 	mark = ws.events.length;
 	await ws.rpc('Debugger.pause', {});

@@ -648,6 +648,26 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 		return true;
 	}
 
+	if (method == "Debugger.setPauseOnExceptions") {
+		// Godot's debugger stops at an error unless the switch of the Debugger panel (the bell) says to ignore them, and DevTools' button is the same
+		// switch: "none" ignores errors, any other state stops at them (Godot reports only errors it did not catch, so uncaught, caught and all are alike).
+		// The setting a frontend sends when it attaches is not a choice of the user and changes nothing.
+		const String state = params.get("state", String("none"));
+		if (!client.exceptions_seen) {
+			client.exceptions_seen = true;
+			return false;
+		}
+		if (debugger) {
+			if (!ignore_errors_before.has(p_session)) {
+				ignore_errors_before[p_session] = debugger->is_ignore_error_breaks();
+			}
+			if (debugger->is_ignore_error_breaks() != (state == "none")) {
+				debugger->debug_ignore_error_breaks();
+			}
+			client.exceptions_changed = true;
+		}
+		return false; // The game answers.
+	}
 	if (method == "Debugger.enable") {
 		client.enabled = true;
 		_connect(p_session);
@@ -822,6 +842,25 @@ bool CdpGameDebugger::handle(uint32_t p_connection, int p_session, const Diction
 	return false;
 }
 
+void CdpGameDebugger::_restore_error_breaks(int p_session) {
+	for (const KeyValue<uint32_t, Client> &kv : clients) {
+		if (kv.value.session == p_session && kv.value.exceptions_changed) {
+			return; // Another client's choice stands.
+		}
+	}
+	const bool *before = ignore_errors_before.getptr(p_session);
+	if (!before) {
+		return;
+	}
+	const bool ignore = *before;
+	ignore_errors_before.erase(p_session);
+	EditorDebuggerNode *node = EditorDebuggerNode::get_singleton();
+	ScriptEditorDebugger *debugger = node ? node->get_debugger(p_session) : nullptr;
+	if (debugger && debugger->is_ignore_error_breaks() != ignore) {
+		debugger->debug_ignore_error_breaks();
+	}
+}
+
 // A client left (closed DevTools, or the page was lost): what it set in Godot's debugger goes with it.
 void CdpGameDebugger::client_closed(uint32_t p_connection) {
 	if (Client *c = clients.getptr(p_connection)) {
@@ -833,7 +872,16 @@ void CdpGameDebugger::client_closed(uint32_t p_connection) {
 			_remove_breakpoint(id);
 		}
 	}
+	int session = -1;
+	bool changed = false;
+	if (const Client *c = clients.getptr(p_connection)) {
+		session = c->session;
+		changed = c->exceptions_changed;
+	}
 	clients.erase(p_connection);
+	if (changed) {
+		_restore_error_breaks(session);
+	}
 	LocalVector<int64_t> gone;
 	for (const KeyValue<int64_t, Question> &kv : questions) {
 		if (kv.value.connection == p_connection) {
@@ -848,6 +896,7 @@ void CdpGameDebugger::client_closed(uint32_t p_connection) {
 // The game of a session ended: its stop is over. The breakpoints stay (they are Godot's, and a client set them for the next run too).
 void CdpGameDebugger::game_stopped(int p_session) {
 	_end_stop(p_session, false);
+	ignore_errors_before.erase(p_session);
 }
 
 } // namespace HtmlUI

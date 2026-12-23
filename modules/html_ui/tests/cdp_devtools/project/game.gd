@@ -43,6 +43,11 @@ func _make_view(parent: Node, view_name: String, rect: Rect2) -> HtmlView:
 	return v
 
 
+func _boom() -> void:
+	var nothing = null
+	nothing.explode()
+
+
 func _vec(a) -> Variant:
 	return Vector2(a[0], a[1]) if a is Array else a
 
@@ -71,6 +76,9 @@ func _process(_delta: float) -> void:
 				out.merge({"color": e.get_computed_style("color"), "text": e.text_content, "html": e.outer_html, "x": at.x, "y": at.y, "lx": r.get_center().x, "ly": r.get_center().y})
 		"count":
 			counting = cmd.on
+		"boom":
+			call_deferred("_boom") # A script error in a call of its own: it ends that call, not this command.
+			out["boomed"] = true
 		"gold":
 			out["gold"] = hero.add_gold(int(cmd.get("n", 5))) # A call a breakpoint in hero.gd can stop (board task 671).
 		"add":
