@@ -221,7 +221,7 @@ BoxId AnchorSession::default_anchor_box() const {
 	if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE) {
 		const NodeId implicit = ctx.dom.get_implicit_anchor(bx.node);
 		if (implicit != INVALID_NODE) {
-			const HashMap<NodeId, BoxId>::Iterator it = ctx.tree.node_to_box.find(implicit);
+			const NodeBoxMap::ConstIterator it = ctx.tree.node_to_box.find(implicit);
 			if (it) {
 				return it->value;
 			}
@@ -238,7 +238,7 @@ BoxId AnchorSession::default_anchor_box() const {
 			if (origin.node != INVALID_NODE && origin.pseudo == PSEUDO_ELEMENT_NONE) {
 				const NodeId implicit = ctx.dom.get_implicit_anchor(origin.node);
 				if (implicit != INVALID_NODE) {
-					const HashMap<NodeId, BoxId>::Iterator it = ctx.tree.node_to_box.find(implicit);
+					const NodeBoxMap::ConstIterator it = ctx.tree.node_to_box.find(implicit);
 					if (it) {
 						return it->value;
 					}

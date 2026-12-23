@@ -114,6 +114,9 @@ struct IncPage {
 	IncPage(const String &p_html, const String &p_css, const Vector2 &p_viewport = Vector2(800, 600)) {
 		viewport = p_viewport;
 		tree.incremental_enabled = true;
+		if (OS::get_singleton()->get_environment("HTML_UI_REGION_CACHE") == "0") {
+			tree.region_cache_enabled = false; // (a control run of any test: the layout of a region without the cache, task 698)
+		}
 		FontResolver::clear_font_faces();
 		FontResolver::register_font_face("PerfInter", 400, FONT_STYLE_NORMAL, TestHtmlUIPerf::Page::load_font());
 		html_parse_document("<html><body>" + p_html + "</body></html>", dom);

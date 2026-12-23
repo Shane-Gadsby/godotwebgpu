@@ -931,6 +931,13 @@ class Builder {
 	int group_depth = 0;
 	int real_depth = 0;
 	float inherited_alpha = 1.0f;
+	// Reads the opacity the plain layers around pass down, and says the chunk being built holds it (a kept chunk is not built again for another one).
+	float read_alpha() {
+		if (cur_chunk) {
+			cur_chunk->reads_alpha = true;
+		}
+		return inherited_alpha;
+	}
 	// Inside a projected layer (a 3D transform): where the plane is on the page, for mapping the pointer back onto it. `outer` is the
 	// layer transform outside the projected layer, `base` the one inside it before anything else is pushed (the picture's resolution
 	// scale is in it, which is not geometry). A projected layer inside another (a plane in a plane) adds a level: the pointer is mapped
@@ -1133,7 +1140,7 @@ class Builder {
 	const Box &box(BoxId p_id) const { return tree.boxes[p_id]; }
 	const ComputedStyle *style(BoxId p_id) const { return tree.boxes[p_id].style; }
 	BoxId box_of(NodeId p_nid) const {
-		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_nid);
+		NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_nid);
 		return it ? it->value : INVALID_BOX;
 	}
 
@@ -1267,6 +1274,9 @@ class Builder {
 	uint32_t stats_chunks_rebuilt = 0;
 	uint32_t stats_chunks_patched = 0;
 	uint32_t stats_chunks_kept = 0;
+	uint32_t stats_env_reused = 0;
+	uint64_t build_clock = 0; // this build's number (DisplayChunk::env_serial)
+	HashSet<BoxId> dirty_ancestors; // the chunks that have a chunk to be built again somewhere below them
 	uint32_t stats_ops_rebuilt = 0;
 	uint32_t stats_copied_ops = 0;
 
@@ -1342,6 +1352,9 @@ class Builder {
 			}
 		}
 		emit(op);
+		if (cur_chunk) {
+			cur_chunk->vis_inner = true;
+		}
 		visible_stack.push_back(visible);
 		if (visible.valid) {
 			visible.rect = visible.rect.intersection(p_shape.rect);
@@ -1380,6 +1393,9 @@ class Builder {
 			}
 		}
 		emit(op);
+		if (cur_chunk) {
+			cur_chunk->vis_inner = true;
+		}
 		visible_stack.push_back(visible);
 		if (visible.valid) {
 			visible.rect = visible.rect.intersection(op.shape.rect);
@@ -1402,9 +1418,12 @@ class Builder {
 		op.viewport_index = p_viewport;
 		op.mask_index = p_mask;
 		op.group_opacity = p_group && p_viewport < 0 && p_material < 0 && p_filter < 0 && p_mask < 0 && p_opacity < 1.0f;
-		op.ancestor_alpha = inherited_alpha;
+		op.ancestor_alpha = read_alpha();
 		op.shape.rect = p_material_rect;
 		emit(op);
+		if (cur_chunk) {
+			cur_chunk->vis_inner = true;
+		}
 		LayerState saved;
 		saved.transform = layer_transform;
 		saved.group_depth = group_depth;
@@ -4925,8 +4944,8 @@ class Builder {
 		}
 		ViewportSpec vs;
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
-		vs.opacity = inherited_alpha;
-		vs.inherited = inherited_alpha;
+		vs.opacity = read_alpha();
+		vs.inherited = read_alpha();
 		vs.blend = p_blend;
 		vs.hash = html_ui_hash_viewport_spec(vs);
 		cur_viewports().push_back(vs);
@@ -4956,8 +4975,8 @@ class Builder {
 		ViewportSpec vs;
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
 		vs.transform = p_transform;
-		vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f) * inherited_alpha; // the shader ignores what the page's items inherit
-		vs.inherited = inherited_alpha;
+		vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f) * read_alpha(); // the shader ignores what the page's items inherit
+		vs.inherited = read_alpha();
 		vs.blend = p_blend;
 		if (p_projection) {
 			// A projected layer is drawn like any item: what its ancestors' opacity does comes through the item, so only its own is here.
@@ -5231,7 +5250,7 @@ class Builder {
 		return env;
 	}
 
-	bool can_reuse_chunk(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
+	bool can_reuse_chunk_exact(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
 		if (p_c->env.exact_equal(p_env)) {
 			return true;
 		}
@@ -5250,6 +5269,168 @@ class Builder {
 			}
 		}
 		return false;
+	}
+
+	// The layers around two chunks are the same kind of layer when everything the builder asks of their matrix has the same answer: the text
+	// that is bitmap at its own size is the same only under the same matrix (text_uses_msdf() reads the scale to a thousandth), and anything else
+	// is a scale, a rotation or a skew, which draws its text from MSDF glyphs, forces masks and shadows to groups, and rasterises pictures at
+	// raster_factor_of() times their size.
+	static bool linear_class_same(const Transform2D &p_a, const Transform2D &p_b) {
+		if (p_a.columns[0] == p_b.columns[0] && p_a.columns[1] == p_b.columns[1]) {
+			return true;
+		}
+		if (text_transform_is_translation(p_a) || text_transform_is_translation(p_b)) {
+			return false;
+		}
+		return raster_factor_of(p_a) == raster_factor_of(p_b);
+	}
+
+	// Whether the chunk, built for the environment it holds (the layers above it), is what a build for p_env would make (task 712). Its own ops
+	// and what is below it read the translation of the layers around it only through the visible rectangle (culling, content-visibility: auto, the
+	// tiles of a shader image) and the pointer, the matrix only through its class (linear_class_same()), and the opacity they pass down only
+	// where a group layer or a viewport holds it (DisplayChunk::reads_alpha): the chunk keeps them across a change of the others.
+	bool can_reuse_chunk(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
+		const ChunkEnv &o = p_c->env;
+		if (o.exact_equal(p_env)) {
+			return true;
+		}
+		if (pc && pc->test_exact_env_only) {
+			return can_reuse_chunk_exact(p_c, p_env);
+		}
+		if (o.group_depth != p_env.group_depth || o.real_depth != p_env.real_depth || o.parent_box_type != p_env.parent_box_type || o.visible_valid != p_env.visible_valid || o.propagated_bg != p_env.propagated_bg || o.isolated != p_env.isolated) {
+			return false;
+		}
+		const bool below = p_c->child_chunk_count > 0;
+		if (below && (dirty_ancestors.has(p_c->box) || p_c->was_3d_context || p_c->was_3d_participant || p_c->was_fixed || p_c->was_top_layer || p_c->had_escaped_children || p_c->had_fixed_descendant)) {
+			return false; // a chunk below it is to be built again, and from an environment that is known only if this one is visited
+		}
+		if (o.layer_transform.columns[0] != p_env.layer_transform.columns[0] || o.layer_transform.columns[1] != p_env.layer_transform.columns[1]) {
+			if (p_c->sub_reads_linear_exact || p_c->sub_vis_unsafe || !linear_class_same(o.layer_transform, p_env.layer_transform)) {
+				return false;
+			}
+		}
+		if (o.inherited_alpha != p_env.inherited_alpha && p_c->sub_reads_alpha) {
+			return false;
+		}
+		if (o.layer_transform.columns[2] == p_env.layer_transform.columns[2] && (!p_env.visible_valid || o.visible_rect == p_env.visible_rect)) {
+			return true;
+		}
+		// Moved: the part of the page that can be seen is not the same, or it is somewhere else in the layers' own space.
+		if (p_c->sub_vis_unsafe) {
+			return false;
+		}
+		if (!below) {
+			if (!p_c->can_cull_desc) {
+				return true;
+			}
+			if (p_env.visible_valid && p_c->has_cull_bounds) {
+				// A clipping chunk intersects visible.rect with its padding box, so it must stay inside the ungrown visible rect
+				// for its inner visible.rect to remain non-empty and keep all plain descendants unculled.
+				const Rect2 guard = p_c->was_clips ? p_env.visible_rect : p_env.visible_rect.grow(VISIBLE_MARGIN);
+				return guard.encloses(p_c->cull_bounds);
+			}
+			return false;
+		}
+		if (!p_c->sub_can_cull) {
+			return true;
+		}
+		// What is culled below is judged against rectangles that are the same as this chunk's own only where no clip or layer lies between (a
+		// chunk below it that was entered with another visible rectangle, a clip or layer of its own): anywhere else it is built again.
+		if (p_c->sub_vis_altered || !p_env.visible_valid || !p_c->sub_has_cull_bounds) {
+			return false;
+		}
+		return p_env.visible_rect.grow(VISIBLE_MARGIN).encloses(p_c->sub_cull_bounds);
+	}
+
+	// A chunk whose ancestor was kept for another environment since its own was set: what `env` holds is the one it was built for, not the one it
+	// is in now. It can still be kept (see can_reuse_chunk()) but not built again alone.
+	bool chunk_env_stale(const DisplayChunk *p_c) const {
+		for (BoxId a = p_c->parent_chunk; a != INVALID_BOX;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				break;
+			}
+			const DisplayChunk *pa = out.chunks[a];
+			if (pa->env_moved_serial > p_c->env_serial) {
+				return true;
+			}
+			if (a == 0) {
+				break;
+			}
+			a = pa->parent_chunk;
+		}
+		return false;
+	}
+
+	// The chunks that are to be built again (dirty_self, dirty_subtree) and have no known environment are visited from the nearest chunk above
+	// them that has one: it and the chunks between are built again too, which sets theirs. Then works out which chunks have one below them.
+	void promote_stale_dirty() {
+		LocalVector<BoxId> queue;
+		for (BoxId c : dirty_subtree) {
+			queue.push_back(c);
+		}
+		for (BoxId c : dirty_self) {
+			queue.push_back(c);
+		}
+		for (uint32_t qi = 0; qi < queue.size(); qi++) {
+			const BoxId c = queue[qi];
+			if (c == 0 || c >= out.chunks.size() || !out.chunks[c] || !out.chunks[c]->mounted) {
+				continue;
+			}
+			const DisplayChunk *ch = out.chunks[c];
+			if (!chunk_env_stale(ch)) {
+				continue;
+			}
+			for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
+				if (a >= out.chunks.size() || !out.chunks[a]) {
+					break;
+				}
+				if (!dirty_self.has(a) && !dirty_subtree.has(a)) {
+					dirty_self.insert(a);
+					queue.push_back(a);
+				}
+				if (out.chunks[a]->env_moved_serial > ch->env_serial || a == 0) {
+					break;
+				}
+				a = out.chunks[a]->parent_chunk;
+			}
+		}
+		dirty_ancestors.clear();
+		auto climb = [&](BoxId p_c) {
+			if (p_c >= out.chunks.size() || !out.chunks[p_c]) {
+				return;
+			}
+			for (BoxId a = out.chunks[p_c]->parent_chunk; a != INVALID_BOX;) {
+				if (dirty_ancestors.has(a)) {
+					break;
+				}
+				dirty_ancestors.insert(a);
+				if (a >= out.chunks.size() || !out.chunks[a] || a == 0) {
+					break;
+				}
+				a = out.chunks[a]->parent_chunk;
+			}
+		};
+		for (BoxId c : dirty_subtree) {
+			climb(c);
+		}
+		for (BoxId c : dirty_self) {
+			climb(c);
+		}
+	}
+
+	// What a chunk and everything below it read of the layers around it: its own, joined to what the chunks below it passed up.
+	static void finish_sub_flags(DisplayChunk *p_c) {
+		p_c->sub_reads_alpha = p_c->sub_reads_alpha || p_c->reads_alpha;
+		p_c->sub_reads_linear_exact = p_c->sub_reads_linear_exact || p_c->reads_linear_exact || p_c->uses_pointer;
+		p_c->sub_vis_unsafe = p_c->sub_vis_unsafe || p_c->uses_pointer || p_c->has_shader_image_vis || p_c->has_cv_auto_desc || p_c->had_culled_desc;
+		p_c->sub_vis_altered = p_c->sub_vis_altered || p_c->vis_inner || p_c->vis_link_altered;
+		if (p_c->can_cull_desc) {
+			p_c->sub_can_cull = true;
+		}
+		if (p_c->has_cull_bounds) {
+			p_c->sub_cull_bounds = p_c->sub_has_cull_bounds ? p_c->sub_cull_bounds.merge(p_c->cull_bounds) : p_c->cull_bounds;
+			p_c->sub_has_cull_bounds = true;
+		}
 	}
 
 	void account_chunk_add(const DisplayChunk *p_c) {
@@ -5374,6 +5555,15 @@ class Builder {
 		if (p_child->had_backdrop_desc) {
 			p_parent->had_backdrop_desc = true;
 		}
+		p_parent->sub_reads_alpha = p_parent->sub_reads_alpha || p_child->sub_reads_alpha;
+		p_parent->sub_reads_linear_exact = p_parent->sub_reads_linear_exact || p_child->sub_reads_linear_exact;
+		p_parent->sub_vis_unsafe = p_parent->sub_vis_unsafe || p_child->sub_vis_unsafe;
+		p_parent->sub_vis_altered = p_parent->sub_vis_altered || p_child->sub_vis_altered;
+		p_parent->sub_can_cull = p_parent->sub_can_cull || p_child->sub_can_cull;
+		if (p_child->sub_has_cull_bounds) {
+			p_parent->sub_cull_bounds = p_parent->sub_has_cull_bounds ? p_parent->sub_cull_bounds.merge(p_child->sub_cull_bounds) : p_child->sub_cull_bounds;
+			p_parent->sub_has_cull_bounds = true;
+		}
 	}
 
 	DisplayChunk *build_chunk_for_box(BoxId p_id, BoxId p_parent_chunk, const ChunkEnv &p_env) {
@@ -5405,6 +5595,8 @@ class Builder {
 		ch->box = p_id;
 		ch->parent_chunk = p_parent_chunk;
 		ch->env = p_env;
+		ch->env_serial = build_clock;
+		ch->env_moved_serial = 0;
 		ch->mounted = true;
 
 		const Box &b = box(p_id);
@@ -5450,6 +5642,7 @@ class Builder {
 		cur_op_cursor = saved_cursor;
 
 		note_child_chunks(ch, p_id, prev_children);
+		finish_sub_flags(ch);
 
 		const uint64_t ver = out.next_chunk_version++;
 		ch->version = ver;
@@ -5504,6 +5697,9 @@ class Builder {
 		parent->child_chunk_count++;
 
 		const ChunkEnv env = capture_env(p_id);
+		if (env.visible_valid != parent->env.visible_valid || (env.visible_valid && env.visible_rect != parent->env.visible_rect)) {
+			parent->vis_link_altered = true; // a clip or a layer of the parent's lies between its visible rectangle and this chunk's
+		}
 		DisplayChunk *existing = p_id < out.chunks.size() ? out.chunks[p_id] : nullptr;
 		const bool dirty_here = force_subtree_rebuild || dirty_subtree.has(p_id) || dirty_self.has(p_id);
 		bool pseudo_dirty = false;
@@ -5518,7 +5714,14 @@ class Builder {
 		}
 		if (incremental_mode && existing && !dirty_here && !pseudo_dirty && existing->parent_chunk == parent->box && can_reuse_chunk(existing, env)) {
 			existing->mounted = true;
+			if (!existing->env.exact_equal(env)) {
+				stats_env_reused++;
+				if (existing->child_chunk_count > 0) {
+					existing->env_moved_serial = build_clock; // what is below it is not visited: its `env` is now older than this one
+				}
+			}
 			existing->env = env;
+			existing->env_serial = build_clock;
 			parent->subtree_ops += existing->subtree_ops;
 			if (!existing->escaped_outlines.is_empty()) {
 				outline_ops.append_array(existing->escaped_outlines);
@@ -5685,7 +5888,7 @@ class Builder {
 			const int vi = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, Transform2D());
 			if (vi >= 0) {
 				ViewportSpec &vs = cur_viewports().write[vi];
-				vs.opacity = inherited_alpha; // the group above faded it
+				vs.opacity = read_alpha(); // the group above faded it
 				if (outer_material >= 0) {
 					merge_viewport_rect(vi, material_rect);
 				}
@@ -5698,7 +5901,7 @@ class Builder {
 		auto fix_opacity = [&](int p_vi) {
 			if (taken && p_vi >= 0) {
 				ViewportSpec &vs = cur_viewports().write[p_vi];
-				vs.opacity = inherited_alpha;
+				vs.opacity = read_alpha();
 				vs.hash = html_ui_hash_viewport_spec(vs);
 			}
 		};
@@ -5725,7 +5928,7 @@ class Builder {
 				if (viewport_index >= 0) {
 					ViewportSpec &vs = cur_viewports().write[viewport_index];
 					vs.stages = chain_stages;
-					vs.inherited = inherited_alpha;
+					vs.inherited = read_alpha();
 					vs.hash = html_ui_hash_viewport_spec(vs);
 					fix_opacity(viewport_index);
 				}
@@ -5742,7 +5945,7 @@ class Builder {
 						ViewportSpec &vs = cur_viewports().write[viewport_index];
 						vs.filter = filter_index;
 						vs.filter_hash = fs.hash;
-						vs.inherited = inherited_alpha;
+						vs.inherited = read_alpha();
 						vs.hash = html_ui_hash_viewport_spec(vs);
 						fix_opacity(viewport_index);
 						filter_in_viewport = true;
@@ -5817,6 +6020,9 @@ class Builder {
 				const float res = cur_viewports()[viewport_index].resolution;
 				ProjectionLevel level;
 				level.outer = layer_transform;
+				if (cur_chunk) {
+					cur_chunk->reads_linear_exact = true; // the picture's resolution scales the whole matrix, and its raster factor follows
+				}
 				if (res > 1.0f) {
 					layer_transform = layer_transform * Transform2D().scaled(Vector2(res, res));
 				}
@@ -5884,8 +6090,8 @@ class Builder {
 					const Vector2 to(Math::ceil(r.position.x + r.size.x), Math::ceil(r.position.y + r.size.y));
 					if (to.x - from.x >= 1.0f && to.y - from.y >= 1.0f) {
 						vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
-						vs.opacity = inherited_alpha;
-						vs.inherited = inherited_alpha;
+						vs.opacity = read_alpha();
+						vs.inherited = read_alpha();
 						vs.hash = html_ui_hash_viewport_spec(vs);
 						cur_viewports().push_back(vs);
 						push_layer(p_id, 1.0f, Transform2D(), -1, vs.rect, -1, cur_viewports().size() - 1);
@@ -6377,6 +6583,10 @@ class Builder {
 			return;
 		}
 		DisplayChunk *ch = out.chunks[p_id];
+		if (chunk_env_stale(ch)) {
+			incremental_abort = true; // its environment is not known (the chunks above it were kept for another): the caller records the whole list
+			return;
+		}
 		const BoxId parent_id = ch->parent_chunk;
 		const ChunkEnv env = ch->env;
 		const uint32_t old_subtree_ops = ch->subtree_ops;
@@ -6422,6 +6632,8 @@ class Builder {
 			ch->box = p_id;
 			ch->parent_chunk = parent_id;
 			ch->env = env;
+			ch->env_serial = build_clock;
+			ch->env_moved_serial = 0;
 			ch->mounted = true;
 			for (BoxId cid : prev_children) {
 				if (cid < out.chunks.size() && out.chunks[cid] && out.chunks[cid]->parent_chunk == p_id) {
@@ -6442,6 +6654,23 @@ class Builder {
 
 		const int64_t ops_delta = (int64_t)ch->subtree_ops - (int64_t)old_subtree_ops;
 		bubble_ops_and_version(parent_id, ops_delta, ch->subtree_version);
+		// What the chunk reads now is added to what the chunks above it hold of what is below them (it only grows, until they are built again).
+		for (BoxId a = parent_id; a != INVALID_BOX;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				break;
+			}
+			DisplayChunk *ac = out.chunks[a];
+			propagate_child_flags_to_parent(ch, ac);
+			if (cull_on && p_id < cull_plain.size() && cull_plain[p_id]) {
+				ac->sub_can_cull = true;
+				ac->sub_cull_bounds = ac->sub_has_cull_bounds ? ac->sub_cull_bounds.merge(cull_extent[p_id]) : cull_extent[p_id];
+				ac->sub_has_cull_bounds = true;
+			}
+			if (a == 0) {
+				break;
+			}
+			a = ac->parent_chunk;
+		}
 
 		if (!ch->own_outlines && !outline_lists_equal(old_escaped_outlines, ch->escaped_outlines)) {
 			for (BoxId a = parent_id; a != INVALID_BOX;) {
@@ -6516,7 +6745,7 @@ class Builder {
 		const DisplayChunk *ch = out.chunks[p_id];
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
-		if (!ch || !st || !ch->mounted || ch->box != p_id || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.first_child != INVALID_BOX || b.position_hidden) {
+		if (!ch || !st || !ch->mounted || ch->box != p_id || chunk_env_stale(ch) || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.first_child != INVALID_BOX || b.position_hidden) {
 			return false;
 		}
 		if (ch->child_chunk_count != 0 || ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
@@ -7222,6 +7451,9 @@ class Builder {
 			}
 		}
 
+		// 6b. A chunk to be built again whose environment is not known is built from the nearest chunk above it that has one (task 712).
+		promote_stale_dirty();
+
 		// 7. Prune redundant entries covered by a dirty_subtree ancestor, then rebuild top-down by chunk depth.
 		struct WorkItem {
 			BoxId id;
@@ -7269,6 +7501,7 @@ class Builder {
 		stats_chunks_rebuilt = 0;
 		stats_chunks_patched = 0;
 		stats_chunks_kept = 0;
+		stats_env_reused = 0;
 		stats_ops_rebuilt = 0;
 		stats_copied_ops = 0;
 
@@ -7305,6 +7538,7 @@ class Builder {
 				dirty_self.insert(c);
 			}
 			follow_up_dirty_self.clear();
+			promote_stale_dirty();
 			collect_sorted(work);
 			for (const WorkItem &w : work) {
 				if (UpdateBudget::exceeded() || incremental_abort) {
@@ -7348,6 +7582,7 @@ class Builder {
 		pc->chunks_total = out.chunks_total;
 		pc->chunks_rebuilt = stats_chunks_rebuilt;
 		pc->chunks_patched = stats_chunks_patched;
+		pc->env_reused = stats_env_reused;
 		pc->chunks_kept = out.chunks_total > stats_chunks_rebuilt ? out.chunks_total - stats_chunks_rebuilt : 0;
 		pc->ops_rebuilt = stats_ops_rebuilt;
 		pc->recorded = out.chunks_total;
@@ -7478,6 +7713,8 @@ public:
 			return;
 		}
 		root_box = tree.root();
+		build_clock = out.build_serial + 1;
+		dirty_ancestors.clear();
 		compute_fx_state();
 		if (try_incremental_build()) {
 			out.build_serial++;

@@ -33,8 +33,10 @@
 #include "../../view/html_element.h"
 #include "../../view/html_view.h"
 #include "cdp_domains.h"
+#include "cdp_output.h"
 #include "cdp_page.h"
 #include "cdp_session.h"
+#include "cdp_snippet.h"
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
@@ -42,7 +44,9 @@
 #include "core/debugger/script_debugger.h"
 #include "core/io/resource_loader.h"
 #include "core/math/expression.h"
+#include "core/object/callable_mp.h"
 #include "core/object/script_language.h"
+#include "core/os/os.h"
 #include "core/variant/typed_array.h"
 #include "core/variant/variant_parser.h"
 #include "scene/main/node.h"
@@ -70,7 +74,44 @@ class CdpScope : public Object {
 	GDCLASS(CdpScope, Object);
 
 	CdpSession *session = nullptr;
+	// The locals and members of the top frame while the game is stopped at a breakpoint (read when an input starts), and which are members.
+	Dictionary frame;
+	HashSet<String> frame_members;
 
+	void _load_frame() {
+		frame.clear();
+		frame_members.clear();
+		ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
+		ScriptLanguage *language = debugger ? debugger->get_break_language() : nullptr;
+		if (!language || language->debug_get_stack_level_count() <= 0) {
+			return;
+		}
+		List<String> names;
+		List<Variant> values;
+		language->debug_get_stack_level_members(0, &names, &values);
+		_take_frame(names, values, true);
+		names.clear();
+		values.clear();
+		language->debug_get_stack_level_locals(0, &names, &values);
+		_take_frame(names, values, false);
+	}
+	void _take_frame(const List<String> &p_names, const List<Variant> &p_values, bool p_members) {
+		List<Variant>::ConstIterator v = p_values.begin();
+		for (const String &name : p_names) {
+			if (v == p_values.end()) {
+				break;
+			}
+			if (name.is_valid_ascii_identifier() && frame.size() < MAX_NAMES) {
+				frame[name] = *v;
+				if (p_members) {
+					frame_members.insert(name);
+				} else {
+					frame_members.erase(name);
+				}
+			}
+			++v;
+		}
+	}
 	HtmlView *_view() const {
 		return session && session->get_page() ? session->get_page()->get_view() : nullptr;
 	}
@@ -116,6 +157,17 @@ protected:
 
 	bool _get(const StringName &p_name, Variant &r_ret) const {
 		const String name = p_name;
+		if (frame.has(name)) {
+			r_ret = frame[name];
+			return true;
+		}
+		if (session) {
+			const Dictionary &vars = session->get_console_state().eval.vars;
+			if (vars.has(name)) {
+				r_ret = vars[name];
+				return true;
+			}
+		}
 		HtmlView *view = _view();
 		if (name == "globalThis" || name == "document") {
 			r_ret = Variant(const_cast<CdpScope *>(this));
@@ -185,7 +237,10 @@ public:
 		session = p_session;
 		missed = false;
 		missed_name = String();
+		_load_frame();
 	}
+	const Dictionary &get_frame() const { return frame; }
+	bool is_frame_member(const String &p_name) const { return frame_members.has(p_name); }
 
 	// The names an input can use. With p_classes the global classes too (they are not listed when the scope is opened: reading one
 	// loads its script).
@@ -193,6 +248,14 @@ public:
 		Vector<String> names;
 		for (const char *n : { "document", "globalThis", "model", "root", "scene", "tree", "view" }) {
 			names.push_back(n);
+		}
+		for (const Variant &key : frame.keys()) {
+			names.push_back(key);
+		}
+		if (session) {
+			for (const Variant &key : session->get_console_state().eval.vars.keys()) {
+				names.push_back(key);
+			}
 		}
 		if (ProjectSettings::get_singleton()) {
 			List<PropertyInfo> settings;
@@ -220,6 +283,11 @@ public:
 			}
 		}
 		names.sort();
+		for (int i = names.size() - 1; i > 0; i--) {
+			if (names[i] == names[i - 1]) {
+				names.remove_at(i);
+			}
+		}
 		return names;
 	}
 
@@ -238,6 +306,11 @@ public:
 CdpEvalState::~CdpEvalState() {
 	if (Object *o = ObjectDB::get_instance(scope)) {
 		memdelete(o);
+	}
+	for (const ObjectID &id : awaits) {
+		if (Object *o = ObjectDB::get_instance(id)) {
+			memdelete(o);
+		}
 	}
 }
 
@@ -329,14 +402,24 @@ static Variant _held_value(CdpSession &p_session, const String &p_id, const CdpE
 	return it->value.value;
 }
 
-static String _hold(CdpSession &p_session, const Variant &p_value, const String &p_group, ObjectID p_owner, const String &p_key) {
+namespace {
+// Where a value was read from: what an edit of it writes back to.
+struct Provenance {
+	ObjectID owner;
+	String parent;
+	String key;
+};
+} // namespace
+
+static String _hold(CdpSession &p_session, const Variant &p_value, const String &p_group, const Provenance &p_from) {
 	CdpEvalState &state = p_session.get_console_state().eval;
 	const String id = vformat("obj:%d", state.next_object++);
 	CdpEvalState::Held h;
 	h.value = p_value;
 	h.group = p_group;
-	h.owner = p_owner;
-	h.key = p_key;
+	h.owner = p_from.owner;
+	h.parent = p_from.parent;
+	h.key = p_from.key;
 	state.held[id] = h;
 	state.order.push_back(id);
 	while (state.order.size() > CdpEvalState::MAX_HELD) {
@@ -435,7 +518,7 @@ static void _script_variables(Object *p_object, Vector<PropertyInfo> &r_list) {
 	}
 }
 
-Dictionary cdp_remote_object(CdpSession &p_session, const Variant &p_value, const String &p_group, bool p_preview) {
+static Dictionary _remote(CdpSession &p_session, const Variant &p_value, const String &p_group, bool p_preview, const Provenance &p_from) {
 	Dictionary o;
 	switch (p_value.get_type()) {
 		case Variant::NIL:
@@ -474,7 +557,7 @@ Dictionary cdp_remote_object(CdpSession &p_session, const Variant &p_value, cons
 			o["type"] = "object";
 			o["className"] = "Dictionary";
 			o["description"] = description;
-			o["objectId"] = _hold(p_session, p_value, p_group, ObjectID(), String());
+			o["objectId"] = _hold(p_session, p_value, p_group, p_from);
 			if (p_preview) {
 				_add_list_preview(o, p_value, description, false);
 			}
@@ -500,7 +583,7 @@ Dictionary cdp_remote_object(CdpSession &p_session, const Variant &p_value, cons
 			o["type"] = "object";
 			o["className"] = _object_label(obj);
 			o["description"] = description;
-			o["objectId"] = _hold(p_session, p_value, p_group, ObjectID(), String());
+			o["objectId"] = _hold(p_session, p_value, p_group, p_from);
 			if (p_preview) {
 				Vector<PropertyInfo> vars;
 				_script_variables(obj, vars);
@@ -531,7 +614,7 @@ Dictionary cdp_remote_object(CdpSession &p_session, const Variant &p_value, cons
 		o["subtype"] = "array";
 		o["className"] = p_value.get_type() == Variant::ARRAY ? String("Array") : Variant::get_type_name(p_value.get_type());
 		o["description"] = description;
-		o["objectId"] = _hold(p_session, p_value, p_group, ObjectID(), String());
+		o["objectId"] = _hold(p_session, p_value, p_group, p_from);
 		if (p_preview) {
 			_add_list_preview(o, a, description, true);
 		}
@@ -546,8 +629,12 @@ Dictionary cdp_remote_object(CdpSession &p_session, const Variant &p_value, cons
 	o["type"] = "object";
 	o["className"] = type_name;
 	o["description"] = description;
-	o["objectId"] = _hold(p_session, p_value, p_group, ObjectID(), String());
+	o["objectId"] = _hold(p_session, p_value, p_group, p_from);
 	return o;
+}
+
+Dictionary cdp_remote_object(CdpSession &p_session, const Variant &p_value, const String &p_group, bool p_preview) {
+	return _remote(p_session, p_value, p_group, p_preview, Provenance());
 }
 
 // The value as JSON (returnByValue): what is not plain data is its text.
@@ -605,13 +692,13 @@ static Dictionary _error_object(const String &p_class, const String &p_message) 
 	return d;
 }
 
-void cdp_evaluate_throws(CdpResponse &r_response, const String &p_class, const String &p_message) {
+void cdp_evaluate_throws(CdpResponse &r_response, const String &p_class, const String &p_message, int p_line, int p_column) {
 	const Dictionary error = _error_object(p_class, p_message);
 	Dictionary details;
 	details["exceptionId"] = 1;
 	details["text"] = "Uncaught";
-	details["lineNumber"] = 0;
-	details["columnNumber"] = 0;
+	details["lineNumber"] = MAX(0, p_line - 1);
+	details["columnNumber"] = MAX(0, p_column);
 	details["exception"] = error;
 	details["executionContextId"] = EXECUTION_CONTEXT;
 	r_response.result["result"] = error;
@@ -773,6 +860,268 @@ static Array _inputs(CdpSession &p_session) {
 	return inputs;
 }
 
+// Whether the text calls something (`model.add_gold(5)`): an input that does not cannot have changed the game.
+static bool _has_call(const String &p_text) {
+	char32_t quote = 0;
+	char32_t before = 0;
+	for (int i = 0; i < p_text.length(); i++) {
+		const char32_t c = p_text[i];
+		if (quote != 0) {
+			if (c == '\\') {
+				i++;
+			} else if (c == quote) {
+				quote = 0;
+			}
+			continue;
+		}
+		if (c == '\'' || c == '"') {
+			quote = c;
+			before = c;
+			continue;
+		}
+		if (c == '(' && (before == '_' || before == ')' || before == ']' || is_ascii_alphanumeric_char(before))) {
+			return true;
+		}
+		if (c != ' ' && c != '\t') {
+			before = c;
+		}
+	}
+	return false;
+}
+
+// What an input that ran may have changed is told to the page, so it shows the new values without the author having to remember to.
+static void _notify_view(CdpSession &p_session) {
+	CdpPage *page = p_session.get_page();
+	if (page && page->get_view()) {
+		page->get_view()->notify_changed();
+	}
+}
+
+// The answer of an input that ran: the value as the frontend asked for it.
+static void _answer(CdpSession &p_session, const Dictionary &p_params, const Variant &p_value, bool p_has_value, CdpResponse &r_response) {
+	if (!p_has_value) {
+		Dictionary result;
+		result["type"] = "undefined";
+		r_response.result["result"] = result;
+		return;
+	}
+	if (cdp_get_bool(p_params, "returnByValue")) {
+		Dictionary result;
+		const Variant plain = _by_value(p_value, 0);
+		result["type"] = plain.get_type() == Variant::NIL ? "undefined" : (plain.get_type() == Variant::DICTIONARY || plain.get_type() == Variant::ARRAY ? "object" : "string");
+		if (plain.get_type() == Variant::BOOL) {
+			result["type"] = "boolean";
+		} else if (plain.get_type() == Variant::INT || plain.get_type() == Variant::FLOAT) {
+			result["type"] = "number";
+		}
+		if (plain.get_type() != Variant::NIL) {
+			result["value"] = plain;
+		}
+		r_response.result["result"] = result;
+		return;
+	}
+	r_response.result["result"] = cdp_remote_object(p_session, p_value, cdp_get_string(p_params, "objectGroup"), cdp_get_bool(p_params, "generatePreview"));
+}
+
+// The names a statement can use: the console's own, then its variables, then the locals and members of a paused frame.
+static Dictionary _statement_members(CdpSession &p_session, CdpScope *p_scope) {
+	Dictionary members;
+	for (const char *n : { "view", "model", "tree", "root", "scene", "document", "_last" }) {
+		members[n] = p_scope->get(n);
+	}
+	const Array inputs = _inputs(p_session);
+	for (int i = 0; i < inputs.size() && i < CdpEvalState::MAX_SELECTED; i++) {
+		members["_" + itos(i)] = inputs[i];
+	}
+	const Dictionary &vars = p_session.get_console_state().eval.vars;
+	for (const Variant &key : vars.keys()) {
+		members[key] = vars[key];
+	}
+	for (const Variant &key : p_scope->get_frame().keys()) {
+		members[key] = p_scope->get_frame()[key];
+	}
+	return members;
+}
+
+// After statements ran: the console's variables keep their values, and the members of a paused frame that the input changed are written back.
+static void _keep_members(CdpSession &p_session, CdpScope *p_scope, const Dictionary &p_after, const Dictionary &p_before, const Vector<String> &p_declared) {
+	CdpEvalState &state = p_session.get_console_state().eval;
+	for (const Variant &key : Array(state.vars.keys())) {
+		if (p_after.has(key)) {
+			state.vars[key] = p_after[key];
+		}
+	}
+	for (const String &name : p_declared) {
+		if ((state.vars.has(name) || state.vars.size() < CdpEvalState::MAX_VARS) && p_after.has(name)) {
+			state.vars[name] = p_after[name];
+		}
+	}
+	if (p_scope->get_frame().is_empty()) {
+		return;
+	}
+	ScriptDebugger *debugger = EngineDebugger::get_script_debugger();
+	ScriptLanguage *language = debugger ? debugger->get_break_language() : nullptr;
+	ScriptInstance *instance = language ? language->debug_get_stack_level_instance(0) : nullptr;
+	if (!instance) {
+		return;
+	}
+	for (const Variant &key : p_scope->get_frame().keys()) {
+		const String name = key;
+		if (p_scope->is_frame_member(name) && p_after.has(key) && p_before.has(key) && !p_after[key].hash_compare(p_before[key])) {
+			instance->set(name, p_after[key]);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// An input that waits (`await get_tree().create_timer(1).timeout`)
+
+// What a client is waiting for: the script object of the input stays alive until its signal arrives, then the answer is sent. The wait is
+// bounded; a script error after the wait goes to the game's output, as the capture of an input ends when it first returns.
+class CdpAwait : public Object {
+	GDCLASS(CdpAwait, Object);
+
+	CdpSession *session = nullptr;
+	int64_t message_id = 0;
+	Dictionary params;
+	Ref<RefCounted> instance;
+	Variant waiting; // The state of the script that waits: it must be kept, or the wait is lost.
+	Dictionary members;
+	Dictionary before;
+	Vector<String> declared;
+	bool has_value = false;
+	bool done = false;
+	uint64_t deadline_msec = 0;
+
+	void _finish(const Variant &p_value, const String &p_error) {
+		if (done) {
+			return;
+		}
+		done = true;
+		CdpResponse response;
+		if (p_error.is_empty()) {
+			cdp_snippet_read_members(instance, members);
+			CdpScope *scope = _scope_of(*session);
+			_keep_members(*session, scope, members, before, declared);
+			if (has_value) {
+				session->get_console_state().eval.last_result = p_value;
+			}
+			_answer(*session, params, p_value, has_value, response);
+			_notify_view(*session);
+		} else {
+			cdp_evaluate_throws(response, "Error", p_error);
+		}
+		instance = Ref<RefCounted>();
+		waiting = Variant();
+		session->send_response(message_id, response);
+	}
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	bool is_done() const { return done; }
+	void _completed(const Variant &p_value) { _finish(p_value, String()); }
+	void check_deadline(uint64_t p_now) {
+		if (!done && p_now >= deadline_msec) {
+			_finish(Variant(), vformat("The input waited %d seconds for its signal and gave up.", int(CdpEvalState::AWAIT_SECONDS)));
+		}
+	}
+	void expire_now() { deadline_msec = 0; }
+	void set_deadline_seconds(double p_seconds) { deadline_msec = OS::get_singleton()->get_ticks_msec() + uint64_t(p_seconds * 1000.0); }
+
+	static CdpAwait *make(CdpSession &p_session, const Dictionary &p_params, const CdpSnippetResult &p_result, const Dictionary &p_members, const Dictionary &p_before) {
+		CdpAwait *a = memnew(CdpAwait);
+		a->session = &p_session;
+		a->message_id = p_session.get_current_id();
+		a->params = p_params.duplicate();
+		a->instance = p_result.instance;
+		a->waiting = p_result.waiting;
+		a->members = p_members;
+		a->before = p_before;
+		a->declared = p_result.declared;
+		a->has_value = p_result.has_value;
+		a->set_deadline_seconds(p_session.get_console_state().eval.await_seconds);
+		Object *state = p_result.waiting.get_validated_object();
+		state->connect("completed", callable_mp(a, &CdpAwait::_completed), CONNECT_ONE_SHOT);
+		return a;
+	}
+};
+
+void cdp_evaluate_tick(CdpSession &p_session) {
+	CdpEvalState &state = p_session.get_console_state().eval;
+	if (state.awaits.is_empty()) {
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	Vector<ObjectID> keep;
+	for (const ObjectID &id : state.awaits) {
+		CdpAwait *a = Object::cast_to<CdpAwait>(ObjectDB::get_instance(id));
+		if (!a) {
+			continue;
+		}
+		a->check_deadline(now);
+		if (a->is_done()) {
+			memdelete(a);
+		} else {
+			keep.push_back(id);
+		}
+	}
+	state.awaits = keep;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Statements
+
+static void _run_statements(CdpSession &p_session, const Dictionary &p_params, const String &p_text, CdpResponse &r_response) {
+	CdpEvalState &state = p_session.get_console_state().eval;
+	if (state.awaits.size() >= CdpEvalState::MAX_AWAITS) {
+		cdp_evaluate_throws(r_response, "Error", vformat("%d inputs are waiting for a signal already.", CdpEvalState::MAX_AWAITS));
+		return;
+	}
+	CdpScope *scope = _scope_of(p_session);
+	Dictionary members = _statement_members(p_session, scope);
+	const Dictionary before = members.duplicate();
+	CdpSnippetResult result;
+	{
+		NoErrorBreaks no_breaks;
+		result = cdp_snippet_run(cdp_snippet_rewrite(p_text), members);
+	}
+	const bool several_lines = p_text.strip_edges().contains_char('\n');
+	switch (result.state) {
+		case SNIPPET_UNAVAILABLE:
+			cdp_evaluate_throws(r_response, "Error", result.message);
+			return;
+		case SNIPPET_COMPILE_ERROR:
+		case SNIPPET_RUN_ERROR: {
+			String message = result.message;
+			if (several_lines && result.line > 0) {
+				message += vformat(" (line %d)", result.line);
+			}
+			cdp_evaluate_throws(r_response, result.state == SNIPPET_COMPILE_ERROR ? "SyntaxError" : "Error", message, result.line, result.column);
+			if (result.state == SNIPPET_RUN_ERROR) {
+				_keep_members(p_session, scope, members, before, result.declared);
+				_notify_view(p_session);
+			}
+			return;
+		}
+		case SNIPPET_PENDING: {
+			CdpAwait *a = CdpAwait::make(p_session, p_params, result, members, before);
+			state.awaits.push_back(a->get_instance_id());
+			r_response.deferred = true;
+			return;
+		}
+		case SNIPPET_DONE:
+			break;
+	}
+	_keep_members(p_session, scope, members, before, result.declared);
+	if (result.has_value) {
+		state.last_result = result.value;
+	}
+	_answer(p_session, p_params, result.value, result.has_value, r_response);
+	_notify_view(p_session);
+}
+
 void cdp_evaluate_expression(CdpSession &p_session, const Dictionary &p_params, const String &p_text, CdpResponse &r_response) {
 	CdpPage *page = p_session.get_page();
 	if (!page->get_view()) {
@@ -787,8 +1136,15 @@ void cdp_evaluate_expression(CdpSession &p_session, const Dictionary &p_params, 
 	}
 	Ref<Expression> expression;
 	expression.instantiate();
-	if (expression->parse(text) != OK) {
-		cdp_evaluate_throws(r_response, "SyntaxError", expression->get_error_text());
+	// Expression's parser reads the first expression and ignores the rest (`a b` is `a`), so what follows is looked for here.
+	const bool parsed = expression->parse(text) == OK;
+	if (!parsed || cdp_snippet_is_statements(text)) {
+		if (preview_only) {
+			cdp_evaluate_throws(r_response, "SyntaxError", parsed ? String("Unexpected token") : expression->get_error_text());
+		} else {
+			// Not one expression: statements (`model.gold = 500`, `var x = 3`, a loop), with the value of the last line when it has one.
+			_run_statements(p_session, p_params, p_text, r_response);
+		}
 		return;
 	}
 	CdpScope *scope = _scope_of(p_session);
@@ -812,26 +1168,13 @@ void cdp_evaluate_expression(CdpSession &p_session, const Dictionary &p_params, 
 		}
 		return;
 	}
-	CdpEvalState &state = p_session.get_console_state().eval;
 	if (!preview_only) {
-		state.last_result = value;
-	}
-	if (cdp_get_bool(p_params, "returnByValue")) {
-		Dictionary result;
-		const Variant plain = _by_value(value, 0);
-		result["type"] = plain.get_type() == Variant::NIL ? "undefined" : (plain.get_type() == Variant::DICTIONARY || plain.get_type() == Variant::ARRAY ? "object" : "string");
-		if (plain.get_type() == Variant::BOOL) {
-			result["type"] = "boolean";
-		} else if (plain.get_type() == Variant::INT || plain.get_type() == Variant::FLOAT) {
-			result["type"] = "number";
+		p_session.get_console_state().eval.last_result = value;
+		if (_has_call(text)) {
+			_notify_view(p_session); // A call may have changed the game.
 		}
-		if (plain.get_type() != Variant::NIL) {
-			result["value"] = plain;
-		}
-		r_response.result["result"] = result;
-		return;
 	}
-	r_response.result["result"] = cdp_remote_object(p_session, value, cdp_get_string(p_params, "objectGroup"), cdp_get_bool(p_params, "generatePreview"));
+	_answer(p_session, p_params, value, true, r_response);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -870,6 +1213,52 @@ static String _method_signature(const MethodInfo &p_method) {
 	return vformat("function %s(%s) { [GDScript] }", String(p_method.name), args); // The frontend shows a function from a description in this form.
 }
 
+// Methods as function rows, which is what completion offers after a dot.
+static void _add_function_row(Array &r_result, HashSet<String> &r_have, const String &p_name, const String &p_signature) {
+	if (p_name.is_empty() || p_name.begins_with("_") || p_name.begins_with("@") || r_have.has(p_name) || r_result.size() >= MAX_PROPERTIES + 1500) {
+		return;
+	}
+	r_have.insert(p_name);
+	Dictionary f;
+	f["type"] = "function";
+	f["className"] = "Function";
+	f["description"] = p_signature;
+	r_result.push_back(_property_row(p_name, f, false));
+}
+
+static void _add_method_rows(const Variant &p_value, Array &r_result) {
+	HashSet<String> have;
+	for (const Variant &row : r_result) {
+		have.insert(Dictionary(row)["name"]);
+	}
+	if (p_value.get_type() == Variant::OBJECT) {
+		Object *o = p_value.get_validated_object();
+		if (!o) {
+			return;
+		}
+		if (Object::cast_to<CdpScope>(o)) {
+			// The console's global object: the engine's functions that are not a method of anything (`print`, `str`, `min`).
+			List<StringName> functions;
+			Variant::get_utility_function_list(&functions);
+			for (const StringName &f : functions) {
+				_add_function_row(r_result, have, f, vformat("function %s() { [GDScript] }", String(f)));
+			}
+			return;
+		}
+		List<MethodInfo> methods;
+		o->get_method_list(&methods);
+		for (const MethodInfo &m : methods) {
+			_add_function_row(r_result, have, m.name, _method_signature(m));
+		}
+		return;
+	}
+	List<StringName> names;
+	Variant::get_builtin_method_list(p_value.get_type(), &names);
+	for (const StringName &n : names) {
+		_add_function_row(r_result, have, n, vformat("function %s() { [GDScript] }", String(n)));
+	}
+}
+
 static void _list_object(CdpSession &p_session, Object *p_object, const String &p_group, bool p_preview, bool p_non_indexed, Array &r_result, Array &r_internal) {
 	Vector<PropertyInfo> vars;
 	_script_variables(p_object, vars);
@@ -881,7 +1270,10 @@ static void _list_object(CdpSession &p_session, Object *p_object, const String &
 		bool valid = false;
 		const Variant v = p_object->get(p.name, &valid);
 		listed.insert(p.name);
-		Dictionary value = cdp_remote_object(p_session, valid ? v : Variant(), p_group, p_preview);
+		Provenance from;
+		from.owner = p_object->get_instance_id();
+		from.key = p.name;
+		Dictionary value = _remote(p_session, valid ? v : Variant(), p_group, p_preview, from);
 		r_result.push_back(_property_row(p.name, value, !(p.usage & PROPERTY_USAGE_READ_ONLY)));
 	}
 	List<PropertyInfo> all;
@@ -899,7 +1291,10 @@ static void _list_object(CdpSession &p_session, Object *p_object, const String &
 			continue;
 		}
 		listed.insert(p.name);
-		r_result.push_back(_property_row(p.name, cdp_remote_object(p_session, v, p_group, p_preview), !(p.usage & PROPERTY_USAGE_READ_ONLY)));
+		Provenance from;
+		from.owner = p_object->get_instance_id();
+		from.key = p.name;
+		r_result.push_back(_property_row(p.name, _remote(p_session, v, p_group, p_preview, from), !(p.usage & PROPERTY_USAGE_READ_ONLY)));
 	}
 	// The script's own methods, as functions: they are what completion offers after a dot.
 	Ref<Script> script = p_object->get_script();
@@ -971,6 +1366,8 @@ bool cdp_evaluate_properties(CdpSession &p_session, const Dictionary &p_params, 
 	}
 	const bool preview = cdp_get_bool(p_params, "generatePreview");
 	const bool non_indexed = cdp_get_bool(p_params, "nonIndexedPropertiesOnly");
+	// What completion asks for (the frontend sends ownProperties false with nonIndexedPropertiesOnly): the methods too, as functions.
+	const bool completion = non_indexed && p_params.has("ownProperties") && !cdp_get_bool(p_params, "ownProperties");
 	if (value.get_type() == Variant::OBJECT) {
 		Object *o = value.get_validated_object();
 		if (!o) {
@@ -978,6 +1375,9 @@ bool cdp_evaluate_properties(CdpSession &p_session, const Dictionary &p_params, 
 			return true;
 		}
 		_list_object(p_session, o, group, preview, non_indexed, r_result, r_internal);
+		if (completion) {
+			_add_method_rows(value, r_result);
+		}
 		return true;
 	}
 	if (value.get_type() == Variant::DICTIONARY) {
@@ -985,10 +1385,17 @@ bool cdp_evaluate_properties(CdpSession &p_session, const Dictionary &p_params, 
 		const Array keys = d.keys();
 		for (int i = 0; i < keys.size() && i < CdpEvalState::MAX_LISTED; i++) {
 			const Variant key = keys[i];
-			r_result.push_back(_property_row(key.get_type() == Variant::STRING ? String(key) : _variant_text(key), cdp_remote_object(p_session, d[key], group, preview), true));
+			const String name = key.get_type() == Variant::STRING ? String(key) : _variant_text(key);
+			Provenance from;
+			from.parent = p_object_id;
+			from.key = name;
+			r_result.push_back(_property_row(name, _remote(p_session, d[key], group, preview, from), true));
 		}
 		if (keys.size() > CdpEvalState::MAX_LISTED) {
 			r_internal.push_back(_internal_row("[[not listed]]", _string_value(vformat("%d more entries", keys.size() - CdpEvalState::MAX_LISTED))));
+		}
+		if (completion) {
+			_add_method_rows(value, r_result);
 		}
 		return true;
 	}
@@ -996,7 +1403,10 @@ bool cdp_evaluate_properties(CdpSession &p_session, const Dictionary &p_params, 
 		const Array a = value;
 		if (!non_indexed) {
 			for (int i = 0; i < a.size() && i < CdpEvalState::MAX_LISTED; i++) {
-				r_result.push_back(_property_row(itos(i), cdp_remote_object(p_session, a[i], group, preview), true));
+				Provenance from;
+				from.parent = p_object_id;
+				from.key = itos(i);
+				r_result.push_back(_property_row(itos(i), _remote(p_session, a[i], group, preview, from), true));
 			}
 		}
 		Dictionary length;
@@ -1010,6 +1420,9 @@ bool cdp_evaluate_properties(CdpSession &p_session, const Dictionary &p_params, 
 		if (a.size() > CdpEvalState::MAX_LISTED && !non_indexed) {
 			r_internal.push_back(_internal_row("[[not listed]]", _string_value(vformat("%d more entries", a.size() - CdpEvalState::MAX_LISTED))));
 		}
+		if (completion) {
+			_add_method_rows(value, r_result);
+		}
 		return true;
 	}
 	// A built-in value: its components.
@@ -1019,8 +1432,14 @@ bool cdp_evaluate_properties(CdpSession &p_session, const Dictionary &p_params, 
 		bool valid = false;
 		const Variant v = value.get_named(m, valid);
 		if (valid) {
-			r_result.push_back(_property_row(m, cdp_remote_object(p_session, v, group, false), false));
+			Provenance from;
+			from.parent = p_object_id;
+			from.key = m;
+			r_result.push_back(_property_row(m, _remote(p_session, v, group, false, from), true));
 		}
+	}
+	if (completion) {
+		_add_method_rows(value, r_result);
 	}
 	return true;
 }
@@ -1066,8 +1485,32 @@ void cdp_evaluate_note_selection(CdpSession &p_session, int64_t p_node_id) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The commands
 
-// The prompt asks whether what is typed is complete before it runs it. An expression is one line: there is nothing to continue.
-static void _compile_script(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {}
+// The prompt asks whether what is typed is complete before it runs it. What is cut short (an open bracket, a line that ends with an
+// operator or the colon of a block) is a SyntaxError that begins "Unexpected end of input", which makes Enter add a line. Anything else is
+// answered as complete: it runs, and an error in it is the red answer of the run.
+static void _compile_script(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	if (!p_session.get_page()->console_runs_expressions()) {
+		return;
+	}
+	const String text = cdp_get_string(p_params, "expression");
+	if (text.is_empty() || text.length() > MAX_EXPRESSION_TEXT) {
+		return;
+	}
+	Ref<Expression> expression;
+	expression.instantiate();
+	const String rewritten = _rewrite(text);
+	if ((expression->parse(rewritten) == OK && !cdp_snippet_is_statements(rewritten)) || !cdp_snippet_incomplete(text)) {
+		return;
+	}
+	const Dictionary error = _error_object("SyntaxError", "Unexpected end of input");
+	Dictionary details;
+	details["exceptionId"] = 1;
+	details["text"] = "Uncaught";
+	details["lineNumber"] = MAX(0, text.strip_edges(false, true).count("\n"));
+	details["columnNumber"] = 0;
+	details["exception"] = error;
+	r_response.result["exceptionDetails"] = details;
+}
 
 static void _global_lexical_scope_names(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	Array names;
@@ -1079,10 +1522,262 @@ static void _global_lexical_scope_names(CdpSession &p_session, const Dictionary 
 	r_response.result["names"] = names;
 }
 
-// The frontend edits a value of an opened object by sending a function that assigns it. Changing a value from the console is for a later
-// step of the console: the answer says so, as the console's red error.
+// ---------------------------------------------------------------------------------------------------------------------
+// Editing a value in an opened object
+
+// The value as the type a property has: a number from the frontend is a float (JSON), a string may be a name or a path.
+static bool _is_text(Variant::Type p_type) {
+	return p_type == Variant::STRING || p_type == Variant::STRING_NAME || p_type == Variant::NODE_PATH;
+}
+
+static bool _convert(const Variant &p_value, Variant::Type p_type, Variant &r_value, String &r_error) {
+	r_value = p_value;
+	const Variant::Type from = p_value.get_type();
+	if (p_type == Variant::NIL || p_type == Variant::OBJECT || p_type == from) {
+		return true;
+	}
+	if (p_type == Variant::FLOAT && from == Variant::INT) {
+		r_value = double(p_value);
+		return true;
+	}
+	if (p_type == Variant::INT && from == Variant::FLOAT) {
+		const double d = p_value;
+		if (d != Math::floor(d) || Math::abs(d) > 9007199254740992.0) {
+			r_error = "an int needs a whole number.";
+			return false;
+		}
+		r_value = int64_t(d);
+		return true;
+	}
+	// A name or a path from a string, a colour from its name or code. Nothing else is guessed: a string is not a number.
+	if ((_is_text(from) && (_is_text(p_type) || p_type == Variant::COLOR)) && Variant::can_convert_strict(from, p_type)) {
+		Callable::CallError error;
+		const Variant *args[1] = { &p_value };
+		Variant out;
+		Variant::construct(p_type, out, args, 1, error);
+		if (error.error == Callable::CallError::CALL_OK) {
+			r_value = out;
+			return true;
+		}
+	}
+	r_error = vformat("%s cannot be used as a %s.", Variant::get_type_name(from), Variant::get_type_name(p_type));
+	return false;
+}
+
+// A new value for a place that holds one already: a number stays a whole number or a fraction as it was, the rest is as given.
+static bool _convert_like(const Variant &p_value, const Variant &p_current, Variant &r_value, String &r_error) {
+	const Variant::Type type = p_current.get_type();
+	if ((type == Variant::INT || type == Variant::FLOAT) && (p_value.get_type() == Variant::INT || p_value.get_type() == Variant::FLOAT)) {
+		return _convert(p_value, type, r_value, r_error);
+	}
+	r_value = p_value;
+	return true;
+}
+
+static String _set_property(Object *p_object, const String &p_name, const Variant &p_value) {
+	List<PropertyInfo> list;
+	p_object->get_property_list(&list);
+	const PropertyInfo *info = nullptr;
+	for (const PropertyInfo &p : list) {
+		if (p.name == p_name && !(p.usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP))) {
+			info = &p;
+			break;
+		}
+	}
+	if (!info) {
+		return vformat("%s has no property '%s'.", _object_label(p_object), p_name);
+	}
+	if (info->usage & PROPERTY_USAGE_READ_ONLY) {
+		return vformat("'%s' is read only.", p_name);
+	}
+	Variant value;
+	String error;
+	if (info->type == Variant::NIL) {
+		if (!_convert_like(p_value, p_object->get(p_name), value, error)) {
+			return error;
+		}
+	} else if (!_convert(p_value, info->type, value, error)) {
+		return vformat("'%s': %s", p_name, error);
+	}
+	bool valid = false;
+	p_object->set(p_name, value, &valid);
+	return valid ? String() : vformat("'%s' could not be set.", p_name);
+}
+
+static String _assign(CdpSession &p_session, const String &p_held_id, const String &p_name, const Variant &p_new);
+
+// The value of a part of a built-in value (a Vector2's x) or of a packed array was changed in the copy the console holds: the owner is told.
+static String _write_back(CdpSession &p_session, const CdpEvalState::Held &p_held, const Variant &p_value) {
+	if (p_held.owner.is_valid()) {
+		Object *o = ObjectDB::get_instance(p_held.owner);
+		return o ? _set_property(o, p_held.key, p_value) : String("The object this value belongs to was freed.");
+	}
+	if (!p_held.parent.is_empty()) {
+		return _assign(p_session, p_held.parent, p_held.key, p_value);
+	}
+	return String(); // A value from an expression of its own: nothing owns it.
+}
+
+// `this[name] = value` on a held object, list, dictionary or built-in value. Returns the error, or empty.
+static String _assign(CdpSession &p_session, const String &p_held_id, const String &p_name, const Variant &p_new) {
+	CdpEvalState &state = p_session.get_console_state().eval;
+	HashMap<String, CdpEvalState::Held>::Iterator it = state.held.find(p_held_id);
+	if (!it) {
+		return "That object is not held by the console any more: open it again.";
+	}
+	const CdpEvalState::Held held = it->value;
+	Variant target = held.value;
+	String error;
+	Variant value;
+	switch (target.get_type()) {
+		case Variant::OBJECT: {
+			Object *o = target.get_validated_object();
+			return o ? _set_property(o, p_name, p_new) : String("The object was freed.");
+		}
+		case Variant::DICTIONARY: {
+			Dictionary d = target;
+			Variant key = p_name;
+			for (const Variant &k : d.keys()) {
+				if ((k.get_type() == Variant::STRING ? String(k) : _variant_text(k)) == p_name) {
+					key = k;
+					break;
+				}
+			}
+			if (!_convert_like(p_new, d.has(key) ? d[key] : Variant(), value, error)) {
+				return error;
+			}
+			d[key] = value;
+			return String();
+		}
+		case Variant::ARRAY: {
+			Array a = target;
+			if (!p_name.is_valid_int() || p_name.to_int() < 0 || p_name.to_int() >= a.size()) {
+				return vformat("'%s' is not an index of this Array.", p_name);
+			}
+			const int i = p_name.to_int();
+			if (!_convert_like(p_new, a[i], value, error)) {
+				return error;
+			}
+			if (a.is_typed() && !_convert(value, Variant::Type(a.get_typed_builtin()), value, error)) {
+				return error;
+			}
+			a[i] = value;
+			return String();
+		}
+		default:
+			break;
+	}
+	bool valid = false;
+	if (_is_array_like(target.get_type())) {
+		if (!p_name.is_valid_int() || p_name.to_int() < 0) {
+			return vformat("'%s' is not an index of this %s.", p_name, Variant::get_type_name(target.get_type()));
+		}
+		const int i = p_name.to_int();
+		bool oob = false;
+		const Variant current = target.get_indexed(i, valid, oob);
+		if (!valid || oob) {
+			return vformat("'%s' is not an index of this %s.", p_name, Variant::get_type_name(target.get_type()));
+		}
+		if (!_convert_like(p_new, current, value, error)) {
+			return error;
+		}
+		target.set_indexed(i, value, valid, oob);
+	} else {
+		if (!Variant::has_member(target.get_type(), p_name)) {
+			return vformat("%s has no part '%s'.", Variant::get_type_name(target.get_type()), p_name);
+		}
+		if (!_convert(p_new, Variant::get_member_type(target.get_type(), p_name), value, error)) {
+			return vformat("'%s': %s", p_name, error);
+		}
+		target.set_named(p_name, value, valid);
+	}
+	if (!valid) {
+		return vformat("'%s' could not be set.", p_name);
+	}
+	it->value.value = target;
+	return _write_back(p_session, held, target);
+}
+
+// An argument of Runtime.callFunctionOn as a value: by value, a number JSON cannot hold, or a value the console holds.
+static bool _argument_value(CdpSession &p_session, const Variant &p_argument, Variant &r_value, String &r_error) {
+	if (p_argument.get_type() != Variant::DICTIONARY) {
+		r_error = "An argument must be an object.";
+		return false;
+	}
+	const Dictionary arg = p_argument;
+	if (arg.has("objectId")) {
+		const String id = arg["objectId"];
+		HashMap<String, CdpEvalState::Held>::ConstIterator it = p_session.get_console_state().eval.held.find(id);
+		if (!it) {
+			r_error = "The value is not held by the console any more.";
+			return false;
+		}
+		r_value = it->value.value;
+		return true;
+	}
+	if (arg.has("unserializableValue")) {
+		const String text = arg["unserializableValue"];
+		if (text == "NaN") {
+			r_value = Math::NaN;
+		} else if (text == "Infinity") {
+			r_value = Math::INF;
+		} else if (text == "-Infinity") {
+			r_value = -Math::INF;
+		} else {
+			r_error = vformat("The value %s has no meaning in a game.", text.left(40));
+			return false;
+		}
+		return true;
+	}
+	r_value = arg.has("value") ? arg["value"] : Variant();
+	return true;
+}
+
+// The frontend edits a value of an opened object by evaluating what was typed and then sending a function that assigns it. That one
+// function is recognised and done: `this[name] = value` on the held object, whatever it is. Any other function is JavaScript, and there is none.
 static void _call_function_on(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	cdp_evaluate_throws(r_response, "Error", "This console reads values of the game and does not change them yet.");
+	if (!p_session.get_page()->console_runs_expressions()) {
+		cdp_evaluate_throws(r_response, "Error", "The UI screen's preview runs no expressions.");
+		return;
+	}
+	String declaration = cdp_get_string(p_params, "functionDeclaration");
+	for (const char *space : { " ", "\t", "\n", "\r" }) {
+		declaration = declaration.replace(space, "");
+	}
+	if (declaration != "function(a,b){this[a]=b;}" && declaration != "function(a,b){this[a]=b}") {
+		cdp_evaluate_throws(r_response, "Error", "This console edits the values of the game; it does not run JavaScript functions.");
+		return;
+	}
+	const String id = cdp_get_string(p_params, "objectId");
+	const Variant *arguments = p_params.getptr("arguments");
+	if (id.is_empty() || !arguments || arguments->get_type() != Variant::ARRAY || Array(*arguments).size() != 2) {
+		cdp_evaluate_throws(r_response, "Error", "An edit needs the object and two arguments, the name and the value.");
+		return;
+	}
+	const Array args = *arguments;
+	Variant name;
+	Variant value;
+	String error;
+	if (!_argument_value(p_session, args[0], name, error) || name.get_type() != Variant::STRING) {
+		cdp_evaluate_throws(r_response, "Error", error.is_empty() ? String("The name of the property must be a string.") : error);
+		return;
+	}
+	if (!_argument_value(p_session, args[1], value, error)) {
+		cdp_evaluate_throws(r_response, "Error", error);
+		return;
+	}
+	{
+		NoErrorBreaks no_breaks;
+		error = _assign(p_session, id, name, value);
+	}
+	if (!error.is_empty()) {
+		cdp_evaluate_throws(r_response, "Error", error);
+		return;
+	}
+	_notify_view(p_session);
+	Dictionary result;
+	result["type"] = "undefined";
+	r_response.result["result"] = result;
 }
 
 void cdp_register_evaluate(CdpMethodTable &r_methods) {

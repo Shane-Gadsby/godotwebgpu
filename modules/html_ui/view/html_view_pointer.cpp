@@ -137,7 +137,10 @@ void Pointers::_fire_pointer(HtmlView &p_view, const char *p_type, NodeId p_targ
 	if (p_target == INVALID_NODE || !p_view.dom.is_alive(p_target)) {
 		return;
 	}
-	const bool up = String(p_type) == "pointerup" || String(p_type) == "pointercancel";
+	if (!p_view._event_wanted(StringName(p_type))) {
+		return; // nothing listens, and a touch pointer event has no default action to prevent (task 721)
+	}
+	const bool up = strcmp(p_type, "pointerup") == 0 || strcmp(p_type, "pointercancel") == 0;
 	Ref<HtmlEvent> ev = _make(p_view, p_type, p_target, p_id, "touch", p_touch ? p_touch->pos : Vector2(), up ? 0.0f : 0.5f, p_touch ? p_touch->primary : true, true, p_cancelable);
 	ev->buttons = up ? 0 : 1;
 	ev->button = 0;
@@ -191,8 +194,10 @@ void Pointers::_announce_capture(HtmlView &p_view, int p_id) {
 		return;
 	}
 	captured[p_id] = want;
-	Ref<HtmlEvent> ev = _make(p_view, "gotpointercapture", want.id, p_id, p_id == 1 ? "mouse" : "touch", Vector2(), 0.0f, true, true, false);
-	p_view.dispatch_event(ev, want.id);
+	if (p_view._event_wanted(SNAME("gotpointercapture"))) {
+		Ref<HtmlEvent> ev = _make(p_view, "gotpointercapture", want.id, p_id, p_id == 1 ? "mouse" : "touch", Vector2(), 0.0f, true, true, false);
+		p_view.dispatch_event(ev, want.id);
+	}
 }
 
 void Pointers::_release_now(HtmlView &p_view, int p_id) {
@@ -202,7 +207,7 @@ void Pointers::_release_now(HtmlView &p_view, int p_id) {
 	}
 	const DomRef was = cur->value;
 	captured.erase(p_id);
-	if (ref_alive(p_view.dom, was)) {
+	if (ref_alive(p_view.dom, was) && p_view._event_wanted(SNAME("lostpointercapture"))) {
 		Ref<HtmlEvent> ev = _make(p_view, "lostpointercapture", was.id, p_id, p_id == 1 ? "mouse" : "touch", Vector2(), 0.0f, true, true, false);
 		p_view.dispatch_event(ev, was.id);
 	}

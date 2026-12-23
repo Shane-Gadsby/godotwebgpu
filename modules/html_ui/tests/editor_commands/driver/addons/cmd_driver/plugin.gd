@@ -1,0 +1,346 @@
+@tool
+extends EditorPlugin
+
+# The UI screen's one command list (task 729) in a real, windowed editor: every action has a shortcut and a palette entry, no default key
+# clashes with Godot's own, a few shortcuts press through (Source, tabs, device size, Design, Duplicate and Delete in the element tree), the
+# right-click menus of the element tree and the page open and run a command, and the command palette and Editor Settings > Shortcuts show
+# the list. CMD_TEST=1 runs it and quits with the number of failed checks; CMD_PAGE is the res:// page, CMD_SHOTS a folder for screenshots.
+# Lines: "[CMD-TEST] PASS|FAIL <name> <detail>".
+
+var base: Control
+var failures := 0
+var passes := 0
+
+func _enter_tree() -> void:
+	base = EditorInterface.get_base_control()
+	if OS.get_environment("CMD_TEST") == "1":
+		_run.call_deferred()
+
+func log_(m: String) -> void:
+	print("[CMD-TEST] ", m)
+
+func check(name: String, ok: bool, detail := "") -> void:
+	if ok:
+		passes += 1
+	else:
+		failures += 1
+	log_("%s %s %s" % ["PASS" if ok else "FAIL", name, detail])
+
+func frames(n := 6) -> void:
+	for i in n:
+		await get_tree().process_frame
+	await get_tree().create_timer(0.15).timeout
+
+func ui() -> Control:
+	var a: Array = base.find_children("*", "HtmlUIEditor", true, false)
+	return a[0] if a.size() > 0 else null
+
+func find_tabs() -> TabContainer:
+	for c in ui().find_children("*", "TabContainer", true, false):
+		if c.get_tab_count() >= 8:
+			return c
+	return null
+
+func find_dom_tree() -> Tree:
+	for c in ui().find_children("*", "Tree", true, false):
+		var p := c.get_parent()
+		if p and p.get_child_count() > 1 and p.get_child(0) is Label and (p.get_child(0) as Label).text == "DOM":
+			return c
+	return null
+
+func code_edit() -> CodeEdit:
+	for c in ui().find_children("*", "CodeEdit", true, false):
+		if c.get_parent() != null and c.get_parent().get_class() == "SplitContainer":
+			return c
+	return null
+
+func shot(name: String) -> void:
+	var dir: String = OS.get_environment("CMD_SHOTS")
+	if dir == "":
+		return
+	await frames(4)
+	base.get_viewport().get_texture().get_image().save_png(dir.path_join(name + ".png"))
+
+func walk(item: TreeItem, out: Array) -> void:
+	while item:
+		out.append(item)
+		walk(item.get_first_child(), out)
+		item = item.get_next()
+
+func items() -> Array:
+	var out: Array = []
+	walk(find_dom_tree().get_root().get_first_child(), out)
+	return out
+
+func select_item(text: String) -> TreeItem:
+	for it in items():
+		if it.get_text(0).begins_with(text):
+			it.select(0)
+			await frames(4)
+			return it
+	return null
+
+# Presses a key (Ctrl is Command on a Mac, which this does not run on).
+func press(code: Key, ctrl := false, alt := false, shift := false) -> void:
+	var e: InputEventKey = InputEventKey.new()
+	e.keycode = code
+	e.physical_keycode = code
+	e.ctrl_pressed = ctrl
+	e.alt_pressed = alt
+	e.shift_pressed = shift
+	e.pressed = true
+	Input.parse_input_event(e)
+	await frames(3)
+	var r: InputEventKey = e.duplicate() as InputEventKey
+	r.pressed = false
+	Input.parse_input_event(r)
+	await frames(3)
+
+func click(pos: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+	var m: InputEventMouseMotion = InputEventMouseMotion.new()
+	m.position = pos
+	m.global_position = pos
+	Input.parse_input_event(m)
+	await frames(2)
+	for down in [true, false]:
+		var b: InputEventMouseButton = InputEventMouseButton.new()
+		b.position = pos
+		b.global_position = pos
+		b.button_index = button
+		b.pressed = down
+		b.button_mask = (1 << (button - 1)) if down else 0
+		Input.parse_input_event(b)
+		await frames(3)
+
+func menu_texts(menu: PopupMenu) -> Array:
+	var out: Array = []
+	for i in menu.item_count:
+		if not menu.is_item_separator(i):
+			out.append(menu.get_item_text(i))
+			var sub: PopupMenu = menu.get_item_submenu_node(i)
+			if sub:
+				for j in sub.item_count:
+					out.append(sub.get_item_text(j))
+	return out
+
+func menu_item(menu: PopupMenu, text: String) -> int:
+	for i in menu.item_count:
+		if menu.get_item_text(i) == text:
+			return i
+	return -1
+
+func run_list_checks(u: Control) -> void:
+	if not u.has_method("get_command_report"):
+		check("the screen has a command list", false, "no get_command_report()")
+		return
+	var r: Dictionary = u.get_command_report()
+	check("the command list has the toolbar, the designer, the panels and the Source view", r["count"] > 60, "%d commands" % r["count"])
+	check("every command has a shortcut in Editor Settings", r["without_shortcut"].is_empty(), str(r["without_shortcut"]))
+	check("every command has a command palette entry", r["without_palette_entry"].is_empty(), str(r["without_palette_entry"]))
+	check("no default key clashes with another command or one of Godot's own (%d of Godot's checked)" % r["rival_count"], r["conflicts"].is_empty(), str(r["conflicts"]))
+	check("Godot's own shortcuts were found to compare with", r["rival_count"] > 50, "%d" % r["rival_count"])
+	log_("godot shortcut sections: " + str(r["godot_sections"]))
+
+func run_key_checks(u: Control) -> void:
+	var edit: CodeEdit = code_edit()
+	check("the Source view is found", edit != null)
+	if edit == null:
+		return
+	var tabs: TabContainer = find_tabs()
+	# Show or Hide Source: Ctrl+Alt+S.
+	var was: bool = edit.visible
+	await press(KEY_S, true, true)
+	var hid: bool = was and not edit.visible
+	check("Ctrl+Alt+S hides the Source", hid)
+	await press(KEY_S, true, true)
+	check("Ctrl+Alt+S shows it again", hid and edit.visible)
+	edit.visible = true
+	# Panels: Ctrl+Alt+4 is Changes, Ctrl+Alt+1 Styles.
+	await press(KEY_4, true, true)
+	check("Ctrl+Alt+4 shows the Changes panel", tabs.get_tab_title(tabs.current_tab) == "Changes", tabs.get_tab_title(tabs.current_tab))
+	await press(KEY_1, true, true)
+	check("Ctrl+Alt+1 shows the Styles panel", tabs.get_tab_title(tabs.current_tab) == "Styles", tabs.get_tab_title(tabs.current_tab))
+	# Preview size and zoom.
+	var spins: Array = u.find_children("*", "SpinBox", true, false)
+	await press(KEY_3, true, true, true)
+	var phone: bool = int(spins[0].value) == 390 and int(spins[1].value) == 844
+	check("Ctrl+Alt+Shift+3 sizes the preview as a phone", phone, "%d x %d" % [spins[0].value, spins[1].value])
+	await press(KEY_2, true, true, true)
+	check("Ctrl+Alt+Shift+2 sizes it 1280 x 720", phone and int(spins[0].value) == 1280 and int(spins[1].value) == 720, "%d x %d" % [spins[0].value, spins[1].value])
+	# Design on the canvas.
+	await press(KEY_D, true, true)
+	var design_on: bool = u.get_designer_state()["active"] == true
+	check("Ctrl+Alt+D switches Design on", design_on)
+	await press(KEY_D, true, true)
+	check("Ctrl+Alt+D switches it off", design_on and u.get_designer_state()["active"] == false)
+	# Duplicate and Delete in the element tree: the keys are shortcuts now.
+	var tree: Tree = find_dom_tree()
+	var picked: TreeItem = await select_item("button")
+	check("an element is picked in the tree", picked != null)
+	if picked == null:
+		return
+	var before: int = items().size()
+	tree.grab_focus()
+	await frames(2)
+	await press(KEY_D, true)
+	var duplicated: bool = items().size() == before + 1
+	check("Ctrl+D in the element tree duplicates the element", duplicated, "%d -> %d" % [before, items().size()])
+	await press(KEY_DELETE)
+	check("Delete in the element tree removes it again", duplicated and items().size() == before, "%d" % items().size())
+	# Escape on the canvas: Design on, an element selected, the canvas focused.
+	await press(KEY_D, true, true)
+	await select_item("button")
+	var overlays: Array = u.find_children("*", "HtmlUIDesignOverlay", true, false)
+	if overlays.size() > 0:
+		(overlays[0] as Control).grab_focus()
+		await frames(2)
+		await press(KEY_ESCAPE)
+		check("Escape on the canvas clears the selection", u.get_preview_state()["selected_node"] == -1, str(u.get_preview_state()["selected_node"]))
+	await press(KEY_D, true, true)
+
+func run_menu_checks(u: Control) -> void:
+	if not u.has_method("get_context_menu"):
+		check("the screen has right-click menus", false, "no get_context_menu()")
+		return
+	var tree: Tree = find_dom_tree()
+	var item: TreeItem = await select_item("button")
+	if item == null:
+		check("an element is picked in the tree for the menu", false)
+		return
+	# The element tree's menu: right click on a row.
+	var rect: Rect2 = tree.get_item_area_rect(item, 0)
+	var at: Vector2 = tree.get_global_position() + rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.5)
+	await click(at, MOUSE_BUTTON_RIGHT)
+	var menu: PopupMenu = u.get_context_menu()
+	check("a right click on the element tree opens a menu", menu != null and menu.visible)
+	if menu == null or not menu.visible:
+		return
+	var texts: Array = menu_texts(menu)
+	log_("tree menu: " + str(texts))
+	for want in ["Duplicate Element", "Delete Element", "Move Element Up", "Wrap in a Box", "Select Parent Element", "Add Class...", "Connect a Click Event", "Show in Source"]:
+		check("the tree menu offers " + want, texts.has(want))
+	check("the tree menu has the Add Element submenu", texts.has("div") and texts.has("button"))
+	var idx: int = menu_item(menu, "Duplicate Element")
+	check("Duplicate Element has its key beside it", idx >= 0 and menu.get_item_shortcut(idx) != null and menu.get_item_shortcut(idx).get_as_text().contains("D"))
+	await shot("tree_menu")
+	var before: int = items().size()
+	menu.id_pressed.emit(menu.get_item_id(idx))
+	menu.hide()
+	await frames(6)
+	check("choosing Duplicate Element from the menu duplicates it", items().size() == before + 1, "%d -> %d" % [before, items().size()])
+	# A menu with nothing selected: the items are grey and say why.
+	find_dom_tree().deselect_all()
+	u.run_command("html_ui/deselect")
+	await frames(4)
+	await click(Vector2(find_dom_tree().get_global_position() + Vector2(8, find_dom_tree().size.y - 6)), MOUSE_BUTTON_RIGHT)
+	menu = u.get_context_menu()
+	idx = menu_item(menu, "Delete Element")
+	check("with nothing selected Delete Element is grey and says why", idx >= 0 and menu.is_item_disabled(idx) and menu.get_item_tooltip(idx).begins_with("Select an element"), menu.get_item_tooltip(idx))
+	await shot("tree_menu_nothing_selected")
+	menu.hide()
+	await frames(3)
+	# The page's menu: right click on the preview.
+	var view: Control = u.find_children("*", "HtmlView", true, false)[0]
+	var vr: Rect2 = view.get_global_rect()
+	var picked_page: bool = false
+	for p in [Vector2(0.5, 0.15), Vector2(0.5, 0.3), Vector2(0.5, 0.5), Vector2(0.3, 0.2)]:
+		await click(vr.position + vr.size * p, MOUSE_BUTTON_RIGHT)
+		menu = u.get_context_menu()
+		if menu.visible and u.get_preview_state()["selected_node"] >= 0:
+			picked_page = true
+			break
+		menu.hide()
+	check("a right click on the page selects the element under it and opens the menu", picked_page, str(u.get_preview_state()["selected_id"]))
+	if picked_page:
+		var page_texts: Array = menu_texts(menu)
+		check("the page's menu is the same list as the tree's", page_texts == texts, str(page_texts))
+		await shot("page_menu")
+		menu.hide()
+		await frames(3)
+
+func run_palette_and_settings() -> void:
+	var pal = EditorInterface.get_command_palette()
+	pal.popup_centered_clamped(Vector2i(640, 520))
+	await frames(4)
+	for c in pal.find_children("*", "LineEdit", true, false):
+		c.text = "html_ui"
+		c.text_changed.emit("html_ui")
+		break
+	await frames(6)
+	var tree: Tree = null
+	for c in pal.find_children("*", "Tree", true, false):
+		tree = c
+	var heading: String = ""
+	var rows: int = 0
+	if tree and tree.get_root():
+		var first: TreeItem = tree.get_root().get_first_child()
+		var all_headings: Array = []
+		while first:
+			all_headings.append("%s (%d)" % [first.get_text(0), first.get_child_count()])
+			if heading == "" or first.get_text(0) == "HTML UI":
+				heading = first.get_text(0)
+				rows = first.get_child_count()
+			first = first.get_next()
+		log_("palette headings: " + str(all_headings) + " trees found " + str(pal.find_children("*", "Tree", true, false).size()))
+	check("the command palette groups the screen's commands under HTML UI", heading == "HTML UI", "heading '%s', %d rows" % [heading, rows])
+	await shot("palette")
+	pal.hide()
+	await frames(4)
+	# Editor Settings > Shortcuts.
+	var opened: bool = false
+	for pm in base.find_children("*", "PopupMenu", true, false):
+		for i in pm.item_count:
+			if pm.get_item_text(i).begins_with("Editor Settings"):
+				pm.id_pressed.emit(pm.get_item_id(i))
+				opened = true
+				break
+		if opened:
+			break
+	await frames(10)
+	var found_tab: bool = false
+	for tc in base.find_children("*", "TabContainer", true, false):
+		for i in tc.get_tab_count():
+			if tc.get_tab_title(i) == "Shortcuts" and tc.is_visible_in_tree():
+				tc.current_tab = i
+				found_tab = true
+	await frames(6)
+	check("Editor Settings has a Shortcuts tab", found_tab)
+	var section: String = ""
+	var shortcuts_tree: Tree = null
+	var c: TreeItem = null
+	for t in base.find_children("*", "Tree", true, false):
+		if not (t.is_visible_in_tree() and t.get_root()):
+			continue
+		c = t.get_root().get_first_child()
+		while c:
+			if c.get_text(0) == "HTML UI":
+				shortcuts_tree = t
+				section = c.get_text(0)
+			c = c.get_next()
+	if shortcuts_tree:
+		c = shortcuts_tree.get_root().get_first_child()
+		while c:
+			c.collapsed = c.get_text(0) != "HTML UI" # So the screenshot shows the section.
+			c = c.get_next()
+		await frames(3)
+		c = shortcuts_tree.get_root().get_first_child()
+		while c and c.get_text(0) != "HTML UI":
+			c = c.get_next()
+		shortcuts_tree.scroll_to_item(c, true)
+		await frames(3)
+	check("Editor Settings > Shortcuts lists the section as HTML UI", section == "HTML UI", section)
+	await shot("shortcuts")
+
+func _run() -> void:
+	await get_tree().create_timer(4.0).timeout
+	var page: String = OS.get_environment("CMD_PAGE")
+	EditorInterface.edit_resource(load(page))
+	EditorInterface.set_main_screen_editor("UI")
+	await frames(30)
+	var u: Control = ui()
+	run_list_checks(u)
+	await run_key_checks(u)
+	await run_menu_checks(u)
+	await run_palette_and_settings()
+	log_("SUMMARY %d passed, %d failed" % [passes, failures])
+	get_tree().quit(failures)
