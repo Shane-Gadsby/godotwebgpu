@@ -32,6 +32,9 @@
 
 #include "../dialogue_resource.h"
 #include "../dialogue_tree.h"
+#include "dialogue_editor_dock.h"
+#include "dialogue_graph_view.h"
+#include "dialogue_preview.h"
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
@@ -145,6 +148,9 @@ class DialogueCodeProblems : public Node {
 			const int line = int(d["line"]) - 1;
 			if (line < 0 || line >= worst.size()) {
 				continue;
+			}
+			if (String(d["severity"]) == "info") {
+				continue; // a hint, not a mistake: the Problems list shows it, the margin does not
 			}
 			const int sev = String(d["severity"]) == "error" ? 2 : 1;
 			worst.write[line] = MAX(worst[line], sev);
@@ -292,8 +298,20 @@ static void dialogue_editor_init() {
 	}
 }
 
+Ref<EditorSyntaxHighlighter> DialogueEditor::create_highlighter() {
+	Ref<DialogueCodeHighlighter> h;
+	h.instantiate();
+	return h;
+}
+
 void DialogueEditor::initialize() {
 	GDREGISTER_CLASS(DialogueCodeHighlighter);
 	GDREGISTER_ABSTRACT_CLASS(DialogueCodeProblems);
+	GDREGISTER_INTERNAL_CLASS(DialogueGraphView);
+	GDREGISTER_INTERNAL_CLASS(DialoguePreviewBag);
+	GDREGISTER_INTERNAL_CLASS(DialoguePreview);
+	GDREGISTER_INTERNAL_CLASS(DialogueEditorDock);
+	GDREGISTER_INTERNAL_CLASS(DialogueEditorPlugin);
 	EditorNode::add_init_callback(dialogue_editor_init);
+	EditorPlugins::add_by_type<DialogueEditorPlugin>();
 }

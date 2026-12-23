@@ -30,8 +30,15 @@
 
 #pragma once
 
-// The script editor's side of `.talk` and `.cast` files: colours and a problems list.
+#include "core/object/ref_counted.h"
+
+class EditorSyntaxHighlighter;
+
+// The editor's side of `.talk` and `.cast` files: colours and a problems list for the text (in the script editor and in the Dialogue
+// screen), and the registration of the Dialogue screen's classes.
 class DialogueEditor {
 public:
 	static void initialize();
+	// The highlighter (and, once it is on a CodeEdit, the problems gutter) the Dialogue screen's text pane uses.
+	static Ref<EditorSyntaxHighlighter> create_highlighter();
 };

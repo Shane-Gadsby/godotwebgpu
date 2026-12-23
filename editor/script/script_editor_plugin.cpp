@@ -4868,8 +4868,8 @@ void ScriptEditorPlugin::edit(Object *p_object) {
 		script_editor->edit(p_script);
 	} else if (Object::cast_to<JSON>(p_object) || Object::cast_to<TextFile>(p_object)) {
 		script_editor->edit(Object::cast_to<Resource>(p_object));
-	} else if (p_object->is_class("CssStyleSheet") || p_object->is_class("DialogueResource")) {
-		// HTML UI and dialogue: a .css, .talk or .cast file is text; open it as a TextFile here instead of in the inspector.
+	} else if (p_object->is_class("CssStyleSheet")) {
+		// HTML UI: a .css file is text; open it as a TextFile here instead of in the inspector.
 		const Resource *res = Object::cast_to<Resource>(p_object);
 		if (res && !res->get_path().is_empty()) {
 			script_editor->open_file(res->get_path());
@@ -4888,8 +4888,8 @@ bool ScriptEditorPlugin::handles(Object *p_object) const {
 		}
 	} else if (Object::cast_to<TextFile>(p_object)) {
 		return true;
-	} else if (p_object->is_class("CssStyleSheet") || p_object->is_class("DialogueResource")) {
-		return true; // HTML UI and dialogue, see edit().
+	} else if (p_object->is_class("CssStyleSheet")) {
+		return true; // HTML UI, see edit().
 	}
 
 	return p_object->is_class("Script");
