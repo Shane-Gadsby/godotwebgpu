@@ -167,6 +167,7 @@ struct DisplayListContext {
 // state, test switches and per-build statistics.
 struct PaintCache {
 	uint64_t epoch = 0; // what the build as a whole depended on (text mode, scale, viewport, full layouts, stylebox serial)
+	Vector2 prev_viewport; // the viewport's size the last build was made for (a resize builds the root again, task 687)
 	uint64_t prev_focus_key = 0;
 	NodeId prev_focus_node = INVALID_NODE;
 	bool prev_pointer_valid = false;
@@ -202,6 +203,7 @@ struct PaintCache {
 	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
 	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
 	uint32_t env_reused = 0; // chunks of the last incremental build kept for an environment other than the one they were built in (task 712)
+	bool test_viewport_epoch = false; // tests only: a resize builds the whole list again, as before task 687
 	bool test_no_patch = false; // tests only: paint a chunk again whole for a change to some of its boxes or to its scroll offset, as before task 713
 	uint32_t box_patches = 0; // chunks of the last incremental build whose ops of a few boxes were set in place (task 713)
 	uint32_t scroll_patches = 0; // chunks of the last incremental build whose scroll layer and scrollbars were set in place (task 713)

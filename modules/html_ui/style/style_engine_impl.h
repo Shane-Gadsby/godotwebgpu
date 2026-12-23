@@ -505,6 +505,23 @@ struct StyleEngine::Impl {
 	// ... and the index itself (a media query, not a value that only gets checked): a resize then builds it again. While false, a
 	// resize that restyles keeps the index.
 	bool index_viewport_dependent = false;
+	// Task 687: what a resize needs, part by part. A media query that reads the size is checked again with the new size (media_checks: its
+	// prelude and what it said when the index was made); only when one of them flips is the index made again. A style that read the size
+	// while it was computed says so in its slot (StylePool::Entry::reads_viewport): a resize marks the elements on those slots and restyles
+	// just them. viewport_dependent stays for what could not be told apart (a read where no element's style is being computed).
+	struct MediaCheck {
+		CssTokenList prelude;
+		bool result = false;
+	};
+	LocalVector<MediaCheck> media_checks;
+	mutable uint32_t media_reads_of_index = 0; // the reads the media queries of the last index build made
+	bool media_viewport_dependent = false; // some media query of the index reads the size
+	bool has_viewport_readers = false; // some style computed since the last full restyle read the size
+	bool pending_viewport_restyle = false; // the size changed: the next update() restyles the readers
+	uint32_t tracked_viewport_reads = 0; // reads that ElementReadScope and an index build accounted for (ViewportReadWatch)
+	uint32_t viewport_restyled_marks = 0; // elements a resize marked for restyle because their style read the size (tests)
+	void mark_viewport_readers(Dom &p_dom, StyleResult &r_result);
+	bool resize_selective = true; // (tests) false: a resize that reads the size restyles every element, as it did
 	uint32_t index_builds = 0; // (tests)
 	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
@@ -1024,6 +1041,7 @@ struct StyleEngine::Impl {
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports = nullptr);
 	bool import_conditions_match(const CssRule &p_import) const;
+	bool media_matches(const CssTokenList &p_prelude) const; // css_media_query_matches() against the environment, kept when it reads the size
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
 	enum RegistrationError {
 		REG_OK,

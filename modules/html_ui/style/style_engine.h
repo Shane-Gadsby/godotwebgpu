@@ -228,6 +228,8 @@ public:
 	// Returns whether the styles may be different now, so every element restyles; false when only the viewport's size changed and nothing
 	// styled so far was computed from it (a view resized by the user restyles nothing then).
 	bool set_environment(const MediaEnvironment &p_env);
+	// (tests) false: a resize that something read the size of restyles every element and makes the index again, as it did before task 687.
+	void set_resize_selective(bool p_enabled);
 	// CSS.registerProperty(): registers a custom property as an @property rule would (typed, animatable, inherits as given), and wins
 	// over an @property rule of the same name. Returns "" on success, else the error Chrome throws ("SyntaxError: Failed to execute ...").
 	// p_has_initial is false when no initial value was given.

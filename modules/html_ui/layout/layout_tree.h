@@ -616,6 +616,7 @@ public:
 	bool anchor_last_failed = false; // and whether an anchor() or anchor-size() of it found no anchor
 	HashMap<StringName, LocalVector<BoxId>> anchor_index; // anchor-name -> the boxes that carry it, in tree order (built when the pass starts)
 	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then
+	bool cb_width_free = true; // (tests) false: the width of a box's containing block is in the layout cache key of every box, as it was before task 687
 	// The fonts the shaped text above was made with. A shaped run only holds font RIDs, and FontResolver's cache (a global every
 	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
 	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).

@@ -563,6 +563,12 @@ not the numbers.
     `@layer`, `@scope`, `@container` or `@counter-style`, or an `@import` that has a condition, keeps an index of its own, as before. A view that is resized, or that enters a tree at another size, keeps its rule index
     unless a media query in its sheets reads the size: a `vh` or `vw` in a value only restyles. On Tuckr's two-element ghost the style stage of
     its first update went from 138 to 113 us (median of four interleaved runs).
+    A resize is an ordinary change since task 687: the elements that read the size (a `vw`, `vh`, `vmin`, `vmax` or `env()` value, or a media
+    query that now answers differently) are restyled and nothing else, a media query that still gives the answer it gave costs no restyle
+    and no new rule index, a box with a width of its own in `px` is not laid out again when its parent gets wider or narrower, and the
+    display list keeps every chunk that does not read the size of the view. On a page of 2,000 elements a width step with no unit that reads
+    the size lays out 3 boxes, not 1,003, and a height step builds 7 chunks, not 190. A tooltip anchored with `anchor-name` is placed again on
+    a scroll only when what it was placed by moved (its anchor, its containing block, the view), not each of fifty at every scroll.
 12. A view that is hidden (`visible = false` on it or an ancestor) costs nothing per change: while it is not shown it flushes no bindings and
     runs no style, layout or paint, so a closed cookbook or inventory can stay in the tree and keep its `notify_changed()` calls. The first
     frame after it is shown catches up. `update_now()` still brings it up to date while hidden, so call it before reading a hidden view's
