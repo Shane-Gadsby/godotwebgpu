@@ -37,12 +37,14 @@
 #include "modules/html_ui/dom/html_limits.h"
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/style/style_engine_impl.h"
 #include "modules/html_ui/tests/test_html_ui_flow.h"
+#include "modules/html_ui/view/html_view.h"
 
-// Task 692 (item 15 of the first-principles review): loading a page makes few heap blocks. Each case counts what the code did, as an
-// allocation count read from the allocator (Memory::get_thread_alloc_calls(), the calling thread's number of allocations), and asserts the
-// figure the change reaches. The figures before the change are in the pending note (webgpu_notes/pending/692.md). Task 694 adds its cases
-// (what a view carries) to this file.
+// Tasks 692 and 694 (items 15 and 17 of the first-principles review): loading a page makes few heap blocks, and a view carries only what
+// it uses. Each case counts what the code did, as an allocation count read from the allocator (Memory::get_thread_alloc_calls(), the
+// calling thread's number of allocations) or as bytes of heap, and asserts the figure the change reaches. The figures before the change
+// are in the pending notes (webgpu_notes/pending/692.md and 694.md).
 
 namespace Memory {
 uint64_t get_thread_alloc_calls();
@@ -240,6 +242,55 @@ TEST_CASE("[HtmlUI][LoadWork] a box tree of a thousand boxes is built with few a
 	CHECK(d.tree.boxes.size() > 1000);
 	// Before the change: 3,143 (about three a box: the map's node, a growth of the array of boxes by half, the lists made for each element).
 	CHECK_MESSAGE(count <= 1300, "the box tree allocated too much");
+}
+
+static HtmlView *new_view() {
+	HtmlView *v = memnew(HtmlView);
+	v->set_size(Size2(300, 200));
+	return v;
+}
+
+TEST_CASE("[HtmlUI][LoadWork] a view carries what it uses") {
+	print_line(vformat("LOADWORK sizeof(HtmlView) %d, sizeof(StyleEngine::Impl) %d, sizeof(Box) %d", (int64_t)sizeof(HtmlView), (int64_t)sizeof(StyleEngine::Impl), (int64_t)sizeof(Box)));
+	print_line(vformat("LOADWORK sizes: Dom %d StyleResult %d LayoutEngine %d LayoutTree %d DisplayList %d CullCache %d PaintCache %d CanvasPainter %d FormControls %d VideoControls %d ViewComponents %d DragDrop %d Pointers %d ViewTimelines %d ViewScrollbars %d ScrollController %d ViewBindings %d ViewLocalization %d Tooltips %d TouchSelection %d TextFx %d ViewTransitions %d Limits %d ResourceGate %d FindState %d MediaEnvironment %d HtmlConsole %d FontDisplay %d",
+			(int64_t)sizeof(Dom), (int64_t)sizeof(StyleResult), (int64_t)sizeof(LayoutEngine), (int64_t)sizeof(LayoutTree), (int64_t)sizeof(DisplayList), (int64_t)sizeof(CullCache), (int64_t)sizeof(PaintCache), (int64_t)sizeof(CanvasPainter), (int64_t)sizeof(FormControls), (int64_t)sizeof(VideoControls), (int64_t)sizeof(ViewComponents), (int64_t)sizeof(DragDrop), (int64_t)sizeof(Pointers), (int64_t)sizeof(ViewTimelines),
+			(int64_t)sizeof(ViewScrollbars), (int64_t)sizeof(ScrollController), (int64_t)sizeof(ViewBindings), (int64_t)sizeof(ViewLocalization), (int64_t)sizeof(Tooltips), (int64_t)sizeof(TouchSelection), (int64_t)sizeof(TextFx), (int64_t)sizeof(ViewTransitions), (int64_t)sizeof(Limits), (int64_t)sizeof(ResourceGate), (int64_t)sizeof(FindState), (int64_t)sizeof(MediaEnvironment), (int64_t)sizeof(HtmlConsole), (int64_t)sizeof(FontDisplay)));
+	// The first view makes what all views share (the user agent sheet, the per thread scratch); the next ones are measured.
+	HtmlView *first = new_view();
+	first->load_html_string("<style>p{margin:0;padding:2px 4px}</style><p>one</p>");
+	first->update_now();
+	const int N = 20;
+	LocalVector<HtmlView *> empty;
+	const uint64_t h0 = Memory::get_mem_usage();
+	for (int i = 0; i < N; i++) {
+		empty.push_back(new_view());
+	}
+	const uint64_t h1 = Memory::get_mem_usage();
+	LocalVector<HtmlView *> hud;
+	for (int i = 0; i < N; i++) {
+		HtmlView *v = new_view();
+		v->load_html_string("<style>p{margin:0;padding:2px 4px;color:#fc0}</style><div class=hud><p>HP 100</p></div>");
+		v->update_now();
+		hud.push_back(v);
+	}
+	const uint64_t h2 = Memory::get_mem_usage();
+	const int64_t per_empty = (int64_t)(h1 - h0) / N;
+	const int64_t per_hud = (int64_t)(h2 - h1) / N;
+	print_line(vformat("LOADWORK heap: %d bytes per empty view, %d bytes per simple HUD view", per_empty, per_hud));
+	for (HtmlView *v : empty) {
+		memdelete(v);
+	}
+	for (HtmlView *v : hud) {
+		memdelete(v);
+	}
+	memdelete(first);
+	// Before the change: sizeof(HtmlView) 15,648, sizeof(StyleEngine::Impl) 58,416, 75,106 bytes of heap for an empty view and 217,535 for the HUD.
+	CHECK_MESSAGE(sizeof(StyleEngine::Impl) <= 6000, "the style engine carries scratch");
+	CHECK_MESSAGE(sizeof(HtmlView) <= 13500, "the view carries sub-systems it does not use");
+	if (h0 != 0) {
+		CHECK_MESSAGE(per_empty <= 20000, "an empty view carries too much");
+		CHECK_MESSAGE(per_hud <= 175000, "a simple view carries too much");
+	}
 }
 
 } // namespace TestHtmlUILoadWork

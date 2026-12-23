@@ -96,11 +96,8 @@ HtmlView::HtmlView() {
 			},
 			this);
 	layout_engine.gate = &gate;
-	measure_engine.gate = &gate;
 	layout_engine.media = &media;
 	layout_engine.media_env = &last_env;
-	measure_engine.media_env = &last_env;
-	measure_engine.media = &media;
 	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
 	style_engine.set_max_animations(limits.max_animations);
 	localization.init(this); // localisation
@@ -123,6 +120,16 @@ void HtmlView::_on_children_changed() {
 void HtmlView::_on_child_renamed() {
 	slots_dirty = true;
 	queue_update();
+}
+
+HtmlView::Measure &HtmlView::_measure() {
+	if (!measure) {
+		measure = memnew(Measure);
+		measure->engine.gate = &gate;
+		measure->engine.media_env = &last_env;
+		measure->engine.media = &media;
+	}
+	return *measure;
 }
 
 HtmlView::~HtmlView() {
@@ -159,6 +166,8 @@ HtmlView::~HtmlView() {
 	if (document.is_valid()) {
 		document->disconnect_changed(callable_mp(this, &HtmlView::_on_document_changed));
 	}
+	memdelete(measure);
+	measure = nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -456,8 +465,10 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	layout_tree.reset_content_visibility();
 	layout_tree.clear();
 	cull_cache.invalidate();
-	measure_tree.reset_content_visibility();
-	measure_tree.clear();
+	if (measure) {
+		measure->tree.reset_content_visibility();
+		measure->tree.clear();
+	}
 	cv_pinned = HtmlUI::INVALID_NODE;
 	cv_signature = 0;
 	display_list.clear();
@@ -941,7 +952,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
 		if (layout_forced) {
 			layout_tree.retained = false; // Fonts, sheets or the like changed: no partial layout may reuse the tree.
-			measure_tree.retained = false;
+			if (measure) {
+				measure->tree.retained = false;
+			}
 		}
 		layout_tree.incremental_enabled = true;
 		layout_engine.base_path = _document_path();
@@ -1133,7 +1146,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	}
 	_scan_and_clear_dirty(flags, true);
 	layout_tree.sync_styles(dom, style_result); // every tree that holds style pointers has seen the moves before they are dropped
-	measure_tree.sync_styles(dom, style_result);
+	if (measure) {
+		measure->tree.sync_styles(dom, style_result);
+	}
 	style_result.end_frame(); // the layout and paint have used the styles that moved: what was let go of this frame can be freed
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
@@ -1489,6 +1504,8 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 	if (layout_tree.has_flows) {
 		// A box of another flow (a vertical block in a horizontal page) is measured by laying it out in its own frame, which leaves its subtree
 		// there: the view's own tree must not be the one measured, or its boxes stay turned (an input in a vertical div 158 x 21 instead of 21 x 158).
+		HtmlUI::LayoutEngine &measure_engine = _measure().engine;
+		HtmlUI::LayoutTree &measure_tree = _measure().tree;
 		measure_engine.base_path = _document_path();
 		measure_tree.incremental_enabled = true;
 		measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
@@ -1520,10 +1537,14 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		}
 		if (derive) {
 			// The scratch tree falls behind the document, so it is laid out in full the next time.
-			measure_tree.retained = false;
+			if (measure) {
+				measure->tree.retained = false;
+			}
 			min_size_derived++;
 		} else {
 			// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
+			HtmlUI::LayoutEngine &measure_engine = _measure().engine;
+			HtmlUI::LayoutTree &measure_tree = _measure().tree;
 			measure_engine.base_path = _document_path();
 			measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
 			measure_engine.layout(dom, style_result, Vector2(min_w, 0.0f), measure_tree);
@@ -1543,6 +1564,8 @@ void HtmlView::_measure_min_size_only() {
 	if (!dom.is_alive(dom.get_document()) || _root_element() == INVALID_NODE) {
 		return;
 	}
+	HtmlUI::LayoutEngine &measure_engine = _measure().engine;
+	HtmlUI::LayoutTree &measure_tree = _measure().tree;
 	measure_engine.base_path = _document_path();
 	measure_tree.retained = false;
 	measure_tree.incremental_enabled = true;

@@ -85,7 +85,10 @@ bool is_put_down(const Ref<InputEvent> &p_event) {
 } // namespace
 
 DragDrop::~DragDrop() {
-	ghost_painter.clear();
+	if (ghost_image) {
+		ghost_image->painter.clear();
+		memdelete(ghost_image);
+	}
 }
 
 NodeId DragDrop::draggable_for(HtmlView &p_view, NodeId p_node) {
@@ -1057,14 +1060,15 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 		img = transfer->get_image_node();
 		offset = transfer->get_image_offset();
 	}
-	const Rect2 visual = capture_element(p_view, img, true, ghost_list);
-	ghost_ops = ghost_list.ops.size();
+	GhostImage &ghost = _ghost_image();
+	const Rect2 visual = capture_element(p_view, img, true, ghost.list);
+	ghost_ops = ghost.list.ops.size();
 	ghost_offset = offset;
 	ghost_size = visual.size;
 	ghost_origin = visual.position;
 
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!rs || !p_view.is_inside_tree() || ghost_list.ops.is_empty() || !ghost_painter.is_available()) {
+	if (!rs || !p_view.is_inside_tree() || ghost.list.ops.is_empty() || !ghost.painter.is_available()) {
 		return;
 	}
 	Viewport *vp = p_view.get_viewport();
@@ -1085,7 +1089,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 	ghost_holder = rs->canvas_item_create();
 	rs->canvas_item_set_parent(ghost_holder, g->get_canvas_item());
 	rs->canvas_item_set_transform(ghost_holder, Transform2D(0.0f, -visual.position));
-	ghost_painter.replay(p_view.layout_tree, ghost_list, ghost_holder, true);
+	ghost.painter.replay(p_view.layout_tree, ghost.list, ghost_holder, true);
 	ghost_at = canvas_pos;
 	ghost_tilt = 0.0f;
 	has_land_at = false;
@@ -1231,7 +1235,9 @@ void DragDrop::_step_glides(HtmlView &p_view, double p_delta) {
 }
 
 void DragDrop::_free_ghost(HtmlView &p_view) {
-	ghost_painter.clear();
+	if (ghost_image) {
+		ghost_image->painter.clear();
+	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (ghost_holder.is_valid() && rs) {
 		rs->free_rid(ghost_holder);
@@ -1246,7 +1252,8 @@ void DragDrop::_free_ghost(HtmlView &p_view) {
 	}
 	ghost_id = ObjectID();
 	ghost_ops = 0;
-	ghost_list.clear();
+	memdelete(ghost_image);
+	ghost_image = nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1600,7 +1607,7 @@ bool DragDrop::hand_over(HtmlView &p_view) {
 // The same snapshot the page draws under the pointer, drawn again into another viewport at its top left.
 GhostCopy *DragDrop::make_ghost_copy(HtmlView &p_view, Viewport *p_into) const {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!rs || !p_into || ghost_list.ops.is_empty() || ghost_size.x < 1.0f || ghost_size.y < 1.0f) {
+	if (!rs || !p_into || !ghost_image || ghost_image->list.ops.is_empty() || ghost_size.x < 1.0f || ghost_size.y < 1.0f) {
 		return nullptr;
 	}
 	GhostCopy *copy = memnew(GhostCopy);
@@ -1621,7 +1628,7 @@ GhostCopy *DragDrop::make_ghost_copy(HtmlView &p_view, Viewport *p_into) const {
 	copy->holder = rs->canvas_item_create();
 	rs->canvas_item_set_parent(copy->holder, g->get_canvas_item());
 	rs->canvas_item_set_transform(copy->holder, Transform2D(0.0f, -ghost_origin));
-	copy->painter.replay(p_view.layout_tree, ghost_list, copy->holder, true);
+	copy->painter.replay(p_view.layout_tree, ghost_image->list, copy->holder, true);
 	return copy;
 }
 
