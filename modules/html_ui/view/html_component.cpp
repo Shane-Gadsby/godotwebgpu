@@ -468,6 +468,9 @@ static String read_text_file(const String &p_path) {
 	if (p_path.is_empty()) {
 		return String();
 	}
+	if (!FileAccess::exists(p_path) && !ResourceLoader::exists(p_path)) {
+		return String(); // the caller says so, with the page and the line; not the loader's own "Failed loading resource"
+	}
 	Ref<HtmlDocument> doc = ResourceLoader::load(p_path, "HtmlDocument");
 	if (doc.is_valid()) {
 		return doc->get_source();
@@ -518,8 +521,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 	Dom &dom = p_view.get_dom();
 	const String source = p_def.from_source ? p_def.html_source : read_text_file(p_def.html_path);
 	if (!p_def.from_source && source.is_empty()) {
-		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not read '%s'.", String(p_tag), p_def.html_path), p_def.html_path);
-		WARN_PRINT(vformat("HtmlView: component <%s>: could not read '%s'.", String(p_tag), p_def.html_path));
+		_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its template '%s' could not be read, so the element stays empty.", p_def.html_path), "Check the path the component was registered with, and that the file is in the project (an export includes .html files only if the export filter lists them).");
 		return false;
 	}
 
@@ -529,8 +531,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 	const Error err = html_parse_fragment(source, dom, context, fresh);
 	dom.destroy_subtree(context);
 	if (err != OK) {
-		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not parse its template.", String(p_tag)), p_def.html_path);
-		WARN_PRINT(vformat("HtmlView: component <%s>: could not parse its template.", String(p_tag)));
+		_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its template '%s' could not be parsed, so the element stays empty.", p_def.html_path), "Check that the file is valid UTF-8 HTML.");
 		return false;
 	}
 
@@ -617,8 +618,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 					r_template.script = s;
 					break;
 				}
-				p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not load the script '%s'.", String(p_tag), c), c);
-				WARN_PRINT(vformat("HtmlView: component <%s>: could not load the script '%s'.", String(p_tag), c));
+				_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its script '%s' could not be loaded, so the component has no behaviour.", c), "Open the script in the editor: a parse error in it is the usual cause.");
 			}
 		}
 	}
@@ -641,7 +641,7 @@ bool ViewComponents::_is_attached(const HtmlView &p_view, NodeId p_node) const {
 NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) {
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
-		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
 		return INVALID_NODE;
 	}
 	// Copies first: creating nodes can reallocate the arena and invalidate references into it.
@@ -789,14 +789,20 @@ void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_
 	}
 }
 
+// A problem with a component, told at the element that uses it (the first one, for a template: it is loaded once).
+void ViewComponents::_report(HtmlView &p_view, HtmlConsole::Level p_level, const StringName &p_tag, const String &p_what, const String &p_fix) {
+	int line = 0, column = 0;
+	p_view.source_place(use_site, StringName(), line, column);
+	p_view.report_problem(p_level, String(), line, column, use_site, vformat("<%s>", String(p_tag)), p_what, p_fix);
+}
+
 Ref<RefCounted> ViewComponents::_instantiate_script(HtmlView &p_view, const Ref<Script> &p_script, const String &p_tag) {
 	if (p_script.is_valid() && !p_script->can_instantiate() && !ScriptServer::is_scripting_enabled()) {
 		print_verbose(vformat("HtmlView: component <%s>: its script does not run here (scripting is off, as in the editor for scripts that are not @tool).", p_tag));
 		return Ref<RefCounted>();
 	}
 	if (p_script.is_null() || !p_script->can_instantiate()) {
-		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: its script cannot be instantiated (does it have errors?).", p_tag), p_script.is_valid() ? p_script->get_path() : String());
-		WARN_PRINT(vformat("HtmlView: component <%s>: its script cannot be instantiated (does it have errors?).", p_tag));
+		_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its script%s cannot be instantiated, so the component has no behaviour.", p_script.is_valid() ? " '" + p_script->get_path() + "'" : String()), "Open the script in the editor: a parse error in it is the usual cause.");
 		return Ref<RefCounted>();
 	}
 	const StringName base = p_script->get_instance_base_type();
@@ -806,8 +812,7 @@ Ref<RefCounted> ViewComponents::_instantiate_script(HtmlView &p_view, const Ref<
 		if (o) {
 			memdelete(o);
 		}
-		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: its script must extend RefCounted or HtmlComponent, not '%s'.", p_tag, String(base)), p_script->get_path());
-		WARN_PRINT(vformat("HtmlView: component <%s>: its script must extend RefCounted or HtmlComponent, not '%s'.", p_tag, String(base)));
+		_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its script '%s' extends %s, but a component's script must extend RefCounted or HtmlComponent.", p_script->get_path(), String(base)), "Change its first line to `extends HtmlComponent`.");
 		return Ref<RefCounted>();
 	}
 	// Referenced before the script goes on: attaching a script to a fresh RefCounted drops the engine's initial reference.
@@ -841,8 +846,7 @@ void ViewComponents::_call(HtmlView &p_view, Object *p_object, const StringName 
 		// Why: a wrong argument count, a wrong type, or a method the script lost. The script's own errors inside the method are
 		// printed by the engine where they happen and do not end up here.
 		const String detail = Variant::get_call_error_text(p_object, p_method, args_for_text, argc, ce);
-		p_view.console_page_entry(HtmlConsole::LEVEL_ERROR, vformat("calling the component method '%s' failed: %s", String(p_method), detail), p_view.get_base_path());
-		ERR_PRINT(vformat("HtmlView: calling the component method '%s' failed: %s", String(p_method), detail));
+		p_view.report_problem(HtmlConsole::LEVEL_ERROR, String(), 0, 0, INVALID_NODE, vformat("component method '%s'", String(p_method)), vformat("the call failed: %s", detail), "Check the method's parameters: the engine calls it with the component's host, or with no arguments.");
 	}
 }
 
@@ -896,11 +900,13 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 			}
 		}
 		if (recursive) {
-			ERR_PRINT(vformat("HtmlView: component <%s> contains itself; the inner one is not expanded.", String(tag)));
+			use_site = n;
+			_report(p_view, HtmlConsole::LEVEL_ERROR, tag, "contains itself, so the inner one is not expanded.", "Remove the <" + String(tag) + "> element from its own template.");
 			instances[n] = inst;
 			continue;
 		}
 		const ComponentDefinition def_copy = *def; // The registry may change while scripts run.
+		use_site = n; // where a problem with its template or script is told (an expansion below may have moved it)
 		Template *tmpl = _get_template(p_view, tag, def_copy);
 		if (!tmpl) {
 			instances[n] = inst;
@@ -910,6 +916,7 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		inst.expanded = true;
 		const Ref<Script> script = tmpl->script; // Copied: `_init` may run code that adds templates.
 		if (script.is_valid()) {
+			use_site = n;
 			inst.object = _instantiate_script(p_view, script, String(tag));
 		}
 		instances[n] = inst;

@@ -11,11 +11,15 @@ inputs:
 runs:
   using: composite
   steps:
+    # always(): the caller saves after a failed or timed out build too (what was compiled is worth keeping), so a rerun starts warm.
+    # A step in a composite action has its own implicit success(), so each one says so itself.
     - name: Purge files before timestamp
+      if: always()
       shell: sh
       run: misc/scripts/purge_cache.py ${{ env.CACHE_TIMESTAMP }} "${{ inputs.scons-cache }}"
 
     - name: Save SCons cache directory
+      if: always()
       uses: actions/cache/save@v6
       with:
         path: ${{ inputs.scons-cache }}
@@ -25,7 +29,7 @@ runs:
     # the risk of the cache being purged when multiple large PRs are pushed/merged at the same time.
     - name: Ping default cache
       uses: actions/cache/restore@v6
-      if: github.ref_name != github.event.repository.default_branch
+      if: always() && github.ref_name != github.event.repository.default_branch
       with:
         path: ${{ inputs.scons-cache }}
         key: ${{ inputs.cache-name }}|${{ github.event.repository.default_branch }}|${{ github.sha }}

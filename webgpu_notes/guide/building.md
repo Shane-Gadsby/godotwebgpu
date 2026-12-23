@@ -37,6 +37,45 @@ each WebGPU pair (`build-linux.sh --skip-webgl` / `--web-renderers`, `build.sh` 
 (`Engine.chooseRenderer()` in `platform/web/js/engine/engine.js`) and the WebGL half runs with `--rendering-method
 gl_compatibility --rendering-driver opengl3`. Check engine JS changes with Closure (`use_closure_compiler=yes`, trap 138). What each fork module adds to a web template (html_ui 1.7 MB gzipped, raycast 0.26, Box3D 0.25, MetaHuman 0.22) and how to build without it: `webgpu_notes/TASKS.md` §4.149.
 
+## Slimming the HtmlView module (web templates and other export templates)
+
+`modules/html_ui` adds about 1.5 MB gzipped to a web template (§4.149, §4.156). Most of that is the module itself (style, layout and paint), which a
+game that uses `HtmlView` needs whole. What a game may not need can be left out with SCons options (`modules/html_ui/config.py`), each **on by
+default**, so a plain build changes nothing. Measured on the template of the line above (WebGPU, `dlink_enabled=yes`, `threads=no`, release; the
+module's `-Oz` as always), the `godot.side.web...wasm` that holds the module, `gzip -9`, one build per row (board task 626):
+
+| option (off) | what goes | wasm raw | gzipped | zip |
+|---|---|---|---|---|
+| none (the baseline) | | 53,516,041 | 15,627,313 | 16,629,485 |
+| `html_ui_tester=no` | `HtmlUITester`, the class that drives a view for a game's own tests | -67,302 | -20,841 | -20,275 |
+| `html_ui_3d=no` | `HtmlView3D` and `HtmlPointer3D`, the page on a quad in the 3D world | -74,057 | -24,832 | -25,765 |
+| `html_ui_video_controls=no` | the control bar of `<video controls>` | -17,474 | -9,025 | -8,944 |
+| `html_ui_hyphenation=no` | the built-in English patterns of `hyphens: auto` | -100,390 | -50,852 | -52,323 |
+| the four above | | -259,187 | -103,307 | -102,040 |
+| `lottie=no` (`modules/svg`, there before) | ThorVG's Lottie loader; `<lottie>` stays empty | -183,550 | -73,888 | -74,821 |
+| `html_ui_input_glyphs=no` (there before) | the Kenney button and key glyphs `<godot-input>` draws | -110,873 | -35,434 | -35,639 |
+| all of the six | | -554,285 | -210,685 | -212,994 |
+
+So the options together take 0.21 MB off a 15.6 MB download: 1.4 % of the template, a seventh of what the module adds. The main wasm
+(`godot.web...wasm`, 1.4 MB raw) does not move. Rebuild with the same options in every tree that exports (editor and templates need the same
+shader toolchain, not the same module options: a game exported with a slim template runs the page in the editor with every part).
+
+- **A part left out says so.** A page that uses one gets a console message once, never a crash: `<lottie>` ("this build has no Lottie support"),
+  `<video controls>` ("this build has no video control bar", the video plays with no bar), `hyphens: auto` on an English page ("no built-in
+  hyphenation patterns"; patterns a project registers with `html_ui/text/hyphenation_dictionaries` still work), `<godot-input>` (text instead
+  of glyphs, `HtmlInputGlyphs.has_builtin_glyphs()`). A script that names `HtmlUITester`, `HtmlView3D` or `HtmlPointer3D` does not parse, as for
+  any class a build leaves out; a scene that holds one loads it as a missing node.
+- **Editor builds ignore the options** (they print one line saying so): the editor, its tests and its tooling use every part.
+- A flipped option recompiles three files (`register_types.cpp`, `view/video_controls.cpp`, `layout/hyphenation.cpp`), not the module: they are
+  built in a clone of the environment that carries the defines (`HTML_UI_TESTER_DISABLED`, `HTML_UI_3D_DISABLED`,
+  `HTML_UI_VIDEO_CONTROLS_DISABLED`, `HTML_UI_HYPHENATION_DISABLED`); a part that owns whole files (`html_ui_tester`, `html_ui_3d`) is not compiled.
+- Checked in real-GPU Chrome: `modules/html_ui/tests/slim_web/run.mjs --template <zip> --left-out tester,3d,video,hyphenation,lottie` exports a
+  page that uses every part and checks what is drawn and what the console says (catalogue: `webgpu_tests/CATALOGUE.md`).
+- **Not an option, and why.** The editor, DevTools (`editor/cdp`) and the language service are already compiled only into editor builds
+  (`SCsub`), so a template has none of them. The accessibility tree (about 0.2 MB of objects) is held by `HtmlView` itself (`a11y` member,
+  text scale and colour vision share its file), and the UA sheet, the style, layout and paint code are what every page runs: leaving them out
+  needs edits in `view/html_view.h` and stubs behind each, which a later task can do if 0.05 MB more is worth it.
+
 ## `wgsl_convert_cli`
 
 `bin/wgsl_convert_cli` (the standalone host tool that does build-time SPIR-V→WGSL precompilation (our passes + SPIRV-Cross's WGSL backend)) is a **separate native build**, independent of Emscripten and of the two builds above:
@@ -69,3 +108,28 @@ The **export-time** bake (`ShaderBakerExportPlugin` with the WebGPU platform, `w
 **Standing worktrees and shared baselines** (board task 552, `webgpu_notes/TASKS.md` §4.159): `misc/scripts/worktree_pool.sh take <task>` locks one of nine standing worktrees (`../wt-1` to `../wt-9`, made on first use; nine since 23 December, when builds started going through the build queue, which holds them back when memory is short) and switches it to branch `w<task>` off `webgpu-4.8`, keeping its build output from the last use; `give` returns it (a dirty tree is refused); `take --seed <built tree>` copies a built tree's ignored build files into a new slot so its first build is a no-op. `baseline publish|path|list|prune` keeps the editor, `wgsl_convert_cli` and templates of a clean tree by commit in `/mnt/109313D2109313D2/temp/artefacts/<commit>/` (newest five). A new worker's tree always comes from the pool, and goes back with `give` after its branch is merged; do not remove the slot. After a merge the lead builds the main tree and runs `baseline publish`; a performance task takes its "before" build from `baseline path`.
 
 **One ccache per project**: `/mnt/109313D2109313D2/ccaches/<project>`, 100 GB for this one, chosen by the wrapper in `misc/scripts/ccache_per_project/` from the git common directory (switched on since 2026-12-22; `switch.sh status`). The build queue clears them once a day: what no build has used for 14 days, and the whole cache of a project whose folder is gone.
+
+## Release preflight (before a pull request to `main`)
+
+`webgpu_tests/release_preflight.sh` builds and tests, once, what CI would find out over three hours on GitHub. It takes one pool worktree per build (`worktree_pool.sh take`, given back at the end), runs the builds side by side through `bq run` on CHI with CI's flags (from `linux_builds.yml`; change both together), and prints one summary line per build, with a log for each in its output folder (default `/mnt/109313D2109313D2/temp/preflight/<time>-<commit>`). It tests the commit `HEAD` of the tree it runs in.
+
+| Variant | CI job it stands in for | What runs |
+|---|---|---|
+| `release` | Template (`template_release`, `production=yes`, tests on through `dev_mode`) | the whole unit suite (`--headless --test`): finds what only a release build shows |
+| `double` | Editor with doubles | the whole unit suite |
+| `no3d` | Template debug without 3D (`disable_3d=yes`, every module on) | the whole unit suite |
+| `minimal` | Minimal template (modules off, everything disabled) | the whole unit suite |
+| `sanitizer` | Editor with doubles and GCC sanitizers (`scu_build=yes`, ASan, UBSan, `linker=lld`) | the link, then `--version` |
+| `mono` | Editor w/ Mono (`compiledb=yes`) | `--doctool` must change no file (the Linux Mono job's class reference check: a setting with no `ProjectSettings.xml` entry, an undescribed entry), then a clang pass over the `.cpp` files changed since `origin/main` with `-Wconditional-uninitialized -Wsometimes-uninitialized`, which finds most of what MSVC's C4701 does |
+
+Not covered: MSVC, macOS, iOS, Android, the clang and thread sanitizer editors, the C# assemblies, godot-cpp, the GDExtension and project export checks, web templates (`local_ci.sh` and `build-linux.sh` do the web ones).
+
+```bash
+webgpu_tests/release_preflight.sh --task <board id>              # everything
+webgpu_tests/release_preflight.sh --only release,mono            # some of them
+WT_PREFIX=pf- WT_COUNT=6 webgpu_tests/release_preflight.sh       # a pool of its own (../pf-1 to ../pf-6), kept warm between runs
+```
+
+With every standing slot taken, use the second form of the pool (`pf-`): each variant then keeps its slot, so the next run is incremental. A cold run is dominated by the sanitizer build (SCU, ASan); after that it is about 40 minutes. A build that fails stops its variant only, the rest finish. Exit status 1 when anything failed. The clang pass leaves out `thirdparty/`, checks a changed header through the `.cpp` next to it, and says how many changed files it could not check (other platforms, disabled modules).
+
+CI side, for the same purpose (task 666): `workflow_dispatch` of `runner.yml` on `webgpu-4.8` (`gh workflow run runner.yml --ref webgpu-4.8`, once the workflow is on `main`) runs the whole matrix and stops short of the draft release; and every build workflow saves its build cache when a job fails or times out, so the rerun starts warm.

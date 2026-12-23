@@ -31,6 +31,8 @@
 // HtmlView, the console's half: the entries about a page, above all about its event handlers (DESIGN.md, "The console"). Nothing in
 // this file runs unless something failed: the success path of an event only opens a HtmlConsole::Scope (a few stores).
 
+#include "../dom/html_message.h"
+#include "../style/css_lint.h"
 #include "html_view.h"
 
 #include "core/object/script_language.h"
@@ -317,7 +319,7 @@ void HtmlView::_console_note_returned(const Variant &p_returned, const HtmlEvent
 
 void HtmlView::_console_font_failures() {
 	for (const FontDisplay::Failure &f : font_display.failures) {
-		console_page_entry(HtmlConsole::LEVEL_WARNING, f.text, f.sheet, f.line);
+		report_problem(HtmlConsole::LEVEL_WARNING, f.sheet, f.line, 0, INVALID_NODE, String(), f.text, "Check the url() of the @font-face rule: the file must exist and be a .ttf, .otf, .woff or .woff2 font Godot can read.");
 	}
 	font_display.failures.clear();
 }
@@ -340,4 +342,62 @@ void HtmlView::console_page_entry(HtmlConsole::Level p_level, const String &p_te
 		e.stack.push_back(f);
 	}
 	console.add(e);
+}
+
+bool HtmlView::source_place(NodeId p_node, const StringName &p_attribute, int &r_line, int &r_column) const {
+	r_line = 0;
+	r_column = 0;
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
+		return false;
+	}
+	const HtmlUI::Node &node = dom.get(p_node);
+	int begin = -1;
+	if (p_attribute == StringName()) {
+		if (node.type != NODE_ELEMENT || !node.start_tag_span.is_valid()) {
+			return false;
+		}
+		begin = node.start_tag_span.begin;
+		const String tag = String(node.tag);
+		if (begin < 0 || begin + 1 + tag.length() > html_source.length() || html_source[begin] != '<' || html_source.substr(begin + 1, tag.length()).nocasecmp_to(tag) != 0) {
+			return false; // the offsets are into some other text
+		}
+	} else {
+		for (const Attribute &a : node.attributes) {
+			if (a.name != p_attribute || !a.value_span.is_valid()) {
+				continue;
+			}
+			if (a.value_span.begin < 0 || a.value_span.end > html_source.length() || html_source.substr(a.value_span.begin, a.value_span.end - a.value_span.begin) != a.value) {
+				return false;
+			}
+			begin = a.value_span.begin;
+			break;
+		}
+		if (begin < 0) {
+			return false;
+		}
+	}
+	css_offset_to_line_column(html_source, begin, r_line, r_column);
+	return r_line > 0;
+}
+
+void HtmlView::report_problem(HtmlConsole::Level p_level, const String &p_file, int p_line, int p_column, NodeId p_node, const String &p_subject, const String &p_what, const String &p_fix) {
+	const String file = p_file.is_empty() ? base_path : p_file;
+	const uint64_t before = console.get_next_serial();
+	String entry_text = p_subject.is_empty() ? p_what : p_subject + ": " + p_what;
+	if (!p_fix.is_empty()) {
+		entry_text += " " + p_fix;
+	}
+	console_page_entry(p_level, entry_text, file, p_line, p_node);
+	if (console.get_next_serial() == before) {
+		return; // a repeat: the console has counted it, the log told it once
+	}
+	const String text = html_author_message(file, p_line, p_column, p_subject, p_what, p_fix);
+	HtmlConsole::OwnPrint own;
+	if (bindings.get_preview()) {
+		print_verbose(text);
+	} else if (p_level == HtmlConsole::LEVEL_ERROR) {
+		ERR_PRINT(text);
+	} else {
+		WARN_PRINT(text);
+	}
 }

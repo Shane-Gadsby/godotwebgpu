@@ -372,7 +372,6 @@ bool FontDisplay::tick(double p_delta, Vector<String> *r_families) {
 					}
 				} else {
 					const String text = vformat("@font-face '%s': could not load '%s'.", p.family, p.path);
-					WARN_PRINT("HtmlView: " + text);
 					failures.push_back({ text, p.sheet, p.line });
 				}
 			}
