@@ -251,8 +251,8 @@ struct Converter {
 	int32_t skipped_too_deep = 0;
 	// What lexbor's ids stand for, made once per parse: an element's tag and an attribute's name are interned (a String, a lock, a look-up) on
 	// their first sight in the page and by a table look-up after that.
-	HashMap<size_t, StringName> tag_names;
-	HashMap<size_t, StringName> attribute_names;
+	HashMap<uint64_t, StringName> tag_names;
+	HashMap<uint64_t, StringName> attribute_names;
 
 	Converter(Dom &p_dom, const lxb_char_t *p_base, size_t p_length) :
 			dom(p_dom), base(p_base), length(p_length) {
@@ -303,9 +303,9 @@ struct Converter {
 		lxb_dom_element_t *element = lxb_dom_interface_element(p_node);
 		size_t name_length = 0;
 		const lxb_char_t *name = lxb_dom_element_local_name(element, &name_length);
-		const StringName *known_tag = tag_names.getptr((size_t)p_node->local_name);
+		const StringName *known_tag = tag_names.getptr((uint64_t)p_node->local_name);
 		if (!known_tag) {
-			known_tag = &tag_names.insert((size_t)p_node->local_name, StringName(to_string(name, name_length)))->value;
+			known_tag = &tag_names.insert((uint64_t)p_node->local_name, StringName(to_string(name, name_length)))->value;
 		}
 		const NodeId id = dom.create_element(*known_tag);
 
@@ -332,7 +332,7 @@ struct Converter {
 				attribute.name = StringName(normalize_attribute_name(name_text));
 			} else {
 				// (The id of the name lexbor wrote it by: the qualified one, or the local one when the attribute has no prefix.)
-				const size_t name_id = a->qualified_name != 0 ? (size_t)a->qualified_name : (size_t)a->node.local_name;
+				const uint64_t name_id = a->qualified_name != 0 ? (uint64_t)a->qualified_name : (uint64_t)a->node.local_name;
 				const StringName *known = attribute_names.getptr(name_id);
 				if (!known) {
 					known = &attribute_names.insert(name_id, StringName(normalize_attribute_name(to_string(attr_name, attr_name_length))))->value;

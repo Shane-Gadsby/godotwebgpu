@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-/* global GodotHtmlUIFiles */
+/* global GodotHtmlUIFiles, GodotHtmlUIImages */
 
 const GodotHtmlUI = {
 	// The browser's own file chooser for <input type=file> (view/form_pickers.cpp). A page cannot be handed a path, so each file chosen is
@@ -87,7 +87,179 @@ const GodotHtmlUI = {
 	godot_js_html_ui_pick_files: function (p_accept, p_multiple, p_ref, p_callback) {
 		GodotHtmlUIFiles.pick(GodotRuntime.parseString(p_accept), p_multiple, p_ref, p_callback);
 	},
+	// Pictures decoded by the browser, off the main thread (paint/image_decode.cpp, a web export without thread support, task 740). The
+	// bytes of a png, jpeg or webp file go to a worker that makes an ImageBitmap of them (createImageBitmap decodes on the browser's own
+	// threads), lets WebGL hand its pixels back without premultiplying them (a 2D canvas would round every translucent pixel), and sends
+	// the RGBA bytes back; the main thread then only copies them into the engine's memory. The pixels are the ones the engine's own
+	// decoders give. Anything the worker cannot do (no worker, no WebGL 2 there, a picture larger than the card takes, one the browser
+	// refuses) answers "failed", and the engine decodes that picture itself, as before.
+	$GodotHtmlUIImages__deps: ['$GodotRuntime'],
+	$GodotHtmlUIImages: {
+		_worker: null,
+		_jobs: null,
+		_next: 1,
+		_stats: null,
+		// The worker's code, as text (it runs in its own scope, so nothing here is visible to it and nothing there to this).
+		_source: [
+			'let gl = null, fb = null, max = 0, running = 0;',
+			'const waiting = [];',
+			'function setup() {',
+			'  const canvas = new OffscreenCanvas(1, 1);',
+			'  gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, powerPreference: "low-power" });',
+			'  if (!gl) { return false; }',
+			'  max = gl.getParameter(gl.MAX_TEXTURE_SIZE);',
+			'  fb = gl.createFramebuffer();',
+			'  return true;',
+			'}',
+			'async function decode(p_job) {',
+			'  let bitmap = null;',
+			'  let tex = null;',
+			'  try {',
+			'    bitmap = await createImageBitmap(new Blob([p_job.buf], { type: p_job.mime }), { premultiplyAlpha: "none", colorSpaceConversion: "none", imageOrientation: "none" });',
+			'    if (!gl && !setup()) { throw new Error("no webgl2"); }',
+			'    const w = bitmap.width, h = bitmap.height;',
+			'    if (w < 1 || h < 1 || w > max || h > max || w * h > 67108864) { throw new Error("size"); }',
+			'    tex = gl.createTexture();',
+			'    gl.bindTexture(gl.TEXTURE_2D, tex);',
+			'    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);',
+			'    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);',
+			'    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);',
+			'    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);',
+			'    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);',
+			'    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);',
+			'    if (gl.getError() !== gl.NO_ERROR || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { throw new Error("gl"); }',
+			'    const out = new Uint8Array(w * h * 4);',
+			'    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);',
+			'    if (gl.getError() !== gl.NO_ERROR) { throw new Error("read"); }',
+			'    postMessage({ id: p_job.id, w: w, h: h, buf: out.buffer }, [out.buffer]);',
+			'  } catch (e) {',
+			'    postMessage({ id: p_job.id, w: 0, h: 0, buf: null });',
+			'  } finally {',
+			'    if (tex) { gl.deleteTexture(tex); }',
+			'    if (bitmap) { bitmap.close(); }',
+			'  }',
+			'}',
+			// A few at a time: the browser decodes them in parallel, and what is held (the file, the bitmap, the pixels) stays small.
+			'function pump() {',
+			'  while (running < 3 && waiting.length) {',
+			'    running++;',
+			'    decode(waiting.shift()).finally(function () { running--; pump(); });',
+			'  }',
+			'}',
+			'onmessage = function (e) { waiting.push(e.data); pump(); };',
+		].join('\n'),
+
+		_boot: function () {
+			if (GodotHtmlUIImages._worker !== null) {
+				return GodotHtmlUIImages._worker;
+			}
+			GodotHtmlUIImages._worker = false;
+			GodotHtmlUIImages._jobs = new Map();
+			GodotHtmlUIImages._stats = { 'started': 0, 'ready': 0, 'failed': 0, 'cancelled': 0 }; // (quoted: a test reads them from the page)
+			Module['htmlUiImageStats'] = GodotHtmlUIImages._stats;
+			if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') {
+				return false;
+			}
+			try {
+				const url = URL.createObjectURL(new Blob([GodotHtmlUIImages._source], { type: 'text/javascript' }));
+				const worker = new Worker(url);
+				URL.revokeObjectURL(url);
+				worker.onmessage = function (e) {
+					const data = e.data; // (the fields are named in quotes: the worker's code is text, which Closure does not rename)
+					const job = GodotHtmlUIImages._jobs.get(data['id']);
+					if (!job) {
+						return; // cancelled
+					}
+					if (data['buf']) {
+						job.state = 1;
+						job.w = data['w'];
+						job.h = data['h'];
+						job.buf = data['buf'];
+						GodotHtmlUIImages._stats['ready']++;
+					} else {
+						job.state = -1;
+						GodotHtmlUIImages._stats['failed']++;
+					}
+				};
+				worker.onerror = function () {
+					// The worker is gone (a policy that blocks it, say): what is waiting is decoded by the engine, and nothing new is sent.
+					GodotHtmlUIImages._worker = false;
+					GodotHtmlUIImages._jobs.forEach(function (job) {
+						if (job.state === 0) {
+							job.state = -1;
+							GodotHtmlUIImages._stats['failed']++;
+						}
+					});
+				};
+				GodotHtmlUIImages._worker = worker;
+			} catch (e) {
+				GodotHtmlUIImages._worker = false;
+			}
+			return GodotHtmlUIImages._worker;
+		},
+		start: function (p_ptr, p_len, p_mime) {
+			const worker = GodotHtmlUIImages._boot();
+			if (!worker) {
+				return 0;
+			}
+			const id = GodotHtmlUIImages._next++;
+			const bytes = GodotRuntime.heapSlice(HEAPU8, p_ptr, p_len);
+			GodotHtmlUIImages._jobs.set(id, { state: 0, w: 0, h: 0, buf: null });
+			GodotHtmlUIImages._stats['started']++;
+			worker.postMessage({ 'id': id, 'buf': bytes.buffer, 'mime': p_mime }, [bytes.buffer]);
+			return id;
+		},
+		// 0 while it runs, 1 when the pixels are here (their size is written at p_size: two int32), -1 when the browser could not do it.
+		poll: function (p_id, p_size) {
+			const job = GodotHtmlUIImages._jobs && GodotHtmlUIImages._jobs.get(p_id);
+			if (!job) {
+				return -1;
+			}
+			if (job.state === 1) {
+				GodotRuntime.setHeapValue(p_size, job.w, 'i32');
+				GodotRuntime.setHeapValue(p_size + 4, job.h, 'i32');
+			}
+			return job.state;
+		},
+		take: function (p_id, p_dst) {
+			const job = GodotHtmlUIImages._jobs.get(p_id);
+			if (job && job.buf) {
+				GodotRuntime.heapCopy(HEAPU8, new Uint8Array(job.buf), p_dst);
+			}
+			GodotHtmlUIImages._jobs.delete(p_id);
+		},
+		cancel: function (p_id) {
+			if (GodotHtmlUIImages._jobs && GodotHtmlUIImages._jobs.delete(p_id)) {
+				GodotHtmlUIImages._stats['cancelled']++;
+			}
+		},
+	},
+
+	godot_js_html_ui_image_decode_start__proxy: 'sync',
+	godot_js_html_ui_image_decode_start__sig: 'iiii',
+	godot_js_html_ui_image_decode_start: function (p_bytes, p_len, p_mime) {
+		return GodotHtmlUIImages.start(p_bytes, p_len, GodotRuntime.parseString(p_mime));
+	},
+
+	godot_js_html_ui_image_decode_poll__proxy: 'sync',
+	godot_js_html_ui_image_decode_poll__sig: 'iii',
+	godot_js_html_ui_image_decode_poll: function (p_id, p_size) {
+		return GodotHtmlUIImages.poll(p_id, p_size);
+	},
+
+	godot_js_html_ui_image_decode_take__proxy: 'sync',
+	godot_js_html_ui_image_decode_take__sig: 'vii',
+	godot_js_html_ui_image_decode_take: function (p_id, p_dst) {
+		GodotHtmlUIImages.take(p_id, p_dst);
+	},
+
+	godot_js_html_ui_image_decode_cancel__proxy: 'sync',
+	godot_js_html_ui_image_decode_cancel__sig: 'vi',
+	godot_js_html_ui_image_decode_cancel: function (p_id) {
+		GodotHtmlUIImages.cancel(p_id);
+	},
 };
 
 autoAddDeps(GodotHtmlUI, '$GodotHtmlUIFiles');
+autoAddDeps(GodotHtmlUI, '$GodotHtmlUIImages');
 mergeInto(LibraryManager.library, GodotHtmlUI);
