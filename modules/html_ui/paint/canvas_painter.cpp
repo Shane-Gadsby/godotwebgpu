@@ -1432,7 +1432,7 @@ float *CanvasPainter::_alloc_rows(int p_count, int &r_row) {
 		next_row += tex_rows - (next_row % tex_rows);
 	}
 	if (next_row + p_count > row_limit) {
-		ERR_PRINT_ONCE("html_ui: a painter node needs more rows than its bound.");
+		ERR_PRINT_ONCE("HtmlView: this page has more to draw than one display list can hold, so part of it is not drawn. Show less at once: hide what is off screen (display: none, or content-visibility: auto on long lists), or split the screen into smaller pages.");
 		alloc_failed = true;
 		return nullptr;
 	}
@@ -7384,7 +7384,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		root->content = specs[0].content;
 		stats.created++;
 		_reconcile(root, 0);
-		ERR_FAIL_COND_MSG(alloc_failed, "html_ui: display list exceeds the ops texture.");
+		ERR_FAIL_COND_MSG(alloc_failed, "HtmlView: this page has more to draw than one display list can hold, so it is not drawn. Show less at once: hide what is off screen (display: none, or content-visibility: auto on long lists), or split the screen into smaller pages.");
 	}
 	if (use_chunks && !alloc_failed) {
 		_rebuild_chunk_to_bucket(p_list);

@@ -961,7 +961,11 @@ class StyleSheetParser {
 			return after;
 		}
 		if (!css_parse_selector_list_range(tokens, prelude_begin, prelude_end, rule.selectors, p_parent)) {
-			errors.add(begin_of(prelude_begin), "invalid selector, rule ignored");
+			if (const int32_t too_complex = css_selector_complexity_failure()) {
+				errors.add(begin_of(prelude_begin), vformat("invalid selector: it has more than %d parts (html_ui/limits/max_selector_complexity), so the rule is ignored. Split it into shorter selectors, or put a class on the element and select on that.", too_complex));
+			} else {
+				errors.add(begin_of(prelude_begin), "invalid selector, rule ignored. Check the spelling of the selector, its brackets and its pseudo-classes.");
+			}
 			CssDroppedRule dropped;
 			dropped.span.begin = begin_of(prelude_begin);
 			dropped.span.end = block_span(stop, close, p_end).end;

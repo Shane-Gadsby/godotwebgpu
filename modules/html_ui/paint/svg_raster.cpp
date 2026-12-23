@@ -509,7 +509,7 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 	// The gate runs before the cache: another view may have read the file, which does not make it this view's to read.
 	if (p_gate) {
 		if (!p_gate->allows_path(path)) {
-			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			return nullptr;
 		}
 		if (!p_gate->allows_file_kind(ResourceGate::FILE_IMAGE, path)) {

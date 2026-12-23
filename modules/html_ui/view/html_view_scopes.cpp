@@ -31,6 +31,7 @@
 // HtmlView, part three: focus scopes (inert, dialogs, focus groups, wrap), input actions, hold to confirm, device aware input
 // prompts, and the gamepad comforts (stick scrolling, smooth scrolling, the virtual cursor, haptics).
 
+#include "../dom/html_message.h"
 #include "../dom/html_parser.h"
 #include "../paint/display_list_builder.h"
 #include "html_view.h"
@@ -281,7 +282,7 @@ void HtmlView::dialog_show(NodeId p_dialog, bool p_modal) {
 	ERR_FAIL_COND_MSG(p_dialog == INVALID_NODE || !dom.is_alive(p_dialog) || dom.get(p_dialog).tag != sn().dialog, "show() and show_modal() are for <dialog> elements.");
 	if (dialog_is_open(p_dialog)) {
 		if (p_modal && !dialog_is_modal(p_dialog)) {
-			WARN_PRINT("HtmlView: show_modal() on a dialog that is already open as a non-modal one does nothing.");
+			WARN_PRINT(html_author_message(base_path, 0, 0, "<dialog>", "show_modal() on a dialog that is already open as a non-modal one does nothing.", "Close it first (close()), then call show_modal()."));
 		}
 		return;
 	}

@@ -32,6 +32,7 @@
 
 #include "../dom/html_dom.h"
 #include "css_style_sheet.h"
+#include "html_console.h"
 #include "html_element.h"
 
 #include "core/object/ref_counted.h"
@@ -131,6 +132,8 @@ class ViewComponents {
 	void _destroy_template(HtmlView &p_view, Template &r_template);
 	bool _is_attached(const HtmlView &p_view, NodeId p_node) const;
 	Ref<RefCounted> _instantiate_script(HtmlView &p_view, const Ref<Script> &p_script, const String &p_tag);
+	NodeId use_site = INVALID_NODE; // the element being expanded, for messages (task 646)
+	void _report(HtmlView &p_view, HtmlConsole::Level p_level, const StringName &p_tag, const String &p_what, const String &p_fix);
 	void _call(HtmlView &p_view, Object *p_object, const StringName &p_method, const Variant *p_args, int p_argc);
 
 public:

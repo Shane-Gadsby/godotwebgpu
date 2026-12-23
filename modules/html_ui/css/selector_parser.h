@@ -36,6 +36,10 @@
 // nested rules (CSS Nesting 1).
 namespace HtmlUI {
 
+// The limit (html_ui/limits/max_selector_complexity) the last css_parse_selector_list_range() call failed on because a selector had more
+// parts than it allows, 0 when it parsed or failed for another reason: the message is not the one for a typo.
+int32_t css_selector_complexity_failure();
+
 // Parses tokens [p_begin, p_end) of p_tokens as a selector list.
 // p_parent == nullptr: a top-level selector list, where '&' means :scope.
 // p_parent != nullptr: the selector list is inside a style rule whose own (already resolved) selectors are *p_parent;

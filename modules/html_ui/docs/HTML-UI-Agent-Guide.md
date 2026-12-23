@@ -95,6 +95,11 @@ func _run() -> void:
 	quit(1 if errors else 0)
 ```
 
+Every message about a page, in the running game too, has the same shape (`HtmlView: res://ui/shop.html:12:5: <link href="theme.css">: the style
+sheet 'res://ui/theme.css' does not exist, so the page is drawn without it. Check the href: ...`), once each however often they repeat, and the
+view's console (`get_console()`, the DevTools Console) counts the repeats. `view.get_css_warnings()` lists the dropped CSS, and a `<link>` to a
+style sheet that is not there, with `file`, `line`, `column`, `kind` and `message`.
+
 Then, in order of cost:
 
 - **Behaviour**: an `HtmlUITester` script (section 8), also headless. It owns the clock, so waiting for an animation takes no real time.
