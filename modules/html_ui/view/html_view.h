@@ -566,6 +566,7 @@ private:
 	void _refresh_accessibility_settings();
 	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env) const;
 	void _update_color_vision();
+	void _sync_canvas_item_state(); // the view's light mask and material (its own, or its parent's with use_parent_material) reach the painter's items
 	void _a11y_frame();
 	void _a11y_notification_update();
 	static void _bind_accessibility_methods();
@@ -1575,6 +1576,7 @@ public:
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	void sync_canvas_item_state_for_test() { _sync_canvas_item_state(); } // what the view does every frame outside a tree
 	Size2 measure_min_size_for_test() {
 		_update_min_size(false);
 		return min_size_cache;

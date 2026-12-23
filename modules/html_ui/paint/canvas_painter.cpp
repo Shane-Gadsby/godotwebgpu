@@ -1056,12 +1056,27 @@ enum SharedShader {
 	PS_FILTER_BACKDROP, // ... the backdrop one
 	PS_FULL_AMBIENT, // PS_FULL with the clip and colour matrix of the layer or clip it is under (task 717)
 	PS_SIMPLE_AMBIENT, // PS_SIMPLE with the same; a run of plain rectangles takes this one too
+	PS_PAGE_PICTURE, // the picture of a page that has the view's material (task 643): PS_PICTURE that takes the modulate's colour too
 	PS_MAX
 };
 
 static const char *const SHARED_SHADER_NAMES[PS_MAX] = {
-	"painter_full", "painter_simple", "painter_mask", "painter_mask_layer", "blend", "picture", "projection", "projection_blend", "filter", "filter_backdrop", "painter_full_ambient", "painter_simple_ambient"
+	"painter_full", "painter_simple", "painter_mask", "painter_mask_layer", "blend", "picture", "projection", "projection_blend", "filter", "filter_backdrop", "painter_full_ambient", "painter_simple_ambient", "page_picture"
 };
+
+// The page's picture drawn into the canvas group of the view's material. The page layers' own picture shader (PICTURE_SHADER) fades by the
+// alpha of what is above it; this one also takes the colour of the view's modulate, which a Control has on everything it draws.
+static const char *PAGE_PICTURE_SHADER = R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+
+uniform sampler2D picture : filter_linear, repeat_disable;
+
+void fragment() {
+	vec4 t = texture(picture, UV);
+	COLOR = vec4(t.rgb * COLOR.rgb, t.a) * COLOR.a;
+}
+)";
 
 static String shared_shader_code(SharedShader p_kind) {
 	switch (p_kind) {
@@ -1081,6 +1096,8 @@ static String shared_shader_code(SharedShader p_kind) {
 			return html_ui_blend_shader_code();
 		case PS_PICTURE:
 			return html_ui_picture_shader_code();
+		case PS_PAGE_PICTURE:
+			return String(PAGE_PICTURE_SHADER);
 		case PS_PROJECTION:
 			return html_ui_projection_shader_code(false);
 		case PS_PROJECTION_BLEND:
@@ -1112,6 +1129,10 @@ static RID get_blend_shader() {
 
 static RID get_picture_shader() {
 	return get_shared_shader_rid(PS_PICTURE);
+}
+
+static RID get_page_picture_shader() {
+	return get_shared_shader_rid(PS_PAGE_PICTURE);
 }
 
 static RID get_projection_shader(bool p_blend = false) {
@@ -1284,6 +1305,7 @@ void CanvasPainter::_clear_tree() {
 	if (root) {
 		_free_node(root);
 		root = nullptr;
+		root_group = false;
 	}
 	ambients.clear();
 	for (uint32_t i = 0; i < row_used.size(); i++) {
@@ -1311,7 +1333,137 @@ RID CanvasPainter::_new_item(RID p_parent) {
 	if (default_filter != 0) {
 		rs->canvas_item_set_default_texture_filter(item, (RSE::CanvasItemTextureFilter)default_filter);
 	}
+	if (light_mask != 1) {
+		rs->canvas_item_set_light_mask(item, light_mask);
+	}
 	return item;
+}
+
+void CanvasPainter::set_light_mask(int p_mask) {
+	if (light_mask == p_mask) {
+		return;
+	}
+	light_mask = p_mask;
+	if (root) {
+		_apply_light_mask(root);
+	}
+}
+
+// Gives the items of a node and of everything below it the view's light mask (a canvas item's light mask is its own, not its parent's).
+void CanvasPainter::_apply_light_mask(Node *p_node) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	p_node->light_mask = light_mask;
+	if (p_node->item.is_valid()) {
+		rs->canvas_item_set_light_mask(p_node->item, light_mask);
+	}
+	if (p_node->extra_item.is_valid()) {
+		rs->canvas_item_set_light_mask(p_node->extra_item, light_mask);
+	}
+	if (p_node->anchor.is_valid()) {
+		rs->canvas_item_set_light_mask(p_node->anchor, light_mask);
+	}
+	for (Node *child : p_node->children) {
+		_apply_light_mask(child);
+	}
+	for (Node *step : p_node->chain) {
+		_apply_light_mask(step);
+	}
+}
+
+int CanvasPainter::_count_stale_light_masks(const Node *p_node) const {
+	int stale = p_node->light_mask != light_mask ? 1 : 0;
+	for (const Node *child : p_node->children) {
+		stale += _count_stale_light_masks(child);
+	}
+	for (const Node *step : p_node->chain) {
+		stale += _count_stale_light_masks(step);
+	}
+	return stale;
+}
+
+int CanvasPainter::count_stale_light_masks() const {
+	return root ? _count_stale_light_masks(root) : 0;
+}
+
+bool CanvasPainter::set_page_material(RID p_material) {
+	if (page_material == p_material) {
+		return false;
+	}
+	const bool had = page_material.is_valid();
+	page_material = p_material;
+	if (!root) {
+		return false;
+	}
+	if (had && p_material.is_valid()) {
+		RenderingServer::get_singleton()->canvas_item_set_material(root->extra_item, p_material); // another material: the page stays as it is
+		return false;
+	}
+	// The page becomes (or stops being) the picture of a viewport of its own, so the tree is made again from the display list.
+	clear();
+	return true;
+}
+
+void CanvasPainter::set_page_size(const Size2 &p_size) {
+	if (page_size == p_size) {
+		return;
+	}
+	page_size = p_size;
+	if (root && root->viewport.is_valid()) {
+		_apply_page_viewport();
+	}
+}
+
+// While the view has a material the page is drawn into a viewport of its own (root->viewport, its canvas root->canvas, the root item in it),
+// and the picture is drawn into a canvas group that has the material: what CanvasGroup does, with the group holding only the one item
+// that draws the picture (root->anchor), so that what the page needs groups for (rounded clips, filters, masks) is not nested in a group,
+// as the layers of the page do. The group is root->extra_item and sits where the root item sits without a material.
+void CanvasPainter::_setup_page_viewport(RID p_parent) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	root->viewport = rs->viewport_create();
+	root->canvas = rs->canvas_create();
+	rs->viewport_attach_canvas(root->viewport, root->canvas);
+	rs->viewport_set_transparent_background(root->viewport, true);
+	rs->viewport_set_keep_back_buffer_alpha(root->viewport, true); // a blend or a backdrop filter inside reads real alpha
+	rs->viewport_set_update_mode(root->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+	rs->viewport_set_clear_mode(root->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+	rs->viewport_set_disable_3d(root->viewport, true);
+	rs->viewport_set_active(root->viewport, true);
+	if (parent_viewport.is_valid()) {
+		rs->viewport_set_parent_viewport(root->viewport, parent_viewport);
+	}
+	root->item = _new_item(root->canvas);
+	root->extra_item = _new_item(p_parent);
+	root->anchor = _new_item(root->extra_item);
+	rs->canvas_item_set_canvas_group_mode(root->extra_item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 10.0f, true, 0.0f, false);
+	rs->canvas_item_set_material(root->extra_item, page_material);
+	root->extra_material = rs->material_create();
+	rs->material_set_shader(root->extra_material, get_page_picture_shader());
+	rs->canvas_item_set_material(root->anchor, root->extra_material);
+	rs->material_set_param(root->extra_material, "picture", rs->viewport_get_texture(root->viewport));
+	root->in_viewport = true;
+	root->is_group = true;
+	page_applied_scale = 0.0f;
+	_apply_page_viewport();
+	root_group = true;
+	stats.created += 2;
+}
+
+void CanvasPainter::_apply_page_viewport() {
+	const float scale = MAX(render_scale, 0.1f);
+	if (page_applied_size == page_size && page_applied_scale == scale) {
+		return;
+	}
+	page_applied_size = page_size;
+	page_applied_scale = scale;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->viewport_set_size(root->viewport, MAX(1, (int)Math::ceil(page_size.x * scale)), MAX(1, (int)Math::ceil(page_size.y * scale)));
+	rs->canvas_item_set_transform(root->item, Transform2D(Vector2(scale, 0), Vector2(0, scale), Vector2())); // page coordinates to pixels
+	rs->canvas_item_clear(root->anchor);
+	rs->canvas_item_add_rect(root->anchor, Rect2(Vector2(), page_size), Color(1, 1, 1, 1));
+}
+
+RID CanvasPainter::_viewport_parent() const {
+	return root && root->viewport.is_valid() ? root->viewport : parent_viewport; // a picture the page draws is rendered before the page
 }
 
 void CanvasPainter::set_texture_filter(int p_filter) {
@@ -4822,8 +4974,8 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	rs->viewport_set_clear_mode(p_node->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
 	rs->viewport_set_disable_3d(p_node->viewport, true);
 	rs->viewport_set_active(p_node->viewport, true);
-	if (parent_viewport.is_valid()) {
-		rs->viewport_set_parent_viewport(p_node->viewport, parent_viewport);
+	if (_viewport_parent().is_valid()) {
+		rs->viewport_set_parent_viewport(p_node->viewport, _viewport_parent());
 	}
 	p_node->anchor = _new_item(p_node->canvas);
 	stats.created++;
@@ -4923,11 +5075,12 @@ void CanvasPainter::_record_stages(Node *p_node, const ViewportSpec &p_spec) {
 			rs->viewport_set_clear_mode(g->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
 			rs->viewport_set_disable_3d(g->viewport, true);
 			rs->viewport_set_active(g->viewport, true);
-			if (parent_viewport.is_valid()) {
-				rs->viewport_set_parent_viewport(g->viewport, parent_viewport);
+			if (_viewport_parent().is_valid()) {
+				rs->viewport_set_parent_viewport(g->viewport, _viewport_parent());
 			}
 			g->anchor = _new_item(g->canvas);
 			g->item = _new_item(g->anchor);
+			g->light_mask = light_mask;
 			stats.created += 2;
 			p_node->chain.push_back(g);
 		}
@@ -5146,6 +5299,9 @@ void CanvasPainter::set_environment(RID p_parent_viewport, float p_scale) {
 	}
 	parent_viewport = p_parent_viewport;
 	render_scale = p_scale;
+	if (root && root->viewport.is_valid()) {
+		_apply_page_viewport(); // the page's own picture is as fine as the screen
+	}
 }
 
 CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
@@ -5172,6 +5328,7 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 		}
 	}
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
+	node->light_mask = light_mask;
 	stats.created++;
 	if (spec.kind == Node::RUN) {
 		_setup_run(node, spec);
@@ -7834,10 +7991,15 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		_ensure_capacity(rows + rows / 4 + 16);
 		root = memnew(Node);
 		root->kind = Node::ROOT;
-		root->item = _new_item(p_parent);
+		if (page_material.is_valid()) {
+			_setup_page_viewport(p_parent);
+		} else {
+			root->item = _new_item(p_parent);
+		}
+		root->light_mask = light_mask;
 		// Sibling canvas items sort by draw index, and a child Control of the view has its child index (0 for the first):
 		// the page must sort below all of them, or the Control at index 0 ties with it and draws under the page.
-		RenderingServer::get_singleton()->canvas_item_set_draw_index(root->item, -1);
+		RenderingServer::get_singleton()->canvas_item_set_draw_index(root_group ? root->extra_item : root->item, -1);
 		if (brightness != 1.0f) {
 			RenderingServer::get_singleton()->canvas_item_set_modulate(root->item, Color(brightness, brightness, brightness, 1.0f));
 		}
