@@ -538,6 +538,20 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 .dlg-advance { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-top: 0.6rem; color: var(--ui-text-muted); font-size: 0.9rem; }
 .dlg-advance:empty, .dlg-advance[hidden] { display: none; }
 
+/* The box that plays a .talk file (screens/talk.html). It is the box above with its looks made into variables, so a theme or a game
+   changes them from its own sheet without touching the page: :root { --dlg-portrait-size: 8rem; --dlg-text-size: 1.4rem; }
+   --dlg-portrait-size, --dlg-portrait-shape, --dlg-text-size, --dlg-gap, --dlg-max-width, --dlg-speaker-color, --dlg-choice-gap,
+   --dlg-locked-opacity and --dlg-cps (characters a second, or none) are the ones it reads. */
+.ui-talk .dlg-box { gap: var(--dlg-gap, 1.4rem); width: 100%; max-width: var(--dlg-max-width, 60rem); margin: 0 auto; box-sizing: border-box; }
+.ui-talk .dlg-portrait { flex-basis: var(--dlg-portrait-size, 5.5rem); width: var(--dlg-portrait-size, 5.5rem); height: var(--dlg-portrait-size, 5.5rem); border-radius: var(--dlg-portrait-shape, var(--ui-radius-large)); overflow: hidden; }
+.ui-talk .dlg-portrait img { object-fit: cover; }
+.ui-talk .dlg-speaker { color: var(--dlg-speaker-color, var(--ui-accent)); }
+.ui-talk .dlg-text { font-size: var(--dlg-text-size, 1.15rem); -godot-typewriter: var(--dlg-cps, 45cps); cursor: pointer; }
+.ui-talk .dlg-choices { gap: var(--dlg-choice-gap, 0.5rem); }
+.ui-talk .dlg-choice .dlg-reason { display: block; margin-left: 1.6rem; color: var(--ui-text-muted); font-size: 0.85rem; }
+.ui-talk .dlg-choice.locked { opacity: var(--dlg-locked-opacity, 0.55); }
+/* The mood and the speaker are attributes of the page, so a look can follow them: .ui-talk[data-mood="afraid"] .dlg-text { color: #ff9a9a; } */
+
 /* ---------------------------------------------------------------------------------------------------------------------
    Shop
    ------------------------------------------------------------------------------------------------------------------ */

@@ -996,6 +996,65 @@ func test_dialogue_types_out_asks_and_finishes() -> void:
 	_drain(ui2)
 
 
+func test_talk_box_plays_a_talk_file() -> void:
+	# The box is a page bound to a DialogueRunner: the file says who speaks, what they say and what can be answered.
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var talk := DialogueResource.new()
+	talk.source = "\n".join([
+		"speaker marra \"Marra\" portrait:res://tests/art/icon.svg color:#e6b450",
+		"node start {",
+		"    cue camera close_up",
+		"    marra (hopeful): Will you carry it?  #id:t-0001",
+		"    - I will.  #id:t-0002 {",
+		"        set Quest.lantern = \"carried\"",
+		"        marra: Then take it, [b]and mind the wick[/b].  #id:t-0003",
+		"    }",
+		"    - I can buy oil.  [if false] [locked \"Costs 3 coins\"]  #id:t-0004 {",
+		"        -> END",
+		"    }",
+		"}",
+	])
+	_check(talk.is_valid(), "the file has problems: %s" % str(talk.get_problems(false)))
+	var quest := {"lantern": ""}
+	var cues: Array = []
+	var ended := [""]
+	var view := await _open("talk")
+	var ui := _tester(view)
+	view.cue.connect(func(n, a): cues.append([n, a]))
+	view.finished.connect(func(reason): ended[0] = reason)
+	_check(view.get_css_warnings().is_empty(), "css warnings %s" % str(view.get_css_warnings()))
+	_check(ui.assert_visible(".ui-talk", false), "the box shows before anything is said")
+	_eq(view.play(talk, "start", {"Quest": quest}), OK, "play")
+	ui.settle()
+	_eq(cues, [["camera", ["close_up"]]], "the cue reached the game")
+	_check(ui.assert_visible(".ui-talk"), "the box does not show while a line is said")
+	_check(ui.assert_shown_text("#speaker", "Marra"), "speaker")
+	_check(ui.assert_shown_text("#text", "Will you carry it?"), "the line")
+	_eq(ui.query(".ui-talk").get_attribute("data-mood"), "hopeful", "the mood is an attribute of the page")
+	_check(ui.exists("#portrait img"), "the speaker's portrait")
+	_check(ui.assert_visible("#advance"), "the continue prompt shows on a line")
+	view.advance()
+	ui.settle()
+	_eq(ui.query_all(".dlg-choice").size(), 2, "choices")
+	_check(ui.assert_visible("#advance", false), "the continue prompt shows while choices wait")
+	_check(ui.query_all(".dlg-choice")[1].has_attribute("disabled"), "a locked choice is disabled")
+	_check(ui.query(".dlg-reason").get_text_content() == "Costs 3 coins", "its reason shows")
+	await _runner.process_frame
+	ui.settle()
+	_check(ui.assert_focused(".dlg-choice"), "the first choice has the focus")
+	_push(_key_event(KEY_1))
+	ui.settle()
+	_eq(quest["lantern"], "carried", "set reached what the game passed in")
+	_check(ui.assert_shown_text("#text", "Then take it, and mind the wick."), "the answer's line")
+	_check(ui.query("#text b") != null, "[b] became bold markup")
+	_eq(ui.query_all(".dlg-choice").size(), 0, "no choices once one is taken")
+	view.advance()
+	ui.settle()
+	_eq(ended[0], "end", "finished")
+	_check(ui.assert_visible(".ui-talk", false), "the box goes when the talk ends")
+	_drain(ui)
+
+
 func test_shop_buys_sells_and_refuses_what_cannot_be_afforded() -> void:
 	var view := await _open("shop")
 	var ui := _tester(view)
