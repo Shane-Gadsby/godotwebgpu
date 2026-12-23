@@ -171,6 +171,10 @@ dialog:not([open]) { opacity: 0; }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 ```
 
+A transition starts on any restyle, as in Chrome, including the whole-page ones: swapping or editing a style sheet (a theme change), a window
+resize that flips an `@media` rule or a `vw` value, `register_property()`. A theme swap can fade, and a panel can ease on a resize. The first style of a
+page starts none, and neither does a restyle that changes nothing.
+
 Script: change data, announce the narrowest path. No element lookups except to open the dialog.
 
 ```gdscript res://ui/shop.gd
