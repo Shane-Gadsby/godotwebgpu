@@ -226,8 +226,8 @@ private:
 	static uint32_t _thread_enter_unlock_allowance_zone(THREADING_NAMESPACE::unique_lock<THREADING_NAMESPACE::mutex> &p_ulock);
 #endif
 
-	void _lock_unlockable_mutexes();
-	void _unlock_unlockable_mutexes();
+	void _lock_unlockable_mutexes() { thread_relock_unlockable_mutexes(); }
+	void _unlock_unlockable_mutexes() { thread_unlock_unlockable_mutexes(); }
 
 protected:
 	static void _bind_methods();
@@ -288,11 +288,19 @@ public:
 	template <int Tag>
 	_ALWAYS_INLINE_ static uint32_t thread_enter_unlock_allowance_zone(const SafeBinaryMutex<Tag> &p_mutex) { return _thread_enter_unlock_allowance_zone(p_mutex._get_lock()); }
 	static void thread_exit_unlock_allowance_zone(uint32_t p_zone_id);
+	// For a thread that is about to wait on something other than the pool (a task's own wait does this by itself), and
+	// that something may need the locks the thread registered with thread_enter_unlock_allowance_zone(). Give them up for
+	// the wait and take them back after, with no lock of your own held (relocking can wait). Do not wrap a call that
+	// does it itself (wait_for_task_completion(), yield() and so on): that would unlock twice.
+	static void thread_unlock_unlockable_mutexes();
+	static void thread_relock_unlockable_mutexes();
 #else
 	static uint32_t thread_enter_unlock_allowance_zone(const MutexLock<BinaryMutex> &p_lock) { return UINT32_MAX; }
 	template <int Tag>
 	static uint32_t thread_enter_unlock_allowance_zone(const SafeBinaryMutex<Tag> &p_mutex) { return UINT32_MAX; }
 	static void thread_exit_unlock_allowance_zone(uint32_t p_zone_id) {}
+	static void thread_unlock_unlockable_mutexes() {}
+	static void thread_relock_unlockable_mutexes() {}
 #endif
 
 	void init(int p_thread_count = -1, float p_low_priority_task_ratio = 0.3);
