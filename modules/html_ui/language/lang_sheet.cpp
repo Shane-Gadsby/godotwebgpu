@@ -668,10 +668,42 @@ void SheetPass::emit_tokens() {
 	}
 }
 
+// True when every selector of the list starts with `:host` or `:host(...)` (not `:host-context()`).
+static bool _is_host_selector(const String &p_selector) {
+	const Vector<String> parts = p_selector.split(",");
+	if (parts.is_empty()) {
+		return false;
+	}
+	for (const String &part : parts) {
+		const String sel = part.strip_edges();
+		if (!sel.begins_with(":host") || sel.begins_with(":host-")) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void SheetPass::diagnostics() {
 	Vector<CssWarning> warnings;
 	css_lint_sheet(sheet.data, warnings);
+	// A component's template may style its host with `:host` and `:host(<compound>)`: the engine rewrites those when the component is made
+	// (html_ui_scope_component_css), so this plain parse of the file would call them invalid selectors. A file named like a component
+	// (<tag>.html) gets them let through; :host-context() and the rest are still reported.
+	const String own_path = b.doc.get_path();
+	const bool is_component_file = own_path.get_extension().to_lower() == "html" && ComponentRegistry::is_valid_tag(own_path.get_file().get_basename());
 	for (const CssWarning &w : warnings) {
+		if (is_component_file && w.kind == CssWarning::INVALID_SELECTOR) {
+			bool host_rule = false;
+			for (const CssDroppedRule &dropped : sheet.data.dropped_rules) {
+				if (!dropped.at_rule && dropped.prelude_span.is_valid() && dropped.prelude_span.begin == (w.range_begin >= 0 ? w.range_begin : w.offset)) {
+					host_rule = _is_host_selector(slice(dropped.prelude_span.begin, dropped.prelude_span.end));
+					break;
+				}
+			}
+			if (host_rule) {
+				continue;
+			}
+		}
 		int begin = w.range_begin;
 		int end = w.range_end;
 		if (begin < 0) {

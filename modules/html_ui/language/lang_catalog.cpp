@@ -56,6 +56,8 @@ const Vector<LangBindingKind> &LangCatalog::get_binding_kinds() {
 		kinds.push_back(kind("key", "bind:key", "With bind:for: the expression that tells rows apart, so they keep their state when the list changes."));
 		kinds.push_back(kind("move", "bind:move", "With bind:for and bind:key: rows that change place slide there. Takes a duration and an easing: `200ms ease-out`."));
 		kinds.push_back(kind("leave", "bind:leave", "With bind:for: a removed row stays this long, with the class `leaving`, out of the layout and dead to input."));
+		kinds.push_back(kind("virtual", "bind:virtual", "With bind:for on a <template> in a scroll container: only the rows in view are built. Takes the row height in px: `48px`."));
+		kinds.push_back(kind("overscan", "bind:overscan", "With bind:virtual: how many rows are built past each edge of the view (default 4)."));
 		kinds.push_back(kind("roll", "bind:roll", "With bind:text or {{ }}: a number in the text counts to its new value. Takes a duration and an easing: `600ms ease-out`."));
 		kinds.push_back(kind("value", "bind:value", "Two way: the form control's value follows the expression, and writes back to it."));
 		kinds.push_back(kind("checked", "bind:checked", "Two way: the check box or radio button's state follows the expression, and writes back to it."));

@@ -857,7 +857,7 @@ void LangBuilder::html_diagnostics() {
 				add_diagnostic(SEVERITY_ERROR, LangRange(attr.span.begin, attr.span.end), "html.unterminated-attribute", vformat("The value of '%s' has no closing quote.", attr.name));
 			}
 			if (attr.name.begins_with("bind:") && !LangCatalog::is_known_binding(attr.name.substr(5))) {
-				add_diagnostic(SEVERITY_WARNING, LangRange::from_span(attr.name_span), "html.unknown-binding", "Unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:value and bind:checked.");
+				add_diagnostic(SEVERITY_WARNING, LangRange::from_span(attr.name_span), "html.unknown-binding", "Unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:move, bind:leave, bind:virtual, bind:overscan, bind:roll, bind:value and bind:checked.");
 			}
 			if ((attr.name.begins_with("bind:") || attr.name.begins_with("on:")) && attr.name.find_char(':') + 1 < attr.name.length()) {
 				if (!attr.value_span.is_valid() || attr.value_span.end <= attr.value_span.begin || src.substr(attr.value_span.begin, attr.value_span.end - attr.value_span.begin).strip_edges().is_empty()) {
