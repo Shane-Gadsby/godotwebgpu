@@ -10,6 +10,7 @@ a moment later. This project makes one a frame with at most eight alive and prin
 | --- | --- |
 | `html` (default) | a new view every time, freed with `queue_free()`: what a game does today |
 | `html_reuse` | the eight views are taken back and their page is loaded again: what recycling only the object would save |
+| `html_pool` | `HtmlView.from_pool()` and `release_to_pool()`: the feature (task 625). Kept pages with everything reset that makes a view equal a new one |
 | `html_keep` | the views keep their page, styles and layout and are given a new model: the most a pool that keeps the page could save. Not a feature: nothing else is reset, so the animation and old values leak |
 
 `NOSPAWN=1` makes the eight views once and spawns nothing after, for the frame cost without spawning.

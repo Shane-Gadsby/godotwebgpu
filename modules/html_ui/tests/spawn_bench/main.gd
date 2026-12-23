@@ -3,7 +3,8 @@ extends Node
 # model, a size), added to the scene, and freed a moment later, one made every frame with at most eight alive (task 625).
 # MODE: html (a new view each time, as a game does it), html_reuse (the same eight views loaded again: what a pool that only recycles
 # the object would save), html_keep (the same views keep their page and take a new model: the most a pool that keeps the parsed page,
-# the styles and the layout could save; the page is not reset, so its animation and old values leak: a measurement, not a feature).
+# the styles and the layout could save; the page is not reset, so its animation and old values leak: a measurement, not a feature),
+# html_pool (HtmlView.from_pool() and release_to_pool(): the feature, with everything reset that makes a view equal a new one).
 # NOSPAWN=1: the eight views are made once and nothing is spawned after, for the frame cost without spawning.
 # Prints one `BENCH {...}` line: `spawn` (microseconds, from `HtmlView.new()` to `add_child()`), `frame` (microseconds of main thread CPU
 # a frame, mean, median and 99th percentile) and `phases` (what the spawn is made of, mean microseconds).
@@ -51,11 +52,18 @@ func _ready() -> void:
 
 func make_ghost(food: bool) -> Node:
 	var t0 := Time.get_ticks_usec()
-	var view: HtmlView = spare.pop_back() if mode != "html" and not spare.is_empty() else HtmlView.new()
+	var view: HtmlView
+	if mode == "html_pool":
+		view = HtmlView.from_pool(DIR.path_join("ghost.html"))
+	else:
+		view = spare.pop_back() if mode != "html" and not spare.is_empty() else HtmlView.new()
 	var t1 := Time.get_ticks_usec()
-	if mode != "html_keep" or not view.has_meta("used"):
+	if mode == "html_pool":
+		pass
+	elif mode != "html_keep" or not view.has_meta("used"):
 		view.load_html_string(page, DIR.path_join("ghost.html"))
-	view.set_meta("used", true)
+	if mode != "html_pool":
+		view.set_meta("used", true) # (a view with metadata is not taken by the pool)
 	var t2 := Time.get_ticks_usec()
 	var model := {"money": 5, "isHeld": false, "food": null}
 	view.set_model(model)
@@ -89,6 +97,11 @@ func _process(_delta: float) -> void:
 			var old: Node = live.pop_front()
 			if mode == "html":
 				old.queue_free()
+			elif mode == "html_pool":
+				remove_child(old)
+				if not old.release_to_pool():
+					push_error("the pool refused a view: " + old.get_pool_refusal())
+					old.free()
 			else:
 				remove_child(old)
 				spare.append(old)
@@ -97,6 +110,7 @@ func _process(_delta: float) -> void:
 		for view in live + spare:
 			if is_instance_valid(view):
 				view.free()
+		HtmlView.clear_pool()
 		get_tree().quit()
 	last_cpu = cpu_us()
 
