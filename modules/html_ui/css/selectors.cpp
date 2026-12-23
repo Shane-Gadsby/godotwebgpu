@@ -1485,6 +1485,49 @@ static thread_local uint64_t g_pass_version = 0;
 static thread_local HashMap<HasSiblingKey, NodeId> g_pass_last_match;
 static bool g_pass_enabled = true;
 
+// For a compound of a relative selector reached through the descendant combinator: whether some descendant of an element is the compound
+// (with the rest of the relative selector after it). A walk of an anchor's subtree that found nothing knows it is no of every element it
+// went through, and one that found a match knows it is yes of the elements between the match and the anchor, so the anchors inside that
+// one (nested menus, a tree of folders) take what the first walk saw, and do not walk it again.
+struct HasSubtreeKey {
+	const CompoundSelector *compound = nullptr;
+	NodeId node = INVALID_NODE;
+	NodeId scope = INVALID_NODE;
+	uint32_t hash() const { return hash_murmur3_one_32((uint32_t)(((uintptr_t)compound) >> 3), hash_murmur3_one_32(node, hash_murmur3_one_32(scope))); }
+	bool operator==(const HasSubtreeKey &p_other) const { return compound == p_other.compound && node == p_other.node && scope == p_other.scope; }
+};
+static thread_local HashMap<HasSubtreeKey, bool> g_pass_subtree_has;
+static thread_local uint64_t g_has_candidate_steps = 0;
+
+// `:nth-child(n of S)`: the places of the children of a parent that are S, found once by a walk of the list. An element's place is a
+// lookup in it, where it used to count the previous siblings that are S for every element (a long list was a square).
+struct NthOfKey {
+	const SimpleSelector *simple = nullptr;
+	NodeId parent = INVALID_NODE;
+	NodeId scope = INVALID_NODE;
+	uint32_t hash() const { return hash_murmur3_one_32((uint32_t)(((uintptr_t)simple) >> 3), hash_murmur3_one_32(parent, hash_murmur3_one_32(scope))); }
+	bool operator==(const NthOfKey &p_other) const { return simple == p_other.simple && parent == p_other.parent && scope == p_other.scope; }
+};
+struct NthOfPlaces {
+	HashMap<NodeId, int32_t> start; // 1-based among the children that are S
+	int32_t total = 0;
+};
+static thread_local HashMap<NthOfKey, NthOfPlaces> g_pass_nth_of;
+
+// Whether the pass of the Dom p_dom is on, and the document is as it was when what the pass kept was made.
+static bool _pass_active(const Dom &p_dom) {
+	if (!g_pass_enabled || g_pass_dom != &p_dom) {
+		return false;
+	}
+	if (g_pass_version != p_dom.get_version()) {
+		g_pass_version = p_dom.get_version(); // the document changed during the pass: what was kept is not to be trusted
+		g_pass_last_match.clear();
+		g_pass_subtree_has.clear();
+		g_pass_nth_of.clear();
+	}
+	return true;
+}
+
 // The end of an outermost match: when it ran out of steps its answer is not known, so it is not a match, and neither is the negation
 // of what could not be settled (`:not(:has(.x))` was true for an anchor whose :has() was cut short). Said once in the console.
 static bool _finish_match(bool p_result) {
@@ -1507,6 +1550,7 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 	const CompoundSelector &compound = p_selector.compounds[p_index];
 	const bool last = p_index == p_selector.compounds.size() - 1;
 	auto candidate = [&](NodeId p_node) {
+		g_has_candidate_steps++;
 		if (++g_match_steps > MAX_MATCH_STEPS) {
 			g_budget_exhausted = true;
 			return false; // a walk below an anchor with thousands of descendants
@@ -1529,11 +1573,7 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 		case COMBINATOR_SUBSEQUENT_SIBLING: {
 			g_sibling_combinator_steps++;
 			const NodeId parent = p_dom.get(p_base).parent;
-			if (g_pass_enabled && g_pass_dom == &p_dom && parent != INVALID_NODE && !p_dom.get(p_base).internal) {
-				if (g_pass_version != p_dom.get_version()) {
-					g_pass_version = p_dom.get_version(); // the document changed during the pass: what was kept is not to be trusted
-					g_pass_last_match.clear();
-				}
+			if (parent != INVALID_NODE && !p_dom.get(p_base).internal && _pass_active(p_dom)) {
 				HasSiblingKey key;
 				key.compound = &compound;
 				key.parent = parent;
@@ -1575,13 +1615,64 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 			}
 			return false;
 		}
-		default:
-			for (NodeId n = p_dom.next_in_tree_order(p_base, p_base); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_base)) {
-				if (p_dom.get(n).type == NODE_ELEMENT && candidate(n)) {
+		default: {
+			if (!_pass_active(p_dom)) {
+				for (NodeId n = p_dom.next_in_tree_order(p_base, p_base); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_base)) {
+					if (p_dom.get(n).type == NODE_ELEMENT && candidate(n)) {
+						return true;
+					}
+				}
+				return false;
+			}
+			// What an earlier walk of this pass found out is taken, and what this one finds out is kept (see HasSubtreeKey).
+			HasSubtreeKey key;
+			key.compound = &compound;
+			key.scope = p_scope;
+			key.node = p_base;
+			if (const bool *known = g_pass_subtree_has.getptr(key)) {
+				return *known;
+			}
+			LocalVector<NodeId> seen;
+			for (NodeId n = p_dom.next_in_tree_order(p_base, p_base); n != INVALID_NODE;) {
+				if (p_dom.get(n).type != NODE_ELEMENT) {
+					n = p_dom.next_in_tree_order(n, p_base);
+					continue;
+				}
+				if (candidate(n)) {
+					// The elements between the match and the anchor have a match below them.
+					for (NodeId up = p_dom.get(n).parent; up != INVALID_NODE; up = p_dom.get(up).parent) {
+						g_pass_subtree_has.insert(HasSubtreeKey{ &compound, up, p_scope }, true);
+						if (up == p_base) {
+							break;
+						}
+					}
 					return true;
+				}
+				if (g_budget_exhausted) {
+					return false;
+				}
+				key.node = n;
+				if (const bool *below = g_pass_subtree_has.getptr(key)) {
+					if (*below) {
+						g_pass_subtree_has.insert(HasSubtreeKey{ &compound, p_base, p_scope }, true); // (something below it is the compound, as an earlier walk found: so is something below the anchor)
+						return true;
+					}
+					n = p_dom.next_skipping_children(n, p_base); // (nothing below it, as an earlier walk found)
+					continue;
+				}
+				seen.push_back(n);
+				n = p_dom.next_in_tree_order(n, p_base);
+			}
+			if (seen.size() >= 4) {
+				key.node = p_base;
+				g_pass_subtree_has.insert(key, false);
+				for (NodeId n : seen) {
+					key.node = n;
+					g_pass_subtree_has.insert(key, false);
 				}
 			}
 			return false;
+		}
 	}
 }
 
@@ -1660,6 +1751,35 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			}
 			if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope)) {
 				return false;
+			}
+			if (p_simple.argument && !of_type && node.type == NODE_ELEMENT && !node.internal && node.parent != INVALID_NODE && _pass_active(p_dom)) {
+				NthOfKey key;
+				key.simple = &p_simple;
+				key.parent = node.parent;
+				key.scope = p_scope;
+				HashMap<NthOfKey, NthOfPlaces>::Iterator it = g_pass_nth_of.find(key);
+				if (!it) {
+					NthOfPlaces places;
+					for (NodeId n = p_dom.get(node.parent).first_child; n != INVALID_NODE; n = p_dom.get(n).next_sibling) {
+						const Node &sn = p_dom.get(n);
+						if (sn.type != NODE_ELEMENT || sn.internal) {
+							continue;
+						}
+						p_dom.note_sibling_scan(1);
+						if (css_selector_list_matches(*p_simple.argument, p_dom, n, p_scope)) {
+							places.start.insert(n, ++places.total);
+						}
+					}
+					if (!g_budget_exhausted) {
+						it = g_pass_nth_of.insert(key, places); // (not when the walk was cut short: that answer is not known)
+					}
+				}
+				if (it) {
+					const int32_t *start = it->value.start.getptr(p_element);
+					if (start) {
+						return _anb_matches(p_simple.nth_a, p_simple.nth_b, from_end ? it->value.total - *start + 1 : *start);
+					}
+				}
 			}
 			int32_t position = 1;
 			for (NodeId n = from_end ? _next_element(p_dom, p_element) : _prev_element(p_dom, p_element); n != INVALID_NODE; n = from_end ? _next_element(p_dom, n) : _prev_element(p_dom, n)) {
@@ -2292,6 +2412,8 @@ CssSelectorPass::CssSelectorPass(const Dom &p_dom) {
 		g_pass_dom = &p_dom;
 		g_pass_version = p_dom.get_version();
 		g_pass_last_match.clear();
+		g_pass_subtree_has.clear();
+		g_pass_nth_of.clear();
 	}
 }
 
@@ -2299,7 +2421,13 @@ CssSelectorPass::~CssSelectorPass() {
 	if (--g_pass_depth == 0) {
 		g_pass_dom = nullptr;
 		g_pass_last_match.clear();
+		g_pass_subtree_has.clear();
+		g_pass_nth_of.clear();
 	}
+}
+
+uint64_t css_selector_has_candidate_steps() {
+	return g_has_candidate_steps;
 }
 
 void css_selector_pass_set_enabled(bool p_enabled) {

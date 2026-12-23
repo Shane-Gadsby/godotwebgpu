@@ -822,10 +822,47 @@ Length css_length_from_calc(const CalcValue &p_value) {
 
 // ---- Lengths ----
 
+namespace {
+
+// A length unit's name in lower case ASCII, packed into a number (up to eight letters): units are matched with a switch on it, not by
+// lower-casing the text into a String and comparing that with each name in turn.
+constexpr uint64_t unit_key(const char *p_name) {
+	uint64_t key = 0;
+	for (int i = 0; p_name[i] && i < 8; i++) {
+		key |= (uint64_t)(uint8_t)p_name[i] << (8 * i);
+	}
+	return key;
+}
+
+bool unit_key_of(const String &p_unit, uint64_t &r_key) {
+	const int length = p_unit.length();
+	if (length == 0 || length > 8) {
+		return false;
+	}
+	r_key = 0;
+	for (int i = 0; i < length; i++) {
+		char32_t c = p_unit[i];
+		if (c >= 'A' && c <= 'Z') {
+			c += 32;
+		}
+		if (c >= 0x80) {
+			return false;
+		}
+		r_key |= (uint64_t)c << (8 * i);
+	}
+	return true;
+}
+
+} // namespace
+
 bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleContext &p_ctx, float &r_px) {
-	String u = p_unit.to_lower();
+	uint64_t key = 0;
+	if (!unit_key_of(p_unit, key)) {
+		return false;
+	}
 	double v = CLAMP(p_value, -1e12, 1e12); // so that no product below passes what a float holds
-	if (p_ctx.absolute_scale != 1.0f && u != "em" && u != "rem" && u != "ex" && u != "ch" && u != "cap" && u != "ic" && u != "lh" && u != "rlh") {
+	const bool font_relative = key == unit_key("em") || key == unit_key("rem") || key == unit_key("ex") || key == unit_key("ch") || key == unit_key("cap") || key == unit_key("ic") || key == unit_key("lh") || key == unit_key("rlh");
+	if (p_ctx.absolute_scale != 1.0f && !font_relative) {
 		StyleContext plain = p_ctx;
 		plain.absolute_scale = 1.0f;
 		if (!css_length_unit_to_px(p_unit, p_value, plain, r_px)) {
@@ -835,79 +872,111 @@ bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleCont
 		r_px = r_px != r_px ? 0.0f : CLAMP(r_px, -CSS_MAX_LENGTH, CSS_MAX_LENGTH);
 		return true;
 	}
-	if (u == "px") {
-		r_px = (float)v;
-	} else if (u == "cm") {
-		r_px = (float)(v * 96.0 / 2.54);
-	} else if (u == "mm") {
-		r_px = (float)(v * 96.0 / 25.4);
-	} else if (u == "q") {
-		r_px = (float)(v * 96.0 / 101.6);
-	} else if (u == "in") {
-		r_px = (float)(v * 96.0);
-	} else if (u == "pt") {
-		r_px = (float)(v * 96.0 / 72.0);
-	} else if (u == "pc") {
-		r_px = (float)(v * 16.0);
-	} else if (u == "em") {
-		r_px = (float)(v * p_ctx.basis().font_size);
-	} else if (u == "rem") {
-		r_px = (float)(v * p_ctx.root_font_size);
-	} else if (u == "ex") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_X_HEIGHT).x_height);
-	} else if (u == "ch") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_ZERO_ADVANCE).zero_advance);
-	} else if (u == "cap") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_CAP_HEIGHT).cap_height);
-	} else if (u == "ic") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), 0).ideograph_advance);
-	} else if (u == "lh") {
-		r_px = (float)(v * p_ctx.basis().computed_line_height());
-	} else if (u == "rlh") {
-		ComputedStyle root;
-		root.font_size = p_ctx.root_font_size;
-		r_px = (float)(v * root.computed_line_height());
-	} else if (u.begins_with("cq") && (u == "cqw" || u == "cqh" || u == "cqi" || u == "cqb" || u == "cqmin" || u == "cqmax")) {
-		// Container query units: 1% of the query container's content box; an axis without one uses the small viewport.
-		if (p_ctx.cq_height < 0.0f && u != "cqw" && u != "cqi") {
-			css_note_viewport_height_read(); // (vertical writing modes swap the axes: the block axis counts as the height whatever the mode)
-		} else if (p_ctx.cq_width < 0.0f || p_ctx.cq_height < 0.0f) {
-			css_note_viewport_read();
+	// The viewport units take an s, l or d in front (small, large, dynamic): all three are the same viewport here.
+	uint64_t viewport_key = key;
+	if (p_unit.length() > 2 && p_unit.length() <= 8) {
+		const uint64_t first = key & 0xff;
+		if ((first == 's' || first == 'l' || first == 'd') && ((key >> 8) & 0xff) == 'v') {
+			viewport_key = key >> 8;
 		}
-		const float cw = (p_ctx.cq_width >= 0.0f ? p_ctx.cq_width : p_ctx.viewport_w) / 100.0f;
-		const float ch = (p_ctx.cq_height >= 0.0f ? p_ctx.cq_height : p_ctx.viewport_h) / 100.0f;
-		if (u == "cqw" || u == "cqi") {
-			r_px = (float)(v * cw);
-		} else if (u == "cqh" || u == "cqb") {
-			r_px = (float)(v * ch);
-		} else if (u == "cqmin") {
-			r_px = (float)(v * MIN(cw, ch));
-		} else {
-			r_px = (float)(v * MAX(cw, ch));
+	}
+	switch (key) {
+		case unit_key("px"):
+			r_px = (float)v;
+			break;
+		case unit_key("cm"):
+			r_px = (float)(v * 96.0 / 2.54);
+			break;
+		case unit_key("mm"):
+			r_px = (float)(v * 96.0 / 25.4);
+			break;
+		case unit_key("q"):
+			r_px = (float)(v * 96.0 / 101.6);
+			break;
+		case unit_key("in"):
+			r_px = (float)(v * 96.0);
+			break;
+		case unit_key("pt"):
+			r_px = (float)(v * 96.0 / 72.0);
+			break;
+		case unit_key("pc"):
+			r_px = (float)(v * 16.0);
+			break;
+		case unit_key("em"):
+			r_px = (float)(v * p_ctx.basis().font_size);
+			break;
+		case unit_key("rem"):
+			r_px = (float)(v * p_ctx.root_font_size);
+			break;
+		case unit_key("ex"):
+			r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_X_HEIGHT).x_height);
+			break;
+		case unit_key("ch"):
+			r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_ZERO_ADVANCE).zero_advance);
+			break;
+		case unit_key("cap"):
+			r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_CAP_HEIGHT).cap_height);
+			break;
+		case unit_key("ic"):
+			r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), 0).ideograph_advance);
+			break;
+		case unit_key("lh"):
+			r_px = (float)(v * p_ctx.basis().computed_line_height());
+			break;
+		case unit_key("rlh"): {
+			ComputedStyle root;
+			root.font_size = p_ctx.root_font_size;
+			r_px = (float)(v * root.computed_line_height());
+			break;
 		}
-	} else {
-		// Viewport units: vw, vh, vi, vb, vmin, vmax with optional s/l/d prefix.
-		String w = u;
-		if (w.length() > 2 && (w[0] == 's' || w[0] == 'l' || w[0] == 'd') && w[1] == 'v') {
-			w = w.substr(1);
+		case unit_key("cqw"):
+		case unit_key("cqh"):
+		case unit_key("cqi"):
+		case unit_key("cqb"):
+		case unit_key("cqmin"):
+		case unit_key("cqmax"): {
+			// Container query units: 1% of the query container's content box; an axis without one uses the small viewport.
+			const bool width_axis = key == unit_key("cqw") || key == unit_key("cqi");
+			if (p_ctx.cq_height < 0.0f && !width_axis) {
+				css_note_viewport_height_read(); // (vertical writing modes swap the axes: the block axis counts as the height whatever the mode)
+			} else if (p_ctx.cq_width < 0.0f || p_ctx.cq_height < 0.0f) {
+				css_note_viewport_read();
+			}
+			const float cw = (p_ctx.cq_width >= 0.0f ? p_ctx.cq_width : p_ctx.viewport_w) / 100.0f;
+			const float ch = (p_ctx.cq_height >= 0.0f ? p_ctx.cq_height : p_ctx.viewport_h) / 100.0f;
+			if (width_axis) {
+				r_px = (float)(v * cw);
+			} else if (key == unit_key("cqh") || key == unit_key("cqb")) {
+				r_px = (float)(v * ch);
+			} else if (key == unit_key("cqmin")) {
+				r_px = (float)(v * MIN(cw, ch));
+			} else {
+				r_px = (float)(v * MAX(cw, ch));
+			}
+			break;
 		}
-		if (w == "vw") {
-			css_note_viewport_read();
-		} else {
-			css_note_viewport_height_read(); // vh, vmin, vmax, and vi and vb, which are the height in one writing mode or the other
-		}
-		float vw = p_ctx.viewport_w / 100.0f;
-		float vh = p_ctx.viewport_h / 100.0f;
-		if (w == "vw" || w == "vi") {
-			r_px = (float)(v * vw);
-		} else if (w == "vh" || w == "vb") {
-			r_px = (float)(v * vh);
-		} else if (w == "vmin") {
-			r_px = (float)(v * MIN(vw, vh));
-		} else if (w == "vmax") {
-			r_px = (float)(v * MAX(vw, vh));
-		} else {
-			return false;
+		default: {
+			// Viewport units: vw, vh, vi, vb, vmin, vmax with optional s/l/d prefix.
+			if (viewport_key != unit_key("vw") && viewport_key != unit_key("vh") && viewport_key != unit_key("vi") && viewport_key != unit_key("vb") && viewport_key != unit_key("vmin") && viewport_key != unit_key("vmax")) {
+				return false;
+			}
+			if (viewport_key == unit_key("vw")) {
+				css_note_viewport_read();
+			} else {
+				css_note_viewport_height_read(); // vh, vmin, vmax, and vi and vb, which are the height in one writing mode or the other
+			}
+			const float vw = p_ctx.viewport_w / 100.0f;
+			const float vh = p_ctx.viewport_h / 100.0f;
+			if (viewport_key == unit_key("vw") || viewport_key == unit_key("vi")) {
+				r_px = (float)(v * vw);
+			} else if (viewport_key == unit_key("vh") || viewport_key == unit_key("vb")) {
+				r_px = (float)(v * vh);
+			} else if (viewport_key == unit_key("vmin")) {
+				r_px = (float)(v * MIN(vw, vh));
+			} else {
+				r_px = (float)(v * MAX(vw, vh));
+			}
+			break;
 		}
 	}
 	r_px = r_px != r_px ? 0.0f : CLAMP(r_px, -CSS_MAX_LENGTH, CSS_MAX_LENGTH);

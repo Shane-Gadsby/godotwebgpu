@@ -277,6 +277,13 @@ static const char *FUZZ_CORPUS[] = {
 	":first-child + span { width: 12px; }",
 	"span:last-of-type { max-width: 13px; }",
 	"li:nth-child(2 of .b) { z-index: 2; }",
+	"ul:has(.b) span { margin-left: 2px; }",
+	"div:has(li .b) > ul { padding-right: 4px; }",
+	".a:has(> ul:has(.c)) i { border-right-width: 3px; border-right-style: solid; }",
+	"li:nth-child(odd of .b, .c) i { opacity: 0.75; }",
+	"li:nth-last-child(2 of .a) span { margin-bottom: 5px; }",
+	"ul:has(li:nth-child(2 of .b)) { margin-top: 7px; }",
+	".c:has(.d) .b { word-spacing: 3px; }",
 };
 
 static String fuzz_html(Lcg &p_rng, int &r_count) {

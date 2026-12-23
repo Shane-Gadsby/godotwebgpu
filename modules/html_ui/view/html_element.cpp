@@ -572,6 +572,11 @@ void HtmlElement::notify_changed(const String &p_path) {
 	view->bindings.notify_changed(*view, p_path, node, false);
 }
 
+void HtmlElement::notify_list_changed(const String &p_path) {
+	ELEMENT_VIEW_QUIET();
+	view->bindings.notify_list_changed(*view, p_path, node);
+}
+
 Variant HtmlElement::get_binding_variable(const String &p_name) const {
 	ELEMENT_VIEW(Variant());
 	bool found = false;
@@ -1255,6 +1260,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlElement::set_model);
 	ClassDB::bind_method(D_METHOD("get_model"), &HtmlElement::get_model);
 	ClassDB::bind_method(D_METHOD("notify_changed", "path"), &HtmlElement::notify_changed, DEFVAL(""));
+	ClassDB::bind_method(D_METHOD("notify_list_changed", "path"), &HtmlElement::notify_list_changed);
 	ClassDB::bind_method(D_METHOD("get_binding_variable", "name"), &HtmlElement::get_binding_variable);
 	ADD_PROPERTY(PropertyInfo(Variant::NIL, "model", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_model", "get_model");
 

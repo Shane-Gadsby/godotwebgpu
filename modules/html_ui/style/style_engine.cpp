@@ -1726,6 +1726,21 @@ static void add_inv_key(LocalVector<StyleEngine::Impl::InvKey> &r_keys, const St
 	r_keys.push_back(p_key);
 }
 
+// What a change of a name inside `of S` of :nth-child(n of S) or :nth-last-child(n of S) restyles: the elements that count the matches of S,
+// which are after it (nth-child) or before it (nth-last-child) among the siblings.
+static uint8_t nth_of_flags(const SimpleSelector &p_simple) {
+	if (p_simple.type != SEL_PSEUDO_CLASS || !p_simple.argument) {
+		return 0;
+	}
+	if (p_simple.pseudo == PSEUDO_NTH_CHILD) {
+		return 2; // INV_SIBLINGS
+	}
+	if (p_simple.pseudo == PSEUDO_NTH_LAST_CHILD) {
+		return 8; // INV_PREVIOUS
+	}
+	return 0;
+}
+
 // p_key: what the subject of the selector is and what it can be reached by from here, when the compound this simple selector is in is
 // on a path to it that the keys can follow; null when this simple selector reads more than its own element, or the subject has no key.
 void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed, const InvKey *p_key) {
@@ -1815,9 +1830,10 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				const bool own_element = p_simple.pseudo == PSEUDO_IS || p_simple.pseudo == PSEUDO_WHERE || p_simple.pseudo == PSEUDO_NOT;
 				// (their states are the compound's own when it took them into its state set: register_invalidation())
 				const bool states_indexed = p_state_indexed && state_only_argument_bits(p_simple) != 0;
+				const uint8_t counted = nth_of_flags(p_simple);
 				for (const Selector &inner : p_simple.argument->selectors) {
 					const bool single = inner.compounds.size() == 1;
-					register_invalidation_all(inner, p_flags | (single ? 0 : (INV_DESCENDANTS | INV_SIBLINGS)), own_element && single ? p_key : nullptr, states_indexed);
+					register_invalidation_all(inner, p_flags | counted | (single ? 0 : (INV_DESCENDANTS | INV_SIBLINGS)), own_element && single ? p_key : nullptr, states_indexed);
 				}
 			}
 		} break;
@@ -1960,10 +1976,13 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 				}
 			} else if (ss.type == SEL_PSEUDO_CLASS && ss.argument && ss.pseudo != PSEUDO_HAS) {
 				// The subject's own :not(.a) reads this element only; a complex argument reads its surroundings.
+				const uint8_t counted = nth_of_flags(ss);
 				for (const Selector &inner : ss.argument->selectors) {
 					if (inner.compounds.size() > 1) {
-						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS);
+						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS | counted);
 						has_structural_nonsubject = has_structural_nonsubject || selector_is_structural(inner);
+					} else if (counted) {
+						register_invalidation_all(inner, counted); // `:nth-child(2 of .hot)`: a class on a sibling moves the places
 					}
 				}
 			}
@@ -2494,6 +2513,16 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 		}
 		if (f & INV_SIBLINGS) {
 			for (NodeId s = p_dom.get(e.node).next_sibling; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
+				if (p_dom.get(s).type == NODE_ELEMENT) {
+					p_dom.mark_dirty(s, DIRTY_STYLE);
+					if (has_ancestor_deps) {
+						p_dom.add_dirty_bits(s, DIRTY_SUBTREE_STYLE);
+					}
+				}
+			}
+		}
+		if ((f & INV_PREVIOUS) && p_dom.get(e.node).parent != INVALID_NODE) {
+			for (NodeId s = p_dom.get(p_dom.get(e.node).parent).first_child; s != INVALID_NODE && s != e.node; s = p_dom.get(s).next_sibling) {
 				if (p_dom.get(s).type == NODE_ELEMENT) {
 					p_dom.mark_dirty(s, DIRTY_STYLE);
 					if (has_ancestor_deps) {
@@ -3486,6 +3515,9 @@ void StyleEngine::Impl::rebuild_index() {
 		}
 		compute_layer_ranks();
 		finalize_rule_index(ix.rules, quirks_mode);
+		if (prepared_values_enabled && prepare_hint >= prepare_min_elements) {
+			prepare_rule_values(ix.rules, quirks_mode); // (before it is published: the views that adopt it read the typed values too)
+		}
 		if (share_author_index && author_index_cacheable() && css_viewport_read_count() - index_reads_before <= validation_viewport_reads) {
 			publish_index();
 		}
@@ -3790,6 +3822,7 @@ const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quir
 		ua_index_shared[slot] = made;
 		if (made) {
 			finalize_rule_index(made->rules, p_quirks); // (the keyed lists are not part of the snapshot either)
+			prepare_rule_values(made->rules, p_quirks); // (typed once for the process: every element reads this sheet)
 			// What the sheet's selectors read of their subjects (not part of the snapshot: made from the rules it holds).
 			for (const IndexedSelector &is : made->rules.selectors) {
 				if (is.selector) {
@@ -3897,6 +3930,60 @@ void StyleEngine::Impl::finalize_rule_index(RuleIndex &r_index, bool p_quirks) {
 		}
 	}
 	r_index.finalized = true;
+}
+
+// The text a declaration's value is looked up by in the banks: its property and its tokens.
+static String prepared_value_key(CssProp p_prop, const CssTokenList &p_value) {
+	String key = String::num_int64(p_prop) + "|";
+	for (const CssToken &t : p_value) {
+		key += (char32_t)('A' + (int)t.type);
+		key += t.value;
+		if (t.type == CSS_TOKEN_NUMBER || t.type == CSS_TOKEN_PERCENTAGE || t.type == CSS_TOKEN_DIMENSION) {
+			uint64_t bits = 0;
+			memcpy(&bits, &t.number, sizeof(bits));
+			key += String::num_uint64(bits, 16);
+			key += t.number_is_integer ? "i" : "f";
+		}
+		key += (char32_t)1;
+	}
+	return key;
+}
+
+// Types the declarations of an index that mean the same to every element (css_value_is_context_free()): each distinct value of a property
+// is parsed once into a bank, and the declarations point at it. The cascade then copies the property out of the bank for each element it
+// reaches (compute_style()), where it used to parse the tokens again every time.
+void StyleEngine::Impl::prepare_rule_values(RuleIndex &r_index, bool p_quirks) {
+	r_index.prepared.clear();
+	r_index.values_prepared = true;
+	for (DeclSet &set : r_index.sets) {
+		for (ExpandedDecl &d : set.decls) {
+			d.prepared = nullptr;
+			if (d.prop >= CSS_PROP_LONGHAND_COUNT || d.has_var || d.revert_layer || d.uses_cq || !css_value_is_context_free((CssProp)d.prop, d.value.ptr(), d.value.size())) {
+				continue;
+			}
+			r_index.prepared.ensure(); // (a page with nothing to type holds no banks)
+			const String key = prepared_value_key((CssProp)d.prop, d.value);
+			const ComputedStyle *known = nullptr;
+			if (r_index.prepared.knows(key, known)) {
+				d.prepared = known;
+				continue;
+			}
+			ComputedStyle *bank = r_index.prepared.take((CssProp)d.prop);
+			if (!bank) {
+				continue; // (the banks are full: this one is parsed for each element)
+			}
+			StyleContext ctx;
+			ctx.style = bank;
+			ctx.quirks = p_quirks;
+			if (!css_apply_longhand((CssProp)d.prop, d.value.ptr(), d.value.size(), ctx)) {
+				*bank = css_initial_style(); // (it may have written some of its fields before it gave up)
+				r_index.prepared.remember_untyped(key);
+				continue;
+			}
+			r_index.prepared.keep((CssProp)d.prop, key, bank);
+			d.prepared = bank;
+		}
+	}
 }
 
 // The pseudo-elements an element can have a rule for (one bit each): those of the selectors its id, classes, tag and attributes lead to, and
@@ -4441,7 +4528,28 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	ctx.wm = s.writing_mode; // likewise inherited, and applied right after `direction`
 	Winner rolled_back; // the declaration `revert-layer` rolled the property back to
+	// The longhands to look at, in the order of css_property_apply_order(): the ones a rule declared (the cascade lists them) and the four
+	// whose step after the value runs whether or not a rule declares them (direction and writing-mode set what the logical properties
+	// resolve against, font-size and color settle what depends on them). Every other longhand has nothing to do when nothing declares it.
+	uint64_t visit[(CSS_PROP_LONGHAND_COUNT + 63) / 64] = {};
+	if (!visit_every_longhand) {
+		const uint16_t *ranks = css_property_apply_ranks();
+		for (uint16_t t : cr.touched) {
+			const uint32_t rank = ranks[t];
+			visit[rank >> 6] |= 1ull << (rank & 63);
+		}
+		for (CssProp always : { CSS_PROP_DIRECTION, CSS_PROP_WRITING_MODE, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR }) {
+			const uint32_t rank = ranks[always];
+			visit[rank >> 6] |= 1ull << (rank & 63);
+		}
+	}
 	for (int oi = 0; oi < count; oi++) {
+		if (!visit_every_longhand) {
+			if (!(visit[oi >> 6] & (1ull << (oi & 63)))) {
+				continue;
+			}
+		}
+		compute_visits++;
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
 		// A logical property (margin-inline-start ...) applies as the physical one it names for this element's direction, unless
@@ -4458,6 +4566,10 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			const Winner *cur = &w;
 			while (cur) {
 				const ExpandedDecl &d = *cur->decl;
+				if (d.prepared && prepared_values_enabled && d.prop == p) {
+					css_copy_property(p, *d.prepared, s); // its value was typed when its rule was indexed and is the same for every element
+					break;
+				}
 				ctx.base_path = d.base_path ? d.base_path : &base_path;
 				CssTokenList substituted;
 				const CssToken *toks = d.value.ptr();
@@ -4935,6 +5047,31 @@ void StyleEngine::set_brute_force_matching_for_test(bool p_on) {
 	impl->brute_force_matching = p_on;
 }
 
+void StyleEngine::set_prepare_min_elements_for_test(uint32_t p_count) {
+	impl->prepare_min_elements = p_count;
+	impl->force_full = true;
+	impl->style_serial++;
+}
+
+void StyleEngine::set_prepared_values_for_test(bool p_on) {
+	impl->prepared_values_enabled = p_on;
+	impl->force_full = true;
+	impl->style_serial++;
+}
+
+uint32_t StyleEngine::get_prepared_bank_count_for_test() const {
+	impl->ensure_index();
+	return impl->tix().rules.prepared.bank_count();
+}
+
+uint64_t StyleEngine::get_compute_visits() const {
+	return impl->compute_visits;
+}
+
+void StyleEngine::set_visit_every_longhand_for_test(bool p_on) {
+	impl->visit_every_longhand = p_on;
+}
+
 uint64_t StyleEngine::get_patched_element_count() const {
 	return impl->patched_elements;
 }
@@ -5194,7 +5331,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl::CascadeLease cascade_lease(I);
 	I.forget_destroyed(p_dom);
 	ViewportReadWatch<Impl> viewport_watch(I);
+	I.prepare_hint = p_dom.size();
 	I.ensure_index();
+	if (I.prepared_values_enabled && !I.shared_index && I.ix.rules.finalized && !I.ix.rules.values_prepared && I.prepare_hint >= I.prepare_min_elements) {
+		Impl::prepare_rule_values(I.ix.rules, I.quirks_mode); // (the page grew past what a view this small pays for, or the index was built while it was small)
+	}
 	CssSelectorPass selector_pass(p_dom); // what a :has(~ .x) finds out about a row is kept for the rows after it
 	I.picker_parent_select = INVALID_NODE; // the picker style options inherit is made again each update
 	r_result.engine = this;
@@ -5254,6 +5395,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		r_result.may_have_resize = false;
 		r_result.may_have_text_fx = false;
 		r_result.may_have_blend = false;
+		r_result.may_have_backdrop = false;
 		// The styles of before stay for the pass, so a transition can start from them (Chrome transitions across any restyle).
 		const bool keep_old = !I.suppress_transitions && r_result.styles.used_count() > 0;
 		r_result.clear_styles(keep_old ? &I.prev_pool : nullptr);

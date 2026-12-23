@@ -204,6 +204,8 @@ struct PaintCache {
 	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
 	uint32_t env_reused = 0; // chunks of the last incremental build kept for an environment other than the one they were built in (task 712)
 	bool test_viewport_epoch = false; // tests only: a resize builds the whole list again, as before task 687
+	static inline uint32_t backdrop_walks = 0; // subtree_has_backdrop() walks of boxes since the cache was made (a page with no backdrop-filter makes none)
+	static inline bool test_old_moved_patch = false; // tests only: patch the layer of a moved element only when it is a leaf box on a page that does not cull, as before task 724 (DL-7)
 	bool test_no_patch = false; // tests only: paint a chunk again whole for a change to some of its boxes or to its scroll offset, as before task 713
 	uint32_t box_patches = 0; // chunks of the last incremental build whose ops of a few boxes were set in place (task 713)
 	uint32_t scroll_patches = 0; // chunks of the last incremental build whose scroll layer and scrollbars were set in place (task 713)
