@@ -193,7 +193,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #endif
 	// Pictures decode off the main thread and arrive when they are ready (paint/image_decode.h); off, a view decodes them in place.
 	GLOBAL_DEF("html_ui/images/async_decode", true);
-	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default.
+	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default:
+	// with the painter ordering a run by texture (task 715), a list of icons drew 120 calls with the atlas off and on alike.
 	GLOBAL_DEF("html_ui/images/atlas", false);
 	// Megabytes of pictures the cache keeps for pages that no longer draw them: over it, the least recently used are dropped (a picture a view
 	// draws is never dropped). 0 keeps nothing a view is not drawing. A picture whose file changed is loaded again whatever this says.
