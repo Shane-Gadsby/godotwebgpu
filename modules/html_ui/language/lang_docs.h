@@ -126,6 +126,9 @@ public:
 	static Vector<String> get_documented_pseudo_elements();
 	static Vector<String> get_documented_at_rules();
 	static Vector<String> get_documented_elements();
+	// Every row of the property table in order, a name twice when two rows share it (a test fails then), and the media features.
+	static Vector<String> get_documented_property_rows();
+	static Vector<String> get_documented_media_features();
 };
 
 } // namespace HtmlUI

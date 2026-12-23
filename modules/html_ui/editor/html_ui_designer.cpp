@@ -1784,19 +1784,8 @@ void HtmlUIDesigner::_refresh_palette() {
 		}
 	}
 	if (FileAccess::exists("res://ui_kit/kit.css")) {
-		const char *const KIT[][2] = {
-			{ "Panel", "<div class=\"ui-panel\">\n\t<h2 class=\"ui-title\">Panel</h2>\n\t<p>Text</p>\n</div>" },
-			{ "Menu", "<nav class=\"ui-menu\">\n\t<button class=\"primary\">Play</button>\n\t<button>Options</button>\n\t<button class=\"danger\">Quit</button>\n</nav>" },
-			{ "Button", "<button class=\"primary\">Button</button>" },
-			{ "Danger button", "<button class=\"danger\">Delete</button>" },
-			{ "Setting row", "<label class=\"ui-row\"><span class=\"ui-row-label\">Setting</span><span class=\"ui-row-control\"><input type=\"checkbox\"></span></label>" },
-			{ "Badge", "<span class=\"ui-badge\">New</span>" },
-			{ "Title", "<h1 class=\"ui-title\">Title</h1>" },
-			{ "Subtitle", "<p class=\"ui-subtitle\">Subtitle</p>" },
-			{ "Meter", "<ui-meter label=\"Health\" kind=\"health\" value=\"80\" max=\"100\"></ui-meter>" },
-		};
-		for (const auto &k : KIT) {
-			out.push_back({ TTR("UI kit"), k[0], k[1] });
+		for (int i = 0; i < HtmlUIEditor::get_kit_palette_size(); i++) {
+			out.push_back({ TTR("UI kit"), HtmlUIEditor::get_kit_palette_label(i), HtmlUIEditor::get_kit_palette_html(i) });
 		}
 	}
 	pane->set_palette(out);

@@ -690,6 +690,21 @@ const PaletteEntry PALETTE[] = {
 };
 const int PALETTE_COUNT = 12;
 
+// The pieces of the UI kit (kits/game_ui/ui_kit) the designer's palette adds once the project has the kit. They sit here with the elements
+// so every snippet the palettes drag into a page is in one table (task 743); the designer reads them through get_kit_palette_*().
+const PaletteEntry KIT_PALETTE[] = {
+	{ "Panel", "<div class=\"ui-panel\">\n\t<h2 class=\"ui-title\">Panel</h2>\n\t<p>Text</p>\n</div>" },
+	{ "Menu", "<nav class=\"ui-menu\">\n\t<button class=\"primary\">Play</button>\n\t<button>Options</button>\n\t<button class=\"danger\">Quit</button>\n</nav>" },
+	{ "Button", "<button class=\"primary\">Button</button>" },
+	{ "Danger button", "<button class=\"danger\">Delete</button>" },
+	{ "Setting row", "<label class=\"ui-row\"><span class=\"ui-row-label\">Setting</span><span class=\"ui-row-control\"><input type=\"checkbox\"></span></label>" },
+	{ "Badge", "<span class=\"ui-badge\">New</span>" },
+	{ "Title", "<h1 class=\"ui-title\">Title</h1>" },
+	{ "Subtitle", "<p class=\"ui-subtitle\">Subtitle</p>" },
+	{ "Meter", "<ui-meter label=\"Health\" kind=\"health\" value=\"80\" max=\"100\"></ui-meter>" },
+};
+const int KIT_PALETTE_COUNT = sizeof(KIT_PALETTE) / sizeof(KIT_PALETTE[0]);
+
 String _identifier_part(const String &p_text) {
 	String out;
 	for (int i = 0; i < p_text.length(); i++) {
@@ -3142,6 +3157,18 @@ String HtmlUIEditor::get_palette_label(int p_index) {
 
 String HtmlUIEditor::get_palette_html(int p_index) {
 	return p_index >= 0 && p_index < PALETTE_COUNT ? String(PALETTE[p_index].html) : String();
+}
+
+int HtmlUIEditor::get_kit_palette_size() {
+	return KIT_PALETTE_COUNT;
+}
+
+String HtmlUIEditor::get_kit_palette_label(int p_index) {
+	return p_index >= 0 && p_index < KIT_PALETTE_COUNT ? String(KIT_PALETTE[p_index].label) : String();
+}
+
+String HtmlUIEditor::get_kit_palette_html(int p_index) {
+	return p_index >= 0 && p_index < KIT_PALETTE_COUNT ? String(KIT_PALETTE[p_index].html) : String();
 }
 
 void HtmlUIEditor::_delete_selected() {

@@ -587,6 +587,10 @@ public:
 	static int get_palette_size();
 	static String get_palette_label(int p_index);
 	static String get_palette_html(int p_index);
+	// The UI kit's pieces (the designer offers them when the project has res://ui_kit/kit.css).
+	static int get_kit_palette_size();
+	static String get_kit_palette_label(int p_index);
+	static String get_kit_palette_html(int p_index);
 
 	HtmlUIEditorTools *get_tools() const { return tools; }
 	HtmlUIDesigner *get_designer() const { return designer; }
