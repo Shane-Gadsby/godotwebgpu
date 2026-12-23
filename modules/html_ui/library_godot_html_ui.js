@@ -112,31 +112,59 @@ const GodotHtmlUI = {
 			'  return true;',
 			'}',
 			'async function decode(p_job) {',
-			'  let bitmap = null;',
+			'  const bitmaps = [];',
 			'  let tex = null;',
 			'  try {',
-			'    bitmap = await createImageBitmap(new Blob([p_job.buf], { type: p_job.mime }), { premultiplyAlpha: "none", colorSpaceConversion: "none", imageOrientation: "none" });',
+			'    const options = { premultiplyAlpha: "none", colorSpaceConversion: "none", imageOrientation: "none" };',
+			'    const sources = p_job.bufs;',
+			'    for (const b of await Promise.all(sources.map(function (p_buf) { return createImageBitmap(new Blob([p_buf], { type: p_job.mime }), options); }))) {',
+			'      bitmaps.push(b);',
+			'    }',
 			'    if (!gl && !setup()) { throw new Error("no webgl2"); }',
-			'    const w = bitmap.width, h = bitmap.height;',
-			'    if (w < 1 || h < 1 || w > max || h > max || w * h > 67108864) { throw new Error("size"); }',
+			'    const w = bitmaps[0].width, h = bitmaps[0].height;',
+			// The streams of one picture (an imported texture and its mipmaps): level i is half the one before, as an Image's are.
+			'    let total_w = w, total_h = 0, pixels = 0;',
+			'    for (let i = 0; i < bitmaps.length; i++) {',
+			'      if (bitmaps[i].width !== Math.max(1, w >> i) || bitmaps[i].height !== Math.max(1, h >> i)) { throw new Error("levels"); }',
+			'      total_h += bitmaps[i].height;',
+			'      pixels += bitmaps[i].width * bitmaps[i].height;',
+			'    }',
+			'    if (w < 1 || h < 1 || w > max || total_h > max || pixels > 67108864) { throw new Error("size"); }',
 			'    tex = gl.createTexture();',
 			'    gl.bindTexture(gl.TEXTURE_2D, tex);',
 			'    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);',
 			'    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);',
 			'    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);',
-			'    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);',
+			'    if (bitmaps.length === 1) {',
+			'      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmaps[0]);',
+			'    } else {',
+			// All the levels in one column of one texture, read back by one readPixels (each read waits for the graphics process).
+			'      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, total_w, total_h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);',
+			'      let y = 0;',
+			'      for (const b of bitmaps) { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, gl.RGBA, gl.UNSIGNED_BYTE, b); y += b.height; }',
+			'    }',
 			'    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);',
 			'    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);',
 			'    if (gl.getError() !== gl.NO_ERROR || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { throw new Error("gl"); }',
-			'    const out = new Uint8Array(w * h * 4);',
-			'    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);',
+			'    const column = new Uint8Array(total_w * total_h * 4);',
+			'    gl.readPixels(0, 0, total_w, total_h, gl.RGBA, gl.UNSIGNED_BYTE, column);',
 			'    if (gl.getError() !== gl.NO_ERROR) { throw new Error("read"); }',
+			'    let out = column;',
+			'    if (bitmaps.length > 1) {',
+			// The levels one after the other, each as wide as it is (what an Image with mipmaps holds).
+			'      out = new Uint8Array(pixels * 4);',
+			'      let from = 0, to = 0;',
+			'      for (const b of bitmaps) {',
+			'        const row = b.width * 4;',
+			'        for (let r = 0; r < b.height; r++) { out.set(column.subarray(from, from + row), to); from += total_w * 4; to += row; }',
+			'      }',
+			'    }',
 			'    postMessage({ id: p_job.id, w: w, h: h, buf: out.buffer }, [out.buffer]);',
 			'  } catch (e) {',
 			'    postMessage({ id: p_job.id, w: 0, h: 0, buf: null });',
 			'  } finally {',
 			'    if (tex) { gl.deleteTexture(tex); }',
-			'    if (bitmap) { bitmap.close(); }',
+			'    for (const b of bitmaps) { b.close(); }',
 			'  }',
 			'}',
 			// A few at a time: the browser decodes them in parallel, and what is held (the file, the bitmap, the pixels) stays small.
@@ -197,16 +225,20 @@ const GodotHtmlUI = {
 			}
 			return GodotHtmlUIImages._worker;
 		},
-		start: function (p_ptr, p_len, p_mime) {
+		// p_offsets and p_lens (int32 arrays in the heap) place p_count streams in the bytes at p_ptr: one picture, or its mipmap levels.
+		start: function (p_ptr, p_offsets, p_lens, p_count, p_mime) {
 			const worker = GodotHtmlUIImages._boot();
 			if (!worker) {
 				return 0;
 			}
 			const id = GodotHtmlUIImages._next++;
-			const bytes = GodotRuntime.heapSlice(HEAPU8, p_ptr, p_len);
+			const bufs = [];
+			for (let i = 0; i < p_count; i++) {
+				bufs.push(GodotRuntime.heapSlice(HEAPU8, p_ptr + GodotRuntime.getHeapValue(p_offsets + i * 4, 'i32'), GodotRuntime.getHeapValue(p_lens + i * 4, 'i32')).buffer);
+			}
 			GodotHtmlUIImages._jobs.set(id, { state: 0, w: 0, h: 0, buf: null });
 			GodotHtmlUIImages._stats['started']++;
-			worker.postMessage({ 'id': id, 'buf': bytes.buffer, 'mime': p_mime }, [bytes.buffer]);
+			worker.postMessage({ 'id': id, 'bufs': bufs, 'mime': p_mime }, bufs);
 			return id;
 		},
 		// 0 while it runs, 1 when the pixels are here (their size is written at p_size: two int32), -1 when the browser could not do it.
@@ -236,9 +268,9 @@ const GodotHtmlUI = {
 	},
 
 	godot_js_html_ui_image_decode_start__proxy: 'sync',
-	godot_js_html_ui_image_decode_start__sig: 'iiii',
-	godot_js_html_ui_image_decode_start: function (p_bytes, p_len, p_mime) {
-		return GodotHtmlUIImages.start(p_bytes, p_len, GodotRuntime.parseString(p_mime));
+	godot_js_html_ui_image_decode_start__sig: 'iiiiii',
+	godot_js_html_ui_image_decode_start: function (p_bytes, p_offsets, p_lens, p_count, p_mime) {
+		return GodotHtmlUIImages.start(p_bytes, p_offsets, p_lens, p_count, GodotRuntime.parseString(p_mime));
 	},
 
 	godot_js_html_ui_image_decode_poll__proxy: 'sync',
