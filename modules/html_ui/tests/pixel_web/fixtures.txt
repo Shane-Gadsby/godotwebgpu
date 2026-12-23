@@ -1,0 +1,16 @@
+# The fixtures of tests/pixel that the web run shows (task 619): filters, shadows and gradients, none with text (the web build draws text with the
+# engine's own font, Chrome with the system's, so a picture of text is a font comparison).
+filter_blur
+filter_chain
+filter_color
+filter_dropshadow
+filter_nested
+backdrop_blur
+backdrop_shapes
+drop_shadow_many
+box_shadow_blur
+gradient_kinds
+radial_sizes
+rounded_radii
+opacity_group
+img_shadow

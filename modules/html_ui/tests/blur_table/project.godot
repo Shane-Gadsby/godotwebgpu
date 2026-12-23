@@ -1,0 +1,12 @@
+; Probe project for the blur table (tests/blur_table/run.sh): a hard edge, and what each mip level of the back buffer makes of it.
+
+config_version=5
+
+[application]
+
+config/name="html_ui blur table"
+
+[display]
+
+window/size/viewport_width=2048
+window/size/viewport_height=64

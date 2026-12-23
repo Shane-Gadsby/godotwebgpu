@@ -1,0 +1,18 @@
+; Web pixel run (tests/pixel_web/run.sh): shows one fixture of the pixel harness at a time, as the page asks for it (window.pixelShow).
+
+config_version=5
+
+[application]
+
+config/name="html_ui pixel web"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=400
+window/size/viewport_height=300
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.web="forward_plus"

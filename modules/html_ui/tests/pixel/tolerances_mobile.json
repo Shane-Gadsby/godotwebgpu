@@ -1,0 +1,14 @@
+{
+ "backdrop_blur": {
+  "mean": 2.5,
+  "why": "Forward Mobile blurs the back buffer's mip levels with a 13-tap kernel where Forward+ uses a compute blur (level 1 adds 2.5 px^2 of variance against 11.4), so the painter reads a higher level and blurs the rest with its own taps; the slope it makes is a Gaussian of 86% to 109% of the radius squared (tests/blur_table/edges.py) where Chrome's own is 79% to 109%. The mean grows from 1.4 (Forward+) to 2.3"
+ },
+ "blur_edges": {
+  "mean": 2.2,
+  "why": "the same: bars blurred by 1.5 to 20 px, Mobile's edge is 85% to 108% of the radius squared, Forward+'s 87% to 102%, Chrome's 79% to 109%"
+ },
+ "filter_nested": {
+  "mean": 1.8,
+  "why": "the same, with a blur inside a blur"
+ }
+}
