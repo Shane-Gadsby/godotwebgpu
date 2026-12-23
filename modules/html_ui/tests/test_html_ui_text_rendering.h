@@ -487,4 +487,35 @@ TEST_CASE("[HtmlUI][TextRendering] layout is the same in every mode") {
 	memdelete(bitmap);
 }
 
+// Vertical text did not register the MSDF fonts its glyphs look up, so it drew with a twin only when another text had made it (task 677).
+TEST_CASE("[HtmlUI][TextRendering] vertical text that effects turn or scale is drawn with its font's MSDF twin, whatever was drawn before") {
+	if (!text_server_has_msdf()) {
+		return;
+	}
+	TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+	// No twin made yet: nothing else has drawn text in this font.
+	FontResolver::clear_font_faces(true);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(200, 200));
+	view->set_manual_clock(true);
+	view->load_html_string("<style>body{margin:0;font:22px sans-serif} #a{writing-mode:vertical-rl;-godot-text-effect:transform(scale(1.7))}</style><div id='a'>Scaled</div>");
+	view->update_now();
+	view->process_frame_for_test(0.05);
+	RID font;
+	const DisplayList &list = view->get_display_list();
+	const LayoutTree &tree = view->get_layout_tree();
+	for (const PaintOp &op : list.ops) {
+		if (op.type == PAINT_TEXT) {
+			REQUIRE(op.text_msdf);
+			const TextFragment &frag = tree.boxes[op.box].text_fragments[op.text_fragment];
+			REQUIRE(ts->shaped_text_get_glyph_count(frag.shaped) > 0);
+			font = ts->shaped_text_get_glyphs(frag.shaped)[0].font_rid;
+			break;
+		}
+	}
+	REQUIRE(font.is_valid());
+	CHECK(FontResolver::msdf_twin_rid(font).is_valid());
+	memdelete(view);
+}
+
 } // namespace TestHtmlUITextRendering
