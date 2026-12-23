@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
@@ -266,27 +267,43 @@ TEST_CASE("[HtmlUI][Sandbox] a Godot resource named as a file is never loaded by
 	}
 }
 
-TEST_CASE("[HtmlUI][Sandbox] ResourceGate: the plain file types of each kind") {
+TEST_CASE("[HtmlUI][Sandbox] ResourceGate: the default file types, and what a list does (task 668)") {
 	using G = ResourceGate;
-	CHECK(G::plain_file_ok(G::FILE_IMAGE, "user://mods/a/x.PNG"));
-	CHECK(G::plain_file_ok(G::FILE_IMAGE, "x.svg"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "x.tres"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "x.png.import"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "x.png.remap"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "uid://abcd"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_IMAGE, "noextension"));
-	CHECK(G::plain_file_ok(G::FILE_FONT, "a.woff2"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_FONT, "a.fontdata"));
-	CHECK(G::plain_file_ok(G::FILE_SOUND, "a.ogg"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_SOUND, "a.tres"));
-	CHECK(G::plain_file_ok(G::FILE_VIDEO, "a.ogv"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_VIDEO, "a.tscn"));
-	CHECK(G::plain_file_ok(G::FILE_STYLE, "a.css"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_STYLE, "a.tres"));
-	CHECK(G::plain_file_ok(G::FILE_DOCUMENT, "a.html"));
-	CHECK_FALSE(G::plain_file_ok(G::FILE_DOCUMENT, "a.gd"));
+	const Vector<String> types = Limits::default_sandbox_file_types();
+	CHECK(G::file_type_listed(types, "user://mods/a/x.PNG"));
+	CHECK(G::file_type_listed(types, "x.svg"));
+	CHECK(G::file_type_listed(types, "a.woff2"));
+	CHECK(G::file_type_listed(types, "a.ogg"));
+	CHECK(G::file_type_listed(types, "a.ogv"));
+	CHECK(G::file_type_listed(types, "a.css"));
+	CHECK(G::file_type_listed(types, "a.html"));
+	// Godot resources and imported files are not in the default list.
+	CHECK_FALSE(G::file_type_listed(types, "x.tres"));
+	CHECK_FALSE(G::file_type_listed(types, "x.tscn"));
+	CHECK_FALSE(G::file_type_listed(types, "x.ctex"));
+	CHECK_FALSE(G::file_type_listed(types, "x.png.import"));
+	CHECK_FALSE(G::file_type_listed(types, "x.png.remap"));
+	CHECK_FALSE(G::file_type_listed(types, "noextension"));
+	CHECK_FALSE(G::file_type_listed(types, "a.gd"));
+	// A uid:// is never loaded, whatever the list says (it is resolved by the resource system).
+	Vector<String> everything = types;
+	everything.push_back("uid");
+	everything.push_back("tres");
+	CHECK_FALSE(G::file_type_listed(everything, "uid://abcd"));
+	CHECK(G::file_type_listed(everything, "x.tres"));
 
-	// Not sandboxed: no file type is refused.
+	// How a game's list is read: lower case, no dot, no star, no empty entries, once each.
+	Vector<String> written;
+	written.push_back(" .PNG");
+	written.push_back("*.tga");
+	written.push_back("png");
+	written.push_back("");
+	const Vector<String> kept = Limits::normalise_file_types(written);
+	CHECK(kept.size() == 2);
+	CHECK(kept.has("png"));
+	CHECK(kept.has("tga"));
+
+	// Not sandboxed: no file type is refused. Sandboxed: the list decides.
 	Limits limits;
 	G gate;
 	gate.set_limits(&limits);
@@ -294,6 +311,215 @@ TEST_CASE("[HtmlUI][Sandbox] ResourceGate: the plain file types of each kind") {
 	limits.sandbox = true;
 	CHECK_FALSE(gate.allows_file_kind(G::FILE_IMAGE, "x.tres"));
 	CHECK(gate.allows_file_kind(G::FILE_IMAGE, "x.png"));
+	CHECK_FALSE(gate.allows_file_kind(G::FILE_IMAGE, "x.tga"));
+	limits.sandbox_file_types.push_back("tga");
+	CHECK(gate.allows_file_kind(G::FILE_IMAGE, "x.tga"));
+	limits.sandbox_file_types.clear();
+	CHECK_FALSE(gate.allows_file_kind(G::FILE_IMAGE, "x.png"));
+}
+
+TEST_CASE("[HtmlUI][Sandbox] the sandbox is off by default, and both allow lists start as the user asked (task 668)") {
+	// `sandbox` stays false unless the game turns it on: a game's own pages are never sandboxed by surprise.
+	const Limits limits;
+	CHECK_FALSE(limits.sandbox);
+	CHECK(limits.sandbox_allowed_calls.is_empty());
+	CHECK(limits.sandbox_file_types == Limits::default_sandbox_file_types());
+	CHECK_FALSE(bool(GLOBAL_GET("html_ui/security/sandbox")));
+	CHECK(Limits::from_project_settings().sandbox_file_types == Limits::default_sandbox_file_types());
+	CHECK(Limits::from_project_settings().sandbox_allowed_calls.is_empty());
+	HtmlView *view = memnew(HtmlView);
+	CHECK_FALSE(view->get_sandbox());
+	CHECK(view->get_sandbox_allowed_calls().is_empty());
+	const PackedStringArray file_types = view->get_sandbox_file_types();
+	// Images, media and style sheets are on, and nothing that is a Godot resource.
+	for (const char *ext : { "png", "jpg", "webp", "svg", "ogg", "wav", "mp3", "ogv", "css", "ttf", "woff2" }) {
+		CHECK_MESSAGE(file_types.has(ext), "the default list lacks " << ext);
+	}
+	CHECK_FALSE(file_types.has("tres"));
+	CHECK_FALSE(file_types.has("ctex"));
+	// The properties keep what the game sets, written tidily.
+	PackedStringArray calls;
+	calls.push_back(" GameState.add_coins ");
+	calls.push_back("GameState.add_coins");
+	calls.push_back("");
+	view->set_sandbox_allowed_calls(calls);
+	CHECK(view->get_sandbox_allowed_calls().size() == 1);
+	CHECK(view->get_sandbox_allowed_calls()[0] == "GameState.add_coins");
+	PackedStringArray narrowed;
+	narrowed.push_back(".PNG");
+	view->set_sandbox_file_types(narrowed);
+	CHECK(view->get_sandbox_file_types().size() == 1);
+	CHECK(view->get_sandbox_file_types()[0] == "png");
+	memdelete(view);
+}
+
+static PackedStringArray default_types() {
+	PackedStringArray types;
+	for (const String &t : Limits::default_sandbox_file_types()) {
+		types.push_back(t);
+	}
+	return types;
+}
+
+// An autoload stand-in: an engine singleton (a script on an Object) the page can name, as `SbxState`.
+struct SbxSingleton {
+	Object *object = nullptr;
+	explicit SbxSingleton(const String &p_source = "extends Object\nvar coins = 0\nfunc add_coins(n): coins += n\nfunc spend(n): coins -= n\n") {
+		Ref<GDScript> script;
+		script.instantiate();
+		script->set_source_code(p_source);
+		REQUIRE(script->reload() == OK);
+		object = ClassDB::instantiate(script->get_instance_base_type());
+		REQUIRE(object != nullptr);
+		object->set_script(script);
+		Engine::get_singleton()->add_singleton(Engine::Singleton("SbxState", object));
+	}
+	~SbxSingleton() {
+		Engine::get_singleton()->remove_singleton("SbxState");
+		memdelete(object);
+	}
+	int coins() const {
+		return int(object->get("coins"));
+	}
+};
+
+TEST_CASE("[HtmlUI][Sandbox] sandbox_allowed_calls: a listed autoload method or object may be called, nothing else (task 668)") {
+	ScriptingOn scripting;
+	const String buttons = "<button id='add' on:click='SbxState.add_coins(5)'>x</button>"
+						   "<button id='spend' on:click='SbxState.spend(2)'>x</button>"
+						   "<button id='os' on:click=\"OS.set_environment('HTMLUI_SBX_LIST', 'ran')\">x</button>"
+						   "<button id='cb' on:click=\"SbxState.add_coins(Callable(self, 'x'))\">x</button>";
+	const String binding = "<p id='read'>{{ SbxState.add_coins(100) }}</p>";
+	struct Case {
+		const char *label;
+		PackedStringArray calls;
+		bool sandbox;
+		bool add; // add_coins(5) from a handler ran
+		bool spend; // spend(2) from a handler ran
+		bool read; // add_coins(100) from a binding ran
+	};
+	Vector<Case> cases;
+	cases.push_back({ "not sandboxed, the control: all of it runs", PackedStringArray(), false, true, true, true });
+	cases.push_back({ "sandboxed, empty list (the default): refused", PackedStringArray(), true, false, false, false });
+	cases.push_back({ "sandboxed, SbxState.add_coins listed", PackedStringArray({ "SbxState.add_coins" }), true, true, false, true });
+	cases.push_back({ "sandboxed, SbxState.spend listed", PackedStringArray({ "SbxState.spend" }), true, false, true, false });
+	cases.push_back({ "sandboxed, SbxState listed whole", PackedStringArray({ "SbxState" }), true, true, true, true });
+	cases.push_back({ "sandboxed, other names listed", PackedStringArray({ "Engine", "Other.add_coins", "SbxState.add_coin", "SbxStat" }), true, false, false, false });
+	for (const Case &c : cases) {
+		SbxSingleton state;
+		OS::get_singleton()->unset_environment("HTMLUI_SBX_LIST");
+		{
+			HtmlView *view = make_view("", c.sandbox);
+			view->set_sandbox_allowed_calls(c.calls);
+			view->load_html_string(buttons, String());
+			view->update_now();
+			view->get_element_by_id("add")->click();
+			CHECK_MESSAGE(state.coins() == (c.add ? 5 : 0), c.label << ": add_coins(5) from a handler, coins " << state.coins());
+			view->get_element_by_id("spend")->click();
+			CHECK_MESSAGE(state.coins() == (c.add ? 5 : 0) - (c.spend ? 2 : 0), c.label << ": spend(2) from a handler, coins " << state.coins());
+			const int before = state.coins();
+			view->get_element_by_id("cb")->click(); // a Callable never goes in as an argument, listed or not
+			CHECK_MESSAGE(state.coins() == before, c.label << ": a Callable argument");
+			view->get_element_by_id("os")->click();
+			CHECK_MESSAGE(OS::get_singleton()->get_environment("HTMLUI_SBX_LIST").is_empty() == c.sandbox, c.label << ": OS");
+			if (c.sandbox) {
+				CHECK_MESSAGE(console_count(view, "'OS' is an autoload") == 1, c.label);
+				if (!(c.add && c.spend)) {
+					CHECK_MESSAGE(console_count(view, "was not run") + console_count(view, "'SbxState' is an autoload") >= 1, c.label << ": the refusal is told");
+				}
+				if (c.add) {
+					CHECK_MESSAGE(console_count(view, "Callable") >= 1, c.label << ": the Callable argument is told");
+				}
+			}
+			memdelete(view);
+		}
+		state.object->set("coins", 0);
+		{
+			HtmlView *view = make_view("", c.sandbox);
+			view->set_sandbox_allowed_calls(c.calls);
+			view->load_html_string(binding, String());
+			view->update_now();
+			CHECK_MESSAGE((state.coins() >= 100) == c.read, c.label << ": add_coins(100) from a binding, coins " << state.coins());
+			memdelete(view);
+		}
+		OS::get_singleton()->unset_environment("HTMLUI_SBX_LIST");
+	}
+}
+
+TEST_CASE("[HtmlUI][Sandbox] a listed method does not list the objects it gives back, and a name that is no singleton lists nothing (task 668)") {
+	ScriptingOn scripting;
+	OS::get_singleton()->unset_environment("HTMLUI_SBX_LIST2");
+	SbxSingleton state("extends Object\nvar peer\nfunc get_peer(): return peer\n");
+	Variant peer = make_object("extends RefCounted\nfunc poke(): OS.set_environment('HTMLUI_SBX_LIST2', 'peer')\n");
+	state.object->set("peer", peer);
+	HtmlView *view = make_view("<button id='b' on:click='SbxState.get_peer().poke()'>x</button><button id='n' on:click='Nope.get_peer()'>x</button>", true);
+	view->set_sandbox_allowed_calls(PackedStringArray({ "SbxState.get_peer", "Nope" }));
+	view->update_now();
+	view->get_element_by_id("b")->click();
+	view->get_element_by_id("n")->click();
+	CHECK(OS::get_singleton()->get_environment("HTMLUI_SBX_LIST2").is_empty()); // get_peer() ran, poke() on what it returned did not
+	CHECK(console_count(view, "poke") >= 1);
+	memdelete(view);
+	OS::get_singleton()->unset_environment("HTMLUI_SBX_LIST2");
+}
+
+TEST_CASE("[HtmlUI][Sandbox] sandbox_file_types: a type the game narrows is refused, one it widens is loaded as bytes (task 668)") {
+	ScriptingOn scripting;
+	write_evil_tres("evil_wide.tres", "HTMLUI_SBX_WIDE");
+	write_file("wide.css", "#p{width:44px}");
+	Ref<Image> png = Image::create_empty(30, 30, false, Image::FORMAT_RGBA8);
+	png->save_png(ProjectSettings::get_singleton()->globalize_path(TEST_DIR.path_join("wide.png")));
+	// A 30 x 30 uncompressed 32 bit Targa, written by hand: a type that is not in the default list.
+	{
+		Vector<uint8_t> tga;
+		const uint8_t head[18] = { 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 30, 0, 32, 8 };
+		for (int i = 0; i < 18; i++) {
+			tga.push_back(head[i]);
+		}
+		for (int i = 0; i < 30 * 30; i++) {
+			tga.push_back(200);
+			tga.push_back(50);
+			tga.push_back(50);
+			tga.push_back(255);
+		}
+		DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(TEST_DIR));
+		Ref<FileAccess> f = FileAccess::open(TEST_DIR.path_join("wide.tga"), FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_buffer(tga);
+	}
+	const String doc = TEST_DIR.path_join("page.html");
+	const String html = "<link rel='stylesheet' href='wide.css'><body style='margin:0'><p id='p'>x</p>"
+						"<img id='png' src='wide.png'><img id='tga' src='wide.tga'><img id='res' src='evil_wide.tres'></body>";
+	struct Case {
+		const char *label;
+		PackedStringArray types;
+		bool png;
+		bool tga;
+		bool css;
+	};
+	Vector<Case> cases;
+	cases.push_back({ "the default list", default_types(), true, false, true });
+	cases.push_back({ "widened with tga", PackedStringArray({ "png", "css", "tga" }), true, true, true });
+	cases.push_back({ "narrowed to css", PackedStringArray({ "css" }), false, false, true });
+	cases.push_back({ "narrowed to png", PackedStringArray({ "png" }), true, false, false });
+	cases.push_back({ "narrowed to nothing", PackedStringArray(), false, false, false });
+	cases.push_back({ "tres listed: read as bytes, never run", PackedStringArray({ "png", "tres" }), true, false, false });
+	for (const Case &c : cases) {
+		html_ui_clear_image_cache();
+		OS::get_singleton()->unset_environment("HTMLUI_SBX_WIDE");
+		HtmlView *view = make_view("", true);
+		view->set_sandbox_file_types(c.types);
+		view->load_html_string(html, doc);
+		view->update_now();
+		view->update_now();
+		CHECK_MESSAGE((view->get_element_by_id("png")->get_bounding_rect().size.x == 30.0f) == c.png, c.label << ": png");
+		CHECK_MESSAGE((view->get_element_by_id("tga")->get_bounding_rect().size.x == 30.0f) == c.tga, c.label << ": tga");
+		CHECK_MESSAGE((view->get_computed_style(view->get_element_by_id("p"), "width") == "44px") == c.css, c.label << ": css");
+		CHECK_MESSAGE(OS::get_singleton()->get_environment("HTMLUI_SBX_WIDE").is_empty(), c.label << ": the .tres ran as a resource");
+		memdelete(view);
+	}
+	html_ui_clear_image_cache();
+	OS::get_singleton()->unset_environment("HTMLUI_SBX_WIDE");
 }
 
 } // namespace TestHtmlUISandbox

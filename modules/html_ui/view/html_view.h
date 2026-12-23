@@ -271,6 +271,7 @@ private:
 	Size2 suspended_size;
 	bool warned_budget = false;
 	void _limits_changed();
+	bool _sandbox_call_listed(Object *p_object, const StringName &p_method) const;
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
@@ -1277,6 +1278,15 @@ public:
 	void sandbox_blocked(const String &p_key, const String &p_text);
 	void set_allowed_roots(const PackedStringArray &p_roots);
 	PackedStringArray get_allowed_roots() const;
+	// The sandbox's allow lists (DESIGN.md "Limits and sandbox"): the file types a sandboxed page may load (png, css, ...) and the
+	// extra calls it may make ("GameState", "GameState.add_coins": an autoload or engine singleton, whole or one method).
+	void set_sandbox_file_types(const PackedStringArray &p_types);
+	PackedStringArray get_sandbox_file_types() const;
+	void set_sandbox_allowed_calls(const PackedStringArray &p_calls);
+	PackedStringArray get_sandbox_allowed_calls() const;
+	// Whether sandbox_allowed_calls names the autoload or engine singleton p_name (whole, or one of its methods): a sandboxed page
+	// may then read it by name. A name that is not there, or not listed, stays refused.
+	bool sandbox_lists_global(const StringName &p_name) const;
 	const HtmlUI::Limits &get_limits() const { return limits; }
 	const HtmlUI::ResourceGate &get_resource_gate() const { return gate; }
 	// The element under a point of the view (elementFromPoint), null over nothing.

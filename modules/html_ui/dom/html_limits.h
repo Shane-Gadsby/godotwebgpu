@@ -63,6 +63,16 @@ struct Limits {
 	// Where url(), <img src>, <link>, @import and @font-face may read from.
 	bool sandbox = false;
 	Vector<String> allowed_roots; // "res://" or "res://mods/frogs/" or "user://mods/"; paths outside every root are refused.
+	// What a sandboxed page may load, by file extension (lower case, no dot): the plain file types a page reads as bytes and
+	// decodes itself, never as Godot resources. The game widens or narrows it (HtmlView.sandbox_file_types). Never uid://.
+	Vector<String> sandbox_file_types = default_sandbox_file_types();
+	// The extra calls a sandboxed page may make (HtmlView.sandbox_allowed_calls): "GameState" (any method of that autoload or
+	// engine singleton) or "GameState.add_coins" (that method only). Empty by default.
+	Vector<String> sandbox_allowed_calls;
+
+	static Vector<String> default_sandbox_file_types();
+	// A list of extensions as the game wrote it ("PNG", ".png", "*.png") in the form kept above: lower case, no dot, no empties.
+	static Vector<String> normalise_file_types(const Vector<String> &p_types);
 
 	static Limits from_project_settings();
 };
@@ -76,16 +86,16 @@ class ResourceGate {
 	void *reporter_user = nullptr;
 
 public:
-	// The kinds of file a page names. A sandboxed page may load only plain files of these kinds, read as bytes and decoded by us,
-	// never through ResourceLoader (a .tres or .tscn named as an image can carry a script that runs on load, and a .import or
-	// .remap file can send the loader to any resource).
+	// The kinds of file a page names. A sandboxed page may load only plain files of the types in Limits::sandbox_file_types, read
+	// as bytes and decoded by us, never through ResourceLoader (a .tres or .tscn named as an image can carry a script that runs on
+	// load, and a .import or .remap file can send the loader to any resource). The kind is for the message: the list is one.
 	enum FileKind : uint8_t {
-		FILE_IMAGE, // png, jpg, jpeg, webp, bmp, svg
-		FILE_FONT, // ttf, otf, woff, woff2
-		FILE_SOUND, // wav, ogg, mp3
-		FILE_VIDEO, // ogv
-		FILE_STYLE, // css
-		FILE_DOCUMENT, // html, htm
+		FILE_IMAGE,
+		FILE_FONT,
+		FILE_SOUND,
+		FILE_VIDEO,
+		FILE_STYLE,
+		FILE_DOCUMENT,
 	};
 
 	void set_limits(const Limits *p_limits) { limits = p_limits; }
@@ -108,11 +118,11 @@ public:
 	void warn_once(const String &p_key, const String &p_message) const;
 	// What a sandbox refuses: once per key, to the reporter (the view's console) when there is one, else as a warning.
 	void blocked_once(const String &p_key, const String &p_message) const;
-	// Whether the file may be loaded as a p_kind of file. Always true unless sandboxed; a sandboxed page gets only the plain file
-	// types of the kind (see FileKind), and a refused file is told once. The path itself is checked by allows_path().
+	// Whether the file may be loaded as a p_kind of file. Always true unless sandboxed; a sandboxed page gets only the file types
+	// in Limits::sandbox_file_types (never a uid://), and a refused file is told once. The path itself is checked by allows_path().
 	bool allows_file_kind(FileKind p_kind, const String &p_path) const;
-	static bool plain_file_ok(FileKind p_kind, const String &p_path);
-	static String plain_file_types(FileKind p_kind);
+	// Whether p_path has one of the p_types extensions, as written (no resolving of uid:// or remaps: what the sandbox does not follow).
+	static bool file_type_listed(const Vector<String> &p_types, const String &p_path);
 	// Called with each image the page asks for: false when it is a new one and the page already uses max_images.
 	bool count_image(const String &p_path) const;
 	// p_check_pixels is false for a vector image, whose declared size is not what is allocated (it is rasterised at the box it fills).

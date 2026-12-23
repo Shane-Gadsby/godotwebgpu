@@ -369,14 +369,23 @@ An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fu
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
 
-The sandbox (tasks 611 and 612) has two gates. Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
-as `allows_path()` (extension allow list per `FileKind`, no `uid://`), and every loader then reads the file as bytes and decodes
+The sandbox (tasks 611, 612 and 668) has two gates, each with an allow list the game owns, and `sandbox` itself is false by default
+(a test asserts it). Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
+as `allows_path()` (the extension list `Limits::sandbox_file_types`, default `Limits::default_sandbox_file_types()`, one list for
+every kind, `HtmlView.sandbox_file_types`, the project setting `html_ui/security/sandbox_file_types`; never a `uid://`; the kind only
+words the message), and every loader then reads the file as bytes and decodes
 it itself (`ImageDecode::load_plain`, `FontDisplay` with `plain`, `HtmlView::_load_sheet_file`, `load_plain_sound`, a
 `VideoStreamTheora` made with `set_file`, an `<iframe>`'s text) and never calls `ResourceLoader`: a new loader for a page-named
 file must do the same when `gate.is_sandboxed()`. Calls: every expression runs with `Expression::set_call_filter()`
 (`binding_call_filter` in `view/html_binding.cpp`), every on:* handler passes `HtmlView::sandbox_allows_call()` in
 `_call_on_handler` before `callp`, and `ViewBindings::_get_global_for()` refuses autoloads and singletons, so there is no path
-that names a method without being checked. What is refused is told once with `HtmlView::sandbox_blocked()` (the console).
+that names a method without being checked. The allow list for calls is `Limits::sandbox_allowed_calls` (`HtmlView.sandbox_allowed_calls`,
+the project setting `html_ui/security/sandbox_allowed_calls`, empty by default): entries `Name` or `Name.method` of an autoload or
+engine singleton. `HtmlView::_sandbox_call_listed()` (inside `sandbox_allows_call()`) compares the receiver with the object
+`ViewBindings::get_global(Name)` finds now, so a node of the same name, or an object a listed method returns, is not listed;
+`_get_global_for()` lets a page name a listed global (`sandbox_lists_global()`). Callable and Signal arguments are refused before the
+list is asked. An `<iframe sandbox>` in a page that is not sandboxed drops the call list (the frame's content is not the game's mod).
+A new path that names a method or a global must go through both, and a new loader through `allows_file_kind()`. What is refused is told once with `HtmlView::sandbox_blocked()` (the console).
 
 ## Filters and blending (task 179)
 
