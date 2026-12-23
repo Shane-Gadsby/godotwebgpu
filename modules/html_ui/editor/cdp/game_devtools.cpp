@@ -38,6 +38,7 @@
 #include "../style_model.h"
 #include "cdp_css_model.h"
 #include "cdp_domains.h"
+#include "cdp_evaluate.h"
 #include "cdp_output.h"
 #include "cdp_session.h"
 
@@ -1264,6 +1265,13 @@ void GameDevTools::input(const Ref<InputEvent> &p_event) {
 }
 
 void GameDevTools::capture(const String &p_message, const Array &p_args) {
+	if (p_message == "cdp_breakpoints") {
+		// The conditions of the editor's breakpoints (cdp_evaluate.h), for a game with or without a page open.
+		if (!p_args.is_empty() && p_args[0].get_type() == Variant::ARRAY) {
+			cdp_set_breakpoint_conditions(p_args[0]);
+		}
+		return;
+	}
 	GameDevTools *self = ObjectDB::get_instance<GameDevTools>(singleton);
 	if (!self) {
 		SceneTree *tree = SceneTree::get_singleton();

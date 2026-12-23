@@ -1,5 +1,6 @@
 extends Control
 # The game of game_test.mjs: two pages, a score that can be made to change every frame, and the commands of gcmd.json (answered in gout.json).
+# Run as one of several instances (debugger_multi_test.mjs, `-- --slot=2`), it reads gcmd2.json and answers in gout2.json, and its hero is "Hero2".
 
 static var scenes := 0
 var dir := OS.get_environment("CDP_TEST_DIR")
@@ -10,6 +11,7 @@ var last_seq := -1
 var hits := {} # the clicks each element made with the id of `paint` has had
 var keys: Array = [] # the keydown events the button #use has had
 var hero: Hero # the model of the HUD: what the console reads (board task 669)
+var slot := "" # "2" for the instance started with `--slot=2`: its own command and answer files
 
 
 func _ready() -> void:
@@ -19,7 +21,12 @@ func _ready() -> void:
 	$Menu.load_html_string(FileAccess.get_file_as_string("res://menu.html"), "res://menu.html")
 	$Hud.query_selector("#use").add_event_listener("click", func(_e): clicks += 1)
 	$Hud.query_selector("#use").add_event_listener("keydown", func(e): keys.append(e.get_key()))
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--slot="):
+			slot = arg.substr(7)
 	hero = Hero.new()
+	if not slot.is_empty():
+		hero.label = "Hero" + slot
 	$Hud.model = hero
 	print("game ready ", scenes)
 
@@ -36,6 +43,11 @@ func _make_view(parent: Node, view_name: String, rect: Rect2) -> HtmlView:
 	return v
 
 
+func _boom() -> void:
+	var nothing = null
+	nothing.explode()
+
+
 func _vec(a) -> Variant:
 	return Vector2(a[0], a[1]) if a is Array else a
 
@@ -44,7 +56,7 @@ func _process(_delta: float) -> void:
 	if counting:
 		score += 1
 		$Hud.query_selector("#score").text_content = str(score)
-	var path := dir.path_join("gcmd.json")
+	var path := dir.path_join("gcmd%s.json" % slot)
 	if not FileAccess.file_exists(path):
 		return
 	var cmd = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -64,6 +76,11 @@ func _process(_delta: float) -> void:
 				out.merge({"color": e.get_computed_style("color"), "text": e.text_content, "html": e.outer_html, "x": at.x, "y": at.y, "lx": r.get_center().x, "ly": r.get_center().y})
 		"count":
 			counting = cmd.on
+		"boom":
+			call_deferred("_boom") # A script error in a call of its own: it ends that call, not this command.
+			out["boomed"] = true
+		"gold":
+			out["gold"] = hero.add_gold(int(cmd.get("n", 5))) # A call a breakpoint in hero.gd can stop (board task 671).
 		"add":
 			var row = $Hud.create_element("span")
 			row.set_attribute("id", cmd.id)
@@ -143,9 +160,9 @@ func _process(_delta: float) -> void:
 	out["keys"] = keys
 	out["score"] = score
 	out["nodes"] = get_tree().root.get_child_count()
-	var f := FileAccess.open(dir.path_join("gout.tmp"), FileAccess.WRITE)
+	var f := FileAccess.open(dir.path_join("gout%s.tmp" % slot), FileAccess.WRITE)
 	f.store_string(JSON.stringify(out))
 	f.close()
-	DirAccess.rename_absolute(dir.path_join("gout.tmp"), dir.path_join("gout.json"))
+	DirAccess.rename_absolute(dir.path_join("gout%s.tmp" % slot), dir.path_join("gout%s.json" % slot))
 	if cmd.cmd == "break":
 		breakpoint
