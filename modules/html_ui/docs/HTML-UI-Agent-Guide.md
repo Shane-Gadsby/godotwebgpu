@@ -567,6 +567,18 @@ not the numbers.
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
 
+15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
+    attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,
+    `wheel`, the four focus events, touch pointer events, gestures, `holdprogress`, the typewriter's events, `timeupdate` and the
+    transition and animation events were built and walked through every ancestor on a page that listened for none of them (a scroll box
+    on touch built about two events a step; a hold, one a frame). Now such an event costs a hash look-up. Nothing changes for a page that
+    listens: add the listener, the `on:` attribute or the `html_event` connection and the events come as before, and
+    `HtmlElement.dispatch_event()` always dispatches what you give it. A handler's receiver and arguments (`on:click="pick(item.id, $index)"`)
+    are compiled once per handler and row, not on every event: 100 clicks on one row compiled 400 expressions and now compile the first
+    one's. Each call also works out once, per receiver, whether the event goes after the arguments (it used to read the method's
+    parameter list on every call). A script reloaded with another argument count is seen at once; one reloaded with the same count and a
+    different parameter type is seen when the object's script instance is made again.
+
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why. `blocks_laid_out_total` counts the boxes laid out since the view was made (take two reads and subtract), and `soft_region_layouts` counts the edits a content-sized box held by itself (rule 1).
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.

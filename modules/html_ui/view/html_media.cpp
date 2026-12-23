@@ -666,7 +666,7 @@ void MediaHost::poll() {
 		}
 	}
 	for (NodeId n : updated) {
-		if (view->dom.is_alive(n)) {
+		if (view->dom.is_alive(n) && view->_event_wanted(SNAME("timeupdate"))) {
 			view->dispatch_event(view->_new_event("timeupdate", n, false, false), n);
 		}
 	}

@@ -999,8 +999,8 @@ void TextFx::flush_events(HtmlView &p_view) {
 	Vector<PendingEvent> events = pending;
 	pending.clear();
 	for (const PendingEvent &e : events) {
-		if (!p_view.dom.is_alive(e.node, e.generation)) {
-			continue;
+		if (!p_view.dom.is_alive(e.node, e.generation) || !p_view._event_wanted(StringName(e.type))) {
+			continue; // gone, or nothing listens to this type (task 721)
 		}
 		Ref<HtmlEvent> ev = p_view._new_event(e.type, e.node, true, false);
 		ev->key = e.key;

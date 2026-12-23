@@ -926,10 +926,12 @@ void HtmlView::_hold_tick(double p_delta) {
 	hold.elapsed += (float)p_delta;
 	const float progress = CLAMP(hold.elapsed / hold.duration, 0.0f, 1.0f);
 	_set_hold_progress(node, progress);
-	Ref<HtmlEvent> ev = _new_event("holdprogress", node, true, false);
-	ev->action = String(hold.action);
-	ev->progress = progress;
-	dispatch_event(ev, node);
+	if (_event_wanted(SNAME("holdprogress"))) { // every frame while held: nothing listens, nothing is built (task 721)
+		Ref<HtmlEvent> ev = _new_event("holdprogress", node, true, false);
+		ev->action = String(hold.action);
+		ev->progress = progress;
+		dispatch_event(ev, node);
+	}
 	if (!hold.active || !_alive(hold.node)) {
 		return; // a handler cancelled it
 	}
