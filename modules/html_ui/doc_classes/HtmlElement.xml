@@ -560,6 +560,13 @@
 				Like [method HtmlView.notify_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
 			</description>
 		</method>
+		<method name="notify_list_changed">
+			<return type="void" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Like [method HtmlView.notify_list_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
+			</description>
+		</method>
 		<method name="pause">
 			<return type="void" />
 			<description>

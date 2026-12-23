@@ -518,6 +518,12 @@ public:
 	bool has_line_height_quirk() const { return compat_mode != COMPAT_NO_QUIRKS; }
 
 	NodeId create_element(const StringName &p_tag);
+	// A detached copy of the subtree under p_source in one pass (task 724), for a row made from a template: what create_element(),
+	// set_attribute() and append_child() make of it one call at a time, without the work they do for a node already in a page (a walk of the
+	// copied subtree for each ancestor, the class names split and interned again, a log entry). Elements keep their attributes, with the span
+	// of each value, id and classes; text keeps its text and span; comments are left out; nodes stop coming when the page is full. r_pairs gets
+	// (source, copy) for each element, in document order. The copy is marked dirty by whoever puts it in a tree, as any new subtree is.
+	NodeId clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs);
 	NodeId create_text(const String &p_text);
 	NodeId create_comment(const String &p_text);
 	// Makes a part of p_host (see Node::internal) and appends it after the host's children.
@@ -622,6 +628,8 @@ public:
 	// build the id index, and nodes walked by the whole-page scans of the view (slots and media, prompts, video controls).
 	uint64_t get_sibling_scan_steps() const { return sibling_scan_steps; }
 	uint64_t get_dirty_ancestor_steps() const { return dirty_ancestor_steps; }
+	static uint64_t get_subtree_visits(); // nodes a whole-subtree dirty mark walked through, counted for the tests: a row put together bottom up walks a node once for each ancestor
+	static uint64_t get_class_split_count(); // class values split into names so far, process wide (each name is interned)
 	uint64_t get_id_index_walk_steps() const { return id_index_walk_steps; }
 	uint64_t get_page_walk_steps() const { return page_walk_steps; }
 	void note_page_walk(uint64_t p_nodes) const { page_walk_steps += p_nodes; }
