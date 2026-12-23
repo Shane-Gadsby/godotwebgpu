@@ -150,7 +150,7 @@ bool Tooltips::sync_side(HtmlView &p_view) {
 		part = INVALID_NODE;
 		return false;
 	}
-	const HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	const NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
 	if (!it) {
 		return false;
 	}

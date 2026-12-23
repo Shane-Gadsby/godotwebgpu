@@ -147,8 +147,12 @@ void HtmlUIDesignOverlay::gui_input(const Ref<InputEvent> &p_event) {
 				designer->release_event(mb->get_position(), keys);
 			}
 			accept_event();
-		} else if (mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed() && designer->get_gesture() != HtmlUIDesigner::G_NONE) {
-			designer->cancel_gesture();
+		} else if (mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed()) {
+			if (designer->get_gesture() != HtmlUIDesigner::G_NONE) {
+				designer->cancel_gesture();
+			} else {
+				designer->open_context_menu(mb->get_position());
+			}
 			accept_event();
 		}
 		return; // The wheel goes on to the scroll container.
@@ -1534,52 +1538,24 @@ bool HtmlUIDesigner::_reorder_by_key(const Vector2 &p_delta, bool p_far) {
 }
 
 bool HtmlUIDesigner::key_event(const Ref<InputEvent> &p_event) {
-	Ref<InputEventKey> key = p_event;
-	if (key.is_null()) {
-		return false;
+	// The keys (Delete, the arrows, Ctrl+D, Escape) are shortcuts of the command list, so the user can change them in Editor Settings.
+	return HtmlUICommands::dispatch(editor, p_event, EditorCommand::CANVAS);
+}
+
+void HtmlUIDesigner::open_context_menu(const Point2 &p_point) {
+	if (overlay) {
+		editor->open_page_context_menu(p_point, overlay);
 	}
-	const Key k = key->get_keycode();
-	if (k == Key::ESCAPE) {
-		if (gesture != G_NONE) {
-			cancel_gesture();
-			return true;
-		}
-		if (!editor->selection.is_empty()) {
-			editor->_select_node(-1);
-			return true;
-		}
-		return false;
+}
+
+bool HtmlUIDesigner::escape() {
+	if (gesture != G_NONE) {
+		cancel_gesture();
+		return true;
 	}
-	if (editor->selection.is_empty() || gesture != G_NONE) {
-		return false;
-	}
-	const float step = 1.0f;
-	const bool big_step = key->is_shift_pressed();
-	switch (k) {
-		case Key::KEY_DELETE:
-		case Key::BACKSPACE:
-			editor->_delete_selected();
-			return true;
-		case Key::LEFT:
-			_nudge(Vector2(-step, 0), big_step);
-			return true;
-		case Key::RIGHT:
-			_nudge(Vector2(step, 0), big_step);
-			return true;
-		case Key::UP:
-			_nudge(Vector2(0, -step), big_step);
-			return true;
-		case Key::DOWN:
-			_nudge(Vector2(0, step), big_step);
-			return true;
-		case Key::D:
-			if (key->is_command_or_control_pressed()) {
-				editor->_duplicate_selected();
-				return true;
-			}
-			break;
-		default:
-			break;
+	if (!editor->selection.is_empty()) {
+		editor->_select_node(-1);
+		return true;
 	}
 	return false;
 }
@@ -1770,6 +1746,10 @@ void HtmlUIDesigner::build_toolbar(Container *p_bar) {
 	toggle->set_tooltip_text(TTR("Design on the canvas: click, Shift-click or drag a box to select, drag a selected element to move it (placed by offsets) or to another place in the page, drag the handles to size it, the green and orange grips for padding and margin, the pink bars for the gaps of a flex or grid container. Everything is written as CSS and HTML text. Shift keeps proportions or one axis, Alt grows from the centre or copies, Ctrl turns snapping off."));
 	toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIDesigner::_toggled));
 	p_bar->add_child(toggle);
+}
+
+Control *HtmlUIDesigner::get_toggle() const {
+	return toggle;
 }
 
 void HtmlUIDesigner::build_overlay(Control *p_stage) {

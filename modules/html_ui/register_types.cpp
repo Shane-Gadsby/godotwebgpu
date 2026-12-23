@@ -80,6 +80,7 @@
 #include "editor/html_go_to.h"
 #include "editor/html_navigation.h"
 #include "editor/html_outline.h"
+#include "editor/html_ui_commands.h"
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
@@ -277,6 +278,9 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 	HtmlUI::ElementMotions::finalize();
+#ifdef TOOLS_ENABLED
+	HtmlUI::HtmlUICommands::free_list();
+#endif
 	if (resource_loader_html_ui.is_valid()) {
 		ResourceLoader::remove_resource_format_loader(resource_loader_html_ui);
 		resource_loader_html_ui.unref();

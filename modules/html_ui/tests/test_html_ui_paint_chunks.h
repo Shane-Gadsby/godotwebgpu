@@ -2604,4 +2604,251 @@ TEST_CASE("[HtmlUI][Paint][Chunks] a panel with group layers, clips, blends and 
 	}
 }
 
+// Task 713 (item 36 of the first-principles review, DL-5 and DL-6): a box of a long plain block list, or the scroll offset of a scroller, is set in
+// place in the chunk that holds it, and nothing else of the chunk is emitted again. The cost is counted on the old rule (PaintCache::test_no_patch)
+// and on the new in the same binary, each step compared with a view that has the cache off (the list) and a fresh replay (the painter's digest).
+// Rows of a plain block list: not flex, not grid, not positioned, so no row is a chunk and the whole list is one.
+static String block_list_html(int p_rows) {
+	String html = "<style>body{margin:0;font:12px sans-serif}#list{width:400px;background:#111}"
+				  ".item{height:20px;background:#234;color:#eee;border-bottom:1px solid #456}.item b{font-weight:normal;color:#9cf}</style><div id='list'>";
+	for (int i = 0; i < p_rows; i++) {
+		html += vformat("<div class='item' id='i%d'><b>#%d</b> <span id='t%d'>item %d</span></div>", i, i, i, i);
+	}
+	return html + "</div><div id='after'>after</div>";
+}
+
+struct PatchCount {
+	int chunks = 0; // the most chunks painted again by a step
+	int ops = 0; // the most ops
+	int patched = 0; // chunks set in place
+	int ops_patched = 0;
+	bool full = false;
+};
+
+static PatchCount patch_step(LayerStepper &p_s, const String &p_label, const std::function<void(HtmlView *)> &p_edit) {
+	p_s.step(p_label, p_edit);
+	const PaintCache &pc = p_s.pc();
+	PatchCount c;
+	c.chunks = (int)pc.chunks_rebuilt;
+	c.ops = (int)pc.ops_rebuilt;
+	c.patched = (int)(pc.box_patches + pc.scroll_patches);
+	c.ops_patched = (int)pc.ops_patched;
+	c.full = pc.full_rebuild;
+	MESSAGE(p_label, ": chunks rebuilt ", c.chunks, ", ops rebuilt ", c.ops, ", chunks set in place ", c.patched, " (", c.ops_patched, " ops)", c.full ? " FULL" : "");
+	return c;
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a paint change to one row of a plain block list is set in place and equals a fresh build") {
+	int worst_ops[2] = { 0, 0 }; // [old rule, new rule]
+	int worst_chunks[2] = { 0, 0 };
+	for (int old_rule = 1; old_rule >= 0; old_rule--) {
+		LayerStepper s(block_list_html(200), Size2(420, 600), false);
+		s.inc->get_paint_cache_mut().test_no_patch = old_rule == 1;
+		REQUIRE(s.pc().chunks_total <= 4); // one chunk: a plain list has no row that is a chunk
+		auto note = [&](const PatchCount &p_c) {
+			worst_ops[old_rule] = MAX(worst_ops[old_rule], p_c.ops);
+			worst_chunks[old_rule] = MAX(worst_chunks[old_rule], p_c.chunks);
+			CHECK_FALSE(p_c.full);
+		};
+		note(patch_step(s, vformat("background old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i40")->set_style("background", "#a33"); }));
+		note(patch_step(s, vformat("hover colour old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i41")->set_style("color", "#fa0"); }));
+		note(patch_step(s, vformat("hover off old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i40")->set_style("background", "#234"); }));
+		note(patch_step(s, vformat("a span colour old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("t150")->set_style("color", "#f55"); }));
+		// A border that is new makes the row taller and moves the rows below it: not set in place.
+		patch_step(s, vformat("border grows old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i77")->set_style("border-bottom", "3px solid #fa0"); });
+		note(patch_step(s, vformat("border colour old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i77")->set_style("border-bottom", "3px solid #0af"); }));
+		// A text edit makes a new text box (a structure change), so the chunk is painted again: counted, not asserted (left for PNT-10 and a text box that is kept).
+		patch_step(s, vformat("a text edit old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("t180")->set_text_content("item 180 edited"); });
+		patch_step(s, vformat("another text edit old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("t181")->set_text_content("x"); });
+		note(patch_step(s, vformat("decoration old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i90")->set_style("text-decoration", "underline"); }));
+		// What cannot be set in place falls back to the chunk, and still equals a fresh build.
+		s.step(vformat("a row grows old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i120")->set_style("height", "44px"); });
+		s.step(vformat("an outline old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i130")->set_style("outline", "2px solid #0f0"); });
+		s.step(vformat("outline gone old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i130")->set_style("outline", "none"); });
+		s.step(vformat("a shadow old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i140")->set_style("box-shadow", "2px 2px 4px #000"); });
+		s.step(vformat("a gradient old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i141")->set_style("background", "linear-gradient(#fa0, #a0f)"); });
+		s.step(vformat("hidden old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i142")->set_style("visibility", "hidden"); });
+		s.step(vformat("visible old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i142")->set_style("visibility", "visible"); });
+		s.step(vformat("opacity old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i143")->set_style("opacity", "0.5"); });
+		s.step(vformat("positioned old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i144")->set_style("position", "relative"); });
+		s.step(vformat("display none old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i145")->set_style("display", "none"); });
+		s.step(vformat("the whole list old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("list")->set_style("background", "#331"); });
+		s.step(vformat("a colour after all of it old=%d", old_rule), [&](HtmlView *v) { v->get_element_by_id("i40")->set_style("background", "#3a3"); });
+		MESSAGE("block list old=", old_rule, ": most ops painted again by a paint step ", worst_ops[old_rule], ", most chunks ", worst_chunks[old_rule]);
+	}
+	CHECK_MESSAGE(worst_ops[1] >= 200, "on the old rule a one-row change paints the list again: ", worst_ops[1]);
+	CHECK_MESSAGE(worst_ops[0] <= 12, "ops painted again by a change to one row: ", worst_ops[0]);
+	CHECK_MESSAGE(worst_chunks[0] == 0, "chunks painted again by a change to one row: ", worst_chunks[0]);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a scroll step sets the scroll layer and the scrollbars of the scroller in place and equals a fresh build") {
+	int worst_ops[3][2];
+	int worst_chunks[3][2];
+	for (int cfg = 0; cfg < 3; cfg++) {
+		for (int old_rule = 1; old_rule >= 0; old_rule--) {
+			worst_ops[cfg][old_rule] = 0;
+			worst_chunks[cfg][old_rule] = 0;
+			// [rows that are chunks of text, rows that hold a flex box, rows that are plain blocks]
+			LayerStepper s(scroll_rows_html(cfg == 1 ? 120 : 150, cfg == 1, cfg != 2), Size2(420, 320), false);
+			s.inc->get_paint_cache_mut().test_no_patch = old_rule == 1;
+			for (int i = 1; i <= 10; i++) {
+				const PatchCount c = patch_step(s, vformat("scroll %d cfg=%d old=%d", i, cfg, old_rule), [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, i * 24.0f + (i % 3) * 5)); });
+				CHECK_FALSE(c.full);
+				if (i == 1) {
+					continue; // the first step makes the scroll layer: the chunk is painted again to have one
+				}
+				worst_ops[cfg][old_rule] = MAX(worst_ops[cfg][old_rule], c.ops);
+				worst_chunks[cfg][old_rule] = MAX(worst_chunks[cfg][old_rule], c.chunks);
+			}
+			// Something that is not a scroll after a scroll is built with the layers as they are now.
+			s.step("edit after scroll", [&](HtmlView *v) { v->get_element_by_id("r20")->set_style("background", "#a33"); });
+			s.step("edit inside a row", [&](HtmlView *v) { v->get_element_by_id(cfg == 1 ? "c21" : "r21")->set_style("background", "#3a3"); });
+			s.step("scroll after edit", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 400)); });
+			s.step("a row grows", [&](HtmlView *v) { v->get_element_by_id("r30")->set_style("height", "60px"); });
+			s.step("scroll after growth", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 90)); });
+			s.step("scroll and edit together", [&](HtmlView *v) {
+				v->get_element_by_id("sc")->scroll_to(Vector2(0, 130));
+				v->get_element_by_id("r8")->set_style("background", "#55a");
+			});
+			s.step("back to the top", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 0)); });
+			s.step("and down again", [&](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, 61)); });
+			MESSAGE("scroll cfg=", cfg, " old=", old_rule, ": most ops painted again by a step ", worst_ops[cfg][old_rule], ", most chunks ", worst_chunks[cfg][old_rule]);
+		}
+		CHECK_MESSAGE(worst_chunks[cfg][0] == 0, "chunks painted again by a scroll step (cfg=", cfg, "): ", worst_chunks[cfg][0]);
+		CHECK_MESSAGE(worst_ops[cfg][0] <= 8, "ops painted again by a scroll step (cfg=", cfg, "): ", worst_ops[cfg][0]);
+	}
+	CHECK_MESSAGE(worst_ops[2][1] >= 100, "on the old rule a scroll step paints every plain row again: ", worst_ops[2][1]);
+	CHECK_MESSAGE(worst_chunks[1][1] >= 1, "on the old rule a scroll step paints the scroller's chunk again: ", worst_chunks[1][1]);
+}
+
+// A page with a plain block list and a scroller of plain rows, and a pile of edits at random (seeded): each step is compared with a fresh build.
+static String patch_fuzz_html() {
+	String html = "<style>body{margin:0;font:12px sans-serif}#list{width:400px;background:#111}#sc{width:400px;height:200px;overflow-y:auto;background:#222}"
+				  ".item{height:20px;background:#234;color:#eee;border-bottom:1px solid #456}.item b{font-weight:normal;color:#9cf}.item i{color:#fc9}"
+				  ".row{height:22px;background:#345;color:#ddd}</style><div id='list'>";
+	for (int i = 0; i < 90; i++) {
+		html += vformat("<div class='item' id='i%d'><b id='b%d'>#%d</b> <span id='t%d'>item %d <i id='n%d'>x</i></span></div>", i, i, i, i, i, i);
+	}
+	html += "</div><div id='sc'>";
+	for (int i = 0; i < 70; i++) {
+		html += vformat("<div class='row' id='r%d'><span id='s%d'>row %d</span></div>", i, i, i);
+	}
+	return html + "</div>";
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] random paint edits and scrolls of a plain block list and a scroller equal a fresh build") {
+	int digest_fail[2] = { 0, 0 };
+	struct Edit {
+		const char *prop;
+		const char *values[4];
+	};
+	static const Edit edits[] = {
+		{ "background", { "#a33", "#234", "linear-gradient(#fa0, #a0f)", "rgba(40,200,40,0.5)" } },
+		{ "color", { "#fa0", "#eee", "#f55", "rgb(10,20,30)" } },
+		{ "border-bottom", { "3px solid #fa0", "1px solid #456", "none", "2px dashed #0f0" } },
+		{ "text-decoration", { "underline", "none", "line-through", "overline" } },
+		{ "font-weight", { "bold", "normal", "600", "300" } },
+		{ "visibility", { "hidden", "visible", "visible", "hidden" } },
+		{ "outline", { "2px solid #0f0", "none", "1px dotted #f0f", "none" } },
+		{ "box-shadow", { "2px 2px 4px #000", "none", "inset 0 0 6px #fff", "none" } },
+		{ "opacity", { "0.5", "1", "0.8", "1" } },
+		{ "transform", { "translate(3px, 0px)", "none", "scale(1.1)", "none" } },
+		{ "position", { "relative", "static", "relative", "static" } },
+		{ "height", { "30px", "20px", "20px", "24px" } },
+		{ "display", { "none", "block", "block", "block" } },
+		{ "text-shadow", { "1px 1px 2px #000", "none", "0 0 3px #f0f", "none" } },
+		{ "border-radius", { "6px", "0px", "3px", "0px" } },
+		{ "overflow", { "hidden", "visible", "visible", "hidden" } },
+	};
+	for (int old_rule = 1; old_rule >= 0; old_rule--) {
+		LayerStepper s(patch_fuzz_html(), Size2(420, 700), false, false);
+		s.inc->get_paint_cache_mut().test_no_patch = old_rule == 1;
+		uint32_t seed = 20261223u;
+		auto rnd = [&](uint32_t p_n) {
+			seed = seed * 1664525u + 1013904223u;
+			return (seed >> 8) % p_n;
+		};
+		int patched_steps = 0;
+		int scroll_steps = 0;
+		int digest_differs = 0;
+		for (int step = 0; step < 220; step++) {
+			const uint32_t kind = rnd(12);
+			String label;
+			std::function<void(HtmlView *)> edit;
+			if (kind < 2) {
+				const float y = (float)rnd(900);
+				label = vformat("step %d scroll to %d", step, (int)y);
+				edit = [y](HtmlView *v) { v->get_element_by_id("sc")->scroll_to(Vector2(0, y)); };
+			} else if (kind < 3) {
+				const int n = rnd(90);
+				const String text = vformat("edited %d at %d", n, step);
+				label = vformat("step %d text of t%d", step, n);
+				edit = [n, text](HtmlView *v) { v->get_element_by_id(vformat("t%d", n))->set_text_content(text); };
+			} else {
+				const Edit &e = edits[rnd(sizeof(edits) / sizeof(edits[0]))];
+				const String value = e.values[rnd(4)];
+				const uint32_t where = rnd(6);
+				String id;
+				switch (where) {
+					case 0:
+						id = vformat("i%d", (int)rnd(90));
+						break;
+					case 1:
+						id = vformat("t%d", (int)rnd(90));
+						break;
+					case 2:
+						id = vformat("b%d", (int)rnd(90));
+						break;
+					case 3:
+						id = vformat("n%d", (int)rnd(90));
+						break;
+					case 4:
+						id = vformat("r%d", (int)rnd(70));
+						break;
+					default:
+						id = vformat("s%d", (int)rnd(70));
+						break;
+				}
+				label = vformat("step %d %s: %s = %s", step, id, e.prop, value);
+				const String prop = e.prop;
+				edit = [id, prop, value](HtmlView *v) {
+					Ref<HtmlElement> target = v->get_element_by_id(id);
+					if (target.is_valid()) { // (a text edit took the element below it away)
+						target->set_style(prop, value);
+					}
+				};
+			}
+			edit(s.inc);
+			edit(s.fresh);
+			s.inc->process_frame_for_test(0.016);
+			s.fresh->process_frame_for_test(0.016);
+			String integrity;
+			CHECK_MESSAGE(s.inc->get_painter().check_integrity(integrity), label, " (inc integrity): ", integrity);
+			CanvasPainter again;
+			again.set_record_digest(true);
+			again.set_hot_cuts(false);
+			again.match_buckets(s.inc->get_painter());
+			RID again_item = RenderingServer::get_singleton()->canvas_item_create();
+			again.replay(s.inc->get_layout_tree(), s.inc->get_display_list_raw(), again_item);
+			if (s.inc->get_painter().get_recorded_digest() != again.get_recorded_digest()) {
+				digest_differs++;
+				MESSAGE("painter digest differs, old=", old_rule, ": ", label);
+			}
+			again.clear();
+			RenderingServer::get_singleton()->free_rid(again_item);
+			check_equiv(s.inc, s.fresh, label);
+			patched_steps += (s.pc().box_patches + s.pc().scroll_patches) > 0 ? 1 : 0;
+			scroll_steps += s.pc().scroll_patches > 0 ? 1 : 0;
+		}
+		MESSAGE("random edits old=", old_rule, ": ", patched_steps, " of 220 steps were set in place, ", scroll_steps, " of them scrolls, painter digest differs on ", digest_differs);
+		if (old_rule == 1) {
+			CHECK_MESSAGE(patched_steps == 0, "the old rule sets nothing in place: ", patched_steps);
+		} else {
+			CHECK_MESSAGE(patched_steps >= 20, "the patches the random edits reach: ", patched_steps);
+		}
+		digest_fail[old_rule] = digest_differs;
+	}
+	CHECK_MESSAGE(digest_fail[0] <= digest_fail[1], "the painter's digest differs from a fresh replay no more often than on the old rule: ", digest_fail[0], " against ", digest_fail[1]);
+}
+
 } // namespace TestHtmlUIPaintChunks

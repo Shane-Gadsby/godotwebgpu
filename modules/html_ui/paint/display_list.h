@@ -318,6 +318,47 @@ struct ChunkEnv {
 	}
 };
 
+// The ops one box emitted into a chunk, in one phase of the painting order (task 713). A chunk keeps them so that a paint change to a box of it can
+// emit the ops of that box again and set them in place, without emitting the other boxes of the chunk again.
+struct BoxOpsRange {
+	enum Kind : uint8_t {
+		OWN, // walk_blocks(): the box's own background, borders, shadows and replaced content
+		TEXT, // walk_inline(): the glyphs of a text box
+		DECOR, // walk_inline(): the backgrounds and borders of an inline box, line by line
+		FIRST_LINE, // walk_inline(): the background of a block's ::first-line
+	};
+	BoxId box = INVALID_BOX;
+	Kind kind = OWN;
+	bool outline = false; // the call put an outline in the list that the end of the layer emits: not for setting in place
+	uint32_t begin = 0; // first index in DisplayChunk::ops
+	uint32_t end = 0; // exclusive
+	uint32_t next_of_box = 0xFFFFFFFFu; // the next range of the same box (the index is built when the first patch needs it)
+};
+
+// What the builder knew where a chunk's content begins, to set the ops of a box of it again as it would have made them (task 713).
+struct ChunkInner {
+	Transform2D layer_transform;
+	Rect2 visible_rect;
+	bool visible_valid = false;
+	float inherited_alpha = 1.0f;
+	int group_depth = 0;
+	int real_depth = 0;
+};
+
+// What a chunk keeps for setting things in it in place: the ops of a box, or the scroll layer and scrollbars of its own box (task 713).
+struct ChunkPatchData {
+	LocalVector<BoxOpsRange> ranges;
+	HashMap<BoxId, uint32_t> first_range; // box -> its first range (built when needed; empty until then)
+	bool index_built = false;
+	bool ranges_bad = false; // the same box was painted twice into the chunk, or by a path ranges do not describe
+	bool ranges_ok = false; // the chunk has ranges that a patch can use
+	bool has_inner = false;
+	ChunkInner inner; // before the scroll layer (and where the content begins when there is none)
+	int scroll_op = -1; // the index of the scroll layer's PUSH_LAYER in DisplayChunk::ops, or -1
+	uint32_t bars_begin = 0; // the scrollbars the chunk's box emitted: [bars_begin, bars_end) of DisplayChunk::ops
+	uint32_t bars_end = 0;
+};
+
 // One retained paint unit in DisplayList::chunks (indexed by BoxId; chunk 0 is the document root wrapper).
 struct DisplayChunk {
 	BoxId box = INVALID_BOX;
@@ -332,6 +373,7 @@ struct DisplayChunk {
 	ChunkTables *tables = nullptr;
 	Vector<PaintOp> escaped_outlines; // outlines emitted when !own_outlines, flushed by the enclosing own_outlines chunk
 
+	ChunkPatchData *patch = nullptr; // see ChunkPatchData; null for most chunks
 	ChunkEnv env;
 	Rect2 cull_bounds; // union of cull_extent for plain strict descendants inside this chunk (when culling is active)
 	bool has_cull_bounds = false;
@@ -384,6 +426,10 @@ struct DisplayChunk {
 			memdelete(tables);
 			tables = nullptr;
 		}
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
+		}
 	}
 	DisplayChunk(const DisplayChunk &p_other) {
 		*this = p_other;
@@ -395,6 +441,10 @@ struct DisplayChunk {
 		if (tables) {
 			memdelete(tables);
 			tables = nullptr;
+		}
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
 		}
 		box = p_other.box;
 		parent_chunk = p_other.parent_chunk;
@@ -408,6 +458,9 @@ struct DisplayChunk {
 			tables = memnew(ChunkTables(*p_other.tables));
 		}
 		escaped_outlines = p_other.escaped_outlines;
+		if (p_other.patch) {
+			patch = memnew(ChunkPatchData(*p_other.patch));
+		}
 		env = p_other.env;
 		cull_bounds = p_other.cull_bounds;
 		has_cull_bounds = p_other.has_cull_bounds;
@@ -458,6 +511,10 @@ struct DisplayChunk {
 			tables = nullptr;
 		}
 		escaped_outlines.clear();
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
+		}
 		child_chunk_count = 0;
 		subtree_ops = 0;
 		cull_bounds = Rect2();

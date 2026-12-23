@@ -47,7 +47,7 @@ using namespace TestHtmlUIFormParts;
 static BoxId box_of(HtmlView *p_view, const String &p_id) {
 	const NodeId n = p_view->get_dom().get_element_by_id(StringName(p_id));
 	REQUIRE(n != INVALID_NODE);
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view->get_layout_tree().node_to_box.find(n);
+	NodeBoxMap::ConstIterator it = p_view->get_layout_tree().node_to_box.find(n);
 	REQUIRE(it);
 	return it->value;
 }

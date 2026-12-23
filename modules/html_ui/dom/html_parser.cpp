@@ -31,6 +31,7 @@
 #include "html_parser.h"
 
 #include "core/error/error_macros.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/variant/variant.h"
 
@@ -248,6 +249,10 @@ struct Converter {
 	int32_t base_depth = 0; // Levels above the first node converted.
 	int32_t skipped_too_many = 0;
 	int32_t skipped_too_deep = 0;
+	// What lexbor's ids stand for, made once per parse: an element's tag and an attribute's name are interned (a String, a lock, a look-up) on
+	// their first sight in the page and by a table look-up after that.
+	HashMap<size_t, StringName> tag_names;
+	HashMap<size_t, StringName> attribute_names;
 
 	Converter(Dom &p_dom, const lxb_char_t *p_base, size_t p_length) :
 			dom(p_dom), base(p_base), length(p_length) {
@@ -298,9 +303,20 @@ struct Converter {
 		lxb_dom_element_t *element = lxb_dom_interface_element(p_node);
 		size_t name_length = 0;
 		const lxb_char_t *name = lxb_dom_element_local_name(element, &name_length);
-		const NodeId id = dom.create_element(StringName(to_string(name, name_length)));
+		const StringName *known_tag = tag_names.getptr((size_t)p_node->local_name);
+		if (!known_tag) {
+			known_tag = &tag_names.insert((size_t)p_node->local_name, StringName(to_string(name, name_length)))->value;
+		}
+		const NodeId id = dom.create_element(*known_tag);
 
 		// Attributes: the tree builder dropped duplicates and left them in source order.
+		uint32_t attribute_count = 0;
+		for (lxb_dom_attr_t *a = element->first_attr; a; a = a->next) {
+			attribute_count++;
+		}
+		if (attribute_count > 0) {
+			dom.get_mut(id).attributes.reserve(attribute_count);
+		}
 		for (lxb_dom_attr_t *a = element->first_attr; a; a = a->next) {
 			size_t attr_name_length = 0;
 			const lxb_char_t *attr_name = lxb_dom_attr_qualified_name(a, &attr_name_length);
@@ -308,11 +324,21 @@ struct Converter {
 			const lxb_char_t *value = lxb_dom_attr_value(a, &value_length);
 
 			Attribute attribute;
-			String name_text = to_string(attr_name, attr_name_length);
-			if ((name_text.begins_with("bind:class.") || name_text.begins_with("bind:style.--")) && in_buffer(a->node.src_begin) && offset_of(a->node.src_begin) + attr_name_length <= length) {
-				name_text = to_string(a->node.src_begin, attr_name_length); // the tokenizer lower-cased it; a class name and a custom property name keep their case
+			if (attr_name_length >= 5 && memcmp(attr_name, "bind:", 5) == 0) {
+				String name_text = to_string(attr_name, attr_name_length);
+				if ((name_text.begins_with("bind:class.") || name_text.begins_with("bind:style.--")) && in_buffer(a->node.src_begin) && offset_of(a->node.src_begin) + attr_name_length <= length) {
+					name_text = to_string(a->node.src_begin, attr_name_length); // the tokenizer lower-cased it; a class name and a custom property name keep their case
+				}
+				attribute.name = StringName(normalize_attribute_name(name_text));
+			} else {
+				// (The id of the name lexbor wrote it by: the qualified one, or the local one when the attribute has no prefix.)
+				const size_t name_id = a->qualified_name != 0 ? (size_t)a->qualified_name : (size_t)a->node.local_name;
+				const StringName *known = attribute_names.getptr(name_id);
+				if (!known) {
+					known = &attribute_names.insert(name_id, StringName(normalize_attribute_name(to_string(attr_name, attr_name_length))))->value;
+				}
+				attribute.name = *known;
 			}
-			attribute.name = StringName(normalize_attribute_name(name_text));
 			attribute.value = to_string(value, value_length);
 			if (in_buffer(a->node.src_begin) && in_buffer(a->node.src_end)) {
 				const size_t name_begin = offset_of(a->node.src_begin);
@@ -329,7 +355,7 @@ struct Converter {
 				}
 				attribute.span = span_of(name_begin, attr_end);
 			}
-			dom.get_mut(id).attributes.push_back(attribute);
+			dom.get_mut(id).attributes.push_back(std::move(attribute));
 		}
 		dom.refresh_attribute_caches(id);
 
