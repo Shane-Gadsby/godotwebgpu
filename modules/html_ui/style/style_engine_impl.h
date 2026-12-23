@@ -519,6 +519,12 @@ struct StyleEngine::Impl {
 	bool initial_container_restyle = false;
 	uint64_t walk_children = 0; // children update()'s walk read, for tests.
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+	// What the rules read of an element's place among its siblings (Dom::set_sibling_reads()): made from the indexes when they are built,
+	// given to the Dom at the next update().
+	SiblingReads sibling_reads;
+	uint64_t sibling_reads_serial = 0;
+	bool sibling_reads_valid = false;
+	void apply_sibling_reads(Dom &p_dom);
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
 	// A full restyle starts again with no styles, but a transition starts from the style of before: the old pool is kept until the pass

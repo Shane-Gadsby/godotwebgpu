@@ -134,6 +134,26 @@ struct StyleInvalidation {
 	StringName name;
 };
 
+// What the style sheets read of where an element stands among its siblings, so that a child put in or taken out of a list marks only the
+// siblings a selector can see it from (Dom::set_sibling_reads(); the style engine makes it from its rules). The bits say which change
+// to the list the element's style can depend on. Names are the subject of the compound that reads the position: an element is looked at
+// if its id, a class or its tag is named, or if the read has no name (`unkeyed`).
+struct SiblingReads {
+	enum : uint8_t {
+		NEXT = 1, // the element right after the one that came or went (:first-child, +)
+		PREVIOUS = 2, // the element right before it, when it was the last one (:last-child, :only-child)
+		LATER = 4, // every element after it (:nth-child(), :first-of-type, ~)
+		EMPTY = 8, // the parent, when it gained its first child or lost its last (:empty)
+		ALL = NEXT | PREVIOUS | LATER | EMPTY,
+	};
+	uint8_t unkeyed = ALL; // what an element of any kind is read for (everything, until the style engine says otherwise)
+	HashMap<StringName, uint8_t> tags;
+	HashMap<StringName, uint8_t> classes; // lower case when quirks
+	HashMap<StringName, uint8_t> ids; // lower case when quirks
+	bool quirks = false;
+	uint8_t any = ALL; // the union of every entry above
+};
+
 // The name an attribute is stored and looked up under: lower-case for HTML elements, except what follows `bind:class.`
 // (`bind:class.isActive` names the class `isActive`, and class names are case-sensitive), and what follows `bind:style.--` (the name of a
 // custom property, `bind:style.--MyColor`).
@@ -369,6 +389,11 @@ private:
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
 	void _mark_siblings_style_dirty(NodeId p_parent, NodeId p_except);
 	void _mark_last_element_style_dirty(NodeId p_prev);
+	void _mark_siblings_for_change(NodeId p_parent, NodeId p_prev, NodeId p_next);
+	uint8_t _sibling_reads_of(const Node &p_node) const;
+	SiblingReads sibling_reads;
+	const void *sibling_reads_owner = nullptr;
+	uint64_t sibling_reads_serial = 0;
 	NodeId _alloc_node(NodeType p_type);
 	void _unlink(NodeId p_child);
 	void _link(NodeId p_parent, NodeId p_child, NodeId p_reference);
@@ -607,6 +632,15 @@ public:
 		touched_overflowed = false;
 	}
 	void set_track_tree_changes(bool p_track) { track_tree_changes = p_track; }
+	// What the sheets read of an element's place among its siblings: a child put in or taken out marks only the siblings that can see it.
+	// The style engine sets it from its rules at each update (p_owner and p_serial say whose it is and which version of the rules), and
+	// until then every sibling after the change is marked.
+	void set_sibling_reads(const SiblingReads &p_reads, const void *p_owner, uint64_t p_serial) {
+		sibling_reads = p_reads;
+		sibling_reads_owner = p_owner;
+		sibling_reads_serial = p_serial;
+	}
+	bool has_sibling_reads_from(const void *p_owner, uint64_t p_serial) const { return sibling_reads_owner == p_owner && sibling_reads_serial == p_serial; }
 	void mark_all_dirty(uint8_t p_flags);
 
 	// Serialisation (innerHTML/outerHTML): HTML syntax, escaping per the HTML spec's serialisation algorithm.
