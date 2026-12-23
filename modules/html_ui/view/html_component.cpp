@@ -915,6 +915,20 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		if (!def) {
 			continue;
 		}
+		// A component in a bind:for template (on it or on an element around it) is not expanded: it is a pattern the rows are cloned from, and
+		// every row expands its own copy once it is in the page. An expanded pattern would hand each row a clone of the expanded content, whose
+		// bindings the row scan registers (and evaluates) against a host that is not the clone's before the row's own expansion replaces it (task 773).
+		static const StringName attr_bind_for("bind:for");
+		bool in_list_template = false;
+		for (NodeId a = n; a != INVALID_NODE; a = dom.get(a).parent) {
+			if (dom.get(a).type == NODE_ELEMENT && dom.has_attribute(a, attr_bind_for)) {
+				in_list_template = true;
+				break;
+			}
+		}
+		if (in_list_template) {
+			continue;
+		}
 		HashMap<NodeId, Instance>::Iterator existing = instances.find(n);
 		if (existing) {
 			if (existing->value.generation == dom.get(n).generation) {
