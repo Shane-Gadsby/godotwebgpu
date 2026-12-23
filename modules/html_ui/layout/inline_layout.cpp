@@ -32,6 +32,7 @@
 #include "../style/css_values.h"
 #include "hyphenation.h"
 #include "layout_internal.h"
+#include "layout_work_stats.h"
 #include "paragraph_cache.h"
 #include "text_stats.h"
 #include "text_transform_data.h"
@@ -1941,6 +1942,7 @@ void FlowCtx::free_ifc_results(BoxId p_root) {
 }
 
 void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
+	layout_work().inline_intrinsics++;
 	r_min = 0.0f;
 	r_max = 0.0f;
 	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();

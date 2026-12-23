@@ -33,6 +33,7 @@
 #include "html_preview_map.h"
 #include "html_source_tree.h"
 #include "html_ui_commands.h"
+#include "html_ui_element_inspector.h"
 #include "source_edit.h"
 
 #include "core/templates/hash_map.h"
@@ -77,6 +78,7 @@ class HtmlUILayoutPane;
 class HtmlUIChangesPane;
 class HtmlUILayoutOverlay;
 class HtmlUICdp;
+class HtmlUIElementsDock;
 
 namespace HtmlUI {
 struct DesignerWrite;
@@ -204,7 +206,7 @@ public:
 	HtmlUIBoxModel();
 };
 
-class HtmlUIEditor : public EditorDock {
+class HtmlUIEditor : public EditorDock, public HtmlUIElementHost {
 	GDCLASS(HtmlUIEditor, EditorDock);
 
 public:
@@ -265,10 +267,24 @@ private:
 	int saved_device = 1;
 	void _set_emulated_size(bool p_on, int p_width = 0, int p_height = 0);
 
-	// Left.
+	// The element tree's dock (html_ui_elements_dock.h): the filter, the tree, its buttons and the Elements list. The screen builds what is
+	// inside it and keeps it in step with the page; Godot's dock system places it. Owned by the plugin's dock manager once added.
+	HtmlUIElementsDock *elements_dock = nullptr;
+	// The selected element in Godot's Inspector (html_ui_element_inspector.h, task 731): what the Inspector edits, kept for the screen's life.
+	HtmlUIElementProperties *element_properties = nullptr;
+	void _refresh_element_inspector();
+	String inspector_label; // The name the Inspector was last given.
+	void _show_element_in_inspector(bool p_focus_dock);
+	bool _selected_text(String &r_text) const;
 	Tree *dom_tree = nullptr;
 	HashMap<int, TreeItem *> dom_items;
 	ItemList *palette = nullptr;
+	LineEdit *dom_filter = nullptr;
+	Label *dom_empty = nullptr;
+	Button *dom_add_button = nullptr;
+	void _dom_filter_changed(const String &p_text);
+	void _apply_dom_filter();
+	void _update_dom_empty();
 
 	// Right.
 	TabContainer *tabs = nullptr;
@@ -351,13 +367,11 @@ private:
 	Vector<String> file_paths;
 	Button *beside_button = nullptr;
 	SplitContainer *centre = nullptr;
-	Control *left_column = nullptr;
 	SplitContainer *main_split = nullptr;
 	Timer *preview_timer = nullptr;
 	Timer *caret_timer = nullptr;
 	bool prefer_beside = true;
 	bool layout_beside = true;
-	bool layout_dom = true;
 	bool layout_panels_beside = true;
 	SplitContainer *panels_split = nullptr;
 	float panels_width_pref = HtmlUI::PreviewLayout::MIN_PANELS; // The width of the right panel beside the preview (px at scale 1): its splitter's, remembered per project.
@@ -456,6 +470,7 @@ private:
 	void _cmd_choose_zoom(int p_index);
 	void _cmd_show_tab(int p_index);
 	void _cmd_insert_element(int p_index, bool p_inside);
+	void _cmd_ask_element();
 	void _cmd_press_source_shortcut(const String &p_path);
 	void _cmd_audit();
 	void _cmd_escape();
@@ -620,7 +635,26 @@ public:
 	void show_tab_of(Control *p_pane);
 	float get_panels_width() const { return panels_width_pref; }
 	bool is_source_beside() const { return layout_beside; }
-	bool is_dom_shown() const { return layout_dom; }
+	// The element tree's dock is on screen (open, in a visible tab or a window).
+	bool is_dom_shown() const;
+	HtmlUIElementsDock *get_elements_dock() const { return elements_dock; }
+	HtmlUIElementProperties *get_element_properties() const { return element_properties; }
+	// HtmlUIElementHost: what the Inspector asks and does for the selected element.
+	virtual int element_node() const override { return selected_node; }
+	virtual String element_label() const override;
+	virtual PackedStringArray element_attribute_names() const override;
+	virtual String element_attribute(const String &p_name) const override;
+	virtual bool element_own_text(String &r_text) const override { return _selected_text(r_text); }
+	virtual String element_style_inline(const String &p_property, bool &r_set) const override;
+	virtual Dictionary element_computed_styles() const override;
+	virtual void element_set_attribute(const String &p_name, const String &p_value, const String &p_action) override;
+	virtual void element_remove_attribute(const String &p_name, const String &p_action) override;
+	virtual void element_set_text(const String &p_text, const String &p_action) override;
+	virtual void element_set_style(const String &p_property, const String &p_value, const String &p_action) override;
+	Tree *get_dom_tree() const { return dom_tree; }
+	LineEdit *get_dom_filter() const { return dom_filter; }
+	// The item of an element (a node of the source tree) in the dock's tree, null when it has none or the filter hides it.
+	TreeItem *get_dom_item(int p_node) const;
 	bool are_panels_beside() const { return layout_panels_beside; }
 	void flush_preview() { _preview_timeout(); }
 	void flush_caret() { _sync_from_caret(); }
@@ -639,12 +673,14 @@ public:
 	bool is_editing(const Object *p_object) const;
 
 	HtmlUIEditor();
+	~HtmlUIEditor();
 };
 
 class HtmlUIEditorPlugin : public EditorPlugin {
 	GDCLASS(HtmlUIEditorPlugin, EditorPlugin);
 
 	HtmlUIEditor *editor = nullptr;
+	Ref<HtmlUIElementInspectorPlugin> element_inspector_plugin; // The Inspector's rows for the selected element.
 	Ref<EditorNode3DGizmoPlugin> panel_gizmo; // the gizmo of HtmlView3D panels (html_view_3d_gizmo_plugin.h)
 	void _add_panel_gizmo();
 	void _connect_selection();

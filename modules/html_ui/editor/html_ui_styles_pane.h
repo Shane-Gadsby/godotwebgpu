@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "style_complete.h"
 #include "value_editors.h"
 
 #include "scene/gui/box_container.h"
@@ -42,8 +43,10 @@ class CodeEdit;
 class ColorPicker;
 class ColorPresetButton;
 class HtmlUIValueEditorPopup;
+class PanelContainer;
 class PopupPanel;
 class Label;
+class Tree;
 class ScrollContainer;
 
 // A declaration's name or value, edited in place as in the browsers' dev tools: no frame until it has focus, struck through when the
@@ -54,6 +57,7 @@ class HtmlUIStyleField : public LineEdit {
 	bool strike = false;
 	bool styled = false;
 	bool steppable = false;
+	bool completion_open = false;
 	String committed;
 
 protected:
@@ -61,7 +65,15 @@ protected:
 	static void _bind_methods();
 
 public:
+	// While the pane's suggestion list is open, the keys that drive it (Up, Down, Page Up, Page Down, Tab, Enter, Esc) go to the pane as
+	// `completion_key(keycode, shift)` and not to the text. Tab and Shift+Tab otherwise are `tabbed(backwards)` (the next or the previous
+	// name and value, as in the dev tools), and Ctrl+Space asks for the list (`completion_requested`).
+	void set_completion_open(bool p_open) { completion_open = p_open; }
+	bool is_completion_open() const { return completion_open; }
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
+	// A field is as wide as its text, but never wider than a quarter of a screen: a long value (a transition list) is clipped in the row and
+	// scrolls inside the field when it is edited, so it does not push the rule's file:line link and its brace out of the pane.
+	virtual Size2 get_minimum_size() const override;
 	void set_strike(bool p_strike);
 	// A value field steps the number at the caret with Up and Down (1; Shift 10, Alt 0.1, Ctrl 100) and says so with `stepped`.
 	void set_steppable(bool p_steppable) { steppable = p_steppable; }
@@ -158,6 +170,33 @@ class HtmlUIStylesPane : public VBoxContainer {
 	int pending_caret = -1; // With a column: put the caret here instead of selecting the text (an arrow key stepped the number).
 	bool pending_new_row = false;
 
+	// The suggestion list of a field being typed in (task 732): property names for a name, keywords, functions and var(--name) for a
+	// value, from the same tables as the Source view's completion. One list for the pane; it hangs under the field being edited.
+	PanelContainer *complete_panel = nullptr;
+	Tree *complete_tree = nullptr;
+	HtmlUI::StyleSuggestions suggestions;
+	int complete_row = -1;
+	bool complete_name = false;
+	int complete_selected = 0;
+	String complete_typed; // The text up to the caret the list was made for.
+
+	void _field_typed(const String &p_text, int p_row, bool p_name);
+	void _complete_open(int p_row, bool p_name);
+	void _complete_close();
+	void _complete_fit();
+	void _complete_select(int p_index);
+	bool _complete_accept();
+	void _complete_key(int p_keycode, bool p_shift, int p_row, bool p_name);
+	void _complete_clicked();
+	void _complete_requested(int p_row, bool p_name);
+	bool _complete_mouse_inside() const;
+	HtmlUIStyleField *_complete_field() const;
+	// Tab and Shift+Tab: accept what the list offers, write the field, and move to the next (or previous) name and value; after the last
+	// value of a rule a blank declaration opens.
+	void _field_tabbed(bool p_back, int p_row, bool p_name);
+	void _apply_pending();
+	int _neighbour_row(int p_row, int p_step) const;
+
 	void _clear();
 	void _rebuild();
 	void _add_section_title(const String &p_title);
@@ -242,6 +281,24 @@ public:
 	String test_copy_rule(const String &p_selector, bool p_inherited = false);
 	String test_copy_all();
 	bool test_add(const String &p_selector, const String &p_name, const String &p_value, bool p_inherited = false);
+	// Typing in a field (p_name: the name, else the value) of an existing declaration: the text is put in the field and the suggestion
+	// list opens as it does for a person typing; returns the labels it offers, best first (empty: no list).
+	Vector<String> test_type(const String &p_selector, const String &p_property, bool p_name, const String &p_text, bool p_inherited = false);
+	// The list's selected item moves by p_step (Down is +1), and Enter or Tab accepts it; false when no list is open.
+	bool test_complete_move(int p_step);
+	bool test_complete_accept();
+	bool test_complete_open() const;
+	// Tab or Shift+Tab pressed in a field of an existing declaration.
+	bool test_tab(const String &p_selector, const String &p_property, bool p_name, bool p_back, bool p_inherited = false);
+	// A key pressed in a field (it takes the focus first): what a person's keyboard does, Tab, Enter, Esc and the arrows included.
+	bool test_key(const String &p_selector, const String &p_property, bool p_name, Key p_key, bool p_shift = false, bool p_inherited = false);
+	// Puts text in a field as typing would have left it, without writing it.
+	bool test_set_field(const String &p_selector, const String &p_property, bool p_name, const String &p_text, bool p_inherited = false);
+	// The text of a field, and which field has focus: `selector | property | name` or `value` (empty when none has).
+	String test_get_field(const String &p_selector, const String &p_property, bool p_name, bool p_inherited = false) const;
+	String test_get_focus() const;
+	// The at-rules shown above a rule, outermost first (`@media (min-width: 640px)`).
+	Vector<String> test_get_conditions(const String &p_selector, bool p_inherited = false) const;
 	bool test_new_rule(const String &p_selector, const String &p_name, const String &p_value);
 	// The pick a user makes in the swatch's colour picker: a free colour, or (p_variable not empty) a stylesheet variable, which
 	// the picker offers with the colour it has. False when no such row has a swatch.

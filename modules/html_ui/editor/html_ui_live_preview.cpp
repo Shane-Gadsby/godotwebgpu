@@ -38,6 +38,7 @@
 #include "html_code_editor.h"
 #include "html_preview_map.h"
 #include "html_ui_editor_plugin.h"
+#include "html_ui_elements_dock.h"
 #include "html_ui_styles_pane.h"
 #include "style_files.h"
 #include "text_merge.h"
@@ -330,7 +331,7 @@ void HtmlUIEditor::_beside_toggled(bool p_on) {
 // panel's splitter): a minimum equal to the need would keep a window from ever getting smaller than the width it was last given,
 // and this would never run again to take the layout back (the screen grew wider than its window and stayed so).
 void HtmlUIEditor::_update_layout() {
-	if (!main_split || !centre || !left_column) {
+	if (!main_split || !centre) {
 		return;
 	}
 	const float width = main_split->get_size().x / EDSCALE;
@@ -338,11 +339,10 @@ void HtmlUIEditor::_update_layout() {
 		return;
 	}
 	const float min_source = get_source_min_width() / EDSCALE;
-	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, true, min_source, panels_width_pref);
+	// The element tree is a dock below Scene now (html_ui_elements_dock.h): the screen no longer counts room for it.
+	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, false, min_source, panels_width_pref);
 	layout_beside = layout.source_beside;
-	layout_dom = layout.show_dom;
 	layout_panels_beside = layout.panels_beside;
-	left_column->set_visible(layout_dom);
 	if (panels_split->is_vertical() == layout_panels_beside) {
 		panels_split->set_vertical(!layout_panels_beside);
 		panels_split->set_split_offset(0);
@@ -654,7 +654,7 @@ Dictionary HtmlUIEditor::get_preview_state() const {
 	d["match_rects"] = rects;
 	d["match_count"] = rects.size();
 	d["source_beside"] = layout_beside;
-	d["dom_shown"] = layout_dom;
+	d["dom_shown"] = is_dom_shown();
 	d["panels_beside"] = layout_panels_beside;
 	d["preview_rect"] = preview_scroll->get_global_rect();
 	d["screen_rect"] = main_split->get_global_rect();
@@ -663,7 +663,7 @@ Dictionary HtmlUIEditor::get_preview_state() const {
 	d["source_h_scroll"] = code_edit->get_h_scroll();
 	d["source_rect"] = code_edit->is_visible_in_tree() ? code_edit->get_global_rect() : Rect2();
 	d["panels_rect"] = tabs->get_global_rect();
-	d["dom_rect"] = left_column->is_visible_in_tree() ? left_column->get_global_rect() : Rect2();
+	d["dom_rect"] = elements_dock && elements_dock->is_visible_in_tree() ? elements_dock->get_global_rect() : Rect2();
 	d["reloads"] = stats.reloads;
 	d["scans"] = stats.scans;
 	d["writes"] = stats.writes;
