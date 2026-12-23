@@ -1859,6 +1859,13 @@ bool FlowCtx::patch_text(BoxId p_text) {
 		if (text.length() != old_text.length() && tb.style->white_space_collapse == WS_COLLAPSE) {
 			text = collapse_inner_spaces(text);
 		}
+		if (!dom.get(tb.node).display_paragraph && paragraph_cache_set_digits(b(root).paragraph, text)) {
+			// A copy this box made with the first change, which nobody else holds: the new digits are written into it.
+			b(p_text).text = text;
+			tree.damage.mark_subtree(root);
+			tree.text_patches++;
+			return true;
+		}
 		const RID made = dom.get(tb.node).display_paragraph ? RID() : paragraph_cache_with_digits(b(root).paragraph, text);
 		if (made.is_valid() && paragraph_cache_hold(made)) {
 			paragraph_cache_release(b(root).paragraph);
@@ -4081,6 +4088,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						const ComputedStyle &fs = it.style ? *it.style : st(p.box);
 						if (p_lo == 0 && p_hi == ifc.text.length() && p.extra <= 0.0f && b(p_root).ruby == 0 && shaped_end(p_lo, p_hi) == p_hi) {
 							f.shaped = whole_line_text(ts.ptr(), ifc, fs);
+						} else if (p.extra <= 0.0f && fs.letter_spacing == 0.0f && fs.word_spacing == 0.0f) {
+							// A line that is only drawn is cut from the paragraph once, whoever lays it out: a layout at another width that breaks where this one
+							// did, and every row with the same text, has the same object. (A line that is stretched, or spaced by the painter, is its own.)
+							f.shaped = paragraph_cache_line(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);
 						} else {
 							text_work().line_substrs++;
 							f.shaped = ts->shaped_text_substr(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);

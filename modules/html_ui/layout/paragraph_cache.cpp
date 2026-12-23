@@ -31,6 +31,7 @@
 #include "paragraph_cache.h"
 
 #include "font_stats.h"
+#include "text_stats.h"
 
 #include "core/object/callable_mp.h"
 #include "core/templates/hash_map.h"
@@ -225,6 +226,12 @@ struct Entry {
 	int32_t holders = 0;
 	int32_t cost = 0; // what it holds in the text server, estimated: see entry_cost()
 	Vector<FontSnapshot> fonts;
+	bool reused = false; // handed out by signature again after it was made: the same text is laid out more than once
+	bool digit_copy = false; // made by paragraph_cache_with_digits(): its box may write other digits into it
+	bool is_line = false; // cut from another entry (paragraph_cache_line()): the entry it was cut from holds it
+	// The lines cut from it, by (start, length): each is an entry of its own that this one holds once, and gives back when it is freed.
+	HashMap<uint64_t, RID> lines;
+	int32_t line_cost = 0; // what they are worth, which is part of `cost`
 	// The entries with no holder, in the order they were let go of (a map's elements stay where they are in memory).
 	Entry *older = nullptr;
 	Entry *newer = nullptr;
@@ -299,14 +306,21 @@ void free_entry(uint64_t p_rid_id) {
 	if (!it) {
 		return;
 	}
-	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(it->value.signature);
+	HashMap<uint64_t, uint64_t>::Iterator sig = it->value.is_line ? c.by_signature.end() : c.by_signature.find(it->value.signature);
 	if (sig && sig->value == p_rid_id) {
 		c.by_signature.remove(sig);
+	}
+	LocalVector<RID> lines; // given back below: a line that something still holds goes on until it lets go
+	for (const KeyValue<uint64_t, RID> &kv : it->value.lines) {
+		lines.push_back(kv.value);
 	}
 	if (TextServer *ts = text_server()) {
 		ts->free_rid(it->value.rid);
 	}
 	c.by_paragraph.remove(it);
+	for (const RID &line : lines) {
+		paragraph_cache_release(line);
+	}
 }
 
 } // namespace
@@ -398,6 +412,7 @@ RID paragraph_cache_acquire(uint64_t p_signature) {
 		c.stats.shared_hits++;
 	}
 	e->holders++;
+	e->reused = true;
 	c.stats.hits++;
 	return e->rid;
 }
@@ -462,11 +477,71 @@ RID paragraph_cache_with_digits(RID p_paragraph, const String &p_text) {
 	e.rid = made;
 	e.holders = 1;
 	e.fonts = from->fonts;
+	e.digit_copy = true;
 	e.cost = entry_cost(made);
 	c.by_paragraph[made.get_id()] = e; // (in no signature's name: it is freed when its last holder lets go)
 	c.held += e.cost;
 	c.held_peak = MAX(c.held_peak, c.held);
 	c.stats.digit_copies++;
+	text_work().digit_objects_made++;
+	return made;
+}
+
+bool paragraph_cache_set_digits(RID p_digit_copy, const String &p_text) {
+	Cache &c = cache();
+	Entry *e = c.by_paragraph.getptr(p_digit_copy.get_id());
+	TextServer *ts = text_server();
+	if (!c.enabled || !ts || !e || !e->digit_copy || e->holders != 2 || !e->lines.is_empty()) {
+		return false;
+	}
+	if (!ts->shaped_text_set_digits(p_digit_copy, p_text)) {
+		return false;
+	}
+	c.stats.digits_in_place++;
+	text_work().digits_in_place++;
+	return true;
+}
+
+RID paragraph_cache_line(RID p_paragraph, int p_start, int p_length) {
+	Cache &c = cache();
+	TextServer *ts = text_server();
+	if (!ts) {
+		return RID();
+	}
+	Entry *parent = c.enabled ? c.by_paragraph.getptr(p_paragraph.get_id()) : nullptr;
+	// (Lines are kept for a paragraph that is laid out more than once: a text shaped to be shown once, a counter's, would only pay to register them.)
+	const bool shared = parent && parent->holders > 0 && parent->reused && !parent->digit_copy && !parent->is_line;
+	const uint64_t key = ((uint64_t)(uint32_t)p_start << 32) | (uint64_t)(uint32_t)p_length;
+	if (shared) {
+		if (const RID *known = parent->lines.getptr(key)) {
+			if (Entry *line = c.by_paragraph.getptr(known->get_id())) {
+				line->holders++;
+				text_work().line_cache_hits++;
+				return *known;
+			}
+		}
+	}
+	text_work().line_substrs++;
+	const RID made = ts->shaped_text_substr(p_paragraph, p_start, p_length);
+	if (!made.is_valid() || !shared) {
+		return made;
+	}
+	// What the lines of one paragraph may be worth: a few times the paragraph (a width animation cuts new ones as the breaks move).
+	const int32_t cost = entry_cost(made);
+	if ((int64_t)parent->line_cost + cost > (int64_t)(parent->cost - parent->line_cost) * 3 + 128 * 1024) {
+		return made; // the caller's alone
+	}
+	Entry line;
+	line.rid = made;
+	line.holders = 2; // the paragraph's, and the caller's
+	line.is_line = true;
+	c.by_paragraph[made.get_id()] = line;
+	parent = c.by_paragraph.getptr(p_paragraph.get_id()); // (looked up again: the table grew)
+	parent->lines[key] = made;
+	parent->line_cost += cost;
+	parent->cost += cost;
+	c.held += cost;
+	c.held_peak = MAX(c.held_peak, c.held);
 	return made;
 }
 
@@ -497,7 +572,7 @@ void paragraph_cache_release(RID p_paragraph) {
 	}
 	c.held -= e.cost;
 	const uint64_t id = p_paragraph.get_id();
-	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(e.signature);
+	HashMap<uint64_t, uint64_t>::Iterator sig = e.is_line ? c.by_signature.end() : c.by_signature.find(e.signature);
 	if (!sig || sig->value != id) {
 		free_entry(id); // no longer handed out (a newer one replaced it, or a font changed)
 		return;
@@ -532,10 +607,13 @@ void paragraph_cache_clear() {
 ParagraphCacheStats paragraph_cache_stats() {
 	Cache &c = cache();
 	ParagraphCacheStats s = c.stats;
-	s.entries = (int32_t)c.by_paragraph.size();
+	s.entries = 0;
 	s.held = 0;
 	for (const KeyValue<uint64_t, Entry> &kv : c.by_paragraph) {
-		s.held += kv.value.holders > 0 ? 1 : 0;
+		if (!kv.value.is_line) { // (a line is part of the paragraph it was cut from)
+			s.entries++;
+			s.held += kv.value.holders > 0 ? 1 : 0;
+		}
 	}
 	return s;
 }

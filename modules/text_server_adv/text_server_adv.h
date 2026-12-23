@@ -1091,6 +1091,12 @@ public:
 	MODBIND1(shaped_text_clear, const RID &);
 	MODBIND1R(RID, shaped_text_duplicate, const RID &);
 	virtual RID shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) override;
+	virtual bool shaped_text_set_digits(const RID &p_shaped, const String &p_text) override;
+	struct DigitChange {
+		uint32_t glyph = 0;
+		int32_t index = 0;
+	};
+	bool _digits_changed(const ShapedTextDataAdvanced *p_sd, const String &p_text, LocalVector<DigitChange> &r_changes) const;
 
 	MODBIND2(shaped_text_set_direction, const RID &, Direction);
 	MODBIND1RC(Direction, shaped_text_get_direction, const RID &);
