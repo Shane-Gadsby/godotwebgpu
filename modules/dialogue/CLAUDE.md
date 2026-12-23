@@ -17,10 +17,17 @@ The dialogue system: `.talk` and `.cast` files, `DialogueResource`, `DialogueRun
 - `dialogue_lipsync_track.{h,cpp}`: `DialogueLipSyncTrack` (Rhubarb TSV/JSON/XML parsing, loudness tracks). `dialogue_lipsync.{h,cpp}`: `DialogueLipSync` (follows an actor's or a runner's voice; blend shapes, sprite frame,
   `mouth_class`). `DialogueVoiceBank` finds tracks by line ID (`get_lipsync`).
 - `dialogue_check.{h,cpp}`: `--dialogue-check` (the command line checker; also built in editor builds only).
+- `dialogue_fuzz.{h,cpp}`: `DialogueFuzzer`, the playthrough fuzzer (task 762). It drives the real runner through a `DialogueObserver`
+  (declared in `dialogue_runner.h`), so a new runner statement kind that can be reached needs its hook there (`on_line`, `on_condition`...) or
+  the fuzzer will call it unreached.
+- `dialogue_diff.{h,cpp}`: `DialogueDiff`, the structural story diff and `--dialogue-diff` (task 767). A new statement kind needs a key in
+  `item_key()`, a line in `describe()` and its fields in `field_diff()`.
 - `editor/`: the highlighter and problems gutter (`dialogue_editor`), the Dialogue main screen (`dialogue_editor_dock`: text, graph, problems, play, find), the graph
   (`dialogue_graph_view`: every `op_*` is one edit, and the text and the tree are checked equal after it) and the preview (`dialogue_preview`). Editor build only.
+- The Dialogue screen's Review menu (fuzzer coverage and the Changes tab) is in `dialogue_editor_dock`; the graph tints rows from
+  `DialogueGraphView::set_coverage()`.
 - `examples/`: the six corpus files and the cast files they use. The tests read them from here.
-- `tests/test_dialogue.h`, `tests/test_dialogue_graph.h` (`[EditorTools]`): every `[Dialogue]` test. `modules/SCsub` collects them.
+- `tests/test_dialogue.h`, `tests/test_dialogue_graph.h` (`[EditorTools]`), `tests/test_dialogue_localisation.h`, `tests/test_dialogue_review.h` (fuzzer, analytics, diff): every `[Dialogue]` test. `modules/SCsub` collects them.
 
 ## Rules
 

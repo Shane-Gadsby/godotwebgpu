@@ -5,10 +5,11 @@ from code, show one in an `HtmlView`, or build an editor or tool that edits dial
 
 - **Scope:** the dialogue module (`modules/dialogue/`): `.talk` and `.cast` files, `DialogueResource`, `DialogueRunner`, the script
   editor support, the graph editor, the checker, barks (`DialogueBarks`, `DialogueActor`, section 9), translations and voice-over
-  (section 10), default staging (`DialogueStaging`, section 11), lip sync (`DialogueLipSync`, section 12) and the kit's `talk` screen (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`).
+  (section 10), default staging (`DialogueStaging`, section 11), lip sync (`DialogueLipSync`, section 12), the review tools (the
+  fuzzer and coverage, the choice analytics signal and the story diff, section 13) and the kit's `talk` screen (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`).
 - **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`, `DialogueBarks`, `DialogueActor`, `DialogueVoiceBank`,
-  `DialogueLocalisation`, `DialogueStaging`, `DialogueLipSync`, `DialogueLipSyncTrack`). Design: `webgpu_notes/pending/757.md`, `758.md`,
-  `759.md`, `760.md`, `763.md` and `764.md` until they are folded in.
+  `DialogueLocalisation`, `DialogueStaging`, `DialogueLipSync`, `DialogueLipSyncTrack`, `DialogueFuzzer`, `DialogueDiff`). Design:
+  `webgpu_notes/pending/757.md`, `758.md`, `759.md`, `760.md`, `762.md`, `763.md`, `764.md`, `765.md` and `767.md` until they are folded in.
 - **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`, the kit's `talk` test
   (`modules/html_ui/kits/game_ui/tests/run.sh --only=talk`), and this guide's checker
   (`docs/agents/tests/check_engine_guides.sh` with `GUIDES=Dialogue-Agent-Guide.md`).
@@ -202,6 +203,9 @@ The page root carries `data-mood` and `data-speaker`, so a style can follow them
 `DialogueLipSyncTrack` `parse` `load_file` `from_stream` `get_shape_at` `get_open_at` `get_length` `get_cue_count` `is_loudness_based` `get_error_message` `get_source_path` `add_cue` `clear` `get_shape_names` `get_shape_open` `cues` `loudness_based`
 `DialogueLipSync` `play` `play_track` `stop` `is_playing` `advance` `get_track` `get_line_id` `get_time` `attach_actor` `attach_runner` `shape_changed` `line_started` `line_finished` `actor` `runner` `enabled` `loudness_fallback` `smoothing` `mesh` `blend_shapes` `open_blend_shape` `sprite` `frames` `shape` `open` `mouth_class`
 `DialogueActor` `speaker_id` `display_name` `mood` `barks` `bark_cooldown` `bubble_mode` `bubble_anchor` `bubble_offset` `bubble_offset_2d` `bubble_time` `bubble_style` `bubble_page` `bubble_size` `bubble_resolution` `bubble_billboard` `voice_anchor` `face_listener` `face_node` `face_speed` `barking` `speaker_name` `bubble_text` `bubble_html` `bubble_plain` `bubble_mood` `bubble_color`
+`DialogueRunner` `choice_analytics` `analytics_variables`
+`DialogueFuzzer` `fuzz` `fuzz_files` `get_findings` `get_coverage` `get_report` `get_text` `runs` `seed` `max_steps` `entries`
+`DialogueDiff` `compare` `compare_files` `compare_with_git` `to_text` `to_html` `change_title`
 
 - `DialogueRunner.start(resource, node = "start", context = null) -> Error`. `OK`; `ERR_INVALID_PARAMETER` (null resource);
   `ERR_PARSE_ERROR` (the file has errors); `ERR_FILE_NOT_FOUND` (`file:node` with no such file); `ERR_DOES_NOT_EXIST` (no such node);
@@ -513,7 +517,81 @@ $Marra/DialogueActor/DialogueLipSync.open_blend_shape = "jaw_open"              
   measured by playing it into a buffer, which needs the audio server (a running game; not a headless test), and costs a few milliseconds a second of audio when the line starts; WAV data is read directly. Smoothing (`smoothing`, default 24 a second)
   eases blend shapes only: the shape letter, the class and the sprite frame step.
 
-## 13. Not built yet
+## 13. Review: the fuzzer, choice analytics and the story diff
+
+**The fuzzer** plays conversations headless, many times, and says what a player could never reach or get stuck in. It runs the real
+`DialogueRunner`, so there is no second model of the language to drift from it.
+
+```gdscript
+var fuzzer := DialogueFuzzer.new()
+fuzzer.runs = 300                       # runs from each entry point (default 200)
+fuzzer.seed = 7                         # the same seed on the same files gives the same report
+fuzzer.max_steps = 400                  # lines and choices in one run before it counts as a loop with no way out
+var report := fuzzer.fuzz([load("res://dialogue/marra.talk"), load("res://dialogue/keeper_hall.talk")])
+print(fuzzer.get_text())                # file:line:column: severity: message [code]
+```
+
+- **Entry points** are `start` (or the first node when there is none) and every pool, in each file; `entries` names others. A node only
+  another file jumps into is "unreached" when its file is fuzzed alone: pass both files.
+- **Made-up state:** the fuzzer reads the file's expressions. A name compared with a number gets that number, one more and one less, and
+  others; compared with a string, those strings; any other name is true, false or nothing. A name used in arithmetic or an ordering is always
+  a number. So `[if Player.coins == 7]` is reached, and a path that needs two different values at once is reported.
+- **Not run:** `do` commands are skipped, and an expression that calls a method or indexes something (`Lighthouse.has_oil()`) is answered
+  at random, because a tool has no game to call. A condition like that is never reported as never true. The fuzzer cannot tell you the game
+  sets a variable the file reads: it says the condition is never true, and the message says what to check.
+- **Findings** (`severity`, `code`): `line.unreached`, `choice.never_shown`, `choice.always_locked`, `node.unreached`, `condition.never_true`
+  (all warnings), `dead_end` (a jump to a node whose guards all fail, or a pool with nothing to say), `choices.none_available` (nothing could be
+  picked in a group), `loop.no_exit` (a run still going after `max_steps`, or a loop of jumps that shows nothing for 200,000 steps),
+  `runtime.error` (an error, with the file, line and column of the statement; the conversation went on), and the information messages
+  `condition.never_false`, `choice.never_taken`, `fuzz.skipped` (a file with syntax errors). What hangs under an unreached condition, choice
+  or node is not reported again. A condition is judged only when it was read 8 times or more.
+- **Coverage:** `get_coverage()[path]` has `lines` (source line to times said), `choices` (`{shown, enabled, taken}`), `conditions`
+  (`{true, false, external}`), `nodes` (`{line, entered, lines_total, lines_reached}`). The lines are those of `DialogueResource.write()`.
+- **Command line:** `godot --headless --path <project> --dialogue-check --fuzz 300 [--fuzz-seed 7] [--fuzz-steps 400] [--fuzz-entries start,bark] [--all] [--json]`
+  adds the findings to the checker's output and a summary line per file; a runtime error is an error (exit code 1), the rest warnings
+  (`--strict` fails on them). `--json` adds a `fuzz` object with the coverage.
+- **Editor:** **Review > Play it many times** (or the Coverage tab's button) fuzzes the open file as it is now, unsaved edits included. The
+  tab lists the findings (double-click goes to the line); the graph shows each node's percentage of lines said, rows never reached in red,
+  choices shown and never picked in amber. Any edit clears the tint (the lines would be stale): play it again.
+
+**Choice analytics.** `DialogueRunner.choice_analytics(event)` is emitted right after `choice_made`, only when something is connected, and
+the runner does no network work: the game sends the event where it wants. `event` is a Dictionary: `conversation` (the file it was
+started in), `start_node`, `file`, `node`, `line` (of the choice), `line_id` (the line said just before the choices), `choice_index`,
+`choice_id`, `choice_text` (plain), `sequence` (choices made before in this conversation), `options` (`[{index, id, locked}]` for every
+option shown), `options_shown`, `options_locked`, `time_to_choose` (seconds, real time), `variables`.
+
+```gdscript
+runner.analytics_variables = PackedStringArray(["Quest.met_keeper", "coins"])    # or Project Settings: dialogue/analytics/variables
+runner.choice_analytics.connect(func(e): MyAnalytics.send("dialogue_choice", e))
+```
+
+- **Opt in:** `variables` holds only the names in `analytics_variables` (a new runner starts with the project setting
+  `dialogue/analytics/variables`, empty by default), each as the expression a conversation would write, with its value as plain data
+  (Objects are left out). A name nobody has is `null`. Nothing about the game's state leaves it unless a project names it.
+- A locked choice cannot be chosen, so it is in `options` with `locked: true` and never the choice made.
+
+**The story diff** reads two versions of a file as conversations and says what changed in the story, not in the text lines.
+
+```gdscript
+var diff := DialogueDiff.compare_with_git("res://dialogue/marra.talk")     # HEAD against the file now (or a String of unsaved text as the third argument)
+print(DialogueDiff.to_text(diff))                                            # or DialogueDiff.to_html(diff, "Marra, week 12")
+```
+
+- **How it matches:** nodes by name (a node renamed is found by the line IDs inside it); lines and choices by `#id`; the rest by what they
+  say. So an edited line is one `changed` (`text: "old" -> "new"`), a line that went to another node is one `moved` (`from_node`), a node
+  or a choice is `added` or `removed`, and a changed condition, `set` value, `cue` argument, jump target, speaker name or node guard says what
+  it was and is. A line with no ID is matched by place, so an edit in place is still a change. Comments, blank lines and `//@layout` are
+  not changes. Put IDs on every line first: without them a moved line is a removal and an addition.
+- `diff` is `{old_name, new_name, empty, summary, changes}`; each change is `{kind, what, node, id, old_line, new_line, old_text, new_text,
+  context, from_node, details}`. `compare(old_text, new_text)`, `compare_files(a, b)`, `compare_with_git(path, revision = "HEAD", current_text)`
+  (a file git has not seen is compared with an empty one; with no git or no repository the result has an `error`).
+- **Command line:** `godot --headless --dialogue-diff old.talk new.talk [--html] [--json] [--out file]`, or
+  `godot --headless --path <project> --dialogue-diff --git [files] [--rev <revision>]`, which with no files takes every changed or new
+  `.talk` file against the last commit. Exit code 1 only when a file cannot be read.
+- **Editor:** **Review > Compare with the git version (HEAD)** or **Compare with another file...** fills the Changes tab (double-click a
+  change to go to its line); **Save the changes as an HTML page** writes `res://dialogue/diffs/<name>.changes.html`.
+
+## 14. Not built yet
 
 `[speed]` and multi-line BBCode ranges; other pre-built boxes (visual novel, speech bubbles, a wheel);
 the kit's talk box inside the preview; voice for choices played by the runner; per-locale recording status stored in the editor.

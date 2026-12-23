@@ -1069,6 +1069,9 @@
 		<member name="debug/shapes/paths/geometry_width" type="float" setter="" getter="" default="2.0">
 			Line width of the curve path geometry, visible when "Visible Paths" is enabled in the Debug menu.
 		</member>
+		<member name="dialogue/analytics/variables" type="PackedStringArray" setter="" getter="" default="PackedStringArray()">
+			The variables a [DialogueRunner] copies into the event of its [signal DialogueRunner.choice_analytics] signal, each as the name a conversation would write ([code]Quest.met_keeper[/code], [code]coins[/code]). Empty by default, so a game shares nothing about its state unless it says so. A runner reads this when it is created; [member DialogueRunner.analytics_variables] changes it for one runner.
+		</member>
 		<member name="dialogue/voice/folder" type="String" setter="" getter="" default="&quot;res://dialogue/voice&quot;">
 			The folder a [DialogueVoiceBank] looks in for recordings of dialogue lines, which are files named after the line ID in a sub-folder per locale ([code]res://dialogue/voice/de/mar-0001.ogg[/code]). The [code]--dialogue-check --missing-audio[/code] command line and the Dialogue editor's problems list read it too.
 		</member>

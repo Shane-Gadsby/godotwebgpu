@@ -43,6 +43,7 @@ class EditorFileDialog;
 class HSplitContainer;
 class Label;
 class LineEdit;
+class SpinBox;
 class MenuButton;
 class TabContainer;
 class Timer;
@@ -75,6 +76,15 @@ class DialogueEditorDock : public EditorDock {
 	MenuButton *node_menu = nullptr;
 	MenuButton *loc_menu = nullptr;
 	EditorFileDialog *since_dialog = nullptr;
+	MenuButton *review_menu = nullptr;
+	EditorFileDialog *compare_dialog = nullptr;
+	Tree *coverage_tree = nullptr;
+	Label *coverage_status = nullptr;
+	SpinBox *fuzz_runs_box = nullptr;
+	Tree *diff_tree = nullptr;
+	Label *diff_status = nullptr;
+	Button *diff_html_button = nullptr;
+	Dictionary last_diff;
 	LineEdit *find_edit = nullptr;
 	VSplitContainer *vsplit = nullptr;
 	HSplitContainer *hsplit = nullptr;
@@ -143,6 +153,16 @@ class DialogueEditorDock : public EditorDock {
 	void _pickup_chosen(const String &p_snapshot);
 	bool _write_project_file(const String &p_path, const String &p_text);
 	void _scan_after_export();
+	// Coverage from the fuzzer, and the story diff (tasks 762 and 767).
+	void _review_menu_pressed(int p_id);
+	void _fuzz_pressed();
+	void _clear_coverage(const String &p_status = String());
+	void _coverage_activated();
+	void _compare_git();
+	void _compare_file_chosen(const String &p_path);
+	void _show_diff(const Dictionary &p_diff);
+	void _diff_activated();
+	void _save_diff_html();
 	// Find.
 	void _find_submitted(const String &p_text);
 	void _find_activated();

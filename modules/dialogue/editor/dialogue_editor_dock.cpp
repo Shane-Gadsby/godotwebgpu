@@ -31,6 +31,8 @@
 #include "dialogue_editor_dock.h"
 
 #include "../dialogue_check.h"
+#include "../dialogue_diff.h"
+#include "../dialogue_fuzz.h"
 #include "../dialogue_localisation.h"
 #include "dialogue_editor.h"
 #include "dialogue_graph_view.h"
@@ -62,6 +64,7 @@
 #include "scene/gui/menu_button.h"
 #include "scene/gui/popup_menu.h"
 #include "scene/gui/separator.h"
+#include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
 #include "scene/gui/tab_container.h"
 #include "scene/gui/tree.h"
@@ -95,8 +98,17 @@ enum LocMenu {
 	LM_PICKUP,
 };
 
+enum ReviewMenu {
+	RM_FUZZ,
+	RM_CLEAR_COVERAGE,
+	RM_DIFF_GIT,
+	RM_DIFF_FILE,
+	RM_DIFF_HTML,
+};
+
 const char *const TRANSLATIONS_FOLDER = "res://dialogue/translations";
 const char *const RECORDINGS_FOLDER = "res://dialogue/recordings";
+const char *const DIFFS_FOLDER = "res://dialogue/diffs";
 
 } // namespace
 
@@ -190,6 +202,19 @@ void DialogueEditorDock::_build_ui() {
 	lm->add_item(TTR("Export pickup scripts since a snapshot..."), LM_PICKUP);
 	lm->connect(SceneStringName(id_pressed), callable_mp(this, &DialogueEditorDock::_loc_menu_pressed));
 	bar->add_child(loc_menu);
+	review_menu = memnew(MenuButton);
+	review_menu->set_text(TTR("Review"));
+	review_menu->set_flat(false);
+	review_menu->set_tooltip_text(TTR("Play the conversation many times to see what is never reached, and compare it with an earlier version"));
+	PopupMenu *rm = review_menu->get_popup();
+	rm->add_item(TTR("Play it many times (coverage)"), RM_FUZZ);
+	rm->add_item(TTR("Clear the coverage"), RM_CLEAR_COVERAGE);
+	rm->add_separator();
+	rm->add_item(TTR("Compare with the git version (HEAD)"), RM_DIFF_GIT);
+	rm->add_item(TTR("Compare with another file..."), RM_DIFF_FILE);
+	rm->add_item(TTR("Save the changes as an HTML page"), RM_DIFF_HTML);
+	rm->connect(SceneStringName(id_pressed), callable_mp(this, &DialogueEditorDock::_review_menu_pressed));
+	bar->add_child(review_menu);
 	bar->add_child(memnew(VSeparator));
 	text_toggle = memnew(Button);
 	text_toggle->set_text(TTR("Text"));
@@ -305,6 +330,59 @@ void DialogueEditorDock::_build_ui() {
 	find_tree->connect("item_activated", callable_mp(this, &DialogueEditorDock::_find_activated));
 	fbox->add_child(find_tree);
 
+	VBoxContainer *cbox = memnew(VBoxContainer);
+	cbox->set_name(TTR("Coverage"));
+	bottom->add_child(cbox);
+	HBoxContainer *crow = memnew(HBoxContainer);
+	cbox->add_child(crow);
+	Label *runs_label = memnew(Label);
+	runs_label->set_text(TTR("Runs from each entry point"));
+	crow->add_child(runs_label);
+	fuzz_runs_box = memnew(SpinBox);
+	fuzz_runs_box->set_min(1);
+	fuzz_runs_box->set_max(5000);
+	fuzz_runs_box->set_step(1);
+	fuzz_runs_box->set_value(200);
+	crow->add_child(fuzz_runs_box);
+	Button *fuzz_button = memnew(Button);
+	fuzz_button->set_text(TTR("Play many times"));
+	fuzz_button->set_tooltip_text(TTR("Plays the conversation headless with made-up variable values and random choices, and says what is never reached. `do` commands are not run."));
+	fuzz_button->connect(SceneStringName(pressed), callable_mp(this, &DialogueEditorDock::_fuzz_pressed));
+	crow->add_child(fuzz_button);
+	Button *clear_button = memnew(Button);
+	clear_button->set_text(TTR("Clear"));
+	clear_button->connect(SceneStringName(pressed), callable_mp(this, &DialogueEditorDock::_clear_coverage).bind(String()));
+	crow->add_child(clear_button);
+	coverage_status = memnew(Label);
+	coverage_status->set_text(TTR("Not played yet."));
+	cbox->add_child(coverage_status);
+	coverage_tree = memnew(::Tree);
+	coverage_tree->set_columns(2);
+	coverage_tree->set_hide_root(true);
+	coverage_tree->set_column_expand(0, false);
+	coverage_tree->set_column_custom_minimum_width(0, 80);
+	coverage_tree->set_v_size_flags(SIZE_EXPAND_FILL);
+	coverage_tree->connect("item_activated", callable_mp(this, &DialogueEditorDock::_coverage_activated));
+	cbox->add_child(coverage_tree);
+
+	VBoxContainer *dbox = memnew(VBoxContainer);
+	dbox->set_name(TTR("Changes"));
+	bottom->add_child(dbox);
+	diff_status = memnew(Label);
+	diff_status->set_text(TTR("Use Review > Compare with the git version, or with another file."));
+	dbox->add_child(diff_status);
+	diff_tree = memnew(::Tree);
+	diff_tree->set_columns(1);
+	diff_tree->set_hide_root(true);
+	diff_tree->set_v_size_flags(SIZE_EXPAND_FILL);
+	diff_tree->connect("item_activated", callable_mp(this, &DialogueEditorDock::_diff_activated));
+	dbox->add_child(diff_tree);
+	diff_html_button = memnew(Button);
+	diff_html_button->set_text(TTR("Save as an HTML page"));
+	diff_html_button->set_disabled(true);
+	diff_html_button->connect(SceneStringName(pressed), callable_mp(this, &DialogueEditorDock::_save_diff_html));
+	dbox->add_child(diff_html_button);
+
 	sync_timer = memnew(Timer);
 	sync_timer->set_one_shot(true);
 	sync_timer->connect("timeout", callable_mp(this, &DialogueEditorDock::_sync_text));
@@ -340,6 +418,13 @@ void DialogueEditorDock::_build_ui() {
 	since_dialog->set_title(TTR("Lines changed since which snapshot?"));
 	since_dialog->connect("file_selected", callable_mp(this, &DialogueEditorDock::_pickup_chosen));
 	add_child(since_dialog);
+	compare_dialog = memnew(EditorFileDialog);
+	compare_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
+	compare_dialog->set_access(EditorFileDialog::ACCESS_RESOURCES);
+	compare_dialog->add_filter("*.talk", TTR("Conversation"));
+	compare_dialog->set_title(TTR("Compare with which file?"));
+	compare_dialog->connect("file_selected", callable_mp(this, &DialogueEditorDock::_compare_file_chosen));
+	add_child(compare_dialog);
 
 	_show_page();
 }
@@ -414,6 +499,11 @@ void DialogueEditorDock::open_resource(const Ref<DialogueResource> &p_resource) 
 	preview->set_resource(res);
 	text_pending = false;
 	last_key = String();
+	_clear_coverage();
+	last_diff.clear();
+	diff_tree->clear();
+	diff_status->set_text(TTR("Use Review > Compare with the git version, or with another file."));
+	diff_html_button->set_disabled(true);
 	_show_page();
 	_update_title();
 	_update_problems();
@@ -454,6 +544,9 @@ void DialogueEditorDock::_text_changed() {
 	sync_timer->start(0.3);
 	undo_timer->start(1.2);
 	_update_title();
+	if (graph->has_coverage()) {
+		_clear_coverage(TTR("The file changed, so the coverage no longer fits it: play it again."));
+	}
 }
 
 void DialogueEditorDock::_sync_text() {
@@ -557,6 +650,9 @@ void DialogueEditorDock::_graph_edited(const String &p_label, const String &p_be
 	last_text = p_after;
 	problems_timer->start(0.35);
 	_update_title();
+	if (graph->has_coverage()) {
+		_clear_coverage(TTR("The file changed, so the coverage no longer fits it: play it again."));
+	}
 }
 
 void DialogueEditorDock::_apply_text(const String &p_text) {
@@ -960,6 +1056,196 @@ void DialogueEditorDock::run_command(const String &p_command) {
 		_loc_menu_pressed(LM_CSV);
 	} else if (p_command == "export_scripts") {
 		_loc_menu_pressed(LM_SCRIPTS_CSV);
+	} else if (p_command == "fuzz") {
+		_review_menu_pressed(RM_FUZZ);
+	} else if (p_command == "diff_git") {
+		_review_menu_pressed(RM_DIFF_GIT);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Coverage from the fuzzer (task 762) and the story diff (task 767)
+
+void DialogueEditorDock::_review_menu_pressed(int p_id) {
+	switch (p_id) {
+		case RM_FUZZ:
+			_fuzz_pressed();
+			break;
+		case RM_CLEAR_COVERAGE:
+			_clear_coverage();
+			break;
+		case RM_DIFF_GIT:
+			_compare_git();
+			break;
+		case RM_DIFF_FILE:
+			compare_dialog->popup_file_dialog();
+			break;
+		case RM_DIFF_HTML:
+			_save_diff_html();
+			break;
+		default:
+			break;
+	}
+}
+
+void DialogueEditorDock::_fuzz_pressed() {
+	if (res.is_null()) {
+		return;
+	}
+	_flush();
+	Ref<DialogueFuzzer> fuzzer;
+	fuzzer.instantiate();
+	fuzzer->set_runs(int(fuzz_runs_box->get_value()));
+	Array list;
+	list.push_back(res);
+	const Dictionary report = fuzzer->fuzz(list);
+	coverage_tree->clear();
+	TreeItem *root = coverage_tree->create_item();
+	int errors = 0;
+	int warnings = 0;
+	for (const DialogueFuzzer::Finding &f : fuzzer->get_finding_list()) {
+		errors += f.severity == "error";
+		warnings += f.severity == "warning";
+		TreeItem *item = coverage_tree->create_item(root);
+		item->set_text(0, f.line > 0 ? vformat("%d:%d", f.line, MAX(f.column, 1)) : String());
+		item->set_text(1, f.message + (f.count > 1 ? vformat(" (%d times)", f.count) : String()));
+		item->set_tooltip_text(1, f.code);
+		item->set_metadata(0, f.line);
+		const Color c = f.severity == "error" ? Color(1.0, 0.45, 0.45) : (f.severity == "warning" ? Color(1.0, 0.85, 0.45) : Color(0.7, 0.7, 0.7));
+		item->set_custom_color(0, c);
+		item->set_custom_color(1, c);
+	}
+	const Dictionary cov = fuzzer->get_coverage();
+	const String key = path.is_empty() ? String("(unsaved)") : path;
+	graph->set_coverage(cov.get(key, Dictionary()));
+	const Array files = report.get("files", Array());
+	String summary;
+	if (!files.is_empty()) {
+		const Dictionary f = files[0];
+		summary = vformat(TTR("%d lines of %d said, %d choices of %d taken."), int(f["lines_reached"]), int(f["lines_total"]), int(f["choices_taken"]), int(f["choices_total"])) + " ";
+	}
+	coverage_status->set_text(vformat(TTR("%d runs from each of %d entry point(s). %s%d errors, %d warnings. Red in the graph was never reached."), int(report.get("runs_per_entry", 0)), int(report.get("entry_points", 0)), summary, errors, warnings));
+	bottom_toggle->set_pressed(true);
+	bottom->set_visible(true);
+	bottom->set_current_tab(bottom->get_tab_idx_from_control(Object::cast_to<Control>(coverage_tree->get_parent())));
+}
+
+void DialogueEditorDock::_clear_coverage(const String &p_status) {
+	if (graph && graph->has_coverage()) {
+		graph->set_coverage(Dictionary());
+	}
+	if (coverage_tree) {
+		coverage_tree->clear();
+		coverage_status->set_text(p_status.is_empty() ? TTR("Not played yet.") : p_status);
+	}
+}
+
+void DialogueEditorDock::_coverage_activated() {
+	TreeItem *item = coverage_tree->get_selected();
+	if (!item) {
+		return;
+	}
+	const int line = item->get_metadata(0);
+	if (line > 0) {
+		_goto_line(line);
+	}
+}
+
+void DialogueEditorDock::_compare_git() {
+	if (res.is_null()) {
+		return;
+	}
+	if (path.is_empty()) {
+		_show_toast(TTR("Save the file first: the git version is found by its path."));
+		return;
+	}
+	_flush();
+	_show_diff(DialogueDiff::compare_with_git(path, "HEAD", code->get_text()));
+}
+
+void DialogueEditorDock::_compare_file_chosen(const String &p_path) {
+	if (res.is_null()) {
+		return;
+	}
+	_flush();
+	if (!FileAccess::exists(p_path)) {
+		_show_toast(vformat(TTR("Could not read %s."), p_path));
+		return;
+	}
+	_show_diff(DialogueDiff::compare(FileAccess::get_file_as_string(p_path), code->get_text(), p_path.get_file(), (path.is_empty() ? String("this file") : path.get_file()) + " (now)"));
+}
+
+void DialogueEditorDock::_show_diff(const Dictionary &p_diff) {
+	last_diff = p_diff;
+	diff_tree->clear();
+	TreeItem *root = diff_tree->create_item();
+	diff_html_button->set_disabled(p_diff.has("error"));
+	bottom_toggle->set_pressed(true);
+	bottom->set_visible(true);
+	bottom->set_current_tab(bottom->get_tab_idx_from_control(Object::cast_to<Control>(diff_tree->get_parent())));
+	if (p_diff.has("error")) {
+		diff_status->set_text(String(p_diff["error"]));
+		return;
+	}
+	if (bool(p_diff.get("empty", true))) {
+		diff_status->set_text(vformat(TTR("%s against %s: no changes to the story."), String(p_diff.get("old_name", "")), String(p_diff.get("new_name", ""))));
+		return;
+	}
+	const Dictionary sum = p_diff.get("summary", Dictionary());
+	diff_status->set_text(vformat(TTR("%s against %s: %d added, %d removed, %d changed, %d moved."), String(p_diff.get("old_name", "")), String(p_diff.get("new_name", "")), int(sum.get("added", 0)), int(sum.get("removed", 0)), int(sum.get("changed", 0)), int(sum.get("moved", 0))));
+	TreeItem *group = nullptr;
+	String current;
+	bool first = true;
+	const Array changes = p_diff.get("changes", Array());
+	for (int i = 0; i < changes.size(); i++) {
+		const Dictionary c = changes[i];
+		const String node = c.get("node", "");
+		if (first || node != current) {
+			first = false;
+			current = node;
+			group = diff_tree->create_item(root);
+			group->set_text(0, node.is_empty() ? TTR("Cast and speakers") : (String(c["what"]) == "pool" ? TTR("Pool ") : TTR("Node ")) + node);
+			group->set_selectable(0, false);
+		}
+		TreeItem *item = diff_tree->create_item(group);
+		item->set_text(0, DialogueDiff::change_title(c));
+		const String kind = c["kind"];
+		item->set_custom_color(0, kind == "added" ? Color(0.55, 0.9, 0.6) : (kind == "removed" ? Color(1.0, 0.55, 0.5) : (kind == "moved" ? Color(0.55, 0.78, 1.0) : Color(1.0, 0.85, 0.5))));
+		const int new_line = c.get("new_line", 0);
+		item->set_metadata(0, new_line > 0 ? new_line : int(c.get("old_line", 0)));
+		const String shown = kind == "removed" ? String(c.get("old_text", "")) : String(c.get("new_text", ""));
+		if (!shown.is_empty() && kind != "changed") {
+			TreeItem *t = diff_tree->create_item(item);
+			t->set_text(0, shown);
+		}
+		const Array details = c.get("details", Array());
+		for (int k = 0; k < details.size(); k++) {
+			TreeItem *d = diff_tree->create_item(item);
+			d->set_text(0, String(details[k]));
+		}
+	}
+}
+
+void DialogueEditorDock::_diff_activated() {
+	TreeItem *item = diff_tree->get_selected();
+	if (!item) {
+		return;
+	}
+	const int line = item->get_metadata(0);
+	if (line > 0) {
+		_goto_line(line);
+	}
+}
+
+void DialogueEditorDock::_save_diff_html() {
+	if (last_diff.is_empty() || last_diff.has("error")) {
+		return;
+	}
+	const String name = path.is_empty() ? String("conversation") : path.get_file().get_basename();
+	const String target = String(DIFFS_FOLDER).path_join(name + ".changes.html");
+	if (_write_project_file(target, DialogueDiff::to_html(last_diff, "Story changes: " + name))) {
+		_scan_after_export();
+		_show_toast(vformat(TTR("Wrote %s."), target));
 	}
 }
 
@@ -1281,6 +1567,8 @@ DialogueEditorPlugin::DialogueEditorPlugin() {
 			{ "Dialogue: Export recording scripts", "dialogue/export_scripts", "export_scripts" },
 			{ "Dialogue: Play from the cursor (conversation, talk)", "dialogue/play", "play" },
 			{ "Dialogue: Find in all conversations", "dialogue/find", "find" },
+			{ "Dialogue: Play it many times (coverage)", "dialogue/fuzz", "fuzz" },
+			{ "Dialogue: Compare with the git version", "dialogue/diff_git", "diff_git" },
 		};
 		for (const Cmd &c : CMDS) {
 			palette->add_command(c.name, c.key, callable_mp(dock, &DialogueEditorDock::run_command).bind(String(c.run)));

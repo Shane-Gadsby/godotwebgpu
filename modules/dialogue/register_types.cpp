@@ -32,6 +32,8 @@
 
 #include "dialogue_actor.h"
 #include "dialogue_barks.h"
+#include "dialogue_diff.h"
+#include "dialogue_fuzz.h"
 #include "dialogue_lipsync.h"
 #include "dialogue_lipsync_track.h"
 #include "dialogue_localisation.h"
@@ -54,11 +56,14 @@ static Ref<ResourceFormatSaverDialogue> resource_saver_dialogue;
 
 void initialize_dialogue_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		GDREGISTER_ABSTRACT_CLASS(DialogueDiff);
+		GDREGISTER_CLASS(DialogueFuzzer);
 		GDREGISTER_CLASS(DialogueResource);
 		GDREGISTER_CLASS(DialogueRunner);
 		GDREGISTER_CLASS(DialogueVoiceBank);
 		GDREGISTER_ABSTRACT_CLASS(DialogueLocalisation);
 		GLOBAL_DEF(PropertyInfo(Variant::STRING, "dialogue/voice/folder", PROPERTY_HINT_DIR), "res://dialogue/voice");
+		GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "dialogue/analytics/variables"), PackedStringArray());
 		GDREGISTER_INTERNAL_CLASS(DialogueScope);
 		GDREGISTER_CLASS(DialogueActor);
 		GDREGISTER_CLASS(DialogueStaging);

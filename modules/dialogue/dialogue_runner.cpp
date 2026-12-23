@@ -71,6 +71,9 @@ DialogueRunner::DialogueRunner() {
 	rng->randomize();
 	scope.instantiate();
 	scope->set_runner(this);
+	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("dialogue/analytics/variables")) {
+		analytics_variables = ProjectSettings::get_singleton()->get_setting("dialogue/analytics/variables");
+	}
 }
 
 String DialogueRunner::_key(const Ref<DialogueResource> &p_res) const {
@@ -245,6 +248,10 @@ void DialogueRunner::_report(const String &p_message, const Ref<DialogueResource
 	if (quiet_depth > 0) {
 		return;
 	}
+	if (observer) {
+		observer->on_error(p_message, p_res, p_where);
+		return;
+	}
 	const String file = _key(p_res);
 	const int line_no = p_where ? p_where->line : 0;
 	if (has_connections(SNAME("error_raised"))) {
@@ -255,6 +262,9 @@ void DialogueRunner::_report(const String &p_message, const Ref<DialogueResource
 }
 
 bool DialogueRunner::_eval(const String &p_expr, Variant &r_value, const Ref<DialogueResource> &p_res, const Stmt *p_where) {
+	if (observer && observer->on_external(p_expr, p_res, p_where, r_value)) {
+		return true;
+	}
 	Ref<Expression> e;
 	HashMap<String, Ref<Expression>>::Iterator it = expressions.find(p_expr);
 	if (it) {
@@ -287,7 +297,11 @@ bool DialogueRunner::_condition(const String &p_expr, const Ref<DialogueResource
 	if (!_eval(p_expr, v, p_res, p_where)) {
 		return false;
 	}
-	return v.booleanize();
+	const bool result = v.booleanize();
+	if (observer && p_where) {
+		observer->on_condition(p_res, p_where, result);
+	}
+	return result;
 }
 
 String DialogueRunner::_interpolate(const String &p_text, const Ref<DialogueResource> &p_res, const Stmt *p_where) {
@@ -486,6 +500,10 @@ void DialogueRunner::_present_line(const Ref<DialogueResource> &p_res, const Stm
 	for (int i = 0; i < p_stmt->tags.size(); i++) {
 		tags[p_stmt->tags[i].key] = p_stmt->tags[i].value;
 	}
+	last_line_id = p_stmt->get_tag("id");
+	if (observer) {
+		observer->on_line(p_res, p_stmt);
+	}
 	line["id"] = p_stmt->get_tag("id");
 	line["speaker"] = p_stmt->speaker;
 	line["speaker_name"] = name;
@@ -547,8 +565,17 @@ bool DialogueRunner::_present_choices(const Ref<DialogueResource> &p_res, const 
 		have_enabled = have_enabled || p.enabled;
 	}
 	if (!have_enabled) {
+		if (observer) {
+			observer->on_choices_none(p_res, p_group);
+		}
 		return false; // Nothing the player could pick: the group is skipped rather than shown as a dead end.
 	}
+	if (observer) {
+		for (const Presented &p : list) {
+			observer->on_choice_shown(p_res, p.stmt, p.enabled);
+		}
+	}
+	choices_shown_usec = OS::get_singleton()->get_ticks_usec();
 	current_res = p_res;
 	current_stmt = p_group;
 	current_node = _current_node_name();
@@ -837,6 +864,9 @@ Error DialogueRunner::_enter(const Ref<DialogueResource> &p_res, const String &p
 	}
 	const String vk = _key(p_res) + "#node#" + p_name;
 	memory[vk] = int(memory.get(vk, 0)) + 1;
+	if (observer) {
+		observer->on_enter(p_res, chosen);
+	}
 	Frame f;
 	f.res = p_res;
 	f.owner = chosen;
@@ -917,6 +947,9 @@ void DialogueRunner::_run() {
 			if (!picked) {
 				if (frames.size() == 1) {
 					finish_reason = "no_line";
+					if (observer) {
+						observer->on_dead_end(f.res, f.owner, "no_line");
+					}
 				}
 				continue;
 			}
@@ -967,6 +1000,9 @@ void DialogueRunner::_run() {
 				_assign(s, f.res);
 			} break;
 			case ST_DO: {
+				if (observer && observer->on_do(f.res, s)) {
+					break;
+				}
 				Variant result;
 				if (_eval(s->expr, result, f.res, s)) {
 					wait_token++;
@@ -992,7 +1028,10 @@ void DialogueRunner::_run() {
 			case ST_JUMP:
 			case ST_CALL: {
 				bool ended = false;
-				_jump(f.res, s->target, s->type == ST_CALL, ended);
+				const Error jumped = _jump(f.res, s->target, s->type == ST_CALL, ended);
+				if (observer && jumped == ERR_UNAVAILABLE && s->type == ST_JUMP) {
+					observer->on_dead_end(f.res, s, "unavailable");
+				}
 				if (ended) {
 					frames.clear();
 					pending = P_FINISH;
@@ -1134,6 +1173,10 @@ Error DialogueRunner::start(const Ref<DialogueResource> &p_resource, const Strin
 		_report(vformat("`%s`: that file was not found.", p_node), p_resource, nullptr);
 		return ERR_FILE_NOT_FOUND;
 	}
+	conversation_file = _key(target);
+	conversation_node = node;
+	choices_made_count = 0;
+	last_line_id = String();
 	state = STATE_RUNNING;
 	const Error err = _enter(target, node, false, false);
 	if (err != OK) {
@@ -1178,6 +1221,14 @@ bool DialogueRunner::choose(int p_index) {
 	const Stmt *c = presented[p_index].stmt;
 	const Ref<DialogueResource> res = current_res;
 	const Dictionary chosen = choices_array[p_index];
+	Dictionary analytics;
+	if (has_connections(SNAME("choice_analytics"))) {
+		analytics = _analytics_event(p_index);
+	}
+	if (observer) {
+		observer->on_choice_taken(res, c);
+	}
+	choices_made_count++;
 	if (c->once) {
 		memory[_stmt_key(res, c) + "#once"] = true;
 	}
@@ -1199,6 +1250,9 @@ bool DialogueRunner::choose(int p_index) {
 	}
 	const uint64_t gen = generation;
 	emit_signal(SNAME("choice_made"), chosen);
+	if (gen == generation && !analytics.is_empty()) {
+		emit_signal(SNAME("choice_analytics"), analytics);
+	}
 	if (gen != generation || state != STATE_RUNNING) {
 		return true;
 	}
@@ -1234,6 +1288,64 @@ void DialogueRunner::set_seed(int64_t p_seed) {
 
 void DialogueRunner::tick(double p_delta) {
 	clock += p_delta;
+}
+
+Dictionary DialogueRunner::_analytics_event(int p_index) {
+	const Stmt *c = presented[p_index].stmt;
+	const Dictionary shown = choices_array[p_index];
+	Dictionary e;
+	e["conversation"] = conversation_file;
+	e["start_node"] = conversation_node;
+	e["file"] = _key(current_res);
+	e["node"] = current_node;
+	e["line"] = c->line;
+	e["line_id"] = last_line_id;
+	e["choice_index"] = p_index;
+	e["choice_id"] = c->get_tag("id");
+	e["choice_text"] = shown.get("plain", "");
+	e["sequence"] = choices_made_count;
+	Array options;
+	int locked = 0;
+	for (int i = 0; i < presented.size(); i++) {
+		Dictionary o;
+		o["index"] = i;
+		o["id"] = presented[i].stmt->get_tag("id");
+		o["locked"] = !presented[i].enabled;
+		if (!presented[i].enabled) {
+			locked++;
+		}
+		options.push_back(o);
+	}
+	e["options"] = options;
+	e["options_shown"] = presented.size();
+	e["options_locked"] = locked;
+	e["time_to_choose"] = double(OS::get_singleton()->get_ticks_usec() - choices_shown_usec) / 1000000.0;
+	Dictionary vars;
+	for (const String &raw : analytics_variables) {
+		const String name = raw.strip_edges();
+		Variant v;
+		if (name.is_empty() || !_eval(name, v, current_res, c)) {
+			continue;
+		}
+		switch (v.get_type()) {
+			case Variant::OBJECT:
+			case Variant::CALLABLE:
+			case Variant::SIGNAL:
+			case Variant::RID:
+				break; // plain data only
+			case Variant::DICTIONARY:
+				vars[name] = Dictionary(v).duplicate(true);
+				break;
+			case Variant::ARRAY:
+				vars[name] = Array(v).duplicate(true);
+				break;
+			default:
+				vars[name] = v;
+				break;
+		}
+	}
+	e["variables"] = vars;
+	return e;
 }
 
 Dictionary DialogueRunner::get_save_state() const {
@@ -1462,6 +1574,9 @@ void DialogueRunner::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_file"), &DialogueRunner::get_file);
 	ClassDB::bind_method(D_METHOD("get_finish_reason"), &DialogueRunner::get_finish_reason);
 
+	ClassDB::bind_method(D_METHOD("set_analytics_variables", "names"), &DialogueRunner::set_analytics_variables);
+	ClassDB::bind_method(D_METHOD("get_analytics_variables"), &DialogueRunner::get_analytics_variables);
+
 	ClassDB::bind_method(D_METHOD("set_use_translations", "enabled"), &DialogueRunner::set_use_translations);
 	ClassDB::bind_method(D_METHOD("is_using_translations"), &DialogueRunner::is_using_translations);
 	ClassDB::bind_method(D_METHOD("set_pseudo_localisation", "mode"), &DialogueRunner::set_pseudo_localisation);
@@ -1529,6 +1644,7 @@ void DialogueRunner::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "memory", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_memory", "get_memory");
 	ADD_PROPERTY(PropertyInfo(Variant::NIL, "context", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_context", "get_context");
 
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "analytics_variables"), "set_analytics_variables", "get_analytics_variables");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_translations"), "set_use_translations", "is_using_translations");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "pseudo_localisation", PROPERTY_HINT_ENUM, "Off:0,Accents:1,Long:2,Accents and long:3"), "set_pseudo_localisation", "get_pseudo_localisation");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "voice_bank", PROPERTY_HINT_RESOURCE_TYPE, "DialogueVoiceBank"), "set_voice_bank", "get_voice_bank");
@@ -1545,6 +1661,7 @@ void DialogueRunner::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("line_started", PropertyInfo(Variant::DICTIONARY, "line")));
 	ADD_SIGNAL(MethodInfo("choices_presented", PropertyInfo(Variant::ARRAY, "choices")));
 	ADD_SIGNAL(MethodInfo("choice_made", PropertyInfo(Variant::DICTIONARY, "choice")));
+	ADD_SIGNAL(MethodInfo("choice_analytics", PropertyInfo(Variant::DICTIONARY, "event")));
 	ADD_SIGNAL(MethodInfo("cue", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::ARRAY, "args")));
 	ADD_SIGNAL(MethodInfo("finished", PropertyInfo(Variant::STRING, "reason")));
 	ADD_SIGNAL(MethodInfo("error_raised", PropertyInfo(Variant::STRING, "message"), PropertyInfo(Variant::STRING, "file"), PropertyInfo(Variant::INT, "line")));
