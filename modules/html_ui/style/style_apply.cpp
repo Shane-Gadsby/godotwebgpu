@@ -317,6 +317,25 @@ const uint16_t *css_property_apply_order(int &r_count) {
 	return table.order;
 }
 
+const uint16_t *css_property_apply_ranks() {
+	struct Ranks {
+		uint16_t rank[CSS_PROP_LONGHAND_COUNT];
+	};
+	static const Ranks table = [] {
+		Ranks r;
+		int count = 0;
+		const uint16_t *order = css_property_apply_order(count);
+		for (int i = 0; i < CSS_PROP_LONGHAND_COUNT; i++) {
+			r.rank[i] = 0;
+		}
+		for (int i = 0; i < count; i++) {
+			r.rank[order[i]] = (uint16_t)i;
+		}
+		return r;
+	}();
+	return table.rank;
+}
+
 TextDecoration css_own_decoration(const ComputedStyle &p_style) {
 	TextDecoration d;
 	d.line = p_style.text_decoration_line;
@@ -1942,7 +1961,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 
 } // namespace
 
+static SafeNumeric<uint64_t> longhand_parses;
+
+uint64_t css_longhand_parse_count() {
+	return longhand_parses.get();
+}
+
 bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
+	longhand_parses.increment();
 	if (ctx.quirks && !css_is_logical(p)) {
 		if (quirks_takes_unitless_length(p)) {
 			bool any = false;
@@ -1984,6 +2010,178 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 		}
 	}
 	return css_apply_longhand_impl(p, p_tokens, p_count, ctx);
+}
+
+namespace {
+
+// ---- Values that mean the same for every element (css_value_is_context_free()) ----
+
+// Properties whose value is read against the parent, the direction or what else the element's style says: never typed ahead of time.
+bool property_reads_context(CssProp p) {
+	switch (p) {
+		case CSS_PROP_FONT_SIZE: // em, %, larger, smaller, the keyword sizes and the text scale
+		case CSS_PROP_FONT_WEIGHT: // bolder, lighter
+		case CSS_PROP_TEXT_ALIGN: // match-parent, start and end against the parent's direction
+		case CSS_PROP_FLOAT: // inline-start and inline-end against the parent's direction
+		case CSS_PROP_CLEAR:
+		case CSS_PROP_DIRECTION: // the cascade reads it back to resolve the logical properties
+		case CSS_PROP_WRITING_MODE:
+		case CSS_PROP_COLOR_SCHEME: // against the user's preference
+		case CSS_PROP_CONTENT: // attr(), counters, quotes
+		case CSS_PROP_COUNTER_RESET:
+		case CSS_PROP_COUNTER_INCREMENT:
+		case CSS_PROP_COUNTER_SET:
+		case CSS_PROP_QUOTES:
+		case CSS_PROP_ACCENT_COLOR: // a control's own colour
+		case CSS_PROP_WORD_BREAK: // break-word sets overflow-wrap too
+			return true;
+		default:
+			return false;
+	}
+}
+
+bool ident_reads_context(const String &p_ident) {
+	static const char *names[] = {
+		"currentcolor", "from", "inherit", "initial", "unset", "revert", "revert-layer",
+		"-godot-accent", "-godot-accent-text", "accentcolor", "accentcolortext", "-webkit-link", "-webkit-activelink"
+	};
+	for (const char *n : names) {
+		if (css_ascii_eq(p_ident, n)) {
+			return true;
+		}
+	}
+	Color ignore;
+	return css_dark_system_color(p_ident, ignore); // canvas, canvastext, buttonface ... : another colour under a dark scheme
+}
+
+bool unit_is_absolute(const String &p_unit) {
+	static const char *units[] = { "px", "cm", "mm", "q", "in", "pt", "pc", "deg", "grad", "rad", "turn", "s", "ms", "hz", "khz", "fr", "dpi", "dpcm", "dppx", "x" };
+	for (const char *u : units) {
+		if (css_ascii_eq(p_unit, u)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool function_is_context_free(const String &p_name) {
+	static const char *names[] = {
+		"rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color-mix",
+		"calc", "min", "max", "clamp",
+		"linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient",
+		"translate", "translatex", "translatey", "translatez", "translate3d", "scale", "scalex", "scaley", "scalez", "scale3d", "rotate", "rotatex", "rotatey", "rotatez", "rotate3d",
+		"skew", "skewx", "skewy", "matrix", "matrix3d", "perspective",
+		"blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia",
+		"cubic-bezier", "steps", "linear",
+		"repeat", "minmax", "fit-content",
+		"inset", "circle", "ellipse", "polygon", "rect", "xywh"
+	};
+	for (const char *n : names) {
+		if (css_ascii_eq(p_name, n)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool function_is_colour(const String &p_name) {
+	static const char *names[] = { "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color-mix" };
+	for (const char *n : names) {
+		if (css_ascii_eq(p_name, n)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
+
+bool css_value_is_context_free(CssProp p_prop, const CssToken *p_tokens, int p_count) {
+	if (p_prop >= CSS_PROP_LONGHAND_COUNT || css_is_logical(p_prop) || property_reads_context(p_prop) || p_count <= 0) {
+		return false;
+	}
+	{
+		// The lists of transitions and animations are one list each, filled in by several properties that each write one field of the same
+		// entries (and the first of them makes the list): they are applied in an order and copying one longhand would drop what another wrote.
+		// The layers of backgrounds and masks are the same kind of list, made by the image and filled in by the others, with the layers of
+		// the image and the ones written without an image kept apart.
+		const String name = css_property_table[p_prop].name;
+		if (name.begins_with("transition-") || name.begins_with("animation-") || (name.begins_with("background-") && p_prop != CSS_PROP_BACKGROUND_COLOR) || name.begins_with("mask-") || name.begins_with("-webkit-mask")) {
+			return false;
+		}
+	}
+	// A shadow with no colour is drawn in the element's own `color`: every item of the list says its colour.
+	const bool shadow = p_prop == CSS_PROP_BOX_SHADOW || p_prop == CSS_PROP_TEXT_SHADOW;
+	bool item_has_colour = false;
+	int depth = 0;
+	for (int i = 0; i < p_count; i++) {
+		const CssToken &t = p_tokens[i];
+		switch (t.type) {
+			case CSS_TOKEN_PERCENTAGE:
+				if (p_prop == CSS_PROP_LINE_HEIGHT || p_prop == CSS_PROP_WORD_SPACING || p_prop == CSS_PROP_LETTER_SPACING || p_prop == CSS_PROP_VERTICAL_ALIGN) {
+					return false; // a share of the element's own font size or line height
+				}
+				break;
+			case CSS_TOKEN_WHITESPACE:
+			case CSS_TOKEN_NUMBER:
+			case CSS_TOKEN_STRING:
+			case CSS_TOKEN_DELIM:
+			case CSS_TOKEN_OPEN_PAREN:
+			case CSS_TOKEN_OPEN_SQUARE:
+			case CSS_TOKEN_CLOSE_SQUARE:
+				if (t.type == CSS_TOKEN_OPEN_PAREN) {
+					depth++;
+				}
+				break;
+			case CSS_TOKEN_CLOSE_PAREN:
+				depth--;
+				break;
+			case CSS_TOKEN_COMMA:
+				if (shadow && depth == 0) {
+					if (!item_has_colour) {
+						return false;
+					}
+					item_has_colour = false;
+				}
+				break;
+			case CSS_TOKEN_HASH:
+				item_has_colour = true;
+				break;
+			case CSS_TOKEN_DIMENSION:
+				if (!unit_is_absolute(t.value)) {
+					return false;
+				}
+				break;
+			case CSS_TOKEN_IDENT: {
+				if (ident_reads_context(t.value)) {
+					return false;
+				}
+				Color ignore;
+				if (css_ascii_eq(t.value, "transparent") || css_named_color(t.value, ignore)) {
+					item_has_colour = true;
+				}
+				break;
+			}
+			case CSS_TOKEN_FUNCTION:
+				if (!function_is_context_free(t.value)) {
+					return false;
+				}
+				if (function_is_colour(t.value)) {
+					item_has_colour = true;
+				}
+				depth++;
+				break;
+			default:
+				return false; // url(), a bad token, a block, a semicolon: not typed ahead of time
+		}
+		if (depth < 0) {
+			return false;
+		}
+	}
+	if (depth != 0) {
+		return false;
+	}
+	return !shadow || item_has_colour;
 }
 
 namespace {
