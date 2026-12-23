@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The GPU side of painting (tasks 715, 716, 717), on the pictures: each fixture page is drawn with the painter's speed-ups off
-# (GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0) and on, and the two pictures must be the
+# The GPU side of painting (tasks 715, 716, 717, 720), on the pictures: each fixture page is drawn with the painter's speed-ups off
+# (GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0 GODOT_HTML_UI_QUIET_LAYERS=0 GODOT_HTML_UI_GROW=0) and on, and the two pictures must be the
 # same (no pixel off by more than TOLERANCE, default 3, in any channel). The draw calls of the list must fall, and the pixels the render
 # target copies cover (the engine's verbose "Back buffer copies" line) too. With BASELINE=<editor binary> the pictures of the build before the
 # change (its shaders included) are compared as well. Vulkan, Forward+, under Xvfb, about 40 s.
@@ -22,7 +22,7 @@ shoot() { # <binary> <out> <log> <env...>
 		xvfb-run -a -s "-screen 0 1024x768x24" timeout 300 "$bin" --path "$here" --rendering-driver vulkan --rendering-method forward_plus \
 		--resolution 800x600 --disable-vsync --verbose -s res://gpu.gd -- --warmup 30 --frames 6 --shots "$out" >"$log" 2>&1
 }
-shoot "$binary" "$work/off" "$work/off.log" GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0
+shoot "$binary" "$work/off" "$work/off.log" GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0 GODOT_HTML_UI_QUIET_LAYERS=0 GODOT_HTML_UI_GROW=0
 shoot "$binary" "$work/on" "$work/on.log" X=1
 [ -n "${BASELINE:-}" ] && shoot "$BASELINE" "$work/base" "$work/base.log" X=1
 python3 -I - "$work" "${MUTATE:-0}" "${TOLERANCE:-3}" "${BASELINE:+1}" <<'PY'
@@ -80,6 +80,11 @@ for n in names:
 if on["list_icons"]["draws"] >= off["list_icons"]["draws"]:
     print("gpu_paint: FAIL the list draws as many calls ordered as not (%d, %d)" % (on["list_icons"]["draws"], off["list_icons"]["draws"]))
     status = 1
+if "layers" in on and on["layers"]["total_draws"] >= off["layers"]["total_draws"]:
+    print("gpu_paint: FAIL the quiet layers cost as many draws as rendering them every frame (%d, %d)" % (on["layers"]["total_draws"], off["layers"]["total_draws"]))
+    status = 1
+elif "layers" in on:
+    print("gpu_paint: layers: draws of every viewport in a frame %d -> %d" % (off["layers"]["total_draws"], on["layers"]["total_draws"]))
 off_c, on_c = copies(work + "/off.log"), copies(work + "/on.log")
 print("gpu_paint: back buffer copies (last frame that copied): off %s, on %s" % (off_c, on_c))
 if not off_c or not on_c or on_c[1] * 2 > off_c[1]:

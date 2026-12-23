@@ -4893,6 +4893,26 @@ void CanvasPainter::_relink_shared() {
 	}
 }
 
+// How often a layer's viewport is rendered: every frame its picture is seen (WHEN_VISIBLE), or once for each change of what is in it
+// (ONCE: a new size, or a node below it that changed, which re-arms it in _reconcile() and _invalidate_ancestors_and_viewports()).
+// With p_guard_nesting, a layer that sits in another one's picture, or holds one, stays on every frame: the engine does not say which of
+// two nested viewports is rendered first, and a picture taken once from one that was not yet drawn would stay stale (task 720, PNT-7).
+void CanvasPainter::_set_viewport_update(Node *p_node, bool p_static, int p_width, int p_height, bool p_guard_nesting) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const bool once = p_static && !(p_guard_nesting && (p_node->in_viewport || p_node->nested_viewport));
+	if (!once) {
+		if (p_node->vp_static || p_node->vp_width == 0) {
+			rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+		}
+	} else if (!p_node->vp_static || p_node->vp_width != p_width || p_node->vp_height != p_height) {
+		rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+		stats.viewport_renders_armed++;
+	}
+	p_node->vp_static = once;
+	p_node->vp_width = p_width;
+	p_node->vp_height = p_height;
+}
+
 void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!p_node->viewport.is_valid() && !p_node->shared_user) {
@@ -4911,14 +4931,7 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 			rs->viewport_set_size(p_node->viewport, width, height);
 			// A static plane's picture is rendered when it is new or has a new size (an empty texture); the changes of what is in it are
 			// caught where the node is matched. Any other plane's picture is rendered every frame it is seen.
-			if (!p_spec.is_static) {
-				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
-			} else if (!p_node->vp_static || p_node->vp_width != width || p_node->vp_height != height) {
-				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
-			}
-			p_node->vp_static = p_spec.is_static;
-			p_node->vp_width = width;
-			p_node->vp_height = height;
+			_set_viewport_update(p_node, p_spec.is_static, width, height, false);
 			rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
 			if (p_spec.share_id != 0) {
 				p_node->share_id = p_spec.share_id;
@@ -4950,7 +4963,10 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 		return;
 	}
 	const float scale = MAX(render_scale, 0.1f);
-	rs->viewport_set_size(p_node->viewport, MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale)), MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale)));
+	const int vp_w = MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale));
+	const int vp_h = MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale));
+	rs->viewport_set_size(p_node->viewport, vp_w, vp_h);
+	_set_viewport_update(p_node, p_spec.is_static && quiet_layers, vp_w, vp_h, true);
 	// Page coordinates to viewport pixels: the rect's corner to the origin, then the scale.
 	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
 	rs->canvas_item_set_transform(p_node->item, p_spec.transform);
@@ -5000,6 +5016,18 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->params = spec.params;
 	node->loose = spec.loose;
 	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
+	if (spec.kind == Node::VIEWPORT && node->in_viewport) {
+		// A layer below a layer: the one above it renders every frame from now on (see _set_viewport_update()).
+		for (Node *a = p_parent; a; a = a->parent) {
+			if (a->kind == Node::VIEWPORT && !a->nested_viewport) {
+				a->nested_viewport = true;
+				if (a->vp_static && a->viewport.is_valid()) {
+					RenderingServer::get_singleton()->viewport_set_update_mode(a->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+					a->vp_static = false;
+				}
+			}
+		}
+	}
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
 	stats.created++;
 	if (spec.kind == Node::RUN) {
@@ -5282,8 +5310,9 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 					if (node->kids != spec.kids) {
 						node->kids = spec.kids;
 						// What is drawn into a static plane's picture changed: render it again (once more).
-						if (node->viewport.is_valid() && push.viewport_index >= 0 && push.viewport_index < _viewports().size() && _viewports()[push.viewport_index].projected && _viewports()[push.viewport_index].is_static) {
+						if (node->viewport.is_valid() && node->vp_static) {
 							rs->viewport_set_update_mode(node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+							stats.viewport_renders_armed++;
 						}
 					}
 					if (push.viewport_index >= 0 && push.viewport_index < _viewports().size() && node->material_hash != _viewport_hash(_viewports()[push.viewport_index])) {
@@ -6536,6 +6565,7 @@ void CanvasPainter::_invalidate_ancestors_and_viewports(Node *p_parent) {
 			a->kids = 0;
 			if (rs && a->viewport.is_valid() && a->vp_static) {
 				rs->viewport_set_update_mode(a->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+				stats.viewport_renders_armed++;
 			}
 		}
 	}

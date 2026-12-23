@@ -6316,7 +6316,10 @@ class Builder {
 				real_depth--;
 			}
 		}
-		if (projected && viewport_index >= 0 && dynamic_marks == dynamic_before) {
+		// A layer drawn through a viewport whose painting leaves it as it was (nothing inside plays a video or a Lottie, shows a canvas, or runs a
+		// shader that reads TIME or the pointer) is static, a projected plane or not (task 720, PNT-7): the painter renders its picture once
+		// per change of what is in it, not every frame.
+		if (viewport_index >= 0 && dynamic_marks == dynamic_before) {
 			ViewportSpec &vs = cur_viewports().write[viewport_index];
 			vs.is_static = true;
 			vs.hash = html_ui_hash_viewport_spec(vs);

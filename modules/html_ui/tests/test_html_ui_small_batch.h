@@ -376,4 +376,40 @@ TEST_CASE("[HtmlUI][SmallBatch] a shader() picture whose box changes size is res
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][SmallBatch] a blended layer that stands still is armed once, not every frame (PNT-7)") {
+	const String html = "<div style='position:relative;width:200px;height:120px;background:#48c'>"
+						"<div id=m style='position:absolute;left:10px;top:10px;width:90px;height:60px;background:#f80;mix-blend-mode:multiply'><span id=t>layer</span></div>"
+						"<div id=o style='position:absolute;left:120px;top:10px;width:60px;height:30px;background:#0a0'>other</div></div>";
+	for (int quiet = 1; quiet >= 0; quiet--) {
+		HtmlView *view = memnew(HtmlView);
+		view->get_painter().set_quiet_layers(quiet == 1);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(400, 300));
+		view->load_html_string("<body style='margin:0'>" + html + "</body>");
+		view->update_now();
+		const int armed_first = view->get_painter().get_stats().viewport_renders_armed;
+		view->get_element_by_id("o")->set_style("background", "#0b0");
+		view->update_now();
+		const int armed_outside = view->get_painter().get_stats().viewport_renders_armed;
+		view->get_element_by_id("t")->set_text_content("changed");
+		view->update_now();
+		const int armed_inside = view->get_painter().get_stats().viewport_renders_armed;
+		view->get_element_by_id("m")->set_style("width", "100px");
+		view->update_now();
+		const int armed_resized = view->get_painter().get_stats().viewport_renders_armed;
+		if (quiet) {
+			CHECK_MESSAGE(armed_first == 1, "a new layer renders once");
+			CHECK_MESSAGE(armed_outside == 0, "a change beside it does not render it again");
+			CHECK_MESSAGE(armed_inside >= 1, "a change inside it does");
+			CHECK_MESSAGE(armed_resized >= 1, "so does a new size");
+		} else {
+			CHECK(armed_first == 0);
+			CHECK(armed_outside == 0);
+			CHECK(armed_inside == 0);
+			CHECK(armed_resized == 0);
+		}
+		memdelete(view);
+	}
+}
+
 } // namespace TestHtmlUISmallBatch

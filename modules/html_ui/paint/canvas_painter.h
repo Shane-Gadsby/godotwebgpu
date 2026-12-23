@@ -95,6 +95,7 @@ public:
 		int rows = 0; // rows of the data texture in use
 		int grown_in_place = 0; // times the data texture grew taller without a full replay (_grow_in_place())
 		int filter_params_set = 0; // material_set_param() calls the last replay made for filter uniforms (a changed blur sends its own number, not all of them)
+		int viewport_renders_armed = 0; // times a layer's viewport was set to render once (a new layer or size, or a change below it): the others render only when something re-arms them
 		int row_scans = 0; // rows of the data texture the last replay looked at while it placed runs (first fit, _alloc_range())
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
@@ -132,6 +133,7 @@ private:
 		int vp_width = 0; // VIEWPORT, projected: the size its viewport was last given (a new size is a new texture, which is empty)
 		int vp_height = 0;
 		bool vp_static = false; // its viewport renders once per change (UPDATE_ONCE), not every frame
+		bool nested_viewport = false; // VIEWPORT: another VIEWPORT node is below it (then it renders every frame: _set_viewport_update())
 		LocalVector<int32_t> run_order; // RUN: the order its ops were drawn in when it is not paint order (_plan_run()), each counted from the first op of the run; empty: paint order
 		Rect2 copy_rect; // BACKDROP, VIEWPORT with a blend: the part of the render target its item asks the engine to copy (empty with copy_full: all of it)
 		bool copy_full = false;
@@ -321,6 +323,7 @@ private:
 	bool split_boxes = true;
 	bool order_by_texture = _env_on("GODOT_HTML_UI_ORDER"); // _plan_run(): a run draws its ops grouped by texture where their ink does not overlap
 	bool shadow_rings = _env_on("GODOT_HTML_UI_SHADOW_RING"); // _draw_shadow(): an outer shadow is drawn as the frame around the part of its box that hides it
+	bool quiet_layers = _env_on("GODOT_HTML_UI_QUIET_LAYERS"); // _set_viewport_update(): a layer whose content stands still renders once per change, not every frame
 	bool copy_rects = _env_on("GODOT_HTML_UI_COPY_RECT"); // _record_backdrop(), _apply_viewport(): a backdrop copy is the element's rectangle, not the whole render target
 	// What the painter has seen change, by op (_track_ops()): the runs are cut around ops that changed lately so that one changing text
 	// does not record its neighbours again. The key is the op's box, type, fragment and place among the ops of the same three.
@@ -510,6 +513,7 @@ private:
 	void _record_stages(Node *p_node, const ViewportSpec &p_spec);
 	void _apply_stages(Node *p_node, const ViewportSpec &p_spec);
 	void _apply_viewport(Node *p_node, const ViewportSpec &p_spec);
+	void _set_viewport_update(Node *p_node, bool p_static, int p_width, int p_height, bool p_guard_nesting);
 	uint64_t _viewport_hash(const ViewportSpec &p_spec) const;
 	void _record_backdrop(Node *p_node, const Spec &p_spec);
 	void _record_shader(Node *p_node, const Spec &p_spec);
@@ -572,6 +576,10 @@ public:
 	int test_alloc_rows(int p_count) { return _alloc_range(p_count); }
 	void test_free_rows(int p_start, int p_count) { _free_range(p_start, p_count); }
 	void test_set_fit_hints(bool p_enabled) { fit_hints = p_enabled; }
+	void set_quiet_layers(bool p_enabled) {
+		quiet_layers = p_enabled;
+		chunk_map_valid = false;
+	}
 	void set_shadow_rings(bool p_enabled) {
 		shadow_rings = p_enabled;
 		chunk_map_valid = false;
