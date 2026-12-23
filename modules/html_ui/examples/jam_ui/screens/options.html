@@ -7,20 +7,21 @@
 	<link rel="stylesheet" href="options.css">
 </head>
 <body>
-	<main class="page">
+	<main class="page" aria-labelledby="title">
 		<section class="panel">
 			<header class="screen-head">
-				<h1>Options</h1>
+				<h1 id="title">Options</h1>
 				<button class="btn" on:click="_on_back">Back</button>
 			</header>
 
-			<!-- Each row is a flex line: label on the left, control on the right. -->
+			<!-- Each row is a flex line: label on the left, control on the right. The buttons read `options` (the Game autoload's dictionary) through
+			     bindings, and a click names the option: on:click="_on_toggle('fullscreen')". Nothing here is written back by hand. -->
 			<div class="row">
 				<div class="label">
 					<h2>Fullscreen</h2>
 					<p class="muted">Fill the whole screen.</p>
 				</div>
-				<button class="toggle" data-option="fullscreen" on:click="_on_toggle">Off</button>
+				<button class="toggle" bind:class.on="options.fullscreen" bind:attr.aria-pressed="options.fullscreen" on:click="_on_toggle('fullscreen')">{{ on_off('fullscreen') }}</button>
 			</div>
 
 			<div class="row">
@@ -28,7 +29,7 @@
 					<h2>Screen shake</h2>
 					<p class="muted">Camera kicks on hits and explosions.</p>
 				</div>
-				<button class="toggle" data-option="screen_shake" on:click="_on_toggle">Off</button>
+				<button class="toggle" bind:class.on="options.screen_shake" bind:attr.aria-pressed="options.screen_shake" on:click="_on_toggle('screen_shake')">{{ on_off('screen_shake') }}</button>
 			</div>
 
 			<div class="row">
@@ -36,29 +37,29 @@
 					<h2>Subtitles</h2>
 					<p class="muted">Show what characters say.</p>
 				</div>
-				<button class="toggle" data-option="subtitles" on:click="_on_toggle">Off</button>
+				<button class="toggle" bind:class.on="options.subtitles" bind:attr.aria-pressed="options.subtitles" on:click="_on_toggle('subtitles')">{{ on_off('subtitles') }}</button>
 			</div>
 
 			<div class="row">
 				<div class="label">
-					<h2>Music volume</h2>
+					<h2 id="label-music">Music volume</h2>
 				</div>
-				<div class="choices" data-option="music">
-					<button class="toggle" data-value="off" on:click="_on_choice">Off</button>
-					<button class="toggle" data-value="low" on:click="_on_choice">Low</button>
-					<button class="toggle" data-value="med" on:click="_on_choice">Medium</button>
-					<button class="toggle" data-value="high" on:click="_on_choice">High</button>
+				<div class="choices" role="group" aria-labelledby="label-music">
+					<button class="toggle" bind:class.on="options.music == 'off'" bind:attr.aria-pressed="options.music == 'off'" on:click="_on_choice('music', 'off')">Off</button>
+					<button class="toggle" bind:class.on="options.music == 'low'" bind:attr.aria-pressed="options.music == 'low'" on:click="_on_choice('music', 'low')">Low</button>
+					<button class="toggle" bind:class.on="options.music == 'med'" bind:attr.aria-pressed="options.music == 'med'" on:click="_on_choice('music', 'med')">Medium</button>
+					<button class="toggle" bind:class.on="options.music == 'high'" bind:attr.aria-pressed="options.music == 'high'" on:click="_on_choice('music', 'high')">High</button>
 				</div>
 			</div>
 
 			<div class="row">
 				<div class="label">
-					<h2>Difficulty</h2>
+					<h2 id="label-difficulty">Difficulty</h2>
 				</div>
-				<div class="choices" data-option="difficulty">
-					<button class="toggle" data-value="easy" on:click="_on_choice">Easy</button>
-					<button class="toggle" data-value="normal" on:click="_on_choice">Normal</button>
-					<button class="toggle" data-value="hard" on:click="_on_choice">Hard</button>
+				<div class="choices" role="group" aria-labelledby="label-difficulty">
+					<button class="toggle" bind:class.on="options.difficulty == 'easy'" bind:attr.aria-pressed="options.difficulty == 'easy'" on:click="_on_choice('difficulty', 'easy')">Easy</button>
+					<button class="toggle" bind:class.on="options.difficulty == 'normal'" bind:attr.aria-pressed="options.difficulty == 'normal'" on:click="_on_choice('difficulty', 'normal')">Normal</button>
+					<button class="toggle" bind:class.on="options.difficulty == 'hard'" bind:attr.aria-pressed="options.difficulty == 'hard'" on:click="_on_choice('difficulty', 'hard')">Hard</button>
 				</div>
 			</div>
 		</section>

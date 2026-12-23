@@ -3,37 +3,47 @@
 <head>
 	<meta charset="utf-8">
 	<title>HUD</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
 </head>
 <body>
 	<main class="ui-hud" aria-label="Heads-up display">
 		<section class="hud-tl" aria-label="Status">
-			<ui-meter id="health" label="Health" kind="health" value="100" max="100"></ui-meter>
-			<ui-meter id="stamina" label="Stamina" kind="stamina" value="100" max="100"></ui-meter>
-			<ui-meter id="mana" label="Mana" kind="mana" value="100" max="100"></ui-meter>
+			<ui-meter id="health" label="Health" kind="health" bind:attr.value="meters.health.value" bind:attr.max="meters.health.max"></ui-meter>
+			<ui-meter id="stamina" label="Stamina" kind="stamina" bind:attr.value="meters.stamina.value" bind:attr.max="meters.stamina.max"></ui-meter>
+			<ui-meter id="mana" label="Mana" kind="mana" bind:attr.value="meters.mana.value" bind:attr.max="meters.mana.max"></ui-meter>
 		</section>
 
 		<section class="hud-tr">
-			<div class="hud-objective" role="status">
+			<div class="hud-objective" role="status" bind:attr.hidden="objective.is_empty()" hidden>
 				<h2>Objective</h2>
-				<p id="objective"></p>
+				<p id="objective">{{ objective }}</p>
 			</div>
 			<div class="hud-minimap" role="img" aria-label="Minimap"></div>
 		</section>
 
 		<section class="hud-bl">
-			<ul id="feed" class="hud-feed" aria-live="polite" aria-label="Notifications"></ul>
+			<ul id="feed" class="hud-feed" aria-live="polite" aria-label="Notifications">
+					<template bind:for="toast in feed" bind:key="toast.id">
+						<li bind:class="toast.kind">{{ toast.text }}</li>
+					</template>
+				</ul>
 		</section>
 
 		<section class="hud-bc">
-			<div id="interact" class="hud-interact" hidden>
-				<godot-input id="interact-key" action="interact"></godot-input>
-				<span id="interact-text"></span>
+			<div id="interact" class="hud-interact" bind:attr.hidden="not interact_shown" hidden>
+				<godot-input id="interact-key" bind:attr.action="interact_action" action="interact"></godot-input>
+				<span id="interact-text">{{ interact_text }}</span>
 			</div>
-			<ol id="hotbar" class="hud-hotbar" aria-label="Hotbar"></ol>
+			<ol id="hotbar" class="hud-hotbar" aria-label="Hotbar">
+					<template bind:for="slot in hotbar" bind:key="slot.number">
+						<li bind:class.-selected="slot.selected" bind:attr.aria-label="slot.label"><span class="key">{{ slot.number }}</span>{{ slot.glyph }}<img bind:if="slot.is_image" bind:attr.src="slot.icon" alt=""><span class="qty" bind:if="slot.count > 1">{{ slot.count }}</span></li>
+					</template>
+				</ol>
 		</section>
 
 		<section class="hud-br" aria-label="Ammunition">
-			<p class="hud-ammo"><span id="ammo">0</span> <small id="reserve">/ 0</small></p>
+			<p class="hud-ammo"><span id="ammo">{{ ammo }}</span> <small id="reserve">/ {{ ammo_reserve }}</small></p>
 		</section>
 	</main>
 </body>

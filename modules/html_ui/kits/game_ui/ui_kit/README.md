@@ -1,8 +1,8 @@
 # UI kit
 
 Ready-made game screens for the HTML UI: main menu, settings (video, audio, gameplay, controls with remapping, accessibility,
-language), pause menu, HUD, inventory, dialogue box and shop. Each is an `HtmlView` made of a page, a few components and a script,
-restyled by one sheet of design tokens.
+language), pause menu, HUD, inventory, dialogue box, shop, loading screen, save slots, credits, game over and a leaderboard. Each is an
+`HtmlView` made of a page, a few components and a script, restyled by one sheet of design tokens.
 
 ## Start
 
@@ -38,6 +38,14 @@ Theme: `theme.tres` reads `ui.css`, which imports `tokens.css` and `kit.css`, so
 look hides the picker with `kit.allow_style_choice = false`.
 
 Fonts are Inter and JetBrains Mono (SIL Open Font License, licences in `fonts/`). Name your own in `--ui-font`.
+
+## Pages link their own sheets
+
+Each page has `<link rel="stylesheet" href="../tokens.css">` and `../kit.css`, so a page opens right, in the editor's preview and under
+`godot --html-check`, without a script putting the sheets on the view. The look you pick (`kit.set_style(...)`) is then added over the linked
+`tokens.css` with `HtmlView.add_stylesheet_string()`, which wins over a linked sheet; `kit.get_sheets()` is still there for a page that links
+nothing (the dialogue box, which still gets its sheets from the script). `godot --headless --path <your project> --html-check --size=1280x720 --size=390x844`
+reports contrast, target size and text that does not fit for every screen; the kit's own pages pass it with no error and no warning.
 
 ## What is wired
 
@@ -79,5 +87,17 @@ They are registered by `kit.start()`.
 | Inventory | `screens/inventory.gd` | `set_items`, `set_gold`; `item_used`, `item_equipped`, `item_dropped` |
 | Dialogue | `screens/dialogue.gd` | `start(lines)`; `choice_made`, `finished` |
 | Shop | `screens/shop.gd` | `open(data)`; `bought`, `sold` |
+| Loading | `screens/loading.gd` | `set_progress(fraction, text)`, `set_tips(list)`, `game_name`, `wait_for_input`; `finished` |
+| Save slots | `screens/save_slots.gd` | `open("save" or "load", saves, capacity)`; `save_requested(id)`, `load_requested(id)`, `delete_requested(id)`, `closed` |
+| Credits | `screens/credits.gd` | `set_sections(list)`, `game_name`, `speed`; `link_requested(url)`, `finished`, `closed` |
+| Game over | `screens/game_over.gd` | `show_result({heading, reason, stats, kind, can_retry, can_load})`; `retry_requested`, `load_requested`, `menu_requested` |
+| Leaderboard | `screens/leaderboard.gd` | `set_scopes(list)`, `set_entries(list)`, `set_loading()`, `set_error(text)`, `jump_to_me()`; `scope_changed(id)`, `closed` |
+
+The five newest screens are written the way the guide says to write a page: the script is the model (`model = self`), the page binds to its
+variables and lists (`bind:for`, `bind:class.-selected`, `{{ }}`) and handlers are `on:click="_method(arg)"`, so there is no `inner_html`
+and no listener to put back after a rebuild. The leaderboard is a `bind:virtual` list (rows 48 px tall, only the ones in view are built),
+the save slots format their dates with `HtmlView.format_date` and show a thumbnail picture a game writes at run time (`reload_image()` if
+it rewrites the same file within a second), the credits roll with `scroll_to` and stop for reduced motion, for the wheel and on accept, and a
+link in them is passed on through `link_requested` only when it is an http or https address (the engine opens nothing: the game decides).
 
 Each screen's script starts with a comment that says how to use it. An item's or a hotbar slot's `icon` is an image path (it has a `/` in it) or a short text; a text icon is the stand-in until the game has art.

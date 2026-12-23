@@ -406,4 +406,28 @@ TEST_CASE("[HtmlUI][Localisation] text that does not fit its box is found, for c
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Localisation] text nobody can see and text a scroll container scrolls to are not reported as not fitting") {
+	Catalogue cat;
+	TranslationServer::get_singleton()->set_locale("en");
+	HtmlView *view = make_view(
+			"<style>body{margin:0;font:16px sans-serif} .box{width:60px;height:24px;overflow:hidden}</style>"
+			"<div id='a' class='box'>A considerably longer label than fits</div>"
+			"<div id='b' class='box' style='visibility:hidden'>A considerably longer label than fits</div>"
+			"<div id='c' style='width:80px;height:40px;overflow:auto'>One line of text that is far wider than the box, kept on a line<br>two<br>three<br>four</div>"
+			"<select id='d'><option>A very long first option that sets the width of nothing</option><option>Short</option></select>");
+	const Array list = view->find_text_overflows();
+	HashSet<String> ids;
+	for (int i = 0; i < list.size(); i++) {
+		const Dictionary d = list[i];
+		const Ref<HtmlElement> e = d["element"];
+		ids.insert(e->get_attribute("id"));
+	}
+	CHECK(ids.has("a"));
+	CHECK_FALSE(ids.has("b"));
+	CHECK_FALSE(ids.has("c"));
+	CHECK_FALSE(ids.has("d"));
+	CHECK(ids.size() == 1);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUILocalisation

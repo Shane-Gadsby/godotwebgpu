@@ -42,7 +42,7 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 | Buttons shown as key or pad glyphs | `<godot-input action="jump">` | images and device checks |
 | A Godot Control or 3D view in the page | `<godot-slot name="x">` and a child Control named `x` | positioning it by script |
 | A page in the 3D world | `HtmlView3D` | a SubViewport of your own |
-| Whole ready-made game screens | the UI kit: Project > Tools > Add UI Kit..., source `modules/html_ui/kits/game_ui` | starting from nothing |
+| Whole ready-made game screens | the UI kit: Project > Tools > Add UI Kit..., source `modules/html_ui/kits/game_ui`. Twelve screens: main menu, pause, settings, HUD, inventory, dialogue, shop, loading, save slots, credits, game over, leaderboard. Its pages are written the way this guide says (the script is the model, `bind:` and `on:` everywhere, no `inner_html`), so read one before writing the same kind of screen | starting from nothing |
 
 ## 2. The loop: write, check, test, look
 
@@ -63,6 +63,12 @@ does not fit its box, accessibility errors. Each finding is one line, `res://ui/
   `--static` (read the files only, load no page), `--all` (the Problems' information and hints too), `--budget-elements=<n>` and
   `--budget-draw-ops=<n>` (fail a page that is over; the numbers are `get_update_stats()`'s `elements` and `display_ops`).
 - **Paths** are `res://` paths or file system paths; a folder is read through. Bindings are read from the page's own `html-sample-model` block.
+- **A page is checked on its own**: the check loads it bare, with no `view.stylesheets`, no stack sheets and no project theme, so a page that gets its look from script
+  reads as unstyled (contrast and target errors everywhere). Put `<link rel="stylesheet" href="...">` for the sheets it needs in the page itself, as the kit's
+  and the examples' pages do. Translucent backgrounds are measured over white, the worst case, so text over a scrim needs a scrim dark enough to pass over white (or
+  its own solid background); a bound method call (`bind:text="name()"`) is a warning because the sample model has no methods, so bind a variable.
+- **What the overflow finder skips**: text that nobody sees (`visibility: hidden`, the inside of a `<select>`) and text in a box that scrolls (`overflow: auto` or
+  `scroll`); a box with `overflow: hidden` and text longer than it is still reported. A component's `:host` rules are not reported as invalid selectors in a component's own file.
 - **What to read next**: a `page.css-dropped` line is a declaration the engine ignored: `get_matched_declarations()` and section 5 say why. A
   `page.console` line carries its own next step. A `page.text-overflow` line is the layout: `view.dump_layout()` and `find_text_overflows()` (section 8).
 
@@ -1240,7 +1246,8 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
 
 Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examples: `modules/html_ui/examples/` (`data_binding`, `inventory_rows`,
-`context_menu`, `drag_drop`, `pause_menu` with tests, `theme_stylesheet`, `theme_variants`).
+`context_menu`, `drag_drop`, `jam_ui`, `pause_menu` with tests, `style_variables`, `theme_stylesheet`, `theme_variants`); `examples/README.md` says what each shows, and every
+page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
 
 ## 10. Traps
 
@@ -1262,6 +1269,8 @@ Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examp
 | Big text is a staircase in a pixel art project | The project default filter is Nearest and MSDF glyphs follow it: set `texture_filter = TEXTURE_FILTER_LINEAR` on the view |
 | A bar or number is always 0 | Integer division in the binding |
 | A popup is cut off at the edge of a small view | `popups_leave_view` is off, or it is a `dialog` or a popover with no anchor (`-godot-layer: viewport`), or a `Control` above the view clips |
+| `:first-child`, `:nth-child()` or `li:first-child` is one off on a `bind:for` list | The `<template>` stays in its parent as the first child. Use `:nth-of-type()` / `:first-of-type`, or stripe with `bind:class.odd="index % 2 == 1"` |
+| `--html-check` says a page has contrast and target errors that the game does not | The page links no style sheet (the game sets `stylesheets` from script). Link the sheets in the page |
 
 ## 11. Keeping this file true
 

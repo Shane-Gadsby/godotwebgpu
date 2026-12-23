@@ -1,9 +1,12 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+<meta charset="utf-8">
+<title>Theme from a style sheet</title>
 <link rel="stylesheet" href="style.css">
 <style>
-	body { margin: 0; background: transparent; color: var(--text); }
+	/* The window behind is a ColorRect of this colour; saying it here too is what lets --html-check measure the text against it. */
+	body { margin: 0; background: var(--bg); color: var(--text); }
 	.page { padding: 16px; display: flex; flex-direction: column; gap: var(--gap); }
 	.row { display: flex; gap: var(--gap); align-items: center; }
 	h2 { margin: 0 0 4px; font-size: 24px; }
@@ -32,7 +35,7 @@
 			<button disabled>Disabled</button>
 		</div>
 		<div class="row" style="margin-top: 10px">
-			<input type="text" value="A text field">
+			<input type="text" value="A text field" aria-label="A text field">
 		</div>
 	</div>
 	<div class="card">

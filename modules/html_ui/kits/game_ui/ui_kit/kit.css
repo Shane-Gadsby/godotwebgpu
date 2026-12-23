@@ -452,7 +452,8 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 .hud-hotbar li img { width: 70%; height: 70%; object-fit: contain; }
 .hud-hotbar li .key { position: absolute; left: 0.25rem; top: 0.1rem; color: var(--ui-text-muted); font-size: 0.7rem; }
 .hud-hotbar li .qty { position: absolute; right: 0.3rem; bottom: 0.1rem; font-size: 0.75rem; }
-.hud-ammo { font-size: 2.2rem; font-weight: var(--ui-weight-bold); font-variant-numeric: tabular-nums; }
+/* The readout has a backing of its own: it sits over a game of any brightness, and white numbers on a white sky are gone. */
+.hud-ammo { display: inline-block; padding: 0.2rem 0.9rem; border-radius: var(--ui-radius); background: var(--ui-scrim); font-size: 2.2rem; font-weight: var(--ui-weight-bold); font-variant-numeric: tabular-nums; }
 .hud-ammo small { color: var(--ui-text-muted); font-size: 1rem; }
 
 /* ---------------------------------------------------------------------------------------------------------------------
@@ -558,6 +559,66 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 .ui-shop-tabs { display: none; }
 
 /* ---------------------------------------------------------------------------------------------------------------------
+   Loading, save slots, credits, game over, leaderboard
+   ------------------------------------------------------------------------------------------------------------------ */
+
+.ui-loading { justify-content: space-between; }
+.ui-loading-body { width: min(36rem, 100%); }
+.ui-progress { height: 0.7rem; margin-top: 0.8rem; overflow: hidden; border: 1px solid var(--ui-border-strong); border-radius: var(--ui-radius); background: var(--ui-surface-sunken); }
+.ui-progress .fill { height: 100%; width: 0%; background: var(--ui-accent); transition: width var(--ui-speed) ease-out; }
+.ui-loading .ui-value { min-width: 0; margin-top: 0.4rem; text-align: left; }
+.ui-tip { margin-top: 2rem; min-height: 3em; color: var(--ui-text-muted); font-size: 1.05rem; line-height: 1.5; }
+@media (prefers-reduced-motion: reduce) {
+	.ui-progress .fill { transition: none; }
+}
+
+.ui-saves { flex: 1 1 auto; min-height: 0; max-width: 62rem; width: 100%; overflow-y: auto; }
+.ui-save-list { display: flex; flex-direction: column; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+.ui-save { display: flex; gap: 0.5rem; align-items: stretch; }
+.ui-save-main { display: flex; flex: 1 1 auto; align-items: center; gap: 1rem; min-width: 0; padding: 0.5rem 0.8rem; text-align: left; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ui-save-main .thumb { display: flex; flex: 0 0 7rem; align-items: center; justify-content: center; box-sizing: border-box; width: 7rem; height: 4rem; overflow: hidden; border-radius: var(--ui-radius); background: var(--ui-surface-sunken); color: var(--ui-text-muted); font-size: 1.4rem; font-weight: var(--ui-weight-bold); }
+.ui-save-main .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ui-save-main .info { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; min-width: 0; text-align: left; }
+.ui-save-main .name { font-weight: var(--ui-weight-bold); }
+.ui-save-main .meta { color: var(--ui-text-muted); font-size: 0.85rem; }
+.ui-save.-empty .name { color: var(--ui-text-muted); font-weight: 400; }
+.ui-save-delete { flex: 0 0 auto; min-width: var(--ui-touch-min); padding: 0.2rem; }
+
+.ui-credits .ui-header { text-align: center; }
+.ui-credits-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; text-align: center; scrollbar-width: thin; }
+.ui-credits-scroll:focus { outline: none; }
+.ui-credits-section { padding: 2.4rem 0; }
+.ui-credits-section h2 { margin-bottom: 1rem; color: var(--ui-accent); font-family: var(--ui-font-display); font-size: 1.1rem; text-transform: uppercase; letter-spacing: 0.16em; }
+.ui-credits-section ul { margin: 0; padding: 0; list-style: none; }
+.ui-credits-section li { padding: 0.35rem 0; }
+.ui-credits-section .role { display: block; color: var(--ui-text-muted); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.1em; }
+.ui-credits-section .name { font-size: 1.3rem; }
+.ui-credits-section a { color: var(--ui-text); text-decoration: underline; }
+.ui-credits-section a:focus { outline: none; box-shadow: var(--ui-focus-ring); border-radius: var(--ui-radius); }
+
+.ui-gameover { align-items: center; justify-content: center; text-align: center; }
+.ui-gameover .ui-panel { width: 100%; max-width: 24rem; }
+.ui-gameover.defeat .ui-title { color: var(--ui-danger); }
+.ui-gameover.victory .ui-title { color: var(--ui-success); }
+.ui-gameover .ui-title--hero { font-size: var(--ui-title-size); }
+.ui-gameover .ui-menu { width: auto; margin-top: 1.4rem; }
+.ui-gameover .ui-menu button { text-align: center; }
+.ui-gameover .ui-actionbar { position: absolute; left: 4rem; right: 4rem; bottom: 1.2rem; }
+
+.ui-board { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; max-width: 46rem; width: 100%; padding: 0.6rem; }
+.ui-board-head, .ui-board-row { display: grid; grid-template-columns: 4rem 1fr 8rem; align-items: center; gap: 0.8rem; box-sizing: border-box; padding: 0 1rem; }
+.ui-board-head { height: 2.2rem; color: var(--ui-text-muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; }
+.ui-board-list { flex: 1 1 0; min-height: 0; overflow: auto; border-radius: var(--ui-radius); scrollbar-width: thin; }
+.ui-board-list:focus { outline: none; box-shadow: var(--ui-focus-ring); }
+.ui-board-row { height: 48px; overflow: hidden; border-radius: var(--ui-radius); transition: none; }
+.ui-board-row.-odd { background: var(--ui-surface-sunken); }
+.ui-board-row.-me { background: color-mix(in srgb, var(--ui-accent) 24%, transparent); color: var(--ui-text); font-weight: var(--ui-weight-bold); }
+.ui-board-row .rank { color: var(--ui-text-muted); font-variant-numeric: tabular-nums; }
+.ui-board-row .player { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ui-board-row .score, .ui-board-head .score { text-align: right; font-variant-numeric: tabular-nums; }
+.ui-board .ui-note { margin: 1rem; text-align: center; }
+
+/* ---------------------------------------------------------------------------------------------------------------------
    Native Controls (the Theme reads these through ui.css; a page ignores the ones it has no element for)
    ------------------------------------------------------------------------------------------------------------------ */
 
@@ -595,6 +656,9 @@ ProgressBar { background: var(--ui-surface-sunken); border: 1px solid var(--ui-b
 	.hud-tr { max-width: 12rem; }
 	.hud-bl { display: none; }
 	.hud-hotbar li { width: 2.8rem; height: 2.8rem; }
+	.ui-save-main .thumb { flex-basis: 4.5rem; width: 4.5rem; height: 3rem; }
+	.ui-board-head, .ui-board-row { grid-template-columns: 2.6rem 1fr 6rem; gap: 0.4rem; padding: 0 0.5rem; }
+	.ui-gameover .ui-actionbar { left: 1.2rem; right: 1.2rem; }
 }
 
 /* One list at a time on a narrow screen: the shop's Buy and Sell tabs. */

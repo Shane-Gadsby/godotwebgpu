@@ -3,35 +3,45 @@
 <head>
 	<meta charset="utf-8">
 	<title>Shop</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
 </head>
 <body>
 	<main class="ui-screen" aria-labelledby="title">
 		<header class="ui-shop-bar">
 			<div>
 				<h1 id="title" class="ui-title">Shop</h1>
-				<p id="keeper" class="ui-subtitle"></p>
+				<p id="keeper" class="ui-subtitle">{{ keeper }}</p>
 			</div>
-			<p class="ui-subtitle">Your gold: <span id="gold" class="ui-currency">0</span></p>
+			<p class="ui-subtitle">Your gold: <span id="gold" class="ui-currency">{{ gold }}</span></p>
 		</header>
 
-		<div id="shop-tabs" class="ui-tabs ui-shop-tabs" role="tablist" aria-label="Buy or sell">
+		<div id="shop-tabs" class="ui-tabs ui-shop-tabs" role="tablist" aria-label="Buy or sell" on:change="_on_tab_changed">
 			<button id="tab-buy" role="tab" aria-selected="true">Buy</button>
 			<button id="tab-sell" role="tab" aria-selected="false">Sell</button>
 		</div>
 
 		<div class="ui-shop-lists">
-			<section id="buy-panel" class="ui-panel" aria-labelledby="buy-title">
+			<section id="buy-panel" class="ui-panel" aria-labelledby="buy-title" bind:attr.data-hidden="shown_tab != 'buy'">
 				<h2 id="buy-title">For sale</h2>
-				<ul id="stock" class="ui-wares"></ul>
+				<ul id="stock" class="ui-wares">
+					<template bind:for="ware in buy_rows" bind:key="ware.id">
+						<li><button class="ui-ware" data-mode="buy" bind:attr.data-id="ware.id" bind:class.-unaffordable="ware.unaffordable" on:click="begin_deal('buy', ware.id)"><span class="name">{{ ware.name }}</span><span class="qty">{{ ware.qty }}</span><span class="price">{{ ware.price }}</span></button></li>
+					</template>
+				</ul>
 			</section>
-			<section id="sell-panel" class="ui-panel" aria-labelledby="sell-title">
+			<section id="sell-panel" class="ui-panel" aria-labelledby="sell-title" bind:attr.data-hidden="shown_tab != 'sell'">
 				<h2 id="sell-title">Your items</h2>
-				<ul id="wares" class="ui-wares"></ul>
-				<p id="sell-empty" class="ui-note" hidden>You have nothing to sell.</p>
+				<ul id="wares" class="ui-wares">
+					<template bind:for="ware in sell_rows" bind:key="ware.id">
+						<li><button class="ui-ware" data-mode="sell" bind:attr.data-id="ware.id" on:click="begin_deal('sell', ware.id)"><span class="name">{{ ware.name }}</span><span class="qty">{{ ware.qty }}</span><span class="price">{{ ware.price }}</span></button></li>
+					</template>
+				</ul>
+				<p id="sell-empty" class="ui-note" bind:attr.hidden="not sell_rows.is_empty()">You have nothing to sell.</p>
 			</section>
 		</div>
 
-		<p id="message" class="ui-note" role="status"></p>
+		<p id="message" class="ui-note" role="status">{{ message }}</p>
 
 		<footer class="ui-actionbar">
 			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
@@ -41,16 +51,16 @@
 	</main>
 
 	<dialog id="confirm" aria-labelledby="confirm-title">
-		<h2 id="confirm-title">Buy</h2>
-		<p id="confirm-text"></p>
+		<h2 id="confirm-title">{{ deal_title }}</h2>
+		<p id="confirm-text">{{ deal_text }}</p>
 		<div class="ui-stepper" role="group" aria-label="Quantity">
-			<button id="minus" aria-label="Fewer">&minus;</button>
-			<output id="qty">1</output>
-			<button id="plus" aria-label="More">+</button>
+			<button id="minus" aria-label="Fewer" on:click="_step(-1)">&minus;</button>
+			<output id="qty">{{ deal_quantity }}</output>
+			<button id="plus" aria-label="More" on:click="_step(1)">+</button>
 		</div>
 		<div class="buttons">
-			<button id="confirm-yes" class="primary" autofocus>Confirm</button>
-			<button id="confirm-no">Cancel</button>
+			<button id="confirm-yes" class="primary" autofocus on:click="_confirm">Confirm</button>
+			<button id="confirm-no" on:click="_cancel_deal">Cancel</button>
 		</div>
 	</dialog>
 </body>

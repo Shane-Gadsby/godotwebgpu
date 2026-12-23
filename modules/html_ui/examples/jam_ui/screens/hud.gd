@@ -1,13 +1,20 @@
 extends "res://screens/screen_base.gd"
-## Heads-up display over the 3D scene. The script writes game state into the DOM; it never reads it back.
+## Heads-up display over the 3D scene. The script sets plain variables and says what changed (notify_changed); the page's bindings draw them.
 
-@onready var _health_bar: HtmlElement = query_selector("#health-bar")
-@onready var _health_fill: HtmlElement = query_selector("#health-fill")
-@onready var _health_text: HtmlElement = query_selector("#health-text")
-@onready var _score: HtmlElement = query_selector("#score")
-@onready var _toast: HtmlElement = query_selector("#toast")
-
+var hp := 100
+var max_hp := 100
+var health_percent := 100.0
+var health_text := "100 / 100"
+var low := false
+var hit := false
+var score_text := "000000"
+var toast := ""
+var toast_shown := false
 var _score_clock := 0.0
+
+
+func _init() -> void:
+	model = self  # the page's {{ }} and bind: attributes read these variables
 
 
 func _ready() -> void:
@@ -40,23 +47,34 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			navigate.emit(&"inventory")
 
 
-func _on_health_changed(hp: int, max_hp: int) -> void:
-	# The width is an inline style, so the CSS transition on .fill animates it for free.
-	_health_fill.set_style("width", "%d%%" % (100.0 * hp / max_hp))
-	_health_fill.toggle_class("low", hp * 100 <= max_hp * 30)
-	_health_text.text_content = "%d / %d" % [hp, max_hp]
+func _on_health_changed(new_hp: int, new_max_hp: int) -> void:
+	# The width is bound, so the CSS transition on .fill animates it for free.
+	hp = new_hp
+	max_hp = new_max_hp
+	health_percent = 100.0 * hp / max_hp
+	low = hp * 100 <= max_hp * 30
+	health_text = "%d / %d" % [hp, max_hp]
+	notify_changed("")
 
 
 func _on_score_changed(score: int) -> void:
-	_score.text_content = "%06d" % score
+	score_text = "%06d" % score
+	notify_changed("score_text")
 
 
 func _flash_hit() -> void:
-	_health_bar.add_class("hit")
-	after(0.2, _health_bar.remove_class.bind("hit"))
+	hit = true
+	notify_changed("hit")
+	after(0.2, func():
+		hit = false
+		notify_changed("hit"))
 
 
 func _say(text: String) -> void:
-	_toast.text_content = text
-	_toast.add_class("show")
-	after(1.2, _toast.remove_class.bind("show"))
+	toast = text
+	toast_shown = true
+	notify_changed("toast")
+	notify_changed("toast_shown")
+	after(1.2, func():
+		toast_shown = false
+		notify_changed("toast_shown"))

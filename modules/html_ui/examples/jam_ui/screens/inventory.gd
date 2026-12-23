@@ -1,12 +1,16 @@
 extends "res://screens/screen_base.gd"
-## Inventory grid. The slots are generated from Game.inventory; click or Enter selects one.
+## Inventory grid. The page binds to this script (model = self): `slots` is one entry per cell, built from Game.inventory,
+## and `selected` is the number of the chosen cell. A click or Enter on a slot calls _on_slot_clicked(slot.id).
 
-@onready var _grid: HtmlElement = query_selector("#grid")
-@onready var _detail_name: HtmlElement = query_selector("#detail-name")
-@onready var _detail_desc: HtmlElement = query_selector("#detail-desc")
+var slots: Array[Dictionary] = []
+var selected := -1
+var detail_name := "Nothing selected"
+var detail_desc := "Pick a slot to see what is in it."
+var has_selection := false
 
-var _selected := -1
-var _slot_elements: Array[HtmlElement] = []
+
+func _init() -> void:
+	model = self
 
 
 func _ready() -> void:
@@ -16,48 +20,43 @@ func _ready() -> void:
 
 
 func _rebuild() -> void:
-	_grid.inner_html = ""  # drops the old slots (and their listeners) in one go
-	_slot_elements.clear()
+	slots = []
 	for i in Game.inventory.size():
-		# <inventory-slot> is a component (res://components/): appending it fills in its template.
-		var slot := create_element("inventory-slot")
 		var item := Game.inventory[i]
-		if not item.is_empty():
-			slot.set_attribute("item-name", item["name"])
-			slot.set_attribute("desc", item["desc"])
-			slot.set_attribute("color", item["color"])
-			slot.set_attribute("rarity", item["rarity"])
-			slot.set_attribute("count", str(item["count"]))
-		# bind() adds the slot number after the event argument: _on_slot_clicked(event, i).
-		slot.add_event_listener("click", _on_slot_clicked.bind(i))
-		_grid.append_child(slot)
-		_slot_elements.append(slot)
-	_select(_selected)
+		# An empty cell has an empty name: <inventory-slot> draws it as empty.
+		slots.append({
+			"id": i, "name": item.get("name", ""), "desc": item.get("desc", ""), "color": item.get("color", ""),
+			"rarity": item.get("rarity", ""), "count": item.get("count", 0),
+			"label": item["name"] if not item.is_empty() else "Empty slot",
+		})
+	notify_list_changed("slots")
+	_select(selected)
 
 
-func _on_slot_clicked(_event: HtmlEvent, index: int) -> void:
+func _on_slot_clicked(index: int) -> void:
 	_select(index)
 
 
 func _select(index: int) -> void:
-	for slot in _slot_elements:
-		slot.remove_class("selected")
-	_selected = index
-	if index < 0 or index >= _slot_elements.size() or Game.inventory[index].is_empty():
-		_detail_name.text_content = "Nothing selected"
-		_detail_desc.text_content = "Pick a slot to see what is in it."
-		return
-	_slot_elements[index].add_class("selected")
-	var item := Game.inventory[index]
-	_detail_name.text_content = item["name"]
-	_detail_desc.text_content = item["desc"]
+	selected = index
+	has_selection = index >= 0 and index < Game.inventory.size() and not Game.inventory[index].is_empty()
+	if has_selection:
+		detail_name = Game.inventory[index]["name"]
+		detail_desc = Game.inventory[index]["desc"]
+	else:
+		detail_name = "Nothing selected"
+		detail_desc = "Pick a slot to see what is in it."
+	notify_changed("selected")
+	notify_changed("detail_name")
+	notify_changed("detail_desc")
+	notify_changed("has_selection")
 
 
 func _on_use() -> void:
-	Game.use_item(_selected)
+	Game.use_item(selected)
 	_rebuild()
 
 
 func _on_drop() -> void:
-	Game.drop_item(_selected)
+	Game.drop_item(selected)
 	_rebuild()

@@ -18,18 +18,35 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	el("continue").add_event_listener("click", func(_e): continue_requested.emit())
-	el("new-game").add_event_listener("click", func(_e): new_game_requested.emit())
-	el("settings").add_event_listener("click", func(_e): settings_requested.emit())
-	el("quit").add_event_listener("click", func(_e): el("confirm").show_modal())
-	el("confirm-no").add_event_listener("click", func(_e): el("confirm").close("stay"))
-	el("confirm-yes").add_event_listener("click", func(_e):
-		el("confirm").close("quit")
-		quit_requested.emit())
 	_sync_continue()
 	# The web has no desktop to quit to.
 	if OS.has_feature("web"):
 		el("quit").remove()
+
+
+func _on_continue() -> void:
+	continue_requested.emit()
+
+
+func _on_new_game() -> void:
+	new_game_requested.emit()
+
+
+func _on_settings() -> void:
+	settings_requested.emit()
+
+
+func _ask_quit() -> void:
+	el("confirm").show_modal()
+
+
+func _stay() -> void:
+	el("confirm").close("stay")
+
+
+func _quit() -> void:
+	el("confirm").close("quit")
+	quit_requested.emit()
 
 
 func set_title(title: String, tagline: String = "", eyebrow: String = "") -> void:

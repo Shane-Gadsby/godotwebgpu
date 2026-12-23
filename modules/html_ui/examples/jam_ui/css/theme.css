@@ -23,6 +23,8 @@
 	--danger: #f4476b;
 	--good: #4ade80;
 	--radius: 0.5rem;
+	/* What HUD text sits on, so it reads over a bright scene as well as a dark one. */
+	--hud-scrim: rgba(10, 14, 28, 0.88);
 }
 
 html {

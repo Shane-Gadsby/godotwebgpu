@@ -9,8 +9,8 @@ const SettingsScreen := preload("res://screens/settings.gd")
 
 
 func _ready() -> void:
-	# Every screen the stack makes shares this look (and its enter and leave transitions).
-	_stack.stylesheets = [preload("res://theme.css")] as Array[CssStyleSheet]
+	# Every screen links theme.css itself (<link rel="stylesheet" href="../theme.css">), which is what gives them one look and their enter and
+	# leave transitions, and what lets `godot --html-check` measure them. A game with many pages can set `stylesheets` on the stack instead.
 	_stack.back_requested.connect(_on_back_at_root)
 	_open_pause()
 	if OS.get_cmdline_user_args().has("--drive"):

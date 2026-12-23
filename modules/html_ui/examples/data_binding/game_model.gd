@@ -34,8 +34,10 @@ var inventory: Array[Item] = [
 	Item.new(3, "Ruby ring", 1, "rare"),
 	Item.new(4, "Arrow", 24, "common"),
 ]
-## The id of the inventory entry the player clicked, -1 for none.
+## The id of the inventory entry the player clicked, -1 for none, and its name (a variable the page can read; the check
+## of a page reads variables, a method call needs the real model).
 var selected_id := -1
+var selected_name := "Nothing selected"
 ## Two-way: the slider in the page writes here.
 var volume := 0.6
 ## Two-way: the checkbox in the page writes here.
@@ -50,9 +52,11 @@ func selected_item() -> Item:
 	return null
 
 
-func selected_name() -> String:
+## Chooses an entry (-1 for none) and keeps selected_name in step.
+func select(id: int) -> void:
+	selected_id = id
 	var item := selected_item()
-	return item.name if item else "Nothing selected"
+	selected_name = item.name if item else "Nothing selected"
 
 
 func add_item(p_name: String, p_rarity: String) -> void:

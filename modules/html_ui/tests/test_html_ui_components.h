@@ -591,4 +591,49 @@ TEST_CASE("[HtmlUI][Components] the exported variables of a script, listed by th
 	GDScriptLanguage::get_singleton()->finish();
 }
 
+TEST_CASE("[HtmlUI][Components][Binding] a component made by bind:for binds its own template after its script attached (task 773)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("name-tag", "<button class='b' bind:attr.aria-label=\"label_for()\" bind:attr.data-n=\"count\"></button>",
+				make_script(
+						"extends HtmlComponent\n"
+						"@export var who := ''\n"
+						"var count := 7\n"
+						"func label_for():\n"
+						"\treturn 'Hello ' + who\n"));
+		Ref<GDScript> model_script = make_script(
+				"extends RefCounted\n"
+				"var names = ['a', 'b']\n");
+		Ref<RefCounted> model;
+		model.instantiate();
+		model->set_script(model_script);
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->set_model(model);
+		view->load_html_string("<body><name-tag id='solo' who='solo'></name-tag><div bind:for='n in names'><name-tag bind:attr.who='n'></name-tag></div></body>");
+		view->update_now();
+		// Outside a list, as before.
+		CHECK(view->get_element_by_id("solo")->query_selector("button")->get_attribute("aria-label") == "Hello solo");
+		// In a list: the script is there when the template's bindings first run.
+		TypedArray<HtmlElement> buttons = view->query_selector_all("div button");
+		REQUIRE(buttons.size() == 2);
+		CHECK(Ref<HtmlElement>(buttons[0])->get_attribute("aria-label") == "Hello a");
+		CHECK(Ref<HtmlElement>(buttons[1])->get_attribute("aria-label") == "Hello b");
+		CHECK(Ref<HtmlElement>(buttons[0])->get_attribute("data-n") == "7");
+		CHECK(view->get_console().get_entries().size() == 0);
+
+		// Rows added later are the same.
+		model->set("names", Array({ "a", "b", "c" }));
+		view->notify_changed("names");
+		view->update_now();
+		buttons = view->query_selector_all("div button");
+		REQUIRE(buttons.size() == 3);
+		CHECK(Ref<HtmlElement>(buttons[2])->get_attribute("aria-label") == "Hello c");
+		CHECK(view->get_console().get_entries().size() == 0);
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
 } // namespace TestHtmlUIComponents
