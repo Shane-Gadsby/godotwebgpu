@@ -1229,6 +1229,23 @@ TEST_CASE("[HtmlUI][Accessibility] the tree dump reads like a screen reader's vi
 	memdelete(v);
 }
 
+// Task 635: a grid made of divs (a tree with columns on a bind:virtual list builds only the rows in view) says its real size, and each row its level,
+// number and place among its siblings, with the aria attributes a table's own structure would give.
+TEST_CASE("[HtmlUI][Accessibility] a treegrid of divs tells its size, and a row its level, number and place among its siblings") {
+	HtmlView *v = make_view("<div role='treegrid' aria-label='T' aria-rowcount='101' aria-colcount='3'>"
+							"<div role='row' aria-rowindex='1'><div role='columnheader' aria-colindex='1'>Name</div></div>"
+							"<div role='row' aria-rowindex='42' aria-level='3' aria-posinset='7' aria-setsize='90' aria-expanded='true'><div role='gridcell' aria-colindex='2'>x</div></div>"
+							"</div>");
+	const String text = v->get_accessibility_tree_text();
+	CHECK_MESSAGE(text.contains("treegrid \"T\" [101x3]"), text);
+	CHECK_MESSAGE(text.contains("level=3"), text);
+	CHECK_MESSAGE(text.contains("row=42"), text);
+	CHECK_MESSAGE(text.contains("items=90, item=7"), text);
+	CHECK_MESSAGE(text.contains("gridcell \"x\" [col=2]"), text);
+	CHECK_MESSAGE(text.contains("expanded"), text);
+	memdelete(v);
+}
+
 // What the tree says for each list marker, per list, joined with |. Chrome 159 (Accessibility.getFullAXTree, ListMarker nodes) gives
 // "1. ", "• ", "★. ", "a. |b. " for these lists, and ignores speak-as.
 static Vector<String> marker_names(HtmlView *p_view) {

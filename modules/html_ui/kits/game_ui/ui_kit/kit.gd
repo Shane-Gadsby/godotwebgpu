@@ -79,7 +79,7 @@ func get_locales() -> PackedStringArray:
 
 
 func register_components() -> void:
-	for tag in ["ui-meter", "ui-rebind"]:
+	for tag in ["ui-meter", "ui-rebind", "ui-tree"]:
 		var base: String = _dir.path_join("components").path_join(tag)
 		HtmlView.register_component(tag, base + ".html", base + ".gd")
 

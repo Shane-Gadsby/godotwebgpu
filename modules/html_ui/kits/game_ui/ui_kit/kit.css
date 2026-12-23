@@ -602,3 +602,46 @@ ProgressBar { background: var(--ui-surface-sunken); border: 1px solid var(--ui-b
 	.ui-shop-tabs { display: flex; }
 	.ui-shop-lists > [data-hidden] { display: none; }
 }
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   <ui-tree>: a tree with columns (components/ui-tree.gd)
+   ------------------------------------------------------------------------------------------------------------------ */
+
+ui-tree { display: block; height: 20rem; min-height: 6rem; --tree-cols: minmax(240px, 1fr); --tree-min: 0px; }
+.ui-tree-grid {
+	display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow: hidden;
+	background: var(--ui-surface-sunken); border: var(--ui-border-width) var(--ui-border-style) var(--ui-border); border-radius: var(--ui-radius);
+}
+.ui-tree-head { display: grid; grid-template-columns: var(--tree-cols); min-width: var(--tree-min); flex: 0 0 auto; height: 2.2rem; background: var(--ui-surface-raised); border-bottom: var(--ui-border-width) solid var(--ui-border-strong); }
+.ui-tree-hcell { position: relative; display: flex; align-items: center; gap: 0.4rem; padding: 0 0.7rem; min-width: 0; overflow: hidden; white-space: nowrap; font-weight: var(--ui-weight-bold); text-transform: var(--ui-label-transform); letter-spacing: var(--ui-label-spacing); font-size: 0.85rem; color: var(--ui-text-muted); }
+.ui-tree-hcell.sortable { cursor: pointer; }
+.ui-tree-hcell.sortable:hover { color: var(--ui-text); background: var(--ui-surface-hover); }
+.ui-tree-hcell:focus { outline: none; color: var(--ui-text); box-shadow: inset var(--ui-focus-ring); }
+.ui-tree-htext { overflow: hidden; text-overflow: ellipsis; }
+.ui-tree-sortmark { font-size: 0.6rem; color: var(--ui-accent); }
+.ui-tree-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.ui-tree-grip::after { content: ""; position: absolute; top: 25%; bottom: 25%; right: 3px; width: 1px; background: var(--ui-border-strong); }
+.ui-tree-grip:hover::after { background: var(--ui-accent); width: 2px; }
+.ui-tree-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.ui-tree-body:focus { outline: none; }
+.ui-tree-row { display: grid; grid-template-columns: var(--tree-cols); min-width: var(--tree-min); height: 32px; box-sizing: border-box; align-items: stretch; transition: none; }
+.ui-tree-row.odd { background: color-mix(in srgb, var(--ui-surface-raised) 35%, transparent); }
+.ui-tree-row:hover { background: var(--ui-surface-hover); }
+.ui-tree-row.selected { background: color-mix(in srgb, var(--ui-accent) 28%, transparent); }
+.ui-tree-row:focus { outline: none; box-shadow: inset var(--ui-focus-ring); }
+.ui-tree-cell { display: flex; align-items: center; min-width: 0; padding: 0 0.7rem; overflow: hidden; white-space: nowrap; }
+.ui-tree-text { overflow: hidden; text-overflow: ellipsis; }
+.ui-tree-indent { flex: 0 0 auto; height: 1px; }
+.ui-tree-twisty { flex: 0 0 auto; width: 18px; height: 18px; margin-right: 2px; position: relative; cursor: pointer; }
+.ui-tree-twisty::before { content: ""; position: absolute; left: 6px; top: 5px; border-style: solid; border-width: 4px 0 4px 6px; border-color: transparent transparent transparent var(--ui-text-muted); transition: none; }
+.ui-tree-twisty.open::before { left: 4px; top: 7px; border-width: 6px 4px 0 4px; border-color: var(--ui-text-muted) transparent transparent transparent; }
+.ui-tree-twisty.leaf { cursor: default; }
+.ui-tree-twisty.leaf::before { display: none; }
+.ui-tree-check { flex: 0 0 auto; position: relative; width: 16px; height: 16px; margin-right: 8px; box-sizing: border-box; cursor: pointer; border: 2px solid var(--ui-border-strong); border-radius: 3px; background: var(--ui-surface); }
+.ui-tree-check.on { background: var(--ui-accent); border-color: var(--ui-accent); }
+.ui-tree-check.on::after { content: ""; position: absolute; left: 3px; top: 0; width: 4px; height: 8px; border: solid var(--ui-text-on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ui-tree-check.mixed { border-color: var(--ui-accent); }
+.ui-tree-check.mixed::after { content: ""; position: absolute; left: 2px; right: 2px; top: 5px; height: 2px; background: var(--ui-accent); }
+.ui-tree-cell.editing { overflow: visible; }
+input.ui-tree-edit[type=text] { flex: 1 1 auto; min-width: 0; min-height: 0; height: 26px; padding: 0 0.5rem; margin: 0 -0.35rem; border-radius: 3px; }
+input.ui-tree-edit[type=text]:focus { box-shadow: none; }

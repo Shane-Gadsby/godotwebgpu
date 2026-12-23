@@ -36,6 +36,7 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 | Tabs | `role=tablist` / `tab` / `tabpanel`: the engine does keys, pad, `aria-selected` and `hidden` (section 7) | click handlers that flip `aria-selected` and `hidden` |
 | Split panes (resizable divider) | a focusable `role=separator` between two flex children (section 7) | mouse handlers that set widths |
 | Menu bar, menu, submenus, check and radio items | `role=menubar` / `menu` / `menuitem*` with `popovertarget` (section 7) | arrow-key handlers and popover juggling |
+| A tree, with columns, check boxes, editing, sorting | the kit's `<ui-tree>` (section 7), on a virtual list | rows built by hand for every node |
 | Confirm box | `<dialog>` with `show_modal()` | an overlay `<div>` |
 | Menu, then settings, then back | `HtmlScreenStack` | `visible` on several views |
 | Buttons shown as key or pad glyphs | `<godot-input action="jump">` | images and device checks |
@@ -999,6 +1000,37 @@ practices and keeps the attributes in step; a page restyles them with the attrib
 	<div id="recent-menu" role="menu" popover><button role="menuitem">Level 1</button></div>
 </body></html>
 ```
+
+**A tree with columns: `<ui-tree>` (a UI kit component, task 635).** Control's `Tree` for a page: the ARIA treegrid pattern on a `bind:virtual` list, so a
+tree of 100,000 nodes builds the rows in view only. It is `ui_kit/components/ui-tree.{html,gd}` (the kit registers it; outside the kit copy the two files, and
+the `ui-tree` rules at the end of `kit.css`, and `HtmlView.register_component("ui-tree", html, gd)`). Give it a height (`ui-tree { height: 20rem }`).
+- **Data.** `nodes` is an Array of Dictionaries `{"id": 1, "name": "Weapons", "weight": 4, "children": [...], "expanded": true, "checked": false}` and `columns` an Array
+  of `{"key": "name", "title": "Name", "width": 240, "min_width": 40, "editable": true, "sortable": true, "resizable": true}`; a cell shows `str(node[key])`, the
+  first column also carries the twisty, the indent and the check box, and a column with a title makes a header. Pass them with `bind:attr.nodes="items"
+  bind:attr.columns="columns"` (the value itself arrives, not a copy) or set `tree.nodes = ...` on `el.get_component()`. `id` is the node's identity (keep them
+  all one type: a node with none gets a negative int); `expanded` and `checked` are written by the tree into your Dictionaries; the data is never reordered.
+  A change you make to the data yourself needs `refresh()`. Other attributes: `label` (the accessible name), `checkboxes`, `multiple`, `sortable="false"`, `resizable="false"`.
+- **Keys** (the ARIA treegrid keys, row to row): Up, Down, Home, End, Page Up and Page Down move; Right opens a closed node or steps into an open one; Left closes an open
+  node or steps out to its parent; Enter activates; Space selects, or checks with `checkboxes`; F2 edits; `*` opens the siblings; letters jump to a node by its first
+  column (the same letter again goes on to the next); with `multiple`, Shift+arrows extend, Ctrl+arrows move without selecting, Ctrl+Space toggles, Ctrl+A selects all.
+  Up from the first row goes to the header (Left and Right, Enter or Space sorts, Ctrl+Left and Ctrl+Right resize, Down goes back). The D-pad is the arrows and accept
+  selects a row, then activates it. The rows are one tab stop (the active row), and when a scroll has taken that row out of the window the scroll area is the stop instead and
+  puts the focus back on it.
+- **Mouse.** A click selects (Ctrl and Shift with `multiple`), the twisty opens, the box checks (a parent's box checks its subtree and shows all, some or none of its children), a double
+  click on an editable cell edits it and on any other activates the node and opens it, a click on a header sorts (ascending, descending, none), the edge of a header cell is dragged to resize
+  (a double click puts the width back; the last column takes what is left).
+- **Editing** (`"editable": true`): Enter or leaving the field keeps the text, Escape drops it; a number column stays a number and text that is not one is not taken.
+- **Reading it back.** Signals on `el.get_component()`: `selection_changed(ids)`, `activated(id)`, `toggled(id, expanded)`, `edited(id, key, old, new)`, `checked(id, state)`
+  (0, 1, 2 for mixed), `sorted(key, ascending)`, `column_resized(key, width)`; the host also gets bubbling events of the same news with no data (`select`, `activate`,
+  `toggle`, `edit`, `check`, `sort`, `resize`) for an `on:` handler, which reads the rest from the component. Methods: `refresh()`, `select(id, extend)`, `get_selected()`,
+  `focus_node(id)`, `scroll_to_node(id)`, `expand(id)`, `collapse(id)`, `toggle(id)`, `expand_all()`, `collapse_all()`, `set_checked(id, on)`, `sort_by(key, ascending)`,
+  `clear_sort()`, `begin_edit(id, key)`, `commit_edit()`, `cancel_edit()`, `get_node_data(id)`, `set_column_width(i, w)`.
+- **Limits.** Rows are 32 px (`bind:virtual` takes a literal); no drag to reorder yet; the keyboard moves between rows, not between the cells of a row; the header's gap for the scroll bar is measured on a scroll and on a change of the nodes, not
+  when the view is resized. Expanding, collapsing and sorting walk the visible nodes again (about 1.5 ms per 1,000 of them).
+- **What a screen reader gets.** `role="treegrid"` holding a header row and a `role="rowgroup"` of rows; each row has `aria-level` (1-based), `aria-posinset`, `aria-setsize`,
+  `aria-expanded` (absent on a leaf), `aria-selected`, and its real `aria-rowindex`; the grid has `aria-rowcount` and `aria-colcount`; the check box is `role="checkbox"` with `aria-checked`
+  `true`, `false` or `mixed`; headers carry `aria-sort`. The engine reads these on any grid made of divs (`aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`,
+  `aria-level`, `aria-posinset`, `aria-setsize`), so a tree of your own built on `bind:virtual` says the same with the attributes bound.
 
 **Scripted animation.** Times are milliseconds; `await` the signal.
 `await el.animate([{"opacity": 0}, {"opacity": 1}], {"duration": 200, "fill": "forwards"}).finished`, or
