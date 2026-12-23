@@ -55,10 +55,17 @@ public:
 		bool strict = false; // warnings fail the run too
 		bool all = false; // information too
 		bool json = false;
+		// Task 759.
+		bool fill_ids = false; // give every line and choice with no ID one, and write the file back (--fill-ids)
+		bool missing_translations = false; // lines the project's translations do not have (--missing-translations)
+		bool missing_audio = false; // lines the voice folder has no recording of (--missing-audio)
+		bool include_choices = false; // what the player says counts as voiced (--include-choices)
+		Vector<String> locales; // --locales de,fr: empty is every locale with translations, or every folder of the voice folder
+		String voice_folder; // --voice-folder: empty is the project's `dialogue/voice/folder`
 	};
 
 	// The checks without the printing: tests and tools call this. Paths are res:// or file system paths.
-	static Vector<Problem> check(const Options &p_options, int *r_files = nullptr);
+	static Vector<Problem> check(const Options &p_options, int *r_files = nullptr, int *r_ids_added = nullptr);
 	static int count_severity(const Vector<Problem> &p_problems, const String &p_severity);
 	static String format_text(const Vector<Problem> &p_problems, int p_files);
 	static String format_json(const Vector<Problem> &p_problems, int p_files);

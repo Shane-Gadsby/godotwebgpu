@@ -1055,6 +1055,43 @@ func test_talk_box_plays_a_talk_file() -> void:
 	_drain(ui)
 
 
+func test_talk_box_copes_with_long_pseudo_localised_text() -> void:
+	# Pseudo-localisation (task 759): every line accented and about 40% longer, to see what a long translation does to the box.
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var talk := DialogueResource.new()
+	talk.source = "\n".join([
+		"speaker marra \"Marra\" color:#e6b450",
+		"node start {",
+		"    marra: The lantern is failing and the wick is nearly gone, so will you carry it up the stairs for me before the fog comes in?  #id:p-0001",
+		"    - I will carry it up the stairs right now, and I will mind the wick.  #id:p-0002 {",
+		"        -> END",
+		"    }",
+		"}",
+	])
+	_check(talk.is_valid(), "the file has problems: %s" % str(talk.get_problems(false)))
+	var view := await _open("talk")
+	var ui := _tester(view)
+	view.pseudo_localisation = DialogueLocalisation.PSEUDO_BOTH
+	_eq(view.play(talk, "start"), OK, "play")
+	ui.settle()
+	var shown: String = view.dialogue.plain
+	_check(shown.begins_with("\u00ab") and shown.ends_with("\u00bb"), "the line is lengthened and marked at both ends: %s" % shown)
+	_check(shown.length() > 130 * 1.3, "the line is longer than it was")
+	_check(ui.assert_visible(".ui-talk"), "the box shows")
+	var viewport := Vector2(1280, 720)
+	var r := ui.get_rect(".ui-talk")
+	_check(r.position.x >= -0.5 and r.end.x <= viewport.x + 0.5 and r.end.y <= viewport.y + 0.5, "the box stays on the screen with the long line: %s" % str(r))
+	var text_rect := ui.get_rect("#text")
+	_check(text_rect.end.y <= viewport.y + 0.5 and text_rect.end.x <= r.end.x + 0.5, "the text stays inside the box: %s in %s" % [str(text_rect), str(r)])
+	view.advance()
+	ui.settle()
+	_eq(ui.query_all(".dlg-choice").size(), 1, "the choice shows")
+	var choice_rect := ui.get_rect(".dlg-choice")
+	_check(choice_rect.end.x <= viewport.x + 0.5 and choice_rect.end.y <= viewport.y + 0.5, "the long choice stays on the screen: %s" % str(choice_rect))
+	view.pseudo_localisation = DialogueLocalisation.PSEUDO_OFF
+	_drain(ui)
+
+
 func test_shop_buys_sells_and_refuses_what_cannot_be_afforded() -> void:
 	var view := await _open("shop")
 	var ui := _tester(view)

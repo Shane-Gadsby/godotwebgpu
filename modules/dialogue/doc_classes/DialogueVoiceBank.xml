@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueVoiceBank" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Finds the recorded audio of a conversation by line ID and locale.
+	</brief_description>
+	<description>
+		A [DialogueVoiceBank] is how a [DialogueRunner] finds the recording of a line. There is no list to keep: a recording is a file named after the line's [code]#id[/code], in a folder per locale.
+		[codeblock lang=text]
+		res://dialogue/voice/en/mar-0001.ogg
+		res://dialogue/voice/de/mar-0001.ogg
+		[/codeblock]
+		[b]Where it looks.[/b] For a locale such as [code]de_AT[/code] it tries the folder [code]de_AT[/code], then [code]de[/code], then the [member fallback_locale] folder, and last a file straight in [member folder] with no locale. The first file found wins; [member extensions] says which file types count. [member streams] holds audio that is not in files and is looked at first.
+		[b]Nothing found is not an error.[/b] [method get_stream] returns [code]null[/code] and the runner shows the line as text ([signal DialogueRunner.voice_missing]).
+		[codeblock]
+		var bank := DialogueVoiceBank.new()          # the folder is the project setting dialogue/voice/folder
+		var talk := DialogueRunner.new()
+		talk.voice_bank = bank
+		talk.voice_locale = "en"                      # original voice under translated text
+		[/codeblock]
+		Recording files are found by name, so a recording dropped into the folder works with no import list to edit. In an exported game the files are the imported audio, found through the importer's remap.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clear_cache">
+			<return type="void" />
+			<description>
+				Forgets which files were found. The bank remembers a lookup (including "there is none") until this is called, so call it when recording files are added while the game is running.
+			</description>
+		</method>
+		<method name="get_locale_chain" qualifiers="const">
+			<return type="PackedStringArray" />
+			<param index="0" name="locale" type="String" default="&quot;&quot;" />
+			<param index="1" name="include_fallback" type="bool" default="true" />
+			<description>
+				Returns the locales looked in for [param locale], best first: the locale, its language ([code]de_AT[/code] gives [code]de[/code]) and, when [param include_fallback] is [code]true[/code], the [member fallback_locale]. An empty [param locale] is the game's locale.
+			</description>
+		</method>
+		<method name="get_locales" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the locales this bank has: the sub-folders of [member folder] and the keys of [member streams].
+			</description>
+		</method>
+		<method name="get_stream" qualifiers="const">
+			<return type="AudioStream" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Returns the recording of a line, or [code]null[/code] when there is none anywhere in the locale chain.
+			</description>
+		</method>
+		<method name="get_stream_path" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="locale" type="String" default="&quot;&quot;" />
+			<param index="2" name="exact" type="bool" default="false" />
+			<description>
+				Returns the path of the recording file of a line, or an empty string. With [param exact] set only the locale itself and its language are looked in, not the fallback locale or the folder with no locale: it is how a report asks whether a line has [i]its own[/i] recording.
+			</description>
+		</method>
+		<method name="has_stream" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="locale" type="String" default="&quot;&quot;" />
+			<param index="2" name="exact" type="bool" default="false" />
+			<description>
+				Returns [code]true[/code] when [method get_stream_path] finds a file, or [member streams] has the line. See [method get_stream_path] for [param exact].
+			</description>
+		</method>
+		<method name="set_stream">
+			<return type="void" />
+			<param index="0" name="locale" type="String" />
+			<param index="1" name="line_id" type="String" />
+			<param index="2" name="stream" type="AudioStream" />
+			<description>
+				Sets the audio of a line in [member streams]. A [code]null[/code] [param stream] removes it.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="extensions" type="PackedStringArray" setter="set_extensions" getter="get_extensions" default="PackedStringArray(&quot;ogg&quot;, &quot;wav&quot;, &quot;mp3&quot;)">
+			The file extensions looked for, in order.
+		</member>
+		<member name="fallback_locale" type="String" setter="set_fallback_locale" getter="get_fallback_locale" default="&quot;en&quot;">
+			The locale whose recordings play when the wanted locale has none. Empty for no fallback. Recordings straight in [member folder] count as this locale's own.
+		</member>
+		<member name="folder" type="String" setter="set_folder" getter="get_folder" default="&quot;res://dialogue/voice&quot;">
+			The folder with a sub-folder per locale. A new bank starts with the project setting [member ProjectSettings.dialogue/voice/folder].
+		</member>
+		<member name="streams" type="Dictionary" setter="set_streams" getter="get_streams" default="{}">
+			Audio not kept in files: a [Dictionary] of locale to a [Dictionary] of line ID to [AudioStream]. It wins over the folder.
+		</member>
+	</members>
+</class>

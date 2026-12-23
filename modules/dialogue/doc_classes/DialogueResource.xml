@@ -113,7 +113,7 @@
 			<return type="int" />
 			<param index="0" name="prefix" type="String" default="&quot;&quot;" />
 			<description>
-				Gives every line and choice that has no [code]#id[/code] one, [code]prefix-0001[/code] and up, above every number used before, and above any number given before even if that line was deleted. An empty [param prefix] is the first three letters of the file's name. Returns how many IDs were made.
+				Gives every line and choice that has no [code]#id[/code] one, [code]prefix-0001[/code] and up, above every number used before, and above any number given before even if that line was deleted. An empty [param prefix] is the prefix the file's IDs already have, or else the first three letters of the file's name made different from every other conversation's prefix in the project (a translation or a recording is found by the ID alone, so IDs must not repeat across files). Returns how many IDs were made.
 			</description>
 		</method>
 		<method name="find_node_id">

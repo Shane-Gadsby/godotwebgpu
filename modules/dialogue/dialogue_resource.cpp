@@ -30,6 +30,8 @@
 
 #include "dialogue_resource.h"
 
+#include "dialogue_localisation.h"
+
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
 
@@ -464,7 +466,8 @@ int DialogueResource::rename_node(const String &p_old, const String &p_new) {
 }
 
 int DialogueResource::assign_line_ids(const String &p_prefix) {
-	const int n = tree.assign_line_ids(p_prefix.is_empty() ? default_prefix(get_path()) : p_prefix);
+	// With no prefix given, the file keeps the one its IDs have, and a new file gets one no other file of the project uses.
+	const int n = tree.assign_line_ids(p_prefix.is_empty() ? DialogueLocalisation::unique_prefix(get_path(), Ref<DialogueResource>(this)) : p_prefix);
 	if (n > 0) {
 		_edited();
 	}

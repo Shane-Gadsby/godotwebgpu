@@ -4,10 +4,10 @@ For an AI coding agent writing a game on this fork. Read it before you write or 
 from code, show one in an `HtmlView`, or build an editor or tool that edits dialogue.
 
 - **Scope:** the dialogue module (`modules/dialogue/`): `.talk` and `.cast` files, `DialogueResource`, `DialogueRunner`, the script
-  editor support, the graph editor, the checker, barks (`DialogueBarks`, `DialogueActor`, section 9) and the kit's `talk` screen
-  (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`). Translations and voice-over are not built yet (section 10).
-- **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`, `DialogueBarks`, `DialogueActor`). Design:
-  `webgpu_notes/pending/757.md`, `758.md` and `760.md` until they are folded in.
+  editor support, the graph editor, the checker, barks (`DialogueBarks`, `DialogueActor`, section 9), translations and voice-over
+  (section 10) and the kit's `talk` screen (`modules/html_ui/kits/game_ui/ui_kit/screens/talk.*`).
+- **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`, `DialogueBarks`, `DialogueActor`, `DialogueVoiceBank`,
+  `DialogueLocalisation`). Design: `webgpu_notes/pending/757.md`, `758.md`, `759.md` and `760.md` until they are folded in.
 - **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`, the kit's `talk` test
   (`modules/html_ui/kits/game_ui/tests/run.sh --only=talk`), and this guide's checker
   (`docs/agents/tests/check_engine_guides.sh` with `GUIDES=Dialogue-Agent-Guide.md`).
@@ -17,8 +17,9 @@ from code, show one in an `HtmlView`, or build an editor or tool that edits dial
 1. **The text file is the truth.** Write `.talk` files as text. Anything made without text (a graph, a tool, code) goes through
    the `DialogueResource` edit methods and is written back as text; reading that text gives the same tree.
 2. **Braces only.** A block is `{ ... }`. There is no indentation form. Indentation is four spaces, and the writer sets it.
-3. **Every line and choice gets an id**, `#id:abc-0001`. Translations and voice-over are keyed by it. `assign_line_ids()` makes the
-   missing ones and never reuses a number (the file's `//@next-id` footer remembers the highest).
+3. **Every line and choice gets an id**, `#id:abc-0001`. Translations and voice-over are keyed by it, and by it alone, so an ID is
+   unique in the whole project, not only the file. `assign_line_ids()` makes the missing ones and never reuses a number (the file's
+   `//@next-id` footer remembers the highest). Editing a line's text, moving it or renaming the file never changes its ID.
 4. **A conversation reads the game through names.** `Quest.met_keeper` is the object `Quest` in the `context` you pass to `start()`
    (an Object, a Dictionary, or an Array of them), or an autoload. Unknown names are `null`, so an optional thing is falsy.
 5. **`cue` is the way a file talks to the game.** `cue camera close_up marra` emits `DialogueRunner.cue("camera", ["close_up", "marra"])`.
@@ -181,6 +182,9 @@ The page root carries `data-mood` and `data-speaker`, so a style can follow them
 ## 5. The exact API
 
 <!-- check:api -->
+`DialogueLocalisation` `get_lines` `fill_line_ids` `get_id_clashes` `translate_line` `has_translation` `get_translation_locales` `pseudo_localise` `make_pot` `make_csv` `make_recording_script` `save_recording_scripts` `make_snapshot` `get_missing_translations` `get_missing_voice` `PSEUDO_OFF` `PSEUDO_ACCENTS` `PSEUDO_LONG` `PSEUDO_BOTH`
+`DialogueVoiceBank` `get_stream` `get_stream_path` `has_stream` `set_stream` `get_locales` `get_locale_chain` `clear_cache` `folder` `fallback_locale` `extensions` `streams`
+`DialogueRunner` `stop_voice` `get_voice_stream` `is_voice_playing` `voice_started` `voice_missing` `voice_finished` `use_translations` `pseudo_localisation` `voice_bank` `voice_locale` `voice_auto_play` `voice_cut_on_advance` `voice_bus`
 `DialogueRunner` `start` `stop` `advance` `choose` `is_active` `get_choices` `get_line` `set_variable` `get_variable` `set_variables` `set_context` `set_resources` `reset_memory` `get_visit_count` `set_seed` `tick` `get_clock` `get_save_state` `set_save_state` `started` `line_started` `choices_presented` `choice_made` `cue` `finished` `error_raised` `changed` `STATE_IDLE` `STATE_LINE` `STATE_CHOICES` `STATE_WAITING` `STATE_RUNNING`
 `DialogueRunner` `active` `state` `speaker` `speaker_id` `text` `html` `plain` `mood` `portrait` `color` `voice` `line_id` `tags` `choices` `has_choices` `can_advance` `node_name` `finish_reason` `variables` `memory` `resources` `context`
 `DialogueResource` `source` `is_valid` `get_problems` `write` `format` `get_node_names` `get_pool_names` `has_node` `get_speakers` `get_line_ids` `get_cast_files`
@@ -319,7 +323,111 @@ Traps: a bark cooldown is kept per **file path and line id**, so an unsaved reso
 conversation `call pool` uses the same ranking (priority, specificity, cooldowns) but has no actor. `[cooldown]` on a pool is for everyone, not per actor. `trigger()` without
 an actor and with no actors in the scene still plays and fires `bark_started` with a `null` actor; nothing is shown. Added files stay added until `remove_resource()`.
 
-## 10. Not built yet (phase 3 and later)
+## 10. Line IDs, translations, voice-over and pseudo-localisation
 
-Translations and voice-over keyed by line id; `[speed]` and multi-line BBCode ranges; other pre-built boxes for barks; the kit's talk box
-inside the preview.
+**Line IDs.** `#id:mar-0001` on every line and choice. **Node > Add line IDs** (one file), **Translate > Add line IDs to every conversation**
+(the project) and `godot --headless --dialogue-check --fill-ids` (any files, from a script or CI) all call the same code: a file keeps the
+prefix its IDs already have, a file with none gets three letters of its name made different from every other file's, and a number is
+never given twice. The checker says `line.no_id` (warning) for a missing one and `line.id_duplicate` / `line.id_duplicate_file` (error)
+for one used twice in the file / in another file. The graph shows each line's ID at the end of its row (or "no ID").
+
+**Translation at run time.** The runner asks the project's translations for a line by its ID (a CSV key), then by the text with the ID
+as context (a PO `msgctxt`), in the game's locale and then the fallback locale; with neither, the text in the file shows, so a gap is
+never an empty box. The same goes for a choice, for a locked choice's reason (key `<choice id>.locked`) and for a speaker's name (key
+`speaker.<id>`). `{expression}` markers in a translation are replaced as in the file. `line["translated"]` says whether one was found;
+`runner.use_translations = false` shows the file. Nothing here changes `TranslationServer`'s own pseudolocalization setting.
+
+**Translation files.** `DialogueLocalisation.make_pot(files)` is a PO template (`msgctxt` is the ID, `msgid` the text, `#.` comments say who
+speaks, in which node, what came before, the translator's `//:` note and the `#dir:`). `make_csv(files, locales, {"existing": csv})` is
+what the CSV importer reads (`keys`, a column per locale, `_kind _speaker _node _context _notes _source _status` columns it ignores): it
+keeps what is translated, and `_status` says `new` or `changed` so a translator sees what to redo. Backslashes and line breaks are escaped
+the way the importer unescapes them. The editor writes both to `res://dialogue/translations/` from the **Translate** menu.
+
+**Voice-over.** A recording is a file named after the line ID in a folder per locale, `res://dialogue/voice/de/mar-0001.ogg` (`.wav`,
+`.mp3` too; the folder is the project setting `dialogue/voice/folder`). `DialogueVoiceBank` finds it: the locale, then its language
+(`de_AT` to `de`), then `fallback_locale` (`en`), then a file straight in the folder. `runner.voice_bank = DialogueVoiceBank.new()` is all
+the runner needs: it plays the recording on its own `AudioStreamPlayer` (bus `voice_bus`, only while it is in the tree), cuts it when the line is
+advanced (`voice_cut_on_advance`), and emits `voice_started(line_id, stream)`, `voice_missing(line_id)` (no recording: the line shows as text,
+nothing is an error) and `voice_finished(line_id)`. `voice_auto_play = false` leaves playing to the game (a positional player, say).
+`voice_locale` is separate from the text locale: the original voice under translated text. Choices are not voiced by the runner.
+
+```gdscript res://run/dialogue_loc.gd
+extends SceneTree
+
+var failures := 0
+
+
+func check(ok: bool, what: String) -> void:
+	print(("ok   " if ok else "FAIL ") + what)
+	if not ok:
+		failures += 1
+
+
+func _initialize() -> void:
+	var talk := DialogueResource.new()
+	talk.source = "\n".join([
+		"speaker marra \"Marra\"",
+		"node start {",
+		"    marra: The lantern is failing.  #id:mar-0001",
+		"    marra: Will you carry it?  #id:mar-0002",
+		"}",
+	])
+	var de := Translation.new()
+	de.locale = "de"
+	de.add_message("mar-0001", "Die Laterne erlischt.")
+	TranslationServer.add_translation(de)
+	TranslationServer.set_locale("de")
+	var bank := DialogueVoiceBank.new()
+	bank.folder = ""
+	bank.set_stream("de", "mar-0001", AudioStreamWAV.new())
+	var runner := DialogueRunner.new()
+	runner.voice_bank = bank
+	var voiced: Array = []
+	var silent: Array = []
+	runner.voice_started.connect(func(id: String, _stream: AudioStream) -> void: voiced.append(id))
+	runner.voice_missing.connect(func(id: String) -> void: silent.append(id))
+	check(runner.start(talk) == OK, "start")
+	check(runner.plain == "Die Laterne erlischt." and runner.get_line()["translated"], "a translated line, found by its ID")
+	check(voiced == ["mar-0001"], "its recording was found")
+	runner.advance()
+	check(runner.plain == "Will you carry it?" and not runner.get_line()["translated"], "no German for this one: the file's text")
+	check(silent == ["mar-0002"], "and no recording: said so, not an error")
+
+	# Pseudo-localisation: accents and extra length that leave tags and {expressions} alone.
+	var pseudo := DialogueLocalisation.pseudo_localise("Hello [b]you[/b], {Player.name}", DialogueLocalisation.PSEUDO_ACCENTS)
+	check(pseudo.contains("[b]") and pseudo.contains("{Player.name}") and pseudo != "Hello [b]you[/b], {Player.name}", "accents, tags kept")
+	check(DialogueLocalisation.pseudo_localise("Hello", DialogueLocalisation.PSEUDO_LONG).length() > 7, "longer")
+
+	# A recording script for an actor, and the lines with no German.
+	var dir := OS.get_user_data_dir()
+	DirAccess.make_dir_recursive_absolute(dir)
+	var file := dir.path_join("loc_demo.talk")
+	FileAccess.open(file, FileAccess.WRITE).store_string(talk.source)
+	var script := DialogueLocalisation.make_recording_script(PackedStringArray([file]), {"actor": "marra"})
+	check(script.contains("mar-0002,mar-0002.wav,Marra"), "a recording script row")
+	check(DialogueLocalisation.get_missing_translations(PackedStringArray([file]), PackedStringArray(["de"])).size() == 2, "the German gaps: line 2 and the speaker's name")
+	quit(1 if failures > 0 else 0)
+```
+
+**Exports and reports** (all in `DialogueLocalisation`, all taking the paths of `.talk` files or folders; none means the project):
+
+- `make_recording_script(files, options)` and `save_recording_scripts(files, folder, options)`: one CSV or HTML sheet per actor (the speaker's
+  `actor:` property, else the speaker) with the ID, the file name the recording should have, speaker, listener (`#to:`), line, context,
+  direction (`#dir:`), mood, node and status (`none`, `placeholder`, `recorded`, `final`, `needs_pickup`; a `#vo:` tag sets it).
+  Options: `actor`, `format` (`csv` or `html`), `locale`, `extension`, `choices`, `voice_bank`, `since`.
+- **Pickups:** `make_snapshot(files, label)` is JSON of what every line says today. Hand a script to the studio, keep the snapshot, and later
+  `make_recording_script(files, {"since": snapshot})` lists only the lines that are new or whose text changed, with the old text. The editor does
+  both from the **Translate** menu, into `res://dialogue/recordings/`.
+- `get_missing_translations(files, locales)` and `get_missing_voice(files, locales, bank, include_choices)`: one row per line and locale. A
+  fallback recording does not hide a gap: German is missing when only English exists. `#vo:none` marks a line that has no voice on purpose.
+- `godot --headless --path <project> --dialogue-check --missing-translations --missing-audio [--locales de,fr] [--voice-folder <dir>] [--include-choices]`
+  prints the same as warnings (`translation.missing`, `voice.missing`, one per line naming the locales); `--strict` fails on them. The editor's
+  Problems list shows them as information only when the project has translations or a voice folder.
+- **Pseudo-localisation:** `runner.pseudo_localisation = DialogueLocalisation.PSEUDO_BOTH` (or the kit box's `pseudo_localisation`, or the
+  Preview's text menu in the editor) shows every line accented and about 40% longer, wrapped in `«` `»`, with BBCode and `{expressions}`
+  intact. If the closing mark is missing on screen, the box clips a long translation.
+
+## 11. Not built yet
+
+`[speed]` and multi-line BBCode ranges; other pre-built boxes (visual novel, speech bubbles, a wheel);
+the kit's talk box inside the preview; lip sync; voice for choices played by the runner; per-locale recording status stored in the editor.

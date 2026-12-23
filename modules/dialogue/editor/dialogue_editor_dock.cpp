@@ -31,15 +31,18 @@
 #include "dialogue_editor_dock.h"
 
 #include "../dialogue_check.h"
+#include "../dialogue_localisation.h"
 #include "dialogue_editor.h"
 #include "dialogue_graph_view.h"
 #include "dialogue_preview.h"
 
 #include "core/input/input.h"
+#include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_saver.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/time.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
@@ -81,6 +84,19 @@ enum NodeMenu {
 	NM_PLAY,
 	NM_SCRIPT,
 };
+
+enum LocMenu {
+	LM_IDS_ALL,
+	LM_POT,
+	LM_CSV,
+	LM_SCRIPTS_CSV,
+	LM_SCRIPTS_HTML,
+	LM_SNAPSHOT,
+	LM_PICKUP,
+};
+
+const char *const TRANSLATIONS_FOLDER = "res://dialogue/translations";
+const char *const RECORDINGS_FOLDER = "res://dialogue/recordings";
 
 } // namespace
 
@@ -158,6 +174,22 @@ void DialogueEditorDock::_build_ui() {
 	pm->add_item(TTR("Open in the script editor"), NM_SCRIPT);
 	pm->connect(SceneStringName(id_pressed), callable_mp(this, &DialogueEditorDock::_node_menu_pressed));
 	bar->add_child(node_menu);
+	loc_menu = memnew(MenuButton);
+	loc_menu->set_text(TTR("Translate"));
+	loc_menu->set_flat(false);
+	loc_menu->set_tooltip_text(TTR("Line IDs for every conversation, translation files, recording scripts and pickups"));
+	PopupMenu *lm = loc_menu->get_popup();
+	lm->add_item(TTR("Add line IDs to every conversation"), LM_IDS_ALL);
+	lm->add_separator();
+	lm->add_item(TTR("Export translations (POT) to dialogue/translations"), LM_POT);
+	lm->add_item(TTR("Export translations (CSV, keeps what is translated)"), LM_CSV);
+	lm->add_separator();
+	lm->add_item(TTR("Export recording scripts per actor (CSV)"), LM_SCRIPTS_CSV);
+	lm->add_item(TTR("Export recording scripts per actor (HTML)"), LM_SCRIPTS_HTML);
+	lm->add_item(TTR("Take a recording snapshot"), LM_SNAPSHOT);
+	lm->add_item(TTR("Export pickup scripts since a snapshot..."), LM_PICKUP);
+	lm->connect(SceneStringName(id_pressed), callable_mp(this, &DialogueEditorDock::_loc_menu_pressed));
+	bar->add_child(loc_menu);
 	bar->add_child(memnew(VSeparator));
 	text_toggle = memnew(Button);
 	text_toggle->set_text(TTR("Text"));
@@ -301,6 +333,13 @@ void DialogueEditorDock::_build_ui() {
 	new_dialog->set_title(TTR("New conversation"));
 	new_dialog->connect("file_selected", callable_mp(this, &DialogueEditorDock::_new_conversation_chosen));
 	add_child(new_dialog);
+	since_dialog = memnew(EditorFileDialog);
+	since_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
+	since_dialog->set_access(EditorFileDialog::ACCESS_RESOURCES);
+	since_dialog->add_filter("*.json", TTR("Recording snapshot"));
+	since_dialog->set_title(TTR("Lines changed since which snapshot?"));
+	since_dialog->connect("file_selected", callable_mp(this, &DialogueEditorDock::_pickup_chosen));
+	add_child(since_dialog);
 
 	_show_page();
 }
@@ -645,7 +684,7 @@ String DialogueEditorDock::_fix_label(const Dictionary &p_problem, String *r_nam
 	if (code_name == "line.no_id") {
 		return TTR("Add line IDs");
 	}
-	if (code_name == "line.id_duplicate") {
+	if (code_name == "line.id_duplicate" || code_name == "line.id_duplicate_file") {
 		return TTR("Give this one a new ID");
 	}
 	return String();
@@ -656,6 +695,11 @@ void DialogueEditorDock::_update_problems() {
 		return;
 	}
 	problems = res->get_problems(true);
+	if (!path.is_empty() && path.get_extension().to_lower() == "talk") {
+		// Task 759: an ID another conversation has, and (only when the project has translations or a voice folder) what lacks one.
+		problems.append_array(DialogueLocalisation::get_id_clashes(res, path));
+		problems.append_array(DialogueLocalisation::get_file_problems(res, path, "info"));
+	}
 	problem_tree->clear();
 	TreeItem *root = problem_tree->create_item();
 	int errors = 0;
@@ -908,7 +952,141 @@ void DialogueEditorDock::run_command(const String &p_command) {
 		find_edit->grab_focus();
 	} else if (p_command == "new_conversation") {
 		_new_conversation_pressed();
+	} else if (p_command == "ids_all") {
+		_loc_menu_pressed(LM_IDS_ALL);
+	} else if (p_command == "export_pot") {
+		_loc_menu_pressed(LM_POT);
+	} else if (p_command == "export_csv") {
+		_loc_menu_pressed(LM_CSV);
+	} else if (p_command == "export_scripts") {
+		_loc_menu_pressed(LM_SCRIPTS_CSV);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Line IDs, translations and recordings for the whole project (task 759)
+
+bool DialogueEditorDock::_write_project_file(const String &p_path, const String &p_text) {
+	DirAccess::make_dir_recursive_absolute(p_path.get_base_dir());
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+	if (f.is_null()) {
+		_show_toast(vformat(TTR("Could not write %s."), p_path));
+		return false;
+	}
+	f->store_string(p_text);
+	return true;
+}
+
+void DialogueEditorDock::_scan_after_export() {
+	if (EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->scan();
+	}
+}
+
+void DialogueEditorDock::_loc_menu_pressed(int p_id) {
+	PackedStringArray all;
+	{
+		Vector<String> found;
+		DialogueLocalisation::collect_project_files("res://", found);
+		for (const String &f : found) {
+			all.push_back(f);
+		}
+	}
+	if (all.is_empty() && p_id != LM_IDS_ALL) {
+		_show_toast(TTR("The project has no .talk files."));
+		return;
+	}
+	switch (p_id) {
+		case LM_IDS_ALL: {
+			int n = 0;
+			PackedStringArray others;
+			for (const String &f : all) {
+				if (f != path) {
+					others.push_back(f);
+				}
+			}
+			if (res.is_valid() && !path.is_empty()) {
+				_flush();
+				n += graph->op_add_line_ids();
+				_save();
+			}
+			if (!others.is_empty()) {
+				n += DialogueLocalisation::fill_line_ids(others);
+				_scan_after_export();
+			}
+			_show_toast(n > 0 ? vformat(TTR("%d line IDs added."), n) : TTR("Every line already has an ID."));
+		} break;
+		case LM_POT: {
+			const String target = String(TRANSLATIONS_FOLDER).path_join("dialogue.pot");
+			if (_write_project_file(target, DialogueLocalisation::make_pot(all))) {
+				_scan_after_export();
+				_show_toast(vformat(TTR("Wrote %s. Open it in a translation tool, or add it to Project Settings > Localization."), target));
+			}
+		} break;
+		case LM_CSV: {
+			const String target = String(TRANSLATIONS_FOLDER).path_join("dialogue.csv");
+			Dictionary options;
+			if (FileAccess::exists(target)) {
+				options["existing"] = target;
+			}
+			PackedStringArray locales = DialogueLocalisation::get_translation_locales();
+			if (_write_project_file(target, DialogueLocalisation::make_csv(all, locales, options))) {
+				_scan_after_export();
+				_show_toast(vformat(TTR("Wrote %s. Add a column named after a locale (de, fr...) for each language, and translate."), target));
+			}
+		} break;
+		case LM_SCRIPTS_CSV:
+		case LM_SCRIPTS_HTML: {
+			Dictionary options;
+			options["format"] = p_id == LM_SCRIPTS_HTML ? "html" : "csv";
+			options["voice_bank"] = Ref<DialogueVoiceBank>(memnew(DialogueVoiceBank));
+			const PackedStringArray written = DialogueLocalisation::save_recording_scripts(all, RECORDINGS_FOLDER, options);
+			_scan_after_export();
+			_show_toast(vformat(TTR("Wrote %d recording scripts to %s."), written.size(), String(RECORDINGS_FOLDER)));
+		} break;
+		case LM_SNAPSHOT: {
+			const String date = Time::get_singleton()->get_date_string_from_system();
+			String target = String(RECORDINGS_FOLDER).path_join("snapshots").path_join(date + ".json");
+			int n = 2;
+			while (FileAccess::exists(target)) {
+				target = String(RECORDINGS_FOLDER).path_join("snapshots").path_join(date + "-" + itos(n++) + ".json");
+			}
+			if (_write_project_file(target, DialogueLocalisation::make_snapshot(all, target.get_file().get_basename(), date))) {
+				_scan_after_export();
+				_show_toast(vformat(TTR("Wrote %s. Export pickup scripts against it after the lines change."), target));
+			}
+		} break;
+		case LM_PICKUP: {
+			since_dialog->set_current_dir(String(RECORDINGS_FOLDER).path_join("snapshots"));
+			since_dialog->popup_file_dialog();
+		} break;
+		default:
+			break;
+	}
+}
+
+void DialogueEditorDock::_pickup_chosen(const String &p_snapshot) {
+	Vector<String> found;
+	DialogueLocalisation::collect_project_files("res://", found);
+	PackedStringArray all;
+	for (const String &f : found) {
+		all.push_back(f);
+	}
+	if (res.is_valid() && !path.is_empty()) {
+		_flush();
+		_save(); // what is on disk is what is exported
+	}
+	Dictionary options;
+	options["since"] = p_snapshot;
+	options["voice_bank"] = Ref<DialogueVoiceBank>(memnew(DialogueVoiceBank));
+	int total = 0;
+	const String folder = String(RECORDINGS_FOLDER).path_join("pickups");
+	for (const char *format : { "csv", "html" }) {
+		options["format"] = format;
+		total += DialogueLocalisation::save_recording_scripts(all, folder, options).size();
+	}
+	_scan_after_export();
+	_show_toast(total > 0 ? vformat(TTR("Wrote %d pickup scripts to %s."), total, folder) : TTR("Nothing changed since that snapshot."));
 }
 
 void DialogueEditorDock::_open_in_script_editor() {
@@ -1097,6 +1275,10 @@ DialogueEditorPlugin::DialogueEditorPlugin() {
 			{ "Dialogue: Move the selected lines into a new node", "dialogue/extract", "extract" },
 			{ "Dialogue: Tidy the graph", "dialogue/tidy", "tidy" },
 			{ "Dialogue: Add line IDs", "dialogue/ids", "ids" },
+			{ "Dialogue: Add line IDs to every conversation", "dialogue/ids_all", "ids_all" },
+			{ "Dialogue: Export translations (POT)", "dialogue/export_pot", "export_pot" },
+			{ "Dialogue: Export translations (CSV)", "dialogue/export_csv", "export_csv" },
+			{ "Dialogue: Export recording scripts", "dialogue/export_scripts", "export_scripts" },
 			{ "Dialogue: Play from the cursor (conversation, talk)", "dialogue/play", "play" },
 			{ "Dialogue: Find in all conversations", "dialogue/find", "find" },
 		};

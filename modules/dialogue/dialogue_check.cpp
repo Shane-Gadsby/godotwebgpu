@@ -30,7 +30,9 @@
 
 #include "dialogue_check.h"
 
+#include "dialogue_localisation.h"
 #include "dialogue_resource.h"
+#include "dialogue_voice_bank.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
@@ -77,7 +79,7 @@ void DialogueCheck::collect_files(const String &p_path, Vector<String> &r_files)
 	}
 }
 
-Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, int *r_files) {
+Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, int *r_files, int *r_ids_added) {
 	Vector<String> files;
 	if (p_options.paths.is_empty()) {
 		collect_files("res://", files);
@@ -87,6 +89,45 @@ Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, in
 		}
 	}
 	Vector<Problem> out;
+	if (p_options.fill_ids) {
+		PackedStringArray talk_files;
+		for (const String &f : files) {
+			talk_files.push_back(f);
+		}
+		const int added = DialogueLocalisation::fill_line_ids(talk_files);
+		if (r_ids_added) {
+			*r_ids_added = added;
+		}
+	}
+	Ref<DialogueVoiceBank> bank;
+	PackedStringArray locales;
+	for (const String &l : p_options.locales) {
+		locales.push_back(l);
+	}
+	if (p_options.missing_audio) {
+		bank.instantiate();
+		if (!p_options.voice_folder.is_empty()) {
+			bank->set_folder(p_options.voice_folder);
+		}
+		if (!DirAccess::dir_exists_absolute(bank->get_folder())) {
+			Problem pr;
+			pr.file = "(project)";
+			pr.severity = "warning";
+			pr.code = "voice.none";
+			pr.message = "There is no voice folder `" + bank->get_folder() + "`: give one with --voice-folder, or set `dialogue/voice/folder`.";
+			out.push_back(pr);
+			bank.unref();
+		}
+	}
+	if (p_options.missing_translations && locales.is_empty() && DialogueLocalisation::get_translation_locales().is_empty()) {
+		Problem pr;
+		pr.file = "(project)";
+		pr.severity = "warning";
+		pr.code = "translation.none";
+		pr.message = "The project has no translations to check against (`internationalization/locale/translations`): give the locales with --locales.";
+		out.push_back(pr);
+	}
+	HashMap<String, String> id_owner; // line ID -> `file:line`, to find one used in two files
 	for (const String &path : files) {
 		Ref<DialogueResource> res;
 		res.instantiate();
@@ -114,6 +155,46 @@ Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, in
 				continue;
 			}
 			out.push_back(pr);
+		}
+		if (path.get_extension().to_lower() != "talk") {
+			continue;
+		}
+		// An ID is a key for the whole project: a translation or a recording is found by it alone.
+		Vector<DialogueTalk::Stmt *> keyed = res->get_tree().find_all(DialogueTalk::ST_LINE);
+		keyed.append_array(res->get_tree().find_all(DialogueTalk::ST_CHOICE));
+		for (const DialogueTalk::Stmt *s : keyed) {
+			const String id = s->get_tag("id");
+			if (id.is_empty()) {
+				continue;
+			}
+			HashMap<String, String>::Iterator it = id_owner.find(id);
+			if (it && !it->value.begins_with(path + ":")) {
+				Problem pr;
+				pr.file = path;
+				pr.line = s->line;
+				pr.column = s->column;
+				pr.severity = "error";
+				pr.code = "line.id_duplicate_file";
+				pr.message = "The ID `" + id + "` is also used at " + it->value + ". A translation or a recording is found by the ID alone, so each line of the project needs its own.";
+				out.push_back(pr);
+			} else if (!it) {
+				id_owner[id] = path + ":" + itos(s->line);
+			}
+		}
+		const bool voice = p_options.missing_audio && bank.is_valid();
+		if (p_options.missing_translations || voice) {
+			const Array found = DialogueLocalisation::get_file_problems(res, path, "warning", locales, p_options.missing_translations, voice, bank, p_options.include_choices);
+			for (int i = 0; i < found.size(); i++) {
+				const Dictionary d = found[i];
+				Problem pr;
+				pr.file = path;
+				pr.line = d["line"];
+				pr.column = d["column"];
+				pr.severity = d["severity"];
+				pr.code = d["code"];
+				pr.message = d["message"];
+				out.push_back(pr);
+			}
 		}
 	}
 	if (r_files) {
@@ -180,6 +261,22 @@ int DialogueCheck::run(const List<String> &p_args) {
 			options.all = true;
 		} else if (arg == "--json") {
 			options.json = true;
+		} else if (arg == "--fill-ids") {
+			options.fill_ids = true;
+		} else if (arg == "--missing-translations") {
+			options.missing_translations = true;
+		} else if (arg == "--missing-audio") {
+			options.missing_audio = true;
+		} else if (arg == "--include-choices") {
+			options.include_choices = true;
+		} else if (arg == "--locales" && E->next()) {
+			E = E->next();
+			for (const String &l : E->get().split(",", false)) {
+				options.locales.push_back(l.strip_edges());
+			}
+		} else if (arg == "--voice-folder" && E->next()) {
+			E = E->next();
+			options.voice_folder = E->get();
 		} else if (arg == "--path" && E->next()) {
 			E = E->next(); // the project, which the engine has read already
 		} else if (!arg.begins_with("-")) {
@@ -191,7 +288,11 @@ int DialogueCheck::run(const List<String> &p_args) {
 		return 1;
 	}
 	int files = 0;
-	const Vector<Problem> problems = check(options, &files);
+	int ids_added = 0;
+	const Vector<Problem> problems = check(options, &files, &ids_added);
+	if (options.fill_ids && !options.json) {
+		OS::get_singleton()->print("%d line ID(s) added.\n", ids_added);
+	}
 	if (options.json) {
 		OS::get_singleton()->print("%s\n", format_json(problems, files).utf8().get_data());
 	} else {
@@ -202,5 +303,5 @@ int DialogueCheck::run(const List<String> &p_args) {
 }
 
 const char *DialogueCheck::get_help() {
-	return "Check the .talk and .cast files of the project given by --path (or the files and folders after it) and say what is wrong as file:line:column: severity: message [code]: syntax errors, jumps to nodes that do not exist, speakers nobody declared, lines without an ID or sharing one, nodes nothing leads to, empty nodes, and expressions that do not parse. Exit code 1 when there is an error (--strict: or a warning) or the command line is wrong (that message is on standard error); 0 otherwise. Add --json for machine-readable output and --all for the information messages too.\n";
+	return "Check the .talk and .cast files of the project given by --path (or the files and folders after it) and say what is wrong as file:line:column: severity: message [code]: syntax errors, jumps to nodes that do not exist, speakers nobody declared, lines without an ID or sharing one, nodes nothing leads to, empty nodes, and expressions that do not parse. Add --fill-ids to give every line and choice without an ID one and write the files back; --missing-translations and --missing-audio to list the lines the project's translations (or --locales de,fr) and the voice folder (--voice-folder, default dialogue/voice/folder; --include-choices for what the player says) lack. Exit code 1 when there is an error (--strict: or a warning) or the command line is wrong (that message is on standard error); 0 otherwise. Add --json for machine-readable output and --all for the information messages too.\n";
 }

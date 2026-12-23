@@ -37,6 +37,7 @@
 #include "scene/gui/button.h"
 #include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
+#include "scene/gui/option_button.h"
 #include "scene/gui/rich_text_label.h"
 #include "scene/gui/split_container.h"
 #include "scene/gui/tree.h"
@@ -388,11 +389,16 @@ void DialoguePreview::_rebuild_variables() {
 	rebuilding = false;
 }
 
+void DialoguePreview::_pseudo_selected(int p_index) {
+	runner->set_pseudo_localisation(p_index);
+}
+
 void DialoguePreview::_bind_methods() {
 }
 
 DialoguePreview::DialoguePreview() {
 	runner = memnew(DialogueRunner);
+	runner->set_use_translations(false); // the editor's own language is not the player's
 	add_child(runner);
 	runner->connect("changed", callable_mp(this, &DialoguePreview::_runner_changed));
 	runner->connect("line_started", callable_mp(this, &DialoguePreview::_line_started));
@@ -412,6 +418,15 @@ DialoguePreview::DialoguePreview() {
 	reset->set_tooltip_text(TTR("Clear what was said, chosen and set, and the values below: a fresh game"));
 	reset->connect(SceneStringName(pressed), callable_mp(this, &DialoguePreview::_reset_pressed));
 	bar->add_child(reset);
+	// Task 759: the same text with accents and extra length, to see what a long translation does to the box.
+	OptionButton *pseudo = memnew(OptionButton);
+	pseudo->add_item(TTR("Text as written"), 0);
+	pseudo->add_item(TTR("Accents"), 1);
+	pseudo->add_item(TTR("Long text"), 2);
+	pseudo->add_item(TTR("Accents and long text"), 3);
+	pseudo->set_tooltip_text(TTR("Pseudo-localisation: shows every line accented and/or lengthened, so a box that would clip a translation shows it now. It applies from the next line."));
+	pseudo->connect(SceneStringName(item_selected), callable_mp(this, &DialoguePreview::_pseudo_selected));
+	bar->add_child(pseudo);
 	status = memnew(Label);
 	status->set_h_size_flags(SIZE_EXPAND_FILL);
 	status->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);

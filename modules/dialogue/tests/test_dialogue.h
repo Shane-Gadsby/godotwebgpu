@@ -1116,7 +1116,7 @@ TEST_CASE("[Dialogue][Checker] --dialogue-check reads a folder, says file:line:c
 		Ref<FileAccess> f = FileAccess::open(bad, FileAccess::WRITE);
 		f->store_string("speaker a \"A\"\nnode start {\n    a: Hi.  #id:a-0001\n    -> nowhere\n    b: Who?  #id:a-0002\n}\n");
 		f = FileAccess::open(good, FileAccess::WRITE);
-		f->store_string("speaker a \"A\"\nnode start {\n    a: Hi.  #id:a-0001\n}\n");
+		f->store_string("speaker a \"A\"\nnode start {\n    a: Hi.  #id:g-0001\n}\n");
 	}
 	DialogueCheck::Options options;
 	options.paths.push_back(dir);
@@ -1138,7 +1138,7 @@ TEST_CASE("[Dialogue][Checker] --dialogue-check reads a folder, says file:line:c
 	clean.push_back(good);
 	CHECK(DialogueCheck::run(clean) == 0);
 	Ref<FileAccess> f = FileAccess::open(good, FileAccess::WRITE);
-	f->store_string("speaker a \"A\"\nnode start {\n    a: Hi.  #id:a-0001\n    b: Who?  #id:a-0002\n}\n");
+	f->store_string("speaker a \"A\"\nnode start {\n    a: Hi.  #id:g-0001\n    b: Who?  #id:g-0002\n}\n");
 	f.unref();
 	CHECK(DialogueCheck::run(clean) == 0);
 	clean.push_back("--strict");

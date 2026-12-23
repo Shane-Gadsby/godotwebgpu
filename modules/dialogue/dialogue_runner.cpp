@@ -30,11 +30,14 @@
 
 #include "dialogue_runner.h"
 
+#include "dialogue_localisation.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/audio/audio_stream_player.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 
@@ -464,10 +467,14 @@ void DialogueRunner::_present_line(const Ref<DialogueResource> &p_res, const Stm
 	line.clear();
 	const Dictionary info = _speaker_info(p_res, p_stmt->speaker);
 	const String mood = p_stmt->mood.is_empty() ? p_stmt->get_tag("mood") : p_stmt->mood;
-	const String text = _interpolate(p_stmt->text, p_res, p_stmt);
+	bool translated = false;
+	const String text = _interpolate(_localise(p_stmt->get_tag("id"), p_stmt->text, &translated), p_res, p_stmt);
 	String name = info.get("name", "");
 	if (name.is_empty()) {
 		name = p_stmt->speaker.capitalize();
+	}
+	if (use_translations && !p_stmt->speaker.is_empty()) {
+		name = DialogueLocalisation::translate("speaker." + p_stmt->speaker, name);
 	}
 	String portrait = info.get("portrait", "");
 	if (!mood.is_empty() && info.has("portrait_" + mood)) {
@@ -483,6 +490,7 @@ void DialogueRunner::_present_line(const Ref<DialogueResource> &p_res, const Stm
 	line["text"] = text;
 	line["plain"] = bbcode_to_plain(text);
 	line["html"] = bbcode_to_html(text);
+	line["translated"] = translated;
 	line["mood"] = mood;
 	line["portrait"] = portrait;
 	line["color"] = info.get("color", "");
@@ -547,7 +555,8 @@ bool DialogueRunner::_present_choices(const Ref<DialogueResource> &p_res, const 
 	for (int i = 0; i < list.size(); i++) {
 		const Stmt *c = list[i].stmt;
 		Dictionary d;
-		const String text = _interpolate(c->text, p_res, c);
+		bool translated = false;
+		const String text = _interpolate(_localise(c->get_tag("id"), c->text, &translated), p_res, c);
 		Dictionary tags;
 		for (int t = 0; t < c->tags.size(); t++) {
 			tags[c->tags[t].key] = c->tags[t].value;
@@ -560,7 +569,8 @@ bool DialogueRunner::_present_choices(const Ref<DialogueResource> &p_res, const 
 		d["enabled"] = list[i].enabled;
 		d["available"] = list[i].enabled;
 		d["locked"] = !list[i].enabled;
-		d["reason"] = list[i].reason;
+		d["reason"] = list[i].reason.is_empty() ? list[i].reason : _localise(c->get_tag("id").is_empty() ? String() : c->get_tag("id") + ".locked", list[i].reason);
+		d["translated"] = translated;
 		d["fallback"] = c->fallback;
 		d["tags"] = tags;
 		d["line"] = c->line;
@@ -997,6 +1007,7 @@ void DialogueRunner::_run() {
 	running = false;
 	switch (pending) {
 		case P_LINE: {
+			_start_voice();
 			_changed();
 			emit_signal(SNAME("line_started"), line);
 		} break;
@@ -1083,6 +1094,8 @@ void DialogueRunner::_finish(const String &p_reason) {
 		return;
 	}
 	state = STATE_IDLE;
+	stop_voice();
+	voice_stream.unref();
 	last_reason = p_reason;
 	finish_reason = String();
 	frames.clear();
@@ -1149,6 +1162,9 @@ void DialogueRunner::advance() {
 	if (state != STATE_LINE) {
 		return;
 	}
+	if (voice_cut_on_advance) {
+		stop_voice();
+	}
 	state = STATE_RUNNING;
 	_run();
 }
@@ -1176,6 +1192,9 @@ bool DialogueRunner::choose(int p_index) {
 	presented.clear();
 	choices_array.clear();
 	state = STATE_RUNNING;
+	if (voice_cut_on_advance) {
+		stop_voice();
+	}
 	const uint64_t gen = generation;
 	emit_signal(SNAME("choice_made"), chosen);
 	if (gen != generation || state != STATE_RUNNING) {
@@ -1310,6 +1329,64 @@ Error DialogueRunner::set_save_state(const Dictionary &p_state, const Ref<Dialog
 	return OK;
 }
 
+String DialogueRunner::_localise(const String &p_id, const String &p_text, bool *r_translated) const {
+	String out = p_text;
+	bool found = false;
+	if (use_translations && !p_id.is_empty()) {
+		out = DialogueLocalisation::translate(p_id, p_text, String(), &found);
+	}
+	if (r_translated) {
+		*r_translated = found;
+	}
+	if (pseudo_mode != DialogueLocalisation::PSEUDO_OFF) {
+		out = DialogueLocalisation::pseudo_localise(out, pseudo_mode);
+	}
+	return out;
+}
+
+void DialogueRunner::_start_voice() {
+	stop_voice();
+	voice_stream.unref();
+	voice_line_id = line.get("id", "");
+	const uint64_t serial = ++voice_serial;
+	if (voice_bank.is_null() || voice_line_id.is_empty()) {
+		return;
+	}
+	const String id = voice_line_id;
+	const Ref<AudioStream> stream = voice_bank->get_stream(id, voice_locale);
+	if (stream.is_null()) {
+		emit_signal(SNAME("voice_missing"), id); // no audio is not an error: the line shows as text
+		return;
+	}
+	voice_stream = stream;
+	emit_signal(SNAME("voice_started"), id, stream);
+	if (serial != voice_serial || !voice_auto_play || !is_inside_tree()) {
+		return; // a listener moved on from the line, or the game plays the audio itself
+	}
+	if (!voice_player) {
+		voice_player = memnew(AudioStreamPlayer);
+		voice_player->connect(SNAME("finished"), callable_mp(this, &DialogueRunner::_on_voice_finished));
+		add_child(voice_player, false, INTERNAL_MODE_BACK);
+	}
+	voice_player->set_bus(voice_bus);
+	voice_player->set_stream(stream);
+	voice_player->play();
+}
+
+void DialogueRunner::_on_voice_finished() {
+	emit_signal(SNAME("voice_finished"), voice_line_id);
+}
+
+bool DialogueRunner::is_voice_playing() const {
+	return voice_player && voice_player->is_playing();
+}
+
+void DialogueRunner::stop_voice() {
+	if (voice_player && voice_player->is_playing()) {
+		voice_player->stop();
+	}
+}
+
 void DialogueRunner::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
@@ -1347,6 +1424,24 @@ void DialogueRunner::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_node_name"), &DialogueRunner::get_node_name);
 	ClassDB::bind_method(D_METHOD("get_file"), &DialogueRunner::get_file);
 	ClassDB::bind_method(D_METHOD("get_finish_reason"), &DialogueRunner::get_finish_reason);
+
+	ClassDB::bind_method(D_METHOD("set_use_translations", "enabled"), &DialogueRunner::set_use_translations);
+	ClassDB::bind_method(D_METHOD("is_using_translations"), &DialogueRunner::is_using_translations);
+	ClassDB::bind_method(D_METHOD("set_pseudo_localisation", "mode"), &DialogueRunner::set_pseudo_localisation);
+	ClassDB::bind_method(D_METHOD("get_pseudo_localisation"), &DialogueRunner::get_pseudo_localisation);
+	ClassDB::bind_method(D_METHOD("set_voice_bank", "bank"), &DialogueRunner::set_voice_bank);
+	ClassDB::bind_method(D_METHOD("get_voice_bank"), &DialogueRunner::get_voice_bank);
+	ClassDB::bind_method(D_METHOD("set_voice_locale", "locale"), &DialogueRunner::set_voice_locale);
+	ClassDB::bind_method(D_METHOD("get_voice_locale"), &DialogueRunner::get_voice_locale);
+	ClassDB::bind_method(D_METHOD("set_voice_auto_play", "enabled"), &DialogueRunner::set_voice_auto_play);
+	ClassDB::bind_method(D_METHOD("is_voice_auto_play"), &DialogueRunner::is_voice_auto_play);
+	ClassDB::bind_method(D_METHOD("set_voice_cut_on_advance", "enabled"), &DialogueRunner::set_voice_cut_on_advance);
+	ClassDB::bind_method(D_METHOD("is_voice_cut_on_advance"), &DialogueRunner::is_voice_cut_on_advance);
+	ClassDB::bind_method(D_METHOD("set_voice_bus", "bus"), &DialogueRunner::set_voice_bus);
+	ClassDB::bind_method(D_METHOD("get_voice_bus"), &DialogueRunner::get_voice_bus);
+	ClassDB::bind_method(D_METHOD("get_voice_stream"), &DialogueRunner::get_voice_stream);
+	ClassDB::bind_method(D_METHOD("is_voice_playing"), &DialogueRunner::is_voice_playing);
+	ClassDB::bind_method(D_METHOD("stop_voice"), &DialogueRunner::stop_voice);
 
 	ClassDB::bind_method(D_METHOD("set_resources", "resources"), &DialogueRunner::set_resources);
 	ClassDB::bind_method(D_METHOD("get_resources"), &DialogueRunner::get_resources);
@@ -1391,6 +1486,14 @@ void DialogueRunner::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "memory", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_memory", "get_memory");
 	ADD_PROPERTY(PropertyInfo(Variant::NIL, "context", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_context", "get_context");
 
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_translations"), "set_use_translations", "is_using_translations");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "pseudo_localisation", PROPERTY_HINT_ENUM, "Off:0,Accents:1,Long:2,Accents and long:3"), "set_pseudo_localisation", "get_pseudo_localisation");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "voice_bank", PROPERTY_HINT_RESOURCE_TYPE, "DialogueVoiceBank"), "set_voice_bank", "get_voice_bank");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "voice_locale"), "set_voice_locale", "get_voice_locale");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "voice_auto_play"), "set_voice_auto_play", "is_voice_auto_play");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "voice_cut_on_advance"), "set_voice_cut_on_advance", "is_voice_cut_on_advance");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "voice_bus"), "set_voice_bus", "get_voice_bus");
+
 	ADD_SIGNAL(MethodInfo("started", PropertyInfo(Variant::STRING, "file"), PropertyInfo(Variant::STRING, "node")));
 	ADD_SIGNAL(MethodInfo("line_started", PropertyInfo(Variant::DICTIONARY, "line")));
 	ADD_SIGNAL(MethodInfo("choices_presented", PropertyInfo(Variant::ARRAY, "choices")));
@@ -1398,6 +1501,9 @@ void DialogueRunner::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("cue", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::ARRAY, "args")));
 	ADD_SIGNAL(MethodInfo("finished", PropertyInfo(Variant::STRING, "reason")));
 	ADD_SIGNAL(MethodInfo("error_raised", PropertyInfo(Variant::STRING, "message"), PropertyInfo(Variant::STRING, "file"), PropertyInfo(Variant::INT, "line")));
+	ADD_SIGNAL(MethodInfo("voice_started", PropertyInfo(Variant::STRING, "line_id"), PropertyInfo(Variant::OBJECT, "stream", PROPERTY_HINT_RESOURCE_TYPE, "AudioStream")));
+	ADD_SIGNAL(MethodInfo("voice_missing", PropertyInfo(Variant::STRING, "line_id")));
+	ADD_SIGNAL(MethodInfo("voice_finished", PropertyInfo(Variant::STRING, "line_id")));
 	ADD_SIGNAL(MethodInfo("changed"));
 
 	BIND_ENUM_CONSTANT(STATE_IDLE);
