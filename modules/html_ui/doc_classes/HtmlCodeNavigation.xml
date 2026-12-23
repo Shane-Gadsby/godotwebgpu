@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlCodeNavigation" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		Go to declaration, find usages, and rename in the code of an [code].html[/code] or [code].css[/code] text.
+		Go to declaration, find usages, and rename in the code of an [code].html[/code] or [code].css[/code] text. Editor only, internal.
 	</brief_description>
 	<description>
 		Resolves the name under the caret or the mouse (a class, ID, custom property, component, and so on) against the project index, and opens its declaration, lists its usages, or starts a rename across the project. It also underlines a name that has somewhere to go when the mouse is over it with [kbd]Ctrl[/kbd] ([kbd]Cmd[/kbd] on macOS) held. It is used internally by the editor.

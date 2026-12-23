@@ -102,7 +102,7 @@
 			<return type="HtmlElement" />
 			<param index="0" name="tag" type="String" />
 			<description>
-				Creates a detached element; add it with [method HtmlElement.append_child].
+				Creates a detached element with the tag [param tag] (for example [code]"div"[/code], or a component's hyphenated tag), which has no parent and is not in the page until [method HtmlElement.append_child] or [method HtmlElement.insert_before] puts it there. An empty [param tag] prints the error "An element needs a tag name." and returns [code]null[/code]. A component's template is expanded when the element joins the page, so set its attributes first.
 			</description>
 		</method>
 		<method name="dump_layout" experimental="">

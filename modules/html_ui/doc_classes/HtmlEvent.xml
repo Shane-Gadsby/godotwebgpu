@@ -6,6 +6,14 @@
 	<description>
 		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, scrollend, scrollsnapchange, scrollsnapchanging, transitionend and animationend. Screens and input add action, actionup, holdstart, holdprogress, holdcomplete, holdcancel, cancel and close (a [code]&lt;dialog&gt;[/code]), and screen-enter and screen-leave (the document element of a screen in an [HtmlScreenStack]).
 		Drag and drop: dragstart, drag and dragend on the dragged element; dragenter, dragover, dragleave and drop on the elements it passes over (all bubble; see [HtmlDataTransfer]). Gestures: [code]-godot-long-press[/code], [code]-godot-doubletap[/code], [code]-godot-swipe[/code], [code]-godot-gesturestart[/code], [code]-godot-pinch[/code], [code]-godot-rotate[/code], [code]-godot-gestureend[/code] and [code]-godot-pan[/code]; they are dispatched at the element under the gesture's start and bubble, and every one but [code]-godot-gestureend[/code] is cancelable. [method prevent_default] on [code]-godot-long-press[/code] stops the context menu and the pick-up of a draggable, on [code]-godot-gesturestart[/code] stops that gesture's pinch and rotate events, on [code]-godot-pan[/code] stops the scroll it would make. The thresholds are project settings under [code]html_ui/gestures/[/code].
+		[b]Coordinates and units.[/b] Every position (for example [member position]) is in the view's own space: pixels from the top-left corner of the [HtmlView], with the page's scrolling applied. One unit is one CSS pixel, the same space that [method HtmlElement.get_bounding_rect], [method HtmlView.get_element_at_point] and [code]getBoundingClientRect()[/code] use, so a position can be compared with a rectangle directly. It is not the window's or the screen's space. Angles are in radians, speeds in pixels per second, times in seconds. A member that does not apply to the event's type keeps its default (an empty string, [code]0[/code], [code]false[/code] or [code]null[/code]); reading it is not an error.
+		[codeblock]
+		func _on_slot_click(event: HtmlEvent) -&gt; void:
+		    var slot := event.current_target
+		    var inside := event.position - slot.get_bounding_rect().position  # where in the slot
+		    print("clicked at ", inside, " with button ", event.button)
+		[/codeblock]
+		An event is only good while it is being dispatched: [member target] and [member current_target] are handles that go invalid when their element is removed, and calling [method prevent_default] or the two [code]stop_*[/code] methods once dispatch has finished only changes the flags: nothing acts on them any more.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -16,25 +24,25 @@
 			<param index="1" name="bubbles" type="bool" default="false" />
 			<param index="2" name="cancelable" type="bool" default="false" />
 			<description>
-				Creates an event to pass to [method HtmlElement.dispatch_event].
+				Creates an event of the given [param type] (any string, such as [code]"pulse"[/code]) to pass to [method HtmlElement.dispatch_event]. All other members start at their defaults. [param bubbles] and [param cancelable] are fixed here: an event made with the defaults does not reach the target's ancestors, and [method prevent_default] on it does nothing.
 			</description>
 		</method>
 		<method name="prevent_default">
 			<return type="void" />
 			<description>
-				Cancels the default action (for example a checkbox toggling). Ignored when [member cancelable] is [code]false[/code].
+				Cancels the default action (for example a checkbox toggling, or a link being followed). Ignored, without an error, when [member cancelable] is [code]false[/code]. After it, [member default_prevented] is [code]true[/code].
 			</description>
 		</method>
 		<method name="stop_immediate_propagation">
 			<return type="void" />
 			<description>
-				Stops the event from reaching further elements and from running the remaining listeners of the current one.
+				Stops the event from reaching further elements and from running the remaining listeners of the current one. Does not cancel the default action: for that, call [method prevent_default].
 			</description>
 		</method>
 		<method name="stop_propagation">
 			<return type="void" />
 			<description>
-				Stops the event from reaching further elements.
+				Stops the event from reaching further elements; the other listeners of the current element still run. Does not cancel the default action: for that, call [method prevent_default].
 			</description>
 		</method>
 	</methods>
@@ -46,46 +54,46 @@
 			If [code]true[/code], [kbd]Alt[/kbd] was held when the event happened. Set for keyboard and pointer events.
 		</member>
 		<member name="bubbles" type="bool" setter="" getter="get_bubbles" default="false">
-			If [code]true[/code], the event goes on to the parent elements after the target, up to the document. Events made with [method create] bubble only if asked to.
+			If [code]true[/code], the event goes on to the parent elements after the target, up to the document. Events made with [method create] bubble only if asked to. Of the events the engine fires, [code]focus[/code], [code]blur[/code], [code]mouseenter[/code] and [code]mouseleave[/code] do not bubble, as in the DOM; most others do.
 		</member>
 		<member name="button" type="int" setter="" getter="get_button" default="0">
-			0 left, 1 middle, 2 right.
+			Which mouse button changed, in the DOM's numbers: 0 left, 1 middle, 2 right, 3 back, 4 forward. These are [i]not[/i] the bits of [member buttons]. [code]0[/code] on moves, wheel turns and events that are not mouse button events, and on a [code]click[/code] made by the keyboard or a gamepad; [code]2[/code] on a [code]contextmenu[/code] from the mouse or the Menu key.
 		</member>
 		<member name="buttons" type="int" setter="" getter="get_buttons" default="0">
-			Bit mask of held buttons: 1 left, 2 right, 4 middle.
+			Bit mask of the mouse buttons held when the event happened: 1 left, 2 right, 4 middle (Godot's [enum MouseButtonMask] bits, which are the DOM's). [code]0[/code] when none is held and for events that did not come from a mouse.
 		</member>
 		<member name="cancelable" type="bool" setter="" getter="get_cancelable" default="false">
 			If [code]true[/code], [method prevent_default] can cancel the default action of the event.
 		</member>
 		<member name="code" type="String" setter="" getter="get_code" default="&quot;&quot;">
-			The DOM [code skip-lint]code[/code] value.
+			The DOM [code skip-lint]code[/code] value: the physical key, whatever the player's layout ([code]"KeyA"[/code], [code]"Enter"[/code], [code]"ArrowLeft"[/code], [code]"Space"[/code]). Empty on events that are not key events.
 		</member>
 		<member name="ctrl_key" type="bool" setter="" getter="get_ctrl_key" default="false">
 			If [code]true[/code], [kbd]Ctrl[/kbd] was held when the event happened. Set for keyboard and pointer events.
 		</member>
 		<member name="current_target" type="HtmlElement" setter="" getter="get_current_target">
-			The element whose listener is running.
+			The element whose listener is running now. Use this, not [member target], in a handler on a container. A handle: it is invalid if the element has been removed since, so check [method HtmlElement.is_valid] before using one you kept.
 		</member>
 		<member name="data_transfer" type="HtmlDataTransfer" setter="" getter="get_data_transfer" experimental="">
-			The data of the drag, on every drag and drop event.
+			The data of the drag, on every drag and drop event ([code]dragstart[/code], [code]drag[/code], [code]dragenter[/code], [code]dragover[/code], [code]dragleave[/code], [code]drop[/code], [code]dragend[/code]). [code]null[/code] on every other event. A target accepts a drop only if [method prevent_default] is called in [code]dragover[/code].
 		</member>
 		<member name="default_prevented" type="bool" setter="" getter="get_default_prevented" default="false">
 			If [code]true[/code], [method prevent_default] was called on a cancelable event, so its default action is skipped.
 		</member>
 		<member name="delta" type="Vector2" setter="" getter="get_delta" default="Vector2(0, 0)">
-			Wheel scroll in pixels.
+			How far something moved, as a [Vector2] in pixels. [code]wheel[/code]: one notch is 48 pixels (times the event's factor, so a trackpad gives fractions); positive [code]y[/code] scrolls the page down and positive [code]x[/code] to the right, as in the DOM, and Shift turns a vertical notch into a horizontal one. [code]-godot-swipe[/code]: the whole movement of the finger; [code]-godot-pan[/code]: the movement of this step. [code]transitionend[/code] and [code]animationend[/code]: [code]x[/code] is the elapsed time in [i]seconds[/i] ([code]elapsedTime[/code] in the DOM) and [member key] names the property or animation. [code]Vector2(0, 0)[/code] on every other event.
 		</member>
 		<member name="detail" type="int" setter="" getter="get_detail" default="0">
-			Click count.
+			The click count: [code]1[/code] on a [code]click[/code] (also one made by the keyboard, a gamepad or [method HtmlElement.click]), [code]2[/code] on the second click of a double click and on [code]dblclick[/code]. [code]0[/code] on every other event.
 		</member>
 		<member name="direction" type="String" setter="" getter="get_direction" default="&quot;&quot;" experimental="">
 			[code]-godot-swipe[/code]: [code]"left"[/code], [code]"right"[/code], [code]"up"[/code] or [code]"down"[/code], the axis the finger traveled most along. [member delta] is the whole movement.
 		</member>
 		<member name="event_phase" type="int" setter="" getter="get_event_phase" default="0">
-			1 capture, 2 at target, 3 bubble.
+			Which step of dispatch the event is in, as a [enum Phase]: [constant PHASE_CAPTURING] (1), [constant PHASE_AT_TARGET] (2) or [constant PHASE_BUBBLING] (3). [constant PHASE_NONE] (0) before the event is dispatched and after it has finished.
 		</member>
 		<member name="input_event" type="InputEvent" setter="" getter="get_input_event">
-			The Godot input event this came from, or [code]null[/code].
+			The Godot [InputEvent] this came from, or [code]null[/code] when none did: an event made by script ([method create]), by [method HtmlElement.click], by the engine (a transition ending, a popover toggling) or by activating an element with the keyboard. Its own position is in the local space of the view, as the view received it.
 		</member>
 		<member name="input_name" type="String" setter="" getter="get_input_name" default="&quot;&quot;">
 			For the [code]statemachineinput[/code] and [code]statemachinefired[/code] events of a [code]&lt;lottie&gt;[/code] playing a dotLottie state machine: the input that changed or was fired.
@@ -94,10 +102,10 @@
 			Whether this is the first finger down (always [code]true[/code] for the mouse).
 		</member>
 		<member name="key" type="String" setter="" getter="get_key" default="&quot;&quot;">
-			The DOM [code skip-lint]key[/code] value.
+			The DOM [code skip-lint]key[/code] value: what the key means on the player's layout ([code]"a"[/code], [code]"A"[/code] with Shift, [code]"Enter"[/code], [code]"ArrowLeft"[/code], [code]" "[/code] for the space bar). For [code]transitionend[/code] and [code]animationend[/code] it holds the name of the property (as CSS spells it, such as [code]"opacity"[/code]) or of the animation that ended. Empty on every other event that is not a key event.
 		</member>
 		<member name="keycode" type="int" setter="" getter="get_keycode" default="0">
-			The Godot [enum Key].
+			The Godot [enum Key] the player pressed, on the player's layout. [constant @GlobalScope.KEY_NONE] ([code]0[/code]) on events that are not key events. See [member code] for the physical key.
 		</member>
 		<member name="message" type="String" setter="" getter="get_message" default="&quot;&quot;">
 			For the [code]statemachinecustom[/code] (a [code]FireCustomEvent[/code] action), [code]statemachineerror[/code] and [code]statemachineinternal[/code] events of a [code]&lt;lottie&gt;[/code]: the text. An [code]OpenUrl[/code] action the machine's policy allows is opened ([method HtmlElement.state_machine_set_open_url_policy]); one whose address is not [code]http[/code], [code]https[/code] or [code]mailto[/code] is reported as [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code], and the page decides what to do with it.
@@ -124,10 +132,10 @@
 			[code]"mouse"[/code], [code]"touch"[/code] or [code]"pen"[/code]; [code]"keyboard"[/code] for a drag moved with the keyboard or a gamepad.
 		</member>
 		<member name="position" type="Vector2" setter="" getter="get_position" default="Vector2(0, 0)">
-			Mouse position in the view.
+			Where a pointer event happened, as a [Vector2] in pixels from the view's top-left corner, with scrolling applied (see the description: the same space as [method HtmlElement.get_bounding_rect]). Set on mouse, pointer, wheel, touch and gesture events (for a gesture, where it began or the centre of the touches), and on [code]contextmenu[/code]. An element activated by the keyboard or a gamepad ([code]click[/code], or [code]contextmenu[/code] from the Menu key) reports the centre of its border box, or the centre of the view for a [code]contextmenu[/code] with nothing focused. [code]Vector2(0, 0)[/code] on events that have no position (keys, focus, [code skip-lint]action[/code], [code]input[/code]).
 		</member>
 		<member name="pressure" type="float" setter="" getter="get_pressure" default="0.0">
-			The pen pressure, or 0.5 while a mouse button or finger is down and 0 otherwise.
+			The pressure of the pointer, from [code]0.0[/code] to [code]1.0[/code]: the pen's own pressure, [code]0.5[/code] while a mouse button or finger is down, [code]0.0[/code] otherwise. [code]0.0[/code] on events that are not pointer events.
 		</member>
 		<member name="progress" type="float" setter="" getter="get_progress" default="0.0" experimental="">
 			For [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code]: how much of the hold-to-confirm time has passed, 0 to 1.
@@ -142,16 +150,16 @@
 			For [code]close[/code] events of a [code]&lt;dialog&gt;[/code]: its return value.
 		</member>
 		<member name="rotation" type="float" setter="" getter="get_rotation" default="0.0" experimental="">
-			Gestures: the angle in radians the two touches have turned since the gesture began, clockwise on screen.
+			Gestures: the angle in radians the two touches have turned since the gesture began, clockwise on screen. [code]0.0[/code] outside gestures.
 		</member>
 		<member name="rotation_delta" type="float" setter="" getter="get_rotation_delta" default="0.0" experimental="">
-			[code]-godot-rotate[/code]: the angle of this step alone.
+			[code]-godot-rotate[/code]: the angle of this step alone, in radians, clockwise on screen. [code]0.0[/code] on every other event.
 		</member>
 		<member name="scale" type="float" setter="" getter="get_scale" default="1.0" experimental="">
-			Gestures: the factor of the pinch since the gesture began (1 at the start).
+			Gestures: the factor of the pinch since the gesture began ([code]1.0[/code] at the start, above 1 once the fingers have moved apart). A multiplier, not a distance. [code]1.0[/code] outside gestures.
 		</member>
 		<member name="scale_delta" type="float" setter="" getter="get_scale_delta" default="1.0" experimental="">
-			[code]-godot-pinch[/code]: the factor of this step alone, so zoom can be multiplied by it.
+			[code]-godot-pinch[/code]: the factor of this step alone, so zoom can be multiplied by it ([code]zoom *= event.scale_delta[/code]). [code]1.0[/code] on every other event.
 		</member>
 		<member name="shift_key" type="bool" setter="" getter="get_shift_key" default="false">
 			If [code]true[/code], [kbd]Shift[/kbd] was held when the event happened. Set for keyboard and pointer events.
@@ -169,16 +177,16 @@
 			For [code skip-lint]action[/code] events: how far the input is pressed, 0 to 1.
 		</member>
 		<member name="target" type="HtmlElement" setter="" getter="get_target">
-			The element the event was dispatched to.
+			The element the event was dispatched to: for a mouse or touch event the deepest element under the pointer, for a key event the focused element (the body when nothing is focused). A handle, invalid if the element has been removed since, so check [method HtmlElement.is_valid] before using one you kept.
 		</member>
 		<member name="touch_count" type="int" setter="" getter="get_touch_count" default="0" experimental="">
 			Gestures: how many fingers are down (0 for a trackpad gesture).
 		</member>
 		<member name="type" type="String" setter="" getter="get_type" default="&quot;&quot;">
-			The event type, for example [code]"click"[/code].
+			The event type, for example [code]"click"[/code]: the DOM's lower-case name, or a game event such as [code]"action"[/code] or [code]"-godot-swipe"[/code].
 		</member>
 		<member name="velocity" type="Vector2" setter="" getter="get_velocity" default="Vector2(0, 0)" experimental="">
-			[code]-godot-swipe[/code]: the speed of the swipe in pixels per second.
+			[code]-godot-swipe[/code]: the speed of the swipe in pixels per second, per axis ([code]Vector2(0, 0)[/code] on every other event). A swipe is reported only above the speed set by the project setting [code]html_ui/gestures/swipe_velocity[/code] (250 by default).
 		</member>
 		<member name="view_transition" type="HtmlViewTransition" setter="" getter="get_view_transition">
 			For [code]pageswap[/code] and [code]pagereveal[/code] events: the view transition the page change runs, [code]null[/code] when there is none (a page that did not opt in with [code]@view-transition { navigation: auto }[/code], or one a handler skipped). Its [member HtmlViewTransition.types] can be changed before the transition goes on, and [method HtmlViewTransition.skip_transition] ends it.

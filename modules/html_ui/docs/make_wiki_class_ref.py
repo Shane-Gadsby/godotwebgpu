@@ -32,6 +32,25 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_WIKI = REPO_ROOT.parent / "godotwebgpu.wiki"
 GODOT_DOCS = "https://docs.godotengine.org/en/stable/classes/class_{}.html"
 PAGE_PREFIX = "HTML-CSS-UI-Class-"
+
+# Classes of the editor's own tooling (registered only in the editor, for its scenes and tests): listed apart in the index.
+EDITOR_INTERNALS = {
+    "EditorHtmlLanguage",
+    "HtmlBreadcrumbBar",
+    "HtmlBreadcrumbs",
+    "HtmlCodeColors",
+    "HtmlCodeEditor",
+    "HtmlCodeHighlighter",
+    "HtmlCodeHover",
+    "HtmlCodeNavigation",
+    "HtmlCodeProblems",
+    "HtmlGoToDialog",
+    "HtmlOutlineProvider",
+    "HtmlRenameDialog",
+    "HtmlUsagesPanel",
+    "ThemeVariantPreview",
+}
+
 INDEX_PAGE = PAGE_PREFIX + "Reference.md"
 
 
@@ -367,7 +386,23 @@ def generate():
         "| --- | --- |",
     ]
     for cls, brief in index:
-        lines.append(f"| {class_link(cls)} | {escape_cell(brief)} |")
+        if cls not in EDITOR_INTERNALS:
+            lines.append(f"| {class_link(cls)} | {escape_cell(brief)} |")
+    lines += [
+        "",
+        "## Editor internals",
+        "",
+        "These classes belong to the editor's HTML and CSS tooling: the UI main screen and the script editor's support for",
+        "`.html` and `.css` files (completion, hover, navigation, problems, breadcrumbs, rename). They exist only in the",
+        "editor, and are registered so that the editor's own scenes and the module's tests can reach their signals. A game",
+        "or a plugin has no need of them.",
+        "",
+        "| Class | Summary |",
+        "| --- | --- |",
+    ]
+    for cls, brief in index:
+        if cls in EDITOR_INTERNALS:
+            lines.append(f"| {class_link(cls)} | {escape_cell(brief)} |")
     pages[INDEX_PAGE] = "\n".join(lines) + "\n"
     return pages
 

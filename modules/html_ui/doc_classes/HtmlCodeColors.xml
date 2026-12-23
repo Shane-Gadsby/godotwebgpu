@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlCodeColors" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		Color swatches at the end of the lines of an [code].html[/code] or [code].css[/code] text.
+		Color swatches at the end of the lines of an [code].html[/code] or [code].css[/code] text. Editor only, internal.
 	</brief_description>
 	<description>
 		Draws a swatch at the end of each line for every color value on it, a swatch in the gutter for the first color of a line, and opens a color picker that writes the picked color back in the notation it replaces. It is used internally by the editor.
