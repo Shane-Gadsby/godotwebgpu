@@ -29,7 +29,7 @@ func _shot(name: String, html: String, p_own: int, p_parent_filter: int = 0, p_l
 	parent.size = Vector2(SIZE)
 	root.add_child(parent)
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	view.texture_filter = p_own
 	parent.add_child(view)
 	view.size = Vector2(SIZE)

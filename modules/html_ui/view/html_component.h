@@ -128,6 +128,7 @@ class ViewComponents {
 		Ref<RefCounted> object; // The script instance, null when the component has no script.
 		bool expanded = false;
 		bool ready = false; // `_ready` has been called.
+		bool detached = false; // Taken out by remove(): a new script instance, and `_ready`, when it is put back.
 		HashMap<StringName, Variant> defaults; // An exported variable's value before an attribute first set it: what removing the attribute restores.
 	};
 
@@ -164,6 +165,8 @@ public:
 	void expand_all(HtmlView &p_view);
 	// Called before a subtree is destroyed: `_removed` on its instances, and forget them.
 	void subtree_removed(HtmlView &p_view, NodeId p_root);
+	// HtmlElement.remove(): `_removed` on the instances, which are let go; the expanded content stays.
+	void subtree_detached(HtmlView &p_view, NodeId p_root);
 	// Drops everything (the DOM is about to be replaced); p_notify calls `_removed` first.
 	void clear(HtmlView &p_view, bool p_notify);
 	// `set_attribute`/`remove_attribute` on an expanded host. The exported variable of that name is updated, then `_attribute_changed` runs.

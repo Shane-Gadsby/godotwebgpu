@@ -1225,8 +1225,8 @@ void HtmlView::_bind_text_fx_methods() {
 	ClassDB::bind_method(D_METHOD("unregister_text_effect", "name"), &HtmlView::unregister_text_effect);
 	ClassDB::bind_method(D_METHOD("advance_typewriters"), &HtmlView::advance_typewriters);
 	ClassDB::bind_method(D_METHOD("set_typewriter_accept", "enabled"), &HtmlView::set_typewriter_accept);
-	ClassDB::bind_method(D_METHOD("get_typewriter_accept"), &HtmlView::get_typewriter_accept);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "typewriter_accept"), "set_typewriter_accept", "get_typewriter_accept");
+	ClassDB::bind_method(D_METHOD("is_typewriter_accept"), &HtmlView::get_typewriter_accept);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "typewriter_accept"), "set_typewriter_accept", "is_typewriter_accept");
 }
 
 void HtmlElement::_bind_text_fx_methods() {

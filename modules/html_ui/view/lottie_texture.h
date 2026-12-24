@@ -36,6 +36,8 @@
 
 #include "scene/resources/texture.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 // A Lottie animation (a `.json`, or a dotLottie `.lottie`) as a texture, outside any HtmlView: a Sprite2D, a TextureRect, a
 // Sprite3D or a material's albedo shows it like any other Texture2D. It draws through the LottiePlayer a <lottie> element
 // uses (view/lottie_player.*), so a file looks the same in both. While it plays it follows the main loop's frames; advance()
@@ -116,8 +118,11 @@ public:
 	float get_frame_count() const { return player.get_frame_count(); }
 	float get_frame_rate() const { return player.get_frame_rate(); }
 	double get_duration() const { return player.get_duration(); }
+	// Script times are milliseconds.
+	void advance_msec(double p_msec) { advance(p_msec / 1000.0); }
+	double get_duration_msec() const { return player.get_duration() * 1000.0; }
 	bool set_marker(const String &p_name);
-	void set_segment(float p_begin, float p_end);
+	bool set_segment(float p_begin, float p_end);
 	void clear_segment();
 	PackedStringArray get_marker_names() const;
 
@@ -149,4 +154,23 @@ public:
 	bool override_state_machine_state(const String &p_state, bool p_tick = false);
 	void post_pointer_event(const String &p_kind, const Vector2 &p_position);
 	void set_state_machine_open_url_policy(const PackedStringArray &p_whitelist, bool p_require_user_interaction = true);
+
+public:
+	// Deprecated names (html_deprecation.h).
+	void _deprecated_set_speed(float p_speed) {
+		HtmlUI::warn_deprecated("LottieTexture.set_speed()", "playback_rate");
+		set_speed(p_speed);
+	}
+	float _deprecated_get_speed() const {
+		HtmlUI::warn_deprecated("LottieTexture.get_speed()", "playback_rate");
+		return get_speed();
+	}
+	void _deprecated_seek_frame(float p_frame) {
+		HtmlUI::warn_deprecated("LottieTexture.seek_frame()", "set_frame() or the frame property");
+		seek_frame(p_frame);
+	}
+	void _deprecated_seek_progress(float p_progress) {
+		HtmlUI::warn_deprecated("LottieTexture.seek_progress()", "set_progress() or the progress property");
+		seek_progress(p_progress);
+	}
 };

@@ -1331,6 +1331,7 @@ TEST_CASE("[HtmlUI][Binding] binding attributes set from script, and elements in
 	// Removing an element drops its bindings.
 	const int64_t bindings = stat(view, "bindings");
 	view->get_element_by_id("host")->remove();
+	view->free_detached_elements(); // the next frame: nothing holds it
 	CHECK(stat(view, "bindings") == bindings - 1);
 	memdelete(view);
 }

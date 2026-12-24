@@ -193,8 +193,11 @@ Ref<HtmlMod> HtmlMods::load_mod(const String &p_folder) {
 void HtmlMods::_bind_methods() {
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_default_script_policy", "policy"), &HtmlMods::set_default_script_policy);
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("get_default_script_policy"), &HtmlMods::get_default_script_policy);
-	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_source_policy", "folder", "policy"), &HtmlMods::set_source_policy);
-	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_mod_policy", "id", "policy"), &HtmlMods::set_mod_policy);
+	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_source_script_policy", "folder", "policy"), &HtmlMods::set_source_policy);
+	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_mod_script_policy", "id", "policy"), &HtmlMods::set_mod_policy);
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_source_policy", "folder", "policy"), &HtmlMods::_deprecated_set_source_policy);
+	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_mod_policy", "id", "policy"), &HtmlMods::_deprecated_set_mod_policy);
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("get_script_policy", "id", "folder"), &HtmlMods::get_script_policy, DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("clear_policies"), &HtmlMods::clear_policies);
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("get_mods_folder"), &HtmlMods::get_mods_folder);

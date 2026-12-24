@@ -10,10 +10,10 @@
 	</tutorials>
 	<members>
 		<member name="age" type="float" setter="" getter="get_age" default="0.0">
-			Seconds since the glyph was shown: the same as [member elapsed] without a typewriter, and since the typewriter showed it with one.
+			Milliseconds since the glyph was shown: the same as [member elapsed] without a typewriter, and since the typewriter showed it with one.
 		</member>
 		<member name="args" type="Array" setter="" getter="get_args" default="[]">
-			The numbers after the effect's name in the style sheet: for [code]-godot-text-effect: shimmer(4, 0.5)[/code], [code][4.0, 0.5][/code]. Lengths are in px and times in seconds.
+			The numbers after the effect's name in the style sheet: for [code]-godot-text-effect: shimmer(4, 0.5)[/code], [code][4.0, 0.5][/code]. Lengths are in px and times in milliseconds ([code]0.5s[/code] and [code]500ms[/code] both arrive as [code]500[/code]); a bare number is as written.
 		</member>
 		<member name="color" type="Color" setter="set_color" getter="get_color" default="Color(1, 1, 1, 1)">
 			Multiplies the glyph's color, or replaces it with [member replace_color]. Its alpha always multiplies.
@@ -22,7 +22,7 @@
 			How many glyphs the element's text has.
 		</member>
 		<member name="elapsed" type="float" setter="" getter="get_elapsed" default="0.0">
-			Seconds since the element's text appeared (or [method HtmlElement.typewriter_restart] was called).
+			Milliseconds since the element's text appeared (or [method HtmlElement.typewriter_restart] was called).
 		</member>
 		<member name="index" type="int" setter="" getter="get_index" default="0">
 			The glyph's place in the element's text, from 0.

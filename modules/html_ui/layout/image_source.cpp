@@ -373,6 +373,29 @@ void select_video_sources(const Dom &p_dom, NodeId p_video, const MediaEnvironme
 	}
 }
 
+bool is_web_address(const String &p_url) {
+	const String url = p_url.strip_edges().substr(0, 6).to_lower();
+	return url.begins_with("http:") || url.begins_with("https:") || url.begins_with("//");
+}
+
+void get_web_resource_urls(const String &p_tag, const String &p_attribute, const String &p_value, const String &p_input_type, Vector<String> &r_urls) {
+	const bool image_input = p_tag == "input" && p_input_type.to_lower() == "image";
+	if (p_attribute == "srcset" && (p_tag == "img" || p_tag == "source")) {
+		Vector<SrcsetCandidate> candidates;
+		parse_srcset(p_value, candidates);
+		for (const SrcsetCandidate &c : candidates) {
+			if (is_web_address(c.url)) {
+				r_urls.push_back(c.url);
+			}
+		}
+		return;
+	}
+	const bool loads = (p_attribute == "src" && (p_tag == "img" || p_tag == "source" || p_tag == "video" || p_tag == "audio" || image_input)) || (p_attribute == "poster" && p_tag == "video");
+	if (loads && is_web_address(p_value)) {
+		r_urls.push_back(p_value.strip_edges());
+	}
+}
+
 ImageSource select_image_source(const Dom &p_dom, NodeId p_img, const MediaEnvironment *p_env) {
 	static const StringName src_name("src"), srcset_name("srcset"), sizes_name("sizes"), type_name("type"), media_name("media"), source_tag("source"), picture_tag("picture");
 	ImageSource result;

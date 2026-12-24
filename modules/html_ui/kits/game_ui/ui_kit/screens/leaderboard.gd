@@ -49,7 +49,7 @@ func set_entries(list: Array) -> void:
 	for i in list.size():
 		var entry: Dictionary = list[i]
 		var rank := int(entry.get("rank", i + 1))
-		var score := HtmlView.format_number(float(entry.get("score", 0)))
+		var score := HtmlUI.format_number(float(entry.get("score", 0)))
 		var me: bool = entry.get("me", false)
 		if me and _me < 0:
 			_me = i

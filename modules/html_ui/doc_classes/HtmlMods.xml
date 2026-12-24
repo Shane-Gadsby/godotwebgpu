@@ -67,7 +67,15 @@
 				Sets the policy for every mod that no id and no source names.
 			</description>
 		</method>
-		<method name="set_mod_policy" qualifiers="static">
+		<method name="set_mod_policy" qualifiers="static" deprecated="Use [method set_mod_script_policy] instead.">
+			<return type="void" />
+			<param index="0" name="id" type="String" />
+			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				Old name of [method set_mod_script_policy].
+			</description>
+		</method>
+		<method name="set_mod_script_policy" qualifiers="static">
 			<return type="void" />
 			<param index="0" name="id" type="String" />
 			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
@@ -75,7 +83,15 @@
 				Sets the policy of the mod with this id. It wins over the policy of the mod's source folder. Use it to pin one reviewed mod to [constant SCRIPTS_FULL] in a folder otherwise given less.
 			</description>
 		</method>
-		<method name="set_source_policy" qualifiers="static">
+		<method name="set_source_policy" qualifiers="static" deprecated="Use [method set_source_script_policy] instead.">
+			<return type="void" />
+			<param index="0" name="folder" type="String" />
+			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				Old name of [method set_source_script_policy].
+			</description>
+		</method>
+		<method name="set_source_script_policy" qualifiers="static">
 			<return type="void" />
 			<param index="0" name="folder" type="String" />
 			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />

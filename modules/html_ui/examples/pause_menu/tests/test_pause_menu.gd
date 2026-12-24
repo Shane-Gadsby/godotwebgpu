@@ -58,9 +58,9 @@ func test_quit_asks_before_it_does_anything() -> void:
 
 func test_holding_accept_restarts_and_letting_go_early_does_not() -> void:
 	_check(ui.focus(".hold"))
-	ui.press_action("ui_accept", 0.5)  # not long enough: 1.5 s is asked for
+	ui.press_action("ui_accept", 500)  # not long enough: 1.5 s is asked for
 	_check(ui.assert_text("#note", ""))
-	ui.press_action("ui_accept", 1.6)
+	ui.press_action("ui_accept", 1600)
 	_check(ui.assert_text("#note", "Restarted the run."))
 
 
@@ -73,7 +73,7 @@ func test_settings_opens_on_top_and_back_closes_it() -> void:
 	# A checkbox toggles with a click, and its state is the element's.
 	_check(ui.assert_attribute(".row:nth-child(1) input", "checked", ""))
 	_check(ui.click(".row:nth-child(1) input"))
-	_check(not ui.query(".row:nth-child(1) input").checked)
+	_check(not ui.query_selector(".row:nth-child(1) input").checked)
 	_stack.pop()
 	_check(_stack.get_depth() == 1)
 

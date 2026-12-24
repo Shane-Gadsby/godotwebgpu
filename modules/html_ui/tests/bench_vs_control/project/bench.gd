@@ -8,7 +8,7 @@ extends Control
 #   draw_ms      pre_draw to post_draw: recording and submitting the frame, and presenting it
 #   render_cpu_ms / render_gpu_ms   the viewport's measured render times (RenderingServer.viewport_get_measured_render_time_*)
 #   draw_calls / canvas_objects     the viewport's canvas draw calls and drawn objects (instances) in the frame
-#   sheets/style/layout/display_list/paint _ms   HtmlView.get_update_timings() of the frame's update (HtmlView only)
+#   sheets/style/layout/display_list/paint _ms   HtmlView.get_update_stats() of the frame's update (HtmlView only)
 # and once per build: load_build_ms (the code that builds it), load_first_frame_ms (until the first frame is drawn),
 # memory, nodes, canvas items; then the input latency of a scripted click. Results go out as JSON ("BENCH_RESULT ...").
 # Arguments after "--": --frames=N --warmup=N --rounds=N --clicks=N --only=a,b --impls=control,html --shots=<dir> (a PNG of each
@@ -124,7 +124,7 @@ func _run() -> void:
 			"viewport": [Base.SIZE.x, Base.SIZE.y],
 			"frames": cfg.frames, "warmup": cfg.warmup, "rounds": cfg.rounds, "clicks": cfg.clicks,
 			"memory_tracked": Performance.get_monitor(Performance.MEMORY_STATIC) > 0,
-			"malloc_memory_tracked": HtmlView.get_malloc_memory_usage() >= 0,
+			"malloc_memory_tracked": HtmlView._get_malloc_memory_usage() >= 0,
 		},
 		"screens": {},
 	}
@@ -197,7 +197,7 @@ func _run_one(p_name: String, p_impl: String) -> Dictionary:
 	scr.clicked.connect(func(): click_stamp = Time.get_ticks_usec())
 	await _frames(8)
 	var mem0 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
-	var heap0 := HtmlView.get_malloc_memory_usage()
+	var heap0 := HtmlView._get_malloc_memory_usage()
 	var vram0 := _vram()
 	var nodes0 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 	var t0 := Time.get_ticks_usec()
@@ -211,7 +211,7 @@ func _run_one(p_name: String, p_impl: String) -> Dictionary:
 	var t_ready := stamp_pre - t0 # Until the frame was ready to draw: build, style, layout, canvas items, without the present.
 	await _frames(5)
 	var mem1 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
-	var heap1 := HtmlView.get_malloc_memory_usage()
+	var heap1 := HtmlView._get_malloc_memory_usage()
 	var out := {
 		"load_build_ms": t_build / 1000.0,
 		"load_first_frame_ms": t_first / 1000.0,
@@ -268,7 +268,7 @@ func _measure_frames(p_scr, p_impl: String) -> Dictionary:
 			_add(rec, "draw_calls", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
 			_add(rec, "canvas_objects", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
 			if p_scr.view:
-				var d: Dictionary = p_scr.view.get_update_timings()
+				var d: Dictionary = p_scr.view.get_update_stats()
 				var serial: int = p_scr.view.get_paint_stats().updates
 				var fresh := serial != last_serial # A frame whose update did not run keeps the last timings: count it as 0.
 				last_serial = serial
@@ -279,7 +279,7 @@ func _measure_frames(p_scr, p_impl: String) -> Dictionary:
 			last_serial = p_scr.view.get_paint_stats().updates
 		prev_delta = get_process_delta_time()
 		start_prev = now
-		# The HtmlView side reads get_update_timings() and get_paint_stats() above and the Control side has nothing like them, so
+		# The HtmlView side reads get_update_stats() and get_paint_stats() above and the Control side has nothing like them, so
 		# update_ms starts here, after both sides' bookkeeping (frame_ms still counts from the frame's start).
 		update_prev = Time.get_ticks_usec()
 		var s0 := update_prev

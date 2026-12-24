@@ -88,7 +88,7 @@ func _step(p_view: HtmlView, p_change: Callable) -> Dictionary:
 	p_change.call()
 	var before: Dictionary = p_view.get_update_stats()
 	p_view.update_now()
-	var t: Dictionary = p_view.get_update_timings()
+	var t: Dictionary = p_view.get_update_stats()
 	var s: Dictionary = p_view.get_update_stats()
 	var p: Dictionary = p_view.get_paint_stats()
 	return {
@@ -307,7 +307,7 @@ func _mode_b() -> void:
 	for kind in ["chip", "tag", "ghost"]:
 		for n in [10, 50]:
 			var mem0 := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
-			var heap0 := HtmlView.get_malloc_memory_usage()
+			var heap0 := HtmlView._get_malloc_memory_usage()
 			# B1: N views of one small page each, like N ghosts or speech bubbles
 			var views: Array[HtmlView] = []
 			for i in n:
@@ -330,14 +330,14 @@ func _mode_b() -> void:
 			s["canvas_items"] = items
 			s["data_texture_rows"] = rows
 			s["video_mem_kb"] = (RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) - mem0) / 1024
-			s["heap_kb"] = (HtmlView.get_malloc_memory_usage() - heap0) / 1024
+			s["heap_kb"] = (HtmlView._get_malloc_memory_usage() - heap0) / 1024
 			_emit("b.separate_views", s)
 			for v in views:
 				v.queue_free()
 			await _frames(3)
 			# B2: one view holding the same N pictures (what perfect sharing would reach: one texture, one material, one canvas item tree)
 			mem0 = RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
-			heap0 = HtmlView.get_malloc_memory_usage()
+			heap0 = HtmlView._get_malloc_memory_usage()
 			var h := "<style>%s .w{position:absolute;width:96px;height:96px} .c{width:88px;height:30px;background:#38f} .t{width:80px;padding:6px;background:#223;border:2px solid #ffb000;border-radius:10px;color:#fff;font:14px sans-serif}</style>" % GHOST_CSS
 			for i in n:
 				h += _small_in_one(kind, i)
@@ -353,7 +353,7 @@ func _mode_b() -> void:
 			s2["canvas_items"] = int(one.get_paint_stats().items)
 			s2["data_texture_rows"] = int(one.get_paint_stats().rows)
 			s2["video_mem_kb"] = (RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) - mem0) / 1024
-			s2["heap_kb"] = (HtmlView.get_malloc_memory_usage() - heap0) / 1024
+			s2["heap_kb"] = (HtmlView._get_malloc_memory_usage() - heap0) / 1024
 			_emit("b.one_view_n_copies", s2)
 			one.queue_free()
 			await _frames(3)
@@ -403,12 +403,12 @@ func _mode_d() -> void:
 		# a direct call of the frame step, without the tree's notification
 		for v in views:
 			v.visible = true
-			v.set_manual_clock(true)
+			v._set_manual_clock(true)
 		await _frames(4)
 		var t0 := Time.get_ticks_usec()
 		for k in 200:
 			for v in views:
-				v.process_frame_for_test(0.016)
+				v._process_frame_for_test((0.016) * 1000.0)
 		var direct_us: float = float(Time.get_ticks_usec() - t0) / (200.0 * n)
 		_emit("d.idle_views", {"views": n, "process_ms": snappedf(t, 0.0001), "per_view_us": snappedf(per_us, 0.01), "hidden_process_ms": snappedf(th, 0.0001), "hidden_per_view_us": snappedf((th - base) * 1000.0 / n, 0.01), "direct_frame_step_us": snappedf(direct_us, 0.01)})
 		for v in views:
@@ -548,7 +548,7 @@ func _mode_kit() -> void:
 		holder.add_child(s)
 		s.update_now()
 		var first_us := Time.get_ticks_usec() - t0
-		var first: Dictionary = s.get_update_timings()
+		var first: Dictionary = s.get_update_stats()
 		await _frames(8)
 		var st: Dictionary = s.get_update_stats()
 		var p: Dictionary = s.get_paint_stats()

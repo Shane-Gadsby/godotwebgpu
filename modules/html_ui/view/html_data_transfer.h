@@ -62,7 +62,7 @@ class HtmlDataTransfer : public RefCounted {
 	Vector2 image_offset;
 	bool image_set = false;
 	// How this drag's picture moves; below 0 is what the view says.
-	float glide = -1;
+	double glide = -1; // seconds
 	float weight = -1;
 	float pull = -1;
 
@@ -97,8 +97,11 @@ public:
 	uint32_t get_image_generation() const { return image_generation; }
 	Vector2 get_image_offset() const { return image_offset; }
 
-	void set_glide(float p_seconds) { glide = p_seconds; }
-	float get_glide() const { return glide; }
+	void set_glide(double p_seconds) { glide = p_seconds; }
+	double get_glide() const { return glide; }
+	// Script times are milliseconds; below 0 the view decides.
+	void set_glide_msec(double p_msec) { glide = p_msec < 0 ? -1.0 : p_msec / 1000.0; }
+	double get_glide_msec() const { return glide < 0 ? -1.0 : glide * 1000.0; }
 	void set_weight(float p_weight) { weight = p_weight; }
 	float get_weight() const { return weight; }
 	void set_pull(float p_pull) { pull = p_pull; }

@@ -33,6 +33,8 @@
 #include "core/io/resource.h"
 #include "scene/resources/audio/audio_stream.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 // The sounds a UI plays, by name. `-godot-sound-hover: tick` in a style sheet asks the HtmlView's theme (or the project's
 // default one) for the sound named "tick"; a url() skips the theme. The theme also holds the bus and the limits that keep a
 // held D-pad from machine-gunning. See view/html_view_sound.cpp and DESIGN.md "UI sounds".
@@ -42,7 +44,7 @@ class HtmlSoundTheme : public Resource {
 	Dictionary sounds; // name (String) -> AudioStream, or a path to one (String)
 	StringName bus;
 	float volume_db = 0.0f;
-	float min_interval = 0.08f;
+	double min_interval = 0.08; // seconds
 	int max_polyphony = 2;
 
 protected:
@@ -61,11 +63,20 @@ public:
 	StringName get_bus() const { return bus; }
 	void set_volume_db(float p_db);
 	float get_volume_db() const { return volume_db; }
-	void set_min_interval(float p_seconds);
-	float get_min_interval() const { return min_interval; }
+	void set_min_interval(double p_seconds);
+	double get_min_interval() const { return min_interval; }
+	void set_min_interval_msec(double p_msec) { set_min_interval(p_msec / 1000.0); }
+	double get_min_interval_msec() const { return min_interval * 1000.0; }
 	void set_max_polyphony(int p_count);
 	int get_max_polyphony() const { return max_polyphony; }
 
 	// The theme the project setting `html_ui/audio/sound_theme` names, or null.
 	static Ref<HtmlSoundTheme> get_default();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	static Ref<HtmlSoundTheme> _deprecated_get_default() {
+		HtmlUI::warn_deprecated("HtmlSoundTheme.get_default()", "get_active()");
+		return get_default();
+	}
 };

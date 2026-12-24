@@ -133,7 +133,7 @@ They are registered by `kit.start()`.
 The five newest screens are written the way the guide says to write a page: the script is the model (`model = self`), the page binds to its
 variables and lists (`bind:for`, `bind:class.-selected`, `{{ }}`) and handlers are `on:click="_method(arg)"`, so there is no `inner_html`
 and no listener to put back after a rebuild. The leaderboard is a `bind:virtual` list (rows 48 px tall, only the ones in view are built),
-the save slots format their dates with `HtmlView.format_date` and show a thumbnail picture a game writes at run time (`reload_image()` if
+the save slots format their dates with `HtmlUI.format_date` and show a thumbnail picture a game writes at run time (`reload_image()` if
 it rewrites the same file within a second), the credits roll with `scroll_to` and stop for reduced motion, for the wheel and on accept, and a
 link in them is passed on through `link_requested` only when it is an http or https address (the engine opens nothing: the game decides).
 

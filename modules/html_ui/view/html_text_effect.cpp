@@ -37,8 +37,8 @@ void HtmlGlyphFx::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_count"), &HtmlGlyphFx::get_count);
 	ClassDB::bind_method(D_METHOD("get_word_index"), &HtmlGlyphFx::get_word_index);
 	ClassDB::bind_method(D_METHOD("get_word_count"), &HtmlGlyphFx::get_word_count);
-	ClassDB::bind_method(D_METHOD("get_elapsed"), &HtmlGlyphFx::get_elapsed);
-	ClassDB::bind_method(D_METHOD("get_age"), &HtmlGlyphFx::get_age);
+	ClassDB::bind_method(D_METHOD("get_elapsed"), &HtmlGlyphFx::get_elapsed_msec);
+	ClassDB::bind_method(D_METHOD("get_age"), &HtmlGlyphFx::get_age_msec);
 	ClassDB::bind_method(D_METHOD("is_reduced_motion"), &HtmlGlyphFx::is_reduced_motion);
 	ClassDB::bind_method(D_METHOD("get_args"), &HtmlGlyphFx::get_args);
 	ClassDB::bind_method(D_METHOD("set_offset", "offset"), &HtmlGlyphFx::set_offset);

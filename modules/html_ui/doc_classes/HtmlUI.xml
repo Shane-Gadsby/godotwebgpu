@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlUI" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		What the HTML UI shares between all views: formatting for the locale, fonts, hyphenation and the input device.
+	</brief_description>
+	<description>
+		A singleton. It holds the settings and helpers that are not about one [HtmlView]: the [code]format_*[/code] calls that pages also use in their bindings, the fallback and emoji fonts, hyphenation dictionaries, and which input device the player used last.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clear_fallback_fonts">
+			<return type="void" />
+			<description>
+				Forgets every list set by [method set_fallback_fonts] and by the project settings, and the face set by [method set_emoji_font] (the face built in with [code]html_ui_emoji_font=yes[/code], when the engine has one, comes back).
+			</description>
+		</method>
+		<method name="clear_hyphenation_dictionaries">
+			<return type="void" />
+			<description>
+				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
+			</description>
+		</method>
+		<method name="ensure_input_actions">
+			<return type="void" />
+			<description>
+				Adds the [code]html_ui_scroll_left/right/up/down[/code] (right stick) and [code]html_ui_cursor_left/right/up/down[/code] (left stick) actions to the [InputMap] when it lacks them. A view does it when it enters the tree. They are ordinary actions: rebind them, or change their dead zone, in the project's Input Map.
+			</description>
+		</method>
+		<method name="format_currency" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="value" type="float" />
+			<param index="1" name="currency" type="String" />
+			<param index="2" name="style" type="String" default="&quot;symbol&quot;" />
+			<param index="3" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes an amount of money the way [code]Intl.NumberFormat[/code] does with [code]style: "currency"[/code]. [param currency] is an ISO 4217 code ([code]"USD"[/code], [code]"EUR"[/code], [code]"JPY"[/code] ...). [param style] is [code]"symbol"[/code] ([code]$1,234.50[/code], [code]1.234,50 €[/code], [code]R$ 1.234,50[/code]; the local symbol where the locale's own currency is meant, so [code]$[/code] for Canadian dollars in [code]en_CA[/code] and [code]CA$[/code] elsewhere), [code]"narrow"[/code] ([code]$[/code] for every dollar), [code]"code"[/code] ([code]USD 1,234.50[/code]), [code]"name"[/code] ([code]1,234.50 US dollars[/code]; English names in every locale) or [code]"accounting"[/code] (negative amounts in parentheses in English, Japanese, Chinese, Korean, Hindi and Thai). The number of decimals is the currency's (none for yen and won, three for the Kuwaiti dinar), the digits and separators are the locale's, and the symbol goes where the locale puts it. A currency this build has no data for is written as its code. Binding expressions can call it, as [code]format_currency(price, "EUR")[/code].
+			</description>
+		</method>
+		<method name="format_date" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="unix_time" type="float" />
+			<param index="1" name="style" type="String" default="&quot;medium&quot;" />
+			<param index="2" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes a time stamp in the local time zone. [param style] is [code]"short"[/code] ([code]12/12/2026[/code], [code]12.12.2026[/code], [code]2026/12/12[/code]), [code]"medium"[/code] ([code]12 Dec 2026[/code]), [code]"long"[/code], [code]"iso"[/code], [code]"time"[/code] or [code]"datetime"[/code]. Month names, [code]AM[/code] and [code]PM[/code] are looked up in the translation catalog (message contexts [code]month[/code] and [code]time[/code]), so a project translates them like any other text. In a binding, call it as [code]format_date(stamp, "long")[/code].
+			</description>
+		</method>
+		<method name="format_number" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="value" type="float" />
+			<param index="1" name="decimals" type="int" default="-1" />
+			<param index="2" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes [param value] with the group and decimal separators and the digits of [param locale] (the project's locale when empty): [code]1,234.5[/code], [code]1.234,5[/code], [code]12,34,567[/code] in India, Arabic-Indic digits for [code]ar[/code]. [param decimals] [code]-1[/code] keeps the value's own decimals. Binding expressions can call it, as [code]format_number(score)[/code], and are evaluated again when the locale changes.
+			</description>
+		</method>
+		<method name="format_percent" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="fraction" type="float" />
+			<param index="1" name="decimals" type="int" default="0" />
+			<param index="2" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes [code]fraction * 100[/code] and a percent sign the way [param locale] does ([code]26%[/code], [code]26 %[/code] in German and French).
+			</description>
+		</method>
+		<method name="format_relative_time" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="value" type="float" />
+			<param index="1" name="unit" type="String" />
+			<param index="2" name="style" type="String" default="&quot;long&quot;" />
+			<param index="3" name="numeric" type="String" default="&quot;always&quot;" />
+			<param index="4" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes a distance in time the way [code]Intl.RelativeTimeFormat[/code] does: [code]format_relative_time(-3, "day")[/code] is [code]3 days ago[/code], [code]format_relative_time(2, "hour")[/code] is [code]in 2 hours[/code]. A negative [param value] is in the past. [param unit] is [code]second[/code], [code]minute[/code], [code]hour[/code], [code]day[/code], [code]week[/code], [code]month[/code], [code]quarter[/code] or [code]year[/code] (plural spellings too). [param style] is [code]"long"[/code], [code]"short"[/code] ([code]in 3 hr.[/code]) or [code]"narrow"[/code] ([code]in 3h[/code]); a language with no short or narrow names writes its long ones. [param numeric] [code]"auto"[/code] writes [code]yesterday[/code], [code]tomorrow[/code], [code]next year[/code], [code]now[/code] ... where the language has a word for it. English, German, French, Spanish, Italian, Portuguese, Dutch, Russian, Japanese, Chinese and Korean have their own words; any other locale writes English with its own digits. Binding expressions can call it.
+			</description>
+		</method>
+		<method name="get_gamepad_family" qualifiers="const">
+			<return type="int" enum="HtmlUI.GamepadFamily" />
+			<description>
+				Returns the family of the gamepad the player used last, which picks its glyphs.
+			</description>
+		</method>
+		<method name="get_input_device" qualifiers="const">
+			<return type="int" enum="HtmlUI.InputDevice" />
+			<description>
+				Returns the kind of device the player used last, which decides the glyphs [code]&lt;godot-input&gt;[/code] draws and the [code]input()[/code] media feature. See [signal input_device_changed].
+			</description>
+		</method>
+		<method name="is_input_device_locked" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the device in use is held by [method set_input_device_locked].
+			</description>
+		</method>
+		<method name="is_system_fonts_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether pages use the platform's fonts: the setting is on and the platform has any (always false in a web export).
+			</description>
+		</method>
+		<method name="set_emoji_font">
+			<return type="void" />
+			<param index="0" name="font" type="Font" />
+			<description>
+				Sets the color emoji face (the project setting [code]html_ui/text/emoji_font[/code] is its path); [code]null[/code] forgets it. Emoji presentation text (an emoji character that is emoji by default, one followed by U+FE0F, a keycap, a flag, a skin tone or a ZWJ sequence) is drawn by a color font only, never by a text font that happens to have the character: the face given here, or on a desktop the platform's own emoji font (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A web export has no system fonts, so without this face emoji text falls back to monochrome glyphs from the page's fonts where they have the character and to a box with its code point where they do not. A bitmap or COLR color font such as Noto Color Emoji works; it is tried after every other fallback face, so characters the page's fonts have stay in the page's font. An engine built with the scons option [code]html_ui_emoji_font=yes[/code] (off by default, about 10 MB) carries Noto Color Emoji as this face until the project setting or this method names another; [code]null[/code] then leaves emoji with no face.
+			</description>
+		</method>
+		<method name="set_fallback_fonts">
+			<return type="void" />
+			<param index="0" name="fonts" type="Font[]" />
+			<param index="1" name="language" type="String" default="&quot;&quot;" />
+			<description>
+				Sets the fonts that draw the glyphs the page's own fonts lack, such as CJK, Arabic, Hebrew, Thai and the Indic scripts. With an empty [param language] it is the list for all text; with [code]"ja"[/code], [code]"zh-Hans"[/code], [code]"zh-Hant"[/code], [code]"ko"[/code] and so on, the fonts to try first for text in that language (from [code]lang[/code] on the element or an ancestor), which is how the same Han character gets the Japanese or the Chinese form. The project settings [code]html_ui/text/fallback_fonts[/code] and [code]html_ui/text/fallback_fonts_by_language[/code] give the same lists as font paths. A web export has no system fonts, so list the faces your languages need. Editor builds add the engine's own Noto faces last.
+			</description>
+		</method>
+		<method name="set_hyphenation_dictionary">
+			<return type="void" />
+			<param index="0" name="language" type="String" />
+			<param index="1" name="patterns" type="String" />
+			<description>
+				Gives [code]hyphens: auto[/code] a dictionary for text in [param language] (the [code]lang[/code] of the element or an ancestor; [code]"de"[/code] also serves [code]de-AT[/code]). [param patterns] is a TeX hyphenation pattern file as the hyph-utf8 project ships them ([code]hyph-de-1996.pat.txt[/code] and so on), one pattern a line, such as [code].ach4[/code] or [code]a1b[/code]; lines starting with [code]%[/code] are comments. American and British English ([code]en[/code], [code]en-US[/code], [code]en-GB[/code]) are built in; every other language is not hyphenated until its patterns are registered here or named in the project setting [code]html_ui/text/hyphenation_dictionaries[/code] (language to the path of a pattern file). A word of a language without a dictionary is never hyphenated, as in a browser without that language's dictionary. The rules are the browser's: a word of at least five letters, two letters kept before the hyphen and three after it ([code]hyphenate-limit-chars[/code] can ask for more), and in English a capitalized word is left alone.
+			</description>
+		</method>
+		<method name="set_input_device">
+			<return type="void" />
+			<param index="0" name="device" type="int" enum="HtmlUI.InputDevice" />
+			<param index="1" name="gamepad_family" type="int" enum="HtmlUI.GamepadFamily" default="0" />
+			<description>
+				Says which device the player is using, instead of waiting for their next event, for example at start or from a settings menu. [param gamepad_family] counts for a gamepad only. With [method set_input_device_locked] it stays.
+			</description>
+		</method>
+		<method name="set_input_device_locked">
+			<return type="void" />
+			<param index="0" name="locked" type="bool" />
+			<description>
+				While [code]true[/code], what the player presses and moves no longer changes the device in use, so [code]&lt;godot-input&gt;[/code] prompts and [code]:-godot-device()[/code] stay as [method set_input_device] left them: a console build that only ever shows its pad's glyphs, a tutorial that shows one family. [method set_input_device] itself still works.
+			</description>
+		</method>
+		<method name="set_system_fonts_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns the platform's fonts on or off for pages (the project setting [code]html_ui/text/system_fonts[/code], on by default). Off, generic and installed families resolve to the theme's default font and no glyph comes from the system, so text looks the same on every platform and the same as a web export (which never has system fonts). Fonts the page loads with [code]@font-face[/code] and the fallback lists are switched off from the system fallback too, so call this before the first page is laid out.
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="input_device_changed">
+			<param index="0" name="device" type="int" enum="HtmlUI.InputDevice" />
+			<param index="1" name="gamepad_family" type="int" enum="HtmlUI.GamepadFamily" />
+			<description>
+				Emitted when the player changes to another kind of device, or to a gamepad of another family.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="INPUT_DEVICE_KEYBOARD" value="0" enum="InputDevice">
+			Keyboard and mouse.
+		</constant>
+		<constant name="INPUT_DEVICE_GAMEPAD" value="1" enum="InputDevice">
+			A gamepad.
+		</constant>
+		<constant name="INPUT_DEVICE_TOUCH" value="2" enum="InputDevice">
+			A touch screen.
+		</constant>
+		<constant name="GAMEPAD_FAMILY_GENERIC" value="0" enum="GamepadFamily">
+			A gamepad of no known family, or no gamepad.
+		</constant>
+		<constant name="GAMEPAD_FAMILY_XBOX" value="1" enum="GamepadFamily">
+			An Xbox gamepad.
+		</constant>
+		<constant name="GAMEPAD_FAMILY_PLAYSTATION" value="2" enum="GamepadFamily">
+			A PlayStation gamepad.
+		</constant>
+		<constant name="GAMEPAD_FAMILY_SWITCH" value="3" enum="GamepadFamily">
+			A Nintendo Switch gamepad.
+		</constant>
+	</constants>
+</class>

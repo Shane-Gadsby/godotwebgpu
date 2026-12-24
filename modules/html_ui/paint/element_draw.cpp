@@ -244,18 +244,18 @@ static Ref<Font> _font_or_fallback(const Ref<Font> &p_font) {
 	return ThemeDB::get_singleton()->get_fallback_font();
 }
 
-void HtmlDrawContext::draw_string(const Ref<Font> &p_font, const Point2 &p_pos, const String &p_text, int p_alignment, float p_width, int p_font_size, const Color &p_modulate) {
+void HtmlDrawContext::draw_string(const Ref<Font> &p_font, const Point2 &p_pos, const String &p_text, HorizontalAlignment p_alignment, float p_width, int p_font_size, const Color &p_modulate, BitField<TextServer::JustificationFlag> p_jst_flags, TextServer::Direction p_direction, TextServer::Orientation p_orientation) {
 	DRAW_GUARD("draw_string");
 	const Ref<Font> font = _font_or_fallback(p_font);
 	ERR_FAIL_COND(font.is_null());
-	font->draw_string(item, p_pos, p_text, (HorizontalAlignment)CLAMP(p_alignment, 0, 3), p_width, p_font_size, p_modulate);
+	font->draw_string(item, p_pos, p_text, p_alignment, p_width, p_font_size, p_modulate, p_jst_flags, p_direction, p_orientation);
 }
 
-void HtmlDrawContext::draw_multiline_string(const Ref<Font> &p_font, const Point2 &p_pos, const String &p_text, int p_alignment, float p_width, int p_font_size, int p_max_lines, const Color &p_modulate) {
+void HtmlDrawContext::draw_multiline_string(const Ref<Font> &p_font, const Point2 &p_pos, const String &p_text, HorizontalAlignment p_alignment, float p_width, int p_font_size, int p_max_lines, const Color &p_modulate, BitField<TextServer::LineBreakFlag> p_brk_flags, BitField<TextServer::JustificationFlag> p_jst_flags, TextServer::Direction p_direction, TextServer::Orientation p_orientation) {
 	DRAW_GUARD("draw_multiline_string");
 	const Ref<Font> font = _font_or_fallback(p_font);
 	ERR_FAIL_COND(font.is_null());
-	font->draw_multiline_string(item, p_pos, p_text, (HorizontalAlignment)CLAMP(p_alignment, 0, 3), p_width, p_font_size, p_max_lines, p_modulate);
+	font->draw_multiline_string(item, p_pos, p_text, p_alignment, p_width, p_font_size, p_max_lines, p_modulate, p_brk_flags, p_jst_flags, p_direction, p_orientation);
 }
 
 void HtmlDrawContext::draw_set_transform(const Point2 &p_offset, real_t p_rotation, const Size2 &p_scale) {
@@ -286,8 +286,8 @@ void HtmlDrawContext::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("draw_texture_rect", "texture", "rect", "tile", "modulate", "transpose"), &HtmlDrawContext::draw_texture_rect, DEFVAL(false), DEFVAL(Color(1, 1, 1, 1)), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("draw_texture_rect_region", "texture", "rect", "src_rect", "modulate", "transpose", "clip_uv"), &HtmlDrawContext::draw_texture_rect_region, DEFVAL(Color(1, 1, 1, 1)), DEFVAL(false), DEFVAL(true));
 	ClassDB::bind_method(D_METHOD("draw_style_box", "style_box", "rect"), &HtmlDrawContext::draw_style_box);
-	ClassDB::bind_method(D_METHOD("draw_string", "font", "position", "text", "alignment", "width", "font_size", "modulate"), &HtmlDrawContext::draw_string, DEFVAL(0), DEFVAL(-1.0f), DEFVAL(16), DEFVAL(Color(1, 1, 1, 1)));
-	ClassDB::bind_method(D_METHOD("draw_multiline_string", "font", "position", "text", "alignment", "width", "font_size", "max_lines", "modulate"), &HtmlDrawContext::draw_multiline_string, DEFVAL(0), DEFVAL(-1.0f), DEFVAL(16), DEFVAL(-1), DEFVAL(Color(1, 1, 1, 1)));
+	ClassDB::bind_method(D_METHOD("draw_string", "font", "position", "text", "alignment", "width", "font_size", "modulate", "justification_flags", "direction", "orientation"), &HtmlDrawContext::draw_string, DEFVAL(HORIZONTAL_ALIGNMENT_LEFT), DEFVAL(-1.0f), DEFVAL(16), DEFVAL(Color(1, 1, 1, 1)), DEFVAL(TextServer::JUSTIFICATION_KASHIDA | TextServer::JUSTIFICATION_WORD_BOUND), DEFVAL(TextServer::DIRECTION_AUTO), DEFVAL(TextServer::ORIENTATION_HORIZONTAL));
+	ClassDB::bind_method(D_METHOD("draw_multiline_string", "font", "position", "text", "alignment", "width", "font_size", "max_lines", "modulate", "brk_flags", "justification_flags", "direction", "orientation"), &HtmlDrawContext::draw_multiline_string, DEFVAL(HORIZONTAL_ALIGNMENT_LEFT), DEFVAL(-1.0f), DEFVAL(16), DEFVAL(-1), DEFVAL(Color(1, 1, 1, 1)), DEFVAL(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND), DEFVAL(TextServer::JUSTIFICATION_KASHIDA | TextServer::JUSTIFICATION_WORD_BOUND), DEFVAL(TextServer::DIRECTION_AUTO), DEFVAL(TextServer::ORIENTATION_HORIZONTAL));
 	ClassDB::bind_method(D_METHOD("draw_set_transform", "position", "rotation", "scale"), &HtmlDrawContext::draw_set_transform, DEFVAL(Point2()), DEFVAL(0.0), DEFVAL(Size2(1, 1)));
 	ClassDB::bind_method(D_METHOD("draw_set_transform_matrix", "xform"), &HtmlDrawContext::draw_set_transform_matrix);
 }

@@ -89,7 +89,7 @@ class ResourceLoaderBinary {
 
 	friend class ResourceFormatLoaderBinary;
 
-	Error parse_variant(Variant &r_v);
+	Error parse_variant(Variant &r_v, int p_depth = 0);
 
 	HashMap<String, Ref<Resource>> dependency_cache;
 
@@ -160,7 +160,8 @@ class ResourceFormatSaverBinaryInstance {
 	};
 
 	static void _pad_buffer(Ref<FileAccess> r_file, int p_bytes);
-	void _find_resources(const Variant &p_variant, bool p_main = false);
+	bool too_deep = false; // Set by _find_resources().
+	void _find_resources(const Variant &p_variant, bool p_main = false, int p_depth = 0);
 	static void save_unicode_string(Ref<FileAccess> r_file, const String &p_string, bool p_bit_on_len = false);
 	int get_string_index(const String &p_string);
 

@@ -10,7 +10,7 @@ extends SceneTree
 func _initialize() -> void:
 	root.size = Vector2i(960, 540)
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(960, 540)

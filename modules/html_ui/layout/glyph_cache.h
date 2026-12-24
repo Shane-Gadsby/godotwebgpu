@@ -49,7 +49,7 @@ namespace HtmlUI {
 // Writing is spread over frames (task 806): one frame takes a face's glyphs out of the text server, the next ones pack them a
 // chunk at a time, and the last of those puts the whole file in the folder, so a half-written file is never there.
 //
-// The setting `html_ui/text/glyph_cache_dir` names the folder; empty turns the cache off. `user://` on the web is the browser's
+// The setting `html_ui/text/glyph_cache_folder` names the folder; empty turns the cache off. `user://` on the web is the browser's
 // IndexedDB. A folder in `res://` that an editor run fills and an export includes ships the glyphs with the game (nothing can be written
 // there at run time, so a glyph that is not in it is made as ever).
 class GlyphCache {

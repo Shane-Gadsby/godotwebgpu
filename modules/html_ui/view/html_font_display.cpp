@@ -146,11 +146,11 @@ bool FontDisplay::swaps_in(Display p_display, double p_seconds) {
 	}
 }
 
-float FontDisplay::get_load_delay() const {
-	if (load_delay >= 0.0f) {
+double FontDisplay::get_load_delay() const {
+	if (load_delay >= 0.0) {
 		return load_delay;
 	}
-	return ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/debug/font_load_delay") ? (float)(double)GLOBAL_GET("html_ui/debug/font_load_delay") : 0.0f;
+	return ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/debug/font_load_delay") ? (double)GLOBAL_GET("html_ui/debug/font_load_delay") / 1000.0 : 0.0;
 }
 
 static bool first_layout_waits_forced = false;

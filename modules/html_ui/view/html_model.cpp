@@ -37,6 +37,8 @@ void HtmlModel::notify_property(const StringName &p_name) {
 }
 
 void HtmlModel::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("notify_property", "name"), &HtmlModel::notify_property);
+	ClassDB::bind_method(D_METHOD("notify_changed", "name"), &HtmlModel::notify_property);
+	// Deprecated name (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("notify_property", "name"), &HtmlModel::_deprecated_notify_property);
 	ADD_SIGNAL(MethodInfo("property_changed", PropertyInfo(Variant::STRING_NAME, "name")));
 }

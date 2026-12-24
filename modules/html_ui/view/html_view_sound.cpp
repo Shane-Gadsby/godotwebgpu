@@ -237,8 +237,8 @@ bool HtmlView::_ui_sound_request(const String &p_key, int p_event, NodeId p_node
 }
 
 bool HtmlView::is_sound_reduced() const {
-	const SoundPreference preference = reduced_sound != SOUNDS_AUTO ? reduced_sound : (SoundPreference)project_a11y.reduced_sound;
-	return preference == SOUNDS_REDUCED;
+	const SoundPreference preference = reduced_sound != SOUND_AUTO ? reduced_sound : (SoundPreference)project_a11y.reduced_sound;
+	return preference == SOUND_REDUCED;
 }
 
 // With the reduced preference the cues that come with every move of the pointer, the focus or a value (hover, focus, change, drag,
@@ -387,7 +387,7 @@ void HtmlView::_bind_sound_methods() {
 	ClassDB::bind_method(D_METHOD("set_sound_bus", "bus"), &HtmlView::set_sound_bus);
 	ClassDB::bind_method(D_METHOD("get_sound_bus"), &HtmlView::get_sound_bus);
 	ClassDB::bind_method(D_METHOD("set_sounds_enabled", "enabled"), &HtmlView::set_sounds_enabled);
-	ClassDB::bind_method(D_METHOD("get_sounds_enabled"), &HtmlView::get_sounds_enabled);
+	ClassDB::bind_method(D_METHOD("is_sounds_enabled"), &HtmlView::get_sounds_enabled);
 	ClassDB::bind_method(D_METHOD("set_reduced_sound", "preference"), &HtmlView::set_reduced_sound);
 	ClassDB::bind_method(D_METHOD("get_reduced_sound"), &HtmlView::get_reduced_sound);
 	ClassDB::bind_method(D_METHOD("is_sound_reduced"), &HtmlView::is_sound_reduced);
@@ -396,10 +396,14 @@ void HtmlView::_bind_sound_methods() {
 	ClassDB::bind_method(D_METHOD("play_ui_sound", "sound", "volume_db", "pitch_scale"), &HtmlView::play_ui_sound, DEFVAL(0.0f), DEFVAL(1.0f));
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "sound_theme", PROPERTY_HINT_RESOURCE_TYPE, "HtmlSoundTheme"), "set_sound_theme", "get_sound_theme");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "sound_bus"), "set_sound_bus", "get_sound_bus");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sounds_enabled"), "set_sounds_enabled", "get_sounds_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sounds_enabled"), "set_sounds_enabled", "is_sounds_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "reduced_sound", PROPERTY_HINT_ENUM, "Auto,Normal,Reduced"), "set_reduced_sound", "get_reduced_sound");
-	BIND_ENUM_CONSTANT(SOUNDS_AUTO);
-	BIND_ENUM_CONSTANT(SOUNDS_NORMAL);
-	BIND_ENUM_CONSTANT(SOUNDS_REDUCED);
+	BIND_ENUM_CONSTANT(SOUND_AUTO);
+	BIND_ENUM_CONSTANT(SOUND_NORMAL);
+	BIND_ENUM_CONSTANT(SOUND_REDUCED);
+	// Deprecated names (html_deprecation.h); a constant cannot warn.
+	ClassDB::bind_integer_constant(get_class_static(), StringName(), "SOUNDS_AUTO", SOUND_AUTO);
+	ClassDB::bind_integer_constant(get_class_static(), StringName(), "SOUNDS_NORMAL", SOUND_NORMAL);
+	ClassDB::bind_integer_constant(get_class_static(), StringName(), "SOUNDS_REDUCED", SOUND_REDUCED);
 	ADD_SIGNAL(MethodInfo("ui_sound_requested", PropertyInfo(Variant::STRING, "sound"), PropertyInfo(Variant::STRING, "event"), PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), PropertyInfo(Variant::FLOAT, "volume_db"), PropertyInfo(Variant::FLOAT, "pitch_scale")));
 }

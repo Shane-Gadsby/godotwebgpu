@@ -120,11 +120,15 @@
 			<param index="0" name="font" type="Font" />
 			<param index="1" name="position" type="Vector2" />
 			<param index="2" name="text" type="String" />
-			<param index="3" name="alignment" type="int" default="0" />
+			<param index="3" name="alignment" type="int" enum="HorizontalAlignment" default="0" />
 			<param index="4" name="width" type="float" default="-1.0" />
 			<param index="5" name="font_size" type="int" default="16" />
 			<param index="6" name="max_lines" type="int" default="-1" />
 			<param index="7" name="modulate" type="Color" default="Color(1, 1, 1, 1)" />
+			<param index="8" name="brk_flags" type="int" enum="TextServer.LineBreakFlag" is_bitfield="true" default="3" />
+			<param index="9" name="justification_flags" type="int" enum="TextServer.JustificationFlag" is_bitfield="true" default="3" />
+			<param index="10" name="direction" type="int" enum="TextServer.Direction" default="0" />
+			<param index="11" name="orientation" type="int" enum="TextServer.Orientation" default="0" />
 			<description>
 				Draws text wrapped to [param width], from the baseline of the first line at [param position]. A [code]null[/code] [param font] is the project's fallback font. [param alignment] is a [enum HorizontalAlignment]. Like [method CanvasItem.draw_multiline_string].
 			</description>
@@ -201,10 +205,13 @@
 			<param index="0" name="font" type="Font" />
 			<param index="1" name="position" type="Vector2" />
 			<param index="2" name="text" type="String" />
-			<param index="3" name="alignment" type="int" default="0" />
+			<param index="3" name="alignment" type="int" enum="HorizontalAlignment" default="0" />
 			<param index="4" name="width" type="float" default="-1.0" />
 			<param index="5" name="font_size" type="int" default="16" />
 			<param index="6" name="modulate" type="Color" default="Color(1, 1, 1, 1)" />
+			<param index="7" name="justification_flags" type="int" enum="TextServer.JustificationFlag" is_bitfield="true" default="3" />
+			<param index="8" name="direction" type="int" enum="TextServer.Direction" default="0" />
+			<param index="9" name="orientation" type="int" enum="TextServer.Orientation" default="0" />
 			<description>
 				Draws one line of text with its baseline at [param position]. A [code]null[/code] [param font] is the project's fallback font. [param alignment] is a [enum HorizontalAlignment]. Like [method CanvasItem.draw_string]. For text that is part of the page, use an element and CSS instead.
 			</description>

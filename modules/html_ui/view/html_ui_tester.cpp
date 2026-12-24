@@ -1290,21 +1290,21 @@ void HtmlUITester::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_view", "view"), &HtmlUITester::set_view);
 	ClassDB::bind_method(D_METHOD("get_view"), &HtmlUITester::get_view);
 
-	ClassDB::bind_method(D_METHOD("query", "selector"), &HtmlUITester::query);
-	ClassDB::bind_method(D_METHOD("query_all", "selector"), &HtmlUITester::query_all);
+	ClassDB::bind_method(D_METHOD("query_selector", "selector"), &HtmlUITester::query);
+	ClassDB::bind_method(D_METHOD("query_selector_all", "selector"), &HtmlUITester::query_all);
 	ClassDB::bind_method(D_METHOD("exists", "selector"), &HtmlUITester::exists);
 	ClassDB::bind_method(D_METHOD("count", "selector"), &HtmlUITester::count);
 	ClassDB::bind_method(D_METHOD("get_focused"), &HtmlUITester::get_focused);
 	ClassDB::bind_method(D_METHOD("get_rect", "target"), &HtmlUITester::get_rect);
 
 	ClassDB::bind_method(D_METHOD("hover", "target"), &HtmlUITester::hover);
-	ClassDB::bind_method(D_METHOD("click", "target", "button"), &HtmlUITester::click, DEFVAL(1));
+	ClassDB::bind_method(D_METHOD("click", "target", "button"), &HtmlUITester::click_button, DEFVAL((int)MouseButton::LEFT));
 	ClassDB::bind_method(D_METHOD("double_click", "target"), &HtmlUITester::double_click);
 	ClassDB::bind_method(D_METHOD("focus", "target"), &HtmlUITester::focus);
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlUITester::blur);
 	ClassDB::bind_method(D_METHOD("type_text", "text", "target"), &HtmlUITester::type_text, DEFVAL(Variant()));
 	ClassDB::bind_method(D_METHOD("press_key", "keycode", "shift", "ctrl", "alt"), &HtmlUITester::press_key, DEFVAL(false), DEFVAL(false), DEFVAL(false));
-	ClassDB::bind_method(D_METHOD("press_action", "action", "hold_seconds", "player"), &HtmlUITester::press_action, DEFVAL(0.0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("press_action", "action", "hold_msec", "player"), &HtmlUITester::press_action_msec, DEFVAL(0.0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("drag", "from", "to", "steps"), &HtmlUITester::drag, DEFVAL(8));
 	ClassDB::bind_method(D_METHOD("drag_by", "from", "offset", "steps"), &HtmlUITester::drag_by, DEFVAL(8));
 	ClassDB::bind_method(D_METHOD("scroll", "target", "delta"), &HtmlUITester::scroll);
@@ -1313,16 +1313,16 @@ void HtmlUITester::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("put_down"), &HtmlUITester::put_down);
 	ClassDB::bind_method(D_METHOD("cancel"), &HtmlUITester::cancel);
 
-	ClassDB::bind_method(D_METHOD("set_frame_time", "seconds"), &HtmlUITester::set_frame_time);
-	ClassDB::bind_method(D_METHOD("get_frame_time"), &HtmlUITester::get_frame_time);
-	ClassDB::bind_method(D_METHOD("get_time"), &HtmlUITester::get_time);
-	ClassDB::bind_method(D_METHOD("step", "delta"), &HtmlUITester::step, DEFVAL(-1.0));
-	ClassDB::bind_method(D_METHOD("advance", "seconds"), &HtmlUITester::advance);
-	ClassDB::bind_method(D_METHOD("settle", "max_seconds"), &HtmlUITester::settle, DEFVAL(10.0));
-	ClassDB::bind_method(D_METHOD("wait_for", "condition", "timeout"), &HtmlUITester::wait_for, DEFVAL(5.0));
-	ClassDB::bind_method(D_METHOD("wait_until_gone", "selector", "timeout"), &HtmlUITester::wait_until_gone, DEFVAL(5.0));
-	ClassDB::bind_method(D_METHOD("wait_for_text", "selector", "text", "timeout"), &HtmlUITester::wait_for_text, DEFVAL(5.0));
-	ClassDB::bind_method(D_METHOD("wait_for_screen", "document", "timeout"), &HtmlUITester::wait_for_screen, DEFVAL(5.0));
+	ClassDB::bind_method(D_METHOD("set_frame_time", "msec"), &HtmlUITester::set_frame_time_msec);
+	ClassDB::bind_method(D_METHOD("get_frame_time"), &HtmlUITester::get_frame_time_msec);
+	ClassDB::bind_method(D_METHOD("get_time"), &HtmlUITester::get_time_msec);
+	ClassDB::bind_method(D_METHOD("step", "delta"), &HtmlUITester::step_msec, DEFVAL(-1.0));
+	ClassDB::bind_method(D_METHOD("advance", "msec"), &HtmlUITester::advance_msec);
+	ClassDB::bind_method(D_METHOD("settle", "max_msec"), &HtmlUITester::settle_msec, DEFVAL(10000.0));
+	ClassDB::bind_method(D_METHOD("wait_for", "condition", "timeout"), &HtmlUITester::wait_for_msec, DEFVAL(5000.0));
+	ClassDB::bind_method(D_METHOD("wait_until_gone", "selector", "timeout"), &HtmlUITester::wait_until_gone_msec, DEFVAL(5000.0));
+	ClassDB::bind_method(D_METHOD("wait_for_text", "selector", "text", "timeout"), &HtmlUITester::wait_for_text_msec, DEFVAL(5000.0));
+	ClassDB::bind_method(D_METHOD("wait_for_screen", "document", "timeout"), &HtmlUITester::wait_for_screen_msec, DEFVAL(5000.0));
 	ClassDB::bind_method(D_METHOD("get_screen"), &HtmlUITester::get_screen);
 	ClassDB::bind_method(D_METHOD("assert_screen", "document"), &HtmlUITester::assert_screen);
 
@@ -1361,4 +1361,8 @@ void HtmlUITester::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_update_goldens"), &HtmlUITester::get_update_goldens);
 	ClassDB::bind_method(D_METHOD("set_channel_threshold", "threshold"), &HtmlUITester::set_channel_threshold);
 	ClassDB::bind_method(D_METHOD("get_channel_threshold"), &HtmlUITester::get_channel_threshold);
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("query", "selector"), &HtmlUITester::_deprecated_query);
+	ClassDB::bind_method(D_METHOD("query_all", "selector"), &HtmlUITester::_deprecated_query_all);
 }

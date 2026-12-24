@@ -124,7 +124,7 @@ TEST_CASE("[HtmlUI][View] element handles are cached and generation checked") {
 	CHECK(a1->is_valid());
 	CHECK(a1->get_tag_name() == "div");
 
-	a1->remove();
+	view->get_body()->set_inner_html("<div id='b'></div>"); // destroys it; remove() would only take it out
 	CHECK_FALSE(a1->is_valid());
 	CHECK(view->get_element_by_id("a").is_null());
 

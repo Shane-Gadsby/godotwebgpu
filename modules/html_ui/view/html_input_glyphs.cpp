@@ -61,6 +61,7 @@ HtmlInputDevice::Family g_family = HtmlInputDevice::FAMILY_GENERIC;
 int g_joypad = -1;
 uint32_t g_serial = 1;
 bool g_locked = false;
+void (*g_changed_callback)() = nullptr;
 // Motion that is not yet a switch (see note_event()).
 float g_mouse_accum = 0.0f;
 uint64_t g_mouse_last_msec = 0;
@@ -189,7 +190,14 @@ void HtmlInputDevice::set_device(Device p_device, Family p_family, int p_joypad)
 			g_joypad = p_joypad;
 		}
 		g_serial++;
+		if (g_changed_callback) {
+			g_changed_callback();
+		}
 	}
+}
+
+void HtmlInputDevice::set_changed_callback(void (*p_callback)()) {
+	g_changed_callback = p_callback;
 }
 
 static bool action_has_gamepad_event(const StringName &p_action) {

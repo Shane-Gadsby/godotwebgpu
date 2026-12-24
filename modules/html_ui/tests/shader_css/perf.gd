@@ -50,7 +50,7 @@ func _run() -> void:
 	print("perf: %d elements, %d frames, adapter %s" % [count, frames, RenderingServer.get_video_adapter_name()])
 	for mode in ["plain", "plain_anim", "same", "anim", "time", "builtin", "filter"]:
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		root.add_child(view)
 		view.size = Vector2(800, 600)
 		view.call("load_html_string", _html(mode), "res://perf.html")
@@ -92,7 +92,7 @@ func _run() -> void:
 				last_update = int(st.get("updates", 0))
 				created += int(st.get("created", 0))
 				freed += int(st.get("freed", 0))
-				var tm: Dictionary = view.call("get_update_timings")
+				var tm: Dictionary = view.call("get_update_stats")
 				t_style += int(tm.get("style", 0))
 				t_layout += int(tm.get("layout", 0))
 				t_list += int(tm.get("display_list", 0))
