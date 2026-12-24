@@ -378,7 +378,7 @@ bool html_ui_image_is_cached(const String &p_key) {
 
 static String resolve_url(const String &p_url, const String &p_base_path) {
 	String url = p_url.strip_edges();
-	if (url.is_empty() || url.begins_with("data:") || url.begins_with("http:") || url.begins_with("https:")) {
+	if (url.is_empty() || url.begins_with("data:") || is_web_address(url)) {
 		return String();
 	}
 	if (url.contains("://") || url.begins_with("/")) {

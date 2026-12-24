@@ -31,6 +31,7 @@
 #include "svg_raster.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/image_source.h"
 #include "../style/computed_style.h"
 #include "../style/css_values.h"
 #include "../style/style_engine.h"
@@ -499,7 +500,7 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 		dc[url] = file;
 		return file;
 	}
-	if (url.is_empty() || url.begins_with("http:") || url.begins_with("https:")) {
+	if (url.is_empty() || is_web_address(url)) {
 		return nullptr;
 	}
 	String path = url;

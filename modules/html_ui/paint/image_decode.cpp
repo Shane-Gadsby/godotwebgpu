@@ -30,6 +30,7 @@
 
 #include "image_decode.h"
 
+#include "../layout/image_source.h"
 #include "image_atlas.h"
 
 #include "core/config/project_settings.h"
@@ -563,7 +564,7 @@ void launch_task(Job *p_job) {
 
 String key_for(const String &p_url, const String &p_base_path) {
 	const String url = p_url.strip_edges();
-	if (url.is_empty() || url.begins_with("http:") || url.begins_with("https:")) {
+	if (url.is_empty() || is_web_address(url)) {
 		return String();
 	}
 	if (url.to_lower().begins_with("data:image/")) {

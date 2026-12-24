@@ -765,8 +765,10 @@ the game's selector to be as heavy. The kit's test `test_a_game_sheet_restyles_e
 and `outline-offset` under a forced focus).
 
 **Exports from Figma** (Dev Mode CSS, Anima, Builder.io, Locofy, FigmaToCode) load as written, apart from what is above and these: nothing on a
-web address is fetched, so Google Fonts links and CDN images draw nothing (save them into the project; `get_css_warnings()` reports a web
-`<link>` or `@import` as `remote-file`); Tailwind class output needs a built stylesheet; `leading-trim`, `text-edge` and
+web address is fetched, so Google Fonts links and CDN images draw nothing (save them into the project). Every `http:`, `https:` or `//`
+address in a `<link>`, `@import`, `url()` (backgrounds, borders, masks, list markers, cursors, `@font-face`), `<img>`, `<source>`, `<video>`,
+`<audio>` or `<input type="image">` is reported as `remote-file` by `get_css_warnings()` and in the editor's problems (`html.remote-file`,
+`css.remote-file`), once per address; `data:` URIs work and are not reported. Tailwind class output needs a built stylesheet; `leading-trim`, `text-edge` and
 `text-decoration-skip-ink` are dropped. **Design tokens** (`.tokens.json`: Figma variables, Tokens Studio, W3C Design Tokens) come in with
 **Project > Tools > Import Design Tokens...** (also on the Tokens tab and in the command palette): `color.accent` becomes `--color-accent`, or
 sets `--ui-accent` when the sheet has that and keeps `--color-accent` as its alias; Figma's plain numbers get `px`. Edit the values in the
