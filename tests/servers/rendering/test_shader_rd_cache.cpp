@@ -43,11 +43,11 @@ namespace TestShaderRDCache {
 
 // A ShaderRD with two groups, which needs no rendering device until a version is made.
 struct TestShader : public ShaderRD {
-	TestShader(const char *p_name) {
+	TestShader(const char *p_name, bool p_second_enabled = true) {
 		setup(nullptr, "void main() {}", nullptr, p_name);
 		Vector<ShaderRD::VariantDefine> variants;
 		variants.push_back(ShaderRD::VariantDefine(0, "", true));
-		variants.push_back(ShaderRD::VariantDefine(1, "#define SECOND\n", true));
+		variants.push_back(ShaderRD::VariantDefine(1, "#define SECOND\n", p_second_enabled));
 		initialize(variants, "");
 	}
 };
@@ -227,6 +227,83 @@ TEST_CASE("[Servers][ShaderRD] An export with no listing asks for the extras on 
 	ShaderRD::set_shader_cache_extras_path(String());
 	ShaderRD::set_shader_cache_res_dir(previous_res_dir);
 	DirAccess::remove_absolute(dir);
+}
+
+// A two-group shader with its baked group 1 listed in the extras, which have not arrived (no versions, so no device).
+struct ExtrasGroupFixture {
+	String dir = TestUtils::get_temp_path("shader_rd_extras_group");
+	String extras_path = dir.path_join("extras.bin");
+	String previous_res_dir = ShaderRD::get_shader_cache_res_dir();
+	String previous_user_dir = ShaderRD::get_shader_cache_user_dir();
+
+	ExtrasGroupFixture() {
+		DirAccess::make_dir_recursive_absolute(dir);
+		ShaderRD::set_shader_cache_res_dir(dir);
+		ShaderRD::set_shader_cache_user_dir(dir); // The group hashes are computed when a user cache is set.
+		ShaderRD::set_shader_cache_extras_path(extras_path);
+		ShaderRD::set_shader_cache_extras_request_callback(&count_extras_request);
+		ShaderRD::set_shader_cache_extras_wait_msec(30000);
+		extras_requests = 0;
+	}
+	void write_listing(const ShaderRD &p_shader, int p_group) {
+		Vector<Pair<String, Vector<uint8_t>>> files;
+		Vector<uint8_t> a;
+		a.push_back(1);
+		files.push_back(Pair<String, Vector<uint8_t>>(String("TestCacheExtrasGroup").path_join(p_shader.get_group_cache_dir_name(p_group)).path_join("version.cache"), a));
+		write_bytes(dir.path_join(ShaderRD::get_shader_cache_extras_index_name()), ShaderRD::build_shader_cache_extras(files, true));
+	}
+	~ExtrasGroupFixture() {
+		ShaderRD::set_shader_cache_extras_request_callback(nullptr);
+		ShaderRD::set_shader_cache_extras_path(String());
+		ShaderRD::set_shader_cache_extras_wait_msec(30000);
+		ShaderRD::set_shader_cache_res_dir(previous_res_dir);
+		ShaderRD::set_shader_cache_user_dir(previous_user_dir);
+		Ref<DirAccess> da = DirAccess::open(dir);
+		if (da.is_valid()) {
+			da->erase_contents_recursive();
+		}
+		DirAccess::remove_absolute(dir);
+	}
+};
+
+TEST_CASE("[Servers][ShaderRD] A group whose shaders are in the extras waits for them, and is enabled once they arrive") {
+	ExtrasGroupFixture fixture;
+	TestShader shader("TestCacheExtrasGroup", false);
+	fixture.write_listing(shader, 1);
+	CHECK_FALSE(shader.is_group_enabled(1));
+
+	CHECK_FALSE(shader.enable_group_when_available(1));
+	CHECK_FALSE(shader.is_group_enabled(1));
+	CHECK_EQ(extras_requests, 1);
+	CHECK_FALSE(shader.enable_group_when_available(1)); // Asked again next frame: still waiting, not fetched twice.
+	CHECK_EQ(extras_requests, 1);
+
+	write_bytes(fixture.extras_path, ShaderRD::build_shader_cache_extras(Vector<Pair<String, Vector<uint8_t>>>()));
+	CHECK(shader.enable_group_when_available(1));
+	CHECK(shader.is_group_enabled(1));
+}
+
+TEST_CASE("[Servers][ShaderRD] A group stops waiting for extras that do not arrive in time") {
+	ExtrasGroupFixture fixture;
+	ShaderRD::set_shader_cache_extras_wait_msec(0);
+	TestShader shader("TestCacheExtrasGroup", false);
+	fixture.write_listing(shader, 1);
+	CHECK(shader.enable_group_when_available(1));
+	CHECK(shader.is_group_enabled(1));
+}
+
+TEST_CASE("[Servers][ShaderRD] A group the extras do not list, or with no listing at all, does not wait") {
+	ExtrasGroupFixture fixture;
+	{
+		TestShader shader("TestCacheExtrasGroup", false); // No listing file: an export of an older editor.
+		CHECK(shader.enable_group_when_available(1));
+		CHECK_EQ(extras_requests, 0);
+	}
+	ShaderRD::set_shader_cache_extras_path(fixture.extras_path); // Read the listing again.
+	TestShader shader("TestCacheExtrasGroup", false);
+	fixture.write_listing(shader, 0);
+	CHECK(shader.enable_group_when_available(1));
+	CHECK_EQ(extras_requests, 0);
 }
 
 } // namespace TestShaderRDCache

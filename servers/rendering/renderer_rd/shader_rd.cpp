@@ -1242,6 +1242,56 @@ void ShaderRD::enable_group(int p_group) {
 	}
 }
 
+bool ShaderRD::enable_group_when_available(int p_group) {
+	ERR_FAIL_INDEX_V(p_group, group_enabled.size(), false);
+	if (group_enabled[p_group]) {
+		return true;
+	}
+
+	bool request_now = false;
+	void (*request)() = nullptr;
+	{
+		MutexLock lock(shader_cache_extras_mutex);
+		// Nothing to wait for without extras, once they are here (a file the platform has written is read on the next
+		// miss), or when nothing would fetch them.
+		if (!shader_cache_extras_path.is_empty() && !shader_cache_extras_indexed && shader_cache_extras_request_callback != nullptr && shader_cache_res_dir_valid && p_group < (int)group_sha256.size() && !FileAccess::exists(shader_cache_extras_path)) {
+			_read_extras_listing();
+			// Without a listing (an export of an older editor) nothing says the group is in the extras.
+			const String prefix = name.path_join(group_sha256[p_group]) + "/";
+			bool listed = false;
+			for (const KeyValue<String, ExtrasEntry> &E : shader_cache_extras_listing) {
+				if (E.key.begins_with(prefix)) {
+					listed = true;
+					break;
+				}
+			}
+			if (listed) {
+				if (!shader_cache_extras_requested) {
+					shader_cache_extras_requested = true;
+					request = shader_cache_extras_request_callback;
+				}
+				const uint64_t now = OS::get_singleton()->get_ticks_msec();
+				if (shader_cache_extras_wait_start == 0) {
+					shader_cache_extras_wait_start = MAX(now, uint64_t(1));
+					print_verbose(vformat("Shader '%s' group %d is in the shader cache extras, so it waits for them.", name, p_group));
+				}
+				request_now = now - shader_cache_extras_wait_start < shader_cache_extras_wait_msec;
+				if (!request_now) {
+					print_verbose(vformat("Shader cache extras have not arrived after %d ms, so '%s' group %d compiles from source.", shader_cache_extras_wait_msec, name, p_group));
+				}
+			}
+		}
+	}
+	if (request != nullptr) {
+		request();
+	}
+	if (request_now) {
+		return false;
+	}
+	enable_group(p_group);
+	return true;
+}
+
 bool ShaderRD::is_group_enabled(int p_group) const {
 	return group_enabled[p_group];
 }
@@ -1613,6 +1663,7 @@ void ShaderRD::set_shader_cache_extras_path(const String &p_path) {
 	shader_cache_extras_listing_read = false;
 	shader_cache_extras_listing_present = false;
 	shader_cache_extras_requested = false;
+	shader_cache_extras_wait_start = 0;
 }
 
 bool ShaderRD::are_shader_cache_extras_loaded() {
@@ -1677,6 +1728,11 @@ void ShaderRD::set_shader_cache_extras_request_callback(void (*p_callback)()) {
 	shader_cache_extras_requested = false;
 }
 
+void ShaderRD::set_shader_cache_extras_wait_msec(uint64_t p_msec) {
+	MutexLock lock(shader_cache_extras_mutex);
+	shader_cache_extras_wait_msec = p_msec;
+}
+
 void ShaderRD::_read_extras_index(Ref<FileAccess> p_file, HashMap<String, ExtrasEntry> &r_index) {
 	char magic[5] = {};
 	p_file->get_buffer((uint8_t *)magic, 4);
@@ -1694,6 +1750,18 @@ void ShaderRD::_read_extras_index(Ref<FileAccess> p_file, HashMap<String, Extras
 		e.offset = p_file->get_64();
 		e.size = p_file->get_64();
 		r_index[String::utf8((const char *)path_utf8.ptr(), path_length)] = e;
+	}
+}
+
+void ShaderRD::_read_extras_listing() {
+	if (shader_cache_extras_listing_read) {
+		return;
+	}
+	shader_cache_extras_listing_read = true;
+	Ref<FileAccess> listing = FileAccess::open(shader_cache_res_dir.path_join(get_shader_cache_extras_index_name()), FileAccess::READ);
+	if (listing.is_valid()) {
+		shader_cache_extras_listing_present = true;
+		_read_extras_index(listing, shader_cache_extras_listing);
 	}
 }
 
@@ -1715,14 +1783,7 @@ Ref<FileAccess> ShaderRD::_open_from_extras(const String &p_relative_path) {
 				// whether this file is in them. An export that wrote no listing (an older
 				// editor) cannot say, so any miss asks.
 				if (!shader_cache_extras_requested && shader_cache_extras_request_callback != nullptr) {
-					if (!shader_cache_extras_listing_read) {
-						shader_cache_extras_listing_read = true;
-						Ref<FileAccess> listing = FileAccess::open(shader_cache_res_dir.path_join(get_shader_cache_extras_index_name()), FileAccess::READ);
-						if (listing.is_valid()) {
-							shader_cache_extras_listing_present = true;
-							_read_extras_index(listing, shader_cache_extras_listing);
-						}
-					}
+					_read_extras_listing();
 					if (!shader_cache_extras_listing_present || shader_cache_extras_listing.has(p_relative_path)) {
 						shader_cache_extras_requested = true;
 						request = shader_cache_extras_request_callback;
@@ -1897,6 +1958,8 @@ bool ShaderRD::shader_cache_extras_listing_read = false;
 bool ShaderRD::shader_cache_extras_listing_present = false;
 bool ShaderRD::shader_cache_extras_requested = false;
 void (*ShaderRD::shader_cache_extras_request_callback)() = nullptr;
+uint64_t ShaderRD::shader_cache_extras_wait_msec = 30000;
+uint64_t ShaderRD::shader_cache_extras_wait_start = 0;
 bool ShaderRD::shader_cache_save_compressed = true;
 bool ShaderRD::shader_cache_save_compressed_zstd = true;
 bool ShaderRD::shader_cache_save_debug = true;
