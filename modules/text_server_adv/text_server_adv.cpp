@@ -4116,7 +4116,13 @@ PackedByteArray TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) con
 	}
 	keys.sort();
 
+	// The size first, so the pages are copied once (a buffer that grows would copy them again, several ms in a browser).
+	int64_t size = 16 + (int64_t)keys.size() * int64_t(8 + 2 * sizeof(Rect2) + sizeof(Vector2) + 1);
+	for (const ShelfPackTexture &tex : ffsd->textures) {
+		size += 28 + (tex.image.is_null() ? int64_t(0) : int64_t(tex.image->get_data_size())) + (int64_t)tex.shelves.size() * 16;
+	}
 	MsdfCacheWriter w;
+	w.out.reserve_exact(size);
 	w.put<uint32_t>(MSDF_CACHE_MAGIC);
 	w.put<uint32_t>(MSDF_CACHE_VERSION);
 	w.put<uint32_t>((uint32_t)ffsd->textures.size());
@@ -4153,10 +4159,7 @@ PackedByteArray TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) con
 		w.put<Vector2>(g.advance);
 		w.put<uint8_t>((g.color_glyph ? 1 : 0) | (g.fix_edge ? 2 : 0));
 	}
-	PackedByteArray ret;
-	ret.resize(w.out.size());
-	memcpy(ret.ptrw(), w.out.ptr(), w.out.size());
-	return ret;
+	return w.out;
 }
 
 int64_t TextServerAdvanced::msdf_cache_import(const RID &p_font_rid, const PackedByteArray &p_data) {

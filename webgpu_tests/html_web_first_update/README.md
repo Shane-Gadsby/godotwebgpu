@@ -53,3 +53,9 @@ What the WebGPU frames after `_ready` ask of the browser (board task 793), count
   heap growth (`memory.grow`) is listed as well.
 - `calls_summary.py <result.json>... [--budget-kb N]` sums them per frame and kind; `--budget-kb 900` exits 1 when the first draw writes more
   than 900 KB through `queue.writeBuffer`. The Control scene (a ColorRect and a Label) wrote 1,350 KB before task 793 and 838 KB after.
+
+What the write of the HTML UI glyph cache costs (board task 806), timing, so through the build queue on the media server:
+
+- `write_hitch.gd` (autoload of a scratch copy of a project, one copy with `html_ui/text/glyph_cache_dir="user://html_ui_glyphs"` and
+  one without), `write_hitch.mjs` (one web export, fresh profile), `write_hitch.sh <rounds>` (interleaved pairs, web and native; the job
+  folder's layout is in its header) and `write_hitch_stats.py` (paired median differences with 95% intervals).

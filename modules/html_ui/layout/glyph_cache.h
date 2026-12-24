@@ -46,6 +46,9 @@ namespace HtmlUI {
 // of everything the glyph depends on (the font's bytes, its face, variation, embolden, transform, hinting, the MSDF size and range, the
 // engine build), so another font, setting or build never reads it, and files of other builds are removed when a new one is written.
 //
+// Writing is spread over frames (task 806): one frame takes a face's glyphs out of the text server, the next ones pack them a
+// chunk at a time, and the last of those puts the whole file in the folder, so a half-written file is never there.
+//
 // The setting `html_ui/text/glyph_cache_dir` names the folder; empty turns the cache off. `user://` on the web is the browser's
 // IndexedDB. A folder in `res://` that an editor run fills and an export includes ships the glyphs with the game (nothing can be written
 // there at run time, so a glyph that is not in it is made as ever).
@@ -60,6 +63,7 @@ public:
 		int64_t files_rejected = 0; // a file that was there but could not be used (a wrong key, a damaged file)
 		int64_t restore_usec = 0; // time to read, hash, unpack and put them back
 		int64_t save_usec = 0;
+		int64_t steps = 0; // calls of step(), each of them at most one frame's share of a write
 	};
 
 	// Every cache of the MSDF font p_font (a FontFile; others have no data to key a file on) that has not been looked at yet: its glyphs are put back from
@@ -69,6 +73,11 @@ public:
 	static void note_drawn();
 	// Writes the files whose glyph count grew since they were read or written, now.
 	static void flush();
+	// Writes the same files over the frames that follow (what the timer does).
+	static void write_in_pieces();
+	// One frame's share of writing: a face's glyphs taken out, or about p_budget_usec of packing (at least one chunk) and, after
+	// the last chunk, the file. False when nothing was left to write.
+	static bool step(uint64_t p_budget_usec);
 	// Forgets everything attached (the fonts are being released) after writing what is new.
 	static void release_all();
 
@@ -79,6 +88,10 @@ public:
 	static bool is_enabled();
 	static void set_dir_override(const String &p_dir, bool p_use);
 	static void set_max_dir_bytes_override(int64_t p_bytes); // (tests; negative: the 64 MB of the setting's description)
+
+private:
+	static void next_step();
+	static void stop_stepping();
 };
 
 } // namespace HtmlUI
