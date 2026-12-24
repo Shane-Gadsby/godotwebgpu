@@ -98,6 +98,8 @@ struct Rig {
 		barks->disconnect("bark_finished", callable_mp(heard, &Heard::on_finished));
 		barks->disconnect("bark_blocked", callable_mp(heard, &Heard::on_blocked));
 		memdelete(heard);
+		// Its runner is a node: left behind, it shows in Node.print_orphan_nodes() of later tests (task 811).
+		barks->release_runner();
 	}
 	Dictionary facts() const {
 		return Dictionary({ { "Clock", clock_bag }, { "Weather", weather } });
