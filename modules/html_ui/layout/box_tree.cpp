@@ -1705,7 +1705,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	return id;
 }
 
-void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid);
+// p_details_pass: 0 everything; for a <details> that has a ::details-content box (it always has): 1 builds only its first <summary>, 2 builds the rest (the content), into the box.
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid, int p_details_pass = 0);
 
 // ---- White space that gets no box (task 697) ----
 // The builder used to make a box for every text node and let fix_up_container() drop the ones that are only collapsible white space in a
@@ -1782,8 +1783,69 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	}
 }
 
-void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
+// The box of a details element's ::details-content (CSS Pseudo 4): a block (or what its display says) after the summary that holds the rest of the children.
+// INVALID_BOX when its display is none (the content is not shown) or contents (the caller builds the content into the details box itself).
+BoxId build_details_content_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, const ComputedStyle *p_style, bool p_parent_flex_or_grid) {
+	const Display d = effective_display(*p_style, p_parent_flex_or_grid, false);
+	if (d == DISPLAY_NONE || d == DISPLAY_CONTENTS) {
+		return INVALID_BOX;
+	}
+	BoxType type = BOX_BLOCK_CONTAINER;
+	bool inline_level = false;
+	switch (d) {
+		case DISPLAY_INLINE:
+			type = BOX_INLINE;
+			inline_level = true;
+			break;
+		case DISPLAY_INLINE_BLOCK:
+			inline_level = true;
+			break;
+		case DISPLAY_FLEX:
+			type = BOX_FLEX;
+			break;
+		case DISPLAY_INLINE_FLEX:
+			type = BOX_FLEX;
+			inline_level = true;
+			break;
+		case DISPLAY_GRID:
+			type = BOX_GRID;
+			break;
+		case DISPLAY_INLINE_GRID:
+			type = BOX_GRID;
+			inline_level = true;
+			break;
+		case DISPLAY_INLINE_TABLE:
+			inline_level = true;
+			break;
+		default:
+			break;
+	}
+	BoxId id = add_box(p_ctx, type, p_element, p_style, PSEUDO_ELEMENT_DETAILS_CONTENT, false);
+	p_ctx.b(id).inline_level = inline_level;
+	p_ctx.b(id).establishes_bfc = !(d == DISPLAY_INLINE || d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_x == OVERFLOW_CLIP || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_CLIP;
+	append_child_box(p_ctx, p_parent, id);
+	return id;
+}
+
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid, int p_details_pass) {
 	const Dom &dom = p_ctx.dom;
+	if (p_details_pass == 0 && dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
+		const ComputedStyle *content_style = p_ctx.styles.get_pseudo(p_element, PSEUDO_ELEMENT_DETAILS_CONTENT);
+		if (content_style) {
+			// The summary, then the box of ::details-content with everything else in it (a closed one is empty: its content is skipped, its padding and border are not).
+			build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid, 1);
+			const BoxId wrap = build_details_content_box(p_ctx, split_tail_of(p_ctx, p_parent_in), p_element, content_style, p_parent_flex_or_grid);
+			if (wrap != INVALID_BOX) {
+				if (dom.has_attribute(p_element, SNAME("open"))) {
+					const BoxType wt = p_ctx.b(wrap).type;
+					build_children_in_scope(p_ctx, wrap, p_element, wt == BOX_FLEX || wt == BOX_GRID, 2);
+				}
+			} else if (effective_display(*content_style, p_parent_flex_or_grid, false) == DISPLAY_CONTENTS && dom.has_attribute(p_element, SNAME("open"))) {
+				build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid, 2);
+			}
+			return;
+		}
+	}
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
 	// Which children become boxes. A select shows its own parts, or (a list box, or its picker, which is a part of its own)
@@ -1809,6 +1871,15 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 	}
 	// A closed <details> shows its first <summary> and nothing else (HTML 15.4.3).
 	NodeId only_child = INVALID_NODE;
+	NodeId first_summary = INVALID_NODE; // p_details_pass: which child is the summary
+	if (p_details_pass != 0) {
+		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("summary")) {
+				first_summary = c;
+				break;
+			}
+		}
+	}
 	bool closed_details = false;
 	if (dom.get(p_element).tag == SNAME("details") && !dom.has_attribute(p_element, SNAME("open"))) {
 		closed_details = true;
@@ -1820,7 +1891,7 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 		}
 	}
 	// A <details> with no <summary> shows the one its shadow tree supplies: a disclosure marker and "Details" (Chrome 159, one line high).
-	if (dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
+	if (p_details_pass != 2 && dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
 		bool has_summary = false;
 		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE && !has_summary; c = dom.get(c).next_sibling) {
 			has_summary = dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("summary");
@@ -1863,6 +1934,9 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 		const NodeId c = shown_children[si];
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
 		if (closed_details && c != only_child) {
+			continue;
+		}
+		if ((p_details_pass == 1 && c != first_summary) || (p_details_pass == 2 && c == first_summary)) {
 			continue;
 		}
 		const Node &cn = dom.get(c);

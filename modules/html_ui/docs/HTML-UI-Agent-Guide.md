@@ -631,8 +631,8 @@ option it shows. `width`, `max-width` and padding apply as they do to any box; t
 Does not, and is dropped with a warning:
 
 <!-- check:unsupported -->
-`zoom: 2`, `all: unset`, `will-change: transform`, `text-box-trim: both`,
-`corner-shape: squircle`, `shape-outside: circle(50%)`, `initial-letter: 2`, `height: stretch`, `width: if(style(--a: 1): 1px; else: 2px)`,
+`zoom: 2`, `all: unset`, `overlay: auto`, `text-box-trim: both`,
+`corner-shape: squircle`, `shape-outside: circle(50%)`, `initial-letter: 2`, `shape-margin: 4px`, `width: if(style(--a: 1): 1px; else: 2px)`,
 `width: random(1px, 2px)`
 
 Instead: scale with `transform`; reset properties by name. HTML's `command` and `commandfor` do nothing either: use `popovertarget`, or `on:click` with `show_modal()`.
@@ -646,8 +646,9 @@ the largest int.
 
 Frameworks run as they are (task 660, `tests/parity/fixtures/frameworks`): the built CSS of Tailwind 4, Open Props, Pico 2 and daisyUI 5 loads with
 `<link rel="stylesheet">`, and their button, card, form, navbar, alert and grid components lay out within 0.5 px of Chrome (24 parity fixtures).
-What is dropped is short: other engines' prefixes (`::-moz-*`, `::-ms-*`, as in Chrome), `::details-content`, `::-webkit-details-marker`, `::part()`,
-`will-change`, `clip`, `text-rendering`, `corner-shape` and `max-block-size: stretch`. `:root, :host` (every Tailwind 4 and Pico sheet starts with it) is valid and
+What is dropped is short: other engines' prefixes (`::-moz-*`, `::-ms-*`, as in Chrome), `::part()` and `corner-shape` (task 784 took in the rest of the list:
+`will-change`, `clip: rect()`, `stretch` and `-webkit-fill-available` sizes, `::details-content`, `::-webkit-details-marker`, `-webkit-focus-ring-color`, `text-rendering`).
+`:root, :host` (every Tailwind 4 and Pico sheet starts with it) is valid and
 `:host` matches nothing in a page; `:autofill` never matches; `-webkit-font-smoothing`, `text-size-adjust`, `-webkit-tap-highlight-color` and
 `print-color-adjust` are hints with nothing to change here and are not reported. A framework that sets its font through a system stack (`system-ui`)
 gets this machine's font, not the same one as Chrome: set `font-family` yourself when widths must match. The tables are in the manual's page on

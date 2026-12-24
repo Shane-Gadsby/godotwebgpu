@@ -1391,6 +1391,8 @@ static const NameRow pseudo_element_rows[] = {
 	{ "first-line", "", "The first formatted line of a block.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "first-letter", "", "The first letter of the first line of a block, for drop caps and initials.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "backdrop", "", "The layer behind an element in the top layer, such as a modal dialog.", LANG_SUPPORT_SUPPORTED, "" },
+	{ "details-content", "", "The box around everything in a `<details>` except its first `<summary>`: give it padding, a border or a `display: flex`. A closed `<details>` has the box with nothing in it.", LANG_SUPPORT_SUPPORTED, "" },
+	{ "-webkit-details-marker", "", "The old name of the disclosure triangle of a `<summary>`. Chrome still reads it and applies nothing from it, so it is valid here and matches nothing.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "-webkit-scrollbar", "", "The scroll bar itself; its `width` and `height` set the bar's thickness.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "-webkit-scrollbar-thumb", "", "The draggable part of a scroll bar.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "-webkit-scrollbar-track", "", "The groove the scroll bar thumb moves in.", LANG_SUPPORT_SUPPORTED, "" },

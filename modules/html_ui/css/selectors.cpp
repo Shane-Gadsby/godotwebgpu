@@ -464,6 +464,8 @@ class SelectorParser {
 			r_out = PSEUDO_ELEMENT_MARKER;
 		} else if (p_name == "backdrop") {
 			r_out = PSEUDO_ELEMENT_BACKDROP;
+		} else if (p_name == "details-content") {
+			r_out = PSEUDO_ELEMENT_DETAILS_CONTENT;
 		} else if (p_name == "first-line") {
 			r_out = PSEUDO_ELEMENT_FIRST_LINE;
 		} else if (p_name == "first-letter") {
