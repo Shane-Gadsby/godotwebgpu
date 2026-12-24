@@ -520,6 +520,10 @@ class SelectorParser {
 			{ "checkmark", "checkmark" },
 			{ "track", "switch-track" },
 			{ "thumb", "switch-thumb" },
+			// Parts of Chrome's own look that have no element here (no search decoration is drawn, a date shows its fields): a rule for them is valid, as in
+			// Chrome (Tailwind's preflight and Pico write them), and matches nothing.
+			{ "-webkit-search-decoration", "search-decoration" },
+			{ "-webkit-date-and-time-value", "date-and-time-value" },
 			{ "-webkit-datetime-edit", "datetime-edit" },
 			{ "-webkit-datetime-edit-fields-wrapper", "datetime-edit-fields" },
 			{ "-webkit-datetime-edit-text", "datetime-edit-text" },
@@ -530,6 +534,8 @@ class SelectorParser {
 			{ "-webkit-datetime-edit-minute-field", "datetime-edit-minute" },
 			{ "-webkit-datetime-edit-second-field", "datetime-edit-second" },
 			{ "-webkit-datetime-edit-ampm-field", "datetime-edit-ampm" },
+			{ "-webkit-datetime-edit-meridiem-field", "datetime-edit-ampm" },
+			{ "-webkit-datetime-edit-millisecond-field", "datetime-edit-millisecond" },
 			{ "-webkit-datetime-edit-week-field", "datetime-edit-week" },
 		};
 		for (const Entry &e : table) {
@@ -626,6 +632,8 @@ class SelectorParser {
 			{ "-godot-today", PSEUDO_TODAY },
 			{ "-godot-outside", PSEUDO_OUTSIDE },
 			{ "host", PSEUDO_HOST },
+			{ "autofill", PSEUDO_AUTOFILL },
+			{ "-webkit-autofill", PSEUDO_AUTOFILL },
 		};
 		if (p_all_names) {
 			for (const Entry &e : table) {
@@ -1887,6 +1895,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, SEL_ATTR("href"));
 		case PSEUDO_VISITED:
 		case PSEUDO_HOST:
+		case PSEUDO_AUTOFILL:
 			return false;
 		case PSEUDO_PLACEHOLDER_SHOWN: {
 			if (node.tag != "input" && node.tag != "textarea") {

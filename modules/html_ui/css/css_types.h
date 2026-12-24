@@ -177,6 +177,7 @@ enum PseudoClass : uint8_t {
 	PSEUDO_SELECTED, // :-godot-selected (the chosen day of a calendar, the selected option of a list box)
 	PSEUDO_TODAY, // :-godot-today
 	PSEUDO_OUTSIDE, // :-godot-outside (a day of the neighbouring month)
+	PSEUDO_AUTOFILL, // :autofill and :-webkit-autofill: the engine fills no field in, so it never matches
 	PSEUDO_HOST, // :host and :host(<selector>): valid in a document, where nothing is a shadow host, so it never matches (a component's :host is rewritten before this)
 	// The states of a scrollbar part (::-webkit-scrollbar and friends); they match only in a compound with such a pseudo-element,
 	// against the state the view asks for (css_set_scrollbar_match_state()).

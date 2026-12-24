@@ -115,4 +115,16 @@ TEST_CASE("[HtmlUI][Frameworks] vendor aliases work and hints with nothing to ch
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Frameworks] selectors of Chrome's own parts and :autofill are valid and match nothing") {
+	// Tailwind's preflight lists `::-webkit-datetime-edit-meridiem-field` and the like in one rule, and writes `autofill:` variants: one part this engine
+	// does not name dropped the whole list.
+	HtmlView *view = make_view("<style>[type=search]::-webkit-search-decoration { appearance: none; } ::-webkit-date-and-time-value { min-height: 1lh; } "
+							   "::-webkit-datetime-edit, ::-webkit-datetime-edit-year-field, ::-webkit-datetime-edit-millisecond-field, ::-webkit-datetime-edit-meridiem-field { padding-block: 0; } "
+							   ".a:autofill { color: rgb(255, 0, 0); } .a:-webkit-autofill { color: rgb(255, 0, 0); } .a:not(:autofill) { background-color: rgb(1, 2, 3); }</style><p id=p class=a>x</p>");
+	CHECK_EQ(count_kind(view, "invalid_selector"), 0);
+	CHECK_NE(style_of(view, "p", "color"), "rgb(255, 0, 0)");
+	CHECK_EQ(style_of(view, "p", "background-color"), "rgb(1, 2, 3)");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUICssFrameworks
