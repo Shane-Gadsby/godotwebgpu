@@ -33,6 +33,7 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/layout/text_stats.h"
 #include "modules/html_ui/style/css_values.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/view/html_element.h"
@@ -862,6 +863,238 @@ TEST_CASE("[HtmlUI][Counters][Partial][OwnOps] list items of a list on a page wi
 	}
 	CHECK(generated(v).begins_with("b:15. |b:14. "));
 	memdelete(v);
+}
+
+// ---- A row put in the middle of a counted list, hidden or removed there, and two rows in a frame (task 789) ----
+
+// What a page of counted rows shows after an edit equals a fresh page, and an edit near the end of the list lays out the rows after it only.
+static void renumber_rows_case(const char *p_css, int p_rows) {
+	const String css = p_css;
+	HtmlView *v = make_view(css, rows_page(p_rows, "<p id=after>after</p>"));
+	CHECK(v->get_layout_tree().counters_author);
+	// A row put in near the end: the rows after it have another number, and only they are laid out.
+	{
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "middle"), v->get_element_by_id(vformat("r%d", p_rows - 6))), near_end);
+		CHECK_MESSAGE(near_end.partial, "a row put in near the end, ", p_rows, " rows, ", p_css);
+		CHECK_MESSAGE(near_end.blocks < 30, "a row put in near the end laid out ", near_end.blocks, " blocks, ", p_rows, " rows, ", p_css);
+		CHECK(generated(v).contains(vformat("b:%d. ", p_rows + 1)));
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	// ... a quarter of the list from the end: laid out alone with the rows after it. In the middle and near the top most of the list shows another number,
+	// and is laid out in full (the same page as a fresh one in all three).
+	for (const int at : { p_rows * 3 / 4, p_rows / 2, 3 }) {
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "middle"), v->get_element_by_id(vformat("r%d", at))), middle);
+		if (at == p_rows * 3 / 4) {
+			CHECK_MESSAGE(middle.partial, "a row put in at ", at, ", ", p_rows, " rows, ", p_css);
+			CHECK_MESSAGE(middle.blocks < 2 * (p_rows - at) + 30, "a row put in at ", at, " laid out ", middle.blocks, " blocks, ", p_rows, " rows, ", p_css);
+		}
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	// A row hidden, shown again, and taken out of the document, near the end.
+	{
+		EDIT_OF(v, v->get_element_by_id(vformat("r%d", p_rows - 8))->set_style("display", "none"), hidden);
+		CHECK_MESSAGE(hidden.partial, "a row hidden near the end, ", p_rows, " rows, ", p_css);
+		CHECK_MESSAGE(hidden.blocks < 30, "a row hidden near the end laid out ", hidden.blocks, " blocks, ", p_rows, " rows, ", p_css);
+		CHECK(fresh_difference(v, css).is_empty());
+		EDIT_OF(v, v->get_element_by_id(vformat("r%d", p_rows - 8))->set_style("display", "block"), shown);
+		CHECK_MESSAGE(shown.partial, "a row shown near the end, ", p_rows, " rows, ", p_css);
+		CHECK_MESSAGE(shown.blocks < 30, "a row shown near the end laid out ", shown.blocks, " blocks, ", p_rows, " rows, ", p_css);
+		CHECK(fresh_difference(v, css).is_empty());
+		EDIT_OF(v, v->get_element_by_id(vformat("r%d", p_rows - 9))->remove(), removed);
+		CHECK_MESSAGE(removed.partial, "a row taken out near the end, ", p_rows, " rows, ", p_css);
+		CHECK_MESSAGE(removed.blocks < 30, "a row taken out near the end laid out ", removed.blocks, " blocks, ", p_rows, " rows, ", p_css);
+		CHECK(fresh_difference(v, css).is_empty());
+		EDIT_OF(v, v->get_element_by_id("r0")->remove(), first_removed);
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	// Two rows in one frame, apart, and a row that is put in and one that goes.
+	{
+		EDIT_OF(v, {
+			v->get_element_by_id("list")->insert_before(own_row(v, "one"), v->get_element_by_id(vformat("r%d", p_rows - 14)));
+			v->get_element_by_id("list")->insert_before(own_row(v, "two"), v->get_element_by_id(vformat("r%d", p_rows - 4))); }, two);
+		CHECK_MESSAGE(two.partial, "two rows in a frame, ", p_rows, " rows, ", p_css);
+		CHECK_MESSAGE(two.blocks < 60, "two rows in a frame laid out ", two.blocks, " blocks, ", p_rows, " rows, ", p_css);
+		CHECK(fresh_difference(v, css).is_empty());
+		EDIT_OF(v, {
+			v->get_element_by_id("list")->insert_before(own_row(v, "three"), v->get_element_by_id(vformat("r%d", p_rows - 12)));
+			v->get_element_by_id(vformat("r%d", p_rows - 7))->set_style("display", "none"); }, mixed);
+		CHECK_MESSAGE(mixed.partial, "a row in and a row hidden in a frame, ", p_rows, " rows, ", p_css);
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	// A row's own increment changes, and a row after it holds a reset or a set (the rest cannot follow: laid out in full, and equal to a fresh page).
+	{
+		EDIT_OF(v, v->get_element_by_id(vformat("r%d", p_rows - 10))->set_style("counter-increment", "n 3"), step);
+		CHECK_MESSAGE(step.partial, "a changed increment, ", p_rows, " rows, ", p_css);
+		CHECK(fresh_difference(v, css).is_empty());
+		EDIT_OF(v, v->get_element_by_id(vformat("r%d", p_rows - 3))->set_style("counter-set", "n 50"), set);
+		CHECK(fresh_difference(v, css).is_empty());
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "before the set"), v->get_element_by_id(vformat("r%d", p_rows - 10))), before_set);
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][Renumber] a row put in the middle of a counted list, hidden or removed there, lays out the rows after it") {
+	for (const int rows : { 60, 600 }) {
+		renumber_rows_case(OWN_CSS, rows);
+		renumber_rows_case(ROWS_CSS, rows);
+	}
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][Renumber] the rows after a row put in show their new numbers by other digits, not by shaping them again") {
+	HtmlView *v = make_view(OWN_CSS, rows_page(100, ""));
+	// (A first edit, so that what is shaped for the new row's text is out of the way: the rest are the ones that have another number.)
+	{
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "warm"), v->get_element_by_id("r85")), warm);
+		CHECK(warm.partial);
+	}
+	const TextWorkStats start = text_work();
+	EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "middle"), v->get_element_by_id("r88")), middle);
+	const int64_t shaped = text_work().paragraphs_shaped - start.paragraphs_shaped;
+	const int64_t copies = text_work().digit_objects_made - start.digit_objects_made;
+	MESSAGE("a row put in near the end of 100: ", middle.blocks, " blocks, ", copies, " texts shown by other digits, ", shaped, " shaped");
+	CHECK(middle.partial);
+	CHECK_MESSAGE(copies >= 8, "texts shown by other digits: ", copies);
+	CHECK_MESSAGE(shaped <= 3, "paragraphs shaped: ", shaped);
+	CHECK(fresh_difference(v, OWN_CSS).is_empty());
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][Renumber] the first row of an empty counted list, and a list that is emptied") {
+	for (const char *css : { OWN_CSS, ROWS_CSS }) {
+		HtmlView *v = make_view(css, rows_page(0, "<p id=after>after</p>"));
+		for (int i = 0; i < 3; i++) {
+			EDIT_OF(v, v->get_element_by_id("list")->append_child(own_row(v, "first")), first);
+			CHECK_MESSAGE(first.partial, "a row in an empty list, ", css);
+			CHECK_MESSAGE(first.blocks < 12, "a row in an empty list laid out ", first.blocks, " blocks, ", css);
+			CHECK(fresh_difference(v, css).is_empty());
+		}
+		CHECK(generated(v).contains("b:3. "));
+		memdelete(v);
+	}
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][Renumber] what shows the counter after the list, and in the list, follows a row put in") {
+	// Readers outside the list, a reader that holds counters() of two levels, and a nested list in the rows after the change.
+	const String css = String(OWN_CSS) + " #total::before { content: 'total ' counter(n) } .row .sub::before { content: counters(n, '.') '/' }";
+	String rows;
+	for (int i = 0; i < 30; i++) {
+		rows += vformat("<div class=row id=r%d>row %d<span class=sub id=s%d>x</span></div>", i, i, i);
+	}
+	HtmlView *v = make_view(css, "<body><div id=wrap><div id=list>" + rows + "</div><p id=total>t</p></div></body>");
+	for (int i = 0; i < 3; i++) {
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "in"), v->get_element_by_id(vformat("r%d", 20 + i))), in);
+		CHECK(generated(v).contains(vformat("b:total %d", 31 + i)));
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	{
+		EDIT_OF(v, v->get_element_by_id("r25")->remove(), out);
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][Renumber] list items on a page with counters: an item put in, hidden or removed lays out the items after it") {
+	for (const int items : { 40, 400 }) {
+		HtmlView *v = make_view(LIST_CSS, list_page(items, ""));
+		CHECK(v->get_layout_tree().counters_author);
+		auto item = [&](const String &p_text) {
+			Ref<HtmlElement> li = v->create_element("li");
+			li->set_text_content(p_text);
+			return li;
+		};
+		{
+			EDIT_OF(v, v->get_element_by_id("list")->insert_before(item("in"), v->get_element_by_id(vformat("i%d", items - 6))), in);
+			CHECK_MESSAGE(in.partial, "an item put in near the end, ", items, " items");
+			CHECK_MESSAGE(in.blocks < 40, "an item put in near the end laid out ", in.blocks, " blocks, ", items, " items");
+			CHECK(fresh_difference(v, LIST_CSS).is_empty());
+			EDIT_OF(v, v->get_element_by_id(vformat("i%d", items - 8))->set_style("display", "none"), hidden);
+			CHECK_MESSAGE(hidden.partial, "an item hidden near the end, ", items, " items");
+			CHECK(fresh_difference(v, LIST_CSS).is_empty());
+			EDIT_OF(v, v->get_element_by_id(vformat("i%d", items - 9))->remove(), removed);
+			CHECK_MESSAGE(removed.partial, "an item taken out near the end, ", items, " items");
+			CHECK(fresh_difference(v, LIST_CSS).is_empty());
+			EDIT_OF(v, v->get_element_by_id("list")->insert_before(item("top"), v->get_element_by_id(vformat("i%d", items - 10))), top);
+			CHECK_MESSAGE(top.partial, "an item put in near the end, ", items, " items");
+			CHECK(fresh_difference(v, LIST_CSS).is_empty());
+		}
+		memdelete(v);
+	}
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][Renumber] nested lists, a value attribute and a reset in the rows after a change are laid out as a fresh page is") {
+	String html = "<body><div id=wrap><ol id=list>";
+	for (int i = 0; i < 20; i++) {
+		html += vformat("<li id=i%d>item %d<ul><li>a</li><li>b</li></ul></li>", i, i);
+	}
+	html += "</ol></div></body>";
+	const String css = "li { height: 24px } li::marker { content: counter(list-item) '. ' }";
+	HtmlView *v = make_view(css, html);
+	for (int i = 0; i < 2; i++) {
+		Ref<HtmlElement> li = v->create_element("li");
+		li->set_text_content("in");
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(li, v->get_element_by_id(vformat("i%d", 14 + i))), in);
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	v->get_element_by_id("i17")->set_attribute("value", "40");
+	v->update_now();
+	CHECK(fresh_difference(v, css).is_empty());
+	{
+		Ref<HtmlElement> li = v->create_element("li");
+		li->set_text_content("before the value");
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(li, v->get_element_by_id("i15")), in);
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][Renumber] a bare list: an item added, hidden or removed lays out the items after it") {
+	for (const int items : { 40, 400 }) {
+		const String bare = "li { height: 24px }";
+		HtmlView *v = make_view(bare, list_page(items, ""));
+		CHECK_FALSE(v->get_layout_tree().counters_author);
+		auto item = [&](const String &p_text) {
+			Ref<HtmlElement> li = v->create_element("li");
+			li->set_text_content(p_text);
+			return li;
+		};
+		for (int i = 0; i < 3; i++) {
+			EDIT_OF(v, v->get_element_by_id("list")->append_child(item("added")), added);
+			CHECK_MESSAGE(added.partial, "a bare list, an item at the end, ", items, " items");
+			CHECK_MESSAGE(added.blocks < 12, "a bare list, an item at the end laid out ", added.blocks, " blocks, ", items, " items");
+			CHECK(fresh_difference(v, bare).is_empty());
+		}
+		CHECK(generated(v).contains(vformat("m:%d. ", items + 3)));
+		{
+			EDIT_OF(v, v->get_element_by_id("list")->insert_before(item("in"), v->get_element_by_id(vformat("i%d", items - 6))), in);
+			CHECK_MESSAGE(in.partial, "a bare list, an item put in near the end, ", items, " items");
+			CHECK_MESSAGE(in.blocks < 40, "a bare list, an item put in near the end laid out ", in.blocks, " blocks, ", items, " items");
+			CHECK(fresh_difference(v, bare).is_empty());
+			EDIT_OF(v, v->get_element_by_id(vformat("i%d", items - 8))->set_style("display", "none"), hidden);
+			CHECK_MESSAGE(hidden.partial, "a bare list, an item hidden near the end, ", items, " items");
+			CHECK(fresh_difference(v, bare).is_empty());
+			EDIT_OF(v, v->get_element_by_id(vformat("i%d", items - 9))->remove(), removed);
+			CHECK_MESSAGE(removed.partial, "a bare list, an item taken out near the end, ", items, " items");
+			CHECK(fresh_difference(v, bare).is_empty());
+			EDIT_OF(v, v->get_element_by_id("list")->insert_before(item("top"), v->get_element_by_id(vformat("i%d", items - 10))), top);
+			CHECK_MESSAGE(top.partial, "a bare list, an item put in near the end, ", items, " items");
+			CHECK(fresh_difference(v, bare).is_empty());
+		}
+		memdelete(v);
+	}
+	// The first item of an empty list.
+	{
+		const String bare = "li { height: 24px }";
+		HtmlView *v = make_view(bare, list_page(0, ""));
+		for (int i = 0; i < 3; i++) {
+			Ref<HtmlElement> li = v->create_element("li");
+			li->set_text_content("first");
+			EDIT_OF(v, v->get_element_by_id("list")->append_child(li), first);
+			CHECK_MESSAGE(first.partial, "a bare empty list, the first item");
+			CHECK(fresh_difference(v, bare).is_empty());
+		}
+		memdelete(v);
+	}
 }
 
 } // namespace TestHtmlUIPropertyCounters

@@ -61,7 +61,8 @@ uint64_t paragraph_font_key(const Ref<Font> &p_font);
 // its fonts changed since it was shaped).
 RID paragraph_cache_acquire(uint64_t p_signature);
 // A paragraph just shaped for p_signature out of p_fonts, which the cache now tracks and keeps (the caller holds it).
-void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts);
+// p_twin_key: where a text that differs from it in digits alone looks for it (paragraph_cache_twin()); 0 for a paragraph that has none.
+void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts, uint64_t p_twin_key = 0);
 // The holder is done with the paragraph: it stays in the cache for the next layout, or is freed when it is not one of ours.
 // One more hold on a paragraph the caller already holds (give it back with paragraph_cache_release()). False when the cache does not
 // track it (it is switched off): take a copy instead.
@@ -80,6 +81,11 @@ bool paragraph_cache_set_digits(RID p_digit_copy, const String &p_text);
 // same object, and no TextServer call is made. Held once more (give it back with paragraph_cache_release()), and not to be changed: the
 // cache has it (paragraph_cache_is_shared()). A line that is to be stretched or spaced is cut with the TextServer directly.
 RID paragraph_cache_line(RID p_paragraph, int p_start, int p_length);
+// A paragraph for p_text made of one the cache has under p_twin_key, which has the same text but for digits (and the same fonts and settings),
+// when the font draws the digits alike: held once, and registered under p_signature (as if it had been shaped, so the next layout of the same text
+// finds it and a width change keeps its lines) and as the newest of its twins. An empty RID when there is none, or the text server cannot show
+// the text by other glyphs: shape it.
+RID paragraph_cache_twin(uint64_t p_twin_key, const String &p_text, uint64_t p_signature);
 bool paragraph_cache_is_shared(RID p_paragraph); // the cache has it: not to be changed
 void paragraph_cache_release(RID p_paragraph);
 // Frees every paragraph nobody holds.

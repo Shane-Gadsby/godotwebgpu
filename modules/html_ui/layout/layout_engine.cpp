@@ -2310,7 +2310,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 	// A counter's value depends on the whole document before it. A page with counters of its own is laid out in part when the counters at
 	// every element are known (LayoutTree::counter_states): a rebuilt subtree starts from them, and is checked against what it left (task 745).
-	const bool counter_mode = r_tree.counters_author && !r_tree.counters_exotic && r_tree.counter_states_usable() && p_dom.get_top_layer().is_empty() && r_tree.top_layer_nodes.is_empty();
+	// (A page with no counters of its own that has numbered lists knows the counters of its lists alone, and is laid out in part as it always was when
+	// that is not so: counter_mode is then what lets a list item that comes, goes or changes be laid out in part, task 789.)
+	const bool counter_mode = r_tree.counters_tracked() && !r_tree.counters_exotic && p_dom.get_top_layer().is_empty() && r_tree.top_layer_nodes.is_empty();
 	if ((r_tree.counters_author || r_tree.counters_exotic) && !counter_mode) {
 		return false;
 	}
@@ -2491,6 +2493,41 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				demoted.push_back(pl.node);
 				again = true;
 			}
+		}
+	}
+	// A page with counters builds the children of an owner that changed in the DOM's order: each starts where the one before it left off (task 789).
+	if (counter_mode) {
+		for (OwnerPlan &pl : plans) {
+			if (pl.full || pl.children.size() < 2) {
+				continue;
+			}
+			HashMap<NodeId, uint32_t> ordinal;
+			uint32_t next_ordinal = 0;
+			for (NodeId c = p_dom.get(pl.node).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+				ordinal[c] = next_ordinal++;
+			}
+			struct Placed {
+				uint32_t ordinal = 0;
+				uint32_t k = 0;
+				bool operator<(const Placed &p_other) const { return ordinal < p_other.ordinal; }
+			};
+			LocalVector<Placed> order;
+			for (uint32_t k = 0; k < pl.children.size(); k++) {
+				const uint32_t *at = ordinal.getptr(pl.children[k]);
+				order.push_back({ at ? *at : UINT32_MAX, k });
+			}
+			order.sort();
+			LocalVector<NodeId> children;
+			LocalVector<FlowCtx::ChildRebuild> kinds;
+			LocalVector<int> indexes;
+			for (const Placed &placed : order) {
+				children.push_back(pl.children[placed.k]);
+				kinds.push_back(pl.kinds[placed.k]);
+				indexes.push_back(pl.indexes[placed.k]);
+			}
+			pl.children = children;
+			pl.kinds = kinds;
+			pl.indexes = indexes;
 		}
 	}
 	// Drop an owner that lies below another one's rebuilt boxes: it is rebuilt with them.
@@ -2683,7 +2720,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	bool positioned_changed = false;
 	for (uint32_t ki = 0; ki < kept.size(); ki++) {
 		const BoxId ob = kept[ki];
-		const OwnerPlan &plan = plans[kept_plans[ki]];
+		OwnerPlan &plan = plans[kept_plans[ki]];
 		auto doom = [&](BoxId p_root, SubtreeShape &r_shape, bool p_dropped = false) {
 			const uint32_t from = r_shape.entries.size();
 			r_shape.add(r_tree, p_root, p_dropped);
@@ -2789,7 +2826,6 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					r_tree.damage.mark_subtree(olds[k]);
 				}
 			}
-			const bool same_list = renewed_count == olds.size() && plan.gone.is_empty(); // the owner keeps every box it has
 			LocalVector<SubtreeShape> old_shapes;
 			old_shapes.resize(olds.size());
 			for (uint32_t k = 0; k < olds.size(); k++) {
@@ -2797,9 +2833,29 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					doom(olds[k], old_shapes[k]);
 				}
 			}
-			// The children the DOM took away (their indexes below count the list without them).
-			if (counter_mode && !plan.gone.is_empty()) {
-				ctx.counters_failed = true; // (a child the DOM took away: what it did to the counters is not known)
+			// The children the DOM took away (their indexes below count the list without them). What each did to the counters goes with it (task 789).
+			if (counter_mode) {
+				for (BoxId g : plan.gone) {
+					NodeId prev = INVALID_NODE;
+					for (int i = (int)kids.size() - 1; i >= 0; i--) {
+						if (kids[i] != g) {
+							continue;
+						}
+						for (int j = i - 1; j >= 0 && prev == INVALID_NODE; j--) {
+							const Box &pb = ctx.b(kids[j]);
+							if (!plan.gone.has(kids[j]) && !pb.anonymous && pb.pseudo == PSEUDO_ELEMENT_NONE && pb.node != INVALID_NODE && p_dom.is_alive(pb.node) && p_dom.get(pb.node).parent == plan.node && p_dom.get(pb.node).type == NODE_ELEMENT) {
+								prev = pb.node;
+							}
+						}
+						break;
+					}
+					const NodeId gone_node = ctx.b(g).node;
+					if (gone_node == INVALID_NODE || (p_dom.is_alive(gone_node) && in_document(gone_node))) {
+						ctx.counters_failed = true; // (an element that is alive may be somewhere else in the document: its states are for another place)
+					} else {
+						ctx.counters_gone(gone_node, plan.node, prev);
+					}
+				}
 			}
 			for (BoxId g : plan.gone) {
 				SubtreeShape gone;
@@ -2812,8 +2868,95 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			for (uint32_t k = 0; k < olds.size(); k++) {
 				now_boxes[k] = renewed[k] || plan.kinds[k] == FlowCtx::CHILD_REBUILD_KEEP ? olds[k] : INVALID_BOX;
 			}
+			// What a child left (or took away) is not what the ones after it saw: the ones that show it are built again, as children of their own after the
+			// rest (their states moved with the change, see counters_settle()). p_k: the child just built (-1: the ones that went), those after it in the
+			// plan are built later from the states that have moved.
+			HashMap<NodeId, int> child_at;
+			for (uint32_t c = 0; c < plan.children.size() && counter_mode; c++) {
+				child_at[plan.children[c]] = (int)c;
+			}
+			uint32_t owner_children = 0; // (counted when the first follower comes)
+			bool owner_is_most = false; // the owner holds most of the page's boxes
+			auto take_followers = [&](int p_k) {
+				if (ctx.counters_followers.is_empty()) {
+					return;
+				}
+				LocalVector<NodeId> followers(ctx.counters_followers);
+				ctx.counters_followers.clear();
+				if (owner_children == 0) {
+					for (BoxId c = r_tree.boxes[ob].first_child; c != INVALID_BOX; c = r_tree.boxes[c].next_sibling) {
+						owner_children++;
+					}
+					// The boxes of the owner against the boxes of the page (a walk of a few nanoseconds a box, against a layout of microseconds).
+					auto count = [&](BoxId p_root) {
+						uint32_t n = 0;
+						LocalVector<BoxId> todo;
+						todo.push_back(p_root);
+						while (!todo.is_empty()) {
+							const BoxId at = todo[todo.size() - 1];
+							todo.resize(todo.size() - 1);
+							n++;
+							for (BoxId c = r_tree.boxes[at].first_child; c != INVALID_BOX; c = r_tree.boxes[c].next_sibling) {
+								todo.push_back(c);
+							}
+						}
+						return n;
+					};
+					owner_is_most = count(ob) * 2 > count(0);
+				}
+				// Most of the owner to be built again, and the owner most of the page (a row put in near the top of a long list): the walk, the plan and the
+				// rebuild of each cost more than the full layout, which does the same for everything. A small list on a big page is built alone (task 789).
+				if (owner_is_most && owner_children >= 16 && (plan.children.size() + followers.size()) * 2 > owner_children) {
+					ctx.counters_failed = true;
+					return;
+				}
+				for (const NodeId f : followers) {
+					const int *found = child_at.getptr(f);
+					if (found) {
+						const int at = *found;
+						if (at > p_k && plan.kinds[at] != FlowCtx::CHILD_REBUILD_KEEP) {
+							continue;
+						}
+						ctx.counters_failed = true;
+						return;
+					}
+					const NodeBoxMap::ConstIterator fit = r_tree.node_to_box.find(f);
+					if (!fit) {
+						continue; // (no box: nothing of it shows the counter)
+					}
+					int findex = -1;
+					// (An element whose geometry alone changed once says KEEP: it is built again all the same, its text changes.)
+					const FlowCtx::ChildRebuild how = ctx.plan_child_rebuild(ob, f, true, findex, nullptr, true);
+					bool nested = how != FlowCtx::CHILD_REBUILD_REPLACE && how != FlowCtx::CHILD_REBUILD_KEEP;
+					for (const BoxId other : kept) {
+						for (BoxId a = other; a != INVALID_BOX && !nested; a = ctx.b(a).parent) {
+							nested = a == fit->value; // (another owner's boxes lie in it: they are built with it)
+						}
+					}
+					if (nested) {
+						ctx.counters_failed = true;
+						return;
+					}
+					child_at[f] = (int)plan.children.size();
+					plan.children.push_back(f);
+					plan.kinds.push_back(FlowCtx::CHILD_REBUILD_REPLACE);
+					plan.indexes.push_back(-1);
+					olds.push_back(fit->value);
+					renewed.push_back(false);
+					old_shapes.push_back(SubtreeShape());
+					now_boxes.push_back(INVALID_BOX);
+					r_tree.damage.structural = true; // (its old boxes are taken out when its turn comes: the ones before it read where it stands)
+				}
+			};
+			const uint32_t planned = olds.size(); // (the children the change itself reaches: the ones after are followers)
+			if (counter_mode) {
+				take_followers(-1);
+			}
 			for (uint32_t k = 0; k < olds.size(); k++) {
 				const FlowCtx::ChildRebuild kind = plan.kinds[k];
+				if (k >= planned) {
+					doom(olds[k], old_shapes[k]);
+				}
 				if (kind == FlowCtx::CHILD_REBUILD_NOTHING || kind == FlowCtx::CHILD_REBUILD_KEEP || renewed[k]) {
 					continue;
 				}
@@ -2835,6 +2978,12 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					r_tree.damage.mark_subtree(nb);
 				}
 				now_boxes[k] = nb;
+				if (counter_mode) {
+					take_followers((int)k);
+					if (ctx.counters_failed) {
+						break;
+					}
+				}
 				if (plan.reorder) {
 					continue; // (the list is made once, below)
 				}
@@ -2851,14 +3000,18 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					kids.insert(plan.indexes[k], nb);
 				}
 			}
-			if (!same_list) {
+			const bool same_list = renewed_count == olds.size() && plan.gone.is_empty(); // the owner keeps every box it has
+			if (!same_list && !ctx.counters_failed) {
 				if (plan.reorder) {
 					ctx.order_child_boxes(ob, plan.children, now_boxes, kids);
 				}
 				ctx.set_child_boxes(ob, kids);
 			}
 		}
-		if (r_tree.counters_exotic || (r_tree.counters_author && !counter_mode) || ctx.counters_failed) {
+		if (!ctx.counters_followers.is_empty()) {
+			ctx.counters_failed = true; // (what shows the counter that changed is in the boxes of another owner, or was not taken)
+		}
+		if (r_tree.counters_exotic || (r_tree.counters_author && (!counter_mode || r_tree.counter_states->lists_only)) || ctx.counters_failed) {
 			return false; // The rebuilt part brought counters in, or changed what the rest of the page reads of them.
 		}
 		// Intrinsic sizes of the owner and of every ancestor up to the root depend on what changed. So do the heights measured

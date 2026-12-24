@@ -45,6 +45,12 @@ func _run() -> void:
 			await _mode_kit()
 		"ebench":
 			await _mode_ebench()
+		"x":
+			await _mode_x()
+		"y":
+			await _mode_y()
+		"ebench789":
+			await _mode_ebench789()
 	quit()
 
 
@@ -587,3 +593,111 @@ func _mode_ebench() -> void:
 		view.queue_free()
 		await _frames(2)
 	print("BENCH_RESULT ", JSON.stringify({"e630": res}))
+
+
+# Task 789: what rebuilding every row of a list costs, as a ground truth for what a counter renumbering can save: every row's font size
+# changes at once (the texts stay, so their paragraphs are cached), on pages with counters of each kind and on one with none.
+func _mode_x() -> void:
+	for kind in ["none", "counter", "pseudo_counter", "ordered_list", "bare_ol"]:
+		var html := _counter_page(2000, "counter" if kind == "none" else ("ordered_list" if kind == "bare_ol" else kind))
+		if kind == "bare_ol":
+			html = html.replace("counter-reset: n;", "")
+		if kind == "none":
+			html = html.replace("counter-increment: n;", "").replace("content: counter(n) '. ';", "content: '- ';").replace("counter-reset: n;", "")
+		var view := _make_view(html)
+		var list := view.get_element_by_id("list")
+		var all := []
+		var c := list.get_first_child()
+		while c:
+			all.append(c)
+			c = c.get_next_sibling()
+		var every_font := func(p_i: int) -> void:
+			for e in all:
+				e.set_style("font-size", "%.2fpx" % (16.0 + (p_i % 2)))
+		_series("x.every_row_font_size", view, every_font, {"rows": 2000, "page": kind})
+		view.queue_free()
+		await _frames(2)
+
+
+# Task 789: which earlier edit makes a row put in near the top lay out in full (the series of `e`, one kind at a time).
+func _mode_y() -> void:
+	for variant in ["none", "resize", "text", "append", "toggle", "all"]:
+		var html := _counter_page(1000, "counter")
+		var view := _make_view(html)
+		var list := view.get_element_by_id("list")
+		var mid := list.get_first_child().get_next_sibling().get_next_sibling().get_next_sibling()
+		var first := list.get_first_child()
+		if variant in ["resize", "all"]:
+			_series("y.pre_resize", view, func(p_i: int) -> void: mid.set_style("height", "%dpx" % (20 + p_i % 5)), {"page": variant})
+		if variant in ["text", "all"]:
+			_series("y.pre_text", view, func(p_i: int) -> void: mid.text_content = "Row %d" % (p_i % 2 * 1000 + 7) if p_i % 3 else "Row with a rather longer text %d" % p_i, {"page": variant})
+		if variant in ["append", "all"]:
+			_series("y.pre_append", view, func(p_i: int) -> void:
+				var e := view.create_element("div")
+				e.add_class("item")
+				e.insert_adjacent_html("beforeend", "New %d" % p_i)
+				list.append_child(e), {"page": variant})
+		if variant in ["toggle", "all"]:
+			_series("y.pre_toggle", view, func(p_i: int) -> void: first.toggle_class("hot"), {"page": variant})
+		var insert_row := func(p_i: int) -> void:
+			var e := view.create_element("div")
+			e.add_class("item")
+			e.insert_adjacent_html("beforeend", "New %d" % p_i)
+			list.insert_before(e, list.get_first_child().get_next_sibling().get_next_sibling())
+		_series("y.insert_row_near_top", view, insert_row, {"rows": 1000, "page": variant})
+		view.queue_free()
+		await _frames(2)
+
+
+# For the build queue's A/B (task 789): a row put in, hidden or taken out near the end, in the middle and near the top of a counted list, two rows in a
+# frame, the items of a bare <ol>, and a small <ol> on a big page, as one BENCH_RESULT line of medians in microseconds (the control: no counters).
+func _mode_ebench789() -> void:
+	var res := {}
+	var rows := 1000
+	for kind in ["counter", "ordered_list", "bare_ol", "small_ol_on_big_page", "none"]:
+		var html := _counter_page(rows, "counter" if kind == "none" else ("ordered_list" if kind == "bare_ol" else kind))
+		if kind == "bare_ol":
+			html = html.replace("counter-reset: n;", "")
+		if kind == "none":
+			html = html.replace("counter-increment: n;", "").replace("content: counter(n) '. ';", "content: '- ';").replace("counter-reset: n;", "")
+		var view := _make_view(html)
+		var list := view.get_element_by_id("list")
+		var tag := "li" if kind == "ordered_list" or kind == "bare_ol" or kind == "small_ol_on_big_page" else "div"
+		var cls := "item" if kind == "counter" or kind == "none" else ""
+		var size := 10 if kind == "small_ol_on_big_page" else rows
+		var make_row := func(p_i: int) -> HtmlElement:
+			var e := view.create_element(tag)
+			if not cls.is_empty():
+				e.add_class(cls)
+			e.insert_adjacent_html("beforeend", "New %d" % p_i)
+			return e
+		var nth := func(p_n: int) -> HtmlElement:
+			var c := list.get_first_child()
+			for k in p_n:
+				c = c.get_next_sibling()
+			return c
+		# (the rows put in stay: the list grows by the steps, a few dozen)
+		var put_in := func(p_at: int, p_i: int) -> void:
+			list.insert_before(make_row.call(p_i), nth.call(p_at))
+		var near_end := func(p_i: int) -> void:
+			put_in.call(size - 6, p_i)
+		var middle := func(p_i: int) -> void:
+			put_in.call(size / 2, p_i)
+		var top := func(p_i: int) -> void:
+			put_in.call(2, p_i)
+		var hide_end := func(p_i: int) -> void:
+			nth.call(size - 8).set_style("display", "none" if p_i % 2 == 0 else "list-item" if tag == "li" else "block")
+		var two := func(p_i: int) -> void:
+			put_in.call(size - 14, p_i)
+			put_in.call(size - 4, p_i)
+		var append := func(p_i: int) -> void:
+			list.append_child(make_row.call(p_i))
+		var cases := {"insert_end": near_end, "insert_middle": middle, "insert_top": top, "hide_end": hide_end, "two_rows": two, "append": append}
+		for name in cases:
+			if kind == "small_ol_on_big_page" and name in ["insert_middle", "two_rows"]:
+				continue
+			var r := _series("ebench789." + name, view, cases[name], {"page": kind})
+			res["%s_%s_us" % [kind, name]] = r.total_us
+		view.queue_free()
+		await _frames(2)
+	print("BENCH_RESULT ", JSON.stringify({"e789": res}))
