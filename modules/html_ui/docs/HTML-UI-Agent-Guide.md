@@ -490,8 +490,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   socket). The game never listens; a wrong proof closes the connection and the fifth one stops it connecting at all; it retries every 2 to 15 seconds
   while the editor is not there. A cable: `adb reverse tcp:9334 tcp:9334`; a LAN: the editor's address in the option and `*` or the card's address in
   the setting. Not encrypted (`ws://`): cable or a network you trust, and never ship a build exported with the option on. It is built into a
-  `template_release` with `html_ui_release_devtools=yes` (the default) and modules/websocket; `html_ui_release_devtools=no` leaves it out (about
-  1.7 MB of machine code less). Web exports use the browser's own WebSocket (`ws://127.0.0.1` is allowed from an https page; another address is
+  `template_release` with `html_ui_release_devtools=yes` (the default) and modules/websocket; `html_ui_release_devtools=no` leaves it out (the web
+  template is about 430 KB smaller, 150 KB gzipped). Web exports use the browser's own WebSocket (`ws://127.0.0.1` is allowed from an https page; another address is
   not). Details: `DESIGN.md`, "DevTools on a release export".
 - From script: `el.add_event_listener("click", callable)` (a name one slip from a real event, `"clck"` or `"onclick"`, is warned about and still added).
   A link that goes elsewhere is the game's to follow: `<a href="https://...">` (any `href` that is not a `#fragment`) emits
