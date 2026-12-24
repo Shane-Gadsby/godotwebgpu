@@ -3124,7 +3124,7 @@ not content. The links, flags and `hit_ink` of `Box` are in its first 64 bytes, 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
 Computed read, and edited there); stage 3 edits the DOM from the Elements panel; stage 4 is the Layout pane's grid and flex overlays and
-emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running game is "Chrome DevTools on a running game" below; an exported game has none of this code. The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
+emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running game is "Chrome DevTools on a running game" below; an exported game has this code only when it is a debug export that asked for it ("DevTools on a device" below). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
 
 Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
 is off) and `network/html_ui_devtools/port` (default 9333). Opening it: `chrome://inspect` > Configure... > `localhost:9333`, then
@@ -3717,6 +3717,51 @@ gets a warning in its console. Edits of elements, attributes, text and the style
 its scripts made of the file, so there is no place in the file to write them to. DevTools' undo works for both.
 
 Tests: `game_test.mjs`, the tenth part of the CDP `run.sh` (a real game run by the editor), and `[HtmlUI][DevTools][Game]`.
+
+### DevTools on a device (task 655)
+
+The same relay works for a game that is not started by this editor: an export on a phone, a handheld or another PC, connected to the editor's
+remote debugger (`--remote-debug tcp://host:6007`, "Deploy with Remote Debug", or `adb reverse tcp:6007 tcp:6007` for a cable). The device
+**connects out**: it opens no socket, so there is no port to bind, nothing to find on the network and nothing that a router or a phone's
+firewall has to allow. The desktop browser attaches to the editor's listener on 127.0.0.1, as for a local run. The editor owns the files: an
+edit goes from the game as `cdp_write`, and `HtmlUICdp::_game_write` patches the file (only a `res://` .css/.html/.htm file, and only when it
+still says what the game had). The game never writes a file.
+
+What was added for it:
+
+- **Compiled in a debug template.** `SCsub` builds the game's half (`editor/cdp/` without `html_ui_cdp*.cpp` and `cdp_debugger.cpp`, and the
+  text patching under `editor/` that a style edit uses) when the target is `template_debug` and `html_ui_device_devtools=yes` (the default),
+  and defines `HTML_UI_DEVICE_DEVTOOLS`. A release template has none of it, because it has no remote debugger (`html_debugger.cpp` is
+  `DEBUG_ENABLED`). The Layout pane's grid and flex overlays are the editor's drawing and are not in the device build: a client may ask for them
+  and nothing is drawn on the device.
+- **A debug template links.** `view/html_binding.cpp`, `html_api_check.cpp` and `html_view_input.cpp` call `lang_nearest_names`,
+  `lang_edit_distance` and `LangCatalog::get_event_names` in their `DEBUG_ENABLED` hints, and `language/` was built only into the editor, so a
+  `template_debug` of the module did not link at all (a release template does not use them). The spelling functions now live in
+  `language/lang_suggest.cpp`, and `SCsub` builds it with `lang_catalog.cpp` into every `template_debug`. The console's statements
+  (`cdp_snippet.cpp`) choose between their readings by compiling them: an export has no editor language to ask, so it compiles with a GDScript
+  of its own.
+- **Opt-in per export.** The export option `html_ui/devtools/enable` (`HtmlUIExportPlugin`, off by default, with a warning in the export
+  dialog while it is on). A **debug** export with it on carries `res://.godot/html_ui_devtools.json`, a fresh 128-bit token, and the editor
+  keeps the token in the project's editor metadata (`html_ui/devtools_device_tokens`, the last 16). A release export with it on is refused with a
+  message in the export log, and no file is written (`DevToolsPairing::export_config`).
+- **Pairing** (`view/html_devtools_pairing.{h,cpp}`, the messages are in its header): before anything else the editor sends `cdp_hello`, the game
+  answers with a key id (the first 16 digits of the token's hash) and a nonce, the editor answers with a proof (the token never goes on the wire),
+  and the game answers with its own proof, which the editor checks too, so a game that merely claims to be paired is not believed. Until then the
+  editor does not list the game's pages, drops its `cdp_out` and `cdp_write`, and sends it nothing; the game, for its part, acts on no `cdp_`
+  message but the pairing. Five wrong proofs lock the game until it is started again; a challenge is answered once.
+- **Tokens.** An export's token is the one in its pack. A game the editor runs (Run Project) gets the editor's own token in its environment
+  (`GODOT_HTML_UI_DEVTOOLS_TOKEN`, made when `HtmlUICdp` is, so before the first run), which is how the local flow is paired with no setup; a
+  game started by hand with `--remote-debug` and no token is not offered to DevTools (it says so, and the editor prints that in verbose mode).
+- **One client.** A game that pairs through an export's pack takes one DevTools client at a time; a second is closed at once. A game run by the editor
+  still takes several.
+
+Limits, said plainly: the debugger's connection is not encrypted and has no login of its own, so after the pairing whoever can sit on the path
+can read and alter what goes over it. The pairing keeps a stranger who reaches the debugger port from opening DevTools or having a file written, it
+does not hide the traffic. Use USB or a network you trust. A token is per export and lives in the pack: whoever holds the export can read it, and
+can then pair with this project's editor if it connects to it (which the editor's debugger port would allow anyway), but not with another.
+
+Tests: `[HtmlUI][DevTools][Pairing]` (`tests/test_html_ui_devtools_pairing.h`): a wrong proof refused, the lock, a release export refused, the
+round trip of a style edit to a file through a stand-in for the device, and the one-client rule.
 
 ### Values in the console (task 669)
 
