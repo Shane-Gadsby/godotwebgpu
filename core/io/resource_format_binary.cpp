@@ -152,7 +152,11 @@ StringName ResourceLoaderBinary::_get_string() {
 	return string_map[id];
 }
 
-Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
+Error ResourceLoaderBinary::parse_variant(Variant &r_v, int p_depth) {
+	// Arrays and dictionaries recurse, so a damaged or hand-made file must not nest them without limit.
+	// The quiet return keeps one error from being repeated at every level on the way out.
+	ERR_FAIL_COND_V_MSG(p_depth > ResourceSaver::MAX_NESTING_DEPTH, ERR_OUT_OF_MEMORY, vformat("Cannot load '%s': its arrays and dictionaries are nested more than %d levels deep.", local_path, ResourceSaver::MAX_NESTING_DEPTH));
+
 	uint32_t prop_type = f->get_32();
 
 	switch (prop_type) {
@@ -464,10 +468,16 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 			len &= 0x7FFFFFFF;
 			for (uint32_t i = 0; i < len; i++) {
 				Variant key;
-				Error err = parse_variant(key);
+				Error err = parse_variant(key, p_depth + 1);
+				if (err == ERR_OUT_OF_MEMORY) {
+					return err;
+				}
 				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error when trying to parse Variant.");
 				Variant value;
-				err = parse_variant(value);
+				err = parse_variant(value, p_depth + 1);
+				if (err == ERR_OUT_OF_MEMORY) {
+					return err;
+				}
 				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error when trying to parse Variant.");
 				d[key] = value;
 			}
@@ -480,7 +490,10 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 			a.resize(len);
 			for (uint32_t i = 0; i < len; i++) {
 				Variant val;
-				Error err = parse_variant(val);
+				Error err = parse_variant(val, p_depth + 1);
+				if (err == ERR_OUT_OF_MEMORY) {
+					return err;
+				}
 				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error when trying to parse Variant.");
 				a[i] = val;
 			}

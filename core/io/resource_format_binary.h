@@ -89,7 +89,7 @@ class ResourceLoaderBinary {
 
 	friend class ResourceFormatLoaderBinary;
 
-	Error parse_variant(Variant &r_v);
+	Error parse_variant(Variant &r_v, int p_depth = 0);
 
 	HashMap<String, Ref<Resource>> dependency_cache;
 
