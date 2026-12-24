@@ -405,6 +405,9 @@ public:
 	void set_default_specialization(const ShaderSpecialization &p_specialization);
 	void enable_multiview_shader_group();
 	void enable_advanced_shader_group(bool p_needs_multiview = false);
+	// enable_advanced_shader_group(), but false (and nothing compiled) while the shader cache extras that hold the group
+	// are on their way. See ShaderRD::enable_group_when_available().
+	bool enable_advanced_shader_group_when_available(bool p_needs_multiview = false);
 	void enable_raytracing_guides_shader_group();
 	bool is_multiview_shader_group_enabled() const;
 	bool is_advanced_shader_group_enabled(bool p_multiview) const;

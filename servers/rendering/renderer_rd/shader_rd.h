@@ -186,6 +186,12 @@ private:
 	static bool shader_cache_extras_listing_read;
 	static bool shader_cache_extras_listing_present;
 	static bool shader_cache_extras_requested;
+	// How long a shader group whose shaders are in the extras waits for them before it compiles from source, and when
+	// the first such wait began (0: none yet). See enable_group_when_available().
+	static uint64_t shader_cache_extras_wait_msec;
+	static uint64_t shader_cache_extras_wait_start;
+	// Reads the listing the export wrote, once. Call with shader_cache_extras_mutex held.
+	static void _read_extras_listing();
 	static void (*shader_cache_extras_request_callback)();
 	static void _read_extras_index(Ref<FileAccess> p_file, HashMap<String, ExtrasEntry> &r_index);
 	// Opens the cache file at p_relative_path from the extras, positioned at its
@@ -301,6 +307,12 @@ public:
 
 	// Enable/disable groups for things that might be enabled at run time.
 	void enable_group(int p_group);
+	// enable_group(), but while the extras that hold this group's baked shaders are still on their way it does nothing
+	// and returns false (it asks for them if nothing has yet), so that the caller can draw without what needs the group
+	// and ask again next frame, instead of compiling every version from source. Returns true once the group is enabled:
+	// at once when there is nothing to wait for (no extras, an export without a listing, a group the listing does not
+	// have), when the extras have arrived, and after set_shader_cache_extras_wait_msec() without them.
+	bool enable_group_when_available(int p_group);
 	bool is_group_enabled(int p_group) const;
 	int64_t get_group_count() const;
 	const LocalVector<int> &get_group_to_variants(int p_group) const;
@@ -397,6 +409,7 @@ public:
 	// listing, the first miss at all) while the extras have not arrived: the platform starts fetching them then
 	// and writes them to the extras path. Never called with the mutex held. It must not block.
 	static void set_shader_cache_extras_request_callback(void (*p_callback)());
+	static void set_shader_cache_extras_wait_msec(uint64_t p_msec);
 	// The cache file at p_relative_path from the extras, or null (not arrived, or not in them); asks the platform
 	// for the extras when this is the first miss that needs them. Public for the tests.
 	static Ref<FileAccess> open_shader_cache_extras_file(const String &p_relative_path) { return _open_from_extras(p_relative_path); }

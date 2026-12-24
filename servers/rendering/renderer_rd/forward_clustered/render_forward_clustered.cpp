@@ -2709,7 +2709,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		if (p_render_data->scene_data->calculate_motion_vectors) {
 			color_pass_flags |= COLOR_PASS_FLAG_MOTION_VECTORS;
-			scene_shader.enable_advanced_shader_group();
+			// The export deferred this group to the shader cache extras and they are still on their way: leave this
+			// view undrawn (the clear colour, under the 2D) and try again next frame, rather than stall the page
+			// compiling every material's variants. Bounded: after a while they compile from source.
+			if (!scene_shader.enable_advanced_shader_group_when_available()) {
+				return;
+			}
 
 			// Indicate pipelines for motion vectors are required.
 			global_pipeline_data_required.use_motion_vectors = true;
@@ -2892,7 +2897,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (using_sss || using_separate_specular || scene_state.used_lightmap || scene_state.lightmaps_used > 0 || using_voxelgi || global_surface_data.sss_used) {
-		scene_shader.enable_advanced_shader_group(p_render_data->scene_data->view_count > 1);
+		if (!scene_shader.enable_advanced_shader_group_when_available(p_render_data->scene_data->view_count > 1)) {
+			return; // As above: waiting for the extras.
+		}
 	}
 
 	// Update the global pipeline requirements with all the features found to be in use in this scene.

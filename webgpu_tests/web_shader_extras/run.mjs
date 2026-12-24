@@ -1,14 +1,33 @@
 // run.mjs <export dir> <out dir> : loads the export twice in real-GPU headed Chrome (run under xvfb-run), once as a game
 // that draws nothing in 3D and once with #3d in the address (it builds a 3D scene at run time). Writes <out>/<mode>.json
 // (the files the page fetched, console errors, the shader counters) and <out>/<mode>.png. run.sh judges them.
-import pw from 'playwright';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync, createReadStream } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { launchChrome } from '../lib/launch.mjs';
 
-const { chromium } = pw;
+// Playwright from the forward_plus tier's install (in this tree, or else in the main one, as a worktree has none).
+function loadPlaywright() {
+	const here = dirname(fileURLToPath(import.meta.url));
+	const candidates = [join(here, '..', 'forward_plus')];
+	try {
+		const common = execFileSync('git', ['-C', here, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' }).trim();
+		candidates.push(join(dirname(common), 'webgpu_tests', 'forward_plus'));
+	} catch {
+		// Not a git checkout.
+	}
+	for (const dir of candidates) {
+		if (existsSync(join(dir, 'node_modules', 'playwright'))) {
+			return createRequire(join(dir, 'package.json'))('playwright');
+		}
+	}
+	throw new Error(`playwright not found: run npm install in ${candidates[0]}`);
+}
+const { chromium } = loadPlaywright();
 const [, , root0, outDir] = process.argv;
 const root = root0.replace(/\/$/, '') + '/';
 mkdirSync(outDir, { recursive: true });
@@ -18,16 +37,20 @@ delete childEnv.WAYLAND_DISPLAY;
 delete childEnv.CI;
 const types = { html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', png: 'image/png' };
 
-async function load(mode, hash) {
+// p_extras: how the server answers for the extras: after p_delay milliseconds, or not at all (404) when p_fail.
+async function load(mode, hash, { delay = 0, fail = false } = {}) {
 	const served = [];
 	const missing = [];
 	const srv = createServer((q, r) => {
 		const f = root + (q.url.split('?')[0].slice(1) || 'index.html');
-		if (!existsSync(f)) { missing.push(q.url); r.writeHead(404); return r.end(); }
+		const extras = basename(f) === 'index.shaders_extra.bin';
+		if (!existsSync(f) || (extras && fail)) { missing.push(q.url); r.writeHead(404); return r.end(); }
 		const size = statSync(f).size;
 		served.push({ file: basename(f), bytes: size });
-		r.writeHead(200, { 'content-type': types[f.split('.').pop()] || 'application/octet-stream', 'content-length': size });
-		createReadStream(f).pipe(r);
+		setTimeout(() => {
+			r.writeHead(200, { 'content-type': types[f.split('.').pop()] || 'application/octet-stream', 'content-length': size });
+			createReadStream(f).pipe(r);
+		}, extras ? delay : 0);
 	}).listen(0, '127.0.0.1');
 	await new Promise((r) => srv.on('listening', r));
 	const prof = mkdtempSync(join(tmpdir(), 'web-shader-extras-'));
@@ -50,7 +73,7 @@ async function load(mode, hash) {
 		while (!done && Date.now() < deadline) await p.waitForTimeout(250);
 		await p.waitForTimeout(1500);
 		await p.screenshot({ path: join(outDir, `${mode}.png`) });
-		writeFileSync(join(outDir, `${mode}.json`), JSON.stringify({ mode, done, served, bench, errs: errs.filter((e) => !(e.includes('404') && missing.every((u) => u.includes('favicon')))).slice(0, 8) }, null, 1));
+		writeFileSync(join(outDir, `${mode}.json`), JSON.stringify({ mode, done, served, bench, errs: errs.filter((e) => !(e.includes('404') && missing.every((u) => u.includes('favicon') || (fail && u.includes('shaders_extra'))))).slice(0, 8) }, null, 1));
 	} finally {
 		if (c) await c.close().catch(() => {});
 		srv.close();
@@ -59,4 +82,5 @@ async function load(mode, hash) {
 }
 
 await load('none', '');
-await load('scene3d', '#3d');
+await load('scene3d', '#3d', { delay: 3000 }); // Late on purpose: the 3D view must wait, not compile.
+await load('failed', '#3d', { fail: true });
