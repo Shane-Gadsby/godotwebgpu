@@ -33,6 +33,7 @@
 #include "gdscript.h"
 #include "gdscript_function.h"
 #include "gdscript_parser.h"
+#include "gdscript_safe_guard.h"
 #include "gdscript_utility_functions.h"
 
 #include "core/config/engine.h"
@@ -40,8 +41,15 @@
 #include "core/core_constants.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
+#include "core/os/os.h"
 
 /**** Allow lists, shared by both layers ****/
+
+static bool _is_log_utility(const StringName &p_name) {
+	return p_name == SNAME("print") || p_name == SNAME("print_rich") || p_name == SNAME("printerr") || p_name == SNAME("printt") ||
+			p_name == SNAME("prints") || p_name == SNAME("printraw") || p_name == SNAME("print_verbose") || p_name == SNAME("push_error") ||
+			p_name == SNAME("push_warning");
+}
 
 static bool _is_allowed_utility(const StringName &p_name) {
 	if (Variant::has_utility_function(p_name)) {
@@ -85,6 +93,24 @@ static bool _is_world_name(const StringName &p_name) {
 	return ClassDB::class_exists(p_name) || Engine::get_singleton()->has_singleton(p_name) ||
 			ScriptServer::is_global_class(p_name) || ProjectSettings::get_singleton()->has_autoload(p_name) ||
 			GDScriptLanguage::get_singleton()->get_named_globals_map().has(p_name);
+}
+
+static HashMap<StringName, GDScriptSafeMode::NativeClass> &_native_classes() {
+	static HashMap<StringName, GDScriptSafeMode::NativeClass> classes;
+	return classes;
+}
+
+void GDScriptSafeMode::register_native_class(const StringName &p_name, const NativeClass &p_class) {
+	_native_classes()[p_name] = p_class;
+}
+
+void GDScriptSafeMode::unregister_native_classes() {
+	_native_classes().clear();
+}
+
+const GDScriptSafeMode::NativeClass *GDScriptSafeMode::find_native_class(const StringName &p_name) {
+	HashMap<StringName, NativeClass>::Iterator E = _native_classes().find(p_name);
+	return E ? &E->value : nullptr;
 }
 
 /**** Layer 1: the syntax tree ****/
@@ -164,7 +190,7 @@ struct SyntaxCheck {
 		if (!collecting && !p_type->type_chain.is_empty()) {
 			const StringName &name = p_type->type_chain[0]->name;
 			// `Object` is fine as the type of a variable; its statics and constructor are not reachable from here.
-			if (name != "Object" && name != "RefCounted" && name != "void") {
+			if (name != "Object" && name != "RefCounted" && name != "void" && !GDScriptSafeMode::find_native_class(name)) {
 				use(p_type->type_chain[0]);
 			}
 		}
@@ -203,11 +229,25 @@ struct SyntaxCheck {
 		if (collecting && p_class->identifier) {
 			classes.insert(p_class->identifier->name);
 		}
+		if (collecting && !p_class->extends.is_empty()) {
+			// What the engine class gives the script is named as if it were its own; the VM checks each use.
+			const GDScriptSafeMode::NativeClass *native = GDScriptSafeMode::find_native_class(p_class->extends[0]->name);
+			if (native && native->extendable) {
+				for (const StringName &E : native->properties) {
+					declared.insert(E);
+				}
+				for (const StringName &E : native->methods) {
+					declared.insert(E);
+					functions.insert(E);
+				}
+			}
+		}
 		if (!p_class->extends_path.is_empty()) {
 			refuse(p_class, "a script cannot extend a file.");
 		} else if (!collecting && !p_class->extends.is_empty()) {
 			const StringName &base = p_class->extends[0]->name;
-			if (base != "RefCounted" && (p_root || !classes.has(base))) {
+			const GDScriptSafeMode::NativeClass *native = GDScriptSafeMode::find_native_class(base);
+			if (base != "RefCounted" && (p_root || !classes.has(base)) && !(native && native->extendable)) {
 				refuse(p_class, vformat(R"(a script cannot extend "%s".)", base));
 			}
 		}
@@ -515,20 +555,55 @@ bool GDScriptSafeMode::check_syntax(const GDScriptParser &p_parser, List<Pair<in
 namespace {
 
 struct Budget {
-	int depth = 0;
 	int64_t steps = 0;
+	int depth = 0;
 	bool reported = false;
+	// Of the outermost entry, for its guard.
+	GDScriptSafeGuard *guard = nullptr;
+	uint64_t start_usec = 0;
+	int64_t allocated = 0; // Bytes the large operations of this entry asked for.
+	uint32_t calls = 0;
 };
 
-thread_local Budget budget;
+static thread_local Budget budget;
+
+// The wall clock, looked at on calls and not on every instruction.
+static bool _over_time() {
+	if (budget.guard == nullptr || (++budget.calls & 15) != 0) {
+		return false;
+	}
+	return !budget.guard->check_time(OS::get_singleton()->get_ticks_usec() - budget.start_usec);
+}
+
+static void _strike() {
+	if (budget.guard) {
+		budget.guard->note_refusal();
+	}
+}
+
+static void _stop_entry() {
+	budget.steps = -1;
+	budget.reported = true;
+}
 
 } // namespace
 
-bool GDScriptSafeMode::Entry::enter(int64_t p_budget) {
+bool GDScriptSafeMode::Entry::enter(const GDScript *p_script) {
+	GDScriptSafeGuard *guard = p_script->get_safe_mode_guard();
+	if (guard && guard->is_disabled()) {
+		return false;
+	}
 	if (budget.depth == 0) {
-		budget.steps = p_budget;
+		budget.steps = p_script->get_safe_mode_budget();
 		budget.reported = false;
+		budget.guard = guard;
+		budget.start_usec = guard ? OS::get_singleton()->get_ticks_usec() : 0;
+		budget.allocated = 0;
+		budget.calls = 0;
 	} else if (budget.steps <= 0) {
+		return false;
+	} else if (_over_time()) {
+		_stop_entry();
 		return false;
 	}
 	if (budget.depth >= MAX_DEPTH) {
@@ -541,7 +616,11 @@ bool GDScriptSafeMode::Entry::enter(int64_t p_budget) {
 }
 
 void GDScriptSafeMode::Entry::_leave() {
-	budget.depth--;
+	if (--budget.depth == 0 && budget.guard) {
+		GDScriptSafeGuard *guard = budget.guard;
+		budget.guard = nullptr;
+		guard->end_entry(OS::get_singleton()->get_ticks_usec() - budget.start_usec, budget.allocated);
+	}
 }
 
 // Which GDScript file a script belongs to.
@@ -560,6 +639,21 @@ enum Access {
 };
 
 namespace {
+
+bool _native_allows(const Object *p_object, const StringName &p_name, Access p_access) {
+	const GDScriptSafeMode::NativeClass *native = GDScriptSafeMode::find_native_class(p_object->get_class_name());
+	if (native == nullptr || (native->gate && !native->gate(p_object))) {
+		return false;
+	}
+	switch (p_access) {
+		case ACCESS_CALL:
+			return native->methods.has(p_name);
+		case ACCESS_GET:
+			return native->properties.has(p_name);
+		default:
+			return native->writable_properties.has(p_name);
+	}
+}
 
 // Whether `p_base.p_name` may be called, read or written. `p_args` are the arguments of a call.
 bool _allows(const GDScript *p_root, const Variant *p_base, const StringName &p_name, Access p_access,
@@ -634,12 +728,14 @@ bool _allows(const GDScript *p_root, const Variant *p_base, const StringName &p_
 
 	ScriptInstance *instance = object->get_script_instance();
 	if (instance == nullptr) {
-		return false; // A bare engine object has nothing a safe script may touch.
+		return _native_allows(object, p_name, p_access); // A bare engine object: only what is listed for its class.
 	}
 	const Ref<Script> any_script = instance->get_script();
 	const GDScript *script = Object::cast_to<GDScript>(any_script.ptr());
 	if (script && _root_of(script) == p_root) {
-		return p_root->safe_mode_instance_has(script, p_name, p_access == ACCESS_CALL, p_access == ACCESS_SET);
+		// Its own, or what the engine class it extends is listed to give.
+		return p_root->safe_mode_instance_has(script, p_name, p_access == ACCESS_CALL, p_access == ACCESS_SET) ||
+				_native_allows(object, p_name, p_access);
 	}
 
 	// An object the game handed in: what its script declares, and none of what the engine gives it.
@@ -653,6 +749,20 @@ bool _allows(const GDScript *p_root, const Variant *p_base, const StringName &p_
 	return p_access == ACCESS_GET && any_script.is_valid() && any_script->has_script_signal(p_name);
 }
 
+// Refuses an operation that would make a value too large, or take this entry past its memory.
+GDScriptSafeMode::Result _charge(int64_t p_bytes, String &r_error) {
+	if (likely(p_bytes == 0)) {
+		return GDScriptSafeMode::ALLOW;
+	}
+	const int64_t limit = budget.guard ? budget.guard->get_limits().memory_bytes : GDScriptSafeGuard::Limits().memory_bytes;
+	if (p_bytes < 0 || (budget.allocated += p_bytes) > limit) {
+		r_error = "Safe mode: too much memory (a very large String or array).";
+		_strike();
+		return GDScriptSafeMode::REFUSE;
+	}
+	return GDScriptSafeMode::ALLOW;
+}
+
 } // namespace
 
 GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_script, int p_opcode, const int *p_code,
@@ -663,6 +773,7 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 		}
 		budget.reported = true;
 		budget.steps = -1;
+		_strike();
 		r_error = "Safe mode: the instruction budget ran out (an endless loop?).";
 		return REFUSE;
 	}
@@ -678,6 +789,7 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 			base = object->get_class();
 		}
 		r_error = vformat(R"(Safe mode: "%s" of %s is not available.)", p_name, base);
+		_strike();
 		return REFUSE;
 	};
 
@@ -737,6 +849,21 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 					return refuse_member(right, "in");
 				}
 			}
+			if (p_code[4] == Variant::OP_ADD || p_code[4] == Variant::OP_MODULE) {
+				return _charge(GDScriptSafeGuard::estimate_operator(p_code[4], *operand(1), *right), r_error);
+			}
+			return ALLOW;
+		}
+
+		case GDScriptFunction::OPCODE_GET_MEMBER: {
+			// A property of the script's own engine class, such as `host`.
+			const StringName &name = p_names[p_code[2]];
+			const GDScriptSafeMode::NativeClass *native = find_native_class(p_script->get_instance_base_type());
+			if (native == nullptr || !native->properties.has(name)) {
+				r_error = vformat(R"(Safe mode: "%s" is not available.)", name);
+				_strike();
+				return REFUSE;
+			}
 			return ALLOW;
 		}
 
@@ -771,6 +898,7 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 		case GDScriptFunction::OPCODE_SET_STATIC_VARIABLE: {
 			const GDScript *klass = Object::cast_to<GDScript>(operand(2)->get_validated_object());
 			if (klass == nullptr || _root_of(klass) != _root_of(p_script)) {
+				_strike();
 				r_error = "Safe mode: a static variable of another script.";
 				return REFUSE;
 			}
@@ -805,19 +933,24 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 			const int argc = rest[1];
 			const StringName &name = p_names[rest[2]];
 			const Variant *base = argument(argc);
-			const Variant *args[2] = { nullptr, argc >= 2 ? argument(1) : nullptr };
+			const Variant *args[3] = { argc >= 1 ? argument(0) : nullptr, argc >= 2 ? argument(1) : nullptr, argc >= 3 ? argument(2) : nullptr };
 			if (base->get_type() == Variant::NIL) {
 				return ALLOW; // Fails by itself.
 			}
 			if (!_allows(_root_of(p_script), base, name, ACCESS_CALL, args, argc)) {
 				return refuse_member(base, name);
 			}
-			return ALLOW;
+			if (_over_time()) {
+				_stop_entry();
+				return STOP;
+			}
+			return base->get_type() == Variant::OBJECT ? ALLOW : _charge(GDScriptSafeGuard::estimate_call(*base, name, args, MIN(argc, 3)), r_error);
 		}
 		case GDScriptFunction::OPCODE_CALL_SELF_BASE: {
 			// `super.name()`: a function of a script below, never the engine's.
 			const StringName &name = p_names[rest[2]];
 			if (name != StringName("_init") && !p_script->safe_mode_base_has(name)) {
+				_strike();
 				r_error = vformat(R"(Safe mode: "super.%s" is not available.)", name);
 				return REFUSE;
 			}
@@ -826,8 +959,20 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 		case GDScriptFunction::OPCODE_CALL_UTILITY: {
 			const StringName &name = p_names[rest[2]];
 			if (!_is_allowed_utility(name)) {
+				_strike();
 				r_error = vformat(R"(Safe mode: "%s" is not available.)", name);
 				return REFUSE;
+			}
+			if (budget.guard && _is_log_utility(name)) {
+				int64_t characters = 0;
+				for (int i = 0; i < rest[1]; i++) {
+					const Variant *value = argument(i);
+					characters += value->is_string() ? String(*value).length() : 16;
+				}
+				if (!budget.guard->note_log(characters)) {
+					_stop_entry();
+					return STOP;
+				}
 			}
 			return ALLOW;
 		}
@@ -836,9 +981,15 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 			const GDScriptUtilityFunctions::FunctionPtr function = p_gds_utilities[rest[2]];
 			for (const char *E : allowed) {
 				if (function == GDScriptUtilityFunctions::get_function(E)) {
+					if (function == GDScriptUtilityFunctions::get_function("range")) {
+						const int argc = rest[1];
+						const Variant *args[3] = { argc >= 1 ? argument(0) : nullptr, argc >= 2 ? argument(1) : nullptr, argc >= 3 ? argument(2) : nullptr };
+						return _charge(GDScriptSafeGuard::estimate_range(args, argc), r_error);
+					}
 					return ALLOW;
 				}
 			}
+			_strike();
 			r_error = "Safe mode: a GDScript function that is not available.";
 			return REFUSE;
 		}
@@ -846,6 +997,7 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 			const Variant::Type type = Variant::Type(rest[1]);
 			const StringName &name = p_names[rest[2]];
 			if (type == Variant::CALLABLE || type == Variant::SIGNAL || type == Variant::OBJECT || _is_denied_value_method(name)) {
+				_strike();
 				r_error = vformat(R"(Safe mode: "%s.%s" is not available.)", Variant::get_type_name(type), name);
 				return REFUSE;
 			}
@@ -856,6 +1008,7 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 			const Variant::Type type = Variant::Type(rest[2]);
 			// `Callable(object, "name")` and `Signal(object, "name")` would name anything.
 			if (type == Variant::OBJECT || ((type == Variant::CALLABLE || type == Variant::SIGNAL) && argc > 1)) {
+				_strike();
 				r_error = vformat("Safe mode: \"%s()\" is not available.", Variant::get_type_name(type));
 				return REFUSE;
 			}
@@ -863,6 +1016,7 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 		}
 		default:
 			// Globals, engine method binds, native statics, validated calls and whatever upstream adds.
+			_strike();
 			r_error = vformat("Safe mode: instruction %d is not available.", p_opcode);
 			return REFUSE;
 	}

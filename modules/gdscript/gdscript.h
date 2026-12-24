@@ -31,6 +31,7 @@
 #pragma once
 
 #include "gdscript_function.h"
+#include "gdscript_safe_guard.h"
 
 #include "core/debugger/engine_debugger.h"
 #include "core/debugger/script_debugger.h"
@@ -60,6 +61,7 @@ class GDScript : public Script {
 	// Safe mode (gdscript_safe_mode.h), set on the root script of a file.
 	bool safe_mode = false;
 	int64_t safe_mode_budget = 0;
+	Ref<GDScriptSafeGuard> safe_mode_guard;
 	HashSet<ObjectID> safe_mode_grants;
 	bool valid = false;
 	bool reloading = false;
@@ -255,12 +257,15 @@ public:
 
 	// Safe mode: for scripts that are not trusted. Deliberately not exposed to scripts. Call on a new root script before
 	// `reload()`; it cannot be turned off again. `p_budget` is how many instructions one entry may run.
-	void set_safe_mode(int64_t p_budget);
+	void set_safe_mode(int64_t p_budget, const Ref<GDScriptSafeGuard> &p_guard = Ref<GDScriptSafeGuard>());
 	bool is_safe_mode() const;
 	// Hands `p_object` to this script: it may call what the object's script declares, and connect to its signals.
 	void safe_mode_grant(const Object *p_object);
 	bool safe_mode_is_granted(const Object *p_object) const;
 	int64_t get_safe_mode_budget() const;
+	GDScriptSafeGuard *get_safe_mode_guard() const;
+	// The variables, static ones included, that this file's scripts and their instances hold, for the guard to measure.
+	void safe_mode_collect_values(LocalVector<const Variant *> &r_values) const;
 	// What a safe script may reach of its own classes and instances.
 	bool safe_mode_class_has(const GDScript *p_class, const StringName &p_name, bool p_call, bool p_set) const;
 	bool safe_mode_instance_has(const GDScript *p_script, const StringName &p_name, bool p_call, bool p_set) const;

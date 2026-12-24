@@ -497,7 +497,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	r_err.error = Callable::CallError::CALL_OK;
 
 	GDScriptSafeMode::Entry safe_entry;
-	if (unlikely(_safe) && !safe_entry.enter(_script->get_safe_mode_budget())) {
+	if (unlikely(_safe) && !safe_entry.enter(_script)) {
 		return GDScriptHelper::construct_empty_value_for_data_type(return_type);
 	}
 

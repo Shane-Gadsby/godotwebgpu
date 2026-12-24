@@ -33,6 +33,7 @@
 // Safe mode (gdscript_safe_mode.h): every way out is tried twice, without safe mode (it works, so the test can
 // tell) and with it (it does not compile, or returns nothing and changes nothing).
 
+#include "core/core_globals.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "scene/main/node.h"
@@ -41,6 +42,7 @@
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/gdscript/gdscript_formatter.h"
+#include "modules/gdscript/gdscript_safe_guard.h"
 #include "modules/gdscript/gdscript_safe_mode.h"
 
 namespace GDScriptTests {
@@ -413,6 +415,139 @@ TEST_CASE("[Modules][GDScript][SafeMode] Endless loops and recursion end with an
 
 	SafeRun statics("extends RefCounted\nstatic func spin():\n\twhile true:\n\t\tpass\nstatic var x = spin()\n", true, 100000);
 	CHECK(true); // Compiling it came back.
+}
+
+// The limits a guard puts on the scripts of a mod. Each is tried with the limit passed (the scripts are disabled) and with a
+// limit that is not (the control: the same script keeps running), so that a guard that does nothing fails.
+static bool _disabled_after(const String &p_source, const GDScriptSafeGuard::Limits &p_limits, int p_runs = 1) {
+	_init_safe_mode_language();
+	Ref<GDScriptSafeGuard> guard;
+	guard.instantiate();
+	guard->setup("test mod", p_limits);
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_safe_mode(GDScriptSafeMode::DEFAULT_BUDGET, guard);
+	script->set_source_code(p_source);
+	CHECK(script->reload() == OK);
+	Ref<RefCounted> instance;
+	instance.instantiate();
+	ERR_PRINT_OFF;
+	CoreGlobals::print_line_enabled = false;
+	instance->set_script(script);
+	for (int i = 0; i < p_runs; i++) {
+		instance->call("run");
+	}
+	CoreGlobals::print_line_enabled = true;
+	ERR_PRINT_ON;
+	return guard->is_disabled();
+}
+
+static GDScriptSafeGuard::Limits _lenient() {
+	GDScriptSafeGuard::Limits limits;
+	limits.frame_budget_usec = 60'000'000;
+	limits.spike_usec = 60'000'000;
+	limits.log_lines = 1'000'000;
+	limits.log_bytes = 1'000'000'000;
+	limits.max_refusals = 1'000'000;
+	limits.memory_bytes = 1'000'000'000;
+	return limits;
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A guard disables scripts that take too long") {
+	// Calls, so the clock is looked at while it runs.
+	const String busy = "extends RefCounted\nfunc one():\n\tpass\nfunc run():\n\tfor i in 100000:\n\t\tone()\n";
+	GDScriptSafeGuard::Limits limits = _lenient();
+	CHECK_FALSE(_disabled_after(busy, limits));
+	limits.spike_usec = 1000;
+	CHECK(_disabled_after(busy, limits));
+
+	// Over the frame's budget, but not a spike: one strike a frame, and `strike_limit` of them disable.
+	limits = _lenient();
+	limits.frame_budget_usec = 100;
+	limits.strike_limit = 1;
+	CHECK(_disabled_after(busy, limits));
+	limits.strike_limit = 2; // Frames do not advance here, so only one strike is ever counted.
+	CHECK_FALSE(_disabled_after(busy, limits, 3));
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A disabled guard stops its scripts") {
+	_init_safe_mode_language();
+	Ref<GDScriptSafeGuard> guard;
+	guard.instantiate();
+	guard->setup("test mod", _lenient());
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_safe_mode(GDScriptSafeMode::DEFAULT_BUDGET, guard);
+	script->set_source_code("extends RefCounted\nfunc five():\n\treturn 5\n");
+	REQUIRE(script->reload() == OK);
+	Ref<RefCounted> instance;
+	instance.instantiate();
+	instance->set_script(script);
+	CHECK(instance->call("five") == Variant(5));
+	ERR_PRINT_OFF;
+	guard->disable("a test");
+	ERR_PRINT_ON;
+	CHECK(instance->call("five") == Variant());
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A guard limits the memory scripts hold and ask for") {
+	// Held in a variable, a little more each time: no one call asks for too much.
+	const String holding = "extends RefCounted\nvar held = []\nfunc run():\n\tfor i in 100:\n\t\theld.append(\"x\".repeat(1000))\n";
+	GDScriptSafeGuard::Limits limits = _lenient();
+	CHECK_FALSE(_disabled_after(holding, limits, 5));
+	limits.memory_bytes = 1024 * 1024;
+	CHECK_FALSE(_disabled_after(holding, limits, 1));
+	CHECK(_disabled_after(holding, limits, 5));
+
+	// Refused before it is made: one huge value, a doubling, a huge padding, a huge range.
+	const char *greedy[] = {
+		"return \"x\".repeat(1 << 30)",
+		"var a = []\na.resize(1 << 30)\nreturn a",
+		"var s = \"xxxxxxxx\"\nfor i in 40:\n\ts += s\nreturn s",
+		"var a = [1]\nfor i in 40:\n\ta += a\nreturn a",
+		"var w = 1 << 30\nreturn \"%*d\" % [w, 1]",
+		"var w = 2000000000\nreturn \"x\".rpad(w)",
+		"var n = 1 << 40\nreturn range(n)",
+	};
+	for (const char *body : greedy) {
+		const String source = _safe_body(body, false);
+		CAPTURE(source);
+		SafeRun safe(source, true);
+		REQUIRE(safe.error == OK);
+		CHECK(safe.run() == Variant());
+	}
+	// And what is ordinary is not.
+	SafeRun fine(_safe_body("var s = \"\"\nfor i in 100000:\n\ts += \"x\"\nreturn s.length() + \"ab\".repeat(100).length() + range(100).size()", false), true);
+	REQUIRE(fine.error == OK);
+	CHECK(fine.run() == Variant(100300));
+
+	// A constant is worked out while the script compiles, so it is limited there.
+	String constants = "extends RefCounted\nconst A0 = \"xxxxxxxxxxxxxxxx\"\n";
+	for (int i = 1; i < 30; i++) {
+		constants += vformat("const A%d = A%d + A%d\n", i, i - 1, i - 1);
+	}
+	constants += "func run():\n\treturn A29.length()\n";
+	SafeRun compiled(constants, true);
+	CHECK(compiled.error != OK);
+	SafeRun padded("extends RefCounted\nconst A = \"%999999999d\" % 1\nfunc run():\n\treturn A.length()\n", true);
+	CHECK(padded.error != OK);
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A guard limits printing and repeated refusals") {
+	const String printing = "extends RefCounted\nfunc run():\n\tfor i in 5:\n\t\tprint(\"spam\")\n";
+	GDScriptSafeGuard::Limits limits = _lenient();
+	CHECK_FALSE(_disabled_after(printing, limits));
+	limits.log_lines = 3;
+	CHECK(_disabled_after(printing, limits));
+	limits = _lenient();
+	limits.log_bytes = 8;
+	CHECK(_disabled_after(printing, limits));
+
+	const String refused = "extends RefCounted\nfunc run():\n\tvar o = self\n\treturn o.get_class()\n";
+	limits = _lenient();
+	CHECK_FALSE(_disabled_after(refused, limits, 5));
+	limits.max_refusals = 3;
+	CHECK(_disabled_after(refused, limits, 3));
 }
 
 static const char *const SAFE_LANGUAGE_SCRIPT = R"(extends RefCounted

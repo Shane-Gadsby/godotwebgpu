@@ -729,11 +729,15 @@ void GDScript::_restore_old_static_data() {
 
 #endif
 
-void GDScript::set_safe_mode(int64_t p_budget) {
+void GDScript::set_safe_mode(int64_t p_budget, const Ref<GDScriptSafeGuard> &p_guard) {
 	ERR_FAIL_COND_MSG(valid || !is_root_script(), "Safe mode is set on a new script, before it is compiled.");
 	ERR_FAIL_COND(p_budget <= 0);
 	safe_mode = true;
 	safe_mode_budget = p_budget;
+	safe_mode_guard = p_guard;
+	if (safe_mode_guard.is_valid()) {
+		safe_mode_guard->add_script(this);
+	}
 }
 
 static const GDScript *_safe_mode_root(const GDScript *p_script) {
@@ -749,6 +753,27 @@ bool GDScript::is_safe_mode() const {
 
 int64_t GDScript::get_safe_mode_budget() const {
 	return _safe_mode_root(this)->safe_mode_budget;
+}
+
+GDScriptSafeGuard *GDScript::get_safe_mode_guard() const {
+	return _safe_mode_root(this)->safe_mode_guard.ptr();
+}
+
+void GDScript::safe_mode_collect_values(LocalVector<const Variant *> &r_values) const {
+	for (const Variant &value : static_variables) {
+		r_values.push_back(&value);
+	}
+	{
+		MutexLock lock(GDScriptLanguage::singleton->mutex);
+		for (const SelfList<GDScriptInstance> *E = instances.first(); E; E = E->next()) {
+			for (const Variant &value : E->self()->members) {
+				r_values.push_back(&value);
+			}
+		}
+	}
+	for (const KeyValue<StringName, Ref<GDScript>> &E : subclasses) {
+		E.value->safe_mode_collect_values(r_values);
+	}
 }
 
 void GDScript::safe_mode_grant(const Object *p_object) {
@@ -909,6 +934,9 @@ Error GDScript::reload(bool p_keep_state) {
 	}
 
 	GDScriptAnalyzer analyzer(&parser);
+	if (is_safe_mode()) {
+		analyzer.set_safe_mode();
+	}
 	err = analyzer.analyze();
 
 #ifdef DEBUG_ENABLED

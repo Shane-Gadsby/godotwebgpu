@@ -34,12 +34,14 @@
 
 #include "core/string/string_name.h"
 #include "core/string/ustring.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/list.h"
 #include "core/templates/pair.h"
 #include "core/variant/variant.h"
 
 class GDScript;
 class GDScriptParser;
+class GDScriptSafeGuard;
 
 // SafeMode: a closed world for scripts that are not trusted (mods).
 //
@@ -66,14 +68,28 @@ public:
 		STOP, // Abort the function quietly (the budget ran out and was already reported).
 	};
 
+	// An engine class a safe script may hold and use (registered by the module that has it, at startup). Nothing of it that
+	// is not listed here can be called, read or written.
+	struct NativeClass {
+		HashSet<StringName> methods;
+		HashSet<StringName> properties; // Read.
+		HashSet<StringName> writable_properties;
+		bool extendable = false; // A safe script may extend it.
+		bool (*gate)(const Object *p_object) = nullptr; // False: this object is not to be touched at all.
+	};
+
+	static void register_native_class(const StringName &p_name, const NativeClass &p_class);
+	static void unregister_native_classes();
+	static const NativeClass *find_native_class(const StringName &p_name);
+
 	// One `GDScriptFunction::call()` of a safe function. The outermost one on a thread starts the budget.
 	class Entry {
 		bool entered = false;
 		static void _leave();
 
 	public:
-		// False if the function must not run.
-		bool enter(int64_t p_budget);
+		// False if the function must not run (the instruction budget, the depth of calls, or its guard says so).
+		bool enter(const GDScript *p_script);
 		// Inline: every GDScript call destroys one, and a normal script must pay no more than the test.
 		_FORCE_INLINE_ ~Entry() {
 			if (unlikely(entered)) {

@@ -31,6 +31,7 @@
 #include "gdscript_analyzer.h"
 
 #include "gdscript.h"
+#include "gdscript_safe_guard.h"
 #include "gdscript_utility_callable.h"
 #include "gdscript_utility_functions.h"
 
@@ -3191,6 +3192,10 @@ void GDScriptAnalyzer::reduce_binary_op(GDScriptParser::BinaryOpNode *p_binary_o
 			p_binary_op->right_operand->is_constant &&
 			!p_binary_op->left_operand->reduced_value.is_shared() &&
 			!p_binary_op->right_operand->reduced_value.is_shared()) {
+		if (safe_mode && !_safe_constant_fits(p_binary_op->variant_op, p_binary_op->left_operand->reduced_value, p_binary_op->right_operand->reduced_value)) {
+			push_error("Safe mode: this constant is too large.", p_binary_op);
+			return;
+		}
 		p_binary_op->is_constant = true;
 		if (p_binary_op->variant_op < Variant::OP_MAX) {
 			bool valid = false;
@@ -5354,6 +5359,15 @@ void GDScriptAnalyzer::reduce_unary_op(GDScriptParser::UnaryOpNode *p_unary_op) 
 	p_unary_op->type_constraint = result;
 }
 
+bool GDScriptAnalyzer::_safe_constant_fits(int p_operator, const Variant &p_left, const Variant &p_right) {
+	const int64_t bytes = GDScriptSafeGuard::estimate_operator(p_operator, p_left, p_right);
+	if (bytes < 0) {
+		return false;
+	}
+	safe_constant_bytes += bytes;
+	return safe_constant_bytes <= GDScriptSafeGuard::Limits().memory_bytes;
+}
+
 Variant GDScriptAnalyzer::make_expression_reduced_value(GDScriptParser::ExpressionNode *p_expression, bool &r_is_reduced) {
 	if (p_expression == nullptr) {
 		return Variant();
@@ -5535,6 +5549,10 @@ Variant GDScriptAnalyzer::make_binary_op_reduced_value(GDScriptParser::BinaryOpN
 	bool is_right_op_value_reduced = false;
 	Variant right_op_value = make_expression_reduced_value(p_binary_op->right_operand, is_right_op_value_reduced);
 	if (!is_right_op_value_reduced) {
+		return Variant();
+	}
+
+	if (safe_mode && !_safe_constant_fits(p_binary_op->variant_op, left_op_value, right_op_value)) {
 		return Variant();
 	}
 
