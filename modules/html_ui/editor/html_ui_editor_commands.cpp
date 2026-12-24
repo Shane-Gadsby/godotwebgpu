@@ -475,6 +475,10 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 
 	// ---- Elements: the element tree (the HTML dock), the page and their right-click menus ----
 	r_list.push_back(add("duplicate_element", TTR("Duplicate Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::D), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_duplicate_selected(); }, element_needed));
+	// Copy, Cut and Paste keep the markup as written and paste it near the selection, as the palette adds an element (task 648).
+	r_list.push_back(add("copy_element", TTR("Copy Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::C), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_copy_selected(false); }, element_needed));
+	r_list.push_back(add("cut_element", TTR("Cut Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::X), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_copy_selected(true); }, element_needed));
+	r_list.push_back(add("paste_element", TTR("Paste Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::V), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_paste_elements(); }, [](const HtmlUIEditor *e, int) { return HtmlUIEditor::_why_nothing_to_paste(e); }));
 	{
 		EditorCommand c = add("delete_element", TTR("Delete Element"), "Element", int(Key::KEY_DELETE), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_delete_selected(); }, element_needed);
 		c.keys[1] = int(Key::BACKSPACE);
@@ -498,8 +502,8 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		}
 		return e->code_role == CODE_PAGE ? String() : TTR("The Source shows a style sheet. Choose the page in the file menu first."); }));
 	// Add an element inside the selected one (or into the body when nothing is selected). One command asks which, in a menu at the pointer;
-	// the twelve it offers are menu-only, in the right-click menus' "Add Element Inside" and in that one, so the shortcuts and the command
-	// palette have one entry for them and not twelve.
+	// the palette entries it offers are menu-only, in the right-click menus' "Add Element Inside" and in that one, so the shortcuts and the command
+	// palette have one entry for them and not one per element.
 	r_list.push_back(add("add_element", TTR("Add Element Inside Selection..."), "Add", int(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::A), SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_ask_element(); }, page_needed));
 	for (int i = 0; i < get_palette_size(); i++) {
 		EditorCommand c = add(vformat("add_element_%d", i), vformat(TTR("Add %s Inside Selection"), get_palette_label(i)), "Add", 0, SCREEN, PAGE | TREE_ | EditorCommand::ADD_MENU, [](HtmlUIEditor *e, int p_arg) { e->_cmd_insert_element(p_arg, true); }, page_needed, i);

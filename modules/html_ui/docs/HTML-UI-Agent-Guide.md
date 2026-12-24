@@ -342,9 +342,18 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   right-click menus of the page and the element tree. Add an action there and nowhere else; `[HtmlUI][EditorTools][Commands]` fails when one
   has no shortcut, palette entry or callback, or shares a default key with another command or with one of Godot's. Keys are Ctrl+Alt+letter
   (Godot owns Alt+letter for docks); the full table is in the manual page "The UI main screen". Run the windowed check with
-  `modules/html_ui/tests/editor_commands/run.sh`. A command only a menu needs (`EditorCommand::menu_only`, the twelve "Add <tag> Inside
-  Selection" rows) has no shortcut and no palette entry; one command that asks (`html_ui/add_element`) is the way in from the keys and the
+  `modules/html_ui/tests/editor_commands/run.sh`. A command only a menu needs (`EditorCommand::menu_only`, the "Add <tag> Inside
+  Selection" rows, one per palette element) has no shortcut and no palette entry; one command that asks (`html_ui/add_element`) is the way in from the keys and the
   palette, so a list of near-identical rows never fills Editor Settings or the palette.
+- The editor's first hour (task 648). **Create**: with no page open the UI screen has a "Create HTML Page..." button; `HtmlUIEditor::create_page(view, path)`
+  writes a starter `.html` (it links a `.css` of the same name) and the `.css`, never over a file that is there, sets the selected `HtmlView`'s `document` in one undo step and
+  opens the page. **Palette**: `PALETTE` in `html_ui_editor_plugin.cpp` is the one table of the element palette, the Add menus and the Design tab; it has the form controls (check box
+  in a `<label>`, slider, select, textarea), label, link, a `<dialog open>` (open so it can be designed; take `open` off for `show_modal()`) and a `<template bind:for>`. **Drops**: a file dragged
+  from the FileSystem dock onto the page is `DesignerPatch::file_drop()`: an image becomes `<img src="res://..." alt="name">`, a component's `.html` its element with an empty attribute per prop, a `.css` a
+  `<link rel="stylesheet">` in `<head>` (relative to the page, once); other files are no drop. The same files dropped on a row of the HTML dock's element tree go into that element (above or below a row: beside it). The overlay becomes a drop target for the length of such a drag, and the drop turns Design on. In the 2D
+  editor a `.html` dropped on the viewport makes an `HtmlView` showing it (`CanvasItemEditorViewport::_create_html_node`, guarded by `ClassDB::class_exists("HtmlView")`). **Copy, Cut, Paste** (Ctrl+C, X and V in the page and the
+  tree, commands `copy_element`, `cut_element`, `paste_element`) keep the elements' text as written (`DesignerPatch::extract`, `paste`: a text patch, never a re-serialisation), here and on the system clipboard; Paste goes into the
+  selected element when it can hold children, else after it, and after (not into) an element that is itself what is pasted. Tests: `tests/test_html_ui_first_hour.h`.
 - The element tree is not on the UI screen: it is in the **HTML dock**, an `EditorDock` (`editor/html_ui_elements_dock.h`) in the lower left slot, below Scene, with FileSystem
   that holds the filter, the tree, its Delete, Duplicate, Up and Down buttons and the Elements list. The screen builds what is inside it
   (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
