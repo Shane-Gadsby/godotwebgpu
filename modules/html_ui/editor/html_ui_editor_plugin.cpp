@@ -31,6 +31,7 @@
 #include "html_ui_editor_plugin.h"
 
 #include "../style/css_lint.h"
+#include "../view/html_element.h"
 #include "cdp/html_ui_cdp.h"
 #include "css_source_patcher.h"
 #include "designer_patch.h"
@@ -2437,10 +2438,11 @@ void HtmlUIEditor::_preview_resized() {
 // ---- Selection ----
 
 String HtmlUIEditor::_computed(const Variant &p_element, const String &p_property) const {
-	if (!view) {
+	const Ref<HtmlElement> element = p_element;
+	if (!view || element.is_null()) {
 		return String();
 	}
-	return view->call("get_computed_style", p_element, p_property);
+	return element->get_computed_style(p_property);
 }
 
 bool HtmlUIEditor::_read_box(const Variant &p_element, HtmlUIOverlay::Box &r_box) const {
@@ -2744,8 +2746,8 @@ void HtmlUIEditor::_refresh_styles() {
 	Variant el = _element_for_node(selected_node);
 	Array inherited;
 	if (el.get_type() == Variant::OBJECT) {
-		matched_entries = view->call("get_matched_declarations", el);
-		inherited = view->call("get_inherited_declarations", el);
+		matched_entries = Ref<HtmlElement>(el)->get_matched_declarations();
+		inherited = Ref<HtmlElement>(el)->get_inherited_declarations();
 	}
 	HtmlUIStyleFiles::TextSource text;
 	text.set_own(path, source);
@@ -2873,8 +2875,8 @@ void HtmlUIEditor::_refresh_computed() {
 	if (selected_node >= 0 && view) {
 		Variant el = _element_for_node(selected_node);
 		if (el.get_type() == Variant::OBJECT) {
-			computed = view->call("get_computed_styles", el);
-			const PackedStringArray names = view->call("get_default_computed_properties", el);
+			computed = Ref<HtmlElement>(el)->get_computed_styles();
+			const PackedStringArray names = Ref<HtmlElement>(el)->get_default_computed_properties();
 			for (const String &n : names) {
 				defaults.push_back(n);
 			}

@@ -28,11 +28,18 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="notify_property">
+		<method name="notify_changed">
 			<return type="void" />
 			<param index="0" name="name" type="StringName" />
 			<description>
 				Tells every page that reads this model that the property [param name] changed: the bindings that read it are evaluated again. It emits [signal property_changed]. The setters made by [annotation @GDScript.@observable] call it.
+			</description>
+		</method>
+		<method name="notify_property" deprecated="Use [method notify_changed] instead.">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Old name of [method notify_changed].
 			</description>
 		</method>
 	</methods>

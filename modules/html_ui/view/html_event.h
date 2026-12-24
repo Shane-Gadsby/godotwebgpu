@@ -163,6 +163,7 @@ public:
 	String get_key() const { return key; }
 	String get_code() const { return code; }
 	int get_keycode() const { return keycode; }
+	Key get_keycode_typed() const { return (Key)keycode; }
 	bool get_repeat() const { return repeat; }
 	bool get_shift_key() const { return shift_key; }
 	bool get_ctrl_key() const { return ctrl_key; }

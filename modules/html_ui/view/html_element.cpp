@@ -109,6 +109,9 @@ HtmlElement::~HtmlElement() {
 		HashMap<NodeId, HtmlElement *>::Iterator it = view->handles.find(node);
 		if (it && it->value == this) {
 			view->handles.remove(it);
+			if (!view->detached.is_empty()) {
+				view->element_handle_released(node);
+			}
 		}
 	}
 }
@@ -364,7 +367,7 @@ bool HtmlElement::check_validity() const {
 	return view->forms.check_validity(*view, node);
 }
 
-bool HtmlElement::report_validity() const {
+bool HtmlElement::report_validity() {
 	ELEMENT_VIEW(true);
 	return view->forms.report_validity(*view, node);
 }
@@ -402,12 +405,12 @@ Dictionary HtmlElement::get_validity() const {
 	return d;
 }
 
-void HtmlElement::request_submit() const {
+void HtmlElement::request_submit() {
 	ELEMENT_VIEW_QUIET();
 	view->forms.request_submit(*view, node, HtmlUI::INVALID_NODE);
 }
 
-void HtmlElement::reset_form() const {
+void HtmlElement::reset_form() {
 	ELEMENT_VIEW_QUIET();
 	view->forms.reset_form(*view, node);
 }
@@ -646,6 +649,7 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 	} else {
 		view->dom.insert_before(node, p_child->node, ref_node);
 	}
+	view->element_attached(p_child->node);
 	view->note_node_changed(p_child->node);
 	view->components.expand_subtree(*view, p_child->node); // components
 	view->bindings.scan(*view, p_child->node); // binding
@@ -654,9 +658,9 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 void HtmlElement::remove() {
 	ELEMENT_VIEW_QUIET();
 	ERR_FAIL_COND_MSG(node == view->dom.get_document(), "The document cannot be removed.");
-	view->notify_subtree_removed(node);
-	view->dom.destroy_subtree(node);
-	view->queue_update();
+	if (view->dom.get(node).parent != INVALID_NODE) {
+		view->detach_element(node);
+	}
 }
 
 // ---- Selectors ----
@@ -1352,6 +1356,36 @@ bool HtmlElement::is_inert() const {
 	return view->is_node_inert(node);
 }
 
+Dictionary HtmlElement::get_computed_styles() {
+	HtmlView *view = _view();
+	ERR_FAIL_NULL_V_MSG(view, Dictionary(), "HtmlElement.get_computed_styles(): the element is no longer valid (its element was removed or its view freed).");
+	return view->get_computed_styles(Ref<HtmlElement>(this));
+}
+
+String HtmlElement::get_part_computed_style(const String &p_part, const String &p_property) {
+	HtmlView *view = _view();
+	ERR_FAIL_NULL_V_MSG(view, String(), "HtmlElement.get_part_computed_style(): the element is no longer valid (its element was removed or its view freed).");
+	return view->get_part_computed_style(Ref<HtmlElement>(this), p_part, p_property);
+}
+
+TypedArray<Dictionary> HtmlElement::get_matched_declarations() {
+	HtmlView *view = _view();
+	ERR_FAIL_NULL_V_MSG(view, TypedArray<Dictionary>(), "HtmlElement.get_matched_declarations(): the element is no longer valid (its element was removed or its view freed).");
+	return TypedArray<Dictionary>(view->get_matched_declarations(Ref<HtmlElement>(this)));
+}
+
+TypedArray<Dictionary> HtmlElement::get_inherited_declarations() {
+	HtmlView *view = _view();
+	ERR_FAIL_NULL_V_MSG(view, TypedArray<Dictionary>(), "HtmlElement.get_inherited_declarations(): the element is no longer valid (its element was removed or its view freed).");
+	return TypedArray<Dictionary>(view->get_inherited_declarations(Ref<HtmlElement>(this)));
+}
+
+PackedStringArray HtmlElement::get_default_computed_properties() {
+	HtmlView *view = _view();
+	ERR_FAIL_NULL_V_MSG(view, PackedStringArray(), "HtmlElement.get_default_computed_properties(): the element is no longer valid (its element was removed or its view freed).");
+	return view->get_default_computed_properties(Ref<HtmlElement>(this));
+}
+
 void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_css"), &HtmlElement::get_css);
 	ClassDB::bind_method(D_METHOD("set_css", "css"), &HtmlElement::set_css);
@@ -1412,7 +1446,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_style", "property", "value"), &HtmlElement::set_style);
 	ClassDB::bind_method(D_METHOD("set_shader_parameter", "name", "value"), &HtmlElement::set_shader_parameter);
 	ClassDB::bind_method(D_METHOD("on_draw", "callback"), &HtmlElement::on_draw);
-	ClassDB::bind_method(D_METHOD("queue_draw"), &HtmlElement::queue_draw);
+	ClassDB::bind_method(D_METHOD("queue_redraw"), &HtmlElement::queue_draw);
 	ClassDB::bind_method(D_METHOD("get_shader_parameter", "name"), &HtmlElement::get_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_style", "property"), &HtmlElement::get_style);
 	ClassDB::bind_method(D_METHOD("get_computed_style", "property"), &HtmlElement::get_computed_style);
@@ -1466,14 +1500,14 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_current_time", "msec"), &HtmlElement::set_current_time_msec);
 	ClassDB::bind_method(D_METHOD("get_duration"), &HtmlElement::get_duration_msec);
 	ClassDB::bind_method(D_METHOD("set_preserves_pitch", "preserves"), &HtmlElement::set_preserves_pitch);
-	ClassDB::bind_method(D_METHOD("get_preserves_pitch"), &HtmlElement::get_preserves_pitch);
+	ClassDB::bind_method(D_METHOD("is_preserves_pitch"), &HtmlElement::get_preserves_pitch);
 	ClassDB::bind_method(D_METHOD("set_muted", "muted"), &HtmlElement::set_muted);
 	ClassDB::bind_method(D_METHOD("is_muted"), &HtmlElement::is_muted);
 	ClassDB::bind_method(D_METHOD("set_volume", "volume"), &HtmlElement::set_volume);
 	ClassDB::bind_method(D_METHOD("get_volume"), &HtmlElement::get_volume);
 	ClassDB::bind_method(D_METHOD("get_video_player"), &HtmlElement::get_video_player);
-	ClassDB::bind_method(D_METHOD("get_current_frame"), &HtmlElement::get_current_frame);
-	ClassDB::bind_method(D_METHOD("set_current_frame", "frame"), &HtmlElement::set_current_frame);
+	ClassDB::bind_method(D_METHOD("get_frame"), &HtmlElement::get_current_frame);
+	ClassDB::bind_method(D_METHOD("set_frame", "frame"), &HtmlElement::set_current_frame);
 	ClassDB::bind_method(D_METHOD("get_frame_count"), &HtmlElement::get_frame_count);
 	ClassDB::bind_method(D_METHOD("get_frame_rate"), &HtmlElement::get_frame_rate);
 	ClassDB::bind_method(D_METHOD("get_progress"), &HtmlElement::get_progress);
@@ -1486,28 +1520,29 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_marker", "name"), &HtmlElement::set_marker);
 	ClassDB::bind_method(D_METHOD("get_markers"), &HtmlElement::get_markers);
 	ClassDB::bind_method(D_METHOD("get_state_machine_ids"), &HtmlElement::get_state_machine_ids);
-	ClassDB::bind_method(D_METHOD("state_machine_load", "id"), &HtmlElement::state_machine_load);
-	ClassDB::bind_method(D_METHOD("state_machine_load_data", "json"), &HtmlElement::state_machine_load_data);
-	ClassDB::bind_method(D_METHOD("state_machine_start"), &HtmlElement::state_machine_start);
-	ClassDB::bind_method(D_METHOD("state_machine_stop"), &HtmlElement::state_machine_stop);
+	ClassDB::bind_method(D_METHOD("load_state_machine", "id"), &HtmlElement::state_machine_load);
+	ClassDB::bind_method(D_METHOD("load_state_machine_data", "json"), &HtmlElement::state_machine_load_data);
+	ClassDB::bind_method(D_METHOD("start_state_machine"), &HtmlElement::state_machine_start);
+	ClassDB::bind_method(D_METHOD("stop_state_machine"), &HtmlElement::state_machine_stop);
 	ClassDB::bind_method(D_METHOD("get_state_machine_state"), &HtmlElement::get_state_machine_state);
 	ClassDB::bind_method(D_METHOD("get_state_machine_status"), &HtmlElement::get_state_machine_status);
 	ClassDB::bind_method(D_METHOD("get_state_machine_inputs"), &HtmlElement::get_state_machine_inputs);
-	ClassDB::bind_method(D_METHOD("state_machine_set_input", "name", "value"), &HtmlElement::state_machine_set_input);
-	ClassDB::bind_method(D_METHOD("state_machine_get_input", "name"), &HtmlElement::state_machine_get_input);
-	ClassDB::bind_method(D_METHOD("state_machine_fire", "name"), &HtmlElement::state_machine_fire);
-	ClassDB::bind_method(D_METHOD("state_machine_reset_input", "name"), &HtmlElement::state_machine_reset_input);
-	ClassDB::bind_method(D_METHOD("state_machine_override_state", "state", "tick"), &HtmlElement::state_machine_override_state, DEFVAL(false));
-	ClassDB::bind_method(D_METHOD("state_machine_post_pointer", "kind", "position"), &HtmlElement::state_machine_post_pointer);
-	ClassDB::bind_method(D_METHOD("state_machine_set_open_url_policy", "whitelist", "require_user_interaction"), &HtmlElement::state_machine_set_open_url_policy, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("set_state_machine_input", "name", "value"), &HtmlElement::state_machine_set_input);
+	ClassDB::bind_method(D_METHOD("get_state_machine_input", "name"), &HtmlElement::state_machine_get_input);
+	ClassDB::bind_method(D_METHOD("fire_state_machine_event", "name"), &HtmlElement::state_machine_fire);
+	ClassDB::bind_method(D_METHOD("reset_state_machine_input", "name"), &HtmlElement::state_machine_reset_input);
+	ClassDB::bind_method(D_METHOD("override_state_machine_state", "state", "tick"), &HtmlElement::state_machine_override_state, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("post_pointer_event", "kind", "position"), &HtmlElement::state_machine_post_pointer);
+	ClassDB::bind_method(D_METHOD("set_state_machine_open_url_policy", "whitelist", "require_user_interaction"), &HtmlElement::state_machine_set_open_url_policy, DEFVAL(true));
 	ClassDB::bind_method(D_METHOD("get_frame_view"), &HtmlElement::get_frame_view);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
-	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlElement::scroll_to, DEFVAL(0));
-	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlElement::scroll_by, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlElement::scroll_to_as<HtmlView::ScrollBehavior>, DEFVAL(HtmlView::SCROLL_BEHAVIOR_AUTO));
+	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlElement::scroll_by_as<HtmlView::ScrollBehavior>, DEFVAL(HtmlView::SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("scroll_to_index", "index", "align"), &HtmlElement::scroll_to_index, DEFVAL("start"));
 	ClassDB::bind_method(D_METHOD("get_virtual_range"), &HtmlElement::get_virtual_range);
 	ClassDB::bind_method(D_METHOD("get_virtual_row", "index"), &HtmlElement::get_virtual_row);
-	ClassDB::bind_method(D_METHOD("get_scroll_position"), &HtmlElement::get_scroll_position);
+	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlElement::get_scroll_position);
+	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlElement::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_size"), &HtmlElement::get_scroll_size);
 	ClassDB::bind_method(D_METHOD("get_client_size"), &HtmlElement::get_client_size);
 	ClassDB::bind_method(D_METHOD("set_pointer_capture", "pointer_id"), &HtmlElement::set_pointer_capture);
@@ -1515,7 +1550,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_pointer_capture", "pointer_id"), &HtmlElement::has_pointer_capture);
 	ClassDB::bind_method(D_METHOD("show"), &HtmlElement::show);
 	ClassDB::bind_method(D_METHOD("show_modal"), &HtmlElement::show_modal);
-	ClassDB::bind_method(D_METHOD("play_sound", "event"), &HtmlElement::play_sound);
+	ClassDB::bind_method(D_METHOD("play_ui_sound_for", "event"), &HtmlElement::play_sound);
 	ClassDB::bind_method(D_METHOD("close", "return_value"), &HtmlElement::close, DEFVAL(Variant()));
 	ClassDB::bind_method(D_METHOD("is_open"), &HtmlElement::is_open);
 	ClassDB::bind_method(D_METHOD("is_modal"), &HtmlElement::is_modal);
@@ -1530,4 +1565,39 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_popover"), &HtmlElement::get_popover);
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "popover"), "set_popover", "get_popover");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "set_return_value", "get_return_value");
+
+	// The media and page state as properties, as `value` and `checked` are (tween_property() works on them).
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "current_time", PROPERTY_HINT_NONE, "suffix:ms", PROPERTY_USAGE_NONE), "set_current_time", "get_current_time");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volume", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_volume", "get_volume");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "muted", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_muted", "is_muted");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "playback_rate", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_playback_rate", "get_playback_rate");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "preserves_pitch", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_preserves_pitch", "is_preserves_pitch");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "frame", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_frame", "get_frame");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "progress", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_progress", "get_progress");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fullscreen", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_fullscreen", "is_fullscreen");
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("state_machine_load", "id"), &HtmlElement::_deprecated_state_machine_load);
+	ClassDB::bind_method(D_METHOD("state_machine_load_data", "json"), &HtmlElement::_deprecated_state_machine_load_data);
+	ClassDB::bind_method(D_METHOD("state_machine_start"), &HtmlElement::_deprecated_state_machine_start);
+	ClassDB::bind_method(D_METHOD("state_machine_stop"), &HtmlElement::_deprecated_state_machine_stop);
+	ClassDB::bind_method(D_METHOD("state_machine_set_input", "name", "value"), &HtmlElement::_deprecated_state_machine_set_input);
+	ClassDB::bind_method(D_METHOD("state_machine_get_input", "name"), &HtmlElement::_deprecated_state_machine_get_input);
+	ClassDB::bind_method(D_METHOD("state_machine_fire", "name"), &HtmlElement::_deprecated_state_machine_fire);
+	ClassDB::bind_method(D_METHOD("state_machine_reset_input", "name"), &HtmlElement::_deprecated_state_machine_reset_input);
+	ClassDB::bind_method(D_METHOD("state_machine_override_state", "state", "tick"), &HtmlElement::_deprecated_state_machine_override_state, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("state_machine_post_pointer", "kind", "position"), &HtmlElement::_deprecated_state_machine_post_pointer);
+	ClassDB::bind_method(D_METHOD("state_machine_set_open_url_policy", "whitelist", "require_user_interaction"), &HtmlElement::_deprecated_state_machine_set_open_url_policy, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("queue_draw"), &HtmlElement::_deprecated_queue_draw);
+	ClassDB::bind_method(D_METHOD("play_sound", "event"), &HtmlElement::_deprecated_play_sound);
+	ClassDB::bind_method(D_METHOD("get_scroll_position"), &HtmlElement::_deprecated_get_scroll_position);
+	ClassDB::bind_method(D_METHOD("get_current_frame"), &HtmlElement::_deprecated_get_current_frame);
+	ClassDB::bind_method(D_METHOD("set_current_frame", "frame"), &HtmlElement::_deprecated_set_current_frame);
+	ClassDB::bind_method(D_METHOD("get_preserves_pitch"), &HtmlElement::_deprecated_get_preserves_pitch);
+
+	ClassDB::bind_method(D_METHOD("get_computed_styles"), &HtmlElement::get_computed_styles);
+	ClassDB::bind_method(D_METHOD("get_part_computed_style", "part", "property"), &HtmlElement::get_part_computed_style);
+	ClassDB::bind_method(D_METHOD("get_matched_declarations"), &HtmlElement::get_matched_declarations);
+	ClassDB::bind_method(D_METHOD("get_inherited_declarations"), &HtmlElement::get_inherited_declarations);
+	ClassDB::bind_method(D_METHOD("get_default_computed_properties"), &HtmlElement::get_default_computed_properties);
 }

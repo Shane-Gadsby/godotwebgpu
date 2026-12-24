@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlScreenStack" inherits="Control" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlScreenStack" inherits="Control" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		A stack of [HtmlView] screens: the top one is active, the ones below are inert and keep their focus.
 	</brief_description>
@@ -79,6 +79,8 @@
 			<param index="0" name="action" type="StringName" />
 			<param index="1" name="pressed" type="bool" default="true" />
 			<param index="2" name="strength" type="float" default="1.0" />
+			<param index="3" name="echo" type="bool" default="false" />
+			<param index="4" name="player" type="int" default="0" />
 			<description>
 				Routes an action as if the player pressed or released it, top screen first. A [code]ui_cancel[/code] press that nothing handled goes back ([method back]) when [member handle_back] is set. The stack does this for the input events it receives; call it to drive the stack from script.
 			</description>
@@ -95,32 +97,32 @@
 		<member name="stylesheets" type="CssStyleSheet[]" setter="set_stylesheets" getter="get_stylesheets" default="[]">
 			Style sheets added to every screen the stack creates, for the look the screens share (and the screen transitions).
 		</member>
-		<member name="transition_timeout" type="float" setter="set_transition_timeout" getter="get_transition_timeout" default="1.0">
+		<member name="transition_timeout" type="float" setter="set_transition_timeout" getter="get_transition_timeout" default="1000.0">
 			The longest a popped screen is kept for its leave transition, in milliseconds.
 		</member>
 	</members>
 	<signals>
 		<signal name="back_requested">
-			<param index="0" name="screen" type="Object" />
+			<param index="0" name="screen" type="HtmlView" />
 			<description>
 				Emitted when [method back] was asked of the bottom screen and [member allow_pop_root] is off.
 			</description>
 		</signal>
 		<signal name="screen_popped">
-			<param index="0" name="screen" type="Object" />
+			<param index="0" name="screen" type="HtmlView" />
 			<param index="1" name="result" type="Variant" />
 			<description>
 				Emitted when a screen leaves the stack, with the [code skip-lint]result[/code] given to [method pop]. The screen is freed once its leave transition has finished ([signal screen_removed]).
 			</description>
 		</signal>
 		<signal name="screen_pushed">
-			<param index="0" name="screen" type="Object" />
+			<param index="0" name="screen" type="HtmlView" />
 			<description>
 				Emitted when a screen is pushed (also by [method replace]).
 			</description>
 		</signal>
 		<signal name="screen_removed">
-			<param index="0" name="screen" type="Object" />
+			<param index="0" name="screen" type="HtmlView" />
 			<description>
 				Emitted just before a popped screen is freed.
 			</description>

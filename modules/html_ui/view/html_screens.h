@@ -95,7 +95,7 @@ private:
 	void _begin_leave(Screen p_screen, const Variant &p_result);
 	void _tick(double p_delta);
 	void _tick_entering();
-	bool _route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
+	bool _route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event, int p_player = 0);
 
 protected:
 	static void _bind_methods();
@@ -113,7 +113,7 @@ public:
 	bool back();
 	// Routes an action as if the player pressed or released it: the top screen first, then down through the active ones; what
 	// nothing handled and is `ui_cancel` goes back. True when something handled it.
-	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f);
+	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false, int p_player = 0);
 	void clear();
 	HtmlView *get_top() const;
 	int get_depth() const;

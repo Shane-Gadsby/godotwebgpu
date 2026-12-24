@@ -198,12 +198,12 @@ String GlyphCache::get_dir() {
 	if (s.use_override) {
 		return s.dir_override;
 	}
-	return String(GLOBAL_GET("html_ui/text/glyph_cache_dir")).strip_edges();
+	return String(GLOBAL_GET("html_ui/text/glyph_cache_folder")).strip_edges();
 }
 
 bool GlyphCache::is_enabled() {
 	const State &s = state();
-	return s.use_override ? !s.dir_override.is_empty() : !String(GLOBAL_GET("html_ui/text/glyph_cache_dir")).is_empty();
+	return s.use_override ? !s.dir_override.is_empty() : !String(GLOBAL_GET("html_ui/text/glyph_cache_folder")).is_empty();
 }
 
 void GlyphCache::set_max_dir_bytes_override(int64_t p_bytes) {

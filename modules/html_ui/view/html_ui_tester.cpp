@@ -1290,15 +1290,15 @@ void HtmlUITester::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_view", "view"), &HtmlUITester::set_view);
 	ClassDB::bind_method(D_METHOD("get_view"), &HtmlUITester::get_view);
 
-	ClassDB::bind_method(D_METHOD("query", "selector"), &HtmlUITester::query);
-	ClassDB::bind_method(D_METHOD("query_all", "selector"), &HtmlUITester::query_all);
+	ClassDB::bind_method(D_METHOD("query_selector", "selector"), &HtmlUITester::query);
+	ClassDB::bind_method(D_METHOD("query_selector_all", "selector"), &HtmlUITester::query_all);
 	ClassDB::bind_method(D_METHOD("exists", "selector"), &HtmlUITester::exists);
 	ClassDB::bind_method(D_METHOD("count", "selector"), &HtmlUITester::count);
 	ClassDB::bind_method(D_METHOD("get_focused"), &HtmlUITester::get_focused);
 	ClassDB::bind_method(D_METHOD("get_rect", "target"), &HtmlUITester::get_rect);
 
 	ClassDB::bind_method(D_METHOD("hover", "target"), &HtmlUITester::hover);
-	ClassDB::bind_method(D_METHOD("click", "target", "button"), &HtmlUITester::click, DEFVAL(1));
+	ClassDB::bind_method(D_METHOD("click", "target", "button"), &HtmlUITester::click_button, DEFVAL((int)MouseButton::LEFT));
 	ClassDB::bind_method(D_METHOD("double_click", "target"), &HtmlUITester::double_click);
 	ClassDB::bind_method(D_METHOD("focus", "target"), &HtmlUITester::focus);
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlUITester::blur);
@@ -1361,4 +1361,8 @@ void HtmlUITester::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_update_goldens"), &HtmlUITester::get_update_goldens);
 	ClassDB::bind_method(D_METHOD("set_channel_threshold", "threshold"), &HtmlUITester::set_channel_threshold);
 	ClassDB::bind_method(D_METHOD("get_channel_threshold"), &HtmlUITester::get_channel_threshold);
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("query", "selector"), &HtmlUITester::_deprecated_query);
+	ClassDB::bind_method(D_METHOD("query_all", "selector"), &HtmlUITester::_deprecated_query_all);
 }

@@ -66,7 +66,7 @@ the transition comparisons; `StylePool::release()` on each element's old slot as
 as the new ones fill, so the peak is about one pool, not two (`SharingStats::peak_styles`).
 
 `StyleEngine::set_style_sharing_enabled()` and `get_sharing_stats()` exist for the tests and the benchmarks.
-`HtmlView.get_update_timings()` says where the last update spent its time (stylesheets, style, layout, display list, paint).
+`HtmlView.get_update_stats()` says where the last update spent its time (stylesheets, style, layout, display list, paint).
 
 Container queries make style depend on layout. After layout, `HtmlView::_update()` asks `StyleEngine::get_query_containers()`
 for the elements that are query containers and reports each one's content box with `set_container_size()`. The engine
@@ -193,7 +193,7 @@ serialised, copied and seen by `css_diff_styles()`, which catches a `"custom"` r
 
 ## Layout dump (parity harness format)
 
-`HtmlView.dump_layout()` and `LayoutTree::dump()` return, and the Chrome side of the harness produces, this shape:
+`HtmlView._dump_layout()` and `LayoutTree::dump()` return, and the Chrome side of the harness produces, this shape:
 
 ```
 { "viewport": [w, h],
@@ -302,9 +302,9 @@ document. A hidden `bind:if` element is detached behind a comment placeholder wi
 are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
 
 Self-notifying models (task 654, `view/html_model.{h,cpp}`, `GDScriptParser::make_observable`). `HtmlModel` (a RefCounted) has
-`notify_property(name)`, which emits `property_changed(name)`. `@observable` (a variable, or the script or inner class, before `extends`) makes
+`notify_changed(name)`, which emits `property_changed(name)`. `@observable` (a variable, or the script or inner class, before `extends`) makes
 the GDScript parser build an inline setter for each plain member variable, as if the author had written
-`set(v): name = v; notify_property(&"name")` (the AST is made by hand in `make_observable`, so `.gd` and `.gdb` share it; it is not made for static
+`set(v): name = v; notify_changed(&"name")` (the AST is made by hand in `make_observable`, so `.gd` and `.gdb` share it; it is not made for static
 variables, ones with their own getter or setter, or `_`-names, and an explicit `@observable` on one of those is an error). `ViewBindings` watches an
 Object by its `changed` and `property_changed` signals as before, but `Observed` now files each watching binding by the member it reads of that
 object (`by_member`), which `_resolve_chain` knows (the next segment of the path); `bound_property_changed(name, oid)` marks `by_member[name]`
@@ -369,7 +369,7 @@ its border box, since box ops carry no box id), captured with `:-godot-drag-imag
 `2 + index`; mouse events emulated from touch fire no pointer events. Without emulate_mouse_from_touch a tap makes them itself
 (`Pointers::_tap_as_mouse`: an emulated press and release through `_mouse_button`), so a tap clicks either way. `touch-action` is intersected up the ancestors and
 touch scrolling waits for `html_ui/gestures/touch_slop`. Gesture time comes from `Pointers::now()`
-(`HtmlView::process_frame_for_test(dt)` switches to a test clock).
+(`HtmlView::_process_frame_for_test(msec)` switches to a test clock).
 
 ## Localisation and bidi (tasks 192, 213)
 
@@ -427,7 +427,7 @@ border-box-bottom baseline. Constraint validation and `pattern` use a small JS-r
 `css_declaration_is_valid()` as the cascade). `paint/paint_debug.{h,cpp}` computes the overdraw map (4 px cells, clips and
 layer transforms honoured); `CanvasPainter::set_track_repaints()` + `Stats::repainted` feed paint flashing.
 `view/html_view_tooling.cpp` holds HtmlView's tooling API (`get_update_stats`, `get_css_warnings`, `set_debug_draw`,
-`highlight_element`, `get_element_at`, source locations, `edit_sheet_declaration`). `view/html_inspector.{h,cpp}` answers the
+`highlight_element`, `get_element_at_point`, source locations, `edit_sheet_declaration`). `view/html_inspector.{h,cpp}` answers the
 `html_ui` debugger capture's messages (listed in its header); `view/html_debugger.{h,cpp}` registers it, under
 `DEBUG_ENABLED` only. Editor side: `editor/html_ui_debugger` (debugger tab), `editor/html_ui_tools` + `visual_edit`
 (move/resize with snapping, written back as CSS through the patchers), `editor/keyframes_source` (keyframe text patches).
@@ -435,7 +435,7 @@ Debug modes cost nothing when off. Overdraw and flash rects ignore ancestor CSS 
 
 ## Test automation, limits and sandbox (task 201)
 
-`HtmlUITester` (`view/html_ui_tester.{h,cpp}`) drives a view like a player on a clock it owns (`HtmlView.set_manual_clock`,
+`HtmlUITester` (`view/html_ui_tester.{h,cpp}`) drives a view like a player on a clock it owns (`HtmlView._set_manual_clock`,
 `get_element_at_point`; the caret does not blink when deterministic) and compares golden pictures. `dom/html_limits.{h,cpp}`
 holds `Limits` (project settings `html_ui/limits/*`, `html_ui/security/*`, also HtmlView properties), `ResourceGate` (every
 file a page names, `url()`, `<img>`, `<link>`, `@import`, `@font-face`, passes it before any cache; default roots `res://`
@@ -450,7 +450,10 @@ nested parentheses in a media, container or supports condition (`style_media.cpp
 substituted value (`css_values.h`), 256 sheets loaded by `@import` (`html_view_limits.cpp`), `bind:for` reads `max_dom_nodes` items,
 An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fuzzing:
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
-API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
+API is marked `experimental=""` in the class reference. The deprecation policy (experimental may change with no alias;
+everything else keeps a deprecated alias that warns until 2.0, `view/html_deprecation.{h,cpp}`) is in the wiki
+(HTML-CSS-UI-Deprecation-Policy) and the docs site (`tutorials/ui/html_ui/migrating.rst`). Times in script and in project
+settings are milliseconds.
 
 **Recording (task 664).** `HtmlUIRecorder` (`view/html_ui_recorder.{h,cpp}`, in the build only with `html_ui_tester`) writes a play session as an
 `HtmlUITester` script. It listens through `HtmlView::input_tap`, a function pointer that `HtmlView::gui_input()` (after the inert test) and
@@ -571,7 +574,7 @@ transition ends when `StyleEngine::node_has_running_animation` is false for ever
 `HtmlView` owns a `ScrollController` (`view/html_view_scroll.cpp`) and a `ViewScrollbars` (the layout's `ScrollbarProvider` and
 paint's `ScrollbarSource`). Every smooth, snapped or scripted scroll goes through `ScrollController::scroll_to`; snap candidates
 are collected per axis down to a nested scroll container; a container that scrolled is owed a snap, then `scrollsnapchange` and
-`scrollend` once idle 0.1 s or its animation ends (frame `dt` clock: tests use `process_frame_for_test`). It also owns bar drag,
+`scrollend` once idle 0.1 s or its animation ends (frame `dt` clock: tests use `_process_frame_for_test`). It also owns bar drag,
 track repeat and trackpad momentum. `Box::scrollbar` folds into `Box::padding` in `resolve_edges()`, so a specified content-box
 size includes the bar; `Box::scrollport_rect()` (padding box less bars) is what scrolls and clips; `LayoutEngine::settle_scrollbars()`
 reserves bars for `overflow: auto` (`auto_bars`, `INVALID_NODE` = the document) and `layout()` repeats up to 3 passes, each polling
@@ -656,7 +659,7 @@ a `texture_blit` shader with `blend_disabled` (`BLIT_SHADER_CODE`, listed for th
 which multiplied the premultiplied edges by their alpha again and kept whatever the texture held where the page is empty, scrambled
 glyphs from a new texture's memory included (task 770; `tests/view3d_pixels/run.sh`). Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
 `InputEventMouse*` with `push_input(e, true)`, one owner at a time (a held button keeps the page); `view/html_pointer_3d.*` is the
-laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
+laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `_compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
 modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
 Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
 
@@ -716,7 +719,7 @@ shared with `@property`).
 `editor/style_patch` (pure: `StylePatch::compute`, result `StylePatchResult`) turns (file text, declaration, edit) into one text
 patch plus the sheet text or attribute value the page takes over; a declaration is checked against the file text first, so a file
 that changed since the page loaded it is refused. `editor/style_model` builds the Styles pane's sections (strongest first, struck,
-switched off, inherited) from `HtmlView.get_matched_declarations` and `get_inherited_declarations` and maps the pane's edits back;
+switched off, inherited) from `HtmlElement.get_matched_declarations` and `get_inherited_declarations` and maps the pane's edits back;
 `editor/html_ui_styles_pane` is the pane shared by the UI main screen and the debugger tab; `editor/style_files` reads and writes the
 files and patches an open, unsaved script-editor buffer instead of the disk. Switching a declaration off comments it out in place.
 `HtmlView.edit_sheet_source` hands the running page the patched sheet text, which is how renames, additions, toggles and new rules
@@ -860,7 +863,7 @@ and boxes with `has_border_override` carry no border in their own op. Collapsed 
 ## RTL scrolling, line-break, paragraph translation, tooltips, broken images (task 217)
 
 Scrolling: horizontal RTL reuses `Box::scroll_min` (in `compute_overflow` and `layout_everything`): an RTL element or root gets
-`scroll_min.x` negative and starts at its right edge; the script API (`HtmlElement.get_scroll_position/scroll_to/scroll_by`,
+`scroll_min.x` negative and starts at its right edge; the script API (`HtmlElement.get_scroll_offset/scroll_to/scroll_by`,
 `HtmlView.get/set_scroll_offset`) converts with `HtmlView::_scroll_origin()`, so it speaks scrollLeft (0 at the start edge, negative
 towards the end in RTL and in vertical-rl). RTL x skips scroll snapping and its scroll-timeline progress (task 229 takes snapping).
 `line-break` strict/loose/anywhere adjust break opportunities in `inline_layout` (the text server has only a global strictness).
@@ -1151,7 +1154,7 @@ mouse by accumulated distance with a 300 ms burst gap; sticks and triggers by a 
 family sets `STATE_FAMILY_*` (bits 27-29) on the document element for `:-godot-device(xbox|playstation|switch|generic)`. The prompt
 sync polls a hash of each prompt's action bindings, the active glyph set and revision, the glyph style and the locale in `_frame`, so
 a remap redraws without an event. Prompts are `role="img"` with a translatable `aria-label` ("Press {keys} to {action}",
-`HtmlInputGlyphs.action_verb`). `HtmlView.input_device_changed` is emitted from `_update`. The hysteresis clock is OS ticks, not
+`HtmlInputGlyphs.action_verb`). `HtmlUI.input_device_changed` is emitted from `_update`. The hysteresis clock is OS ticks, not
 game time. Harness: `tests/input_prompts/` (`run.sh`, `--update`, `--mutate`, `video.sh`). The glyph data is about 24 KB gzipped in
 a web export.
 
@@ -1339,7 +1342,7 @@ hidden=until-found: `[hidden=until-found i]` is `content-visibility: hidden` in 
 
 Misplaced @import: the parser still drops it (as Chrome), but `SheetPass::mark_dropped` marks its file as a path use, the problem list shows the parser's error at its line (css.syntax), and Alt+Enter offers "Move @import to the top of the sheet".
 
-Experimental marks, the rule: API that mirrors a web API in name and meaning is stable; a plain reader or seek whose shape is fixed by what it reads is stable; Godot-specific API stays `experimental=""` while its shape may move. Removed by 312: HtmlElement `get_current_frame`, `get_frame_count`, `get_frame_rate`, `set_current_frame`, `get_frame_view`, `get_transformed_bounding_rect`; HtmlView `get_env_variable`, `set_env_variable`, `color_scheme`, `contrast`, `reduced_motion`, `forced_colors` and their enums. Still experimental: canvas access (a 2D context would reshape it), Lottie segments/markers/progress, `get_video_player` (internal node), the sound API, the accessibility tree/audit/announce and colour vision, debug and tooling members, font/hyphenation configuration, `format_*`.
+Experimental marks, the rule (task 652 promoted the sandbox and its limits, focus, screens, the tester, find in page and the typewriter): API that mirrors a web API in name and meaning is stable; a plain reader or seek whose shape is fixed by what it reads is stable; Godot-specific API stays `experimental=""` while its shape may move. Removed by 312: HtmlElement `get_current_frame`, `get_frame_count`, `get_frame_rate`, `set_current_frame`, `get_frame_view`, `get_transformed_bounding_rect`; HtmlView `get_env_variable`, `set_env_variable`, `color_scheme`, `contrast`, `reduced_motion`, `forced_colors` and their enums. Still experimental: canvas access (a 2D context would reshape it), Lottie segments/markers/progress, `get_video_player` (internal node), the sound API, the accessibility tree/audit/announce and colour vision, debug and tooling members, font/hyphenation configuration, `format_*`.
 
 ## MSDF twins live as long as their face (task 313)
 
@@ -1363,7 +1366,7 @@ A row made with a hidden `bind:if` inside it (Tuckr's cookbook: a page turn make
 
 ## A hidden view does no update of its own (task 506)
 
-`HtmlView::_frame()` runs from `NOTIFICATION_INTERNAL_PROCESS` whether or not the view is shown, and its `_update(false)` starts with `bindings.flush()`. A view that is in the tree but not `is_visible_in_tree()` (Tuckr's closed cookbook, kept in the scene and hidden) therefore flushed its bindings, rebuilt rows and laid out at every `gm.changed`, although nothing of it was drawn. Now `_frame()` skips `bindings.tick()` and `_update(false)` for such a view; the dirtiness stays (the DOM version, `update_queued`, binding marks), and `NOTIFICATION_VISIBILITY_CHANGED` (which forces a paint and queues an update) makes the first visible frame catch up. `update_now()` and `_update_if_pending()` are not gated, so a script that asks gets the current page. The animation clock (`anim_time`) keeps advancing so a CSS animation is where it should be when the view is shown; only `style_engine.animate()` waits. Media, fonts, image polling, forms, pointers and the other small ticks still run. A view outside the tree (tests, `process_frame_for_test()`) is never "hidden". Tests: `[HtmlUI][Binding][SceneTree]` "a view in the tree that is hidden flushes no bindings".
+`HtmlView::_frame()` runs from `NOTIFICATION_INTERNAL_PROCESS` whether or not the view is shown, and its `_update(false)` starts with `bindings.flush()`. A view that is in the tree but not `is_visible_in_tree()` (Tuckr's closed cookbook, kept in the scene and hidden) therefore flushed its bindings, rebuilt rows and laid out at every `gm.changed`, although nothing of it was drawn. Now `_frame()` skips `bindings.tick()` and `_update(false)` for such a view; the dirtiness stays (the DOM version, `update_queued`, binding marks), and `NOTIFICATION_VISIBILITY_CHANGED` (which forces a paint and queues an update) makes the first visible frame catch up. `update_now()` and `_update_if_pending()` are not gated, so a script that asks gets the current page. The animation clock (`anim_time`) keeps advancing so a CSS animation is where it should be when the view is shown; only `style_engine.animate()` waits. Media, fonts, image polling, forms, pointers and the other small ticks still run. A view outside the tree (tests, `_process_frame_for_test()`) is never "hidden". Tests: `[HtmlUI][Binding][SceneTree]` "a view in the tree that is hidden flushes no bindings".
 
 ## Stylesheet links (task 264)
 
@@ -1389,7 +1392,7 @@ Replaces "Flex, grid, table and nested multicol containers are not fragmented (t
 
 ## Live preview and picking (task 279)
 
-`editor/html_preview_map.*` (pure, reads a `LangDocument`) and `editor/html_ui_live_preview.cpp` (the `HtmlUIEditor` half). `PreviewMap::at_offset(doc, offset)` gives the element (an `HtmlSourceTree` node) or the style rule (`PreviewRule`: `own_selector`, `selector` composed with the rules it is nested in, `query` for asking the page, `selector_range`, `rule_range`) at a text offset: a rule wins in `<style>` and `.css`; `style=""`, bindings, handlers and `{{ }}` give their element; a caret right after a start tag is in that element. `matching_query()` strips pseudo-elements and pointer, focus and navigation pseudo-classes. `find_rule(doc, selector, line)` finds a rule of the text from the page's report, nearest the line. `pick_rule(entries)` picks which declaration of `HtmlView.get_matched_declarations()` shows its rule: not overridden first, then most specific, never inline or user agent. `pages_using_stylesheet` / `pages_using_component` read links and tag usage from documents (not `@import`). The UI screen has no layout logic of its own since task 733: Source and the cascade are two docks of Godot's bottom panel (`html_ui_bottom_docks.h`), the page is the whole screen under the toolbar, and the sizes and what is remembered are the dock system's (`PreviewLayout` and the `html_ui/panels_width` metadata are gone).
+`editor/html_preview_map.*` (pure, reads a `LangDocument`) and `editor/html_ui_live_preview.cpp` (the `HtmlUIEditor` half). `PreviewMap::at_offset(doc, offset)` gives the element (an `HtmlSourceTree` node) or the style rule (`PreviewRule`: `own_selector`, `selector` composed with the rules it is nested in, `query` for asking the page, `selector_range`, `rule_range`) at a text offset: a rule wins in `<style>` and `.css`; `style=""`, bindings, handlers and `{{ }}` give their element; a caret right after a start tag is in that element. `matching_query()` strips pseudo-elements and pointer, focus and navigation pseudo-classes. `find_rule(doc, selector, line)` finds a rule of the text from the page's report, nearest the line. `pick_rule(entries)` picks which declaration of `HtmlElement.get_matched_declarations()` shows its rule: not overridden first, then most specific, never inline or user agent. `pages_using_stylesheet` / `pages_using_component` read links and tag usage from documents (not `@import`). The UI screen has no layout logic of its own since task 733: Source and the cascade are two docks of Godot's bottom panel (`html_ui_bottom_docks.h`), the page is the whole screen under the toolbar, and the sizes and what is remembered are the dock system's (`PreviewLayout` and the `html_ui/panels_width` metadata are gone).
 
 Contract: the UI screen holds one Source file, `code_path`: the page, or (`CODE_STYLESHEET`) a style sheet while `path` names the page shown. The preview never analyses text: it adopts `HtmlCodeEditor::get_document()` and its tree when `is_document_current()`. A page previews from the buffer; a sheet is written to its file and the page reloaded. Reloads are debounced by 1.5 times the last reload cost (80 ms to 1.2 s); the DOM list rebuilds only when the element structure changes; autosave after 1 s idle. `HtmlUIEditor::get_preview_state()` is bound for tests (`tests/html_ui_live_preview/run.sh`).
 
@@ -1407,7 +1410,7 @@ Added to the Accessibility section. Speech: AccessKit's AT-SPI adapter raises `o
 
 ## Styles and Computed panes, leftovers (task 243)
 
-Added to "Picker and Styles pane (task 230)". `StyleEngine::get_matched_rules()` / `MatchedRule {sheet, rule_index, specificity, origin, declaration_count}` lists every matching rule, empty ones included (kept in `Impl::empty_sets`/`empty_selectors`, outside the cascade index). `HtmlView.get_matched_declarations()` may return `rule_only: true` entries (a rule with no declaration, or a style attribute holding none), so an emptied or all-disabled rule stays in the pane; `element.style` is always listed. `get_inherited_declarations()` sections carry `source` and `inline_value`, so an ancestor's style attribute is editable from its "Inherited from" section (only inheritable properties listed); `StyleModel` inline rules carry `element_offset` and `owner_node` (the debugger tab sends the live edit to the ancestor's node). `get_sheet_list()` entries carry `text` (sheets up to 256 KB): the file is the source of truth; the debugger tab's `_style_op` compares the game's copy with the file's before an edit, saves to the file, hands the game the file's text with the edit and says so, and undo gives each side back exactly what it had. Game-side edits to a `<link>` sheet are reverted when the view rebuilds its sheets (it reloads from the file). Computed tab: pure `editor/computed_model.*` and `editor/html_ui_computed_pane.*` (signal `rule_requested(rule_key, file, line)`, `HtmlUIStylesPane::reveal_rule(key)`), shared by the UI tab and the debugger tab; a filter and Show all (hidden by default: properties at their initial value that nothing sets, `HtmlView.get_default_computed_properties()`); each property opens to its declarations, winner first, overridden dimmed, shorthands as written, inherited values naming the ancestor. Reusable for 282: `style_model.*`, `computed_model.*`, `html_ui_styles_pane.*`, `html_ui_computed_pane.*`. Undo and redo through the real EditorUndoRedoManager are tested by `tests/devtools_harness/run.sh` (windowed editor and game under Xvfb, 42 checks); unit tests `test_html_ui_devtools_panes.h`.
+Added to "Picker and Styles pane (task 230)". `StyleEngine::get_matched_rules()` / `MatchedRule {sheet, rule_index, specificity, origin, declaration_count}` lists every matching rule, empty ones included (kept in `Impl::empty_sets`/`empty_selectors`, outside the cascade index). `HtmlElement.get_matched_declarations()` may return `rule_only: true` entries (a rule with no declaration, or a style attribute holding none), so an emptied or all-disabled rule stays in the pane; `element.style` is always listed. `get_inherited_declarations()` sections carry `source` and `inline_value`, so an ancestor's style attribute is editable from its "Inherited from" section (only inheritable properties listed); `StyleModel` inline rules carry `element_offset` and `owner_node` (the debugger tab sends the live edit to the ancestor's node). `get_sheet_list()` entries carry `text` (sheets up to 256 KB): the file is the source of truth; the debugger tab's `_style_op` compares the game's copy with the file's before an edit, saves to the file, hands the game the file's text with the edit and says so, and undo gives each side back exactly what it had. Game-side edits to a `<link>` sheet are reverted when the view rebuilds its sheets (it reloads from the file). Computed tab: pure `editor/computed_model.*` and `editor/html_ui_computed_pane.*` (signal `rule_requested(rule_key, file, line)`, `HtmlUIStylesPane::reveal_rule(key)`), shared by the UI tab and the debugger tab; a filter and Show all (hidden by default: properties at their initial value that nothing sets, `HtmlView.get_default_computed_properties()`); each property opens to its declarations, winner first, overridden dimmed, shorthands as written, inherited values naming the ancestor. Reusable for 282: `style_model.*`, `computed_model.*`, `html_ui_styles_pane.*`, `html_ui_computed_pane.*`. Undo and redo through the real EditorUndoRedoManager are tested by `tests/devtools_harness/run.sh` (windowed editor and game under Xvfb, 42 checks); unit tests `test_html_ui_devtools_panes.h`.
 
 ## View transitions, text-transform and inline backgrounds, leftovers (task 270)
 
@@ -1736,7 +1739,7 @@ The UI main screen can design by hand, as in Figma, on the live preview. The **D
 with the switch off; wheel events pass on to the scroll container) and shows the **Design** tab (`HtmlUIDesignPane`). Three files, in this order of dependence:
 
 - `editor/designer_patch.*` (pure): `DesignerPatch::plan(page, edits, text)` turns `DesignerEdit`s (an element's ordinal in the page's
-  `get_elements()` order, its tag, id and classes, `HtmlView.get_matched_declarations()`, and the properties it gets, a value `""` removing the
+  `get_elements()` order, its tag, id and classes, `HtmlElement.get_matched_declarations()`, and the properties it gets, a value `""` removing the
   declaration) into a `DesignerPlan`: the files that change (`DesignerWrite` old and new text, the page first), the `DesignerPlacement`s (where each
   property went: `WHERE_RULE`, `WHERE_NEW_RULE`, `WHERE_INLINE`, with a label such as `#hero in style.css`) and `describe()` ("Writes to ..."). It is built
   on `StyleModel::build_sections()`, `make_request()` and `StylePatch::compute()`, so it writes exactly what the Styles pane would. Where a property
@@ -2327,13 +2330,13 @@ plane distance turned to the camera, with the point the pointer holds on the ray
 **While a panel holds the pointer.** `_held_elsewhere(id)`: a panel whose pointer `id` has no button does nothing for it (no hover, does not take the event) while another panel's same pointer holds one, because the real mouse is one pointer for every panel, and `HtmlView3D::input()` of whichever panel comes first in the tree would otherwise take the motion of a drag that is over it. A panel that leaves the tree mid-drag (`NOTIFICATION_EXIT_TREE`) lets go through `_drag_abort(id, true)`: its ghost and the viewport anchor are freed with `queue_free()`, since a parent that is removing children cannot take them away (a crash found by mutating the tests).
 
 **Pad drags** (`DragDrop::nav_input`): B (JoyButton B) cancels a carried drag (`ui_cancel` has no pad button in Godot's default
-map); a D-pad direction or stick tilt held while a keyboard or gamepad drag is carried repeats after `html_ui/drag/pad_repeat_delay`
-(0.4 s) every `html_ui/drag/pad_repeat_interval` (0.18 s), until it is let go (`_pad_repeat`; keys keep using their own echoes).
+map); a D-pad direction or stick tilt held while a keyboard or gamepad drag is carried repeats after `html_ui/drag/gamepad_repeat_delay`
+(400 ms) every `html_ui/drag/gamepad_repeat_interval` (180 ms), until it is let go (`_pad_repeat`; keys keep using their own echoes).
 
 **Held pad directions** (`HtmlView::_handle_nav_action`, `_nav_step`, `_nav_repeat_tick`; task 607): a D-pad button or stick tilt that presses
 `ui_up/down/left/right` steps once (`nav_held` has a bit per direction: the stream of motion events a held stick sends is swallowed
-until an event releases that action), then repeats `_nav_step` with the first event after `html_ui/input/pad_repeat_delay` (0.4 s)
-every `html_ui/input/pad_repeat_interval` (0.14 s); `_nav_release` lets go on an event that releases the action, and the per-frame tick
+until an event releases that action), then repeats `_nav_step` with the first event after `html_ui/input/gamepad_repeat_delay` (400 ms)
+every `html_ui/input/gamepad_repeat_interval` (140 ms); `_nav_release` lets go on an event that releases the action, and the per-frame tick
 asks `Input::is_action_pressed` as well (focus lost, no release event). Keys keep their own echoes. A focused range (the directions along its
 track) or closed drop-down select (left and right) takes the step as the matching key through `FormControls::pad_step` before the focus
 moves; up and down on a horizontal range, a list box and everything else still move the focus.
@@ -2989,7 +2992,7 @@ down to 0.82).
   inheritance, body overflow propagation, active script Web Animations and optional `PseudoElement`), and restore
   `I.root_font_size`. `StyleResult::engine` carries a non-owning `const StyleEngine *` set by `update()` for callers that only
   receive a `StyleResult`. Callers using this path: `StyleEngine::get_computed_value_text()`, `StyleEngine::compute_part_style()`,
-  `HtmlView::get_computed_styles()`, `HtmlView::get_default_computed_properties()`, `Inspector::serialize_element()`,
+  `HtmlElement::get_computed_styles()`, `HtmlElement::get_default_computed_properties()`, `Inspector::serialize_element()`,
   `HtmlAnimation::commit_styles()`, `paint/svg_raster.cpp` (`svg_serialize_reference()` for `<mask>` including CSS `mask-type: alpha`
   and `<clipPath>`, `svg_serialize_inline()` for `<use href="#id">` into hidden `<svg>`/`<defs>`), `layout/transform_context.cpp`
   (`svg_target_is_rendered()` for `offset-path: url(#id)` under `<g style="display: none">`), and `view/html_accessibility.cpp`
@@ -4258,7 +4261,7 @@ Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log)
 
 ## Drawing inside an element (task 641)
 
-`HtmlElement::on_draw(callable)` and `queue_draw()` (`view/html_element.cpp`) give an element a script callback that draws with `CanvasItem`'s calls.
+`HtmlElement::on_draw(callable)` and `queue_redraw()` (`view/html_element.cpp`) give an element a script callback that draws with `CanvasItem`'s calls.
 It is the part of a Control's `_draw()` that a `<godot-slot>` cannot give: the drawing is in the page's own z-order and clips.
 
 - **The callback rides on a StyleBox.** `paint/element_draw.{h,cpp}`: `HtmlElementDraw` is a `StyleBox` (internal class) that holds the Callable, and
@@ -4272,13 +4275,13 @@ It is the part of a Control's `_draw()` that a `<godot-slot>` cannot give: the d
   `HtmlDrawContext` (`RefCounted`, one per box, live only inside the call) on the painter's run item, and sets the draw transform to the border box's corner,
   so the origin of the script's drawing is that corner. It puts the transform back to identity after the call. A call on the context outside the callback
   errors. The draw is skipped when the painter asks with no item (`rows_only`), for an empty rectangle and for an element whose generation changed.
-- **When it is called again.** `queue_draw()` raises `HtmlElementDraw::serial` and marks the node `DIRTY_PAINT` (the chunk of its boxes is painted again, nothing
+- **When it is called again.** `queue_redraw()` raises `HtmlElementDraw::serial` and marks the node `DIRTY_PAINT` (the chunk of its boxes is painted again, nothing
   else: the same path as `set_shader_parameter()`; an in-flow block has no chunk of its own, so the chunk that owns it is built again, and the painter
   records the neighbours of its bucket with it). The serial is part of `_hash_op_compute()` of the op and of the digest `_draw_stylebox()` records, so the
   painter does not take the new picture for the old one. `on_draw()` itself raises it too (a new callback), and an empty Callable erases the entry.
 - **Pool.** `element_draws` is a REFUSED member of `HtmlView` (rule SHEETS of `get_pool_refusal()`): the Callable belongs to the script that set it.
-- **Tests.** `tests/test_html_ui_element_draw.h` (op order, calls, queue_draw, taking it away, pool); `tests/pixel/on_draw_run.sh` runs
-  `on_draw_check.gd` on forward_plus, mobile and gl_compatibility (z-order, rounded clip, opacity, rotation, children, queue_draw).
+- **Tests.** `tests/test_html_ui_element_draw.h` (op order, calls, queue_redraw, taking it away, pool); `tests/pixel/on_draw_run.sh` runs
+  `on_draw_check.gd` on forward_plus, mobile and gl_compatibility (z-order, rounded clip, opacity, rotation, children, queue_redraw).
 
 ## The two long layout functions, in steps (task 620)
 

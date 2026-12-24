@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlUITester" inherits="RefCounted" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlUITester" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		Drives an [HtmlView] the way a player does, for a game's own tests.
 	</brief_description>
@@ -146,7 +146,7 @@
 		<method name="click">
 			<return type="bool" />
 			<param index="0" name="target" type="Variant" />
-			<param index="1" name="button" type="int" default="1" />
+			<param index="1" name="button" type="int" enum="MouseButton" default="1" />
 			<description>
 				Scrolls [param target] into view and clicks its center: [code]mousemove[/code], press, a frame, release, a frame. [param button] is 1 (left), 2 (right) or 3 (middle). Fails like [method hover]. With [method set_strict_hit_test] off, the click goes to whatever is on top.
 			</description>
@@ -397,14 +397,28 @@
 				Drops what [method pick_up] carries.
 			</description>
 		</method>
-		<method name="query">
+		<method name="query" deprecated="Use [method query_selector] instead.">
+			<return type="HtmlElement" />
+			<param index="0" name="selector" type="String" />
+			<description>
+				Old name of [method query_selector].
+			</description>
+		</method>
+		<method name="query_all" deprecated="Use [method query_selector_all] instead.">
+			<return type="HtmlElement[]" />
+			<param index="0" name="selector" type="String" />
+			<description>
+				Old name of [method query_selector_all].
+			</description>
+		</method>
+		<method name="query_selector">
 			<return type="HtmlElement" />
 			<param index="0" name="selector" type="String" />
 			<description>
 				The first element matching the CSS [param selector], or [code]null[/code].
 			</description>
 		</method>
-		<method name="query_all">
+		<method name="query_selector_all">
 			<return type="HtmlElement[]" />
 			<param index="0" name="selector" type="String" />
 			<description>

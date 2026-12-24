@@ -33,6 +33,8 @@
 #include "core/io/resource.h"
 #include "scene/resources/audio/audio_stream.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 // The sounds a UI plays, by name. `-godot-sound-hover: tick` in a style sheet asks the HtmlView's theme (or the project's
 // default one) for the sound named "tick"; a url() skips the theme. The theme also holds the bus and the limits that keep a
 // held D-pad from machine-gunning. See view/html_view_sound.cpp and DESIGN.md "UI sounds".
@@ -70,4 +72,11 @@ public:
 
 	// The theme the project setting `html_ui/audio/sound_theme` names, or null.
 	static Ref<HtmlSoundTheme> get_default();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	static Ref<HtmlSoundTheme> _deprecated_get_default() {
+		HtmlUI::warn_deprecated("HtmlSoundTheme.get_default()", "get_active()");
+		return get_default();
+	}
 };

@@ -288,6 +288,7 @@ TEST_CASE("[HtmlUI][StylePool] slots are let go of with their elements, and free
 	// Elements that go.
 	view->get_element_by_id("r1")->remove();
 	view->get_element_by_id("r2")->remove();
+	view->free_detached_elements(); // the next frame: nothing holds them
 	view->update_now();
 	CHECK(sr.styles.refs(shared) == (uint32_t)(N - 2));
 

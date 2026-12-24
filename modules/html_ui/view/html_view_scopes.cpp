@@ -34,6 +34,7 @@
 #include "../dom/html_message.h"
 #include "../dom/html_parser.h"
 #include "../paint/display_list_builder.h"
+#include "html_deprecation.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -1141,7 +1142,8 @@ void HtmlView::_sync_device() {
 		const bool first = emitted_device < 0;
 		emitted_device = (int)device;
 		emitted_family = (int)HtmlInputDevice::get_family();
-		if (!first) {
+		if (!first && has_connections(SNAME("input_device_changed"))) {
+			HtmlUI::warn_deprecated("HtmlView.input_device_changed", "the HtmlUI.input_device_changed signal");
 			emit_signal(SNAME("input_device_changed"), HtmlInputDevice::device_name(device), HtmlInputDevice::family_name(HtmlInputDevice::get_family()));
 		}
 	}

@@ -34,6 +34,7 @@
 #include "core/variant/callable.h"
 #include "scene/resources/style_box.h"
 #include "scene/resources/texture.h"
+#include "servers/text/text_server.h"
 
 // HtmlElement.on_draw() (task 641): drawing inside an element, with CanvasItem's calls. A page's graph, radial meter or minimap draws
 // with draw_line(), draw_arc() and the rest of what a Control's _draw() has, and what it draws is part of the page: it sits where the
@@ -85,8 +86,8 @@ public:
 	void draw_texture_rect(const Ref<Texture2D> &p_texture, const Rect2 &p_rect, bool p_tile = false, const Color &p_modulate = Color(1, 1, 1, 1), bool p_transpose = false);
 	void draw_texture_rect_region(const Ref<Texture2D> &p_texture, const Rect2 &p_rect, const Rect2 &p_src_rect, const Color &p_modulate = Color(1, 1, 1, 1), bool p_transpose = false, bool p_clip_uv = true);
 	void draw_style_box(const Ref<StyleBox> &p_style_box, const Rect2 &p_rect);
-	void draw_string(const Ref<Font> &p_font, const Point2 &p_pos, const String &p_text, int p_alignment = 0, float p_width = -1.0f, int p_font_size = 16, const Color &p_modulate = Color(1, 1, 1, 1));
-	void draw_multiline_string(const Ref<Font> &p_font, const Point2 &p_pos, const String &p_text, int p_alignment = 0, float p_width = -1.0f, int p_font_size = 16, int p_max_lines = -1, const Color &p_modulate = Color(1, 1, 1, 1));
+	void draw_string(const Ref<Font> &p_font, const Point2 &p_pos, const String &p_text, HorizontalAlignment p_alignment = HORIZONTAL_ALIGNMENT_LEFT, float p_width = -1.0f, int p_font_size = 16, const Color &p_modulate = Color(1, 1, 1, 1), BitField<TextServer::JustificationFlag> p_jst_flags = TextServer::JUSTIFICATION_KASHIDA | TextServer::JUSTIFICATION_WORD_BOUND, TextServer::Direction p_direction = TextServer::DIRECTION_AUTO, TextServer::Orientation p_orientation = TextServer::ORIENTATION_HORIZONTAL);
+	void draw_multiline_string(const Ref<Font> &p_font, const Point2 &p_pos, const String &p_text, HorizontalAlignment p_alignment = HORIZONTAL_ALIGNMENT_LEFT, float p_width = -1.0f, int p_font_size = 16, int p_max_lines = -1, const Color &p_modulate = Color(1, 1, 1, 1), BitField<TextServer::LineBreakFlag> p_brk_flags = TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND, BitField<TextServer::JustificationFlag> p_jst_flags = TextServer::JUSTIFICATION_KASHIDA | TextServer::JUSTIFICATION_WORD_BOUND, TextServer::Direction p_direction = TextServer::DIRECTION_AUTO, TextServer::Orientation p_orientation = TextServer::ORIENTATION_HORIZONTAL);
 	void draw_set_transform(const Point2 &p_offset = Point2(), real_t p_rotation = 0.0, const Size2 &p_scale = Size2(1, 1));
 	void draw_set_transform_matrix(const Transform2D &p_matrix);
 };

@@ -2840,7 +2840,7 @@ void HtmlView::_nav_repeat_tick(double p_delta) {
 	}
 	nav_repeat_wait -= p_delta;
 	if (nav_repeat_wait <= 0.0) {
-		const double interval = interaction_setting("html_ui/input/pad_repeat_interval", 140.0f) / 1000.0;
+		const double interval = interaction_setting("html_ui/input/gamepad_repeat_interval", 140.0f) / 1000.0;
 		nav_repeat_wait = MAX(nav_repeat_wait + interval, 0.0);
 		const Ref<InputEvent> event = nav_repeat_event; // the step may run script that lets go
 		_nav_step(event, nav_repeat_dir);
@@ -2872,7 +2872,7 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 			nav_held |= 1 << pad_dir;
 			nav_repeat_dir = pad_dir;
 			nav_repeat_event = p_event;
-			nav_repeat_wait = interaction_setting("html_ui/input/pad_repeat_delay", 400.0f) / 1000.0;
+			nav_repeat_wait = interaction_setting("html_ui/input/gamepad_repeat_delay", 400.0f) / 1000.0;
 		}
 	}
 	if (_nav_step(p_event, pad_dir)) {

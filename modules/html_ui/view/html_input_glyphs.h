@@ -55,6 +55,8 @@ public:
 	static int get_joypad();
 	// Bumped every time the device or the family changes, so a view knows when to refresh its prompts.
 	static uint32_t get_serial();
+	// Called after the device or the family changed (the HtmlUI singleton's signal).
+	static void set_changed_callback(void (*p_callback)());
 	// How many times a project setting was read to judge an event (tests: a stick held over must not read them per event).
 	static uint64_t get_setting_reads_for_test();
 	static String device_name(Device p_device);

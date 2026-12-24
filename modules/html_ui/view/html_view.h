@@ -75,6 +75,8 @@
 #include "scene/gui/control.h"
 #include "scene/resources/font.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
 // events. See modules/html_ui/DESIGN.md.
@@ -137,9 +139,9 @@ public:
 	};
 	// Whether the incidental UI sounds (hover, focus, drag, drop, change) play; press, open, close and error always do (view/html_view_sound.cpp).
 	enum SoundPreference {
-		SOUNDS_AUTO,
-		SOUNDS_NORMAL,
-		SOUNDS_REDUCED,
+		SOUND_AUTO,
+		SOUND_NORMAL,
+		SOUND_REDUCED,
 	};
 	enum ContrastPreference {
 		CONTRAST_AUTO,
@@ -453,6 +455,10 @@ private:
 
 	// ---- Elements handed to scripts ----
 	HashMap<HtmlUI::NodeId, HtmlElement *> handles;
+	// Elements a script holds outside the page (made by create_element(), or taken out by HtmlElement.remove()), by node and generation.
+	// Such a subtree is destroyed, deferred, once no handle names a node of it.
+	HashMap<HtmlUI::NodeId, uint32_t> detached;
+	bool detached_sweep_queued = false;
 	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id (rare->animation_handles) ----
 	bool anim_dirty = false; // an animation changed since the style last showed it: reading a computed style applies it first
 	TypedArray<HtmlAnimation> _wrap_animations(const Vector<HtmlUI::AnimationHandle> &p_handles);
@@ -580,7 +586,7 @@ private:
 	StringName sound_bus;
 	bool sounds_enabled = true;
 	bool typewriter_accept = true;
-	SoundPreference reduced_sound = SOUNDS_AUTO;
+	SoundPreference reduced_sound = SOUND_AUTO;
 	struct UiSoundState {
 		// The view's own clock, in seconds of the time its frames were given (`_frame`'s delta: the engine's, so a --write-movie run,
 		// a paused tree and a time scale all keep the rate limit in step with what is shown, which the wall clock does not).
@@ -1754,6 +1760,11 @@ public:
 	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);
 	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
 	void notify_subtree_removed(HtmlUI::NodeId p_root);
+	// HtmlElement.remove(): out of the page but alive, to be put back.
+	void detach_element(HtmlUI::NodeId p_node);
+	void element_attached(HtmlUI::NodeId p_node) { detached.erase(p_node); }
+	void element_handle_released(HtmlUI::NodeId p_node);
+	void free_detached_elements();
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
 	void queue_update();
@@ -1779,6 +1790,278 @@ public:
 
 	HtmlView();
 	~HtmlView();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	void _process_frame_for_test_msec(double p_msec) { process_frame_for_test(p_msec / 1000.0); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Ref<HtmlElement> get_focused_element_of(int p_player) { return p_player == 0 ? get_focused_element() : get_player_focused_element(p_player); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool _deprecated_get_user_agent_stylesheet() const {
+		HtmlUI::warn_deprecated("HtmlView.get_user_agent_stylesheet()", "is_user_agent_stylesheet()");
+		return get_user_agent_stylesheet();
+	}
+	bool _deprecated_get_script_handlers_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_script_handlers_enabled()", "is_script_handlers_enabled()");
+		return get_script_handlers_enabled();
+	}
+	bool _deprecated_get_focus_on_click() const {
+		HtmlUI::warn_deprecated("HtmlView.get_focus_on_click()", "is_focus_on_click()");
+		return get_focus_on_click();
+	}
+	bool _deprecated_get_mouse_passthrough_empty() const {
+		HtmlUI::warn_deprecated("HtmlView.get_mouse_passthrough_empty()", "is_mouse_passthrough_empty()");
+		return get_mouse_passthrough_empty();
+	}
+	bool _deprecated_get_title_tooltips() const {
+		HtmlUI::warn_deprecated("HtmlView.get_title_tooltips()", "is_title_tooltips()");
+		return get_title_tooltips();
+	}
+	bool _deprecated_get_popups_leave_view() const {
+		HtmlUI::warn_deprecated("HtmlView.get_popups_leave_view()", "is_popups_leave_view()");
+		return get_popups_leave_view();
+	}
+	bool _deprecated_get_touch_text_selection() const {
+		HtmlUI::warn_deprecated("HtmlView.get_touch_text_selection()", "is_touch_text_selection()");
+		return get_touch_text_selection();
+	}
+	bool _deprecated_get_mouse_text_selection() const {
+		HtmlUI::warn_deprecated("HtmlView.get_mouse_text_selection()", "is_mouse_text_selection()");
+		return get_mouse_text_selection();
+	}
+	bool _deprecated_get_report_text_overflow() const {
+		HtmlUI::warn_deprecated("HtmlView.get_report_text_overflow()", "is_report_text_overflow()");
+		return get_report_text_overflow();
+	}
+	bool _deprecated_get_auto_lang() const {
+		HtmlUI::warn_deprecated("HtmlView.get_auto_lang()", "is_auto_lang()");
+		return get_auto_lang();
+	}
+	bool _deprecated_get_auto_direction() const {
+		HtmlUI::warn_deprecated("HtmlView.get_auto_direction()", "is_auto_direction()");
+		return get_auto_direction();
+	}
+	bool _deprecated_get_async_image_decode() const {
+		HtmlUI::warn_deprecated("HtmlView.get_async_image_decode()", "is_async_image_decode()");
+		return get_async_image_decode();
+	}
+	bool _deprecated_get_bind_poll() const {
+		HtmlUI::warn_deprecated("HtmlView.get_bind_poll()", "is_bind_poll()");
+		return get_bind_poll();
+	}
+	bool _deprecated_get_bind_preview() const {
+		HtmlUI::warn_deprecated("HtmlView.get_bind_preview()", "is_bind_preview()");
+		return get_bind_preview();
+	}
+	bool _deprecated_get_haptics_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_haptics_enabled()", "is_haptics_enabled()");
+		return get_haptics_enabled();
+	}
+	bool _deprecated_get_stick_scroll_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_stick_scroll_enabled()", "is_stick_scroll_enabled()");
+		return get_stick_scroll_enabled();
+	}
+	bool _deprecated_get_virtual_cursor_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_virtual_cursor_enabled()", "is_virtual_cursor_enabled()");
+		return get_virtual_cursor_enabled();
+	}
+	bool _deprecated_get_sandbox() const {
+		HtmlUI::warn_deprecated("HtmlView.get_sandbox()", "is_sandbox()");
+		return get_sandbox();
+	}
+	bool _deprecated_get_color_vision_correction() const {
+		HtmlUI::warn_deprecated("HtmlView.get_color_vision_correction()", "is_color_vision_correction()");
+		return get_color_vision_correction();
+	}
+	bool _deprecated_get_sounds_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_sounds_enabled()", "is_sounds_enabled()");
+		return get_sounds_enabled();
+	}
+	bool _deprecated_get_typewriter_accept() const {
+		HtmlUI::warn_deprecated("HtmlView.get_typewriter_accept()", "is_typewriter_accept()");
+		return get_typewriter_accept();
+	}
+	void _deprecated_set_content_minimum_size(bool p_enabled) {
+		HtmlUI::warn_deprecated("HtmlView.set_content_minimum_size()", "set_fit_content()");
+		set_content_minimum_size(p_enabled);
+	}
+	bool _deprecated_get_content_minimum_size() const {
+		HtmlUI::warn_deprecated("HtmlView.get_content_minimum_size()", "is_fit_content()");
+		return get_content_minimum_size();
+	}
+	void _deprecated_process_frame_for_test(double p_msec) {
+		HtmlUI::warn_deprecated("HtmlView.process_frame_for_test()", "HtmlUITester.step()");
+		_process_frame_for_test_msec(p_msec);
+	}
+	void _deprecated_set_manual_clock(bool p_manual) {
+		HtmlUI::warn_deprecated("HtmlView.set_manual_clock()", "HtmlUITester");
+		set_manual_clock(p_manual);
+	}
+	bool _deprecated_is_manual_clock() const {
+		HtmlUI::warn_deprecated("HtmlView.is_manual_clock()", "HtmlUITester");
+		return is_manual_clock();
+	}
+	Dictionary _deprecated_dump_layout() {
+		HtmlUI::warn_deprecated("HtmlView.dump_layout()", "nothing (engine debugging)");
+		return dump_layout();
+	}
+	static int64_t _deprecated_get_malloc_memory_usage() {
+		HtmlUI::warn_deprecated("HtmlView.get_malloc_memory_usage()", "Performance (engine debugging only)");
+		return get_malloc_memory_usage();
+	}
+	static float _deprecated_compute_hdr_multiplier(float p_paper_white_nits, float p_reference_nits, bool p_hdr_output) {
+		HtmlUI::warn_deprecated("HtmlView.compute_hdr_multiplier()", "get_hdr_multiplier()");
+		return compute_hdr_multiplier(p_paper_white_nits, p_reference_nits, p_hdr_output);
+	}
+	Dictionary _deprecated_get_update_timings() const {
+		HtmlUI::warn_deprecated("HtmlView.get_update_timings()", "get_update_stats()");
+		return get_update_timings();
+	}
+	Ref<HtmlElement> _deprecated_get_element_at(const Vector2 &p_point) {
+		HtmlUI::warn_deprecated("HtmlView.get_element_at()", "get_element_at_point()");
+		return get_element_at(p_point);
+	}
+	Ref<HtmlElement> _deprecated_get_player_focused_element(int p_player) {
+		HtmlUI::warn_deprecated("HtmlView.get_player_focused_element()", "get_focused_element(player)");
+		return get_player_focused_element(p_player);
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Error _register_property_bound(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
+		const String error = register_property(p_name, p_syntax, p_inherits, p_initial_value);
+		if (error.is_empty()) {
+			return OK;
+		}
+		ERR_PRINT(error);
+		return error.begins_with("InvalidModificationError") ? ERR_ALREADY_EXISTS : ERR_PARSE_ERROR;
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Dictionary _deprecated_get_computed_styles(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_computed_styles()", "HtmlElement.get_computed_styles()");
+		return get_computed_styles(p_element);
+	}
+	String _deprecated_get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {
+		HtmlUI::warn_deprecated("HtmlView.get_part_computed_style()", "HtmlElement.get_part_computed_style()");
+		return get_part_computed_style(p_element, p_part, p_property);
+	}
+	Array _deprecated_get_matched_declarations(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_matched_declarations()", "HtmlElement.get_matched_declarations()");
+		return get_matched_declarations(p_element);
+	}
+	Array _deprecated_get_inherited_declarations(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_inherited_declarations()", "HtmlElement.get_inherited_declarations()");
+		return get_inherited_declarations(p_element);
+	}
+	PackedStringArray _deprecated_get_default_computed_properties(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_default_computed_properties()", "HtmlElement.get_default_computed_properties()");
+		return get_default_computed_properties(p_element);
+	}
+	String _deprecated_get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property) {
+		HtmlUI::warn_deprecated("HtmlView.get_computed_style()", "HtmlElement.get_computed_style()");
+		return get_computed_style(p_element, p_property);
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_css_warnings_typed() { return TypedArray<Dictionary>(get_css_warnings()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _audit_accessibility_typed() { return TypedArray<Dictionary>(audit_accessibility()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _find_text_overflows_typed() const { return TypedArray<Dictionary>(find_text_overflows()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_model_history_typed(int64_t p_since) const { return TypedArray<Dictionary>(get_model_history(p_since)); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_sheet_list_typed() const { return TypedArray<Dictionary>(get_sheet_list()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	static void _deprecated_set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language) {
+		HtmlUI::warn_deprecated("HtmlView.set_fallback_fonts()", "HtmlUI.set_fallback_fonts()");
+		set_fallback_fonts(p_fonts, p_language);
+	}
+	static void _deprecated_clear_fallback_fonts() {
+		HtmlUI::warn_deprecated("HtmlView.clear_fallback_fonts()", "HtmlUI.clear_fallback_fonts()");
+		clear_fallback_fonts();
+	}
+	static void _deprecated_set_emoji_font(const Ref<Font> &p_font) {
+		HtmlUI::warn_deprecated("HtmlView.set_emoji_font()", "HtmlUI.set_emoji_font()");
+		set_emoji_font(p_font);
+	}
+	static void _deprecated_set_system_fonts_enabled(bool p_enabled) {
+		HtmlUI::warn_deprecated("HtmlView.set_system_fonts_enabled()", "HtmlUI.set_system_fonts_enabled()");
+		set_system_fonts_enabled(p_enabled);
+	}
+	static bool _deprecated_is_system_fonts_enabled() {
+		HtmlUI::warn_deprecated("HtmlView.is_system_fonts_enabled()", "HtmlUI.is_system_fonts_enabled()");
+		return is_system_fonts_enabled();
+	}
+	static void _deprecated_set_hyphenation_dictionary(const String &p_language, const String &p_patterns) {
+		HtmlUI::warn_deprecated("HtmlView.set_hyphenation_dictionary()", "HtmlUI.set_hyphenation_dictionary()");
+		set_hyphenation_dictionary(p_language, p_patterns);
+	}
+	static void _deprecated_clear_hyphenation_dictionaries() {
+		HtmlUI::warn_deprecated("HtmlView.clear_hyphenation_dictionaries()", "HtmlUI.clear_hyphenation_dictionaries()");
+		clear_hyphenation_dictionaries();
+	}
+	static String _deprecated_format_number(double p_value, int p_decimals, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_number()", "HtmlUI.format_number()");
+		return format_number(p_value, p_decimals, p_locale);
+	}
+	static String _deprecated_format_percent(double p_fraction, int p_decimals, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_percent()", "HtmlUI.format_percent()");
+		return format_percent(p_fraction, p_decimals, p_locale);
+	}
+	static String _deprecated_format_date(double p_unix_time, const String &p_style, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_date()", "HtmlUI.format_date()");
+		return format_date(p_unix_time, p_style, p_locale);
+	}
+	static String _deprecated_format_currency(double p_value, const String &p_currency, const String &p_style, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_currency()", "HtmlUI.format_currency()");
+		return format_currency(p_value, p_currency, p_style, p_locale);
+	}
+	static String _deprecated_format_relative_time(double p_value, const String &p_unit, const String &p_style, const String &p_numeric, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_relative_time()", "HtmlUI.format_relative_time()");
+		return format_relative_time(p_value, p_unit, p_style, p_numeric, p_locale);
+	}
+	static void _deprecated_ensure_input_actions() {
+		HtmlUI::warn_deprecated("HtmlView.ensure_input_actions()", "HtmlUI.ensure_input_actions()");
+		ensure_input_actions();
+	}
+	static String _deprecated_get_input_device() {
+		HtmlUI::warn_deprecated("HtmlView.get_input_device()", "HtmlUI.get_input_device()");
+		return get_input_device();
+	}
+	static String _deprecated_get_gamepad_family() {
+		HtmlUI::warn_deprecated("HtmlView.get_gamepad_family()", "HtmlUI.get_gamepad_family()");
+		return get_gamepad_family();
+	}
+	static void _deprecated_set_input_device(const String &p_device, const String &p_family) {
+		HtmlUI::warn_deprecated("HtmlView.set_input_device()", "HtmlUI.set_input_device()");
+		set_input_device(p_device, p_family);
+	}
+	static void _deprecated_set_input_device_locked(bool p_locked) {
+		HtmlUI::warn_deprecated("HtmlView.set_input_device_locked()", "HtmlUI.set_input_device_locked()");
+		set_input_device_locked(p_locked);
+	}
+	static bool _deprecated_is_input_device_locked() {
+		HtmlUI::warn_deprecated("HtmlView.is_input_device_locked()", "HtmlUI.is_input_device_locked()");
+		return is_input_device_locked();
+	}
 };
 
 VARIANT_ENUM_CAST(HtmlView::Direction);

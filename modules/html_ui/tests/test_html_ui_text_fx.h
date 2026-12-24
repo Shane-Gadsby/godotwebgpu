@@ -532,7 +532,7 @@ TEST_CASE("[HtmlUI][TextFx] the blip: one -godot-sound-type per tick that shows 
 	CHECK(hi > lo);
 	// Reduced sound is quiet, and a skipped line is not a row of blips.
 	Dialog q("<p id='t' style='-godot-typewriter: 50ms; -godot-sound-type: blip'>a b c</p>");
-	q.view->set_reduced_sound(HtmlView::SOUNDS_REDUCED);
+	q.view->set_reduced_sound(HtmlView::SOUND_REDUCED);
 	q.run(1.0);
 	CHECK(q.sounds.pitches.size() == 0);
 	Dialog s("<p id='t' style='-godot-typewriter: 50ms; -godot-sound-type: blip'>a b c d e f</p>");

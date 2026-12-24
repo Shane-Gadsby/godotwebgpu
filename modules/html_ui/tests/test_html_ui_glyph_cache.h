@@ -40,7 +40,7 @@
 #include "modules/html_ui/layout/glyph_cache.h"
 #include "modules/html_ui/layout/layout_tree.h"
 
-// Task 799: the MSDF glyphs of a face are kept in a folder between runs (`html_ui/text/glyph_cache_dir`) and put back before the first
+// Task 799: the MSDF glyphs of a face are kept in a folder between runs (`html_ui/text/glyph_cache_folder`) and put back before the first
 // draw. The cases check that what comes back is the bytes the text server made (the atlas pages and the glyph table), that a file of
 // another font or a damaged one is never used, and that nothing is written while the setting is empty.
 

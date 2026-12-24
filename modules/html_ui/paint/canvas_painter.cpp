@@ -2888,7 +2888,7 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 		return;
 	}
 	if (p_msdf) {
-		GlyphCache::note_drawn(); // (the MSDF glyphs this makes are kept for the next run when `html_ui/text/glyph_cache_dir` is set)
+		GlyphCache::note_drawn(); // (the MSDF glyphs this makes are kept for the next run when `html_ui/text/glyph_cache_folder` is set)
 	}
 	const bool rtl = TS->shaped_text_get_direction(p_shaped) == TextServer::DIRECTION_RTL;
 	const int ellipsis_pos = TS->shaped_text_get_ellipsis_pos(p_shaped);

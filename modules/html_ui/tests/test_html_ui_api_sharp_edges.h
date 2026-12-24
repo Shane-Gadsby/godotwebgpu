@@ -165,7 +165,7 @@ TEST_CASE("[HtmlUI][ApiSharpEdges] a write on an element that is gone says so on
 	Printed printed;
 	HtmlView *view = make_view("<html><body><div id=\"a\">x</div></body></html>");
 	Ref<HtmlElement> a = view->get_element_by_id("a");
-	a->remove();
+	view->get_body()->set_inner_html(""); // destroys it; remove() would only take it out
 	CHECK_FALSE(a->is_valid());
 	for (int i = 0; i < 5; i++) {
 		a->set_attribute("title", "t"); // a timer that goes on firing

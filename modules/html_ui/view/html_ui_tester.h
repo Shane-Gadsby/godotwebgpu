@@ -36,6 +36,8 @@
 #include "core/io/image.h"
 #include "core/object/ref_counted.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 class HtmlScreenStack;
 
 // Drives an HtmlView the way a player does, for the game's own tests (GUT, GdUnit, a plain script): finds elements by CSS
@@ -202,4 +204,19 @@ public:
 
 	HtmlUITester() {}
 	~HtmlUITester();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool click_button(const Variant &p_target, MouseButton p_button) { return click(p_target, (int)p_button); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Ref<HtmlElement> _deprecated_query(const String &p_selector) {
+		HtmlUI::warn_deprecated("HtmlUITester.query()", "query_selector()");
+		return query(p_selector);
+	}
+	TypedArray<HtmlElement> _deprecated_query_all(const String &p_selector) {
+		HtmlUI::warn_deprecated("HtmlUITester.query_all()", "query_selector_all()");
+		return query_all(p_selector);
+	}
 };
