@@ -1169,12 +1169,6 @@ void StyleEngine::release_shared_sheets() {
 // bit, and an element whose bits do not meet it cannot be reading it), and the eighth for "any": a declaration of a custom property of its
 // own, a name that is not spelled out, env(). 0 on an element: it reads none. (A runtime value of a theme or one rule edit then restyles the
 // elements that read what moved, not every element that reads some custom property, task 688.)
-static constexpr uint16_t CUSTOMS_ANY = 0x8000;
-
-static uint16_t custom_name_bit(const String &p_name) {
-	return uint16_t(1u << (p_name.hash() % 15u));
-}
-
 static uint16_t var_names_bloom(const CssTokenList &p_tokens) {
 	uint16_t bloom = 0;
 	for (int i = 0; i < p_tokens.size(); i++) {
@@ -3702,6 +3696,7 @@ void StyleEngine::Impl::rebuild_index() {
 	position_try.clear();
 	font_faces.clear();
 	registered.clear();
+	registered_epoch++;
 	counter_styles.clear();
 	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
 		has_pseudo_rules[i] = false;
@@ -4811,6 +4806,24 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			cres.resolve(kv.key, kv.value);
 		}
 		if (custom_anim) {
+			if (ElementAnim *reads_of = anims.getptr(p_node)) {
+				// What this element's own declarations read through var() (task 686, VAL-4): a tick of an animated `--shader-*` that none of
+				// them reads is the painter's alone.
+				uint16_t reads = 0;
+				const auto note = [&](const Winner &p_winner) {
+					if (p_winner.decl && p_winner.decl->has_var) {
+						reads |= p_winner.decl->var_names != 0 ? p_winner.decl->var_names : uint16_t(CUSTOMS_ANY | 0x7FFF);
+					}
+				};
+				for (uint16_t touched : cr.touched) {
+					note(cr.winners[touched]);
+				}
+				for (const KeyValue<StringName, Winner> &kv : cr.custom) {
+					note(kv.value);
+				}
+				reads_of->custom_var_reads = reads;
+				reads_of->custom_var_reads_valid = true;
+			}
 			// What the animations give replaces the cascaded value; the cascaded one is what the next style change compares with.
 			inject_base.clear();
 			for (const KeyValue<StringName, CssTokenList> &kv : custom_anim->custom_applied) {
@@ -5175,6 +5188,8 @@ String StyleEngine::register_property(const String &p_name, const String &p_synt
 			return "SyntaxError: " + prefix + "The initial value provided is not computationally independent.";
 	}
 	I.script_registered[StringName(p_name)] = rp;
+	I.registered_epoch++;
+	I.keyframes_epoch++; // (keyframes kept across restyles were computed against the registrations that were)
 	I.index_valid = false;
 	I.style_serial++;
 	return String();

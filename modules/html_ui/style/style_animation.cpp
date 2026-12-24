@@ -792,12 +792,38 @@ bool custom_values_equal(const CssTokenList *p_a, const CssTokenList *p_b) {
 	return css_serialize_tokens(*p_a) == css_serialize_tokens(*p_b);
 }
 
-bool custom_maps_equal(const HashMap<StringName, CssTokenList> &p_a, const HashMap<StringName, CssTokenList> &p_b) {
+static bool custom_tokens_identical(const CssTokenList &p_a, const CssTokenList &p_b) {
+	if (p_a.size() != p_b.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.size(); i++) {
+		if (p_a[i].type != p_b[i].type || p_a[i].number != p_b[i].number || p_a[i].value != p_b[i].value) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Whether what the animations give is what the element was styled with. A tick moves a value by tokens (it is made by mixing), so these are
+// compared as tokens, not written out as text (task 686, VAL-4): values that read the same but are made of other tokens count as moved, which
+// only costs the style pass it would have cost.
+bool custom_maps_equal(const HashMap<StringName, CssTokenList> &p_a, const HashMap<StringName, CssTokenList> &p_b, StyleEngine::AnimationTickStats *p_stats) {
 	if (p_a.size() != p_b.size()) {
 		return false;
 	}
 	for (const KeyValue<StringName, CssTokenList> &kv : p_a) {
-		if (!custom_values_equal(&kv.value, p_b.getptr(kv.key))) {
+		const CssTokenList *other = p_b.getptr(kv.key);
+		if (!other) {
+			return false;
+		}
+		if (animation_legacy) {
+			if (p_stats) {
+				p_stats->custom_serialisations += 2;
+			}
+			if (!custom_values_equal(&kv.value, other)) {
+				return false;
+			}
+		} else if (!custom_tokens_identical(kv.value, *other)) {
 			return false;
 		}
 	}
@@ -847,7 +873,7 @@ static const CssSyntax *implicit_shader_syntax(const StringName &p_name, const C
 	return nullptr;
 }
 
-bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out) {
+bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out, CustomLerpCache *p_cache) {
 	if (!p_from || !p_to) {
 		const CssTokenList *only = p_t < 0.5 ? p_from : p_to;
 		if (!only) {
@@ -857,9 +883,42 @@ bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const 
 		return true;
 	}
 	const RegisteredProperty *rp = registered.getptr(p_name);
+	if (p_cache && !animation_legacy) {
+		// How the pair mixes is worked out once (task 686, VAL-4): a tick mixes the numbers.
+		if (!p_cache->ready || p_cache->epoch != registered_epoch) {
+			p_cache->lerp.unref();
+			p_cache->epoch = registered_epoch;
+			p_cache->ready = true;
+			if (rp && !rp->syntax.universal) {
+				anim_stats.custom_lerp_builds++;
+				p_cache->lerp.instantiate();
+				p_cache->lerp->set(rp->syntax, *p_from, *p_to);
+			} else if (const CssSyntax *implicit = rp ? nullptr : implicit_shader_syntax(p_name, *p_from, *p_to)) {
+				anim_stats.custom_lerp_builds++;
+				ComputedStyle &scratch = style_scratch().shader_syntax_scratch;
+				StyleContext ctx;
+				ctx.style = &scratch;
+				ctx.font_basis = &scratch;
+				CssTokenList a, b;
+				css_syntax_compute(*implicit, *p_from, ctx, a);
+				css_syntax_compute(*implicit, *p_to, ctx, b);
+				p_cache->lerp.instantiate();
+				p_cache->lerp->set(*implicit, a, b);
+			}
+		}
+		if (p_cache->lerp.is_valid()) {
+			anim_stats.custom_lerp_ticks++;
+			p_cache->lerp->at(p_t, p_current, r_out);
+		} else {
+			r_out = p_t < 0.5 ? *p_from : *p_to;
+		}
+		return true;
+	}
 	if (rp && !rp->syntax.universal) {
+		anim_stats.custom_lerp_builds++;
 		css_syntax_interpolate(rp->syntax, *p_from, *p_to, p_t, p_current, r_out);
 	} else if (const CssSyntax *implicit = rp ? nullptr : implicit_shader_syntax(p_name, *p_from, *p_to)) {
+		anim_stats.custom_lerp_builds++;
 		ComputedStyle &scratch = style_scratch().shader_syntax_scratch;
 		StyleContext ctx;
 		ctx.style = &scratch;
@@ -915,6 +974,28 @@ void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAni
 				track.segments.push_back({ 1.0, -1 });
 			}
 			p_ra.tracks.push_back(track);
+		}
+		// The segments of each animated custom property, and the place for how each interval mixes (task 686, VAL-4).
+		anim_stats.segment_builds += p_ra.custom_props.size();
+		for (const StringName &cname : p_ra.custom_props) {
+			RunningAnimation::CustomTrack ctrack;
+			ctrack.name = cname;
+			for (int ki = 0; ki < p_ra.keyframes.size(); ki++) {
+				if (p_ra.keyframes[ki].customs.has(cname)) {
+					ctrack.segments.push_back({ p_ra.keyframes[ki].offset, ki });
+				}
+			}
+			if (ctrack.segments.is_empty()) {
+				continue;
+			}
+			if (ctrack.segments[0].offset > 0.0) {
+				ctrack.segments.insert(0, { 0.0, -1 });
+			}
+			if (ctrack.segments[ctrack.segments.size() - 1].offset < 1.0) {
+				ctrack.segments.push_back({ 1.0, -1 });
+			}
+			ctrack.lerps.resize(ctrack.segments.size() - 1);
+			p_ra.custom_tracks.push_back(ctrack);
 		}
 		p_ra.tracks_valid = true;
 	}
@@ -998,40 +1079,26 @@ void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAni
 	if (tmp_to) {
 		memdelete(tmp_to);
 	}
-	for (const StringName &cname : p_ra.custom_props) {
-		struct CustomSeg {
-			double offset;
-			const CssTokenList *value; // null: the underlying value, which may not exist.
-			const EasingFunction *easing;
-		};
-		LocalVector<CustomSeg> csegs;
-		const CssTokenList *under_value = p_ea.base_custom.getptr(cname);
-		for (const KeyframeStyle &k : p_ra.keyframes) {
-			const CssTokenList *v = k.customs.getptr(cname);
-			if (v) {
-				csegs.push_back({ k.offset, v, k.has_easing ? &k.easing : &def.easing });
-			}
-		}
-		if (csegs.is_empty()) {
-			continue;
-		}
-		if (csegs[0].offset > 0.0) {
-			csegs.insert(0, { 0.0, under_value, &def.easing });
-		}
-		if (csegs[csegs.size() - 1].offset < 1.0) {
-			csegs.push_back({ 1.0, under_value, &def.easing });
-		}
+	for (RunningAnimation::CustomTrack &ctrack : p_ra.custom_tracks) {
+		const StringName &cname = ctrack.name;
+		const CssTokenList *under_value = p_ea.base_custom.getptr(cname); // (what a segment without a keyframe is: it may not exist)
+		const LocalVector<RunningAnimation::TrackSegment> &segs = ctrack.segments;
 		int cseg = 0;
-		for (uint32_t i = 0; i + 1 < csegs.size(); i++) {
-			if (progress >= csegs[i].offset) {
+		for (uint32_t i = 0; i + 1 < segs.size(); i++) {
+			if (progress >= segs[i].offset) {
 				cseg = i;
 			}
 		}
-		const double cspan = csegs[cseg + 1].offset - csegs[cseg].offset;
-		const double cseg_t = cspan > 0.0 ? CLAMP((progress - csegs[cseg].offset) / cspan, 0.0, 1.0) : 1.0;
-		const double ceased = css_easing_eval(*csegs[cseg].easing, (float)cseg_t);
+		const int32_t k0 = segs[cseg].keyframe;
+		const int32_t k1 = segs[cseg + 1].keyframe;
+		const CssTokenList *v0 = k0 >= 0 ? p_ra.keyframes[k0].customs.getptr(cname) : under_value;
+		const CssTokenList *v1 = k1 >= 0 ? p_ra.keyframes[k1].customs.getptr(cname) : under_value;
+		const EasingFunction *easing = k0 >= 0 && p_ra.keyframes[k0].has_easing ? &p_ra.keyframes[k0].easing : &def.easing;
+		const double cspan = segs[cseg + 1].offset - segs[cseg].offset;
+		const double cseg_t = cspan > 0.0 ? CLAMP((progress - segs[cseg].offset) / cspan, 0.0, 1.0) : 1.0;
+		const double ceased = css_easing_eval(*easing, (float)cseg_t);
 		CssTokenList value;
-		if (anim_interpolate_custom(cname, csegs[cseg].value, csegs[cseg + 1].value, ceased, p_ea.base.color, value)) {
+		if (anim_interpolate_custom(cname, v0, v1, ceased, p_ea.base.color, value, k0 >= 0 && k1 >= 0 ? &ctrack.lerps[cseg] : nullptr)) {
 			p_ea.custom_values[cname] = value;
 		}
 	}
@@ -1052,8 +1119,8 @@ bool StyleEngine::Impl::anim_collect_props(const ElementAnim &p_anim, LocalVecto
 		if (ra.cancelled) {
 			continue;
 		}
-		if (!ra.custom_props.is_empty()) {
-			simple = false;
+		if (!ra.custom_props.is_empty() && animation_legacy) {
+			simple = false; // (a custom property now ticks in place as well, task 686)
 		}
 		for (uint16_t prop : ra.props) {
 			add(prop);
@@ -1075,6 +1142,9 @@ bool StyleEngine::Impl::anim_collect_props(const ElementAnim &p_anim, LocalVecto
 	for (const RunningTransition &rt : p_anim.transitions) {
 		if (rt.finished) {
 			continue;
+		}
+		if (rt.prop == CSS_PROP_CUSTOM && !animation_legacy) {
+			continue; // a custom property is not a longhand: the tick sees what it gave in custom_values
 		}
 		add((uint16_t)rt.prop);
 	}
@@ -1246,7 +1316,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 		double eased = css_easing_eval(rt.easing, (float)(active / rt.duration));
 		if (custom) {
 			CssTokenList value;
-			if (anim_interpolate_custom(rt.custom, rt.custom_has_from ? &rt.custom_from : nullptr, rt.custom_has_to ? &rt.custom_to : nullptr, eased, ea.base.color, value)) {
+			if (anim_interpolate_custom(rt.custom, rt.custom_has_from ? &rt.custom_from : nullptr, rt.custom_has_to ? &rt.custom_to : nullptr, eased, ea.base.color, value, &rt.lerp)) {
 				ea.custom_values[rt.custom] = value;
 			}
 		} else {
@@ -1277,9 +1347,6 @@ bool keyframe_declarations_context_free(const Vector<CssDeclaration> &p_decls) {
 		return false;
 	};
 	for (const CssDeclaration &d : p_decls) {
-		if (String(d.name).begins_with("--")) {
-			return false;
-		}
 		for (const CssToken &t : d.value) {
 			switch (t.type) {
 				case CSS_TOKEN_NUMBER:
@@ -1717,7 +1784,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			for (uint16_t prop : ra.props) {
 				context_free = context_free && prop < CSS_PROP_LONGHAND_COUNT && css_property_animates_in_place((CssProp)prop);
 			}
-			ra.context_free = context_free && ra.custom_props.is_empty();
+			ra.context_free = context_free;
 			ra.rule = rule;
 			ra.epoch = keyframes_epoch;
 			next.push_back(ra);
@@ -1849,7 +1916,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 
 void StyleEngine::Impl::anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw) {
 	ElementAnim *ea = anims.getptr(p_node);
-	if (!ea || custom_maps_equal(ea->custom_values, ea->custom_applied)) {
+	if (!ea || custom_maps_equal(ea->custom_values, ea->custom_applied, &anim_stats)) {
 		return;
 	}
 	ea->custom_applied = ea->custom_values;
@@ -1866,7 +1933,7 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	// those longhands (the last tick's, which may have stopped applying, and this tick's) are put back to the base's values, the overlay
 	// writes this tick's, and only those longhands are compared. Nothing outside them can have changed: display, which the whole-style
 	// path also watches, is not one of them.
-	if (!ea.applied_in_place || !ea.custom_applied.is_empty() || !ea.custom_values.is_empty()) {
+	if (!ea.applied_in_place || (animation_legacy && (!ea.custom_applied.is_empty() || !ea.custom_values.is_empty()))) {
 		return false;
 	}
 	anim_props.clear();
@@ -1908,8 +1975,22 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	if (containing_block && was_containing_block != style.makes_containing_block()) {
 		diff |= STYLE_DIFF_CONTAINING;
 	}
+	bool custom_changed = false; // an animated custom property moved: the style pass, or (for a uniform alone) the painter, takes it from here
+	if (!custom_maps_equal(ea.custom_values, ea.custom_applied, &anim_stats)) {
+		if (anim_custom_paint_only(p_dom, r_result, p_node, ea, style)) {
+			anim_stats.custom_paint_only++;
+			p_dom.mark_dirty(p_node, DIRTY_PAINT);
+		} else {
+			// The element (and what inherits it) computes its style again.
+			anim_stats.custom_restyles++;
+			ea.custom_applied = ea.custom_values;
+			ea.custom_restyle = true;
+			p_dom.mark_dirty(p_node, DIRTY_STYLE);
+		}
+		custom_changed = true;
+	}
 	ea.moved = ea.moved || (diff & STYLE_DIFF_MOVED);
-	ea.tick_changed = diff != 0;
+	ea.tick_changed = diff != 0 || custom_changed;
 	if (diff) {
 		// (No note_style(): it looks at fields none of these longhands is.)
 		r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
@@ -1925,6 +2006,55 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 			}
 		}
 	}
+	return true;
+}
+
+// A tick moved animated custom properties, and the painter alone reads them (task 686, VAL-4): the shader uniforms of the element itself, which
+// its own declarations do not read through var(), with no element below it and no pseudo-element to inherit them. The values go into the
+// element's style and the element repaints; no cascade, no style pass, and the properties it animates stay the same ones (nothing appeared or
+// went), so what inherits and what reads them stays as the style pass last saw it. False when anything else could read them.
+bool StyleEngine::Impl::anim_custom_paint_only(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_style) {
+	if (animation_legacy || !r_anim.custom_var_reads_valid || r_style.custom_properties.is_null() || r_anim.custom_values.size() != r_anim.custom_applied.size() || (r_anim.custom_var_reads & CUSTOMS_ANY)) {
+		return false;
+	}
+	for (const KeyValue<StringName, CssTokenList> &kv : r_anim.custom_values) {
+		if (!r_anim.custom_applied.has(kv.key) || !String(kv.key).begins_with("--shader-") || (r_anim.custom_var_reads & custom_name_bit(String(kv.key)))) {
+			return false;
+		}
+	}
+	for (NodeId c = p_dom.get(p_node).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		if (p_dom.get(c).type == NODE_ELEMENT) {
+			return false;
+		}
+	}
+	if (!r_result.pseudo_index.is_empty()) {
+		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
+			if (const int32_t *existing = r_result.pseudo_index.getptr((uint64_t(p_node) << 8) | uint64_t(pe))) {
+				if (r_result.pseudo_styles[*existing].style_index >= 0) {
+					return false;
+				}
+			}
+		}
+	}
+	// The element's map with the moved values over its own entries (a map a style holds is not written: the style that held the old one
+	// goes on holding it until this one replaces it).
+	const Ref<CustomPropertyMap> old = r_style.custom_properties;
+	Ref<CustomPropertyMap> next;
+	next.instantiate();
+	next->parent = old->parent;
+	next->depth = old->depth;
+	next->values = old->values;
+	next->hidden = old->hidden;
+	for (const KeyValue<StringName, CssTokenList> &kv : r_anim.custom_values) {
+		next->set(kv.key, kv.value);
+		r_anim.custom_applied[kv.key] = kv.value;
+	}
+	next->set_canonical();
+	r_style.custom_properties = next;
+	if (r_anim.base.custom_properties == old) {
+		r_anim.base.custom_properties = next;
+	}
+	r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
 	return true;
 }
 
@@ -2013,8 +2143,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		p_dom.mark_dirty(p_node, DIRTY_STYLE | DIRTY_CHILD_STYLE | DIRTY_LAYOUT | DIRTY_PAINT);
 		other_change = true;
 	}
-	if (!custom_maps_equal(ea.custom_values, ea.custom_applied)) {
+	if (!custom_maps_equal(ea.custom_values, ea.custom_applied, &anim_stats)) {
 		// An animated custom property moved: the element (and what inherits it) computes its style again.
+		anim_stats.custom_restyles++;
 		ea.custom_applied = ea.custom_values;
 		ea.custom_restyle = true;
 		p_dom.mark_dirty(p_node, DIRTY_STYLE);
