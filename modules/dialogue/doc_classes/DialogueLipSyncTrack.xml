@@ -7,6 +7,17 @@
 		A track is a list of cues, each a mouth shape and the time it starts. The shapes are those of [url=https://github.com/DanielSWolf/rhubarb-lip-sync]Rhubarb Lip Sync[/url]: [code]A[/code] closed (P, B, M), [code]B[/code] slightly open (most consonants, EE), [code]C[/code] open (EH, AE), [code]D[/code] wide open (AA), [code]E[/code] rounded (AO, ER), [code]F[/code] puckered (UW, OW, W), [code]G[/code] teeth on the lip (F, V), [code]H[/code] tongue raised (L) and [code]X[/code] rest.
 		[method parse] reads what Rhubarb writes: TSV ([code]0.37&lt;tab&gt;C[/code] on a line), JSON ([code]mouthCues[/code]) or XML ([code]&lt;mouthCue start="0.37" end="0.55"&gt;C&lt;/mouthCue&gt;[/code]), whichever the text is. Rhubarb itself is not part of the engine: run it on your recordings, put each result next to its audio as [code]&lt;line id&gt;.tsv[/code] ([DialogueVoiceBank] finds it by the line's id) and a [DialogueLipSync] does the rest. Files that are not imported (TSV, XML) need [code]*.tsv[/code] and [code]*.xml[/code] in the export's non-resource file filter; or save the track as a [code].tres[/code] with [method ResourceSaver.save].
 		[method from_stream] makes a track from the loudness of a recording instead: one cue every 40 ms by default, [code]X[/code] where it is quiet and [code]B[/code], [code]C[/code], [code]D[/code] as it gets louder, relative to the loudest part of the line. It reads 16-bit and 8-bit WAV data directly; other streams are played into a buffer, which needs the audio server (that is, a running game).
+		Reading a Rhubarb track and asking it for the mouth at a time:
+		[codeblocks]
+		[gdscript]
+		var track := DialogueLipSyncTrack.new()
+		var err := track.parse("0.00\tX\n0.37\tC\n0.60\tD\n1.10\tX\n")   # Rhubarb's TSV output
+		if err == OK:
+			print(track.get_shape_at(0.5))       # "C"
+			print(track.get_open_at(0.7))        # how open D is, 0 to 1
+			print(track.get_length())            # 1.1
+		[/gdscript]
+		[/codeblocks]
 	</description>
 	<tutorials>
 	</tutorials>
@@ -23,7 +34,7 @@
 		<method name="clear">
 			<return type="void" />
 			<description>
-				Removes every cue.
+				Removes every cue, so the track has no length and [method get_shape_at] says [code]X[/code] everywhere.
 			</description>
 		</method>
 		<method name="from_stream" qualifiers="static">
@@ -37,7 +48,7 @@
 		<method name="get_cue_count" qualifiers="const">
 			<return type="int" />
 			<description>
-				Returns how many cues there are.
+				Returns how many cues the track has (the number of mouth changes, not seconds).
 			</description>
 		</method>
 		<method name="get_error_message" qualifiers="const">
