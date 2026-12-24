@@ -651,7 +651,7 @@ void compound_subject_keys(const CompoundSelector &p_compound, bool p_attributes
 					break;
 				}
 				const uint32_t before = found.size();
-				compound_subject_keys(alt.compounds[alt.compounds.size() - 1], p_attributes, found, p_depth + 1);
+				compound_subject_keys(alt.compounds.back(), p_attributes, found, p_depth + 1);
 				if (found.size() == before) {
 					all = false;
 					break;
@@ -1676,7 +1676,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 				}
 			}
 		}
-		const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
+		const CompoundSelector &subject = sel.compounds.back();
 		for (const SimpleSelector &ss : subject.simple) {
 			if (is.pseudo == PSEUDO_ELEMENT_NONE && ss.type == SEL_PSEUDO_ELEMENT) {
 				is.pseudo = ss.pseudo_element;
@@ -1912,7 +1912,7 @@ static void collect_style_reads(const Selector &p_selector, bool p_quirks, Style
 	if (p_selector.compounds.is_empty()) {
 		return;
 	}
-	const CompoundSelector &subject = p_selector.compounds[p_selector.compounds.size() - 1];
+	const CompoundSelector &subject = p_selector.compounds.back();
 	LocalVector<StyleEngine::Impl::ReadKey> keys;
 	bool universal = false;
 	compound_read_keys(subject, p_quirks, keys, universal);
@@ -2174,6 +2174,7 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 			}
 		}
 		StateInvalidationSet state_set;
+		CompoundBuild rest; // what of the compound is no state pseudo-class
 		if (j < n - 1) {
 			// The state pseudo-classes of this compound go into an invalidation set of their own.
 			for (const SimpleSelector &ss : p_selector.compounds[j].simple) {
@@ -2184,10 +2185,13 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 				if (bits) {
 					state_set.bits |= bits;
 				} else {
-					state_set.compound.compounds.resize(1);
-					state_set.compound.compounds.write[0].simple.push_back(ss);
+					rest.simple.push_back(ss);
 					state_set.compound_empty = false;
 				}
+			}
+			if (!state_set.compound_empty) {
+				state_set.compound.compounds.clear();
+				state_set.compound.compounds.push_back(rest);
 			}
 			if (state_set.bits) {
 				state_set.flags = acc;

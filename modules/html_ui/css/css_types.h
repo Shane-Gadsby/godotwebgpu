@@ -33,6 +33,7 @@
 #include "../dom/html_dom.h"
 
 #include "core/object/ref_counted.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
 
 // CSS syntax (CSS Syntax Level 3) tokens, the stylesheet AST and parsed selectors.
@@ -230,20 +231,6 @@ void css_set_scrollbar_match_state(uint32_t p_state);
 
 struct SelectorList;
 
-struct SimpleSelector {
-	SimpleSelectorType type = SEL_UNIVERSAL;
-	AttributeOp attr_op = ATTR_EXISTS;
-	bool case_insensitive = false;
-	PseudoClass pseudo = PSEUDO_NONE;
-	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
-	StringName name;
-	String value;
-	int32_t nth_a = 0; // An+B for nth-*.
-	int32_t nth_b = 0;
-	Ref<RefCounted> argument_holder; // Owns `argument` (a SelectorList) for :not()/:is()/:where()/nth-child(of S).
-	const SelectorList *argument = nullptr;
-};
-
 enum Combinator : uint8_t {
 	COMBINATOR_NONE, // First compound (leftmost).
 	COMBINATOR_DESCENDANT,
@@ -252,13 +239,162 @@ enum Combinator : uint8_t {
 	COMBINATOR_SUBSEQUENT_SIBLING, // ~
 };
 
+struct SimpleSelector {
+	SimpleSelectorType type = SEL_UNIVERSAL;
+	AttributeOp attr_op = ATTR_EXISTS;
+	bool case_insensitive = false;
+	PseudoClass pseudo = PSEUDO_NONE;
+	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
+	// Where this simple selector sits in its compound (task 775; set by CompoundArray, never by hand). A selector keeps all its simple
+	// selectors in one array; a compound is a run of it, the first of the run carries the combinator to the compound before it.
+	Combinator combinator = COMBINATOR_NONE; // the first of a compound
+	uint16_t compound_pos = 0; // the first of a compound: COMPOUND_START | how many simple selectors it has; any other: how far back the first is
+	StringName name;
+	String value;
+	int32_t nth_a = 0; // An+B for nth-*.
+	int32_t nth_b = 0;
+	Ref<RefCounted> argument_holder; // Owns `argument` (a SelectorList) for :not()/:is()/:where()/nth-child(of S).
+	const SelectorList *argument = nullptr;
+
+	static constexpr uint16_t COMPOUND_START = 0x8000;
+	static constexpr int MAX_COMPOUND_SIZE = 0x7fff;
+};
+
+// A run of simple selectors, as CompoundArray hands them out: iterates and indexes like a Vector<SimpleSelector>.
+struct SimpleSpan {
+	const SimpleSelector *data = nullptr;
+	int count = 0;
+	int size() const { return count; }
+	bool is_empty() const { return count == 0; }
+	const SimpleSelector &operator[](int p_index) const { return data[p_index]; }
+	const SimpleSelector *begin() const { return data; }
+	const SimpleSelector *end() const { return data + count; }
+};
+
+// One compound of a selector, a value that reads the selector's array (it is not stored anywhere: keep what it points into, not it).
 struct CompoundSelector {
 	Combinator combinator = COMBINATOR_NONE; // How this compound relates to the one before it (to its left).
-	Vector<SimpleSelector> simple;
+	SimpleSpan simple;
+};
+
+// A compound while the parser or a loader builds it; CompoundArray::push_back() and take() flatten it. The parser keeps its own on a stack of
+// these that is never freed (selectors.cpp), so a selector parsed makes no block of its own for a compound.
+struct CompoundBuild {
+	Combinator combinator = COMBINATOR_NONE;
+	LocalVector<SimpleSelector> simple;
+};
+
+// The compounds of a selector, left to right (the last is the subject), kept flat in one Vector<SimpleSelector> (task 775): one block for
+// a selector where a Vector of Vectors made one for it and one for every compound, and a match walks one run of memory. A compound is
+// named by `start`, the index of its first simple selector; walking left from the subject costs the previous compound's first index
+// (prev_start()), right from the first its next one (next_start()).
+struct CompoundArray {
+	Vector<SimpleSelector> parts;
+
+	// How many compounds: a walk of the runs (a selector has a few), so the struct carries no count.
+	int size() const {
+		int n = 0;
+		for (int start = 0; start < parts.size(); start = next_start(start)) {
+			n++;
+		}
+		return n;
+	}
+	bool is_empty() const { return parts.is_empty(); }
+	// The compound whose first simple selector is parts[p_start].
+	CompoundSelector at_start(int p_start) const {
+		const SimpleSelector *p = parts.ptr();
+		CompoundSelector c;
+		c.combinator = p[p_start].combinator;
+		c.simple.data = p + p_start;
+		c.simple.count = p[p_start].compound_pos & ~SimpleSelector::COMPOUND_START;
+		return c;
+	}
+	int subject_start() const {
+		const int last = parts.size() - 1;
+		const uint16_t pos = parts.ptr()[last].compound_pos;
+		return (pos & SimpleSelector::COMPOUND_START) ? last : last - pos;
+	}
+	// The first index of the compound before the one starting at p_start; -1 for the first compound.
+	int prev_start(int p_start) const {
+		if (p_start == 0) {
+			return -1;
+		}
+		const uint16_t pos = parts.ptr()[p_start - 1].compound_pos;
+		return (pos & SimpleSelector::COMPOUND_START) ? p_start - 1 : p_start - 1 - pos;
+	}
+	// The first index of the compound after the one starting at p_start; parts.size() for the subject.
+	int next_start(int p_start) const { return p_start + (parts.ptr()[p_start].compound_pos & ~SimpleSelector::COMPOUND_START); }
+
+	// The subject.
+	CompoundSelector back() const { return at_start(subject_start()); }
+
+	// By position: a walk from the first (the matcher and the :has() walk use starts instead).
+	CompoundSelector operator[](int p_index) const {
+		int start = 0;
+		for (int i = 0; i < p_index; i++) {
+			start = next_start(start);
+		}
+		return at_start(start);
+	}
+
+	// Makes room for p_total simple selectors in one block, so the compounds added after it make no other (what a parser does when it knows the
+	// whole selector).
+	void reserve_parts(int p_total) { parts.reserve_exact(p_total); }
+	// Adds a compound at the end; false when it has no simple selector or more than a run can number.
+	bool push_back(const CompoundBuild &p_compound) {
+		const int n = p_compound.simple.size();
+		if (n == 0 || n > SimpleSelector::MAX_COMPOUND_SIZE) {
+			return false;
+		}
+		if (parts.is_empty()) {
+			parts.reserve_exact(n);
+		}
+		for (int i = 0; i < n; i++) {
+			add_part(SimpleSelector(p_compound.simple[i]), i, n, p_compound.combinator);
+		}
+		return true;
+	}
+	// The same, moving the simple selectors out of p_compound (it is left empty): what the parser and the snapshot loader have no more use for.
+	bool take(CompoundBuild &p_compound) {
+		const int n = p_compound.simple.size();
+		if (n == 0 || n > SimpleSelector::MAX_COMPOUND_SIZE) {
+			return false;
+		}
+		if (parts.is_empty()) {
+			parts.reserve_exact(n);
+		}
+		for (int i = 0; i < n; i++) {
+			add_part(std::move(p_compound.simple[i]), i, n, p_compound.combinator);
+		}
+		p_compound.simple.clear();
+		return true;
+	}
+	void clear() {
+		parts.clear();
+	}
+
+	void add_part(SimpleSelector &&p_simple, int p_index, int p_count, Combinator p_combinator) {
+		p_simple.combinator = p_index == 0 ? p_combinator : COMBINATOR_NONE;
+		p_simple.compound_pos = p_index == 0 ? (uint16_t)(SimpleSelector::COMPOUND_START | p_count) : (uint16_t)p_index;
+		parts.push_back(std::move(p_simple));
+	}
+
+	struct Iterator {
+		const CompoundArray *array;
+		int start;
+		CompoundSelector operator*() const { return array->at_start(start); }
+		Iterator &operator++() {
+			start = array->next_start(start);
+			return *this;
+		}
+		bool operator!=(const Iterator &p_other) const { return start != p_other.start; }
+	};
+	Iterator begin() const { return { this, 0 }; }
+	Iterator end() const { return { this, (int)parts.size() }; }
 };
 
 struct Selector {
-	Vector<CompoundSelector> compounds; // Left to right; the last is the subject.
+	CompoundArray compounds;
 	uint32_t specificity = 0; // (a << 20) | (b << 10) | c, each clamped to 1023.
 	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
 };

@@ -444,6 +444,13 @@ Anything new that opens or closes calls `_ui_sound(SOUND_OPEN/CLOSE, node)`; foc
 
 ## Selectors, cascade and view transitions (tasks 182, 183)
 
+A `Selector` keeps its simple selectors flat (task 775): `Selector::compounds` is a `CompoundArray`, one `Vector<SimpleSelector>` (`parts`) where a
+compound is a run, the first simple selector of the run carrying the combinator to the compound before it and the length of the run, the others how far
+back the run starts. `compounds[i]`, `compounds.back()` and range-for hand out `CompoundSelector` values (a combinator and a span of the array: not stored,
+not to be kept; keep the array or `&simple[0]`). The matcher and the `:has()` walk name a compound by the index of its first simple selector
+(`at_start()`, `prev_start()`, `next_start()`, `subject_start()`). The parser builds `CompoundBuild`s on a per thread stack and `assign()` moves them into
+the one exactly sized block; a compound of more than 32,767 simple selectors is an invalid selector. The snapshot bytes are as they were.
+
 `:has()`: a relative `SelectorList` (`compounds[0].combinator` relates the first compound to the anchor), matched forward by
 `_has_match_from`, a leaf of the style-sharing fingerprint, and spending the selector matcher's 50000-step budget. Invalidation is
 `StyleEngine::Impl::has_entries`: each `HasEntry` lists per compound the classes, ids, attributes and state bits it reads; a change

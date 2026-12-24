@@ -1332,7 +1332,7 @@ TEST_CASE("[HtmlUI][Parse] Selectors: An+B micro syntax") {
 		const bool ok = css_parse_selector_list(c.selector, list);
 		CHECK_MESSAGE(ok, c.selector);
 		if (ok) {
-			const SimpleSelector &s = list.selectors[0].compounds[0].simple[0];
+			const SimpleSelector s = list.selectors[0].compounds[0].simple[0];
 			CHECK_MESSAGE(s.nth_a == c.a, c.selector);
 			CHECK_MESSAGE(s.nth_b == c.b, c.selector);
 		}

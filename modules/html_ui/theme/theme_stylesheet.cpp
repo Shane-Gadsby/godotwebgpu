@@ -690,7 +690,7 @@ static RuleInfo _analyse_rule(const CssRule &p_rule) {
 		if (!_is_theme_selector(sel)) {
 			continue;
 		}
-		const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
+		const CompoundSelector &subject = sel.compounds.back();
 		String type;
 		bool has_class = false;
 		bool is_root = false;
@@ -1126,7 +1126,7 @@ public:
 				if (!_is_theme_selector(sel)) {
 					continue;
 				}
-				const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
+				const CompoundSelector &subject = sel.compounds.back();
 				String type;
 				Vector<String> classes;
 				for (const SimpleSelector &s : subject.simple) {
@@ -1293,7 +1293,7 @@ public:
 				String type;
 				Vector<String> classes;
 				bool unbounded = false;
-				for (const SimpleSelector &s : sel.compounds[sel.compounds.size() - 1].simple) {
+				for (const SimpleSelector &s : sel.compounds.back().simple) {
 					if (s.argument) {
 						unbounded = true;
 					}
