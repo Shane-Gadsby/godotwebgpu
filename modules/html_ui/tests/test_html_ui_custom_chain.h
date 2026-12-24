@@ -359,4 +359,23 @@ TEST_CASE("[HtmlUI][CustomChain] an element below a skipped subtree that starts 
 	memdelete(view);
 }
 
+// Task 815: whether an element has a pseudo-element style is asked of every element a walk visits, and answered from StyleResult::pseudo_owners.
+// An element whose only reader of a custom property is its pseudo-element is visited and styled again when an ancestor changes it.
+TEST_CASE("[HtmlUI][CustomChain] a pseudo-element that reads a property of an ancestor gets the new value") {
+	const String html = "<style>#p::before{content:'a';color:var(--c)}</style><div id='root' style='--c:rgb(255, 0, 0)'><div><p id='p'>y</p></div></div>";
+	for (const bool skip : { true, false }) {
+		HtmlView *view = make(html, true, skip);
+		const NodeId p = view->get_dom().get_element_by_id("p");
+		const ComputedStyle *before = view->get_style_result().get_pseudo(p, PSEUDO_ELEMENT_BEFORE);
+		REQUIRE(before);
+		CHECK(before->color == Color(1, 0, 0));
+		view->get_element_by_id("root")->set_style("--c", "rgb(0, 0, 255)");
+		view->update_now();
+		before = view->get_style_result().get_pseudo(p, PSEUDO_ELEMENT_BEFORE);
+		REQUIRE(before);
+		CHECK(before->color == Color(0, 0, 1));
+		memdelete(view);
+	}
+}
+
 } // namespace TestHtmlUICustomChain

@@ -500,6 +500,7 @@ public:
 	uint64_t get_restyled_element_count() const;
 	uint32_t get_unkeyed_state_reads() const; // the state bits some selector reads on an element of any kind (a test hook: the rest are read on named ids, classes or tags only)
 	uint64_t get_style_walk_children() const; // children the update's walk looked at since the engine was made (a work counter for the tests)
+	uint32_t get_whole_style_updates_for_test() const; // updates that made a whole style (one that only patches inline values does not, task 815)
 	// Custom properties without a private style copy for every descendant (task 684). `maps_built` is the number of custom property maps
 	// made since the engine was made, `slot_copies` the style copies a changed inherited map made, `slot_moves` the elements that took
 	// the copy another had made for the same old style and the same new map. `set_shared_custom_slots_for_test(false)` is the control:
