@@ -5469,6 +5469,10 @@ uint64_t StyleEngine::get_style_walk_children() const {
 	return impl->walk_children;
 }
 
+uint32_t StyleEngine::get_whole_style_updates_for_test() const {
+	return impl->whole_style_updates;
+}
+
 StyleEngine::CustomCounts StyleEngine::get_custom_counts() const {
 	return impl->custom_counts;
 }
@@ -5985,7 +5989,9 @@ struct StyleUpdate {
 	Dom &dom;
 	StyleResult &result;
 	RestyleScratch &scratch;
-	ComputedStyle &ns; // (written whole before it is read: compute_style() or take_donor()'s copy; an element that adopts a donor never makes it)
+	// The style an element is worked out into, written whole before it is read (compute_style() or take_donor()'s copy). Made when the first
+	// element needs one: an update that only patches inline values never makes it (a whole style is costly to make and free, task 815).
+	ComputedStyle &ns() { return scratch.result(); }
 
 	bool full = false;
 	bool any_change = false;
@@ -6068,7 +6074,7 @@ struct StyleUpdate {
 	uint8_t diff = 0;
 
 	StyleUpdate(Impl &p_impl, Dom &p_dom, StyleResult &r_result, RestyleScratch &r_scratch) :
-			I(p_impl), dom(p_dom), result(r_result), scratch(r_scratch), ns(r_scratch.result()) {}
+			I(p_impl), dom(p_dom), result(r_result), scratch(r_scratch) {}
 
 	static const StringName &body_tag() {
 		static const StringName tag("body");
@@ -6183,6 +6189,7 @@ struct StyleUpdate {
 			result.clear_styles(keep_old ? &I.prev_pool : nullptr);
 			result.pseudo_styles.clear();
 			result.pseudo_index.clear();
+			result.pseudo_owners.clear();
 			I.prev_index.clear();
 			if (keep_old) {
 				I.prev_index.resize(dom.size());
@@ -6267,7 +6274,8 @@ struct StyleUpdate {
 	}
 
 	bool has_pseudo_styles(NodeId p_element) {
-		if (!I.has_any_pseudo_rules()) {
+		// Asked of every element a walk visits: one lookup says no for those that never had a pseudo-element's style, not one per pseudo-element.
+		if (!I.has_any_pseudo_rules() || !result.pseudo_owners.has(p_element)) {
 			return false;
 		}
 		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
@@ -6629,7 +6637,7 @@ struct StyleUpdate {
 		if (adoptable(*de.style)) {
 			adopt_slot = p_donor;
 		} else {
-			ns = *de.style;
+			ns() = *de.style;
 		}
 	}
 
@@ -6716,19 +6724,19 @@ struct StyleUpdate {
 		if (!got_donor) {
 			{
 				ElementReadScope<StyleEngine::Impl> reads(I, reads_vp);
-				I.compute_style(dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns, kw);
+				I.compute_style(dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns(), kw);
 			}
 			style_class = I.next_style_class++;
 			if ((*I.cascade_ptr).tree_counts & 4) {
 				shareable = false; // a var() brought sibling-index() in: what it gave is this element's
 			}
 			if (shareable) {
-				if (adoptable(ns)) {
+				if (adoptable(ns())) {
 					adopt_possible_for_new = true; // the element's own slot becomes the donor, below
 				} else {
 					// Its style is changed from here on (an animation, the body's overflow): the siblings take this one.
 					I.trim_shared_styles(result.styles, dom.size());
-					const int32_t donor = result.styles.add_donor(ns, share_key);
+					const int32_t donor = result.styles.add_donor(ns(), share_key);
 					result.styles.klass(donor) = style_class;
 					result.styles.keyword(donor) = (uint8_t)kw;
 					result.styles.uses_customs(donor) = uses_customs;
@@ -6807,8 +6815,8 @@ struct StyleUpdate {
 				I.styled_once.insert(once_key);
 			}
 			const ComputedStyle *was = had_old ? &result.styles[slot] : prev_old;
-			from_starting = (first && !was) || (was && was->display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
-			if (from_starting && ns.display != DISPLAY_NONE) {
+			from_starting = (first && !was) || (was && was->display == DISPLAY_NONE && ns().display != DISPLAY_NONE);
+			if (from_starting && ns().display != DISPLAY_NONE) {
 				CascadeResult &starting_cascade = I.starting_cascade();
 				starting_cascade.clear();
 				I.collect_matches(dom, child, PSEUDO_ELEMENT_NONE, &I.filter, starting_cascade, parent_style, true);
@@ -6823,18 +6831,18 @@ struct StyleUpdate {
 			}
 		}
 		if (from_starting) {
-			I.anim_style_changed(dom, child, parent_style, &starting_style, ns, true);
+			I.anim_style_changed(dom, child, parent_style, &starting_style, ns(), true);
 		} else {
 			const ComputedStyle *was = had_old ? &result.styles[slot] : prev_old;
-			I.anim_style_changed(dom, child, parent_style, was, ns, was != nullptr);
+			I.anim_style_changed(dom, child, parent_style, was, ns(), was != nullptr);
 		}
-		I.anim_refresh_custom(dom, child, parent_style, parent_kw, (*I.cascade_ptr), ns, kw);
+		I.anim_refresh_custom(dom, child, parent_style, parent_kw, (*I.cascade_ptr), ns(), kw);
 		if (adopt_possible_for_new && I.anims.getptr(child)) {
 			adopt_possible_for_new = false; // it declares transitions and one started after all: the style is its own
 		}
 		// Query containers: record this element's type, names and font size after animations/transitions settle its
 		// displayed display (an allow-discrete transition leaving display: none keeps it a container until it hides).
-		if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
+		if (I.note_container(child, ns()) && (I.has_container_rules || I.has_cq_units)) {
 			container_restyle = true;
 		}
 		if (const ElementAnim *running = I.anims.getptr(child)) {
@@ -6847,42 +6855,42 @@ struct StyleUpdate {
 	void propagate_body_overflow() {
 		// Overflow: propagation to the viewport. The body's overflow belongs to the viewport when the root's own is visible, and the
 		// body itself is then used as overflow: visible (the root's is dealt with where the viewport's overflow is read).
-		ns.overflow_propagated = false;
-		if (parent_style && dom.get(child).tag == body_tag() && dom.get(parent_node).parent == doc && child == dom.get_body() && parent_style->overflow_x == OVERFLOW_VISIBLE && parent_style->overflow_y == OVERFLOW_VISIBLE && ns.display != DISPLAY_NONE && (ns.overflow_x != OVERFLOW_VISIBLE || ns.overflow_y != OVERFLOW_VISIBLE)) {
-			ns.overflow_propagated = true;
-			ns.propagated_overflow_x = ns.overflow_x;
-			ns.propagated_overflow_y = ns.overflow_y;
-			ns.overflow_x = OVERFLOW_VISIBLE;
-			ns.overflow_y = OVERFLOW_VISIBLE;
+		ns().overflow_propagated = false;
+		if (parent_style && dom.get(child).tag == body_tag() && dom.get(parent_node).parent == doc && child == dom.get_body() && parent_style->overflow_x == OVERFLOW_VISIBLE && parent_style->overflow_y == OVERFLOW_VISIBLE && ns().display != DISPLAY_NONE && (ns().overflow_x != OVERFLOW_VISIBLE || ns().overflow_y != OVERFLOW_VISIBLE)) {
+			ns().overflow_propagated = true;
+			ns().propagated_overflow_x = ns().overflow_x;
+			ns().propagated_overflow_y = ns().overflow_y;
+			ns().overflow_x = OVERFLOW_VISIBLE;
+			ns().overflow_y = OVERFLOW_VISIBLE;
 		}
 	}
 
 	void put_style_in_slot() {
 		Node &cn = dom.get_mut(child);
 		// The root's overflow turning visible, or not, changes which of the two the viewport takes it from.
-		root_overflow_flip = had_old && dom.get(child).parent == doc && ((result.styles[slot].overflow_x == OVERFLOW_VISIBLE && result.styles[slot].overflow_y == OVERFLOW_VISIBLE) != (ns.overflow_x == OVERFLOW_VISIBLE && ns.overflow_y == OVERFLOW_VISIBLE));
+		root_overflow_flip = had_old && dom.get(child).parent == doc && ((result.styles[slot].overflow_x == OVERFLOW_VISIBLE && result.styles[slot].overflow_y == OVERFLOW_VISIBLE) != (ns().overflow_x == OVERFLOW_VISIBLE && ns().overflow_y == OVERFLOW_VISIBLE));
 		if (had_old) {
-			diff |= css_diff_styles(result.styles[slot], ns);
+			diff |= css_diff_styles(result.styles[slot], ns());
 			bool only_custom = false;
-			const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(result.styles[slot], ns)));
-			inherits_changed = diff != 0 && (inherit_keyword_differs || result.styles[slot].display != ns.display || I.inherited_differs(result.styles[slot], ns, &only_custom));
+			const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(result.styles[slot], ns())));
+			inherits_changed = diff != 0 && (inherit_keyword_differs || result.styles[slot].display != ns().display || I.inherited_differs(result.styles[slot], ns(), &only_custom));
 			customs_only = inherits_changed && only_custom && !inherit_keyword_differs;
-			customs_bloom = customs_only ? custom_map_changes(result.styles[slot].custom_properties, ns.custom_properties, I.custom_changes_memo) : 0;
-			result.note_style(ns);
+			customs_bloom = customs_only ? custom_map_changes(result.styles[slot].custom_properties, ns().custom_properties, I.custom_changes_memo) : 0;
+			result.note_style(ns());
 			if (adopt_possible_for_new && (result.styles.refs(slot) > 1 || result.styles.is_donor(slot))) {
 				// It becomes the donor, which is never written: a slot the element has to itself and that nobody hands out is
 				// written in place (the boxes keep its address), any other is not.
-				const int32_t fresh = result.styles.add(std::move(ns));
+				const int32_t fresh = result.styles.add(std::move(ns()));
 				result.move_to_slot(dom, child, fresh);
 				slot = fresh;
 			} else {
-				*result.writable(dom, child) = std::move(ns);
+				*result.writable(dom, child) = std::move(ns());
 				slot = dom.get(child).style_index; // a shared style was copied first
 			}
 		} else {
 			diff = STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
-			result.note_style(ns);
-			slot = result.styles.add(std::move(ns));
+			result.note_style(ns());
+			slot = result.styles.add(std::move(ns()));
 			cn.style_index = slot;
 		}
 		result.styles.keyword(slot) = (uint8_t)kw;
@@ -6974,6 +6982,7 @@ struct StyleUpdate {
 									entry.declared = (*I.cascade_ptr).touched;
 									result.pseudo_index[key] = result.pseudo_styles.size();
 									result.pseudo_styles.push_back(entry);
+									result.pseudo_owners.insert(child);
 								}
 								diff |= STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 							}
@@ -7141,6 +7150,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	up.restyle_for_viewport();
 	up.start_walk();
 	up.walk();
+	if (restyle_scratch.computed) {
+		I.whole_style_updates++;
+	}
 	return up.finish();
 }
 

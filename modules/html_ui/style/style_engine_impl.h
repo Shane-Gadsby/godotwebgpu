@@ -695,6 +695,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	void mark_viewport_readers(Dom &p_dom, StyleResult &r_result);
 	bool resize_selective = true; // (tests) false: a resize that reads the size restyles every element, as it did
 	uint32_t index_builds = 0; // (tests)
+	uint32_t whole_style_updates = 0; // updates that had to make a whole style to work an element out into (tests)
 	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
 	uint32_t hit_stamp = 1; // bumped when a style gains or loses what hit testing prunes by (ComputedStyle::hit_special())
