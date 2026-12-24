@@ -127,4 +127,17 @@ TEST_CASE("[HtmlUI][Frameworks] selectors of Chrome's own parts and :autofill ar
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Frameworks] -webkit-focus-ring-color is Chrome's focus ring colour, so daisyUI's `outline: 5px auto -webkit-focus-ring-color` is kept") {
+	HtmlView *view = make_view("<style>.a { outline: 5px auto -webkit-focus-ring-color; } .b { outline: 2px solid; outline-color: -webkit-focus-ring-color; } :root.dark { color-scheme: dark; }</style>"
+							   "<p id=a class=a>a</p><p id=b class=b>b</p>");
+	CHECK_EQ(count_kind(view, "invalid_value"), 0);
+	CHECK_EQ(style_of(view, "a", "outline-color"), "rgb(16, 16, 16)"); // Chrome 159 on Linux, light scheme
+	CHECK_EQ(style_of(view, "a", "outline-width"), "5px");
+	CHECK_EQ(style_of(view, "b", "outline-color"), "rgb(16, 16, 16)");
+	memdelete(view);
+	view = make_view("<style>html { color-scheme: dark; } p { outline: 1px solid -webkit-focus-ring-color; }</style><p id=a>a</p>");
+	CHECK_EQ(style_of(view, "a", "outline-color"), "rgb(238, 238, 238)"); // Chrome's dark scheme value
+	memdelete(view);
+}
+
 } // namespace TestHtmlUICssFrameworks
