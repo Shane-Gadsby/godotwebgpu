@@ -87,4 +87,23 @@ TEST_CASE("[HtmlUI][Incremental] a layout that is done in part counts no reason"
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Incremental] get_update_stats() reports the bails, in all and by reason") {
+	HtmlView *view = make_view("<style>table{border-collapse:collapse}td{border:1px solid #000}</style><p id=a>x</p><table><tr><td>1</td></tr></table>");
+	const Dictionary before = view->get_update_stats();
+	const Dictionary reasons_before = before["incremental_bail_reasons"];
+	CHECK(reasons_before.size() == INCREMENTAL_BAIL_COUNT - 1); // (every key is always there, under a name of its own)
+	view->get_element_by_id("a")->set_style("height", "30px");
+	view->update_now();
+	const Dictionary after = view->get_update_stats();
+	const Dictionary reasons_after = after["incremental_bail_reasons"];
+	CHECK((int64_t)after["incremental_bails"] == (int64_t)before["incremental_bails"] + 1);
+	CHECK((int64_t)reasons_after["collapsed_tables"] == (int64_t)reasons_before["collapsed_tables"] + 1);
+	int64_t sum = 0;
+	for (const KeyValue<Variant, Variant> &kv : reasons_after) {
+		sum += (int64_t)kv.value;
+	}
+	CHECK(sum == (int64_t)after["incremental_bails"]);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIIncrementalBails

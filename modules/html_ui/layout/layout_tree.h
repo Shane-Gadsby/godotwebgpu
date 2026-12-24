@@ -821,6 +821,8 @@ struct ParagraphKeep {
 };
 
 // Why a partial (incremental) layout gave up and the page was laid out in full: LayoutTree::incremental_bails counts each (task 620).
+// HtmlView.get_update_stats() reports the counts as "incremental_bail_reasons": a new reason is a new entry here, in
+// incremental_bail_name() and in the class XML.
 enum IncrementalBail : uint8_t {
 	INCREMENTAL_BAIL_NONE,
 	INCREMENTAL_BAIL_NOT_RETAINED, // incremental layout is off, there is no retained layout, or it is of other styles
@@ -850,6 +852,9 @@ enum IncrementalBail : uint8_t {
 	INCREMENTAL_BAIL_SUMMARY_GUARD, // a cached box answered from a summary and was not laid out again
 	INCREMENTAL_BAIL_COUNT,
 };
+
+// The key of a reason in HtmlView.get_update_stats() ("none" for INCREMENTAL_BAIL_NONE).
+const char *incremental_bail_name(IncrementalBail p_reason);
 
 class LayoutTree {
 public:
