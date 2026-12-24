@@ -128,6 +128,25 @@ TEST_CASE("[HtmlUI][FontFaces] registering the same faces again keeps what was r
 	FontResolver::clear_font_faces(true);
 }
 
+// Task 663: italics and bold made from an upright face reach the text server: the glyphs lean sideways (x grows with y), as in the engine's default
+// italics, and the view's wrapper round the fallback chain keeps what the face was given.
+TEST_CASE("[HtmlUI][FontFaces] italics and bold of an upright face are slanted and emboldened where the glyphs are drawn") {
+	FontResolver::clear_font_faces(true);
+	FontResolver::register_font_face("Ghost", 400, FONT_STYLE_NORMAL, held_face());
+	ComputedStyle s = ghost_style();
+	s.font_style = FONT_STYLE_ITALIC;
+	s.font_weight = 700;
+	const Ref<Font> font = FontResolver::resolve(s);
+	REQUIRE(font.is_valid());
+	const TypedArray<RID> rids = font->get_rids();
+	REQUIRE(!rids.is_empty());
+	const Transform2D t = TS->font_get_transform(rids[0]);
+	CHECK(t.columns[0].y == doctest::Approx(0.2));
+	CHECK(t.columns[1].x == 0);
+	CHECK(TS->font_get_embolden(rids[0]) == doctest::Approx(0.4));
+	FontResolver::clear_font_faces(true);
+}
+
 TEST_CASE("[HtmlUI][FontFaces] a new view with the page's @font-face rules leaves the fonts of the views before it resolved") {
 	FontResolver::clear_font_faces(true);
 	Ref<FontFile> face = held_face();
