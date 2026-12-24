@@ -91,6 +91,7 @@ POOL_MEMBER(popups_leave_view, PROPERTY, "a property of the view, set back to a 
 POOL_MEMBER(clip_released_for_layer, RESET, "INTERACTION: the view's clip is put back; an open popup (a picker, a menu, a tooltip) comes from input, and the next update releases it again if one is still open")
 POOL_MEMBER(script_handlers_enabled, PROPERTY, "a property of the view, set back to a new view's value")
 POOL_MEMBER(base_path, KEEP, "the page itself: its document and where it came from")
+POOL_MEMBER(component_scope, KEEP, "the page itself: the mod a page comes from (HtmlMod::load_page sets it with the page, task 798); a pooled view goes back only to the same page")
 POOL_MEMBER(dom, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
 POOL_MEMBER(style_engine, RESET, "MOTION: the style engine's animations and transitions are cancelled and the elements that moved restyle as for the first time")
 POOL_MEMBER(style_result, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
