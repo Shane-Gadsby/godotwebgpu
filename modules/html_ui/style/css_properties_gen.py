@@ -424,7 +424,7 @@ def generate_style_tables(json_path, out_dir):
             if rare:
                 member, _, index = muts[0].split(".", 1)[1].partition("[")
                 ref = muts[0]
-                body = body.replace(f"s.{ref}", "value").replace("return ", "return ", 1)
+                body = body.replace(f"s.{ref}", "value")
                 call = (
                     f"css_apply_record_at(s, &{rare}_record::{member}, {index[:-1]}"
                     if index
