@@ -858,6 +858,7 @@ not the numbers.
    An outer `box-shadow` is drawn as the frame around the part of its box that hides it, not as a quad under the whole box (the test page of cards with `0 2px 8px` shades 35% of the pixels it did), and the shader
    reads its numbers once a vertex. A `backdrop-filter` or `mix-blend-mode` layer copies its own rectangle of the render target (grown by the blur's reach), not the whole target: three frosted panels no longer
    copy and blur three screens. `GODOT_HTML_UI_SHADOW_RING=0` and `GODOT_HTML_UI_COPY_RECT=0` turn those two off.
+   A `blur()` costs texture fetches per pixel it covers, whatever its radius: up to 46 on Mobile and Compatibility (typically 16 to 24), so a full-screen `backdrop-filter: blur()` is the dearest thing on a phone.
    A layer drawn through a viewport of its own (`mix-blend-mode`, `isolation`, a group over a projected plane) whose content has no `shader()`, Lottie, canvas, video or other moving part renders once, then only when something inside it changes
    (a change beside it renders it no more: `viewport_renders_armed` in the painter's stats), and the data texture of a list that outgrows its rows grows in place instead of recording the whole page again. `GODOT_HTML_UI_QUIET_LAYERS=0` and
    `GODOT_HTML_UI_GROW=0` turn those two off (A/B runs and the pixel tests).

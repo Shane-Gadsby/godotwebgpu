@@ -170,6 +170,39 @@ async function applyStates(page) {
 	}
 }
 
+let gpuList = null;
+function loadGpuList() {
+	if (gpuList === null) {
+		const f = path.join(HERE, "chrome_gpu.txt");
+		gpuList = fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").map((l) => l.replace(/#.*/, "").trim()).filter((l) => l) : [];
+	}
+	return gpuList;
+}
+
+// What a headed Chrome says its WebGPU adapter is ("nvidia lovelace"), "none" when it has none: the fixtures listed are drawn by the
+// card only when it is the card. navigator.gpu needs a page on http://127.0.0.1, so this serves one.
+async function probeAdapter(b) {
+	const page = await b.newPage();
+	const server2 = await serve(HERE);
+	try {
+		await page.goto(`http://127.0.0.1:${server2.address().port}/fixtures/blur_sizes.html`);
+		return await page.evaluate(async () => {
+			if (!navigator.gpu) {
+				return "none (no navigator.gpu)";
+			}
+			const a = await navigator.gpu.requestAdapter();
+			if (!a) {
+				return "none";
+			}
+			const i = a.info || {};
+			return `${i.vendor || "?"} ${i.architecture || ""}${a.isFallbackAdapter ? " fallback" : ""}`.trim();
+		});
+	} finally {
+		server2.close();
+		await page.close();
+	}
+}
+
 const names = [];
 let outDir = path.join(HERE, "results", "chrome");
 const argv = process.argv.slice(2);
@@ -208,16 +241,39 @@ if (fs.existsSync(systemChrome)) {
 	browser = await launchChrome({mode: "plain", headless: true, args, pw});
 	which = "chromium (playwright bundled)";
 }
-console.log(`chrome_shot: ${which} ${browser.version()}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, ${todo.length} fixtures`);
+console.log(`chrome_shot: ${which} ${browser.version()}, headless (the rest), ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, ${todo.length} fixtures`);
 // A fixture whose name ends in _2x is shot at device scale factor 2 (800x600 pixels): the Godot half draws it in an 800x600 window with
 // the canvas scaled 2x, so the SVG and image-set() cases can be judged at the density they exist for.
-const shots = [{scale: 1, browser, names: todo.filter((n) => !n.endsWith("_2x") && !n.startsWith("sb_"))}];
+const gpuNames = todo.filter((n) => gpuListed(n));
+const shots = [{scale: 1, browser, names: todo.filter((n) => !n.endsWith("_2x") && !n.startsWith("sb_") && !gpuNames.includes(n))}];
 const wantsClassic = todo.filter((n) => n.startsWith("sb_"));
 if (wantsClassic.length) {
 	const browserClassic = fs.existsSync(systemChrome)
 		? await launchChrome({mode: "plain", headless: true, args: classicArgs, pw, executablePath: systemChrome, ignoreDefaultArgs: ["--hide-scrollbars"]})
 		: await launchChrome({mode: "plain", headless: true, args: classicArgs, pw, ignoreDefaultArgs: ["--hide-scrollbars"]});
 	shots.push({scale: 1, browser: browserClassic, names: wantsClassic, close: true});
+}
+// Task 801: the fixtures listed in chrome_gpu.txt are shot by a headed Chrome on the real card (pb proc browser-gpu: headed, on a display),
+// because headless Chrome rasterises in software and its blur is 4% to 6% narrower than the GPU's (a Gaussian of 94% to 95% of the radius
+// at 8 px and over, 103% to 106% at 2 to 4 px; GPU Chrome draws 99% to 101%, which is what a user's Chrome draws). run.sh gives this
+// script a display when the list matches. PIXEL_CHROME_GPU=0 shoots everything headless again, which is how the "before" numbers of
+// webgpu_notes/pending/801.md were made.
+function gpuListed(n) {
+	if (process.env.PIXEL_CHROME_GPU === "0" || n.endsWith("_2x") || n.startsWith("sb_")) {
+		return false;
+	}
+	return loadGpuList().some((g) => (g.endsWith("*") ? n.startsWith(g.slice(0, -1)) : n === g));
+}
+if (gpuNames.length) {
+	const argsGpu = [...baseArgs, "--force-device-scale-factor=1"];
+	const browserGpu = await launchChrome({mode: "real", headless: false, args: argsGpu, pw, executablePath: systemChrome});
+	const adapter = await probeAdapter(browserGpu);
+	console.log(`chrome_shot: ${gpuNames.length} fixtures from chrome_gpu.txt: headed ${browserGpu.version()} on ${adapter}`);
+	if (!/nvidia|amd|intel/i.test(adapter) || /swiftshader|llvmpipe|software/i.test(adapter)) {
+		console.error(`chrome_shot: headed Chrome got no real adapter (${adapter}); its blur would be the software one. Is there a display (xvfb-run) and a free card (pb proc gpu-preflight)?`);
+		process.exit(2);
+	}
+	shots.push({scale: 1, browser: browserGpu, names: gpuNames, close: true});
 }
 const wants2x = todo.filter((n) => n.endsWith("_2x"));
 if (wants2x.length) {

@@ -2528,13 +2528,16 @@ void CanvasPainter::_apply_material(Node *p_node, const MaterialSpec &p_spec) {
 	p_node->material_hash = p_spec.params_hash;
 }
 
-// The variance (px^2) of each mip level of the back buffer, which the engine blurs as it makes it (CopyEffects::gaussian_blur: each
-// level adds a Gaussian of about 1.8 of its own texels, so the deviation roughly doubles per level). Measured on the compute
-// path (Forward+) by blurring an edge and reading the width of its slope, and the same on the raster path (Mobile, a lighter 13-tap kernel;
-// the last three of its levels are extrapolated, the 8 bit buffer cannot show their slope).
+// The variance (px^2) of each mip level of the back buffer, which the engine blurs as it makes it (each level adds the blur of the engine's
+// 13-tap downsample, about 1.8 of its own texels, so the deviation roughly doubles per level). Measured by blur_table/probe.gd, the way the
+// painter reads a level (textureLod through a linear sampler, so the bilinear upsample is in the number): a hard edge is drawn and the variance of its
+// slope read back, on the compute path (Forward+) and on the raster path (Mobile and Compatibility, which agree to 0.5%; their kernel is lighter).
+// The last two levels are the level before times four: the picture is not wide enough to show the slope of a Gaussian of 120 px.
+// Before task 749 the table held numbers that were 5% to 20% off at levels 1 to 5 (Mobile and Compatibility: 3.0 and 13.2 where the levels are 2.5
+// and 11.5), so the taps blurred by the wrong rest: a 4 px blur drew 3.6 px and a 32 px blur 29 px on those two, 3.8 and 31.4 on Forward+.
 static PackedFloat32Array _filter_lod_variances() {
-	static const float compute_path[8] = { 0.0f, 12.8f, 60.9f, 260.0f, 1049.0f, 4200.0f, 16800.0f, 67000.0f };
-	static const float raster_path[8] = { 0.0f, 3.0f, 13.2f, 41.0f, 204.0f, 860.0f, 3600.0f, 15000.0f };
+	static const float compute_path[8] = { 0.0f, 11.4f, 58.5f, 243.7f, 974.0f, 3897.0f, 15590.0f, 62350.0f };
+	static const float raster_path[8] = { 0.0f, 2.5f, 11.5f, 47.6f, 190.0f, 759.0f, 3039.0f, 12146.0f };
 	static const bool mobile = RenderingServer::get_singleton() && RenderingServer::get_singleton()->get_current_rendering_method() != "forward_plus";
 	static const PackedFloat32Array cached = [&]() {
 		const float *src = mobile ? raster_path : compute_path;

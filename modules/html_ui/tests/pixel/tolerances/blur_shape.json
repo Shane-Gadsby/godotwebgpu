@@ -1,0 +1,5 @@
+{
+ "mean": 1.85,
+ "off": 0.02,
+ "why": "bright dots and 45 degree edges blurred by 4 to 32 px on Forward+: mean 1.67, 1.6% of pixels off against headed Chrome on the card; its compute mip levels are blurred by about two texels of their own, so it keeps its taps (task 749 part four); Mobile and Compatibility have their own numbers"
+}

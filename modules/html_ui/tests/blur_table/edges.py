@@ -40,12 +40,14 @@ def measure(folder):
                 # the bar's left edge, from white (left) to black (right): the slope is the drop; look between x = 10 and 110
                 row = img[y]
                 seg = row[10:110]
-                d = np.clip(-np.diff(seg), 0, None)
+                d = -np.diff(
+                    seg
+                )  # signed, not clipped to the drops: a level of noise in the flat far from the edge then cancels
                 x0 = 10
             else:
                 row = img[y]
                 seg = row[100:300]
-                d = np.clip(np.diff(seg), 0, None)  # black left, white right: a rise
+                d = np.diff(seg)  # black left, white right: a rise
                 x0 = 100
             total = d.sum()
             if total <= 0:

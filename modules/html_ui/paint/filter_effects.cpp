@@ -404,22 +404,36 @@ vec2 spos(vec2 uv0, vec2 suv0, vec2 px, vec2 p, mat2 to_uv, mat2 to_px) {
 }
 
 // A Gaussian blur of standard deviation s px (screen), centred p px from this fragment, of the stage-graded picture. A mip level of
-// the picture is already blurred (the engine blurs each level as it makes it: lod_var is the variance, px^2, of level i), so the
-// level whose blur is the largest not over s is read and the rest of the blur is a small kernel over its texels: up to 13 taps a
-// side, the bilinear fetches standing in for pairs of texels. Level 0 is the picture itself, for a blur the first level overshoots.
+// the picture is already blurred (the engine blurs each level as it makes it: lod_var is the variance, px^2, of level i), and the rest
+// of the blur is a small Gaussian kernel over that level.
+//
+// The compute path's levels (Forward+) are blurred by about two of their own texels, so they read smoothly between texels: the level
+// whose blur is the largest not over s is read, with up to 13 bilinear taps a side standing in for pairs of texels.
+//
+// The raster path's levels (Mobile and Compatibility) are blurred by less than one, so each is visibly a grid of squares, and a few
+// spread-out bilinear taps leave that grid in the result (a blurred dot comes out square, an edge in stairs: task 749, part four).
+// There the level is kept fine against the blur (its texel at most 0.7 of s, or level 1) and the Gaussian is taken at the texel
+// centres, with its centre between them: the sum is then the same smooth function wherever the fragment falls on the level's grid.
+// Two neighbouring texels are one bilinear fetch (their weighted middle), so 3 sigma to each side takes k fetches a side,
+// k = ceil(3 sigma in texels), and the corners of the square, under 0.2% of the weight each, are left out: 9 to 46 fetches.
+//
+// Level 0 is the picture itself, for a blur the first level overshoots.
 vec4 gauss(vec2 uv0, vec2 suv0, vec2 px, vec2 p, float s, int first, int count, mat2 to_uv, mat2 to_px, vec2 rect_px, float k) {
 	if (s < 0.25) {
 		return grade(textureLod(screen_texture, spos(uv0, suv0, px, p, to_uv, to_px), 0.0), first, count) * clip_cov((uv0 + to_uv * p) * rect_px, k);
 	}
+	bool grid = lod_var[1] < 6.0; // the raster path's levels
 	int lvl = 0;
 	for (int i = 1; i < 8; i++) {
-		if (lod_var[i] <= s * s) {
+		if (lod_var[i] <= s * s && (!grid || exp2(float(i)) <= max(s * 0.7, 2.0))) {
 			lvl = i;
 		}
 	}
 	float flvl = float(lvl);
 	float scale = exp2(flvl);
-	float sl = sqrt(max(s * s - lod_var[lvl], 0.0)) / scale; // what is left to blur, in texels of the level
+	// The level's variance includes the bilinear read between its texels (scale^2 / 6 on average), which taps at texel centres do not do.
+	float own = grid && lvl > 0 ? lod_var[lvl] - scale * scale / 6.0 : lod_var[lvl];
+	float sl = sqrt(max(s * s - own, 0.0)) / scale; // what is left to blur, in texels of the level
 	// The level's picture is blurred already but its clip edge is not (the taps below blur that by the rest of s only), so the edge is
 	// softened by what the level did: the slope of a Gaussian edge of that deviation, 0.4 per px, where level 0's is a pixel wide.
 	float kc = k * 0.4 / max(sqrt(lod_var[lvl]), 0.4);
@@ -427,45 +441,83 @@ vec4 gauss(vec2 uv0, vec2 suv0, vec2 px, vec2 p, float s, int first, int count, 
 		vec4 one = grade(textureLod(screen_texture, spos(uv0, suv0, px, p, to_uv, to_px), flvl), first, count);
 		return one * clip_cov((uv0 + to_uv * p) * rect_px, kc);
 	}
-	int n = clamp(int(ceil(sl * 1.5)), 1, 6); // pairs of texels each side of the centre: radius 3 sl
+	// The kernel: n fetches along x and along y, their weights and their offsets from p in screen px.
+	float wx[13];
+	float wy[13];
+	float ox[13];
+	float oy[13];
+	int n;
 	float inv2 = 0.5 / (sl * sl);
-	float tw[7];
-	float tp[7];
-	tw[0] = 1.0;
-	tp[0] = 0.0;
-	float zsum = 1.0;
-	for (int j = 0; j < 6; j++) {
-		if (j >= n) {
-			break;
+	float least = 0.0; // a fetch of less weight than this is left out
+	if (grid) {
+		n = clamp(int(ceil(sl * 3.0)), 1, 12); // two texels each
+		vec2 size = max(floor(vec2(textureSize(screen_texture, 0)) / scale), vec2(1.0)); // the level's
+		vec2 centre = spos(uv0, suv0, px, p, to_uv, to_px) * size - 0.5; // in texels, whole numbers at their centres
+		vec2 back = fract(centre) + float(n - 1); // from the first texel read to the centre
+		vec2 total = vec2(0.0);
+		for (int j = 0; j < 12; j++) {
+			if (j >= n) {
+				break;
+			}
+			vec2 d0 = vec2(float(2 * j)) - back;
+			vec2 d1 = d0 + 1.0;
+			vec2 g0 = exp(-d0 * d0 * inv2);
+			vec2 g1 = exp(-d1 * d1 * inv2);
+			vec2 w = g0 + g1;
+			vec2 o = (d0 + g1 / max(w, vec2(1e-12))) / (size * px);
+			wx[j] = w.x;
+			wy[j] = w.y;
+			ox[j] = o.x;
+			oy[j] = o.y;
+			total += w;
 		}
-		float i1 = float(2 * j + 1);
-		float i2 = i1 + 1.0;
-		float g1 = exp(-i1 * i1 * inv2);
-		float g2 = exp(-i2 * i2 * inv2);
-		tw[j + 1] = g1 + g2;
-		tp[j + 1] = (i1 * g1 + i2 * g2) / (g1 + g2);
-		zsum += 2.0 * (g1 + g2);
+		least = 0.002 * total.x * total.y;
+	} else {
+		int pairs = clamp(int(ceil(sl * 1.5)), 1, 6); // of texels each side of the centre: radius 3 sl
+		n = 2 * pairs + 1;
+		wx[pairs] = 1.0;
+		ox[pairs] = 0.0;
+		for (int j = 0; j < 6; j++) {
+			if (j >= pairs) {
+				break;
+			}
+			float i1 = float(2 * j + 1);
+			float i2 = i1 + 1.0;
+			float g1 = exp(-i1 * i1 * inv2);
+			float g2 = exp(-i2 * i2 * inv2);
+			float o = (i1 * g1 + i2 * g2) / (g1 + g2) * scale;
+			wx[pairs + 1 + j] = g1 + g2;
+			wx[pairs - 1 - j] = g1 + g2;
+			ox[pairs + 1 + j] = o;
+			ox[pairs - 1 - j] = -o;
+		}
+		for (int j = 0; j < 13; j++) {
+			wy[j] = wx[j];
+			oy[j] = ox[j];
+		}
 	}
 	vec4 acc = vec4(0.0);
-	for (int iy = -6; iy <= 6; iy++) {
-		int ay = abs(iy);
-		if (ay > n) {
-			continue;
+	float zsum = 0.0;
+	for (int iy = 0; iy < 13; iy++) {
+		if (iy >= n) {
+			break;
 		}
-		float oy = (iy < 0 ? -1.0 : 1.0) * tp[ay] * scale;
-		for (int ix = -6; ix <= 6; ix++) {
-			int ax = abs(ix);
-			if (ax > n) {
+		for (int ix = 0; ix < 13; ix++) {
+			if (ix >= n) {
+				break;
+			}
+			float w = wx[ix] * wy[iy];
+			if (w < least) {
 				continue;
 			}
-			float ox = (ix < 0 ? -1.0 : 1.0) * tp[ax] * scale;
-			vec2 tp2 = p + vec2(ox, oy);
+			vec2 tp2 = p + vec2(ox[ix], oy[iy]);
 			vec4 smp = grade(textureLod(screen_texture, spos(uv0, suv0, px, tp2, to_uv, to_px), flvl), first, count);
 			smp *= clip_cov((uv0 + to_uv * tp2) * rect_px, kc);
-			acc += tw[ay] * tw[ax] * smp;
+			acc += w * smp;
+			zsum += w;
 		}
 	}
-	return acc / (zsum * zsum);
+	return acc / zsum;
 }
 
 void fragment() {
