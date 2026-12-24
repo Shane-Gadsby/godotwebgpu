@@ -152,6 +152,7 @@ Ref<HtmlEvent> HtmlView::_new_event(const String &p_type, NodeId p_target, bool 
 	ev->type = p_type;
 	ev->bubbles = p_bubbles;
 	ev->cancelable = p_cancelable;
+	ev->player = active_player;
 	if (p_target != INVALID_NODE && dom.is_alive(p_target)) {
 		ev->target = p_target;
 		ev->target_generation = dom.get(p_target).generation;
@@ -1809,7 +1810,7 @@ void HtmlView::_collect_focusable(bool p_tab_order_only, LocalVector<NodeId> &r_
 	LocalVector<NodeId> zero;
 	LocalVector<Pair<int, NodeId>> positive;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (!_is_focusable(n)) {
+		if (!_is_focusable(n) || (!player_focus.is_empty() && !_player_allows(n, active_player))) {
 			continue;
 		}
 		const int ti = _tab_index(n);
@@ -2023,9 +2024,14 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		if (hold.active && !hold.mouse && hold.node.id == old) {
 			_hold_cancel(true); // a held key does not follow the focus
 		}
-		dom.set_state(old, STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_GAMEPAD, false);
+		// (another player may have the same element, or one inside it, focused: its state stays)
+		if (!_other_players_focus_inside(old, true)) {
+			dom.set_state(old, STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_GAMEPAD, false);
+		}
 		for (NodeId n : chain) {
-			dom.set_state(n, STATE_FOCUS_WITHIN, false);
+			if (!_other_players_focus_inside(n)) {
+				dom.set_state(n, STATE_FOCUS_WITHIN, false);
+			}
 		}
 		focused = NodeRef();
 		_fire("blur", old, false, false, p_node);
@@ -2044,7 +2050,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		remembered_focus = focused;
 		dom.set_state(p_node, STATE_FOCUS, true);
 		dom.set_state(p_node, STATE_FOCUS_VISIBLE, p_visible);
-		dom.set_state(p_node, STATE_GAMEPAD, p_visible && HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD);
+		dom.set_state(p_node, STATE_GAMEPAD, p_visible && (active_player != 0 || HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD));
 		_remember_group_focus(p_node);
 		for (NodeId n : chain) {
 			if (n != p_node) {
@@ -2061,7 +2067,19 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		_fire("focus", p_node, false, false, old);
 		_fire("focusin", p_node, true, false, old);
 	}
-	forms.focus_changed(*this, old, p_node); // forms: IME, virtual keyboard, select-all on tab
+	if (!player_focus.is_empty()) {
+		// More than one player: the paint cache repaints the one focused chunk it knows of, so each player's element is marked itself, and
+		// the page can tell whose ring it is (data-focus-player).
+		for (const NodeId n : { old, p_node }) {
+			if (n != INVALID_NODE && dom.is_alive(n)) {
+				dom.mark_dirty(n, DIRTY_PAINT);
+				_mark_player_focus(n);
+			}
+		}
+	}
+	if (active_player == 0) {
+		forms.focus_changed(*this, old, p_node); // forms: IME, virtual keyboard, select-all on tab (a pad's player has none)
+	}
 	queue_update();
 }
 
@@ -2080,7 +2098,7 @@ void HtmlView::_focus_node(NodeId p_node, bool p_focus_visible, bool p_update) {
 	// Like Chrome: what takes keyboard input (a text field, a select) shows its ring however it was focused; a button or a link only after a key.
 	const bool focus_visible = p_focus_visible || keyboard_modality || _is_text_input(p_node) || (dom.is_alive(p_node) && dom.get(p_node).tag == names().select);
 	_set_focus(p_node, focus_visible);
-	if (!has_focus() && is_inside_tree() && focus_on_click && get_focus_mode() != FOCUS_NONE) {
+	if (active_player == 0 && !has_focus() && is_inside_tree() && focus_on_click && get_focus_mode() != FOCUS_NONE) {
 		grab_focus();
 	}
 }
@@ -2343,6 +2361,9 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		if (hold.active && _alive(hold.node) && hold.node.id == n) {
 			_hold_cancel(false);
 		}
+		if (!player_focus.is_empty()) {
+			_players_node_removed(n);
+		}
 		if (rare.is_made()) {
 			rare->group_memory.erase(n);
 			rare->dialog_return_values.erase(n);
@@ -2362,7 +2383,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 			sheets_dirty = true;
 		}
 	}
-	queue_update();
+	queue_update_for_dom();
 }
 
 void HtmlView::_clear_interaction_state() {
@@ -2915,7 +2936,9 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	Control::gui_input(p_event);
 	ERR_FAIL_COND(p_event.is_null());
 	pool_dirty |= POOL_INPUT; // (a pointer, a key or a touch reached the page: more than a reset undoes)
-	note_input_event(p_event);
+	if (device_players.is_empty() || _player_of_event(p_event) == 0) {
+		note_input_event(p_event);
+	}
 	if (tooltips.is_showing() || tooltips.get_owner() != INVALID_NODE) {
 		Ref<InputEventMouseButton> press = p_event;
 		Ref<InputEventKey> key = p_event;
@@ -2925,6 +2948,9 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	}
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
+	}
+	if (!device_players.is_empty() && _player_of_event(p_event) != 0) {
+		return; // a pad that belongs to another player: input() has taken it for that player
 	}
 	if (rare.is_made() && rare->touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
 		accept_event();

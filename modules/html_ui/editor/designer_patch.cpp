@@ -572,6 +572,77 @@ Vector<SourceEdit> DesignerPatch::copy(const String &p_html, const HtmlSourceTre
 	return all;
 }
 
+Vector<String> DesignerPatch::extract(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, String *r_error) {
+	Vector<String> out;
+	for (int n : outermost(p_tree, p_nodes)) {
+		const HtmlSourceNode &node = p_tree.get(n);
+		if (node.type != HtmlSourceNode::ELEMENT || !node.span.is_valid() || node.span.end > p_html.length()) {
+			if (r_error) {
+				*r_error = "The element has no source to copy.";
+			}
+			return Vector<String>();
+		}
+		const String old_indent = SourceText::only_space_before_on_line(p_html, node.span.begin) ? SourceText::line_indent(p_html, node.span.begin) : String();
+		out.push_back(SourceText::reindent_following_lines(p_html.substr(node.span.begin, node.span.end - node.span.begin).replace("\r\n", "\n"), old_indent, String()));
+	}
+	return out;
+}
+
+Vector<SourceEdit> DesignerPatch::paste(const String &p_html, const HtmlSourceTree &p_tree, const Vector<String> &p_markups, int p_parent, int p_before, String *r_error) {
+	Vector<SourceEdit> all;
+	for (const String &markup : p_markups) {
+		String error;
+		const Vector<SourceEdit> edits = HtmlSourcePatcher::insert_element(p_html, p_tree, p_parent, p_before, markup, &error);
+		if (!error.is_empty()) {
+			if (r_error) {
+				*r_error = error;
+			}
+			return Vector<SourceEdit>();
+		}
+		SourceText::append_edits(all, edits);
+	}
+	return all;
+}
+
+DesignerFileDrop DesignerPatch::file_drop(const String &p_file, const String &p_page, const String &p_component_tag, const Vector<String> &p_component_props) {
+	DesignerFileDrop out;
+	if (p_file.is_empty() || p_file.ends_with("/")) {
+		return out;
+	}
+	const String ext = p_file.get_extension().to_lower();
+	const String name = p_file.get_file();
+	if (!p_component_tag.is_empty()) {
+		String attrs;
+		for (const String &prop : p_component_props) {
+			attrs += vformat(" %s=\"\"", prop);
+		}
+		out.kind = DesignerFileDrop::COMPONENT;
+		out.markup = vformat("<%s%s></%s>", p_component_tag, attrs, p_component_tag);
+		out.label = vformat("<%s>", p_component_tag);
+		return out;
+	}
+	if (ext == "css") {
+		out.kind = DesignerFileDrop::STYLESHEET;
+		out.href = p_file.begins_with("res://") && p_page.begins_with("res://") ? p_page.get_base_dir().path_to_file(p_file) : p_file;
+		if (out.href.begins_with("./")) {
+			out.href = out.href.substr(2); // The sheet is beside the page.
+		}
+		out.markup = vformat("<link rel=\"stylesheet\" href=\"%s\">", out.href.replace("\"", "&quot;"));
+		out.label = vformat("style sheet %s", name);
+		return out;
+	}
+	static const char *const IMAGES[] = { "png", "jpg", "jpeg", "webp", "svg", "bmp", "tga" };
+	for (const char *image : IMAGES) {
+		if (ext == image) {
+			out.kind = DesignerFileDrop::IMAGE;
+			out.markup = vformat("<img src=\"%s\" alt=\"%s\">", p_file.replace("\"", "&quot;"), p_file.get_file().get_basename().replace("\"", "&quot;"));
+			out.label = vformat("image %s", name);
+			return out;
+		}
+	}
+	return out;
+}
+
 String DesignerPatch::copy_with_style(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, const HashMap<int, Vector<StyleProperty>> &p_properties, Vector<int> &r_offsets, String *r_error) {
 	r_offsets.clear();
 	auto fail = [&](const String &p_message) {

@@ -365,7 +365,7 @@ TEST_CASE("[HtmlUI][VerticalForms] CJK text in a vertical field stands upright o
 			CHECK_MESSAGE(f.flow != 0, m.css);
 			if (m.upright) {
 				// the central baseline is the middle of the line, the alphabetic one the half of ascent minus descent away from it
-				CHECK_MESSAGE(f.baseline != f.alpha_baseline, m.css);
+				CHECK_MESSAGE(f.baseline != f.alpha_baseline(), m.css);
 				CHECK_MESSAGE(f.orientation == TEXT_ORIENTATION_MIXED, m.css);
 				CHECK_MESSAGE(bx.text.begins_with(String::utf8("日本語")), m.css); // (the paint reads the characters from the box)
 			}

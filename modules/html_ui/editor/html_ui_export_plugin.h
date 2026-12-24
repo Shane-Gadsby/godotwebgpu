@@ -57,6 +57,11 @@
 // .html, .htm or .css file, or a script or scene that names an Html class; the 3D quad's four spatial shaders only when it names
 // HtmlView3D), 1 always, 2 never. Only an export that bakes shaders (the preset's `shader_baker/enabled`) makes any.
 
+//
+// And DevTools on the device (board task 655): the export option `html_ui/devtools/enable` of a preset (on by default) makes a DEBUG export carry
+// a token (res://.godot/html_ui_devtools.json) that the editor of the project remembers, so a game started on a phone, a handheld or another
+// PC that connects to the editor's remote debugger can be opened in Chrome's DevTools on the desktop, and the HTML and CSS files patched from
+// what is changed there. A release export carries none (its own toggle is decided in DevToolsPairing::export_config, and not offered until a release template can reach the debugger). view/html_devtools_pairing.h has the whole shape.
 class HtmlUIExportPlugin : public EditorExportPlugin {
 	GDCLASS(HtmlUIExportPlugin, EditorExportPlugin);
 
@@ -66,12 +71,16 @@ class HtmlUIExportPlugin : public EditorExportPlugin {
 	Vector<Ref<Shader>> baked_spatial_shaders;
 
 protected:
+	virtual void _get_export_options(const Ref<EditorExportPlatform> &p_export_platform, List<EditorExportPlatform::ExportOption> *r_options) const override;
+	virtual String _get_export_option_warning(const Ref<EditorExportPlatform> &p_export_platform, const String &p_option_name) const override;
 	virtual void _export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) override;
 	virtual void _export_end() override;
 	virtual void _export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features) override;
 
 public:
 	virtual String get_name() const override { return "HtmlUI"; }
+
+	static constexpr const char *DEVTOOLS_OPTION = "html_ui/devtools/enable";
 
 	// What the project uses of the module, for the bake: p_canvas the painter and the transitions, p_spatial HtmlView3D's quad.
 	// Scans the editor's file system once: the extensions above, and the text of scripts and scenes.

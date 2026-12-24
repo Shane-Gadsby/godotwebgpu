@@ -1,0 +1,253 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)",
+   "id": "",
+   "tag": "form",
+   "x": 172.891,
+   "y": 0,
+   "w": 454.219,
+   "h": 405.281,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>label:nth-child(1)",
+   "id": "",
+   "tag": "label",
+   "x": 200.891,
+   "y": 28,
+   "w": 398.219,
+   "h": 60,
+   "text": [
+    [
+     200.891,
+     30,
+     44.391,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>form:nth-child(1)>label:nth-child(1)>input:nth-child(1)",
+   "id": "",
+   "tag": "input",
+   "x": 200.891,
+   "y": 56,
+   "w": 398.219,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 200.891,
+   "y": 108,
+   "w": 398.219,
+   "h": 65.125,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(2)>label:nth-child(1)",
+   "id": "",
+   "tag": "label",
+   "x": 200.891,
+   "y": 108,
+   "w": 114.219,
+   "h": 65.125,
+   "text": [
+    [
+     200.891,
+     110,
+     60.703,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(2)>label:nth-child(1)>select:nth-child(1)",
+   "id": "",
+   "tag": "select",
+   "x": 200.891,
+   "y": 136,
+   "w": 114.219,
+   "h": 37.125,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(2)>label:nth-child(1)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(2)>label:nth-child(1)>select:nth-child(1)>option:nth-child(2)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(2)>label:nth-child(2)",
+   "id": "",
+   "tag": "label",
+   "x": 335.109,
+   "y": 108,
+   "w": 264,
+   "h": 65.125,
+   "text": [
+    [
+     335.109,
+     110,
+     40.375,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(2)>label:nth-child(2)>input:nth-child(1)",
+   "id": "",
+   "tag": "input",
+   "x": 335.109,
+   "y": 138.563,
+   "w": 264,
+   "h": 34.563,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>label:nth-child(3)",
+   "id": "",
+   "tag": "label",
+   "x": 200.891,
+   "y": 193.125,
+   "w": 398.219,
+   "h": 76,
+   "text": [
+    [
+     200.891,
+     195.125,
+     68.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>form:nth-child(1)>label:nth-child(3)>textarea:nth-child(1)",
+   "id": "",
+   "tag": "textarea",
+   "x": 200.891,
+   "y": 221.125,
+   "w": 398.219,
+   "h": 48,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>label:nth-child(4)",
+   "id": "",
+   "tag": "label",
+   "x": 200.891,
+   "y": 289.125,
+   "w": 398.219,
+   "h": 24,
+   "text": [
+    [
+     224.891,
+     291.125,
+     207.391,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>form:nth-child(1)>label:nth-child(4)>input:nth-child(1)",
+   "id": "",
+   "tag": "input",
+   "x": 200.891,
+   "y": 293.125,
+   "w": 16,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(5)",
+   "id": "",
+   "tag": "div",
+   "x": 200.891,
+   "y": 333.125,
+   "w": 398.219,
+   "h": 44.156,
+   "text": []
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(5)>button:nth-child(1)",
+   "id": "",
+   "tag": "button",
+   "x": 405.172,
+   "y": 333.125,
+   "w": 96.125,
+   "h": 44.156,
+   "text": [
+    [
+     426.047,
+     345.203,
+     54.375,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>form:nth-child(1)>div:nth-child(5)>button:nth-child(2)",
+   "id": "",
+   "tag": "button",
+   "x": 517.297,
+   "y": 333.125,
+   "w": 81.813,
+   "h": 44.156,
+   "text": [
+    [
+     538.172,
+     345.203,
+     40.063,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "fw_openprops_form",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

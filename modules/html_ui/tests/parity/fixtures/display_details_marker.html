@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>display_details_marker</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+details{margin:6px}summary{padding:2px}
+#s1::-webkit-details-marker,#s1{padding-left:30px}
+#s1::-webkit-details-marker{display:none}
+#s2::-webkit-details-marker{font-size:40px;color:red}
+#s3{list-style:none}
+#s3::-webkit-details-marker{display:none}
+.x ::-webkit-details-marker{display:none}
+</style>
+</head>
+<body>
+<details id="d0" open><summary id="s0">Plain</summary><p id="p0">body</p></details>
+<details id="d1" open><summary id="s1">Marker hidden by the old rule</summary><p id="p1">body</p></details>
+<details id="d2" open><summary id="s2">Marker restyled by the old rule</summary><p id="p2">body</p></details>
+<details id="d3" open><summary id="s3">Pico style: no list style</summary><p id="p3">body</p></details>
+<div class="x"><details id="d4" open><summary id="s4">Descendant form</summary><p id="p4">body</p></details></div>
+</body>
+</html>

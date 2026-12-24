@@ -10,6 +10,7 @@
 		[b]The theme as custom properties.[/b] A page reads the items of the theme that styles the view as custom properties, [code]var(--theme-Button-font_color)[/code]: [code]--theme-&lt;Type&gt;-&lt;item&gt;[/code], with the dashes of the item as underscores ([code]--theme-Button-font-color[/code] works too). A color is a color, a constant or a font size is in px. Only the names a style sheet or the page spells out are made, below every author rule, and the page styles again when the theme changes. With a [Theme] linked to the same style sheet ([member Theme.stylesheet]) the page and the native Controls share one source of style.
 		[b]Stability.[/b] The parts of the API marked experimental (limits and sandbox, tests, drag and drop, gestures, screens and input, text rendering modes, data binding polling and preview) can change in any release; the rest changes only after a release that warns about it. [HtmlUITester] tests a view from a game's own test suite. [b]Limits.[/b] [member max_dom_nodes] and the other [code]max_*[/code] members, [member update_budget_ms] and [member sandbox] keep pages the game did not write from crashing, hanging or reading what they should not.
 		[b]Tabs, splitters and menus are built in.[/b] A page that writes the ARIA roles gets the behaviour with no script. [code]role="tablist"[/code] with [code]role="tab"[/code] children and [code]role="tabpanel"[/code] panels (joined by [code]aria-controls[/code] or [code]aria-labelledby[/code], or by position when the panels follow the list as siblings): Left and Right (Up and Down with [code]aria-orientation="vertical"[/code]), Home and End move to a tab and select it ([code]data-activation="manual"[/code] on the list only moves the focus, Enter and Space select); the shoulder buttons of a pad and Ctrl+Page Up and Page Down switch tab from anywhere in the list, its panels or (with one list on the page) the page; [code]aria-selected[/code], a roving [code]tabindex[/code] and the panels' [code]hidden[/code] are kept in step, and a [code]change[/code] event on the list (cancelable, not bubbling, with [member HtmlEvent.related_target] the tab, [member HtmlEvent.detail] its index) comes first. A focusable separator ([code]role="separator" tabindex="0"[/code], with [code]aria-orientation[/code], [code]aria-controls[/code] naming the pane it sizes (else the element before it), [code]aria-valuenow[/code], [code]aria-valuemin[/code], [code]aria-valuemax[/code] in percent of the container) is a splitter in a flex container: the mouse, a finger, the arrow keys along its axis, Home, End and Enter (collapse and restore) resize the pane, a pad grabs it with A and resizes it with the D-pad, [code]data-step[/code] is the key step in percent and [code]data-persist="name"[/code] keeps the size between runs; the panes' own CSS [code]min-width[/code] and [code]max-width[/code] hold; a cancelable [code]change[/code] comes before each size. [code]role="menubar"[/code], [code]role="menu"[/code] (a popover opened by a [code]popovertarget[/code] item) and [code]menuitem[/code], [code]menuitemcheckbox[/code] and [code]menuitemradio[/code] items follow the ARIA menu keys: arrows (Right opens a submenu, Left closes it, Left and Right on a bar move between menus), Home, End, type-ahead, Enter and Space choose, Escape or pad B closes one level, Tab closes the menus, the pointer opens menus and submenus by hover while one is open, choosing closes them all, a check or radio item changes [code]aria-checked[/code] and fires [code]change[/code] on the item. See the HTML UI agent guide.
+		[b]Light mask, material and visibility layer.[/b] The page is drawn into canvas items below the view's own, and the view's [member CanvasItem.light_mask], [member CanvasItem.material] and [member CanvasItem.visibility_layer] reach them as they reach a [Control]'s own drawing. The visibility layer hides the whole page when the viewport's [member Viewport.canvas_cull_mask] does not have it. The light mask is given to every item of the page, so a 2D light with a matching [member Light2D.range_item_cull_mask] lights it, and one without does not. The material, the view's own or its parent's with [member CanvasItem.use_parent_material], works as it does on a [CanvasGroup]: the page is drawn into a picture of its own, and the material's shader draws that picture, which it reads through a [code]hint_screen_texture[/code] sampler ([code]COLOR[/code] starts white and [code]TEXTURE[/code] is not the page). A [CanvasItemMaterial] blends the page as a whole. A view with a material costs an offscreen picture the size of the view and one more pass, and what is drawn into that picture is not lit by 2D lights (the item that shows it is, with the view's light mask). A view with no material costs nothing for this. Pieces of a page that are drawn into a viewport of their own ([code]mix-blend-mode[/code], [code]isolation[/code], some filters) are in a canvas the scene's 2D lights do not reach, with any light mask.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -76,6 +77,12 @@
 			<return type="void" />
 			<description>
 				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
+			</description>
+		</method>
+		<method name="clear_players" experimental="">
+			<return type="void" />
+			<description>
+				Takes every player but the first away: their focus is dropped (each element gets [code]blur[/code] and [code]focusout[/code]), their pads go back to the first player, and the page has one focus again. Not allowed from a handler of another player's input.
 			</description>
 		</method>
 		<method name="clear_pool" qualifiers="static">
@@ -161,8 +168,9 @@
 		<method name="focus_next_element" experimental="">
 			<return type="bool" />
 			<param index="0" name="backward" type="bool" default="false" />
+			<param index="1" name="player" type="int" default="0" />
 			<description>
-				Moves focus along the tab order. Returns [code]false[/code] past either end.
+				Moves focus along the tab order. Returns [code]false[/code] past either end. [param player] is the player whose focus moves (see [method set_player_device]); the default is the first player, the keyboard and mouse.
 			</description>
 		</method>
 		<method name="format_currency" qualifiers="static" experimental="">
@@ -286,6 +294,13 @@
 				Returns the names of the CSS properties of [param element] whose computed value is the initial value, which a tool such as the Computed pane can hide. Applies pending changes to the page first. Prints an error and returns an empty array if [param element] is not valid.
 			</description>
 		</method>
+		<method name="get_device_player" qualifiers="const" experimental="">
+			<return type="int" />
+			<param index="0" name="device" type="int" />
+			<description>
+				Returns the player the joypad [param device] belongs to: the one given by [method set_player_device], else [code]0[/code] (the first player, who has the keyboard, the mouse and every pad nobody else holds).
+			</description>
+		</method>
 		<method name="get_document_element">
 			<return type="HtmlElement" />
 			<description>
@@ -403,6 +418,26 @@
 			<param index="2" name="property" type="String" />
 			<description>
 				The computed value of [param property] for a scrollbar part of a scroll container. [param part] is [code]::-webkit-scrollbar[/code], [code]::-webkit-scrollbar-thumb[/code], [code]-track[/code], [code]-button[/code] or [code]-corner[/code], optionally followed by the states [code]:hover[/code], [code]:active[/code], [code]:vertical[/code], [code]:horizontal[/code], [code]:start[/code] and [code]:end[/code]. An empty string when no rule styles that part.
+			</description>
+		</method>
+		<method name="get_player_device" qualifiers="const" experimental="">
+			<return type="int" />
+			<param index="0" name="player" type="int" />
+			<description>
+				Returns the joypad device [param player] was given by [method set_player_device], or [code]-1[/code] for none.
+			</description>
+		</method>
+		<method name="get_player_focused_element" experimental="">
+			<return type="HtmlElement" />
+			<param index="0" name="player" type="int" />
+			<description>
+				Returns the element [param player] has focused, or [code]null[/code]. Player [code]0[/code] is the same as [method get_focused_element].
+			</description>
+		</method>
+		<method name="get_players" qualifiers="const" experimental="">
+			<return type="PackedInt32Array" />
+			<description>
+				Returns the players from 1 up that this view has (see [method set_player_device]). Empty in a view for one player.
 			</description>
 		</method>
 		<method name="get_pool_idle_count" qualifiers="static">
@@ -563,8 +598,9 @@
 		<method name="move_focus" experimental="">
 			<return type="bool" />
 			<param index="0" name="direction" type="int" enum="HtmlView.Direction" />
+			<param index="1" name="player" type="int" default="0" />
 			<description>
-				Moves focus to the nearest focusable element in a [enum Direction], or to the element the focused one's [code]nav-up[/code], [code]nav-down[/code], [code]nav-left[/code] or [code]nav-right[/code] names for it.
+				Moves focus to the nearest focusable element in a [enum Direction], or to the element the focused one's [code]nav-up[/code], [code]nav-down[/code], [code]nav-left[/code] or [code]nav-right[/code] names for it. [param player] is the player whose focus moves (see [method set_player_device]); the default is the first player, the keyboard and mouse.
 			</description>
 		</method>
 		<method name="notify_changed">
@@ -711,8 +747,9 @@
 			<param index="1" name="pressed" type="bool" default="true" />
 			<param index="2" name="strength" type="float" default="1.0" />
 			<param index="3" name="echo" type="bool" default="false" />
+			<param index="4" name="player" type="int" default="0" />
 			<description>
-				Routes an [InputMap] action as if the player pressed or released it: an [code skip-lint]action[/code] (or [code]actionup[/code]) event is dispatched at the focused element, else the top modal dialog, else the body, and bubbles. Handlers can be listeners or [code]on:action.ui_accept="_method"[/code] attributes; [method HtmlEvent.stop_propagation] or [method HtmlEvent.prevent_default] marks it handled. What nothing handled runs the built-in behavior: starting a hold for an element with [code]hold-action[/code], closing a modal dialog for [code]ui_cancel[/code], clicking for the virtual cursor. Returns [code]true[/code] when something handled it. Views route the actions of input events they receive on their own; call this to drive one from script.
+				Routes an [InputMap] action as if the player pressed or released it (the player [param player], see [method set_player_device]; the event reaches the element that player has focused): an [code skip-lint]action[/code] (or [code]actionup[/code]) event is dispatched at the focused element, else the top modal dialog, else the body, and bubbles. Handlers can be listeners or [code]on:action.ui_accept="_method"[/code] attributes; [method HtmlEvent.stop_propagation] or [method HtmlEvent.prevent_default] marks it handled. What nothing handled runs the built-in behavior: starting a hold for an element with [code]hold-action[/code], closing a modal dialog for [code]ui_cancel[/code], clicking for the virtual cursor. Returns [code]true[/code] when something handled it. Views route the actions of input events they receive on their own; call this to drive one from script.
 			</description>
 		</method>
 		<method name="scroll_by" experimental="">
@@ -812,6 +849,24 @@
 			<param index="0" name="enabled" type="bool" />
 			<description>
 				With [param enabled], the view stops running its own frames (animations, transitions, the caret, long presses, drags): it moves only when [method process_frame_for_test] says so, which makes a run repeatable. [HtmlUITester] turns this on.
+			</description>
+		</method>
+		<method name="set_player_device" experimental="">
+			<return type="void" />
+			<param index="0" name="player" type="int" />
+			<param index="1" name="device" type="int" />
+			<description>
+				Gives the joypad [param device] (the device number of its [InputEventJoypadButton] and [InputEventJoypadMotion] events) to [param player], a number from 1 to 7, so that two people can each move their own focus in one page. The player gets a focused element of its own, with its own [code]:focus[/code] and [code]:focus-visible[/code], [code]focus[/code], [code]blur[/code] and [code]action[/code] events (see [member HtmlEvent.player]), held directions that repeat, [code]data-shortcut[/code], [code]hold-action[/code] and accept. Its pad no longer moves the first player's focus, and it works whether or not the view has Godot's focus. The first player (player [code]0[/code]) is the keyboard, the mouse, touch and every pad nobody else holds, and works exactly as in a view with one player. A device that another player held goes to this one. [code]-1[/code] takes the pad away and keeps the player's focus (use it before giving the pad to someone else; [method clear_players] removes everyone).
+				The page can tell the players apart: an element a player has focused gets [code]data-focus-player[/code] with the numbers of its players ([code]"1"[/code], or [code]"0 2"[/code] for two on one element), the user agent rings each player in a colour of its own, and a panel with [code]data-player="1 2"[/code] can only be entered by the players it lists. [code]&lt;godot-input player="1"&gt;[/code] shows the glyphs of that player's pad. A player starts with nothing focused: the first push of its pad focuses the first element it may have, or call [method set_player_focus].
+				Not shared: the open picker of a [code]&lt;select&gt;[/code] or context menu, the virtual cursor, stick scrolling, a text field's keyboard and IME, and drag and drop belong to the first player.
+			</description>
+		</method>
+		<method name="set_player_focus" experimental="">
+			<return type="void" />
+			<param index="0" name="player" type="int" />
+			<param index="1" name="element" type="HtmlElement" />
+			<description>
+				Gives [param player] the focus on [param element] (with its ring showing), or takes it away when [param element] is [code]null[/code]. Player [code]0[/code] is the same as [method HtmlElement.focus].
 			</description>
 		</method>
 		<method name="set_raster_scale" experimental="">
@@ -971,8 +1026,8 @@
 		<member name="max_import_depth" type="int" setter="set_max_import_depth" getter="get_max_import_depth" default="8" experimental="">
 			How many [code]@import[/code] levels deep sheets are followed. [code]0[/code] turns [code]@import[/code] off. A sheet that imports itself, directly or through another, is loaded once.
 		</member>
-		<member name="max_selector_complexity" type="int" setter="set_max_selector_complexity" getter="get_max_selector_complexity" default="64" experimental="">
-			The most simple selectors in one selector, counting those inside [code]:is()[/code], [code]:not()[/code] and the like. A rule with a more complex selector is dropped. Applies to the sheets the view makes ([code]&lt;style&gt;[/code], [method add_stylesheet_string]); a [CssStyleSheet] resource is parsed with the project setting.
+		<member name="max_selector_complexity" type="int" setter="set_max_selector_complexity" getter="get_max_selector_complexity" default="256" experimental="">
+			The most simple selectors in one selector, counting those inside [code]:is()[/code], [code]:not()[/code] and the like, and the whole parent selector each time a nested rule writes [code]&amp;[/code] (so [code]&amp;:not(&amp;:active)[/code] counts its parent twice). A rule with a more complex selector is dropped. Applies to the sheets the view makes ([code]&lt;style&gt;[/code], [method add_stylesheet_string]); a [CssStyleSheet] resource is parsed with the project setting.
 		</member>
 		<member name="max_style_rules" type="int" setter="set_max_style_rules" getter="get_max_style_rules" default="50000" experimental="">
 			The most rules in one stylesheet, rules inside [code]@media[/code] and nested rules included. The rest are dropped and the sheet's errors say so.
@@ -1026,6 +1081,7 @@
 			For pages the game did not write (mods, downloads). Set [member allowed_roots] to the mod's own folder.
 			[b]Files.[/b] The page may read only inside [member allowed_roots]: a relative path with no document to be relative to is refused, and [code]-godot-stylebox[/code], [code]-godot-material[/code] and [code]shader()[/code], which load any resource of the class (shader code included), are off. A file it names ([code]&lt;img&gt;[/code], [code]url()[/code], [code]&lt;link&gt;[/code], [code]@import[/code], [code]&lt;iframe&gt;[/code], [code]&lt;video&gt;[/code], sounds, [code]@font-face[/code]) is read as plain bytes and decoded, never loaded as a Godot resource (a [code].tres[/code] or [code].tscn[/code] can carry a script that runs when it loads), and only of the types in [member sandbox_file_types] (by default images [code]png jpg jpeg webp bmp svg[/code], fonts [code]ttf otf woff woff2[/code], sounds [code]wav ogg mp3[/code], video [code]ogv[/code], style sheets [code]css[/code], documents [code]html htm[/code]). A [code]uid://[/code] path, and a file that is only an import ([code].import[/code], [code].remap[/code], imported [code].ctex[/code] or [code].fontdata[/code]), is not followed: ship the source files of a mod, in [code]user://[/code] or a folder next to the game.
 			[b]Calls.[/b] A handler ([code]on:click="..."[/code]) or binding ([code]{{ }}[/code], [code]bind:*[/code]) of a sandboxed page cannot name an autoload or an engine singleton ([code skip-lint]OS[/code], [code skip-lint]Input[/code], [code skip-lint]Engine[/code]), cannot reach the game's scene with [code]%Name[/code], and may call only methods that its own view, component or model [i]script[/i] defines (the engine's own methods of those objects, such as [code]call()[/code], [code]set()[/code], [code]queue_free()[/code] or [code]get_tree()[/code], are not the page's), the methods of its own [HtmlEvent] and [HtmlElement] objects, and the methods of plain values ([code]name.to_upper()[/code], [code]items.size()[/code]). It cannot call a method of any other object (give the page a method on its model that does what it needs, or list an autoload's method in [member sandbox_allowed_calls]), and it cannot pass a [Callable] or [Signal] to a call. The page can still read properties and the members of its model.
+			It cannot find or make objects with the global functions an expression can call: [code]instance_from_id()[/code], [code]str_to_var()[/code], [code]bytes_to_var_with_objects()[/code] and [code]var_to_bytes_with_objects()[/code] are refused, and so are [code]seed()[/code] and [code]randomize()[/code], which change what the game draws at random. The other functions ([code]max()[/code], [code]str()[/code], [code]typeof()[/code], [code]bytes_to_var()[/code] without objects) work. An [HtmlElement] or [HtmlEvent] method it calls ([code]set_model()[/code], [code]call()[/code], [code]set()[/code]) takes only elements and events, objects that have a script (the game's own), plain values, and the singletons listed in [member sandbox_allowed_calls], never an engine singleton or a bare engine object. A [Resource] export of a component is not loaded from an attribute's text (a path), neither written in the page nor given as a String with [code]bind:attr[/code]: pass the object with [code]bind:attr.name[/code] from the model.
 			A call or file that is refused is reported once in the view's console (the Console panel of the DevTools) naming what was blocked and why, and the page carries on without it.
 		</member>
 		<member name="sandbox_allowed_calls" type="PackedStringArray" setter="set_sandbox_allowed_calls" getter="get_sandbox_allowed_calls" default="PackedStringArray()" experimental="">

@@ -66,6 +66,16 @@ struct EdgeSizes {
 	float top = 0, right = 0, bottom = 0, left = 0;
 };
 
+// The fields of a TextFragment that only some fragments set: ruby, text-combine-upright, vertical text, text-overflow and ::first-line. Task 706
+// (TXT-19): a fragment that is none of them (almost all) holds a null pointer instead of these 24 bytes.
+struct TextFragmentRare {
+	float combine_scale = 1.0f;
+	float alpha_baseline = 0.0f;
+	float inset = 0.0f;
+	float unclipped_width = 0.0f;
+	const ComputedStyle *style = nullptr;
+};
+
 // One fragment of a text box on one line: shaped text from the TextServer, positioned in view space.
 struct TextFragment {
 	RID shaped; // TextServer shaped text for this line's piece (owned by the LayoutTree; freed in clear()).
@@ -73,32 +83,145 @@ struct TextFragment {
 	float baseline = 0.0f; // y of the baseline in view space.
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
-	bool ellipsis = false;
-	bool ellipsis_leading = false; // the ellipsis is drawn before the text, not after it (a right-to-left line cut at its left)
-	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
-	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
-	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
-	uint8_t flow = 0; // FlowFrame of the text's own flow: how the line runs on screen (0: horizontal)
-	bool baseline_x = false; // `baseline` is an x coordinate
-	// text-combine-upright: the run is drawn horizontally, squeezed to combine_scale of its width, centred in the one-em cell `rect` is.
-	bool combined = false;
-	float combine_scale = 1.0f;
-	bool central = false; // vertical text with the central baseline: `baseline` is the central one, `alpha_baseline` the alphabetic baseline sideways glyphs sit on
-	float alpha_baseline = 0.0f;
-	// Ruby text of a column wider than it (ruby-align): the glyphs start this far into `rect`, along the line (the rect is the whole column
-	// width, as Range.getClientRects() gives it; the text is centred or spread in it).
-	float inset = 0.0f;
-	uint8_t orientation = 0; // TextOrientation of the text
-	bool clamped = false; // A line past -webkit-line-clamp: laid out, never painted.
-	const ComputedStyle *style = nullptr; // The style the fragment is drawn with when it is not its box's: the first line of a block with ::first-line.
-	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
-	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
-	float unclipped_width = 0.0f;
 	// The fragment is all of the text of a formatting context that is one simple line (recorded at the end of FlowCtx::layout_inline()): the min-content and
 	// max-content widths of that line. Negative for every other fragment. What FlowCtx::patch_text() compares a new text with.
 	float line_min = -1.0f;
 	float line_max = -1.0f;
+	bool ellipsis : 1;
+	bool ellipsis_leading : 1; // the ellipsis is drawn before the text, not after it (a right-to-left line cut at its left)
+	bool baseline_x : 1; // `baseline` is an x coordinate
+	// text-combine-upright: the run is drawn horizontally, squeezed to combine_scale() of its width, centred in the one-em cell `rect` is.
+	bool combined : 1;
+	bool central : 1; // vertical text with the central baseline: `baseline` is the central one, `alpha_baseline()` the alphabetic baseline sideways glyphs sit on
+	bool clamped : 1; // A line past -webkit-line-clamp: laid out, never painted.
+	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
+	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
+	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
+	uint8_t flow = 0; // FlowFrame of the text's own flow: how the line runs on screen (0: horizontal)
+	uint8_t orientation = 0; // TextOrientation of the text
+
+	TextFragment() :
+			ellipsis(false), ellipsis_leading(false), baseline_x(false), combined(false), central(false), clamped(false) {}
+	TextFragment(const TextFragment &p_other) :
+			TextFragment() {
+		*this = p_other;
+	}
+	TextFragment(TextFragment &&p_other) noexcept :
+			TextFragment() {
+		*this = std::move(p_other);
+	}
+	TextFragment &operator=(const TextFragment &p_other) {
+		if (this == &p_other) {
+			return *this;
+		}
+		TextFragmentRare *copy = p_other.rare ? memnew(TextFragmentRare(*p_other.rare)) : nullptr;
+		rare_free();
+		shaped = p_other.shaped;
+		rect = p_other.rect;
+		baseline = p_other.baseline;
+		text_start = p_other.text_start;
+		text_end = p_other.text_end;
+		line_min = p_other.line_min;
+		line_max = p_other.line_max;
+		ellipsis = p_other.ellipsis;
+		ellipsis_leading = p_other.ellipsis_leading;
+		baseline_x = p_other.baseline_x;
+		combined = p_other.combined;
+		central = p_other.central;
+		clamped = p_other.clamped;
+		flow = p_other.flow;
+		orientation = p_other.orientation;
+		rare = copy;
+		return *this;
+	}
+	TextFragment &operator=(TextFragment &&p_other) noexcept {
+		if (this == &p_other) {
+			return *this;
+		}
+		TextFragmentRare *taken = p_other.rare;
+		p_other.rare = nullptr;
+		rare_free();
+		shaped = p_other.shaped;
+		rect = p_other.rect;
+		baseline = p_other.baseline;
+		text_start = p_other.text_start;
+		text_end = p_other.text_end;
+		line_min = p_other.line_min;
+		line_max = p_other.line_max;
+		ellipsis = p_other.ellipsis;
+		ellipsis_leading = p_other.ellipsis_leading;
+		baseline_x = p_other.baseline_x;
+		combined = p_other.combined;
+		central = p_other.central;
+		clamped = p_other.clamped;
+		flow = p_other.flow;
+		orientation = p_other.orientation;
+		rare = taken;
+		return *this;
+	}
+	~TextFragment() { rare_free(); }
+
+	// The rare fields. A setter given the default value of a fragment that has none allocates nothing.
+	float combine_scale() const { return rare ? rare->combine_scale : 1.0f; }
+	// The alphabetic baseline sideways glyphs of vertical text sit on (set for every vertical fragment, 0 for horizontal text).
+	float alpha_baseline() const { return rare ? rare->alpha_baseline : 0.0f; }
+	// Ruby text of a column wider than it (ruby-align): the glyphs start this far into `rect`, along the line (the rect is the whole column
+	// width, as Range.getClientRects() gives it; the text is centred or spread in it).
+	float inset() const { return rare ? rare->inset : 0.0f; }
+	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
+	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
+	float unclipped_width() const { return rare ? rare->unclipped_width : 0.0f; }
+	// The style the fragment is drawn with when it is not its box's: the first line of a block with ::first-line.
+	const ComputedStyle *style() const { return rare ? rare->style : nullptr; }
+	void set_combine_scale(float p_value) {
+		if (rare || p_value != 1.0f) {
+			rare_ensure()->combine_scale = p_value;
+		}
+	}
+	void set_alpha_baseline(float p_value) {
+		if (rare || p_value != 0.0f) {
+			rare_ensure()->alpha_baseline = p_value;
+		}
+	}
+	// Moves the alphabetic baseline with the fragment. A fragment with none (horizontal text) has nothing to move.
+	void shift_alpha_baseline(float p_delta) {
+		if (rare) {
+			rare->alpha_baseline += p_delta;
+		}
+	}
+	void set_inset(float p_value) {
+		if (rare || p_value != 0.0f) {
+			rare_ensure()->inset = p_value;
+		}
+	}
+	void set_unclipped_width(float p_value) {
+		if (rare || p_value != 0.0f) {
+			rare_ensure()->unclipped_width = p_value;
+		}
+	}
+	void set_style(const ComputedStyle *p_style) {
+		if (rare || p_style) {
+			rare_ensure()->style = p_style;
+		}
+	}
+
+private:
+	TextFragmentRare *rare = nullptr;
+	void rare_free() {
+		if (rare) {
+			memdelete(rare);
+			rare = nullptr;
+		}
+	}
+	TextFragmentRare *rare_ensure() {
+		if (!rare) {
+			rare = memnew(TextFragmentRare);
+		}
+		return rare;
+	}
 };
+
+static_assert(sizeof(TextFragment) <= 56, "TextFragment grew: put a rarely set field in TextFragmentRare (task 706, TXT-19)");
 
 // One fragment of a non-atomic inline box on one line (for backgrounds/borders of <span>s split across lines).
 struct InlineFragment {
@@ -668,6 +791,8 @@ struct CounterStates {
 	HashMap<NodeId, Pair> nodes;
 	uint32_t instances = 0; // counters held, over every entry and exit
 	bool complete = true;
+	bool reversed = false; // some element built since the last full build holds a counter that counts down (reversed()): its start value counts what is in its scope
+	bool lists_only = false; // the page has no counters of its own: only the lists and the children of lists are in `nodes` (their list-item counter is all there is)
 	// What it may hold: a page that nests deep with many counters would make the snapshots outgrow the page. Past this a page is laid out in full.
 	static constexpr uint32_t MAX_INSTANCES = 1u << 19;
 
@@ -675,6 +800,8 @@ struct CounterStates {
 		nodes.clear();
 		instances = 0;
 		complete = true;
+		reversed = false;
+		lists_only = false;
 	}
 };
 
@@ -691,6 +818,37 @@ struct ParagraphKeep {
 	float offset = 0.0f; // how far the one line is moved from the start edge by text-align (the offset of the line loop)
 	float used = 0.0f; // the width of the one line
 	uint8_t align = 0; // the text-align the one line was laid out with (TextAlign)
+};
+
+// Why a partial (incremental) layout gave up and the page was laid out in full: LayoutTree::incremental_bails counts each (task 620).
+enum IncrementalBail : uint8_t {
+	INCREMENTAL_BAIL_NONE,
+	INCREMENTAL_BAIL_NOT_RETAINED, // incremental layout is off, there is no retained layout, or it is of other styles
+	INCREMENTAL_BAIL_VIEWPORT_FLOWS, // the viewport changed on a page with vertical flows, skipped contents or content-visibility: auto
+	INCREMENTAL_BAIL_DEAD_BOXES, // dropped boxes outnumber the live ones: a full layout compacts them
+	INCREMENTAL_BAIL_COUNTERS, // the page has counters the incremental path cannot follow
+	INCREMENTAL_BAIL_TOP_LAYER, // the top layer changed, or the page is in a state the placed-apart boxes cannot follow
+	INCREMENTAL_BAIL_SPLIT_GROUPS, // inlines split around blocks reach across siblings
+	INCREMENTAL_BAIL_COLLAPSED_TABLES, // collapsed table borders are resolved for a whole table
+	INCREMENTAL_BAIL_NO_OWNER, // a change reaches no owner box (the root, or nothing a box stands for)
+	INCREMENTAL_BAIL_PLACED_APART_UNCONFINED, // top layer or anchored boxes on a page whose change is not confined to regions
+	INCREMENTAL_BAIL_TOP_LAYER_IN_REGION, // a region holds a box of the top layer
+	INCREMENTAL_BAIL_ANCHORED_IN_REGION, // a region holds an anchored box
+	INCREMENTAL_BAIL_ANCHOR_IN_REGION, // a region holds the implicit anchor of an anchored box
+	INCREMENTAL_BAIL_ANCHOR_INDEX_IN_REGION, // a region holds a box an anchored box can be placed by
+	INCREMENTAL_BAIL_COUNTERS_REBUILD, // the rebuilt part brought counters in, or changed what the rest of the page reads of them
+	INCREMENTAL_BAIL_NEW_ANCHOR_POSITIONING, // a new box uses anchor positioning
+	INCREMENTAL_BAIL_NEW_COLLAPSED_TABLE, // a new box is a table with collapsed borders
+	INCREMENTAL_BAIL_SPLIT_GROUPS_REBUILD, // the rebuild made inlines split around blocks
+	INCREMENTAL_BAIL_NEW_ANCHOR_OUTSIDE, // a new anchor may be the one an anchored box outside looks for
+	INCREMENTAL_BAIL_FRAME_CHANGED, // a positioned box came or went, or the page's own flow changed
+	INCREMENTAL_BAIL_POSITIONED_IN_FRAME, // a positioned box inside another one's frame is placed from there
+	INCREMENTAL_BAIL_RELATIVE_IN_FRAME, // a relative offset is applied in the frame of a box of another flow
+	INCREMENTAL_BAIL_FLOW_TURNED, // the page was in a vertical flow and no frame says so now
+	INCREMENTAL_BAIL_SOFT_ABORT, // a soft region left a box that has to be laid out again
+	INCREMENTAL_BAIL_PLACED_APART_NOT_DONE, // the regions did not settle and the page has top layer or anchored boxes
+	INCREMENTAL_BAIL_SUMMARY_GUARD, // a cached box answered from a summary and was not laid out again
+	INCREMENTAL_BAIL_COUNT,
 };
 
 class LayoutTree {
@@ -898,6 +1056,7 @@ public:
 	uint64_t style_move_cursor = 0;
 	uint64_t style_sync_epoch = 0;
 	Vector2 retained_viewport;
+	uint32_t incremental_bails[INCREMENTAL_BAIL_COUNT] = {}; // Statistics: the layouts that gave up the incremental path, by reason (IncrementalBail). Not reset by clear().
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
 	mutable uint32_t hit_test_count = 0; // Statistics (task 705): hit_test() calls, and rebuilds of hit_special. Not reset by clear().
@@ -933,6 +1092,8 @@ public:
 	bool counters_exotic = false;
 	CounterStates *counter_states = nullptr;
 	bool counter_states_usable() const { return counter_states && counter_states->complete; }
+	// The counters are known at every element (counters of the page's own), or at the lists and their items (a page with no counters of its own).
+	bool counters_tracked() const { return counter_states_usable() && (counters_author || counter_states->lists_only); }
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	// Re-points the boxes of the elements whose style moved to another slot since the last call (StyleResult::moves): a box holds its
@@ -982,7 +1143,11 @@ public:
 	virtual void thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) = 0;
 };
 
+struct IncrementalRun; // layout_engine.cpp: the steps of layout_incremental()
+
 class LayoutEngine {
+	friend struct IncrementalRun;
+
 public:
 	LayoutEngine() = default;
 	LayoutEngine(const LayoutEngine &) = delete;

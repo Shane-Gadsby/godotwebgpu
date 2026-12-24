@@ -74,6 +74,7 @@ var _sort_ascending := true
 var _order_cache := {}
 var _anchor: Variant = null
 var _auto_id := 0
+var _ids_made := false
 var _grip_column := -1
 var _grip_x := 0.0
 var _grip_width := 0.0
@@ -227,12 +228,14 @@ func expand_all() -> void:
 		var node: Dictionary = _by_id[id]
 		if not node.get("children", []).is_empty():
 			node["expanded"] = true
+	_data_changed()
 	_update(true)
 
 
 func collapse_all() -> void:
 	for id in _by_id:
 		_by_id[id]["expanded"] = false
+	_data_changed()
 	if active != null:
 		var root: Variant = _root_of(active)
 		if root != null:
@@ -272,6 +275,7 @@ func set_checked(id: Variant, value: bool) -> void:
 	if node.is_empty():
 		return
 	_set_checked_deep(node, value)
+	_data_changed()
 	_check_cache.clear()
 	checked.emit(id, check_state(node))
 	_fire("check")
@@ -338,10 +342,20 @@ func set_column_width(index: int, width: float) -> void:
 # Data
 
 
+## The component writes into the nodes the game handed it (`expanded`, `checked`, an edited cell, an `id` it makes up). The page
+## that bound `nodes` is told, so its other bindings (a count of checked items, a saved layout) see the change, and the debug
+## build's check for a change nobody announced stays quiet. Games need to do nothing.
+func _data_changed() -> void:
+	host.notify_bound_changed("nodes")
+
+
 func _index() -> void:
 	_by_id.clear()
 	_parent.clear()
+	_ids_made = false
 	_index_list(nodes, null)
+	if _ids_made:
+		_data_changed()
 
 
 func _index_list(list: Array, parent: Variant) -> void:
@@ -349,6 +363,7 @@ func _index_list(list: Array, parent: Variant) -> void:
 		if not node.has("id"):
 			_auto_id -= 1
 			node["id"] = _auto_id
+			_ids_made = true
 		_by_id[node["id"]] = node
 		_parent[node["id"]] = parent
 		_index_list(node.get("children", []), node)
@@ -432,6 +447,7 @@ func _set_expanded(id: Variant, open: bool) -> void:
 	if node.is_empty() or node.get("children", []).is_empty() or bool(node.get("expanded", false)) == open:
 		return
 	node["expanded"] = open
+	_data_changed()
 	_update(true)
 	toggled.emit(id, open)
 	_fire("toggle")
@@ -447,6 +463,7 @@ func _show(id: Variant) -> void:
 			changed = true
 		node = _parent.get(node["id"], null)
 	if changed:
+		_data_changed()
 		_update(true)
 
 
@@ -743,6 +760,7 @@ func _navigate(pressed: String, event: HtmlEvent) -> void:
 			for sibling in siblings:
 				if not sibling.get("children", []).is_empty():
 					sibling["expanded"] = true
+			_data_changed()
 			_update(true)
 		"ctrl-a":
 			if multiple:
@@ -940,6 +958,7 @@ func _finish_edit(keep: bool) -> void:
 			value = text.to_float() if text.is_valid_float() else old
 		if value != old:
 			node[key] = value
+			_data_changed()
 			if key == _sort_key:
 				_order_cache.clear()
 				_update(true)

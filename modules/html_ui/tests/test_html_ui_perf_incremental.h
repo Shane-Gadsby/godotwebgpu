@@ -1660,7 +1660,7 @@ static uint64_t snap_box_frags(const Box &p_b) {
 	for (const TextFragment &tf : p_b.text_fragments) {
 		h = damage_mix(h, damage_f32(tf.rect.position.x) | (damage_f32(tf.rect.position.y) << 32));
 		h = damage_mix(h, damage_f32(tf.rect.size.x) | (damage_f32(tf.rect.size.y) << 32));
-		h = damage_mix(h, damage_f32(tf.baseline) | (damage_f32(tf.inset) << 32));
+		h = damage_mix(h, damage_f32(tf.baseline) | (damage_f32(tf.inset()) << 32));
 		h = damage_mix(h, tf.shaped.get_id());
 	}
 	h = damage_mix(h, (uint64_t)p_b.inline_fragments.size());

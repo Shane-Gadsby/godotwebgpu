@@ -173,6 +173,9 @@
 		<member name="source" type="HtmlElement" setter="" getter="get_source">
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover that a button with [code]popovertarget[/code] (or [method HtmlElement.show_popover]) opened: that button. [code]null[/code] otherwise.
 		</member>
+		<member name="player" type="int" setter="" getter="get_player" default="0" experimental="">
+			The player whose input this event came from, or whose focus it is about (see [method HtmlView.set_player_device]): [code]0[/code] for the keyboard, the mouse, touch and any pad nobody else holds, and in a view with one player always.
+		</member>
 		<member name="strength" type="float" setter="" getter="get_strength" default="0.0" experimental="">
 			For [code skip-lint]action[/code] events: how far the input is pressed, 0 to 1.
 		</member>

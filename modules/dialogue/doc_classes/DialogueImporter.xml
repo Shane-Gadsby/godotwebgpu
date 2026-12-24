@@ -9,13 +9,15 @@
 		[b]What is not dropped quietly.[/b] Every importer returns a [i]report[/i], an array of dictionaries with [code]file[/code], [code]line[/code] (in the source, 0 when it has no line), [code]severity[/code] ([code]"error"[/code]: the result is not a valid file; [code]"warning"[/code]: the meaning may differ, or the game must provide something; [code]"info"[/code]: converted, worth knowing), [code]code[/code] (for example [code]dialogic.voice[/code]), [code]what[/code] (what it was and what became of it) and [code]todo[/code] (what to do about it). Things with no equivalent are kept as a comment or a [code]cue[/code] where that keeps the information, and listed. After converting, the result is written and read back and checked: a problem the checker finds in it (an expression that does not parse, a jump to a node that is not there) is added to the report with the source line it came from.
 		[b]Options[/b] (the [code skip-lint]options[/code] dictionary): [code]file[/code] (the name used in the report), [code]assign_ids[/code] (default [code]true[/code]), [code]id_prefix[/code] (prefix for the new IDs), [code]variable_scope[/code] (a name such as [code]"Vars"[/code]: every variable [code]x[/code] becomes [code]Vars.x[/code]), [code]narrator[/code] (the speaker for text with no speaker, default [code]"narrator"[/code]). Dialogic: [code]strip_prefix[/code] (default [code]"character_"[/code], taken off character names), [code]folder[/code] (where to look for [code].dch[/code] character files, for the speakers' names and colours; [method convert_file] sets it), [code]label_words[/code] and [code]fall_through[/code] (see below). Ink: [code]speaker_lines[/code] (default [code]true[/code]: [code]Name: text[/code] is spoken by [code]name[/code]) and [code]player[/code] (the speaker of what a choice says, default [code]"player"[/code]).
 		[b]Dialogic.[/b] Each [code]label[/code] is a node (text before the first is [code]start[/code]), [code]jump[/code] is [code]-&gt;[/code], [code]if[/code]/[code]elif[/code]/[code]else[/code], choices with [code][if][/code] and [code][else="disable" alt_text="..."][/code], [code]set[/code], [code][signal][/code] and the other shortcodes ([code]background[/code], [code]music[/code], [code]wait[/code], [code]join[/code], [code]leave[/code]...) become [code]cue[/code] lines for the game to handle. A label falls into the next in Dialogic, so with [code]fall_through[/code] (default) a node that does not end in a jump ends with one to the next. The game of the Unleashed jam writes an [code]if[/code] with the whole event on its line and labels of several words ([code]label use shovel great, fine if {mood}==full[/code]: an action, an item, the grades it works for); with [code]label_words[/code] (default: when a file has such a label) these become a node [code]use_shovel[/code] with a [code]when[/code].
-		[codeblock]
+		[codeblocks]
+		[gdscript]
 		var result := DialogueImporter.convert("yarn", FileAccess.get_file_as_string("res://story.yarn"))
 		print(DialogueImporter.format_report(result.report, false))   # what to look at
 		if result.ok:
-		    var f := FileAccess.open("res://dialogue/story.talk", FileAccess.WRITE)
-		    f.store_string(result.source)
-		[/codeblock]
+			var f := FileAccess.open("res://dialogue/story.talk", FileAccess.WRITE)
+			f.store_string(result.source)
+		[/gdscript]
+		[/codeblocks]
 		In the editor: the Dialogue screen's [b]Node &gt; Import dialogue...[/b]. From the command line: [code]godot --headless --dialogue-import yarn story.yarn story.talk[/code] ([code]--all[/code] adds the notes, [code]--json[/code] prints JSON, [code]--strict[/code] fails on a warning).
 	</description>
 	<tutorials>
@@ -27,7 +29,7 @@
 			<param index="1" name="source" type="String" />
 			<param index="2" name="options" type="Dictionary" default="{}" />
 			<description>
-				Converts the text [param source] of the given [param format] ([code]"dialogic"[/code], [code]"yarn"[/code], [code]"ink"[/code] or [code]"articy"[/code]). Returns a dictionary with [code]ok[/code] ([code]false[/code] when the source could not be read or the result has an error), [code]error[/code] (an [enum Error]), [code]resource[/code] (a [DialogueResource] holding the result), [code skip-lint]source[/code] (its text: what to write to a [code].talk[/code] file), [code]report[/code] (an array, see the class description), [code]errors[/code] and [code]warnings[/code] (how many of each the report has).
+				Converts the text [param source] of the given [param format] ([code]"dialogic"[/code], [code]"yarn"[/code], [code]"ink"[/code] or [code]"articy"[/code]). Returns a dictionary with [code]ok[/code] ([code]false[/code] when the source could not be read or the result has an error), [code]error[/code] (an [enum Error]), [code]resource[/code] (a [DialogueResource] holding the result), [code skip-lint]source[/code] (its text: what to write to a [code].talk[/code] file), [code]report[/code] (an array, see the class description), [code]errors[/code] and [code]warnings[/code] (how many of each the report has). With a format it does not know, [code]resource[/code] is [code]null[/code], [code skip-lint]source[/code] is empty, [code]error[/code] is [constant ERR_INVALID_PARAMETER] and the report holds one [code]import.format[/code] error.
 			</description>
 		</method>
 		<method name="convert_file" qualifiers="static">
@@ -37,7 +39,7 @@
 			<param index="2" name="out_path" type="String" default="&quot;&quot;" />
 			<param index="3" name="options" type="Dictionary" default="{}" />
 			<description>
-				Reads [param path] (a file, or a folder: every file of the format in it and below), converts it and writes the result to [param out_path] (a [code].talk[/code] file, or for a folder or several files a folder; each result is named after its source). With an empty [param out_path] nothing is written. A file that has an error is not written. Returns a dictionary with [code]ok[/code], [code]error[/code], [code]written[/code] (a [PackedStringArray] of the files made), [code]report[/code], [code]errors[/code] and [code]warnings[/code].
+				Reads [param path] (a file, or a folder: every file of the format in it and below), converts it and writes the result to [param out_path] (a [code].talk[/code] file, or for a folder or several files a folder; each result is named after its source). With an empty [param out_path] nothing is written. A file that has an error is not written. Returns a dictionary with [code]ok[/code], [code]error[/code], [code]written[/code] (a [PackedStringArray] of the files made), [code]report[/code], [code]errors[/code] and [code]warnings[/code] (how many of each the report has). Unlike [method convert] it has no [code]resource[/code] or [code skip-lint]source[/code]: read the files it wrote. [code]ok[/code] is [code]false[/code], and [code]error[/code] is not [constant OK], when the format is not known ([constant ERR_INVALID_PARAMETER]), the path cannot be read ([constant ERR_FILE_CANT_READ]) or any file converted has an error in its report; the files that converted without one are still written.
 			</description>
 		</method>
 		<method name="format_report" qualifiers="static">

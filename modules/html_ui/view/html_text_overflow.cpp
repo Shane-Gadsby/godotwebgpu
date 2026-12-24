@@ -98,7 +98,7 @@ Array HtmlView::find_text_overflows() const {
 				over.x = MAX(over.x, pad.position.x - r.position.x);
 				if (f.ellipsis) {
 					cut = true;
-					over.x = MAX(over.x, f.unclipped_width - r.size.x);
+					over.x = MAX(over.x, f.unclipped_width() - r.size.x);
 				}
 			}
 			if (fixed_h) {

@@ -169,13 +169,16 @@ def generate_ua(css_path, out_path, array_name="css_ua_stylesheet_text"):
 
 def ua_sources_hash(style_dir):
     """The stamp of style/ua_snapshot.bin: SHA-256 of the sheets it was made from and of properties.json (whose order numbers the
-    properties the snapshot names)."""
+    properties the snapshot names). The per-property code keys of properties.json (CODEGEN_KEYS) are left out of it: a change to
+    how a property is copied, compared or written changes no number the snapshot holds."""
     import hashlib
 
     h = hashlib.sha256()
     for name in ("ua_stylesheet.css", "ua_media.css", "properties.json"):
         with open(os.path.join(style_dir, name), "rb") as f:
             data = f.read()
+        if name == "properties.json":
+            data = _without_codegen_keys(data)
         h.update(name.encode() + b"\0" + str(len(data)).encode() + b"\0" + data)
     return h.digest()
 
@@ -249,6 +252,183 @@ def build_hyphenation_header(target, source, env):
     generate_hyphenation(os.path.dirname(str(source[0])), str(target[0]))
 
 
+# The keys of a longhand row of properties.json that say how the style code treats it (generate_style_tables), as opposed to what the
+# property is (name, inherited, initial, anim), which the snapshot of the user-agent sheet depends on.
+CODEGEN_KEYS = ("fields", "rare", "copy", "diff", "serialize", "access", "apply")
+
+
+def _without_codegen_keys(data):
+    """properties.json as it was before CODEGEN_KEYS: one row to a line, the keys the snapshot depends on only."""
+    out = []
+    for line in data.decode("utf-8").split("\n"):
+        if line.startswith('{"name"'):
+            comma = line.endswith(",")
+            row = json.loads(line[:-1] if comma else line)
+            for key in CODEGEN_KEYS:
+                row.pop(key, None)
+            line = json.dumps(row) + ("," if comma else "")
+        out.append(line)
+    return "\n".join(out).encode("utf-8")
+
+
+# diff: what a change to the property's fields is for css_diff_styles(): the STYLE_DIFF_* bits, and whether it is a paint change
+# that is not the transform's (the `other` of css_diff_styles()).
+DIFF_CLASSES = {
+    "layout": ("STYLE_DIFF_LAYOUT | STYLE_DIFF_LAYOUT_SHAPE", False),
+    "geometry": ("STYLE_DIFF_LAYOUT", False),
+    "paint": ("STYLE_DIFF_PAINT", True),
+    "moved": ("STYLE_DIFF_PAINT | STYLE_DIFF_MOVED", False),
+    "other": ("STYLE_DIFF_OTHER", False),
+}
+# serialize: how css_serialize_property() writes the property, from its first field.
+SER_FORMS = {
+    "length": "css_serialize_length(s.{0})",
+    "number": "css_format_number(s.{0})",
+    "px": "px(s.{0})",
+    "color": "css_serialize_color(s.{0})",
+    "int": "itos(s.{0})",
+    "align": "align_text(s.{0})",
+}
+ACCESS_TYPES = ("length", "float", "color")
+# apply: how css_apply_longhand() reads the value into the property's first field, when that is all there is to it.
+APPLY_FORMS = {
+    "color": "return css_parse_color(r, ctx, s.{0}) && r.at_end();",
+    "length": "return css_parse_length(r, ctx, s.{0}) && r.at_end();",
+    "border-width": "return parse_border_width(r, ctx, s.{0}) && r.at_end();",
+}
+
+
+def generate_style_tables(json_path, out_dir):
+    """The per-property code that is a plain mapping from the table: copy (css_copy_property), compare (css_diff_styles), serialise
+    (css_serialize_property) and the typed field accessors (css_length_field, css_float_field, css_color_field). A longhand row says
+    "copy", "diff", "serialize" and "apply" each as a form or "custom" (a hand-written case stays where it is); a new longhand without them fails the
+    build, so no switch is forgotten."""
+    with open(json_path, "r", encoding="utf-8") as f:
+        data = json.load(f)["properties"]
+    longhands = [p for p in data if "name" in p and "shorthand" not in p]
+    copy = []
+    diff = []
+    geometry = []
+    serialize = []
+    apply = []
+    access = {k: [] for k in ACCESS_TYPES}
+    seen_fields = {}
+    for p in longhands:
+        name = p["name"]
+        enum = _enum_name(name)
+        fields = p.get("fields", [])
+        rare = p.get("rare", False)
+        for key in ("copy", "diff", "serialize", "apply"):
+            if key not in p:
+                raise ValueError(
+                    f'properties.json: "{name}" has no "{key}": say how it is copied, compared and serialised (a form, or "custom" '
+                    "for a case written by hand in style_apply.cpp / style_serialize.cpp), see DESIGN.md, adding a property"
+                )
+        if rare and p["copy"] not in ("plain", "custom"):
+            raise ValueError(f'properties.json: "{name}": rare goes with copy plain')
+        # copy
+        kind = p["copy"]
+        if kind == "plain" or kind.startswith("stretch:"):
+            if not fields:
+                raise ValueError(f'properties.json: "{name}": copy {kind} needs "fields"')
+            lines = [f"\tcase {enum}:\n"]
+            for f in fields:
+                if rare:
+                    lines.append(f"\t\tto.set_rare(&RareStyle::{f}, from.rare().{f});\n")
+                else:
+                    lines.append(f"\t\tto.{f} = from.{f};\n")
+            if kind.startswith("stretch:"):
+                bit = kind.split(":", 1)[1]
+                lines.append(
+                    f"\t\tto.set_rare(&RareStyle::stretch_sizes, (uint8_t)((to.rare().stretch_sizes & ~({bit})) | (from.rare().stretch_sizes & ({bit}))));\n"
+                )
+            lines.append("\t\treturn true;\n")
+            copy.append("".join(lines))
+        elif kind != "custom":
+            raise ValueError(f'properties.json: "{name}": unknown copy "{kind}"')
+        # diff
+        kind = p["diff"]
+        if kind == "geometry":
+            geometry.append(f"\tcase {enum}:\n")
+        if kind in DIFF_CLASSES:
+            if not fields:
+                raise ValueError(f'properties.json: "{name}": diff {kind} needs "fields"')
+            bits, other = DIFF_CLASSES[kind]
+            for f in fields:
+                if f in seen_fields and seen_fields[f] != (kind, rare):
+                    raise ValueError(f'properties.json: field "{f}" is compared two ways')
+                if f in seen_fields:
+                    continue
+                seen_fields[f] = (kind, rare)
+                cond = f"!same_rare && !eq(a.rare().{f}, b.rare().{f})" if rare else f"!eq(a.{f}, b.{f})"
+                diff.append(
+                    f"\tif ({cond}) {{\n\t\td |= {bits};\n" + ("\t\tother = true;\n" if other else "") + "\t}\n"
+                )
+        elif kind != "custom":
+            raise ValueError(f'properties.json: "{name}": unknown diff "{kind}"')
+        # serialize
+        kind = p["serialize"]
+        if kind == "custom":
+            pass
+        else:
+            if not fields:
+                raise ValueError(f'properties.json: "{name}": serialize {kind} needs "fields"')
+            if kind.startswith("kw:"):
+                expr = "css_keyword_name(s.{0}, " + kind[3:] + ")"
+            elif kind in SER_FORMS:
+                expr = SER_FORMS[kind]
+            else:
+                raise ValueError(f'properties.json: "{name}": unknown serialize "{kind}"')
+            serialize.append(f"\tcase {enum}:\n\t\tr_out = {expr.format(fields[0])};\n\t\treturn true;\n")
+        # apply
+        kind = p["apply"]
+        if kind != "custom":
+            if not fields:
+                raise ValueError(f'properties.json: "{name}": apply {kind} needs "fields"')
+            if kind.startswith("kw:"):
+                body = (
+                    f"\t\tif (!kw_only(r, {kind[3:]}, v)) {{\n\t\t\treturn false;\n\t\t}}\n"
+                    f"\t\tassign_keyword(s.{fields[0]}, v);\n\t\treturn true;\n"
+                )
+            elif kind.startswith("lp:"):
+                body = f"\t\treturn css_parse_length_percentage(r, ctx, s.{fields[0]}, {kind[3:]}) && r.at_end();\n"
+            elif kind in APPLY_FORMS:
+                body = "\t\t" + APPLY_FORMS[kind].format(fields[0]) + "\n"
+            else:
+                raise ValueError(f'properties.json: "{name}": unknown apply "{kind}"')
+            apply.append(f"\tcase {enum}:\n" + body)
+        # access
+        if "access" in p:
+            if p["access"] not in ACCESS_TYPES or not fields:
+                raise ValueError(f'properties.json: "{name}": access needs "fields" and one of {ACCESS_TYPES}')
+            access[p["access"]].append(f"\tcase {enum}:\n\t\treturn &s.{fields[0]};\n")
+
+    header = "// Generated by style/css_properties_gen.py from style/properties.json. Do not edit.\n"
+    _write(os.path.join(out_dir, "css_style_copy.gen.inc"), header + "".join(copy))
+    _write(os.path.join(out_dir, "css_style_diff.gen.inc"), header + "".join(diff))
+    _write(os.path.join(out_dir, "css_style_apply.gen.inc"), header + "".join(apply))
+    _write(os.path.join(out_dir, "css_style_geometry.gen.inc"), header + "".join(geometry) + "\t\treturn true;\n")
+    _write(os.path.join(out_dir, "css_style_serialize.gen.inc"), header + "".join(serialize))
+    for kind in ACCESS_TYPES:
+        _write(os.path.join(out_dir, f"css_style_{kind}_fields.gen.inc"), header + "".join(access[kind]))
+
+
+STYLE_TABLE_FILES = (
+    "css_style_apply.gen.inc",
+    "css_style_copy.gen.inc",
+    "css_style_diff.gen.inc",
+    "css_style_geometry.gen.inc",
+    "css_style_serialize.gen.inc",
+    "css_style_length_fields.gen.inc",
+    "css_style_float_fields.gen.inc",
+    "css_style_color_fields.gen.inc",
+)
+
+
+def build_style_tables(target, source, env):
+    generate_style_tables(str(source[0]), os.path.dirname(str(target[0])))
+
+
 def _write(path, text):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     if os.path.exists(path):
@@ -288,6 +468,7 @@ if __name__ == "__main__":
         os.path.join(here, "ua_stylesheet.gen.h"),
     ]
     generate_properties(args[0], args[1])
+    generate_style_tables(args[0], os.path.dirname(os.path.abspath(args[1])))
     if os.path.exists(args[2]):
         generate_ua(args[2], args[3])
         media = os.path.join(here, "ua_media.css")

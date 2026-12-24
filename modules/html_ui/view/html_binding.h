@@ -198,9 +198,19 @@ private:
 	ListCounts &_counts() { return list_tables.make().counts; }
 	static constexpr uint32_t MAX_SHARED_EXPRESSIONS = 4096;
 	HashSet<uint32_t> wide_bindings; // depend on everything (a call on the model, `self`)
+	// An Object a binding reads through, connected by its `changed` and `property_changed` signals. A binding is in `bindings` always, and in
+	// one of the other two: `by_member[name]` when it reads only that member of the object and the member announces itself by name (it has a
+	// setter, task 654), `any` when it reads the object whole, calls a method on it or reads a member that has no setter (a derived value).
 	struct Observed {
 		bool connected = false;
+		bool names_property = false; // `property_changed` takes the property's name as its first argument
 		HashSet<uint32_t> bindings;
+		HashSet<uint32_t> any;
+		HashMap<StringName, HashSet<uint32_t>> by_member;
+	};
+	struct ObsRef {
+		ObjectID object;
+		StringName member; // empty: the binding is in Observed::any
 	};
 	HashMap<ObjectID, Observed> observed;
 	HashMap<NodeId, Variant> node_models;
@@ -237,6 +247,14 @@ private:
 	HtmlBindProxy *proxy = nullptr;
 	Stats stats;
 
+#ifdef DEBUG_ENABLED
+	// The detector of unnotified changes (task 654).
+	static constexpr int SAMPLES_PER_FRAME = 8;
+	uint32_t sample_cursor = 0;
+	bool unnotified_check_on = true;
+	void _sample_unnotified(HtmlView &p_view);
+#endif
+
 	// ---- Parsing and registration ----
 	void _scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
 	void _register_attribute(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
@@ -266,7 +284,7 @@ private:
 	Object *_expression_base(const Program &p_program, const Variant &p_model);
 	bool _fill_inputs(HtmlView &p_view, const Program &p_program, NodeId p_root, Array &r_inputs);
 	Status _resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only = false, BindSeg *r_last = nullptr);
-	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id);
+	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id, const StringName &p_member = StringName());
 	void _process(HtmlView &p_view, Binding &p_binding);
 	void _apply(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
 	NodeId _placed(Dom &p_dom, NodeId p_node);
@@ -305,7 +323,7 @@ private:
 	void _register_deps(Binding *p_binding);
 	void _free_binding(HtmlView &p_view, Binding *p_binding, bool p_destroy_rows);
 	Binding *_get(uint32_t p_id, uint32_t p_serial) const;
-	void _observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id);
+	void _observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id, const StringName &p_member = StringName());
 	void _unobserve_all(HtmlView &p_view, Binding &p_binding);
 
 	// ---- Form write-back ----
@@ -367,7 +385,11 @@ public:
 	// The entries of the list at p_path were added, removed or moved and none changed in place (task 724): the list is reconciled and what
 	// reads the list as a whole (its size) is evaluated, but not the bindings inside the rows.
 	void notify_list_changed(HtmlView &p_view, const String &p_path, NodeId p_root);
+	// A component (or any script) changed in place the data a `bind:attr.<name>` on p_node handed it (p_attribute empty: every attribute binding on the node):
+	// what that binding reads is announced as changed, so the other bindings on it update and the debug build's check stays quiet.
+	void notify_bound_changed(HtmlView &p_view, NodeId p_node, const String &p_attribute);
 	void object_changed(HtmlView &p_view, ObjectID p_object);
+	void object_property_changed(HtmlView &p_view, ObjectID p_object, const Variant &p_name);
 
 	// Runs every dirty binding. Called at the start of HtmlView::_update().
 	void flush(HtmlView &p_view);
