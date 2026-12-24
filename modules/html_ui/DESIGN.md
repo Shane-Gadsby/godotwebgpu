@@ -525,7 +525,7 @@ are matched only for an element's first style or after `display: none`, and hand
 style; `display` interpolates per CSS Transitions 2.
 
 `::first-letter` is cut in `box_tree.cpp` after fix-ups (`apply_first_letter`, inline or float wrapper over `Box::raw_begin/end`).
-`::first-line` is laid out in `layout_inline`: `build_first_line_plan`, build the paragraph with first-line styles, find the
+`::first-line` is laid out in `FlowCtx::layout_inline` (`InlineRun::rebuild_for_first_line`): `build_first_line_plan`, build the paragraph with first-line styles, find the
 first line's end, rebuild with `Ifc::fl_limit` (items split, `metrics_fl` for line 1, `TextFragment::style` to paint).
 
 View transitions (`view/html_view_transition.{h,cpp}`): `ViewTransitions::start` updates, captures each named element's part of
@@ -915,11 +915,11 @@ lower-cases class and id keys in the rule index, ancestor filter and sharing fin
 
 ## Cascade and view transition leftovers (task 228)
 
-First line: `layout_inline` stores the ::first-line background in `Box::first_line_style` (only the declared `background-*`, from
+First line: `InlineRun::emit_first_line_background` (`layout_inline`) stores the ::first-line background in `Box::first_line_style` (only the declared `background-*`, from
 `FirstLinePlan::decor`) and one `Box::inline_fragments[0]` rectangle (the ::first-line font's ascent+descent); `emit_first_line_decor`
 paints it before the inline content, and the multicol mover shifts it. `InlineBuilder::transform_char`/`map_case` do full case
 mapping through `TextServer::string_to_upper/lower` (cached), and `FirstLinePlan::transform` applies on top of the box's own result
-(`Ifc::prev_letter_fl`); the text may change length, so `n` in `layout_inline` is mutable. `revert-layer`: `layer_key(rank)` is
+(`Ifc::prev_letter_fl`); the text may change length, so `n` in `InlineRun` is mutable. `revert-layer`: `layer_key(rank)` is
 (tier, layer); `compute_style` re-runs `collect_matches` into `Impl::rollback_cascade` with `revert_cap_prop`/`revert_cap_key`, and
 `CascadeResult::revert_layer_seen` turns style sharing off. `@import` conditions: `StyleSheetEntry::import_rules` holds the chain and
 `Impl::import_conditions_match` (supports, then media) runs in `register_sheet`. Nested `@scope`: the prelude is parsed with the parent
@@ -4155,3 +4155,13 @@ It is the part of a Control's `_draw()` that a `<godot-slot>` cannot give: the d
 - **Pool.** `element_draws` is a REFUSED member of `HtmlView` (rule SHEETS of `get_pool_refusal()`): the Callable belongs to the script that set it.
 - **Tests.** `tests/test_html_ui_element_draw.h` (op order, calls, queue_draw, taking it away, pool); `tests/pixel/on_draw_run.sh` runs
   `on_draw_check.gd` on forward_plus, mobile and gl_compatibility (z-order, rounded clip, opacity, rotation, children, queue_draw).
+
+## The two long layout functions, in steps (task 620)
+
+`FlowCtx::layout_inline()` (2,340 lines with fourteen lambdas) and `LayoutEngine::layout_incremental()` (1,400) were each one function. Both are now a small struct of state with a member function per stage, the statements unchanged (parity dumps of all 709 fixtures byte for byte the same as before, media A/B of the layout rows no slower).
+
+**`InlineRun`** (`layout/inline_layout.cpp`). `FlowCtx::layout_inline()` keeps the keep-paragraph test and the build of the paragraph, then makes an `InlineRun` and calls `begin_paragraph()`, `lay_out_lines()` and `settle_results()`. The members are the state (the paragraph's first, then the line being laid out); `lay_out_line()` is the order of the steps of a line: `find_line_break()` (floats, balanced and pretty breaks), `rebuild_for_first_line()`, `begin_line()`, `cut_line_pieces()`, `hang_soft_hyphen()`, `repeat_cloned_edges()` (box-decoration-break: clone), `apply_text_overflow()` (`cut_logical()`, `cut_visual_ltr()`, `cut_visual_rtl()`, `reorder_pieces()` for bidi), `shrink_for_ruby_overhang()`, `align_line()`, `justify_line()`, `position_pieces()`, `measure_line()` (`begin_vertical_metrics()`, `measure_ruby_levels()`, `measure_text_piece()`, `measure_atomic_piece()`, `settle_line_extent()`, `settle_annotation_overflow()`, `settle_line_box()`), `place_pieces()` (`place_text_piece()` and one function for each other kind of piece, `emit_inline_fragments()`), `emit_first_line_background()`, `record_line()` and `clear_past_floats()`. After the last line `store_results()` writes the lines and union rectangles on the boxes and `record_paragraph_keep()` makes the note `keep_paragraph()` reads. A step reads what an earlier step left in the members, so a new feature of a line goes into the step it belongs to and a member it needs; the per-line members are written by the step that starts them (their old declarations became assignments there).
+
+**`IncrementalRun`** (`layout/layout_engine.cpp`, a friend of `LayoutEngine`). `layout_incremental()` makes one and calls `run()`: `check_entry()`, `patch_in_place()` (step 0), `check_page_gates()`, then with the page attached `plan_owners()` (step 1), `order_for_counters()`, `drop_nested_owners()`, `find_regions()` (step 2), `check_held_by_regions()`, `rebuild_owners()` (step 3: `rebuild_owner()`, `rebuild_all_children()`, `rebuild_changed_children()`), `check_fresh_boxes()`, `settle_frames()`, `lay_out_soft_regions()` (step 4a), `lay_out_regions()` (step 4: `collect_region_cbs()`, `drop_covered_layouts()`, `file_positioned_children()`, `lay_out_region_roots()`), `lay_out_full_page()` (step 5) and `finish_layout()`. A step returns `INC_CONTINUE`, `INC_DONE` (the layout is finished: a partial one, or nothing to do) or `INC_FULL` through `bail(reason)`.
+
+**Why a layout is full: `IncrementalBail`.** Every place that gave up the partial path now says why: `LayoutTree::incremental_bails[reason]` counts each reason (`INCREMENTAL_BAIL_COLLAPSED_TABLES`, `_SPLIT_GROUPS`, `_COUNTERS`, `_NO_OWNER`, `_FRAME_CHANGED`, ...; the enum in `layout_tree.h` says what each one is). The counters are never reset by `clear()`; read them with `view->get_layout_tree().incremental_bails` in a test, or after the dictionary of `get_update_stats()` is given them. A new condition that makes a layout full takes a reason of its own (a new enum value before `INCREMENTAL_BAIL_COUNT`), so a stale-layout bug found later can be traced to the gate that let the change through. Test: `[HtmlUI][Incremental]` in `tests/test_html_ui_incremental_bails.h`; the layout timing A/B is `tests/perf_620/bq_ab.sh`.
