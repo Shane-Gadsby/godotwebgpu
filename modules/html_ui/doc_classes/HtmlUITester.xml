@@ -378,7 +378,7 @@
 			<param index="1" name="hold_seconds" type="float" default="0.0" />
 			<param index="2" name="player" type="int" default="0" />
 			<description>
-				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time. With a [param player] from 1 to 7 the press is that player's pad ([method HtmlView.set_player_device]): its own focus moves and its own [code]action[/code] events run, and the first player's focus does not. [HtmlUIRecorder] writes the player of a pad that belongs to one.
+				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time. With a [param player] from 1 to 7 the press is that player's pad ([method HtmlView.set_player_device]): its own focus moves and its own [code skip-lint]action[/code] events run, and the first player's focus does not. [HtmlUIRecorder] writes the player of a pad that belongs to one.
 			</description>
 		</method>
 		<method name="press_key">
