@@ -45,6 +45,7 @@ SHORTHAND_KINDS = [
     "offset",
     "textemphasis",
     "containintrinsic",
+    "godoteffect",
 ]
 ANIM_KINDS = [
     "none",

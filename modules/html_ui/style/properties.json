@@ -434,6 +434,7 @@
 {"name": "border-image", "shorthand": ["border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"], "kind": "borderimage"},
 {"name": "mask-border", "shorthand": ["mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat", "mask-border-mode"], "kind": "maskborder"},
 {"name": "mask", "shorthand": ["mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode"], "kind": "mask"},
+{"name": "-godot-effect", "shorthand": ["-godot-material", "-godot-shader-params", "-godot-material-margin"], "kind": "godoteffect"},
 {"name": "-webkit-text-stroke", "shorthand": ["-webkit-text-stroke-width", "-webkit-text-stroke-color"], "kind": "textstroke"},
 {"name": "offset", "shorthand": ["offset-position", "offset-path", "offset-distance", "offset-rotate", "offset-anchor"], "kind": "offset"},
 {"name": "text-wrap", "shorthand": ["text-wrap-mode", "text-wrap-style"], "kind": "textwrap"},
