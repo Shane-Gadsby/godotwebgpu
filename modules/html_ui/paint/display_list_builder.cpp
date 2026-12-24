@@ -4537,7 +4537,7 @@ class Builder {
 				if (kept && walked.cacheable) {
 					kept->op_overlap = walked.res.overlap;
 					kept->op_nesting = walked.res.nesting;
-					kept->units = walked.res.overlap ? LocalVector<ScanUnit>() : walked.units;
+					kept->units = walked.res.overlap ? LocalVector<ScanUnit>() : LocalVector<ScanUnit>(walked.units);
 					kept->have |= SubtreeScan::HAVE_OPACITY;
 				}
 			}
