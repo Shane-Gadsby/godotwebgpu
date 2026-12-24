@@ -203,6 +203,9 @@ if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/cdp/*.cpp")
     # The HTML/CSS language service (DESIGN.md, "Language service"): editor tooling, so it is not in a game's export template.
     env_html_ui.add_source_files(module_obj, "language/*.cpp")
+else:
+    # The two parts of it that the script API (view/) calls in a game too: the spelling of "did you mean" and the event names.
+    env_html_ui.add_source_files(module_obj, ["language/lang_names.cpp", "language/lang_catalog.cpp"])
 
 env.modules_sources += module_obj
 env.Depends(module_obj, [properties_gen, ua_gen, ua_media_gen, hyphenation_gen, ua_counters_gen])
