@@ -115,30 +115,51 @@ TEST_CASE("[HtmlUI][DevTools][Pairing] the key id and the proofs never give the 
 	CHECK_FALSE(DevToolsPairing::equal("abc", "ab"));
 }
 
-TEST_CASE("[HtmlUI][DevTools][Pairing] a release export is refused, a debug export with the option on carries a token, with it off nothing") {
+TEST_CASE("[HtmlUI][DevTools][Pairing] a debug export carries a token by default, a release export only with its own toggle, and the game reads only what is for it") {
 	String token, message;
-	// Off (the default): no file, nothing said.
-	CHECK(DevToolsPairing::export_config(false, true, token, message).is_empty());
-	CHECK(token.is_empty());
-	CHECK(message.is_empty());
-	CHECK(DevToolsPairing::export_config(false, false, token, message).is_empty());
-
-	// On for a release export: refused, with the reason in the export's log.
-	CHECK(DevToolsPairing::export_config(true, false, token, message).is_empty());
-	CHECK(token.is_empty());
-	CHECK(message.contains("debug export only"));
-
-	// On for a debug export: a file that gives the token back, and the token for the editor to keep.
-	const String config = DevToolsPairing::export_config(true, true, token, message);
+	// A debug export with the option on (its default): a file that gives the token back, and the token for the editor to keep.
+	const String config = DevToolsPairing::export_config(true, false, true, token, message);
 	REQUIRE_FALSE(config.is_empty());
 	CHECK(token.length() == 32);
 	String problem;
 	CHECK(DevToolsPairing::parse_config(config, problem) == token);
 	CHECK(problem.is_empty());
+	CHECK_FALSE(message.is_empty());
 	// Every export has a token of its own.
 	String other_token;
-	(void)DevToolsPairing::export_config(true, true, other_token, message);
+	(void)DevToolsPairing::export_config(true, false, true, other_token, message);
 	CHECK(other_token != token);
+
+	// The option off: no file, nothing said, for a debug export and for a release one.
+	CHECK(DevToolsPairing::export_config(false, false, true, token, message).is_empty());
+	CHECK(token.is_empty());
+	CHECK(message.is_empty());
+	CHECK(DevToolsPairing::export_config(false, false, false, token, message).is_empty());
+
+	// A release export with the debug option on (the default) and no toggle of its own: no token, so the game half stays inert.
+	CHECK(DevToolsPairing::export_config(true, false, false, token, message).is_empty());
+	CHECK(token.is_empty());
+	CHECK(message.is_empty());
+
+	// A release export with its own toggle: a token, a loud message, and a file the game takes only because it says it opted in.
+	const String release_config = DevToolsPairing::export_config(false, true, false, token, message);
+	REQUIRE_FALSE(release_config.is_empty());
+	CHECK(token.length() == 32);
+	CHECK(message.contains("RELEASE EXPORT CARRIES A DEVTOOLS TOKEN"));
+	problem = String();
+	CHECK(DevToolsPairing::parse_config(release_config, problem) == token);
+	// The toggle of a release export does nothing for a debug one.
+	CHECK(DevToolsPairing::export_config(false, true, true, token, message).is_empty());
+}
+
+TEST_CASE("[HtmlUI][DevTools][Pairing] a game with no token file is inert: it does not pair, loads nothing and holds nothing") {
+	DevToolsPairing game;
+	CHECK_FALSE(game.is_enabled());
+	CHECK(game.get_source() == DevToolsPairing::SOURCE_NONE);
+	CHECK(game.begin_challenge().is_empty());
+	CHECK(game.answer(DevToolsPairing::proof("x", "y", false)) == DevToolsPairing::RESULT_NOT_ENABLED);
+	CHECK_FALSE(game.is_paired());
+	CHECK(game.get_game_proof().is_empty());
 }
 
 TEST_CASE("[HtmlUI][DevTools][Pairing] a configuration that is not for a debug export, or has no token, is not used") {

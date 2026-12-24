@@ -77,10 +77,13 @@ bool DevToolsPairing::equal(const String &p_a, const String &p_b) {
 	return difference == 0;
 }
 
-String DevToolsPairing::make_config(const String &p_token, bool p_debug) {
+String DevToolsPairing::make_config(const String &p_token, bool p_debug, bool p_release_opt_in) {
 	Dictionary d;
 	d["version"] = 1;
 	d["debug"] = p_debug;
+	if (!p_debug && p_release_opt_in) {
+		d["release_opt_in"] = true;
+	}
 	d["token"] = p_token;
 	return JSON::stringify(d, "\t", true);
 }
@@ -92,7 +95,7 @@ String DevToolsPairing::parse_config(const String &p_text, String &r_problem) {
 		return String();
 	}
 	const Dictionary d = parsed;
-	if (!bool(d.get("debug", false))) {
+	if (!bool(d.get("debug", false)) && !bool(d.get("release_opt_in", false))) {
 		r_problem = "the configuration is not for a debug export";
 		return String();
 	}
@@ -104,14 +107,10 @@ String DevToolsPairing::parse_config(const String &p_text, String &r_problem) {
 	return token;
 }
 
-String DevToolsPairing::export_config(bool p_enabled, bool p_debug, String &r_token, String &r_message) {
+String DevToolsPairing::export_config(bool p_enabled, bool p_enabled_in_release, bool p_debug, String &r_token, String &r_message) {
 	r_token = String();
 	r_message = String();
-	if (!p_enabled) {
-		return String();
-	}
-	if (!p_debug) {
-		r_message = "DevTools on the device was left out: it is for a debug export only, and a release export never has it.";
+	if (!(p_debug ? p_enabled : p_enabled_in_release)) {
 		return String();
 	}
 	r_token = new_token();
@@ -119,8 +118,12 @@ String DevToolsPairing::export_config(bool p_enabled, bool p_debug, String &r_to
 		r_message = "DevTools on the device was left out: the system gave no random numbers for its token.";
 		return String();
 	}
-	r_message = "This export lets the editor of this project open Chrome DevTools on the game (elements, console and Godot expressions, and the project's HTML and CSS files patched from what is changed there). It connects to the editor's remote debugger, and only an editor that holds this export's token is answered.";
-	return make_config(r_token, true);
+	if (p_debug) {
+		r_message = "This export lets the editor of this project open Chrome DevTools on the game (elements, console and Godot expressions, and the project's HTML and CSS files patched from what is changed there). It connects to the editor's remote debugger, and only an editor that holds this export's token is answered.";
+	} else {
+		r_message = "THIS RELEASE EXPORT CARRIES A DEVTOOLS TOKEN: the editor of this project can open Chrome DevTools on the game, read it, run expressions in it and have the project's files changed. Do not ship it to players.";
+	}
+	return make_config(r_token, p_debug, !p_debug);
 }
 
 void DevToolsPairing::set_token(const String &p_token, Source p_source) {

@@ -447,8 +447,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   while the page is unchanged or no picture pane is open. A screenshot (`Page.captureScreenshot`) and the pane are refused with a
   message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
   breakpoint.
-- **DevTools on a device** (a phone, a handheld, another PC; board task 655): tick the export option `html_ui/devtools/enable` on a **debug**
-  export preset (off by default; the export dialog warns while it is on; a release export refuses it and says so in the export log). That export
+- **DevTools on a device** (a phone, a handheld, another PC; board task 655): the export option `html_ui/devtools/enable` of an export preset (**on by
+  default** for a **debug** export; the export dialog warns while it is on; untick it to leave it out; a release export carries none, and a
+  release template has no remote debugger to connect through yet). A debug export with it
   carries a token, the editor of the project remembers it, and the game connects out to the editor's remote debugger (`--remote-debug
   tcp://<editor>:6007`, Deploy with Remote Debug, or a cable with `adb reverse tcp:6007 tcp:6007`; Debug > Remote Host stays on `127.0.0.1` for
   the cable). Turn the listener on in the editor (`network/html_ui_devtools/enable`), and the game's views appear in `chrome://inspect`

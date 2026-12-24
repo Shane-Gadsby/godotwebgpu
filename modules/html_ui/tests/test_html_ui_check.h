@@ -30,6 +30,9 @@
 
 #pragma once
 
+// The language service is editor code (language/, built only in editor builds).
+#ifdef TOOLS_ENABLED
+
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -126,3 +129,5 @@ TEST_CASE("[HtmlUI][Check] --html-check's budget fails a page that has too many 
 }
 
 } // namespace TestHtmlUICheck
+
+#endif // TOOLS_ENABLED

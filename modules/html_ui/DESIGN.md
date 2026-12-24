@@ -3740,10 +3740,15 @@ What was added for it:
   `language/lang_suggest.cpp`, and `SCsub` builds it with `lang_catalog.cpp` into every `template_debug`. The console's statements
   (`cdp_snippet.cpp`) choose between their readings by compiling them: an export has no editor language to ask, so it compiles with a GDScript
   of its own.
-- **Opt-in per export.** The export option `html_ui/devtools/enable` (`HtmlUIExportPlugin`, off by default, with a warning in the export
-  dialog while it is on). A **debug** export with it on carries `res://.godot/html_ui_devtools.json`, a fresh 128-bit token, and the editor
-  keeps the token in the project's editor metadata (`html_ui/devtools_device_tokens`, the last 16). A release export with it on is refused with a
-  message in the export log, and no file is written (`DevToolsPairing::export_config`).
+- **Opt-in per export.** The export option `html_ui/devtools/enable` (`HtmlUIExportPlugin`, **on by default**, with a warning in the export
+  dialog while it is on: it is the user's decision of task 655 that DevTools is on in debug exports and can be turned off). A **debug** export with it on carries `res://.godot/html_ui_devtools.json`, a fresh 128-bit token, and the editor
+  keeps the token in the project's editor metadata (`html_ui/devtools_device_tokens`, the last 16). A **release** export carries no token unless its own,
+  separate toggle is on (`DevToolsPairing::export_config`, `p_enabled_in_release`, with a loud message for the export log; the file then says
+  `release_opt_in`, which `parse_config` requires, so a stray file never turns it on). That toggle is **not offered in the export dialog yet**: a
+  release template has no remote debugger (`--remote-debug` aborts, `EngineDebugger::initialize` is `DEBUG_ENABLED`), so a release game cannot
+  connect out, and the device half is compiled into `template_debug` only. Without a token file the half is inert: `DevToolsPairing::load()` is
+  one environment read and one `FileAccess::exists` at start-up, only when the game has a debugger connection, and the pages, the node and the
+  output log are made only after a paired `cdp_open`.
 - **Pairing** (`view/html_devtools_pairing.{h,cpp}`, the messages are in its header): before anything else the editor sends `cdp_hello`, the game
   answers with a key id (the first 16 digits of the token's hash) and a nonce, the editor answers with a proof (the token never goes on the wire),
   and the game answers with its own proof, which the editor checks too, so a game that merely claims to be paired is not believed. Until then the
@@ -3760,7 +3765,7 @@ can read and alter what goes over it. The pairing keeps a stranger who reaches t
 does not hide the traffic. Use USB or a network you trust. A token is per export and lives in the pack: whoever holds the export can read it, and
 can then pair with this project's editor if it connects to it (which the editor's debugger port would allow anyway), but not with another.
 
-Tests: `[HtmlUI][DevTools][Pairing]` (`tests/test_html_ui_devtools_pairing.h`): a wrong proof refused, the lock, a release export refused, the
+Tests: `[HtmlUI][DevTools][Pairing]` (`tests/test_html_ui_devtools_pairing.h`): a wrong proof refused, the lock, a release export without its toggle carrying no token, the inert game, a release export with it, the
 round trip of a style edit to a file through a stand-in for the device, and the one-client rule.
 
 ### Values in the console (task 669)

@@ -50,7 +50,7 @@
 // The secret reaches the game one of two ways: the editor puts one in the environment of every game it runs (GODOT_HTML_UI_DEVTOOLS_TOKEN),
 // and an export made with the export option html_ui/devtools/enable carries a fresh one in its pack (res://.godot/html_ui_devtools.json),
 // remembered by the editor of that project. The secret is never sent. A wrong proof is counted and the fifth one locks the game until it is
-// started again. A debug export only: the export plugin refuses a release export, and a release template has none of this code.
+// started again. A debug export by default: a release export gets a token only with its own toggle, and a release template has none of this code today.
 //
 // What this does not do: it does not encrypt the debugger's connection, so what follows the pairing can be read, and taken over, by whoever
 // can sit on the path between the device and the editor. Use USB (adb reverse) or a network you trust.
@@ -92,14 +92,16 @@ public:
 	static String proof(const String &p_token, const String &p_nonce, bool p_from_game);
 	static bool equal(const String &p_a, const String &p_b); // Takes as long for a wrong proof as for a right one.
 
-	// The file an export carries. p_debug false is refused: a release export has no DevTools (the export plugin never writes one, and
-	// parse_config refuses a file that says it is not for a debug export).
-	static String make_config(const String &p_token, bool p_debug);
+	// The file an export carries. A file that is not for a debug export is refused by parse_config unless it says the release export opted in
+	// (p_release_opt_in, the export's own toggle for a release export): a stray file never turns it on.
+	static String make_config(const String &p_token, bool p_debug, bool p_release_opt_in = false);
 	// The token of a file; "" and a reason in r_problem when it is not a configuration of a debug export.
 	static String parse_config(const String &p_text, String &r_problem);
-	// What the export plugin does for an option and a kind of export: the file's text (empty: no file) and a message for the export's log
-	// (empty: nothing to say). r_token is the token the editor has to remember.
-	static String export_config(bool p_enabled, bool p_debug, String &r_token, String &r_message);
+	// What the export plugin does for the options and the kind of export: the file's text (empty: no file) and a message for the export's log
+	// (empty: nothing to say). r_token is the token the editor has to remember. p_enabled is the option for a debug export (on by default);
+	// p_enabled_in_release is the separate, manual one for a release export (off by default, and not offered in the export dialog yet: a release
+	// template has no remote debugger for the game to connect out through, see the pending note of task 655).
+	static String export_config(bool p_enabled, bool p_enabled_in_release, bool p_debug, String &r_token, String &r_message);
 
 	// The game's side.
 	void set_token(const String &p_token, Source p_source);
