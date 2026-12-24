@@ -4537,7 +4537,12 @@ class Builder {
 				if (kept && walked.cacheable) {
 					kept->op_overlap = walked.res.overlap;
 					kept->op_nesting = walked.res.nesting;
-					kept->units = walked.res.overlap ? LocalVector<ScanUnit>() : walked.units;
+					// Not `cond ? LocalVector() : walked.units`: Emscripten's clang finds no common type (the copy constructor is explicit).
+					if (walked.res.overlap) {
+						kept->units.clear();
+					} else {
+						kept->units = walked.units;
+					}
 					kept->have |= SubtreeScan::HAVE_OPACITY;
 				}
 			}
