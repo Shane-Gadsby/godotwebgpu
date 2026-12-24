@@ -32,6 +32,7 @@
 
 #include "cdp_output.h"
 
+#include "core/core_globals.h"
 #include "core/object/class_db.h"
 #include "core/object/editor_language.h"
 #include "core/object/script_language.h"
@@ -448,6 +449,28 @@ static String _source(const Dictionary &p_members, const Vector<String> &p_body,
 
 // Whether the source compiles; if not, the first error with its line in the input.
 static bool _validate(const String &p_source, int p_header, int p_lines, CdpSnippetResult &r_result) {
+#ifndef TOOLS_ENABLED
+	// An export has no editor language to ask: compile it the way it will run, with the engine's own report of a failure turned off for the
+	// try (the console says it does not compile). The line of the error is not known.
+	Object *made = ClassDB::instantiate("GDScript");
+	Ref<Script> script(Object::cast_to<Script>(made));
+	if (script.is_null()) {
+		if (made) {
+			memdelete(made);
+		}
+		return true;
+	}
+	const bool printing = CoreGlobals::print_error_enabled;
+	CoreGlobals::print_error_enabled = false;
+	script->set_source_code(p_source);
+	const bool compiles = script->reload() == OK;
+	CoreGlobals::print_error_enabled = printing;
+	if (!compiles) {
+		r_result.state = SNIPPET_COMPILE_ERROR;
+		r_result.message = "The input does not compile.";
+	}
+	return compiles;
+#else
 	ScriptLanguage *language = _gdscript();
 	const EditorLanguage *editor = language ? language->get_editor_language() : nullptr;
 	if (!editor) {
@@ -470,6 +493,7 @@ static bool _validate(const String &p_source, int p_header, int p_lines, CdpSnip
 		r_result.column = MAX(0, e.start_column - 1 - 1); // The tab the line was given.
 	}
 	return false;
+#endif
 }
 
 void cdp_snippet_read_members(const Ref<RefCounted> &p_instance, Dictionary &r_members) {

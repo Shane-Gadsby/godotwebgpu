@@ -129,7 +129,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] an alias says what it stands for, a dial
 		}
 	}
 
-	const LangDocEntry ignored = LangDocs::get_property("will-change");
+	const LangDocEntry ignored = LangDocs::get_property("reading-flow");
 	REQUIRE(ignored.found);
 	CHECK_EQ(ignored.support, LANG_SUPPORT_UNSUPPORTED);
 	CHECK_FALSE(ignored.support_note.is_empty());
@@ -212,7 +212,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a keyword means what its property says, 
 // ---- The cards ----
 
 TEST_CASE("[HtmlUI][EditorTools][Hover] a property card: words, syntax, initial value, inheritance, animation, status and the wiki page") {
-	const String css = ".a { display: flex; margin: 0 auto; word-wrap: normal; will-change: transform; -godot-stylebox: none; -webkit-line-clamp: 2; }\n";
+	const String css = ".a { display: flex; margin: 0 auto; word-wrap: normal; reading-flow: normal; -godot-stylebox: none; -webkit-line-clamp: 2; }\n";
 	const LangHoverCard display = hover("res://t.css", css, "display");
 	REQUIRE_EQ(display.kind, LANG_HOVER_PROPERTY);
 	CHECK_EQ(display.title, String("display"));
@@ -235,7 +235,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a property card: words, syntax, initial 
 	CHECK(margin.get_fact("Sets").contains("margin-top"));
 	CHECK_EQ(hover("res://t.css", css, "word-wrap").get_fact("Alias of"), String("`overflow-wrap`"));
 
-	const LangHoverCard will_change = hover("res://t.css", css, "will-change");
+	const LangHoverCard will_change = hover("res://t.css", css, "reading-flow");
 	CHECK_EQ(will_change.support, LANG_SUPPORT_UNSUPPORTED);
 	CHECK_FALSE(will_change.support_note.is_empty());
 	const LangHoverCard godot = hover("res://t.css", css, "-godot-stylebox");

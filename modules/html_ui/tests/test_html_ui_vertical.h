@@ -434,7 +434,7 @@ TEST_CASE("[HtmlUI][Vertical] the display list draws vertical text with a flow, 
 		CHECK(f.central); // vertical-rl with text-orientation: mixed keeps to the central baseline
 		// the line box is 20px wide at the right edge of the box: its middle is 10px in
 		CHECK(f.baseline == doctest::Approx(50.0f).epsilon(0.02));
-		CHECK(f.alpha_baseline < f.baseline); // the alphabetic baseline is on the under side (the left) of the central one
+		CHECK(f.alpha_baseline() < f.baseline); // the alphabetic baseline is on the under side (the left) of the central one
 	}
 	DisplayListContext ctx;
 	DisplayList list;
@@ -533,13 +533,13 @@ TEST_CASE("[HtmlUI][Ruby] a column is as wide as the wider of base and annotatio
 	Vector<TextFragment> base = fragments_of(view, "r1");
 	REQUIRE(base.size() == 1);
 	CHECK(base[0].rect.size.x == doctest::Approx(t1.size.x).epsilon(0.01)); // the fragment is the whole column, as Chrome reports it
-	CHECK(base[0].inset == doctest::Approx((t1.size.x - 16.0f) / 2.0f).epsilon(0.05)); // with the one character in the middle
+	CHECK(base[0].inset() == doctest::Approx((t1.size.x - 16.0f) / 2.0f).epsilon(0.05)); // with the one character in the middle
 	// ruby-align: start puts it at the start
-	CHECK(fragments_of(view, "r2")[0].inset == doctest::Approx(0.0f));
+	CHECK(fragments_of(view, "r2")[0].inset() == doctest::Approx(0.0f));
 	// a narrow annotation over a wide base: the annotation is spread over it (inset: half a gap), and the column is the base
 	const Rect2 r3 = rect_of(view, "r3"), t3 = rect_of(view, "t3");
 	CHECK(r3.size.x == doctest::Approx(t3.size.x).epsilon(0.01));
-	CHECK(fragments_of(view, "t3")[0].inset > 0.0f);
+	CHECK(fragments_of(view, "t3")[0].inset() > 0.0f);
 	memdelete(view);
 }
 #endif // LINUXBSD_ENABLED

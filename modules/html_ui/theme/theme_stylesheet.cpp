@@ -690,7 +690,7 @@ static RuleInfo _analyse_rule(const CssRule &p_rule) {
 		if (!_is_theme_selector(sel)) {
 			continue;
 		}
-		const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
+		const CompoundSelector &subject = sel.compounds.back();
 		String type;
 		bool has_class = false;
 		bool is_root = false;
@@ -1045,8 +1045,8 @@ public:
 		for (const Selector &sel : p_list.selectors) {
 			for (const CompoundSelector &c : sel.compounds) {
 				for (const SimpleSelector &s : c.simple) {
-					if (s.type == SEL_ATTRIBUTE && String(s.name).to_lower() == "data-theme" && (s.attr_op == ATTR_EQUALS || s.attr_op == ATTR_INCLUDES || s.attr_op == ATTR_DASH_MATCH) && !s.value.strip_edges().is_empty()) {
-						r_names.insert(s.value.strip_edges());
+					if (s.type == SEL_ATTRIBUTE && String(s.name).to_lower() == "data-theme" && (s.attr_op == ATTR_EQUALS || s.attr_op == ATTR_INCLUDES || s.attr_op == ATTR_DASH_MATCH) && !s.value().strip_edges().is_empty()) {
+						r_names.insert(s.value().strip_edges());
 						found = true;
 					}
 				}
@@ -1126,7 +1126,7 @@ public:
 				if (!_is_theme_selector(sel)) {
 					continue;
 				}
-				const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
+				const CompoundSelector &subject = sel.compounds.back();
 				String type;
 				Vector<String> classes;
 				for (const SimpleSelector &s : subject.simple) {
@@ -1293,8 +1293,8 @@ public:
 				String type;
 				Vector<String> classes;
 				bool unbounded = false;
-				for (const SimpleSelector &s : sel.compounds[sel.compounds.size() - 1].simple) {
-					if (s.argument) {
+				for (const SimpleSelector &s : sel.compounds.back().simple) {
+					if (s.argument()) {
 						unbounded = true;
 					}
 					if (s.type == SEL_TYPE) {

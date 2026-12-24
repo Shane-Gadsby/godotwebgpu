@@ -19,6 +19,13 @@ if env.get("html_ui_fuzz", False):
     )
     env.Append(CPPDEFINES=["HTML_UI_FUZZ"])
 
+# The game's half of Chrome DevTools in a debug export template (editor/cdp/game_devtools.h), opt-in per export (board task 655): a
+# game that connects to the editor's remote debugger lets the editor open DevTools on its pages and write the project's files from
+# what a designer changes. Debug templates only: a release template has neither the debugger nor this, and an editor build has it anyway.
+device_devtools = env["html_ui_device_devtools"] and not env.editor_build and env["target"] == "template_debug"
+if device_devtools:
+    env_html_ui.Append(CPPDEFINES=["HTML_UI_DEVICE_DEVTOOLS"])
+
 # <lottie> plays through modules/svg's LottieRenderer (ThorVG), built unless `lottie=no` (or no svg module).
 if env["lottie"] and env.get("module_svg_enabled", False):
     env_html_ui.Append(CPPDEFINES=["LOTTIE_ENABLED"])
@@ -203,6 +210,30 @@ if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/cdp/*.cpp")
     # The HTML/CSS language service (DESIGN.md, "Language service"): editor tooling, so it is not in a game's export template.
     env_html_ui.add_source_files(module_obj, "language/*.cpp")
+if not env.editor_build:
+    # The view's own error messages ("Did you mean ...?") and the script API's event names call two small parts of the language service, which an
+    # export template does not otherwise have: without them a template (debug or release, web or native) does not link.
+    env_html_ui.add_source_files(module_obj, ["language/lang_catalog.cpp", "language/lang_suggest.cpp"])
+if device_devtools:
+    # Only what a game needs of editor/: the pages and the protocol (the listener and the editor's side of the relay, html_ui_cdp*.cpp and
+    # cdp_debugger.cpp, are not), and the text patching behind a style sheet edit. Nothing here includes an editor class.
+    device_files = [
+        "keyframes_source",
+        "visual_edit",
+        "style_patch",
+        "css_source_patcher",
+        "html_source_tree",
+        "html_source_patcher",
+        "source_edit",
+        "style_model",
+    ]
+    env_html_ui.add_source_files(module_obj, ["editor/" + f + ".cpp" for f in device_files])
+    cdp_files = [
+        f
+        for f in env_html_ui.Glob("editor/cdp/*.cpp")
+        if not os.path.basename(str(f)).startswith("html_ui_cdp") and os.path.basename(str(f)) != "cdp_debugger.cpp"
+    ]
+    env_html_ui.add_source_files(module_obj, cdp_files)
 
 env.modules_sources += module_obj
 env.Depends(module_obj, [properties_gen, ua_gen, ua_media_gen, hyphenation_gen, ua_counters_gen])

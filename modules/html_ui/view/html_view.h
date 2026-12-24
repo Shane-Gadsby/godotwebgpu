@@ -35,6 +35,7 @@
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/element_draw.h"
 #include "../paint/image_decode.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
@@ -292,6 +293,8 @@ private:
 	bool handlers_due = false; // the on:* handlers are looked for at the end of the next update (task 637): a page loaded, a model or a scene owner that came
 	void _limits_changed();
 	bool _sandbox_call_listed(Object *p_object, const StringName &p_method) const;
+	bool _sandbox_object_listed(Object *p_object) const;
+	bool _sandbox_object_arg_ok(const Variant &p_value, int p_depth, String &r_what) const;
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
@@ -363,7 +366,10 @@ private:
 	bool _find_reveal(int p_index); // opens what hides the match's text (beforematch, <details>, content-visibility: auto); true when something changed
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
 	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
+	// HtmlElement.on_draw: what a script draws inside an element (paint/element_draw.h), by element. An entry whose element is gone is not drawn.
+	HashMap<HtmlUI::NodeId, Ref<HtmlElementDraw>> element_draws;
 	bool update_queued = false;
+	bool queued_by_dom_only = false; // everything that queued the pending update was a write to the DOM (note_node_changed())
 	bool updating = false;
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
@@ -563,6 +569,7 @@ private:
 	void _refresh_accessibility_settings();
 	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env) const;
 	void _update_color_vision();
+	void _sync_canvas_item_state(); // the view's light mask and material (its own, or its parent's with use_parent_material) reach the painter's items
 	void _a11y_frame();
 	void _a11y_notification_update();
 	static void _bind_accessibility_methods();
@@ -1012,6 +1019,7 @@ private:
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
 	void _update_if_pending();
 	bool _is_settled(bool p_measure_only) const;
+	bool _sync_inputs_moved() const;
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
@@ -1198,6 +1206,7 @@ public:
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
+	void bound_property_changed(const Variant &p_name, uint64_t p_object); // Its `property_changed(name)` signal (task 654).
 	// Clears focus, hover and the active chain when they sit in the subtree that is about to be detached (not destroyed).
 	void drop_interaction(HtmlUI::NodeId p_root);
 
@@ -1478,7 +1487,15 @@ public:
 	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods
 	// of plain values (a String, an Array); never a method of another object (an engine singleton, an autoload, a node), and never
 	// with a Callable or Signal as argument, or on one. Always true when the view is not sandboxed.
+	// An Object an element or event is given as an argument (also inside an Array or Dictionary) must be an HtmlElement or HtmlEvent, an
+	// object with a script (the game's own: the model, a component, an item of the model), or a singleton the game lists in
+	// sandbox_allowed_calls; an engine singleton or a bare engine object is refused, so `set_model(...)` and `call('set_model', ...)`
+	// cannot aim a binding at one (task 777).
 	bool sandbox_allows_call(const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_instance, String &r_reason) const;
+	// The same check for the global utility functions an expression can call (instance_from_id(), str_to_var(), ...): the ones that
+	// make or find an object are refused in a sandboxed page, and so are the ones that change state shared with the game (seed(),
+	// randomize()). Always true when the view is not sandboxed.
+	bool sandbox_allows_function(const StringName &p_function, String &r_reason) const;
 	// Tells the console, once per key, what a sandboxed page asked for that was refused and why.
 	void sandbox_blocked(const String &p_key, const String &p_text);
 	void set_allowed_roots(const PackedStringArray &p_roots);
@@ -1572,6 +1589,7 @@ public:
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	void sync_canvas_item_state_for_test() { _sync_canvas_item_state(); } // what the view does every frame outside a tree
 	Size2 measure_min_size_for_test() {
 		_update_min_size(false);
 		return min_size_cache;
@@ -1655,6 +1673,7 @@ public:
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
 	void queue_update();
+	void queue_update_for_dom(); // queue_update() for a write to the DOM (the update that follows has nothing more to find than that)
 	// Whether a mutation made through the API changed anything the sheets depend on.
 	void invalidate_sheets() {
 		sheets_dirty = true;

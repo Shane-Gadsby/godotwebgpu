@@ -41,6 +41,27 @@
 class ShaderRD;
 class RenderingShaderContainerFormat;
 
+// What the export's project scan is looking for, and what it found.
+struct ShaderBakerProjectScan {
+	// Whether the scan still has to look for a reason to keep the advanced group.
+	bool want_advanced = true;
+	// The first reason found to keep the advanced group, or empty.
+	String advanced_reason;
+	// The first sign found that the project renders 3D, or empty.
+	String uses_3d_reason;
+
+	bool done() const {
+		return (!want_advanced || !advanced_reason.is_empty()) && !uses_3d_reason.is_empty();
+	}
+};
+
+// The first marker in p_bytes that says a script, shader or resource makes or draws 3D, or an empty
+// string. p_comment_prefix is the token a line comment starts with (lines beginning with it are
+// skipped), or nullptr for a binary resource.
+String shader_baker_find_3d_marker(const Vector<uint8_t> &p_bytes, const char *p_comment_prefix);
+// Walks p_dir (skipping hidden folders and .gdignore'd ones) and fills r_scan.
+void shader_baker_scan_dir(const String &p_dir, ShaderBakerProjectScan &r_scan);
+
 // One batched conversion of compiled shader stages; see
 // ShaderBakerExportPluginPlatform::create_stage_batch(). Driven from the main
 // thread: add_stage() for every stage of every variant, start(), then poll
@@ -185,6 +206,16 @@ protected:
 	// needing one goes to the lazily loaded extras (see uses_lazy_shader_extras()).
 	uint32_t deferred_group_requirements = 0;
 	HashSet<String> deferred_group_dirs;
+	// Set when the project shows no sign of rendering 3D (see
+	// _compute_unmet_group_requirements()) and the platform has lazy extras: the
+	// scene shader versions only the all-versions sweep found (the editor's own
+	// gizmo and grid materials, mostly) then go to the extras, not the startup set.
+	bool defer_swept_scene_versions = false;
+	// True while the all-versions sweep runs.
+	bool sweeping_versions = false;
+	// "<shader name>|<version fingerprint>" of every version snapshot_engine_startup_versions() saw.
+	static HashSet<String> engine_startup_versions;
+	static String _startup_version_key(ShaderRD *p_shader, RID p_version);
 	Vector<SeparatePackFile> extras_pack_files;
 	// Cache directory names (group hashes) of the groups left out, so cache files
 	// a previous export baked for them are not shipped again from file_cache.
@@ -229,6 +260,11 @@ protected:
 	void _compute_unmet_group_requirements(const Ref<EditorExportPreset> &p_preset);
 
 public:
+	// Called when the editor starts, before it makes any shader of its own (EditorNode's constructor): records
+	// every shader version the engine has by then, which is what every game makes at startup too (the engine's
+	// own materials, Trail3D's shaders, the modules'). The all-versions sweep never defers those.
+	static void snapshot_engine_startup_versions();
+
 	ShaderBakerExportPlugin();
 	virtual ~ShaderBakerExportPlugin() override;
 	void add_platform(Ref<ShaderBakerExportPluginPlatform> p_platform);

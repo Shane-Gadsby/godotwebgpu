@@ -119,7 +119,7 @@ restyles without a restart. Script changes still need a restart, as for any scen
 ## Limits worth knowing before a jam
 
 - There is no JavaScript. `<script>` elements do nothing, and `javascript:` links do nothing.
-- A short list of CSS is not supported (`zoom`, `will-change`, `shape-outside`, `@container style()` and a few others);
+- A short list of CSS is not supported (`zoom`, `shape-outside`, `@container style()` and a few others);
   filters, 3D transforms, `:has()`, masks, multi-column layout and the rest of the modern list work. The full list is in
   [CSS Support](HTML-UI-CSS-Support#not-supported), so check it before you design around one.
 - Layout is not free. A screen with a few hundred elements is fine. A list of thousands of rows is not; page it, or only

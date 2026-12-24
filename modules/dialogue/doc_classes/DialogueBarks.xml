@@ -13,15 +13,22 @@
 		}
 		[/codeblock]
 		The game adds the file once ([method add_resource], or the [member DialogueActor.barks] of an actor) and triggers the pool by its name, the [i]concept[/i]:
-		[codeblock]
-		DialogueBarks.trigger("dockhand_passing", {"listener": player})
-		$Dockhand/DialogueActor.bark("dockhand_passing")
-		[/codeblock]
+		[codeblocks]
+		[gdscript]
+		DialogueBarks.add_resource(preload("res://dialogue/harbour_barks.talk"))
+		DialogueBarks.context = {"Clock": {"hour": 9}, "Weather": {"raining": false}, "Quest": {"lantern": ""}}
+
+		var trace := DialogueBarks.trigger("dockhand_passing", {"listener": player})
+		if not trace["played"]:
+			print(DialogueBarks.why_not("dockhand_passing"))   # says which line was out, and why
+		[/gdscript]
+		[/codeblocks]
 		[b]Which line.[/b] The lines of every pool of that name (in every added file, so a second file can add lines to a concept) are weighed. A line is out when its [code][if][/code] is false, when it is [code][once][/code] and was said, when it, its pool or this actor is cooling down ([code][cooldown][/code], [code][actor_cooldown][/code]), or when it belongs to another speaker than the actor asked. Of the rest, the highest [code][priority][/code] goes first, then the one that asks the most of the moment (the parts of its condition joined by [code]and[/code], plus one for [code][once][/code]: "most specific rule wins"), then the one said longest ago, then a roll weighted by [code][weight][/code]. The line said last is left out when another could be said.
 		[b]What a condition can read.[/b] What the game passes as the context of a trigger (a [Dictionary], an [Object] or an [Array] of them), then [member context], then the autoloads, as in a conversation. And these facts of the moment: [code]concept[/code], [code]speaker[/code], [code]actor[/code] (the [DialogueActor], or [code]null[/code]), [code]mood[/code] (the actor's), [code]time[/code] (this class's clock), and [code]distance[/code] from the actor to the [code]"listener"[/code] in the context when it has one. [code]seen("pool_name")[/code] counts how many times a pool has played.
 		[b]Who says it.[/b] [method bark] is for one actor: only the pool's lines spoken by its [member DialogueActor.speaker_id] count. [method trigger] picks the speaker too: each speaker the pool has lines for is weighed with the actor of that id nearest the [code]"listener"[/code] (or the first one), and the best line wins. When the best line's actor cannot speak (busy, holding a bark, quiet) the next best line is tried. A speaker with no actor in the scene still barks: [signal bark_started] fires with [code]null[/code] and the game shows it.
 		[b]Interruption.[/b] An actor showing a bark is cut off by a bark of a higher priority, or one of the same priority from a pool or line marked [code][interrupt][/code], unless the one showing is [code][hold][/code]. After a bark ends by itself the actor is quiet for its [member DialogueActor.bark_cooldown] to anything of the same or a lower priority.
 		[b]Why not.[/b] Every trigger returns a [Dictionary] (and is kept: [method get_trace], [method get_history]) with [code]concept[/code], [code]time[/code], [code]played[/code], [code]reason[/code] (empty when played; otherwise [code]disabled[/code], [code]no_pool[/code], [code]pool_blocked[/code], [code]no_match[/code], [code]busy[/code], [code]hold[/code] or [code]quiet[/code]), [code]message[/code], [code]actor[/code], [code]line[/code], [code]pools[/code] (each pool's [code]verdict[/code] and [code]detail[/code]), [code]candidates[/code] (each line's [code]verdict[/code], the [code]failed[/code] parts of its condition, the [code]wait[/code] left of a cooldown) and [code]errors[/code]. [method why_not] writes it out for a person.
+		[b]Actors.[/b] A [DialogueActor] takes part only while it is in the scene tree: [method trigger] and [method bark] look for the speaker's actors among those in the tree, and an actor that has not been added yet (or has been removed) is never chosen. A bark with no actor in the tree to say it still plays: the pool is weighed and the line is said, [signal bark_started] is emitted with a [code]null[/code] actor and the line, and no bubble is shown, so a game with its own display can use barks without a [DialogueActor].
 		Time is this class's own clock, advanced once a frame by a node in the scene root (so it stops with a paused tree) and by [method tick] in a test. The state (what was said, cooldowns) is plain data in [method get_save_state].
 		This is an engine singleton: call it as [code skip-lint]DialogueBarks[/code] from any script.
 	</description>
@@ -47,17 +54,17 @@
 		<method name="clear_history">
 			<return type="void" />
 			<description>
-				Forgets the kept traces.
+				Forgets the kept traces ([method get_history] is empty afterwards, and [method get_trace] and [method why_not] have nothing to say until the next trigger). Cooldowns and the "said once" memory are not cleared; use [method reset] for those.
 			</description>
 		</method>
 		<method name="clear_resources">
 			<return type="void" />
 			<description>
-				Removes every added file.
+				Removes every file added with [method add_resource], so [method trigger] finds no pools until files are added again. The actors' [member DialogueActor.barks] are added again when an actor next enters the tree.
 			</description>
 		</method>
 		<method name="get_actors" qualifiers="const">
-			<return type="DialogueActor[]" />
+			<return type="Array" />
 			<param index="0" name="speaker" type="String" default="&quot;&quot;" />
 			<description>
 				Returns the actors in the scene tree, only those of [param speaker] when it is not empty.
@@ -84,7 +91,7 @@
 		<method name="get_resources" qualifiers="const">
 			<return type="Array" />
 			<description>
-				Returns the added files.
+				Returns the [DialogueResource]s added with [method add_resource] (and by actors through [member DialogueActor.barks]), in the order they were added.
 			</description>
 		</method>
 		<method name="get_save_state" qualifiers="const">
@@ -111,7 +118,7 @@
 			<return type="void" />
 			<param index="0" name="resource" type="DialogueResource" />
 			<description>
-				Removes an added file.
+				Removes one file added with [method add_resource]. Its pools are no longer found by [method trigger]; a file that was not added is ignored.
 			</description>
 		</method>
 		<method name="reset">
@@ -174,11 +181,11 @@
 		<member name="context" type="Variant" setter="set_default_context" getter="get_default_context">
 			What every bark's conditions can read besides what its trigger passes: an [Object], a [Dictionary] or an [Array] of them (the quest and the player, for example).
 		</member>
-		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
-			If [code]false[/code], no bark plays and the trace says [code]disabled[/code].
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled">
+			If [code]false[/code], no bark plays and the trace says [code]disabled[/code]. [code]true[/code] by default.
 		</member>
-		<member name="trace_limit" type="int" setter="set_trace_limit" getter="get_trace_limit" default="40">
-			How many traces [method get_history] keeps. [code]0[/code] keeps none (the last trace of each concept is still kept for [method why_not]).
+		<member name="trace_limit" type="int" setter="set_trace_limit" getter="get_trace_limit">
+			How many traces [method get_history] keeps; 40 by default. [code]0[/code] keeps none (the last trace of each concept is still kept for [method why_not]).
 		</member>
 		<member name="voice_bank" type="DialogueVoiceBank" setter="set_voice_bank" getter="get_voice_bank">
 			The bank recordings of barks are taken from, for every [DialogueActor] that has no [member DialogueActor.voice_bank] of its own. Set it once at start-up and a bark whose line has an id and a recording plays from its actor's voice anchor.
@@ -193,7 +200,7 @@
 			</description>
 		</signal>
 		<signal name="bark_finished">
-			<param index="0" name="actor" type="DialogueActor" />
+			<param index="0" name="actor" type="Object" />
 			<param index="1" name="line" type="Dictionary" />
 			<param index="2" name="interrupted" type="bool" />
 			<description>
@@ -201,7 +208,7 @@
 			</description>
 		</signal>
 		<signal name="bark_started">
-			<param index="0" name="actor" type="DialogueActor" />
+			<param index="0" name="actor" type="Object" />
 			<param index="1" name="line" type="Dictionary" />
 			<description>
 				Emitted when a line is said. [param actor] is [code]null[/code] when the speaker has no actor in the scene.

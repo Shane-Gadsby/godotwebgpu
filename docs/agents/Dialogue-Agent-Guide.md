@@ -35,13 +35,15 @@ from code, show one in an `HtmlView`, or build an editor or tool that edits dial
 
 ```text
 // res://dialogue/marra.talk
-use cast "res://dialogue/lighthouse.cast"          // speakers declared in another file
+// A comment is a line of its own: a `//` after something else on the line is part of that line.
+// Speakers declared in another file:
+use cast "res://dialogue/lighthouse.cast"
 speaker marra "Marra" portrait:res://art/marra.png color:#e6b450 voice:marra_low
 
 node start {
     cue camera close_up marra
     marra (tired): The lantern is failing.  #id:mar-0001
-    //: She means the lamp, not a person.        (a note for the translator, kept with the next line)
+    //: She means the lamp, not a person. A note for the translator, kept with the next line.
     marra (hopeful): Will you carry it?  #id:mar-0002
     - I will.  #id:mar-0003 {
         set Quest.lantern = "carried"
@@ -56,25 +58,28 @@ node start {
         set Player.coins -= 3
     }
     - [fallback]  #id:mar-0007 {
-        marra: Go on up.
+        marra: Go on up.  #id:mar-0008
     }
 }
 
-node keeper  when Quest.met_keeper {                    // a guard: the first node of this name whose `when` passes starts
+// A guard: the first node of this name whose `when` passes is the one that starts.
+node keeper  when Quest.met_keeper {
     if seen("keeper") {
-        marra: I told you.
+        marra: I told you.  #id:mar-0009
     } else if Player.coins > 10 {
-        marra: You look rich.
+        marra: You look rich.  #id:mar-0010
     } else {
-        marra: Welcome.
+        marra: Welcome.  #id:mar-0011
     }
-    call shared:crew_groan                              // runs another node and comes back
+    // Runs another node and comes back.
+    call shared:crew_groan
 }
 
-pool marra_greeting  [cooldown 20s] {                   // barks: one line is picked, not played in order (section 9)
-    marra: Evening.  [once]
-    marra: Cold, isn't it?  [if Player.coins == 0 and Weather.raining]  [priority 1]
-    marra: Mind the stairs.  [cooldown 60s] [weight 3]
+// Barks: one line is picked, not played in order (section 9).
+pool marra_greeting  [cooldown 20s] {
+    marra: Evening.  [once]  #id:mar-0012
+    marra: Cold, isn't it?  [if Player.coins == 0 and Weather.raining]  [priority 1]  #id:mar-0013
+    marra: Mind the stairs.  [cooldown 60s] [weight 3]  #id:mar-0014
 }
 ```
 
@@ -85,7 +90,7 @@ pool marra_greeting  [cooldown 20s] {                   // barks: one line is pi
   instead, `[once]` removes it after it is taken, `[fallback]` shows only when nothing else can be chosen.
 - **Commands:** `set path = expr` (also `+= -= *= /=`), `do expr` (awaited when it returns a `Signal` or a coroutine), `cue name args...`,
   `if / else if / else`, `-> node`, `-> file:node`, `-> END`, `call node` (runs it and returns).
-- **Comments:** `//` is a comment; `//:` is a note for the translator, attached to the next line or choice. Two footer lines are kept
+- **Comments:** `//` on a line of its own is a comment (after anything else on a line it is part of that line, so `set x = 1 // note` is an error); `//:` is a note for the translator, attached to the next line or choice. Two footer lines are kept
   by the tools: `//@layout name x y` (a graph's node positions) and `//@next-id N`. A writer can leave them alone.
 - **Files:** `file:node` names `file.talk` beside this file or in `res://dialogue/`. `use cast` loads speakers from a `.cast` file,
   which holds only `speaker` lines.
@@ -244,26 +249,48 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
   `use cast` file cannot be read (the speaker might be in it).
 - Edit methods take statement numbers (`int`; `0` is the top level). `get_statement(id)` returns a `Dictionary`; `add_statement(parent, block, index, spec)`
   takes the same keys with a `"type"`: `comment`, `use_cast`, `speaker`, `node`, `pool`, `line`, `choices`, `choice`, `if`, `set`, `do`, `cue`,
-  `jump`, `call`. `index = -1` is the end. An `if` has its "then" in block 0 and its "else" in block 1.
+  `jump`, `call`. `index = -1` is the end. An `if` has its "then" in block 0 and its "else" in block 1. The keys each type uses: `comment` `text`;
+  `use_cast` `name` (the path); `speaker` `name` (the id), `display` (the name shown), `props`; `node` and `pool` `name`, `expr` (the `when` guard); `line` `speaker`,
+  `mood`, `text`, `cond`, `once`, `tags`; `choice` `text`, `cond`, `once`, `fallback`, `locked`, `locked_reason`; `if` `expr` (the condition), `elif`; `set` `name`
+  (what is set), `op` (`=`, `+=`, `-=`, `*=`, `/=`), `expr` (the value); `do` `expr`; `cue` `name`, `args`; `jump` and `call` `target`. **`if` takes its condition from
+  `expr`; `cond` is the `[if ...]` modifier of a line or choice**, so an `if` given only `cond` is written as `if  {` with no condition.
+- `get_line()` (and `line_started`'s dictionary) has `id`, `speaker` (the id), `speaker_name`, `text`, `plain`, `html`, `translated`, `mood`, `portrait`, `color`, `voice`, `tags`
+  (a dictionary), `notes`, `file`, `line`, `node`, then the speaker's other properties under their own names. A choice (`choices`, `get_choices()`) has `index`, `id`, `text`, `plain`,
+  `html`, `enabled`, `available` (the same as `enabled`), `locked` (its opposite), `reason`, `translated`, `fallback`, `tags` and `line`. `speaker_name` (and the `speaker` property)
+  is the declared name, or the id through `String.capitalize()` when there is none (`old_man` gives `Old Man`), or `""` for a line with no speaker.
+- **A tag is one word.** `#key` or `#key:value`, with no space inside, and only at the end of the line. `#dir:soft and slow` is not read as a tag: it stays in the line's text,
+  and so does every tag before it, `#id` included (the line then has no ID: `line.no_id`). Write `#dir:soft`, and put a longer direction in a `//:` note.
+- `DialogueImporter.convert(format, source, options)` returns `{ok, error, resource, source, report, errors, warnings}` (an unknown format gives a null `resource`, an empty `source` and
+  `ERR_INVALID_PARAMETER`); `convert_file(format, path, out_path, options)` returns `{ok, error, written, report, errors, warnings}` and has no `resource` or `source`.
 - Save: `get_save_state()` returns only numbers, strings, arrays and dictionaries (`var_to_str` and JSON are safe).
   `set_save_state(state, resource, context)` replays the line or choices the player was at without counting them twice.
 
 ## 6. What does not work, and traps
 
-- **A save is only good for the file it was made from.** If the file changed, `set_save_state()` returns `ERR_INVALID_DATA` when the saved
-  place is gone. Store the file's `.talk` path with the save, and fall back to `start()`.
+- **A save is only good for the file it was made from.** `set_save_state(state, resource)` returns `ERR_INVALID_DATA` (and restores nothing) when `resource`'s path is not the one the
+  state was made from, even if the saved place would fit, and also when the file changed after the save and the saved place is gone. Store the file's `.talk` path with the save,
+  pass `load(path)` as `resource`, and fall back to `start()` on an error.
+- **A node does nothing until it is in the tree.** `DialogueActor` registers with `DialogueBarks` and adds its `barks` when it enters the tree, `DialogueStaging` connects its
+  `runner` then, and `DialogueBarks`'s clock runs from a host node in the scene root. A `DialogueActor.new()` that is not yet added is not found by `trigger()`, shows no bubble and turns
+  nothing. Call `add_child()` first, then play.
 - **A node name is not unique on purpose** (several nodes may share a name with different `when`), so `node.shadowed` is a warning only
   when an earlier node of the same name has no `when` (it would always start first).
 - **`seen("x")` inside node `x` counts the visit in progress as 0**, so `if seen("keeper")` at the top of `keeper` means "I was here before".
 - **`do` waits for a `Signal` or a coroutine and nothing else.** A `do` that returns a number or an object does not wait.
 - **A name that nothing has is `null`**, not an error: `Quest.met_keeper` with no `Quest` in the context is falsy, and `set` on it reports an error
   through `error_raised` (or prints it) and the conversation goes on.
+- **A `Dictionary` context must hold every key the file reads.** `Quest` missing from the context is `null` and falsy, but `Quest` present as a Dictionary with no `met_keeper` key is
+  an error (`Invalid named index`, sent to `error_raised`): give every key a value, `false` and `0` included.
+- **A `//` after code is not a comment.** `set x = 1 // note` is a bad expression and `-> start // again` a jump to a node called `start // again`. Comments go on lines of their own.
 - **`RichTextLabel` BBCode:** `[b] [i] [u] [s] [color] [font_size]` and the like become HTML; `[pause=500]` becomes a typewriter pause, `[wait]` a pause until accept; `[speed=..]` is dropped. Use `plain` for a log or a screen reader.
 - **A template is a screen, not a node you place.** It needs the kit's tokens and `kit.css` (its own sheets are linked by the page); a project that does not use the kit
   copies a page and `ui_kit/dialogue/base.css` and styles them itself.
 - **A script that extends `talk_base.gd` must not name a member after a `Control` one**: `set_anchor()` is `Control`'s, which is why the bubbles' method is `anchor_speaker()`.
 - **The part classes are `dlg-*`** (`dlg-name`, `dlg-text`, `dlg-choice`); phase 1's `dlg-speaker` and `ui-talk` styles moved into `base.css` and `box.css`, and the older
   scripted `dialogue` screen's classes are now `ui-line-*`.
+- **`talk.stylesheets.append(sheet)` does nothing,** because the getter returns a copy: take the array, append and assign it back (`var sheets := talk.stylesheets; sheets.append(sheet); talk.stylesheets = sheets`).
+  A template also rebuilds the array when it enters the tree, when `dialogue_theme` is set and when `kit.style_changed` fires, and that drops a sheet you added: add yours after those, and again from `kit.style_changed`
+  (`ui_kit/dialogue/CUSTOMISING.md` has the snippet).
 - **A sheet a page links beats the view's stylesheets,** so a `--dlg-*` set on `:root` in such a sheet hides a theme: themes and variables go in `dialogue_theme` sheets, or in a rule for `.dlg`.
 
 ## 7. Costs
@@ -483,14 +510,20 @@ There is **no new syntax**: these are ordinary `cue` lines, so the text, the gra
 
 ```text
 node meeting {
-    cue face_each_other marra hero         # both turn to the other (3+ names: everyone turns to the first)
-    cue camera two_shot marra hero cut     # `cut`, or a number of seconds, ends the arguments
+    // Both turn to the other (3 or more names: everyone turns to the first).
+    cue face_each_other marra hero
+    // `cut`, or a number of seconds, ends the arguments.
+    cue camera two_shot marra hero cut
     marra: You came.
-    cue camera close_up hero marra 0.6     # the camera goes to hero, with marra as the other party
+    // The camera goes to hero, with marra as the other party.
+    cue camera close_up hero marra 0.6
     hero: I said I would.
-    cue look_at hero camera                # an actor turns to another actor, or to the camera
-    cue shot goodbye                       # plays shots["goodbye"]
-    cue camera auto                        # follow the speaker again
+    // An actor turns to another actor, or to the camera.
+    cue look_at hero camera
+    // Plays shots["goodbye"].
+    cue shot goodbye
+    // Follow the speaker again.
+    cue camera auto
 }
 ```
 

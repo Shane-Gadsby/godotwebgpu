@@ -58,7 +58,7 @@ bool is_block_display(const ComputedStyle *p_style) {
 // The caret offset (in the box's text) a point p_local_x into a fragment is at.
 int32_t offset_in_fragment(const TextFragment &p_fragment, const Rect2 &p_view_rect, const Vector2 &p_point) {
 	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
-	if (ts && p_fragment.shaped.is_valid() && p_fragment.flow == 0 && !p_fragment.combined && p_fragment.inset == 0.0f) {
+	if (ts && p_fragment.shaped.is_valid() && p_fragment.flow == 0 && !p_fragment.combined && p_fragment.inset() == 0.0f) {
 		const Vector2i range = ts->shaped_text_get_range(p_fragment.shaped);
 		const int64_t base = range.x - p_fragment.text_start;
 		const float x = CLAMP(p_point.x - p_view_rect.position.x, 0.0f, p_view_rect.size.x);

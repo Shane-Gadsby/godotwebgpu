@@ -307,8 +307,10 @@ TEST_CASE("[HtmlUI][InlineSetters] a value written twice marks nothing") {
 	CHECK_FALSE(marks([&] { a->set_style("height", ""); }));
 	CHECK_FALSE(marks([&] { t->set_text_content("abc"); }));
 	CHECK_FALSE(marks([&] { r->set_value("30"); }));
+	// An update with nothing marked restyles nothing (a settled view makes no pass, so the last pass's count is not the answer: count across it).
+	const uint64_t restyled_before = view->get_style_engine().get_restyled_element_count();
 	view->update_now();
-	CHECK(int(view->get_update_stats()["restyled_elements"]) == 0);
+	CHECK(view->get_style_engine().get_restyled_element_count() == restyled_before);
 
 	// Controls: a different value, text and slider position do mark.
 	CHECK(marks([&] { a->set_style("width", "51%"); }));

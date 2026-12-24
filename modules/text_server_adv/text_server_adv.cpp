@@ -6225,8 +6225,8 @@ bool TextServerAdvanced::_shape_substr(ShapedTextDataAdvanced *p_new_sd, const S
 		return true;
 	}
 
-	p_new_sd->hb_buffer = hb_buffer_create();
-
+	// No hb_buffer and no script iterator: a line cut from a paragraph shapes nothing (the buffer is made if something shapes it, the iterator
+	// by _shaped_text_shape()), and both cost an allocation and, for the iterator, a walk of the text through ICU.
 	p_new_sd->line_breaks_valid = p_sd->line_breaks_valid;
 	p_new_sd->justification_ops_valid = p_sd->justification_ops_valid;
 	p_new_sd->sort_valid = false;
@@ -6238,8 +6238,6 @@ bool TextServerAdvanced::_shape_substr(ShapedTextDataAdvanced *p_new_sd, const S
 	if (p_length > 0) {
 		p_new_sd->text = p_sd->text.substr(p_start - p_sd->start, p_length);
 		p_new_sd->utf16 = p_new_sd->text.utf16();
-		p_new_sd->script_iter = memnew(ScriptIterator(p_new_sd->text, 0, p_new_sd->text.length()));
-
 		int span_size = p_sd->spans.size();
 
 		p_new_sd->first_span = 0;
@@ -7673,6 +7671,9 @@ Glyph TextServerAdvanced::_shape_single_glyph(ShapedTextDataAdvanced *p_sd, char
 	bool subpos = (scale != 1.0) || (_font_get_subpixel_positioning(p_font) == SUBPIXEL_POSITIONING_ONE_HALF) || (_font_get_subpixel_positioning(p_font) == SUBPIXEL_POSITIONING_ONE_QUARTER) || (_font_get_subpixel_positioning(p_font) == SUBPIXEL_POSITIONING_AUTO && p_font_size <= SUBPIXEL_POSITIONING_ONE_HALF_MAX_SIZE);
 	ERR_FAIL_NULL_V(hb_font, Glyph());
 
+	if (p_sd->hb_buffer == nullptr) { // A line cut from a paragraph has none until it needs one.
+		p_sd->hb_buffer = hb_buffer_create();
+	}
 	hb_buffer_clear_contents(p_sd->hb_buffer);
 	hb_buffer_set_direction(p_sd->hb_buffer, p_direction);
 	hb_buffer_set_flags(p_sd->hb_buffer, (hb_buffer_flags_t)(HB_BUFFER_FLAG_DEFAULT));
@@ -7955,6 +7956,9 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 		p_sd->run_kinds = 2;
 	}
 
+	if (p_sd->hb_buffer == nullptr) { // A line cut from a paragraph has none until it needs one.
+		p_sd->hb_buffer = hb_buffer_create();
+	}
 	hb_buffer_clear_contents(p_sd->hb_buffer);
 	hb_buffer_set_direction(p_sd->hb_buffer, p_direction);
 	int flags = (p_start == 0 ? HB_BUFFER_FLAG_BOT : 0) | (p_end == p_sd->text.length() ? HB_BUFFER_FLAG_EOT : 0);

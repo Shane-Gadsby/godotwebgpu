@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_stretch_size</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.cb{float:left;width:180px;height:100px;margin:6px 8px;position:relative;box-sizing:border-box}
+.cb.auto{height:auto}
+.cb.flex{display:flex}
+.i{margin:3px 7px 5px 11px;padding:4px 6px;border:2px solid #000}
+#c1{display:inline-block;width:stretch;height:10px}
+#c2{display:inline-block;width:stretch;height:10px;box-sizing:border-box}
+#c3{height:stretch}
+#c4{height:stretch;box-sizing:border-box}
+#c5{display:inline-block;width:stretch;max-width:stretch;height:stretch}
+#c6{max-height:stretch;height:500px}
+#c7{max-height:-webkit-fill-available;height:500px}
+#c8{position:absolute;left:10px;right:20px;top:5px;bottom:7px;width:stretch;height:stretch}
+#c9{position:absolute;left:10px;width:stretch;height:30px}
+#c10{min-width:stretch;width:10px}
+#c11{min-height:stretch;height:5px}
+#c12{float:left;height:stretch;width:50px}
+#c13{width:stretch;height:20px}
+#c14{width:stretch}
+#c15{height:stretch}
+#c16{margin-left:10%;display:inline-block;width:stretch;height:10px}
+#c17{height:stretch}
+#c18{height:stretch}
+#w17{height:100px}
+#w18{height:99px;padding-top:1px}
+</style>
+</head>
+<body>
+<div class="cb" id="b1"><div class="i" id="c1">x</div></div>
+<div class="cb" id="b2"><div class="i" id="c2">x</div></div>
+<div class="cb" id="b3"><div class="i" id="c3">x</div></div>
+<div class="cb" id="b4"><div class="i" id="c4">x</div></div>
+<div class="cb" id="b5"><div class="i" id="c5">x</div></div>
+<div class="cb" id="b6"><div class="i" id="c6">x</div></div>
+<div class="cb" id="b7"><div class="i" id="c7">x</div></div>
+<div class="cb" id="b8"><div class="i" id="c8">x</div></div>
+<div class="cb" id="b9"><div class="i" id="c9">x</div></div>
+<div class="cb" id="b10"><div class="i" id="c10">x</div></div>
+<div class="cb" id="b11"><div class="i" id="c11">x</div></div>
+<div class="cb" id="b12"><div class="i" id="c12">x</div></div>
+<div class="cb flex" id="b13"><div class="i" id="c13">x</div></div>
+<div class="cb auto" id="b14"><div class="i" id="c14">x</div></div>
+<div class="cb auto" id="b15"><div class="i" id="c15">x</div></div>
+<div class="cb" id="b16"><div class="i" id="c16">x</div></div>
+<div class="cb" id="b17"><div id="w17"><div class="i" id="c17">x</div></div></div>
+<div class="cb" id="b18"><div id="w18"><div class="i" id="c18">x</div></div></div>
+</body>
+</html>

@@ -127,6 +127,7 @@ godot-virtual-cursor { display: block; position: fixed; left: 0; top: 0; width: 
 
 details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
 details[open] > summary:first-of-type { list-style-type: disclosure-open }
+details::details-content { display: block }
 table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; text-indent: 0 }
 thead { display: table-header-group; vertical-align: middle }
 tbody { display: table-row-group; vertical-align: middle }
