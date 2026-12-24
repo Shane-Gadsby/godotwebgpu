@@ -432,7 +432,7 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | `display: masonry`, `inset-area` | `grid-template-rows: masonry` (or `display: grid-lanes`), and `position-area`. |
 | `scroll-marker-group`, `reading-flow`, `overflow-clip-margin`, `animation-composition`, `view-transition-class`, `transform-box`, `margin-trim` | Not available. |
 | `::part()`, `::slotted()`, `::details-content`, `:state()`, `:autofill`, `:fullscreen`, `:picture-in-picture`, the media-state pseudo-classes (`:muted`, `:seeking`, ...), `:defined`, `:nth-col()`, `text-decoration-skip-ink` | Not available. |
-| `:visited` | Accepted and never matches. |
+| `:visited`, `:host` in a page | Accepted and never match. |
 | `text-stroke` without the prefix | `-webkit-text-stroke`, which works. |
 | The line of a `text-decoration` under `<sup>` and `<sub>` inside | It moves up or down with their text. Chrome keeps it level. |
 | `@namespace`, `@page`, `@font-feature-values`, `@font-palette-values`, `@custom-media`, `@function` | Not available. A `prefers-reduced-sound` media feature does not exist either: use `-godot-prefers-reduced-sound`. |

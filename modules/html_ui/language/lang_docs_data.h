@@ -1346,6 +1346,7 @@ static const NameRow pseudo_class_rows[] = {
 	{ "link", "", "A link that has an `href` and is not visited.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "any-link", "", "Any link with an `href`.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "visited", "", "A link the user has been to. It never matches here.", LANG_SUPPORT_SUPPORTED, "" },
+	{ "host", "", "The element a component is made into: `:host`, `:host(.on)`. In a component's template it styles the component's own element. In a page nothing is a shadow host, so it never matches, as in Chrome (Tailwind 4 and Pico write `:root, :host`).", LANG_SUPPORT_SUPPORTED, "" },
 	{ "placeholder-shown", "", "An input whose placeholder text is showing because it is empty.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "lang", "", "An element whose language, from the `lang` attribute, matches: `:lang(en)`.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "dir", "", "An element with a text direction: `:dir(rtl)`.", LANG_SUPPORT_SUPPORTED, "" },

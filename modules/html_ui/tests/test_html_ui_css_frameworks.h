@@ -1,0 +1,86 @@
+/**************************************************************************/
+/*  test_html_ui_css_frameworks.h                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+
+// Task 660: what the CSS of frameworks that run unmodified (Tailwind 4, Open Props, Pico, daisyUI; modules/html_ui/tests/parity/fixtures/frameworks)
+// asks of the engine, and what it used to drop. Each case is one thing those style sheets write, in a page of its own.
+
+namespace TestHtmlUICssFrameworks {
+
+using namespace HtmlUI;
+
+static HtmlView *make_view(const String &p_html) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(400, 300));
+	view->load_html_string(p_html, "res://frameworks.html");
+	view->update_now();
+	return view;
+}
+
+static String style_of(HtmlView *p_view, const String &p_id, const String &p_property) {
+	Ref<HtmlElement> el = p_view->get_element_by_id(p_id);
+	return el.is_valid() ? el->get_computed_style(p_property) : String("<no element>");
+}
+
+static int count_kind(HtmlView *p_view, const String &p_kind) {
+	int n = 0;
+	const Array found = p_view->get_css_warnings();
+	for (int i = 0; i < found.size(); i++) {
+		n += String(Dictionary(found[i])["kind"]) == p_kind ? 1 : 0;
+	}
+	return n;
+}
+
+TEST_CASE("[HtmlUI][Frameworks] :host in a page is a valid selector that matches nothing, so `:root, :host` still sets the theme") {
+	// Tailwind 4 writes `:root, :host { --font-sans: ... }` and `html, :host { line-height: 1.5 }`, Pico `:root:not([data-theme]), :host(:not([data-theme]))`.
+	// A list holding an invalid selector is dropped whole, so the whole theme of the framework went with it.
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<style>:root, :host { --c: rgb(1, 2, 3); } html, :host { line-height: 2; } :host { color: rgb(255, 0, 0); } :host(.a) { color: rgb(255, 0, 0); } .a:host { color: rgb(255, 0, 0); } "
+						   ":root:not([data-theme]), :host(:not([data-theme])) { --d: rgb(4, 5, 6); } p:not(:host) { background-color: rgb(7, 8, 9); } p { color: var(--c); border-color: var(--d); }</style><p id=p class=a>x</p>",
+			"res://frameworks.html");
+	view->update_now();
+	CHECK_EQ(count_kind(view, "invalid_selector"), 0);
+	CHECK_EQ(style_of(view, "p", "color"), "rgb(1, 2, 3)"); // `:root` of the first list applied, and no `:host` rule matched the paragraph
+	CHECK_EQ(style_of(view, "p", "border-top-color"), "rgb(4, 5, 6)");
+	CHECK_EQ(style_of(view, "p", "background-color"), "rgb(7, 8, 9)");
+	CHECK_EQ(style_of(view, "p", "line-height"), "32px"); // `html, :host { line-height: 2 }` reached the root
+	memdelete(view);
+}
+
+} // namespace TestHtmlUICssFrameworks

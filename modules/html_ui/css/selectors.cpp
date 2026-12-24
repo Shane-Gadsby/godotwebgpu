@@ -623,6 +623,7 @@ class SelectorParser {
 			{ "-godot-selected", PSEUDO_SELECTED },
 			{ "-godot-today", PSEUDO_TODAY },
 			{ "-godot-outside", PSEUDO_OUTSIDE },
+			{ "host", PSEUDO_HOST },
 		};
 		if (p_all_names) {
 			for (const Entry &e : table) {
@@ -860,6 +861,12 @@ private:
 				return false;
 			}
 			if (user_action_only && !is_user_action_list(simple.argument)) {
+				return false;
+			}
+		} else if (name == "host") {
+			// `:host(<compound>)`: valid anywhere, as in Chrome (Tailwind 4 and Pico write `:root, :host`), and it matches nothing outside a shadow tree.
+			simple.pseudo = PSEUDO_HOST;
+			if (!parse_selector_argument(j + 1, close, false, simple)) {
 				return false;
 			}
 		} else if (name == "has") {
@@ -1877,6 +1884,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_LINK:
 			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, SEL_ATTR("href"));
 		case PSEUDO_VISITED:
+		case PSEUDO_HOST:
 			return false;
 		case PSEUDO_PLACEHOLDER_SHOWN: {
 			if (node.tag != "input" && node.tag != "textarea") {
