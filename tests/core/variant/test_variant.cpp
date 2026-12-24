@@ -2466,4 +2466,73 @@ TEST_CASE("[Variant] Operator NOT") {
 	}
 }
 
+TEST_CASE("[Variant] Freeing deeply nested arrays and dictionaries") {
+	// Freed without a limit, this many levels overflow the stack.
+	constexpr int DEPTH = 500000;
+
+	for (int shape = 0; shape < 3; shape++) {
+		Ref<RefCounted> sentinel;
+		sentinel.instantiate();
+		const ObjectID id = sentinel->get_instance_id();
+
+		Variant nested = sentinel;
+		sentinel.unref();
+		for (int i = 0; i < DEPTH; i++) {
+			if (shape == 0 || (shape == 2 && i % 2 == 0)) {
+				Array array = { nested };
+				nested = array;
+			} else {
+				Dictionary dictionary;
+				dictionary[0] = nested;
+				nested = dictionary;
+			}
+		}
+
+		CHECK(ObjectDB::get_instance(id) != nullptr);
+		nested = Variant();
+		// The innermost value was released too, so no level was left behind.
+		CHECK(ObjectDB::get_instance(id) == nullptr);
+	}
+}
+
+TEST_CASE("[Variant] Freeing a wide container nested past the release limit") {
+	Ref<RefCounted> sentinel;
+	sentinel.instantiate();
+	const ObjectID id = sentinel->get_instance_id();
+
+	Variant nested = sentinel;
+	sentinel.unref();
+	for (int i = 0; i < 200; i++) {
+		Array array = { nested, Array(), Dictionary(), Array({ Array({ i }) }) };
+		nested = array;
+	}
+	Array shared = nested;
+	nested = Variant();
+	// Still referenced, so nothing may have been freed.
+	CHECK(ObjectDB::get_instance(id) != nullptr);
+	CHECK(shared.size() == 4);
+	shared = Array();
+	CHECK(ObjectDB::get_instance(id) == nullptr);
+}
+
+TEST_CASE("[Variant] Parser rejects input nested too deeply") {
+	const int limit = Variant::MAX_RECURSION_DEPTH;
+
+	for (const int depth : { limit, limit + 1, 500000 }) {
+		const String inputs[] = {
+			String("[").repeat(depth) + String("]").repeat(depth),
+			String("{0:").repeat(depth - 1) + "{}" + String("}").repeat(depth - 1),
+		};
+		for (const String &input : inputs) {
+			VariantParser::StreamString stream;
+			stream.s = input;
+			String error;
+			int line = 0;
+			Variant parsed;
+			const Error err = VariantParser::parse(&stream, parsed, error, line);
+			CHECK(err == (depth > limit ? ERR_PARSE_ERROR : OK));
+		}
+	}
+}
+
 } // namespace TestVariant
