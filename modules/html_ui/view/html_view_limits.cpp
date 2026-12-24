@@ -30,6 +30,7 @@
 
 #include "html_element.h"
 #include "html_event.h"
+#include "html_mods.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -57,6 +58,9 @@ void HtmlView::_limits_changed() {
 
 void HtmlView::set_sandbox(bool p_sandbox) {
 	limits.sandbox = p_sandbox;
+	if (!p_sandbox) {
+		_drop_sheets(sandbox_sheets);
+	}
 	_limits_changed();
 }
 
@@ -400,6 +404,10 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 			break;
 		}
 		const String path = _resolve_sheet_path(rule.at().name.strip_edges(), sheet_data.source_path);
+		if (!limits.sandbox && HtmlMods::is_confined_path(path)) {
+			gate.warn_once("mod:" + path, vformat("HtmlView: @import '%s' belongs to a mod without the FULL policy, whose style sheets go only into a view with sandbox on.", path));
+			continue;
+		}
 		if (!gate.allows_path(path)) {
 			gate.warn_once("path:" + path, vformat("HtmlView: @import '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			continue;

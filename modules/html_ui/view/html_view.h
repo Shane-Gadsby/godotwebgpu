@@ -319,6 +319,9 @@ private:
 	uint32_t epoch = 1;
 
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
+	Vector<Ref<CssStyleSheet>> mod_page_sheets; // Of string_sheets: a mod page's own, gone at the next load.
+	Vector<Ref<CssStyleSheet>> sandbox_sheets; // Of string_sheets: a confined mod's, gone when the sandbox is turned off.
+	void _drop_sheets(Vector<Ref<CssStyleSheet>> &p_sheets);
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
 	// The sheets must be handed to the style engine again before the next update. Any assignment (`sheets_dirty = true`) asks for the
@@ -1046,7 +1049,7 @@ private:
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
 	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, const Vector<Object *> &p_bases, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
-	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
+	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase, bool p_mod_listeners_only = false, const NodeRef *p_mod_target = nullptr);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved = nullptr);
 	Object *_find_on_target_exact(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
@@ -1277,6 +1280,8 @@ public:
 
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);
+	// A sheet of a mod's (HtmlMod). p_path is what its url()s are relative to (empty: the page).
+	void add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only);
 	void clear_stylesheet_strings();
 	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value = Variant());
 
@@ -1573,6 +1578,7 @@ public:
 	}
 	// The mod whose page the document is, empty for any other page: its components' markup is live only there (task 823).
 	const String &get_mod_page() const { return mod_page; }
+	bool is_mod_page_confined() const { return mod_page_confined; }
 	// The sandbox's call check (DESIGN.md "Limits and sandbox"): whether a page expression or an on:* handler may call p_method on
 	// p_receiver. A sandboxed page may call methods its own view, component or model scripts define (on p_instance, the object a bare
 	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods
@@ -1657,6 +1663,7 @@ public:
 
 	// ---- Native API (HtmlElement, tests, other packages) ----
 	HtmlUI::Dom &get_dom() { return dom; }
+	const HtmlUI::Dom &get_dom() const { return dom; }
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const {
 		display_list.ensure_flat();

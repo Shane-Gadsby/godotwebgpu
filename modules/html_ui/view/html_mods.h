@@ -32,6 +32,7 @@
 
 #include "core/object/ref_counted.h"
 #include "core/object/script_language.h"
+#include "core/templates/hash_set.h"
 #include "core/variant/dictionary.h"
 #include "core/variant/typed_array.h"
 
@@ -73,6 +74,10 @@ public:
 	// What the developer set for a mod: its id first, then the longest source folder that holds p_folder, then the default.
 	static ScriptPolicy get_script_policy(const String &p_id, const String &p_folder = String());
 	static void clear_policies();
+	// The folders of the loaded mods that do not have the FULL policy: their style sheets go only into sandboxed views.
+	static void note_confined_folder(const String &p_folder);
+	static void forget_confined_folder(const String &p_folder);
+	static bool is_confined_path(const String &p_path);
 	// The policy a mod's scripts really get: a SANDBOXED needs the gdscript module, and FULL is refused on a web
 	// export unless the project allows it (a full script there reaches JavaScriptBridge.eval: any JavaScript in the game's origin).
 	static ScriptPolicy effective_policy(ScriptPolicy p_configured, bool p_web, bool p_allow_full_on_web, String *r_note = nullptr);
@@ -160,4 +165,10 @@ public:
 	Error grant(const StringName &p_name, Object *p_object);
 	void revoke(const StringName &p_name);
 	PackedStringArray get_grant_names() const;
+	// Components of the game's (or another mod's) that this mod's markup may place.
+	void grant_component(const String &p_tag);
+	void revoke_component(const String &p_tag);
+	PackedStringArray get_granted_components() const;
+	// The mod's style sheets, into a view of the game's. A mod without the FULL policy needs the view's sandbox on.
+	Error add_style_sheets(HtmlView *p_view);
 };

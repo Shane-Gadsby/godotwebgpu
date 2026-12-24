@@ -294,7 +294,7 @@ private:
 	HashMap<String, LocalVector<NodeId>> radio_groups;
 	uint64_t radio_groups_version = UINT64_MAX;
 	const Dom *radio_groups_dom = nullptr;
-	const LocalVector<NodeId> *_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name);
+	const LocalVector<NodeId> *_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name, bool p_inert);
 	// prepare(): the boxes of the text controls (text, textarea, button, select) found when the tree last changed, so a frame with no
 	// layout does not look at every box of the page for them.
 	LocalVector<BoxId> text_boxes;

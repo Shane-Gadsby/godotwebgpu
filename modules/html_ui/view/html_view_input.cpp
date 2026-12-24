@@ -831,7 +831,7 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	}
 }
 
-void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase) {
+void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase, bool p_mod_listeners_only, const NodeRef *p_mod_target) {
 	// The path was made when the event started. A handler may remove an element and make new ones: the freed slots are reused, so
 	// a slot is the same element only while its generation is the one the path saw (the removed one gets no event, the new one at its
 	// place gets none either).
@@ -852,7 +852,7 @@ void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEve
 		if (!capture_pass && p_phase == 1) {
 			continue;
 		}
-		if (!capture_pass && !dom.get(p_node).inert) {
+		if (!capture_pass && !p_mod_listeners_only && !dom.get(p_node).inert) {
 			// The `on:<type>` attribute is the first non-capturing listener, as if registered when the element was parsed.
 			const String *method = script_handlers_enabled && dom.has_seen_on_attribute(p_on_attr) ? dom.get_attribute(p_node, p_on_attr) : nullptr;
 			if (method && !method->strip_edges().is_empty()) {
@@ -895,7 +895,19 @@ void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEve
 			if (!_has_listener(p_node, l)) {
 				continue;
 			}
+			if (p_mod_listeners_only && !ModSandbox::is_mod_callable(l.callable)) {
+				continue;
+			}
+			// A mod's own listener outside its markup still sees where in it the event happened.
+			const NodeId shown = p_event->target;
+			const uint32_t shown_generation = p_event->target_generation;
+			if (p_mod_target && ModSandbox::is_mod_callable(l.callable)) {
+				p_event->target = p_mod_target->id;
+				p_event->target_generation = p_mod_target->generation;
+			}
 			_call_listener(l.callable, p_event);
+			p_event->target = shown;
+			p_event->target_generation = shown_generation;
 			if (p_event->immediate_propagation_stopped) {
 				return;
 			}
@@ -947,6 +959,21 @@ NodeId HtmlView::_disabled_control_at(NodeId p_node) const {
 	return INVALID_NODE;
 }
 
+// The events that are the player's own doing: these leave a confined mod's markup (see _dispatch()).
+static bool is_user_input_event(const String &p_type) {
+	static const char *const names[] = { "click", "dblclick", "auxclick", "contextmenu", "wheel", "keydown", "keyup", "keypress", "focus", "blur", "focusin", "focusout",
+		"-godot-doubletap", "-godot-long-press", "-godot-swipe", "-godot-pan", "-godot-pinch", "-godot-rotate", "-godot-gesturestart", "-godot-gestureend", nullptr };
+	if (p_type.begins_with("pointer") || p_type.begins_with("mouse") || p_type.begins_with("touch")) {
+		return true;
+	}
+	for (int i = 0; names[i]; i++) {
+		if (p_type == names[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId p_stop) {
 	// The listeners and handlers run as themselves, even when a mod's call (focus(), set_checked()) is what fired the event.
 	const ModSandbox::HostCall host_call;
@@ -975,31 +1002,71 @@ bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId 
 	const StringName type = names.type;
 	const StringName on_attr = names.on_attr;
 
+	// An event from a confined mod's markup leaves that markup as one from a shadow tree does (task 827): the game's handlers
+	// around it get only what the player does (a pointer, a key, focus), with the mod's component as its target. A mod script's
+	// own listeners there see everything, as they did.
+	uint32_t boundary = path.size(); // The first node of the path that is outside the mod's markup.
+	NodeId outer_related = INVALID_NODE;
+	if (dom.get(p_target).inert) {
+		for (uint32_t i = 0; i < path.size(); i++) {
+			if (dom.get(path[i].id).inert) {
+				boundary = i + 1;
+			}
+		}
+	}
+	const bool leaves = boundary < path.size() && is_user_input_event(ev.type);
+	const NodeId inner_related = ev.related_target;
+	const uint32_t inner_related_generation = ev.related_target_generation;
+	if (boundary < path.size() && inner_related != INVALID_NODE && dom.is_alive(inner_related) && dom.get(inner_related).inert) {
+		for (NodeId n = inner_related; n != INVALID_NODE; n = dom.get(n).parent) {
+			if (!dom.get(n).inert) {
+				outer_related = n;
+				break;
+			}
+		}
+	}
+	const auto visit = [&](uint32_t p_index, int p_phase) {
+		const bool outside = p_index >= boundary;
+		const bool retarget = outside && leaves && dom.is_alive(path[boundary].id, path[boundary].generation);
+		ev.target = retarget ? path[boundary].id : p_target;
+		ev.target_generation = retarget ? path[boundary].generation : path[0].generation;
+		if (inner_related != INVALID_NODE) {
+			const bool other = retarget && outer_related != INVALID_NODE && dom.is_alive(outer_related);
+			ev.related_target = other ? outer_related : inner_related;
+			ev.related_target_generation = other ? dom.get(outer_related).generation : inner_related_generation;
+		}
+		_invoke_node_listeners(path[p_index], p_event, type, on_attr, p_phase, outside && !leaves, retarget ? &path[0] : nullptr);
+	};
+
 	// Capture: from the document down to the target's parent.
 	ev.event_phase = HtmlEvent::PHASE_CAPTURING;
 	for (int i = (int)path.size() - 1; i >= 1 && !ev.propagation_stopped; i--) {
-		_invoke_node_listeners(path[i], p_event, type, on_attr, 1);
+		visit(i, 1);
 	}
 	// At the target: capture listeners first, then the others.
 	if (!ev.propagation_stopped) {
 		ev.event_phase = HtmlEvent::PHASE_AT_TARGET;
-		_invoke_node_listeners(path[0], p_event, type, on_attr, 2);
+		visit(0, 2);
 	}
 	// Bubble.
 	if (ev.bubbles && !ev.propagation_stopped) {
 		ev.event_phase = HtmlEvent::PHASE_BUBBLING;
 		for (uint32_t i = 1; i < path.size() && !ev.propagation_stopped; i++) {
-			_invoke_node_listeners(path[i], p_event, type, on_attr, 3);
+			visit(i, 3);
 		}
 	}
 	const bool stopped = ev.propagation_stopped;
 	ev.event_phase = HtmlEvent::PHASE_NONE;
 	ev.current_target = INVALID_NODE;
-	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target, ev.target_generation)) {
+	// The view's html_event signal is the game's too.
+	const bool keep_from_game = boundary < path.size() && !leaves;
+	ev.target = leaves && dom.is_alive(path[boundary].id, path[boundary].generation) ? path[boundary].id : p_target;
+	ev.target_generation = ev.target == p_target ? path[0].generation : path[boundary].generation;
+	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target, path[0].generation)) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::BINDING, nullptr);
 		bindings.form_event(*this, p_target); // binding: bind:value / bind:checked write the control's value into the model
 	}
-	if (!stopped && p_stop == INVALID_NODE) {
+	if (!stopped && p_stop == INVALID_NODE && !keep_from_game) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::SIGNAL, &SNAME("html_event"));
 		emit_signal(SNAME("html_event"), p_event);
 	}

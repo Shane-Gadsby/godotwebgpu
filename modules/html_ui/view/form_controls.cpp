@@ -402,7 +402,8 @@ bool FormControls::is_labelable(const Dom &p_dom, NodeId p_node) {
 	return tag == n.button || tag == n.meter || tag == n.progress || tag == n.select || tag == n.textarea || tag == SNAME("output");
 }
 
-NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
+// The form element p_node is in or names with `form`, whoever wrote either.
+static NodeId enclosing_form(const Dom &p_dom, NodeId p_node) {
 	if (const String *id = p_dom.get_attribute(p_node, names().form_attr)) {
 		NodeId f = const_cast<Dom &>(p_dom).get_element_by_id(StringName(*id));
 		if (f != INVALID_NODE && p_dom.get(f).tag == names().form) {
@@ -416,6 +417,12 @@ NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
 		}
 	}
 	return INVALID_NODE;
+}
+
+NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
+	// A confined mod's control is no part of a form of the game's: not its validity, its submission or its radio groups.
+	const NodeId form = enclosing_form(p_dom, p_node);
+	return p_dom.reaches_out(p_node, form) ? INVALID_NODE : form;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -637,7 +644,7 @@ void FormControls::check_radio(HtmlView &p_view, NodeId p_node) {
 	if (!group.is_empty()) {
 		const NodeId form = find_form(dom, p_node);
 		for (NodeId o = dom.next_in_tree_order(dom.get_document(), dom.get_document()); o != INVALID_NODE; o = dom.next_in_tree_order(o, dom.get_document())) {
-			if (o != p_node && kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && (dom.get(o).state & STATE_CHECKED)) {
+			if (o != p_node && kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && dom.get(o).inert == dom.get(p_node).inert && (dom.get(o).state & STATE_CHECKED)) {
 				p_view._set_checked(o, false);
 			}
 		}
@@ -1427,7 +1434,7 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 			const NodeId form = find_form(dom, p_node);
 			LocalVector<NodeId> members;
 			for (NodeId o = dom.next_in_tree_order(dom.get_document(), dom.get_document()); o != INVALID_NODE; o = dom.next_in_tree_order(o, dom.get_document())) {
-				if (kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && !is_disabled(dom, o)) {
+				if (kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && dom.get(o).inert == dom.get(p_node).inert && !is_disabled(dom, o)) {
 					members.push_back(o);
 				}
 			}

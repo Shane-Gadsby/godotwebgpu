@@ -43,6 +43,7 @@
 #include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
 #include "html_model_history.h"
+#include "html_mods.h"
 #include "html_parser_decl.h"
 #include "html_system_env.h"
 
@@ -343,6 +344,37 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	queue_update();
 }
 
+void HtmlView::add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only) {
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_limits(limits);
+	if (!p_path.is_empty()) {
+		sheet->set_path_cache(p_path);
+	}
+	sheet->set_source(p_css);
+	string_sheets.push_back(sheet);
+	if (p_needs_sandbox) {
+		sandbox_sheets.push_back(sheet);
+	}
+	if (p_page_only) {
+		mod_page_sheets.push_back(sheet);
+	}
+	sheets_dirty = true;
+	queue_update();
+}
+
+void HtmlView::_drop_sheets(Vector<Ref<CssStyleSheet>> &p_sheets) {
+	if (p_sheets.is_empty()) {
+		return;
+	}
+	for (const Ref<CssStyleSheet> &sheet : p_sheets) {
+		string_sheets.erase(sheet);
+	}
+	p_sheets.clear();
+	sheets_dirty = true;
+	queue_update();
+}
+
 String HtmlView::register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
 	const bool has_initial = p_initial_value.get_type() != Variant::NIL;
 	const String error = style_engine.register_property(p_name, p_syntax, p_inherits, has_initial, has_initial ? String(p_initial_value) : String());
@@ -355,6 +387,8 @@ String HtmlView::register_property(const String &p_name, const String &p_syntax,
 
 void HtmlView::clear_stylesheet_strings() {
 	string_sheets.clear();
+	mod_page_sheets.clear();
+	sandbox_sheets.clear();
 	sheets_dirty = true;
 	queue_update();
 }
@@ -396,6 +430,10 @@ void HtmlView::_collect_document_sheets() {
 			if (!FileAccess::exists(path) && !ResourceLoader::exists(path)) {
 				// The likeliest first mistake: say it here, with the page and the line, rather than the loader's own "Failed loading resource".
 				report_problem(HtmlConsole::LEVEL_ERROR, String(), link_line, link_column, n, link_subject, vformat("the style sheet '%s' does not exist, so the page is drawn without it.", path), "Check the href: it is relative to this page's folder, and file names are case sensitive on Linux and in an export.");
+				continue;
+			}
+			if (!limits.sandbox && HtmlMods::is_confined_path(path)) {
+				report_problem(HtmlConsole::LEVEL_WARNING, String(), link_line, link_column, n, link_subject, vformat("'%s' belongs to a mod without the FULL policy, whose style sheets go only into a view with sandbox on.", path), "Turn the view's sandbox on, or use HtmlMod.add_style_sheets() on a sandboxed view.");
 				continue;
 			}
 			Ref<CssStyleSheet> sheet = _load_sheet_file(path);
@@ -485,6 +523,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	mod_page_confined = mod_page_next_confined;
 	mod_page_next = String();
 	mod_page_next_confined = false;
+	_drop_sheets(mod_page_sheets); // the last mod page's sheets are not this page's
 	image_waits.clear(); // the pictures the old page was waiting for are nothing to this one
 	gate.reset();
 	if (!suppress_navigation_transition && rare.is_made()) {

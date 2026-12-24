@@ -142,6 +142,8 @@ POOL_MEMBER(handlers_due, RESET, "HANDLERS: the check for on:* methods is armed 
 POOL_MEMBER(manual_clock, RESET, "PROPERTIES: a test's clock is the test's: the view starts with its own again")
 POOL_MEMBER(epoch, KEEP, "handles are refused while a script holds one, so the epoch is not seen")
 POOL_MEMBER(string_sheets, REFUSED, "a script added a style sheet")
+POOL_MEMBER(mod_page_sheets, REFUSED, "a part of string_sheets, which refuses the view")
+POOL_MEMBER(sandbox_sheets, REFUSED, "a part of string_sheets, which refuses the view")
 POOL_MEMBER(document_sheets, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
 POOL_MEMBER(sheet_entries, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
 POOL_MEMBER(sheets_dirty, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")

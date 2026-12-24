@@ -57,6 +57,7 @@ class GDScriptSafeScope : public RefCounted {
 
 public:
 	HashMap<ObjectID, ObjectID> proxies; // Object to its proxy.
+	HashSet<ObjectID> scripts; // The safe scripts that hold them.
 };
 
 class GDScriptSafeProxy : public RefCounted {
@@ -100,6 +101,9 @@ class GDScriptSafeGrants : public RefCounted {
 public:
 	// A safe script that has been compiled.
 	void add_script(GDScript *p_script);
+	// A value the game hands one of these scripts other than through a grant (a component's `bind:` attribute): filtered as what
+	// a granted object returns, except that the scripts' own objects and Callables stay as they are.
+	Variant filter_for_script(const Variant &p_value) const;
 	// Replaces what p_name held. Fails for a name starting with `_`, and for an object whose script declares nothing to use.
 	Error grant(const StringName &p_name, Object *p_object);
 	void revoke(const StringName &p_name);

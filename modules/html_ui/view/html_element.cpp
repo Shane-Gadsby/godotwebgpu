@@ -130,6 +130,18 @@ String HtmlElement::get_attribute(const String &p_name) const {
 	return v ? *v : String();
 }
 
+// Expands the components in markup just written. What the game's own code writes into a mod's page is not the mod's markup.
+static void expand_written(HtmlView &p_view, ViewComponents &p_components, NodeId p_node) {
+	const bool host = !ModSandbox::is_running_mod_code();
+	if (host) {
+		p_components.begin_host_write();
+	}
+	p_components.expand_subtree(p_view, p_node);
+	if (host) {
+		p_components.end_host_write();
+	}
+}
+
 // What a mod's sandboxed script writes as HTML is inert outside the mod's own page, like its templates (Node::inert).
 static void mark_mod_markup(HtmlView &p_view, const Vector<NodeId> &p_roots) {
 	if (!p_view.get_mod_page().is_empty() || !ModSandbox::is_running_mod_code()) {
@@ -153,6 +165,10 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 		ERR_FAIL_COND_MSG(n.begins_with("on:") || n.begins_with("bind:") || n == "for" || n == "form" || n == "popovertarget" || n == "href",
 				vformat("A sandboxed mod's script may not set '%s' on an element of the game's page.", n));
 	}
+	if (ModSandbox::is_running_mod_code()) {
+		String why;
+		ERR_FAIL_COND_MSG(!view->components.mod_script_may_set(*view, node, name, why), why);
+	}
 	const String *old_ptr = view->dom.get_attribute(node, name); // components: attribute_changed needs the old value
 	const String old = old_ptr ? *old_ptr : String();
 	const bool had = old_ptr != nullptr;
@@ -167,6 +183,10 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 void HtmlElement::remove_attribute(const String &p_name) {
 	ELEMENT_VIEW_QUIET();
 	const StringName name(normalize_attribute_name(p_name));
+	if (ModSandbox::is_running_mod_code()) {
+		String why;
+		ERR_FAIL_COND_MSG(!view->components.mod_script_may_set(*view, node, String(), why), why);
+	}
 	const String *old_ptr = view->dom.get_attribute(node, name);
 	const String old = old_ptr ? *old_ptr : String();
 	view->dom.remove_attribute(node, name);
@@ -297,7 +317,7 @@ void HtmlElement::set_inner_html(const String &p_html) {
 		view->dom.append_child(node, n);
 	}
 	view->note_node_changed(node);
-	view->components.expand_subtree(*view, node); // components
+	expand_written(*view, view->components, node); // components
 	view->bindings.scan(*view, node); // binding
 }
 
@@ -338,7 +358,7 @@ void HtmlElement::insert_adjacent_html(const String &p_position, const String &p
 	for (const NodeId n : fresh) {
 		view->note_node_changed(n);
 		if (dom.get(n).type == NODE_ELEMENT) {
-			view->components.expand_subtree(*view, n); // components
+			expand_written(*view, view->components, n); // components
 			view->bindings.scan(*view, n); // binding
 		}
 	}
@@ -670,7 +690,7 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 		view->dom.insert_before(node, p_child->node, ref_node);
 	}
 	view->note_node_changed(p_child->node);
-	view->components.expand_subtree(*view, p_child->node); // components
+	expand_written(*view, view->components, p_child->node); // components
 	view->bindings.scan(*view, p_child->node); // binding
 }
 

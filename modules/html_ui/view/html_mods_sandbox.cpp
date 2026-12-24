@@ -188,6 +188,23 @@ PackedStringArray get_grant_names(const Ref<RefCounted> &p_grants) {
 	return as_grants(p_grants) ? as_grants(p_grants)->get_names() : PackedStringArray();
 }
 
+Variant filter_value(const Ref<RefCounted> &p_grants, const Variant &p_value) {
+	return as_grants(p_grants) ? as_grants(p_grants)->filter_for_script(p_value) : Variant();
+}
+
+bool is_mod_callable(const Callable &p_callable) {
+	Object *object = p_callable.get_object();
+	if (!object) {
+		return false;
+	}
+	const GDScript *script = Object::cast_to<GDScript>(object);
+	const Ref<Script> instance_script = object->get_script();
+	if (instance_script.is_valid()) {
+		script = Object::cast_to<GDScript>(instance_script.ptr());
+	}
+	return script && script->is_safe_mode();
+}
+
 Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, const Ref<RefCounted> &p_grants, String &r_problem) {
 	const Ref<GDScriptSafeGuard> guard = p_guard;
 	ERR_FAIL_COND_V(guard.is_null(), Ref<Script>());
@@ -271,6 +288,12 @@ void revoke(const Ref<RefCounted> &p_grants, const StringName &p_name) {}
 void revoke_all(const Ref<RefCounted> &p_grants) {}
 PackedStringArray get_grant_names(const Ref<RefCounted> &p_grants) {
 	return PackedStringArray();
+}
+Variant filter_value(const Ref<RefCounted> &p_grants, const Variant &p_value) {
+	return Variant();
+}
+bool is_mod_callable(const Callable &p_callable) {
+	return false;
 }
 Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, const Ref<RefCounted> &p_grants, String &r_problem) {
 	r_problem = "sandboxed scripts need the gdscript module.";

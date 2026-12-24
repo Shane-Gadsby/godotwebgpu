@@ -33,6 +33,7 @@
 #include "core/object/ref_counted.h"
 #include "core/object/script_language.h"
 #include "core/string/ustring.h"
+#include "core/variant/callable.h"
 #include "core/variant/variant.h"
 
 // The scripts of a SANDBOXED mod (view/html_mods.cpp): GDScript's safe mode (modules/gdscript/gdscript_safe_mode.h), what of
@@ -67,6 +68,11 @@ Error grant(const Ref<RefCounted> &p_grants, const StringName &p_name, Object *p
 void revoke(const Ref<RefCounted> &p_grants, const StringName &p_name);
 void revoke_all(const Ref<RefCounted> &p_grants);
 PackedStringArray get_grant_names(const Ref<RefCounted> &p_grants);
+
+// p_value as these grants' scripts may be handed it by the game (GDScriptSafeGrants::filter_for_script()).
+Variant filter_value(const Ref<RefCounted> &p_grants, const Variant &p_value);
+// Whether p_callable is a sandboxed mod script's: its method, or a lambda of one.
+bool is_mod_callable(const Callable &p_callable);
 
 // Compiles p_path in safe mode, with p_grants. Null, with r_problem set, when it must not or cannot be loaded.
 Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, const Ref<RefCounted> &p_grants, String &r_problem);

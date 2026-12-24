@@ -47,6 +47,7 @@ constexpr int MAX_VALUES = 100000;
 
 enum Direction {
 	TO_SCRIPT,
+	TO_SCRIPT_KEEPING_OWN, // as TO_SCRIPT, and what the scripts themselves made stays as it is
 	TO_GAME,
 };
 
@@ -184,6 +185,19 @@ public:
 			proxy(p_proxy), signal(p_signal) {}
 };
 
+// Whether p_object is one of these scripts' own: an instance of one of them, or one of them.
+bool _is_own(Object *p_object, const Ref<GDScriptSafeScope> &p_scope) {
+	const GDScript *script = Object::cast_to<GDScript>(p_object);
+	const Ref<Script> instance_script = p_object->get_script();
+	if (instance_script.is_valid()) {
+		script = Object::cast_to<GDScript>(instance_script.ptr());
+	}
+	while (script && !script->is_root_script()) {
+		script = script->get_owner_script();
+	}
+	return script && p_scope->scripts.has(script->get_instance_id());
+}
+
 // The proxy a script may hold for p_object: itself if it is one of this scope, the proxy of a granted object, else null.
 Ref<GDScriptSafeProxy> _proxy_for(Object *p_object, const Ref<GDScriptSafeScope> &p_scope) {
 	GDScriptSafeProxy *proxy = Object::cast_to<GDScriptSafeProxy>(p_object);
@@ -204,7 +218,10 @@ Variant _convert(const Variant &p_value, const Ref<GDScriptSafeScope> &p_scope, 
 			if (object == nullptr) {
 				return Variant();
 			}
-			if (p_direction == TO_SCRIPT) {
+			if (p_direction != TO_GAME) {
+				if (p_direction == TO_SCRIPT_KEEPING_OWN && _is_own(object, p_scope)) {
+					return p_value;
+				}
 				const Ref<GDScriptSafeProxy> proxy = _proxy_for(object, p_scope);
 				return proxy.is_valid() ? Variant(proxy) : Variant();
 			}
@@ -222,6 +239,12 @@ Variant _convert(const Variant &p_value, const Ref<GDScriptSafeScope> &p_scope, 
 			if (p_direction == TO_GAME) {
 				return Callable(memnew(CallableSafeCallback(callable, p_scope)));
 			}
+			if (p_direction == TO_SCRIPT_KEEPING_OWN) {
+				Object *object = callable.get_object();
+				if (object && _is_own(object, p_scope)) {
+					return p_value;
+				}
+			}
 			// Only the script's own, coming back.
 			const CallableSafeCallback *wrapped = CallableSafeCallback::from(callable);
 			return wrapped && wrapped->scope == p_scope ? Variant(wrapped->inner) : Variant();
@@ -232,7 +255,10 @@ Variant _convert(const Variant &p_value, const Ref<GDScriptSafeScope> &p_scope, 
 			if (object == nullptr) {
 				return Variant();
 			}
-			if (p_direction == TO_SCRIPT) {
+			if (p_direction != TO_GAME) {
+				if (p_direction == TO_SCRIPT_KEEPING_OWN && _is_own(object, p_scope)) {
+					return p_value;
+				}
 				const Ref<GDScriptSafeProxy> proxy = _proxy_for(object, p_scope);
 				return proxy.is_valid() && proxy->has_granted_signal(signal.get_name()) ? Variant(Signal(proxy.ptr(), signal.get_name())) : Variant();
 			}
@@ -273,7 +299,7 @@ Variant _convert(const Variant &p_value, const Ref<GDScriptSafeScope> &p_scope, 
 			return to;
 		}
 		case Variant::RID:
-			return p_direction == TO_SCRIPT ? Variant() : p_value;
+			return p_direction == TO_GAME ? p_value : Variant();
 		case Variant::PACKED_BYTE_ARRAY:
 		case Variant::PACKED_INT32_ARRAY:
 		case Variant::PACKED_INT64_ARRAY:
@@ -411,12 +437,17 @@ void GDScriptSafeGrants::_apply(GDScript *p_script, const StringName &p_name, co
 }
 
 void GDScriptSafeGrants::add_script(GDScript *p_script) {
+	scope->scripts.insert(p_script->get_instance_id());
 	ERR_FAIL_NULL(p_script);
 	ERR_FAIL_COND(!p_script->is_safe_mode() || !p_script->is_root_script());
 	scripts.push_back(p_script->get_instance_id());
 	for (const KeyValue<StringName, Ref<GDScriptSafeProxy>> &E : grants) {
 		_apply(p_script, E.key, E.value);
 	}
+}
+
+Variant GDScriptSafeGrants::filter_for_script(const Variant &p_value) const {
+	return _cross(p_value, scope, TO_SCRIPT_KEEPING_OWN);
 }
 
 Error GDScriptSafeGrants::grant(const StringName &p_name, Object *p_object) {

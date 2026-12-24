@@ -18,12 +18,20 @@
 		}
 		[/codeblock]
 		[code]id[/code] is lower case letters, digits, [code]-[/code] and [code]_[/code], starting with a letter. [code]api[/code] is the mod format the mod was written for ([constant HtmlMods.MOD_API_VERSION]). [code]scripts[/code] is what the mod [i]asks[/i] for, [code]"none"[/code] (the default), [code]"sandboxed"[/code] or [code]"full"[/code]; it is never what the mod gets, which is the developer's policy ([method HtmlMods.get_script_policy]). A mod that ships scripts and does not ask for them has them left out. A page or a component is a file name, or an object with [code]"html"[/code] and an optional [code]"script"[/code] ([code].gd[/code] or [code].gdb[/code]). Every path is inside the mod's folder; one that is not is left out and told in [method get_messages].
-		A page's script becomes the page's model, so [code]on:click="buy(3)"[/code] calls it. A component is registered under the tag [code]id-name[/code] ([code]dark-shop-card[/code]), so a mod cannot shadow a tag of the game or of another mod, and a view that shows a mod expands only that mod's components and the game's. A mod cannot contain scenes or resources, which can carry scripts.
-		A mod that does not get [constant HtmlMods.SCRIPTS_FULL] is confined, whether it ships scripts or not. Its components are shown only in views with [member HtmlView.sandbox] on. Anywhere but the mod's own pages ([method load_page]) the markup of its templates, and what its sandboxed scripts write as HTML, is inert: nothing in it is bound, its [code]on:[/code] attributes never run, its links are not reported, and its [code]for[/code], [code]popovertarget[/code] and submit buttons act only on its own elements. Its scripts listen with [method HtmlElement.add_event_listener]. What the game puts in a component's [code]slot[/code] stays the game's own. A game component that a mod places still does what the game wrote. A confined mod's page cannot call the script of the scene its view is in.
+		A page's script becomes the page's model, so [code]on:click="buy(3)"[/code] calls it. A component is registered under the tag [code]id-name[/code] ([code]dark-shop-card[/code]), so a mod cannot shadow a tag of the game or of another mod, and a view that shows a mod expands only that mod's components and the game's (for a mod without the [constant HtmlMods.SCRIPTS_FULL] policy, only those [method grant_component] names). A mod cannot contain scenes or resources, which can carry scripts.
+		A mod that does not get [constant HtmlMods.SCRIPTS_FULL] is confined, whether it ships scripts or not. Its components are shown only in views with [member HtmlView.sandbox] on. Anywhere but the mod's own pages ([method load_page]) the markup of its templates, and what its sandboxed scripts write as HTML, is inert: nothing in it is bound, its [code]on:[/code] attributes never run, its links are not reported, and its [code]for[/code], [code]popovertarget[/code] and submit buttons act only on its own elements. Its scripts listen with [method HtmlElement.add_event_listener]. What the game puts in a component's [code]slot[/code] stays the game's own. A confined mod's page cannot call the script of the scene its view is in.
+		What else a confined mod's markup is kept from: it places the game's components only after [method grant_component]; events from it reach the game's handlers only when they are the player's input (pointer, mouse, touch, key, wheel, focus and gesture events), with the mod's component as their target, while [code]change[/code], [code]input[/code], [code]submit[/code] and the rest stop there; its controls are no part of a form of the game's; its style sheets go only into sandboxed views ([method add_style_sheets]); and what the game binds ([code]bind:attr.name[/code]) into a sandboxed component of its own reaches the script as copies, with objects, [Callable]s and [Signal]s [code]null[/code].
 	</description>
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="add_style_sheets">
+			<return type="int" enum="Error" />
+			<param index="0" name="view" type="HtmlView" />
+			<description>
+				Adds the style sheets of the manifest's [code]sheets[/code] to [param view], a view of the game's. A mod without the [constant HtmlMods.SCRIPTS_FULL] policy needs [member HtmlView.sandbox] on, and [constant ERR_UNAUTHORIZED] is returned otherwise: a [code]url()[/code] in them could load a resource that carries a script. Its sheets are dropped again if the sandbox is turned off. A style sheet can restyle, cover or hide anything in the view.
+			</description>
+		</method>
 		<method name="get_component_names" qualifiers="const">
 			<return type="PackedStringArray" />
 			<description>
@@ -59,6 +67,12 @@
 			<return type="PackedStringArray" />
 			<description>
 				The names [method grant] was called with and that have not been taken back.
+			</description>
+		</method>
+		<method name="get_granted_components" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The tags [method grant_component] was called with and that have not been taken back.
 			</description>
 		</method>
 		<method name="get_id" qualifiers="const">
@@ -136,6 +150,13 @@
 				A grant gives the mod everything those methods can do with any argument, so write them as for a player who is trying to cheat: check types and ranges, and never take a path, a method name or an expression from the mod. A grant is to this [HtmlMod] only, and does nothing for a mod whose scripts are not sandboxed ([method get_policy]).
 			</description>
 		</method>
+		<method name="grant_component">
+			<return type="void" />
+			<param index="0" name="tag" type="String" />
+			<description>
+				Lets the markup of a mod without the [constant HtmlMods.SCRIPTS_FULL] policy place the component [param tag], one of the game's or another mod's. Without this such a mod places only its own components. The component does what you wrote it to do with whatever attributes the mod gives it. Call it before the mod's page or component is shown.
+			</description>
+		</method>
 		<method name="is_disabled" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -161,6 +182,13 @@
 			<param index="0" name="name" type="StringName" />
 			<description>
 				Takes back what [method grant] gave as [param name]. The mod's variables are set to [code]null[/code], and what its scripts kept (the stand-in, a method taken from it, a signal connection) does nothing from then on. An object that is freed leaves its grant just as useless.
+			</description>
+		</method>
+		<method name="revoke_component">
+			<return type="void" />
+			<param index="0" name="tag" type="String" />
+			<description>
+				Takes back what [method grant_component] granted. Components already shown stay.
 			</description>
 		</method>
 		<method name="unload">

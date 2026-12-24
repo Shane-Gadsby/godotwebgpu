@@ -40,6 +40,7 @@
 #include "modules/gdscript/gdscript.h"
 #include "modules/html_ui/view/html_component.h"
 #include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_event.h"
 #include "modules/html_ui/view/html_mods.h"
 #include "modules/html_ui/view/html_mods_sandbox.h"
 #include "modules/html_ui/view/html_view.h"
@@ -891,6 +892,274 @@ TEST_CASE("[HtmlUI][Mods] SANDBOXED: the game grants a mod an API object, and ta
 	CHECK(int(api->get("hits")) == 1);
 	memdelete(view);
 	memdelete(api);
+}
+
+// Task 827: the routes 823 left open. A game model that records the events it is handed, as "type:TARGET".
+static Ref<RefCounted> recording_model() {
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code(
+			"extends RefCounted\n"
+			"var log := []\n"
+			"var items := [\"a\"]\n"
+			"var action: Callable\n"
+			"func seen(event):\n"
+			"\tlog.append(event.type + \":\" + event.target.get_tag_name().to_lower())\n"
+			"func wipe():\n"
+			"\tlog.append(\"wiped\")\n");
+	REQUIRE(script->reload() == OK);
+	Ref<RefCounted> model;
+	model.instantiate();
+	model->set_script(script);
+	model->set("action", Callable(model.ptr(), "wipe"));
+	return model;
+}
+
+static HtmlView *recording_view(const Ref<RefCounted> &p_model, const String &p_body) {
+	HtmlView *view = make_view();
+	view->set_sandbox(true);
+	view->set_model(p_model);
+	ERR_PRINT_OFF;
+	view->load_html_string("<!DOCTYPE html><body>" + p_body + "</body>");
+	view->update_now();
+	ERR_PRINT_ON;
+	return view;
+}
+
+static bool placed(HtmlView *p_view, const char *p_id) {
+	Ref<HtmlElement> e = p_view->query_selector(String("#") + p_id + " b");
+	return e.is_valid();
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's markup places a game component only when the game grants it (task 827)") {
+	ScriptingOn scripting;
+	HtmlUI::ComponentRegistry::register_source("game-827", "<b>admin</b><button class='act'>x</button>", Ref<Script>());
+	const String dir = make_markup_mod("mods-827p", "<game-827 id='inner' command='wipe'></game-827><slot></slot>");
+	write_file(dir.path_join("main.html"), "<!DOCTYPE html><body><game-827 id='onpage'></game-827><mods-827p-card></mods-827p-card><div id='later'></div></body>");
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		for (const bool granted : { false, true, false }) {
+			CAPTURE(granted);
+			if (granted) {
+				mod->grant_component("game-827");
+				CHECK(mod->get_granted_components() == PackedStringArray{ "game-827" });
+			} else {
+				mod->revoke_component("game-827");
+			}
+			// On a game view: the template's is the mod's, what the game put in the slot is the game's.
+			HtmlView *view = recording_view(recording_model(), "<mods-827p-card><game-827 id='slot'></game-827></mods-827p-card>");
+			CHECK(placed(view, "inner") == (full || granted));
+			CHECK(placed(view, "slot"));
+			memdelete(view);
+
+			// On the mod's own page.
+			view = make_view();
+			ERR_PRINT_OFF;
+			mod->load_page(view, "main");
+			view->update_now();
+			ERR_PRINT_ON;
+			CHECK(placed(view, "onpage") == (full || granted));
+			CHECK(placed(view, "inner") == (full || granted));
+			// What the game's own code writes into the mod's page is the game's.
+			view->get_element_by_id("later")->set_inner_html("<game-827 id='host'></game-827>");
+			view->update_now();
+			CHECK(placed(view, "host"));
+			memdelete(view);
+		}
+		mod->unload();
+		CHECK(mod->get_granted_components().is_empty());
+	}
+	HtmlUI::ComponentRegistry::unregister("game-827");
+}
+
+TEST_CASE("[HtmlUI][Mods] a sandboxed script neither places a game component nor writes on one it was not granted (task 827)") {
+	ScriptingOn scripting;
+	HtmlUI::ComponentRegistry::register_source("game-827", "<b>admin</b><button class='act'>x</button>", Ref<Script>());
+	const String writes =
+			"extends HtmlComponent\n"
+			"func _ready(h):\n"
+			"\th.query_selector(\"#inner\").inner_html = \"<game-827 id='made'></game-827>\"\n"
+			"\th.query_selector(\"#slot\").set_attribute(\"command\", \"wipe\")\n"
+			"\th.query_selector(\"#slot .act\").set_attribute(\"on:click\", \"wipe\")\n";
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_SANDBOXED);
+		const String mod_id = full ? "mods-827wf" : "mods-827ws";
+		const String dir = make_markup_mod(mod_id, "<div id='inner'></div><slot></slot>", writes);
+		if (full) {
+			const String manifest = dir.path_join("mod.json");
+			write_file(manifest, FileAccess::get_file_as_string(manifest).replace("\"sandboxed\"", "\"full\""));
+		}
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		ERR_PRINT_OFF;
+		HtmlView *view = recording_view(recording_model(), "<" + mod_id + "-card><game-827 id='slot'></game-827></" + mod_id + "-card>");
+		ERR_PRINT_ON;
+		CHECK(placed(view, "made") == full);
+		CHECK(view->get_element_by_id("slot")->has_attribute("command") == full);
+		CHECK(view->query_selector("#slot .act")->has_attribute("on:click") == full);
+		memdelete(view);
+		mod->unload();
+	}
+	HtmlUI::ComponentRegistry::unregister("game-827");
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's events reach the game's handlers as the player's input on its component (task 827)") {
+	ScriptingOn scripting;
+	const String listens =
+			"extends HtmlComponent\n"
+			"func _ready(h):\n"
+			"\th.add_event_listener(\"click\", _on_any)\n"
+			"\th.add_event_listener(\"change\", _on_any)\n"
+			"func _on_any(e):\n"
+			"\te.current_target.set_attribute(\"data-\" + e.type, e.target.get_tag_name().to_lower())\n";
+	const String card = "<input id='box' type='checkbox' data-item='sword'>";
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_SANDBOXED);
+		const String mod_id = full ? "mods-827ef" : "mods-827es";
+		const String tag = mod_id + "-card";
+		const String dir = make_markup_mod(mod_id, card, listens);
+		if (full) {
+			const String manifest = dir.path_join("mod.json");
+			write_file(manifest, FileAccess::get_file_as_string(manifest).replace("\"sandboxed\"", "\"full\""));
+		}
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		Ref<RefCounted> model = recording_model();
+		HtmlView *view = recording_view(model, "<div on:click='seen' on:input='seen' on:change='seen'><" + tag + " id='host'></" + tag + "><button id='own'>x</button></div>");
+		click_id(view, "box");
+		const Array log = model->get("log");
+		if (full) {
+			CHECK(log == Array{ "click:input", "input:input", "change:input" });
+		} else {
+			CHECK(log == Array{ "click:" + tag });
+		}
+		// The mod's own listener, on its host, sees what it did before.
+		CHECK(String(view->get_element_by_id("host")->get_attribute("data-click")) == "input");
+		CHECK(String(view->get_element_by_id("host")->get_attribute("data-change")) == "input");
+		click_id(view, "own");
+		CHECK(Array(model->get("log")).back() == Variant("click:button"));
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's fields are no part of the game's form (task 827)") {
+	ScriptingOn scripting;
+	const String dir = make_markup_mod("mods-827f", "<input id='req' required><input id='mr' type='radio' name='r'><button id='sub'>go</button>");
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		Ref<RefCounted> model = recording_model();
+		HtmlView *view = recording_view(model, "<form id='f' on:submit='seen'><input id='gr' type='radio' name='r' checked><mods-827f-card></mods-827f-card><button id='go'>go</button></form>");
+		click_id(view, "go");
+		// The mod's required field, empty, would hold the game's form back.
+		CHECK(Array(model->get("log")).is_empty() == full);
+		CHECK(view->get_element_by_id("f")->matches(":invalid") == full);
+		click_id(view, "mr");
+		CHECK(view->get_element_by_id("mr")->is_checked());
+		CHECK(view->get_element_by_id("gr")->is_checked() != full);
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's style sheets go only into sandboxed views (task 827)") {
+	ScriptingOn scripting;
+	const String dir = TEST_DIR.path_join("mods-827c");
+	write_file(dir.path_join("mod.json"), "{ \"id\": \"mods-827c\", \"api\": 1, \"pages\": { \"main\": \"main.html\" }, \"sheets\": [\"theme.css\"] }\n");
+	write_file(dir.path_join("main.html"), "<!DOCTYPE html><body><div id='x'>x</div></body>");
+	write_file(dir.path_join("theme.css"), "#x { width: 77px; }");
+	write_file(TEST_DIR.path_join("game-827c.css"), "@import url('mods-827c/theme.css');");
+	const auto width = [](HtmlView *p_view) {
+		p_view->update_now();
+		return String(p_view->get_element_by_id("x")->get_computed_style("width"));
+	};
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+
+		HtmlView *view = make_view();
+		view->load_html_string("<!DOCTYPE html><body><div id='x'>x</div></body>");
+		ERR_PRINT_OFF;
+		CHECK(mod->add_style_sheets(view) == (full ? OK : ERR_UNAUTHORIZED));
+		ERR_PRINT_ON;
+		CHECK((width(view) == "77px") == full);
+		view->set_sandbox(true);
+		CHECK(mod->add_style_sheets(view) == OK);
+		CHECK(width(view) == "77px");
+		view->set_sandbox(false);
+		CHECK((width(view) == "77px") == full);
+		memdelete(view);
+
+		// Named by the game's own page or sheet.
+		for (const char *head : { "<link rel='stylesheet' href='mods-827c/theme.css'>", "<link rel='stylesheet' href='game-827c.css'>" }) {
+			CAPTURE(head);
+			view = make_view();
+			ERR_PRINT_OFF;
+			view->load_html_string(String("<!DOCTYPE html>") + head + "<body><div id='x'>x</div></body>", TEST_DIR.path_join("page.html"));
+			CHECK((width(view) == "77px") == full);
+			ERR_PRINT_ON;
+			memdelete(view);
+		}
+
+		// The mod page's own sheet goes with the page.
+		view = make_view();
+		mod->load_page(view, "main");
+		CHECK(width(view) == "77px");
+		view->load_html_string("<!DOCTYPE html><body><div id='x'>x</div></body>");
+		CHECK(width(view) != "77px");
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] what the game binds into a sandboxed mod's component is filtered (task 827)") {
+	ScriptingOn scripting;
+	const String takes =
+			"extends HtmlComponent\n"
+			"@export var items: Array = []\n"
+			"@export var action: Callable\n"
+			"func _ready(h):\n"
+			"\th.add_event_listener(\"click\", _on_click)\n"
+			"func _on_click(e):\n"
+			"\tif action.is_valid():\n"
+			"\t\taction.call()\n"
+			"\titems.append(\"mod\")\n"
+			"\te.current_target.set_attribute(\"data-got\", str(items.size()))\n";
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_SANDBOXED);
+		const String mod_id = full ? "mods-827bf" : "mods-827bs";
+		const String dir = make_markup_mod(mod_id, "<i>x</i>", takes);
+		if (full) {
+			const String manifest = dir.path_join("mod.json");
+			write_file(manifest, FileAccess::get_file_as_string(manifest).replace("\"sandboxed\"", "\"full\""));
+		}
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		Ref<RefCounted> model = recording_model();
+		ERR_PRINT_OFF;
+		HtmlView *view = recording_view(model, "<" + mod_id + "-card id='host' bind:attr.items='items' bind:attr.action='action'></" + mod_id + "-card>");
+		ERR_PRINT_ON;
+		click_id(view, "host");
+		CHECK(String(view->get_element_by_id("host")->get_attribute("data-got")) == "2"); // it has the values
+		CHECK(Array(model->get("items")).size() == (full ? 2 : 1)); // and, confined, only a copy
+		CHECK(Array(model->get("log")).has("wiped") == full);
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] an HtmlEvent's detail is a number, nothing a sandboxed script could call (task 827)") {
+	Ref<HtmlEvent> event = HtmlEvent::create("x", true, false);
+	bool valid = false;
+	const Variant::Type type = Variant(event).get_named(SNAME("detail"), valid).get_type();
+	CHECK(valid);
+	CHECK(type == Variant::INT);
+	CHECK_FALSE(ClassDB::has_method("HtmlEvent", "set_detail"));
 }
 
 } // namespace TestHtmlUIMods
