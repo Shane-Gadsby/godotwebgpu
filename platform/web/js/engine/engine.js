@@ -34,6 +34,7 @@ const Engine = (function () {
 	function Engine(initConfig) { // eslint-disable-line no-shadow
 		this.config = new InternalConfig(initConfig);
 		this.rtenv = null;
+		this.shaderExtrasLoad = null;
 	}
 
 	/**
@@ -235,7 +236,7 @@ const Engine = (function () {
 			 * can run: the WebGL 2 build of the engine instead of the WebGPU one, and no shader packs.
 			 *
 			 * The files are the engine (``<executable>.wasm``), the main pack, the baked shader pack
-			 * (:js:attr:`shaderPack`), the shader extras (:js:attr:`shaderExtras`, at low priority) and
+			 * (:js:attr:`shaderPack`) and
 			 * the one texture pack of :js:attr:`texturePacks` this browser will load, chosen from the
 			 * WebGPU adapter's features (the device the engine creates later enables every compression
 			 * family its adapter has, so the choice is the same).
@@ -292,9 +293,6 @@ const Engine = (function () {
 					if (config.shaderPack) {
 						pending.push(settle(preloader.fetchFile(config.shaderPack, sizes[config.shaderPack]), config.shaderPack));
 					}
-					if (config.shaderExtras) {
-						pending.push(settle(preloader.fetchFile(config.shaderExtras, sizes[config.shaderExtras], true), config.shaderExtras));
-					}
 					if (config.texturePacks) {
 						pending.push(Engine.chooseTexturePack(config.texturePacks, config.renderingDriver).then(function (texturePack) {
 							return texturePack ? settle(preloader.fetchFile(texturePack, sizes[texturePack]), texturePack) : true;
@@ -347,6 +345,7 @@ const Engine = (function () {
 					try {
 						config = me.config.getGodotConfig(function () {
 							me.rtenv = null;
+							me.shaderExtrasLoad = null;
 							if (startupSettle) {
 								startupSettle.reject(new Error('The engine quit before it finished starting'));
 								startupSettle = null;
@@ -355,6 +354,13 @@ const Engine = (function () {
 					} catch (e) {
 						return Promise.reject(e);
 					}
+
+					// The first shader that lives in the export's deferred extras starts their download.
+					config['onShaderExtrasRequest'] = function () {
+						if (me.config.shaderExtras && !me.shaderExtrasLoad) {
+							me.loadShaderExtras(me.config.shaderExtras);
+						}
+					};
 
 					const userStartupProgress = config['onStartupProgress'];
 					config['onStartupProgress'] = function (name, durationMs) {
@@ -502,14 +508,8 @@ const Engine = (function () {
 						}
 						return Promise.all(pending).then(function () {
 							const started = me.start.apply(me);
-							// Not waited on. Everything startup needs has been downloaded by
-							// now, so the extras compete with nothing; and the engine yields to
-							// the browser between startup steps, so they can still arrive in
-							// time for a first frame that turns on a feature the export could
-							// not see (TASKS.md §2.27).
-							if (me.config.shaderExtras) {
-								me.loadShaderExtras(me.config.shaderExtras);
-							}
+							// The shader extras are not fetched here: the engine asks for them
+							// (onShaderExtrasRequest, below) the first time a shader in them is used.
 							return started;
 						});
 					});
@@ -518,15 +518,20 @@ const Engine = (function () {
 
 			/**
 			 * Fetch the export's shader cache extras in the background and hand them to the
-			 * engine, which reads them on its next shader cache miss. ``startGame`` calls this
-			 * as the engine starts, when the export produced extras. The engine must be
-			 * initialized.
+			 * engine, which reads them on its next shader cache miss. The engine calls this itself
+			 * (through ``onShaderExtrasRequest``) the first time a shader the export deferred to the
+			 * extras is asked for, so a game that never draws one never downloads them; a shell
+			 * may call it earlier to warm them up. It fetches once per instance: a second call
+			 * returns the first call's promise. The engine must be initialized.
 			 *
 			 * @param {string} url The extras file (``<name>.shaders_extra.bin``).
 			 * @return {!Promise} Resolves when the extras are in place, or could not be loaded.
 			 */
 			loadShaderExtras: function (url) {
 				const me = this;
+				if (me.shaderExtrasLoad) {
+					return me.shaderExtrasLoad;
+				}
 				function download() {
 					// Low priority where the browser supports it, so the extras never compete
 					// with what the game itself is loading.
@@ -541,7 +546,7 @@ const Engine = (function () {
 				// A prefetch() may have it already, or under way; if that download fails, fetch it here.
 				const prefetched = preloader.takeDownload(url);
 				const buffered = prefetched ? prefetched.catch(download) : download();
-				return buffered.then(function (buffer) {
+				me.shaderExtrasLoad = buffered.then(function (buffer) {
 					if (!me.rtenv) {
 						return; // The game quit meanwhile.
 					}
@@ -553,6 +558,7 @@ const Engine = (function () {
 					// eslint-disable-next-line no-console
 					console.warn(`Godot: the shader extras could not be loaded (${err}); the shaders they hold will compile when first used.`);
 				});
+				return me.shaderExtrasLoad;
 			},
 
 			/**

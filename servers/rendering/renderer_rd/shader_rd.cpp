@@ -1609,6 +1609,10 @@ void ShaderRD::set_shader_cache_extras_path(const String &p_path) {
 	shader_cache_extras_path = p_path;
 	shader_cache_extras_indexed = false;
 	shader_cache_extras_index.clear();
+	shader_cache_extras_listing.clear();
+	shader_cache_extras_listing_read = false;
+	shader_cache_extras_listing_present = false;
+	shader_cache_extras_requested = false;
 }
 
 bool ShaderRD::are_shader_cache_extras_loaded() {
@@ -1616,7 +1620,7 @@ bool ShaderRD::are_shader_cache_extras_loaded() {
 	return shader_cache_extras_indexed;
 }
 
-PackedByteArray ShaderRD::build_shader_cache_extras(const Vector<Pair<String, Vector<uint8_t>>> &p_files) {
+PackedByteArray ShaderRD::build_shader_cache_extras(const Vector<Pair<String, Vector<uint8_t>>> &p_files, bool p_index_only) {
 	// Header and index first, so the reader can index the file from its start.
 	Vector<CharString> paths;
 	uint64_t index_size = 4 + 4 + 4;
@@ -1627,8 +1631,10 @@ PackedByteArray ShaderRD::build_shader_cache_extras(const Vector<Pair<String, Ve
 
 	PackedByteArray bytes;
 	uint64_t total = index_size;
-	for (const Pair<String, Vector<uint8_t>> &file : p_files) {
-		total += file.second.size();
+	if (!p_index_only) {
+		for (const Pair<String, Vector<uint8_t>> &file : p_files) {
+			total += file.second.size();
+		}
 	}
 	bytes.resize(total);
 	uint8_t *w = bytes.ptrw();
@@ -1655,17 +1661,46 @@ PackedByteArray ShaderRD::build_shader_cache_extras(const Vector<Pair<String, Ve
 		put_64(p_files[i].second.size());
 		data_offset += p_files[i].second.size();
 	}
-	for (const Pair<String, Vector<uint8_t>> &file : p_files) {
-		memcpy(w + pos, file.second.ptr(), file.second.size());
-		pos += file.second.size();
+	if (!p_index_only) {
+		for (const Pair<String, Vector<uint8_t>> &file : p_files) {
+			memcpy(w + pos, file.second.ptr(), file.second.size());
+			pos += file.second.size();
+		}
 	}
 	DEV_ASSERT(pos == total);
 	return bytes;
 }
 
+void ShaderRD::set_shader_cache_extras_request_callback(void (*p_callback)()) {
+	MutexLock lock(shader_cache_extras_mutex);
+	shader_cache_extras_request_callback = p_callback;
+	shader_cache_extras_requested = false;
+}
+
+void ShaderRD::_read_extras_index(Ref<FileAccess> p_file, HashMap<String, ExtrasEntry> &r_index) {
+	char magic[5] = {};
+	p_file->get_buffer((uint8_t *)magic, 4);
+	if (String(magic) != shader_cache_extras_magic || p_file->get_32() != shader_cache_extras_version) {
+		ERR_PRINT("Shader cache extras are not in a format this build reads; the shaders they hold will compile from source when first used.");
+		return;
+	}
+	const uint32_t count = p_file->get_32();
+	for (uint32_t i = 0; i < count && !p_file->eof_reached(); i++) {
+		const uint32_t path_length = p_file->get_32();
+		Vector<uint8_t> path_utf8;
+		path_utf8.resize(path_length);
+		p_file->get_buffer(path_utf8.ptrw(), path_length);
+		ExtrasEntry e;
+		e.offset = p_file->get_64();
+		e.size = p_file->get_64();
+		r_index[String::utf8((const char *)path_utf8.ptr(), path_length)] = e;
+	}
+}
+
 Ref<FileAccess> ShaderRD::_open_from_extras(const String &p_relative_path) {
 	ExtrasEntry entry;
 	String path;
+	void (*request)() = nullptr;
 	{
 		MutexLock lock(shader_cache_extras_mutex);
 		if (shader_cache_extras_path.is_empty()) {
@@ -1675,30 +1710,44 @@ Ref<FileAccess> ShaderRD::_open_from_extras(const String &p_relative_path) {
 			// Not delivered yet, most likely; try again on the next miss. The
 			// platform writes the file in one step, so it is complete once it exists.
 			if (!FileAccess::exists(shader_cache_extras_path)) {
-				return Ref<FileAccess>();
+				// The platform fetches the extras only when something in them is asked
+				// for, so this is the moment: the listing in the startup shaders says
+				// whether this file is in them. An export that wrote no listing (an older
+				// editor) cannot say, so any miss asks.
+				if (!shader_cache_extras_requested && shader_cache_extras_request_callback != nullptr) {
+					if (!shader_cache_extras_listing_read) {
+						shader_cache_extras_listing_read = true;
+						Ref<FileAccess> listing = FileAccess::open(shader_cache_res_dir.path_join(get_shader_cache_extras_index_name()), FileAccess::READ);
+						if (listing.is_valid()) {
+							shader_cache_extras_listing_present = true;
+							_read_extras_index(listing, shader_cache_extras_listing);
+						}
+					}
+					if (!shader_cache_extras_listing_present || shader_cache_extras_listing.has(p_relative_path)) {
+						shader_cache_extras_requested = true;
+						request = shader_cache_extras_request_callback;
+					}
+				}
+				if (request == nullptr) {
+					return Ref<FileAccess>();
+				}
 			}
+		}
+	}
+	if (request != nullptr) {
+		print_verbose(vformat("Shader cache extras: '%s' is in them, so they are being fetched; it compiles from source meanwhile.", p_relative_path));
+		request();
+		return Ref<FileAccess>();
+	}
+	{
+		MutexLock lock(shader_cache_extras_mutex);
+		if (!shader_cache_extras_indexed) {
 			Ref<FileAccess> f = FileAccess::open(shader_cache_extras_path, FileAccess::READ);
 			if (f.is_null()) {
 				return Ref<FileAccess>();
 			}
 			shader_cache_extras_indexed = true; // Whatever the outcome, index it once.
-			char magic[5] = {};
-			f->get_buffer((uint8_t *)magic, 4);
-			if (String(magic) != shader_cache_extras_magic || f->get_32() != shader_cache_extras_version) {
-				ERR_PRINT(vformat("Shader cache extras at '%s' are not in a format this build reads; the shaders they hold will compile from source when first used.", shader_cache_extras_path));
-				return Ref<FileAccess>();
-			}
-			const uint32_t count = f->get_32();
-			for (uint32_t i = 0; i < count && !f->eof_reached(); i++) {
-				const uint32_t path_length = f->get_32();
-				Vector<uint8_t> path_utf8;
-				path_utf8.resize(path_length);
-				f->get_buffer(path_utf8.ptrw(), path_length);
-				ExtrasEntry e;
-				e.offset = f->get_64();
-				e.size = f->get_64();
-				shader_cache_extras_index[String::utf8((const char *)path_utf8.ptr(), path_length)] = e;
-			}
+			_read_extras_index(f, shader_cache_extras_index);
 			print_verbose(vformat("Shader cache extras: indexed %d cache file(s) from '%s'.", shader_cache_extras_index.size(), shader_cache_extras_path));
 		}
 		const ExtrasEntry *found = shader_cache_extras_index.getptr(p_relative_path);
@@ -1843,6 +1892,11 @@ Mutex ShaderRD::shader_cache_user_names_mutex;
 HashMap<String, ShaderRD::UserCacheName> ShaderRD::shader_cache_user_names;
 bool ShaderRD::shader_cache_extras_indexed = false;
 HashMap<String, ShaderRD::ExtrasEntry> ShaderRD::shader_cache_extras_index;
+HashMap<String, ShaderRD::ExtrasEntry> ShaderRD::shader_cache_extras_listing;
+bool ShaderRD::shader_cache_extras_listing_read = false;
+bool ShaderRD::shader_cache_extras_listing_present = false;
+bool ShaderRD::shader_cache_extras_requested = false;
+void (*ShaderRD::shader_cache_extras_request_callback)() = nullptr;
 bool ShaderRD::shader_cache_save_compressed = true;
 bool ShaderRD::shader_cache_save_compressed_zstd = true;
 bool ShaderRD::shader_cache_save_debug = true;

@@ -130,7 +130,7 @@ A software Vulkan device (lavapipe) is enough for baking. Files written beside `
 | --- | --- | --- |
 | `<name>.pck` | the game | at start |
 | `<name>.shaders.pck` | baked shaders (with separate pack) | with the main pack |
-| `<name>.shaders_extra.bin` | shader groups variant pruning deferred (motion vectors, lightmaps, VoxelGI, SDFGI passes) | in the background while the engine starts |
+| `<name>.shaders_extra.bin` | shader groups variant pruning deferred (motion vectors, lightmaps, VoxelGI, SDFGI passes) | in the background, the first time a shader in it is needed (never for a game that does not draw one) |
 | `<name>.textures_*.pck` | VRAM-compressed textures, one per family | the one the device supports |
 
 Variant pruning (`shader_baker/variant_pruning`) defers the advanced Forward+ group unless the project uses TAA, FSR 2,

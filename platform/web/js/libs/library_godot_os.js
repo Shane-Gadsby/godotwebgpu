@@ -69,6 +69,7 @@ const GodotConfig = {
 		on_exit: null,
 		on_startup_progress: null,
 		on_print_warning: null,
+		on_shader_extras_request: null,
 		pid: 0,
 
 		init_config: function (p_opts) {
@@ -86,6 +87,7 @@ const GodotConfig = {
 			GodotConfig.on_exit = p_opts['onExit'];
 			GodotConfig.on_startup_progress = p_opts['onStartupProgress'];
 			GodotConfig.on_print_warning = p_opts['onPrintWarning'];
+			GodotConfig.on_shader_extras_request = p_opts['onShaderExtrasRequest'];
 			if (p_opts['focusCanvas']) {
 				GodotConfig.canvas.focus();
 			}
@@ -107,6 +109,7 @@ const GodotConfig = {
 			GodotConfig.on_exit = null;
 			GodotConfig.on_startup_progress = null;
 			GodotConfig.on_print_warning = null;
+			GodotConfig.on_shader_extras_request = null;
 		},
 	},
 
@@ -344,6 +347,16 @@ const GodotOS = {
 			GodotConfig.on_print_warning(text);
 		} else {
 			console.warn(text); // eslint-disable-line no-console
+		}
+	},
+
+	// A shader in the export's deferred extras was asked for: have the shell fetch them (once, in the
+	// background; the engine keeps compiling from source meanwhile). See ShaderRD::_open_from_extras().
+	godot_js_shader_extras_request__proxy: 'async',
+	godot_js_shader_extras_request__sig: 'v',
+	godot_js_shader_extras_request: function () {
+		if (GodotConfig.on_shader_extras_request) {
+			GodotConfig.on_shader_extras_request();
 		}
 	},
 
