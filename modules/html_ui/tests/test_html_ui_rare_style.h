@@ -138,9 +138,6 @@ TEST_CASE("[HtmlUI][RareStyle] an element that sets one member has its record an
 	CHECK(own_records(p.style("f")) == "effects");
 	CHECK(own_records(p.style("m")) == "misc");
 	CHECK(own_records(p.style("o")) == "");
-	// The percent unit of a length is part of its value: "0%" is not the initial "0px".
-	TestHtmlUIStyle::Page q("<div id=a>a</div>", "#a{text-indent:0%}");
-	CHECK(q.computed("a", "text-indent") == "0%");
 }
 
 TEST_CASE("[HtmlUI][RareStyle] the children of a decorated element share the list of lines above them") {

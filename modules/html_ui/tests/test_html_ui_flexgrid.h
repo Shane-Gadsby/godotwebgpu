@@ -967,6 +967,7 @@ TEST_CASE("[HtmlUI][FlexGrid] implicit tracks and column auto-flow") {
 		GridTrackSize fifty;
 		fifty.min = px(50);
 		fifty.max = px(50);
+		sc.S(g).grid_mut().grid_auto_rows.clear();
 		sc.S(g).grid_mut().grid_auto_rows.push_back(fifty);
 		BoxId it[3];
 		for (int i = 0; i < 3; i++) {
@@ -985,6 +986,7 @@ TEST_CASE("[HtmlUI][FlexGrid] implicit tracks and column auto-flow") {
 		GridTrackSize eighty;
 		eighty.min = px(80);
 		eighty.max = px(80);
+		sc.S(g).grid_mut().grid_auto_columns.clear();
 		sc.S(g).grid_mut().grid_auto_columns.push_back(eighty);
 		BoxId it[3];
 		for (int i = 0; i < 3; i++) {
