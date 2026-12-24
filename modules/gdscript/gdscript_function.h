@@ -367,6 +367,7 @@ private:
 	Variant rpc_config;
 
 	GDScript *_script = nullptr;
+	bool _safe = false; // Safe mode: every opcode has `OPCODE_END + 1` added to it.
 	int _initial_line = 0;
 	int _argument_count = 0;
 	int _vararg_index = -1;

@@ -76,6 +76,8 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	};
 
 	bool ended = false;
+	// Safe mode: added to every opcode, and no instruction that trusts a static type is written.
+	int safe_offset = 0;
 	GDScriptFunction *function = nullptr;
 
 	Vector<int> opcodes;
@@ -376,11 +378,11 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	}
 
 	void append_opcode(GDScriptFunction::Opcode p_code) {
-		opcodes.push_back(p_code);
+		opcodes.push_back(p_code + safe_offset);
 	}
 
 	void append_opcode_and_argcount(GDScriptFunction::Opcode p_code, int p_argument_count) {
-		opcodes.push_back(p_code);
+		opcodes.push_back(p_code + safe_offset);
 		opcodes.push_back(p_argument_count);
 		instr_args_max = MAX(instr_args_max, p_argument_count);
 	}

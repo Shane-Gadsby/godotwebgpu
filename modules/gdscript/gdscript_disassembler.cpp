@@ -110,7 +110,8 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 		text += ": ";
 
 		// This makes the compiler complain if some opcode is unchecked in the switch.
-		Opcode opcode = Opcode(_code_ptr[ip]);
+		// Safe mode adds `OPCODE_END + 1` to every opcode.
+		Opcode opcode = Opcode(_code_ptr[ip] % (OPCODE_END + 1));
 
 		switch (opcode) {
 			case OPCODE_OPERATOR: {
@@ -679,8 +680,8 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 			case OPCODE_CALL:
 			case OPCODE_CALL_RETURN:
 			case OPCODE_CALL_ASYNC: {
-				bool ret = (_code_ptr[ip]) == OPCODE_CALL_RETURN;
-				bool async = (_code_ptr[ip]) == OPCODE_CALL_ASYNC;
+				bool ret = opcode == OPCODE_CALL_RETURN;
+				bool async = opcode == OPCODE_CALL_ASYNC;
 
 				int instr_var_args = _code_ptr[++ip];
 
@@ -713,7 +714,7 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 			} break;
 			case OPCODE_CALL_METHOD_BIND:
 			case OPCODE_CALL_METHOD_BIND_RET: {
-				bool ret = (_code_ptr[ip]) == OPCODE_CALL_METHOD_BIND_RET;
+				bool ret = opcode == OPCODE_CALL_METHOD_BIND_RET;
 				int instr_var_args = _code_ptr[++ip];
 
 				if (ret) {
