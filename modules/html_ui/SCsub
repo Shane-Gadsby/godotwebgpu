@@ -44,6 +44,14 @@ properties_gen = env_html_ui.CommandNoCache(
     ["style/properties.json", "style/css_properties_gen.py"],
     env.Run(css_properties_gen.build_properties_header),
 )
+# The per-property code that is a plain mapping (copy, compare, serialise, typed field accessors), written by the "copy", "diff",
+# "serialize", "access" and "apply" keys of properties.json: style/css_style_*.gen.inc, included by style_apply.cpp and style_serialize.cpp.
+style_tables_gen = env_html_ui.CommandNoCache(
+    ["style/" + name for name in css_properties_gen.STYLE_TABLE_FILES],
+    ["style/properties.json", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_style_tables),
+)
+
 ua_gen = env_html_ui.CommandNoCache(
     "style/ua_stylesheet.gen.h",
     ["style/ua_stylesheet.css", "style/css_properties_gen.py"],
