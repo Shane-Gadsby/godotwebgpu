@@ -268,6 +268,22 @@ pass, so moved rows keep identity, focus, form state and running transitions; te
 document. A hidden `bind:if` element is detached behind a comment placeholder with its bindings suspended. Hooks elsewhere
 are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
 
+Self-notifying models (task 654, `view/html_model.{h,cpp}`, `GDScriptParser::make_observable`). `HtmlModel` (a RefCounted) has
+`notify_property(name)`, which emits `property_changed(name)`. `@observable` (a variable, or the script or inner class, before `extends`) makes
+the GDScript parser build an inline setter for each plain member variable, as if the author had written
+`set(v): name = v; notify_property(&"name")` (the AST is made by hand in `make_observable`, so `.gd` and `.gdb` share it; it is not made for static
+variables, ones with their own getter or setter, or `_`-names, and an explicit `@observable` on one of those is an error). `ViewBindings` watches an
+Object by its `changed` and `property_changed` signals as before, but `Observed` now files each watching binding by the member it reads of that
+object (`by_member`), which `_resolve_chain` knows (the next segment of the path); `bound_property_changed(name, oid)` marks `by_member[name]`
+and `any`. A binding is in `any` (so every announcement marks it) when it reads the object whole, calls a method on it (`Program::wide`), or reads
+a member with no `@<name>_setter` (`member_announces_by_name`: a getter's derived value may read any member; a plain variable the script
+announces by hand is as before). A `property_changed` whose first argument is not a name marks everything, as `changed` does. Counts: 500
+bindings, 2 reading `gold`: one write is 2 evaluations (500 for a model that only emits `property_changed` from a plain variable, as before).
+The debug-build detector (`ViewBindings::_sample_unnotified`, `DEBUG_ENABLED`): `tick()` evaluates up to 8 bindings per frame (round-robin, not
+dirty, not two-way, not in poll mode) with observation off and compares `Variant::hash()` of the value with the one its last evaluation made
+(`Binding::sample_hash`); a difference is `_report`ed once, naming the first dependency paths (`items[3].count`, the row's live index in place of
+the `*`). It is not in `Stats::evaluations`. `html_ui/debug/warn_unnotified_changes` turns it off. Tests: `[HtmlUI][SelfNotify]`.
+
 Cost of a list (task 724): the dependencies of a binding in a row that read the row's own item (`r.name`, `index`) are filed under
 the row's scope (`Scope::row_bindings`), not in `by_root`, so a change to `rows[5].name` looks at the six bindings of row 5, not every
 binding of every row; `lists_by_root` finds the `for` bindings whose list a path runs through. Bindings of the same expression text share
@@ -569,6 +585,10 @@ glyphs from a new texture's memory included (task 770; `tests/view3d_pixels/run.
 laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
 modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
 Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
+
+## The view's canvas item settings (task 643)
+
+The page is canvas items below the view's own item. The canvas renderer passes the visibility layer (an item that is culled takes its subtree with it) and the modulate down; the light mask and the material are an item's own, so `HtmlView::_sync_canvas_item_state()` (every internal-process tick and before each replay) hands them to the painter: `CanvasPainter::set_light_mask()` (every item `_new_item()` makes, and a walk of the retained tree when it changes, `Node::light_mask`), `set_page_size()` and `set_page_material()` (the view's material, or the one `use_parent_material` walks up to as the renderer's `material_owner` does). With a material the root node owns a viewport of its own (`_setup_page_viewport()`: `root->viewport`, `root->canvas`, `root->item` in it scaled by the render scale), and the picture is drawn by `root->anchor` (the `page_picture` shader: premultiplied, takes the modulate's colour) inside `root->extra_item`, a TRANSPARENT canvas group that has the material and sits where the root item sits without one. The group holds only that one item, so what the page needs groups for (rounded clips, filters, masks) is not nested in a group, the way a filter layer holds a viewport's picture. `Node::is_group` is set on the root, so no shader clip or folded filter is made below it (the world matrix is not the viewport's), and viewports below the root take the page's viewport as their parent (`_viewport_parent()`). The shader reads the page through `hint_screen_texture`, as under a `CanvasGroup`. Changing between no material and a material drops the retained tree (`clear()`, the view repaints it); one material for another is `canvas_item_set_material` on the group. Items in a viewport of their own are in another canvas, not reached by the scene's lights. A `shader()` picture of the page (`HtmlShaderPicture`) takes the page's viewport as its parent once the page has one (`get_page_viewport()`), so it is rendered before the page; the first build after a material is set still gave it the view's. Tests: `[HtmlUI][CanvasInherit]`, and `tests/canvas_inherit/run.sh` (pixels on the three renderers, against a ColorRect for the lights).
 
 ## Clipping and masking (task 180)
 
@@ -4014,3 +4034,27 @@ Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log)
   hold what they declare.
 - **field-sizing: content**: sized where the intrinsic size of the control is made (`layout/box_tree.cpp`, `layout_replaced_impl()` for a wrapped
   textarea), and for a select by hiding the sizer part (`FormControls::fit_parts()`). Typing marks the field for layout.
+
+## Drawing inside an element (task 641)
+
+`HtmlElement::on_draw(callable)` and `queue_draw()` (`view/html_element.cpp`) give an element a script callback that draws with `CanvasItem`'s calls.
+It is the part of a Control's `_draw()` that a `<godot-slot>` cannot give: the drawing is in the page's own z-order and clips.
+
+- **The callback rides on a StyleBox.** `paint/element_draw.{h,cpp}`: `HtmlElementDraw` is a `StyleBox` (internal class) that holds the Callable, and
+  `HtmlView::element_draws` (`NodeId` to box, with the element's generation) holds the boxes. `build_display_list()` (`DisplayListContext::element_draws`)
+  emits a `PAINT_STYLEBOX` op for the element's box, after the `-godot-stylebox` op if there is one and before the inset shadows and the border, so it is over
+  the background, under the border, the text and the children, and everything the stylebox op already does (chunks, clips, layers, ambient clip coverage
+  on the run, the watch of the view) applies with no new op type. A box with an element draw never takes the one-op fast path of background and border.
+  An element that clips (`clips()`) emits the op inside its own clip instead (`emit_element_draw_in_clip()`, after the `PAINT_PUSH_CLIP` and before the
+  scroll layer and the children), so a rounded `overflow: hidden` cuts its own drawing and a scrolled container's drawing does not scroll.
+- **When it is called.** `CanvasPainter::_draw_stylebox()` calls `StyleBox::draw(run, rect)`; `HtmlElementDraw::draw()` hands the callback an
+  `HtmlDrawContext` (`RefCounted`, one per box, live only inside the call) on the painter's run item, and sets the draw transform to the border box's corner,
+  so the origin of the script's drawing is that corner. It puts the transform back to identity after the call. A call on the context outside the callback
+  errors. The draw is skipped when the painter asks with no item (`rows_only`), for an empty rectangle and for an element whose generation changed.
+- **When it is called again.** `queue_draw()` raises `HtmlElementDraw::serial` and marks the node `DIRTY_PAINT` (the chunk of its boxes is painted again, nothing
+  else: the same path as `set_shader_parameter()`; an in-flow block has no chunk of its own, so the chunk that owns it is built again, and the painter
+  records the neighbours of its bucket with it). The serial is part of `_hash_op_compute()` of the op and of the digest `_draw_stylebox()` records, so the
+  painter does not take the new picture for the old one. `on_draw()` itself raises it too (a new callback), and an empty Callable erases the entry.
+- **Pool.** `element_draws` is a REFUSED member of `HtmlView` (rule SHEETS of `get_pool_refusal()`): the Callable belongs to the script that set it.
+- **Tests.** `tests/test_html_ui_element_draw.h` (op order, calls, queue_draw, taking it away, pool); `tests/pixel/on_draw_run.sh` runs
+  `on_draw_check.gd` on forward_plus, mobile and gl_compatibility (z-order, rounded clip, opacity, rotation, children, queue_draw).

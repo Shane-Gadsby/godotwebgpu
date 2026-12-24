@@ -35,6 +35,7 @@
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/element_draw.h"
 #include "../paint/image_decode.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
@@ -363,6 +364,8 @@ private:
 	bool _find_reveal(int p_index); // opens what hides the match's text (beforematch, <details>, content-visibility: auto); true when something changed
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
 	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
+	// HtmlElement.on_draw: what a script draws inside an element (paint/element_draw.h), by element. An entry whose element is gone is not drawn.
+	HashMap<HtmlUI::NodeId, Ref<HtmlElementDraw>> element_draws;
 	bool update_queued = false;
 	bool updating = false;
 	struct UpdateTimings {
@@ -563,6 +566,7 @@ private:
 	void _refresh_accessibility_settings();
 	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env) const;
 	void _update_color_vision();
+	void _sync_canvas_item_state(); // the view's light mask and material (its own, or its parent's with use_parent_material) reach the painter's items
 	void _a11y_frame();
 	void _a11y_notification_update();
 	static void _bind_accessibility_methods();
@@ -1198,6 +1202,7 @@ public:
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
+	void bound_property_changed(const Variant &p_name, uint64_t p_object); // Its `property_changed(name)` signal (task 654).
 	// Clears focus, hover and the active chain when they sit in the subtree that is about to be detached (not destroyed).
 	void drop_interaction(HtmlUI::NodeId p_root);
 
@@ -1572,6 +1577,7 @@ public:
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	void sync_canvas_item_state_for_test() { _sync_canvas_item_state(); } // what the view does every frame outside a tree
 	Size2 measure_min_size_for_test() {
 		_update_min_size(false);
 		return min_size_cache;

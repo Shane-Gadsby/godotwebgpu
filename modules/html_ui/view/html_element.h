@@ -137,6 +137,10 @@ public:
 	String get_style(const String &p_property) const;
 	void set_shader_parameter(const String &p_name, const Variant &p_value);
 	Variant get_shader_parameter(const String &p_name) const;
+	// Drawing inside the element with CanvasItem's calls (paint/element_draw.h): p_callback(draw: HtmlDrawContext) is called whenever the
+	// element's chunk is painted; an empty Callable takes it back. queue_draw() asks for another call, as CanvasItem.queue_redraw().
+	void on_draw(const Callable &p_callback);
+	void queue_draw();
 	String get_computed_style(const String &p_property) const;
 
 	// The typewriter (-godot-typewriter, view/html_view_text_fx.cpp): on the element that has it.
@@ -173,6 +177,7 @@ public:
 	Variant get_model() const;
 	void notify_changed(const String &p_path = String());
 	void notify_list_changed(const String &p_path);
+	void notify_bound_changed(const String &p_attribute = String());
 	Variant get_binding_variable(const String &p_name) const;
 
 	void add_event_listener(const String &p_type, const Callable &p_callback, bool p_capture = false);

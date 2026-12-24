@@ -147,6 +147,7 @@ GDScriptParser::GDScriptParser() {
 		register_annotation(MethodInfo("@icon", PropertyInfo(Variant::STRING, "icon_path")), AnnotationInfo::SCRIPT, &GDScriptParser::icon_annotation);
 		register_annotation(MethodInfo("@static_unload"), AnnotationInfo::SCRIPT, &GDScriptParser::static_unload_annotation);
 		register_annotation(MethodInfo("@abstract"), AnnotationInfo::SCRIPT | AnnotationInfo::CLASS | AnnotationInfo::FUNCTION, &GDScriptParser::abstract_annotation);
+		register_annotation(MethodInfo("@observable"), AnnotationInfo::SCRIPT | AnnotationInfo::CLASS | AnnotationInfo::VARIABLE, &GDScriptParser::observable_annotation);
 		// Onready annotation.
 		register_annotation(MethodInfo("@onready"), AnnotationInfo::VARIABLE, &GDScriptParser::onready_annotation);
 		// Export annotations.
@@ -861,6 +862,10 @@ void GDScriptParser::parse_program() {
 
 	parse_class_body(true);
 
+	if (has_observable_annotation(head)) {
+		make_class_observable(head);
+	}
+
 	head->end_line = current.end_line;
 	head->end_column = current.end_column;
 
@@ -1117,6 +1122,22 @@ void GDScriptParser::parse_class_member(T *(GDScriptParser::*p_parse_function)(b
 			doc_comment_line = annotation->start_line - 1;
 		}
 #endif // TOOLS_ENABLED
+	}
+
+	if constexpr (std::is_same_v<T, VariableNode>) {
+		for (const AnnotationNode *annotation : member->annotations) {
+			if (annotation->name == SNAME("@observable")) {
+				make_observable(member, true);
+				break;
+			}
+		}
+		if (member->property == VariableNode::PROP_NONE && current_class != nullptr && has_observable_annotation(current_class) && current_class->outer == nullptr) {
+			make_observable(member, false); // the whole script is `@observable`: its annotations came before its first member
+		}
+	} else if constexpr (std::is_same_v<T, ClassNode>) {
+		if (has_observable_annotation(member)) {
+			make_class_observable(member);
+		}
 	}
 
 #ifdef TOOLS_ENABLED
@@ -4628,6 +4649,112 @@ bool GDScriptParser::abstract_annotation(AnnotationNode *p_annotation, Node *p_t
 		return true;
 	}
 	ERR_FAIL_V_MSG(false, R"("@abstract" annotation can only be applied to classes and functions.)");
+}
+
+bool GDScriptParser::observable_annotation(AnnotationNode *p_annotation, Node *p_target, ClassNode *p_class) {
+	// The setters are made while parsing (make_observable); this only accepts the annotation where it may be.
+	return true;
+}
+
+bool GDScriptParser::has_observable_annotation(const ClassNode *p_class) {
+	for (const AnnotationNode *annotation : p_class->annotations) {
+		if (annotation->name == SNAME("@observable")) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Every plain member variable of a class marked `@observable`: not a static one, not one that has a getter or a setter of its own, not one
+// whose name starts with an underscore (those are the script's own, not the model's).
+void GDScriptParser::make_class_observable(ClassNode *p_class) {
+	for (const ClassNode::Member &member : p_class->members) {
+		if (member.type != ClassNode::Member::VARIABLE) {
+			continue;
+		}
+		make_observable(member.variable, false);
+	}
+}
+
+bool GDScriptParser::make_observable(VariableNode *p_variable, bool p_explicit) {
+	if (p_variable->setter != nullptr && p_variable->property == VariableNode::PROP_INLINE && p_variable->setter->identifier != nullptr && p_variable->setter_parameter != nullptr && p_variable->setter_parameter->name == SNAME("@value")) {
+		return true; // made already (the variable and its class both say `@observable`)
+	}
+	if (!p_explicit && String(p_variable->identifier->name).begins_with("_")) {
+		return false; // the whole class is `@observable`: names that start with an underscore are the script's own
+	}
+	if (p_variable->is_static || p_variable->property != VariableNode::PROP_NONE) {
+		if (p_explicit) {
+			push_error(vformat(R"("@observable" cannot be applied to variable "%s": it is static, or it has a setter or getter of its own (call notify_property() there).)", p_variable->identifier->name), p_variable);
+		}
+		return false;
+	}
+
+	const StringName name = p_variable->identifier->name;
+
+	FunctionNode *function = alloc_recovery_node<FunctionNode>();
+	reset_extents(function, p_variable);
+	IdentifierNode *function_identifier = alloc_recovery_node<IdentifierNode>();
+	set_synthetic_extents(function_identifier);
+	function_identifier->name = "@" + String(name) + "_setter";
+	function->identifier = function_identifier;
+	function->is_static = false;
+
+	// The parameter's name cannot be written in a script, so it never hides a member (a variable called `value`).
+	ParameterNode *parameter = alloc_recovery_node<ParameterNode>();
+	reset_extents(parameter, p_variable);
+	IdentifierNode *parameter_identifier = alloc_recovery_node<IdentifierNode>();
+	set_synthetic_extents(parameter_identifier);
+	parameter_identifier->name = SNAME("@value");
+	parameter->identifier = parameter_identifier;
+	function->parameters_indices[parameter_identifier->name] = 0;
+	function->parameters.push_back(parameter);
+
+	SuiteNode *body = alloc_recovery_node<SuiteNode>();
+	reset_extents(body, p_variable);
+	body->parent_function = function;
+	body->add_local(parameter, function);
+
+	// `name = @value`: inside its own setter a variable is written directly, so this does not call the setter again.
+	IdentifierNode *target = alloc_recovery_node<IdentifierNode>();
+	reset_extents(target, p_variable);
+	target->name = name;
+	target->suite = body;
+	IdentifierNode *source = alloc_recovery_node<IdentifierNode>();
+	set_synthetic_extents(source);
+	source->name = parameter_identifier->name;
+	source->suite = body;
+	source->source = IdentifierNode::FUNCTION_PARAMETER;
+	source->parameter_source = parameter;
+	source->source_function = function;
+	AssignmentNode *assignment = alloc_recovery_node<AssignmentNode>();
+	reset_extents(assignment, p_variable);
+	assignment->operation = AssignmentNode::OP_NONE;
+	assignment->variant_op = Variant::OP_MAX;
+	assignment->assignee = target;
+	assignment->assigned_value = source;
+	body->statements.push_back(assignment);
+
+	// `notify_property(&"name")`
+	IdentifierNode *callee = alloc_recovery_node<IdentifierNode>();
+	reset_extents(callee, p_variable);
+	callee->name = SNAME("notify_property");
+	callee->suite = body;
+	LiteralNode *argument = alloc_recovery_node<LiteralNode>();
+	reset_extents(argument, p_variable);
+	argument->value = name;
+	CallNode *call = alloc_recovery_node<CallNode>();
+	reset_extents(call, p_variable);
+	call->callee = callee;
+	call->function_name = callee->name;
+	call->arguments.push_back(argument);
+	body->statements.push_back(call);
+
+	function->body = body;
+	p_variable->property = VariableNode::PROP_INLINE;
+	p_variable->setter = function;
+	p_variable->setter_parameter = parameter_identifier;
+	return true;
 }
 
 bool GDScriptParser::onready_annotation(AnnotationNode *p_annotation, Node *p_target, ClassNode *p_class) {

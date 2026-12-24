@@ -1204,11 +1204,15 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		}
 		ctx.font_size_animating = &font_size_animating;
 		ctx.script_shader_params = &script_shader_params;
+		ctx.element_draws = &element_draws;
 		ctx.gate = &gate;
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
-		ctx.parent_viewport = get_viewport() ? get_viewport()->get_viewport_rid() : RID();
+		ctx.parent_viewport = painter.get_page_viewport(); // a picture the page draws is rendered before the page: before the view's own viewport, or the page's with a material
+		if (!ctx.parent_viewport.is_valid() && get_viewport()) {
+			ctx.parent_viewport = get_viewport()->get_viewport_rid();
+		}
 		ctx.picture_slot = (uint64_t)get_instance_id();
 		ctx.pointer_valid = pointer_inside;
 		ctx.pointer = last_mouse_pos;
@@ -1252,6 +1256,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		scrolled_boxes.clear();
 		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
 		painter.set_world(get_global_transform(), view_transitions.paint_parent(get_canvas_item()) == get_canvas_item());
+		_sync_canvas_item_state();
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
 		paint_soft = false;
@@ -1981,6 +1986,29 @@ void HtmlView::_update_self_texture_filter(RSE::CanvasItemTextureFilter p_textur
 	painter.set_texture_filter((int)p_texture_filter);
 }
 
+// The page is drawn into canvas items below the view's own, and the canvas renderer inherits only the visibility layer (an item that is
+// not drawn hides everything below it) and the modulate. The light mask and the material are an item's own, so the painter is told
+// the view's. They have no notification, so this is asked every frame and before the page is painted: two comparisons when nothing moved.
+void HtmlView::_sync_canvas_item_state() {
+	painter.set_light_mask(get_light_mask());
+	painter.set_page_size(get_size());
+	RID material_rid;
+	const CanvasItem *owner = this;
+	while (owner) {
+		if (!owner->get_use_parent_material()) {
+			if (owner->get_material().is_valid()) {
+				material_rid = owner->get_material()->get_rid();
+			}
+			break;
+		}
+		owner = owner->get_parent_item(); // like the renderer: a parent with no material of its own and no parent to ask gives none
+	}
+	if (painter.set_page_material(material_rid)) {
+		paint_forced = true;
+		queue_update();
+	}
+}
+
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
@@ -2108,6 +2136,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
+			_sync_canvas_item_state();
 			media.poll();
 			// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
 			// view sees the serial move when an answer did.
@@ -3129,6 +3158,10 @@ void HtmlView::notify_list_changed(const String &p_path) {
 
 void HtmlView::bound_object_changed(uint64_t p_object) {
 	bindings.object_changed(*this, ObjectID(p_object));
+}
+
+void HtmlView::bound_property_changed(const Variant &p_name, uint64_t p_object) {
+	bindings.object_property_changed(*this, ObjectID(p_object), p_name);
 }
 
 Dictionary HtmlView::get_binding_stats() const {

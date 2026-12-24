@@ -16,7 +16,7 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 3. 1 CSS px is 1 px of the view. `vw`, `vh` and `@media` read the **view's** size, not the window's. `rem` is 16 px.
 4. `.html` loads as `HtmlDocument`, `.css` as `CssStyleSheet`; both hot reload. `<link href>` and `url()` are relative to the file that
    names them, or `res://`.
-5. State flows one way: game data in `view.model`, shown by `bind:*` and `{{ }}`, announced with `notify_changed("path")`.
+5. State flows one way: game data in `view.model`, shown by `bind:*` and `{{ }}`, announced with `notify_changed("path")`, or by the model itself when it is an `@observable` `HtmlModel` (no call at all).
 6. Input flows back through `on:<event>="method(args)"`.
 7. Changes are lazy: any number of writes in a frame cost one style, layout and paint pass, and only over what changed.
 8. Reusable markup is a component: `res://components/<a-name>.html` plus an optional `.gd` of the same name.
@@ -41,6 +41,7 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 | Menu, then settings, then back | `HtmlScreenStack` | `visible` on several views |
 | Buttons shown as key or pad glyphs | `<godot-input action="jump">` | images and device checks |
 | A Godot Control or 3D view in the page | `<godot-slot name="x">` and a child Control named `x` | positioning it by script |
+| A graph, meter or minimap drawn in the page | `element.on_draw(func(d): d.draw_arc(...))`, then `queue_draw()` (section 7) | a `<godot-slot>` Control that draws, or a `<canvas>` you repaint |
 | A page in the 3D world | `HtmlView3D` | a SubViewport of your own |
 | Whole ready-made game screens | the UI kit: Project > Tools > Add UI Kit..., source `modules/html_ui/kits/game_ui`. Twelve screens: main menu, pause, settings, HUD, inventory, dialogue, shop, loading, save slots, credits, game over, leaderboard. Its pages are written the way this guide says (the script is the model, `bind:` and `on:` everywhere, no `inner_html`), so read one before writing the same kind of screen | starting from nothing |
 | A conversation (a `.talk` file) on screen | one of the kit's six dialogue templates (section 7, "Dialogue templates") | a box of your own bound by hand |
@@ -538,7 +539,27 @@ a player typed first, or build the line with `create_element()` and `text_conten
   - A change to the list costs the window, not the list: `notify_list_changed("items")` after an insert, remove or move re-matches the 18 rows (an item inserted at the front of 100,000: 0 rows made, 1 recycled, about 6 evaluations), and `notify_changed("items[99000].name")` for a row that is not built costs nothing.
   - Counters: `get_binding_stats()["rows_recycled"]`.
 - Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
-- Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.
+- A component that edits, in place, a list or Dictionary the page handed it (`bind:attr.nodes="items"`, the kit's `<ui-tree>` expanding a node) announces it with `host.notify_bound_changed("nodes")` (`HtmlElement`; the attribute's name, empty for every attribute binding on the element): what the page's binding on that attribute reads is marked changed, so the page's other bindings of `items` update. `notify_changed()` on the host is about the component's own model, not the page's; a component that writes into data it was given and does not call this makes the debug build warn about the page's binding.
+- Nothing updates if you forget to notify, unless the model announces itself (next bullet). `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix. A debug build finds the bug for you: every frame it evaluates a few bindings again, and one whose value changed with nothing announced warns once with the page line and the path (`its value changed without a notify_changed("items[3].count")`; the project setting `html_ui/debug/warn_unnotified_changes` turns it off, release builds never check, and the checks are not counted in `get_binding_stats()`). A value that changes on its own (the time) needs `bind_poll`.
+- **A model that notifies itself** (task 654): extend `HtmlModel` and mark variables `@observable` (or put `@observable` before `extends` for all of them): the compiler gives each a setter that calls `notify_property(&"name")`, so `gold += 10` updates what reads `gold` with no `notify_changed()`. It is the narrow notify: 500 bindings of which 2 read `gold` cost 2 evaluations. Works the same in `.gdb`.
+
+  ```gdscript
+  @observable
+  extends HtmlModel
+
+  var gold := 0
+  var items: Array = []        # replaced by assignment: announced
+  var _cache := {}             # underscore names are left alone
+
+  func pick_up(item) -> void:
+  	items.append(item)
+  	notify_property(&"items")    # in place: announce by hand (an Array and a Dictionary cannot tell)
+  ```
+
+  - Rows that are models update one row: `items[3].count += 1` with `HtmlModel` items evaluates row 3's bindings only. Rows that are Dictionaries cannot announce: `notify_changed("items[3].count")` as before.
+  - A derived property (a getter) and a method call on the model are evaluated on every announcement from that model, because they may read anything: keep them few on a model with many writes, or make the derived value a variable the script sets (it is then narrow).
+  - `HtmlView` itself as the model (the example in section 3) cannot extend `HtmlModel`: use `notify_changed()` there, or a separate model object.
+  - Any Object with a `property_changed(name)` signal works too, `name` being the property: a member that has a setter is then looked at alone; a plain variable the script announces by name, and any other first argument, evaluate every binding that reads the object (as `changed` does).
 - Setting `el.value` or `el.checked` from script fires no event and does **not** write back to the model. Change the model instead.
 
 ### Godot elements and CSS
@@ -546,6 +567,9 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - `<godot-input action="x">`: glyph of the key or button on the device in use. An action bound to a physical key shows that key's name on the player's layout; a display server with no layout (the web, headless) shows the physical key's own name, and the prompt asks nothing there, so the console stays quiet. A prompt is redone only when what its glyphs came from changed (device, family, layout, bindings), not on every page change. `<lottie src>`; `<img>`, `<svg>`, `<video>`, `<audio>`, `<canvas>` and `<iframe src>` work.
 - `<godot-slot name="x">`: the child Control named `x` follows this box. It draws over the page whatever the `z-index` and is not clipped by
   `border-radius`. A child Control that no slot names is hidden, with a warning.
+- `element.on_draw(callback)` (a graph, a radial meter, a minimap): drawing with `CanvasItem`'s calls that sits in the page. Unlike a slot's Control it is in the
+  page's own z-order (over the element's background, under its border, text and children, under a later `z-index`), inside the rounded `overflow: hidden`
+  clip and the opacity, transform and filter around it. See Recipes.
 - Device and state: `:-godot-device(gamepad)` as an ancestor (`:-godot-device(touch) .hint`), `:-godot-gamepad` on the focused element,
   `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
 - Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
@@ -576,9 +600,11 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
   A running typewriter or text effect, a find, a touch selection and `mix-blend-mode` repaint only the boxes whose picture changed, so they cost what they cost on a small page. Text an effect moves is never culled on a long page (it can move further than the margin).
   A `-godot-text-effect` declaration is read into one program that every element with the same text shares (not if it uses `em`, `rem`, viewport units or a colour that is not `#hex`, which read the element's own style), so fifty labels with `wave` cost one parse, and an expression's constants are folded and its repeated parts worked out once. An `offset-path` is read and flattened once and kept (the 24 last used): animating `offset-distance` along a `path()`, `polygon()`, `inset()` or an ellipse is a bisection a frame, a `circle()` is a formula, and no outline is made again until the path, its box or the element's place changes.
+- `on_draw`: `queue_draw()` repaints that element's chunk only (nothing else of the page), and costs the callback plus recording its draw calls (every call is a canvas command, so draw only what shows). It makes the chunk a stylebox chunk, which the incremental paths that skip a moving element (a transform-only patch) do not take.
 - Live things on a big page: a `<canvas>` drawn in place every frame (`update_canvas()` after the same-size pixels change) builds no display list, `HtmlElement.set_shader_parameter()` repaints that element's chunk only, and a pointer moving over a shader that reads `html_pointer` or `html_hover` repaints the chunks of those shaders only. A canvas whose image changed size, a shader used as a mask or border image (`has_shader_pictures`) and the rarer events (fonts or images arriving, a new scale, the view becoming visible) still rebuild the page once.
 - Big text: from `html_ui/text/msdf_min_size` (64 px) up, and for scaled text, glyphs come from MSDF atlases (`-godot-text-rendering: auto`); smaller text from hinted bitmaps. MSDF edges are only as good as the font module's field: a pixel level with the tangent of a very sharp serif tip used to read "inside" by rounding noise and drew specks around the letters (task 581, fixed in the text server; a Label with an MSDF font had them too), and past such a tip the extension of its edge drew a faint hairline across empty ground (through the bowl of an 'a', grey dots by its foot; task 589, fixed there too: a pixel whose true distance puts it well outside gets that distance). If a font still shows stray marks at big sizes, `-godot-text-rendering: bitmap` on that text is the fallback; there is no automatic one.
 - Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
+- Light mask, material, visibility layer: the view's own `light_mask`, `material` and `visibility_layer` reach the page as they reach a Control's drawing (a `Light2D` with a matching `range_item_cull_mask` lights it; a viewport `canvas_cull_mask` without the layer hides it). A `material` on the view (or its parent's, with `use_parent_material`) works as on a `CanvasGroup`: the page is drawn into a picture of its own and the shader draws that picture, which it reads with `uniform sampler2D page : hint_screen_texture; ... texture(page, SCREEN_UV)` (`COLOR` starts white, `TEXTURE` is not the page). It costs an offscreen picture the size of the view plus one pass, and that picture is not lit by 2D lights (the item that shows it is, with the view's light mask). No material, no cost. Pieces the painter draws into a viewport of their own (`mix-blend-mode`, `isolation`, some filters) are not lit by the scene's lights.
 - Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
 - An image can be any texture resource: `<img src="res://icon.tres">`, `url(res://icon.tres)`. An AtlasTexture draws its region; for a packed sheet turn on its `filter_clip`, or neighbouring sprites can show at its edges.
 - Run-time pictures (a save thumbnail or avatar in `user://`, mod art): a picture file that changes on disk is read again by itself (its modified time or length is looked at about once a second; one that was missing is tried again when the file turns up), and every view that uses it lays out and paints again. A file rewritten at the same length inside one second is not seen: call `view.reload_image("user://thumb.png")`. Pictures nothing draws any more are dropped, least recently used first, once the cache is over `html_ui/images/cache_megabytes` (64; a picture a view draws is never dropped), so a page that is shown again after a long session may load its pictures again.
@@ -950,6 +976,26 @@ A screen is an ordinary node: `stack.get_top().free()` (or `queue_free()`) takes
 it is the top and active again next frame. A handler may `push`, `pop`, `clear` or free screens while the stack is routing an action or firing
 `screen-leave`, `screen-enter` or `screen_removed`; the stack goes on with the screens that are left.
 
+**Drawing in an element** (a graph, a radial meter, a minimap, a cooldown sweep). `element.on_draw(callable)` gives the element a callback that is called with an
+`HtmlDrawContext`, which has `CanvasItem`'s calls (`draw_line` `draw_polyline` `draw_arc` `draw_circle` `draw_rect` `draw_colored_polygon` `draw_texture`
+`draw_string` `draw_set_transform` and more). The origin is the top left of the element's border box and `d.get_size()` is its size, so draw from that, not from
+numbers. The drawing is over the element's background and under its border, text and children, in the page's own order, so a later `z-index` covers it and a
+rounded `overflow: hidden` around it cuts it. When your state changes call `element.queue_draw()`: only that element is built again (the painter may call a neighbour's callback in the same pass, so a callback draws the same picture for the same state). The callback must draw
+what the state is and change nothing in the page (as `_draw()` does). A `<godot-slot>` is still the way to put a whole Control (a viewport, a 3D view) in the page.
+
+```gdscript
+func _ready() -> void:
+	meter = view.get_element_by_id("meter")  # <div id="meter" style="width:96px; height:96px"></div>
+	meter.on_draw(func(d: HtmlDrawContext) -> void:
+		var c := d.get_size() / 2.0
+		d.draw_arc(c, 40.0, 0.0, TAU, 48, Color(1, 1, 1, 0.2), 8.0, true)
+		d.draw_arc(c, 40.0, -PI / 2, -PI / 2 + TAU * fill, 48, Color.ORANGE, 8.0, true))
+
+func set_fill(v: float) -> void:
+	fill = v
+	meter.queue_draw()
+```
+
 **Tooltip or popup at an element.** `<button popovertarget="m" style="anchor-name: --m">` with `<div id="m" popover>` and
 `#m { position-anchor: --m; position-area: bottom; position-try-fallbacks: flip-block; margin: 0 }`. From script: `el.show_popover(source)`.
 
@@ -1036,7 +1082,7 @@ the `ui-tree` rules at the end of `kit.css`, and `HtmlView.register_component("u
   of `{"key": "name", "title": "Name", "width": 240, "min_width": 40, "editable": true, "sortable": true, "resizable": true}`; a cell shows `str(node[key])`, the
   first column also carries the twisty, the indent and the check box, and a column with a title makes a header. Pass them with `bind:attr.nodes="items"
   bind:attr.columns="columns"` (the value itself arrives, not a copy) or set `tree.nodes = ...` on `el.get_component()`. `id` is the node's identity (keep them
-  all one type: a node with none gets a negative int); `expanded` and `checked` are written by the tree into your Dictionaries; the data is never reordered.
+  all one type: a node with none gets a negative int); `expanded` and `checked` (and an `id` it makes up, and a cell you edit) are written by the tree into your Dictionaries, and it announces each of those writes with `host.notify_bound_changed("nodes")`, so the other bindings of your page that read the same list update and the debug build's "changed without a notify_changed" check stays quiet: you do nothing. The data is never reordered.
   A change you make to the data yourself needs `refresh()`. Other attributes: `label` (the accessible name), `checkboxes`, `multiple`, `sortable="false"`, `resizable="false"`.
 - **Keys** (the ARIA treegrid keys, row to row): Up, Down, Home, End, Page Up and Page Down move; Right opens a closed node or steps into an open one; Left closes an open
   node or steps out to its parent; Enter activates; Space selects, or checks with `checkboxes`; F2 edits; `*` opens the siblings; letters jump to a node by its first
@@ -1249,13 +1295,14 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlElement` content: `text_content` `inner_html` `insert_adjacent_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
 - `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `scroll_to_index` `get_virtual_range` `get_virtual_row` `typewriter_skip` `typewriter_advance`
-- `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`
+- `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `on_draw` `queue_draw` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`
 - `HtmlEvent`: `type` `target` `current_target` `related_target` `position` `button` `key` `code` `keycode` `shift_key` `ctrl_key` `delta` `data_transfer` `action` `progress` `direction` `prevent_default` `stop_propagation` `create`
 - `HtmlAnimation`: `finished` `play` `pause` `reverse` `finish` `cancel` `commit_styles` `playback_rate` `play_state`
 - `HtmlScreenStack`: `push` `pop` `replace` `back` `clear` `get_top` `get_depth` `stylesheets` `transition_timeout` `allow_pop_root` `screen_pushed` `screen_popped` `screen_removed` `back_requested`
 - `HtmlUITester`: `create` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
 - `HtmlView3D`: `document` `size` `resolution` `shape` `redraw_mode` `get_view` `request_redraw` `mouse_input`
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
+- `HtmlModel`: `notify_property` `property_changed`
 
 Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examples: `modules/html_ui/examples/` (`data_binding`, `inventory_rows`,
 `context_menu`, `drag_drop`, `jam_ui`, `pause_menu` with tests, `style_variables`, `theme_stylesheet`, `theme_variants`); `examples/README.md` says what each shows, and every
@@ -1266,8 +1313,9 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
 | Symptom | Cause |
 | --- | --- |
 | A style has no effect | It was dropped: `get_css_warnings()`. Not listed? Another rule wins: `get_matched_declarations()` |
-| Data changed, page did not | No `notify_changed()`, or the wrong path |
+| Data changed, page did not | No `notify_changed()`, or the wrong path (a debug build warns with the path; an `@observable` `HtmlModel` needs none), or an Array or Dictionary changed in place on an `@observable` model without `notify_property(&"name")` |
 | Typed text or focus lost when a list updates | `bind:for` without `bind:key` |
+| `on_draw` draws nothing, or the old picture | The callback draws from the context `d` it is given (a kept one refuses to draw), and `queue_draw()` was not called after the state changed. A view with an `on_draw` is not taken back by the pool |
 | A component shows but does nothing | Its script failed to load (often a second `var host`); see the warning |
 | A component has no size | Custom tags are `display: inline`: set `:host { display: block }` |
 | An `<a href="https://...">` does nothing | The engine follows no link but a `#fragment`: connect `view.link_clicked(href, element)` and decide (`OS.shell_open()` after checking the address) |
