@@ -566,7 +566,7 @@
 		<method name="is_valid" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] while the element is still in its view's document.
+				Returns [code]true[/code] while the element still exists: its view is alive and it has not been removed, or replaced by [member inner_html], [member text_content], a data binding or another page. An element made by [method HtmlView.create_element] is valid before it is inserted.
 			</description>
 		</method>
 		<method name="matches" qualifiers="const">
