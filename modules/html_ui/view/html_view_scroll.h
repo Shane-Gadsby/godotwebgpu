@@ -280,6 +280,16 @@ public:
 };
 
 // Where animations on scroll and view timelines are: reads the scroll positions and the layout (view/html_view_scroll.cpp).
+// What looking up the source of scroll-driven animations cost since the last reset (tests count it, task 686): the sources looked up, the
+// ancestors those lookups walked, and the lookups a kept source answered.
+struct TimelineCounts {
+	uint64_t resolves = 0;
+	uint64_t ancestor_steps = 0;
+	uint64_t cache_hits = 0;
+};
+TimelineCounts html_ui_timeline_counts();
+void html_ui_reset_timeline_counts();
+
 class ViewTimelines : public TimelineProvider {
 	::HtmlView *view = nullptr;
 
