@@ -34,6 +34,7 @@
 #include "../language/lang_problems.h"
 #include "form_controls.h"
 #include "html_locale_format.h"
+#include "html_model_history.h"
 #include "html_view.h"
 
 #include "core/config/engine.h"
@@ -917,6 +918,9 @@ NodeId ViewBindings::_resolve_root(HtmlView &p_view, NodeId p_node) const {
 // Registration
 
 ViewBindings::~ViewBindings() {
+	if (history) {
+		memdelete(history);
+	}
 	for (uint32_t i = 0; i < slots.size(); i++) {
 		Binding *b = slots[i];
 		if (!b) {
@@ -1023,6 +1027,9 @@ void ViewBindings::_mark(Binding &p_binding) {
 		return;
 	}
 	p_binding.dirty = true;
+	if (history) {
+		history->note_mark(p_binding.id);
+	}
 	QueueEntry e;
 	e.id = p_binding.id;
 	e.serial = p_binding.serial;
@@ -2237,6 +2244,9 @@ void ViewBindings::object_changed(HtmlView &p_view, ObjectID p_object) {
 	if (!it) {
 		return;
 	}
+	if (history && history->is_enabled()) {
+		history->begin(get_model(), "changed", String());
+	}
 	// _mark only queues, so the set is read in place.
 	for (const uint32_t id : it->value.bindings) {
 		_mark_id(id);
@@ -2256,6 +2266,9 @@ void ViewBindings::object_property_changed(HtmlView &p_view, ObjectID p_object, 
 	HashMap<ObjectID, Observed>::Iterator it = observed.find(p_object);
 	if (!it) {
 		return;
+	}
+	if (history && history->is_enabled()) {
+		history->begin(get_model(), "property_changed", String(p_name));
 	}
 	for (const uint32_t id : it->value.any) {
 		_mark_id(id);
@@ -2690,6 +2703,124 @@ void ViewBindings::_sample_unnotified(HtmlView &p_view) {
 }
 #endif // DEBUG_ENABLED
 
+// ---- The model history (task 664) ----
+
+ModelHistory *ViewBindings::get_history(bool p_make) {
+	if (!history && p_make) {
+		history = memnew(ModelHistory);
+	}
+	return history;
+}
+
+bool ViewBindings::is_history_on() const {
+	return history && history->is_enabled();
+}
+
+// What a binding's value is called in a history: the text it writes, the size of a list, true or false for a condition.
+static String history_text(const Variant &p_value, bool p_had, bool p_is_list, bool p_is_condition) {
+	if (!p_had) {
+		return "(nothing yet)";
+	}
+	String s;
+	if (p_is_list && p_value.get_type() == Variant::ARRAY) {
+		s = vformat("%d items", Array(p_value).size());
+	} else if (p_is_condition) {
+		s = truthy(p_value) ? "true" : "false";
+	} else {
+		s = variant_to_text(p_value);
+	}
+	return s.length() > 200 ? s.left(200) + "..." : s;
+}
+
+void ViewBindings::_record_run(HtmlView &p_view, Binding &p_binding, const Variant &p_before, bool p_had_before, const Variant &p_after, bool p_wrote) {
+	const Dom &dom = p_view.get_dom();
+	ModelHistory::Run run;
+	run.binding = p_binding.id;
+	switch (p_binding.kind) {
+		case K_FOR:
+			run.kind = "for";
+			break;
+		case K_IF:
+			run.kind = "if";
+			break;
+		case K_TEXT:
+			run.kind = "text";
+			break;
+		case K_ATTR:
+			run.kind = "attribute " + String(p_binding.target);
+			break;
+		case K_CLASS:
+			run.kind = "class";
+			break;
+		case K_CLASS_TOGGLE:
+			run.kind = "class " + String(p_binding.target);
+			break;
+		case K_STYLE:
+			run.kind = "style " + String(p_binding.target);
+			break;
+		case K_SHOW:
+			run.kind = "show";
+			break;
+		case K_VALUE:
+			run.kind = "value";
+			break;
+		case K_CHECKED:
+			run.kind = "checked";
+			break;
+		case K_HTML:
+			run.kind = "html";
+			break;
+		case K_INTERP_TEXT:
+			run.kind = "text {{ }}";
+			break;
+		case K_INTERP_ATTR:
+			run.kind = "attribute " + String(p_binding.target) + " {{ }}";
+			break;
+	}
+	// The element as a person names it: tag#id.class.
+	NodeId element = p_binding.node;
+	if (dom.is_alive(element) && dom.get(element).type != NODE_ELEMENT && dom.get(element).parent != INVALID_NODE) {
+		element = dom.get(element).parent;
+	}
+	if (dom.is_alive(element)) {
+		String e = String(dom.get(element).tag);
+		if (dom.get(element).id != StringName()) {
+			e += "#" + String(dom.get(element).id);
+		}
+		for (const StringName &c : dom.get(element).classes) {
+			e += "." + String(c);
+		}
+		run.element = e;
+	}
+	int offset = -1;
+	String expect;
+	if (p_binding.interp) {
+		run.expression = p_binding.interp->source;
+		offset = p_binding.interp->source_offset;
+		expect = p_binding.interp->source;
+	} else {
+		run.expression = String(p_binding.attr_name) + "=\"" + p_binding.prog.text + "\"";
+		for (uint32_t i = 0; i < dom.get(p_binding.node).attributes.size(); i++) {
+			const Attribute &a = dom.get(p_binding.node).attributes[i];
+			if (a.name == p_binding.attr_name) {
+				offset = dom.get_attribute_value_span(p_binding.node, i).begin;
+				expect = a.value;
+			}
+		}
+	}
+	String file;
+	int line = 0;
+	_locate(p_view, offset, expect, file, line);
+	run.where = file.is_empty() ? String("<string>") : file;
+	if (line > 0) {
+		run.where += ":" + itos(line);
+	}
+	run.before = history_text(p_before, p_had_before, p_binding.kind == K_FOR, p_binding.kind == K_IF || p_binding.kind == K_SHOW);
+	run.after = p_binding.interp ? String(p_after) : history_text(p_after, true, p_binding.kind == K_FOR, p_binding.kind == K_IF || p_binding.kind == K_SHOW);
+	run.wrote = p_wrote;
+	history->note_run(run);
+}
+
 void ViewBindings::_process(HtmlView &p_view, Binding &p_binding) {
 	p_binding.dirty = false;
 	Dom &dom = p_view.get_dom();
@@ -2723,6 +2854,14 @@ void ViewBindings::_process(HtmlView &p_view, Binding &p_binding) {
 	p_binding.sample_hash = sample_hash_of(value, p_binding.kind == K_FOR);
 	p_binding.sampled = true;
 #endif
+	if (history && history->is_enabled()) {
+		const Variant before = p_binding.last;
+		const bool had_before = p_binding.has_last;
+		const uint64_t writes = stats.dom_writes;
+		_apply(p_view, p_binding, value);
+		_record_run(p_view, p_binding, before, had_before, value, stats.dom_writes != writes);
+		return;
+	}
 	_apply(p_view, p_binding, value);
 }
 
@@ -2795,9 +2934,15 @@ void ViewBindings::_process_interpolation(HtmlView &p_view, Binding &p_binding) 
 	p_binding.sampled = true;
 #endif
 	if (p_binding.has_last && String(p_binding.last) == out) {
+		if (history && history->is_enabled()) {
+			_record_run(p_view, p_binding, p_binding.last, true, out, false);
+		}
 		return;
 	}
 	const bool first_value = !p_binding.has_last;
+	if (history && history->is_enabled()) {
+		_record_run(p_view, p_binding, p_binding.last, p_binding.has_last, out, true);
+	}
 	p_binding.last = out;
 	p_binding.has_last = true;
 	stats.dom_writes++;
@@ -4735,11 +4880,17 @@ Variant ViewBindings::get_node_model(NodeId p_node) const {
 }
 
 void ViewBindings::notify_changed(HtmlView &p_view, const String &p_path, NodeId p_root, bool p_any_root) {
+	if (history && history->is_enabled()) {
+		history->begin(get_model(), "notify_changed", p_path);
+	}
 	_mark_path(parse_path_text(p_path), p_root, p_any_root, UINT32_MAX);
 	p_view.queue_update();
 }
 
 void ViewBindings::notify_list_changed(HtmlView &p_view, const String &p_path, NodeId p_root) {
+	if (history && history->is_enabled()) {
+		history->begin(get_model(), "notify_list_changed", p_path);
+	}
 	const Vector<StringName> path = parse_path_text(p_path);
 	_mark_path(path, p_root, path.is_empty() && p_root == INVALID_NODE, UINT32_MAX, !test_old_lists);
 	p_view.queue_update();
@@ -4759,7 +4910,13 @@ void ViewBindings::tick(HtmlView &p_view) {
 }
 
 void ViewBindings::flush(HtmlView &p_view) {
-	if (flushing || !has_pending()) {
+	if (flushing) {
+		return;
+	}
+	if (!has_pending()) {
+		if (history) {
+			history->flush_done();
+		}
 		return;
 	}
 	flushing = true;
@@ -4824,6 +4981,9 @@ void ViewBindings::flush(HtmlView &p_view) {
 		}
 	}
 	flushing = false;
+	if (history) {
+		history->flush_done();
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -1196,6 +1196,17 @@ public:
 	void notify_changed(const String &p_path = String());
 	void notify_list_changed(const String &p_path);
 	Dictionary get_binding_stats() const;
+	// The model history (task 664, view/html_model_history.h): while it is on, each announcement of a change is an entry with the bindings
+	// it ran and the model's members before and after, and the model can be stepped back and forward.
+	void set_model_history(bool p_enabled);
+	bool is_model_history() const;
+	void set_model_history_cap(int p_cap);
+	int get_model_history_cap() const;
+	Array get_model_history(int64_t p_since = 0) const;
+	Dictionary get_model_history_state() const;
+	bool model_history_step_to(int64_t p_seq);
+	bool model_history_step(int p_delta);
+	void clear_model_history();
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
 	void bound_property_changed(const Variant &p_name, uint64_t p_object); // Its `property_changed(name)` signal (task 654).
