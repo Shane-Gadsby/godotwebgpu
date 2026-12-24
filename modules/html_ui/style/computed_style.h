@@ -1190,7 +1190,17 @@ struct NavTargets { // nav-up, nav-down, nav-left, nav-right (index: HtmlView::D
 	bool operator==(const NavTargets &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
 };
 
+enum StretchSize : uint8_t {
+// will-change: what naming a property in it does here (CSS Will Change 1, "if any non-initial value of a property would create a stacking context ...,
+// specifying that property in will-change must create a stacking context", and the same for the containing block of fixed and absolute descendants).
+enum WillChangeFlags : uint8_t {
+	WILL_CHANGE_STACKING = 1, // opacity, transform, filter, mask, clip-path, mix-blend-mode, isolation, ...: the element is a stacking context
+	WILL_CHANGE_CONTAINING_BLOCK = 2, // transform (and translate, rotate, scale, offset-path), filter, backdrop-filter, perspective, contain, position, transform-style: it is the containing block of absolute and fixed descendants
+};
+
 struct RareStyle {
+	String will_change; // will-change as written, `auto` when empty (the computed value)
+	uint8_t will_change_flags = 0; // WillChangeFlags of the properties it names
 	ScrollPaddingSides scroll_padding;
 	TimelineInset view_timeline_inset;
 	NavTargets nav_target; // nav-up/down/left/right (task 640): rarely set, so it lives here and not in every style
@@ -1444,7 +1454,9 @@ struct ComputedStyle {
 	}
 	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
 	// containing block of its absolute and fixed descendants (and a stacking context).
-	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0; }
+	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || (rare_box.is_valid() && (rare_box->style.will_change_flags & WILL_CHANGE_CONTAINING_BLOCK)); }
+	// will-change names a property that would make the element a stacking context.
+	bool will_change_stacking() const { return rare_box.is_valid() && (rare_box->style.will_change_flags & (WILL_CHANGE_STACKING | WILL_CHANGE_CONTAINING_BLOCK)) != 0; }
 	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
 	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
 	// What hit testing's pruning reads of a box (LayoutTree::hit_test): where it can be hit differs from where its ink is. The style engine moves

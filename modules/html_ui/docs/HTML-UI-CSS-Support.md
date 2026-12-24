@@ -149,7 +149,8 @@ Anchor positioning: `anchor-name`, `anchor-scope`, `position-anchor`, `position-
 - Borders: `border` and every side, width, style and colour, `border-radius` (and each corner, elliptical radii too).
   `border-image` and its longhands (a nine-slice from a picture or a gradient), which is what a Godot `StyleBoxTexture`
   becomes.
-- `outline`, `outline-offset`.
+- `outline`, `outline-offset`. `outline: 5px auto -webkit-focus-ring-color` (a reset or daisyUI writes it) is taken: `auto` draws a solid ring and `-webkit-focus-ring-color` is Chrome's colour for it (`rgb(16, 16, 16)`, `rgb(238, 238, 238)` under `color-scheme: dark`).
+- `will-change`: as far as it shows in a browser. A list that names `opacity`, `transform`, `translate`, `rotate`, `scale`, `filter`, `backdrop-filter`, `perspective`, `mask`, `clip-path`, `mix-blend-mode`, `isolation`, `contain`, `position` or `transform-style` makes the element a stacking context, and the ones that make a transform, filter, perspective or containment also make it the containing block of its absolute and fixed descendants, the same as Chrome. There is no layer to prepare, so nothing else changes.
 - Shadows: `box-shadow` (outer and inset, several), `text-shadow`.
 - Effects: `filter` (`blur()`, `brightness()`, `contrast()`, `drop-shadow()`, `grayscale()`, `hue-rotate()`, `invert()`,
   `opacity()`, `saturate()`, `sepia()`), `backdrop-filter`, `mix-blend-mode`, `isolation`, `clip-path` (`inset()`,
@@ -416,7 +417,6 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | --- | --- |
 | `zoom` | Scale with `transform`. |
 | `all: unset` | Reset properties by name. |
-| `will-change` | Nothing: the engine decides. |
 | `text-box-trim`, `text-box-edge`, `initial-letter`, `text-autospace`, `hanging-punctuation`, `text-justify`, `font-synthesis`, `font-optical-sizing`, `font-size-adjust`, `font-palette` | Use another font or adjust the line height. |
 | `corner-shape` | Use `border-radius` or `clip-path`. |
 | `shape-outside`, `shape-margin` | Text does not wrap around a shape. |

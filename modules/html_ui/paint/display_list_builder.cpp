@@ -1226,8 +1226,8 @@ class Builder {
 		if (st->position != POSITION_STATIC && !st->z_index_auto) {
 			return true;
 		}
-		if (st->opacity < 1.0f || st->has_transform_family() || !st->godot_material.is_empty()) {
-			return true;
+		if (st->opacity < 1.0f || st->has_transform_family() || !st->godot_material.is_empty() || st->will_change_stacking()) {
+			return true; // will-change naming opacity, transform, filter, ...: a stacking context before it changes
 		}
 		if (st->used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) {
 			return true; // layout and paint containment (content-visibility: auto and hidden apply both)

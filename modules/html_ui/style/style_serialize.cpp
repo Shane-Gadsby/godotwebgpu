@@ -1414,6 +1414,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
 		case CSS_PROP__GODOT_LAYER:
 			return css_keyword_name(s.godot_layer, kw_godot_layer);
+		case CSS_PROP_WILL_CHANGE:
+			return s.rare().will_change.is_empty() ? String("auto") : s.rare().will_change;
 		case CSS_PROP_NAV_UP:
 		case CSS_PROP_NAV_DOWN:
 		case CSS_PROP_NAV_LEFT:

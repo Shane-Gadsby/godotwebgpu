@@ -1020,6 +1020,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_LAYER, godot_layer)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
+		case CSS_PROP_WILL_CHANGE:
+			to.set_rare(&RareStyle::will_change, from.rare().will_change);
+			to.set_rare(&RareStyle::will_change_flags, from.rare().will_change_flags);
+			return;
 		case CSS_PROP_NAV_UP:
 		case CSS_PROP_NAV_DOWN:
 		case CSS_PROP_NAV_LEFT:
@@ -5054,6 +5058,24 @@ _NO_INLINE_ int css_apply_longhand_group30(CssProp p, TokenReader &r, [[maybe_un
 	}
 }
 
+// The WillChangeFlags of one property named in will-change (lower case): the ones that make a stacking context in Chrome 159 (measured: the
+// element's descendants with a negative z-index paint above its background), and those of them that make it the containing block of absolute descendants.
+static uint8_t will_change_flags_of(const String &p_name) {
+	static const char *const containing[] = { "transform", "-webkit-transform", "translate", "rotate", "scale", "offset-path", "filter", "-webkit-filter", "backdrop-filter", "perspective", "-webkit-perspective", "contain", "position", "transform-style", "-webkit-transform-style" };
+	static const char *const stacking[] = { "opacity", "clip-path", "mask", "-webkit-mask", "mask-image", "-webkit-mask-image", "-webkit-mask-box-image", "mix-blend-mode", "isolation", "view-transition-name" };
+	for (const char *n : containing) {
+		if (p_name == n) {
+			return WILL_CHANGE_STACKING | WILL_CHANGE_CONTAINING_BLOCK;
+		}
+	}
+	for (const char *n : stacking) {
+		if (p_name == n) {
+			return WILL_CHANGE_STACKING;
+		}
+	}
+	return 0;
+}
+
 _NO_INLINE_ int css_apply_longhand_group31(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 	int v = 0;
 	switch (p) {
@@ -5063,6 +5085,40 @@ _NO_INLINE_ int css_apply_longhand_group31(CssProp p, TokenReader &r, const Styl
 			}
 			s.resize = (uint8_t)v;
 			return true;
+		case CSS_PROP_WILL_CHANGE: {
+			// auto | <animateable-feature>#, where a feature is scroll-position, contents or a custom ident that is not one of the reserved words (Chrome refuses `none` and `all`).
+			if (r.accept_ident("auto")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.set_rare(&RareStyle::will_change, String());
+				s.set_rare(&RareStyle::will_change_flags, (uint8_t)0);
+				return true;
+			}
+			String text;
+			uint8_t flags = 0;
+			while (true) {
+				const CssToken *k = r.next();
+				if (!k || k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				const String name = k->value.to_lower();
+				if (name == "auto" || name == "none" || name == "all" || name == "default" || name == "initial" || name == "inherit" || name == "unset" || name == "revert" || name == "revert-layer" || name == "will-change") {
+					return false;
+				}
+				flags |= will_change_flags_of(name);
+				text += (text.is_empty() ? "" : ", ") + k->value;
+				if (r.at_end()) {
+					break;
+				}
+				if (!r.accept(CSS_TOKEN_COMMA)) {
+					return false;
+				}
+			}
+			s.set_rare(&RareStyle::will_change, text);
+			s.set_rare(&RareStyle::will_change_flags, flags);
+			return true;
+		}
 		case CSS_PROP_ACCENT_COLOR:
 		case CSS_PROP_CARET_COLOR: {
 			const bool accent = p == CSS_PROP_ACCENT_COLOR;
@@ -5569,6 +5625,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			handled = css_apply_longhand_group30(p, r, ctx, s);
 			break;
 		case CSS_PROP_RESIZE:
+		case CSS_PROP_WILL_CHANGE:
 		case CSS_PROP_ACCENT_COLOR:
 		case CSS_PROP_CARET_COLOR:
 			handled = css_apply_longhand_group31(p, r, ctx, s);
@@ -6226,6 +6283,14 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	if (!same_rare && !eq(a.rare().nav_target, b.rare().nav_target)) {
 		d |= STYLE_DIFF_OTHER;
 	}
+	if (!same_rare && a.rare().will_change_flags != b.rare().will_change_flags) {
+		// A stacking context changes the paint order (and a containing block the layout, which makes_containing_block() above reports).
+		d |= STYLE_DIFF_PAINT;
+		other = true;
+	}
+	if (!same_rare && a.rare().will_change != b.rare().will_change) {
+		d |= STYLE_DIFF_OTHER;
+	}
 	OTHER(hold_duration)
 	OTHER(haptic)
 	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {
@@ -6391,7 +6456,7 @@ bool css_property_animates_in_place(CssProp p) {
 }
 
 bool css_property_may_make_containing_block(CssProp p) {
-	return p == CSS_PROP_TRANSFORM || p == CSS_PROP_TRANSLATE || p == CSS_PROP_ROTATE || p == CSS_PROP_SCALE || p == CSS_PROP_FILTER || p == CSS_PROP_BACKDROP_FILTER;
+	return p == CSS_PROP_TRANSFORM || p == CSS_PROP_TRANSLATE || p == CSS_PROP_ROTATE || p == CSS_PROP_SCALE || p == CSS_PROP_FILTER || p == CSS_PROP_BACKDROP_FILTER || p == CSS_PROP_WILL_CHANGE;
 }
 
 bool css_property_is_geometry(CssProp p) {

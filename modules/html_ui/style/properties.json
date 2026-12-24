@@ -277,6 +277,7 @@
 {"name": "nav-down", "inherited": 0, "initial": "auto", "anim": "discrete"},
 {"name": "nav-left", "inherited": 0, "initial": "auto", "anim": "discrete"},
 {"name": "nav-right", "inherited": 0, "initial": "auto", "anim": "discrete"},
+{"name": "will-change", "inherited": 0, "initial": "auto", "anim": "none"},
 {"name": "-godot-hold-duration", "inherited": 0, "initial": "0s", "anim": "discrete"},
 {"name": "-godot-haptic", "inherited": 1, "initial": "none", "anim": "discrete"},
 {"name": "-godot-sound-hover", "inherited": 1, "initial": "none", "anim": "discrete"},

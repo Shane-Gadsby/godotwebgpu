@@ -233,7 +233,7 @@ int paint_class(const Box &p_box) {
 	}
 	bool positioned = s->position != POSITION_STATIC;
 	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
-	if (!positioned && !s->has_transform_family() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->rare().clip_path.kind == ClipPath::NONE && !s->has_mask() && s->rare().box_reflect.none) {
+	if (!positioned && !s->has_transform_family() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->rare().clip_path.kind == ClipPath::NONE && !s->has_mask() && s->rare().box_reflect.none && !s->will_change_stacking()) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {

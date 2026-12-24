@@ -32,6 +32,7 @@
 
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/paint/display_list.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -161,6 +162,35 @@ static int box_op_index(const DisplayList &p_list, const Color &p_color) {
 		}
 	}
 	return -1;
+}
+
+TEST_CASE("[HtmlUI][Frameworks] will-change is taken, and naming a property that makes a stacking context makes one (Chrome 159)") {
+	// Tailwind's will-change-* utilities and daisyUI write it. A child with a negative z-index paints behind the backgrounds of its ancestors unless one of them is a
+	// stacking context: will-change: opacity makes it one, will-change: color does not. The containing block half is the parity fixture pos_will_change.
+	const String html = "<div style='background:#ff0000;width:100px;height:100px'><div id='p' style='width:50px;height:50px;background:#00ff00;will-change:%s'>"
+						"<div style='position:relative;z-index:-1;background:#0000ff;width:20px;height:20px'></div></div></div>";
+	for (const char *value : { "opacity", "transform, scroll-position", "filter", "mask-image", "clip-path", "isolation", "mix-blend-mode" }) {
+		HtmlView *view = make_view(vformat(html, value));
+		INFO(value);
+		CHECK_EQ(count_kind(view, "unknown_property"), 0);
+		CHECK_EQ(count_kind(view, "invalid_value"), 0);
+		const DisplayList &list = view->get_display_list();
+		CHECK_GT(box_op_index(list, Color(0, 0, 1)), box_op_index(list, Color(0, 1, 0))); // a stacking context: over the parent's background
+		memdelete(view);
+	}
+	for (const char *value : { "color", "scroll-position, contents", "z-index", "auto" }) {
+		HtmlView *view = make_view(vformat(html, value));
+		INFO(value);
+		const DisplayList &list = view->get_display_list();
+		CHECK_LT(box_op_index(list, Color(0, 0, 1)), box_op_index(list, Color(1, 0, 0))); // not: behind the grandparent's too
+		memdelete(view);
+	}
+	HtmlView *view = make_view("<style>#a { will-change: opacity; } #b { will-change: opacity, auto; } #c { will-change: none; } #d { will-change: transform , perspective; }</style><div id=a></div><div id=b></div><div id=c></div><div id=d></div>");
+	CHECK_EQ(count_kind(view, "invalid_value"), 2); // `opacity, auto` and `none` are not valid
+	CHECK_EQ(style_of(view, "a", "will-change"), "opacity");
+	CHECK_EQ(style_of(view, "b", "will-change"), "auto");
+	CHECK_EQ(style_of(view, "d", "will-change"), "transform, perspective");
+	memdelete(view);
 }
 
 } // namespace TestHtmlUICssFrameworks
