@@ -42,6 +42,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, String);
 #include "core/variant/container_release.h"
 #include "core/variant/container_type_validate.h"
 #include "core/variant/dictionary.h"
+#include "core/variant/variant_internal.h"
 
 struct ArrayPrivate {
 	static constexpr ContainerRelease::Kind RELEASE_KIND = ContainerRelease::KIND_ARRAY;
@@ -166,20 +167,42 @@ bool Array::recursive_equal(const Array &p_array, int p_recursion_count) const {
 }
 
 bool Array::operator<(const Array &p_array) const {
+	return recursive_compare(p_array, 0) == -1;
+}
+
+// Returns -1 if this array orders before the other, 1 if after, 0 if neither, and
+// 2 if the arrays are too deep to compare. Nested arrays are walked only once:
+// asking `a < b` and then `b < a` per element is exponential in their depth.
+int Array::recursive_compare(const Array &p_array, int p_recursion_count) const {
+	if (_p == p_array._p) {
+		return 0;
+	}
+	if (p_recursion_count > Variant::MAX_RECURSION_DEPTH) {
+		ERR_PRINT("Max recursion reached");
+		return 2;
+	}
+
 	int a_len = size();
 	int b_len = p_array.size();
 
 	int min_cmp = MIN(a_len, b_len);
 
 	for (int i = 0; i < min_cmp; i++) {
-		if (operator[](i) < p_array[i]) {
-			return true;
-		} else if (p_array[i] < operator[](i)) {
-			return false;
+		const Variant &a = operator[](i);
+		const Variant &b = p_array[i];
+		if (a.get_type() == Variant::ARRAY && b.get_type() == Variant::ARRAY) {
+			const int result = VariantInternal::get_array(&a)->recursive_compare(*VariantInternal::get_array(&b), p_recursion_count + 1);
+			if (result != 0) {
+				return result;
+			}
+		} else if (a < b) {
+			return -1;
+		} else if (b < a) {
+			return 1;
 		}
 	}
 
-	return a_len < b_len;
+	return a_len == b_len ? 0 : (a_len < b_len ? -1 : 1);
 }
 
 bool Array::operator<=(const Array &p_array) const {
