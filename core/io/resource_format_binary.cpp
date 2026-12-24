@@ -1966,7 +1966,14 @@ void ResourceFormatSaverBinaryInstance::write_variant(Ref<FileAccess> r_file, co
 	}
 }
 
-void ResourceFormatSaverBinaryInstance::_find_resources(const Variant &p_variant, bool p_main) {
+void ResourceFormatSaverBinaryInstance::_find_resources(const Variant &p_variant, bool p_main, int p_depth) {
+	if (unlikely(p_depth > ResourceSaver::MAX_NESTING_DEPTH)) {
+		too_deep = true;
+	}
+	if (unlikely(too_deep)) {
+		return; // Unwind at once: an array that holds itself twice would never finish.
+	}
+
 	switch (p_variant.get_type()) {
 		case Variant::OBJECT: {
 			Ref<Resource> res = p_variant;
@@ -2009,10 +2016,10 @@ void ResourceFormatSaverBinaryInstance::_find_resources(const Variant &p_variant
 							resource_set.insert(sres);
 							saved_resources.push_back(sres);
 						} else {
-							_find_resources(value);
+							_find_resources(value, false, p_depth + 1);
 						}
 					} else {
-						_find_resources(value);
+						_find_resources(value, false, p_depth + 1);
 					}
 				}
 			}
@@ -2023,20 +2030,20 @@ void ResourceFormatSaverBinaryInstance::_find_resources(const Variant &p_variant
 
 		case Variant::ARRAY: {
 			Array varray = p_variant;
-			_find_resources(varray.get_typed_script());
+			_find_resources(varray.get_typed_script(), false, p_depth + 1);
 			for (const Variant &v : varray) {
-				_find_resources(v);
+				_find_resources(v, false, p_depth + 1);
 			}
 
 		} break;
 
 		case Variant::DICTIONARY: {
 			Dictionary d = p_variant;
-			_find_resources(d.get_typed_key_script());
-			_find_resources(d.get_typed_value_script());
+			_find_resources(d.get_typed_key_script(), false, p_depth + 1);
+			_find_resources(d.get_typed_value_script(), false, p_depth + 1);
 			for (const KeyValue<Variant, Variant> &kv : d) {
-				_find_resources(kv.key);
-				_find_resources(kv.value);
+				_find_resources(kv.key, false, p_depth + 1);
+				_find_resources(kv.value, false, p_depth + 1);
 			}
 		} break;
 		case Variant::NODE_PATH: {
@@ -2088,20 +2095,6 @@ static String _resource_get_class(Ref<Resource> p_resource) {
 Error ResourceFormatSaverBinaryInstance::save(const String &p_path, const Ref<Resource> &p_resource, uint32_t p_flags) {
 	Resource::seed_scene_unique_id(p_path.hash());
 
-	Error err;
-	Ref<FileAccess> f;
-	if (p_flags & ResourceSaver::FLAG_COMPRESS) {
-		Ref<FileAccessCompressed> fac;
-		fac.instantiate();
-		fac->configure("RSCC");
-		f = fac;
-		err = fac->open_internal(p_path, FileAccess::WRITE);
-	} else {
-		f = FileAccess::open(p_path, FileAccess::WRITE, &err);
-	}
-
-	ERR_FAIL_COND_V_MSG(err != OK, err, vformat("Cannot create file '%s'.", p_path));
-
 	relative_paths = p_flags & ResourceSaver::FLAG_RELATIVE_PATHS;
 	skip_editor = p_flags & ResourceSaver::FLAG_OMIT_EDITOR_PROPERTIES;
 	bundle_resources = p_flags & ResourceSaver::FLAG_BUNDLE_RESOURCES;
@@ -2116,6 +2109,21 @@ Error ResourceFormatSaverBinaryInstance::save(const String &p_path, const Ref<Re
 	path = ProjectSettings::get_singleton()->localize_path(p_path);
 
 	_find_resources(p_resource, true);
+	ERR_FAIL_COND_V_MSG(too_deep, ERR_INVALID_DATA, vformat("Cannot save '%s': its arrays, dictionaries and subresources are nested more than %d levels deep.", p_path, ResourceSaver::MAX_NESTING_DEPTH));
+
+	Error err;
+	Ref<FileAccess> f;
+	if (p_flags & ResourceSaver::FLAG_COMPRESS) {
+		Ref<FileAccessCompressed> fac;
+		fac.instantiate();
+		fac->configure("RSCC");
+		f = fac;
+		err = fac->open_internal(p_path, FileAccess::WRITE);
+	} else {
+		f = FileAccess::open(p_path, FileAccess::WRITE, &err);
+	}
+
+	ERR_FAIL_COND_V_MSG(err != OK, err, vformat("Cannot create file '%s'.", p_path));
 
 	if (!(p_flags & ResourceSaver::FLAG_COMPRESS)) {
 		//save header compressed

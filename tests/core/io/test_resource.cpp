@@ -32,6 +32,7 @@
 
 TEST_FORCE_LINK(test_resource)
 
+#include "core/io/file_access.h"
 #include "core/io/resource.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
@@ -624,6 +625,73 @@ TEST_CASE("[Resource] Breaking circular references on save") {
 
 	// Break circular reference to avoid memory leak
 	resource_c->remove_meta("next");
+}
+
+TEST_CASE("[Resource] Saving data nested too deeply fails instead of overflowing the stack") {
+	const Array self_holding = { 0 };
+	Array twice = { self_holding, self_holding };
+
+	Array deep = { 1 };
+	for (int i = 0; i < 100000; i++) {
+		deep = Array({ deep });
+	}
+
+	Ref<Resource> chain = memnew(Resource);
+	for (int i = 0; i < 100000; i++) {
+		Ref<Resource> next = memnew(Resource);
+		next->set_meta("next", chain);
+		chain = next;
+	}
+
+	Ref<Resource> resource = memnew(Resource);
+	for (const String &extension : { String("tres"), String("res") }) {
+		const String path = TestUtils::get_temp_path("deep_resource." + extension);
+		resource->set_meta("data", 1);
+		CHECK_EQ(ResourceSaver::save(resource, path), OK);
+		const String saved = FileAccess::get_md5(path);
+
+		ERR_PRINT_OFF;
+		resource->set_meta("data", deep);
+		CHECK_EQ(ResourceSaver::save(resource, path), ERR_INVALID_DATA);
+		resource->set_meta("data", chain);
+		CHECK_EQ(ResourceSaver::save(resource, path), ERR_INVALID_DATA);
+		// An array holding itself twice must not be walked in every combination.
+		twice[0] = twice;
+		twice[1] = twice;
+		resource->set_meta("data", twice);
+		CHECK_EQ(ResourceSaver::save(resource, path), ERR_INVALID_DATA);
+		twice[0] = 0;
+		twice[1] = 0;
+		ERR_PRINT_ON;
+
+		CHECK_MESSAGE(FileAccess::get_md5(path) == saved, "A failed save must leave the file alone.");
+	}
+
+	// Long chains of subresources within the limit still save and load.
+	Ref<Resource> short_chain = memnew(Resource);
+	for (int i = 0; i < 1500; i++) {
+		Ref<Resource> next = memnew(Resource);
+		next->set_meta("next", short_chain);
+		short_chain = next;
+	}
+	for (const String &extension : { String("tres"), String("res") }) {
+		const String path = TestUtils::get_temp_path("chain_resource." + extension);
+		CHECK_EQ(ResourceSaver::save(short_chain, path), OK);
+		Ref<Resource> loaded = ResourceLoader::load(path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+		int length = 0;
+		while (loaded.is_valid() && loaded->has_meta("next")) {
+			loaded = loaded->get_meta("next");
+			length++;
+		}
+		CHECK_EQ(length, 1500);
+	}
+
+	// Release the long chain one link at a time, so this test only covers saving.
+	while (chain->has_meta("next")) {
+		Ref<Resource> next = chain->get_meta("next");
+		chain->remove_meta("next");
+		chain = next;
+	}
 }
 
 } // namespace TestResource
