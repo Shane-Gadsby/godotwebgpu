@@ -592,6 +592,8 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 .ui-credits .ui-header { text-align: center; }
 .ui-credits-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; text-align: center; scrollbar-width: thin; }
 .ui-credits-scroll:focus { outline: none; }
+/* A scroll region the keyboard or the pad is on shows the kit's ring, inside its edge (the screen's padding is what the ring would need outside). */
+.ui-credits-scroll:focus-visible { box-shadow: inset var(--ui-focus-ring); }
 .ui-credits-section { padding: 2.4rem 0; }
 .ui-credits-section h2 { margin-bottom: 1rem; color: var(--ui-accent); font-family: var(--ui-font-display); font-size: 1.1rem; text-transform: uppercase; letter-spacing: 0.16em; }
 .ui-credits-section ul { margin: 0; padding: 0; list-style: none; }
@@ -693,6 +695,8 @@ ui-tree { display: block; height: 20rem; min-height: 6rem; --tree-cols: minmax(2
 .ui-tree-grip:hover::after { background: var(--ui-accent); width: 2px; }
 .ui-tree-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .ui-tree-body:focus { outline: none; }
+/* The body takes the tab stop while no row is active (or the active row is not built): it shows the ring, and a row shows its own once it has the focus. */
+.ui-tree-body:focus-visible { box-shadow: inset var(--ui-focus-ring); }
 .ui-tree-row { display: grid; grid-template-columns: var(--tree-cols); min-width: var(--tree-min); height: 32px; box-sizing: border-box; align-items: stretch; transition: none; }
 .ui-tree-row.odd { background: color-mix(in srgb, var(--ui-surface-raised) 35%, transparent); }
 .ui-tree-row:hover { background: var(--ui-surface-hover); }

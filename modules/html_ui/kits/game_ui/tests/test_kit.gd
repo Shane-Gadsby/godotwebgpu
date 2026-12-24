@@ -232,6 +232,50 @@ func test_a_disabled_button_looks_disabled_whatever_its_variation_in_every_style
 	_kit.set_style("")
 
 
+## A scroll region that takes the tab stop shows the kit's ring when the keyboard or the pad is on it, in every style (task 780): the credits
+## roll, a chat log, the novel's backlog, the leaderboard (which always did) and a tree's body.
+func test_a_focusable_scroll_region_shows_a_focus_ring_in_every_style() -> void:
+	var regions := {"credits": "#scroller", "talk_chat": "#log", "talk_novel": "#log", "leaderboard": "#board"}
+	for style in STYLES:
+		_kit.set_style(style)
+		for screen in regions:
+			var view := await _open(screen)
+			var ui := _tester(view)
+			var region := view.query_selector(regions[screen])
+			_check(region != null, "%s/%s: no %s" % [style, screen, regions[screen]])
+			if region != null:
+				_assert_focus_ring(view, ui, region, "%s/%s %s" % [style, screen, regions[screen]])
+			_drain(ui)
+			_runner.host.remove_child(view)
+			view.queue_free()
+		# A tree is a component, not a screen: its page takes the style's tokens by hand.
+		var tree_ui := _tree_ui(_tree_items(2, 2, true))
+		var tree_view := tree_ui.get_view()
+		tree_view.add_stylesheet_string(FileAccess.get_file_as_string(_kit.get_style_path(style)))
+		tree_ui.settle()
+		var body := _tree_body(tree_ui)
+		_eq(body.get_attribute("tabindex"), "0", "%s: the tree's body is the tab stop while no row is active" % style)
+		_assert_focus_ring(tree_view, tree_ui, body, "%s: the tree's body" % style)
+		# With a row active the row has the ring, as before.
+		_tree_focus_first_row(tree_ui)
+		var rows := tree_view.query_selector_all(".ui-tree-row")
+		var ring: String = tree_view.get_computed_style(rows[0], "box-shadow")
+		_check(ring != "none" and ring != tree_view.get_computed_style(rows[1], "box-shadow"), "%s: the active row has no focus ring ('%s')" % [style, ring])
+	_kit.set_style("")
+
+
+## What the keyboard or the pad sees on `element`: the same forced state the gallery's focus cell uses. The ring is a box shadow the element does not have at rest.
+func _assert_focus_ring(view: HtmlView, ui: HtmlUITester, element: HtmlElement, what: String) -> void:
+	view.set_forced_state(element, false, false, false)
+	ui.settle()
+	var rest: String = view.get_computed_style(element, "box-shadow")
+	view.set_forced_state(element, false, false, true)
+	ui.settle()
+	var focused: String = view.get_computed_style(element, "box-shadow")
+	view.set_forced_state(element, false, false, false)
+	_check(focused != rest and focused != "none" and not focused.is_empty(), "%s: no focus ring (box-shadow at rest '%s', focused '%s')" % [what, rest, focused])
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Settings
 
