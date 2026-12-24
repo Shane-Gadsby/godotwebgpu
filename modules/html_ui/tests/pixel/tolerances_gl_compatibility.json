@@ -3,12 +3,12 @@
   "image_rendering_nearest": "0.26% of the pixels differ (nearest-neighbour cells at a border); the cause is not found on Compatibility (listed so it is looked at, not hidden)"
  },
  "backdrop_blur": {
-  "mean": 2.5,
-  "why": "Compatibility blurs the back buffer's mip levels with the same 13-tap kernel as Forward Mobile (tests/blur_table/run.sh measures both at 2.5, 11.5, 47.6 and 190 px^2 for levels 1 to 4), so the painter reads a higher level and blurs the rest with its own taps, and a blur of 8 px and over is a Gaussian of 90% to 110% of the radius squared where Chrome's own is 79% to 109%; the same on a backdrop-filter (board task 749: the 66% at 8 px it had was the back buffer's two-bit alpha and short mip chain, fixed)"
+  "mean": 2.2,
+  "why": "Compatibility blurs the back buffer's mip levels with the engine's 13-tap kernel and the painter's table of their variances is measured (task 749: it was 5% to 20% off, a 4 px blur drew 3.6 px and a 32 px blur 29 px, and the mean was 2.5); now within 3% of the radius, as Forward+ and Chrome with the GPU are, and the mean against the software Chrome shot is 2.0 to 2.1"
  },
  "blur_edges": {
-  "mean": 2.2,
-  "why": "Compatibility blurs the back buffer's mip levels with the same 13-tap kernel as Forward Mobile (tests/blur_table/run.sh measures both at 2.5, 11.5, 47.6 and 190 px^2 for levels 1 to 4), so the painter reads a higher level and blurs the rest with its own taps, and a blur of 8 px and over is a Gaussian of 90% to 110% of the radius squared where Chrome's own is 79% to 109%; bars blurred by 1.5 to 20 px (board task 749: the 66% at 8 px it had was the back buffer's two-bit alpha and short mip chain, fixed)"
+  "mean": 2.0,
+  "why": "bars blurred by 1.5 to 20 px: the same, Compatibility draws 87% to 101% of the radius squared (tests/blur_table/run.sh) where the software Chrome shot has 79% to 109%; the mean is 1.8 where it was 2.2"
  },
  "tooltip_tail_above": {
   "off": 0.0012,
@@ -86,8 +86,8 @@
   "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "blur_sizes": {
-  "mean": 2.8,
-  "why": "the same 13-tap mip blur as the other renderer of its kind (a bar and a card blurred by 4, 8 and 16 px: the mean is 1.3 on Forward+, 2.5 on Mobile and Compatibility, where it was 7.4 on Compatibility before the back buffer's RGBA8 format and six-level mip chain, board task 749)"
+  "mean": 1.9,
+  "why": "a bar and a card blurred by 4, 8 and 16 px: the same table fix (task 749), the mean is 1.6 on Mobile and Compatibility where it was 2.5 (7.4 on Compatibility before the back buffer's RGBA8 format and six-level mip chain)"
  },
  "filter_blur_clip": {
   "off": 0.03,
