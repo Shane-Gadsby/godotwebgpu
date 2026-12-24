@@ -120,6 +120,7 @@ class SelectorParser {
 	bool relative = false; // Parsing a :has() argument: each selector may start with a combinator, relative to the anchor.
 	bool in_has = false; // Inside a :has() argument (at any depth): :has() cannot nest.
 	int argument_depth = 0; // :is(:is(:is(...))): how many parsers deep this one is.
+	bool in_argument = false; // Parsing the argument of :is(), :where(), :not() and the like: its selectors are not relative to the parent rule (only an explicit '&' is).
 	static constexpr int MAX_ARGUMENT_DEPTH = 16;
 	bool user_action_only = false; // The compound being parsed holds a `::-webkit-*` part: Chrome accepts only the user action pseudo-classes after it.
 
@@ -335,6 +336,7 @@ class SelectorParser {
 		}
 		SelectorParser sub(T, p_begin, p_end, parent);
 		sub.in_has = in_has;
+		sub.in_argument = true;
 		sub.argument_depth = argument_depth + 1;
 		Ref<CssSelectorListHolder> holder;
 		holder.instantiate();
@@ -1086,7 +1088,7 @@ private:
 		const int nesting_before = nesting_count;
 		skip_ws();
 		Combinator leading = COMBINATOR_NONE;
-		if ((parent || relative) && !at_end()) {
+		if ((relative || (parent && !in_argument)) && !at_end()) {
 			if (is_delim(i, '>')) {
 				leading = COMBINATOR_CHILD;
 			} else if (is_delim(i, '+')) {
@@ -1166,7 +1168,7 @@ private:
 		if (relative) {
 			// A :has() argument: the first compound relates to the anchor through the leading combinator (descendant by default).
 			r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
-		} else if (parent) {
+		} else if (parent && !in_argument) {
 			bool saw_nesting = nesting_count > nesting_before;
 			if (!saw_nesting && parent->scope_root) {
 				// In @scope a selector that names :scope already says where it starts.

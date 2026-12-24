@@ -83,4 +83,24 @@ TEST_CASE("[HtmlUI][Frameworks] :host in a page is a valid selector that matches
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Frameworks] the argument of :is(), :not() and :where() in a nested rule is not made relative to the parent rule") {
+	// daisyUI writes `.btn { &:not(.btn-disabled) { ... } }` and `> :is(ul, menu)`. The argument got an implicit `&` prefix, so `&:not(.dis)` read as
+	// `&:not(& .dis)` (true of an element that is itself .dis) and `> :is(span)` was refused as a selector.
+	HtmlView *view = make_view("<style>.a { &:not(.dis) { color: rgb(255, 0, 0); } } .c { > :is(span, em) { color: rgb(0, 0, 255); } :where(.deep) { margin-top: 3px; } } .b { :is(.x) { background-color: rgb(1, 2, 3); } } "
+							   ".e { &:not(&.f) { opacity: 0.5; } }</style>"
+							   "<div id=d1 class='a dis'>x</div><div id=d2 class=a>y</div>"
+							   "<div class=c><span id=sp>q</span><b id=bb>r</b><p><i class=deep id=dp>z</i></p></div><div class=b><p class=x id=px>z</p></div>"
+							   "<div id=e1 class=e>e</div><div id=e2 class='e f'>f</div>");
+	CHECK_EQ(count_kind(view, "invalid_selector"), 0);
+	CHECK_NE(style_of(view, "d1", "color"), "rgb(255, 0, 0)");
+	CHECK_EQ(style_of(view, "d2", "color"), "rgb(255, 0, 0)");
+	CHECK_EQ(style_of(view, "sp", "color"), "rgb(0, 0, 255)");
+	CHECK_NE(style_of(view, "bb", "color"), "rgb(0, 0, 255)");
+	CHECK_EQ(style_of(view, "dp", "margin-top"), "3px");
+	CHECK_EQ(style_of(view, "px", "background-color"), "rgb(1, 2, 3)");
+	CHECK_EQ(style_of(view, "e1", "opacity"), "0.5");
+	CHECK_EQ(style_of(view, "e2", "opacity"), "1");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUICssFrameworks
