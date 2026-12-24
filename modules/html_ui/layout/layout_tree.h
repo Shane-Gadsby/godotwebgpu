@@ -668,6 +668,7 @@ struct CounterStates {
 	HashMap<NodeId, Pair> nodes;
 	uint32_t instances = 0; // counters held, over every entry and exit
 	bool complete = true;
+	bool reversed = false; // some element built since the last full build holds a counter that counts down (reversed()): its start value counts what is in its scope
 	// What it may hold: a page that nests deep with many counters would make the snapshots outgrow the page. Past this a page is laid out in full.
 	static constexpr uint32_t MAX_INSTANCES = 1u << 19;
 
@@ -675,6 +676,7 @@ struct CounterStates {
 		nodes.clear();
 		instances = 0;
 		complete = true;
+		reversed = false;
 	}
 };
 
