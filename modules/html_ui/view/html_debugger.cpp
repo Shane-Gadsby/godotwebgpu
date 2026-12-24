@@ -32,6 +32,7 @@
 
 #ifdef DEBUG_ENABLED
 
+#include "html_document.h"
 #include "html_inspector.h"
 #include "html_view.h"
 #ifndef HTML_UI_TESTER_DISABLED
@@ -236,7 +237,15 @@ void record_stop() {
 		reply.push_back(script);
 		reply.push_back(recorder->get_steps().size());
 		::Node *target = Object::cast_to<::Node>(ObjectDB::get_instance(recorder->get_target_id()));
-		reply.push_back(target ? String(target->get_name()) : String("recording"));
+		// A view the scene made in code is named "@HtmlView@2": name the script after its page then.
+		String name = target ? String(target->get_name()) : String("recording");
+		if (name.begins_with("@")) {
+			HtmlView *view = Object::cast_to<HtmlView>(target);
+			const Ref<HtmlDocument> doc = view ? view->get_document() : Ref<HtmlDocument>();
+			const String page = doc.is_valid() ? doc->get_path().get_file().get_basename() : String();
+			name = page.is_empty() ? String("recording") : page;
+		}
+		reply.push_back(name);
 		Array warnings;
 		for (const String &w : recorder->get_warnings()) {
 			warnings.push_back(w);

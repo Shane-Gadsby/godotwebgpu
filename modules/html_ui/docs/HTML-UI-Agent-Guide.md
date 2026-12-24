@@ -1270,7 +1270,7 @@ var ok: bool = load("res://tests/recordings/shop_flow.gd").run(HtmlUITester.crea
 
 - Steps: `click` (also `double_click`, button 2 and 3), `drag`, `scroll`, `type_text` (one step for a run of typed text), `press_key`, `press_action`. A click lands on the element's center when played back, so a slider is not clicked where the player chose.
 - Waits come with it: `wait_for(target)` before a step aimed at something that was not on the page when the step before began (a dialog, a filled list), `wait_for("#go:not(:disabled)")` for something that was disabled then, and for a stack `wait_for_screen(...)` before a step on another screen and at the end. Give the elements an `id` or `data-test` first, or the script is built from fragile paths.
-- A screen of a stack is recorded with its stack, and the script plays with `create_for_stack`. In the editor the HTML UI tab of the debugger has a Record button for the running game: stop writes `res://tests/recordings/<view>_<date>_<time>.gd` and opens it.
+- A screen of a stack is recorded with its stack, and the script plays with `create_for_stack`. In the editor the HTML UI tab of the debugger has a Record button for the running game: stop writes `res://tests/recordings/<view>_<date>_<time>.gd` and opens it (`<view>` is the view's node name, or its page's file name when the view is named `@HtmlView@2` because a script made it). `tests/record_harness/run.sh` drives the button end to end in a windowed editor.
 - Check the written script into the repository and run it in CI: when the page changes so a step cannot find its element, `run()` returns false with the selector in `get_failures()`. Not in an export template built with `html_ui_tester=no`.
 
 ### The model history
