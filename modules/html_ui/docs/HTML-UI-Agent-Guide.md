@@ -883,7 +883,11 @@ not the numbers.
     had keeps them: its lines and fragments are moved, not made again (`ParagraphKeep`, `keep_paragraph()`), and the arrays a paragraph and its
     lines fill are kept by the layout engine and cleared, not allocated each time. `HtmlUI::text_work()` counts the shapings, cut
     lines, in-place digit writes, locale lookups and the paragraphs broken and kept, for a test that must show a page does none of them.
-    (Tasks 706, 707 and 710.)
+    A `TextFragment` is 56 bytes (88 before): the fields only ruby, vertical text, `text-combine-upright`, `text-overflow` and `::first-line`
+    set (`combine_scale`, `alpha_baseline`, `inset`, `unclipped_width`, `style`) sit in a record a fragment points to when it has one, and are
+    read and set through accessors (`f.inset()`, `f.set_inset()`); a `static_assert` holds the size, so a new field that most fragments leave at
+    its default goes in `TextFragmentRare`. A line cut from a paragraph no longer gets a HarfBuzz buffer or a script iterator (both are made
+    when something shapes it). (Tasks 706, 707 and 710.)
 
 15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
     attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,

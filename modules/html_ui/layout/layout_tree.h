@@ -66,6 +66,16 @@ struct EdgeSizes {
 	float top = 0, right = 0, bottom = 0, left = 0;
 };
 
+// The fields of a TextFragment that only some fragments set: ruby, text-combine-upright, vertical text, text-overflow and ::first-line. Task 706
+// (TXT-19): a fragment that is none of them (almost all) holds a null pointer instead of these 24 bytes.
+struct TextFragmentRare {
+	float combine_scale = 1.0f;
+	float alpha_baseline = 0.0f;
+	float inset = 0.0f;
+	float unclipped_width = 0.0f;
+	const ComputedStyle *style = nullptr;
+};
+
 // One fragment of a text box on one line: shaped text from the TextServer, positioned in view space.
 struct TextFragment {
 	RID shaped; // TextServer shaped text for this line's piece (owned by the LayoutTree; freed in clear()).
@@ -73,32 +83,145 @@ struct TextFragment {
 	float baseline = 0.0f; // y of the baseline in view space.
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
-	bool ellipsis = false;
-	bool ellipsis_leading = false; // the ellipsis is drawn before the text, not after it (a right-to-left line cut at its left)
-	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
-	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
-	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
-	uint8_t flow = 0; // FlowFrame of the text's own flow: how the line runs on screen (0: horizontal)
-	bool baseline_x = false; // `baseline` is an x coordinate
-	// text-combine-upright: the run is drawn horizontally, squeezed to combine_scale of its width, centred in the one-em cell `rect` is.
-	bool combined = false;
-	float combine_scale = 1.0f;
-	bool central = false; // vertical text with the central baseline: `baseline` is the central one, `alpha_baseline` the alphabetic baseline sideways glyphs sit on
-	float alpha_baseline = 0.0f;
-	// Ruby text of a column wider than it (ruby-align): the glyphs start this far into `rect`, along the line (the rect is the whole column
-	// width, as Range.getClientRects() gives it; the text is centred or spread in it).
-	float inset = 0.0f;
-	uint8_t orientation = 0; // TextOrientation of the text
-	bool clamped = false; // A line past -webkit-line-clamp: laid out, never painted.
-	const ComputedStyle *style = nullptr; // The style the fragment is drawn with when it is not its box's: the first line of a block with ::first-line.
-	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
-	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
-	float unclipped_width = 0.0f;
 	// The fragment is all of the text of a formatting context that is one simple line (recorded at the end of FlowCtx::layout_inline()): the min-content and
 	// max-content widths of that line. Negative for every other fragment. What FlowCtx::patch_text() compares a new text with.
 	float line_min = -1.0f;
 	float line_max = -1.0f;
+	bool ellipsis : 1;
+	bool ellipsis_leading : 1; // the ellipsis is drawn before the text, not after it (a right-to-left line cut at its left)
+	bool baseline_x : 1; // `baseline` is an x coordinate
+	// text-combine-upright: the run is drawn horizontally, squeezed to combine_scale() of its width, centred in the one-em cell `rect` is.
+	bool combined : 1;
+	bool central : 1; // vertical text with the central baseline: `baseline` is the central one, `alpha_baseline()` the alphabetic baseline sideways glyphs sit on
+	bool clamped : 1; // A line past -webkit-line-clamp: laid out, never painted.
+	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
+	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
+	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
+	uint8_t flow = 0; // FlowFrame of the text's own flow: how the line runs on screen (0: horizontal)
+	uint8_t orientation = 0; // TextOrientation of the text
+
+	TextFragment() :
+			ellipsis(false), ellipsis_leading(false), baseline_x(false), combined(false), central(false), clamped(false) {}
+	TextFragment(const TextFragment &p_other) :
+			TextFragment() {
+		*this = p_other;
+	}
+	TextFragment(TextFragment &&p_other) noexcept :
+			TextFragment() {
+		*this = std::move(p_other);
+	}
+	TextFragment &operator=(const TextFragment &p_other) {
+		if (this == &p_other) {
+			return *this;
+		}
+		TextFragmentRare *copy = p_other.rare ? memnew(TextFragmentRare(*p_other.rare)) : nullptr;
+		rare_free();
+		shaped = p_other.shaped;
+		rect = p_other.rect;
+		baseline = p_other.baseline;
+		text_start = p_other.text_start;
+		text_end = p_other.text_end;
+		line_min = p_other.line_min;
+		line_max = p_other.line_max;
+		ellipsis = p_other.ellipsis;
+		ellipsis_leading = p_other.ellipsis_leading;
+		baseline_x = p_other.baseline_x;
+		combined = p_other.combined;
+		central = p_other.central;
+		clamped = p_other.clamped;
+		flow = p_other.flow;
+		orientation = p_other.orientation;
+		rare = copy;
+		return *this;
+	}
+	TextFragment &operator=(TextFragment &&p_other) noexcept {
+		if (this == &p_other) {
+			return *this;
+		}
+		TextFragmentRare *taken = p_other.rare;
+		p_other.rare = nullptr;
+		rare_free();
+		shaped = p_other.shaped;
+		rect = p_other.rect;
+		baseline = p_other.baseline;
+		text_start = p_other.text_start;
+		text_end = p_other.text_end;
+		line_min = p_other.line_min;
+		line_max = p_other.line_max;
+		ellipsis = p_other.ellipsis;
+		ellipsis_leading = p_other.ellipsis_leading;
+		baseline_x = p_other.baseline_x;
+		combined = p_other.combined;
+		central = p_other.central;
+		clamped = p_other.clamped;
+		flow = p_other.flow;
+		orientation = p_other.orientation;
+		rare = taken;
+		return *this;
+	}
+	~TextFragment() { rare_free(); }
+
+	// The rare fields. A setter given the default value of a fragment that has none allocates nothing.
+	float combine_scale() const { return rare ? rare->combine_scale : 1.0f; }
+	// The alphabetic baseline sideways glyphs of vertical text sit on (set for every vertical fragment, 0 for horizontal text).
+	float alpha_baseline() const { return rare ? rare->alpha_baseline : 0.0f; }
+	// Ruby text of a column wider than it (ruby-align): the glyphs start this far into `rect`, along the line (the rect is the whole column
+	// width, as Range.getClientRects() gives it; the text is centred or spread in it).
+	float inset() const { return rare ? rare->inset : 0.0f; }
+	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
+	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
+	float unclipped_width() const { return rare ? rare->unclipped_width : 0.0f; }
+	// The style the fragment is drawn with when it is not its box's: the first line of a block with ::first-line.
+	const ComputedStyle *style() const { return rare ? rare->style : nullptr; }
+	void set_combine_scale(float p_value) {
+		if (rare || p_value != 1.0f) {
+			rare_ensure()->combine_scale = p_value;
+		}
+	}
+	void set_alpha_baseline(float p_value) {
+		if (rare || p_value != 0.0f) {
+			rare_ensure()->alpha_baseline = p_value;
+		}
+	}
+	// Moves the alphabetic baseline with the fragment. A fragment with none (horizontal text) has nothing to move.
+	void shift_alpha_baseline(float p_delta) {
+		if (rare) {
+			rare->alpha_baseline += p_delta;
+		}
+	}
+	void set_inset(float p_value) {
+		if (rare || p_value != 0.0f) {
+			rare_ensure()->inset = p_value;
+		}
+	}
+	void set_unclipped_width(float p_value) {
+		if (rare || p_value != 0.0f) {
+			rare_ensure()->unclipped_width = p_value;
+		}
+	}
+	void set_style(const ComputedStyle *p_style) {
+		if (rare || p_style) {
+			rare_ensure()->style = p_style;
+		}
+	}
+
+private:
+	TextFragmentRare *rare = nullptr;
+	void rare_free() {
+		if (rare) {
+			memdelete(rare);
+			rare = nullptr;
+		}
+	}
+	TextFragmentRare *rare_ensure() {
+		if (!rare) {
+			rare = memnew(TextFragmentRare);
+		}
+		return rare;
+	}
 };
+
+static_assert(sizeof(TextFragment) <= 56, "TextFragment grew: put a rarely set field in TextFragmentRare (task 706, TXT-19)");
 
 // One fragment of a non-atomic inline box on one line (for backgrounds/borders of <span>s split across lines).
 struct InlineFragment {

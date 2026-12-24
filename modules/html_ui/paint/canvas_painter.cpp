@@ -2999,7 +2999,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		const Vector2 centre = p_frag.rect.get_center() + p_offset;
 		const float baseline = centre.y + ((float)TS->shaped_text_get_ascent(p_frag.shaped) - (float)TS->shaped_text_get_descent(p_frag.shaped)) / 2.0f;
 		Transform2D t;
-		t.columns[0].x = p_frag.combine_scale;
+		t.columns[0].x = p_frag.combine_scale();
 		t.columns[2] = Vector2(centre.x, baseline);
 		rs->canvas_item_add_set_transform(p_canvas, t);
 		_draw_glyphs(p_frag.shaped, p_canvas, Vector2(-natural / 2.0f, 0), p_color, p_msdf);
@@ -3055,9 +3055,9 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		turned.columns[0] = Vector2(0, 1);
 		turned.columns[1] = Vector2(-1, 0);
 	}
-	turned.columns[2] = Vector2(p_frag.alpha_baseline, y0) + p_offset;
+	turned.columns[2] = Vector2(p_frag.alpha_baseline(), y0) + p_offset;
 	bool is_turned = false;
-	float u = p_frag.inset;
+	float u = p_frag.inset();
 	RID last_from, last_to;
 	bool has_fx_t = false;
 	HashMap<uint64_t, float> face_shifts; // (font, size) -> how far its upright glyphs stand off the line's central baseline
@@ -3126,7 +3126,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 					// face's ascent and descent, which is not the line's: Chrome sets it that much to the right of the line's (the difference of
 					// the two halves of ascent minus descent, from the rounded metrics of each).
 					float face_shift = 0.0f;
-					if (p_frag.central && p_frag.alpha_baseline != p_frag.baseline) {
+					if (p_frag.central && p_frag.alpha_baseline() != p_frag.baseline) {
 						const uint64_t face_key = (g.font_rid.get_id() << 8) ^ (uint64_t)g.font_size;
 						if (const float *known = face_shifts.getptr(face_key)) {
 							face_shift = *known;
@@ -3134,7 +3134,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 							const float size_k = (float)g.font_size / 1000.0f;
 							const float face_asc = Math::round((float)TS->font_get_ascent(g.font_rid, 1000) * size_k);
 							const float face_desc = Math::round((float)TS->font_get_descent(g.font_rid, 1000) * size_k);
-							face_shift = (face_asc - face_desc) * 0.5f - Math::abs(p_frag.alpha_baseline - p_frag.baseline);
+							face_shift = (face_asc - face_desc) * 0.5f - Math::abs(p_frag.alpha_baseline() - p_frag.baseline);
 							face_shifts[face_key] = face_shift;
 						}
 					}
@@ -3211,9 +3211,9 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 					x += on_right ? offset : -offset;
 				} else {
 					const float sign = on_right ? 1.0f : -1.0f;
-					x = p_frag.alpha_baseline + sign * underline_position - thickness * 0.5f;
+					x = p_frag.alpha_baseline() + sign * underline_position - thickness * 0.5f;
 					if (deco.underline_offset.kind == Length::FIXED) {
-						x = p_frag.alpha_baseline + (on_right ? offset : -offset - thickness);
+						x = p_frag.alpha_baseline() + (on_right ? offset : -offset - thickness);
 					}
 				}
 				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
@@ -3223,12 +3223,12 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 				if (p_frag.central) {
 					x = slr ? p_frag.rect.position.x - 1.5f - thickness : p_frag.rect.get_end().x + 1.5f - thickness;
 				} else {
-					x = p_frag.alpha_baseline - under_sign * ascent - (slr ? 0.0f : thickness);
+					x = p_frag.alpha_baseline() - under_sign * ascent - (slr ? 0.0f : thickness);
 				}
 				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 			}
 			if (deco.line & TEXT_DECORATION_LINE_THROUGH) {
-				const float x = (p_frag.central ? p_frag.baseline : p_frag.alpha_baseline - under_sign * ascent * 0.32f) - thickness * 0.5f;
+				const float x = (p_frag.central ? p_frag.baseline : p_frag.alpha_baseline() - under_sign * ascent * 0.32f) - thickness * 0.5f;
 				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 			}
 		}
@@ -3260,7 +3260,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 		across = p_style->text_emphasis_under ? p_frag.rect.get_end().y + reach : p_frag.rect.position.y - reach;
 	}
 	float along = vertical ? (slr ? p_frag.rect.get_end().y : p_frag.rect.position.y) : p_frag.rect.position.x;
-	along += p_frag.inset * (slr ? -1.0f : 1.0f);
+	along += p_frag.inset() * (slr ? -1.0f : 1.0f);
 	const float dir = slr ? -1.0f : 1.0f;
 	auto ring = [&](const Vector2 &p_c, float p_r, int p_n, float p_w) {
 		Vector<Vector2> pts;
@@ -3398,7 +3398,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	if (!frag.shaped.is_valid()) {
 		return;
 	}
-	const ComputedStyle *style = frag.style ? frag.style : box.style; // the first line of a block with ::first-line has its own
+	const ComputedStyle *style = frag.style() ? frag.style() : box.style; // the first line of a block with ::first-line has its own
 	RID run = _run();
 	// A typewriter or text effects: the state of each glyph of the fragment (paint/text_fx_frame.h).
 	const GlyphFx *fx_states = nullptr;
@@ -3429,7 +3429,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		return;
 	}
 	// A drop-shadow of a filtered text box (PaintOp::text_part 3, task 560) is the glyphs again, moved.
-	const Vector2 origin = Vector2(frag.rect.position.x + frag.inset, frag.baseline) + (p_op.text_part == 3 ? p_op.x().text_shift : Vector2());
+	const Vector2 origin = Vector2(frag.rect.position.x + frag.inset(), frag.baseline) + (p_op.text_part == 3 ? p_op.x().text_shift : Vector2());
 	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
 		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
 		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
@@ -3768,11 +3768,11 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
 			h = hbytes(h, &frag.rect, sizeof(Rect2));
 			h = hfloat(h, frag.baseline);
-			h = hfloat(h, frag.inset);
+			h = hfloat(h, frag.inset());
 			h = hmix(h, frag.ellipsis ? 1 : 0);
 			if (frag.flow != 0) {
 				h = hmix(h, (uint64_t)frag.flow | (frag.central ? 0x100 : 0) | (frag.baseline_x ? 0x200 : 0) | ((uint64_t)frag.orientation << 12));
-				h = hfloat(h, frag.alpha_baseline);
+				h = hfloat(h, frag.alpha_baseline());
 			}
 			// The glyphs themselves, not the shaped text's RID: a layout from scratch makes every RID new and draws the same.
 			if (frag.shaped.is_valid()) {
@@ -3787,7 +3787,7 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 					h = hfloat(hfloat(hfloat(h, gl.advance), gl.x_off), gl.y_off);
 				}
 			}
-			if (const ComputedStyle *style = frag.style ? frag.style : box.style) {
+			if (const ComputedStyle *style = frag.style() ? frag.style() : box.style) {
 				h = hfloat(h, style->letter_spacing);
 				h = hfloat(h, style->word_spacing);
 				for (const Shadow &sh : style->text_shadow) {
@@ -4264,7 +4264,7 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 				return false;
 			}
 			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
-			const ComputedStyle *style = frag.style ? frag.style : box.style;
+			const ComputedStyle *style = frag.style() ? frag.style() : box.style;
 			if (frag.flow != FRAME_H || !style || !style->text_shadow.is_empty()) {
 				return false;
 			}
@@ -4344,7 +4344,7 @@ bool CanvasPainter::_plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink
 				return false;
 			}
 			r_key = hmix(hmix(0x7E87000ULL, glyphs[0].font_rid.get_id()), (uint64_t)glyphs[0].font_size | (p_op.text_msdf ? (1ULL << 40) : 0));
-			const ComputedStyle *style = frag.style ? frag.style : box.style;
+			const ComputedStyle *style = frag.style() ? frag.style() : box.style;
 			if (p_op.x().stroke_width > 0.0f || p_op.x().fx_count != 0 || frag.flow != FRAME_H || !style) {
 				r_bounded = false;
 				return true;
@@ -6117,7 +6117,7 @@ void CanvasPainter::_find_square_clips() {
 					ok = op.text_fragment >= 0 && op.text_fragment < box.text_fragments.size();
 					if (ok) {
 						const TextFragment &frag = box.text_fragments[op.text_fragment];
-						const ComputedStyle *style = frag.style ? frag.style : box.style;
+						const ComputedStyle *style = frag.style() ? frag.style() : box.style;
 						ok = frag.flow == FRAME_H && style && style->text_shadow.is_empty();
 						if (ok) {
 							add(frag.rect.grow(2.0f + MAX(Math::abs(op.x().text_shift.x), Math::abs(op.x().text_shift.y)))); // a glyph can reach a little past its line box
