@@ -426,6 +426,19 @@
 				Returns the [VideoStreamPlayer] behind a [code]&lt;video&gt;[/code], for what the element does not offer (the audio bus, the stream itself). The page draws its texture; do not move or free it. Null when the audio server is not running.
 			</description>
 		</method>
+		<method name="get_virtual_range" qualifiers="const">
+			<return type="Vector2i" />
+			<description>
+				For the scroll container of a list made with [code]bind:virtual[/code]: the items that have rows built now, as the first index and one past the last. A window of 20 rows at the top of a list of 100,000 is [code](0, 20)[/code]. It is [code](0, 0)[/code] for an element that is not the container of a virtual list.
+			</description>
+		</method>
+		<method name="get_virtual_row" qualifiers="const">
+			<return type="HtmlElement" />
+			<param index="0" name="index" type="int" />
+			<description>
+				For the scroll container of a list made with [code]bind:virtual[/code]: the element of the row for item [param index], or [code]null[/code] when that item has no row built (it is out of the window) or this is not a virtual list's container. A row is rebound to another item as the list scrolls, so do not keep the element: ask again after a scroll.
+			</description>
+		</method>
 		<method name="get_volume" qualifiers="const">
 			<return type="float" />
 			<description>
@@ -704,31 +717,10 @@
 				Scrolls by [param delta] from where the container is going, so two smooth calls add up.
 			</description>
 		</method>
-		<method name="get_virtual_range" qualifiers="const">
-			<return type="Vector2i" />
-			<description>
-				For the scroll container of a list made with [code]bind:virtual[/code]: the items that have rows built now, as the first index and one past the last. A window of 20 rows at the top of a list of 100,000 is [code](0, 20)[/code]. It is [code](0, 0)[/code] for an element that is not the container of a virtual list.
-			</description>
-		</method>
-		<method name="get_virtual_row" qualifiers="const">
-			<return type="HtmlElement" />
-			<param index="0" name="index" type="int" />
-			<description>
-				For the scroll container of a list made with [code]bind:virtual[/code]: the element of the row for item [param index], or [code]null[/code] when that item has no row built (it is out of the window) or this is not a virtual list's container. A row is rebound to another item as the list scrolls, so do not keep the element: ask again after a scroll.
-			</description>
-		</method>
 		<method name="scroll_into_view">
 			<return type="void" />
 			<description>
 				Scrolls the containers around the element until it is visible.
-			</description>
-		</method>
-		<method name="scroll_to_index">
-			<return type="bool" />
-			<param index="0" name="index" type="int" />
-			<param index="1" name="align" type="String" default="&quot;start&quot;" />
-			<description>
-				For the scroll container of a list made with [code]bind:virtual[/code]: scrolls so that item [param index] is in view, and builds the rows around it before returning. [param align] is [code]"start"[/code] (the item at the top), [code]"center"[/code], [code]"end"[/code] or [code]"nearest"[/code] (the least scroll that shows it). Returns [code]false[/code] when this is not the container of a virtual list or [param index] is outside the list. A plain [method scroll_to] works too, but it needs the row height; this one knows it. Pair it with [method get_virtual_row] to focus the row afterwards.
 			</description>
 		</method>
 		<method name="scroll_to" experimental="">
@@ -737,6 +729,14 @@
 			<param index="1" name="behavior" type="int" default="0" />
 			<description>
 				Scrolls this scroll container to [param position] (the document, for [code]html[/code] and [code]body[/code]), instantly or with an animation (see [enum HtmlView.ScrollBehavior]). A container with [code]scroll-snap-type[/code] ends on a snap position. [code]scroll[/code] fires as it moves and [code]scrollend[/code] when it is over.
+			</description>
+		</method>
+		<method name="scroll_to_index">
+			<return type="bool" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="align" type="String" default="&quot;start&quot;" />
+			<description>
+				For the scroll container of a list made with [code]bind:virtual[/code]: scrolls so that item [param index] is in view, and builds the rows around it before returning. [param align] is [code]"start"[/code] (the item at the top), [code]"center"[/code], [code]"end"[/code] or [code]"nearest"[/code] (the least scroll that shows it). Returns [code]false[/code] when this is not the container of a virtual list or [param index] is outside the list. A plain [method scroll_to] works too, but it needs the row height; this one knows it. Pair it with [method get_virtual_row] to focus the row afterwards.
 			</description>
 		</method>
 		<method name="set_attribute">

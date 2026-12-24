@@ -30,6 +30,9 @@
 
 #pragma once
 
+// The language service is editor code (language/, built only in editor builds).
+#ifdef TOOLS_ENABLED
+
 #include "core/core_globals.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -1207,3 +1210,5 @@ TEST_CASE("[HtmlUI][Fuzz] regression: Reformat Code of a sheet that ends inside 
 }
 
 } // namespace TestHtmlUIFuzz
+
+#endif // TOOLS_ENABLED

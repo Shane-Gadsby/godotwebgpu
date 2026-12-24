@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueCodeHighlighter" inherits="EditorSyntaxHighlighter" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Colours a [code].talk[/code] or [code].cast[/code] file in the editor's text views. Editor only, internal.
+	</brief_description>
+	<description>
+		The syntax highlighter of the Dialogue main screen and of the script editor for [code].talk[/code] and [code].cast[/code] files: keywords, node and speaker names, line text, modifiers, tags and comments. It is created by the editor and has nothing to configure.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

@@ -394,8 +394,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   rules are wide and short, the shape of the bottom panel, and the Inspector's column is left to the element's own properties. It is one self-contained
   widget (`set_sections()` in, `style_op` and `source_requested` out). The conditions are read for rules in `<style>` elements as for `.css` files. Not done: a `.cls` class toggler.
 - Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
-  setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game, and not a one-shot
-  command-line run such as `--import` or `--export-release`, which opens no listener). In a game the
+  setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not a one-shot
+  command-line run such as `--import` or `--export-release`, which opens no listener; an exported game only as the next bullet says). In a game the
   entries are titled `Game: hud.html (/root/Main/Hud)`, scripts and handlers run, it answers while paused or stopped at a breakpoint,
   a style sheet rule edited there is also written to its file, and edits of elements, attributes, text and `element.style` live in the
   game only. Besides the Elements, Styles and Console, its Accessibility pane and
@@ -448,6 +448,16 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   while the page is unchanged or no picture pane is open. A screenshot (`Page.captureScreenshot`) and the pane are refused with a
   message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
   breakpoint.
+- **DevTools on a device** (a phone, a handheld, another PC; board task 655): the export option `html_ui/devtools/enable` of an export preset (**on by
+  default** for a **debug** export; the export dialog warns while it is on; untick it to leave it out; a release export carries none, and a
+  release template has no remote debugger to connect through yet). A debug export with it
+  carries a token, the editor of the project remembers it, and the game connects out to the editor's remote debugger (`--remote-debug
+  tcp://<editor>:6007`, Deploy with Remote Debug, or a cable with `adb reverse tcp:6007 tcp:6007`; Debug > Remote Host stays on `127.0.0.1` for
+  the cable). Turn the listener on in the editor (`network/html_ui_devtools/enable`), and the game's views appear in `chrome://inspect`
+  as for a local run, once the game has proved it holds a token of this project (no token, no listing). Edit a rule in the Styles pane and the
+  editor patches the project's .css or .html file; the device writes nothing. It needs a debug template built with `html_ui_device_devtools=yes`
+  (the default), the layout overlays are not drawn on the device, and an export takes one client at a time. The remote debugger's
+  connection is not encrypted: cable or a network you trust. Details: `DESIGN.md`, "DevTools on a device".
 - From script: `el.add_event_listener("click", callable)` (a name one slip from a real event, `"clck"` or `"onclick"`, is warned about and still added).
   A link that goes elsewhere is the game's to follow: `<a href="https://...">` (any `href` that is not a `#fragment`) emits
   `view.link_clicked(href, element)` and the engine opens nothing. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
@@ -1210,7 +1220,7 @@ visual novel, a choice wheel, subtitles and a chat log (`ui_kit/screens/talk*.ht
 `CUSTOMISING.md`). Each is bound to the runner as the page's model, so the page needs no script to show a conversation: `view.model = runner`, with `advance()` and
 `choose(index)` as the handlers. The looks are `--dlg-*` custom properties (one vocabulary for all six, falling back to the kit's `--ui-*` tokens); a theme is a sheet of
 them on `:root` added to `view.stylesheets` (`dialogue_theme = "parchment"`), because a sheet the page links beats the view's, so `:root { --dlg-x }` in a linked sheet would
-hide a theme. Patterns they use that fit other pages: a part with a model of its own (`element.model = {"entries": history}`, then `notify_list_changed("entries")`: the log
+hide a theme. `view.stylesheets` returns a copy, so `view.stylesheets.append(sheet)` changes nothing: take the array, add to it and assign it back (`var sheets := view.stylesheets; sheets.append(sheet); view.stylesheets = sheets`); and a template rebuilds the array when it enters the tree, when `dialogue_theme` is set and when the kit's style changes (`kit.style_changed`), so add your own sheet after those and again from that signal (`CUSTOMISING.md`). Patterns they use that fit other pages: a part with a model of its own (`element.model = {"entries": history}`, then `notify_list_changed("entries")`: the log
 and the backlog); a list laid out from a table when the stylesheet has no `sin()` (the wheel: `data-n` on the list, `li:nth-of-type(k)` rules, since a `<template>` is a child
 too); a log that follows the newest row unless the reader scrolled up (`get_scroll_position()`, `get_scroll_size()`, `scroll_to()`); `follow()` for a bubble over a `Node2D` or
 `Node3D`; a locked choice that stays focusable (`aria-disabled`, not `disabled`) so a pad and a screen reader can read why; the whole line in a `.dlg-sr` element for a

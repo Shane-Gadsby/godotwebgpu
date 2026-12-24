@@ -10,6 +10,24 @@
 		[b]A sprite.[/b] [member sprite] is a [Sprite2D], [Sprite3D] or animated sprite; its [code]frame[/code] is set to the shape's place in a sheet laid out A to H then X, or to what [member frames] says.
 		[b]HTML.[/b] [member mouth_class] is [code]mouth-a[/code] to [code]mouth-x[/code], also on the [DialogueActor] and the [DialogueRunner] this node serves, so a portrait's markup is [code]&lt;img class="portrait" bind:class="mouth_class"&gt;[/code] and the CSS draws each mouth.
 		The mouth keeps its own clock from the moment the recording is handed over, so it can be a few frames off the audio; it does not depend on how the sound is played (a sample on the web, a stream elsewhere).
+		Moving a mouth from code (usually a node under the actor):
+		[codeblocks]
+		[gdscript]
+		var lip := DialogueLipSync.new()
+		actor.add_child(lip)                              # it now follows the actor's voice
+		lip.mesh = lip.get_path_to(face)                  # a MeshInstance3D with blend shapes
+		lip.blend_shapes = {"D": "viseme_aa", "C": {"viseme_E": 0.8}, "A": "viseme_PP"}
+		lip.shape_changed.connect(func(shape): print("mouth: ", shape))
+
+		# By hand, with a track you made:
+		var track := DialogueLipSyncTrack.new()
+		track.add_cue(0.0, "X")
+		track.add_cue(0.4, "D")
+		lip.play_track(track)
+		lip.advance(0.5)
+		print(lip.shape)                                  # "D"
+		[/gdscript]
+		[/codeblocks]
 	</description>
 	<tutorials>
 	</tutorials>
@@ -79,7 +97,7 @@
 		<method name="stop">
 			<return type="void" />
 			<description>
-				Shuts the mouth at once.
+				Stops the current line and shuts the mouth at once: the shape goes to [code]X[/code] (rest) and the blend shapes, sprite frame and [member mouth_class] follow in the same frame, and [signal line_finished] is emitted if a line was playing.
 			</description>
 		</method>
 	</methods>
@@ -102,10 +120,10 @@
 		<member name="mesh" type="NodePath" setter="set_mesh" getter="get_mesh" default="NodePath(&quot;&quot;)">
 			The [MeshInstance3D] whose blend shapes are moved.
 		</member>
-		<member name="mouth_class" type="String" setter="" getter="get_mouth_class">
+		<member name="mouth_class" type="String" setter="" getter="get_mouth_class" default="&quot;mouth-x&quot;">
 			The CSS class for the mouth now, [code]mouth-a[/code] to [code]mouth-h[/code] or [code]mouth-x[/code]. Read-only.
 		</member>
-		<member name="open" type="float" setter="" getter="get_open">
+		<member name="open" type="float" setter="" getter="get_open" default="0.0">
 			How open the mouth is, [code]0.0[/code] to [code]1.0[/code]. Read-only.
 		</member>
 		<member name="open_blend_shape" type="String" setter="set_open_blend_shape" getter="get_open_blend_shape" default="&quot;&quot;">
@@ -114,7 +132,7 @@
 		<member name="runner" type="NodePath" setter="set_runner" getter="get_runner" default="NodePath(&quot;&quot;)">
 			The [DialogueRunner] whose lines to follow, for a portrait that is not on an actor.
 		</member>
-		<member name="shape" type="String" setter="" getter="get_shape">
+		<member name="shape" type="String" setter="" getter="get_shape" default="&quot;X&quot;">
 			The mouth shape now: [code]"A"[/code] to [code]"H"[/code], or [code]"X"[/code]. Read-only.
 		</member>
 		<member name="smoothing" type="float" setter="set_smoothing" getter="get_smoothing" default="24.0">
@@ -141,7 +159,7 @@
 		<signal name="shape_changed">
 			<param index="0" name="shape" type="String" />
 			<description>
-				Emitted when the mouth shape changes.
+				Emitted when the mouth shape changes, with the Rhubarb letter ([code]A[/code] to [code]H[/code], or [code]X[/code] for rest). Use it to move a mouth the node does not know how to move, such as a 2D skeleton.
 			</description>
 		</signal>
 	</signals>

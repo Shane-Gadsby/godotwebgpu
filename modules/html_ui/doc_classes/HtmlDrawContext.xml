@@ -249,7 +249,7 @@
 				Draws the part [param src_rect] of a texture over [param rect]. Like [method CanvasItem.draw_texture_rect_region].
 			</description>
 		</method>
-		<method name="get_size" experimental="">
+		<method name="get_size" qualifiers="const" experimental="">
 			<return type="Vector2" />
 			<description>
 				The size of the element's border box in pixels: what a graph is scaled to. It is the size at the last layout, so a callback draws the right size after a resize without being asked.

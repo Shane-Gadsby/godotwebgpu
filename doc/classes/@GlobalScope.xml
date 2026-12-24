@@ -1559,6 +1559,9 @@
 		<member name="ClassDB" type="ClassDB" setter="" getter="">
 			The [ClassDB] singleton.
 		</member>
+		<member name="DialogueBarks" type="DialogueBarks" setter="" getter="">
+			The [DialogueBarks] singleton.
+		</member>
 		<member name="DisplayServer" type="DisplayServer" setter="" getter="">
 			The [DisplayServer] singleton.
 		</member>

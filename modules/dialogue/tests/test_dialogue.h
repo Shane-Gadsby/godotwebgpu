@@ -914,6 +914,37 @@ TEST_CASE("[Dialogue][Runner] save and load: the place, the variables, what was 
 	CHECK(fourth.runner->get_variable("mood") == "grim");
 }
 
+TEST_CASE("[Dialogue][Runner] a save made from one file is refused when another file is passed with it") {
+	Rig rig;
+	rig.runner->start(rig.marra, "start", rig.context);
+	rig.next();
+	const Dictionary state = VariantUtilityFunctions::str_to_var(VariantUtilityFunctions::var_to_str(rig.runner->get_save_state()));
+	CHECK(state["main"] == "res://dialogue/marra.talk");
+
+	// Another file, with a node of the same name, so the saved place would fit it by number.
+	Ref<DialogueResource> other_file = from_text(corpus_text("marra.talk"), "res://dialogue/not_marra.talk");
+	Rig other;
+	ERR_PRINT_OFF;
+	CHECK(other.runner->set_save_state(state, other_file, other.context) == ERR_INVALID_DATA);
+	CHECK_FALSE(other.runner->is_active());
+	// A file made from text, with no path, is not the saved one either.
+	CHECK(other.runner->set_save_state(state, from_text(corpus_text("marra.talk")), other.context) == ERR_INVALID_DATA);
+	ERR_PRINT_ON;
+	CHECK_FALSE(other.runner->is_active());
+
+	// The same file, and no file at all (found from the state's path), still restore.
+	Rig same;
+	CHECK(same.runner->set_save_state(state, same.marra, same.context) == OK);
+	CHECK(same.runner->is_active());
+	CHECK(same.runner->get_plain() == rig.runner->get_plain());
+	Dictionary res;
+	res["marra"] = same.marra;
+	Rig found;
+	found.runner->set_resources(res);
+	CHECK(found.runner->set_save_state(state, Ref<DialogueResource>(), found.context) == OK);
+	CHECK(found.runner->get_plain() == rig.runner->get_plain());
+}
+
 TEST_CASE("[Dialogue][Runner] a line carries the speaker's other properties, for a template that draws a sprite") {
 	Ref<DialogueResource> res = from_text(String("speaker marra \"Marra\" side:left portrait:res://a.png sprite:res://b.png sprite_afraid:res://c.png voice:low\n") +
 			"node start {\n    marra (afraid): Hi.  #id:t-0001\n}\n");
