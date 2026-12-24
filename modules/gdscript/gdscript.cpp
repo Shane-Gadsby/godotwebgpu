@@ -182,6 +182,11 @@ GDScriptInstance *GDScript::_create_instance(const Variant **p_args, int p_argco
 		ERR_FAIL_V_MSG(nullptr, "Error constructing a GDScriptInstance: " + error_text);
 	}
 
+	// After the variables' own initialisers, so `var api = null` does not undo it, and before `_init()`.
+	for (const KeyValue<StringName, Variant> &E : safe_mode_values) {
+		_apply_safe_mode_value(instance, E.key, E.value);
+	}
+
 	if (p_argcount < 0) {
 		return instance;
 	}
@@ -780,6 +785,51 @@ void GDScript::safe_mode_grant(const Object *p_object) {
 	ERR_FAIL_NULL(p_object);
 	ERR_FAIL_COND(!is_root_script());
 	safe_mode_grants.insert(p_object->get_instance_id());
+}
+
+void GDScript::safe_mode_revoke(const Object *p_object) {
+	ERR_FAIL_NULL(p_object);
+	safe_mode_grants.erase(p_object->get_instance_id());
+}
+
+void GDScript::_apply_safe_mode_value(GDScriptInstance *p_instance, const StringName &p_name, const Variant &p_value) const {
+	HashMap<StringName, MemberInfo>::ConstIterator E = member_indices.find(p_name);
+	if (!E || E->value.index >= int(p_instance->members.size())) {
+		return;
+	}
+	if (E->value.data_type.has_type() && !E->value.data_type.is_type(p_value)) {
+		WARN_PRINT(vformat(R"(Safe mode: "%s" of "%s" has a type that cannot hold a granted object; declare it without one.)", p_name, path));
+		return;
+	}
+	p_instance->members[E->value.index] = p_value;
+}
+
+void GDScript::safe_mode_set_value(const StringName &p_name, const Variant &p_value) {
+	ERR_FAIL_COND(!is_root_script());
+	const bool taking_back = p_value.get_type() == Variant::NIL;
+	Variant old;
+	if (safe_mode_values.has(p_name)) {
+		old = safe_mode_values[p_name];
+	}
+	if (taking_back) {
+		safe_mode_values.erase(p_name);
+	} else {
+		safe_mode_values[p_name] = p_value;
+	}
+
+	MutexLock lock(GDScriptLanguage::singleton->mutex);
+	for (SelfList<GDScriptInstance> *E = instances.first(); E; E = E->next()) {
+		GDScriptInstance *instance = E->self();
+		if (!taking_back) {
+			_apply_safe_mode_value(instance, p_name, p_value);
+			continue;
+		}
+		HashMap<StringName, MemberInfo>::ConstIterator member = member_indices.find(p_name);
+		// Only what was set from here: a value the script has put there since is its own.
+		if (member && member->value.index < int(instance->members.size()) && instance->members[member->value.index] == old) {
+			instance->members[member->value.index] = Variant();
+		}
+	}
 }
 
 bool GDScript::safe_mode_is_granted(const Object *p_object) const {

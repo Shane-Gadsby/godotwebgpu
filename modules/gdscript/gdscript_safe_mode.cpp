@@ -33,6 +33,7 @@
 #include "gdscript.h"
 #include "gdscript_function.h"
 #include "gdscript_parser.h"
+#include "gdscript_safe_grants.h"
 #include "gdscript_safe_guard.h"
 #include "gdscript_utility_functions.h"
 
@@ -741,6 +742,13 @@ bool _allows(const GDScript *p_root, const Variant *p_base, const StringName &p_
 		return p_root->safe_mode_class_has(klass, p_name, p_access == ACCESS_CALL, p_access == ACCESS_SET);
 	}
 
+	// An object the game handed in: a stand-in with what the object's script declares (gdscript_safe_grants.h).
+	const GDScriptSafeProxy *proxy = Object::cast_to<GDScriptSafeProxy>(object);
+	if (proxy) {
+		return p_access != ACCESS_SET && p_root->safe_mode_is_granted(object) &&
+				(proxy->has_granted_method(p_name) || (p_access == ACCESS_GET && proxy->has_granted_signal(p_name)));
+	}
+
 	ScriptInstance *instance = object->get_script_instance();
 	if (instance == nullptr) {
 		return _native_allows(object, p_name, p_access); // A bare engine object: only what is listed for its class.
@@ -753,15 +761,7 @@ bool _allows(const GDScript *p_root, const Variant *p_base, const StringName &p_
 				_native_allows(object, p_name, p_access);
 	}
 
-	// An object the game handed in: what its script declares, and none of what the engine gives it.
-	if (!p_root->safe_mode_is_granted(object) || p_access == ACCESS_SET || String(p_name).begins_with("_") ||
-			ClassDB::has_method(object->get_class_name(), p_name) || ClassDB::has_signal(object->get_class_name(), p_name)) {
-		return false;
-	}
-	if (instance->has_method(p_name)) {
-		return true;
-	}
-	return p_access == ACCESS_GET && any_script.is_valid() && any_script->has_script_signal(p_name);
+	return false; // Another script's object, or one of the engine's that was never granted.
 }
 
 // Refuses an operation that would make a value too large, or take this entry past its memory.

@@ -45,6 +45,7 @@
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/gdscript/gdscript_cache.h"
+#include "modules/gdscript/gdscript_safe_grants.h"
 #include "modules/gdscript/gdscript_safe_guard.h"
 #include "modules/gdscript/gdscript_safe_mode.h"
 
@@ -156,7 +157,38 @@ String get_disabled_reason(const Ref<RefCounted> &p_guard) {
 	return guard ? guard->get_disabled_reason() : String();
 }
 
-Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, String &r_problem) {
+Ref<RefCounted> make_grants() {
+	Ref<GDScriptSafeGrants> grants;
+	grants.instantiate();
+	return grants;
+}
+
+static GDScriptSafeGrants *as_grants(const Ref<RefCounted> &p_grants) {
+	return Object::cast_to<GDScriptSafeGrants>(p_grants.ptr());
+}
+
+Error grant(const Ref<RefCounted> &p_grants, const StringName &p_name, Object *p_object) {
+	ERR_FAIL_NULL_V(as_grants(p_grants), ERR_UNAVAILABLE);
+	return as_grants(p_grants)->grant(p_name, p_object);
+}
+
+void revoke(const Ref<RefCounted> &p_grants, const StringName &p_name) {
+	if (as_grants(p_grants)) {
+		as_grants(p_grants)->revoke(p_name);
+	}
+}
+
+void revoke_all(const Ref<RefCounted> &p_grants) {
+	if (as_grants(p_grants)) {
+		as_grants(p_grants)->revoke_all();
+	}
+}
+
+PackedStringArray get_grant_names(const Ref<RefCounted> &p_grants) {
+	return as_grants(p_grants) ? as_grants(p_grants)->get_names() : PackedStringArray();
+}
+
+Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, const Ref<RefCounted> &p_grants, String &r_problem) {
 	const Ref<GDScriptSafeGuard> guard = p_guard;
 	ERR_FAIL_COND_V(guard.is_null(), Ref<Script>());
 	// A copy loaded as the game's own code would be the one the language finds by this path: the two must never mix.
@@ -196,6 +228,9 @@ Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, St
 		r_problem = vformat("its script '%s' was refused or does not compile (the lines are in the output).", p_path);
 		return Ref<Script>();
 	}
+	if (as_grants(p_grants)) {
+		as_grants(p_grants)->add_script(script.ptr());
+	}
 	return script;
 }
 
@@ -226,7 +261,18 @@ bool is_disabled(const Ref<RefCounted> &p_guard) {
 String get_disabled_reason(const Ref<RefCounted> &p_guard) {
 	return String();
 }
-Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, String &r_problem) {
+Ref<RefCounted> make_grants() {
+	return Ref<RefCounted>();
+}
+Error grant(const Ref<RefCounted> &p_grants, const StringName &p_name, Object *p_object) {
+	return ERR_UNAVAILABLE;
+}
+void revoke(const Ref<RefCounted> &p_grants, const StringName &p_name) {}
+void revoke_all(const Ref<RefCounted> &p_grants) {}
+PackedStringArray get_grant_names(const Ref<RefCounted> &p_grants) {
+	return PackedStringArray();
+}
+Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, const Ref<RefCounted> &p_grants, String &r_problem) {
 	r_problem = "sandboxed scripts need the gdscript module.";
 	return Ref<Script>();
 }
