@@ -228,6 +228,7 @@ private:
 	// A palette drag over the canvas.
 	HtmlUI::DesignerDrop palette_drop;
 	bool palette_dragging = false;
+	bool file_drag_woke_overlay = false; // A file drag from the FileSystem dock made the overlay a drop target while the designer is off.
 	String last_destination;
 
 	float _zoom() const;
@@ -265,6 +266,10 @@ private:
 	void _container_cell(int p_x, int p_y);
 	void _insert_at(const HtmlUI::DesignerDrop &p_drop, const String &p_html, const String &p_label);
 	void _duplicate_or_move(const HtmlUI::DesignerDrop &p_drop, bool p_copy);
+	bool editor_path_empty() const;
+	HtmlUI::DesignerDrop _target_near_selection(const Vector<String> &p_pasting = Vector<String>()) const;
+	Vector<HtmlUI::DesignerFileDrop> _file_drops(const Variant &p_data) const;
+	void _drop_files(const HtmlUI::DesignerDrop &p_drop, const Vector<HtmlUI::DesignerFileDrop> &p_drops);
 	bool _nudge(const Vector2 &p_delta, bool p_far = false);
 	bool _reorder_by_key(const Vector2 &p_delta, bool p_far);
 	void _show_selection_in_source(const String &p_status);
@@ -333,6 +338,16 @@ public:
 	HtmlUIDesignOverlay *get_overlay() const { return overlay; }
 	// Inserts markup in the page near the selection: inside it when it can hold it, else after it.
 	void insert_near_selection(const String &p_html, const String &p_label);
+	// Pastes p_markups (what Copy put on the clipboard) the same way, each as an element of its own, and selects them.
+	void paste_near_selection(const Vector<String> &p_markups, const String &p_label);
+	// Files dragged from the FileSystem dock: the overlay takes them as a drop target while it is off, and the drop turns the designer on.
+	void drag_begun(const Variant &p_data);
+	// Files dragged from the FileSystem dock onto a row of the element tree: whether the page can use any, and putting them in p_parent before p_before.
+	bool has_file_drops(const Variant &p_data) const { return !editor_path_empty() && !_file_drops(p_data).is_empty(); }
+	void drop_files_at(int p_parent, int p_before, const Variant &p_data);
+	// Drops onto the page at the point (the same path a mouse drop takes), for the tests.
+	bool test_can_drop(const Point2 &p_point, const Variant &p_data) { return can_drop(p_point, p_data); }
+	void test_drop(const Point2 &p_point, const Variant &p_data) { drop_payload(p_point, p_data); }
 	void test_align(int p_mode) { _align(p_mode); }
 	void test_distribute(int p_mode) { _distribute(p_mode); }
 	void test_container_property(const String &p_name, const String &p_value) { _container_property(p_name, p_value); }

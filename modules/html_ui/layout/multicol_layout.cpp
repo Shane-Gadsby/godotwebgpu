@@ -1973,6 +1973,11 @@ struct MulticolState {
 	// `p_lines` holds each line's delta, from where the lines were before they moved.
 	void move_inline_content(BoxId p_ifc, const LocalVector<float> &p_line_top, const LocalVector<Vector2> &p_deltas, BoxId p_parent, bool p_note = false) {
 		auto delta_for = [&](float p_y) {
+			if (p_deltas.is_empty()) {
+				// No line boxes (only empty inline boxes, such as `<i></i>`): nothing to look up, so the column holding the
+				// fragment's own position decides, as for a line at that position.
+				return delta(col_of(p_y));
+			}
 			int lo = 0;
 			int hi = (int)p_line_top.size();
 			while (lo < hi) {

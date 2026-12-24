@@ -1479,6 +1479,7 @@ void HtmlView::_frame(double p_delta) {
 		rare->drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
 	}
 	_nav_repeat_tick(p_delta); // a pad's D-pad or stick held down: the step repeats
+	_players_tick(p_delta); // the same for the pads of the other players
 	if (HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale()) {
 		queue_update(); // another view saw the player switch device, or an action a prompt shows was remapped
 	}
@@ -3217,6 +3218,9 @@ void HtmlView::drop_interaction(NodeId p_root) {
 		return;
 	}
 	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		if (!player_focus.is_empty()) {
+			_players_node_removed(n);
+		}
 		if (_alive(focused) && focused.id == n) {
 			_set_focus(INVALID_NODE, false);
 		}
@@ -3441,8 +3445,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_find_match_rects", "index"), &HtmlView::_get_find_match_rects);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
-	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
-	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
+	ClassDB::bind_method(D_METHOD("focus_next_element", "backward", "player"), &HtmlView::focus_next_for_player, DEFVAL(false), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("move_focus", "direction", "player"), &HtmlView::move_focus_for_player, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_player_device", "player", "device"), &HtmlView::set_player_device);
+	ClassDB::bind_method(D_METHOD("get_player_device", "player"), &HtmlView::get_player_device);
+	ClassDB::bind_method(D_METHOD("get_device_player", "device"), &HtmlView::get_device_player);
+	ClassDB::bind_method(D_METHOD("get_players"), &HtmlView::get_players);
+	ClassDB::bind_method(D_METHOD("clear_players"), &HtmlView::clear_players);
+	ClassDB::bind_method(D_METHOD("get_player_focused_element", "player"), &HtmlView::get_player_focused_element);
+	ClassDB::bind_method(D_METHOD("set_player_focus", "player", "element"), &HtmlView::set_player_focus);
 
 	_bind_accessibility_methods();
 	_bind_sound_methods();
@@ -3464,7 +3475,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_virtual_cursor_speed"), &HtmlView::get_virtual_cursor_speed);
 	ClassDB::bind_method(D_METHOD("set_virtual_cursor_position", "position"), &HtmlView::set_virtual_cursor_position);
 	ClassDB::bind_method(D_METHOD("get_virtual_cursor_position"), &HtmlView::get_virtual_cursor_position);
-	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo"), &HtmlView::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo", "player"), &HtmlView::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("request_cancel"), &HtmlView::request_cancel);
 	ClassDB::bind_method(D_METHOD("haptic", "preset", "device"), &HtmlView::haptic, DEFVAL(-1));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("ensure_input_actions"), &HtmlView::ensure_input_actions);

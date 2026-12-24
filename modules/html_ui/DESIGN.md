@@ -162,6 +162,35 @@ field you also fill is fine.
   Run only the tests for what you changed.
 - Units are CSS px; 1 CSS px = 1 Control px (the view's own scale handles DPI later).
 
+## Adding a CSS property (task 620)
+
+A longhand is one row of `style/properties.json`. The row names the property and says how the style code treats it; the code that is a
+plain mapping is generated from the row (`style/css_properties_gen.py`, run by `SCsub`, written to `style/css_style_*.gen.inc`, which are
+not committed), and the rest is a hand-written case that the row points at with `"custom"`. A longhand without every key below fails the
+build with a message that names it, so there is no parallel `switch` to forget.
+
+- `fields`: the `ComputedStyle` members the property writes, as C++ expressions (`"position"`, `"inset[0]"`, `"sound[ComputedStyle::SOUND_HOVER]"`).
+  `"rare": true` says they are `RareStyle` members (read through `rare()`, written with `set_rare()`).
+- `copy`: `css_copy_property()`, what `inherit`, `initial`, `unset` and an animation do. `"plain"` is `to.f = from.f` for every field;
+  `"stretch:STRETCH_WIDTH"` is a plain copy of a size that may be `stretch` and the bit that says so; `"custom"` is a case in the switch of
+  `css_copy_property()` (a colour that is `currentColor` when copied from the initial style, a property of the bit-packed `RareStyle` arrays).
+- `diff`: what a change to the fields is for `css_diff_styles()`: `layout`, `geometry` (a layout change that moves a size and nothing the
+  boxes are made from; also what `css_property_is_geometry()` says), `paint`, `moved` (a transform's) or `other`. `"custom"` is a line
+  or a block in `css_diff_styles()`, which also holds the fields no single property owns (`lang`, `decorations_above`, the overflow
+  propagated to the viewport, `custom_properties`).
+- `serialize`: `css_serialize_property()`, the computed value as text, from the first field alone: `"length"`, `"number"`, `"px"`,
+  `"color"`, `"int"`, `"align"` or `"kw:kw_table"` (a keyword table of `style/css_keyword_tables.h`). `"custom"` is a case in the switch.
+- `apply`: `css_apply_longhand()`, reading the value into the first field, when that is all there is to it: `"kw:kw_table"`, `"color"`,
+  `"length"`, `"border-width"` or `"lp:LP_FLAGS"` (`css_parse_length_percentage()` with those flags). `"custom"` is a case in one of the
+  `css_apply_longhand_groupN()` functions of `style/style_apply.cpp`.
+- `access` (optional): the property is a `Length`, a `float` or a `Color` the animation code reads and writes by property
+  (`css_length_field()`, `css_float_field()`, `css_color_field()`), through the first field.
+
+The keys are not part of what `style/ua_snapshot.bin` is stamped with (`ua_sources_hash()` leaves them out), so a change to how a property
+is copied, compared or written does not make the snapshot stale. The order of the rows is still the property's number: new longhands go
+before the ones that must stay last (apply order, see above). `[HtmlUI][PropertyTable]` sets every longhand to a value and checks it is
+serialised, copied and seen by `css_diff_styles()`, which catches a `"custom"` row that has no case.
+
 ## Layout dump (parity harness format)
 
 `HtmlView.dump_layout()` and `LayoutTree::dump()` return, and the Chrome side of the harness produces, this shape:
@@ -496,7 +525,7 @@ are matched only for an element's first style or after `display: none`, and hand
 style; `display` interpolates per CSS Transitions 2.
 
 `::first-letter` is cut in `box_tree.cpp` after fix-ups (`apply_first_letter`, inline or float wrapper over `Box::raw_begin/end`).
-`::first-line` is laid out in `layout_inline`: `build_first_line_plan`, build the paragraph with first-line styles, find the
+`::first-line` is laid out in `FlowCtx::layout_inline` (`InlineRun::rebuild_for_first_line`): `build_first_line_plan`, build the paragraph with first-line styles, find the
 first line's end, rebuild with `Ifc::fl_limit` (items split, `metrics_fl` for line 1, `TextFragment::style` to paint).
 
 View transitions (`view/html_view_transition.{h,cpp}`): `ViewTransitions::start` updates, captures each named element's part of
@@ -886,11 +915,11 @@ lower-cases class and id keys in the rule index, ancestor filter and sharing fin
 
 ## Cascade and view transition leftovers (task 228)
 
-First line: `layout_inline` stores the ::first-line background in `Box::first_line_style` (only the declared `background-*`, from
+First line: `InlineRun::emit_first_line_background` (`layout_inline`) stores the ::first-line background in `Box::first_line_style` (only the declared `background-*`, from
 `FirstLinePlan::decor`) and one `Box::inline_fragments[0]` rectangle (the ::first-line font's ascent+descent); `emit_first_line_decor`
 paints it before the inline content, and the multicol mover shifts it. `InlineBuilder::transform_char`/`map_case` do full case
 mapping through `TextServer::string_to_upper/lower` (cached), and `FirstLinePlan::transform` applies on top of the box's own result
-(`Ifc::prev_letter_fl`); the text may change length, so `n` in `layout_inline` is mutable. `revert-layer`: `layer_key(rank)` is
+(`Ifc::prev_letter_fl`); the text may change length, so `n` in `InlineRun` is mutable. `revert-layer`: `layer_key(rank)` is
 (tier, layer); `compute_style` re-runs `collect_matches` into `Impl::rollback_cascade` with `revert_cap_prop`/`revert_cap_key`, and
 `CascadeResult::revert_layer_seen` turns style sharing off. `@import` conditions: `StyleSheetEntry::import_rules` holds the chain and
 `Impl::import_conditions_match` (supports, then media) runs in `register_sheet`. Nested `@scope`: the prelude is parsed with the parent
@@ -4126,3 +4155,23 @@ It is the part of a Control's `_draw()` that a `<godot-slot>` cannot give: the d
 - **Pool.** `element_draws` is a REFUSED member of `HtmlView` (rule SHEETS of `get_pool_refusal()`): the Callable belongs to the script that set it.
 - **Tests.** `tests/test_html_ui_element_draw.h` (op order, calls, queue_draw, taking it away, pool); `tests/pixel/on_draw_run.sh` runs
   `on_draw_check.gd` on forward_plus, mobile and gl_compatibility (z-order, rounded clip, opacity, rotation, children, queue_draw).
+
+## The two long layout functions, in steps (task 620)
+
+`FlowCtx::layout_inline()` (2,340 lines with fourteen lambdas) and `LayoutEngine::layout_incremental()` (1,400) were each one function. Both are now a small struct of state with a member function per stage, the statements unchanged (parity dumps of all 709 fixtures byte for byte the same as before, media A/B of the layout rows no slower).
+
+**`InlineRun`** (`layout/inline_layout.cpp`). `FlowCtx::layout_inline()` keeps the keep-paragraph test and the build of the paragraph, then makes an `InlineRun` and calls `begin_paragraph()`, `lay_out_lines()` and `settle_results()`. The members are the state (the paragraph's first, then the line being laid out); `lay_out_line()` is the order of the steps of a line: `find_line_break()` (floats, balanced and pretty breaks), `rebuild_for_first_line()`, `begin_line()`, `cut_line_pieces()`, `hang_soft_hyphen()`, `repeat_cloned_edges()` (box-decoration-break: clone), `apply_text_overflow()` (`cut_logical()`, `cut_visual_ltr()`, `cut_visual_rtl()`, `reorder_pieces()` for bidi), `shrink_for_ruby_overhang()`, `align_line()`, `justify_line()`, `position_pieces()`, `measure_line()` (`begin_vertical_metrics()`, `measure_ruby_levels()`, `measure_text_piece()`, `measure_atomic_piece()`, `settle_line_extent()`, `settle_annotation_overflow()`, `settle_line_box()`), `place_pieces()` (`place_text_piece()` and one function for each other kind of piece, `emit_inline_fragments()`), `emit_first_line_background()`, `record_line()` and `clear_past_floats()`. After the last line `store_results()` writes the lines and union rectangles on the boxes and `record_paragraph_keep()` makes the note `keep_paragraph()` reads. A step reads what an earlier step left in the members, so a new feature of a line goes into the step it belongs to and a member it needs; the per-line members are written by the step that starts them (their old declarations became assignments there).
+
+**`IncrementalRun`** (`layout/layout_engine.cpp`, a friend of `LayoutEngine`). `layout_incremental()` makes one and calls `run()`: `check_entry()`, `patch_in_place()` (step 0), `check_page_gates()`, then with the page attached `plan_owners()` (step 1), `order_for_counters()`, `drop_nested_owners()`, `find_regions()` (step 2), `check_held_by_regions()`, `rebuild_owners()` (step 3: `rebuild_owner()`, `rebuild_all_children()`, `rebuild_changed_children()`), `check_fresh_boxes()`, `settle_frames()`, `lay_out_soft_regions()` (step 4a), `lay_out_regions()` (step 4: `collect_region_cbs()`, `drop_covered_layouts()`, `file_positioned_children()`, `lay_out_region_roots()`), `lay_out_full_page()` (step 5) and `finish_layout()`. A step returns `INC_CONTINUE`, `INC_DONE` (the layout is finished: a partial one, or nothing to do) or `INC_FULL` through `bail(reason)`.
+
+**Why a layout is full: `IncrementalBail`.** Every place that gave up the partial path now says why: `LayoutTree::incremental_bails[reason]` counts each reason (`INCREMENTAL_BAIL_COLLAPSED_TABLES`, `_SPLIT_GROUPS`, `_COUNTERS`, `_NO_OWNER`, `_FRAME_CHANGED`, ...; the enum in `layout_tree.h` says what each one is). The counters are never reset by `clear()`; read them with `view->get_layout_tree().incremental_bails` in a test, or after the dictionary of `get_update_stats()` is given them. A new condition that makes a layout full takes a reason of its own (a new enum value before `INCREMENTAL_BAIL_COUNT`), so a stale-layout bug found later can be traced to the gate that let the change through. Test: `[HtmlUI][Incremental]` in `tests/test_html_ui_incremental_bails.h`; the layout timing A/B is `tests/perf_620/bq_ab.sh`.
+
+## Per-player focus for local co-op and split screen (task 658)
+
+Godot has one focus owner for a viewport; a menu two people share needed a SubViewport each. `HtmlView.set_player_device(player, device)` gives a joypad to a player (1 to 7), and that player gets a focus of its own in the same page. Player 0 is the keyboard, the mouse, touch and every pad nobody holds, and a view with no other player is the code it was before.
+
+- **Swapped, not duplicated** (`view/html_view_players.cpp`): player 0's focus, held directions (`nav_*`), hold-to-confirm, `actions_down` and the keyboard and virtual cursor flags are the view's own members. Another player's are a `PlayerFocus` in `player_focus`; `PlayerScope` swaps them in for as long as that player's input, or a script call for it, runs, and swaps them back (scopes nest). So `_set_focus`, `_spatial_impl`, `_nav_step`, `_on_action`, `_activate`, the hold and the repeat are the one body of code for every player, and `HtmlEvent.player` is `active_player` when the event was made. A swapped-in player has `keyboard_modality = true` (its ring shows, its focus sounds play) and no virtual cursor.
+- **Routing**: `HtmlView::input()` takes the events of a pad that belongs to a player (`device_players`, only joypad button and motion events; keys, mouse and touch are player 0's), runs them through `_route_input_actions()` and `_handle_nav_action()` for that player and marks them handled, so it works whether or not the view has Godot's focus. `gui_input()` drops them for player 0 (a Control that is not the player's pad owner sees nothing), and an `HtmlScreenStack` does not route them because `input()` of its screens runs first and handles them. Held directions and holds of the other players tick from `_players_tick()`.
+- **State on shared elements**: `STATE_FOCUS`, `STATE_FOCUS_VISIBLE`, `STATE_GAMEPAD` and `STATE_FOCUS_WITHIN` are set per element, so two players' elements are both `:focus` and `:focus-visible`. Leaving an element clears them only if no other player is on it (or inside it, for `:focus-within`). While there is more than one player the view writes `data-focus-player="0 2"` (the players that have the element) and marks the element paint-dirty (the paint cache's focus key knows one node only). The user agent sheet rings players 1 to 7 in a colour of their own, player 0 keeps the one ring.
+- **Panels**: `data-player="1 2"` on an element limits the players that may move their focus into it (`_collect_focusable()` through `_player_allows()`); the nearest such ancestor decides, elements outside any panel are everyone's. `<godot-input player="1">` shows the glyphs of that player's pad (`family_for_joypad()`).
+- **Not per player** (the first player's): the open `<select>` picker and context menu, the virtual cursor, stick scrolling and scroll comfort, drag and drop, text fields' IME and virtual keyboard, the Godot-level focus (`grab_focus()`), `document.activeElement`. A modal dialog is inert for every player, which loses its focus (`_players_sync_scopes()`).
