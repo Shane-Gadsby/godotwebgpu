@@ -117,6 +117,14 @@ void ComponentRegistry::register_mod(const String &p_tag, const String &p_html_p
 	entries()[StringName(tag)] = e;
 }
 
+void ComponentRegistry::register_sandboxed_mod(const String &p_tag, const String &p_html_path, const Ref<Script> &p_script, const String &p_owner) {
+	register_mod(p_tag, p_html_path, String(), p_owner);
+	RegistryEntry *e = entries().getptr(StringName(p_tag.to_lower()));
+	ERR_FAIL_NULL(e);
+	e->def.script = p_script;
+	e->def.sandboxed_views_only = true;
+}
+
 void ComponentRegistry::register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script) {
 	const String tag = p_tag.to_lower();
 	ERR_FAIL_COND_MSG(!is_valid_tag(tag), vformat("'%s' is not a valid component tag: it needs a hyphen and lower-case letters, digits, '-', '_' or '.'.", p_tag));
@@ -932,6 +940,19 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		}
 		// A page of a mod (HtmlMod::load_page) uses the components of its own mod and the game's, never another mod's (task 798).
 		if (!def->owner_mod.is_empty() && !p_view.get_component_scope().is_empty() && def->owner_mod != p_view.get_component_scope()) {
+			continue;
+		}
+		// A SANDBOXED mod's template and script are confined by the view's sandbox: outside one, its `on:` and `bind:` expressions
+		// would call the game's model freely.
+		if (def->sandboxed_views_only && !p_view.get_sandbox()) {
+			if (!instances.has(n) || instances[n].generation != dom.get(n).generation) {
+				use_site = n;
+				_report(p_view, HtmlConsole::LEVEL_WARNING, tag, "belongs to a sandboxed mod, so it is shown only in a view with `sandbox` on.", "Turn on HtmlView.sandbox (and list what its pages may call), or give the mod the FULL policy.");
+				Instance refused;
+				refused.generation = dom.get(n).generation;
+				refused.tag = tag;
+				instances[n] = refused;
+			}
 			continue;
 		}
 		// A component in a bind:for template (on it or on an element around it) is not expanded: it is a pattern the rows are cloned from, and

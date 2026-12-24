@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/object/ref_counted.h"
+#include "core/object/script_language.h"
 #include "core/variant/dictionary.h"
 #include "core/variant/typed_array.h"
 
@@ -46,7 +47,7 @@ class HtmlMods : public Object {
 public:
 	enum ScriptPolicy {
 		SCRIPTS_NONE, // Scripts are not loaded at all (not even compiled: a script's static initialisers run when it compiles).
-		SCRIPTS_SANDBOXED, // Scripts run confined. Not built yet: it behaves as SCRIPTS_NONE, and says so.
+		SCRIPTS_SANDBOXED, // Scripts run confined: GDScript safe mode, with limits (view/html_mods_sandbox.h).
 		SCRIPTS_FULL, // Scripts run as the game's own code, with engine access.
 	};
 
@@ -72,7 +73,7 @@ public:
 	// What the developer set for a mod: its id first, then the longest source folder that holds p_folder, then the default.
 	static ScriptPolicy get_script_policy(const String &p_id, const String &p_folder = String());
 	static void clear_policies();
-	// The policy a mod's scripts really get: a SANDBOXED mod runs no script until the sandbox is built, and FULL is refused on a web
+	// The policy a mod's scripts really get: a SANDBOXED needs the gdscript module, and FULL is refused on a web
 	// export unless the project allows it (a full script there reaches JavaScriptBridge.eval: any JavaScript in the game's origin).
 	static ScriptPolicy effective_policy(ScriptPolicy p_configured, bool p_web, bool p_allow_full_on_web, String *r_note = nullptr);
 	static String get_mods_folder();
@@ -107,7 +108,13 @@ class HtmlMod : public RefCounted {
 	Vector<String> component_order;
 	PackedStringArray sheets; // Absolute paths.
 	Vector<StringName> tags; // The component tags this mod has registered.
-	bool scripts_ok = false; // Its scripts may be loaded: the policy is FULL and the manifest asks for scripts.
+	bool scripts_ok = false; // Its scripts may be loaded: the policy allows what the manifest asks for.
+	bool confined = false; // They are loaded in safe mode: the policy or the manifest says SANDBOXED.
+	Ref<RefCounted> guard; // The limits of a confined mod's scripts, shared by them all.
+	HashMap<String, Ref<Script>> confined_scripts; // By path.
+
+	Ref<Script> _confined_script(const String &p_path, String &r_problem);
+	Variant _instantiate_page_script(const String &p_path, String &r_problem);
 
 	void _read_manifest();
 	String _safe_path(const String &p_relative, const char *p_what, const Vector<String> &p_extensions);
@@ -136,6 +143,9 @@ public:
 	PackedStringArray get_page_names() const;
 	PackedStringArray get_component_names() const;
 	String get_component_tag(const String &p_name) const;
+	// The limits of a SANDBOXED mod: true once one was passed and its scripts no longer run.
+	bool is_disabled() const;
+	String get_disabled_reason() const;
 	// Shows page p_page in p_view: the view becomes sandboxed with the mod's folder as its only root, only the mod's components and the
 	// game's are expanded in it, the mod's style sheets are added, and the page's script (when the policy allows scripts) is its model.
 	Error load_page(HtmlView *p_view, const String &p_page);

@@ -31,6 +31,7 @@
 #include "html_mods.h"
 
 #include "html_component.h"
+#include "html_mods_sandbox.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -135,9 +136,9 @@ void HtmlMods::clear_policies() {
 }
 
 HtmlMods::ScriptPolicy HtmlMods::effective_policy(ScriptPolicy p_configured, bool p_web, bool p_allow_full_on_web, String *r_note) {
-	if (p_configured == SCRIPTS_SANDBOXED) {
+	if (p_configured == SCRIPTS_SANDBOXED && !HtmlUI::ModSandbox::is_available()) {
 		if (r_note) {
-			*r_note = "the policy is SANDBOXED, and confined scripts are not available yet: its scripts are not loaded.";
+			*r_note = "the policy is SANDBOXED, and this build has no gdscript module to confine scripts with: its scripts are not loaded.";
 		}
 		return SCRIPTS_NONE;
 	}
@@ -371,6 +372,8 @@ void HtmlMod::_read_manifest() {
 			messages.push_back(note.is_empty() ? String("the policy for this mod is NONE: its scripts are not loaded.") : "its scripts are not loaded: " + note);
 		} else {
 			scripts_ok = policy >= requested;
+			// A mod written for the sandbox is run in it, even where the developer would allow more.
+			confined = MIN(policy, requested) == HtmlMods::SCRIPTS_SANDBOXED;
 			if (!scripts_ok) {
 				messages.push_back("it asks for scripts above what the policy allows: its scripts are not loaded.");
 			}
@@ -403,6 +406,19 @@ void HtmlMod::_register_components() {
 			messages.push_back(vformat("component '%s': the tag <%s> is already taken by the game or another mod; it is not registered.", n, tag));
 			continue;
 		}
+		if (confined) {
+			Ref<Script> confined_script;
+			if (scripts_ok && !e.script.is_empty()) {
+				String problem;
+				confined_script = _confined_script(e.script, problem);
+				if (confined_script.is_null()) {
+					messages.push_back(vformat("component '%s': %s The component has no behaviour.", n, problem));
+				}
+			}
+			HtmlUI::ComponentRegistry::register_sandboxed_mod(tag, e.html, confined_script, id);
+			tags.push_back(StringName(tag));
+			continue;
+		}
 		String script;
 		if (scripts_ok && !e.script.is_empty()) {
 			if (FileAccess::exists(e.script)) {
@@ -421,6 +437,9 @@ void HtmlMod::load() {
 		return;
 	}
 	unload();
+	// A fresh guard: loading a mod again is how the game gives a disabled one another go.
+	guard = confined ? HtmlUI::ModSandbox::make_guard(id) : Ref<RefCounted>();
+	confined_scripts.clear();
 	_register_components();
 }
 
@@ -454,11 +473,36 @@ String HtmlMod::get_component_tag(const String &p_name) const {
 	return components.has(p_name) ? id + "-" + p_name : String();
 }
 
+Ref<Script> HtmlMod::_confined_script(const String &p_path, String &r_problem) {
+	HashMap<String, Ref<Script>>::Iterator found = confined_scripts.find(p_path);
+	if (found) {
+		return found->value;
+	}
+	if (guard.is_null()) {
+		guard = HtmlUI::ModSandbox::make_guard(id);
+	}
+	Ref<Script> script = HtmlUI::ModSandbox::load_script(p_path, guard, r_problem);
+	if (script.is_valid()) {
+		confined_scripts[p_path] = script;
+	}
+	return script;
+}
+
+bool HtmlMod::is_disabled() const {
+	return HtmlUI::ModSandbox::is_disabled(guard);
+}
+
+String HtmlMod::get_disabled_reason() const {
+	return HtmlUI::ModSandbox::get_disabled_reason(guard);
+}
+
 // A script of a mod made into the object a page's handlers resolve to. Null with r_problem set when it cannot be.
-static Variant instantiate_page_script(const String &p_path, String &r_problem) {
-	Ref<Script> script = ResourceLoader::load(p_path);
+Variant HtmlMod::_instantiate_page_script(const String &p_path, String &r_problem) {
+	Ref<Script> script = confined ? _confined_script(p_path, r_problem) : Ref<Script>(ResourceLoader::load(p_path));
 	if (script.is_null()) {
-		r_problem = vformat("its script '%s' could not be loaded.", p_path);
+		if (r_problem.is_empty()) {
+			r_problem = vformat("its script '%s' could not be loaded.", p_path);
+		}
 		return Variant();
 	}
 	if (!script->can_instantiate()) {
@@ -496,7 +540,7 @@ Error HtmlMod::load_page(HtmlView *p_view, const String &p_page) {
 	Variant model;
 	if (scripts_ok && !page->value.script.is_empty()) {
 		String problem;
-		model = instantiate_page_script(page->value.script, problem);
+		model = _instantiate_page_script(page->value.script, problem);
 		if (!problem.is_empty()) {
 			problems.push_back(problem);
 		}
@@ -532,4 +576,6 @@ void HtmlMod::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_component_tag", "name"), &HtmlMod::get_component_tag);
 	ClassDB::bind_method(D_METHOD("load_page", "view", "page"), &HtmlMod::load_page);
 	ClassDB::bind_method(D_METHOD("unload"), &HtmlMod::unload);
+	ClassDB::bind_method(D_METHOD("is_disabled"), &HtmlMod::is_disabled);
+	ClassDB::bind_method(D_METHOD("get_disabled_reason"), &HtmlMod::get_disabled_reason);
 }

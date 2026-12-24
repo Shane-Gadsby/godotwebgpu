@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/config/project_settings.h"
+#include "core/core_globals.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
@@ -40,6 +41,7 @@
 #include "modules/html_ui/view/html_component.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_mods.h"
+#include "modules/html_ui/view/html_mods_sandbox.h"
 #include "modules/html_ui/view/html_view.h"
 
 // Mods (view/html_mods.cpp; task 798): a folder with a mod.json, the developer's script policy, and what a view of a mod gets.
@@ -197,11 +199,12 @@ TEST_CASE("[HtmlUI][Mods] the developer's policy: the mod id, then the longest s
 	CHECK(HtmlMods::get_script_policy("y", "user://elsewhere/y") == HtmlMods::SCRIPTS_NONE);
 }
 
-TEST_CASE("[HtmlUI][Mods] what the platform allows: SANDBOXED runs nothing yet, FULL is refused on the web unless allowed (task 798)") {
+TEST_CASE("[HtmlUI][Mods] what the platform allows: SANDBOXED confines, FULL is refused on the web unless allowed (task 798)") {
 	String note;
 	CHECK(HtmlMods::effective_policy(HtmlMods::SCRIPTS_NONE, false, false) == HtmlMods::SCRIPTS_NONE);
-	CHECK(HtmlMods::effective_policy(HtmlMods::SCRIPTS_SANDBOXED, false, false, &note) == HtmlMods::SCRIPTS_NONE);
-	CHECK(note.contains("not available yet"));
+	CHECK(HtmlMods::effective_policy(HtmlMods::SCRIPTS_SANDBOXED, false, false, &note) == HtmlMods::SCRIPTS_SANDBOXED);
+	CHECK(HtmlMods::effective_policy(HtmlMods::SCRIPTS_SANDBOXED, true, false) == HtmlMods::SCRIPTS_SANDBOXED);
+	CHECK(note.is_empty());
 	CHECK(HtmlMods::effective_policy(HtmlMods::SCRIPTS_FULL, false, false) == HtmlMods::SCRIPTS_FULL);
 	note = String();
 	CHECK(HtmlMods::effective_policy(HtmlMods::SCRIPTS_FULL, true, false, &note) == HtmlMods::SCRIPTS_NONE);
@@ -304,8 +307,8 @@ TEST_CASE("[HtmlUI][Mods] a mod asking above the policy, or declaring scripts it
 	clear_env("HTMLUI_MODS_ASK");
 	Ref<HtmlMod> sandboxed = HtmlMods::load_mod(loud);
 	CHECK(sandboxed->get_configured_policy() == HtmlMods::SCRIPTS_SANDBOXED);
-	CHECK(sandboxed->get_policy() == HtmlMods::SCRIPTS_NONE);
-	CHECK(has_message(sandboxed, "not available yet"));
+	CHECK(sandboxed->get_policy() == HtmlMods::SCRIPTS_SANDBOXED);
+	CHECK(has_message(sandboxed, "above what the policy allows"));
 	view = make_view();
 	CHECK(sandboxed->load_page(view, "main") == OK);
 	view->update_now();
@@ -355,6 +358,211 @@ TEST_CASE("[HtmlUI][Mods] a mod cannot take a tag the game or another mod alread
 	mod->unload(); // does not remove what it never registered
 	CHECK(HtmlUI::ComponentRegistry::find("mods-taken-card") != nullptr);
 	HtmlView::unregister_component("mods-taken-card");
+}
+
+// A sandboxed mod: `card.gd` is p_component, `main.gd` p_page.
+static String make_sandbox_mod(const String &p_id, const String &p_component, const String &p_page = String(), const String &p_asks = "sandboxed") {
+	const String dir = TEST_DIR.path_join(p_id);
+	write_file(dir.path_join("mod.json"),
+			"{ \"id\": \"" + p_id + "\", \"api\": 1, \"scripts\": \"" + p_asks + "\", \"pages\": { \"main\": { \"html\": \"main.html\"" +
+					(p_page.is_empty() ? String() : String(", \"script\": \"main.gd\"")) + " } }, \"components\": { \"card\": { \"html\": \"card.html\", \"script\": \"card.gd\" } } }\n");
+	write_file(dir.path_join("main.html"), "<!DOCTYPE html><html><body><p id='hello'>{{ hello() }}</p><" + p_id + "-card id='c' greet='yo'></" + p_id + "-card></body></html>");
+	write_file(dir.path_join("card.html"), "<div id='inner'>card</div>");
+	write_file(dir.path_join("card.gd"), p_component);
+	if (!p_page.is_empty()) {
+		write_file(dir.path_join("main.gd"), p_page);
+	}
+	return dir;
+}
+
+// The settings of the sandbox's limits, put back after.
+struct SandboxSetting {
+	String name;
+	Variant was;
+	SandboxSetting(const String &p_name, const Variant &p_value) :
+			name("html_ui/mods/sandbox/" + p_name) {
+		was = ProjectSettings::get_singleton()->get_setting(name);
+		ProjectSettings::get_singleton()->set_setting(name, p_value);
+	}
+	~SandboxSetting() { ProjectSettings::get_singleton()->set_setting(name, was); }
+};
+
+struct ShownMod {
+	Ref<HtmlMod> mod;
+	HtmlView *view = nullptr;
+
+	ShownMod(const String &p_dir, HtmlMods::ScriptPolicy p_policy) {
+		HtmlMods::clear_policies();
+		HtmlMods::set_default_script_policy(p_policy);
+		ERR_PRINT_OFF;
+		mod = HtmlMods::load_mod(p_dir);
+		view = make_view();
+		mod->load_page(view, "main");
+		view->update_now();
+		ERR_PRINT_ON;
+	}
+	Ref<HtmlElement> card() const { return view->get_element_by_id("c"); }
+	~ShownMod() {
+		memdelete(view);
+		mod->unload();
+	}
+};
+
+static const char *const SANDBOX_CARD =
+		"extends HtmlComponent\n"
+		"@export var greet := \"\"\n"
+		"var clicks := 0\n"
+		"func _ready(h: HtmlElement):\n"
+		"\th.query_selector(\"#inner\").text_content = \"ready \" + greet\n"
+		"\thost.add_class(\"was-ready\")\n"
+		"\thost.add_event_listener(\"click\", _on_click)\n"
+		"func _on_click(e: HtmlEvent):\n"
+		"\tclicks += 1\n"
+		"\te.current_target.set_attribute(\"data-clicks\", str(clicks) + e.type)\n";
+
+TEST_CASE("[HtmlUI][Mods] SANDBOXED: a mod's component and page scripts run, confined (task 805)") {
+	ScriptingOn scripting;
+	const String dir = make_sandbox_mod("mods-safe", SANDBOX_CARD, "extends RefCounted\nfunc hello():\n\treturn 'safe'\n");
+	ShownMod shown(dir, HtmlMods::SCRIPTS_SANDBOXED);
+	CHECK(shown.mod->get_policy() == HtmlMods::SCRIPTS_SANDBOXED);
+	CHECK_MESSAGE(shown.mod->get_messages().is_empty(), String(" ").join(shown.mod->get_messages()));
+	CHECK_FALSE(shown.mod->is_disabled());
+	CHECK(shown.view->get_sandbox());
+	CHECK(shown.view->get_element_by_id("hello")->get_text_content() == "safe");
+	CHECK(shown.view->get_element_by_id("inner")->get_text_content() == "ready yo");
+	CHECK(shown.card()->has_class("was-ready"));
+	shown.card()->click();
+	CHECK(String(shown.card()->get_attribute("data-clicks")) == "1click");
+}
+
+TEST_CASE("[HtmlUI][Mods] SANDBOXED: what reaches out of the sandbox works under FULL and not confined (task 805)") {
+	ScriptingOn scripting;
+	// Each runs in `_ready`, before the mark that says it got through. Run first under FULL, or the test proves nothing.
+	const char *at_run_time[] = {
+		"h.get_parent()",
+		"h.closest(\"body\")",
+		"h.get_next_sibling()",
+		"h.get_previous_sibling()",
+		"h.get_model()",
+		"h.get_component()",
+		"h.call(\"get_parent\")",
+		"h.get_script()",
+		"h.set(\"inner_html\", \"x\")",
+		"var f = h.get_tag_name\n\tf.call()",
+		"h.insert_adjacent_html(\"afterend\", \"<p></p>\")",
+		"h.set_model(1)",
+		"h.get_binding_variable(\"x\")",
+		"set(\"host\", null)",
+		"host = null",
+		"get_class()",
+		"h.get_parent_element_does_not_exist_either.call()",
+		"h.follow(null)",
+		"h.set_files([], false)",
+	};
+	int index = 0;
+	for (const char *body : at_run_time) {
+		CAPTURE(body);
+		if (String(body).contains("does_not_exist")) {
+			continue;
+		}
+		const String script = String("extends HtmlComponent\nfunc _ready(h):\n\t") + body + "\n\th.set_attribute(\"data-through\", \"1\")\n";
+		const String id = "mods-out" + itos(index++);
+		{
+			ShownMod full(make_sandbox_mod(id, script, String(), "full"), HtmlMods::SCRIPTS_FULL);
+			CHECK_MESSAGE(full.card()->has_attribute("data-through"), "The control must get through under FULL.");
+		}
+		ShownMod confined(make_sandbox_mod(id + "s", script), HtmlMods::SCRIPTS_SANDBOXED);
+		CHECK_FALSE(confined.card()->has_attribute("data-through"));
+	}
+	// Names refused while compiling: the whole script, and the component has no behaviour.
+	const char *at_compile_time[] = { "OS.get_name()", "Engine.get_main_loop()", "load(\"res://x.gd\")", "FileAccess.open(\"user://x\", 1)", "HtmlMods.clear_policies()", "HtmlView.new()", "HtmlElement.new()",
+		"Engine.get_singleton(\"OS\")", "ClassDB.instantiate(\"Node\")", "Callable(OS, \"get_name\")", "instance_from_id(1)",
+		"ProjectSettings.get_setting(\"x\")", "Expression.new()", "preload(\"res://x.gd\")", "get_node(\"/root\")" };
+	for (const char *body : at_compile_time) {
+		CAPTURE(body);
+		const String script = String("extends HtmlComponent\nfunc _ready(h):\n\th.set_attribute(\"data-through\", \"1\")\n\t") + body + "\n";
+		ShownMod confined(make_sandbox_mod("mods-compile" + itos(index++), script), HtmlMods::SCRIPTS_SANDBOXED);
+		CHECK(confined.card()->get_component().is_null());
+		CHECK(has_message(confined.mod, "does not compile"));
+		CHECK_FALSE(confined.card()->has_attribute("data-through"));
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] SANDBOXED: a component is shown only in a sandboxed view, and elements elsewhere are inert (task 805)") {
+	ScriptingOn scripting;
+	const String dir = make_sandbox_mod("mods-view", SANDBOX_CARD);
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_SANDBOXED);
+	Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+	const String html = "<!DOCTYPE html><body><mods-view-card id='c'></mods-view-card><p id='p'>game</p></body>";
+	for (const bool sandboxed : { true, false }) {
+		CAPTURE(sandboxed);
+		HtmlView *view = make_view();
+		view->set_sandbox(sandboxed);
+		view->load_html_string(html);
+		ERR_PRINT_OFF;
+		view->update_now();
+		ERR_PRINT_ON;
+		CHECK(view->get_element_by_id("c")->get_component().is_valid() == sandboxed);
+		CHECK((view->get_element_by_id("c")->get_child_count() > 0) == sandboxed);
+
+		// The same script handed an element of this view: it can write to it only while the view is sandboxed.
+		write_file(TEST_DIR.path_join("touch.gd"), "extends RefCounted\nfunc run(e):\n\te.set_attribute(\"data-touched\", \"1\")\n");
+		Ref<RefCounted> guard = HtmlUI::ModSandbox::make_guard("touch");
+		String problem;
+		Ref<Script> script = HtmlUI::ModSandbox::load_script(TEST_DIR.path_join("touch.gd"), guard, problem);
+		REQUIRE_MESSAGE(script.is_valid(), problem);
+		Ref<RefCounted> toucher;
+		toucher.instantiate();
+		toucher->set_script(script);
+		ERR_PRINT_OFF;
+		toucher->call("run", view->get_element_by_id("p"));
+		ERR_PRINT_ON;
+		CHECK(view->get_element_by_id("p")->has_attribute("data-touched") == sandboxed);
+		memdelete(view);
+	}
+	mod->unload();
+}
+
+TEST_CASE("[HtmlUI][Mods] SANDBOXED: a script too large, or already loaded as an ordinary one, is not loaded (task 805)") {
+	ScriptingOn scripting;
+	const String big = String("extends HtmlComponent\n# ") + String("x").repeat(2000) + "\n";
+	{
+		SandboxSetting size("max_script_size_kb", 1);
+		ShownMod shown(make_sandbox_mod("mods-big", big), HtmlMods::SCRIPTS_SANDBOXED);
+		CHECK(has_message(shown.mod, "larger than"));
+		CHECK(shown.card()->get_component().is_null());
+	}
+	{
+		ShownMod shown(make_sandbox_mod("mods-small", big), HtmlMods::SCRIPTS_SANDBOXED);
+		CHECK(shown.card()->get_component().is_valid());
+	}
+
+	const String dir = make_sandbox_mod("mods-shared", "extends HtmlComponent\n");
+	Ref<Script> ordinary = ResourceLoader::load(dir.path_join("card.gd"));
+	REQUIRE(ordinary.is_valid());
+	ShownMod shown(dir, HtmlMods::SCRIPTS_SANDBOXED);
+	CHECK(has_message(shown.mod, "already loaded"));
+	CHECK(shown.card()->get_component().is_null());
+}
+
+TEST_CASE("[HtmlUI][Mods] SANDBOXED: a mod that passes a limit is disabled until it is loaded again (task 805)") {
+	ScriptingOn scripting;
+	const String dir = make_sandbox_mod("mods-noisy",
+			"extends HtmlComponent\nfunc _ready(h):\n\tfor i in 10:\n\t\tprint(\"noise\")\n\th.set_attribute(\"data-through\", \"1\")\n");
+	CoreGlobals::print_line_enabled = false;
+	{
+		ShownMod fine(dir, HtmlMods::SCRIPTS_SANDBOXED);
+		CHECK_FALSE(fine.mod->is_disabled());
+		CHECK(fine.card()->has_attribute("data-through"));
+	}
+	{
+		SandboxSetting lines("log_lines_per_second", 3);
+		ShownMod noisy(dir, HtmlMods::SCRIPTS_SANDBOXED);
+		CHECK(noisy.mod->is_disabled());
+		CHECK(noisy.mod->get_disabled_reason().contains("printed"));
+		CHECK_FALSE(noisy.card()->has_attribute("data-through"));
+	}
+	CoreGlobals::print_line_enabled = true;
 }
 
 } // namespace TestHtmlUIMods
