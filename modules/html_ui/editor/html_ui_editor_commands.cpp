@@ -573,6 +573,17 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 						}
 						return p_arg >= 6 && e->selection.size() < 3 ? TTR("Select three or more elements to spread them.") : String(); }, i));
 		}
+		{
+			// Layout presets (task 649): like Control's anchor presets, one per place, and the containers. Palette and menu entries; no keys.
+			for (int i = 0; i < HtmlUI::LP_COUNT; i++) {
+				const String name = HtmlUI::DesignerGeometry::layout_preset_name(i);
+				r_list.push_back(add(vformat("layout_preset_%d", i), vformat(TTR("Pin to %s"), TTR(name)), "Design", 0, SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->designer->layout_preset(p_arg); }, [](const HtmlUIEditor *e, int) { return _why_no_element(e); }, i));
+			}
+			const char *const CONTAINERS[6] = { "Make It a Row", "Make It a Column", "Make It a Centred Box", "Make It a Grid of 2 Columns", "Make It a Grid of 3 Columns", "Make It a Grid of 4 Columns" };
+			for (int i = 0; i < 6; i++) {
+				r_list.push_back(add(vformat("container_preset_%d", i), TTR(CONTAINERS[i]), "Design", 0, SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->designer->container_preset(p_arg < 3 ? p_arg : 3, p_arg < 3 ? 0 : p_arg - 1); }, [](const HtmlUIEditor *e, int) { return _why_no_element(e); }, i));
+			}
+		}
 	}
 
 	// ---- Source: the keys of the code editor (it handles them; here for the list and the palette) ----

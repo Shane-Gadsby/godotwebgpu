@@ -46,6 +46,7 @@
 #include "scene/gui/flow_container.h"
 #include "scene/gui/grid_container.h"
 #include "scene/gui/label.h"
+#include "scene/gui/menu_button.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/spin_box.h"
 #include "scene/gui/tab_container.h"
@@ -1184,7 +1185,7 @@ void HtmlUIDesigner::_live(const Vector<NodeProps> &p_edits) {
 	start_target = start;
 }
 
-bool HtmlUIDesigner::_commit_properties(const Vector<NodeProps> &p_edits, const String &p_action) {
+bool HtmlUIDesigner::_commit_properties(const Vector<NodeProps> &p_edits, const String &p_action, bool p_name_unnamed) {
 	Vector<DesignerEdit> edits;
 	for (const NodeProps &np : p_edits) {
 		DesignerEdit e;
@@ -1194,7 +1195,7 @@ bool HtmlUIDesigner::_commit_properties(const Vector<NodeProps> &p_edits, const 
 	}
 	HtmlUIStyleFiles::TextSource text;
 	text.set_own(editor->path, editor->source);
-	const DesignerPlan plan = DesignerPatch::plan(_page(), edits, text);
+	const DesignerPlan plan = p_name_unnamed ? DesignerPatch::plan_named(_page(), edits, text) : DesignerPatch::plan(_page(), edits, text);
 	if (!plan.error.is_empty()) {
 		_status(plan.error, true);
 		return false;
@@ -2074,6 +2075,98 @@ void HtmlUIDesigner::_container_property(const String &p_name, const String &p_v
 	_commit_properties(edits, TTR("Container"));
 }
 
+void HtmlUIDesigner::layout_preset(int p_preset) {
+	if (p_preset < 0 || p_preset >= LP_COUNT) {
+		return;
+	}
+	HtmlView *hv = view_of(editor);
+	if (!hv || editor->selection.is_empty()) {
+		_status(TTR("Select an element to pin first."), true);
+		return;
+	}
+	Vector<NodeProps> edits;
+	Vector<int> parents_made_relative;
+	String form;
+	for (int n : editor->selection) {
+		if (_is_root_element(n)) {
+			continue;
+		}
+		Ref<HtmlElement> el = hv->query_selector(vformat("[data-hu-n=\"%d\"]", n));
+		if (el.is_null() || !el->is_valid()) {
+			continue;
+		}
+		Ref<HtmlElement> parent = el->get_parent();
+		const bool has_parent = parent.is_valid() && parent->is_valid();
+		const String parent_display = has_parent ? parent->get_computed_style("display") : String("block");
+		LayoutPresetContext c;
+		c.position = el->get_computed_style("position");
+		const bool out_of_flow = c.position == "absolute" || c.position == "fixed";
+		if (!out_of_flow && is_flex(parent_display)) {
+			c.kind = LayoutPresetContext::FLEX_ITEM;
+			c.column = parent->get_computed_style("flex-direction").begins_with("column");
+		} else if (!out_of_flow && is_grid(parent_display)) {
+			c.kind = LayoutPresetContext::GRID_ITEM;
+		}
+		const Array matched = hv->get_matched_declarations(el);
+		for (int i = 0; i < matched.size(); i++) {
+			const Dictionary d = matched[i];
+			if (String(d.get("property", String())) == "inset" && !bool(d.get("overridden", false)) && String(d.get("kind", String())) != "ua") {
+				c.inset_declared = true;
+			}
+		}
+		const LayoutPresetResult r = DesignerGeometry::layout_preset(p_preset, c);
+		NodeProps np;
+		np.node = n;
+		np.properties = r.properties;
+		edits.push_back(np);
+		form = c.kind == LayoutPresetContext::POSITIONED ? TTR("position and insets") : (c.kind == LayoutPresetContext::FLEX_ITEM ? TTR("align-self and auto margins") : TTR("justify-self and align-self"));
+		if (r.needs_positioned_parent && has_parent) {
+			// What it is pinned to is the nearest positioned ancestor: the parent is made one, so it is the parent and not the page.
+			const int parent_node = editor->_node_for_element(Variant(parent));
+			if (parent_node >= 0 && !_is_root_element(parent_node) && parent->get_computed_style("position") == "static" && !parents_made_relative.has(parent_node)) {
+				parents_made_relative.push_back(parent_node);
+				NodeProps pp;
+				pp.node = parent_node;
+				pp.properties.push_back({ "position", "relative" });
+				edits.push_back(pp);
+			}
+		}
+	}
+	if (edits.is_empty()) {
+		_status(TTR("The page's root element cannot be pinned. Select an element inside it."), true);
+		return;
+	}
+	_commit_properties(edits, vformat(TTR("Layout: %s (%s)"), TTR(DesignerGeometry::layout_preset_name(p_preset)), form), true);
+}
+
+void HtmlUIDesigner::container_preset(int p_kind, int p_columns) {
+	HtmlView *hv = view_of(editor);
+	if (!hv || editor->selection.is_empty()) {
+		_status(TTR("Select an element to lay out first."), true);
+		return;
+	}
+	Vector<NodeProps> edits;
+	for (int n : editor->selection) {
+		if (_is_root_element(n)) {
+			continue;
+		}
+		Ref<HtmlElement> el = hv->query_selector(vformat("[data-hu-n=\"%d\"]", n));
+		if (el.is_null() || !el->is_valid()) {
+			continue;
+		}
+		NodeProps np;
+		np.node = n;
+		np.properties = DesignerGeometry::container_preset(ContainerPreset(p_kind), p_columns, is_grid(el->get_computed_style("display")), el->get_computed_style("flex-direction").begins_with("column"));
+		edits.push_back(np);
+	}
+	if (edits.is_empty()) {
+		_status(TTR("The page's root element cannot be laid out this way. Select an element inside it."), true);
+		return;
+	}
+	static const char *const NAMES[4] = { "Row", "Column", "Centred", "Grid" };
+	_commit_properties(edits, vformat(TTR("Container: %s"), TTR(NAMES[CLAMP(p_kind, 0, 3)])), true);
+}
+
 void HtmlUIDesigner::_container_cell(int p_x, int p_y) {
 	if (editor->selected_node < 0) {
 		return;
@@ -2130,6 +2223,7 @@ void HtmlUIDesigner::_update_pane() {
 		}
 	}
 	pane->set_container(container, display, direction, justify, justify_items, align_items, gap);
+	pane->set_layout_visible(active && count > 0);
 }
 
 // Where something added "near the selection" goes: inside the selected element when it can hold it, else after it. Elements being pasted
@@ -2235,6 +2329,43 @@ HtmlUIDesignPane::HtmlUIDesignPane(HtmlUIDesigner *p_designer) :
 		}
 		align->add_child(b);
 	}
+
+	VBoxContainer *layout = memnew(VBoxContainer);
+	layout_box = layout;
+	add_child(layout);
+	Label *layout_title = memnew(Label);
+	layout_title->set_text(TTR("Layout presets"));
+	layout->add_child(layout_title);
+	HBoxContainer *layout_row = memnew(HBoxContainer);
+	layout->add_child(layout_row);
+	pin_menu = memnew(MenuButton);
+	pin_menu->set_text(TTR("Pin to..."));
+	pin_menu->set_flat(false);
+	pin_menu->set_tooltip_text(TTR("Pin the selection to a corner, an edge or the centre of its parent, or fill it, like Control's anchor presets. A positioned element gets position and insets; a flex or grid item gets align-self, justify-self or auto margins. Written to the element's rule in the page's sheet (a class is added when it has none)."));
+	for (int i = 0; i < LP_COUNT; i++) {
+		pin_menu->get_popup()->add_item(TTR(DesignerGeometry::layout_preset_name(i)), i);
+		if (i % 4 == 3 && i < LP_COUNT - 1) {
+			pin_menu->get_popup()->add_separator();
+		}
+	}
+	pin_menu->get_popup()->connect("id_pressed", callable_mp(this, &HtmlUIDesignPane::_pin_chosen));
+	layout_row->add_child(pin_menu);
+	container_menu = memnew(MenuButton);
+	container_menu->set_text(TTR("Make it a..."));
+	container_menu->set_flat(false);
+	container_menu->set_tooltip_text(TTR("Turn the selected element into a row, a column, a centred box or a grid: display and the properties that go with it, written to its rule."));
+	{
+		PopupMenu *popup = container_menu->get_popup();
+		popup->add_item(TTR("Row"), 0);
+		popup->add_item(TTR("Column"), 1);
+		popup->add_item(TTR("Centred box"), 2);
+		popup->add_separator();
+		popup->add_item(TTR("Grid of 2 columns"), 3);
+		popup->add_item(TTR("Grid of 3 columns"), 4);
+		popup->add_item(TTR("Grid of 4 columns"), 5);
+		popup->connect("id_pressed", callable_mp(this, &HtmlUIDesignPane::_container_chosen));
+	}
+	layout_row->add_child(container_menu);
 
 	VBoxContainer *box = memnew(VBoxContainer);
 	container_box = box;
@@ -2346,6 +2477,22 @@ void HtmlUIDesignPane::set_container(bool p_visible, const String &p_display, co
 		cell_buttons[i]->set_disabled(!flex && !grid);
 	}
 	updating = false;
+}
+
+void HtmlUIDesignPane::set_layout_visible(bool p_visible) {
+	layout_box->set_visible(p_visible);
+}
+
+void HtmlUIDesignPane::_pin_chosen(int p_id) {
+	designer->layout_preset(p_id);
+}
+
+void HtmlUIDesignPane::_container_chosen(int p_id) {
+	if (p_id < 3) {
+		designer->container_preset(p_id, 0);
+	} else {
+		designer->container_preset(CP_GRID, p_id - 1);
+	}
 }
 
 void HtmlUIDesignPane::set_palette(const Vector<PaletteItem> &p_items) {

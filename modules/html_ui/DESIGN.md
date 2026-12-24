@@ -1670,6 +1670,21 @@ Each gesture is one `EditorUndoRedoManager` action; the status line and the tab 
 `tests/html_ui_designer/run.sh` drives real drags (select, marquee, resize, Shift and Alt, move, snap guide, padding and margin grips, gap bar, align, container grid, reorder, copy,
 palette insert) and checks the bytes on disk after each and after undo.
 
+## Designer: layout presets (task 649)
+
+**Layout presets.** The Design tab's "Pin to..." menu and the commands `html_ui/layout_preset_0..15` ("Pin to Top Left" ... "Fill Parent") are Control's 16
+anchor presets for a page: a corner, an edge, the centre, a band along an edge or the whole parent (`DesignerGeometry::layout_preset(index, context)`, index =
+vertical * 4 + horizontal, each axis start, centre, end or stretch). What an element gets depends on where it sits: an **absolute or fixed element** (or a
+block child, which is made `position: absolute`, and its parent `position: relative` when that is `static`, so it pins to the parent and not the page)
+gets the sides it is pinned to (`top`/`right`/`bottom`/`left`, the others taken away; `inset` when the preset fills the parent or the element already
+declares `inset`) and `translate: -50% -50%` to centre, and a stretch takes `width` or `height` away; a **flex item** gets `align-self` across and auto
+margins along the main axis (`flex-grow: 1` to stretch); a **grid item** gets `justify-self` and `align-self`. The "Make it a..." menu (commands
+`html_ui/container_preset_0..5`) turns the selected element into a row, a column, a centred box or a grid of 2, 3 or 4 columns
+(`DesignerGeometry::container_preset`). Both write through `DesignerPatch::plan_named()`: the same placement as every designer edit (the rule that wins the
+cascade, else a rule for the element's id or class in the page's sheet), and an element with **no id and no class**, which `plan()` would give a style attribute,
+is first given a class `<tag>-<n>` (the lowest not used in the page or its sheets) and the rule goes in the sheet; with no sheet to write to it keeps the style
+attribute. One undo step ("Layout: Top Right (align-self and auto margins)"), selection kept.
+
 ## Designer leftovers: group resize, arrow keys in the flow, Alt-copy of offset elements (task 384)
 
 Three gestures of the visual page designer (`editor/html_ui_designer.*`) that task 294 left out. Each is one text patch and one undo step.

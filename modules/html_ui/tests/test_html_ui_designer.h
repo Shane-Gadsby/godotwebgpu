@@ -857,6 +857,143 @@ TEST_CASE("[HtmlUI][EditorTools][Designer] the 3 x 3 grid of a container writes 
 	CHECK(DesignerGeometry::container_cell(false, false, "flex-start", "normal") == Vector2i(-1, -1));
 }
 
+// ---- Layout presets (task 649) ----
+
+TEST_CASE("[HtmlUI][EditorTools][Designer] layout presets: a positioned element is pinned with position, insets and a translate") {
+	LayoutPresetContext c;
+	CHECK(DesignerGeometry::layout_preset_name(0) == "Top Left");
+	CHECK(DesignerGeometry::layout_preset_name(LP_FILL) == "Fill Parent");
+	LayoutPresetResult r = DesignerGeometry::layout_preset(0, c);
+	CHECK(props(r.properties) == "position: absolute; top: 0; right: ; bottom: ; left: 0; translate: ");
+	CHECK(r.needs_positioned_parent);
+	r = DesignerGeometry::layout_preset(10, c); // Bottom right.
+	CHECK(props(r.properties) == "position: absolute; top: ; right: 0; bottom: 0; left: ; translate: ");
+	r = DesignerGeometry::layout_preset(5, c); // Centre.
+	CHECK(props(r.properties) == "position: absolute; top: 50%; right: ; bottom: ; left: 50%; translate: -50% -50%");
+	r = DesignerGeometry::layout_preset(3, c); // Top wide: the width goes, so the two sides decide it.
+	CHECK(props(r.properties) == "position: absolute; top: 0; right: 0; bottom: ; left: 0; translate: ; width: ");
+	r = DesignerGeometry::layout_preset(LP_FILL, c);
+	CHECK(props(r.properties) == "position: absolute; inset: 0; top: ; right: ; bottom: ; left: ; translate: ; width: ; height: ");
+
+	// Already placed: its position stays, and the parent is not asked to be positioned. An element that uses `inset` gets it written whole.
+	c.position = "fixed";
+	r = DesignerGeometry::layout_preset(2, c);
+	CHECK(props(r.properties) == "top: 0; right: 0; bottom: ; left: ; translate: ");
+	CHECK_FALSE(r.needs_positioned_parent);
+	c.inset_declared = true;
+	r = DesignerGeometry::layout_preset(2, c);
+	CHECK(props(r.properties) == "inset: 0 0 auto auto; top: ; right: ; bottom: ; left: ; translate: ");
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Designer] layout presets: a flex or grid item is aligned the way its container lays it out") {
+	LayoutPresetContext c;
+	c.kind = LayoutPresetContext::FLEX_ITEM;
+	LayoutPresetResult r = DesignerGeometry::layout_preset(2, c); // Top right in a row: the free space goes before it.
+	CHECK(props(r.properties) == "margin-left: auto; margin-right: ; flex-grow: ; align-self: flex-start");
+	r = DesignerGeometry::layout_preset(5, c); // Centre.
+	CHECK(props(r.properties) == "margin-left: auto; margin-right: auto; flex-grow: ; align-self: center");
+	r = DesignerGeometry::layout_preset(LP_FILL, c);
+	CHECK(props(r.properties) == "margin-left: ; margin-right: ; flex-grow: 1; align-self: stretch");
+	c.column = true; // The main axis runs down: vertical is the one with margins and grow.
+	r = DesignerGeometry::layout_preset(11, c); // Bottom wide.
+	CHECK(props(r.properties) == "margin-top: auto; margin-bottom: ; flex-grow: ; align-self: stretch");
+	r = DesignerGeometry::layout_preset(0, c);
+	CHECK(props(r.properties) == "margin-top: ; margin-bottom: auto; flex-grow: ; align-self: flex-start");
+	c.kind = LayoutPresetContext::GRID_ITEM;
+	r = DesignerGeometry::layout_preset(6, c); // Centre right.
+	CHECK(props(r.properties) == "justify-self: end; align-self: center");
+	CHECK_FALSE(r.needs_positioned_parent);
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Designer] container presets: row, column, centred and a grid of N") {
+	CHECK(props(DesignerGeometry::container_preset(CP_ROW, 0, true, false)) == "display: flex; flex-direction: ; grid-template-columns: ");
+	CHECK(props(DesignerGeometry::container_preset(CP_COLUMN, 0, false, false)) == "display: flex; flex-direction: column; grid-template-columns: ");
+	CHECK(props(DesignerGeometry::container_preset(CP_CENTRED, 0, false, false)) == "display: flex; justify-content: center; align-items: center");
+	CHECK(props(DesignerGeometry::container_preset(CP_CENTRED, 0, false, true)) == "display: flex; justify-content: center; align-items: center");
+	CHECK(props(DesignerGeometry::container_preset(CP_CENTRED, 0, true, false)) == "display: grid; justify-items: center; align-items: center");
+	CHECK(props(DesignerGeometry::container_preset(CP_GRID, 3, false, false)) == "display: grid; flex-direction: ; grid-template-columns: repeat(3, 1fr)");
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Designer] a preset on an element with no name gets a class and a rule in the sheet, not a style attribute") {
+	const String html = "<!DOCTYPE html>\n<html>\n<head>\n\t<link rel=\"stylesheet\" href=\"designer.css\">\n</head>\n<body>\n\t<main>\n\t\t<div>unnamed</div>\n\t\t<div class=\"div-1\">taken</div>\n\t</main>\n</body>\n</html>\n";
+	Fixture f(html, ".div-1 { color: red; }\n");
+	DesignerEdit e;
+	{
+		const HtmlSourceTree tree = HtmlSourceTree::scan(html);
+		Vector<int> elements;
+		tree.get_elements(elements);
+		for (int i = 0; i < elements.size(); i++) {
+			if (tree.get(elements[i]).tag == "div" && !tree.get(elements[i]).find_attribute("class")) {
+				e.element.ordinal = i;
+				e.element.tag = "div";
+			}
+		}
+		REQUIRE(e.element.ordinal >= 0);
+		Ref<HtmlElement> el = f.view->query_selector("main > div");
+		REQUIRE(el.is_valid());
+		e.element.matched = f.view->get_matched_declarations(el);
+	}
+	e.properties.push_back({ "position", "absolute" });
+	e.properties.push_back({ "top", "0" });
+	e.properties.push_back({ "left", "0" });
+	Vector<DesignerEdit> edits;
+	edits.push_back(e);
+
+	// The plain plan has nothing to name it by: its style attribute.
+	const DesignerPlan plain = DesignerPatch::plan(f.page, edits, f.text);
+	REQUIRE(plain.error.is_empty());
+	CHECK(f.page_after(plain).contains("<div style=\"position: absolute; top: 0; left: 0;\">unnamed</div>"));
+
+	Vector<String> added;
+	const DesignerPlan named = DesignerPatch::plan_named(f.page, edits, f.text, &added);
+	REQUIRE(named.error.is_empty());
+	CHECK(added.size() == 1);
+	CHECK(f.page_after(named).contains("<div class=\"div-2\">unnamed</div>")); // div-1 is taken.
+	CHECK_FALSE(f.page_after(named).contains("style="));
+	const String sheet = f.sheet_after(named);
+	CHECK(sheet.contains(".div-1 { color: red; }")); // The old rule is left alone.
+	CHECK(sheet.contains("div-2"));
+	CHECK(sheet.contains("position: absolute"));
+	CHECK(sheet.contains("left: 0"));
+	// The page's write starts from the text the user has, so undo puts it back.
+	for (const DesignerWrite &w : named.writes) {
+		if (w.file == f.page_path) {
+			CHECK(w.old_text == html);
+		}
+	}
+	CHECK(named.describe().contains(".div-2"));
+
+	// An element that has a class (or an id) keeps it: no second class.
+	const DesignerPlan same = DesignerPatch::plan_named(f.page, Vector<DesignerEdit>(), f.text);
+	CHECK_FALSE(same.changed());
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Designer] a page with no sheet keeps the style attribute for an element with no name") {
+	const String html = "<!DOCTYPE html>\n<html>\n<body>\n\t<div>unnamed</div>\n</body>\n</html>\n";
+	Fixture f(html, "");
+	DesignerEdit e;
+	const HtmlSourceTree tree = HtmlSourceTree::scan(html);
+	Vector<int> elements;
+	tree.get_elements(elements);
+	for (int i = 0; i < elements.size(); i++) {
+		if (tree.get(elements[i]).tag == "div") {
+			e.element.ordinal = i;
+			e.element.tag = "div";
+		}
+	}
+	Ref<HtmlElement> el = f.view->query_selector("div");
+	REQUIRE(el.is_valid());
+	e.element.matched = f.view->get_matched_declarations(el);
+	e.properties.push_back({ "top", "0" });
+	e.properties.push_back({ "left", "0" });
+	Vector<DesignerEdit> edits;
+	edits.push_back(e);
+	const DesignerPlan named = DesignerPatch::plan_named(f.page, edits, f.text);
+	REQUIRE(named.error.is_empty());
+	CHECK(f.page_after(named).contains("<div style=\"top: 0; left: 0;\">"));
+	CHECK_FALSE(f.page_after(named).contains("class="));
+}
+
 } // namespace TestHtmlUIDesigner
 
 #endif // TOOLS_ENABLED
