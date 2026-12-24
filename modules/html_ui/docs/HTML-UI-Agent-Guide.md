@@ -964,9 +964,12 @@ overruns; `is_update_suspended()` tells you.
 Each costs nothing on the 1,000-cell pages measured above and a lot on the page that hits it. Each names the board task that fixes it:
 delete the line when that task lands.
 
-- **CSS counters** (`counter-increment`, `counter()`, `counters()`). A text edit of one cell
-  made 2 to 3 full layouts: 8,008 blocks laid out against 10 on a worker's 2,000-cell probe page. Write instead: print the number from the model (`{{ i + 1 }}` in a
-  `bind:for` with `item, i in list`) on any page that changes while it is shown. Task 630.
+- **CSS counters** (`counter-increment`, `counter()`, `counters()`, and the numbers of an `<ol>`). A row put in, hidden or taken out of a counted
+  list, a row added to a bare `<ol>`, and two rows in a frame rebuild only the rows that show a changed number; the rest keep their boxes.
+  What is left: every row after the change shows a new number, so a row in the first half of a long list is a full layout of the page (2,000
+  rows: 20 to 35 ms). A reset or `counter-set` of the name, a `value` attribute, a nested list, `contain: style` or a reader outside the list's
+  own box (a footer that shows `counter(n)`) lay out the whole page, as does a reversed counter. Write instead: print the number from the model
+  (`{{ i + 1 }}` in a `bind:for` with `item, i in list`) on any page that changes while it is shown. Tasks 630, 789.
 - **`:has()` over a very large subtree.** `body:has(.x)` walks the page each time something reaches it (anchors that nest
   share their answers within a pass since task 735). One match gives up after 50,000 steps: it is then no match (`:not(:has(.x))` too) and the console says
   so once. Write instead: set a class where the data is known (`bind:class.<name>`) and select on that. Task 735.
