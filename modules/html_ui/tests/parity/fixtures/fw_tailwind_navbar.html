@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>fw_tailwind_navbar</title>
+<link rel="stylesheet" href="frameworks/tailwind.css">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+*,*::before,*::after{font-family:Parity !important}
+</style>
+</head>
+<body>
+<nav class="flex items-center justify-between bg-slate-900 px-6 py-3 text-white">
+<a href="#" class="text-lg font-bold tracking-tight">Brand</a>
+<ul class="flex items-center space-x-6 text-sm">
+<li><a href="#" class="hover:text-sky-300">Home</a></li>
+<li><a href="#" class="text-sky-300">Docs</a></li>
+<li><a href="#" class="hover:text-sky-300">Pricing</a></li>
+<li class="hidden md:block"><a href="#" class="hover:text-sky-300">Blog</a></li>
+<li class="md:hidden"><a href="#">Menu</a></li>
+</ul>
+<div class="flex items-center gap-3"><span class="rounded-full bg-rose-500 px-2 py-0.5 text-xs font-semibold">3</span><span class="size-8 rounded-full bg-slate-600"></span></div>
+</nav>
+<div class="divide-y divide-gray-200 p-6 text-sm"><div class="py-2">Row one</div><div class="py-2">Row two</div><div class="py-2">Row three</div></div>
+</body>
+</html>

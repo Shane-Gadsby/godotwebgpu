@@ -110,6 +110,38 @@ static int32_t _selector_complexity(const SelectorList &p_list, int32_t p_cap, i
 	return total;
 }
 
+// The compounds of the selector being parsed, on a stack this thread keeps: a nested selector (in an :is()) builds above the ones its outer
+// selector has, and the blocks of the simple selectors stay for the next selector, so a parsed selector makes the one block it keeps and no other.
+// A compound is a pointer, so taking another never moves one a caller holds.
+struct BuildPool {
+	LocalVector<CompoundBuild *> items;
+	uint32_t used = 0;
+	~BuildPool() {
+		for (CompoundBuild *c : items) {
+			memdelete(c);
+		}
+	}
+	CompoundBuild *acquire() {
+		if (used == items.size()) {
+			items.push_back(memnew(CompoundBuild));
+		}
+		CompoundBuild *c = items[used++];
+		c->combinator = COMBINATOR_NONE;
+		return c;
+	}
+	void release_to(uint32_t p_base) {
+		for (uint32_t i = p_base; i < used; i++) {
+			items[i]->simple.clear();
+		}
+		used = p_base;
+	}
+};
+
+static BuildPool &_build_pool() {
+	static thread_local BuildPool pool;
+	return pool;
+}
+
 class SelectorParser {
 	const CssToken *T;
 	int i;
@@ -120,6 +152,7 @@ class SelectorParser {
 	bool relative = false; // Parsing a :has() argument: each selector may start with a combinator, relative to the anchor.
 	bool in_has = false; // Inside a :has() argument (at any depth): :has() cannot nest.
 	int argument_depth = 0; // :is(:is(:is(...))): how many parsers deep this one is.
+	bool in_argument = false; // Parsing the argument of :is(), :where(), :not() and the like: its selectors are not relative to the parent rule (only an explicit '&' is).
 	static constexpr int MAX_ARGUMENT_DEPTH = 16;
 	bool user_action_only = false; // The compound being parsed holds a `::-webkit-*` part: Chrome accepts only the user action pseudo-classes after it.
 
@@ -335,6 +368,7 @@ class SelectorParser {
 		}
 		SelectorParser sub(T, p_begin, p_end, parent);
 		sub.in_has = in_has;
+		sub.in_argument = true;
 		sub.argument_depth = argument_depth + 1;
 		Ref<CssSelectorListHolder> holder;
 		holder.instantiate();
@@ -374,7 +408,7 @@ class SelectorParser {
 		return true;
 	}
 
-	bool parse_attribute(CompoundSelector &r_compound) {
+	bool parse_attribute(CompoundBuild &r_compound) {
 		// T[i] is '['.
 		int j = i + 1;
 		const int limit = end;
@@ -518,6 +552,10 @@ class SelectorParser {
 			{ "checkmark", "checkmark" },
 			{ "track", "switch-track" },
 			{ "thumb", "switch-thumb" },
+			// Parts of Chrome's own look that have no element here (no search decoration is drawn, a date shows its fields): a rule for them is valid, as in
+			// Chrome (Tailwind's preflight and Pico write them), and matches nothing.
+			{ "-webkit-search-decoration", "search-decoration" },
+			{ "-webkit-date-and-time-value", "date-and-time-value" },
 			{ "-webkit-datetime-edit", "datetime-edit" },
 			{ "-webkit-datetime-edit-fields-wrapper", "datetime-edit-fields" },
 			{ "-webkit-datetime-edit-text", "datetime-edit-text" },
@@ -528,6 +566,8 @@ class SelectorParser {
 			{ "-webkit-datetime-edit-minute-field", "datetime-edit-minute" },
 			{ "-webkit-datetime-edit-second-field", "datetime-edit-second" },
 			{ "-webkit-datetime-edit-ampm-field", "datetime-edit-ampm" },
+			{ "-webkit-datetime-edit-meridiem-field", "datetime-edit-ampm" },
+			{ "-webkit-datetime-edit-millisecond-field", "datetime-edit-millisecond" },
 			{ "-webkit-datetime-edit-week-field", "datetime-edit-week" },
 		};
 		for (const Entry &e : table) {
@@ -623,6 +663,9 @@ class SelectorParser {
 			{ "-godot-selected", PSEUDO_SELECTED },
 			{ "-godot-today", PSEUDO_TODAY },
 			{ "-godot-outside", PSEUDO_OUTSIDE },
+			{ "host", PSEUDO_HOST },
+			{ "autofill", PSEUDO_AUTOFILL },
+			{ "-webkit-autofill", PSEUDO_AUTOFILL },
 		};
 		if (p_all_names) {
 			for (const Entry &e : table) {
@@ -689,7 +732,7 @@ private:
 		return true;
 	}
 
-	bool parse_pseudo(CompoundSelector &r_compound) {
+	bool parse_pseudo(CompoundBuild &r_compound) {
 		// T[i] is ':'.
 		int j = i + 1;
 		bool double_colon = false;
@@ -803,7 +846,7 @@ private:
 				simple.pseudo_element = element;
 			} else if (name == "current" && !r_compound.simple.is_empty() && r_compound.simple[r_compound.simple.size() - 1].type == SEL_PSEUDO_ELEMENT && r_compound.simple[r_compound.simple.size() - 1].pseudo_element == PSEUDO_ELEMENT_SEARCH_TEXT) {
 				// ::search-text:current is the one match find in page is on (Highlight Pseudo-elements 4).
-				r_compound.simple.write[r_compound.simple.size() - 1].pseudo_element = PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT;
+				r_compound.simple[r_compound.simple.size() - 1].pseudo_element = PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT;
 				i = j + 1;
 				return true;
 			} else if (pseudo_class_by_name(name, pseudo)) {
@@ -860,6 +903,12 @@ private:
 				return false;
 			}
 			if (user_action_only && !is_user_action_list(simple.argument)) {
+				return false;
+			}
+		} else if (name == "host") {
+			// `:host(<compound>)`: valid anywhere, as in Chrome (Tailwind 4 and Pico write `:root, :host`), and it matches nothing outside a shadow tree.
+			simple.pseudo = PSEUDO_HOST;
+			if (!parse_selector_argument(j + 1, close, false, simple)) {
 				return false;
 			}
 		} else if (name == "has") {
@@ -956,7 +1005,7 @@ private:
 		return true;
 	}
 
-	bool parse_compound(CompoundSelector &r_compound) {
+	bool parse_compound(CompoundBuild &r_compound) {
 		bool any = false;
 		user_action_only = false;
 		if (!at_end()) {
@@ -1020,7 +1069,7 @@ private:
 	void finish_selector(Selector &r_selector) {
 		// Pseudo-element of the subject.
 		r_selector.pseudo_element = PSEUDO_ELEMENT_NONE;
-		const CompoundSelector &subject = r_selector.compounds[r_selector.compounds.size() - 1];
+		const CompoundSelector &subject = r_selector.compounds.back();
 		for (const SimpleSelector &s : subject.simple) {
 			if (s.type == SEL_PSEUDO_ELEMENT) {
 				r_selector.pseudo_element = s.pseudo_element;
@@ -1079,7 +1128,7 @@ private:
 		const int nesting_before = nesting_count;
 		skip_ws();
 		Combinator leading = COMBINATOR_NONE;
-		if ((parent || relative) && !at_end()) {
+		if ((relative || (parent && !in_argument)) && !at_end()) {
 			if (is_delim(i, '>')) {
 				leading = COMBINATOR_CHILD;
 			} else if (is_delim(i, '+')) {
@@ -1093,45 +1142,45 @@ private:
 			}
 		}
 
+		// The compounds are built on a stack this thread keeps (see BuildPool).
+		BuildPool &pool = _build_pool();
+		const uint32_t base = pool.used;
+		struct Unwind {
+			BuildPool &pool;
+			uint32_t base;
+			~Unwind() { pool.release_to(base); }
+		} unwind{ pool, base };
 		Combinator pending = COMBINATOR_NONE;
 		while (true) {
-			CompoundSelector compound;
-			if (!parse_compound(compound)) {
+			CompoundBuild *compound = pool.acquire();
+			if (!parse_compound(*compound)) {
 				return false;
 			}
-			compound.combinator = pending;
+			compound->combinator = pending;
 			// `host::part:state` is the host compound, then a descendant compound for the part's element.
 			int part_at = -1;
-			for (int k = 0; k < compound.simple.size(); k++) {
-				if (compound.simple[k].type == SEL_PSEUDO_ELEMENT && compound.simple[k].pseudo_element == PSEUDO_ELEMENT_PART) {
+			for (int k = 0; k < (int)compound->simple.size(); k++) {
+				if (compound->simple[k].type == SEL_PSEUDO_ELEMENT && compound->simple[k].pseudo_element == PSEUDO_ELEMENT_PART) {
 					part_at = k;
 					break;
 				}
 			}
 			if (part_at >= 0) {
-				CompoundSelector host;
-				host.combinator = pending;
-				for (int k = 0; k < part_at; k++) {
-					host.simple.push_back(compound.simple[k]);
-				}
-				if (host.simple.is_empty()) {
-					SimpleSelector any;
-					any.type = SEL_UNIVERSAL;
-					host.simple.push_back(any);
-				}
-				CompoundSelector part;
-				part.combinator = COMBINATOR_DESCENDANT;
+				CompoundBuild *part = pool.acquire();
+				part->combinator = COMBINATOR_DESCENDANT;
 				SimpleSelector type;
 				type.type = SEL_TYPE;
-				type.name = compound.simple[part_at].name;
-				part.simple.push_back(type);
-				for (int k = part_at + 1; k < compound.simple.size(); k++) {
-					part.simple.push_back(compound.simple[k]);
+				type.name = compound->simple[part_at].name;
+				part->simple.push_back(type);
+				for (int k = part_at + 1; k < (int)compound->simple.size(); k++) {
+					part->simple.push_back(compound->simple[k]);
 				}
-				r_selector.compounds.push_back(host);
-				r_selector.compounds.push_back(part);
-			} else {
-				r_selector.compounds.push_back(compound);
+				compound->simple.resize(part_at); // the host: what came before the ::part
+				if (compound->simple.is_empty()) {
+					SimpleSelector any;
+					any.type = SEL_UNIVERSAL;
+					compound->simple.push_back(any);
+				}
 			}
 
 			bool had_space = false;
@@ -1158,28 +1207,45 @@ private:
 
 		if (relative) {
 			// A :has() argument: the first compound relates to the anchor through the leading combinator (descendant by default).
-			r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
-		} else if (parent) {
+			pool.items[base]->combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
+		} else if (parent && !in_argument) {
 			bool saw_nesting = nesting_count > nesting_before;
 			if (!saw_nesting && parent->scope_root) {
 				// In @scope a selector that names :scope already says where it starts.
-				for (const CompoundSelector &c : r_selector.compounds) {
-					for (const SimpleSelector &ss : c.simple) {
+				for (uint32_t k = base; k < pool.used; k++) {
+					for (const SimpleSelector &ss : pool.items[k]->simple) {
 						saw_nesting = saw_nesting || (ss.type == SEL_PSEUDO_CLASS && ss.pseudo == PSEUDO_SCOPE);
 					}
 				}
 			}
 			if (!saw_nesting) {
 				// A relative selector: "& " (or "& >" ...) in front.
-				CompoundSelector prefix;
-				prefix.simple.push_back(make_nesting_simple());
-				r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
-				r_selector.compounds.insert(0, prefix);
+				pool.items[base]->combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
+				CompoundBuild *prefix = pool.acquire();
+				prefix->simple.push_back(make_nesting_simple());
+				for (uint32_t k = pool.used - 1; k > base; k--) {
+					pool.items[k] = pool.items[k - 1];
+				}
+				pool.items[base] = prefix;
 			} else if (leading != COMBINATOR_NONE) {
 				return false;
 			}
 		} else if (leading != COMBINATOR_NONE) {
 			return false;
+		}
+		// One flat array from here on, one block sized for all of it; a compound that could not be numbered (more than 32,767 simple selectors) is
+		// an invalid selector.
+		int total = 0;
+		for (uint32_t k = base; k < pool.used; k++) {
+			total += pool.items[k]->simple.size();
+		}
+		r_selector.compounds.clear();
+		r_selector.compounds.reserve_parts(total);
+		for (uint32_t k = base; k < pool.used; k++) {
+			if (!r_selector.compounds.take(*pool.items[k])) {
+				r_selector.compounds.clear();
+				return false;
+			}
 		}
 		finish_selector(r_selector);
 		return true;
@@ -1251,7 +1317,7 @@ static bool _is_form_control(const StringName &p_tag) {
 	return p_tag == "button" || p_tag == "input" || p_tag == "select" || p_tag == "textarea" || p_tag == "optgroup" || p_tag == "option" || p_tag == "fieldset";
 }
 
-static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope);
+static bool _matches_selector(const Selector &p_selector, int p_start, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
 static String _input_type(const Dom &p_dom, NodeId p_element) {
 	const String *t = p_dom.get_attribute(p_element, SEL_ATTR("type"));
@@ -1440,7 +1506,7 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 // relative selector after it, found once by a walk from the end of the list. An anchor has such a sibling after it when that one is
 // after the anchor, so n anchors cost one walk and n comparisons, not n walks.
 struct HasSiblingKey {
-	const CompoundSelector *compound = nullptr;
+	const SimpleSelector *compound = nullptr; // the first simple selector of the compound (the compound itself is a value)
 	NodeId parent = INVALID_NODE;
 	NodeId scope = INVALID_NODE;
 	uint32_t hash() const { return hash_murmur3_one_32((uint32_t)(((uintptr_t)compound) >> 3), hash_murmur3_one_32(parent, hash_murmur3_one_32(scope))); }
@@ -1457,7 +1523,7 @@ static bool g_pass_enabled = true;
 // went through, and one that found a match knows it is yes of the elements between the match and the anchor, so the anchors inside that
 // one (nested menus, a tree of folders) take what the first walk saw, and do not walk it again.
 struct HasSubtreeKey {
-	const CompoundSelector *compound = nullptr;
+	const SimpleSelector *compound = nullptr; // the first simple selector of the compound (the compound itself is a value)
 	NodeId node = INVALID_NODE;
 	NodeId scope = INVALID_NODE;
 	uint32_t hash() const { return hash_murmur3_one_32((uint32_t)(((uintptr_t)compound) >> 3), hash_murmur3_one_32(node, hash_murmur3_one_32(scope))); }
@@ -1507,22 +1573,23 @@ static bool _finish_match(bool p_result) {
 	return false;
 }
 
-// Whether compound p_index of the relative selector matches below or beside p_base (through its combinator) and the rest of the
+// Whether the compound of the relative selector that starts at simple selector p_start matches below or beside p_base (through its combinator) and the rest of the
 // selector matches from there on (:has() looks forward from the anchor, the reverse of every other selector).
-static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_base, NodeId p_scope) {
+static bool _has_match_from(const Selector &p_selector, int p_start, const Dom &p_dom, NodeId p_base, NodeId p_scope) {
 	if (++g_match_steps > MAX_MATCH_STEPS) {
 		g_budget_exhausted = true;
 		return false;
 	}
-	const CompoundSelector &compound = p_selector.compounds[p_index];
-	const bool last = p_index == p_selector.compounds.size() - 1;
+	const CompoundSelector compound = p_selector.compounds.at_start(p_start);
+	const int next_start = p_selector.compounds.next_start(p_start);
+	const bool last = next_start == p_selector.compounds.parts.size();
 	auto candidate = [&](NodeId p_node) {
 		g_has_candidate_steps++;
 		if (++g_match_steps > MAX_MATCH_STEPS) {
 			g_budget_exhausted = true;
 			return false; // a walk below an anchor with thousands of descendants
 		}
-		return _match_compound(compound, p_dom, p_node, p_scope) && (last || _has_match_from(p_selector, p_index + 1, p_dom, p_node, p_scope));
+		return _match_compound(compound, p_dom, p_node, p_scope) && (last || _has_match_from(p_selector, next_start, p_dom, p_node, p_scope));
 	};
 	switch (compound.combinator) {
 		case COMBINATOR_CHILD:
@@ -1542,7 +1609,7 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 			const NodeId parent = p_dom.get(p_base).parent;
 			if (parent != INVALID_NODE && !p_dom.get(p_base).internal && _pass_active(p_dom)) {
 				HasSiblingKey key;
-				key.compound = &compound;
+				key.compound = compound.simple.data;
 				key.parent = parent;
 				key.scope = p_scope;
 				NodeId found = INVALID_NODE;
@@ -1593,7 +1660,7 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 			}
 			// What an earlier walk of this pass found out is taken, and what this one finds out is kept (see HasSubtreeKey).
 			HasSubtreeKey key;
-			key.compound = &compound;
+			key.compound = compound.simple.data;
 			key.scope = p_scope;
 			key.node = p_base;
 			if (const bool *known = g_pass_subtree_has.getptr(key)) {
@@ -1608,7 +1675,7 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 				if (candidate(n)) {
 					// The elements between the match and the anchor have a match below them.
 					for (NodeId up = p_dom.get(n).parent; up != INVALID_NODE; up = p_dom.get(up).parent) {
-						g_pass_subtree_has.insert(HasSubtreeKey{ &compound, up, p_scope }, true);
+						g_pass_subtree_has.insert(HasSubtreeKey{ compound.simple.data, up, p_scope }, true);
 						if (up == p_base) {
 							break;
 						}
@@ -1621,7 +1688,7 @@ static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &
 				key.node = n;
 				if (const bool *below = g_pass_subtree_has.getptr(key)) {
 					if (*below) {
-						g_pass_subtree_has.insert(HasSubtreeKey{ &compound, p_base, p_scope }, true); // (something below it is the compound, as an earlier walk found: so is something below the anchor)
+						g_pass_subtree_has.insert(HasSubtreeKey{ compound.simple.data, p_base, p_scope }, true); // (something below it is the compound, as an earlier walk found: so is something below the anchor)
 						return true;
 					}
 					n = p_dom.next_skipping_children(n, p_base); // (nothing below it, as an earlier walk found)
@@ -1877,6 +1944,8 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_LINK:
 			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, SEL_ATTR("href"));
 		case PSEUDO_VISITED:
+		case PSEUDO_HOST:
+		case PSEUDO_AUTOFILL:
 			return false;
 		case PSEUDO_PLACEHOLDER_SHOWN: {
 			if (node.tag != "input" && node.tag != "textarea") {
@@ -2122,31 +2191,32 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 	return true;
 }
 
-// Compound p_index of the selector must match p_element; then the combinator to its left is tried from there.
+// The compound of the selector that starts at simple selector p_start must match p_element; then the combinator to its left is tried from there.
 // A selector such as `a b c d e f g` tried against a deep tree backtracks through every combination of ancestors. Each match
 // (outermost call; :is() and friends nest) gets this many steps, then it fails: a hostile stylesheet costs a wrong answer for
 // itself, not a frozen game.
 
-static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+static bool _matches_selector(const Selector &p_selector, int p_start, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	if (++g_match_steps > MAX_MATCH_STEPS) {
 		g_budget_exhausted = true;
 		return false;
 	}
-	const CompoundSelector &compound = p_selector.compounds[p_index];
+	const CompoundSelector compound = p_selector.compounds.at_start(p_start);
 	if (!_match_compound(compound, p_dom, p_element, p_scope)) {
 		return false;
 	}
-	if (p_index == 0) {
+	if (p_start == 0) {
 		return true;
 	}
+	const int left = p_selector.compounds.prev_start(p_start); // the compound to the left
 	switch (compound.combinator) {
 		case COMBINATOR_CHILD: {
 			const NodeId parent = p_dom.get(p_element).parent;
-			return parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT && _matches_selector(p_selector, p_index - 1, p_dom, parent, p_scope);
+			return parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT && _matches_selector(p_selector, left, p_dom, parent, p_scope);
 		}
 		case COMBINATOR_DESCENDANT: {
 			for (NodeId a = p_dom.get(p_element).parent; a != INVALID_NODE && p_dom.get(a).type == NODE_ELEMENT; a = p_dom.get(a).parent) {
-				if (_matches_selector(p_selector, p_index - 1, p_dom, a, p_scope)) {
+				if (_matches_selector(p_selector, left, p_dom, a, p_scope)) {
 					return true;
 				}
 			}
@@ -2155,12 +2225,12 @@ static bool _matches_selector(const Selector &p_selector, int p_index, const Dom
 		case COMBINATOR_NEXT_SIBLING: {
 			g_sibling_combinator_steps++;
 			const NodeId prev = _prev_element(p_dom, p_element);
-			return prev != INVALID_NODE && _matches_selector(p_selector, p_index - 1, p_dom, prev, p_scope);
+			return prev != INVALID_NODE && _matches_selector(p_selector, left, p_dom, prev, p_scope);
 		}
 		case COMBINATOR_SUBSEQUENT_SIBLING: {
 			g_sibling_combinator_steps++;
 			for (NodeId s = _prev_element(p_dom, p_element); s != INVALID_NODE; s = _prev_element(p_dom, s)) {
-				if (_matches_selector(p_selector, p_index - 1, p_dom, s, p_scope)) {
+				if (_matches_selector(p_selector, left, p_dom, s, p_scope)) {
 					return true;
 				}
 			}
@@ -2245,7 +2315,7 @@ void css_make_nesting_selector(const SelectorList &p_parent, SelectorList &r_lis
 	simple.argument = &holder->list;
 
 	Selector selector;
-	CompoundSelector compound;
+	CompoundBuild compound;
 	compound.simple.push_back(simple);
 	selector.compounds.push_back(compound);
 	selector.specificity = _max_specificity(&holder->list);
@@ -2325,7 +2395,7 @@ bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p
 		// the selector the style engine asks about, and of the candidates a :has() looks through; the argument of a :not() or :is() on
 		// the part itself (`::-webkit-slider-thumb:not(:hover)`) is a test of the part, which the selector around it has accepted already.
 		bool names_part = false;
-		for (const SimpleSelector &ss : p_selector.compounds[p_selector.compounds.size() - 1].simple) {
+		for (const SimpleSelector &ss : p_selector.compounds.back().simple) {
 			if (ss.type == SEL_TYPE && ss.name == p_dom.get(p_element).tag) {
 				names_part = true;
 			}
@@ -2339,7 +2409,7 @@ bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p
 		g_match_steps = 0;
 		g_budget_exhausted = false;
 	}
-	bool result = _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+	bool result = _matches_selector(p_selector, p_selector.compounds.subject_start(), p_dom, p_element, p_scope);
 	g_match_depth--;
 	if (outermost) {
 		result = _finish_match(result);

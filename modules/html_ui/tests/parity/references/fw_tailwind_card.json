@@ -1,0 +1,158 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 24,
+   "w": 384,
+   "h": 300,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 24,
+   "w": 384,
+   "h": 128,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 152,
+   "w": 384,
+   "h": 172,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>h2:nth-child(1)",
+   "id": "",
+   "tag": "h2",
+   "x": 44,
+   "y": 172,
+   "w": 344,
+   "h": 28,
+   "text": [
+    [
+     44,
+     174,
+     88.859,
+     24
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>p:nth-child(2)",
+   "id": "",
+   "tag": "p",
+   "x": 44,
+   "y": 208,
+   "w": 344,
+   "h": 48,
+   "text": [
+    [
+     44,
+     210,
+     325.469,
+     20
+    ],
+    [
+     44,
+     234,
+     273.484,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 44,
+   "y": 272,
+   "w": 344,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 44,
+   "y": 278,
+   "w": 42.109,
+   "h": 20,
+   "text": [
+    [
+     44,
+     279,
+     42.109,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)>button:nth-child(2)",
+   "id": "",
+   "tag": "button",
+   "x": 330.453,
+   "y": 272,
+   "w": 57.547,
+   "h": 32,
+   "text": [
+    [
+     342.453,
+     279,
+     33.547,
+     17
+    ]
+   ]
+  }
+ ],
+ "fixture": "fw_tailwind_card",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

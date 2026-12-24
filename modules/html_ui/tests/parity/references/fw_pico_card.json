@@ -1,0 +1,162 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 330.719,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 330.719,
+   "text": []
+  },
+  {
+   "path": "html>body>main:nth-child(1)",
+   "id": "",
+   "tag": "main",
+   "x": 50,
+   "y": 0,
+   "w": 700,
+   "h": 330.719,
+   "text": []
+  },
+  {
+   "path": "html>body>main:nth-child(1)>article:nth-child(1)",
+   "id": "",
+   "tag": "article",
+   "x": 50,
+   "y": 18,
+   "w": 700,
+   "h": 276.719,
+   "text": []
+  },
+  {
+   "path": "html>body>main:nth-child(1)>article:nth-child(1)>header:nth-child(1)",
+   "id": "",
+   "tag": "header",
+   "x": 50,
+   "y": 18,
+   "w": 700,
+   "h": 51.75,
+   "text": [
+    [
+     68,
+     32.875,
+     105.531,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>article:nth-child(1)>h2:nth-child(2)",
+   "id": "",
+   "tag": "h2",
+   "x": 68,
+   "y": 87.75,
+   "w": 664,
+   "h": 36.219,
+   "text": [
+    [
+     68,
+     85.75,
+     139.953,
+     39
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>article:nth-child(1)>p:nth-child(3)",
+   "id": "",
+   "tag": "p",
+   "x": 68,
+   "y": 141.969,
+   "w": 664,
+   "h": 54,
+   "text": [
+    [
+     68,
+     144.969,
+     626.391,
+     21
+    ],
+    [
+     68,
+     171.969,
+     47.438,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>article:nth-child(1)>footer:nth-child(4)",
+   "id": "",
+   "tag": "footer",
+   "x": 50,
+   "y": 213.969,
+   "w": 700,
+   "h": 80.75,
+   "text": [
+    [
+     113.109,
+     244.344,
+     5.063,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>article:nth-child(1)>footer:nth-child(4)>small:nth-child(1)",
+   "id": "",
+   "tag": "small",
+   "x": 68,
+   "y": 246.344,
+   "w": 45.109,
+   "h": 19,
+   "text": [
+    [
+     68,
+     246.344,
+     45.109,
+     19
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>article:nth-child(1)>footer:nth-child(4)>button:nth-child(2)",
+   "id": "",
+   "tag": "button",
+   "x": 118.172,
+   "y": 226.844,
+   "w": 81.125,
+   "h": 56,
+   "text": [
+    [
+     137.172,
+     244.344,
+     43.125,
+     21
+    ]
+   ]
+  }
+ ],
+ "fixture": "fw_pico_card",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>fw_tailwind_grid</title>
+<link rel="stylesheet" href="frameworks/tailwind.css">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+*,*::before,*::after{font-family:Parity !important}
+</style>
+</head>
+<body>
+<div class="p-6">
+<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+<div class="rounded-lg bg-sky-100 p-4">One</div><div class="rounded-lg bg-sky-200 p-4">Two</div><div class="rounded-lg bg-sky-300 p-4">Three</div>
+<div class="col-span-2 rounded-lg bg-indigo-200 p-4 sm:col-span-1">Four</div><div class="aspect-video rounded-lg bg-indigo-300"></div><div class="row-span-2 rounded-lg bg-indigo-400 p-4">Tall</div>
+<div class="grid place-items-center rounded-lg bg-violet-200 p-8">Centre</div><div class="rounded-lg bg-violet-300 p-4">Last</div>
+</div>
+<div class="mt-6 grid grid-cols-[1fr_2fr] gap-x-6 gap-y-2"><div class="bg-gray-200 p-2">Side</div><div class="bg-gray-300 p-2">Main</div><div class="bg-gray-200 p-2">Side 2</div><div class="bg-gray-300 p-2">Main 2</div></div>
+</div>
+</body>
+</html>
