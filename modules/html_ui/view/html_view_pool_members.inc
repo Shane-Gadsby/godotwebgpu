@@ -277,6 +277,8 @@ POOL_MEMBER(prompt_states, RESET, "INTERACTION: the pointer, keyboard and virtua
 POOL_MEMBER(prompts_env_seen, KEEP, "the environment's last answers")
 POOL_MEMBER(emitted_device, KEEP, "the environment's last answers")
 POOL_MEMBER(emitted_family, KEEP, "the environment's last answers")
+POOL_MEMBER(preview_device, CALLER, "set only by the editor's preview matrix, on views it makes itself (not bound, never pooled)")
+POOL_MEMBER(preview_family, CALLER, "set only by the editor's preview matrix, on views it makes itself (not bound, never pooled)")
 POOL_MEMBER(haptics_enabled, PROPERTY, "a property of the view, set back to a new view's value")
 POOL_MEMBER(stick_scroll_enabled, PROPERTY, "a property of the view, set back to a new view's value")
 POOL_MEMBER(stick_scroll_speed, PROPERTY, "a property of the view, set back to a new view's value")

@@ -95,6 +95,9 @@ Then, in order of cost:
 - **A page in every state** (the editor's **HTML Gallery** dock, `HtmlUIGallery`): each page of a folder alone in rest, hover, focus, pressed,
   disabled and pad focus, in each style sheet of `styles/`, theme variant, colour scheme and text scale, with a golden picture for each cell
   (section 8). A component shows by a `<tag>.sample.html` page next to its template; the page's `html-sample-model` block feeds its bindings.
+- **Every case side by side, live** (the UI screen's **Matrix** button, Ctrl+Alt+X): the open page in up to 12 cells, each an `HtmlView` with
+  its own size, safe area (TV safe zone, notch), theme, contrast, language (project locale, long or right-to-left pseudo-locale), text scale,
+  reduced motion, forced state of the selected element and input prompts. It saves no pictures; the gallery does that.
 - **A running game** (elements, console, pictures): the DevTools listener of a game run from the editor (editor setting
   `network/html_ui_devtools/enable`, port 9333; section 4 lists what it answers) speaks the Chrome DevTools Protocol, so Chrome's own DevTools
   (`chrome://inspect`, configure `localhost:9333`) and any client that opens a page's `/devtools/page/<id>` from `/json/list` work, such as the

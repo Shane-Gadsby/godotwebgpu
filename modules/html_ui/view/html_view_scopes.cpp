@@ -1103,6 +1103,25 @@ void HtmlView::_haptic_for(NodeId p_node) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Input device and prompts
 
+void HtmlView::set_preview_input_device(int p_device, int p_family) {
+	if (preview_device == p_device && preview_family == p_family) {
+		return;
+	}
+	preview_device = p_device;
+	preview_family = p_family;
+	device_serial_seen = UINT32_MAX;
+	prompts_seen_version = UINT64_MAX;
+	queue_update();
+}
+
+HtmlInputDevice::Device HtmlView::_prompt_device() const {
+	return preview_device < 0 ? HtmlInputDevice::get_device() : HtmlInputDevice::Device(preview_device);
+}
+
+HtmlInputDevice::Family HtmlView::_prompt_family() const {
+	return preview_device < 0 ? HtmlInputDevice::get_family() : HtmlInputDevice::Family(preview_family);
+}
+
 void HtmlView::_sync_device() {
 	const NodeId root = _root_element();
 	if (root == INVALID_NODE) {
@@ -1110,11 +1129,11 @@ void HtmlView::_sync_device() {
 	}
 	const uint32_t serial = HtmlInputDevice::get_serial();
 	const uint32_t all = STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH | STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH;
-	const HtmlInputDevice::Device device = HtmlInputDevice::get_device();
+	const HtmlInputDevice::Device device = _prompt_device();
 	uint32_t want = device == HtmlInputDevice::DEVICE_GAMEPAD ? STATE_DEVICE_GAMEPAD : (device == HtmlInputDevice::DEVICE_TOUCH ? STATE_DEVICE_TOUCH : STATE_DEVICE_KEYBOARD);
 	if (device == HtmlInputDevice::DEVICE_GAMEPAD) {
 		// :-godot-device(xbox) and its kin only match while a pad of that family is the device in use; "generic" is a pad of no family.
-		switch (HtmlInputDevice::get_family()) {
+		switch (_prompt_family()) {
 			case HtmlInputDevice::FAMILY_XBOX:
 				want |= STATE_FAMILY_XBOX;
 				break;
@@ -1137,7 +1156,7 @@ void HtmlView::_sync_device() {
 		dom.set_state(root, want, true);
 	}
 	prompts_seen_version = UINT64_MAX; // glyphs follow the device
-	if (emitted_device != (int)device || emitted_family != (int)HtmlInputDevice::get_family()) {
+	if (preview_device < 0 && (emitted_device != (int)device || emitted_family != (int)HtmlInputDevice::get_family())) {
 		const bool first = emitted_device < 0;
 		emitted_device = (int)device;
 		emitted_family = (int)HtmlInputDevice::get_family();
@@ -1244,8 +1263,8 @@ void HtmlView::_sync_prompts() {
 		return;
 	}
 	Ref<HtmlInputGlyphs> glyphs = HtmlInputGlyphs::get_active();
-	const String device = HtmlInputDevice::device_name(HtmlInputDevice::get_device());
-	const String family = HtmlInputDevice::family_name(HtmlInputDevice::get_family());
+	const String device = HtmlInputDevice::device_name(_prompt_device());
+	const String family = HtmlInputDevice::family_name(_prompt_family());
 	LocalVector<NodeId> prompts; // from the registry, not a walk of the page (the loop below changes it: a copy)
 	for (NodeId n : dom.get_registry(Dom::REGISTRY_PROMPT)) {
 		if (dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == sn().godot_input) {

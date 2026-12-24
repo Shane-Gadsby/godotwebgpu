@@ -379,6 +379,7 @@ void HtmlUIEditor::_update_command_tooltips() {
 		p_control->set_tooltip_text(HtmlUI::HtmlUICommands::with_key(base, index));
 	};
 	set(pick_button, "html_ui/pick_element");
+	set(matrix_button, "html_ui/preview_matrix");
 	set(designer->get_toggle(), "html_ui/design_mode");
 	set(tools->get_edit_toggle(), "html_ui/move_and_resize");
 	set(tools->get_snap_check(), "html_ui/snap");
@@ -434,6 +435,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		}
 		return e->file_option->is_visible() && e->file_option->get_item_count() > 1 ? String() : TTR("This page links no style sheet to switch to."); }));
 	r_list.push_back(add("pick_element", TTR("Pick Element on the Page"), "View", ctrl_alt(Key::I), SCREEN, 0, [](HtmlUIEditor *e, int) { e->pick_button->set_pressed(!e->pick_button->is_pressed()); }, page_needed));
+	r_list.push_back(add("preview_matrix", TTR("Preview Matrix: Several Sizes, Themes and Languages at Once"), "View", ctrl_alt(Key::X), SCREEN, 0, [](HtmlUIEditor *e, int) { e->set_matrix_active(!e->is_matrix_active()); }, page_needed));
 	r_list.push_back(add("design_mode", TTR("Design on the Canvas"), "View", ctrl_alt(Key::D), SCREEN, 0, [](HtmlUIEditor *e, int) { e->designer->set_active(!e->designer->is_active()); }, page_needed));
 	r_list.push_back(add("move_and_resize", TTR("Move and Resize on the Page"), "View", ctrl_alt(Key::M), SCREEN, 0, [](HtmlUIEditor *e, int) { e->tools->set_visual_editing(!e->tools->is_visual_editing()); }, page_needed));
 	r_list.push_back(add("snap", TTR("Snap While Moving"), "View", ctrl_alt(Key::N), SCREEN, 0, [](HtmlUIEditor *e, int) { e->tools->set_snap(!e->tools->is_snap()); }, page_needed));
