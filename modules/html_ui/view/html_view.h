@@ -643,6 +643,46 @@ private:
 	Hold hold;
 	bool mouse_hold_press = false; // the pressed button went down on a hold-to-confirm element: its release is not a click
 	HashMap<StringName, bool> actions_down;
+	// ---- Per-player focus (view/html_view_players.cpp, task 658) ----
+	// Player 0 is the view's own members above (`focused`, `hold`, `actions_down`, `nav_*`): the keyboard, the mouse and every pad
+	// nobody else holds. Each player from 1 up that was given a pad (set_player_device()) has its own focused element, held
+	// directions and hold, kept here and swapped in with the members while that player's input is handled (PlayerScope), so the
+	// whole of the focus, navigation and action code runs unchanged for it.
+	struct PlayerFocus {
+		int device = -1; // the joypad this player holds, -1 for none
+		NodeRef focused;
+		NodeRef remembered_focus;
+		String focus_value;
+		HashMap<StringName, bool> actions_down;
+		Hold hold;
+		uint8_t nav_held = 0;
+		int nav_repeat_dir = -1;
+		double nav_repeat_wait = 0.0;
+		Ref<InputEvent> nav_repeat_event;
+		bool keyboard_modality = true; // (the keyboard rules do not apply to a pad: a swapped-in player always shows its ring)
+		bool virtual_cursor_enabled = false; // (and the virtual cursor is the first player's)
+	};
+	HashMap<int, PlayerFocus> player_focus; // by player (1 and up)
+	HashMap<int, int> device_players; // joypad device -> player
+	int active_player = 0; // the player whose context is swapped into the members just now
+	// Swaps player p_player in for the length of the scope (and back after).
+	struct PlayerScope {
+		HtmlView &view;
+		int player;
+		int previous;
+		PlayerScope(HtmlView &p_view, int p_player);
+		~PlayerScope();
+	};
+	void _player_swap(int p_player);
+	const NodeRef &_player_focus_ref(int p_player) const;
+	int _player_of_event(const Ref<InputEvent> &p_event) const;
+	bool _player_input(int p_player, const Ref<InputEvent> &p_event);
+	void _players_tick(double p_delta);
+	void _players_sync_scopes();
+	void _players_node_removed(HtmlUI::NodeId p_node);
+	bool _other_players_focus_inside(HtmlUI::NodeId p_node, bool p_exact = false) const;
+	void _mark_player_focus(HtmlUI::NodeId p_node);
+	bool _player_allows(HtmlUI::NodeId p_node, int p_player) const;
 	const InputEvent *cancel_handled_event = nullptr;
 	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
 	uint32_t device_serial_seen = 0;
@@ -1381,7 +1421,21 @@ public:
 	// Routes an action as if the player pressed or released it: the `action` / `actionup` event reaches the focused element (or
 	// the top modal dialog) and bubbles; what nothing handles runs the built-in behaviour (hold to confirm, dialog cancel,
 	// the virtual cursor's click). True when something handled it.
-	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false);
+	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false, int p_player = 0);
+	// Per-player focus for local co-op (view/html_view_players.cpp): player 0 is the keyboard, the mouse and every pad nobody holds.
+	// A player from 1 to 7 given a pad has a focused element of its own, driven by that pad only.
+	enum { MAX_PLAYERS = 8 };
+	void set_player_device(int p_player, int p_device);
+	int get_player_device(int p_player) const;
+	int get_device_player(int p_device) const;
+	PackedInt32Array get_players() const;
+	void clear_players();
+	Ref<HtmlElement> get_player_focused_element(int p_player);
+	void set_player_focus(int p_player, const Ref<HtmlElement> &p_element);
+	bool move_focus_for_player(Direction p_direction, int p_player = 0);
+	bool focus_next_for_player(bool p_backward, int p_player = 0);
+	int get_active_player() const { return active_player; }
+	bool has_players() const { return !player_focus.is_empty(); }
 	// Escape / ui_cancel / the back button: the top modal dialog gets `cancel` and closes unless that is prevented; with none,
 	// the document element gets `cancel`. True when something handled it.
 	bool request_cancel();
