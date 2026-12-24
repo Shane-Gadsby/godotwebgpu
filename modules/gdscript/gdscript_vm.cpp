@@ -32,6 +32,7 @@
 #include "gdscript_function.h"
 #include "gdscript_helper.h"
 #include "gdscript_lambda_callable.h"
+#include "gdscript_safe_mode.h"
 
 #include "core/object/class_db.h"
 #include "core/os/os.h"
@@ -218,6 +219,11 @@ void (*type_init_function_table[])(Variant *) = {
 	&VariantInitializer<PackedVector4Array>::init, // PACKED_VECTOR4_ARRAY.
 };
 
+// One jump table entry per opcode, for the safe mode half of the table.
+#define GDSCRIPT_REPEAT_10(m_x) m_x, m_x, m_x, m_x, m_x, m_x, m_x, m_x, m_x, m_x,
+#define GDSCRIPT_REPEAT_50(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x)
+#define GDSCRIPT_REPEAT_170(m_x) GDSCRIPT_REPEAT_50(m_x) GDSCRIPT_REPEAT_50(m_x) GDSCRIPT_REPEAT_50(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x)
+
 #if defined(__GNUC__) || defined(__clang__)
 #define OPCODES_TABLE \
 	static const void *switch_table_ops[] = { \
@@ -390,9 +396,10 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_ASSERT, \
 		&&OPCODE_BREAKPOINT, \
 		&&OPCODE_LINE, \
-		&&OPCODE_END \
+		&&OPCODE_END, \
+		GDSCRIPT_REPEAT_170(&&OPCODE_SAFE_CHECK) \
 	}; \
-	static_assert(std_size(switch_table_ops) == (OPCODE_END + 1), "Opcodes in jump table aren't the same as opcodes in enum.");
+	static_assert(std_size(switch_table_ops) == 2 * (OPCODE_END + 1), "Opcodes in jump table aren't the same as opcodes in enum (update the GDSCRIPT_REPEAT_ count too).");
 
 #define OPCODE(m_op) \
 	m_op:
@@ -402,6 +409,7 @@ void (*type_init_function_table[])(Variant *) = {
 #define OPCODES_OUT \
 	OPSOUT:
 #define OPCODE_SWITCH(m_test) goto *switch_table_ops[m_test];
+#define OPCODE_SWITCH_VALUE _code_ptr[ip]
 
 #ifdef DEBUG_ENABLED
 #define DISPATCH_OPCODE \
@@ -421,9 +429,11 @@ void (*type_init_function_table[])(Variant *) = {
 #define OPCODES_OUT
 #define DISPATCH_OPCODE continue
 
+#define OPCODE_SWITCH_VALUE switch_opcode
+
 #ifdef _MSC_VER
 #define OPCODE_SWITCH(m_test) \
-	__assume(m_test <= OPCODE_END); \
+	__assume(m_test <= 2 * OPCODE_END + 1); \
 	switch (m_test)
 #else // !_MSC_VER
 #define OPCODE_SWITCH(m_test) switch (m_test)
@@ -485,6 +495,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	}
 
 	r_err.error = Callable::CallError::CALL_OK;
+
+	GDScriptSafeMode::Entry safe_entry;
+	if (unlikely(_safe) && !safe_entry.enter(_script->get_safe_mode_budget())) {
+		return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+	}
 
 	static thread_local int call_depth = 0;
 	if (unlikely(++call_depth > MAX_CALL_DEPTH)) {
@@ -709,6 +724,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 #define GET_INSTRUCTION_ARG(m_v, m_idx) \
 	Variant *m_v = instruction_args[m_idx]
 
+// The opcode without the offset safe mode adds to it.
+#define BASE_OPCODE(m_op) ((m_op) > OPCODE_END ? (m_op) - (OPCODE_END + 1) : (m_op))
+
 #ifdef DEBUG_ENABLED
 	uint64_t function_start_time = 0;
 	uint64_t function_call_time = 0;
@@ -733,7 +751,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	OPCODE_WHILE(true) {
 #endif
 
-		OPCODE_SWITCH(_code_ptr[ip]) {
+#if !(defined(__GNUC__) || defined(__clang__))
+		int switch_opcode = _code_ptr[ip];
+	redispatch:
+#endif
+		OPCODE_SWITCH(OPCODE_SWITCH_VALUE) {
 			OPCODE(OPCODE_OPERATOR) {
 				constexpr int _pointer_size = sizeof(Variant::ValidatedOperatorEvaluator) / sizeof(*_code_ptr);
 				CHECK_SPACE(7 + _pointer_size);
@@ -1914,9 +1936,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 			OPCODE(OPCODE_CALL_ASYNC)
 			OPCODE(OPCODE_CALL_RETURN)
 			OPCODE(OPCODE_CALL) {
-				bool call_ret = (_code_ptr[ip]) != OPCODE_CALL;
+				bool call_ret = BASE_OPCODE(_code_ptr[ip]) != OPCODE_CALL;
 #ifdef DEBUG_ENABLED
-				bool call_async = (_code_ptr[ip]) == OPCODE_CALL_ASYNC;
+				bool call_async = BASE_OPCODE(_code_ptr[ip]) == OPCODE_CALL_ASYNC;
 #endif
 				LOAD_INSTRUCTION_ARGS
 				CHECK_SPACE(3 + instr_arg_count);
@@ -2046,7 +2068,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 			OPCODE(OPCODE_CALL_METHOD_BIND)
 			OPCODE(OPCODE_CALL_METHOD_BIND_RET) {
-				bool call_ret = (_code_ptr[ip]) == OPCODE_CALL_METHOD_BIND_RET;
+				bool call_ret = BASE_OPCODE(_code_ptr[ip]) == OPCODE_CALL_METHOD_BIND_RET;
 				LOAD_INSTRUCTION_ARGS
 				CHECK_SPACE(3 + instr_arg_count);
 
@@ -4010,12 +4032,38 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				OPCODE_BREAK;
 			}
 
-#if 0 // Enable for debugging.
-			default: {
-				err_text = "Illegal opcode " + itos(_code_ptr[ip]) + " at address " + itos(ip);
+// Every instruction of a safe function comes here first (gdscript_safe_mode.h).
+#if defined(__GNUC__) || defined(__clang__)
+		OPCODE_SAFE_CHECK:
+#else
+			default:
+#endif
+			{
+				const int safe_opcode = _code_ptr[ip] - (OPCODE_END + 1);
+				String safe_error;
+				const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::check_instruction(_script, safe_opcode, _code_ptr + ip,
+						variant_addresses, _global_names_ptr, _gds_utilities_ptr, safe_error);
+				if (likely(safe_result == GDScriptSafeMode::ALLOW)) {
+#if defined(__GNUC__) || defined(__clang__)
+					goto *switch_table_ops[safe_opcode];
+#else
+					switch_opcode = safe_opcode;
+					goto redispatch;
+#endif
+				}
+#ifdef DEBUG_ENABLED
+				if (safe_result == GDScriptSafeMode::STOP) {
+					exit_ok = true;
+					retvalue = GDScriptHelper::construct_empty_value_for_data_type(return_type);
+				}
+				err_text = safe_error;
+#else
+				if (safe_result == GDScriptSafeMode::REFUSE) {
+					ERR_PRINT(safe_error);
+				}
+#endif
 				OPCODE_BREAK;
 			}
-#endif
 		}
 
 		OPCODES_END
