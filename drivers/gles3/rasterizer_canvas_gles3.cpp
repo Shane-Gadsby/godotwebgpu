@@ -763,7 +763,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		if (material_data) {
 			if (material_data->shader_data->version.is_valid() && material_data->shader_data->valid) {
 				// Bind uniform buffer and textures
-				material_data->bind_uniforms();
+				material_data->bind_canvas_uniforms(state.canvas_instance_batches[i].tex);
 				shader_version = material_data->shader_data->version;
 			}
 		}
