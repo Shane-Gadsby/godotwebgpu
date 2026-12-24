@@ -30,7 +30,7 @@
 		    }
 		}
 		[/codeblock]
-		[b]Lines[/b] are [code]speaker (mood): text[/code], with [code][once][/code], [code][if expression][/code] and [code]#tag[/code] or [code]#key:value[/code] at the end. The text may hold BBCode, and [code]{expression}[/code] is replaced by its value. [code]#id:[/code] is the line's ID, what translations and voice-over are keyed by; [code]//:[/code] above a line is a note for the translator, and [code]//[/code] is a comment.
+		[b]Lines[/b] are [code]speaker (mood): text[/code], with [code][once][/code], [code][if expression][/code] and [code]#tag[/code] or [code]#key:value[/code] at the end. The text may hold BBCode, and [code]{expression}[/code] is replaced by its value. [code]#id:[/code] is the line's ID, what translations and voice-over are keyed by. [b]A tag is one word:[/b] [code]#key[/code] or [code]#key:value[/code] with no space inside, and only the tags at the very end of the line are read, each one in turn from the end. A value with a space in it ([code]#dir:soft and slow[/code], or [code]#dir:"soft and slow"[/code]) is not a tag: the reading stops at it, so it stays in the line's text, and so does every tag written before it, an [code]#id:[/code] included (the line then has no ID, and the checker's [code]line.no_id[/code] warning says so). Use [code]#dir:soft[/code], or [code]#dir:soft_and_slow[/code] (a name the game maps to a longer one), and put long stage directions in a [code]//:[/code] note; [code]//:[/code] above a line is a note for the translator, and [code]//[/code] is a comment.
 		[b]Choices[/b] are [code]- text[/code] with a body in braces. [code][if][/code] hides a choice, [code][locked "reason"][/code] after it shows the choice greyed with the reason instead, [code][once][/code] takes it away once chosen, and [code][fallback][/code] shows only when nothing else can be chosen.
 		[b]Commands.[/b] [code]set name = expression[/code] (also [code]+=[/code], [code]-=[/code], [code]*=[/code], [code]/=[/code]), [code]do expression[/code] (waits if it returns a [Signal] or a coroutine), [code]cue name args...[/code] (data for the game: the runner's [signal DialogueRunner.cue]), [code]if condition { } else if condition { } else { }[/code], [code]-&gt; node[/code], [code]-&gt; file:node[/code], [code]-&gt; END[/code], and [code]call file:node[/code], which runs another node and comes back. A [code]node name when condition {[/code] only starts when the condition passes; several nodes may share a name and the first whose condition passes starts. A [code]pool name { }[/code] holds lines that are picked from instead of played in order (barks). Expressions are Godot [Expression]s.
 		[b]Barks.[/b] A pool and its lines take rules in brackets: [code][cooldown 20s][/code] (a line is not said again for that long, a pool is not used again), [code][actor_cooldown 8s][/code] (the same actor does not use it again for that long), [code][priority 2][/code] (the highest priority is picked first, and a bark cuts off a lower one that is showing; a line with none takes its pool's), [code][weight 3][/code] (how likely a line is among those that match equally well), [code][interrupt][/code] (may also cut off a bark of the same priority) and [code][hold][/code] (nothing cuts it off). Among lines of the same priority the one that asks the most of the moment wins: the parts of its [code][if a and b][/code] condition (counted at [code]and[/code] and [code]&amp;&amp;[/code]) plus one for [code][once][/code]. [DialogueBarks] plays them over [DialogueActor]s.
@@ -133,7 +133,24 @@
 			<param index="2" name="index" type="int" />
 			<param index="3" name="spec" type="Dictionary" />
 			<description>
-				Adds a statement made from [param spec] into block [param block] of the statement [param parent] ([code]0[/code] is the top level of the file), at [param index] ([code]-1[/code] is the end). [param spec] has the keys [method get_statement] returns, with a [code]"type"[/code]: [code]comment[/code], [code]use_cast[/code], [code]speaker[/code], [code]node[/code], [code]pool[/code], [code]line[/code], [code]choices[/code], [code]choice[/code], [code]if[/code], [code]set[/code], [code]do[/code], [code]cue[/code], [code]jump[/code] or [code]call[/code]. Keys left out take their defaults. A [code]"children"[/code] array of specs is added inside the new statement. An [code]if[/code] holds its "then" in block 0 and its "else" in block 1. Returns the new statement's number, or [code]0[/code] on failure.
+				Adds a statement made from [param spec] into block [param block] of the statement [param parent] ([code]0[/code] is the top level of the file), at [param index] ([code]-1[/code] is the end). [param spec] has the keys [method get_statement] returns, with a [code]"type"[/code]: [code]comment[/code], [code]use_cast[/code], [code]speaker[/code], [code]node[/code], [code]pool[/code], [code]line[/code], [code]choices[/code], [code]choice[/code], [code]if[/code], [code]set[/code], [code]do[/code], [code]cue[/code], [code]jump[/code] or [code]call[/code]. Keys left out take their defaults. Which keys each type uses:
+				[codeblock lang=text]
+				type        keys
+				comment     text
+				use_cast    name (the path of the .cast file)
+				speaker     name (the id), display (the name shown), props ({"color": "#e6b450", "portrait": "res://a.png"})
+				node        name, expr (the when guard)
+				pool        name, expr (the when guard), cooldown, actor_cooldown, priority, weight
+				line        speaker, mood, text, cond, once, tags, notes, and for barks cooldown, actor_cooldown, priority, weight, interrupt, hold
+				choices     (none: its choice statements are its children, in block 0)
+				choice      text, cond, once, fallback, locked, locked_reason, braced, tags, notes
+				if          expr (the condition), elif; its children go in block 0 (then) and block 1 (else)
+				set         name (what is set, like Quest.met), op ("=", "+=", "-=", "*=" or "/="), expr (the value)
+				do          expr
+				cue         name, args (an array of strings)
+				jump, call  target (node, file:node or END)
+				[/codeblock]
+				The condition of an [code]if[/code] is [code]expr[/code]. [code]cond[/code] is the [code][if ...][/code] [i]modifier[/i] of a line or a choice, so an [code]if[/code] statement given only a [code]cond[/code] is written with an empty condition. A [code]"children"[/code] array of specs is added inside the new statement. An [code]if[/code] holds its "then" in block 0 and its "else" in block 1. Returns the new statement's number, or [code]0[/code] on failure.
 			</description>
 		</method>
 		<method name="assign_line_ids">
@@ -218,7 +235,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="id" type="int" />
 			<description>
-				Returns the statement with this number as a [Dictionary]: [code skip-lint]id[/code], [code]type[/code], [code]line[/code] and [code]column[/code] it was read from (0 when made by code), [code]blank_before[/code], [code]name[/code], [code]display[/code], [code]speaker[/code], [code]mood[/code], [code]text[/code], [code]expr[/code] (a node's [code]when[/code], an [code]if[/code] condition, the value of a [code]set[/code], a [code]do[/code] expression), [code]op[/code], [code]target[/code], [code]args[/code], [code]notes[/code], [code]cond[/code] (the [code][if][/code] modifier), [code]once[/code], [code]fallback[/code], [code]locked[/code], [code]locked_reason[/code], [code]cooldown[/code], [code]actor_cooldown[/code], [code]has_priority[/code], [code]priority[/code], [code]weight[/code], [code]interrupt[/code], [code]hold[/code] (the bark rules, see below), [code]braced[/code], [code]elif[/code], [code]is_note[/code], [code]tags[/code], [code]props[/code] and [code]blocks[/code] (an array of [PackedInt32Array] of the numbers inside). Returns an empty [Dictionary] when there is no such statement.
+				Returns the statement with this number as a [Dictionary]: [code skip-lint]id[/code], [code]type[/code], [code]line[/code] and [code]column[/code] it was read from (0 when made by code), [code]blank_before[/code], [code]name[/code], [code]display[/code], [code]speaker[/code], [code]mood[/code], [code]text[/code], [code]expr[/code] (a node's [code]when[/code], an [code]if[/code] condition, the value of a [code]set[/code], a [code]do[/code] expression), [code]op[/code], [code]target[/code], [code]args[/code], [code]notes[/code], [code]cond[/code] (the [code][if][/code] modifier), [code]once[/code], [code]fallback[/code], [code]locked[/code], [code]locked_reason[/code], [code]cooldown[/code], [code]actor_cooldown[/code], [code]has_priority[/code], [code]priority[/code], [code]weight[/code], [code]interrupt[/code], [code]hold[/code] (the bark rules, see below), [code]braced[/code], [code]elif[/code], [code]is_note[/code], [code]tags[/code] (a [Dictionary] of one-word values: see the tag rule in the class description), [code]props[/code] and [code]blocks[/code] (an array of [PackedInt32Array] of the numbers inside). Returns an empty [Dictionary] when there is no such statement.
 			</description>
 		</method>
 		<method name="has_node" qualifiers="const">
@@ -255,7 +272,7 @@
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
-				Forgets the position saved for [param node] (its [code]//@layout[/code] line is removed from the file when it is next written). The graph editor then lays that node out again automatically.
+				Forgets the position saved for the node [param name] (its [code]//@layout[/code] line is removed from the file when it is next written). The graph editor then lays that node out again automatically.
 			</description>
 		</method>
 		<method name="remove_statement">

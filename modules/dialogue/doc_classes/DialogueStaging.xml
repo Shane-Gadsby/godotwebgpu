@@ -4,7 +4,7 @@
 		Default staging for a conversation: actors that face each other, a camera that goes to the speaker, a simple shot list, all driven by [code]cue[/code] lines.
 	</brief_description>
 	<description>
-		Add a [DialogueStaging] to the scene, set [member runner] to a [DialogueRunner] and the cues below do something. Nothing here is on until the node is added, and every part is replaceable: set [member builtin_cues] to [code]false[/code] to take every cue yourself, set a handler for one cue with [method set_cue_handler], or override [method _handle_cue] in a script.
+		Add a [DialogueStaging] to the scene, set [member runner] to a [DialogueRunner] and the cues below do something. Nothing here is on until the node is in the scene tree: it connects to the runner (found from [member runner], a path read from the node) when it enters the tree, and lets go when it leaves, so a [DialogueStaging] that is made in code and not yet added with [method Node.add_child] answers no cue, finds no camera and moves nothing. Every part is replaceable: set [member builtin_cues] to [code]false[/code] to take every cue yourself, set a handler for one cue with [method set_cue_handler], or override [method _handle_cue] in a script.
 		[b]Cues.[/b] A [code].talk[/code] file asks with an ordinary [code]cue[/code] line, in text and in the graph editor alike; the names of actors are [member DialogueActor.speaker_id]s, and [code]speaker[/code] and [code]listener[/code] stand for the person talking now and the person they talk to.
 		[codeblock lang=text]
 		cue face_each_other marra hero        # both turn to the other; with more names, everyone turns to the first

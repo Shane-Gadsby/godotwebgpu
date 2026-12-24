@@ -249,14 +249,30 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
   `use cast` file cannot be read (the speaker might be in it).
 - Edit methods take statement numbers (`int`; `0` is the top level). `get_statement(id)` returns a `Dictionary`; `add_statement(parent, block, index, spec)`
   takes the same keys with a `"type"`: `comment`, `use_cast`, `speaker`, `node`, `pool`, `line`, `choices`, `choice`, `if`, `set`, `do`, `cue`,
-  `jump`, `call`. `index = -1` is the end. An `if` has its "then" in block 0 and its "else" in block 1.
+  `jump`, `call`. `index = -1` is the end. An `if` has its "then" in block 0 and its "else" in block 1. The keys each type uses: `comment` `text`;
+  `use_cast` `name` (the path); `speaker` `name` (the id), `display` (the name shown), `props`; `node` and `pool` `name`, `expr` (the `when` guard); `line` `speaker`,
+  `mood`, `text`, `cond`, `once`, `tags`; `choice` `text`, `cond`, `once`, `fallback`, `locked`, `locked_reason`; `if` `expr` (the condition), `elif`; `set` `name`
+  (what is set), `op` (`=`, `+=`, `-=`, `*=`, `/=`), `expr` (the value); `do` `expr`; `cue` `name`, `args`; `jump` and `call` `target`. **`if` takes its condition from
+  `expr`; `cond` is the `[if ...]` modifier of a line or choice**, so an `if` given only `cond` is written as `if  {` with no condition.
+- `get_line()` (and `line_started`'s dictionary) has `id`, `speaker` (the id), `speaker_name`, `text`, `plain`, `html`, `translated`, `mood`, `portrait`, `color`, `voice`, `tags`
+  (a dictionary), `notes`, `file`, `line`, `node`, then the speaker's other properties under their own names. A choice (`choices`, `get_choices()`) has `index`, `id`, `text`, `plain`,
+  `html`, `enabled`, `available` (the same as `enabled`), `locked` (its opposite), `reason`, `translated`, `fallback`, `tags` and `line`. `speaker_name` (and the `speaker` property)
+  is the declared name, or the id through `String.capitalize()` when there is none (`old_man` gives `Old Man`), or `""` for a line with no speaker.
+- **A tag is one word.** `#key` or `#key:value`, with no space inside, and only at the end of the line. `#dir:soft and slow` is not read as a tag: it stays in the line's text,
+  and so does every tag before it, `#id` included (the line then has no ID: `line.no_id`). Write `#dir:soft`, and put a longer direction in a `//:` note.
+- `DialogueImporter.convert(format, source, options)` returns `{ok, error, resource, source, report, errors, warnings}` (an unknown format gives a null `resource`, an empty `source` and
+  `ERR_INVALID_PARAMETER`); `convert_file(format, path, out_path, options)` returns `{ok, error, written, report, errors, warnings}` and has no `resource` or `source`.
 - Save: `get_save_state()` returns only numbers, strings, arrays and dictionaries (`var_to_str` and JSON are safe).
   `set_save_state(state, resource, context)` replays the line or choices the player was at without counting them twice.
 
 ## 6. What does not work, and traps
 
-- **A save is only good for the file it was made from.** If the file changed, `set_save_state()` returns `ERR_INVALID_DATA` when the saved
-  place is gone. Store the file's `.talk` path with the save, and fall back to `start()`.
+- **A save is only good for the file it was made from.** `set_save_state(state, resource)` returns `ERR_INVALID_DATA` (and restores nothing) when `resource`'s path is not the one the
+  state was made from, even if the saved place would fit, and also when the file changed after the save and the saved place is gone. Store the file's `.talk` path with the save,
+  pass `load(path)` as `resource`, and fall back to `start()` on an error.
+- **A node does nothing until it is in the tree.** `DialogueActor` registers with `DialogueBarks` and adds its `barks` when it enters the tree, `DialogueStaging` connects its
+  `runner` then, and `DialogueBarks`'s clock runs from a host node in the scene root. A `DialogueActor.new()` that is not yet added is not found by `trigger()`, shows no bubble and turns
+  nothing. Call `add_child()` first, then play.
 - **A node name is not unique on purpose** (several nodes may share a name with different `when`), so `node.shadowed` is a warning only
   when an earlier node of the same name has no `when` (it would always start first).
 - **`seen("x")` inside node `x` counts the visit in progress as 0**, so `if seen("keeper")` at the top of `keeper` means "I was here before".
@@ -272,6 +288,9 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
 - **A script that extends `talk_base.gd` must not name a member after a `Control` one**: `set_anchor()` is `Control`'s, which is why the bubbles' method is `anchor_speaker()`.
 - **The part classes are `dlg-*`** (`dlg-name`, `dlg-text`, `dlg-choice`); phase 1's `dlg-speaker` and `ui-talk` styles moved into `base.css` and `box.css`, and the older
   scripted `dialogue` screen's classes are now `ui-line-*`.
+- **`talk.stylesheets.append(sheet)` does nothing,** because the getter returns a copy: take the array, append and assign it back (`var sheets := talk.stylesheets; sheets.append(sheet); talk.stylesheets = sheets`).
+  A template also rebuilds the array when it enters the tree, when `dialogue_theme` is set and when `kit.style_changed` fires, and that drops a sheet you added: add yours after those, and again from `kit.style_changed`
+  (`ui_kit/dialogue/CUSTOMISING.md` has the snippet).
 - **A sheet a page links beats the view's stylesheets,** so a `--dlg-*` set on `:root` in such a sheet hides a theme: themes and variables go in `dialogue_theme` sheets, or in a rule for `.dlg`.
 
 ## 7. Costs

@@ -18,7 +18,7 @@
 		From the command line, [code]godot --headless --dialogue-check --missing-translations --missing-audio[/code] reports the same gaps.
 		Making a translation template and a pseudo-localised line:
 		[codeblocks]
-		[gdscript]
+		[gdscript skip-lint]
 		var files := PackedStringArray(["res://dialogue/marra.talk"])
 		var pot := DialogueLocalisation.make_pot(files)                  # a PO template: msgctxt is the line ID
 		var csv := DialogueLocalisation.make_csv(files, PackedStringArray(["de", "fr"]))
@@ -51,7 +51,7 @@
 			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
 			<param index="1" name="include_choices" type="bool" default="true" />
 			<description>
-				Returns what a translator or an actor works on, in file order, as [Dictionary]s: [code]id[/code], [code]kind[/code] ([code]line[/code], [code]choice[/code], [code]locked[/code] or [code]speaker[/code]), [code]file[/code], [code]line[/code], [code]column[/code], [code]speaker[/code], [code]speaker_name[/code], [code]actor[/code], [code]node[/code], [code]text[/code], [code]context[/code], [code]preceding[/code], [code]direction[/code] (the [code]#dir:[/code] tag), [code]listener[/code] (the [code]#to:[/code] tag), [code]mood[/code], [code]vo_status[/code] (the [code]#vo:[/code] tag), [code]notes[/code] and [code]spoken[/code]. A line with no ID is left out, and an ID used twice is listed once.
+				Returns what a translator or an actor works on, in file order, as [Dictionary]s: [code]id[/code], [code]kind[/code] ([code]line[/code], [code]choice[/code], [code]locked[/code] or [code]speaker[/code]), [code]file[/code], [code]line[/code], [code]column[/code], [code]speaker[/code], [code]speaker_name[/code], [code]actor[/code], [code]node[/code], [code]text[/code], [code]context[/code], [code]preceding[/code], [code]direction[/code] (the [code]#dir:[/code] tag, one word: a value with a space in it is not read as a tag, see [DialogueResource]), [code]listener[/code] (the [code]#to:[/code] tag), [code]mood[/code], [code]vo_status[/code] (the [code]#vo:[/code] tag), [code]notes[/code] and [code]spoken[/code]. A line with no ID is left out, and an ID used twice is listed once.
 			</description>
 		</method>
 		<method name="get_missing_translations" qualifiers="static">

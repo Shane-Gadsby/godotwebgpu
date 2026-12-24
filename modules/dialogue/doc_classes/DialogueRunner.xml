@@ -77,7 +77,7 @@
 		<method name="get_line" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns everything about the current line as a [Dictionary]: [code skip-lint]speaker[/code], [code]speaker_name[/code], [code skip-lint]mood[/code], [code skip-lint]text[/code], [code skip-lint]html[/code], [code skip-lint]plain[/code], [code skip-lint]id[/code], [code skip-lint]tags[/code], [code skip-lint]portrait[/code], [code skip-lint]color[/code], [code skip-lint]voice[/code], [code]translated[/code] ([code]true[/code] when a translation was found) and the speaker's other properties.
+				Returns everything about the current line as a [Dictionary]: [code skip-lint]speaker[/code], [code]speaker_name[/code], [code skip-lint]mood[/code], [code skip-lint]text[/code], [code skip-lint]html[/code], [code skip-lint]plain[/code], [code skip-lint]id[/code], [code skip-lint]tags[/code], [code skip-lint]portrait[/code], [code skip-lint]color[/code], [code skip-lint]voice[/code], [code]translated[/code] ([code]true[/code] when a translation was found), [code]notes[/code] (the translator notes written above the line, an array of strings), [code]file[/code] (the path of the file the line is in), [code]line[/code] (its line number in that file) and [code]node[/code] (the node it is in), and then the speaker's other properties ([code]side[/code], [code]sprite[/code], [code]portrait_afraid[/code] and the like) under their own names, except that a property named like one of the keys above does not replace it. [code skip-lint]speaker[/code] is the speaker's id and [code]speaker_name[/code] the name to show: the one in the [code skip-lint]speaker[/code] declaration or the cast file, or, when the speaker has none (or is not declared at all), the id made readable by [method String.capitalize] ([code]old_man[/code] gives [code]Old Man[/code]), and an empty string for a line with no speaker. [code skip-lint]tags[/code] is a [Dictionary] of the line's [code]#key:value[/code] tags (a tag with no value has [code]""[/code]); a tag value is one word, see [DialogueResource]. [code]id[/code] is [code]""[/code] for a line with no [code]#id:[/code].
 			</description>
 		</method>
 		<method name="get_save_state" qualifiers="const">
@@ -133,7 +133,7 @@
 			<param index="1" name="resource" type="DialogueResource" default="null" />
 			<param index="2" name="context" type="Variant" default="null" />
 			<description>
-				Puts the runner back where [method get_save_state] found it and shows the line or choices it was at again (without counting them a second time). [param resource] is the file the conversation started in, found from the state's path when [code]null[/code]; [param context] is what [method start] was given. Returns [constant ERR_INVALID_DATA] when the state does not fit the file any longer, and [constant ERR_FILE_NOT_FOUND] when a file it names cannot be found.
+				Puts the runner back where [method get_save_state] found it and shows the line or choices it was at again (without counting them a second time). [param resource] is the file the conversation started in, found from the state's path when [code]null[/code]; [param context] is what [method start] was given. A save is only good for the file it was made from: when [param resource] is given and its path is not the one the state was made from (the state's [code]main[/code]), nothing is restored and [constant ERR_INVALID_DATA] is returned, even if the saved place would happen to fit. [constant ERR_INVALID_DATA] is also returned when the state does not fit the file any longer (the saved place is not in it: the file changed after the save), and [constant ERR_FILE_NOT_FOUND] when a file the state names cannot be found. A state that was saved while no conversation was running only restores the variables and the memory, and returns [constant OK]. Keep the file's path with the save to pass the right [param resource] later.
 			</description>
 		</method>
 		<method name="set_seed">
@@ -191,7 +191,7 @@
 			[code]true[/code] while the runner shows a line and waits for [method advance].
 		</member>
 		<member name="choices" type="Array" setter="" getter="get_choices" default="[]">
-			The choices on offer, each a [Dictionary] with [code skip-lint]index[/code], [code]id[/code], [code skip-lint]text[/code], [code skip-lint]plain[/code], [code skip-lint]html[/code], [code]enabled[/code], [code]locked[/code], [code]reason[/code], [code]fallback[/code], [code skip-lint]tags[/code] and [code]line[/code]. A choice whose [code][if][/code] fails is left out, unless it is [code][locked][/code]: then it is in the list with [code]enabled[/code] [code]false[/code] and its reason.
+			The choices on offer, each a [Dictionary] with [code skip-lint]index[/code] (the number to give [method choose]), [code]id[/code] ([code]""[/code] with no [code]#id:[/code]), [code skip-lint]text[/code], [code skip-lint]plain[/code], [code skip-lint]html[/code], [code]enabled[/code] and [code]available[/code] (both [code]true[/code] when the player can pick it; the same value), [code]locked[/code] (the opposite: [code]true[/code] for a choice shown greyed out), [code]reason[/code] (the [code][locked "..."][/code] text, translated when there is a translation; [code]""[/code] when the choice is enabled or has no reason), [code]translated[/code] ([code]true[/code] when a translation was found), [code]fallback[/code] ([code]true[/code] for a [code][fallback][/code] choice), [code skip-lint]tags[/code] (a [Dictionary], as in [method get_line]) and [code]line[/code] (its line number in the file). [code]index[/code] counts the choices on offer, so a choice that was left out does not take a number. A choice whose [code][if][/code] fails is left out, unless it is [code][locked][/code]: then it is in the list with [code]enabled[/code] [code]false[/code] and its reason.
 		</member>
 		<member name="color" type="String" setter="" getter="get_color" default="&quot;&quot;">
 			The speaker's [code skip-lint]color[/code] property, or an empty string.
@@ -242,7 +242,7 @@
 			Files the conversation can name, as a [Dictionary] of name to [DialogueResource]. [code]-&gt; keeper_hall:arrive[/code] looks for [code]"keeper_hall"[/code] here before it looks at the file system. A game that preloads its dialogue, and the tests, use it.
 		</member>
 		<member name="speaker" type="String" setter="" getter="get_speaker" default="&quot;&quot;">
-			The display name of whoever says the current line (from the [code skip-lint]speaker[/code] declaration or a cast file), or the speaker's id when it has no name.
+			The display name of whoever says the current line (from the [code skip-lint]speaker[/code] declaration or a cast file), or, when it has none, the speaker's id made readable ([method String.capitalize]: [code]old_man[/code] gives [code]Old Man[/code]). It is the line's [code]speaker_name[/code]; the id is the [code skip-lint]speaker[/code] key of [method get_line].
 		</member>
 		<member name="speaker_id" type="String" setter="" getter="get_speaker_id" default="&quot;&quot;">
 			The id of whoever says the current line, as written in the file.
