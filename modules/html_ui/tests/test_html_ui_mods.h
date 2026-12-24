@@ -509,7 +509,7 @@ TEST_CASE("[HtmlUI][Mods] SANDBOXED: a component is shown only in a sandboxed vi
 		write_file(TEST_DIR.path_join("touch.gd"), "extends RefCounted\nfunc run(e):\n\te.set_attribute(\"data-touched\", \"1\")\n");
 		Ref<RefCounted> guard = HtmlUI::ModSandbox::make_guard("touch");
 		String problem;
-		Ref<Script> script = HtmlUI::ModSandbox::load_script(TEST_DIR.path_join("touch.gd"), guard, problem);
+		Ref<Script> script = HtmlUI::ModSandbox::load_script(TEST_DIR.path_join("touch.gd"), guard, Ref<RefCounted>(), problem);
 		REQUIRE_MESSAGE(script.is_valid(), problem);
 		Ref<RefCounted> toucher;
 		toucher.instantiate();
@@ -563,6 +563,70 @@ TEST_CASE("[HtmlUI][Mods] SANDBOXED: a mod that passes a limit is disabled until
 		CHECK_FALSE(noisy.card()->has_attribute("data-through"));
 	}
 	CoreGlobals::print_line_enabled = true;
+}
+
+TEST_CASE("[HtmlUI][Mods] SANDBOXED: the game grants a mod an API object, and takes it back (task 824)") {
+	ScriptingOn scripting;
+	Ref<GDScript> api_script;
+	api_script.instantiate();
+	api_script->set_source_code("extends Node\nvar hits := 0\nfunc title():\n\treturn 'granted'\nfunc hit():\n\thits += 1\n");
+	REQUIRE(api_script->reload() == OK);
+	Node *api = memnew(Node);
+	api->set_script(api_script);
+
+	const String dir = make_sandbox_mod("mods-api",
+			"extends HtmlComponent\n"
+			"var api\n"
+			"func _ready(h):\n"
+			"\th.set_attribute(\"data-title\", api.title() if api != null else \"none\")\n"
+			"\th.add_event_listener(\"click\", _on_click)\n"
+			"func _on_click(e):\n"
+			"\tif api != null:\n"
+			"\t\tapi.hit()\n",
+			"extends RefCounted\nvar api\nfunc hello():\n\treturn api.title() if api != null else 'none'\n");
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_SANDBOXED);
+	const auto show = [](const Ref<HtmlMod> &p_mod) {
+		HtmlView *view = make_view();
+		p_mod->load_page(view, "main");
+		view->update_now();
+		return view;
+	};
+	const auto title = [](HtmlView *p_view) {
+		return String(p_view->get_element_by_id("c")->get_attribute("data-title")) + "," + p_view->get_element_by_id("hello")->get_text_content();
+	};
+
+	ERR_PRINT_OFF;
+	Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+	ERR_PRINT_ON;
+	HtmlView *before = show(mod);
+	CHECK(title(before) == "none,none");
+	memdelete(before);
+
+	REQUIRE(mod->grant("api", api) == OK);
+	CHECK(mod->get_grant_names() == PackedStringArray{ "api" });
+	HtmlView *view = show(mod);
+	CHECK(title(view) == "granted,granted");
+	view->get_element_by_id("c")->click();
+	CHECK(int(api->get("hits")) == 1);
+
+	// A view already shown loses it at once.
+	mod->revoke("api");
+	CHECK(mod->get_grant_names().is_empty());
+	view->get_element_by_id("c")->click();
+	CHECK(int(api->get("hits")) == 1);
+	memdelete(view);
+
+	// A grant lasts across load(), and unload() takes it back.
+	REQUIRE(mod->grant("api", api) == OK);
+	mod->load();
+	view = show(mod);
+	CHECK(title(view) == "granted,granted");
+	mod->unload();
+	CHECK(mod->get_grant_names().is_empty());
+	view->get_element_by_id("c")->click();
+	CHECK(int(api->get("hits")) == 1);
+	memdelete(view);
+	memdelete(api);
 }
 
 } // namespace TestHtmlUIMods

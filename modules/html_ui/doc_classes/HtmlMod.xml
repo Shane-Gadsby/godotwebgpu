@@ -54,6 +54,12 @@
 				The mod's folder.
 			</description>
 		</method>
+		<method name="get_grant_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The names [method grant] was called with and that have not been taken back.
+			</description>
+		</method>
 		<method name="get_id" qualifiers="const">
 			<return type="String" />
 			<description>
@@ -102,6 +108,33 @@
 				The manifest's [code]version[/code].
 			</description>
 		</method>
+		<method name="grant">
+			<return type="int" enum="Error" />
+			<param index="0" name="name" type="StringName" />
+			<param index="1" name="object" type="Object" />
+			<description>
+				Hands this mod's sandboxed scripts an object of the game's, as its API. A script that declares a member variable called [param name] ([code]var api[/code], without a type, or typed [RefCounted] or [Object]) finds it there: in instances already made and in new ones before [code]_init()[/code] runs. Fails with [constant ERR_INVALID_PARAMETER] when [param object] has no script, or [param name] is not an identifier or starts with [code]_[/code].
+				[codeblocks]
+				[gdscript]
+				# The game. ModApi is a script of the game's; only what it declares is usable.
+				var mod := HtmlMods.load_mod("user://mods/dark-shop")
+				mod.grant("api", ModApi.new())
+				mod.load_page(view, "shop")
+
+				# The mod's script.
+				var api
+				func buy(id):
+				    api.buy(id)
+				[/gdscript]
+				[/codeblocks]
+				The script does not get the object but a stand-in with:
+				- the methods and signals the object's own script declares, none starting with [code]_[/code]. No properties, and nothing of the engine class it extends.
+				- values that cross copied: arrays, dictionaries and packed arrays the script changes are its own copy, and arrays it passes in are copies too.
+				- no way to the rest of the game: an object returned or sent with a signal is [code]null[/code] unless it was granted to this mod too (then it is that grant's stand-in), and a [Callable], [Signal] or [RID] of the game's is [code]null[/code]. A method that [code]await[/code]s returns [code]null[/code]: report its result with a signal.
+				A [Callable] the script passes in (a callback) is wrapped, so that what the game calls it with is filtered the same way. An object of the mod's own passed in arrives as itself, and comes back as [code]null[/code].
+				A grant gives the mod everything those methods can do with any argument, so write them as for a player who is trying to cheat: check types and ranges, and never take a path, a method name or an expression from the mod. A grant is to this [HtmlMod] only, and does nothing for a mod whose scripts are not sandboxed ([method get_policy]).
+			</description>
+		</method>
 		<method name="is_disabled" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -122,10 +155,17 @@
 				Shows the page [param page] in [param view]: the view becomes sandboxed with the mod's folder as its only root, it expands only this mod's components and the game's, the mod's style sheets are added, and the page's script, when the policy lets scripts load, is the view's [member HtmlView.model] (otherwise the model is cleared). What the mod lost to the policy is told in the view's console. Call it once per view and mod: the style sheets are added each time.
 			</description>
 		</method>
+		<method name="revoke">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Takes back what [method grant] gave as [param name]. The mod's variables are set to [code]null[/code], and what its scripts kept (the stand-in, a method taken from it, a signal connection) does nothing from then on. An object that is freed leaves its grant just as useless.
+			</description>
+		</method>
 		<method name="unload">
 			<return type="void" />
 			<description>
-				Unregisters the mod's components. Views that show them keep what they have until they load another page.
+				Unregisters the mod's components. Views that show them keep what they have until they load another page. Every grant is taken back (see [method grant]).
 			</description>
 		</method>
 	</methods>

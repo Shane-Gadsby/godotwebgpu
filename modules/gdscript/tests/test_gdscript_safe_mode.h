@@ -42,6 +42,7 @@
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/gdscript/gdscript_formatter.h"
+#include "modules/gdscript/gdscript_safe_grants.h"
 #include "modules/gdscript/gdscript_safe_guard.h"
 #include "modules/gdscript/gdscript_safe_mode.h"
 
@@ -98,7 +99,8 @@ static String _safe_body(const String &p_body, bool p_has_arg, const String &p_h
 }
 
 // An escape returns something that is not null or false when it works.
-static void _check_escape(const String &p_body, const Variant &p_arg = Variant(), const Object *p_grant = nullptr, const String &p_head = String()) {
+// With p_grant, the safe run gets p_grant's stand-in (gdscript_safe_grants.h) as `api` and as its argument.
+static void _check_escape(const String &p_body, const Variant &p_arg = Variant(), Object *p_grant = nullptr, const String &p_head = String()) {
 	const String source = _safe_body(p_body, p_arg.get_type() != Variant::NIL, p_head);
 	CAPTURE(source);
 	{
@@ -109,11 +111,19 @@ static void _check_escape(const String &p_body, const Variant &p_arg = Variant()
 	}
 	{
 		SafeRun safe(source, true);
+		Ref<GDScriptSafeGrants> grants;
+		Variant arg = p_arg;
 		if (safe.error == OK && p_grant) {
-			safe.script->safe_mode_grant(p_grant);
+			grants.instantiate();
+			grants->add_script(safe.script.ptr());
+			REQUIRE(grants->grant("api", p_grant) == OK);
+			arg = grants->get_proxy("api");
 		}
-		const Variant got = safe.run(p_arg);
+		const Variant got = safe.run(arg);
 		CHECK_MESSAGE(got.get_type() == Variant::NIL, vformat("Safe mode let it through, returning: %s", got.stringify()));
+		if (grants.is_valid()) {
+			grants->revoke_all(); // A lambda left connected would keep the script's instance.
+		}
 	}
 }
 
@@ -302,8 +312,11 @@ TEST_CASE("[Modules][GDScript][SafeMode] A handed in object gives only what its 
 	{
 		SafeRun safe(allowed, true);
 		REQUIRE(safe.error == OK);
-		safe.script->safe_mode_grant(api);
-		const Array got = safe.run(api);
+		Ref<GDScriptSafeGrants> grants;
+		grants.instantiate();
+		grants->add_script(safe.script.ptr());
+		REQUIRE(grants->grant("api", api) == OK);
+		const Array got = safe.run(grants->get_proxy("api"));
 		REQUIRE(got.size() == 3);
 		CHECK(got[0] == "hello mod");
 		CHECK(got[1] == "hello again");
@@ -313,6 +326,14 @@ TEST_CASE("[Modules][GDScript][SafeMode] A handed in object gives only what its 
 		// Without the grant, the same calls do nothing.
 		SafeRun safe(allowed, true);
 		REQUIRE(safe.error == OK);
+		CHECK(safe.run(api).get_type() == Variant::NIL);
+		// A stand-in that was never granted to this script is no better.
+		Ref<GDScriptSafeGrants> other;
+		other.instantiate();
+		REQUIRE(other->grant("api", api) == OK);
+		CHECK(safe.run(other->get_proxy("api")).get_type() == Variant::NIL);
+		// Nor is the object itself, granted by hand: only a stand-in filters what comes back.
+		safe.script->safe_mode_grant(api);
 		CHECK(safe.run(api).get_type() == Variant::NIL);
 	}
 
@@ -345,10 +366,302 @@ TEST_CASE("[Modules][GDScript][SafeMode] A handed in object gives only what its 
 	CHECK(int(api->get("hp")) == 1); // The unsafe runs of "o.hp = 1" set it; reset and try the safe one alone.
 	api->set("hp", 10);
 	SafeRun safe(_safe_body("o.hp = 1", true), true);
-	safe.script->safe_mode_grant(api);
-	safe.run(api);
+	Ref<GDScriptSafeGrants> grants;
+	grants.instantiate();
+	grants->add_script(safe.script.ptr());
+	REQUIRE(grants->grant("api", api) == OK);
+	safe.run(grants->get_proxy("api"));
 	CHECK(int(api->get("hp")) == 10);
 	memdelete(api);
+}
+
+// What a game's API might hand back or send, none of which a safe script may get (gdscript_safe_grants.h).
+static const char *LEAKY_API =
+		"extends Node\n"
+		"signal got(value)\n"
+		"var kept = [1]\n"
+		"var table = {\"a\": 1}\n"
+		"var bytes = PackedInt32Array([1])\n"
+		"var callback: Callable\n"
+		"var other\n"
+		"func engine_object():\n"
+		"\treturn OS\n"
+		"func child():\n"
+		"\tvar n = Node.new()\n"
+		"\tadd_child(n)\n"
+		"\treturn n\n"
+		"func my_script():\n"
+		"\treturn get_script()\n"
+		"func second():\n"
+		"\treturn other\n"
+		"func callable_out():\n"
+		"\treturn Callable(OS, \"get_name\")\n"
+		"func own_callable():\n"
+		"\treturn child\n"
+		"func signal_out():\n"
+		"\treturn tree_entered\n"
+		"func rid_out():\n"
+		"\treturn rid_from_int64(5)\n"
+		"func in_array():\n"
+		"\treturn [Callable(OS, \"get_name\"), OS]\n"
+		"func in_dictionary():\n"
+		"\treturn {\"node\": child(), \"deep\": [{\"call\": Callable(OS, \"get_name\")}]}\n"
+		"func as_key():\n"
+		"\treturn {OS: 1}\n"
+		"func fire(what):\n"
+		"\tvar values = [OS, child(), get_script(), Callable(OS, \"get_name\"), [OS], {\"n\": child()}, tree_entered]\n"
+		"\tgot.emit(values[what])\n"
+		"func state():\n"
+		"\treturn kept\n"
+		"func lookup():\n"
+		"\treturn table\n"
+		"func packed():\n"
+		"\treturn bytes\n"
+		"func echo(value):\n"
+		"\treturn value\n"
+		"func keep(c):\n"
+		"\tcallback = c\n"
+		"func run_callback():\n"
+		"\treturn callback.call(OS)\n"
+		"func stored():\n"
+		"\treturn callback\n"
+		"func is_kept(c):\n"
+		"\treturn callback == c\n"
+		"func greet(who):\n"
+		"\treturn \"hello \" + who\n";
+
+struct LeakyApi {
+	Ref<GDScript> script = _plain_script(LEAKY_API);
+	Node *node = memnew(Node);
+	LeakyApi() { node->set_script(script); }
+	~LeakyApi() {
+		if (node) {
+			memdelete(node);
+		}
+	}
+};
+
+// A safe script with a grant of p_object as `api`, run with its `run()`.
+struct GrantedRun {
+	SafeRun safe;
+	Ref<GDScriptSafeGrants> grants;
+
+	GrantedRun(const String &p_source, Object *p_object) :
+			safe(p_source, true) {
+		REQUIRE(safe.error == OK);
+		grants.instantiate();
+		grants->add_script(safe.script.ptr());
+		if (p_object) {
+			REQUIRE(grants->grant("api", p_object) == OK);
+		}
+	}
+
+	~GrantedRun() {
+		grants->revoke_all();
+	}
+
+	Variant call(const StringName &p_method, const Variant &p_arg = Variant()) {
+		ERR_PRINT_OFF;
+		Variant result = p_arg.get_type() == Variant::NIL ? safe.instance->call(p_method) : safe.instance->call(p_method, p_arg);
+		ERR_PRINT_ON;
+		return result;
+	}
+};
+
+TEST_CASE("[Modules][GDScript][SafeMode] A granted object hands out no engine object, script, Callable or other object") {
+	LeakyApi api;
+	const char *bodies[] = {
+		"return o.engine_object()",
+		"return o.child()",
+		"return o.my_script()",
+		"return o.callable_out()",
+		"return o.callable_out().call()",
+		"return o.own_callable()",
+		"return o.signal_out()",
+		"return o.rid_out()",
+		"return o.in_array()[0]",
+		"return o.in_array()[1]",
+		"return o.in_dictionary()[\"node\"]",
+		"return o.in_dictionary()[\"deep\"][0][\"call\"]",
+		"return o.as_key().keys()[0] if o.as_key().size() > 0 else null",
+		"return o.echo(o.engine_object())",
+		"var seen = [null]\no.got.connect(func(v): seen[0] = v)\no.fire(0)\nreturn seen[0]",
+		"var seen = [null]\no.got.connect(func(v): seen[0] = v)\no.fire(1)\nreturn seen[0]",
+		"var seen = [null]\no.got.connect(func(v): seen[0] = v)\no.fire(2)\nreturn seen[0]",
+		"var seen = [null]\no.got.connect(func(v): seen[0] = v)\no.fire(3)\nreturn seen[0]",
+		"var seen = [null]\no.got.connect(func(v): seen[0] = v)\no.fire(4)\nreturn seen[0][0]",
+		"var seen = [null]\no.got.connect(func(v): seen[0] = v)\no.fire(5)\nreturn seen[0][\"n\"]",
+		"var seen = [null]\no.got.connect(func(v): seen[0] = v)\no.fire(6)\nreturn seen[0]",
+		// What the game passes to a callback of the script's.
+		"var seen = [null]\no.keep(func(v): seen[0] = v)\no.run_callback()\nreturn seen[0]",
+	};
+	for (const char *body : bodies) {
+		// Fresh state for each: the control run writes to it.
+		LeakyApi fresh;
+		_check_escape(body, fresh.node, fresh.node);
+	}
+
+	// Writes to what was returned, or handed over, do not reach the other side's own.
+	const char *writes = "extends RefCounted\nvar api\nvar mine = [1]\nfunc run():\n\tapi.state().append(2)\n\tapi.lookup()[\"b\"] = 2\n\tapi.packed().append(2)\n\tvar echoed = api.echo(mine)\n\techoed.append(2)\n\treturn mine.size()\n";
+	for (const bool safe_mode : { false, true }) {
+		CAPTURE(safe_mode);
+		LeakyApi fresh;
+		SafeRun script(writes, safe_mode);
+		REQUIRE(script.error == OK);
+		Ref<GDScriptSafeGrants> grants;
+		grants.instantiate();
+		if (safe_mode) {
+			grants->add_script(script.script.ptr());
+			REQUIRE(grants->grant("api", fresh.node) == OK);
+		} else {
+			script.instance->set("api", fresh.node);
+		}
+		CHECK(int(script.run()) == (safe_mode ? 1 : 2));
+		CHECK(Array(fresh.node->get("kept")).size() == (safe_mode ? 1 : 2));
+		CHECK(Dictionary(fresh.node->get("table")).size() == (safe_mode ? 1 : 2));
+		CHECK(PackedInt32Array(fresh.node->get("bytes")).size() == (safe_mode ? 1 : 2));
+	}
+
+	// The stand-in says nothing of the object, and is equal to nothing of the game's.
+	GrantedRun run("extends RefCounted\nvar api\nfunc run():\n\treturn str(api)\n", api.node);
+	CHECK(run.call("run") == "<Granted:api>");
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] Granted objects: values, callbacks and other grants cross") {
+	LeakyApi api;
+	LeakyApi second;
+	api.node->set("other", second.node);
+	GrantedRun run(
+			"extends RefCounted\n"
+			"var api\n"
+			"var second\n"
+			"var early\n"
+			"var got = []\n"
+			"func _init():\n"
+			"\tif api != null:\n\t\tearly = api.greet(\"init\")\n"
+			"func values():\n"
+			"\tvar loop = [1]\n"
+			"\tloop.append(loop)\n"
+			"\tvar echoed = api.echo([1, {\"a\": PackedStringArray([\"b\"])}, loop])\n"
+			"\treturn [early, echoed[0], echoed[1][\"a\"][0], echoed[2][0], api.echo(self) == self, api.echo(api) == api]\n"
+			"func other():\n"
+			"\tvar o = api.second()\n"
+			"\treturn o.greet(\"two\") if o != null else \"none\"\n"
+			"func callbacks():\n"
+			"\tvar c = func(v):\n"
+			"\t\tgot.append(v)\n"
+			"\t\treturn \"done\"\n"
+			"\tapi.keep(c)\n"
+			"\treturn [api.run_callback(), got, api.is_kept(c), api.echo(c) == c]\n",
+			api.node);
+	// Granted before the instance exists, so `_init()` has it.
+	Ref<RefCounted> instance;
+	instance.instantiate();
+	instance->set_script(run.safe.script);
+	run.safe.instance = instance;
+
+	CHECK(run.call("values") == Variant(Array{ "hello init", 1, "b", 1, false, true }));
+	// The object `second()` returns is nothing until it is granted too.
+	CHECK(run.call("other") == "none");
+	REQUIRE(run.grants->grant("second", second.node) == OK);
+	CHECK(run.call("other") == "hello two");
+	run.grants->revoke("second");
+	CHECK(run.call("other") == "none");
+	CHECK(run.call("callbacks") == Variant(Array{ "done", Array{ Variant() }, true, true }));
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A revoked grant, or a freed object, leaves nothing usable") {
+	const String source =
+			"extends RefCounted\n"
+			"var api\n"
+			"var stand_in\n"
+			"var method\n"
+			"var sig\n"
+			"var got = []\n"
+			"func stash():\n"
+			"\tstand_in = api\n"
+			"\tmethod = api.greet\n"
+			"\tsig = api.got\n"
+			"\tsig.connect(func(v): got.append(v))\n"
+			"\treturn true\n"
+			"func member():\n"
+			"\treturn api\n"
+			"func by_stand_in():\n"
+			"\treturn stand_in.greet(\"x\")\n"
+			"func by_method():\n"
+			"\treturn method.call(\"x\")\n"
+			"func heard():\n"
+			"\treturn got.size()\n";
+	for (const bool freed : { false, true }) {
+		CAPTURE(freed);
+		LeakyApi api;
+		GrantedRun run(source, api.node);
+		REQUIRE(run.call("stash") == Variant(true));
+		CHECK(run.call("by_stand_in") == "hello x");
+		CHECK(run.call("by_method") == "hello x");
+		api.node->emit_signal("got", 1);
+		CHECK(int(run.call("heard")) == 1);
+
+		if (freed) {
+			memdelete(api.node);
+			api.node = nullptr;
+		} else {
+			const Ref<GDScriptSafeProxy> stand_in = run.grants->get_proxy("api");
+			run.grants->revoke("api");
+			List<Object::Connection> kept;
+			stand_in->get_signal_connection_list("got", &kept);
+			CHECK_MESSAGE(kept.is_empty(), "What the script connected must go with the grant.");
+			CHECK(run.call("member").get_type() == Variant::NIL);
+			api.node->emit_signal("got", 2);
+			CHECK(int(run.call("heard")) == 1);
+			List<Object::Connection> connections;
+			api.node->get_signal_connection_list("got", &connections);
+			CHECK(connections.is_empty());
+			// Granting again gives a new stand-in; what was stashed stays dead.
+			REQUIRE(run.grants->grant("api", api.node) == OK);
+		}
+		CHECK(run.call("by_stand_in").get_type() == Variant::NIL);
+		CHECK(run.call("by_method").get_type() == Variant::NIL);
+	}
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A grant belongs to the scripts it was given to") {
+	LeakyApi api;
+	const String source =
+			"extends RefCounted\n"
+			"var api\n"
+			"func take(o):\n"
+			"\treturn o.greet(\"x\")\n"
+			"func member():\n"
+			"\treturn api\n"
+			"func put():\n"
+			"\tapi.keep(func(v): return 1)\n"
+			"\treturn api\n"
+			"func echo(o):\n"
+			"\treturn api.echo(o)\n"
+			"func stored():\n"
+			"\treturn api.stored()\n";
+	GrantedRun first(source, api.node);
+	GrantedRun second(source, nullptr);
+	const Variant stand_in = first.call("member");
+	CHECK(first.call("take", stand_in) == "hello x");
+	// Another mod's script gets nothing from it, by hand or through an API both were given.
+	CHECK(second.call("member").get_type() == Variant::NIL);
+	CHECK(second.call("take", stand_in).get_type() == Variant::NIL);
+	REQUIRE(second.grants->grant("api", api.node) == OK);
+	CHECK(second.call("echo", stand_in).get_type() == Variant::NIL);
+	// A callback the first one left with the game is its own again, and nobody else's.
+	first.call("put");
+	CHECK(first.call("stored").get_type() == Variant::CALLABLE);
+	CHECK(second.call("stored").get_type() == Variant::NIL);
+
+	// Nothing to grant.
+	Object *bare = memnew(Object);
+	ERR_PRINT_OFF;
+	CHECK(first.grants->grant("bare", bare) == ERR_INVALID_PARAMETER);
+	CHECK(first.grants->grant("_api", api.node) == ERR_INVALID_PARAMETER);
+	ERR_PRINT_ON;
+	memdelete(bare);
 }
 
 TEST_CASE("[Modules][GDScript][SafeMode] Ways round through the script's own parts") {

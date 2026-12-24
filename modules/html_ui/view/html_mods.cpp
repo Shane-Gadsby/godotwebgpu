@@ -436,7 +436,7 @@ void HtmlMod::load() {
 	if (!valid) {
 		return;
 	}
-	unload();
+	_unregister_components();
 	// A fresh guard: loading a mod again is how the game gives a disabled one another go.
 	guard = confined ? HtmlUI::ModSandbox::make_guard(id) : Ref<RefCounted>();
 	confined_scripts.clear();
@@ -444,6 +444,27 @@ void HtmlMod::load() {
 }
 
 void HtmlMod::unload() {
+	_unregister_components();
+	HtmlUI::ModSandbox::revoke_all(grants);
+}
+
+Error HtmlMod::grant(const StringName &p_name, Object *p_object) {
+	ERR_FAIL_COND_V_MSG(!HtmlUI::ModSandbox::is_available(), ERR_UNAVAILABLE, "HtmlMod.grant(): sandboxed scripts need the gdscript module.");
+	if (grants.is_null()) {
+		grants = HtmlUI::ModSandbox::make_grants();
+	}
+	return HtmlUI::ModSandbox::grant(grants, p_name, p_object);
+}
+
+void HtmlMod::revoke(const StringName &p_name) {
+	HtmlUI::ModSandbox::revoke(grants, p_name);
+}
+
+PackedStringArray HtmlMod::get_grant_names() const {
+	return HtmlUI::ModSandbox::get_grant_names(grants);
+}
+
+void HtmlMod::_unregister_components() {
 	for (const StringName &t : tags) {
 		const HtmlUI::ComponentDefinition *def = HtmlUI::ComponentRegistry::find(t);
 		if (def && def->owner_mod == id) {
@@ -481,7 +502,10 @@ Ref<Script> HtmlMod::_confined_script(const String &p_path, String &r_problem) {
 	if (guard.is_null()) {
 		guard = HtmlUI::ModSandbox::make_guard(id);
 	}
-	Ref<Script> script = HtmlUI::ModSandbox::load_script(p_path, guard, r_problem);
+	if (grants.is_null()) {
+		grants = HtmlUI::ModSandbox::make_grants();
+	}
+	Ref<Script> script = HtmlUI::ModSandbox::load_script(p_path, guard, grants, r_problem);
 	if (script.is_valid()) {
 		confined_scripts[p_path] = script;
 	}
@@ -576,6 +600,9 @@ void HtmlMod::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_component_tag", "name"), &HtmlMod::get_component_tag);
 	ClassDB::bind_method(D_METHOD("load_page", "view", "page"), &HtmlMod::load_page);
 	ClassDB::bind_method(D_METHOD("unload"), &HtmlMod::unload);
+	ClassDB::bind_method(D_METHOD("grant", "name", "object"), &HtmlMod::grant);
+	ClassDB::bind_method(D_METHOD("revoke", "name"), &HtmlMod::revoke);
+	ClassDB::bind_method(D_METHOD("get_grant_names"), &HtmlMod::get_grant_names);
 	ClassDB::bind_method(D_METHOD("is_disabled"), &HtmlMod::is_disabled);
 	ClassDB::bind_method(D_METHOD("get_disabled_reason"), &HtmlMod::get_disabled_reason);
 }
