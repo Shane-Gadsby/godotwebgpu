@@ -105,7 +105,7 @@ TEST_CASE("[HtmlUI][Frameworks] the argument of :is(), :not() and :where() in a 
 
 TEST_CASE("[HtmlUI][Frameworks] vendor aliases work and hints with nothing to change here are not reported") {
 	HtmlView *view = make_view("<style>html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; -webkit-text-size-adjust: 100%; text-size-adjust: none; "
-							   "-webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; } "
+							   "-webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; text-rendering: optimizeLegibility; } "
 							   "a { -webkit-text-decoration: underline; } span { -webkit-background-clip: text; } i { -webkit-hyphens: auto; } b { colour: red; }</style>"
 							   "<a id=a>a</a><span id=sp>s</span><i id=i>i</i><b id=b>b</b>");
 	CHECK_EQ(count_kind(view, "unknown_property"), 1); // `colour` only

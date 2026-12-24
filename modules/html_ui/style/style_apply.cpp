@@ -124,6 +124,7 @@ bool css_is_ignored_hint_property(const StringName &p_name) {
 		"print-color-adjust",
 		"-webkit-print-color-adjust",
 		"color-adjust",
+		"text-rendering",
 	};
 	const String name = String(p_name).to_lower();
 	for (const char *hint : hints) {
