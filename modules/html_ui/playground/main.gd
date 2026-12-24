@@ -67,9 +67,8 @@ func _show(text: String, seq: int) -> void:
 	view.load_html_string(text)
 	view.update_now()
 	var ms := (Time.get_ticks_usec() - start) / 1000.0
-	# Two frames: the first draws it, the second proves the engine is still answering
-	await get_tree().process_frame
-	await get_tree().process_frame
+	# The answer comes once the text is on the canvas, not when it is only parsed
+	await RenderingServer.frame_post_draw
 	_post({"type": "drawn", "seq": seq, "ms": snappedf(ms, 0.1), "bytes": bytes})
 
 func _post(message: Dictionary) -> void:

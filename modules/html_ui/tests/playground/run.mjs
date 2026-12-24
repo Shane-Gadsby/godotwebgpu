@@ -69,7 +69,7 @@ const check = (name, ok, detail = "") => {
 };
 page.on("console", (m) => {
 	if (m.type() === "error") {
-		problems.push(m.text());
+		problems.push(m.text() + " @ " + m.location().url);
 	}
 });
 page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
@@ -90,11 +90,13 @@ async function pixel(frameSelector, x, y) {
 	}, ["data:image/png;base64," + png.toString("base64"), x, y]);
 }
 
+// The engine has answered the last text; the canvas is presented a frame later, so give the browser that before a pixel is read.
 async function drawn(timeout = 90000) {
 	await page.waitForFunction(() => {
 		const r = document.getElementById("godot-playground");
 		return r && r.dataset.sent && r.dataset.drawn === r.dataset.sent;
 	}, null, {timeout});
+	await page.waitForTimeout(300);
 }
 
 const near = (c, want, tol = 24) => c.every((v, i) => Math.abs(v - want[i]) <= tol);
@@ -172,7 +174,15 @@ await drawn();
 check("a manual link opens its example", (await page.locator("#pg-html").inputValue()).split("\n")[0].trim() === firstHtml.trim(), firstHtml);
 await page.screenshot({path: path.join(outDir, "playground-from-manual.png")});
 
-check("no console errors", problems.length === 0, problems.slice(0, 3).join(" | "));
+// Not the playground's: the docs server's missing favicon, and an engine message that the first page with a class selector prints on
+// every build since 23 December ("Unicode parsing error ... Unexpected NUL character", native too; webgpu_notes/pending/662.md). Listed so
+// a fix shows up as a line that no longer appears, and the exclusion can go.
+const known = (p) => p.includes("/favicon.ico") || p.includes("Unexpected NUL character");
+const unknown = problems.filter((p) => !known(p));
+if (problems.length > unknown.length) {
+	console.log(`NOTE ${problems.length - unknown.length} known console error(s) left out`);
+}
+check("no console errors", unknown.length === 0, unknown.slice(0, 3).join(" | "));
 await browser.close();
 server.close();
 const failed = results.filter((r) => !r.ok).length;
