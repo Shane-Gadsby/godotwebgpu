@@ -45,6 +45,7 @@
 #include "html_ui_designer.h"
 #include "html_ui_elements_dock.h"
 #include "html_ui_layout_pane.h"
+#include "html_ui_matrix.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tokens_pane.h"
 #include "html_ui_tools.h"
@@ -758,6 +759,11 @@ String _simplify_whitespace(const String &p_text) {
 void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
+	ClassDB::bind_method(D_METHOD("set_matrix_active", "active"), &HtmlUIEditor::set_matrix_active);
+	ClassDB::bind_method(D_METHOD("is_matrix_active"), &HtmlUIEditor::is_matrix_active);
+	ClassDB::bind_method(D_METHOD("get_matrix_report"), &HtmlUIEditor::get_matrix_report);
+	ClassDB::bind_method(D_METHOD("reload_matrix"), &HtmlUIEditor::reload_matrix);
+	ClassDB::bind_method(D_METHOD("apply_matrix_preset", "name"), &HtmlUIEditor::apply_matrix_preset);
 	ClassDB::bind_method(D_METHOD("apply_step", "targets", "bases"), &HtmlUIEditor::apply_step);
 	ClassDB::bind_method(D_METHOD("create_files", "files"), &HtmlUIEditor::create_files);
 	ClassDB::bind_method(D_METHOD("delete_files", "paths"), &HtmlUIEditor::delete_files);
@@ -909,6 +915,15 @@ void HtmlUIEditor::_build_ui() {
 	bar->add_child(zoom_option);
 	device_option->select(1);
 
+	matrix_button = memnew(Button);
+	matrix_button->set_name("MatrixTool");
+	matrix_button->set_text(TTR("Matrix"));
+	matrix_button->set_toggle_mode(true);
+	matrix_button->set_tooltip_text(TTR("Preview Matrix: the page at several sizes, themes, languages, text sizes and states at once. Click in any cell to select the element in all of them."));
+	matrix_button->set_theme_type_variation("FlatButton");
+	matrix_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::set_matrix_active));
+	bar->add_child(matrix_button);
+
 	page_option = memnew(OptionButton);
 	page_option->set_tooltip_text(TTR("The page the preview shows while a style sheet is edited. Pages that link the sheet come first."));
 	page_option->set_fit_to_longest_item(false);
@@ -1008,6 +1023,10 @@ void HtmlUIEditor::_build_ui() {
 	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE);
 	preview_scroll->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_preview_resized));
 	root->add_child(preview_scroll);
+	matrix = memnew(HtmlUIMatrix(this));
+	matrix->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	matrix->hide();
+	root->add_child(matrix);
 
 	holder = memnew(Control);
 	holder->set_clip_contents(true);
@@ -2448,6 +2467,8 @@ void HtmlUIEditor::_reload_preview() {
 	}
 	if (path.is_empty()) {
 		view->call("load_html_string", String(), String());
+		marked_source = String();
+		matrix->mark_stale();
 		cdp->document_reloaded();
 		return;
 	}
@@ -2472,6 +2493,8 @@ void HtmlUIEditor::_reload_preview() {
 		view->call("set_scroll_offset", scroll);
 	}
 	loaded_path = path;
+	marked_source = marked;
+	matrix->mark_stale();
 	stats.reloads++;
 	stats.last_reload_ms = (OS::get_singleton()->get_ticks_usec() - started) / 1000.0;
 	stats.worst_reload_ms = MAX(stats.worst_reload_ms, stats.last_reload_ms);
@@ -2560,6 +2583,56 @@ void HtmlUIEditor::_size_changed(double p_value) {
 	device_option->select(match);
 	_update_stage_size();
 	_refresh_overlay();
+}
+
+// ---- The preview matrix ----
+
+void HtmlUIEditor::set_matrix_active(bool p_active) {
+	if (!matrix || !view || p_active == matrix->is_visible()) {
+		if (matrix_button) {
+			matrix_button->set_pressed_no_signal(matrix && matrix->is_visible());
+		}
+		return;
+	}
+	if (p_active) {
+		// Design and Pick work on the single preview.
+		designer->set_active(false);
+		pick_button->set_pressed(false);
+	}
+	matrix_button->set_pressed_no_signal(p_active);
+	preview_scroll->set_visible(!p_active);
+	matrix->set_visible(p_active);
+	matrix->set_active(p_active);
+	// The size and zoom of the toolbar are the single preview's; they stay, greyed, so that nothing jumps about.
+	const String why = p_active ? TTR("The single preview's size and zoom. Each cell of the matrix has its own, in its menu.") : String();
+	device_option->set_disabled(p_active || size_emulated);
+	width_spin->set_editable(!p_active && !size_emulated);
+	height_spin->set_editable(!p_active && !size_emulated);
+	zoom_option->set_disabled(p_active);
+	device_option->set_tooltip_text(why);
+	zoom_option->set_tooltip_text(why);
+	if (!p_active) {
+		_apply_zoom();
+		_refresh_overlay();
+	}
+}
+
+bool HtmlUIEditor::is_matrix_active() const {
+	return matrix && matrix->is_visible();
+}
+
+Array HtmlUIEditor::get_matrix_report() const {
+	return matrix ? matrix->get_report() : Array();
+}
+
+void HtmlUIEditor::reload_matrix() {
+	if (matrix) {
+		matrix->reload_all();
+	}
+}
+
+bool HtmlUIEditor::apply_matrix_preset(const String &p_name) {
+	return matrix && matrix->apply_preset(p_name);
 }
 
 void HtmlUIEditor::_zoom_selected(int p_index) {
@@ -2767,6 +2840,9 @@ void HtmlUIEditor::_select_source_location(int p_node) {
 void HtmlUIEditor::_forced_state_changed(bool p_hover, bool p_active, bool p_focus) {
 	if (view && selected_node >= 0) {
 		view->call("set_forced_state", _element_for_node(selected_node), p_hover, p_active, p_focus);
+		if (matrix->is_visible()) {
+			matrix->selection_changed();
+		}
 	}
 }
 
@@ -2855,6 +2931,9 @@ void HtmlUIEditor::_refresh_overlay() {
 }
 
 void HtmlUIEditor::_refresh_selection_overlay() {
+	if (matrix && matrix->is_visible()) {
+		matrix->selection_changed();
+	}
 	overlay->clear_hover();
 	overlay->clear_selection();
 	box_model->clear();

@@ -710,6 +710,8 @@ private:
 	uint32_t prompts_env_seen = 0;
 	int emitted_device = -1;
 	int emitted_family = -1;
+	int preview_device = -1; // set_preview_input_device(): the editor's preview matrix shows one view as a pad or a touch screen
+	int preview_family = 0;
 	bool haptics_enabled = true;
 	bool stick_scroll_enabled = true;
 	float stick_scroll_speed = 900.0f;
@@ -764,6 +766,8 @@ private:
 	void _fire_context_menu_from_input();
 	void _sync_scopes();
 	void _sync_device();
+	HtmlInputDevice::Device _prompt_device() const;
+	HtmlInputDevice::Family _prompt_family() const;
 	void _sync_prompts();
 	bool _prompts_stale() const;
 	uint32_t _prompt_environment() const;
@@ -1618,6 +1622,8 @@ public:
 	ForcedColors get_forced_colors() const { return forced_colors; }
 	void set_text_scale(float p_scale);
 	float get_text_scale() const { return text_scale; }
+	// Not bound: the editor's preview matrix only. p_device and p_family are HtmlInputDevice values; -1 follows the real device again.
+	void set_preview_input_device(int p_device, int p_family = 0);
 	// env(name): `safe-area-inset-top|right|bottom|left` from the display's safe area (cut-outs, rounded corners, a TV's
 	// overscan) as far as it overlaps this view, `titlebar-area-x|y|width|height` when the window extends into its title bar and
 	// `keyboard-inset-*` while the on-screen keyboard is up. set_env_variable() adds or replaces a variable (a console's
