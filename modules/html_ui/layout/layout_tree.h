@@ -820,6 +820,37 @@ struct ParagraphKeep {
 	uint8_t align = 0; // the text-align the one line was laid out with (TextAlign)
 };
 
+// Why a partial (incremental) layout gave up and the page was laid out in full: LayoutTree::incremental_bails counts each (task 620).
+enum IncrementalBail : uint8_t {
+	INCREMENTAL_BAIL_NONE,
+	INCREMENTAL_BAIL_NOT_RETAINED, // incremental layout is off, there is no retained layout, or it is of other styles
+	INCREMENTAL_BAIL_VIEWPORT_FLOWS, // the viewport changed on a page with vertical flows, skipped contents or content-visibility: auto
+	INCREMENTAL_BAIL_DEAD_BOXES, // dropped boxes outnumber the live ones: a full layout compacts them
+	INCREMENTAL_BAIL_COUNTERS, // the page has counters the incremental path cannot follow
+	INCREMENTAL_BAIL_TOP_LAYER, // the top layer changed, or the page is in a state the placed-apart boxes cannot follow
+	INCREMENTAL_BAIL_SPLIT_GROUPS, // inlines split around blocks reach across siblings
+	INCREMENTAL_BAIL_COLLAPSED_TABLES, // collapsed table borders are resolved for a whole table
+	INCREMENTAL_BAIL_NO_OWNER, // a change reaches no owner box (the root, or nothing a box stands for)
+	INCREMENTAL_BAIL_PLACED_APART_UNCONFINED, // top layer or anchored boxes on a page whose change is not confined to regions
+	INCREMENTAL_BAIL_TOP_LAYER_IN_REGION, // a region holds a box of the top layer
+	INCREMENTAL_BAIL_ANCHORED_IN_REGION, // a region holds an anchored box
+	INCREMENTAL_BAIL_ANCHOR_IN_REGION, // a region holds the implicit anchor of an anchored box
+	INCREMENTAL_BAIL_ANCHOR_INDEX_IN_REGION, // a region holds a box an anchored box can be placed by
+	INCREMENTAL_BAIL_COUNTERS_REBUILD, // the rebuilt part brought counters in, or changed what the rest of the page reads of them
+	INCREMENTAL_BAIL_NEW_ANCHOR_POSITIONING, // a new box uses anchor positioning
+	INCREMENTAL_BAIL_NEW_COLLAPSED_TABLE, // a new box is a table with collapsed borders
+	INCREMENTAL_BAIL_SPLIT_GROUPS_REBUILD, // the rebuild made inlines split around blocks
+	INCREMENTAL_BAIL_NEW_ANCHOR_OUTSIDE, // a new anchor may be the one an anchored box outside looks for
+	INCREMENTAL_BAIL_FRAME_CHANGED, // a positioned box came or went, or the page's own flow changed
+	INCREMENTAL_BAIL_POSITIONED_IN_FRAME, // a positioned box inside another one's frame is placed from there
+	INCREMENTAL_BAIL_RELATIVE_IN_FRAME, // a relative offset is applied in the frame of a box of another flow
+	INCREMENTAL_BAIL_FLOW_TURNED, // the page was in a vertical flow and no frame says so now
+	INCREMENTAL_BAIL_SOFT_ABORT, // a soft region left a box that has to be laid out again
+	INCREMENTAL_BAIL_PLACED_APART_NOT_DONE, // the regions did not settle and the page has top layer or anchored boxes
+	INCREMENTAL_BAIL_SUMMARY_GUARD, // a cached box answered from a summary and was not laid out again
+	INCREMENTAL_BAIL_COUNT,
+};
+
 class LayoutTree {
 public:
 	LocalVector<Box> boxes; // boxes[0] is the initial containing block (viewport); its child is the root element's box
@@ -1025,6 +1056,7 @@ public:
 	uint64_t style_move_cursor = 0;
 	uint64_t style_sync_epoch = 0;
 	Vector2 retained_viewport;
+	uint32_t incremental_bails[INCREMENTAL_BAIL_COUNT] = {}; // Statistics: the layouts that gave up the incremental path, by reason (IncrementalBail). Not reset by clear().
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
 	mutable uint32_t hit_test_count = 0; // Statistics (task 705): hit_test() calls, and rebuilds of hit_special. Not reset by clear().
@@ -1111,7 +1143,11 @@ public:
 	virtual void thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) = 0;
 };
 
+struct IncrementalRun; // layout_engine.cpp: the steps of layout_incremental()
+
 class LayoutEngine {
+	friend struct IncrementalRun;
+
 public:
 	LayoutEngine() = default;
 	LayoutEngine(const LayoutEngine &) = delete;
