@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_percent_min_max_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.p{float:left;width:180px;height:100px;margin:6px 8px;box-sizing:border-box;border:2px solid #000}
+.a{margin:3px 7px 5px 11px;padding:4px 6px;border:2px solid #000}
+</style>
+</head>
+<body>
+<div class="p" id="p1"><div class="a" id="a1" style="display:grid;min-height:100%">x</div></div>
+<div class="p" id="p2"><div class="a" id="a2" style="display:flex;min-height:100%">x</div></div>
+<div class="p" id="p3"><div class="a" id="a3" style="display:inline-flex;min-height:100%">x</div></div>
+<div class="p" id="p4"><div class="a" id="a4" style="display:inline-grid;min-height:100%">x</div></div>
+<div class="p" id="p5"><div class="a" id="a5" style="display:inline-grid;max-height:50%;height:90px">x</div></div>
+<div class="p" id="p6"><div class="a" id="a6" style="display:grid;max-height:50%;height:90px">x</div></div>
+<div class="p" id="p7"><div class="a" id="a7" style="display:flex;min-height:60px">x</div></div>
+<div class="p" id="p8"><div class="a" id="a8" style="display:grid;min-height:60px">x</div></div>
+<div class="p" id="p9"><div class="a" id="a9" style="display:grid;min-height:calc(100% - 4px)">x</div></div>
+</body>
+</html>

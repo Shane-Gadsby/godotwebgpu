@@ -208,6 +208,7 @@ struct Ifc {
 	bool plaintext = false; // unicode-bidi: plaintext on the root: the paragraph direction is the first strong character's
 	bool has_bidi = false; // bidi controls or right-to-left characters: lines are reordered visually (reorder_pieces)
 	float cb_width = 0.0f;
+	float cb_height = -1.0f; // the content height of the block container the paragraph is in, -1 while it is auto: what an atomic inline's percentage height resolves against
 	LocalVector<Item> items;
 	String text;
 	LocalVector<float> adv;
@@ -257,6 +258,7 @@ struct Ifc {
 		plaintext = false;
 		has_bidi = false;
 		cb_width = 0.0f;
+		cb_height = -1.0f;
 		items.clear();
 		text = String();
 		adv.clear();
@@ -898,7 +900,7 @@ struct InlineBuilder {
 		if (mode == BUILD_LAYOUT) {
 			AvailableSpace sp;
 			sp.width = ifc.cb_width;
-			ctx.eng.layout_box(c, sp, ifc.cb_width, -1.0f);
+			ctx.eng.layout_box(c, sp, ifc.cb_width, ifc.cb_height);
 			Box &lb = ctx.b(c);
 			if (lb.type == BOX_REPLACED || lb.type == BOX_FLEX || lb.type == BOX_GRID) {
 				ctx.resolve_edges(c, ifc.cb_width);
@@ -1573,9 +1575,10 @@ struct InlineBuilder {
 		}
 	}
 
-	bool build(float p_content_width) {
+	bool build(float p_content_width, float p_content_height = -1.0f) {
 		text_work().ifc_builds++;
 		ifc.cb_width = p_content_width;
+		ifc.cb_height = p_content_height;
 		ifc.rtl = ctx.st(ifc.root).direction == DIRECTION_RTL;
 		const ComputedStyle &rs = ctx.st(ifc.root);
 		ifc.frame = ctx.b(ifc.root).frame;
@@ -2583,7 +2586,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		// A paragraph that was laid out before and may still break into the same lines (TXT-7): built first, its results still there.
 		build_first_line_plan(*this, p_root, first_line_plan);
 		if (!first_line_plan.active()) {
-			builder.build(p_content_width);
+			builder.build(p_content_width, p_content_height);
 			built = true;
 			if (keep_paragraph(*this, p_root, ifc, p_content_width)) {
 				return;
@@ -2605,7 +2608,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			ifc.plan = &first_line_plan;
 			ifc.fl_limit = INT32_MAX;
 		}
-		builder.build(p_content_width);
+		builder.build(p_content_width, p_content_height);
 	}
 	b(p_root).paragraph = ifc.para;
 	text_work().paragraphs_broken++;
@@ -3293,7 +3296,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			ifc.root = p_root;
 			ifc.plan = &first_line_plan;
 			ifc.fl_limit = e;
-			builder.build(p_content_width);
+			builder.build(p_content_width, p_content_height);
 			b(p_root).paragraph = ifc.para;
 			item_count = ifc.items.size();
 			n = ifc.text.length();
