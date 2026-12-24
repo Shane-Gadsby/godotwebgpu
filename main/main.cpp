@@ -170,6 +170,7 @@
 #include "modules/dialogue/dialogue_import.h"
 #endif
 #if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
+#include "modules/html_ui/editor/scene_to_html.h"
 #include "modules/html_ui/editor/theme_to_stylesheet.h"
 #include "modules/html_ui/language/lang_check.h"
 #include "modules/html_ui/language/lang_cli.h"
@@ -721,6 +722,7 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--html-check [paths]", HtmlUI::LangCheck::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--html-language-server", HtmlUI::LangServer::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--theme-to-css <theme.tres|default> <out.css>", HtmlUI::ThemeToStylesheet::get_cli_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--scene-to-html <scene.tscn> <folder>", HtmlSceneConverter::get_cli_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
 	print_help_option("--build-solutions", "Build the scripting solutions (e.g. for C# projects). Implies --editor and requires a valid project to edit.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--dump-gdextension-interface", "Generate a GDExtension header file \"gdextension_interface.h\" in the current folder. This file is the base file required to implement a GDExtension.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1807,7 +1809,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			main_args.push_back(arg);
 #endif // MODULE_DIALOGUE_ENABLED
 #ifdef MODULE_HTML_UI_ENABLED
-		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-check" || arg == "--html-language-server" || arg == "--theme-to-css") {
+		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-check" || arg == "--html-language-server" || arg == "--theme-to-css" || arg == "--scene-to-html") {
 			// Handled in start(): a command-line tool with no window or audio, and nothing but its own output on standard output.
 			cmdline_tool = true;
 			audio_driver = NULL_AUDIO_DRIVER;
@@ -4271,6 +4273,9 @@ int Main::start() {
 	}
 	if (args.find("--theme-to-css")) {
 		return HtmlUI::ThemeToStylesheet::run_cli(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (args.find("--scene-to-html")) {
+		return HtmlSceneConverter::run_cli(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 #endif // TOOLS_ENABLED && MODULE_HTML_UI_ENABLED
 

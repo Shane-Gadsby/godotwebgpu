@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+config/name="scene_to_html_pictures"
+run/main_scene="res://run.tscn"
+
+[display]
+window/size/viewport_width=1152
+window/size/viewport_height=648
+window/stretch/mode="disabled"
