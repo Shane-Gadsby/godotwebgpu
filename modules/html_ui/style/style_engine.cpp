@@ -517,8 +517,8 @@ bool simple_reads_from_end(const SimpleSelector &ss) {
 		default:
 			break;
 	}
-	if (ss.argument && ss.pseudo != PSEUDO_HAS) {
-		for (const Selector &inner : ss.argument->selectors) {
+	if (ss.argument() && ss.pseudo != PSEUDO_HAS) {
+		for (const Selector &inner : ss.argument()->selectors) {
 			if (selector_reads_from_end(inner)) {
 				return true;
 			}
@@ -555,8 +555,8 @@ bool selector_is_structural_simple(const SimpleSelector &ss) {
 		default:
 			break;
 	}
-	if (ss.argument && ss.pseudo != PSEUDO_HAS) { // A :has() argument is read forward from the anchor: the :has() index watches it.
-		for (const Selector &inner : ss.argument->selectors) {
+	if (ss.argument() && ss.pseudo != PSEUDO_HAS) { // A :has() argument is read forward from the anchor: the :has() index watches it.
+		for (const Selector &inner : ss.argument()->selectors) {
 			if (selector_is_structural(inner)) {
 				return true;
 			}
@@ -590,8 +590,8 @@ bool selector_is_structural(const Selector &s) {
 				default:
 					break;
 			}
-			if (ss.argument && ss.pseudo != PSEUDO_HAS) {
-				for (const Selector &inner : ss.argument->selectors) {
+			if (ss.argument() && ss.pseudo != PSEUDO_HAS) {
+				for (const Selector &inner : ss.argument()->selectors) {
 					if (selector_is_structural(inner)) {
 						return true;
 					}
@@ -639,13 +639,13 @@ void compound_subject_keys(const CompoundSelector &p_compound, bool p_attributes
 	}
 	if (p_depth < 3) {
 		for (const SimpleSelector &ss : p_compound.simple) {
-			if (ss.type != SEL_PSEUDO_CLASS || (ss.pseudo != PSEUDO_IS && ss.pseudo != PSEUDO_WHERE) || !ss.argument || ss.argument->selectors.is_empty()) {
+			if (ss.type != SEL_PSEUDO_CLASS || (ss.pseudo != PSEUDO_IS && ss.pseudo != PSEUDO_WHERE) || !ss.argument() || ss.argument()->selectors.is_empty()) {
 				continue;
 			}
 			// Every alternative names something (its own subject), or this one cannot say where to look.
 			LocalVector<SubjectKey> found;
 			bool all = true;
-			for (const Selector &alt : ss.argument->selectors) {
+			for (const Selector &alt : ss.argument()->selectors) {
 				if (alt.compounds.is_empty() || alt.pseudo_element != PSEUDO_ELEMENT_NONE) {
 					all = false;
 					break;
@@ -702,9 +702,9 @@ uint8_t pseudo_sibling_reads(PseudoClass p_pseudo) {
 
 // Whether a selector, nested in an argument, reads the siblings or the position of its element in any way.
 bool nested_reads_siblings(const Selector &p_selector) {
-	for (int j = 0; j < p_selector.compounds.size(); j++) {
-		const CompoundSelector &c = p_selector.compounds[j];
-		if (j > 0 && (c.combinator == COMBINATOR_NEXT_SIBLING || c.combinator == COMBINATOR_SUBSEQUENT_SIBLING)) {
+	for (int start = 0; start < p_selector.compounds.parts.size(); start = p_selector.compounds.next_start(start)) {
+		const CompoundSelector c = p_selector.compounds.at_start(start);
+		if (start > 0 && (c.combinator == COMBINATOR_NEXT_SIBLING || c.combinator == COMBINATOR_SUBSEQUENT_SIBLING)) {
 			return true;
 		}
 		for (const SimpleSelector &ss : c.simple) {
@@ -714,8 +714,8 @@ bool nested_reads_siblings(const Selector &p_selector) {
 			if (pseudo_sibling_reads(ss.pseudo) != 0) {
 				return true;
 			}
-			if (ss.argument) {
-				for (const Selector &inner : ss.argument->selectors) {
+			if (ss.argument()) {
+				for (const Selector &inner : ss.argument()->selectors) {
 					if (nested_reads_siblings(inner)) {
 						return true;
 					}
@@ -745,18 +745,18 @@ void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingRea
 		}
 	};
 	bool changeable = false; // the compound before the one in hand can start or stop matching when the siblings change
-	const int n = p_selector.compounds.size();
-	for (int j = 0; j < n; j++) {
-		const CompoundSelector &c = p_selector.compounds[j];
+	const CompoundArray &compounds = p_selector.compounds;
+	for (int start = 0; start < compounds.parts.size(); start = compounds.next_start(start)) {
+		const CompoundSelector c = compounds.at_start(start);
 		uint8_t bits = 0;
 		for (const SimpleSelector &ss : c.simple) {
 			if (ss.type != SEL_PSEUDO_CLASS) {
 				continue;
 			}
 			bits |= pseudo_sibling_reads(ss.pseudo);
-			if (ss.argument) {
+			if (ss.argument()) {
 				bool nested = false;
-				for (const Selector &inner : ss.argument->selectors) {
+				for (const Selector &inner : ss.argument()->selectors) {
 					nested = nested || nested_reads_siblings(inner);
 				}
 				if (nested) {
@@ -768,7 +768,7 @@ void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingRea
 				}
 			}
 		}
-		const bool linked = j > 0 && (c.combinator == COMBINATOR_NEXT_SIBLING || c.combinator == COMBINATOR_SUBSEQUENT_SIBLING);
+		const bool linked = start > 0 && (c.combinator == COMBINATOR_NEXT_SIBLING || c.combinator == COMBINATOR_SUBSEQUENT_SIBLING);
 		if (linked) {
 			bits |= c.combinator == COMBINATOR_NEXT_SIBLING ? SiblingReads::NEXT : SiblingReads::LATER;
 			if (changeable) {
@@ -778,8 +778,8 @@ void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingRea
 		add(c, bits);
 		changeable = bits != 0 || (changeable && linked);
 	}
-	if (n > 0) {
-		add(p_selector.compounds[n - 1], p_subject_bits); // (what the declarations of the rule read of the subject: sibling-index() and sibling-count())
+	if (!compounds.is_empty()) {
+		add(compounds.back(), p_subject_bits); // (what the declarations of the rule read of the subject: sibling-index() and sibling-count())
 	}
 }
 
@@ -1689,9 +1689,10 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 			}
 		}
 		// Ancestor hashes: required ids/classes/tags of compounds reached through descendant/child combinators.
-		int i = sel.compounds.size() - 1;
-		while (i > 0 && is.hash_count < 4 && (sel.compounds[i].combinator == COMBINATOR_DESCENDANT || sel.compounds[i].combinator == COMBINATOR_CHILD)) {
-			const CompoundSelector &ancestor_cs = sel.compounds[i - 1];
+		int i = sel.compounds.subject_start();
+		while (i > 0 && is.hash_count < 4 && (sel.compounds.parts[i].combinator == COMBINATOR_DESCENDANT || sel.compounds.parts[i].combinator == COMBINATOR_CHILD)) {
+			const int ancestor_start = sel.compounds.prev_start(i);
+			const CompoundSelector ancestor_cs = sel.compounds.at_start(ancestor_start);
 			for (int pass = 0; pass < 3 && is.hash_count < 4; pass++) {
 				for (const SimpleSelector &ss : ancestor_cs.simple) {
 					if (is.hash_count >= 4) {
@@ -1706,13 +1707,11 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 					}
 				}
 			}
-			i--;
+			i = ancestor_start;
 		}
-		if (sel.compounds.size() > 1) {
-			for (int c = 1; c < sel.compounds.size(); c++) {
-				if (sel.compounds[c].combinator == COMBINATOR_DESCENDANT || sel.compounds[c].combinator == COMBINATOR_CHILD) {
-					has_ancestor_deps = true;
-				}
+		for (int c = sel.compounds.next_start(0); c < sel.compounds.parts.size(); c = sel.compounds.next_start(c)) { // every compound after the first
+			if (sel.compounds.parts[c].combinator == COMBINATOR_DESCENDANT || sel.compounds.parts[c].combinator == COMBINATOR_CHILD) {
+				has_ancestor_deps = true;
 			}
 		}
 		if (selector_reads_from_end(sel)) {
@@ -1846,10 +1845,10 @@ static void collect_simple_reads(const SimpleSelector &p_simple, const StyleEngi
 			r_reads.states.push_back(k);
 		}
 	}
-	if (p_simple.argument) {
+	if (p_simple.argument()) {
 		// What an argument reads (a state, an attribute, in any of its compounds) it reads somewhere around this element: any element can be it.
 		const StyleEngine::Impl::ReadKey any;
-		for (const Selector &inner : p_simple.argument->selectors) {
+		for (const Selector &inner : p_simple.argument()->selectors) {
 			for (const CompoundSelector &c : inner.compounds) {
 				for (const SimpleSelector &ss : c.simple) {
 					collect_simple_reads(ss, any, r_reads);
@@ -1882,10 +1881,10 @@ static void compound_read_keys(const CompoundSelector &p_compound, bool p_quirks
 	}
 	if (p_depth < 3) {
 		for (const SimpleSelector &ss : p_compound.simple) {
-			if (ss.type == SEL_PSEUDO_CLASS && (ss.pseudo == PSEUDO_IS || ss.pseudo == PSEUDO_WHERE) && ss.argument && !ss.argument->selectors.is_empty()) {
+			if (ss.type == SEL_PSEUDO_CLASS && (ss.pseudo == PSEUDO_IS || ss.pseudo == PSEUDO_WHERE) && ss.argument() && !ss.argument()->selectors.is_empty()) {
 				LocalVector<StyleEngine::Impl::ReadKey> alternatives;
 				bool any_universal = false;
-				for (const Selector &inner : ss.argument->selectors) {
+				for (const Selector &inner : ss.argument()->selectors) {
 					if (inner.compounds.size() != 1) {
 						any_universal = true;
 						break;
@@ -1930,16 +1929,16 @@ static void collect_style_reads(const Selector &p_selector, bool p_quirks, Style
 // The state bits of an :is(), :where() or :not() whose arguments are nothing but state pseudo-classes (`:is(:hover, :focus)`), which a flip of
 // one of them decides for the element itself; 0 for any other pseudo-class.
 static uint32_t state_only_argument_bits(const SimpleSelector &p_simple) {
-	if (p_simple.type != SEL_PSEUDO_CLASS || !p_simple.argument || (p_simple.pseudo != PSEUDO_IS && p_simple.pseudo != PSEUDO_WHERE && p_simple.pseudo != PSEUDO_NOT)) {
+	if (p_simple.type != SEL_PSEUDO_CLASS || !p_simple.argument() || (p_simple.pseudo != PSEUDO_IS && p_simple.pseudo != PSEUDO_WHERE && p_simple.pseudo != PSEUDO_NOT)) {
 		return 0;
 	}
 	uint32_t bits = 0;
-	for (const Selector &inner : p_simple.argument->selectors) {
+	for (const Selector &inner : p_simple.argument()->selectors) {
 		if (inner.compounds.size() != 1 || inner.compounds[0].simple.is_empty()) {
 			return 0;
 		}
 		for (const SimpleSelector &ss : inner.compounds[0].simple) {
-			const uint32_t b = ss.type == SEL_PSEUDO_CLASS && !ss.argument ? invalidation_state_bits(ss.pseudo) : 0;
+			const uint32_t b = ss.type == SEL_PSEUDO_CLASS && !ss.argument() ? invalidation_state_bits(ss.pseudo) : 0;
 			if (!b) {
 				return 0;
 			}
@@ -1971,7 +1970,7 @@ static void add_inv_key(LocalVector<StyleEngine::Impl::InvKey> &r_keys, const St
 // What a change of a name inside `of S` of :nth-child(n of S) or :nth-last-child(n of S) restyles: the elements that count the matches of S,
 // which are after it (nth-child) or before it (nth-last-child) among the siblings.
 static uint8_t nth_of_flags(const SimpleSelector &p_simple) {
-	if (p_simple.type != SEL_PSEUDO_CLASS || !p_simple.argument) {
+	if (p_simple.type != SEL_PSEUDO_CLASS || !p_simple.argument()) {
 		return 0;
 	}
 	if (p_simple.pseudo == PSEUDO_NTH_CHILD) {
@@ -2066,14 +2065,14 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 				default:
 					break;
 			}
-			if (p_simple.argument) {
+			if (p_simple.argument()) {
 				// :is(), :where() and :not() with one compound in an argument read the element they are on and no other: the names inside
 				// reach the subject as this compound's do.
 				const bool own_element = p_simple.pseudo == PSEUDO_IS || p_simple.pseudo == PSEUDO_WHERE || p_simple.pseudo == PSEUDO_NOT;
 				// (their states are the compound's own when it took them into its state set: register_invalidation())
 				const bool states_indexed = p_state_indexed && state_only_argument_bits(p_simple) != 0;
 				const uint8_t counted = nth_of_flags(p_simple);
-				for (const Selector &inner : p_simple.argument->selectors) {
+				for (const Selector &inner : p_simple.argument()->selectors) {
 					const bool single = inner.compounds.size() == 1;
 					register_invalidation_all(inner, p_flags | counted | (single ? 0 : (INV_DESCENDANTS | INV_SIBLINGS)), own_element && single ? p_key : nullptr, states_indexed);
 				}
@@ -2091,8 +2090,8 @@ static bool selector_reads_style_attribute(const Selector &p_selector) {
 			if (ss.type == SEL_ATTRIBUTE && ss.name == SNAME("style")) {
 				return true;
 			}
-			if (ss.argument) {
-				for (const Selector &inner : ss.argument->selectors) {
+			if (ss.argument()) {
+				for (const Selector &inner : ss.argument()->selectors) {
 					if (selector_reads_style_attribute(inner)) {
 						return true;
 					}
@@ -2107,13 +2106,15 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 	if (selector_reads_style_attribute(p_selector)) {
 		ix.inv_attr[SNAME("style")] |= 0; // the entry alone says that an inline write can change what matches (patch_inline())
 	}
-	const int n = p_selector.compounds.size();
+	const CompoundArray &compounds = p_selector.compounds;
+	const int subject_start = compounds.subject_start();
+	const int parts_end = compounds.parts.size();
 	uint8_t acc = 0;
 	// The subject's id, class or tag, which a name read from another compound is keyed by.
 	const SimpleSelector *subject_key = nullptr;
 	{
 		const SimpleSelector *key_id = nullptr, *key_class = nullptr, *key_tag = nullptr;
-		for (const SimpleSelector &ss : p_selector.compounds[n - 1].simple) {
+		for (const SimpleSelector &ss : compounds.at_start(subject_start).simple) {
 			if (ss.type == SEL_ID && !key_id) {
 				key_id = &ss;
 			} else if (ss.type == SEL_CLASS && !key_class) {
@@ -2127,18 +2128,22 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 	if (!building_ua_index) {
 		collect_style_reads(p_selector, quirks_mode, ix.reads);
 	}
-	for (int j = n - 1; j >= 0; j--) {
-		// Where the subject can be, seen from an element that matches compound j: below it, after it, or below what is after it.
+	// The compounds right to left, each named by the index of its first simple selector (walks with prev_start() and next_start()).
+	for (int start = subject_start; start >= 0; start = compounds.prev_start(start)) {
+		const bool is_subject = start == subject_start;
+		const CompoundSelector current = compounds.at_start(start);
+		const int after_start = compounds.next_start(start); // the compound after this one; parts_end for the subject
+		// Where the subject can be, seen from an element that matches this compound: below it, after it, or below what is after it.
 		InvKey inv_key;
 		const InvKey *key_ptr = nullptr;
-		if (j < n - 1 && subject_key) {
+		if (!is_subject && subject_key) {
 			enum { AT_SELF,
 				BELOW,
 				AFTER,
 				BELOW_AFTER } at = AT_SELF;
 			bool known = true;
-			for (int k = j + 1; k < n && known; k++) {
-				switch (p_selector.compounds[k].combinator) {
+			for (int k = after_start; k < parts_end && known; k = compounds.next_start(k)) {
+				switch (compounds.parts[k].combinator) {
 					case COMBINATOR_DESCENDANT:
 					case COMBINATOR_CHILD:
 						at = at == AFTER || at == BELOW_AFTER ? BELOW_AFTER : BELOW;
@@ -2159,8 +2164,8 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 				key_ptr = &inv_key;
 			}
 		}
-		if (j < n - 1) {
-			switch (p_selector.compounds[j + 1].combinator) {
+		if (!is_subject) {
+			switch (compounds.parts[after_start].combinator) {
 				case COMBINATOR_DESCENDANT:
 				case COMBINATOR_CHILD:
 					acc |= INV_DESCENDANTS;
@@ -2175,10 +2180,10 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 		}
 		StateInvalidationSet state_set;
 		CompoundBuild rest; // what of the compound is no state pseudo-class
-		if (j < n - 1) {
+		if (!is_subject) {
 			// The state pseudo-classes of this compound go into an invalidation set of their own.
-			for (const SimpleSelector &ss : p_selector.compounds[j].simple) {
-				uint32_t bits = ss.type == SEL_PSEUDO_CLASS && !ss.argument ? invalidation_state_bits(ss.pseudo) : 0;
+			for (const SimpleSelector &ss : current.simple) {
+				uint32_t bits = ss.type == SEL_PSEUDO_CLASS && !ss.argument() ? invalidation_state_bits(ss.pseudo) : 0;
 				if (!bits) {
 					bits = state_only_argument_bits(ss); // :is(:hover, :focus), :not(:hover): the element's own states, as if written on the compound
 				}
@@ -2195,18 +2200,7 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 			}
 			if (state_set.bits) {
 				state_set.flags = acc;
-				const CompoundSelector &subject = p_selector.compounds[n - 1];
-				const SimpleSelector *key_id = nullptr, *key_class = nullptr, *key_tag = nullptr;
-				for (const SimpleSelector &ss : subject.simple) {
-					if (ss.type == SEL_ID && !key_id) {
-						key_id = &ss;
-					} else if (ss.type == SEL_CLASS && !key_class) {
-						key_class = &ss;
-					} else if (ss.type == SEL_TYPE && !key_tag) {
-						key_tag = &ss;
-					}
-				}
-				const SimpleSelector *key = key_id ? key_id : (key_class ? key_class : key_tag);
+				const SimpleSelector *key = subject_key; // (the same pick as above: id, then class, then tag of the subject)
 				if (key) {
 					state_set.key_type = key->type;
 					state_set.key_name = key->name;
@@ -2214,16 +2208,16 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 				ix.state_sets.push_back(state_set);
 			}
 		}
-		for (const SimpleSelector &ss : p_selector.compounds[j].simple) {
-			if (j < n - 1) {
+		for (const SimpleSelector &ss : current.simple) {
+			if (!is_subject) {
 				register_invalidation_simple(ss, acc, state_set.bits != 0, key_ptr);
 				if (ss.type == SEL_PSEUDO_CLASS && selector_is_structural_simple(ss)) {
 					has_structural_nonsubject = true;
 				}
-			} else if (ss.type == SEL_PSEUDO_CLASS && ss.argument && ss.pseudo != PSEUDO_HAS) {
+			} else if (ss.type == SEL_PSEUDO_CLASS && ss.argument() && ss.pseudo != PSEUDO_HAS) {
 				// The subject's own :not(.a) reads this element only; a complex argument reads its surroundings.
 				const uint8_t counted = nth_of_flags(ss);
-				for (const Selector &inner : ss.argument->selectors) {
+				for (const Selector &inner : ss.argument()->selectors) {
 					if (inner.compounds.size() > 1) {
 						register_invalidation_all(inner, INV_DESCENDANTS | INV_SIBLINGS | counted);
 						has_structural_nonsubject = has_structural_nonsubject || selector_is_structural(inner);
@@ -2301,15 +2295,15 @@ static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const
 					break;
 				case PSEUDO_NTH_CHILD:
 				case PSEUDO_NTH_LAST_CHILD:
-					if (p_simple.argument) {
+					if (p_simple.argument()) {
 						r_compound.wide = true; // `of S` reads the siblings.
 					}
 					break;
 				default:
 					break;
 			}
-			if (p_simple.argument) {
-				for (const Selector &inner : p_simple.argument->selectors) {
+			if (p_simple.argument()) {
+				for (const Selector &inner : p_simple.argument()->selectors) {
 					has_collect_nested(r_compound, inner);
 				}
 			}
@@ -2321,11 +2315,13 @@ static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const
 
 // p_outer_flags: what a change of the :has() result restyles because of where it sits in an enclosing selector.
 void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_t p_outer_flags) {
-	const int n = p_selector.compounds.size();
+	const CompoundArray &compounds = p_selector.compounds;
+	const int subject_start = compounds.subject_start();
 	uint8_t acc = 0;
-	for (int j = n - 1; j >= 0; j--) {
-		if (j < n - 1) {
-			switch (p_selector.compounds[j + 1].combinator) {
+	for (int start = subject_start; start >= 0; start = compounds.prev_start(start)) {
+		const bool is_subject = start == subject_start;
+		if (!is_subject) {
+			switch (compounds.parts[compounds.next_start(start)].combinator) {
 				case COMBINATOR_DESCENDANT:
 				case COMBINATOR_CHILD:
 					acc |= INV_DESCENDANTS;
@@ -2338,7 +2334,7 @@ void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_
 					break;
 			}
 		}
-		const CompoundSelector &compound = p_selector.compounds[j];
+		const CompoundSelector compound = compounds.at_start(start);
 		const SimpleSelector *key_id = nullptr, *key_class = nullptr, *key_tag = nullptr;
 		for (const SimpleSelector &ss : compound.simple) {
 			if (ss.type == SEL_ID && !key_id) {
@@ -2351,10 +2347,10 @@ void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_
 		}
 		const SimpleSelector *key = key_id ? key_id : (key_class ? key_class : key_tag);
 		for (const SimpleSelector &ss : compound.simple) {
-			if (ss.type != SEL_PSEUDO_CLASS || !ss.argument) {
+			if (ss.type != SEL_PSEUDO_CLASS || !ss.argument()) {
 				continue;
 			}
-			const uint8_t flags = p_outer_flags | (j < n - 1 ? acc : 0);
+			const uint8_t flags = p_outer_flags | (!is_subject ? acc : 0);
 			if (ss.pseudo == PSEUDO_HAS) {
 				HasEntry entry;
 				entry.flags = flags;
@@ -2362,7 +2358,7 @@ void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_
 					entry.key_type = key->type;
 					entry.key_name = key->name;
 				}
-				for (const Selector &relative : ss.argument->selectors) {
+				for (const Selector &relative : ss.argument()->selectors) {
 					HasRelative rel;
 					for (const CompoundSelector &rc : relative.compounds) {
 						HasCompound hc;
@@ -2381,7 +2377,7 @@ void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_
 				ix.has_entries.push_back(entry);
 				has_has_selectors = true;
 			} else {
-				for (const Selector &inner : ss.argument->selectors) {
+				for (const Selector &inner : ss.argument()->selectors) {
 					register_has_selector(inner, flags | (inner.compounds.size() > 1 ? (INV_DESCENDANTS | INV_SIBLINGS) : 0));
 				}
 			}
@@ -2912,16 +2908,16 @@ String StyleEngine::Impl::fp_leaf_key(const SimpleSelector &p_simple, const FpLe
 	// Every text field is length-prefixed, so that no two different leaves can spell the same key.
 	auto field = [](const String &p_text) { return itos(p_text.length()) + ":" + p_text; };
 	String key;
-	for (const int64_t number : { (int64_t)p_simple.type, (int64_t)p_simple.attr_op, (int64_t)p_simple.case_insensitive, (int64_t)p_simple.pseudo, (int64_t)p_simple.nth_a, (int64_t)p_simple.nth_b }) {
+	for (const int64_t number : { (int64_t)p_simple.type, (int64_t)p_simple.attr_op, (int64_t)p_simple.case_insensitive, (int64_t)p_simple.pseudo, (int64_t)p_simple.nth_a(), (int64_t)p_simple.nth_b() }) {
 		key += String::num_int64(number);
 		key += '/';
 	}
-	key += field(String(p_simple.name)) + field(p_simple.value) + field(String(p_leaf.tag)) + field(String(p_leaf.id));
+	key += field(String(p_simple.name)) + field(p_simple.value()) + field(String(p_leaf.tag)) + field(String(p_leaf.id));
 	for (const StringName &c : p_leaf.classes) {
 		key += field(String(c));
 	}
-	if (p_simple.argument) {
-		key += "@" + String::num_int64((int64_t)(uintptr_t)p_simple.argument);
+	if (p_simple.argument()) {
+		key += "@" + String::num_int64((int64_t)(uintptr_t)p_simple.argument());
 	}
 	return key;
 }
@@ -3027,8 +3023,8 @@ void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 						case PSEUDO_NOT:
 						case PSEUDO_IS:
 						case PSEUDO_WHERE:
-							if (ss.argument) {
-								for (const Selector &inner : ss.argument->selectors) {
+							if (ss.argument()) {
+								for (const Selector &inner : ss.argument()->selectors) {
 									fp_collect_selector(inner);
 								}
 							}
@@ -4141,7 +4137,7 @@ void StyleEngine::Impl::finalize_rule_index(RuleIndex &r_index, bool p_quirks) {
 		const uint32_t bit = p_pseudo ? 1u << is.pseudo : 0;
 		LocalVector<SubjectKey> keys;
 		if (is.selector && !is.selector->compounds.is_empty()) {
-			compound_subject_keys(is.selector->compounds[is.selector->compounds.size() - 1], true, keys);
+			compound_subject_keys(is.selector->compounds.back(), true, keys);
 		}
 		if (keys.is_empty()) {
 			if (p_pseudo) {

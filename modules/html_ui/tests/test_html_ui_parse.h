@@ -1292,7 +1292,7 @@ TEST_CASE("[HtmlUI][Parse] Selectors: parsing and rejecting") {
 	}
 	// :is() and :where() skip what they cannot parse; :not() does not.
 	CHECK(css_parse_selector_list(":is(a, :bogus, b)", list));
-	CHECK(list.selectors[0].compounds[0].simple[0].argument->selectors.size() == 2);
+	CHECK(list.selectors[0].compounds[0].simple[0].argument()->selectors.size() == 2);
 	CHECK(css_parse_selector_list(":where(:bogus)", list));
 	CHECK_FALSE(css_parse_selector_list(":not(a, :bogus)", list));
 }
@@ -1333,8 +1333,8 @@ TEST_CASE("[HtmlUI][Parse] Selectors: An+B micro syntax") {
 		CHECK_MESSAGE(ok, c.selector);
 		if (ok) {
 			const SimpleSelector s = list.selectors[0].compounds[0].simple[0];
-			CHECK_MESSAGE(s.nth_a == c.a, c.selector);
-			CHECK_MESSAGE(s.nth_b == c.b, c.selector);
+			CHECK_MESSAGE(s.nth_a() == c.a, c.selector);
+			CHECK_MESSAGE(s.nth_b() == c.b, c.selector);
 		}
 	}
 }

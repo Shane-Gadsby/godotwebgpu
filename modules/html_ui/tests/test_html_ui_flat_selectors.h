@@ -110,12 +110,12 @@ TEST_CASE("[HtmlUI][FlatSelectors] a selector is one block, and a selector with 
 	// Before the change a selector of five compounds was a block for the compounds and one for each compound's simple selectors (6), beside the
 	// list and the parser's scratch; now the array is one block, sized once.
 	print_line(vformat("FLATSELECTORS blocks to parse a selector of five compounds: %d, heap it keeps: %d bytes", (int64_t)blocks, kept));
-	// Five simple selectors in one block of 16 bytes of header and 48 each, and the list's own: 392 bytes. The nested form was a block for each compound's
+	// Five simple selectors in one block of 16 bytes of header and 24 each (48 before task 783), and the list's own. The nested form was a block for each compound's
 	// simple selectors (a Vector starts at two slots: 16 and 96 each, five of them) and one for the compounds, over 800.
 	CHECK(kept <= 450);
 	CHECK(list.selectors[0].compounds.parts.size() == 5);
 	CHECK(sizeof(Selector) <= 24);
-	CHECK(sizeof(SimpleSelector) <= 48);
+	CHECK(sizeof(SimpleSelector) <= 24); // task 783: the nth-* numbers and the selector list are behind one reference
 	CompoundBuild empty;
 	CompoundArray none;
 	CHECK_FALSE(none.push_back(empty));
@@ -217,6 +217,145 @@ TEST_CASE("[HtmlUI][FlatSelectors] selectors match through the runs: combinators
 	CHECK(matches(dom, "p:has(+ span + b)", "p1"));
 	CHECK(matches(dom, "p:has(~ b ~ i)", "p1"));
 	CHECK_FALSE(matches(dom, "p:has(~ i ~ b)", "p1"));
+}
+
+// ---- Task 783: a simple selector of 24 bytes; An+B, the selector list and the text are held in one slot ----
+
+static const SimpleSelector &only_simple(const Selector &p_sel) {
+	return p_sel.compounds.parts[0];
+}
+
+TEST_CASE("[HtmlUI][FlatSelectors][SlimSimple] a simple selector is 24 bytes and says what it holds") {
+	CHECK(sizeof(SimpleSelector) <= 24);
+	CHECK(sizeof(SimpleSelector) * 2 <= 48);
+	const Selector nth = parse_one(":nth-child(2n+1)");
+	CHECK(only_simple(nth).nth_a() == 2);
+	CHECK(only_simple(nth).nth_b() == 1);
+	CHECK(only_simple(nth).argument() == nullptr);
+	CHECK(only_simple(nth).value() == "");
+	const Selector nth_of = parse_one("li:nth-last-child(-n+3 of .a, .b)");
+	const SimpleSelector &of = nth_of.compounds.parts[1];
+	CHECK(of.nth_a() == -1);
+	CHECK(of.nth_b() == 3);
+	REQUIRE(of.argument() != nullptr);
+	CHECK(of.argument()->selectors.size() == 2);
+	const Selector is = parse_one(":is(.a, #b > c)");
+	CHECK(only_simple(is).nth_a() == 0);
+	REQUIRE(only_simple(is).argument() != nullptr);
+	CHECK(only_simple(is).argument()->selectors.size() == 2);
+	const Selector lang = parse_one("p:lang(en, fr)");
+	CHECK(lang.compounds.parts[1].value() == "en,fr");
+	CHECK(lang.compounds.parts[1].argument() == nullptr);
+	const Selector attr = parse_one("a[href^='http' i]");
+	CHECK(attr.compounds.parts[1].value() == "http");
+	CHECK(attr.compounds.parts[1].case_insensitive);
+	CHECK(attr.compounds.parts[1].nth_a() == 0);
+	const Selector plain = parse_one("div.a#b");
+	for (const SimpleSelector &ss : plain.compounds.parts) {
+		CHECK_FALSE(ss.has_extra);
+		CHECK(ss.value() == "");
+		CHECK(ss.argument() == nullptr);
+	}
+}
+
+TEST_CASE("[HtmlUI][FlatSelectors][SlimSimple] copies, moves and a growing array keep the text, the numbers and the list") {
+	SimpleSelector value_simple;
+	value_simple.type = SEL_ATTRIBUTE;
+	value_simple.name = StringName("data-x");
+	value_simple.set_value("some value that is longer than a short string");
+	SimpleSelector copy_v = value_simple;
+	CHECK(copy_v.value() == value_simple.value());
+	CHECK(copy_v.name == value_simple.name);
+	SimpleSelector moved_v = std::move(copy_v);
+	CHECK(moved_v.value() == value_simple.value());
+
+	const Selector with_list = parse_one(":nth-child(3n+2 of .k)");
+	const SimpleSelector &list_simple = only_simple(with_list);
+	SimpleSelector copy_l = list_simple;
+	CHECK(copy_l.argument() == list_simple.argument()); // shared, counted: both see the one list
+	CHECK(copy_l.nth_a() == 3);
+	CHECK(copy_l.nth_b() == 2);
+	// Assign a text over a list and a list over a text.
+	SimpleSelector target = list_simple;
+	target = value_simple;
+	CHECK(target.argument() == nullptr);
+	CHECK(target.nth_a() == 0);
+	CHECK(target.value() == value_simple.value());
+	target = list_simple;
+	CHECK(target.argument() == list_simple.argument());
+	CHECK(target.value() == "");
+	SimpleSelector move_target;
+	move_target.set_value("x");
+	move_target = std::move(target);
+	CHECK(move_target.argument() == list_simple.argument());
+	CHECK(move_target.nth_b() == 2);
+	// Moved over: a text over a list, and a list over a text.
+	SimpleSelector text_again;
+	text_again.set_value("moved text");
+	SimpleSelector holder_slot = list_simple;
+	holder_slot = std::move(text_again);
+	CHECK_FALSE(holder_slot.has_extra);
+	CHECK(holder_slot.value() == "moved text");
+	CHECK(holder_slot.argument() == nullptr);
+	CHECK(holder_slot.nth_a() == 0);
+	SimpleSelector list_again = list_simple;
+	holder_slot = std::move(list_again);
+	CHECK(holder_slot.argument() == list_simple.argument());
+	CHECK(holder_slot.value() == "");
+	// The list outlives the selector it was parsed in, while a copy holds it.
+	const SelectorList *kept_list = nullptr;
+	SimpleSelector survivor;
+	{
+		const Selector temp = parse_one(":not(.a, .b)");
+		survivor = only_simple(temp);
+		kept_list = only_simple(temp).argument();
+	}
+	CHECK(survivor.argument() == kept_list);
+	CHECK(survivor.argument()->selectors.size() == 2);
+	// A vector that grows moves its elements about.
+	Vector<SimpleSelector> many;
+	for (int i = 0; i < 200; i++) {
+		SimpleSelector ss;
+		if (i % 3 == 0) {
+			ss.set_value(vformat("v%d", i));
+		} else if (i % 3 == 1) {
+			ss.set_nth(i, -i);
+		} else {
+			ss = survivor;
+		}
+		many.push_back(ss);
+	}
+	for (int i = 0; i < 200; i++) {
+		if (i % 3 == 0) {
+			CHECK(many[i].value() == vformat("v%d", i));
+		} else if (i % 3 == 1) {
+			CHECK(many[i].nth_a() == i);
+			CHECK(many[i].nth_b() == -i);
+			CHECK(many[i].argument() == nullptr);
+		} else {
+			CHECK(many[i].argument() == kept_list);
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][FlatSelectors][SlimSimple] matching through the slim selectors gives the same answers") {
+	Dom dom;
+	html_parse_document("<!DOCTYPE html><html><body lang=fr><ul id=ul><li id=l1 class=a>1</li><li id=l2>2</li><li id=l3 class=a data-k='Zed'>3</li><li id=l4 class=a>4</li></ul></body></html>", dom);
+	CHECK(matches(dom, "li:nth-child(2n+1)", "l1"));
+	CHECK_FALSE(matches(dom, "li:nth-child(2n+1)", "l2"));
+	CHECK(matches(dom, "li:nth-child(2n+1)", "l3"));
+	CHECK(matches(dom, "li:nth-last-child(1)", "l4"));
+	CHECK(matches(dom, "li:nth-child(2 of .a)", "l3"));
+	CHECK_FALSE(matches(dom, "li:nth-child(2 of .a)", "l2"));
+	CHECK(matches(dom, "li:nth-last-child(-n+2 of .a)", "l4"));
+	CHECK(matches(dom, "li:nth-of-type(2)", "l2"));
+	CHECK(matches(dom, "li:not(.a)", "l2"));
+	CHECK(matches(dom, "li:is(#l1, #l4)", "l4"));
+	CHECK(matches(dom, "ul:has(li[data-k='zed' i])", "ul"));
+	CHECK(matches(dom, "li[data-k='zed' i]", "l3"));
+	CHECK_FALSE(matches(dom, "li[data-k='zed']", "l3"));
+	CHECK(matches(dom, "li:lang(fr)", "l1"));
+	CHECK_FALSE(matches(dom, "li:lang(de)", "l1"));
 }
 
 } // namespace TestHtmlUIFlatSelectors

@@ -107,8 +107,8 @@ static void count_list(const SelectorList &p_list, Counts &r_counts) {
 			r_counts.compounds++;
 			for (const SimpleSelector &ss : c.simple) {
 				r_counts.simples++;
-				if (ss.argument) {
-					count_list(*ss.argument, r_counts);
+				if (ss.argument()) {
+					count_list(*ss.argument(), r_counts);
 				}
 			}
 		}
