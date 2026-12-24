@@ -7753,7 +7753,7 @@ bool CanvasPainter::_patch_chunk_layer(BoxId p_chunk, const DisplayList &p_list)
 	return same_kind;
 }
 
-bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list) {
+PaintReplayReason CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list) {
 	tree = &p_tree;
 	list = &p_list;
 	LocalVector<int32_t> dirty_buckets;
@@ -7776,12 +7776,12 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 	}
 	for (const DisplayList::SwappedChunk &swap : p_list.swapped_chunks) {
 		if (!_swap_chunk(swap.gone, swap.came, p_list)) {
-			return false;
+			return PAINT_REPLAY_SWAP_FAILED;
 		}
 	}
 	for (BoxId cid : p_list.changed_chunks) {
 		if (cid >= chunk_to_bucket.size()) {
-			return false;
+			return PAINT_REPLAY_CHUNK_UNMAPPED;
 		}
 		const int32_t bid = chunk_to_bucket[cid];
 		const int32_t own_clip = chunk_to_clip[cid];
@@ -7814,14 +7814,14 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 		if (bid < 0) {
 			// A container chunk rebuilt only because a descendant changed (layout/sensitivity) may have identical own ops.
 			if (cid >= non_bucket_chunk_hash.size() || non_bucket_chunk_hash[cid] == 0 || cid >= p_list.chunks.size() || !p_list.chunks[cid]) {
-				return false;
+				return PAINT_REPLAY_CONTAINER_UNHASHED;
 			}
 			if (_hash_chunk_own_ops(p_list.chunks[cid]) != non_bucket_chunk_hash[cid]) {
 				if (cid < chunk_to_layer.size() && chunk_to_layer[cid] >= 0 && _patch_chunk_layer(cid, p_list)) {
 					layers_patched++;
 					continue;
 				}
-				return false;
+				return PAINT_REPLAY_LAYER_NOT_PATCHABLE;
 			}
 			continue;
 		}
@@ -7841,14 +7841,14 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 		if (!_update_chunk_clip(chunk_clips[clip_id], p_list)) {
 			active_tables = nullptr;
 			using_chunk_ops = false;
-			return false;
+			return PAINT_REPLAY_CLIP_NOT_UPDATABLE;
 		}
 	}
 	for (int32_t bid : dirty_buckets) {
 		if (!_update_chunk_bucket(chunk_buckets[bid], p_list, chunk_buckets[bid].clip_id >= 0)) {
 			active_tables = nullptr;
 			using_chunk_ops = false;
-			return false;
+			return PAINT_REPLAY_BUCKET_NOT_UPDATABLE;
 		}
 	}
 
@@ -7867,7 +7867,7 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 	if (rows_dirty) {
 		_upload();
 	}
-	return true;
+	return PAINT_REPLAY_FAST_PATH;
 }
 
 // ---- Replay
@@ -7888,6 +7888,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		cut_chunks.clear();
 	}
 	const bool use_chunks = chunk_replay_enabled && p_list.chunks_valid && !track_repaints;
+	PaintReplayReason why = !use_chunks ? PAINT_REPLAY_NO_CHUNKS : PAINT_REPLAY_NOT_READY; // (why the changed chunks are not just set in place)
 	bool carry_rows_dirty = false;
 	if (use_chunks && !p_full && root && parent_item == p_parent && ops_texture.is_valid() && chunk_map_valid) {
 		const bool same_build = (last_list_ptr == &p_list && last_list_serial == p_list.build_serial);
@@ -7898,14 +7899,23 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			stats.rows = _count_rows_used();
 			stats.untouched = true;
 			stats.chunk_fast_path = true;
+			_count_replay(PAINT_REPLAY_UNTOUCHED);
 			return;
 		}
 		const bool regroup = _choose_bucket_size(p_list) || regroup_lone;
 		regroup_lone = false;
-		if (!regroup && !p_list.structure_changed && _try_replay_changed_chunks(p_tree, p_list)) {
-			last_list_ptr = &p_list;
-			last_list_serial = p_list.build_serial;
-			return;
+		if (regroup) {
+			why = PAINT_REPLAY_REGROUP;
+		} else if (p_list.structure_changed) {
+			why = PAINT_REPLAY_STRUCTURE_CHANGED;
+		} else {
+			why = _try_replay_changed_chunks(p_tree, p_list);
+			if (why == PAINT_REPLAY_FAST_PATH) {
+				last_list_ptr = &p_list;
+				last_list_serial = p_list.build_serial;
+				_count_replay(why);
+				return;
+			}
 		}
 		carry_rows_dirty = rows_dirty;
 	}
@@ -7928,6 +7938,9 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	stats.hot_cuts = hot_runs;
 	stats.buckets_reused = buckets_reused;
 	bool full = p_full || !root || parent_item != p_parent || !ops_texture.is_valid();
+	if (full) {
+		why = p_full ? PAINT_REPLAY_FULL_REQUESTED : PAINT_REPLAY_FULL_NEW_CANVAS;
+	}
 	parent_item = p_parent;
 	rows_dirty = carry_rows_dirty;
 	alloc_failed = false;
@@ -7947,6 +7960,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			using_chunk_ops = false;
 			stats.rows = _count_rows_used(); // Nothing changed: no item is touched, nothing is uploaded.
 			stats.untouched = true;
+			_count_replay(why);
 			return;
 		}
 		// A page near the end of its data texture grows the texture before the replay places anything, so a list that fills up does not
@@ -7968,6 +7982,9 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		_reconcile(root, 0);
 		root->content = specs[0].content;
 		full = alloc_failed;
+		if (full) {
+			why = PAINT_REPLAY_FULL_OUT_OF_ROWS;
+		}
 	}
 	if (full) {
 		_clear_tree();
@@ -8014,6 +8031,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		last_list_ptr = &p_list;
 		last_list_serial = p_list.build_serial;
 	}
+	_count_replay(why);
 	active_tables = nullptr;
 	using_chunk_ops = false;
 	stack.clear();
@@ -8025,6 +8043,15 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	if (rows_dirty) {
 		_upload();
 	}
+}
+
+void CanvasPainter::_count_replay(PaintReplayReason p_reason) {
+	last_replay = p_reason;
+	if (replay_counts.is_empty()) {
+		replay_counts.resize(PAINT_REPLAY_COUNT);
+		replay_counts.fill(0);
+	}
+	replay_counts.write[p_reason]++;
 }
 
 int CanvasPainter::count_items() const {

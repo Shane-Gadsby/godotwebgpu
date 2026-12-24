@@ -836,6 +836,22 @@ Dictionary HtmlView::get_paint_stats() const {
 		rids.push_back(rid);
 	}
 	d["viewports"] = rids;
+	// Why a build started over instead of patching the last list (task 620), counted since the view was made: see HtmlUI::PaintRebuildReason.
+	Dictionary reasons;
+	for (int i = HtmlUI::PAINT_REBUILD_NONE + 1; i < HtmlUI::PAINT_REBUILD_COUNT; i++) {
+		reasons[HtmlUI::paint_rebuild_reason_name((HtmlUI::PaintRebuildReason)i)] = paint_cache.rebuild_counts.is_empty() ? 0 : (int64_t)paint_cache.rebuild_counts[i];
+	}
+	d["rebuild_reasons"] = reasons;
+	d["incremental_builds"] = paint_cache.rebuild_counts.is_empty() ? 0 : (int64_t)paint_cache.rebuild_counts[HtmlUI::PAINT_REBUILD_NONE];
+	d["last_rebuild_reason"] = paint_cache.last_rebuild == HtmlUI::PAINT_REBUILD_NONE ? String() : String(HtmlUI::paint_rebuild_reason_name((HtmlUI::PaintRebuildReason)paint_cache.last_rebuild));
+	// And how the painter turned each list into canvas items (HtmlUI::PaintReplayReason).
+	const Vector<uint32_t> &replay_counts = painter.get_replay_counts();
+	Dictionary replays;
+	for (int i = 0; i < HtmlUI::PAINT_REPLAY_COUNT; i++) {
+		replays[HtmlUI::paint_replay_reason_name((HtmlUI::PaintReplayReason)i)] = replay_counts.is_empty() ? 0 : (int64_t)replay_counts[i];
+	}
+	d["replay_reasons"] = replays;
+	d["last_replay_reason"] = String(HtmlUI::paint_replay_reason_name(painter.get_last_replay()));
 	return d;
 }
 
