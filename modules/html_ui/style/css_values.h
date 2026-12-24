@@ -538,6 +538,21 @@ bool css_value_has_font_relative_units(const CssTokenList &p_value);
 // properties"): by component when both match the same alternative, item by item for lists of equal length, otherwise
 // (and for keywords, urls, images and the universal syntax) discretely, switching at 50%. p_current resolves currentcolor.
 void css_syntax_interpolate(const CssSyntax &p_syntax, const CssTokenList &p_from, const CssTokenList &p_to, double p_t, const Color &p_current, CssTokenList &r_out);
+// A pair of computed values of one typed syntax, matched once, so that each tick of an animation or a transition mixes the numbers and
+// nothing more (task 686, VAL-4): set() does what css_syntax_interpolate() does before the mixing, at() the mixing, and gives what
+// css_syntax_interpolate() gives for the same pair and time.
+class CssSyntaxLerp : public RefCounted {
+	struct Data;
+	Data *data = nullptr;
+
+public:
+	void set(const CssSyntax &p_syntax, const CssTokenList &p_from, const CssTokenList &p_to);
+	void at(double p_t, const Color &p_current, CssTokenList &r_out) const;
+	CssSyntaxLerp();
+	~CssSyntaxLerp();
+};
+// The pairs css_syntax_interpolate() and CssSyntaxLerp::set() matched since the process began (a work counter for the tests).
+uint64_t css_syntax_lerp_set_count();
 // Shared interpolation helpers (style_animation.cpp).
 Color css_lerp_color(const Color &p_a, const Color &p_b, double p_t);
 Length css_lerp_length(const Length &p_a, const Length &p_b, double p_t);

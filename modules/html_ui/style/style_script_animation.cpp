@@ -672,7 +672,7 @@ void StyleEngine::Impl::script_rebuild_keyframes(const Dom &p_dom, NodeId p_node
 		for (uint16_t prop : sa.ra.props) {
 			context_free = context_free && prop < CSS_PROP_LONGHAND_COUNT && css_property_animates_in_place((CssProp)prop);
 		}
-		sa.ra.context_free = context_free && sa.ra.custom_props.is_empty();
+		sa.ra.context_free = context_free;
 		sa.keyframes_dirty = false;
 	}
 }
