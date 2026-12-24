@@ -238,6 +238,13 @@ modules/html_ui/tests/bench_vs_control/run.sh --only dialogue,deep_nesting --che
 # Chrome, and says once in the console for each part that is missing (and nothing for those that are there). --left-out names what the template lacks:
 xvfb-run -a -s "-screen 0 1280x720x24" node modules/html_ui/tests/slim_web/run.mjs --template <godot.web.template_release.wasm32.nothreads.dlink.zip> --left-out tester,3d,video,hyphenation,lottie
 
+# The docs site's HTML and CSS playground (task 662, modules/html_ui/playground/ and godotwebgpu-docs tutorials/ui/html_ui/playground.rst): serves a
+# built docs site (`./godot-webgpu-site.sh build` there; the export is in _static/playground/engine/), opens the page in real-GPU Chrome, types CSS and HTML
+# and reads a pixel of each pane (Godot's WebGL 2 export and the browser's sandboxed iframe), reopens the link from the address, sends 20,000
+# elements (over the view's limit) and checks the engine still answers, and opens a manual example through its "Open in the playground" link.
+# modules/html_ui/playground/export.sh makes the engine files from a WebGL 2 template (its header has the scons line):
+xvfb-run -a -s "-screen 0 1600x1000x24" node modules/html_ui/tests/playground/run.mjs --site <godotwebgpu-docs/_build/html>
+
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
 # bench.sh is the frame time A/B (quarter size window, trap 126):
