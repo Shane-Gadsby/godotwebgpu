@@ -276,6 +276,201 @@ func _assert_focus_ring(view: HtmlView, ui: HtmlUITester, element: HtmlElement, 
 	_check(focused != rest and focused != "none" and not focused.is_empty(), "%s: no focus ring (box-shadow at rest '%s', focused '%s')" % [what, rest, focused])
 
 
+## Every focus ring of the kit that a game restyles, one entry each: the view and tester it is in, the element, what draws it (a "ring" is the
+## outer box-shadow, "inset" the inner one, "danger" a danger button's, "dlg" the dialogue's, "dlg_inset" the chat log's) and a name for messages.
+func _ring_targets(style: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var wanted := [
+		["main_menu", "#quit", "danger"], ["main_menu", ".ui-menu button:not(.danger)", "ring"], ["settings", "select", "ring"],
+		["credits", "#scroller", "inset"], ["leaderboard", "#board", "ring"], ["talk_chat", "#log", "dlg_inset"],
+	]
+	for w in wanted:
+		var view := await _open(w[0])
+		var ui := _tester(view)
+		out.append({"view": view, "ui": ui, "el": view.query_selector(w[1]), "kind": w[2], "what": "%s/%s %s" % [style, w[0], w[1]], "screen": true})
+	# The dialogue: a reply, a tool and the advance prompt, once a conversation has reached its replies.
+	var talk := await _open("talk_novel")
+	var talk_ui := _tester(talk)
+	talk.auto = false
+	talk.play(_talk_text(["speaker marra \"Marra\" color:#e6b450", "node start {", "    marra: The lantern is failing.  #id:r-0001", "    - I will carry it.  #id:r-0002 {", "        -> END", "    }", "    - Not now.  #id:r-0003 {", "        -> END", "    }", "}"]), "start")
+	talk_ui.settle()
+	talk.advance()
+	talk_ui.settle()
+	for sel in [".dlg-choice", ".dlg-tool", ".dlg-advance"]:
+		out.append({"view": talk, "ui": talk_ui, "el": talk.query_selector(sel), "kind": "dlg", "what": "%s/talk_novel %s" % [style, sel], "screen": true})
+	# A tree, with a row that has the focus, is a page of its own.
+	var tree_ui := _tree_ui(_tree_items(2, 2, true))
+	var tree_view := tree_ui.get_view()
+	tree_view.add_stylesheet_string(FileAccess.get_file_as_string(_kit.get_style_path(style)))
+	tree_ui.settle()
+	for sel in [".ui-tree-body", ".ui-tree-hcell", ".ui-tree-row"]:
+		out.append({"view": tree_view, "ui": tree_ui, "el": tree_view.query_selector(sel), "kind": "inset", "what": "%s/ui-tree %s" % [style, sel], "screen": false})
+	return out
+
+
+## What a ring is made of while the keyboard or the pad is on `element`: the same forced state the gallery's focus cell uses.
+func _ring_of(target: Dictionary) -> Dictionary:
+	var view: HtmlView = target.view
+	var ui: HtmlUITester = target.ui
+	var element: HtmlElement = target.el
+	view.set_forced_state(element, false, false, true)
+	ui.settle()
+	var ring := {
+		"shadow": String(view.get_computed_style(element, "box-shadow")), "style": String(view.get_computed_style(element, "outline-style")),
+		"offset": String(view.get_computed_style(element, "outline-offset")), "radius": String(view.get_computed_style(element, "border-top-left-radius")),
+	}
+	view.set_forced_state(element, false, false, false)
+	return ring
+
+
+## Puts a game's sheet over the kit's on every view of `targets` (the style's tokens are added again after it clears the last one).
+func _ring_sheet(targets: Array[Dictionary], style: String, css: String) -> void:
+	var seen := {}
+	for t in targets:
+		if seen.has(t.view):
+			continue
+		seen[t.view] = true
+		t.view.clear_stylesheet_strings()
+		t.view.add_stylesheet_string(FileAccess.get_file_as_string(_kit.get_style_path(style)))
+		if not css.is_empty():
+			t.view.add_stylesheet_string(css)
+		t.ui.settle()
+
+
+func _ring_close(targets: Array[Dictionary]) -> void:
+	var seen := {}
+	for t in targets:
+		if seen.has(t.view):
+			continue
+		seen[t.view] = true
+		_drain(t.ui)
+		if t.screen:
+			_runner.host.remove_child(t.view)
+			t.view.queue_free()
+		else:
+			t.view.queue_free()
+
+
+const RING_RED := "rgb(255, 0, 0)"
+const RING_BLUE := "rgb(0, 0, 255)"
+
+
+## A game restyles every ring of the kit from its own sheet (task 780): by the kit's tokens (colour, width, a glow, an inset one), by plain
+## selectors of the same weight as the kit's (a box-shadow, an outline with its style and offset, a radius), and per component.
+func test_a_game_sheet_restyles_every_focus_ring_by_tokens_and_by_plain_selectors() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	for style in STYLES:
+		_kit.set_style(style)
+		var targets := await _ring_targets(style)
+		for t in targets:
+			_check(t.el != null, "%s: no element" % t.what)
+		if targets.any(func(t: Dictionary) -> bool: return t.el == null):
+			_ring_close(targets)
+			continue
+		# 1. The tokens: a new colour and width for each kind of ring.
+		_ring_sheet(targets, style, ":root { --ui-focus-ring: 0 0 0 4px %s; --ui-focus-ring-inset: inset 0 0 0 4px %s; --ui-focus-ring-danger: 0 0 0 4px %s; --dlg-focus-ring: 0 0 0 4px %s; --dlg-focus-ring-inset: inset 0 0 0 4px %s; }" % [RING_RED, RING_RED, RING_RED, RING_RED, RING_RED])
+		for t in targets:
+			var ring := _ring_of(t)
+			_check(ring.shadow.contains("255, 0, 0") and ring.shadow.contains("4px"), "%s: the tokens did not restyle the ring ('%s')" % [t.what, ring.shadow])
+		# 2. Plain selectors, written the way the kit writes its own: a box-shadow, an outline with a style and an offset, a radius.
+		var plain := ""
+		for sel in ["button:focus-visible", "button.danger:focus-visible", "select:focus-visible", ".ui-credits-scroll:focus-visible", ".ui-board-list:focus-visible", ".dlg-log:focus-visible", ".dlg-choice:focus-visible", ".dlg-tool:focus-visible", ".dlg-advance:focus-visible", ".ui-tree-body:focus-visible", ".ui-tree-hcell:focus-visible", ".ui-tree-row:focus-visible"]:
+			plain += "%s { box-shadow: 0 0 0 6px %s; outline: 3px dashed lime; outline-offset: 2px; border-radius: 0; }\n" % [sel, RING_BLUE]
+		_ring_sheet(targets, style, plain)
+		for t in targets:
+			var ring := _ring_of(t)
+			_check(ring.shadow.contains("0, 0, 255") and ring.shadow.contains("6px"), "%s: a plain rule did not restyle the box-shadow ('%s')" % [t.what, ring.shadow])
+			_eq(ring.style, "dashed", "%s: outline style" % t.what)
+			_eq(ring.offset, "2px", "%s: outline offset" % t.what)
+			_eq(ring.radius, "0px", "%s: radius" % t.what)
+		# 2b. A bare `:focus-visible { outline: ... }` draws on every one: the kit's own `outline: none` weighs nothing.
+		_ring_sheet(targets, style, ":focus-visible { outline: 3px dotted lime; outline-offset: -4px; }")
+		for t in targets:
+			var ring := _ring_of(t)
+			_eq(ring.style, "dotted", "%s: a bare :focus-visible outline" % t.what)
+			_eq(ring.offset, "-4px", "%s: its offset" % t.what)
+		# 3. One component only: the credits roll hides its ring, the rest keep theirs.
+		_ring_sheet(targets, style, ".ui-credits-scroll:focus-visible { box-shadow: none; }")
+		for t in targets:
+			var ring := _ring_of(t)
+			if t.what.contains("credits"):
+				_eq(ring.shadow, "none", "%s: hidden by its own rule" % t.what)
+			else:
+				_check(ring.shadow != "none", "%s: still has its ring when only the credits' is hidden" % t.what)
+		_ring_sheet(targets, style, "")
+		_ring_close(targets)
+	_kit.set_style("")
+
+
+## The game's own sheet is a <style> or a <link> after the kit's, under a preset that the kit adds as a string over both (task 780): a plain rule
+## of the same weight wins by order, and a token is set on `body` or a screen, since the preset's `:root` beats a `:root` of the page's.
+func test_a_game_sheet_after_the_kits_under_a_preset_restyles_a_ring() -> void:
+	var game := "body { --ui-focus-ring-inset: inset 0 0 0 5px %s; } .ui-tree-hcell:focus-visible { box-shadow: none; } :root { --ui-focus-ring: 0 0 0 9px %s; }" % [RING_RED, RING_BLUE]
+	for style in ["scifi", "neutral"]:
+		var ui := _tree_ui(_tree_items(2, 2, true), "", [], game)
+		var view := ui.get_view()
+		view.add_stylesheet_string(FileAccess.get_file_as_string(_kit.get_style_path(style)))
+		ui.settle()
+		var body := _tree_body(ui)
+		view.set_forced_state(body, false, false, true)
+		ui.settle()
+		var shadow := String(view.get_computed_style(body, "box-shadow"))
+		_check(shadow.contains("255, 0, 0") and shadow.contains("5px"), "%s: a token set on body restyles the tree's ring ('%s')" % [style, shadow])
+		view.set_forced_state(body, false, false, false)
+		var hcell := view.query_selector(".ui-tree-hcell")
+		view.set_forced_state(hcell, false, false, true)
+		ui.settle()
+		_eq(String(view.get_computed_style(hcell, "box-shadow")), "none", "%s: a rule after the kit's hides the header cell's ring" % style)
+		view.set_forced_state(hcell, false, false, false)
+		_drain(ui)
+
+
+## A game hides every ring (task 780): by the tokens, or by plain selectors, and the focus itself still moves: only the ring is gone.
+func test_a_game_sheet_hides_every_focus_ring_and_focus_still_moves() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	for style in STYLES:
+		_kit.set_style(style)
+		var targets := await _ring_targets(style)
+		if targets.any(func(t: Dictionary) -> bool: return t.el == null):
+			_fail("%s: an element is missing" % style)
+			_ring_close(targets)
+			continue
+		var shown := {}
+		var takes_focus := {}
+		for t in targets:
+			shown[t.what] = _ring_of(t).shadow
+			_check(shown[t.what] != "none", "%s: draws no ring before the game hides it" % t.what)
+			t.el.focus()
+			t.ui.settle()
+			takes_focus[t.what] = t.ui.get_focused() == t.el
+		_check(takes_focus.values().count(true) >= 8, "%s: too few of the rings are on a tab stop here to prove focus still moves (%s)" % [style, str(takes_focus)])
+		# 1. Tokens, and the outline the user agent would draw.
+		_ring_sheet(targets, style, ":root { --ui-focus-ring: none; --ui-focus-ring-inset: none; --ui-focus-ring-danger: none; --dlg-focus-ring: none; --dlg-focus-ring-inset: none; } :focus-visible { outline: none; }")
+		for t in targets:
+			var ring := _ring_of(t)
+			_eq(ring.shadow, "none", "%s: hidden by the tokens" % t.what)
+			_eq(ring.style, "none", "%s: no outline either" % t.what)
+		# 2. Plain selectors.
+		var plain := ""
+		for sel in ["button:focus", "button.danger:focus", "select:focus", ".ui-credits-scroll:focus-visible", ".ui-board-list:focus", ".dlg-log:focus-visible", ".dlg-choice:focus", ".dlg-tool:focus", ".dlg-advance:focus", ".ui-tree-body:focus-visible", ".ui-tree-hcell:focus", ".ui-tree-row:focus"]:
+			plain += "%s { box-shadow: none; outline: none; }\n" % sel
+		_ring_sheet(targets, style, plain)
+		for t in targets:
+			var ring := _ring_of(t)
+			_eq(ring.shadow, "none", "%s: hidden by a plain rule" % t.what)
+			_eq(ring.style, "none", "%s: no outline" % t.what)
+		# 3. Focus still goes where it is sent.
+		for t in targets:
+			if not takes_focus[t.what]:
+				continue # the page does not make it a tab stop at this moment (a log that does not overflow, a body under an active row)
+			t.el.focus()
+			t.ui.settle()
+			_check(t.ui.get_focused() == t.el, "%s: with its ring hidden it still takes the focus" % t.what)
+		_ring_sheet(targets, style, "")
+		_ring_close(targets)
+	_kit.set_style("")
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Settings
 
@@ -2665,11 +2860,11 @@ func _tree_columns() -> Array:
 
 
 ## A page with a <ui-tree> 200 px high (6 rows). Returns the tester; the component is `_tree_of(ui)`.
-func _tree_ui(items: Array, attributes := "", columns: Array = []) -> HtmlUITester:
+func _tree_ui(items: Array, attributes := "", columns: Array = [], game_style := "") -> HtmlUITester:
 	var model := TreeModel.new()
 	model.items = items
 	model.cols = columns if not columns.is_empty() else _tree_columns()
-	var html := "<link rel='stylesheet' href='res://ui_kit/ui.css'><style>html{font-size:14px}ui-tree{height:200px}</style><button id='before'>b</button><ui-tree id='t' label='Things' bind:attr.nodes='items' bind:attr.columns='cols' %s></ui-tree><button id='after'>a</button>" % attributes
+	var html := "<link rel='stylesheet' href='res://ui_kit/ui.css'><style>html{font-size:14px}ui-tree{height:200px}</style><style>%s</style><button id='before'>b</button><ui-tree id='t' label='Things' bind:attr.nodes='items' bind:attr.columns='cols' %s></ui-tree><button id='after'>a</button>" % [game_style, attributes]
 	var ui := HtmlUITester.from_html(html, Vector2(600, 400), "res://")
 	ui.get_view().model = model
 	ui.settle()

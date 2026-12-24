@@ -552,7 +552,9 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Device and state: `:-godot-device(gamepad)` as an ancestor (`:-godot-device(touch) .hint`), `:-godot-gamepad` on the focused element,
   `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
 - Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
-  browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do.
+  browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do. Hiding the ring does not stop focus moving; it
+  stops a keyboard or pad player seeing where it is, so keep some focus look. The UI kit's rings are a `box-shadow` that a game restyles or hides from its own sheet
+  (tokens `--ui-focus-ring`, `--ui-focus-ring-inset`, `--ui-focus-ring-danger`, `--dlg-focus-ring`, plain rules of the same weight, an outline over the top): `kits/game_ui/ui_kit/README.md`, "Focus rings".
 - Focus: arrows and D-pad move spatially with no set-up. The one exception is a focused widget of section 7 (a tab, a menu item, a grabbed splitter), which takes the arrows along its own axis; the shoulder buttons scroll a page, except where a tab list is in reach (they change tab). `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
 - Where a direction goes: `nav-up`, `nav-down`, `nav-left`, `nav-right` (`auto` or `#id`, CSS UI 4's draft properties) on an element decide where that
@@ -654,6 +656,15 @@ A variation class (`button.primary`) has the specificity of a state (`button:dis
 variation (`button.primary:hover`) beats the state outright: a disabled primary button then keeps its accent. Write the variation for the enabled
 button with a zero-specificity guard, `button.primary:where(:not(:disabled)) { ... }`, as `kits/game_ui/ui_kit/kit.css` does, and the state wins
 whatever the order. A gallery run says `NOTE ... draws the same as rest` for a state a page does not style.
+
+Focus rings in a kit you ship: write the ring's rules so a game's plain rule wins. Name the state and one type or class (`button:focus`,
+`.ui-credits-scroll:focus-visible`), put any container in front in `:where()` (`:where(.dlg) .dlg-choice:focus`), take the ring's colour and shape from custom
+properties (`--ui-focus-ring: none` then hides it) and switch the user agent's outline off with a rule that weighs nothing
+(`:where(.ui-screen) :where(button):focus { outline: none; }`), so the game's `:focus-visible { outline: ... }` shows. A game's rule of the same shape wins when its sheet
+comes later (a page's `<style>` or `<link>` after the kit's; `add_stylesheet_string()` beats both). Custom properties set on `:root` in a page sheet lose to a
+preset the kit adds with `add_stylesheet_string()`: set them on `body`, or in the token file. A rule heavier than the state (`button.danger:focus`, a theme variation) needs
+the game's selector to be as heavy. The kit's test `test_a_game_sheet_restyles_every_focus_ring_by_tokens_and_by_plain_selectors` shows the checks (computed `box-shadow`, `outline-style`
+and `outline-offset` under a forced focus).
 
 ## 6. Performance: the rules that matter
 

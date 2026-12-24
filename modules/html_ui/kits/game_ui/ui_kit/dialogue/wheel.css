@@ -77,7 +77,9 @@
 .dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(6) { --cx: -0.3827; --cy: 0.9239; }
 .dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(7) { --cx: -0.9239; --cy: 0.3827; }
 .dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(8) { --cx: -0.9239; --cy: -0.3827; }
-.dlg-wheel .dlg-choice { justify-content: center; text-align: center; border-radius: var(--dlg-wheel-item-radius, 999px); box-shadow: var(--dlg-shadow, var(--ui-shadow)); }
+.dlg-wheel .dlg-choice { justify-content: center; text-align: center; border-radius: var(--dlg-wheel-item-radius, 999px); }
+/* Its resting shadow weighs less than a reply's focus ring, so the ring shows. */
+:where(.dlg-wheel) .dlg-choice { box-shadow: var(--dlg-shadow, var(--ui-shadow)); }
 .dlg-wheel .dlg-choice .dlg-n { display: none; }
 .dlg-wheel .dlg-reason { margin-left: 0; text-align: center; }
 .dlg-wheel .dlg-choice:focus { scale: 1.06; }

@@ -57,7 +57,7 @@ dialogue with no theme follows the kit's style (clean, scifi, fantasy, neutral).
 
 | Group | Variables |
 | --- | --- |
-| Colour | `--dlg-bg` (a colour or a gradient), `--dlg-fg`, `--dlg-muted`, `--dlg-accent`, `--dlg-border`, `--dlg-scrim`, `--dlg-name-fg`, `--dlg-focus` |
+| Colour | `--dlg-bg` (a colour or a gradient), `--dlg-fg`, `--dlg-muted`, `--dlg-accent`, `--dlg-border`, `--dlg-scrim`, `--dlg-name-fg`, `--dlg-focus`, `--dlg-focus-ring` (the focus box-shadow of a reply, a tool and the advance prompt; `none` hides it), `--dlg-focus-ring-inset` (the log's, inside its edge) |
 | Replies | `--dlg-choice-bg`, `--dlg-choice-fg`, `--dlg-choice-hover-bg`, `--dlg-choice-border`, `--dlg-choice-radius`, `--dlg-choice-gap`, `--dlg-locked-opacity` |
 | Shape | `--dlg-radius`, `--dlg-border-width`, `--dlg-shadow`, `--dlg-clip` (a `clip-path`: cut corners), `--dlg-pad`, `--dlg-gap`, `--dlg-max-width`, `--dlg-margin`, `--dlg-margin-narrow` (on a phone or in portrait) |
 | Type | `--dlg-font`, `--dlg-name-font`, `--dlg-text-size`, `--dlg-name-size`, `--dlg-name-transform`, `--dlg-line-height` |
