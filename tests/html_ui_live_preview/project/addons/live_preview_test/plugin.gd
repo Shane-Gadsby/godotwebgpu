@@ -230,6 +230,8 @@ func _test_typing() -> void:
 func _test_layout() -> void:
 	# Source and the cascade are tabs of the bottom panel (task 733): the page is the whole screen at every window size, with Source open under it.
 	_show_source_dock()
+	# The Source view follows the text editor's word wrap setting (task 404): with it on, a narrow window has no sideways scroll.
+	EditorInterface.get_editor_settings().set_setting("text_editor/appearance/lines/word_wrap", 1)
 	for size in [_full_size(), Vector2i(1366, 768), Vector2i(1280, 800), Vector2i(1024, 700)]:
 		get_window().mode = Window.MODE_WINDOWED
 		get_window().size = size
@@ -244,7 +246,7 @@ func _test_layout() -> void:
 		var source: Rect2 = s.source_rect
 		_check("layout %dx%d: the source is in the bottom panel, as wide as the window's centre (%d px)" % [size.x, size.y, source.size.x], s.source_shown and source.size.x >= screen.size.x - 12.0, "slot %s" % s.source_slot)
 		_check("layout %dx%d: the page is the whole width of the screen" % [size.x, size.y], rect.size.x >= screen.size.x - 2.0, "page %s screen %s" % [rect, screen])
-		_check("layout %dx%d: no sideways scroll in the source" % [size.x, size.y], not s.source_h_overflow and s.source_h_scroll == 0, "scroll %s overflow %s" % [s.source_h_scroll, s.source_h_overflow])
+		_check("layout %dx%d: no sideways scroll in the source with word wrap on" % [size.x, size.y], not s.source_h_overflow and s.source_h_scroll == 0, "scroll %s overflow %s" % [s.source_h_scroll, s.source_h_overflow])
 		_check("layout %dx%d: preview is %dx%d" % [size.x, size.y, rect.size.x, rect.size.y], rect.size.x >= 355 and rect.size.y >= 160, "source=%s dom=%s" % [s.source_shown, s.dom_shown])
 		await _shot("layout_%d" % size.x)
 	get_window().size = _full_size()

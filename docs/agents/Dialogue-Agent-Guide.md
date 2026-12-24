@@ -238,6 +238,8 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
 `DialogueFuzzer` `fuzz` `fuzz_files` `get_findings` `get_coverage` `get_report` `get_text` `runs` `seed` `max_steps` `entries`
 `DialogueDiff` `compare` `compare_files` `compare_with_git` `to_text` `to_html` `change_title`
 
+`DialogueFuzzer`, `DialogueDiff` and `DialogueImporter` (and their command line options) are in the editor build only: an exported game does not have them.
+
 - `DialogueRunner.start(resource, node = "start", context = null) -> Error`. `OK`; `ERR_INVALID_PARAMETER` (null resource);
   `ERR_PARSE_ERROR` (the file has errors); `ERR_FILE_NOT_FOUND` (`file:node` with no such file); `ERR_DOES_NOT_EXIST` (no such node);
   `ERR_UNAVAILABLE` (every `when` of it failed).

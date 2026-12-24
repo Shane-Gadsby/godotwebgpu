@@ -56,8 +56,11 @@ class CheckButton;
 class HBoxContainer;
 class CodeEdit;
 class HtmlCodeEditor;
+class HtmlSourceEditor;
+class FindReplaceBar;
 class ItemList;
 class LineEdit;
+class MenuButton;
 class OptionButton;
 class ScrollContainer;
 class SpinBox;
@@ -339,8 +342,18 @@ private:
 	// Source: a dock of the bottom panel too. It is "shown" when its tab is the one the bottom panel shows (or it floats, or sits in a side slot).
 	HtmlUISourceDock *source_dock = nullptr;
 	Label *source_position = nullptr; // "Ln 23, Col 4" in the Source dock's header.
+	// The editor of the file shown (task 404): its CodeEdit and the HTML and CSS editor on it. In a screen with no script editor
+	// around it (the unit tests) there is one plain CodeEdit and no HtmlSourceEditor.
 	CodeEdit *code_edit = nullptr;
 	HtmlCodeEditor *html_code_editor = nullptr;
+	HtmlSourceEditor *source_editor = nullptr;
+	HashMap<String, HtmlSourceEditor *> source_editors; // One per file shown, so each has its own undo history and caret.
+	String source_key; // Which of them is shown: the file, and for text of a resource which resource.
+	VBoxContainer *source_pages = nullptr;
+	HBoxContainer *source_header = nullptr;
+	HBoxContainer *source_menus = nullptr; // Edit, Search and Go To (TextEditorBase::EditMenusBase).
+	FindReplaceBar *find_bar = nullptr;
+	float source_zoom = 1.0;
 	Timer *source_timer = nullptr; // Saves the text after a pause in typing.
 	Label *file_label = nullptr;
 	Label *unsaved_label = nullptr; // Shown while the Source view holds typing that is not saved yet.
@@ -396,6 +409,16 @@ private:
 	void _write_keeping_focus(const String &p_file, const String &p_text);
 	void _adopt_page_text(const String &p_text, const HtmlUI::HtmlSourceTree &p_tree);
 	void _set_code_text(const String &p_text);
+	// Puts p_text, the file p_path, in the Source view's editor of that file (made the first time).
+	void _show_code_buffer(const String &p_key, const String &p_path, const String &p_text);
+	String _code_key(const String &p_path) const;
+	void _connect_code_edit();
+	void _source_gui_input(const Ref<InputEvent> &p_event);
+	void _source_focused();
+	void _refresh_from_outside();
+	void _source_zoomed(float p_zoom);
+	void _source_settings_changed();
+	void _source_menu_popup(MenuButton *p_button);
 	void _reveal_rule();
 	void _show_in_code();
 	void _clear_rule_tint();

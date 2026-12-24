@@ -33,11 +33,32 @@
 #include "css_counter_style.h"
 #include "css_values.h"
 
+#include "core/templates/pair.h"
 #include "core/templates/safe_refcount.h"
+
+#include <atomic>
 
 // Private state of StyleEngine (style_engine.cpp, style_animation.cpp). Not a contract header.
 
 namespace HtmlUI {
+
+// A declaration's typed value (ExpandedDecl::prepared). The user agent sheet is shared by every view and is typed only when a large page asks
+// (prepare_ua_values()), maybe while another thread's view reads it: the store is a release and the load an acquire, so a reader sees either no
+// value or a whole one.
+class PreparedRef {
+	std::atomic<const ComputedStyle *> value{ nullptr };
+
+public:
+	PreparedRef() {}
+	PreparedRef(const PreparedRef &p_other) :
+			value(p_other.load()) {}
+	PreparedRef &operator=(const PreparedRef &p_other) {
+		store(p_other.load());
+		return *this;
+	}
+	const ComputedStyle *load() const { return value.load(std::memory_order_acquire); }
+	void store(const ComputedStyle *p_value) { value.store(p_value, std::memory_order_release); }
+};
 
 // One declaration after shorthand expansion and validation.
 struct ExpandedDecl {
@@ -54,7 +75,7 @@ struct ExpandedDecl {
 	// finalised, for a value that means the same to every element (css_value_is_context_free()). The cascade copies the property out of it
 	// instead of parsing the tokens again for each element. Null: not typed (a var(), an em, a url() ...), parse it. Owned by the
 	// PreparedValues of the RuleIndex the declaration is in, which is held for as long as the declaration is.
-	const ComputedStyle *prepared = nullptr;
+	PreparedRef prepared;
 	int decl_index = -1; // Index in the source rule's (or style attribute's) declaration list.
 	uint32_t seq = 0; // Source order, global across sheets.
 	const String *base_path = nullptr; // For url() resolution.
@@ -695,6 +716,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	void mark_viewport_readers(Dom &p_dom, StyleResult &r_result);
 	bool resize_selective = true; // (tests) false: a resize that reads the size restyles every element, as it did
 	uint32_t index_builds = 0; // (tests)
+	uint32_t whole_style_updates = 0; // updates that had to make a whole style to work an element out into (tests)
 	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
 	uint32_t hit_stamp = 1; // bumped when a style gains or loses what hit testing prunes by (ComputedStyle::hit_special())
@@ -807,6 +829,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	uint32_t prepare_min_elements = 256;
 	uint32_t prepare_hint = 0; // the element count of the page being styled, for the index built in ensure_index()
 	static void prepare_rule_values(RuleIndex &r_index, bool p_quirks); // types the context free declarations of an index (finalize_rule_index())
+	static void prepare_ua_values(bool p_quirks); // types the shared user-agent index, once, when the first page large enough to pay for it asks
 	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
 	// A full restyle starts again with no styles, but a transition starts from the style of before: the old pool is kept until the pass

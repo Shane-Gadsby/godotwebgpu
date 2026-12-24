@@ -65,8 +65,16 @@ func code_edit() -> CodeEdit:
 			if c.get_parent() != null and c.get_parent().get_class() == "SplitContainer":
 				return c
 		return null
-	var a: Array = ui().get_source_dock().find_children("*", "CodeEdit", true, false)
-	return a[0] if a.size() > 0 else null
+	# The dock keeps one editor per file it has shown (task 404) and only the file it shows has its editor's visible flag set. The flags,
+	# not is_visible_in_tree(): the dock itself may be behind another tab.
+	var dock: Node = ui().get_source_dock()
+	for c in dock.find_children("*", "CodeEdit", true, false):
+		var n: Node = c
+		while n != dock and (not n is CanvasItem or n.visible):
+			n = n.get_parent()
+		if n == dock:
+			return c
+	return null
 
 func shot(name: String) -> void:
 	var dir: String = OS.get_environment("CMD_SHOTS")

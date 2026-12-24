@@ -6,7 +6,16 @@ Import("env_modules")
 
 env_dialogue = env_modules.Clone()
 
+# The tools (--dialogue-check, --dialogue-diff, --dialogue-import and the fuzzer) are for the editor: about 100 KB of a web game's download
+# that it never runs, so an export template leaves them out (task 818). A tests build keeps them for their tests.
+tool_files = []
+if not (env.editor_build or env["tests"]):
+    tool_files = ["dialogue_diff.cpp", "dialogue_fuzz.cpp", "dialogue_import*.cpp"]  # dialogue_check.cpp guards itself
+
 # Godot's own source files
-env_dialogue.add_source_files(env.modules_sources, "*.cpp")
+tools = [f.srcnode().abspath for pattern in tool_files for f in env_dialogue.Glob(pattern)]
+env_dialogue.add_source_files(
+    env.modules_sources, [f for f in env_dialogue.Glob("*.cpp") if f.srcnode().abspath not in tools]
+)
 if env.editor_build:
     env_dialogue.add_source_files(env.modules_sources, "editor/*.cpp")

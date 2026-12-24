@@ -213,7 +213,7 @@ TextEditorBase *TextEditorBase::EditMenus::_get_active_editor() {
 	if (document_editor_container) {
 		return Object::cast_to<TextEditorBase>(document_editor_container->get_current_editor());
 	}
-	return nullptr;
+	return ObjectDB::get_instance<TextEditorBase>(standalone_editor); // HTML UI (task 404).
 }
 
 void TextEditorBase::EditMenus::_edit_option(int p_op) {

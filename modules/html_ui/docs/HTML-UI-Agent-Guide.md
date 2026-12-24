@@ -372,7 +372,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
   dock system places, floats, closes and remembers it (Editor > Editor Layout). A new tree action is a command in the table, never a handler of its own.
 - The UI screen is the toolbar, the page and a status line, and nothing else: Source and the cascade are two docks of Godot's **bottom panel**
-  (`editor/html_ui_bottom_docks.h`: `HtmlUISourceDock` "HTML Source" holding the `CodeEdit` under a header with the file menu and `Ln, Col`, and
+  (`editor/html_ui_bottom_docks.h`: `HtmlUISourceDock` "HTML Source" holding the code editor under a header with the file menu and the Edit,
+  Search and Go To menus, over a find and replace bar, and
   `HtmlUIStylesDock` "HTML Styles" holding the `tabs` `TabContainer`: Styles, Computed, Layout, Changes, Events, Warnings, Animations, Design,
   Accessibility), each an `EditorDock` (default slot `DOCK_SLOT_BOTTOM`, all layouts) added by `HtmlUIEditorPlugin`, built by `HtmlUIEditor::_build_ui`
   like the elements dock. The page (`preview_scroll`) is the screen's only expanding child; there is no splitter, no beside-or-under choice and no
@@ -388,6 +389,15 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   panel opens at the docks' 220 px minimum, so a test that reads the box model or clicks a swatch drags it taller (`split_offset` of the `SplitContainer`
   above the dock) or scrolls the control into the strip. A doctest that needs the code editor active (it analyses text only while in a tree) calls
   `editor->test_attach_docks()` after `add_child(editor)` and `test_detach_docks()` before it frees the screen, which frees the docks.
+- **The Source view is the script editor's text tab** (`editor/html_source_editor.h`: `HtmlSourceEditor`, a `TextEditor` outside its
+  container). The find and replace bar, Go to Line, zoom, the line commands (move, duplicate, delete, join), case conversion, bookmarks, the
+  menus, the status bar with line and column, and the text editor settings all come from the script editor's classes, so a feature added there
+  arrives here: add nothing of the kind to the dock. There is **one editor per file shown** (`HtmlUIEditor::_show_code_buffer()`), each with its
+  own undo history, caret and scroll; `code_edit` and `html_code_editor` point at the one shown, so never keep either across a file switch, and
+  connect a new signal in `_connect_code_edit()`. The menus' `MenuButton` shortcuts are off (they would act on the text from anywhere in the
+  window): a key pressed in the code goes to them through `_source_gui_input()`. A screen with no script editor (a doctest) has a plain
+  `CodeEdit`. A file that is open and unsaved in a Script editor tab has its one unsaved copy there: the Source view writes into it and takes it
+  up when it gets the focus. Test: `tests/html_source_editor/run.sh`.
 - The selected element is shown in Godot's own **Inspector**, as a selected node is (`editor/html_ui_element_inspector.h`, `HtmlUIElementProperties`,
   an `Object` the screen keeps for its life and pushes with `EditorInterface::inspect_object(..., inspector_only)` in `_select_node`). Its
   properties are made from the selected element: `element/id` and `element/class`, `text/content` (only on an element that holds just text),
@@ -490,8 +500,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   socket). The game never listens; a wrong proof closes the connection and the fifth one stops it connecting at all; it retries every 2 to 15 seconds
   while the editor is not there. A cable: `adb reverse tcp:9334 tcp:9334`; a LAN: the editor's address in the option and `*` or the card's address in
   the setting. Not encrypted (`ws://`): cable or a network you trust, and never ship a build exported with the option on. It is built into a
-  `template_release` with `html_ui_release_devtools=yes` (the default) and modules/websocket; `html_ui_release_devtools=no` leaves it out (about
-  1.7 MB of machine code less). Web exports use the browser's own WebSocket (`ws://127.0.0.1` is allowed from an https page; another address is
+  `template_release` with `html_ui_release_devtools=yes` (the default) and modules/websocket; `html_ui_release_devtools=no` leaves it out (the web
+  template is about 430 KB smaller, 150 KB gzipped). Web exports use the browser's own WebSocket (`ws://127.0.0.1` is allowed from an https page; another address is
   not). Details: `DESIGN.md`, "DevTools on a release export".
 - From script: `el.add_event_listener("click", callable)` (a name one slip from a real event, `"clck"` or `"onclick"`, is warned about and still added).
   A link that goes elsewhere is the game's to follow: `<a href="https://...">` (any `href` that is not a `#fragment`) emits
@@ -659,6 +669,7 @@ a player typed first, or build the line with `create_element()` and `text_conten
   `glow(<radius> <colour>)` (a halo of the radius round whatever is drawn, in the colour), `dissolve(<0..1> <edge colour>)` (burns away along a noise field; 0 whole, 1 gone), `shine(<0..1> <colour>)` (a diagonal band of light sweeps across the border box; 0 just before it, 1 just past it),
   `colorize(<0..1>)` (0 is greyscale, 1 the picture's own colours) and `crt(<0..1>)` (scan lines, a colour fringe and a dark edge; 0 leaves it as it is). A number may be a percentage. Leave a value out for its default (`glow()` is 4px gold, `dissolve()` 0, `shine()` 0, `colorize()` and `crt()` 1).
   It is a shorthand for `-godot-material: url(html-effect:glow)`, `-godot-shader-params: radius 4, glow_color #fc0` and `-godot-material-margin` (the room the glow needs round the box, none for the others), so it takes the element's one material layer (it wins over a `filter` on the same element, and the effect's own `-godot-material` is replaced by a later one), a sandboxed page may use it (it is the engine's code), and `getComputedStyle` reads the three longhands. One effect at a time. To fade one in or out, give the resting state the same effect at no strength (`glow(0px transparent)`, `dissolve(0)`, `colorize(1)`, `shine(0)`, `crt(0)`) and change the value: `transition: -godot-effect 0.3s` blends the numbers and the colour, and the same goes for an animation or a `@keyframes` step. Going from `none` to an effect (or the reverse) switches halfway, as `-godot-material` does. A script can drive the uniforms (`set_shader_parameter("progress", 0.4)`; the names are `radius` and `glow_color`, `progress` and `edge_color`, `position` and `shine_color`, `amount`, `strength`).
+  On the web each effect's shader is about 55 KB of download, so an export bakes only the effects that a project file mentioning `-godot-effect` also names. CSS fetched at run time (a server, a mod) is not seen: set `html_ui/export/bake_shaders` to Always, or the first use of an effect compiles it in the frame.
 - An image can be any texture resource: `<img src="res://icon.tres">`, `url(res://icon.tres)`. An AtlasTexture draws its region; for a packed sheet turn on its `filter_clip`, or neighbouring sprites can show at its edges.
 - Run-time pictures (a save thumbnail or avatar in `user://`, mod art): a picture file that changes on disk is read again by itself (its modified time or length is looked at about once a second; one that was missing is tried again when the file turns up), and every view that uses it lays out and paints again. A file rewritten at the same length inside one second is not seen: call `view.reload_image("user://thumb.png")`. Pictures nothing draws any more are dropped, least recently used first, once the cache is over `html_ui/images/cache_megabytes` (64; a picture a view draws is never dropped), so a page that is shown again after a long session may load its pictures again.
 - Sound and rumble: `-godot-sound-hover` (and `-press`, `-focus`, `-open`, `-close`, `-change`) names a cue of an `HtmlSoundTheme`; `-godot-haptic: light`.
