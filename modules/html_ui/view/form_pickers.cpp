@@ -1904,25 +1904,7 @@ Vector<String> FormControls::get_files(NodeId p_node) const {
 // Whether a sandboxed page may be given p_path: inside one of its allowed roots, either as written (res://, user://) or as the file
 // system names it (what a file dialog answers with), with no ".." in it.
 bool FormControls::_sandbox_path_ok(HtmlView &p_view, const String &p_path) {
-	if (p_view.gate.allows_path(p_path)) {
-		return true;
-	}
-	String p = p_path.replace("\\", "/");
-	if (p.is_empty() || p.contains("://") || !(p.begins_with("/") || (p.length() > 1 && p[1] == ':'))) {
-		return false;
-	}
-	p = p.simplify_path();
-	for (const String &part : p.split("/")) {
-		if (part == "..") {
-			return false;
-		}
-	}
-	for (const String &root : p_view.limits.allowed_roots) {
-		if (ResourceGate::path_in_root(p, ProjectSettings::get_singleton()->globalize_path(root))) {
-			return true;
-		}
-	}
-	return false;
+	return p_view.gate.allows_picked_path(p_path); // the one check every gate shares, links followed (task 781)
 }
 
 // Where a dialog of a sandboxed page opens: the first of its allowed roots, as a file system folder. Empty for any other page.

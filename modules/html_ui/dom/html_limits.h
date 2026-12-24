@@ -115,7 +115,12 @@ public:
 
 	// Whether a resolved path may be read: inside an allowed root (res:// by default), no ".." left over; with `sandbox`, a
 	// relative path with no base is refused too.
+	// A sandboxed page also gets no path that goes through a symbolic link (or a Windows junction) whose real target is outside every
+	// allowed root (task 781): the link is followed with DirAccess::is_link and read_link, never the file system's own idea of "inside".
 	bool allows_path(const String &p_path) const;
+	// allows_path(), and also a path the file system names (what a file dialog answers with, "/home/me/mods/frogs/a.png"), checked
+	// against the roots as file system folders. For the paths a sandboxed page is handed rather than loads (FormControls::set_files).
+	bool allows_picked_path(const String &p_path) const;
 	// Warns once per (kind, what), so a page that names the same bad file a thousand times costs one line.
 	// A message starts "HtmlView: "; the page's file is put after it, and the view's console gets the warning too.
 	void warn_once(const String &p_key, const String &p_message) const;
@@ -140,6 +145,15 @@ public:
 	// The normalised allowed roots: "res://", "res://mods/x/" (a folder always ends in "/").
 	static String normalise_root(const String &p_root);
 	static bool path_in_root(const String &p_path, const String &p_root);
+	// The real file system path of an absolute one: every symbolic link (and junction) on the way followed, "." and ".." folded.
+	// Empty when it is not absolute, a link has no target or the links loop. Nothing needs to exist at the end of it.
+	static String real_path(const String &p_path);
+
+private:
+	// p_path is already inside p_root by its name. For a sandboxed page: false when a folder or the file below p_root is a link
+	// whose real target is outside every allowed root. A path with no link on it costs one lstat a part below the root.
+	bool links_stay_inside(const String &p_path, const String &p_root) const;
+	bool allows_impl(const String &p_path, bool p_file_system) const;
 };
 
 // A deadline for one view update. begin() starts it, exceeded() is cheap enough to call in a loop (it reads the clock every 256th
