@@ -43,6 +43,7 @@
 #include "drivers/webgpu/spirv_preprocess.h"
 #include "drivers/webgpu/spirv_spec_constants.h"
 #include "drivers/webgpu/spirv_to_wgsl.h"
+#include "drivers/webgpu/wgsl_needles.h"
 #include "drivers/webgpu/wgsl_text_scan.h"
 
 #include <emscripten/emscripten.h>
@@ -4643,7 +4644,7 @@ static WGPUShaderStage _stages_to_wgpu_visibility(uint32_t p_stage_mask) {
 // "must match shader_create_from_container" comment, which is exactly the
 // kind of thing that silently drifts; see webgpu_notes/TASKS.md §4.4 (the
 // "duplicated format remapping" item) for context.
-void RenderingDeviceDriverWebGPU::_remap_unsupported_wgsl_storage_formats(char *&r_wgsl_str, ShaderStage p_stage) const {
+void RenderingDeviceDriverWebGPU::_remap_unsupported_wgsl_storage_formats(char *&r_wgsl_str, ShaderStage p_stage, bool p_text_has_storage_textures) const {
 	// p_stage is no longer used here (vertex-stage read_write demotion moved
 	// into the converter -- see the NOTE at the bottom of this function); kept in
 	// the signature since removing it would require touching both call sites for
@@ -4655,7 +4656,8 @@ void RenderingDeviceDriverWebGPU::_remap_unsupported_wgsl_storage_formats(char *
 	// storage texture has nothing to rewrite. One scan for that, instead of the ~16
 	// whole-text scans (plus String round trips) the checks below cost per stage --
 	// most of a baked export's stage loop (webgpu_notes/TASKS.md §2.4).
-	if (!strstr(r_wgsl_str, "texture_storage_")) {
+	// (p_text_has_storage_textures: the caller has already scanned the text for that, see wgsl_needles::scan().)
+	if (!p_text_has_storage_textures && !strstr(r_wgsl_str, "texture_storage_")) {
 		return;
 	}
 
@@ -4998,7 +5000,12 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 		// Format remapping + vertex-stage read_write demotion -- see
 		// _remap_unsupported_wgsl_storage_formats()'s doc comment; shared with
 		// _create_module_with_spec_constants()'s own copy of this same logic.
-		_remap_unsupported_wgsl_storage_formats(wgsl_str, s.shader_stage);
+		// One walk of the text answers the three passes' "is there anything here" (see wgsl_needles::Needles); a format remap only renames
+		// formats inside storage texture declarations, so the answers stay true across it.
+		wgsl_needles::Needles needles = wgsl_needles::scan(wgsl_str);
+		if (needles.storage_textures) {
+			_remap_unsupported_wgsl_storage_formats(wgsl_str, s.shader_stage, true);
+		}
 
 		// NOTE: this used to be followed by a WGSL-text-level fallback pass
 		// unwrapping "binding_array<T, N>" (Chrome doesn't implement WGSL's
@@ -5021,7 +5028,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 		// Safari rejects read_write storage texture access at BGL validation.
 		// The shadow read binding uses the odd slot (B+1) which is free for IMAGE
 		// types due to preprocessing's binding doubling (even=resource, odd=sampler for combined).
-		if (!has_rw_storage_textures && strstr(wgsl_str, "read_write")) {
+		if (!has_rw_storage_textures && needles.read_write) {
 			std::string ws(wgsl_str);
 			// A format valid as read_write on this device is bound directly: no shadow, so no
 			// full-texture copy before every dispatch (SDFGI's probe history alone was 8 x 19 MB
@@ -5045,13 +5052,14 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 				WEBGPU_DIAG({ console.log('[RW-SPLIT] Split ' + $0 + ' read_write storage texture(s)'); }, (int)rw_splits.size());
 				print_verbose("WebGPU rw_storage split WGSL:\n" + String(ws.c_str()));
 				_set_wgsl_text(wgsl_str, ws);
+				needles = wgsl_needles::scan(wgsl_str); // The split wrote new declarations.
 			}
 		}
 
 		// When readonly-and-readwrite-storage-textures is not available, convert
 		// read-only storage textures to sampled textures. Firefox/wgpu rejects
 		// texture_storage_*<fmt, read> without the feature.
-		if (!has_rw_storage_textures && strstr(wgsl_str, "texture_storage_")) {
+		if (!has_rw_storage_textures && needles.storage_textures) {
 			std::string ws(wgsl_str);
 			const std::vector<wgsl_text_scan::ReadStorageConversion> ro_conversions = wgsl_text_scan::convert_read_storage_to_sampled(ws);
 			if (!ro_conversions.empty()) {
@@ -5066,6 +5074,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 				WEBGPU_DIAG({ console.log('[READ-CONVERT] Converted ' + $0 + ' read-only storage texture(s) to sampled'); }, (int)ro_conversions.size());
 				print_verbose("WebGPU read_storage→sampled WGSL:\n" + String(ws.c_str()));
 				_set_wgsl_text(wgsl_str, ws);
+				needles = wgsl_needles::scan(wgsl_str); // The conversion wrote sampled texture declarations.
 			}
 		}
 
@@ -5092,7 +5101,8 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 			uint32_t shadow_key = (kv.key & 0xFFFF0000u) | kv.value;
 			wgsl_reclassify_exclude.insert(shadow_key);
 		}
-		{
+		// A text with none of the four float texture types has no candidate, so the pass (and the copy of the text it works on) is skipped.
+		if (needles.float_textures) {
 			std::set<uint32_t> exclude_keys;
 			for (uint32_t k : wgsl_reclassify_exclude) {
 				exclude_keys.insert(k);
