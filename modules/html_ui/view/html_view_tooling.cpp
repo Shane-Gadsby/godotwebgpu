@@ -307,6 +307,15 @@ Dictionary HtmlView::get_update_stats() const {
 	d["painted"] = tooling.painted_last;
 	d["incremental_layouts"] = (int64_t)layout_tree.incremental_layouts;
 	d["full_layouts"] = (int64_t)layout_tree.full_layouts;
+	// Why partial layouts gave up (task 804), counted since the view was made: see HtmlUI::IncrementalBail.
+	Dictionary bail_reasons;
+	int64_t bails = 0;
+	for (int i = HtmlUI::INCREMENTAL_BAIL_NONE + 1; i < HtmlUI::INCREMENTAL_BAIL_COUNT; i++) {
+		bail_reasons[HtmlUI::incremental_bail_name((HtmlUI::IncrementalBail)i)] = (int64_t)layout_tree.incremental_bails[i];
+		bails += layout_tree.incremental_bails[i];
+	}
+	d["incremental_bails"] = bails;
+	d["incremental_bail_reasons"] = bail_reasons;
 	d["region_layouts"] = (int64_t)layout_tree.region_layouts;
 	d["soft_region_layouts"] = (int64_t)layout_tree.soft_region_layouts;
 	d["soft_region_climbs"] = (int64_t)layout_tree.soft_region_climbs;

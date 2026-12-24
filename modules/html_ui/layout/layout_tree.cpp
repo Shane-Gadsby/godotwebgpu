@@ -42,6 +42,66 @@
 
 namespace HtmlUI {
 
+const char *incremental_bail_name(IncrementalBail p_reason) {
+	switch (p_reason) {
+		case INCREMENTAL_BAIL_NONE:
+			return "none";
+		case INCREMENTAL_BAIL_NOT_RETAINED:
+			return "not_retained";
+		case INCREMENTAL_BAIL_VIEWPORT_FLOWS:
+			return "viewport_flows";
+		case INCREMENTAL_BAIL_DEAD_BOXES:
+			return "dead_boxes";
+		case INCREMENTAL_BAIL_COUNTERS:
+			return "counters";
+		case INCREMENTAL_BAIL_TOP_LAYER:
+			return "top_layer";
+		case INCREMENTAL_BAIL_SPLIT_GROUPS:
+			return "split_groups";
+		case INCREMENTAL_BAIL_COLLAPSED_TABLES:
+			return "collapsed_tables";
+		case INCREMENTAL_BAIL_NO_OWNER:
+			return "no_owner";
+		case INCREMENTAL_BAIL_PLACED_APART_UNCONFINED:
+			return "placed_apart_unconfined";
+		case INCREMENTAL_BAIL_TOP_LAYER_IN_REGION:
+			return "top_layer_in_region";
+		case INCREMENTAL_BAIL_ANCHORED_IN_REGION:
+			return "anchored_in_region";
+		case INCREMENTAL_BAIL_ANCHOR_IN_REGION:
+			return "anchor_in_region";
+		case INCREMENTAL_BAIL_ANCHOR_INDEX_IN_REGION:
+			return "anchor_index_in_region";
+		case INCREMENTAL_BAIL_COUNTERS_REBUILD:
+			return "counters_rebuild";
+		case INCREMENTAL_BAIL_NEW_ANCHOR_POSITIONING:
+			return "new_anchor_positioning";
+		case INCREMENTAL_BAIL_NEW_COLLAPSED_TABLE:
+			return "new_collapsed_table";
+		case INCREMENTAL_BAIL_SPLIT_GROUPS_REBUILD:
+			return "split_groups_rebuild";
+		case INCREMENTAL_BAIL_NEW_ANCHOR_OUTSIDE:
+			return "new_anchor_outside";
+		case INCREMENTAL_BAIL_FRAME_CHANGED:
+			return "frame_changed";
+		case INCREMENTAL_BAIL_POSITIONED_IN_FRAME:
+			return "positioned_in_frame";
+		case INCREMENTAL_BAIL_RELATIVE_IN_FRAME:
+			return "relative_in_frame";
+		case INCREMENTAL_BAIL_FLOW_TURNED:
+			return "flow_turned";
+		case INCREMENTAL_BAIL_SOFT_ABORT:
+			return "soft_abort";
+		case INCREMENTAL_BAIL_PLACED_APART_NOT_DONE:
+			return "placed_apart_not_done";
+		case INCREMENTAL_BAIL_SUMMARY_GUARD:
+			return "summary_guard";
+		case INCREMENTAL_BAIL_COUNT:
+			break;
+	}
+	return "";
+}
+
 void LayoutTree::sync_styles(const Dom &p_dom, const StyleResult &p_styles) {
 	const uint64_t end = p_styles.move_end();
 	if (style_sync_epoch != p_styles.styles.epoch()) {
