@@ -33,8 +33,10 @@
 #include "html_ui_export_plugin.h"
 
 #include "../paint/canvas_painter.h"
+#include "../view/html_devtools_pairing.h"
 #include "../view/html_view_3d.h"
 #include "../view/html_view_transition.h"
+#include "cdp/html_ui_cdp.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
@@ -88,8 +90,33 @@ void HtmlUIExportPlugin::find_module_use(bool &r_canvas, bool &r_spatial) {
 	}
 }
 
+void HtmlUIExportPlugin::_get_export_options(const Ref<EditorExportPlatform> &p_export_platform, List<EditorExportPlatform::ExportOption> *r_options) const {
+	r_options->push_back(EditorExportPlatform::ExportOption(PropertyInfo(Variant::BOOL, DEVTOOLS_OPTION), true));
+}
+
+String HtmlUIExportPlugin::_get_export_option_warning(const Ref<EditorExportPlatform> &p_export_platform, const String &p_option_name) const {
+	if (p_option_name != DEVTOOLS_OPTION || !bool(get_option(DEVTOOLS_OPTION))) {
+		return String();
+	}
+	return TTR("DevTools on the device lets the editor of this project open Chrome's DevTools on the game: read its pages, run expressions in it, and change the project's HTML and CSS files from what is edited there. The game connects to the editor's remote debugger, which has no login and no encryption, so use USB (adb reverse) or a network you trust, and keep the editor's Remote Host on a loopback address unless the device must reach it over the network. It is on by default for a debug export; a release export carries none. The token in the export opens DevTools to this project's editor and no other.");
+}
+
 void HtmlUIExportPlugin::_export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) {
 	added.clear();
+	{
+		// DevTools on the device: a token in a debug export, remembered by this editor. Refused for a release export.
+		String token, message;
+		// The toggle for a release export (html_ui/devtools/enable_in_release) is not offered yet: a release template has no remote debugger for
+		// the game to connect out through. The decision for it is in export_config and tested; the option is one line here once there is a transport.
+		const String config = HtmlUI::DevToolsPairing::export_config(bool(get_option(DEVTOOLS_OPTION)), false, p_debug, token, message);
+		if (!config.is_empty()) {
+			add_file(HtmlUI::DevToolsPairing::PACK_FILE, config.to_utf8_buffer(), false);
+			HtmlUICdp::remember_device_token(token);
+		}
+		if (!message.is_empty()) {
+			get_export_platform()->add_message(config.is_empty() ? EditorExportPlatform::EXPORT_MESSAGE_WARNING : EditorExportPlatform::EXPORT_MESSAGE_INFO, TTR("HtmlUI DevTools"), message);
+		}
+	}
 	mode = GLOBAL_GET("html_ui/export/svg_files");
 
 	// The shaders for the bake (see the header). `shader_baker` is the feature the baker itself is active on, and the web the one

@@ -27,6 +27,9 @@
 #                 acknowledgement rule, a page that does not change, Page.captureScreenshot, the pointer and keys the pane sends back, on the
 #                 UI screen's preview and on a game's views under a scale, in a CanvasLayer and in a SubViewport, and a hidden or paused one.
 #   screencast_headless_test.mjs  the same commands in an editor run with --headless, which draws nothing: refused with a reason, no hang.
+#   device_test.mjs  DevTools on a device (board task 655): the debug export template run as a phone's stand-in, connected to the editor's remote
+#                 debugger: a game with another token, and one exported without the option, are not listed; the one exported with it is, answers
+#                 DevTools, writes a style edit to the project's file through the editor, takes one client at a time. SKIPs with no debug template.
 #   mcp_test.mjs  a stock chrome-devtools MCP server (`chrome-devtools-mcp --browserUrl`, what a coding agent is configured with) against the listener:
 #                 list_pages, take_snapshot, evaluate_script (an error: a page runs no JavaScript), list_console_messages, take_screenshot (board tasks 653,
 #                 744; the by-hand checks of the browser endpoint /devtools/browser/<id> always run, the MCP half SKIPs when none is installed).
@@ -41,7 +44,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
-PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test debugger_test debugger_multi_test screencast_test screencast_headless_test mcp_test}"
+PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test device_test debugger_test debugger_multi_test screencast_test screencast_headless_test mcp_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
 # The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.
