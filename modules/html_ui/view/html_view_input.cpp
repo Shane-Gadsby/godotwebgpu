@@ -2362,7 +2362,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 			sheets_dirty = true;
 		}
 	}
-	queue_update();
+	queue_update_for_dom();
 }
 
 void HtmlView::_clear_interaction_state() {
