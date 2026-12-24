@@ -93,7 +93,11 @@ with author counters (`LayoutTree::counters_author`) keeps the counters in scope
 made by the build when `StyleResult::may_have_counters`): a subtree built again starts from them, and the layout stays in part when what
 it leaves for the rest of the page is what it left before, or changed only where nothing after it reads that counter (the states of the
 elements after it follow); else it is made in full. A list item numbered outside a list (`counters_exotic`), a page with a top layer
-and one past `CounterStates::MAX_INSTANCES` lay out in full; plain lists stay incremental on their own.
+and one past `CounterStates::MAX_INSTANCES` lay out in full; plain lists stay incremental on their own. A child that applies counter
+properties of its own (a row with `counter-increment`, a list item) is built alone like any other when the counters are known and none
+of them counts down (`CounterStates::reversed`, an `<ol reversed>`: their start value counts the list, which the child is one of;
+`FlowCtx::plan_child_rebuild()`), so a size change or a row at the end of a counted list lays out that row, not the list (task 630). On a
+page with no author counters a list item whose geometry alone changed keeps its boxes (the same function).
 
 MSDF text: text is drawn from the text server's bitmap glyph atlas at the rendered size, or from multichannel signed
 distance field glyphs. Layout always measures with the bitmap fonts, so geometry is identical in every mode; only paint

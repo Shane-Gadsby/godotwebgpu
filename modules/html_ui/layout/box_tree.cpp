@@ -2579,6 +2579,9 @@ void FlowCtx::counters_record(NodeId p_node, bool p_exit) {
 	cs->instances -= into.size();
 	into = counters.get_instances();
 	cs->instances += into.size();
+	for (const CounterScope::Instance &inst : into) {
+		cs->reversed = cs->reversed || inst.reversed;
+	}
 	if (cs->instances > CounterStates::MAX_INSTANCES) {
 		cs->complete = false;
 		counters_failed = true; // (a full build drops the states, and the layout after it goes on without them)
@@ -3093,6 +3096,11 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		return CHILD_REBUILD_NO;
 	}
 	const Display d = effective_display(*cs, parent_flex_or_grid, false);
+	// A page whose counters are known at every element (task 745) takes a child that applies counter properties of its own (a row that
+	// increments, a list item) like any other: it is built from the counters before it, and counters_settle() checks what it leaves against
+	// what it left (task 630). Not where a counter counts down: the start value of a reversed one counts what is in its list, which this
+	// child is one of (an <ol reversed>, reversed()).
+	const bool counters_known = tree.counters_author && tree.counter_states_usable() && !tree.counter_states->reversed && list_item_step(dom, ob.node) > 0;
 	// An absolutely positioned child is only ever replaced by one (its box is placed by its containing block, which the caller finds
 	// again once it replaced it: LayoutEngine::layout_incremental() assigns the containing blocks when a positioned box came or went).
 	// One that appears, goes away or stops being positioned changes what its siblings are: all of them are rebuilt.
@@ -3107,7 +3115,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		if (tag == SNAME("br") || tag == SNAME("wbr") || tag == SNAME("select") || tag == SNAME("details") || tag == SNAME("summary")) {
 			return CHILD_REBUILD_NO;
 		}
-		if (!cs->counter_reset.is_empty() || !cs->counter_increment.is_empty() || !cs->counter_set.is_empty() || !cs->content_items.is_empty()) {
+		if ((!counters_known && (!cs->counter_reset.is_empty() || !cs->counter_increment.is_empty() || !cs->counter_set.is_empty())) || !cs->content_items.is_empty()) {
 			return CHILD_REBUILD_NO;
 		}
 	} else {
@@ -3116,7 +3124,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	if (is_table_display(ob.style->display)) {
 		return CHILD_REBUILD_NO; // a table part wraps its children that are not parts of the next kind down in anonymous ones
 	}
-	if (is_list_container(dom.get(ob.node).tag)) {
+	if (!counters_known && is_list_container(dom.get(ob.node).tag) && !can_keep_boxes(p_child)) { // (an item whose geometry alone changed keeps its boxes, and so its number: task 630)
 		// The items of a list number each other: a child that is not an item, among children that are not, changes no number.
 		if (d == DISPLAY_LIST_ITEM) {
 			return CHILD_REBUILD_NO;
