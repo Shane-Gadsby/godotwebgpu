@@ -1170,6 +1170,12 @@ too); a log that follows the newest row unless the reader scrolled up (`get_scro
 `Node3D`; a locked choice that stays focusable (`aria-disabled`, not `disabled`) so a pad and a screen reader can read why; the whole line in a `.dlg-sr` element for a
 screen reader while the visible copy types itself out and is `aria-hidden`.
 
+**Converting a Control scene.** An existing scene of Controls becomes a first page: right-click the `.tscn` in the FileSystem dock and choose "Convert to HTML UI...", or run `godot --headless --scene-to-html res://menu.tscn res://ui/menu` (add `--no-theme` to leave out the theme sheet), or call `HtmlSceneConverter.convert_scene("res://menu.tscn", "res://ui/menu")` from an `EditorScript` (it returns a Dictionary with `files`, `unsupported` and `notes`). It writes `menu.html`, `menu.css`, `menu.gd` (a script stub that extends `HtmlView`, with one method per signal the scene connects) and `menu_theme.css` (the look of the types the scene uses, from its theme, the project's and the default one, as classes: `<button class="Button">`). Take it as a start, not as the final page:
+- A Control outside a container is `position: absolute` with `calc()` of its anchors and offsets; containers become flex and grid (`HBoxContainer` and `VBoxContainer` flex with `gap`, an expanding child `flex: ratio 0 0`, `GridContainer` grid, `MarginContainer` padding on a one-cell grid, `CenterContainer` `place-items: center`). Every node has an `id` from its name, so `get_element_by_id("Start")` finds what `$Start` was.
+- Mapped: `Label`, `Button`, `LinkButton`, `CheckBox`, `CheckButton`, `LineEdit`, `TextEdit`, `SpinBox`, `OptionButton`, `HSlider`, `VSlider`, `ProgressBar`, `TextureRect`, `ColorRect`, `Panel`, separators and `RichTextLabel` (BBCode to HTML). A node with no mapping (a `TabContainer`, a `Tree`, anything that is not a Control) is an HTML comment, a box for its children where it is a Control, and a line in `unsupported`. Read that list: nothing is dropped without it.
+- Signals become `on:` handlers (`pressed` to `click`, `toggled` to `change`, `text_changed` and `value_changed` to `input`) and the stub gets a method for each. The page is static: `{{ }}` and `bind:` are yours to add.
+- A converted page is laid out within a few pixels of the scene at one window size (a test holds this for boxes, flex and grid). Text sizes and the look of a `ProgressBar` or slider are the page's own, not the theme's.
+
 ### From C# and GDExtension
 
 The API is bound through ClassDB, so C# and GDExtension use the same classes and the same pages. Both are tested (`modules/html_ui/tests/csharp/run.sh` on a mono
@@ -1255,6 +1261,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlScreenStack`: `push` `pop` `replace` `back` `clear` `get_top` `get_depth` `stylesheets` `transition_timeout` `allow_pop_root` `screen_pushed` `screen_popped` `screen_removed` `back_requested`
 - `HtmlUITester`: `create` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
 - `HtmlView3D`: `document` `size` `resolution` `shape` `redraw_mode` `get_view` `request_redraw` `mouse_input`
+- `HtmlSceneConverter`: `convert_scene` `bbcode_to_html`
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
 
 Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examples: `modules/html_ui/examples/` (`data_binding`, `inventory_rows`,

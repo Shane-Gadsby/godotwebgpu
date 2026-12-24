@@ -89,6 +89,8 @@
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
+#include "editor/scene_to_html.h"
+#include "editor/scene_to_html_editor.h"
 #include "editor/theme_stylesheet_export.h"
 #include "editor/theme_variant_preview.h"
 #endif
@@ -131,9 +133,11 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_ABSTRACT_CLASS(HtmlGoToDialog);
 		GDREGISTER_CLASS(HtmlCodeHighlighter);
 		GDREGISTER_ABSTRACT_CLASS(HtmlUI::ThemeVariantPreview); // Project > Tools > Preview Theme Variant.
+		GDREGISTER_ABSTRACT_CLASS(HtmlSceneConverter); // Scenes to pages (editor/scene_to_html.h).
 		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIThemeStylesheetEditorPlugin>();
+		EditorPlugins::add_by_type<HtmlUISceneToHtmlEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
 	}
 #endif
