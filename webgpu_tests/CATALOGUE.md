@@ -24,7 +24,7 @@ cd webgpu_tests/preprocessing_tests && node run_tests.mjs
 # local_ci.sh --quick (which accepts any real adapter). Run directly off the 4080, its adapter check refuses unless
 # WGSL_VALIDATE_ADAPTER=any (or <vendor>/<arch>); the fallback adapter is never accepted:
 webgpu_tests/converter_smoke/run.sh <scratch_dir>
-webgpu_tests/wgsl_text_scan/run_tests.sh <smoke run dir>      # the text scans alone; VALIDATE=1 compiles the rewritten text
+webgpu_tests/wgsl_text_scan/run_tests.sh <smoke run dir>      # the text scans alone (and needles_test, the one-walk needle search against strstr on the pre-converted ubershaders); VALIDATE=1 compiles the rewritten text
 
 # Resource lifecycle / screenshot comparison (standalone, need Playwright):
 cd webgpu_tests/resource_lifecycle && node run_tests.mjs
