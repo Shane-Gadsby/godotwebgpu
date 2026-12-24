@@ -159,7 +159,7 @@
 		<member name="image_scale" type="float" setter="set_image_scale" getter="get_image_scale" default="0.5">
 			The picture of a cell is the page at [member cell_size] scaled by this, so the goldens of a kit stay small ([code]0.5[/code] holds a 1280x720 page in 640x360).
 		</member>
-		<member name="output_dir" type="String" setter="set_output_dir" getter="get_output_dir" default="&quot;&quot;">
+		<member name="output_dir" type="String" setter="set_output_dir" getter="get_output_dir" default="&quot;user://html_ui_gallery_output&quot;">
 			Where [method compare_cell] writes the picture and the diff of a mismatch, in a folder of the page's id. Empty is [code]$HTML_UI_TEST_OUTPUT/gallery[/code], else [code]user://html_ui_gallery_output[/code].
 		</member>
 	</members>
