@@ -4075,7 +4075,6 @@ const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quir
 		ua_index_shared[slot] = made;
 		if (made) {
 			finalize_rule_index(made->rules, p_quirks); // (the keyed lists are not part of the snapshot either)
-			prepare_rule_values(made->rules, p_quirks); // (typed once for the process: every element reads this sheet)
 			// What the sheet's selectors read of their subjects (not part of the snapshot: made from the rules it holds).
 			for (const IndexedSelector &is : made->rules.selectors) {
 				if (is.selector) {
@@ -4208,9 +4207,15 @@ static String prepared_value_key(CssProp p_prop, const CssTokenList &p_value) {
 void StyleEngine::Impl::prepare_rule_values(RuleIndex &r_index, bool p_quirks) {
 	r_index.prepared.clear();
 	r_index.values_prepared = true;
+	// The declarations are pointed at their banks only once every bank is written: a bank takes several properties, one after another, and
+	// another view may be reading a shared index.
+	LocalVector<Pair<ExpandedDecl *, const ComputedStyle *>> typed;
 	for (DeclSet &set : r_index.sets) {
-		for (ExpandedDecl &d : set.decls) {
-			d.prepared = nullptr;
+		// (in place: the decls of a shared index are read through pointers, so a copy on write would move them under a reader)
+		ExpandedDecl *decls = const_cast<ExpandedDecl *>(set.decls.ptr());
+		for (uint32_t i = 0; i < set.decls.size(); i++) {
+			ExpandedDecl &d = decls[i];
+			d.prepared.store(nullptr);
 			if (d.prop >= CSS_PROP_LONGHAND_COUNT || d.has_var || d.revert_layer || d.uses_cq || !css_value_is_context_free((CssProp)d.prop, d.value.ptr(), d.value.size())) {
 				continue;
 			}
@@ -4218,7 +4223,7 @@ void StyleEngine::Impl::prepare_rule_values(RuleIndex &r_index, bool p_quirks) {
 			const String key = prepared_value_key((CssProp)d.prop, d.value);
 			const ComputedStyle *known = nullptr;
 			if (r_index.prepared.knows(key, known)) {
-				d.prepared = known;
+				typed.push_back(Pair<ExpandedDecl *, const ComputedStyle *>(&d, known));
 				continue;
 			}
 			ComputedStyle *bank = r_index.prepared.take((CssProp)d.prop);
@@ -4234,8 +4239,19 @@ void StyleEngine::Impl::prepare_rule_values(RuleIndex &r_index, bool p_quirks) {
 				continue;
 			}
 			r_index.prepared.keep((CssProp)d.prop, key, bank);
-			d.prepared = bank;
+			typed.push_back(Pair<ExpandedDecl *, const ComputedStyle *>(&d, bank));
 		}
+	}
+	for (const Pair<ExpandedDecl *, const ComputedStyle *> &t : typed) {
+		t.first->prepared.store(t.second);
+	}
+}
+
+void StyleEngine::Impl::prepare_ua_values(bool p_quirks) {
+	MutexLock lock(ua_index_mutex);
+	UaIndex *index = ua_index_shared[p_quirks ? 1 : 0];
+	if (index && !index->rules.values_prepared) {
+		prepare_rule_values(index->rules, p_quirks);
 	}
 }
 
@@ -4895,8 +4911,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			const Winner *cur = &w;
 			while (cur) {
 				const ExpandedDecl &d = *cur->decl;
-				if (d.prepared && prepared_values_enabled && d.prop == p) {
-					css_copy_property(p, *d.prepared, s); // its value was typed when its rule was indexed and is the same for every element
+				const ComputedStyle *prepared = d.prepared.load();
+				if (prepared && prepared_values_enabled && d.prop == p) {
+					css_copy_property(p, *prepared, s); // its value was typed when its rule was indexed and is the same for every element
 					break;
 				}
 				ctx.base_path = d.base_path ? d.base_path : &base_path;
@@ -5540,6 +5557,10 @@ void StyleEngine::set_prepared_values_for_test(bool p_on) {
 	impl->style_serial++;
 }
 
+uint32_t StyleEngine::get_ua_prepared_bank_count_for_test(bool p_quirks) {
+	return Impl::shared_ua_index(p_quirks)->rules.prepared.bank_count();
+}
+
 uint32_t StyleEngine::get_prepared_bank_count_for_test() const {
 	impl->ensure_index();
 	return impl->tix().rules.prepared.bank_count();
@@ -6089,6 +6110,11 @@ struct StyleUpdate {
 		I.ensure_index();
 		if (I.prepared_values_enabled && !I.shared_index && I.ix.rules.finalized && !I.ix.rules.values_prepared && I.prepare_hint >= I.prepare_min_elements) {
 			Impl::prepare_rule_values(I.ix.rules, I.quirks_mode); // (the page grew past what a view this small pays for, or the index was built while it was small)
+		}
+		if (I.prepared_values_enabled && I.ua_index && I.prepare_hint >= I.prepare_min_elements) {
+			// The user agent sheet's values too: typing them costs more than a small page saves by it (on the web it compiles every property
+			// parser the sheet names, in the frame of the first update).
+			Impl::prepare_ua_values(I.quirks_mode);
 		}
 	}
 

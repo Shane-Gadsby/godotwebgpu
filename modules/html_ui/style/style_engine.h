@@ -553,6 +553,7 @@ public:
 	// on any page.
 	void set_prepare_min_elements_for_test(uint32_t p_count);
 	uint32_t get_prepared_bank_count_for_test() const; // styles that hold the typed values of this engine's own index
+	static uint32_t get_ua_prepared_bank_count_for_test(bool p_quirks); // and of the shared user-agent index
 	// Longhands compute_style() looked at since the engine was made (a work counter for the tests): the ones a rule declared and the few
 	// that are always settled, not all of them.
 	uint64_t get_compute_visits() const;
