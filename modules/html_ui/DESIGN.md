@@ -162,6 +162,35 @@ field you also fill is fine.
   Run only the tests for what you changed.
 - Units are CSS px; 1 CSS px = 1 Control px (the view's own scale handles DPI later).
 
+## Adding a CSS property (task 620)
+
+A longhand is one row of `style/properties.json`. The row names the property and says how the style code treats it; the code that is a
+plain mapping is generated from the row (`style/css_properties_gen.py`, run by `SCsub`, written to `style/css_style_*.gen.inc`, which are
+not committed), and the rest is a hand-written case that the row points at with `"custom"`. A longhand without every key below fails the
+build with a message that names it, so there is no parallel `switch` to forget.
+
+- `fields`: the `ComputedStyle` members the property writes, as C++ expressions (`"position"`, `"inset[0]"`, `"sound[ComputedStyle::SOUND_HOVER]"`).
+  `"rare": true` says they are `RareStyle` members (read through `rare()`, written with `set_rare()`).
+- `copy`: `css_copy_property()`, what `inherit`, `initial`, `unset` and an animation do. `"plain"` is `to.f = from.f` for every field;
+  `"stretch:STRETCH_WIDTH"` is a plain copy of a size that may be `stretch` and the bit that says so; `"custom"` is a case in the switch of
+  `css_copy_property()` (a colour that is `currentColor` when copied from the initial style, a property of the bit-packed `RareStyle` arrays).
+- `diff`: what a change to the fields is for `css_diff_styles()`: `layout`, `geometry` (a layout change that moves a size and nothing the
+  boxes are made from; also what `css_property_is_geometry()` says), `paint`, `moved` (a transform's) or `other`. `"custom"` is a line
+  or a block in `css_diff_styles()`, which also holds the fields no single property owns (`lang`, `decorations_above`, the overflow
+  propagated to the viewport, `custom_properties`).
+- `serialize`: `css_serialize_property()`, the computed value as text, from the first field alone: `"length"`, `"number"`, `"px"`,
+  `"color"`, `"int"`, `"align"` or `"kw:kw_table"` (a keyword table of `style/css_keyword_tables.h`). `"custom"` is a case in the switch.
+- `apply`: `css_apply_longhand()`, reading the value into the first field, when that is all there is to it: `"kw:kw_table"`, `"color"`,
+  `"length"`, `"border-width"` or `"lp:LP_FLAGS"` (`css_parse_length_percentage()` with those flags). `"custom"` is a case in one of the
+  `css_apply_longhand_groupN()` functions of `style/style_apply.cpp`.
+- `access` (optional): the property is a `Length`, a `float` or a `Color` the animation code reads and writes by property
+  (`css_length_field()`, `css_float_field()`, `css_color_field()`), through the first field.
+
+The keys are not part of what `style/ua_snapshot.bin` is stamped with (`ua_sources_hash()` leaves them out), so a change to how a property
+is copied, compared or written does not make the snapshot stale. The order of the rows is still the property's number: new longhands go
+before the ones that must stay last (apply order, see above). `[HtmlUI][PropertyTable]` sets every longhand to a value and checks it is
+serialised, copied and seen by `css_diff_styles()`, which catches a `"custom"` row that has no case.
+
 ## Layout dump (parity harness format)
 
 `HtmlView.dump_layout()` and `LayoutTree::dump()` return, and the Chrome side of the harness produces, this shape:

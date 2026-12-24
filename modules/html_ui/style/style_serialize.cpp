@@ -751,6 +751,16 @@ String serialize_contain_intrinsic(const ContainIntrinsicSize &p_size) {
 
 } // namespace
 
+// The longhands that are written from one field alone (properties.json, "serialize"): the table's cases. The rest are the switch of
+// css_serialize_property().
+static bool css_serialize_property_table(CssProp p, const ComputedStyle &s, String &r_out) {
+	switch (p) {
+#include "css_style_serialize.gen.inc"
+		default:
+			return false;
+	}
+}
+
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
 	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL, s.writing_mode);
 	if ((p >= CSS_PROP_OFFSET_PATH && p <= CSS_PROP_OFFSET_POSITION) || p == CSS_PROP_OFFSET) {
@@ -766,26 +776,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return out;
 		}
 	}
-	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
-		return css_serialize_length(s.inset[p - CSS_PROP_TOP]);
-	}
-	if (p >= CSS_PROP_MARGIN_TOP && p <= CSS_PROP_MARGIN_LEFT) {
-		return css_serialize_length(s.margin[p - CSS_PROP_MARGIN_TOP]);
-	}
-	if (p >= CSS_PROP_PADDING_TOP && p <= CSS_PROP_PADDING_LEFT) {
-		return css_serialize_length(s.padding[p - CSS_PROP_PADDING_TOP]);
-	}
-	if (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH) {
-		return px(s.border_width[p - CSS_PROP_BORDER_TOP_WIDTH]);
-	}
-	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
-		return px(s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]);
-	}
-	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
-		return css_keyword_name(s.border_style[p - CSS_PROP_BORDER_TOP_STYLE], kw_border_style);
-	}
-	if (p >= CSS_PROP_BORDER_TOP_COLOR && p <= CSS_PROP_BORDER_LEFT_COLOR) {
-		return css_serialize_color(s.border_color[p - CSS_PROP_BORDER_TOP_COLOR]);
+	String table_text;
+	if (css_serialize_property_table(p, s, table_text)) {
+		return table_text;
 	}
 	if (p >= CSS_PROP_BORDER_TOP_LEFT_RADIUS && p <= CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS) {
 		const BorderRadius &r = s.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS];
@@ -801,22 +794,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 				return s.display == DISPLAY_GRID ? "grid-lanes" : "inline-grid-lanes";
 			}
 			return css_keyword_name(s.display, kw_display);
-		case CSS_PROP_POSITION:
-			return css_keyword_name(s.position, kw_position);
-		case CSS_PROP_BOX_SIZING:
-			return css_keyword_name(s.box_sizing, kw_box_sizing);
-		case CSS_PROP_WIDTH:
-			return css_serialize_length(s.width);
-		case CSS_PROP_HEIGHT:
-			return css_serialize_length(s.height);
-		case CSS_PROP_MIN_WIDTH:
-			return css_serialize_length(s.min_width);
-		case CSS_PROP_MIN_HEIGHT:
-			return css_serialize_length(s.min_height);
-		case CSS_PROP_MAX_WIDTH:
-			return css_serialize_length(s.max_width);
-		case CSS_PROP_MAX_HEIGHT:
-			return css_serialize_length(s.max_height);
 		case CSS_PROP_ASPECT_RATIO: {
 			if (s.aspect_ratio == 0.0f) {
 				return "auto";
@@ -824,30 +801,14 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			String r = css_format_number(s.aspect_ratio);
 			return s.aspect_ratio_auto ? "auto " + r : r;
 		}
-		case CSS_PROP_OUTLINE_WIDTH:
-			return px(s.outline_width);
-		case CSS_PROP_OUTLINE_STYLE:
-			return css_keyword_name(s.outline_style, kw_border_style);
-		case CSS_PROP_OUTLINE_COLOR:
-			return css_serialize_color(s.outline_color);
-		case CSS_PROP_OUTLINE_OFFSET:
-			return px(s.outline_offset);
 		case CSS_PROP_OVERFLOW_X:
 			return css_keyword_name(s.specified_overflow_x(), kw_overflow);
 		case CSS_PROP_OVERFLOW_Y:
 			return css_keyword_name(s.specified_overflow_y(), kw_overflow);
 		case CSS_PROP_Z_INDEX:
 			return s.z_index_auto ? String("auto") : itos(s.z_index);
-		case CSS_PROP_VISIBILITY:
-			return css_keyword_name(s.visibility, kw_visibility);
-		case CSS_PROP_OPACITY:
-			return css_format_number(s.opacity);
 		case CSS_PROP_FLOAT:
 			return s.float_side == 0 ? "none" : (s.float_side == 1 ? "left" : "right");
-		case CSS_PROP_CLEAR:
-			return css_keyword_name(s.clear, kw_clear);
-		case CSS_PROP_COLOR:
-			return css_serialize_color(s.color);
 		case CSS_PROP_FONT_FAMILY: {
 			String r;
 			for (int i = 0; i < s.font_family.size(); i++) {
@@ -857,12 +818,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
-		case CSS_PROP_FONT_SIZE:
-			return px(s.font_size);
-		case CSS_PROP_FONT_WEIGHT:
-			return itos(s.font_weight);
-		case CSS_PROP_FONT_STYLE:
-			return css_keyword_name(s.font_style, kw_font_style);
 		case CSS_PROP_FONT_STRETCH:
 			return css_format_number(s.font_stretch) + "%";
 		case CSS_PROP_LINE_HEIGHT:
@@ -874,10 +829,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.letter_spacing == 0.0f ? String("normal") : px(s.letter_spacing);
 		case CSS_PROP_WORD_SPACING:
 			return px(s.word_spacing); // `normal` is 0px in a computed value (Chrome)
-		case CSS_PROP_TEXT_INDENT:
-			return css_serialize_length(s.text_indent);
-		case CSS_PROP_TEXT_ALIGN:
-			return css_keyword_name(s.text_align, kw_text_align);
 		case CSS_PROP_TEXT_ALIGN_LAST:
 			return s.text_align_last == TEXT_ALIGN_START ? String("auto") : String(css_keyword_name(s.text_align_last, kw_text_align));
 		case CSS_PROP_TEXT_TRANSFORM: {
@@ -892,35 +843,11 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return out;
 		}
-		case CSS_PROP_WHITE_SPACE_COLLAPSE:
-			return css_keyword_name(s.white_space_collapse, kw_ws_collapse);
-		case CSS_PROP_TEXT_WRAP_MODE:
-			return css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode);
-		case CSS_PROP_UNICODE_BIDI:
-			return css_keyword_name(s.unicode_bidi, kw_unicode_bidi);
-		case CSS_PROP_WORD_BREAK:
-			return css_keyword_name(s.word_break, kw_word_break);
-		case CSS_PROP_LINE_BREAK:
-			return css_keyword_name(s.line_break, kw_line_break);
-		case CSS_PROP_OVERFLOW_WRAP:
-			return css_keyword_name(s.overflow_wrap, kw_overflow_wrap);
-		case CSS_PROP_DIRECTION:
-			return css_keyword_name(s.direction, kw_direction);
-		case CSS_PROP_WRITING_MODE:
-			return css_keyword_name(s.writing_mode, kw_writing_mode);
-		case CSS_PROP_TEXT_ORIENTATION:
-			return css_keyword_name(s.text_orientation, kw_text_orientation);
 		case CSS_PROP_TEXT_COMBINE_UPRIGHT:
 			if (s.text_combine_upright <= 1) {
 				return s.text_combine_upright == 0 ? "none" : "all";
 			}
 			return s.text_combine_upright == 2 ? String("digits") : String("digits ") + itos(s.text_combine_upright);
-		case CSS_PROP_RUBY_POSITION:
-			return css_keyword_name(s.ruby_position, kw_ruby_position);
-		case CSS_PROP_RUBY_ALIGN:
-			return css_keyword_name(s.ruby_align, kw_ruby_align);
-		case CSS_PROP_RUBY_OVERHANG:
-			return css_keyword_name(s.ruby_overhang, kw_ruby_overhang);
 		case CSS_PROP_TEXT_EMPHASIS_STYLE: {
 			if (s.text_emphasis_shape == 0) {
 				return "none";
@@ -934,16 +861,12 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_serialize_color(s.text_emphasis_color_auto ? s.color : s.text_emphasis_color);
 		case CSS_PROP_TEXT_EMPHASIS_POSITION:
 			return String(s.text_emphasis_under ? "under " : "over ") + (s.text_emphasis_left ? "left" : "right");
-		case CSS_PROP_TAB_SIZE:
-			return itos(s.tab_size);
 		case CSS_PROP_FONT_FEATURE_SETTINGS:
 			return s.font_feature_settings.is_empty() ? String("normal") : s.font_feature_settings;
 		case CSS_PROP_FONT_KERNING:
 			return s.font_kerning ? "auto" : "none";
 		case CSS_PROP_LIST_STYLE_TYPE:
 			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref);
-		case CSS_PROP_LIST_STYLE_POSITION:
-			return css_keyword_name(s.list_style_position, kw_list_style_position);
 		case CSS_PROP_LIST_STYLE_IMAGE:
 			return image_source_text(s.rare().list_style_image);
 		case CSS_PROP_BORDER_COLLAPSE:
@@ -958,8 +881,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_cursor_name(s.cursor);
 		case CSS_PROP_POINTER_EVENTS:
 			return s.pointer_events ? "auto" : "none";
-		case CSS_PROP_USER_SELECT:
-			return css_keyword_name(s.user_select, kw_user_select);
 		case CSS_PROP_INTERPOLATE_SIZE:
 			return s.interpolate_size_keywords ? "allow-keywords" : "numeric-only";
 		case CSS_PROP_FIELD_SIZING:
@@ -986,8 +907,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return out;
 		}
-		case CSS_PROP__GODOT_TEXT_RENDERING:
-			return css_keyword_name(s.text_rendering, kw_text_rendering);
 		case CSS_PROP_TEXT_SHADOW:
 			return shadow_text(s.text_shadow, false);
 		case CSS_PROP_TEXT_DECORATION_LINE: {
@@ -1006,14 +925,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
-		case CSS_PROP_TEXT_DECORATION_COLOR:
-			return css_serialize_color(s.text_decoration_color);
-		case CSS_PROP_TEXT_DECORATION_STYLE:
-			return css_keyword_name(s.text_decoration_style, kw_td_style);
-		case CSS_PROP_TEXT_DECORATION_THICKNESS:
-			return css_serialize_length(s.text_decoration_thickness);
-		case CSS_PROP_TEXT_UNDERLINE_OFFSET:
-			return css_serialize_length(s.text_underline_offset);
 		case CSS_PROP_TEXT_UNDERLINE_POSITION: {
 			if (s.text_underline_position == 0) {
 				return "auto";
@@ -1029,12 +940,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return out;
 		}
-		case CSS_PROP_TEXT_OVERFLOW:
-			return css_keyword_name(s.text_overflow, kw_text_overflow);
 		case CSS_PROP_VERTICAL_ALIGN:
 			return s.vertical_align.kind == VerticalAlign::LENGTH ? css_serialize_length(s.vertical_align.length) : String(css_keyword_name(s.vertical_align.kind, kw_vertical_align));
-		case CSS_PROP_BACKGROUND_COLOR:
-			return css_serialize_color(s.background_color);
 		case CSS_PROP_BACKGROUND_IMAGE: {
 			if (bg_layers_of(s).is_empty()) {
 				// `none, none` keeps both entries, which no layer is kept for.
@@ -1076,8 +983,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return filter_text(s.filter);
 		case CSS_PROP_BACKDROP_FILTER:
 			return filter_text(s.backdrop_filter);
-		case CSS_PROP_MIX_BLEND_MODE:
-			return css_keyword_name(s.mix_blend_mode, kw_blend_mode);
 		case CSS_PROP_ISOLATION:
 			return css_keyword_name(s.isolation_isolate ? 1 : 0, kw_isolation);
 		case CSS_PROP_TRANSFORM_ORIGIN:
@@ -1096,75 +1001,15 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.transform_style_preserve_3d ? 1 : 0, kw_transform_style);
 		case CSS_PROP_BACKFACE_VISIBILITY:
 			return css_keyword_name(s.backface_hidden ? 1 : 0, kw_backface_visibility);
-		case CSS_PROP_OBJECT_FIT:
-			return css_keyword_name(s.object_fit, kw_object_fit);
 		case CSS_PROP_OBJECT_POSITION:
 			return css_serialize_length(s.object_position[0]) + " " + css_serialize_length(s.object_position[1]);
-		case CSS_PROP_FLEX_DIRECTION:
-			return css_keyword_name(s.flex_direction, kw_flex_direction);
-		case CSS_PROP_FLEX_WRAP:
-			return css_keyword_name(s.flex_wrap, kw_flex_wrap);
-		case CSS_PROP_FLEX_GROW:
-			return css_format_number(s.flex_grow);
-		case CSS_PROP_FLEX_SHRINK:
-			return css_format_number(s.flex_shrink);
-		case CSS_PROP_FLEX_BASIS:
-			return css_serialize_length(s.flex_basis);
-		case CSS_PROP_ORDER:
-			return itos(s.order);
-		case CSS_PROP_JUSTIFY_CONTENT:
-			return align_text(s.justify_content);
-		case CSS_PROP_ALIGN_CONTENT:
-			return align_text(s.align_content);
-		case CSS_PROP_ALIGN_ITEMS:
-			return align_text(s.align_items);
-		case CSS_PROP_ALIGN_SELF:
-			return align_text(s.align_self);
-		case CSS_PROP_JUSTIFY_ITEMS:
-			return align_text(s.justify_items);
-		case CSS_PROP_JUSTIFY_SELF:
-			return align_text(s.justify_self);
-		case CSS_PROP_ROW_GAP:
-			return css_serialize_length(s.row_gap);
-		case CSS_PROP_COLUMN_GAP:
-			return css_serialize_length(s.column_gap);
 		case CSS_PROP_COLUMN_COUNT:
 			return s.column_count > 0 ? itos(s.column_count) : String("auto");
-		case CSS_PROP_COLUMN_WIDTH:
-			return css_serialize_length(s.column_width);
-		case CSS_PROP_COLUMN_FILL:
-			return css_keyword_name(s.column_fill, kw_column_fill);
-		case CSS_PROP_GRID_LANES_DIRECTION:
-			return css_keyword_name(s.grid_lanes_direction, kw_grid_lanes_direction);
 		case CSS_PROP_FLOW_TOLERANCE:
 			if (s.flow_tolerance.kind == Length::FIXED && s.flow_tolerance.px >= FLOW_TOLERANCE_INFINITE) {
 				return "infinite";
 			}
 			return css_serialize_length(s.flow_tolerance);
-		case CSS_PROP_COLUMN_HEIGHT:
-			return css_serialize_length(s.column_height);
-		case CSS_PROP_COLUMN_WRAP:
-			return css_keyword_name(s.column_wrap, kw_column_wrap);
-		case CSS_PROP_COLUMN_RULE_BREAK:
-			return css_keyword_name(s.column_rule_break, kw_column_rule_break);
-		case CSS_PROP_COLUMN_SPAN:
-			return css_keyword_name(s.column_span, kw_column_span);
-		case CSS_PROP_COLUMN_RULE_WIDTH:
-			return px(s.column_rule_width);
-		case CSS_PROP_COLUMN_RULE_STYLE:
-			return css_keyword_name(s.column_rule_style, kw_border_style);
-		case CSS_PROP_COLUMN_RULE_COLOR:
-			return css_serialize_color(s.column_rule_color);
-		case CSS_PROP_BREAK_BEFORE:
-			return css_keyword_name(s.break_before, kw_break_between);
-		case CSS_PROP_BREAK_AFTER:
-			return css_keyword_name(s.break_after, kw_break_between);
-		case CSS_PROP_BREAK_INSIDE:
-			return css_keyword_name(s.break_inside, kw_break_inside);
-		case CSS_PROP_ORPHANS:
-			return itos(s.orphans);
-		case CSS_PROP_WIDOWS:
-			return itos(s.widows);
 		case CSS_PROP_GRID_TEMPLATE_COLUMNS:
 			return track_list_text(s.grid_template_columns);
 		case CSS_PROP_GRID_TEMPLATE_ROWS:
@@ -1357,8 +1202,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
-		case CSS_PROP_CONTENT_VISIBILITY:
-			return css_keyword_name(s.content_visibility, kw_content_visibility);
 		case CSS_PROP_CONTAIN: {
 			// Chrome writes size, layout, style, paint in that order, strict for all four and content for the last three.
 			const uint8_t c = s.contain;
@@ -1408,12 +1251,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return out;
 		}
-		case CSS_PROP__GODOT_EDGE_COLOR:
-			return css_serialize_color(s.edge_color);
-		case CSS_PROP__GODOT_FOCUS_WRAP:
-			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
-		case CSS_PROP__GODOT_LAYER:
-			return css_keyword_name(s.godot_layer, kw_godot_layer);
 		case CSS_PROP_WILL_CHANGE:
 			return s.rare().will_change.is_empty() ? String("auto") : s.rare().will_change;
 		case CSS_PROP_NAV_UP:
@@ -1423,8 +1260,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			const StringName &target = s.rare().nav_target.v[p - CSS_PROP_NAV_UP];
 			return target == StringName() ? String("auto") : "#" + String(target);
 		}
-		case CSS_PROP__GODOT_HAPTIC:
-			return css_keyword_name(s.haptic, kw_haptic);
 		case CSS_PROP__GODOT_SOUND_HOVER:
 		case CSS_PROP__GODOT_SOUND_PRESS:
 		case CSS_PROP__GODOT_SOUND_FOCUS:
@@ -1462,14 +1297,10 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
-		case CSS_PROP__GODOT_TYPEWRITER_SPEED:
-			return css_format_number(s.typewriter_speed);
 		case CSS_PROP__GODOT_SOUND_VOLUME:
 			return String::num(s.sound_volume, 3);
 		case CSS_PROP__GODOT_SOUND_PITCH:
 			return s.sound_pitch_min == s.sound_pitch_max ? String::num(s.sound_pitch_min, 3) : String::num(s.sound_pitch_min, 3) + " " + String::num(s.sound_pitch_max, 3);
-		case CSS_PROP_SCROLL_BEHAVIOR:
-			return css_keyword_name(s.scroll_behavior, kw_scroll_behavior);
 		case CSS_PROP_SCROLL_SNAP_TYPE:
 			if (s.scroll_snap_axis == 0) {
 				return "none";
@@ -1480,8 +1311,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 				return css_keyword_name(s.scroll_snap_align[0], kw_snap_align);
 			}
 			return String(css_keyword_name(s.scroll_snap_align[0], kw_snap_align)) + " " + css_keyword_name(s.scroll_snap_align[1], kw_snap_align);
-		case CSS_PROP_SCROLL_SNAP_STOP:
-			return css_keyword_name(s.scroll_snap_stop, kw_snap_stop);
 		case CSS_PROP_SCROLL_PADDING_TOP:
 		case CSS_PROP_SCROLL_PADDING_RIGHT:
 		case CSS_PROP_SCROLL_PADDING_BOTTOM:
@@ -1509,21 +1338,11 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
 		}
-		case CSS_PROP_OVERFLOW_ANCHOR:
-			return css_keyword_name(s.overflow_anchor, kw_overflow_anchor);
-		case CSS_PROP__GODOT_SCROLL_FOLLOW:
-			return css_keyword_name(s.scroll_follow, kw_scroll_follow);
-		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
-			return css_keyword_name(s.overscroll_behavior[0], kw_overscroll);
-		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
-			return css_keyword_name(s.overscroll_behavior[1], kw_overscroll);
 		case CSS_PROP_OVERSCROLL_BEHAVIOR:
 			if (s.overscroll_behavior[0] == s.overscroll_behavior[1]) {
 				return css_keyword_name(s.overscroll_behavior[0], kw_overscroll);
 			}
 			return String(css_keyword_name(s.overscroll_behavior[0], kw_overscroll)) + " " + css_keyword_name(s.overscroll_behavior[1], kw_overscroll);
-		case CSS_PROP_SCROLLBAR_WIDTH:
-			return css_keyword_name(s.scrollbar_width, kw_scrollbar_width);
 		case CSS_PROP_SCROLLBAR_COLOR:
 			if (s.scrollbar_color_auto) {
 				return "auto";
@@ -1538,10 +1357,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.scroll_timeline_name == StringName() ? String("none") : String(s.scroll_timeline_name);
 		case CSS_PROP_VIEW_TIMELINE_NAME:
 			return s.view_timeline_name == StringName() ? String("none") : String(s.view_timeline_name);
-		case CSS_PROP_SCROLL_TIMELINE_AXIS:
-			return css_keyword_name(s.scroll_timeline_axis, kw_timeline_axis);
-		case CSS_PROP_VIEW_TIMELINE_AXIS:
-			return css_keyword_name(s.view_timeline_axis, kw_timeline_axis);
 		case CSS_PROP_VIEW_TIMELINE_INSET:
 			return s.rare().view_timeline_inset.v[0] == s.rare().view_timeline_inset.v[1] ? css_serialize_length(s.rare().view_timeline_inset.v[0]) : css_serialize_length(s.rare().view_timeline_inset.v[0]) + " " + css_serialize_length(s.rare().view_timeline_inset.v[1]);
 		case CSS_PROP_SCROLL_TIMELINE:
@@ -1607,8 +1422,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.container_type, kw_container_type);
 		case CSS_PROP_APPEARANCE:
 			return css_keyword_name(s.appearance == 3 ? 0 : s.appearance, kw_appearance);
-		case CSS_PROP_RESIZE:
-			return css_keyword_name(s.resize, kw_resize);
 		case CSS_PROP_ACCENT_COLOR:
 			return s.accent_auto ? String("auto") : css_serialize_color(s.accent_color);
 		case CSS_PROP_CARET_COLOR:
@@ -1855,8 +1668,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return (image_source_text(s.rare().mask_border_source) == "none" ? String("none") : image_source_text(s.rare().mask_border_source)) + " " + css_serialize_box_image_geometry(s.rare().mask_border) + (s.rare().mask_border_mode == 1 ? String(" luminance") : String());
 		case CSS_PROP_BORDER_IMAGE:
 			return image_source_text(s.rare().border_image_source) + " " + border_image_slice_text(s.rare().border_image_slice) + " / " + border_image_edges_text(s.rare().border_image_width) + " / " + border_image_edges_text(s.rare().border_image_outset) + " " + border_image_repeat_text(s);
-		case CSS_PROP_FORCED_COLOR_ADJUST:
-			return css_keyword_name(s.forced_color_adjust, kw_forced_color_adjust);
 		case CSS_PROP_FILL:
 		case CSS_PROP_STROKE: {
 			const SvgPaint &paint = p == CSS_PROP_FILL ? s.fill : s.stroke;
@@ -1873,20 +1684,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_STROKE_WIDTH:
 			return css_format_number(s.stroke_width) + "px";
-		case CSS_PROP_FILL_OPACITY:
-			return css_format_number(s.fill_opacity);
-		case CSS_PROP_STROKE_OPACITY:
-			return css_format_number(s.stroke_opacity);
-		case CSS_PROP_STROKE_LINECAP:
-			return css_keyword_name(s.stroke_linecap, kw_stroke_linecap);
-		case CSS_PROP_STROKE_LINEJOIN:
-			return css_keyword_name(s.stroke_linejoin, kw_stroke_linejoin);
-		case CSS_PROP_FILL_RULE:
-			return css_keyword_name(s.fill_rule, kw_fill_rule);
-		case CSS_PROP_CLIP_RULE:
-			return css_keyword_name(s.clip_rule, kw_fill_rule);
-		case CSS_PROP_STROKE_MITERLIMIT:
-			return css_format_number(s.stroke_miterlimit);
 		case CSS_PROP_STROKE_DASHOFFSET:
 			return css_format_number(s.stroke_dashoffset) + "px";
 		case CSS_PROP_STROKE_DASHARRAY: {
@@ -1899,8 +1696,6 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return out;
 		}
-		case CSS_PROP_IMAGE_RENDERING:
-			return css_keyword_name(s.image_rendering, kw_image_rendering);
 		case CSS_PROP__GODOT_STYLEBOX:
 			return s.godot_stylebox.is_empty() ? String("none") : "url(" + quote(s.godot_stylebox) + ")";
 		case CSS_PROP__GODOT_MATERIAL:
@@ -1915,14 +1710,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
-		case CSS_PROP__GODOT_MATERIAL_MARGIN:
-			return px(s.godot_material_margin);
 		case CSS_PROP_FONT_VARIATION_SETTINGS:
 			return s.font_variation_settings.is_empty() ? String("normal") : s.font_variation_settings;
-		case CSS_PROP_FONT_VARIANT_CAPS:
-			return css_keyword_name(s.font_variant.caps, kw_font_variant_caps);
-		case CSS_PROP_FONT_VARIANT_POSITION:
-			return css_keyword_name(s.font_variant.position, kw_font_variant_position);
 		case CSS_PROP_FONT_VARIANT_LIGATURES:
 			return flag_set_text(s.font_variant.ligatures, kw_font_variant_ligatures, sizeof(kw_font_variant_ligatures) / sizeof(CssFlagKeyword));
 		case CSS_PROP_FONT_VARIANT_NUMERIC:
@@ -1931,14 +1720,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return flag_set_text(s.font_variant.east_asian, kw_font_variant_east_asian, sizeof(kw_font_variant_east_asian) / sizeof(CssFlagKeyword));
 		case CSS_PROP_FONT_VARIANT:
 			return font_variant_text(s.font_variant);
-		case CSS_PROP_TEXT_WRAP_STYLE:
-			return css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
 		case CSS_PROP_TEXT_WRAP:
 			return s.text_wrap_style == 0 ? String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) : String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) + " " + css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
-		case CSS_PROP_BOX_DECORATION_BREAK:
-			return css_keyword_name(s.box_decoration_break, kw_box_decoration_break);
-		case CSS_PROP_HYPHENS:
-			return css_keyword_name(s.hyphens, kw_hyphens);
 		case CSS_PROP_QUOTES: {
 			if (s.quotes_mode == 1) {
 				return "none";
