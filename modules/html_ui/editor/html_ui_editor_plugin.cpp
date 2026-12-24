@@ -3102,6 +3102,10 @@ Variant HtmlUIEditor::_dom_get_drag_data(const Point2 &p_point, Control *p_from)
 bool HtmlUIEditor::_dom_can_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from) const {
 	Dictionary d = p_data;
 	const String type = d.get("type", "");
+	if (type == "files" || type == "files_and_dirs") {
+		// A file from the FileSystem dock: an image, a component or a style sheet the page can use (task 648).
+		return designer && designer->has_file_drops(p_data) && dom_tree->get_item_at_position(p_point);
+	}
 	if (type != "html_ui_node" && type != "html_ui_insert") {
 		return false;
 	}
@@ -3145,6 +3149,13 @@ void HtmlUIEditor::_dom_drop_data(const Point2 &p_point, const Variant &p_data, 
 		}
 	}
 	String err;
+	const String drop_type = d.get("type", "");
+	if (drop_type == "files" || drop_type == "files_and_dirs") {
+		if (designer) {
+			designer->drop_files_at(parent, before, p_data);
+		}
+		return;
+	}
 	if (String(d.get("type", "")) == "html_ui_insert") {
 		const String markup = String(d.get("html", String())).replace("\t", SourceText::detect_indent_unit(source));
 		int offset = -1;

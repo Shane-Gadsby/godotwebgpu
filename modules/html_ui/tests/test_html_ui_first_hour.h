@@ -259,6 +259,35 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][FirstHour] files dropped on the desi
 	memdelete(editor);
 }
 
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][FirstHour] files dropped on a row of the element tree go into that element, before the row it was dropped above") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	HtmlUIEditor *editor = open_page("tree_drop");
+	HtmlUIDesigner *designer = editor->get_designer();
+	REQUIRE(designer != nullptr);
+	Dictionary data;
+	data["type"] = "files";
+	PackedStringArray files;
+	files.push_back("res://art/hero.png");
+	data["files"] = files;
+	CHECK(designer->has_file_drops(data));
+	files.clear();
+	files.push_back("res://scripts/menu.gd");
+	Dictionary junk = data.duplicate();
+	junk["files"] = files;
+	CHECK_FALSE(designer->has_file_drops(junk));
+
+	// Into the section, before its paragraph.
+	const int section = node_with_id(editor, "s");
+	const int paragraph = node_with_id(editor, "p");
+	REQUIRE(section > 0);
+	designer->drop_files_at(section, paragraph, data);
+	CHECK(editor->get_source().contains("\t<section id=\"s\">\n\t\t<img src=\"res://art/hero.png\" alt=\"hero\">\n\t\t<p id=\"p\">P</p>"));
+	CHECK(count_elements(editor->get_source(), "img") == 1);
+	memdelete(editor);
+}
+
 // ---- Copy, cut and paste ----
 
 TEST_CASE("[HtmlUI][EditorTools][FirstHour] copied markup is the text as written, and pasting it elsewhere changes nothing else") {

@@ -1316,6 +1316,18 @@ Vector<DesignerFileDrop> HtmlUIDesigner::_file_drops(const Variant &p_data) cons
 	return out;
 }
 
+bool HtmlUIDesigner::editor_path_empty() const {
+	return editor->path.is_empty();
+}
+
+void HtmlUIDesigner::drop_files_at(int p_parent, int p_before, const Variant &p_data) {
+	DesignerDrop d;
+	d.valid = true;
+	d.parent = p_parent;
+	d.before = p_before;
+	_drop_files(d, _file_drops(p_data));
+}
+
 void HtmlUIDesigner::drag_begun(const Variant &p_data) {
 	if (active || file_drag_woke_overlay || !overlay || editor->path.is_empty() || _file_drops(p_data).is_empty()) {
 		return;

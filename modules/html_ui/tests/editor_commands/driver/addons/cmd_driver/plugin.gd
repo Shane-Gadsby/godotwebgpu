@@ -992,6 +992,7 @@ func run_first_hour_create() -> void:
 		if b.text == "Create HTML Page...":
 			button = b
 	check("the empty screen has a Create HTML Page button", button != null and button.is_visible_in_tree())
+	await shot("first_hour_empty")
 	if button == null:
 		return
 	var root: Node = ClassDB.instantiate("HtmlView")
@@ -1037,8 +1038,11 @@ func run_first_hour_edit(u: Control) -> void:
 	var view: Control = u.find_children("*", "HtmlView", true, false)[0]
 	var vr: Rect2 = view.get_global_rect()
 	var at: Vector2 = vr.position + vr.size * Vector2(0.5, 0.4)
-	await drop_on(view, files_data(["res://icon.svg"]), at)
-	check("an image dragged from the FileSystem dock onto the page makes an img", page_source().contains("<img src=\"res://icon.svg\" alt=\"icon\">"))
+	var art := Image.create(96, 96, false, Image.FORMAT_RGBA8)
+	art.fill(Color(0.95, 0.55, 0.15))
+	art.save_png("res://first_hour_art.png")
+	await drop_on(view, files_data(["res://first_hour_art.png"]), at)
+	check("an image dragged from the FileSystem dock onto the page makes an img", page_source().contains("<img src=\"res://first_hour_art.png\" alt=\"first_hour_art\">"))
 	check("the drop turned Design on", u.get_designer_state()["active"] == true)
 	await drop_on(view, files_data(["res://css/first_hour.css"]), at)
 	check("a style sheet dragged onto the page is linked in the head", page_source().contains("<link rel=\"stylesheet\" href=\"../css/first_hour.css\">"))
