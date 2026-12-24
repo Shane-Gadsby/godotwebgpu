@@ -441,6 +441,13 @@ void HtmlCodeEditor::_adopt(const Ref<LangDocument> &p_document, uint64_t p_gene
 	emit_signal(SNAME("document_changed"));
 }
 
+void HtmlCodeEditor::release_buffer() {
+	if (!pushed_path.is_empty() && EditorHtmlLanguage::get_singleton()) {
+		EditorHtmlLanguage::get_singleton()->forget_buffer(pushed_path, get_instance_id());
+	}
+	pushed_path = String();
+}
+
 void HtmlCodeEditor::_share_unsaved_text() {
 	// The project index reads files, not buffers: an unsaved edit is handed to it from here, so a class or a variable typed in this
 	// editor is known to the colour pickers, the Styles pane and every other file at once.

@@ -372,7 +372,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's
   dock system places, floats, closes and remembers it (Editor > Editor Layout). A new tree action is a command in the table, never a handler of its own.
 - The UI screen is the toolbar, the page and a status line, and nothing else: Source and the cascade are two docks of Godot's **bottom panel**
-  (`editor/html_ui_bottom_docks.h`: `HtmlUISourceDock` "HTML Source" holding the `CodeEdit` under a header with the file menu and `Ln, Col`, and
+  (`editor/html_ui_bottom_docks.h`: `HtmlUISourceDock` "HTML Source" holding the code editor under a header with the file menu and the Edit,
+  Search and Go To menus, over a find and replace bar, and
   `HtmlUIStylesDock` "HTML Styles" holding the `tabs` `TabContainer`: Styles, Computed, Layout, Changes, Events, Warnings, Animations, Design,
   Accessibility), each an `EditorDock` (default slot `DOCK_SLOT_BOTTOM`, all layouts) added by `HtmlUIEditorPlugin`, built by `HtmlUIEditor::_build_ui`
   like the elements dock. The page (`preview_scroll`) is the screen's only expanding child; there is no splitter, no beside-or-under choice and no
@@ -388,6 +389,15 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   panel opens at the docks' 220 px minimum, so a test that reads the box model or clicks a swatch drags it taller (`split_offset` of the `SplitContainer`
   above the dock) or scrolls the control into the strip. A doctest that needs the code editor active (it analyses text only while in a tree) calls
   `editor->test_attach_docks()` after `add_child(editor)` and `test_detach_docks()` before it frees the screen, which frees the docks.
+- **The Source view is the script editor's text tab** (`editor/html_source_editor.h`: `HtmlSourceEditor`, a `TextEditor` outside its
+  container). The find and replace bar, Go to Line, zoom, the line commands (move, duplicate, delete, join), case conversion, bookmarks, the
+  menus, the status bar with line and column, and the text editor settings all come from the script editor's classes, so a feature added there
+  arrives here: add nothing of the kind to the dock. There is **one editor per file shown** (`HtmlUIEditor::_show_code_buffer()`), each with its
+  own undo history, caret and scroll; `code_edit` and `html_code_editor` point at the one shown, so never keep either across a file switch, and
+  connect a new signal in `_connect_code_edit()`. The menus' `MenuButton` shortcuts are off (they would act on the text from anywhere in the
+  window): a key pressed in the code goes to them through `_source_gui_input()`. A screen with no script editor (a doctest) has a plain
+  `CodeEdit`. A file that is open and unsaved in a Script editor tab has its one unsaved copy there: the Source view writes into it and takes it
+  up when it gets the focus. Test: `tests/html_source_editor/run.sh`.
 - The selected element is shown in Godot's own **Inspector**, as a selected node is (`editor/html_ui_element_inspector.h`, `HtmlUIElementProperties`,
   an `Object` the screen keeps for its life and pushes with `EditorInterface::inspect_object(..., inspector_only)` in `_select_node`). Its
   properties are made from the selected element: `element/id` and `element/class`, `text/content` (only on an element that holds just text),
