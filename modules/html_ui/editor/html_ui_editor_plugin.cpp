@@ -45,6 +45,7 @@
 #include "html_ui_elements_dock.h"
 #include "html_ui_layout_pane.h"
 #include "html_ui_styles_pane.h"
+#include "html_ui_tokens_pane.h"
 #include "html_ui_tools.h"
 #include "html_view_3d_gizmo_plugin.h"
 #include "layout_model.h"
@@ -757,6 +758,7 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("delete_files", "paths"), &HtmlUIEditor::delete_files);
 	ClassDB::bind_method(D_METHOD("extract_component", "tag"), &HtmlUIEditor::extract_component);
 	ClassDB::bind_method(D_METHOD("get_extract_suggestion"), &HtmlUIEditor::get_extract_suggestion);
+	ClassDB::bind_method(D_METHOD("get_tokens_pane"), &HtmlUIEditor::get_tokens_pane);
 	ClassDB::bind_method(D_METHOD("has_unsaved_source"), &HtmlUIEditor::has_unsaved_source);
 	ClassDB::bind_method(D_METHOD("has_external_clash"), &HtmlUIEditor::has_external_clash);
 	ClassDB::bind_method(D_METHOD("resolve_external_clash", "keep_mine"), &HtmlUIEditor::resolve_external_clash);
@@ -1203,6 +1205,10 @@ void HtmlUIEditor::_build_ui() {
 	audit_list->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
 	audit_list->connect("item_selected", callable_mp(this, &HtmlUIEditor::_audit_selected));
 	audit_box->add_child(audit_list);
+
+	tokens_pane = memnew(HtmlUITokensPane);
+	tokens_pane->connect("token_edited", callable_mp(this, &HtmlUIEditor::_token_edited));
+	tabs->add_child(tokens_pane);
 
 	_wrap_tab_pages();
 	// The Attributes tab is what the Inspector shows now (task 731: the selected element's id, classes, text, styles and every raw
@@ -2332,6 +2338,7 @@ void HtmlUIEditor::_reload_preview() {
 	tools->document_reloaded();
 	designer->document_reloaded();
 	_refresh_changes();
+	_refresh_tokens();
 	cdp->document_reloaded();
 }
 

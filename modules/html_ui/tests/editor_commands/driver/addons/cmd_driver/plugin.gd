@@ -1210,6 +1210,113 @@ func run_extract_component(u: Control) -> void:
 	await frames(10)
 	check("and undo again leaves the project as it was", page_source() == page0 and not FileAccess.file_exists("res://components/my-screen-head.gd"))
 
+# The token editor (task 649).
+func run_tokens(u: Control) -> void:
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var theme0: String = the_file_text("res://css/theme.css")
+	var pane: Control = u.get_tokens_pane()
+	check("the Tokens tab is there", pane != null and find_tabs().get_tab_title(find_tabs().get_tab_count() - 1) == "Tokens")
+	if pane == null:
+		return
+	u.run_command("html_ui/show_tokens")
+	await frames(8)
+	var rows: Array = pane.describe()
+	var by_name := {}
+	for r in rows:
+		by_name[r["selector"] + " " + r["name"]] = r
+	check("the :root tokens of the linked sheet are listed", rows.size() >= 8 and by_name.has(":root --ink") and by_name.has(":root --radius"), str(rows.size()))
+	check("a colour has a colour picker, a size a number field", by_name[":root --ink"]["editor"] == "ColorPickerButton" and by_name[":root --ink"]["kind"] == "Colours" and by_name[":root --radius"]["editor"] == "SpinBox" and by_name[":root --radius"]["kind"] == "Sizes and numbers", str(by_name.get(":root --radius")))
+	await shot("tokens_pane")
+	var view: Control = u.find_children("*", "HtmlView", true, false)[0]
+	var title_color := func() -> String:
+		return view.get_element_by_id("title").get_computed_style("color")
+	var color_before: String = title_color.call()
+	var v0: int = hist.get_version()
+	check("a colour pick is written into the sheet as a patch of the value", pane.test_edit(":root", "--ink", Color("#ff8800")))
+	await frames(10)
+	var theme1: String = the_file_text("res://css/theme.css")
+	check("only that value changed in the file", theme1 == theme0.replace("--ink: #eaf0ff;", "--ink: #ff8800;") and theme1 != theme0, "%d bytes vs %d" % [theme1.length(), theme0.length()])
+	check("one undo step, named for the token", hist.get_version() == v0 + 1 and hist.get_current_action_name() == "Set --ink", hist.get_current_action_name())
+	check("the page drew it: the title is orange now", title_color.call() != color_before and title_color.call().contains("255"), title_color.call())
+	check("a number is written with its unit", pane.test_edit(":root", "--radius", 1.25))
+	await frames(10)
+	check("--radius is 1.25rem", the_file_text("res://css/theme.css").contains("--radius: 1.25rem;"), the_file_text("res://css/theme.css").substr(the_file_text("res://css/theme.css").find("--radius"), 30))
+	await shot("tokens_edited")
+	hist.undo()
+	await frames(6)
+	hist.undo()
+	await frames(8)
+	check("undo puts the sheet back", the_file_text("res://css/theme.css") == theme0)
+	check("and the page's colour", title_color.call() == color_before)
+
+# The looks of task 649, with LOOK=1: the three parts on a tall bottom panel, for the hand-off.
+func tall_panel(on: bool) -> void:
+	for p in base.find_children("*", "EditorBottomPanel", true, false):
+		p.custom_minimum_size = Vector2(0, 520) if on else Vector2.ZERO
+	await frames(6)
+
+func menu_button(u: Control, text: String) -> MenuButton:
+	for b in u.get_styles_dock().find_children("*", "MenuButton", true, false):
+		if b.text == text:
+			return b
+	return null
+
+func run_looks_649(u: Control) -> void:
+	if OS.get_environment("CMD_LOOK") == "":
+		return
+	await tall_panel(true)
+	if u.get_designer_state()["active"] != true:
+		await press(KEY_D, true, true)
+	u.run_command("html_ui/show_design")
+	await frames(6)
+	await select_item("button.toggle")
+	await shot("look_layout_before")
+	var pin: MenuButton = menu_button(u, "Pin to...")
+	if pin != null:
+		pin.get_popup().popup(Rect2i(Vector2i(pin.get_screen_position()) + Vector2i(0, 28), Vector2i(180, 0)))
+		await frames(6)
+		await shot("look_layout_menu")
+		pin.get_popup().hide()
+	u.run_command("html_ui/layout_preset_5")
+	await frames(10)
+	await shot("look_layout_centred")
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	hist.undo()
+	await frames(6)
+	await select_item("div.choices")
+	u.run_command("html_ui/container_preset_3")
+	await frames(10)
+	await shot("look_layout_grid")
+	hist.undo()
+	await frames(6)
+	# Extract: the question, then the result.
+	await select_item("header.screen-head")
+	u.run_command("html_ui/extract_component")
+	await frames(10)
+	await shot("look_extract_dialog")
+	for d in u.find_children("*", "ConfirmationDialog", true, false):
+		d.hide()
+	u.extract_component("my-screen-head")
+	await frames(14)
+	await shot("look_extract_done")
+	hist.undo()
+	await frames(8)
+	# Tokens.
+	u.run_command("html_ui/show_tokens")
+	await frames(8)
+	await shot("look_tokens")
+	u.get_tokens_pane().test_edit(":root", "--accent", Color("#4ade80"))
+	u.get_tokens_pane().test_edit(":root", "--radius", 1.5)
+	await frames(12)
+	await shot("look_tokens_edited")
+	hist.undo()
+	await frames(6)
+	hist.undo()
+	await frames(6)
+	await tall_panel(false)
+
 func _run() -> void:
 	await get_tree().create_timer(4.0).timeout
 	var page: String = OS.get_environment("CMD_PAGE")
@@ -1228,6 +1335,8 @@ func _run() -> void:
 	await run_first_hour_edit(u)
 	await run_layout_presets(u)
 	await run_extract_component(u)
+	await run_tokens(u)
+	await run_looks_649(u)
 	await run_first_hour_2d()
 	await run_palette_and_settings()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])

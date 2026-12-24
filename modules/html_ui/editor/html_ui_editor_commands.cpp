@@ -455,7 +455,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 	r_list.push_back(add("zoom_out", TTR("Zoom Preview Out"), "View", ctrl_alt(Key::MINUS), SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_step_zoom(-1); }, page_needed));
 
 	// ---- Panels: the tabs on the right ----
-	const char *const PANELS[10][2] = {
+	const char *const PANELS[11][2] = {
 		{ "show_styles", "Show Styles Panel" },
 		{ "show_computed", "Show Computed Panel" },
 		{ "show_layout", "Show Layout Panel" },
@@ -466,9 +466,10 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		{ "show_animations", "Show Animations Panel" },
 		{ "show_design", "Show Design Panel" },
 		{ "show_accessibility", "Show Accessibility Panel" },
+		{ "show_tokens", "Show Tokens Panel" },
 	};
-	const Key PANEL_KEYS[10] = { Key::KEY_1, Key::KEY_2, Key::KEY_3, Key::KEY_4, Key::KEY_5, Key::KEY_6, Key::KEY_7, Key::KEY_8, Key::KEY_9, Key::NONE };
-	for (int i = 0; i < 10; i++) {
+	const Key PANEL_KEYS[11] = { Key::KEY_1, Key::KEY_2, Key::KEY_3, Key::KEY_4, Key::KEY_5, Key::KEY_6, Key::KEY_7, Key::KEY_8, Key::KEY_9, Key::NONE, Key::NONE };
+	for (int i = 0; i < 11; i++) {
 		r_list.push_back(add(PANELS[i][0], TTR(PANELS[i][1]), "Panels", PANEL_KEYS[i] == Key::NONE ? 0 : ctrl_alt(PANEL_KEYS[i]), SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->_cmd_show_tab(p_arg); }, page_needed, i));
 	}
 	r_list.push_back(add("check_accessibility", TTR("Check Accessibility"), "Panels", 0, SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_audit(); }, page_needed));

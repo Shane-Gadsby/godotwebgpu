@@ -1670,7 +1670,7 @@ Each gesture is one `EditorUndoRedoManager` action; the status line and the tab 
 `tests/html_ui_designer/run.sh` drives real drags (select, marquee, resize, Shift and Alt, move, snap guide, padding and margin grips, gap bar, align, container grid, reorder, copy,
 palette insert) and checks the bytes on disk after each and after undo.
 
-## Designer: layout presets and extract a component (task 649)
+## Designer: layout presets, extract a component, the token editor (task 649)
 
 **Layout presets.** The Design tab's "Pin to..." menu and the commands `html_ui/layout_preset_0..15` ("Pin to Top Left" ... "Fill Parent") are Control's 16
 anchor presets for a page: a corner, an edge, the centre, a band along an edge or the whole parent (`DesignerGeometry::layout_preset(index, context)`, index =
@@ -1697,6 +1697,20 @@ own scan finds the tag; `HtmlView.rescan_components()` runs after the write). `H
 the sheets and the files are one undo step and undo takes the files away. The name needs a hyphen and lower case (`ComponentExtract::check_tag`), and a file
 in the folder that is there is never overwritten. Bindings in the markup still read the page's model; the status says how many. One element at a time (wrap
 several in a box first).
+
+**Token editor.** The Tokens tab of the Styles dock (`HtmlUITokensPane`, `editor/html_ui_tokens_pane.*`, reading `editor/design_tokens.*`) lists the custom
+properties that `:root`, `html`, `body` and theme variants (`[data-theme=...]`, `.dark`, `.light`, `.theme-*`) of the sheets the page links declare, grouped as
+Colours, Sizes and numbers, Fonts and Other, each with a colour picker, a number field with its unit, or a text field. An edit is
+`DesignTokens::set_value()`, a patch of that declaration's value (`!important` and spacing kept), committed as one undo step ("Set --ink"), so the page redraws
+at once. A `var(--other)` value is shown under the kind of what it names and edited as text, so an alias stays an alias. Rules inside an at-rule (a media query's
+`:root`) are not listed.
+
+**Token editor.** The Tokens tab of the Styles dock (`HtmlUITokensPane`, `editor/html_ui_tokens_pane.*`, reading `editor/design_tokens.*`) lists the custom
+properties that `:root`, `html`, `body` and theme variants (`[data-theme=...]`, `.dark`, `.light`, `.theme-*`) of the sheets the page links declare, grouped as
+Colours, Sizes and numbers, Fonts and Other, each with a colour picker, a number field with its unit, or a text field. An edit is
+`DesignTokens::set_value()`, a patch of that declaration's value (`!important` and spacing kept), committed as one undo step ("Set --ink"), so the page redraws
+at once. A `var(--other)` value is shown under the kind of what it names and edited as text, so an alias stays an alias. Rules inside an at-rule (a media query's
+`:root`) are not listed.
 
 ## Designer leftovers: group resize, arrow keys in the flow, Alt-copy of offset elements (task 384)
 

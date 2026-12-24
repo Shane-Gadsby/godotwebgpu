@@ -36,7 +36,9 @@
 #include "../view/html_component.h"
 #include "../view/html_view.h"
 #include "component_extract.h"
+#include "design_tokens.h"
 #include "html_ui_editor_plugin.h"
+#include "html_ui_tokens_pane.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
@@ -266,6 +268,64 @@ void HtmlUIEditor::_extract_name_changed(const String &p_text) {
 
 void HtmlUIEditor::_extract_confirmed() {
 	extract_component(extract_name->get_text().strip_edges());
+}
+
+// ---- The Tokens tab ----
+
+void HtmlUIEditor::_refresh_tokens() {
+	if (!tokens_pane) {
+		return;
+	}
+	Vector<HtmlUITokensPane::Sheet> sheets;
+	HtmlView *hv = Object::cast_to<HtmlView>(view);
+	if (hv) {
+		const Array list = hv->get_sheet_list();
+		for (int i = 0; i < list.size(); i++) {
+			const Dictionary d = list[i];
+			const String file = d.get("file", String());
+			if (String(d.get("kind", String())) != "link" || !file.begins_with("res://")) {
+				continue;
+			}
+			bool seen = false;
+			for (const HtmlUITokensPane::Sheet &s : sheets) {
+				seen = seen || s.file == file;
+			}
+			String text;
+			if (!seen && FileAccess::exists(file) && _current_text(file, text)) {
+				HtmlUITokensPane::Sheet s;
+				s.file = file;
+				s.text = text;
+				sheets.push_back(s);
+			}
+		}
+	}
+	tokens_pane->set_sheets(sheets);
+}
+
+void HtmlUIEditor::_token_edited(const String &p_file, const String &p_selector, const String &p_name, const String &p_value) {
+	String text;
+	if (!_current_text(p_file, text)) {
+		_show_status(vformat(TTR("%s changed in the same place since the editor read it. Reload it and try again."), p_file.get_file()), true);
+		return;
+	}
+	String error;
+	const Vector<SourceEdit> edits = DesignTokens::set_value(text, p_selector, p_name, p_value, &error);
+	if (!error.is_empty()) {
+		_show_status(error, true);
+		return;
+	}
+	const String after = SourceText::apply_edits(text, edits);
+	if (after == text) {
+		return;
+	}
+	Vector<DesignerWrite> writes;
+	DesignerWrite w;
+	w.file = p_file;
+	w.old_text = text;
+	w.new_text = after;
+	writes.push_back(w);
+	_commit_files_text(vformat(TTR("Set %s"), p_name), writes);
+	_show_status(vformat(TTR("%s is %s in %s (%s)."), p_name, p_value, p_selector, p_file.get_file()));
 }
 
 #endif // TOOLS_ENABLED

@@ -78,6 +78,7 @@ class HtmlUIStylesPane;
 class HtmlUIComputedPane;
 class HtmlUILayoutPane;
 class HtmlUIChangesPane;
+class HtmlUITokensPane;
 class HtmlUILayoutOverlay;
 class HtmlUICdp;
 class HtmlUIElementsDock;
@@ -531,6 +532,10 @@ private:
 	// The step the undo history makes of p_now (file -> text it leaves), p_old (file -> text it started from).
 	// p_new_files (path -> text) are files the step makes: written before the step's texts, and taken away again by undo.
 	void _commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old, const Dictionary &p_new_files = Dictionary());
+	HtmlUITokensPane *tokens_pane = nullptr;
+	// The tokens tab (task 649): the custom properties of the sheets the page links, and an edit of one as a patch of its value.
+	void _refresh_tokens();
+	void _token_edited(const String &p_file, const String &p_selector, const String &p_name, const String &p_value);
 	ConfirmationDialog *extract_dialog = nullptr;
 	LineEdit *extract_name = nullptr;
 	Label *extract_info = nullptr;
@@ -637,6 +642,7 @@ public:
 	HtmlUIComputedPane *get_computed_pane() const { return computed_pane; }
 	HtmlUILayoutPane *get_layout_pane() const { return layout_pane; }
 	HtmlUIChangesPane *get_changes_pane() const { return changes_pane; }
+	HtmlUITokensPane *get_tokens_pane() const { return tokens_pane; }
 	HtmlUILayoutOverlay *get_layout_overlay() const { return layout_overlay; }
 	HtmlUIBoxModel *get_box_model() const { return box_model; }
 	Control *get_view() const { return view; }
