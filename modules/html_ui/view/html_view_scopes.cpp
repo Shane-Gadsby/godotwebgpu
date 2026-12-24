@@ -661,6 +661,9 @@ void HtmlView::input(const Ref<InputEvent> &p_event) {
 	if (!device_players.is_empty() && !view_inert && (!is_inside_tree() || is_visible_in_tree())) {
 		const int player = _player_of_event(p_event);
 		if (player != 0) {
+			if (input_tap) {
+				input_tap(this, p_event); // a recorder takes the pad's event with its player (HtmlView::get_event_player)
+			}
 			_player_input(player, p_event);
 			if (is_inside_tree()) {
 				get_viewport()->set_input_as_handled();

@@ -15,6 +15,7 @@
 		    assert_true(ui.assert_text("#score", "0"))
 		    assert_true(ui.compare_golden("res://tests/golden/hud.png", 0.001))
 		[/codeblock]
+		A target is a CSS selector, an [HtmlElement], or a [Dictionary] [code]{"role": "button", "name": "Buy"}[/code]: the first element the accessibility tree gives that role and that accessible name (the whole name; add [code]"contains": true[/code] for a part of it). A role and a name say what a player sees and survive a change of markup. [method wait_for] takes the same three kinds of condition, and [HtmlUIRecorder] writes scripts that use them.
 		Layout, style, DOM, events and input run [code]--headless[/code], from [method from_html] or a view in a scene. Pictures need a window ([method capture]); on a build server run the tests under [code]xvfb-run[/code] with a real or software Vulkan device.
 	</description>
 	<tutorials>
@@ -65,6 +66,13 @@
 			<param index="2" name="tolerance" type="float" default="0.5" />
 			<description>
 				Whether the border box of [param target] is [param expected], give or take [param tolerance] pixels.
+			</description>
+		</method>
+		<method name="assert_screen">
+			<return type="bool" />
+			<param index="0" name="document" type="String" />
+			<description>
+				Whether the top screen of the stack ([method create_for_stack]) is [param document]: the end of its document path, or its node name when it has none. On a tester made for a view, the view's own document or name.
 			</description>
 		</method>
 		<method name="assert_shown_text">
@@ -173,6 +181,13 @@
 			<param index="0" name="view" type="HtmlView" />
 			<description>
 				Makes a tester for [param view]. The tester takes over the view's clock ([method HtmlView.set_manual_clock]), so animations, transitions and held presses move only when the tester steps them, and stops the caret blinking. The view stays the caller's.
+			</description>
+		</method>
+		<method name="create_for_stack" qualifiers="static">
+			<return type="HtmlUITester" />
+			<param index="0" name="stack" type="HtmlScreenStack" />
+			<description>
+				Makes a tester for a whole [HtmlScreenStack]: it drives whichever screen is on top, so a script can open and close screens and go on with the next one ([method wait_for_screen] waits for it). [method press_action] reaches the stack the way a player's button does, so a [code]ui_cancel[/code] goes back. The clock works as in [method create]. This is what a script written by [HtmlUIRecorder] on a stack plays on.
 			</description>
 		</method>
 		<method name="diff_images" qualifiers="static">
@@ -300,6 +315,12 @@
 				The border box of [param target] (a selector or an [HtmlElement]) in the view's coordinates, scroll applied, where it is drawn: the box of its corners with every transform and perspective applied (what [code]getBoundingClientRect()[/code] reports). [method click] and [method hover] aim at the center of the part of this box inside the view.
 			</description>
 		</method>
+		<method name="get_screen" qualifiers="const">
+			<return type="String" />
+			<description>
+				What the top screen is called to [method wait_for_screen]: its document path, or its node name when it has none. For a tester of a single view, the view's own.
+			</description>
+		</method>
 		<method name="get_shown_text">
 			<return type="String" />
 			<param index="0" name="target" type="Variant" />
@@ -355,8 +376,9 @@
 			<return type="bool" />
 			<param index="0" name="action" type="StringName" />
 			<param index="1" name="hold_seconds" type="float" default="0.0" />
+			<param index="2" name="player" type="int" default="0" />
 			<description>
-				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time.
+				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time. With a [param player] from 1 to 7 the press is that player's pad ([method HtmlView.set_player_device]): its own focus moves and its own [code skip-lint]action[/code] events run, and the first player's focus does not. [HtmlUIRecorder] writes the player of a pad that belongs to one.
 			</description>
 		</method>
 		<method name="press_key">
@@ -487,7 +509,15 @@
 			<param index="0" name="condition" type="Variant" />
 			<param index="1" name="timeout" type="float" default="5.0" />
 			<description>
-				Runs frames until [param condition] holds, up to [param timeout] seconds of the tester's clock. A selector holds when it matches a visible element; a [Callable] holds when it returns [code]true[/code]. [code]false[/code] on a timeout, with what was waited for in [method get_last_error]. The clock is virtual, so a three second wait takes no real time.
+				Runs frames until [param condition] holds, up to [param timeout] seconds of the tester's clock. A selector or a [code]{"role", "name"}[/code] [Dictionary] holds when it matches a visible element; a [Callable] holds when it returns [code]true[/code]. [code]false[/code] on a timeout, with what was waited for in [method get_last_error]. The clock is virtual, so a three second wait takes no real time.
+			</description>
+		</method>
+		<method name="wait_for_screen">
+			<return type="bool" />
+			<param index="0" name="document" type="String" />
+			<param index="1" name="timeout" type="float" default="5.0" />
+			<description>
+				Runs frames until the top screen of the stack ([method create_for_stack]) is [param document] (the end of its document path, or its node name when it has none) and has finished entering, up to [param timeout] seconds of the tester's clock. [code]false[/code] on a timeout, with the screen that was on top in [method get_last_error]. Fails at once on a tester that was not made for a stack.
 			</description>
 		</method>
 		<method name="wait_for_text">

@@ -685,4 +685,190 @@ TEST_CASE("[HtmlUI][Sandbox] a component attribute never loads a resource by pat
 	OS::get_singleton()->unset_environment("HTMLUI_SBX_PROP");
 }
 
+
+// ---- Links (task 781) ----
+
+// user://w781/root is the folder a mod may read; user://w781/outside is not. The links are made by the test, so each gate meets the
+// ones a mod could ship in its own folder. A platform that refuses to make a link (Windows without the right) skips the tests.
+struct LinkTree {
+	String base; // the file system path of user://w781
+	bool ok = true;
+
+	String fs(const String &p_rel) const { return base.path_join(p_rel); }
+	static void png(const String &p_path, int p_size) {
+		Ref<Image> img = Image::create_empty(p_size, p_size, false, Image::FORMAT_RGBA8);
+		img->fill(Color(1, 0, 0));
+		REQUIRE(img->save_png(p_path) == OK);
+	}
+	static void text(const String &p_path, const String &p_text) {
+		Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string(p_text);
+	}
+	void link(const String &p_name, const String &p_target) {
+		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		if (da->create_link(p_target, fs(p_name)) != OK) {
+			ok = false;
+		}
+	}
+	LinkTree() {
+		base = ProjectSettings::get_singleton()->globalize_path("user://w781");
+		clear();
+		for (const char *dir : { "root/inner", "outside/sub", "other_root" }) {
+			DirAccess::make_dir_recursive_absolute(fs(dir));
+		}
+		png(fs("outside/secret.png"), 50);
+		png(fs("outside/sub/deep.png"), 50);
+		text(fs("outside/secret.css"), "#p{width:99px}");
+		png(fs("root/real.png"), 30);
+		text(fs("root/real.css"), "#p{width:66px}");
+		png(fs("root/inner/x.png"), 30);
+		png(fs("other_root/ok.png"), 30);
+		link("root/out_dir", fs("outside")); // a folder link that leaves the root
+		link("root/out_file.png", fs("outside/secret.png")); // a file link that leaves it
+		link("root/out_file.css", fs("outside/secret.css"));
+		link("root/rel_out.png", "../outside/secret.png"); // a relative link that leaves it
+		link("root/in_file.png", fs("root/real.png")); // links that stay inside
+		link("root/in_dir", fs("root/inner"));
+		link("root/chain_in.png", fs("root/in_file.png"));
+		link("root/chain_out.png", fs("root/out_file.png")); // inside, then out
+		link("root/to_other.png", fs("other_root/ok.png")); // into another allowed root
+		link("root/dangling.png", fs("nothing/here.png"));
+		link("root/loop_a", fs("root/loop_b"));
+		link("root/loop_b", fs("root/loop_a"));
+		link("root_alias", fs("root")); // the root itself named through a link
+	}
+	~LinkTree() { clear(); }
+	void clear() {
+		for (const char *name : { "root/out_dir", "root/out_file.png", "root/out_file.css", "root/rel_out.png", "root/in_file.png", "root/in_dir", "root/chain_in.png", "root/chain_out.png", "root/to_other.png", "root/dangling.png", "root/loop_a", "root/loop_b", "root_alias" }) {
+			DirAccess::remove_absolute(fs(name)); // removes the link, never what it names
+		}
+		for (const char *name : { "outside/secret.png", "outside/sub/deep.png", "outside/secret.css", "root/real.png", "root/real.css", "root/inner/x.png", "other_root/ok.png" }) {
+			DirAccess::remove_absolute(fs(name));
+		}
+		for (const char *name : { "root/inner", "root", "outside/sub", "outside", "other_root" }) {
+			DirAccess::remove_absolute(fs(name));
+		}
+	}
+};
+
+TEST_CASE("[HtmlUI][Sandbox] a link inside an allowed root that leaves it is refused by the path gate (task 781)") {
+	LinkTree tree;
+	if (!tree.ok) {
+		MESSAGE("this platform cannot make links here: skipped");
+		return;
+	}
+	Limits limits;
+	limits.sandbox = true;
+	limits.allowed_roots.push_back("user://w781/root");
+	ResourceGate gate;
+	gate.set_limits(&limits);
+	// The control: real files, and links that stay inside the root, still load.
+	CHECK(gate.allows_path("user://w781/root/real.png"));
+	CHECK(gate.allows_path("user://w781/root/inner/x.png"));
+	CHECK(gate.allows_path("user://w781/root/in_file.png"));
+	CHECK(gate.allows_path("user://w781/root/in_dir/x.png"));
+	CHECK(gate.allows_path("user://w781/root/chain_in.png"));
+	CHECK(gate.allows_path("user://w781/root/not_yet_made.png")); // nothing to follow
+	// A link that leaves it, as a folder, a file, a relative link, a chain or a deeper file, is refused.
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_dir"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_dir/secret.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_dir/sub/deep.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_file.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_file.css"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/rel_out.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/chain_out.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/dangling.png")); // where it points is not known: refused
+	CHECK_FALSE(gate.allows_path("user://w781/root/loop_a/x.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/to_other.png")); // another root, but that one is not allowed here
+	// A link into another allowed root is fine, and so is a root named through a link.
+	limits.allowed_roots.push_back("user://w781/other_root");
+	CHECK(gate.allows_path("user://w781/root/to_other.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_file.png"));
+	limits.allowed_roots.clear();
+	limits.allowed_roots.push_back(tree.fs("root_alias"));
+	CHECK(gate.allows_path(tree.fs("root_alias/real.png")));
+	CHECK(gate.allows_path(tree.fs("root_alias/in_file.png")));
+	CHECK_FALSE(gate.allows_path(tree.fs("root_alias/out_file.png")));
+	CHECK_FALSE(gate.allows_path(tree.fs("root_alias/out_dir/secret.png")));
+	// The same refusals through the path a file dialog gives (a file system path under a root written as res:// or user://).
+	limits.allowed_roots.clear();
+	limits.allowed_roots.push_back("user://w781/root");
+	CHECK(gate.allows_picked_path(tree.fs("root/real.png")));
+	CHECK(gate.allows_picked_path(tree.fs("root/in_dir/x.png")));
+	CHECK_FALSE(gate.allows_picked_path(tree.fs("root/out_dir/secret.png")));
+	CHECK_FALSE(gate.allows_picked_path(tree.fs("root/out_file.png")));
+	CHECK_FALSE(gate.allows_picked_path(tree.fs("outside/secret.png")));
+	// A page that is not sandboxed reads through its own folders' links, as it always did.
+	limits.sandbox = false;
+	CHECK(gate.allows_path("user://w781/root/out_file.png"));
+	CHECK(gate.allows_path("user://w781/root/out_dir/secret.png"));
+}
+
+TEST_CASE("[HtmlUI][Sandbox] ResourceGate::real_path follows every link and folds .. (task 781)") {
+	LinkTree tree;
+	if (!tree.ok) {
+		MESSAGE("this platform cannot make links here: skipped");
+		return;
+	}
+	const String outside = ResourceGate::real_path(tree.fs("outside"));
+	CHECK_FALSE(outside.is_empty());
+	CHECK(ResourceGate::real_path(tree.fs("root/out_dir")) == outside);
+	CHECK(ResourceGate::real_path(tree.fs("root/out_dir/sub/../secret.png")) == outside.path_join("secret.png"));
+	CHECK(ResourceGate::real_path(tree.fs("root/rel_out.png")) == outside.path_join("secret.png"));
+	CHECK(ResourceGate::real_path(tree.fs("root/chain_out.png")) == outside.path_join("secret.png"));
+	CHECK(ResourceGate::real_path(tree.fs("root_alias/real.png")) == ResourceGate::real_path(tree.fs("root")).path_join("real.png"));
+	CHECK(ResourceGate::real_path(tree.fs("root/loop_a")).is_empty());
+	CHECK(ResourceGate::real_path("relative/path").is_empty());
+}
+
+TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot load an image or a style sheet through a link that leaves its root (task 781)") {
+	LinkTree tree;
+	if (!tree.ok) {
+		MESSAGE("this platform cannot make links here: skipped");
+		return;
+	}
+	html_ui_clear_image_cache();
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_content_minimum_size(false);
+	view->set_sandbox(true);
+	view->set_allowed_roots(PackedStringArray({ "user://w781/root" }));
+	view->load_html_string("<link rel='stylesheet' href='real.css'><link rel='stylesheet' href='out_file.css'><body style='margin:0'><p id='p'>x</p>"
+						   "<img id='real' src='real.png'><img id='inlink' src='in_file.png'><img id='file' src='out_file.png'><img id='dir' src='out_dir/secret.png'><img id='rel' src='rel_out.png'></body>",
+			"user://w781/root/page.html");
+	view->update_now();
+	view->update_now();
+	CHECK(view->get_element_by_id("real")->get_bounding_rect().size.x == 30.0f); // the control
+	CHECK(view->get_element_by_id("inlink")->get_bounding_rect().size.x == 30.0f); // a link that stays inside
+	CHECK(view->get_element_by_id("file")->get_bounding_rect().size.x != 50.0f);
+	CHECK(view->get_element_by_id("dir")->get_bounding_rect().size.x != 50.0f);
+	CHECK(view->get_element_by_id("rel")->get_bounding_rect().size.x != 50.0f);
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") == "66px"); // real.css, not out_file.css (99px, and it comes second)
+	CHECK(console_count(view, "outside the folders this page may read") >= 3);
+	memdelete(view);
+	html_ui_clear_image_cache();
+}
+
+TEST_CASE("[HtmlUI][Sandbox][FileInput] a file input is given no path through a link that leaves the roots (task 781)") {
+	LinkTree tree;
+	if (!tree.ok) {
+		MESSAGE("this platform cannot make links here: skipped");
+		return;
+	}
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_content_minimum_size(false);
+	view->set_sandbox(true);
+	view->set_allowed_roots(PackedStringArray({ "user://w781/root" }));
+	view->load_html_string("<body><input id='f' type='file' multiple></body>", "user://w781/root/page.html");
+	view->update_now();
+	Ref<HtmlElement> f = view->get_element_by_id("f");
+	f->set_files(PackedStringArray({ tree.fs("root/out_file.png"), tree.fs("root/out_dir/secret.png"), tree.fs("root/out_dir") }));
+	CHECK(f->get_files().is_empty());
+	f->set_files(PackedStringArray({ tree.fs("root/out_file.png"), tree.fs("root/real.png"), tree.fs("root/in_dir/x.png") }));
+	CHECK(f->get_files() == PackedStringArray({ tree.fs("root/real.png"), tree.fs("root/in_dir/x.png") }));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUISandbox

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlUIRecorder" inherits="RefCounted" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Records what a player does to an [HtmlView] or an [HtmlScreenStack] and writes it as an [HtmlUITester] script.
+	</brief_description>
+	<description>
+		Listens to the input that reaches a view (or a stack of screens) while it records: clicks, double clicks, right and middle clicks, drags from one element to another, wheel turns, typed text, keys, and the actions of a pad or an input map. [method stop] gives a GDScript that plays the session back with an [HtmlUITester] on its virtual clock, so a play session becomes a test that runs in continuous integration.
+		[codeblock]
+		var rec := HtmlUIRecorder.create($HtmlView)
+		rec.start()
+		# ... play the game, or let a script drive it ...
+		var script: String = rec.stop()
+		rec.save("res://tests/recordings/shop_flow.gd")
+
+		# Later, in a test:
+		var ok: bool = load("res://tests/recordings/shop_flow.gd").run(HtmlUITester.create(view))
+		[/codeblock]
+		An element is named the way a test would name it, by what stays true when the page is edited, never by coordinates: its [code]id[/code], then a [code]data-test[/code] (or [code]data-testid[/code], [code]data-cy[/code], [code]data-qa[/code]) attribute, then its role and accessible name as a [code]{"role": "button", "name": "Buy"}[/code] target, then a tag with a class, and only last its place in the page ([code]body &gt; ul &gt; li:nth-of-type(2)[/code]); a line that has to use the place ends with a [code]# fragile[/code] comment and is listed in [method get_warnings]. An id or a class with a run of four digits is taken for a tool's and passed over. A click on the text inside a button is a click on the button.
+		The script waits where the player did. Before a step aimed at an element that was not on the page when the step before it began (a dialog that opened, a list that filled, a screen that came in), it writes [code]t.wait_for(...)[/code]; before a step aimed at an element that was disabled then, [code]t.wait_for("#go:not(:disabled)")[/code]. Recording an [HtmlScreenStack] also writes [code]t.wait_for_screen("res://ui/options.html")[/code] before a step that began on another screen, and one at the end for the screen the last step opened, and the script is played with [method HtmlUITester.create_for_stack]. A screen of a stack is recorded with its stack.
+		Text typed into a text field is one [code]type_text[/code] step; other keys are [code]press_key[/code] steps; a pad button or an [InputEventAction] is a [code]press_action[/code] step (the first [code]ui_*[/code] action the button makes, or the first action; a pad that belongs to another player, see [method HtmlView.set_player_device], is written with its player: [code]t.press_action(&amp;"ui_accept", 0.0, 1)[/code]). Turns of one mouse wheel become one [code]scroll[/code] step. A click lands on the center of its element when played back: a slider or a map is not clicked at the point the player chose.
+		In the editor, the HTML UI tab of the debugger has a Record button: it records the view selected there in the running game, and when stopped writes the script to [code]res://tests/recordings/[/code] and opens it.
+		The script is [code]extends RefCounted[/code] with [code]static func run(t: HtmlUITester) -&gt; bool[/code]. It returns [code]false[/code] when a step could not be done (a selector matched nothing, a wait timed out) and the reason is in [method HtmlUITester.get_failures]. Not built in an export template made with [code]html_ui_tester=no[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clear">
+			<return type="void" />
+			<description>
+				Forgets the steps recorded so far. [method start] does this too.
+			</description>
+		</method>
+		<method name="create" qualifiers="static">
+			<return type="HtmlUIRecorder" />
+			<param index="0" name="target" type="Node" />
+			<description>
+				Makes a recorder for [param target], an [HtmlView] or an [HtmlScreenStack]. A view that is a screen of a stack records its stack. Nothing is recorded until [method start]. Null, with an error, for any other node.
+			</description>
+		</method>
+		<method name="get_gdscript" qualifiers="const">
+			<return type="String" />
+			<description>
+				The script for the steps recorded so far.
+			</description>
+		</method>
+		<method name="get_steps" qualifiers="const">
+			<return type="Array" />
+			<description>
+				The steps recorded so far, as the script is made of them. Each is a [Dictionary] with a [code]type[/code] ([code]click[/code], [code]double_click[/code], [code]drag[/code], [code]type[/code], [code]key[/code], [code]action[/code], [code]scroll[/code], [code]wait_for[/code] or [code]wait_for_screen[/code]) and what the type needs: [code]target[/code] (a selector, or a [code]{"role", "name"}[/code] Dictionary), [code]to[/code], [code]text[/code], [code]key[/code], [code]shift[/code], [code]ctrl[/code], [code]alt[/code], [code]action[/code], [code]button[/code], [code]dx[/code], [code]dy[/code], [code]document[/code], and [code]fragile[/code]. A script can be made again from edited steps with [method steps_to_script].
+			</description>
+		</method>
+		<method name="get_warnings" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				One line for each step that names its element by its place in the page, which breaks when the page is rearranged: give the element an [code]id[/code] or a [code]data-test[/code] attribute.
+			</description>
+		</method>
+		<method name="is_recording" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether [method start] was called and [method stop] was not.
+			</description>
+		</method>
+		<method name="save" qualifiers="const">
+			<return type="int" enum="Error" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Writes [method get_gdscript] to [param path], making the folder if it is missing.
+			</description>
+		</method>
+		<method name="start">
+			<return type="bool" />
+			<description>
+				Starts recording from the page as it is now (what is on it then is what the first step does not wait for). Forgets earlier steps. [code]false[/code] when it is already recording or the view is gone. Any number of recorders may record at once.
+			</description>
+		</method>
+		<method name="steps_to_script" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="steps" type="Array" />
+			<param index="1" name="source" type="String" default="&quot;&quot;" />
+			<description>
+				The script for a list of steps as [method get_steps] gives them, with [param source] named in its first comment.
+			</description>
+		</method>
+		<method name="stop">
+			<return type="String" />
+			<description>
+				Stops recording and returns the script. A stack's last screen change is written as a final wait.
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="step_recorded">
+			<param index="0" name="step" type="Dictionary" />
+			<description>
+				Emitted for each step as it is recorded (a wait that comes before a step is its own step).
+			</description>
+		</signal>
+	</signals>
+</class>

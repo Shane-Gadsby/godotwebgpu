@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>ui-tree</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
+	<style>
+		body { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: var(--ui-bg); }
+		.sample { width: 36rem; padding: 1.5rem; }
+		ui-tree { height: 18rem; }
+	</style>
+</head>
+<body>
+	<main class="ui-panel sample">
+		<ui-tree label="Inventory" bind:attr.nodes="items" bind:attr.columns="columns" checkboxes multiple></ui-tree>
+	</main>
+	<script type="application/json" id="html-sample-model">{
+		"columns": [{"key": "name", "title": "Name", "width": 240}, {"key": "weight", "title": "Weight", "width": 100}],
+		"items": [
+			{"id": 1, "name": "Weapons", "weight": 7, "expanded": true, "children": [{"id": 2, "name": "Iron sword", "weight": 3}, {"id": 3, "name": "Short bow", "weight": 2}]},
+			{"id": 4, "name": "Potions", "weight": 2, "expanded": true, "children": [{"id": 5, "name": "Healing draught", "weight": 1}, {"id": 6, "name": "Hollow tonic", "weight": 1}]},
+			{"id": 7, "name": "Keys", "weight": 0}
+		]
+	}</script>
+</body>
+</html>

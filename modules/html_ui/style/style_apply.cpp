@@ -473,6 +473,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	// Inherited, and rare: a parent that has none gives none (the child's own is left as it was only when it already has a record).
 	if (p.rare_box.is_valid() || s.rare_box.is_valid()) {
 		s.set_rare(&RareStyle::list_style_image, p.rare().list_style_image);
+		s.set_rare(&RareStyle::godot_outline, p.rare().godot_outline); // (inherited too)
 	}
 	s.border_collapse = p.border_collapse;
 	s.border_spacing_h = p.border_spacing_h;
@@ -3202,6 +3203,39 @@ _NO_INLINE_ int css_apply_longhand_group18(CssProp p, TokenReader &r, const Styl
 			return parse_shader_params(r, ctx, s.godot_shader_params);
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
 			return css_parse_length(r, ctx, s.godot_material_margin, true) && r.at_end();
+		case CSS_PROP__GODOT_OUTLINE: {
+			// none | <length [0,)> || <color>: a ring round the glyphs and the pictures, outside them (the width is how far it reaches).
+			GodotOutline o;
+			if (r.accept_ident("none")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.set_rare(&RareStyle::godot_outline, o);
+				return true;
+			}
+			bool have_width = false, have_color = false;
+			while (!r.at_end()) {
+				float w = 0.0f;
+				Color c;
+				if (!have_color && r.accept_ident("currentcolor")) {
+					have_color = true; // (the default, kept as a flag so that it follows the element's `color`)
+				} else if (!have_width && css_parse_length(r, ctx, w, true)) {
+					o.width = w;
+					have_width = true;
+				} else if (!have_color && css_parse_color(r, ctx, c)) {
+					o.color = c;
+					o.current = false;
+					have_color = true;
+				} else {
+					return false;
+				}
+			}
+			if (!have_width) {
+				return false;
+			}
+			s.set_rare(&RareStyle::godot_outline, o);
+			return true;
+		}
 		case CSS_PROP_FONT_VARIATION_SETTINGS:
 			return parse_variation_settings(r, ctx, s.font_variation_settings);
 		case CSS_PROP_FONT_VARIANT_LIGATURES:
@@ -4660,6 +4694,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		case CSS_PROP__GODOT_MATERIAL:
 		case CSS_PROP__GODOT_SHADER_PARAMS:
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
+		case CSS_PROP__GODOT_OUTLINE:
 		case CSS_PROP_FONT_VARIATION_SETTINGS:
 		case CSS_PROP_FONT_VARIANT_LIGATURES:
 		case CSS_PROP_FONT_VARIANT_NUMERIC:

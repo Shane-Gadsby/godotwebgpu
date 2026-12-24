@@ -75,6 +75,41 @@ static String _quote(const String &p_text) {
 	return "\"" + p_text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
 }
 
+// Where a `//` comment starts after code (a `set`, a jump, a header, ...): with white space (or the start of p_s) before it, and outside
+// double quotes (and single quotes, in an expression). `res://a.png` and `"http://x"` hold no comment. -1 for none.
+static int _code_comment_at(const String &p_s, bool p_single_quotes) {
+	char32_t quote = 0;
+	const int n = p_s.length();
+	for (int i = 0; i < n; i++) {
+		const char32_t c = p_s[i];
+		if (quote != 0) {
+			if (c == '\\') {
+				i++;
+			} else if (c == quote) {
+				quote = 0;
+			}
+			continue;
+		}
+		if (c == '"' || (p_single_quotes && c == '\'')) {
+			quote = c;
+		} else if (c == '/' && i + 1 < n && p_s[i + 1] == '/' && (i == 0 || _is_space(p_s[i - 1]))) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// Takes the comment off the end of p_s: r_comment is what follows the `//`, p_s what came before it.
+static void _cut_code_comment(String &r_s, bool p_single_quotes, String &r_comment) {
+	const int at = _code_comment_at(r_s, p_single_quotes);
+	r_comment = String();
+	if (at < 0) {
+		return;
+	}
+	r_comment = r_s.substr(at + 2).strip_edges(false, true);
+	r_s = r_s.substr(0, at).strip_edges(false, true);
+}
+
 struct Word {
 	String raw;
 	String text;
@@ -598,7 +633,7 @@ static bool _blocks_equal(const Stmt::Block &p_a, const Stmt::Block &p_b);
 
 static bool _stmt_equal(const Stmt *p_a, const Stmt *p_b) {
 	if (p_a->type != p_b->type || p_a->blank_before != p_b->blank_before || p_a->name != p_b->name || p_a->display != p_b->display ||
-			p_a->speaker != p_b->speaker || p_a->mood != p_b->mood || p_a->text != p_b->text || p_a->expr != p_b->expr ||
+			p_a->speaker != p_b->speaker || p_a->mood != p_b->mood || p_a->text != p_b->text || p_a->comment != p_b->comment || p_a->expr != p_b->expr ||
 			p_a->op != p_b->op || p_a->target != p_b->target || p_a->args != p_b->args || p_a->notes != p_b->notes ||
 			p_a->cond != p_b->cond || p_a->once != p_b->once || p_a->fallback != p_b->fallback || p_a->locked != p_b->locked ||
 			p_a->locked_reason != p_b->locked_reason || !Math::is_equal_approx(p_a->cooldown, p_b->cooldown) ||
@@ -682,6 +717,7 @@ struct Parser {
 	Vector<String> lines;
 	int pos = 0;
 	bool pending_blank = false;
+	String elif_comment; // the comment after the `} else if x {` that read_if is about to open
 
 	enum Term {
 		T_EOF,
@@ -739,6 +775,99 @@ struct Parser {
 		r_mood = mood;
 		r_text = p_t.substr(j + 1).strip_edges();
 		return true;
+	}
+
+	// Does p_prefix end in something the tail of a line or choice reads: a modifier group, or a tag?
+	static bool ends_in_tail(const String &p_prefix) {
+		Tree scratch;
+		Vector<Diagnostic> scratch_diags;
+		Parser parser(scratch, scratch_diags);
+		Stmt dummy;
+		String p = p_prefix.strip_edges();
+		const int before = p.length();
+		parser.parse_tail(p, &dummy, 0, 0);
+		return p.length() < before;
+	}
+
+	// A comment after a line or choice. Speech may hold `//` (a web address, a pause mark), so a `//` with white space before it starts a
+	// comment only after something the tail reads (a modifier, a tag, or for a choice the `{` of its body). r_at is where the `//` is.
+	static bool cut_speech_comment(const String &p_s, bool p_choice, String &r_head, String &r_comment, int &r_at) {
+		const int n = p_s.length();
+		for (int i = 1; i + 1 < n; i++) {
+			if (p_s[i] != '/' || p_s[i + 1] != '/' || !_is_space(p_s[i - 1])) {
+				continue;
+			}
+			const String prefix = p_s.substr(0, i).strip_edges();
+			if (prefix.is_empty() || !((p_choice && prefix.ends_with("{")) || ends_in_tail(prefix))) {
+				continue;
+			}
+			r_head = prefix;
+			r_comment = p_s.substr(i + 2).strip_edges(false, true);
+			r_at = i;
+			return true;
+		}
+		return false;
+	}
+
+	// The escape for a `//` in speech that would be read as a comment: `\//` is `//`, `\\//` is `\//`, where the backslashes start at white space.
+	static String unescape_slashes(const String &p_t) {
+		if (!p_t.contains("//")) {
+			return p_t;
+		}
+		String out;
+		const int n = p_t.length();
+		int i = 0;
+		while (i < n) {
+			if (p_t[i] == '\\' && (i == 0 || _is_space(p_t[i - 1]))) {
+				int j = i;
+				while (j < n && p_t[j] == '\\') {
+					j++;
+				}
+				const bool slashes = j + 1 < n && p_t[j] == '/' && p_t[j + 1] == '/';
+				out += p_t.substr(i, j - i - (slashes ? 1 : 0));
+				i = j;
+				continue;
+			}
+			out += p_t[i];
+			i++;
+		}
+		return out;
+	}
+
+	// The inverse of unescape_slashes for the text a writer puts in a line or choice: a `//` that follows white space and would be read as a comment
+	// gets a backslash, and one that has backslashes already gets one more.
+	static String escape_slashes(const String &p_t, bool p_choice) {
+		if (!p_t.contains("//")) {
+			return p_t;
+		}
+		String out;
+		const int n = p_t.length();
+		int i = 0;
+		while (i < n) {
+			if (p_t[i] == '/' && i + 1 < n && p_t[i + 1] == '/') {
+				int b = 0;
+				while (b < out.length() && out[out.length() - 1 - b] == '\\') {
+					b++;
+				}
+				const int start = out.length() - b;
+				const bool after_space = start > 0 && _is_space(out[start - 1]);
+				if (b >= 1 && (start == 0 || after_space)) {
+					out += "\\";
+				} else if (b == 0 && after_space) {
+					String head, comment;
+					int at = 0;
+					if (cut_speech_comment(out + "//", p_choice, head, comment, at)) {
+						out += "\\";
+					}
+				}
+				out += "//";
+				i += 2;
+				continue;
+			}
+			out += p_t[i];
+			i++;
+		}
+		return out;
 	}
 
 	// Is p_s[p_from..] one bracket group that ends the string? (Quotes keep brackets from counting.)
@@ -947,20 +1076,26 @@ struct Parser {
 				continue;
 			}
 			if (t.begins_with("}")) {
-				const String rest = t.substr(1).strip_edges();
+				String rest = t.substr(1).strip_edges();
+				String rest_comment;
+				_cut_code_comment(rest, true, rest_comment);
 				pos++;
 				if (p_top) {
 					error(line_no, col, "parse.close", "This `}` closes nothing.");
 					continue;
 				}
 				r_close_line = line_no;
-				if (rest.is_empty()) {
+				if (rest.is_empty() && rest_comment.is_empty()) {
 					term = T_CLOSE;
-				} else if (rest == "else {") {
-					term = T_ELSE;
 				} else if (rest.begins_with("else if ") && rest.ends_with("{")) {
 					term = T_ELIF;
 					r_elif_expr = rest.substr(8, rest.length() - 9).strip_edges();
+					elif_comment = rest_comment;
+				} else if (!rest_comment.is_empty() && (rest.is_empty() || rest == "else {")) {
+					error(line_no, col, "parse.close", "A `}` or `} else {` line cannot take a comment: put it on the line above, or on the line that opens the block.");
+					term = rest.is_empty() ? T_CLOSE : T_ELSE;
+				} else if (rest == "else {") {
+					term = T_ELSE;
 				} else {
 					error(line_no, col, "parse.close", "After `}` only `else {` or `else if condition {` can follow on the same line.");
 					term = T_CLOSE;
@@ -1094,6 +1229,8 @@ struct Parser {
 			nested->column = 1;
 			nested->expr = elif;
 			nested->elif = true;
+			nested->comment = elif_comment;
+			elif_comment = String();
 			place(p_stmt->blocks[1], p_stmt, 1, nested);
 			if (elif.is_empty()) {
 				error(close_line, 1, "parse.if", "`else if` needs a condition.");
@@ -1125,8 +1262,13 @@ struct Parser {
 			s->column = p_col;
 			s->speaker = speaker;
 			s->mood = mood;
+			String head;
+			int comment_at = 0;
+			if (cut_speech_comment(rest, false, head, s->comment, comment_at)) {
+				rest = head;
+			}
 			parse_tail(rest, s, p_line, p_col);
-			s->text = rest;
+			s->text = unescape_slashes(rest);
 			pos++;
 			return s;
 		}
@@ -1137,10 +1279,15 @@ struct Parser {
 			s->line = p_line;
 			s->column = p_col;
 			String rest2 = p_t.substr(1);
+			String head;
+			int comment_at = 0;
+			if (cut_speech_comment(rest2, true, head, s->comment, comment_at)) {
+				rest2 = head;
+			}
 			bool braced = false;
 			split_header_end(rest2, braced);
 			parse_tail(rest2, s, p_line, p_col);
-			s->text = rest2;
+			s->text = unescape_slashes(rest2);
 			s->braced = braced;
 			pos++;
 			if (braced) {
@@ -1156,7 +1303,9 @@ struct Parser {
 			Stmt *s = tree.make(ST_JUMP);
 			s->line = p_line;
 			s->column = p_col;
-			s->target = p_t.substr(2).strip_edges();
+			String target = p_t.substr(2).strip_edges();
+			_cut_code_comment(target, false, s->comment);
+			s->target = target;
 			if (s->target.is_empty()) {
 				error(p_line, p_col, "parse.jump", "A jump needs a target: `-> node`, `-> file:node` or `-> END`.");
 			}
@@ -1170,11 +1319,16 @@ struct Parser {
 			wend++;
 		}
 		const String word = p_t.substr(0, wend);
-		const String rest3 = p_t.substr(wend).strip_edges();
+		String rest3 = p_t.substr(wend).strip_edges();
 		const bool spaced = wend < p_t.length() && _is_space(p_t[wend]);
+		String comment; // after the code, on the same line
+		if (spaced) {
+			_cut_code_comment(rest3, word == "if" || word == "set" || word == "do" || word == "node" || word == "pool", comment);
+		}
 
 		if (word == "use" && spaced) {
 			Stmt *s = tree.make(ST_USE_CAST);
+			s->comment = comment;
 			s->line = p_line;
 			s->column = p_col;
 			const Vector<Word> w = _split_words(rest3);
@@ -1188,6 +1342,7 @@ struct Parser {
 		}
 		if (word == "speaker" && spaced) {
 			Stmt *s = tree.make(ST_SPEAKER);
+			s->comment = comment;
 			s->line = p_line;
 			s->column = p_col;
 			const Vector<Word> w = _split_words(rest3);
@@ -1218,6 +1373,7 @@ struct Parser {
 		}
 		if ((word == "node" || word == "pool") && spaced) {
 			Stmt *s = tree.make(word == "node" ? ST_NODE : ST_POOL);
+			s->comment = comment;
 			s->line = p_line;
 			s->column = p_col;
 			String head = rest3;
@@ -1253,6 +1409,7 @@ struct Parser {
 		}
 		if (word == "if" && spaced) {
 			Stmt *s = tree.make(ST_IF);
+			s->comment = comment;
 			s->line = p_line;
 			s->column = p_col;
 			String head = rest3;
@@ -1273,6 +1430,7 @@ struct Parser {
 		}
 		if (word == "set" && spaced) {
 			Stmt *s = tree.make(ST_SET);
+			s->comment = comment;
 			s->line = p_line;
 			s->column = p_col;
 			// The first assignment operator outside quotes.
@@ -1314,6 +1472,7 @@ struct Parser {
 		}
 		if (word == "do" && spaced) {
 			Stmt *s = tree.make(ST_DO);
+			s->comment = comment;
 			s->line = p_line;
 			s->column = p_col;
 			s->expr = rest3;
@@ -1322,6 +1481,7 @@ struct Parser {
 		}
 		if (word == "cue" && spaced) {
 			Stmt *s = tree.make(ST_CUE);
+			s->comment = comment;
 			s->line = p_line;
 			s->column = p_col;
 			const Vector<Word> w = _split_words(rest3);
@@ -1338,6 +1498,7 @@ struct Parser {
 		}
 		if (word == "call" && spaced) {
 			Stmt *s = tree.make(ST_CALL);
+			s->comment = comment;
 			s->line = p_line;
 			s->column = p_col;
 			s->target = rest3;
@@ -1457,7 +1618,65 @@ static void _highlight_tail(const String &p_line, int p_from, Vector<HighlightSp
 	}
 }
 
+static void _highlight_code(const String &p_line, Vector<HighlightSpan> &r_spans);
+
+// Where the comment after code starts in p_line (the `//`), or -1.
+static int _trailing_comment_at(const String &p_line) {
+	const int n = p_line.length();
+	int lead = 0;
+	while (lead < n && _is_space(p_line[lead])) {
+		lead++;
+	}
+	const String t = p_line.substr(lead).strip_edges();
+	if (t.is_empty() || t.begins_with("//") || t.begins_with("}")) {
+		return -1;
+	}
+	String speaker, mood, rest;
+	String head, comment;
+	int at = 0;
+	if (Parser::match_speaker_line(t, speaker, mood, rest)) {
+		return Parser::cut_speech_comment(rest, false, head, comment, at) ? lead + t.length() - rest.length() + at : -1;
+	}
+	if ((t == "-" || t.begins_with("- ")) && !t.begins_with("->")) {
+		const String body = t.substr(1);
+		return Parser::cut_speech_comment(body, true, head, comment, at) ? lead + 1 + at : -1;
+	}
+	if (t.begins_with("->")) {
+		at = _code_comment_at(t.substr(2), false);
+		return at < 0 ? -1 : lead + 2 + at;
+	}
+	int wend = 0;
+	while (wend < t.length() && _is_ident_char(t[wend])) {
+		wend++;
+	}
+	const String word = t.substr(0, wend);
+	if (wend >= t.length() || !_is_space(t[wend])) {
+		return -1;
+	}
+	static const char *KEYWORDS[] = { "node", "pool", "speaker", "use", "if", "set", "do", "cue", "call", nullptr };
+	for (int k = 0; KEYWORDS[k]; k++) {
+		if (word == KEYWORDS[k]) {
+			at = _code_comment_at(t.substr(wend).strip_edges(true, false), word == "if" || word == "set" || word == "do" || word == "node" || word == "pool");
+			if (at < 0) {
+				return -1;
+			}
+			return lead + t.length() - t.substr(wend).strip_edges(true, false).length() + at;
+		}
+	}
+	return -1;
+}
+
 void highlight_line(const String &p_line, Vector<HighlightSpan> &r_spans) {
+	const int at = _trailing_comment_at(p_line);
+	if (at < 0) {
+		_highlight_code(p_line, r_spans);
+		return;
+	}
+	_highlight_code(p_line.substr(0, at), r_spans);
+	_add_span(r_spans, at, p_line.strip_edges(false, true).length(), HK_COMMENT);
+}
+
+static void _highlight_code(const String &p_line, Vector<HighlightSpan> &r_spans) {
 	const int n = p_line.length();
 	int lead = 0;
 	while (lead < n && _is_space(p_line[lead])) {
@@ -1670,6 +1889,30 @@ struct Writer {
 		return String("  ").join(parts);
 	}
 
+	// The comment after code: ` // text`, or nothing.
+	static String comment_out(const Stmt *p_s) {
+		if (p_s->comment.is_empty()) {
+			return String();
+		}
+		return " //" + p_s->comment.replace("\r", " ").replace("\n", " ").strip_edges(false, true);
+	}
+
+	// What follows the `:` of a line, or the `-` of a choice (before the `{` of its body).
+	static String speech_body(const Stmt *p_s) {
+		return tail(p_s, true, Parser::escape_slashes(p_s->text, p_s->type == ST_CHOICE));
+	}
+
+	// Can the parser read the comment of a line or choice where it would be written? If not, it goes on a line of its own above.
+	static bool speech_comment_fits(const Stmt *p_s) {
+		if (p_s->comment.is_empty() || (p_s->type == ST_CHOICE && p_s->braced)) {
+			return true;
+		}
+		const String body = speech_body(p_s);
+		String head, comment;
+		int at = 0;
+		return Parser::cut_speech_comment(" " + body + comment_out(p_s), p_s->type == ST_CHOICE, head, comment, at) && head == body;
+	}
+
 	void blank(const Stmt *p_s, bool p_first) {
 		if (p_s->blank_before && !p_first) {
 			emit("\n");
@@ -1685,7 +1928,7 @@ struct Writer {
 	void write_if(const Stmt *p_s, int p_depth, bool p_elif) {
 		const String ind = indent(p_depth);
 		note_place(p_s, p_depth);
-		emit(ind + (p_elif ? "} else if " : "if ") + p_s->expr + " {\n");
+		emit(ind + (p_elif ? "} else if " : "if ") + p_s->expr + " {" + comment_out(p_s) + "\n");
 		write_block(p_s->blocks[0], p_depth + 1);
 		if (p_s->blocks.size() > 1) {
 			const Stmt::Block &e = p_s->blocks[1];
@@ -1704,6 +1947,11 @@ struct Writer {
 		if (p_s->type != ST_CHOICES) {
 			blank(p_s, p_first);
 		}
+		const bool speech = p_s->type == ST_LINE || p_s->type == ST_CHOICE;
+		const bool comment_above = speech && !speech_comment_fits(p_s);
+		if (comment_above) {
+			emit(ind + "//" + p_s->comment.replace("\r", " ").replace("\n", " ").strip_edges(false, true) + "\n");
+		}
 		for (int i = 0; i < p_s->notes.size(); i++) {
 			emit(ind + "//:" + p_s->notes[i] + "\n");
 		}
@@ -1715,7 +1963,7 @@ struct Writer {
 				emit(ind + (p_s->is_note ? "//:" : "//") + p_s->text + "\n");
 			} break;
 			case ST_USE_CAST: {
-				emit(ind + "use cast " + _quote(p_s->name) + "\n");
+				emit(ind + "use cast " + _quote(p_s->name) + comment_out(p_s) + "\n");
 			} break;
 			case ST_SPEAKER: {
 				String l = ind + "speaker " + p_s->name;
@@ -1725,7 +1973,7 @@ struct Writer {
 				for (int i = 0; i < p_s->props.size(); i++) {
 					l += " " + p_s->props[i].key + ":" + _word_out(p_s->props[i].value);
 				}
-				emit(l + "\n");
+				emit(l + comment_out(p_s) + "\n");
 			} break;
 			case ST_NODE:
 			case ST_POOL: {
@@ -1737,7 +1985,7 @@ struct Writer {
 				if (!mods.is_empty()) {
 					l += "  " + mods;
 				}
-				emit(l + " {\n");
+				emit(l + " {" + comment_out(p_s) + "\n");
 				if (!p_s->blocks.is_empty()) {
 					write_block(p_s->blocks[0], p_depth + 1);
 				}
@@ -1748,8 +1996,8 @@ struct Writer {
 				if (!p_s->mood.is_empty()) {
 					head += " (" + p_s->mood + ")";
 				}
-				const String t = tail(p_s, true, p_s->text);
-				emit(ind + head + ":" + (t.is_empty() ? String() : " " + t) + "\n");
+				const String t = speech_body(p_s);
+				emit(ind + head + ":" + (t.is_empty() ? String() : " " + t) + (comment_above ? String() : comment_out(p_s)) + "\n");
 			} break;
 			case ST_CHOICES: {
 				if (p_s->blank_before && !p_first) {
@@ -1760,8 +2008,8 @@ struct Writer {
 				}
 			} break;
 			case ST_CHOICE: {
-				const String t = tail(p_s, true, p_s->text);
-				emit(ind + "-" + (t.is_empty() ? String() : " " + t) + (p_s->braced ? " {" : "") + "\n");
+				const String t = speech_body(p_s);
+				emit(ind + "-" + (t.is_empty() ? String() : " " + t) + (p_s->braced ? " {" : "") + (comment_above ? String() : comment_out(p_s)) + "\n");
 				if (p_s->braced) {
 					if (!p_s->blocks.is_empty()) {
 						write_block(p_s->blocks[0], p_depth + 1);
@@ -1773,23 +2021,23 @@ struct Writer {
 				write_if(p_s, p_depth, false);
 			} break;
 			case ST_SET: {
-				emit(ind + "set " + p_s->name + " " + (p_s->op.is_empty() ? String("=") : p_s->op) + " " + p_s->expr + "\n");
+				emit(ind + "set " + p_s->name + " " + (p_s->op.is_empty() ? String("=") : p_s->op) + " " + p_s->expr + comment_out(p_s) + "\n");
 			} break;
 			case ST_DO: {
-				emit(ind + "do " + p_s->expr + "\n");
+				emit(ind + "do " + p_s->expr + comment_out(p_s) + "\n");
 			} break;
 			case ST_CUE: {
 				String l = ind + "cue " + _word_out(p_s->name);
 				for (int i = 0; i < p_s->args.size(); i++) {
 					l += " " + _word_out(p_s->args[i]);
 				}
-				emit(l + "\n");
+				emit(l + comment_out(p_s) + "\n");
 			} break;
 			case ST_JUMP: {
-				emit(ind + "-> " + p_s->target + "\n");
+				emit(ind + "-> " + p_s->target + comment_out(p_s) + "\n");
 			} break;
 			case ST_CALL: {
-				emit(ind + "call " + p_s->target + "\n");
+				emit(ind + "call " + p_s->target + comment_out(p_s) + "\n");
 			} break;
 			default:
 				break;
@@ -1888,6 +2136,7 @@ Dictionary stmt_to_dictionary(const Stmt *p_stmt) {
 	d["speaker"] = p_stmt->speaker;
 	d["mood"] = p_stmt->mood;
 	d["text"] = p_stmt->text;
+	d["comment"] = p_stmt->comment;
 	d["expr"] = p_stmt->expr;
 	d["op"] = p_stmt->op;
 	d["target"] = p_stmt->target;
@@ -1949,6 +2198,7 @@ Error stmt_apply_dictionary(Stmt *p_stmt, const Dictionary &p_spec) {
 	SPEC_STRING("speaker", speaker)
 	SPEC_STRING("mood", mood)
 	SPEC_STRING("text", text)
+	SPEC_STRING("comment", comment)
 	SPEC_STRING("expr", expr)
 	SPEC_STRING("op", op)
 	SPEC_STRING("target", target)

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1.0">
+		<link rel="icon" href="data:,">
+		<title>$GODOT_PROJECT_NAME</title>
+		<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; font: 14px sans-serif; color: #555; }
+#canvas { display: block; width: 100%; height: 100%; }
+#canvas:focus { outline: none; }
+#status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+#status.done { display: none; }
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<canvas id="canvas">The playground needs a browser with canvas support.</canvas>
+		<div id="status">Loading the engine</div>
+		<script src="$GODOT_URL"></script>
+		<script>
+// The docs page's iframe: the engine fills it, and tells the page how far the download is. No audio, no fullscreen, no splash.
+const GODOT_CONFIG = $GODOT_CONFIG;
+const engine = new Engine(GODOT_CONFIG);
+const status = document.getElementById('status');
+function tell(message) {
+	message.playground = true;
+	window.parent.postMessage(message, window.location.origin);
+}
+engine.startGame({
+	'onProgress': function (current, total) {
+		if (total > 0) {
+			status.textContent = 'Loading the engine ' + Math.round(100 * current / total) + '%';
+			tell({ type: 'progress', fraction: current / total });
+		}
+	},
+}).then(function () {
+	status.className = 'done';
+}, function (err) {
+	status.textContent = 'The engine did not start: ' + err;
+	tell({ type: 'failed', text: String(err) });
+});
+		</script>
+	</body>
+</html>

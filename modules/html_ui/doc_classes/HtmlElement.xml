@@ -788,7 +788,7 @@
 			<param index="0" name="paths" type="PackedStringArray" />
 			<param index="1" name="emit_events" type="bool" default="true" />
 			<description>
-				Chooses [param paths] in an [code]input type="file"[/code], as if the player had picked them: the field shows the file name (or the count), and [code]input[/code] and [code]change[/code] are dispatched when [param emit_events] is [code]true[/code]. This is how a page's own chooser answers [signal HtmlView.file_dialog_requested]; dropping files on the field does the same.
+				Chooses [param paths] in an [code]input type="file"[/code], as if the player had picked them: the field shows the file name (or the count), and [code]input[/code] and [code]change[/code] are dispatched when [param emit_events] is [code]true[/code]. This is how a page's own chooser answers [signal HtmlView.file_dialog_requested]; dropping files on the field does the same. For a field with [code skip-lint]file-mode="save"[/code] or [code skip-lint]file-mode="folder"[/code] ([code skip-lint]webkitdirectory[/code]) the one path is the file to write or the folder. A path outside [member HtmlView.allowed_roots] is refused (and left out of [param paths]) when the view is [member HtmlView.sandbox]ed; if none is left the field is unchanged.
 			</description>
 		</method>
 		<method name="set_fullscreen">
@@ -861,7 +861,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Sets a uniform of the shader this element draws with through the CSS property [code]-godot-material[/code], through [code]filter: url(...)[/code] or [code]filter: shader(...)[/code] with a shader or a ShaderMaterial, or through [code]background-image: shader(...)[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code], by the arguments of [code]shader()[/code], by the element's [code]--shader-*[/code] custom properties and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has none of those.
+				Sets a uniform of the shader this element draws with through the CSS property [code]-godot-material[/code] or [code]-godot-effect[/code] (the uniforms of an effect are [code]radius[/code] and [code]glow_color[/code] for [code]glow[/code], [code]progress[/code] and [code]edge_color[/code] for [code]dissolve[/code], [code]position[/code] and [code]shine_color[/code] for [code]shine[/code], [code]amount[/code] for [code]colorize[/code] and [code]strength[/code] for [code]crt[/code]), through [code]filter: url(...)[/code] or [code]filter: shader(...)[/code] with a shader or a ShaderMaterial, or through [code]background-image: shader(...)[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code], by the arguments of [code]shader()[/code], by the element's [code]--shader-*[/code] custom properties and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has none of those.
 			</description>
 		</method>
 		<method name="set_style">

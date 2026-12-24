@@ -50,6 +50,7 @@ class HFlowContainer;
 class HtmlUIDesigner;
 class HtmlUIEditor;
 class Label;
+class MenuButton;
 class OptionButton;
 class SpinBox;
 class TabContainer;
@@ -99,6 +100,9 @@ private:
 	GridContainer *cells = nullptr;
 	Vector<Button *> cell_buttons;
 	Tree *palette_tree = nullptr;
+	Control *layout_box = nullptr;
+	MenuButton *pin_menu = nullptr;
+	MenuButton *container_menu = nullptr;
 	bool updating = false;
 	Vector<PaletteItem> palette_items;
 	String palette_signature;
@@ -110,6 +114,8 @@ private:
 	void _direction_selected(int p_index);
 	void _justify_selected(int p_index);
 	void _gap_changed(double p_value);
+	void _pin_chosen(int p_id);
+	void _container_chosen(int p_id);
 	void _palette_activated();
 	Variant _palette_get_drag_data(const Point2 &p_point);
 	int _palette_index_at(const Point2 &p_point) const;
@@ -125,6 +131,8 @@ public:
 	void set_last(const String &p_text);
 	// What the selection is: shows the align row only for a selection of elements, the container section for a flex or grid container.
 	void set_container(bool p_visible, const String &p_display, const String &p_direction, const String &p_justify_content, const String &p_justify_items, const String &p_align_items, float p_gap);
+	// The layout presets (task 649) are for any selection of elements.
+	void set_layout_visible(bool p_visible);
 	void set_palette(const Vector<PaletteItem> &p_items);
 	const Vector<PaletteItem> &get_palette() const { return palette_items; }
 	int get_palette_count() const { return palette_items.size(); }
@@ -252,7 +260,7 @@ private:
 	void _end_gesture(const Point2 &p_point, const Keys &p_keys, bool p_commit);
 	void _live(const Vector<NodeProps> &p_edits);
 	void _clear_live();
-	bool _commit_properties(const Vector<NodeProps> &p_edits, const String &p_action);
+	bool _commit_properties(const Vector<NodeProps> &p_edits, const String &p_action, bool p_name_unnamed = false);
 	bool _pills_visible() const;
 	void _status(const String &p_text, bool p_error = false);
 	HtmlUI::DesignerElement _element_for(int p_node) const;
@@ -302,6 +310,10 @@ public:
 	bool nudge_selection(const Vector2 &p_delta, bool p_far) { return _nudge(p_delta, p_far); }
 	void align_selection(int p_mode) { _align(p_mode); }
 	void distribute_selection(int p_mode) { _distribute(p_mode); }
+	// Layout presets (task 649): p_preset 0 to LP_COUNT - 1 pins the selection like Control's anchor presets (HtmlUI::DesignerGeometry::layout_preset);
+	// the container presets turn the selected element into a row, a column, a centred box or a grid of p_columns. One undo step each.
+	void layout_preset(int p_preset);
+	void container_preset(int p_kind, int p_columns);
 	bool is_gesture_running() const { return gesture != G_NONE; }
 	// Escape: ends the drag that is running, else clears the selection. False when there was neither.
 	bool escape();

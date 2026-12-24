@@ -1,0 +1,21 @@
+<!doctype html>
+<style>
+body { margin: 0; background: #1d2433; font: bold 26px sans-serif; color: #fff }
+.c { position: absolute; width: 100px; height: 70px; box-sizing: border-box; border-radius: 10px; background: linear-gradient(#4a6cf7, #1c2f7a); display: flex; align-items: center; justify-content: center; }
+.i { position: absolute; width: 48px; height: 48px; image-rendering: pixelated; }
+/* row 1: glow on text, a box and a picture */
+#g1 { left: 20px; top: 20px; background: none; -godot-effect: glow(5px #ffcc00); }
+#g2 { left: 150px; top: 20px; -godot-effect: glow(8px #00e5ff); }
+#g3 { left: 300px; top: 30px; -godot-effect: glow(6px #ff3366); }
+/* row 2: the same glow at 0, 3 and 12 px */
+#g4 { left: 20px; top: 110px; -godot-effect: glow(0px #ffcc00); }
+#g5 { left: 150px; top: 110px; -godot-effect: glow(3px #ffcc00); }
+#g6 { left: 280px; top: 110px; -godot-effect: glow(12px #ffcc00); }
+/* row 3: dissolve at 15, 50 and 85% */
+#d1 { left: 20px; top: 210px; -godot-effect: dissolve(15%); }
+#d2 { left: 150px; top: 210px; -godot-effect: dissolve(0.5 #00e5ff); }
+#d3 { left: 280px; top: 210px; -godot-effect: dissolve(0.85); }
+</style>
+<div class=c id=g1>Glow</div><div class=c id=g2>box</div><img class=i id=g3 src="../art/icon8.png">
+<div class=c id=g4>0px</div><div class=c id=g5>3px</div><div class=c id=g6>12px</div>
+<div class=c id=d1>15%</div><div class=c id=d2>50%</div><div class=c id=d3>85%</div>

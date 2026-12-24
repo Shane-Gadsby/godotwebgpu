@@ -184,6 +184,7 @@ const Vector<LangElementInfo> &LangCatalog::get_elements() {
 const Vector<LangNameDoc> &LangCatalog::get_global_attributes() {
 	static Vector<LangNameDoc> attributes;
 	if (attributes.is_empty()) {
+		attributes.push_back(doc("file-mode", "On `<input type=file>`: `open` (the default), `save` (a path to write to, which need not exist) or `folder` (a folder, as `webkitdirectory` asks).", get_docs_url("HTML-CSS-UI-Class-HtmlView")));
 		attributes.push_back(doc("hold-duration", "Makes the element hold to confirm, as `-godot-hold-duration` does: it takes the time to hold (`0.8s`).", get_docs_url("HTML-CSS-UI-Class-HtmlView")));
 	}
 	return attributes;
@@ -219,6 +220,8 @@ static const CssDocEntry property_docs[] = {
 	{ "-godot-sound-error", "The UI sound played for the `error` cue: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
 	{ "-godot-sound-type", "The UI sound played for the `type` cue (the typewriter): a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
 	{ "-godot-text-effect", "Animates each glyph of the element's text with a preset (`wave`, `shake`, `jitter`, `tornado`, `pulse`, `rainbow`, `fade-in`, `pop`) or with an expression of your own. Several can be listed.", "#godot-extensions" },
+	{ "-godot-effect", "A built-in shader effect on the element and what is inside it, drawn through the same layer as `-godot-material`: `glow(4px #fc0)`, `dissolve(0.4)`, `shine(0.5)`, `colorize(0.5)` (0 is greyscale), `crt(1)`. A shorthand for `-godot-material`, `-godot-shader-params` and `-godot-material-margin`, so the values animate and transition.", "#godot-extensions" },
+	{ "-godot-outline", "A ring round the glyphs of the text and the raster pictures (`<img>`, canvas, video) of the element and what is inside it: `-godot-outline: 1px #000`. Drawn in one pass, with no filter group. The width and the colour animate.", "#godot-extensions" },
 	{ "-godot-typewriter", "Reveals the element's text over time, one grapheme, word or line at a time: the pace is a time per unit or characters per second (`40cps`). The text of `::before` and `::after` is typed in its place, and an element inside with a `-godot-typewriter` of its own is typed by it when this one gets to it.", "#godot-extensions" },
 	{ "-godot-typewriter-pauses", "Extra waits of the typewriter after certain characters: pairs of a string of characters and a time, such as `\".,\" 0.2s`.", "#godot-extensions" },
 	{ "-godot-typewriter-speed", "A factor on the speed of the typewriter inside the element: 2 is twice as fast, 0.5 half. It inherits.", "#godot-extensions" },

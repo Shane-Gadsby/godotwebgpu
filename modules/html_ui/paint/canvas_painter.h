@@ -31,6 +31,7 @@
 #pragma once
 
 #include "display_list.h"
+#include "paint_rebuild.h"
 
 #include "core/io/image.h"
 #include "core/templates/hash_map.h"
@@ -420,6 +421,9 @@ private:
 	LocalVector<int32_t> chunk_to_bucket; // indexed by BoxId (-1 when not in a ChunkBucket)
 	LocalVector<uint64_t> non_bucket_chunk_hash; // indexed by BoxId (0 = uncached/must fall back; nonzero = hash of own ops/items of a non-bucket chunk)
 	bool chunk_map_valid = false;
+	// Replays since the painter was made, by PaintReplayReason (sized by the first one: a painter that never replays holds nothing).
+	Vector<uint32_t> replay_counts;
+	uint8_t last_replay = PAINT_REPLAY_UNTOUCHED;
 	bool chunk_replay_enabled = true;
 	const DisplayList *last_list_ptr = nullptr;
 	uint64_t last_list_serial = 0;
@@ -489,11 +493,30 @@ private:
 	void _find_square_clips();
 	void _build_specs(const LayoutTree &p_tree, const DisplayList &p_list);
 	void _build_specs_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
+	// _build_specs_chunks() in steps: the state it carries (SpecsFold), and one function for each kind of chunk or op it meets. The ones that
+	// return bool say whether they took the op (the next one is tried when not).
+	struct SpecsFold;
+	struct SpecsKind;
+	int _specs_rounded_clip_id(const SpecsFold &s) const;
+	bool _specs_last_slice_whole(const SpecsFold &s) const;
+	void _specs_flush_run(SpecsFold &s);
+	void _specs_close_span(SpecsFold &s);
+	void _specs_close_group(SpecsFold &s);
+	void _specs_feed_draw_op(SpecsFold &s, int p_i, bool p_nearest, bool p_fill, bool p_simple, uint32_t p_hot_op, bool p_allow_mask_cut, bool p_whole);
+	bool _specs_chunk_bucket(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind);
+	bool _specs_cut_chunk(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind, int p_len);
+	bool _specs_take_old_bucket(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind, int p_len);
+	void _specs_open_bucket(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind, int p_len);
+	bool _specs_wrapped_layer(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind);
+	bool _specs_clip_body(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind);
+	bool _specs_clip_lead(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind);
+	void _specs_plain_op(SpecsFold &s, int i, const DisplayList &p_list);
+	void _count_replay(PaintReplayReason p_reason);
 	bool _ops_range_is_bucketable(const DisplayChunk *p_c, uint32_t p_begin, uint32_t p_end, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
 	bool _chunk_slice_is_bucketable(const DisplayChunk *p_c, uint32_t p_item_idx, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
 	bool _chunk_wrapped_layer_is_bucketable(const DisplayChunk *p_c, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple, uint64_t &r_wrapper_hash) const;
 	bool _swap_chunk(BoxId p_gone, BoxId p_came, const DisplayList &p_list);
-	bool _try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
+	PaintReplayReason _try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list); // PAINT_REPLAY_FAST_PATH, or why the changed chunks were not set in place
 	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_clip_checked = false);
 	void _invalidate_ancestors_and_viewports(Node *p_parent);
 	// r_with_params: the hash a call with p_layer_params would give, made in the same walk; r_layers: the plain layers pushed in the chunk.
@@ -694,6 +717,8 @@ public:
 		}
 	}
 	const Stats &get_stats() const { return stats; }
+	const Vector<uint32_t> &get_replay_counts() const { return replay_counts; } // by PaintReplayReason: how each replay went (task 620)
+	PaintReplayReason get_last_replay() const { return (PaintReplayReason)last_replay; }
 	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
 	int count_items() const;
 	// The materials the filter layers hold between them (layers with the same uniforms share one, so the engine draws their groups in one batch).

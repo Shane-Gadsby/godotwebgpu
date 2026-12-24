@@ -37,7 +37,10 @@
 	--ui-btn-clip: none;
 	--ui-panel-clip: none;
 	--ui-shadow: none;
-	--ui-focus-ring: 0 0 0 2px rgba(242, 242, 243, 0.5);
+	--ui-focus-ring: 0 0 0 2px rgba(242, 242, 243, 0.5);      /* what the keyboard or the pad is on wears: a box-shadow, or none to hide it */
+	--ui-focus-ring-inset: inset 0 0 0 2px rgba(242, 242, 243, 0.5);  /* the same inside the edge, for what a window clips (a scroll region, a tree row) */
+	--ui-focus-ring-danger: 0 0 0 3px color-mix(in srgb, var(--ui-danger) 45%, transparent);  /* a danger button */
+	--ui-selected-ring: 0 0 0 2px rgba(242, 242, 243, 0.5);   /* what marks the selected slot of a hotbar or an inventory: not a focus look, so hiding the focus ring leaves it */
 	--ui-panel-background: var(--ui-surface);
 	--ui-button-background: var(--ui-surface-raised);
 	--ui-title-ornament: "";
