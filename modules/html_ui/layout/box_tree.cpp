@@ -2938,16 +2938,51 @@ static void build_top_layer(FlowCtx &p_ctx, BoxId p_icb) {
 	}
 }
 
+// The element and text nodes of the document that are not under a display: none element: about how many boxes a build makes.
+static uint32_t count_rendered_nodes(const Dom &p_dom, const StyleResult &p_styles) {
+	uint32_t count = 0;
+	const NodeId root = p_dom.get_document_element();
+	NodeId id = root;
+	while (id != INVALID_NODE) {
+		const Node &n = p_dom.get(id);
+		bool descend = false;
+		if (n.type == NODE_TEXT) {
+			count++;
+		} else if (n.type == NODE_ELEMENT) {
+			const ComputedStyle *style = p_styles.get(p_dom, id);
+			if (style && effective_display(*style, false, false) != DISPLAY_NONE) {
+				count++;
+				descend = true;
+			}
+		}
+		if (descend && n.first_child != INVALID_NODE) {
+			id = n.first_child;
+			continue;
+		}
+		// The next sibling of this node, or of the nearest ancestor that has one.
+		while (id != root && p_dom.get(id).next_sibling == INVALID_NODE) {
+			id = p_dom.get(id).parent;
+		}
+		id = id == root ? INVALID_NODE : p_dom.get(id).next_sibling;
+	}
+	return count;
+}
+
 void FlowCtx::build() {
 	// Reset.
 	tree.boxes.clear();
 	{
-		// A box for about every node (a few more for anonymous and pseudo-element ones): one block for the array, not a growth by half at a time.
-		// (A small page is left to grow by itself: a few boxes cost less than the room for a handful too many.)
+		// A box for about every node that can have one (a few more for anonymous and pseudo-element ones): one block for the array, not a growth
+		// by half at a time. (A small page is left to grow by itself: a few boxes cost less than the room for a handful too many.) What is
+		// under display: none has no box, and is often most of a page (a tooltip in every cell, closed menus and dialogues), so it is not
+		// counted (task 817).
 		const uint32_t live = dom.get_live_node_count();
-		const uint32_t wanted = live + live / 8;
-		if (live > 64 && tree.boxes.get_capacity() < wanted) {
-			tree.boxes.reserve(wanted);
+		if (live > 64 && tree.boxes.get_capacity() < live + live / 8) {
+			const uint32_t rendered = count_rendered_nodes(dom, styles);
+			const uint32_t wanted = rendered + rendered / 8;
+			if (tree.boxes.get_capacity() < wanted) {
+				tree.boxes.reserve(wanted);
+			}
 		}
 	}
 	tree.node_to_box.clear();

@@ -248,6 +248,26 @@ TEST_CASE("[HtmlUI][LoadWork] a box tree of a thousand boxes is built with few a
 	CHECK_MESSAGE(count <= 1300, "the box tree allocated too much");
 }
 
+TEST_CASE("[HtmlUI][LoadWork] no room is kept for boxes that display: none does not make") {
+	// A tooltip in every cell, all hidden: most of the page's nodes have no box (task 817).
+	TestHtmlUIFlow::Doc d;
+	for (int i = 0; i < 200; i++) {
+		const NodeId cell = d.div(d.body, 100, 10);
+		ComputedStyle hidden = TestHtmlUIFlow::Doc::block();
+		hidden.display = DISPLAY_NONE;
+		const NodeId tip = d.add(cell, "div", hidden);
+		for (int k = 0; k < 6; k++) {
+			d.add(tip, "div", TestHtmlUIFlow::Doc::block());
+		}
+	}
+	d.layout();
+	print_line(vformat("LOADWORK hidden boxes: %d boxes, room for %d, %d nodes", (int64_t)d.tree.boxes.size(), (int64_t)d.tree.boxes.get_capacity(), (int64_t)d.dom.get_live_node_count()));
+	CHECK(d.tree.boxes.size() > 200);
+	CHECK(d.dom.get_live_node_count() > 1600);
+	// Before: room for every node, 1,800 boxes of about 700 bytes for the 203 made.
+	CHECK_MESSAGE(d.tree.boxes.get_capacity() <= d.tree.boxes.size() * 3 / 2, "room was kept for hidden boxes");
+}
+
 static HtmlView *new_view() {
 	HtmlView *v = memnew(HtmlView);
 	v->set_size(Size2(300, 200));
