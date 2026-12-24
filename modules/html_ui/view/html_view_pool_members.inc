@@ -190,6 +190,8 @@ POOL_MEMBER(scroll_positions, REFUSED, "scrolled: a view that is scrolled is ref
 POOL_MEMBER(scrollbar_style, PROPERTY, "a property of the view, set back to a new view's value")
 POOL_MEMBER(document_scroll, REFUSED, "scrolled: a view that is scrolled is refused")
 POOL_MEMBER(handles, REFUSED, "a script holds an element of the page")
+POOL_MEMBER(detached, REFUSED, "the page was changed by a script, a component or a reload, not by its bindings")
+POOL_MEMBER(detached_sweep_queued, KEEP, "a queued sweep finds nothing to free after a load or a reset")
 POOL_MEMBER(anim_dirty, RESET, "MOTION: the animation clock and what hangs on it go back to 0")
 POOL_MEMBER(listeners, REFUSED, "a script added an event listener")
 POOL_MEMBER(listener_counts, REFUSED, "a script added an event listener")

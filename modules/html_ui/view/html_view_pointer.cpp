@@ -538,7 +538,7 @@ void Pointers::tick(HtmlView &p_view, double p_delta) {
 	const double t = now();
 	if (touches.size() == 1) {
 		Touch &tr = touches[0];
-		if (!tr.moved && !tr.long_press_done && !tr.cancelled && t - tr.start_time >= interaction_setting("html_ui/gestures/long_press_time", 0.5f)) {
+		if (!tr.moved && !tr.long_press_done && !tr.cancelled && t - tr.start_time >= interaction_setting("html_ui/gestures/long_press_time", 500.0f) / 1000.0) {
 			tr.long_press_done = true;
 			_long_press(p_view, tr);
 		}

@@ -60,7 +60,8 @@ static HtmlView *make_view(const String &p_html, const Vector2 &p_position = Vec
 	return view;
 }
 
-static Dictionary linear(double p_duration = 1) {
+// HtmlElement's motions take milliseconds; CanvasItem's take seconds.
+static Dictionary linear(double p_duration = 1000) {
 	Dictionary d;
 	d["duration"] = p_duration;
 	d["easing"] = "linear";
@@ -99,7 +100,7 @@ TEST_CASE("[SceneTree][HtmlUI][Motion] translate_to: an element to an element of
 
 	Node2D *node = memnew(Node2D);
 	SceneTree::get_singleton()->get_root()->add_child(node);
-	node->translate_to(to->get_element_by_id("slot"), linear());
+	node->translate_to(to->get_element_by_id("slot"), linear(1));
 	CanvasItemMotion::process_all(1);
 	CHECK(node->get_position().is_equal_approx(Vector2(630, 180)));
 

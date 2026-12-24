@@ -576,14 +576,14 @@ TEST_CASE("[HtmlUI][Sound] the reduced-sound preference keeps press, open, close
 			return f.rec.joined();
 		}
 	};
-	const String normal = Run::go(HtmlView::SOUNDS_NORMAL, 0, css);
+	const String normal = Run::go(HtmlView::SOUND_NORMAL, 0, css);
 	CHECK(normal.contains("hover:h@a"));
 	CHECK(normal.contains("press:p@a"));
 	CHECK(normal.contains("focus:f@"));
 	CHECK(normal.contains("change:ch@cb"));
 	CHECK(normal.contains("open:o@dlg"));
 	CHECK(normal.contains("close:c@dlg"));
-	const String reduced = Run::go(HtmlView::SOUNDS_REDUCED, 0, css);
+	const String reduced = Run::go(HtmlView::SOUND_REDUCED, 0, css);
 	CHECK_FALSE(reduced.contains("hover:"));
 	CHECK_FALSE(reduced.contains("focus:"));
 	CHECK_FALSE(reduced.contains("change:"));
@@ -592,14 +592,14 @@ TEST_CASE("[HtmlUI][Sound] the reduced-sound preference keeps press, open, close
 	CHECK(reduced.contains("close:c@dlg"));
 	CHECK(reduced.contains("error:e@a"));
 	// Auto follows the project setting; the view's own choice beats it either way.
-	CHECK(Run::go(HtmlView::SOUNDS_AUTO, 2, css) == reduced);
-	CHECK(Run::go(HtmlView::SOUNDS_AUTO, 1, css) == normal);
-	CHECK(Run::go(HtmlView::SOUNDS_NORMAL, 2, css) == normal);
-	CHECK(Run::go(HtmlView::SOUNDS_REDUCED, 1, css) == reduced);
+	CHECK(Run::go(HtmlView::SOUND_AUTO, 2, css) == reduced);
+	CHECK(Run::go(HtmlView::SOUND_AUTO, 1, css) == normal);
+	CHECK(Run::go(HtmlView::SOUND_NORMAL, 2, css) == normal);
+	CHECK(Run::go(HtmlView::SOUND_REDUCED, 1, css) == reduced);
 	ProjectSettings::get_singleton()->set_setting("html_ui/accessibility/reduced_sound", 0);
 	// A script's own named sound is the game's call, not a page cue: not reduced.
 	Fixture f("<p>x</p>");
-	f.view->set_reduced_sound(HtmlView::SOUNDS_REDUCED);
+	f.view->set_reduced_sound(HtmlView::SOUND_REDUCED);
 	CHECK(f.view->is_sound_reduced());
 	CHECK(f.view->play_ui_sound("whatever"));
 }
@@ -691,15 +691,15 @@ TEST_CASE("[HtmlUI][Sound] -godot-prefers-reduced-sound follows the reduced-soun
 	Fixture f(page);
 	CHECK(color(f) == "rgb(0, 0, 255)");
 	CHECK(f.el("x")->get_computed_style("margin-top") == "7px");
-	f.view->set_reduced_sound(HtmlView::SOUNDS_REDUCED);
+	f.view->set_reduced_sound(HtmlView::SOUND_REDUCED);
 	f.view->update_now();
 	CHECK(color(f) == "rgb(255, 0, 0)");
 	CHECK(f.el("x")->get_computed_style("margin-top") != "7px");
-	f.view->set_reduced_sound(HtmlView::SOUNDS_NORMAL);
+	f.view->set_reduced_sound(HtmlView::SOUND_NORMAL);
 	f.view->update_now();
 	CHECK(color(f) == "rgb(0, 0, 255)");
 	// Auto follows the project setting.
-	f.view->set_reduced_sound(HtmlView::SOUNDS_AUTO);
+	f.view->set_reduced_sound(HtmlView::SOUND_AUTO);
 	ProjectSettings::get_singleton()->set_setting("html_ui/accessibility/reduced_sound", 2);
 	f.view->refresh_accessibility_settings();
 	f.view->update_now();
@@ -707,7 +707,7 @@ TEST_CASE("[HtmlUI][Sound] -godot-prefers-reduced-sound follows the reduced-soun
 	ProjectSettings::get_singleton()->set_setting("html_ui/accessibility/reduced_sound", 0);
 	// The standard name does not exist, and a page asking for it gets nothing from us (as in a browser).
 	Fixture g("<style>#x{color:blue} @media (prefers-reduced-sound: reduce) { #x{color:red} }</style><p id='x'>t</p>");
-	g.view->set_reduced_sound(HtmlView::SOUNDS_REDUCED);
+	g.view->set_reduced_sound(HtmlView::SOUND_REDUCED);
 	g.view->update_now();
 	CHECK(color(g) == "rgb(0, 0, 255)");
 }

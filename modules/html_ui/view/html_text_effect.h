@@ -70,6 +70,9 @@ public:
 	int get_word_count() const { return word_count; }
 	float get_elapsed() const { return elapsed; }
 	float get_age() const { return age; }
+	// Script times are milliseconds.
+	double get_elapsed_msec() const { return (double)elapsed * 1000.0; }
+	double get_age_msec() const { return (double)age * 1000.0; }
 	bool is_reduced_motion() const { return reduced_motion; }
 	Array get_args() const { return args; }
 	void set_offset(const Vector2 &p_offset) { offset = p_offset; }

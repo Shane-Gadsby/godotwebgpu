@@ -54,6 +54,13 @@ String HtmlView::_console_element_label(NodeId p_node, uint32_t p_generation) co
 	if (n.type != NODE_ELEMENT) {
 		return "#text";
 	}
+	NodeId root = p_node;
+	while (dom.get(root).parent != INVALID_NODE) {
+		root = dom.get(root).parent;
+	}
+	if (dom.get(root).type != NODE_DOCUMENT) {
+		return String(); // taken out of the page: nothing to link
+	}
 	String label = String(n.tag);
 	if (!String(n.id).is_empty()) {
 		label += "#" + String(n.id);

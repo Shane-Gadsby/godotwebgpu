@@ -469,7 +469,7 @@ void HtmlView::_bind_limits_methods() {
 	BIND_LIMIT(update_budget_ms)
 #undef BIND_LIMIT
 	ClassDB::bind_method(D_METHOD("set_sandbox", "enabled"), &HtmlView::set_sandbox);
-	ClassDB::bind_method(D_METHOD("get_sandbox"), &HtmlView::get_sandbox);
+	ClassDB::bind_method(D_METHOD("is_sandbox"), &HtmlView::get_sandbox);
 	ClassDB::bind_method(D_METHOD("set_allowed_roots", "roots"), &HtmlView::set_allowed_roots);
 	ClassDB::bind_method(D_METHOD("get_allowed_roots"), &HtmlView::get_allowed_roots);
 	ClassDB::bind_method(D_METHOD("set_sandbox_file_types", "types"), &HtmlView::set_sandbox_file_types);
@@ -478,7 +478,7 @@ void HtmlView::_bind_limits_methods() {
 	ClassDB::bind_method(D_METHOD("get_sandbox_allowed_calls"), &HtmlView::get_sandbox_allowed_calls);
 	ClassDB::bind_method(D_METHOD("is_update_suspended"), &HtmlView::is_update_suspended);
 	ADD_GROUP("Sandbox", "");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sandbox"), "set_sandbox", "get_sandbox");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sandbox"), "set_sandbox", "is_sandbox");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "allowed_roots"), "set_allowed_roots", "get_allowed_roots");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "sandbox_file_types"), "set_sandbox_file_types", "get_sandbox_file_types");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "sandbox_allowed_calls"), "set_sandbox_allowed_calls", "get_sandbox_allowed_calls");

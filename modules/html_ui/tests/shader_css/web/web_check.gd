@@ -17,7 +17,7 @@ func _ready() -> void:
 	for n in points.keys():
 		total += 1
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		add_child(view)
 		view.position = Vector2.ZERO
 		view.size = Vector2(SIZE)

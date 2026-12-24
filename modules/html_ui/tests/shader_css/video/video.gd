@@ -13,7 +13,7 @@ var frame := 0
 func _initialize() -> void:
 	root.size = Vector2i(800, 450)
 	view = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(800, 450)

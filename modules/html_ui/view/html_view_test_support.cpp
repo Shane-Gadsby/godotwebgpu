@@ -42,7 +42,7 @@ void HtmlView::set_manual_clock(bool p_manual) {
 }
 
 void HtmlView::_bind_test_methods() {
-	ClassDB::bind_method(D_METHOD("set_manual_clock", "enabled"), &HtmlView::set_manual_clock);
-	ClassDB::bind_method(D_METHOD("is_manual_clock"), &HtmlView::is_manual_clock);
-	ClassDB::bind_method(D_METHOD("process_frame_for_test", "delta"), &HtmlView::process_frame_for_test);
+	ClassDB::bind_method(D_METHOD("_set_manual_clock", "enabled"), &HtmlView::set_manual_clock);
+	ClassDB::bind_method(D_METHOD("_is_manual_clock"), &HtmlView::is_manual_clock);
+	ClassDB::bind_method(D_METHOD("_process_frame_for_test", "msec"), &HtmlView::_process_frame_for_test_msec);
 }

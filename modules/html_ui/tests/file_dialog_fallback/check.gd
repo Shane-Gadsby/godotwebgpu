@@ -18,7 +18,7 @@ func _dialogs() -> Array:
 
 func _run() -> void:
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.size = Vector2(640, 480)
 	view.call("load_html_string", "<style>body{margin:12px;font:14px Arial}</style><input id=f type=file accept='.png,.jpg'><input id=m type=file multiple style='margin-left:200px'>")

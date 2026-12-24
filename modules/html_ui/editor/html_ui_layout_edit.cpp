@@ -31,6 +31,7 @@
 // The UI screen's Layout pane (task 282, DESIGN.md "Layout pane"): the grid and flex containers of the page, the overlays of the
 // ones the user switched on (geometry from layout_model.h, read off the live preview), and the box model's edits as text patches.
 
+#include "../view/html_element.h"
 #include "cdp/html_ui_cdp.h"
 #include "html_ui_changes_pane.h"
 #include "html_ui_editor_plugin.h"
@@ -82,7 +83,8 @@ String _declared_of(Object *p_view, Object *p_element, const String &p_property)
 	if (!p_view || !p_element) {
 		return String();
 	}
-	const Array declarations = p_view->call("get_matched_declarations", p_element);
+	HtmlElement *element = Object::cast_to<HtmlElement>(p_element);
+	const Array declarations = element ? Array(element->get_matched_declarations()) : Array();
 	for (int i = 0; i < declarations.size(); i++) {
 		const Dictionary d = declarations[i];
 		if (String(d.get("property", String())) == p_property && !bool(d.get("overridden", false)) && !bool(d.get("disabled", false)) && !bool(d.get("invalid", false))) {

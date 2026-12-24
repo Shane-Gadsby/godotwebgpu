@@ -470,8 +470,40 @@ using namespace HtmlUI;
 	ERR_FAIL_NULL_V_MSG(view, m_ret, m_name ": the HtmlElement is no longer valid (its element was removed or its view freed)."); \
 	ERR_FAIL_COND_V_MSG(!view->is_inside_tree(), m_ret, m_name " needs the HtmlView inside the scene tree.");
 
+namespace {
+
+// HTML UI times are milliseconds. CanvasItemMotion (the engine's own, in seconds) is given a number as an "ms" string; strings with a
+// unit ("500ms", "0.5s") pass as written. false, with an error that names the call, for anything that is not a time.
+bool _options_in_msec(const Dictionary &p_options, Dictionary &r_options, const char *p_call, const char *const *p_keys) {
+	r_options = p_options.duplicate();
+	for (int i = 0; p_keys[i]; i++) {
+		if (!r_options.has(p_keys[i])) {
+			continue;
+		}
+		const Variant value = r_options[p_keys[i]];
+		if (value.is_num()) {
+			const double msec = value;
+			if (msec > 0.0 && msec < 10.0) {
+				WARN_PRINT(vformat("%s: %s is %s ms. HTML UI times are in milliseconds, not seconds.", p_call, p_keys[i], String::num(msec)));
+			}
+			r_options[p_keys[i]] = String::num(msec) + "ms";
+		} else {
+			double seconds = 0.0;
+			ERR_FAIL_COND_V_MSG(!CanvasItemMotion::parse_time(value, seconds), false, vformat("%s: %s takes milliseconds (500) or a string (\"500ms\").", p_call, p_keys[i]));
+		}
+	}
+	return true;
+}
+
+} // namespace
+
 Ref<CanvasItemMotion> HtmlElement::translate_to(const Variant &p_target, const Dictionary &p_options) {
 	MOTION_VIEW(Ref<CanvasItemMotion>(), "translate_to()");
+	static const char *const times[] = { "duration", "delay", "stagger", nullptr };
+	Dictionary options;
+	if (!_options_in_msec(p_options, options, "translate_to()", times)) {
+		return Ref<CanvasItemMotion>();
+	}
 	const bool reduced = ElementMotions::prefers_reduced_motion(view);
 	const int copies = CanvasItemMotion::get_copy_count(p_options);
 	LocalVector<CanvasItemMotion::Body *> bodies;
@@ -481,17 +513,27 @@ Ref<CanvasItemMotion> HtmlElement::translate_to(const Variant &p_target, const D
 	for (int i = 0; i < copies; i++) {
 		bodies.push_back(ElementMotions::make_picture(view, node));
 	}
-	return CanvasItemMotion::move(view, bodies, p_target, p_options, reduced);
+	return CanvasItemMotion::move(view, bodies, p_target, options, reduced);
 }
 
 Ref<CanvasItemMotion> HtmlElement::play_effect(const StringName &p_effect, const Dictionary &p_options) {
 	MOTION_VIEW(Ref<CanvasItemMotion>(), "play_effect()");
-	return CanvasItemMotion::play(view, memnew(ElementEffectBody(Ref<HtmlElement>(this))), p_effect, p_options, ElementMotions::prefers_reduced_motion(view));
+	static const char *const times[] = { "duration", "delay", nullptr };
+	Dictionary options;
+	if (!_options_in_msec(p_options, options, "play_effect()", times)) {
+		return Ref<CanvasItemMotion>();
+	}
+	return CanvasItemMotion::play(view, memnew(ElementEffectBody(Ref<HtmlElement>(this))), p_effect, options, ElementMotions::prefers_reduced_motion(view));
 }
 
 Node2D *HtmlElement::burst(const Variant &p_look, const Dictionary &p_options) {
 	MOTION_VIEW(nullptr, "burst()");
-	return ParticleBurst::spawn_from(this, view->get_window(), p_look, p_options, ElementMotions::prefers_reduced_motion(view));
+	static const char *const times[] = { "duration", nullptr };
+	Dictionary options;
+	if (!_options_in_msec(p_options, options, "burst()", times)) {
+		return nullptr;
+	}
+	return ParticleBurst::spawn_from(this, view->get_window(), p_look, options, ElementMotions::prefers_reduced_motion(view));
 }
 
 void HtmlElement::follow(Object *p_target, const Dictionary &p_options) {

@@ -35,6 +35,8 @@
 #include "core/object/ref_counted.h"
 #include "core/variant/typed_array.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 class HtmlView;
 class Node2D;
 class HtmlEvent;
@@ -107,13 +109,13 @@ public:
 	bool is_checked() const;
 	// Constraint validation (view/form_validation.cpp).
 	bool check_validity() const;
-	bool report_validity() const;
+	bool report_validity();
 	bool will_validate() const;
 	String get_validation_message() const;
 	void set_custom_validity(const String &p_message);
 	Dictionary get_validity() const;
-	void request_submit() const;
-	void reset_form() const;
+	void request_submit();
+	void reset_form();
 	void set_selection_range(int p_start, int p_end);
 	Vector2i get_selection_range() const;
 	String get_selected_text() const;
@@ -212,6 +214,10 @@ public:
 	double get_current_time() const;
 	void set_current_time(double p_seconds);
 	double get_duration() const;
+	// Script times are milliseconds (the calls above stay in seconds, for C++).
+	double get_current_time_msec() const { return get_current_time() * 1000.0; }
+	void set_current_time_msec(double p_msec) { set_current_time(p_msec / 1000.0); }
+	double get_duration_msec() const { return get_duration() * 1000.0; }
 	void set_preserves_pitch(bool p_preserves);
 	bool get_preserves_pitch() const;
 	void set_muted(bool p_muted);
@@ -286,4 +292,94 @@ public:
 	String get_popover() const;
 
 	~HtmlElement();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	void set_scroll_offset(const Vector2 &p_offset) { scroll_to(p_offset, 1); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool _deprecated_state_machine_load(const String &p_id) {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_load()", "load_state_machine()");
+		return state_machine_load(p_id);
+	}
+	bool _deprecated_state_machine_load_data(const String &p_json) {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_load_data()", "load_state_machine_data()");
+		return state_machine_load_data(p_json);
+	}
+	bool _deprecated_state_machine_start() {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_start()", "start_state_machine()");
+		return state_machine_start();
+	}
+	void _deprecated_state_machine_stop() {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_stop()", "stop_state_machine()");
+		state_machine_stop();
+	}
+	bool _deprecated_state_machine_set_input(const String &p_name, const Variant &p_value) {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_set_input()", "set_state_machine_input()");
+		return state_machine_set_input(p_name, p_value);
+	}
+	Variant _deprecated_state_machine_get_input(const String &p_name) const {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_get_input()", "get_state_machine_input()");
+		return state_machine_get_input(p_name);
+	}
+	bool _deprecated_state_machine_fire(const String &p_name) {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_fire()", "fire_state_machine_event()");
+		return state_machine_fire(p_name);
+	}
+	void _deprecated_state_machine_reset_input(const String &p_name) {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_reset_input()", "reset_state_machine_input()");
+		state_machine_reset_input(p_name);
+	}
+	bool _deprecated_state_machine_override_state(const String &p_state, bool p_tick) {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_override_state()", "override_state_machine_state()");
+		return state_machine_override_state(p_state, p_tick);
+	}
+	void _deprecated_state_machine_post_pointer(const String &p_kind, const Vector2 &p_position) {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_post_pointer()", "post_pointer_event()");
+		state_machine_post_pointer(p_kind, p_position);
+	}
+	void _deprecated_state_machine_set_open_url_policy(const PackedStringArray &p_whitelist, bool p_require_user_interaction) {
+		HtmlUI::warn_deprecated("HtmlElement.state_machine_set_open_url_policy()", "set_state_machine_open_url_policy()");
+		state_machine_set_open_url_policy(p_whitelist, p_require_user_interaction);
+	}
+	void _deprecated_queue_draw() {
+		HtmlUI::warn_deprecated("HtmlElement.queue_draw()", "queue_redraw()");
+		queue_draw();
+	}
+	bool _deprecated_play_sound(const String &p_event) {
+		HtmlUI::warn_deprecated("HtmlElement.play_sound()", "play_ui_sound_for()");
+		return play_sound(p_event);
+	}
+	Vector2 _deprecated_get_scroll_position() const {
+		HtmlUI::warn_deprecated("HtmlElement.get_scroll_position()", "get_scroll_offset()");
+		return get_scroll_position();
+	}
+	double _deprecated_get_current_frame() const {
+		HtmlUI::warn_deprecated("HtmlElement.get_current_frame()", "get_frame()");
+		return get_current_frame();
+	}
+	void _deprecated_set_current_frame(double p_frame) {
+		HtmlUI::warn_deprecated("HtmlElement.set_current_frame()", "set_frame()");
+		set_current_frame(p_frame);
+	}
+	bool _deprecated_get_preserves_pitch() const {
+		HtmlUI::warn_deprecated("HtmlElement.get_preserves_pitch()", "is_preserves_pitch()");
+		return get_preserves_pitch();
+	}
+
+public:
+	// The style inspection calls, about this element (they were HtmlView's).
+	Dictionary get_computed_styles();
+	String get_part_computed_style(const String &p_part, const String &p_property);
+	TypedArray<Dictionary> get_matched_declarations();
+	TypedArray<Dictionary> get_inherited_declarations();
+	PackedStringArray get_default_computed_properties();
+
+public:
+	// Bound with HtmlView::ScrollBehavior, which this header cannot name.
+	template <typename T>
+	void scroll_to_as(const Vector2 &p_position, T p_behavior) { scroll_to(p_position, (int)p_behavior); }
+	template <typename T>
+	void scroll_by_as(const Vector2 &p_delta, T p_behavior) { scroll_by(p_delta, (int)p_behavior); }
 };

@@ -46,7 +46,7 @@ func _run() -> void:
 	for n in names:
 		var text := FileAccess.get_file_as_string("%s/fixtures/%s.html" % [dir, n])
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.custom_minimum_size = Vector2(800, 600)
@@ -68,13 +68,13 @@ func _run() -> void:
 			var client: Vector2 = el.call("get_client_size")
 			entry["scroll"] = [roundi(scroll.x), roundi(scroll.y)]
 			entry["client"] = [roundi(client.x), roundi(client.y)]
-			entry["rest"] = _pair(el.call("get_scroll_position"))
+			entry["rest"] = _pair(el.call("get_scroll_offset"))
 			el.call("scroll_to", Vector2(-1e5, -1e5))
 			view.call("update_now")
-			entry["min"] = _pair(el.call("get_scroll_position"))
+			entry["min"] = _pair(el.call("get_scroll_offset"))
 			el.call("scroll_to", Vector2(1e5, 1e5))
 			view.call("update_now")
-			entry["max"] = _pair(el.call("get_scroll_position"))
+			entry["max"] = _pair(el.call("get_scroll_offset"))
 			el.call("scroll_to", Vector2.ZERO)
 			result[id] = entry
 		var f := FileAccess.open("%s/%s.json" % [out_dir, n], FileAccess.WRITE)

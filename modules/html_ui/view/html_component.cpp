@@ -951,6 +951,24 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		HashMap<NodeId, Instance>::Iterator existing = instances.find(n);
 		if (existing) {
 			if (existing->value.generation == dom.get(n).generation) {
+				if (!existing->value.detached) {
+					continue;
+				}
+				// Put back after remove(): the content is already expanded, the script starts again.
+				existing->value.detached = false;
+				const ComponentDefinition back_def = *def;
+				use_site = n;
+				Template *back = _get_template(p_view, tag, back_def);
+				const Ref<Script> back_script = back ? back->script : Ref<Script>();
+				if (back_script.is_valid()) {
+					const uint32_t generation = dom.get(n).generation;
+					const Ref<RefCounted> object = _instantiate_script(p_view, back_script, String(tag));
+					HashMap<NodeId, Instance>::Iterator again = instances.find(n);
+					if (again && again->value.generation == generation) {
+						again->value.object = object;
+						fresh.push_back({ n, generation });
+					}
+				}
 				continue;
 			}
 			instances.remove(existing); // A stale entry of a destroyed node whose index was reused.
@@ -1045,6 +1063,28 @@ void ViewComponents::subtree_removed(HtmlView &p_view, NodeId p_root) {
 		}
 	}
 	// After the bookkeeping, because a script's `_removed` may touch the DOM.
+	for (const Ref<RefCounted> &o : objects) {
+		_call(p_view, o.ptr(), SNAME("_removed"), nullptr, 0);
+	}
+}
+
+void ViewComponents::subtree_detached(HtmlView &p_view, NodeId p_root) {
+	Dom &dom = p_view.get_dom();
+	if (instances.is_empty() || !dom.is_alive(p_root)) {
+		return;
+	}
+	Vector<Ref<RefCounted>> objects;
+	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		HashMap<NodeId, Instance>::Iterator it = instances.find(n);
+		if (it && it->value.generation == dom.get(n).generation) {
+			if (it->value.object.is_valid() && it->value.ready) {
+				objects.push_back(it->value.object);
+			}
+			it->value.object = Ref<RefCounted>();
+			it->value.ready = false;
+			it->value.detached = true;
+		}
+	}
 	for (const Ref<RefCounted> &o : objects) {
 		_call(p_view, o.ptr(), SNAME("_removed"), nullptr, 0);
 	}

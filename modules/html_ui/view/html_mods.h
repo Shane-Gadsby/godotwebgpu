@@ -34,6 +34,8 @@
 #include "core/variant/dictionary.h"
 #include "core/variant/typed_array.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 class HtmlMod;
 class HtmlView;
 
@@ -78,6 +80,17 @@ public:
 	static String get_mods_folder();
 	static TypedArray<HtmlMod> scan(const String &p_folder = String());
 	static Ref<HtmlMod> load_mod(const String &p_folder);
+
+public:
+	// Deprecated names (html_deprecation.h).
+	static void _deprecated_set_source_policy(const String &p_folder, ScriptPolicy p_policy) {
+		HtmlUI::warn_deprecated("HtmlMods.set_source_policy()", "set_source_script_policy()");
+		set_source_policy(p_folder, p_policy);
+	}
+	static void _deprecated_set_mod_policy(const String &p_id, ScriptPolicy p_policy) {
+		HtmlUI::warn_deprecated("HtmlMods.set_mod_policy()", "set_mod_script_policy()");
+		set_mod_policy(p_id, p_policy);
+	}
 };
 
 VARIANT_ENUM_CAST(HtmlMods::ScriptPolicy);

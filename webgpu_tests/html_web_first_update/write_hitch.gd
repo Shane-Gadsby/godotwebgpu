@@ -1,5 +1,5 @@
 extends Node
-## Task 806: the frame the HTML UI glyph cache write lands in (html_ui/text/glyph_cache_dir, user://html_ui_glyphs).
+## Task 806: the frame the HTML UI glyph cache write lands in (html_ui/text/glyph_cache_folder, user://html_ui_glyphs).
 ## An autoload of a scratch copy of a project. Web: write_hitch.mjs times the frames and this only marks start and write.
 ## Native: times the frames itself, prints one "HITCH {json}" line and quits.
 

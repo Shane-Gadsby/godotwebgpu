@@ -211,7 +211,7 @@ TEST_CASE("[HtmlUI][Components] script lifecycle: _ready, _attribute_changed, _r
 
 		host->remove();
 		CHECK(comp->get("log") == Variant(Array({ "ready:3:true", "attr:count:3:4", "attr:label::x", "attr:count:4:", "removed" })));
-		CHECK_FALSE(host->is_valid());
+		CHECK(host->is_valid()); // taken out, not destroyed
 		memdelete(view);
 	}
 	GDScriptLanguage::get_singleton()->finish();

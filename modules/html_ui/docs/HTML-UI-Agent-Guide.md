@@ -41,7 +41,7 @@ checked by hand, not by a test, so a claim in them that this guide contradicts i
 | Menu, then settings, then back | `HtmlScreenStack` | `visible` on several views |
 | Buttons shown as key or pad glyphs | `<godot-input action="jump">` | images and device checks |
 | A Godot Control or 3D view in the page | `<godot-slot name="x">` and a child Control named `x` | positioning it by script |
-| A graph, meter or minimap drawn in the page | `element.on_draw(func(d): d.draw_arc(...))`, then `queue_draw()` (section 7) | a `<godot-slot>` Control that draws, or a `<canvas>` you repaint |
+| A graph, meter or minimap drawn in the page | `element.on_draw(func(d): d.draw_arc(...))`, then `queue_redraw()` (section 7) | a `<godot-slot>` Control that draws, or a `<canvas>` you repaint |
 | A page in the 3D world | `HtmlView3D` | a SubViewport of your own |
 | Whole ready-made game screens | the UI kit: Project > Tools > Add UI Kit..., source `modules/html_ui/kits/game_ui`. Twelve screens: main menu, pause, settings, HUD, inventory, dialogue, shop, loading, save slots, credits, game over, leaderboard. Its pages are written the way this guide says (the script is the model, `bind:` and `on:` everywhere, no `inner_html`), so read one before writing the same kind of screen | starting from nothing |
 | A conversation (a `.talk` file) on screen | one of the kit's six dialogue templates (section 7, "Dialogue templates") | a box of your own bound by hand |
@@ -71,8 +71,8 @@ does not fit its box, accessibility errors. Each finding is one line, `res://ui/
   its own solid background); a bound method call (`bind:text="name()"`) is a warning because the sample model has no methods, so bind a variable.
 - **What the overflow finder skips**: text that nobody sees (`visibility: hidden`, the inside of a `<select>`) and text in a box that scrolls (`overflow: auto` or
   `scroll`); a box with `overflow: hidden` and text longer than it is still reported. A component's `:host` rules are not reported as invalid selectors in a component's own file.
-- **What to read next**: a `page.css-dropped` line is a declaration the engine ignored: `get_matched_declarations()` and section 5 say why. A
-  `page.console` line carries its own next step. A `page.text-overflow` line is the layout: `view.dump_layout()` and `find_text_overflows()` (section 8).
+- **What to read next**: a `page.css-dropped` line is a declaration the engine ignored: `element.get_matched_declarations()` and section 5 say why. A
+  `page.console` line carries its own next step. A `page.text-overflow` line is the layout: `view._dump_layout()` and `find_text_overflows()` (section 8).
 
 The same messages are printed by the running game, in the same shape (`HtmlView: res://ui/shop.html:12:5: <link href="theme.css">: the style
 sheet 'res://ui/theme.css' does not exist, so the page is drawn without it. Check the href: ...`), once each however often they repeat, and the
@@ -89,8 +89,8 @@ whole of the change: nothing is thrown, and a custom event name with a dash (`in
 Then, in order of cost:
 
 - **Behaviour**: an `HtmlUITester` script (section 8), also headless. It owns the clock, so waiting for an animation takes no real time.
-- **Why does it look like this**: `view.get_matched_declarations(el)` (every rule, with `overridden`), `el.get_computed_style("width")`,
-  `el.get_bounding_rect()`, `view.dump_layout()`, `view.get_element_at_point(p)`.
+- **Why does it look like this**: `el.get_matched_declarations()` (every rule, with `overridden`), `el.get_computed_style("width")`,
+  `el.get_bounding_rect()`, `view._dump_layout()`, `view.get_element_at_point(p)`.
 - **Pictures**: `HtmlUITester.capture()` needs a window: `xvfb-run -a godot --path <project> -s <script>` (no `--headless`).
 - **A page in every state** (the editor's **HTML Gallery** dock, `HtmlUIGallery`): each page of a folder alone in rest, hover, focus, pressed,
   disabled and pad focus, in each style sheet of `styles/`, theme variant, colour scheme and text scale, with a golden picture for each cell
@@ -599,7 +599,7 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Do not call `notify_changed()` from something a binding reads (a method in `bind:if="shown()"` that notifies a path the same binding reads): that is a cycle. A flush stops after 64 passes over the bindings, drops the rest of the update, and reports once in the HtmlView console (and the log) a warning "the data bindings did not settle" naming the binding and its element. A write that changes another value once and notifies it still updates what reads it; only a loop is cut. Notify from where the data changes, not from where it is read.
 - A component that edits, in place, a list or Dictionary the page handed it (`bind:attr.nodes="items"`, the kit's `<ui-tree>` expanding a node) announces it with `host.notify_bound_changed("nodes")` (`HtmlElement`; the attribute's name, empty for every attribute binding on the element): what the page's binding on that attribute reads is marked changed, so the page's other bindings of `items` update. `notify_changed()` on the host is about the component's own model, not the page's; a component that writes into data it was given and does not call this makes the debug build warn about the page's binding.
 - Nothing updates if you forget to notify, unless the model announces itself (next bullet). `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix. A debug build finds the bug for you: every frame it evaluates a few bindings again, and one whose value changed with nothing announced warns once with the page line and the path (`its value changed without a notify_changed("items[3].count")`; the project setting `html_ui/debug/warn_unnotified_changes` turns it off, release builds never check, and the checks are not counted in `get_binding_stats()`). A value that changes on its own (the time) needs `bind_poll`.
-- **A model that notifies itself** (task 654): extend `HtmlModel` and mark variables `@observable` (or put `@observable` before `extends` for all of them): the compiler gives each a setter that calls `notify_property(&"name")`, so `gold += 10` updates what reads `gold` with no `notify_changed()`. It is the narrow notify: 500 bindings of which 2 read `gold` cost 2 evaluations. Works the same in `.gdb`.
+- **A model that notifies itself** (task 654): extend `HtmlModel` and mark variables `@observable` (or put `@observable` before `extends` for all of them): the compiler gives each a setter that calls `notify_changed(&"name")`, so `gold += 10` updates what reads `gold` with no `notify_changed()`. It is the narrow notify: 500 bindings of which 2 read `gold` cost 2 evaluations. Works the same in `.gdb`.
 
   ```gdscript
   @observable
@@ -611,7 +611,7 @@ a player typed first, or build the line with `create_element()` and `text_conten
 
   func pick_up(item) -> void:
   	items.append(item)
-  	notify_property(&"items")    # in place: announce by hand (an Array and a Dictionary cannot tell)
+  	notify_changed(&"items")    # in place: announce by hand (an Array and a Dictionary cannot tell)
   ```
 
   - Rows that are models update one row: `items[3].count += 1` with `HtmlModel` items evaluates row 3's bindings only. Rows that are Dictionaries cannot announce: `notify_changed("items[3].count")` as before.
@@ -650,8 +650,8 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Focus entry: when focus comes to the view from a Control (Tab into it, or `grab_focus()`), the element that had it last takes it, else the
   `autofocus` element, else the first of the tab order. A click picks its own element. Tab past the last (Shift+Tab before the first) goes on to
   the next Control.
-- A held D-pad direction or stick steps once, then repeats after 0.4 s every 0.14 s (project settings `html_ui/input/pad_repeat_delay` and
-  `pad_repeat_interval`) until it is let go; a stick's stream of motion events is one push. A focused `<input type="range">` takes left and right
+- A held D-pad direction or stick steps once, then repeats after 400 ms every 140 ms (project settings `html_ui/input/gamepad_repeat_delay` and
+  `gamepad_repeat_interval`) until it is let go; a stick's stream of motion events is one push. A focused `<input type="range">` takes left and right
   from the pad (up and down on a vertical one) and changes its value, and a closed `<select>` takes left and right and changes its option, both
   repeating while held; the other directions still move the focus off them. A list box (`multiple` or `size` above 1) keeps the focus moving.
 - Local co-op, split screen (more than one person in one page): `view.set_player_device(1, device)` gives the joypad `device` (the `device` of its `InputEventJoypadButton` events) to player 1; players 1 to 7 each have a focused element of their own, moved by their pad only, with their own `:focus` and `:focus-visible`, `focus` and `blur` events, accept, `data-shortcut`, `hold-action` and held-direction repeat. Player 0 is the keyboard, the mouse, touch and every pad nobody holds, and a view with no other player is exactly what it was. A player's pad works whether or not the view has Godot's focus and is heard by nothing else. It starts with nothing focused: its first push focuses the first element it may have (or `view.set_player_focus(1, el)`). `event.player` says whose an event is; `view.move_focus(dir, player)`, `focus_next_element(backward, player)` and `route_action(action, pressed, strength, echo, player)` act for one player. Style it: an element a player has focused has `data-focus-player="1"` (`"0 1"` when two are on it), so `[data-focus-player~="1"]:focus-visible { outline-color: orange }`; the user agent rings players 1 to 7 in a colour each, and player 0 keeps the one ring. `<div data-player="1 2">` lets only those players move their focus into it (the nearest such panel decides; elements outside any are everyone's). `<godot-input action="accept" player="1">` shows that player's pad. The first player's alone: the open select picker and context menu, the virtual cursor, stick scrolling, drag and drop, IME and the virtual keyboard; a modal dialog takes every player's focus. `clear_players()` goes back to one.
@@ -661,10 +661,10 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Text: `all: unset`, `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform, `-godot-outline: 1px #000` for a ring round the glyphs and the raster pictures (section 6, rule 9).
   A running typewriter or text effect, a find, a touch selection and `mix-blend-mode` repaint only the boxes whose picture changed, so they cost what they cost on a small page. Text an effect moves is never culled on a long page (it can move further than the margin).
   A `-godot-text-effect` declaration is read into one program that every element with the same text shares (not if it uses `em`, `rem`, viewport units or a colour that is not `#hex`, which read the element's own style), so fifty labels with `wave` cost one parse, and an expression's constants are folded and its repeated parts worked out once. An `offset-path` is read and flattened once and kept (the 24 last used): animating `offset-distance` along a `path()`, `polygon()`, `inset()` or an ellipse is a bisection a frame, a `circle()` is a formula, and no outline is made again until the path, its box or the element's place changes.
-- `on_draw`: `queue_draw()` repaints that element's chunk only (nothing else of the page), and costs the callback plus recording its draw calls (every call is a canvas command, so draw only what shows). It makes the chunk a stylebox chunk, which the incremental paths that skip a moving element (a transform-only patch) do not take.
+- `on_draw`: `queue_redraw()` repaints that element's chunk only (nothing else of the page), and costs the callback plus recording its draw calls (every call is a canvas command, so draw only what shows). It makes the chunk a stylebox chunk, which the incremental paths that skip a moving element (a transform-only patch) do not take.
 - Live things on a big page: a `<canvas>` drawn in place every frame (`update_canvas()` after the same-size pixels change) builds no display list, `HtmlElement.set_shader_parameter()` repaints that element's chunk only, and a pointer moving over a shader that reads `html_pointer` or `html_hover` repaints the chunks of those shaders only. A canvas whose image changed size, a shader used as a mask or border image (`has_shader_pictures`) and the rarer events (fonts or images arriving, a new scale, the view becoming visible) still rebuild the page once.
 - Big text: from `html_ui/text/msdf_min_size` (64 px) up, and for scaled text, glyphs come from MSDF atlases (`-godot-text-rendering: auto`); smaller text from hinted bitmaps. MSDF edges are only as good as the font module's field: a pixel level with the tangent of a very sharp serif tip used to read "inside" by rounding noise and drew specks around the letters (task 581, fixed in the text server; a Label with an MSDF font had them too), and past such a tip the extension of its edge drew a faint hairline across empty ground (through the bowl of an 'a', grey dots by its foot; task 589, fixed there too: a pixel whose true distance puts it well outside gets that distance). If a font still shows stray marks at big sizes, `-godot-text-rendering: bitmap` on that text is the fallback; there is no automatic one.
-- First big glyphs on the web: making MSDF glyphs costs tens of milliseconds in the first frame of a page with big text (about 60 ms for the UI kit's main menu). Set `html_ui/text/glyph_cache_dir` to `user://glyph_cache` and a returning visitor gets them from a file, byte for byte the same glyphs (off by default). The first visit makes them as before and writes the file about 1.5 s after the first draw, a little in each frame so that no frame is held up. To cover first visits too, run the game once from the editor with a `res://` folder and export it with `*.msdfcache` in the preset's non-resource filters.
+- First big glyphs on the web: making MSDF glyphs costs tens of milliseconds in the first frame of a page with big text (about 60 ms for the UI kit's main menu). Set `html_ui/text/glyph_cache_folder` to `user://glyph_cache` and a returning visitor gets them from a file, byte for byte the same glyphs (off by default). The first visit makes them as before and writes the file about 1.5 s after the first draw, a little in each frame so that no frame is held up. To cover first visits too, run the game once from the editor with a `res://` folder and export it with `*.msdfcache` in the preset's non-resource filters.
 - Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
 - Light mask, material, visibility layer: the view's own `light_mask`, `material` and `visibility_layer` reach the page as they reach a Control's drawing (a `Light2D` with a matching `range_item_cull_mask` lights it; a viewport `canvas_cull_mask` without the layer hides it). A `material` on the view (or its parent's, with `use_parent_material`) works as on a `CanvasGroup`: the page is drawn into a picture of its own and the shader draws that picture, which it reads with `uniform sampler2D page : hint_screen_texture; ... texture(page, SCREEN_UV)` (`COLOR` starts white, `TEXTURE` is not the page). It costs an offscreen picture the size of the view plus one pass, and that picture is not lit by 2D lights (the item that shows it is, with the view's light mask). No material, no cost. Pieces the painter draws into a viewport of their own (`mix-blend-mode`, `isolation`, some filters) are not lit by the scene's lights.
 - Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
@@ -1281,7 +1281,7 @@ To drop onto something in the 2D world, put a `DropZone2D` node there with a `sh
 `func(data): return data is HtmlDataTransfer and data.has_data("item")` and connect `dropped(data, position)`. Its `highlight` node shows
 by itself while something that fits is dragged. It follows the camera, works by gamepad and blocks no clicks: no Control needed.
 
-How the picture feels, all off by default: `view.drag_glide = 0.15` (glides back when refused, into the slot when taken), `view.drag_weight = 0.5`
+How the picture feels, all off by default: `view.drag_glide = 150` (milliseconds) (glides back when refused, into the slot when taken), `view.drag_weight = 0.5`
 (trails the pointer and leans), `view.drag_pull = 0.5` (leans to a slot that would take it). For one drag: `event.data_transfer.glide`, `weight`, `pull`.
 
 **Settings menu.** Do not write volumes, full screen or saving yourself: the `PlayerSettings` singleton applies, saves and loads them. Bind
@@ -1304,8 +1304,8 @@ counter.burst("sparkle") # also confetti, puff, coins, or a PackedScene of parti
 tag.follow(player, {"offset": Vector2(0, -40)}) # position: absolute; left: 0; top: 0 in the CSS
 ```
 
-All but `follow()` are on every `Node2D` and `Control` too. The first two return a handle: `await coin.translate_to(...).finished`. Times are in **seconds** here
-(or `"500ms"`), unlike `animate()`. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
+All but `follow()` are on every `Node2D` and `Control` too. The first two return a handle: `await coin.translate_to(...).finished`. Times are in **milliseconds** (`{"duration": 500}`, or a string
+such as `"0.5s"`), as in `animate()`; on a `Node2D` or `Control` the same calls take seconds. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
 and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
 
 **Game feel outside the page.** Also one call each: `FloatingText.pop("+$5", element_or_node)`, `get_tree().transition_to_scene(path, {"effect": "circle"})`
@@ -1331,7 +1331,7 @@ a script animation or view transition, children, a script, groups, metadata, a s
 **HUD over the game.** Leave `html` and `body` transparent: `mouse_passthrough_empty` lets clicks through wherever there is no element.
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
 
-**View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
+**View in a container.** `fit_content` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
 grows to what it needs at that size, not at 0 x 0. The minimum height is the content's height at the minimum width in a layout 0 px tall, so it costs a second
 layout of the page after each layout, in a tree of the view's own: skipped (and the tree let go of) when the view is exactly as wide as its content needs
 and no box in the page reads the height of the view (no percentage height or `min-height`, no positioned box, no table, no multicol), or its content
@@ -1350,8 +1350,8 @@ stops short of the view's bottom edge. A view that a container sizes to its mini
 
 ```gdscript
 HtmlMods.set_default_script_policy(HtmlMods.SCRIPTS_NONE)               # the default
-HtmlMods.set_source_policy("res://official_mods", HtmlMods.SCRIPTS_FULL) # every mod under a folder
-HtmlMods.set_mod_policy("dark-shop", HtmlMods.SCRIPTS_FULL)              # one id; wins over its source
+HtmlMods.set_source_script_policy("res://official_mods", HtmlMods.SCRIPTS_FULL) # every mod under a folder
+HtmlMods.set_mod_script_policy("dark-shop", HtmlMods.SCRIPTS_FULL)              # one id; wins over its source
 var mod := HtmlMods.load_mod("user://mods/dark-shop")                    # registers its components (tag id-name)
 mod.load_page(view, "shop")                                              # sandboxed view of the folder; page script = model
 ```
@@ -1371,7 +1371,7 @@ visual novel, a choice wheel, subtitles and a chat log (`ui_kit/screens/talk*.ht
 them on `:root` added to `view.stylesheets` (`dialogue_theme = "parchment"`), because a sheet the page links beats the view's, so `:root { --dlg-x }` in a linked sheet would
 hide a theme. `view.stylesheets` returns a copy, so `view.stylesheets.append(sheet)` changes nothing: take the array, add to it and assign it back (`var sheets := view.stylesheets; sheets.append(sheet); view.stylesheets = sheets`); and a template rebuilds the array when it enters the tree, when `dialogue_theme` is set and when the kit's style changes (`kit.style_changed`), so add your own sheet after those and again from that signal (`CUSTOMISING.md`). Patterns they use that fit other pages: a part with a model of its own (`element.model = {"entries": history}`, then `notify_list_changed("entries")`: the log
 and the backlog); a list laid out from a table when the stylesheet has no `sin()` (the wheel: `data-n` on the list, `li:nth-of-type(k)` rules, since a `<template>` is a child
-too); a log that follows the newest row unless the reader scrolled up (`get_scroll_position()`, `get_scroll_size()`, `scroll_to()`); `follow()` for a bubble over a `Node2D` or
+too); a log that follows the newest row unless the reader scrolled up (`get_scroll_offset()`, `set_scroll_offset()`, `get_scroll_size()`, `scroll_to()`); `follow()` for a bubble over a `Node2D` or
 `Node3D`; a locked choice that stays focusable (`aria-disabled`, not `disabled`) so a pad and a screen reader can read why; the whole line in a `.dlg-sr` element for a
 screen reader while the visible copy types itself out and is `aria-hidden`.
 
@@ -1441,7 +1441,7 @@ func _run() -> void:
 ```
 
 - Every call returns true or false, records failures and steps frames itself. `click()` fails if something covers the target, which is a find.
-- The tester owns the clock: time moves by `step()`, `advance(seconds)`, `settle()`, `wait_for(condition, timeout)`.
+- The tester owns the clock: time moves by `step()`, `advance(msec)` (every time in the HTML UI is milliseconds, `wait_for`'s timeout too), `settle()`, `wait_for(condition, timeout)`.
 - A selector that matches nothing prints an outline of the page. `get_outline()` is the cheapest way to see what is on it.
 - `HtmlUITester.from_html(html, size, base_path)` tests a fragment with no scene. `compare_golden()` needs a window and project fonts.
 - **Every page, every state, as pictures**: `HtmlUIGallery` (editor builds) turns a folder into cells (`scan(folder)`, `make_standard_cells()`; a cell is
@@ -1481,15 +1481,16 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 
 <!-- check:api -->
 - `HtmlView` content: `document` `stylesheets` `load_html_string` `add_stylesheet_string` `clear_stylesheet_strings` `register_component` `register_component_source` `rescan_components` `register_property` `set_env_variable`
-- `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` (`get_element_at` is its old name) `scroll_to` `scroll_to_fragment` `find_text`
-- `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `set_model_history` `get_model_history` `get_model_history_state` `model_history_step` `model_history_step_to` `clear_model_history` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
-- `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
-- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `set_player_device` `get_player_device` `get_device_player` `get_players` `clear_players` `get_player_focused_element` `set_player_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `from_pool` `release_to_pool` `get_pool_refusal` `link_clicked` `painted`
-- `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `popups_leave_view` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
+- `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` `scroll_to` `scroll_to_fragment` `find_text`
+- `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `set_model_history` `get_model_history` `get_model_history_state` `model_history_step` `model_history_step_to` `clear_model_history`
+- `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_paint_stats` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
+- `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `set_player_device` `get_player_device` `get_device_player` `get_players` `clear_players` `set_player_focus` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `from_pool` `release_to_pool` `get_pool_refusal` `link_clicked` `painted`
+- The `HtmlUI` singleton (not tied to a view): `format_number` `format_currency` `format_date` `format_percent` `format_relative_time` `set_fallback_fonts` `set_emoji_font` `set_system_fonts_enabled` `set_hyphenation_dictionary` `ensure_input_actions` `get_input_device` `set_input_device` `input_device_changed`
+- `HtmlView` options: `fit_content` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `popups_leave_view` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
 - `HtmlElement` content: `text_content` `inner_html` `insert_adjacent_html` `value` `checked` `get_attribute` `set_attribute` `remove_attribute` `has_attribute` `add_class` `remove_class` `toggle_class` `has_class` `set_style` `get_style` `css` `set_shader_parameter`
 - `HtmlElement` tree: `query_selector` `query_selector_all` `closest` `matches` `get_parent` `get_children` `append_child` `insert_before` `remove` `is_valid` `is_same` `get_component` `get_binding_variable` `model` `notify_changed`
 - `HtmlElement` geometry and motion: `get_bounding_rect` `get_transformed_bounding_rect` `get_computed_style` `animate` `get_animations` `scroll_into_view` `scroll_to` `scroll_to_index` `get_virtual_range` `get_virtual_row` `typewriter_skip` `typewriter_advance`
-- `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `on_draw` `queue_draw` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`
+- `HtmlElement` behaviour: `focus` `blur` `click` `add_event_listener` `remove_event_listener` `dispatch_event` `on_draw` `queue_redraw` `get_computed_style` `get_computed_styles` `get_matched_declarations` `get_scroll_offset` `set_scroll_offset` `play_ui_sound_for` `show` `show_modal` `close` `is_open` `return_value` `show_popover` `hide_popover` `toggle_popover` `request_submit` `check_validity` `set_custom_validity` `set_pointer_capture` `play` `pause` `set_canvas_texture` `set_canvas_viewport`
 - `HtmlEvent`: `type` `target` `current_target` `related_target` `position` `button` `key` `code` `keycode` `shift_key` `ctrl_key` `delta` `data_transfer` `action` `progress` `direction` `prevent_default` `stop_propagation` `create`
 - `HtmlAnimation`: `finished` `play` `pause` `reverse` `finish` `cancel` `commit_styles` `playback_rate` `play_state`
 - `HtmlScreenStack`: `push` `pop` `replace` `back` `clear` `get_top` `get_depth` `stylesheets` `transition_timeout` `allow_pop_root` `screen_pushed` `screen_popped` `screen_removed` `back_requested`
@@ -1499,7 +1500,9 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlView3D`: `document` `size` `resolution` `shape` `redraw_mode` `get_view` `request_redraw` `mouse_input`
 - `HtmlSceneConverter`: `convert_scene` `bbcode_to_html`
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
-- `HtmlModel`: `notify_property` `property_changed`
+- `HtmlModel`: `notify_changed` `property_changed`
+
+`element.remove()` detaches: the handle stays valid and can be appended again; the element is destroyed when its last handle goes. A component in it runs `_removed` on removal and `_ready` again when put back. Names from before 1.0 (`content_minimum_size`, `queue_draw`, `get_scroll_position`, the view's `get_computed_style(el, ...)` and the like) still work until 2.0 and print a deprecation warning once: never write them. **Every time in script and in the `html_ui/*` project settings is milliseconds.**
 
 Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examples: `modules/html_ui/examples/` (`data_binding`, `inventory_rows`,
 `context_menu`, `drag_drop`, `jam_ui`, `pause_menu` with tests, `style_variables`, `theme_stylesheet`, `theme_variants`); `examples/README.md` says what each shows, and every
