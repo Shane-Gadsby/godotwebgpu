@@ -61,7 +61,7 @@
 // And DevTools on the device (board task 655): the export option `html_ui/devtools/enable` of a preset (on by default) makes a DEBUG export carry
 // a token (res://.godot/html_ui_devtools.json) that the editor of the project remembers, so a game started on a phone, a handheld or another
 // PC that connects to the editor's remote debugger can be opened in Chrome's DevTools on the desktop, and the HTML and CSS files patched from
-// what is changed there. A release export carries none (its own toggle is decided in DevToolsPairing::export_config, and not offered until a release template can reach the debugger). view/html_devtools_pairing.h has the whole shape.
+// what is changed there. A release export carries none unless its own option html_ui/devtools/enable_in_release is on (off by default; it also carries the editor's address, html_ui/devtools/release_editor_address, which the game's device link connects out to, view/html_devtools_link.h). view/html_devtools_pairing.h has the whole shape.
 class HtmlUIExportPlugin : public EditorExportPlugin {
 	GDCLASS(HtmlUIExportPlugin, EditorExportPlugin);
 
@@ -81,6 +81,8 @@ public:
 	virtual String get_name() const override { return "HtmlUI"; }
 
 	static constexpr const char *DEVTOOLS_OPTION = "html_ui/devtools/enable";
+	static constexpr const char *DEVTOOLS_RELEASE_OPTION = "html_ui/devtools/enable_in_release";
+	static constexpr const char *DEVTOOLS_ADDRESS_OPTION = "html_ui/devtools/release_editor_address";
 
 	// What the project uses of the module, for the bake: p_canvas the painter and the transitions, p_spatial HtmlView3D's quad.
 	// Scans the editor's file system once: the extensions above, and the text of scripts and scenes.

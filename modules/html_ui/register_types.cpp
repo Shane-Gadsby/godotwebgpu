@@ -47,6 +47,7 @@
 #include "view/html_component.h"
 #include "view/html_data_transfer.h"
 #include "view/html_debugger.h"
+#include "view/html_devtools_link.h"
 #include "view/html_document.h"
 #include "view/html_element.h"
 #include "view/html_event.h"
@@ -181,6 +182,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlUIGallery); // every page in every state, as pictures: a core class of an editor build, so a test script (-s) can make one (editor/html_ui_gallery.h)
 #endif
 	HtmlUI::html_debugger_initialize();
+	HtmlUI::devtools_link_initialize();
 	HtmlUI::ThemeStylesheet::install();
 	ThemeDB::page_variants_collector = &HtmlView::collect_page_theme_variants;
 	HtmlUI::StylesheetLinks::install();
@@ -323,6 +325,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
 	ThemeDB::page_variants_collector = nullptr;
+	HtmlUI::devtools_link_deinitialize();
 	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::release_all();
 	HtmlUI::StyleEngine::release_shared_sheets();

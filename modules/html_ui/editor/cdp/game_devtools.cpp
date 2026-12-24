@@ -1127,6 +1127,12 @@ void GameDevTools::set_editor_sink(EditorSink p_sink) {
 	editor_sink = p_sink;
 }
 
+void GameDevTools::editor_gone() {
+	_drop_clients();
+	DevToolsPairing::get_singleton().unpair();
+	editor_sink = nullptr;
+}
+
 void GameDevTools::_send_to_editor(const String &p_message, const Array &p_args) {
 	if (editor_sink) {
 		editor_sink(p_message, p_args);
@@ -1277,8 +1283,8 @@ void GameDevTools::_notification(int p_what) {
 			set_process_mode(PROCESS_MODE_ALWAYS); // A paused game is when one looks.
 		} break;
 		case NOTIFICATION_PROCESS: {
-			if (!EngineDebugger::is_active()) {
-				// The editor is gone, and every client with it.
+			if (!EngineDebugger::is_active() && !editor_sink) {
+				// The editor is gone, and every client with it (the debugger's connection, or the device link's, ended).
 				LocalVector<uint32_t> gone;
 				for (const KeyValue<uint32_t, String> &kv : connections) {
 					gone.push_back(kv.key);

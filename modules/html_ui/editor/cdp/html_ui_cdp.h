@@ -37,6 +37,7 @@
 namespace HtmlUI {
 struct DesignerWrite;
 class CdpGameDebugger;
+class CdpDeviceLink;
 } //namespace HtmlUI
 
 class HtmlUIEditor;
@@ -50,6 +51,11 @@ class HtmlUIEditor;
 class HtmlUICdp : public HtmlUI::CdpViewPage, public HtmlUI::CdpRelay {
 	HtmlUIEditor *editor = nullptr;
 	int failed_port = 0; // The port the listener could not take, so it is not retried until the setting changes.
+	// A release export has no remote debugger: it connects to this instead (html_ui_cdp_link.h). Made while the editor setting asks for it.
+	HtmlUI::CdpDeviceLink *device_link = nullptr;
+	String failed_link; // "address:port" the link could not take, so it is not retried until a setting changes.
+	void _link_settings_changed(bool p_listener_enabled);
+	String _link_key; // "address:port" the device link listens on, "" when it does not.
 
 	// Which node of the page is which element of the source (the data-hu-n attribute), for the current document.
 	HashMap<int, HtmlUI::NodeId> dom_by_source;
@@ -179,6 +185,16 @@ public:
 	}
 	// Whether the game of a debugger session has proved it holds one of this editor's tokens.
 	bool is_game_paired(int p_session) const;
+	// The device link: listens for release exports on p_address (an IP address or "*") and p_port, until stop_device_link(). The editor settings
+	// do both (settings_changed()); the tests call them.
+	Error start_device_link(const String &p_address, int p_port);
+	void stop_device_link();
+	HtmlUI::CdpDeviceLink *get_device_link() const { return device_link; }
+	// Whether the pairing turned the game of a debugger session away (it holds a token this editor does not know, or did not prove it).
+	bool is_game_refused(int p_session) const;
+	// The device link (html_ui_cdp_link.h): a release export connected, and went. The link's sessions are numbered from CdpDeviceLink::SESSION_BASE.
+	void link_opened(int p_session);
+	void link_closed(int p_session, const String &p_why);
 	// This editor's own token, which every game it runs has in its environment (GODOT_HTML_UI_DEVTOOLS_TOKEN).
 	static String get_editor_token();
 	// A token an export carries (the export plugin makes one per debug export with html_ui/devtools/enable), kept for the project.
