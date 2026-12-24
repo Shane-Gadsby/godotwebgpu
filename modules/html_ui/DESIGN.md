@@ -3162,7 +3162,7 @@ not content. The links, flags and `hit_ink` of `Box` are in its first 64 bytes, 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
 Computed read, and edited there); stage 3 edits the DOM from the Elements panel; stage 4 is the Layout pane's grid and flex overlays and
-emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running game is "Chrome DevTools on a running game" below; an exported game has this code only when it is a debug export that asked for it ("DevTools on a device" below). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
+emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running game is "Chrome DevTools on a running game" below; an exported game has this code only when it is a debug export that asked for it ("DevTools on a device" below), or a release export that was specifically enabled ("DevTools on a release export"). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
 
 Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
 is off) and `network/html_ui_devtools/port` (default 9333). Opening it: `chrome://inspect` > Configure... > `localhost:9333`, then
@@ -3805,6 +3805,55 @@ can then pair with this project's editor if it connects to it (which the editor'
 
 Tests: `[HtmlUI][DevTools][Pairing]` (`tests/test_html_ui_devtools_pairing.h`): a wrong proof refused, the lock, a release export without its toggle carrying no token, the inert game, a release export with it, the
 round trip of a style edit to a file through a stand-in for the device, and the one-client rule.
+
+### DevTools on a release export (task 655, the release half)
+
+A release template has no remote debugger (`--remote-debug` aborts, and the engine's debugger and its per-frame iteration are `DEBUG_ENABLED`), so
+the route of "DevTools on a device" is closed to a release export. The user's decision (24 December 2026): a release export gets DevTools **only
+when it is specifically enabled**. What was built is a small connection of the module's own, over which the messages of the debugger's route
+(`cdp_hello`, `cdp_challenge`, `cdp_pair`, `cdp_paired`, `cdp_open`, `cdp_in`, `cdp_out`, `cdp_write`, `cdp_close`, `cdp_breakpoints`, and `views`)
+travel unchanged. Nothing of core's debugger is used, and the pages, the protocol and the pairing are the debug half's.
+
+- **The game connects out to the editor.** One WebSocket (`WebSocketPeer`, so the same code on a native build and on the web: the browser's
+  own on the web, wslay on a native one; the transport underneath is TCP either way). It is the game's end that opens it: **the game has no
+  listening socket.** Code: `view/html_devtools_link.{h,cpp}`, polled by `SceneTree::add_idle_callback`, only when the pack holds a release
+  export's file. A message is one JSON text (`{"m": name, "a": [args]}`, `view/html_devtools_codec.{h,cpp}`); only the names above travel, at most
+  64 arguments nested 8 deep, an unknown name or shape counts as a bad message (eight close the connection).
+- **Off unless the export says so.** The export option `html_ui/devtools/enable_in_release` (default **off**, a strong warning in the export dialog)
+  with `html_ui/devtools/release_editor_address` (`host:port`, default `127.0.0.1:9334`, validated: a name or IPv4 address and a port, nothing else)
+  puts `res://.godot/html_ui_devtools.json` in the pack with the token, the address and a `release_opt_in` marker. Without the option there is no
+  file, and the game's whole cost is one lookup of that name in its pack when the module starts: it registers no class, installs no print handler,
+  polls nothing and opens no socket (`webgpu_tests`-style check in `tests/cdp_devtools/link_test.mjs`: the template run under `strace` makes no
+  `AF_INET` socket at all with the option off, and with it on the only network call is the one `connect()` to the editor). The debug options do
+  nothing for a release export, and the release option nothing for a debug one. A release template reads **no environment variable** for this
+  (`DevToolsPairing::load_release()`).
+- **The same pairing, both ways.** The editor's listener is the "game" that is connected to, so it asks first: it sends `cdp_hello` the moment a
+  game is there, the game answers with a challenge naming its token's key id, the editor proves it holds that token, the game proves it back
+  (`sha256(token | nonce | role)`, compared in constant time by `DevToolsPairing::equal`). A wrong proof makes the game answer `cdp_paired(false)` and
+  **close the connection**; the fifth wrong proof (a counter that outlives the connection) stops the game connecting again. Until it has proved the
+  editor holds the token the game acts on nothing but the pairing and sends nothing about itself (not even its views). The editor, for its part,
+  lists nothing, relays nothing and writes no file for a game that has not proved it holds a token this project's editor remembers, and closes the
+  connection of one the pairing refused, or one that has not proved it within ten seconds.
+- **The editor's listener** (`editor/cdp/html_ui_cdp_link.{h,cpp}`, `CdpDeviceLink`) exists only while the editor settings
+  `network/html_ui_devtools/enable` and `network/html_ui_devtools/device_link_enable` are both on (default off), bound to
+  `network/html_ui_devtools/device_link_bind_address` (default `127.0.0.1`; `*` for every interface) and `device_link_port` (default 9334). A
+  one-shot command-line run never listens. **One game at a time**: a second is closed at once (1008) and the first is not disturbed; at most four
+  connections may be in their WebSocket handshake, each for five seconds. The game of the link is a debugger session of its own to `HtmlUICdp`
+  (numbered from `CdpDeviceLink::SESSION_BASE`, 1 << 20), so listing, relaying and the write of a style edit to the project's file are the code of
+  the debug half.
+- **Build.** `SCsub` builds the game's half (the same file list as `html_ui_device_devtools`, plus `html_devtools_link.cpp`) into `template_release`
+  when the scons option `html_ui_release_devtools=yes` (the default) and `modules/websocket` is there, and defines `HTML_UI_RELEASE_DEVTOOLS`.
+  `html_ui_release_devtools=no` leaves all of it out; the option in the export dialog then does nothing. Size: see the pending note of the task.
+
+Limits, said plainly: the link is `ws://`, not encrypted, so after the pairing whoever can sit on the path can read and alter what goes over it. The
+pairing keeps a stranger who reaches the listener from opening DevTools on anything, or having a file written, or reading a game. A token lives in the
+pack: whoever holds the export can read it and connect to this project's editor with it if the editor's listener is on (but to no other editor), so
+**an export made with the option on is a development build, never one for players**. A web export can reach `ws://127.0.0.1` from an https page
+(a secure context may open it), but not a LAN address (mixed content): use an http page or the loopback.
+
+Tests: `[HtmlUI][DevTools][Pairing]` for the codec, the address check and the release configuration, `[...][Link]` for the real listener against a
+WebSocket client that plays the game (paired and listed, one at a time, wrong token and wrong proof closed and not listed, junk dropped, a handshake
+that never finishes); `tests/cdp_devtools/link_test.mjs` for the whole flow with the native release template.
 
 ### Values in the console (task 669)
 

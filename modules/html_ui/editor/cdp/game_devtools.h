@@ -234,8 +234,11 @@ public:
 	// A message of the editor that begins with "cdp_".
 	static void capture(const String &p_message, const Array &p_args);
 
-	// Where the game's messages to the editor go: the remote debugger, or p_sink when there is one (the tests' stand-in for the editor).
+	// Where the game's messages to the editor go: the remote debugger, or p_sink when there is one (the tests' stand-in for the editor, and the
+	// device link of a release export, view/html_devtools_link.h).
 	static void set_editor_sink(EditorSink p_sink);
+	// The device link's connection to the editor ended: whoever was attached is let go, the pairing starts again, and the messages stop.
+	static void editor_gone();
 	virtual ~GameDevTools();
 };
 

@@ -58,6 +58,15 @@ def get_opts(platform):
             "and write the HTML and CSS files from what is changed there. Off, a debug template has none of it (the editor build always does)",
             True,
         ),
+        BoolVariable(
+            "html_ui_release_devtools",
+            "Build the game's half of Chrome DevTools into the release export template (template_release, with modules/websocket): a release "
+            "export made with the export option html_ui/devtools/enable_in_release connects out to the editor of the project over one WebSocket "
+            "(a release template has no remote debugger) and lets it open DevTools on its pages. Off by default in every export: with the option off "
+            "the game reads nothing but one lookup of a file in its pack and opens no socket. Off here, a release template has none of the code "
+            "(about 1.7 MB of machine code less)",
+            True,
+        ),
         (
             "html_ui_emoji_font",
             "Build a colour emoji face into HtmlView's fallback fonts (about 10 MB, so off by default): yes (Noto Color Emoji, the bitmap build a distribution installs), a path to one, or no. html_ui/text/emoji_font and HtmlView.set_emoji_font() still win",

@@ -449,8 +449,7 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
   breakpoint.
 - **DevTools on a device** (a phone, a handheld, another PC; board task 655): the export option `html_ui/devtools/enable` of an export preset (**on by
-  default** for a **debug** export; the export dialog warns while it is on; untick it to leave it out; a release export carries none, and a
-  release template has no remote debugger to connect through yet). A debug export with it
+  default** for a **debug** export; the export dialog warns while it is on; untick it to leave it out). A debug export with it
   carries a token, the editor of the project remembers it, and the game connects out to the editor's remote debugger (`--remote-debug
   tcp://<editor>:6007`, Deploy with Remote Debug, or a cable with `adb reverse tcp:6007 tcp:6007`; Debug > Remote Host stays on `127.0.0.1` for
   the cable). Turn the listener on in the editor (`network/html_ui_devtools/enable`), and the game's views appear in `chrome://inspect`
@@ -458,6 +457,20 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   editor patches the project's .css or .html file; the device writes nothing. It needs a debug template built with `html_ui_device_devtools=yes`
   (the default), the layout overlays are not drawn on the device, and an export takes one client at a time. The remote debugger's
   connection is not encrypted: cable or a network you trust. Details: `DESIGN.md`, "DevTools on a device".
+- **DevTools on a release export** (the same, for a build with no remote debugger; **off in every release export** until the preset says so): a
+  release template cannot reach the editor's debugger, so the export option `html_ui/devtools/enable_in_release` (default **off**, with
+  `html_ui/devtools/release_editor_address`, `host:port`, default `127.0.0.1:9334`) puts a token and that address in the pack
+  (`res://.godot/html_ui_devtools.json`, marked as a release export's), and the game **connects out** to the address over one WebSocket and proves
+  the token exactly as above. The editor listens for it only while **both** `network/html_ui_devtools/enable` and
+  `network/html_ui_devtools/device_link_enable` are on (default off; `device_link_port` 9334, `device_link_bind_address` 127.0.0.1, `*` for every
+  interface), one game at a time, and drops one that has not proved the token in ten seconds. Without the option the pack has no such file and the
+  game reads that one name and does nothing else: no socket, no polling (a test runs the release template under `strace` and finds no internet
+  socket). The game never listens; a wrong proof closes the connection and the fifth one stops it connecting at all; it retries every 2 to 15 seconds
+  while the editor is not there. A cable: `adb reverse tcp:9334 tcp:9334`; a LAN: the editor's address in the option and `*` or the card's address in
+  the setting. Not encrypted (`ws://`): cable or a network you trust, and never ship a build exported with the option on. It is built into a
+  `template_release` with `html_ui_release_devtools=yes` (the default) and modules/websocket; `html_ui_release_devtools=no` leaves it out (about
+  1.7 MB of machine code less). Web exports use the browser's own WebSocket (`ws://127.0.0.1` is allowed from an https page; another address is
+  not). Details: `DESIGN.md`, "DevTools on a release export".
 - From script: `el.add_event_listener("click", callable)` (a name one slip from a real event, `"clck"` or `"onclick"`, is warned about and still added).
   A link that goes elsewhere is the game's to follow: `<a href="https://...">` (any `href` that is not a `#fragment`) emits
   `view.link_clicked(href, element)` and the engine opens nothing. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.

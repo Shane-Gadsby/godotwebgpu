@@ -35,6 +35,7 @@
 #include "cdp_console.h"
 #include "cdp_domains.h"
 #include "cdp_session.h"
+#include "html_ui_cdp_link.h"
 
 #include "core/config/project_settings.h"
 #include "editor/settings/editor_settings.h"
@@ -45,6 +46,9 @@ using namespace HtmlUI;
 
 static const char *SETTING_ENABLE = "network/html_ui_devtools/enable";
 static const char *SETTING_PORT = "network/html_ui_devtools/port";
+static const char *SETTING_LINK_ENABLE = "network/html_ui_devtools/device_link_enable";
+static const char *SETTING_LINK_PORT = "network/html_ui_devtools/device_link_port";
+static const char *SETTING_LINK_ADDRESS = "network/html_ui_devtools/device_link_bind_address";
 static const String SOURCE_MARK = "data-hu-n";
 
 HtmlView *HtmlUICdp::get_view() {
@@ -344,13 +348,14 @@ void HtmlUICdp::settings_changed() {
 	}
 	const bool enabled = settings->has_setting(SETTING_ENABLE) && bool(settings->get_setting(SETTING_ENABLE));
 	const int port = settings->has_setting(SETTING_PORT) ? int(settings->get_setting(SETTING_PORT)) : 9333;
+	_link_settings_changed(enabled);
 	if (!enabled) {
 		failed_port = 0;
 		if (server.is_listening()) {
 			server.stop();
 			print_line("UI screen: DevTools listener stopped.");
 		}
-		editor->set_process(false);
+		editor->set_process(device_link && device_link->is_listening());
 		return;
 	}
 	if ((server.is_listening() && server.get_port() == port) || failed_port == port) {
@@ -360,14 +365,68 @@ void HtmlUICdp::settings_changed() {
 	failed_port = err == OK ? 0 : port; // Not tried again on every unrelated setting change.
 	if (err != OK) {
 		WARN_PRINT(vformat("The UI screen could not listen for Chrome DevTools on 127.0.0.1:%d (%s). Is the port in use? It is set in the editor settings, Network > Html UI Devtools.", port, error_names[err]));
-		editor->set_process(false);
+		editor->set_process(device_link && device_link->is_listening());
 		return;
 	}
 	editor->set_process(true);
 	print_line(vformat("UI screen: Chrome DevTools listening on 127.0.0.1:%d.", port));
 }
 
+// The listener a release export connects to (html_ui_cdp_link.h): only while its own setting is on, and only with the DevTools listener on, since
+// the game's pages are listed there and nowhere else.
+void HtmlUICdp::_link_settings_changed(bool p_listener_enabled) {
+	EditorSettings *settings = EditorSettings::get_singleton();
+	const bool wanted = settings->has_setting(SETTING_LINK_ENABLE) && bool(settings->get_setting(SETTING_LINK_ENABLE));
+	const int port = settings->has_setting(SETTING_LINK_PORT) ? int(settings->get_setting(SETTING_LINK_PORT)) : 9334;
+	const String address = settings->has_setting(SETTING_LINK_ADDRESS) ? String(settings->get_setting(SETTING_LINK_ADDRESS)).strip_edges() : String("127.0.0.1");
+	if (!wanted || !p_listener_enabled) {
+		const bool told = failed_link == "needs the listener";
+		failed_link = wanted ? String("needs the listener") : String();
+		if (device_link) {
+			if (device_link->is_listening()) {
+				print_line("UI screen: the device link of release exports stopped listening.");
+			}
+			stop_device_link();
+		}
+		if (wanted && !told) {
+			WARN_PRINT("The device link of release exports needs the DevTools listener too (editor setting network/html_ui_devtools/enable): the game's pages are listed there.");
+		}
+		return;
+	}
+	const String key = vformat("%s:%d", address, port);
+	if (key == failed_link || (device_link && device_link->is_listening() && key == _link_key)) {
+		return; // Listening already, or not tried again on every unrelated setting change.
+	}
+	const Error err = start_device_link(address, port);
+	failed_link = err == OK ? String() : key;
+	if (err != OK) {
+		WARN_PRINT(vformat("The UI screen could not listen for release exports on %s (%s). Is the port in use, or the address one of this PC's? It is set in the editor settings, Network > Html UI Devtools.", key, error_names[err]));
+		return;
+	}
+	WARN_PRINT(vformat("UI screen: release exports that were exported with DevTools may connect to %s, and open DevTools on themselves once they hold this project's token. The connection is not encrypted.", key));
+}
+
+Error HtmlUICdp::start_device_link(const String &p_address, int p_port) {
+	if (!device_link) {
+		device_link = memnew(CdpDeviceLink(this));
+	}
+	const Error err = device_link->start(p_address, p_port);
+	_link_key = err == OK ? vformat("%s:%d", p_address, p_port) : String();
+	return err;
+}
+
+void HtmlUICdp::stop_device_link() {
+	if (device_link) {
+		memdelete(device_link);
+		device_link = nullptr;
+	}
+	_link_key = String();
+}
+
 void HtmlUICdp::poll() {
+	if (device_link) {
+		device_link->poll();
+	}
 	if (!server.is_listening()) {
 		return;
 	}

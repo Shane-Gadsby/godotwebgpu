@@ -30,7 +30,7 @@
 
 #include "html_devtools_pairing.h"
 
-#ifdef DEBUG_ENABLED
+#if defined(DEBUG_ENABLED) || defined(HTML_UI_RELEASE_DEVTOOLS)
 
 #include "core/config/project_settings.h"
 #include "core/crypto/crypto_core.h"
@@ -77,18 +77,21 @@ bool DevToolsPairing::equal(const String &p_a, const String &p_b) {
 	return difference == 0;
 }
 
-String DevToolsPairing::make_config(const String &p_token, bool p_debug, bool p_release_opt_in) {
+String DevToolsPairing::make_config(const String &p_token, bool p_debug, bool p_release_opt_in, const String &p_address) {
 	Dictionary d;
 	d["version"] = 1;
 	d["debug"] = p_debug;
 	if (!p_debug && p_release_opt_in) {
 		d["release_opt_in"] = true;
 	}
+	if (!p_debug && p_release_opt_in && !p_address.is_empty()) {
+		d["address"] = p_address;
+	}
 	d["token"] = p_token;
 	return JSON::stringify(d, "\t", true);
 }
 
-String DevToolsPairing::parse_config(const String &p_text, String &r_problem) {
+String DevToolsPairing::parse_config(const String &p_text, String &r_problem, String *r_address) {
 	Variant parsed = JSON::parse_string(p_text);
 	if (parsed.get_type() != Variant::DICTIONARY) {
 		r_problem = "the configuration is not JSON";
@@ -104,13 +107,58 @@ String DevToolsPairing::parse_config(const String &p_text, String &r_problem) {
 		r_problem = "the configuration has no usable token";
 		return String();
 	}
+	if (r_address) {
+		*r_address = String();
+		if (!bool(d.get("debug", false))) {
+			const String address = d.get("address", String());
+			if (!is_valid_address(address)) {
+				r_problem = "a release export's configuration has no usable editor address";
+				return String();
+			}
+			*r_address = address;
+		}
+	}
 	return token;
 }
 
-String DevToolsPairing::export_config(bool p_enabled, bool p_enabled_in_release, bool p_debug, String &r_token, String &r_message) {
+bool DevToolsPairing::is_valid_address(const String &p_address) {
+	const int colon = p_address.rfind_char(':');
+	if (colon < 1 || p_address.length() > 255) {
+		return false;
+	}
+	const String host = p_address.left(colon);
+	const String port = p_address.substr(colon + 1);
+	if (port.is_empty() || port.length() > 5 || !port.is_valid_int()) {
+		return false;
+	}
+	for (int i = 0; i < port.length(); i++) {
+		if (port[i] < '0' || port[i] > '9') {
+			return false;
+		}
+	}
+	if (port.to_int() < 1 || port.to_int() > 65535) {
+		return false;
+	}
+	// A name or an IPv4 address: letters, digits, dots and hyphens. No IPv6 literal, no user, path or scheme: whatever goes in the file is a
+	// place to connect to and nothing else.
+	for (int i = 0; i < host.length(); i++) {
+		const char32_t c = host[i];
+		const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+		if (!ok) {
+			return false;
+		}
+	}
+	return true;
+}
+
+String DevToolsPairing::export_config(bool p_enabled, bool p_enabled_in_release, bool p_debug, String &r_token, String &r_message, const String &p_release_address) {
 	r_token = String();
 	r_message = String();
 	if (!(p_debug ? p_enabled : p_enabled_in_release)) {
+		return String();
+	}
+	if (!p_debug && !is_valid_address(p_release_address)) {
+		r_message = vformat("DevTools was left out of this release export: \"%s\" is not an address (host:port) of the editor to connect to.", p_release_address);
 		return String();
 	}
 	r_token = new_token();
@@ -121,9 +169,9 @@ String DevToolsPairing::export_config(bool p_enabled, bool p_enabled_in_release,
 	if (p_debug) {
 		r_message = "This export lets the editor of this project open Chrome DevTools on the game (elements, console and Godot expressions, and the project's HTML and CSS files patched from what is changed there). It connects to the editor's remote debugger, and only an editor that holds this export's token is answered.";
 	} else {
-		r_message = "THIS RELEASE EXPORT CARRIES A DEVTOOLS TOKEN: the editor of this project can open Chrome DevTools on the game, read it, run expressions in it and have the project's files changed. Do not ship it to players.";
+		r_message = vformat("THIS RELEASE EXPORT CARRIES A DEVTOOLS TOKEN AND CONNECTS TO %s: the editor of this project can open Chrome DevTools on the game, read it, run expressions in it and have the project's files changed. Do not ship it to players.", p_release_address);
 	}
-	return make_config(r_token, p_debug, !p_debug);
+	return make_config(r_token, p_debug, !p_debug, p_release_address);
 }
 
 void DevToolsPairing::set_token(const String &p_token, Source p_source) {
@@ -150,6 +198,21 @@ void DevToolsPairing::load() {
 			WARN_PRINT(vformat("HtmlUI DevTools: %s, so it stays off.", problem));
 		}
 	}
+}
+
+void DevToolsPairing::load_release() {
+	link_address = String();
+	if (!FileAccess::exists(PACK_FILE)) {
+		return; // The normal case: DevTools was not turned on for this export, and nothing more is read or done.
+	}
+	String problem, address;
+	const String from_pack = parse_config(FileAccess::get_file_as_string(PACK_FILE), problem, &address);
+	if (from_pack.is_empty() || address.is_empty()) {
+		WARN_PRINT(vformat("HtmlUI DevTools: %s, so it stays off.", problem.is_empty() ? String("the configuration is not a release export's") : problem));
+		return;
+	}
+	set_token(from_pack, SOURCE_PACK);
+	link_address = address;
 }
 
 String DevToolsPairing::begin_challenge() {
@@ -196,4 +259,4 @@ DevToolsPairing &DevToolsPairing::get_singleton() {
 
 } // namespace HtmlUI
 
-#endif // DEBUG_ENABLED
+#endif // DEBUG_ENABLED || HTML_UI_RELEASE_DEVTOOLS
