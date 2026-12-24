@@ -80,6 +80,8 @@ struct ComponentDefinition {
 	String script_path; // Empty: look beside html_path for a .gd or .gdb of the same base name.
 	Ref<Script> script; // Given directly (register_component_source), wins over script_path.
 	uint32_t version = 0; // Bumped on every (re)registration, so a view reloads a template whose definition changed.
+	String owner_mod; // The id of the mod (HtmlMods) that registered it: a view set up by HtmlMod::load_page expands only its own mod's tags (task 798).
+	bool no_script = false; // A mod component the policy gives no script: the .gd or .gdb beside the template is not looked for either.
 };
 
 class ComponentRegistry {
@@ -92,6 +94,8 @@ public:
 	static bool is_valid_tag(const String &p_tag);
 	static void register_path(const String &p_tag, const String &p_html_path, const String &p_script_path);
 	static void register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script);
+	// A component of a mod (view/html_mods.cpp): the script is only the one named (empty: none, and none is looked for beside the template).
+	static void register_mod(const String &p_tag, const String &p_html_path, const String &p_script_path, const String &p_owner);
 	static void unregister(const String &p_tag);
 	// Drops every registration (module shutdown), so no Ref<Script> outlives the script languages.
 	static void clear();

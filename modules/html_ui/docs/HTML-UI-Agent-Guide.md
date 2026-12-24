@@ -1322,6 +1322,22 @@ stops short of the view's bottom edge. A view that a container sizes to its mini
 - does not load a resource from a component attribute: a `Resource`-typed `@export` of a component is not set from text (`<x-card data="res://card.tres">`, or a String given with `bind:attr.data`) in a sandboxed view, because the load would skip `allowed_roots` and the file kinds, and a `.tres` can carry a script that runs on load. The console says so at the attribute and the variable keeps its default. The game hands the object over with `bind:attr.data="card"` from its model, or sets it in the component's script. Not sandboxed, the path loads as before.
 - gets one console entry for each blocked call or file, naming it and why; the page carries on without it.
 
+**Mods that ship scripts** (`HtmlMods`, `HtmlMod`; `webgpu_notes/work/798_design.md`). A mod is a folder in `user://mods` (the project setting `html_ui/mods/folder`) with a `mod.json`: `id`, `name`, `version`, `api` (1), `scripts` (what it *asks* for: `"none"` default, `"sandboxed"`, `"full"`), `pages`, `sheets`, `components`. A page or component is a file name or `{ "html": ..., "script": "x.gd" }` (`.gd` or `.gdb`); every path stays inside the folder or is left out with a message. The mod never decides what its scripts may do, **the game does**, in code or in `html_ui/mods/default_script_policy`:
+
+```gdscript
+HtmlMods.set_default_script_policy(HtmlMods.SCRIPTS_NONE)               # the default
+HtmlMods.set_source_policy("res://official_mods", HtmlMods.SCRIPTS_FULL) # every mod under a folder
+HtmlMods.set_mod_policy("dark-shop", HtmlMods.SCRIPTS_FULL)              # one id; wins over its source
+var mod := HtmlMods.load_mod("user://mods/dark-shop")                    # registers its components (tag id-name)
+mod.load_page(view, "shop")                                              # sandboxed view of the folder; page script = model
+```
+
+- `SCRIPTS_NONE`: no script is loaded, not even compiled (a `static var` initialiser runs at compile time); pages, sheets, assets and template-only components work. `SCRIPTS_FULL`: scripts run as the game's own code with engine access (`OS`, files, the tree): only for mods you wrote or reviewed. `SCRIPTS_SANDBOXED`: confined scripts, **not built yet**; it runs nothing and never falls back to full.
+- A mod's pages are always sandboxed views (`load_page` sets `sandbox`, `allowed_roots` = the mod's folder). A FULL script is not a FULL page: `{{ OS.get_name() }}` in the page stays refused, but the page may call the methods its own page and component scripts define.
+- A mod asking for more than the policy gives, or shipping scripts with `"scripts": "none"`, gets no scripts, with a line in `mod.get_messages()` and in the view's console. `HtmlMods.scan()` reads manifests only (safe on freshly installed mods).
+- Components are registered as `id-name`, so a mod cannot shadow a game tag; a view made by `load_page` expands its own mod's components and the game's, not another mod's. A tag the game already has is not taken.
+- On a web export FULL is refused unless `html_ui/mods/allow_full_on_web` is on (a full script reaches `JavaScriptBridge.eval`). A mod folder holds no scenes or resources (they can carry scripts); `.talk` dialogue files in mods are not supported (their expressions run unfiltered).
+
 **Player text.** Use `{{ }}`, `bind:text` or `text_content`. Never join it into `inner_html` or `load_html_string()`.
 
 **Dialogue templates.** The kit has six pages that play a `DialogueRunner` (a `.talk` file; `docs/agents/Dialogue-Agent-Guide.md`): the classic box, speech bubbles, a
