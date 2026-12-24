@@ -81,6 +81,9 @@ void DialogueCheck::collect_files(const String &p_path, Vector<String> &r_files)
 	}
 }
 
+// The checker itself is a tool (SCsub): a template keeps collect_files() above, which DialogueLocalisation uses, and nothing below.
+#if defined(TOOLS_ENABLED) || defined(TESTS_ENABLED)
+
 Vector<DialogueCheck::Problem> DialogueCheck::check(const Options &p_options, int *r_files, int *r_ids_added, Dictionary *r_fuzz) {
 	Vector<String> files;
 	if (p_options.paths.is_empty()) {
@@ -380,3 +383,5 @@ int DialogueCheck::run(const List<String> &p_args) {
 const char *DialogueCheck::get_help() {
 	return "Check the .talk and .cast files of the project given by --path (or the files and folders after it) and say what is wrong as file:line:column: severity: message [code]: syntax errors, jumps to nodes that do not exist, speakers nobody declared, lines without an ID or sharing one, nodes nothing leads to, empty nodes, and expressions that do not parse. Add --fill-ids to give every line and choice without an ID one and write the files back; --fuzz N to play every conversation N times from each entry point (`start` and every pool, or --fuzz-entries a,b) with made-up variable values and random choices, and report the lines and choices never reached, conditions never true or never false, dead ends, loops with no way out and runtime errors (--fuzz-seed S for a different run, --fuzz-steps N for the longest a run may go, --all for the information messages); --missing-translations and --missing-audio to list the lines the project's translations (or --locales de,fr) and the voice folder (--voice-folder, default dialogue/voice/folder; --include-choices for what the player says) lack. Exit code 1 when there is an error (--strict: or a warning) or the command line is wrong (that message is on standard error); 0 otherwise. Add --json for machine-readable output and --all for the information messages too.\n\nTo see what changed in the story between two versions of a file, use --dialogue-diff (see its own help).\n";
 }
+
+#endif // TOOLS_ENABLED || TESTS_ENABLED

@@ -353,6 +353,8 @@ func _source_view() -> void:
 		await _wait(0.4)
 		_check(code.is_line_folded(_line_of(code, "<div")), "Fold All Lines folds the div")
 		await _shot("source_fold_all")
+		code.scroll_vertical = 0 # The dock is short: line 0 must be on screen to be clicked.
+		await _wait(0.2)
 		await _right_click(code, 0, 2)
 		ctx = _visible_popup_with("Unfold All Lines")
 		if ctx != null:

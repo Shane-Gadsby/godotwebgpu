@@ -629,8 +629,7 @@ void HtmlUIEditor::_open_code_file(const String &p_file) {
 	_clear_rule_tint();
 	overlay->clear_matches();
 	updating_ui = true;
-	html_code_editor->set_path(code_path);
-	code_edit->set_text(code_text);
+	_show_code_buffer(_code_key(code_path), code_path, code_text);
 	updating_ui = false;
 	const int at = file_paths.find(code_path);
 	if (at >= 0) {

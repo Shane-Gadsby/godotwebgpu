@@ -425,6 +425,13 @@ TEST_CASE("[HtmlUI][UaSnapshot] the comparison fails when a rule, a selector or 
 	}
 }
 
+TEST_CASE("[HtmlUI][UaSnapshot] the embedded sheet text carries no comments") {
+	// Every export template holds this text; the file's comments are left out at build time (css_properties_gen.py, embedded_css()).
+	const String source = StyleEngine::get_user_agent_source_for_test(false);
+	CHECK(source.contains("display"));
+	CHECK(!source.contains("/*"));
+}
+
 TEST_CASE("[HtmlUI][UaSnapshot] damaged bytes are refused or read, never crash") {
 	const Vector<uint8_t> bytes = StyleEngine::build_user_agent_snapshot_for_test();
 	REQUIRE(bytes.size() > 100);

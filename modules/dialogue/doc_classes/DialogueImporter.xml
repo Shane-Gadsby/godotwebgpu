@@ -19,6 +19,7 @@
 		[/gdscript]
 		[/codeblocks]
 		In the editor: the Dialogue screen's [b]Node &gt; Import dialogue...[/b]. From the command line: [code]godot --headless --dialogue-import yarn story.yarn story.talk[/code] ([code]--all[/code] adds the notes, [code]--json[/code] prints JSON, [code]--strict[/code] fails on a warning).
+		[b]Note:[/b] Only in the editor build: an export template does not have this class, to keep it out of a web game's download, and a script that names it does not run in an exported game.
 	</description>
 	<tutorials>
 	</tutorials>

@@ -33,6 +33,7 @@
 		[/gdscript]
 		[/codeblocks]
 		From the command line: [code]godot --headless --dialogue-diff old.talk new.talk[/code], or [code]godot --headless --path project --dialogue-diff --git[/code] for every changed or new [code].talk[/code] file against the last commit; add [code]--html[/code] for a page to attach to a review. The Dialogue editor has a Changes tab.
+		[b]Note:[/b] Only in the editor build: an export template does not have this class, to keep it out of a web game's download, and a script that names it does not run in an exported game.
 	</description>
 	<tutorials>
 	</tutorials>

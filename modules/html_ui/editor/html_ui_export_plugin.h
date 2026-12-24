@@ -32,6 +32,7 @@
 
 #ifdef TOOLS_ENABLED
 
+#include "core/templates/hash_set.h"
 #include "core/templates/pair.h"
 #include "editor/export/editor_export_plugin.h"
 #include "scene/resources/shader.h"
@@ -86,7 +87,10 @@ public:
 
 	// What the project uses of the module, for the bake: p_canvas the painter and the transitions, p_spatial HtmlView3D's quad.
 	// Scans the editor's file system once: the extensions above, and the text of scripts and scenes.
-	static void find_module_use(bool &r_canvas, bool &r_spatial);
+	// With r_effects, every file is read and the -godot-effect names the project asks for are gathered too.
+	static void find_module_use(bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects = nullptr);
+	// The -godot-effect names a text asks for (only in a text that mentions the property). Tests call it.
+	static void find_effect_references(const String &p_text, HashSet<String> &r_effects);
 
 	// The name and code of every shader the module builds from code (the painter's, the transitions', and HtmlView3D's when p_spatial).
 	static void get_bakeable_shader_codes(Vector<Pair<String, String>> &r_canvas, Vector<Pair<String, String>> &r_spatial);

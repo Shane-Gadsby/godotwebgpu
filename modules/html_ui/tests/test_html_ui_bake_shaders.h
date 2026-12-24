@@ -73,6 +73,21 @@ TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader is listed once, 
 	CHECK(spatial[4].second.contains("blend_disabled"));
 }
 
+// The -godot-effect shaders are baked only for the effects the project's files name (a few tens of KB of download each).
+TEST_CASE("[HtmlUI][EditorTools][BakeShaders] the effects a text asks for") {
+	HashSet<String> effects;
+	HtmlUIExportPlugin::find_effect_references(".sunshine { color: red; } /* crt, glow */", effects);
+	CHECK(effects.is_empty()); // no mention of the property: the words alone ask for nothing
+	HtmlUIExportPlugin::find_effect_references(".icon { -godot-effect: glow(4px #fc0); }", effects);
+	CHECK(effects.size() == 1);
+	CHECK(effects.has("glow"));
+	HtmlUIExportPlugin::find_effect_references("<div style=\"-godot-material: url(html-effect:dissolve)\">", effects);
+	CHECK(effects.has("dissolve"));
+	HtmlUIExportPlugin::find_effect_references("element.style.godotEffect = \"crt(1)\"", effects);
+	CHECK(effects.has("crt"));
+	CHECK(effects.size() == 3);
+}
+
 // Every shader HtmlView builds from code compiles. Their text sits in C++ strings, so a C++-only edit to it (an MSVC sweep once gave
 // the blur's arrays "= {}") builds, and every other test passes while the page draws nothing where that shader runs.
 TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader compiles") {
