@@ -1,0 +1,84 @@
+/**************************************************************************/
+/*  glyph_cache.h                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/object/ref_counted.h"
+#include "core/string/ustring.h"
+#include "core/templates/safe_refcount.h"
+
+class FontFile;
+
+namespace HtmlUI {
+
+// Task 799. MSDF glyphs (the big or scaled text of a page) are made by msdfgen, and on the web the first ones of a page add about 60 ms to the first
+// frames of the kit's main menu (measured in Chrome). The glyphs are kept between runs: a file for each MSDF face (and each variation of it) holds the
+// atlas pages and the glyph table exactly as the text server has them, and the next run puts them back before the first draw, so
+// no glyph is made again and none differs from a freshly made one (the tests compare the pages and the table byte for byte). A glyph the
+// file does not have is made as ever, and the file is written again with it a second after the last new glyph. The file is named by a hash
+// of everything the glyph depends on (the font's bytes, its face, variation, embolden, transform, hinting, the MSDF size and range, the
+// engine build), so another font, setting or build never reads it, and files of other builds are removed when a new one is written.
+//
+// The setting `html_ui/text/glyph_cache_dir` names the folder; empty turns the cache off. `user://` on the web is the browser's
+// IndexedDB. A folder in `res://` that an editor run fills and an export includes ships the glyphs with the game (nothing can be written
+// there at run time, so a glyph that is not in it is made as ever).
+class GlyphCache {
+public:
+	struct Stats {
+		int64_t caches_restored = 0; // font caches filled from a file
+		int64_t glyphs_restored = 0; // glyphs those files held
+		int64_t bytes_read = 0; // file bytes read for them (compressed)
+		int64_t files_written = 0;
+		int64_t bytes_written = 0;
+		int64_t files_rejected = 0; // a file that was there but could not be used (a wrong key, a damaged file)
+		int64_t restore_usec = 0; // time to read, hash, unpack and put them back
+		int64_t save_usec = 0;
+	};
+
+	// Every cache of the MSDF font p_font (a FontFile; others have no data to key a file on) that has not been looked at yet: its glyphs are put back from
+	// the folder's file when there is one. Cheap when nothing is new (a count compare), so it is called whenever an MSDF chain is resolved.
+	static void attach(const Ref<FontFile> &p_font);
+	// The painter drew MSDF glyphs: arms a timer that writes the files whose glyph count grew.
+	static void note_drawn();
+	// Writes the files whose glyph count grew since they were read or written, now.
+	static void flush();
+	// Forgets everything attached (the fonts are being released) after writing what is new.
+	static void release_all();
+
+	static Stats get_stats();
+	static void reset_stats();
+	// The folder to use now (the project setting, unless a test set another); empty when the cache is off.
+	static String get_dir();
+	static bool is_enabled();
+	static void set_dir_override(const String &p_dir, bool p_use);
+	static void set_max_dir_bytes_override(int64_t p_bytes); // (tests; negative: the 64 MB of the setting's description)
+};
+
+} // namespace HtmlUI

@@ -30,6 +30,7 @@
 
 #include "canvas_painter.h"
 
+#include "../layout/glyph_cache.h"
 #include "../layout/layout_frame.h"
 #include "../style/css_values.h"
 #include "display_list_builder.h"
@@ -2883,6 +2884,9 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
 		return;
 	}
+	if (p_msdf) {
+		GlyphCache::note_drawn(); // (the MSDF glyphs this makes are kept for the next run when `html_ui/text/glyph_cache_dir` is set)
+	}
 	const bool rtl = TS->shaped_text_get_direction(p_shaped) == TextServer::DIRECTION_RTL;
 	const int ellipsis_pos = TS->shaped_text_get_ellipsis_pos(p_shaped);
 	const int trim_pos = TS->shaped_text_get_trim_pos(p_shaped);
@@ -2991,6 +2995,9 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_frag.shaped);
 	if (count <= 0 || !glyphs) {
 		return;
+	}
+	if (p_msdf) {
+		GlyphCache::note_drawn();
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (p_frag.combined) {
