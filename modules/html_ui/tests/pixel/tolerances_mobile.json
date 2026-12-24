@@ -7,12 +7,13 @@
   "mean": 2.2,
   "why": "the same: bars blurred by 1.5 to 20 px, Mobile's edge is 85% to 108% of the radius squared, Forward+'s 87% to 102%, Chrome's 79% to 109%"
  },
- "filter_nested": {
-  "mean": 1.8,
-  "why": "the same, with a blur inside a blur"
- },
  "blur_sizes": {
   "mean": 2.8,
   "why": "the same 13-tap mip blur as the other renderer of its kind (a bar and a card blurred by 4, 8 and 16 px: the mean is 1.3 on Forward+, 2.5 on Mobile and Compatibility, where it was 7.4 on Compatibility before the back buffer's RGBA8 format and six-level mip chain, board task 749)"
+ },
+ "filter_blur_clip": {
+  "off": 0.03,
+  "mean": 2.3,
+  "why": "Forward Mobile reads the level that is blurred already (level 1 for a 3 px blur) and blurs the rest with its own taps, so the rounded clip's edge is softened by an estimate and a blur of 8 px and over is a Gaussian of 86% to 109% of the radius squared (cards blurred by 1.5 to 6 px under an overflow:hidden rounded clip: 2.2% of the pixels off, mean 2.0; with the clip left square at level 1 and above, as before board task 782, it was 13.6% and 9.6)"
  }
 }

@@ -372,7 +372,9 @@ vec4 grade(vec4 p, int first, int count) {
 }
 
 // How much of the picture the element's own rounded overflow clip lets through at p px (inside the drawn rect). The engine's canvas
-// groups do not nest, so a clip inside the group is a rectangle and this makes it round; only the unblurred reads (level 0) use it.
+// groups do not nest, so a clip inside the group is a rectangle and this makes it round. Every read uses it, whatever mip level the
+// blur reads (a level is the rectangle's picture blurred, and a texel the rounded clip leaves out is zeroed here, so the corners stay
+// round on Mobile and Compatibility, which read level 1 for a 3 px blur where Forward+ reads level 0, and on every renderer for a larger one).
 float clip_cov(vec2 p, float k) {
 	if (clip_box.z <= 0.0) {
 		return 1.0;
@@ -418,9 +420,12 @@ vec4 gauss(vec2 uv0, vec2 suv0, vec2 px, vec2 p, float s, int first, int count, 
 	float flvl = float(lvl);
 	float scale = exp2(flvl);
 	float sl = sqrt(max(s * s - lod_var[lvl], 0.0)) / scale; // what is left to blur, in texels of the level
+	// The level's picture is blurred already but its clip edge is not (the taps below blur that by the rest of s only), so the edge is
+	// softened by what the level did: the slope of a Gaussian edge of that deviation, 0.4 per px, where level 0's is a pixel wide.
+	float kc = k * 0.4 / max(sqrt(lod_var[lvl]), 0.4);
 	if (sl < 0.3) {
 		vec4 one = grade(textureLod(screen_texture, spos(uv0, suv0, px, p, to_uv, to_px), flvl), first, count);
-		return lvl == 0 ? one * clip_cov((uv0 + to_uv * p) * rect_px, k) : one;
+		return one * clip_cov((uv0 + to_uv * p) * rect_px, kc);
 	}
 	int n = clamp(int(ceil(sl * 1.5)), 1, 6); // pairs of texels each side of the centre: radius 3 sl
 	float inv2 = 0.5 / (sl * sl);
@@ -456,9 +461,7 @@ vec4 gauss(vec2 uv0, vec2 suv0, vec2 px, vec2 p, float s, int first, int count, 
 			float ox = (ix < 0 ? -1.0 : 1.0) * tp[ax] * scale;
 			vec2 tp2 = p + vec2(ox, oy);
 			vec4 smp = grade(textureLod(screen_texture, spos(uv0, suv0, px, tp2, to_uv, to_px), flvl), first, count);
-			if (lvl == 0) {
-				smp *= clip_cov((uv0 + to_uv * tp2) * rect_px, k);
-			}
+			smp *= clip_cov((uv0 + to_uv * tp2) * rect_px, kc);
 			acc += tw[ay] * tw[ax] * smp;
 		}
 	}
