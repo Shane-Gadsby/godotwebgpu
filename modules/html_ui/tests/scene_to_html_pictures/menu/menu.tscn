@@ -1,0 +1,84 @@
+[gd_scene format=3]
+
+[node name="Menu" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Box" type="Panel" parent="."]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -150.0
+offset_right = 200.0
+offset_bottom = 150.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="Box"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 12
+
+[node name="Column" type="VBoxContainer" parent="Box/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="Box/Margin/Column"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0, 0, 1)
+theme_override_font_sizes/font_size = 24
+text = "Main Menu & <more>"
+horizontal_alignment = 1
+
+[node name="Name" type="LineEdit" parent="Box/Margin/Column"]
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+placeholder_text = "Your name"
+max_length = 12
+
+[node name="Remember" type="CheckBox" parent="Box/Margin/Column"]
+layout_mode = 2
+button_pressed = true
+text = "Remember me"
+
+[node name="Volume" type="ProgressBar" parent="Box/Margin/Column"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+value = 40.0
+
+[node name="Buttons" type="HBoxContainer" parent="Box/Margin/Column"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Start" type="Button" parent="Box/Margin/Column/Buttons"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Start"
+
+[node name="Quit" type="Button" parent="Box/Margin/Column/Buttons"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 2.0
+disabled = true
+text = "Quit"
+
+[connection signal="text_changed" from="Box/Margin/Column/Name" to="." method="_on_name_text_changed"]
+[connection signal="toggled" from="Box/Margin/Column/Remember" to="." method="_on_remember_toggled"]
+[connection signal="pressed" from="Box/Margin/Column/Buttons/Start" to="." method="_on_start_pressed"]
+[connection signal="pressed" from="Box/Margin/Column/Buttons/Quit" to="." method="_on_quit_pressed"]
+[connection signal="gui_input" from="Box/Margin/Column/Buttons/Quit" to="." method="_on_quit_gui_input"]

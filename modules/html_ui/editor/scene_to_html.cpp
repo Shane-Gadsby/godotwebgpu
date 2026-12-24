@@ -30,7 +30,7 @@
 
 #include "scene_to_html.h"
 
-#include "theme_to_stylesheet.h"
+#include "scene_to_html_look.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
@@ -45,13 +45,17 @@
 #include "scene/gui/center_container.h"
 #include "scene/gui/check_box.h"
 #include "scene/gui/check_button.h"
+#include "scene/gui/color_picker.h"
 #include "scene/gui/color_rect.h"
 #include "scene/gui/flow_container.h"
+#include "scene/gui/foldable_container.h"
 #include "scene/gui/grid_container.h"
+#include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/link_button.h"
 #include "scene/gui/margin_container.h"
+#include "scene/gui/nine_patch_rect.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/panel.h"
 #include "scene/gui/panel_container.h"
@@ -62,9 +66,15 @@
 #include "scene/gui/slider.h"
 #include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
+#include "scene/gui/tab_bar.h"
+#include "scene/gui/tab_container.h"
 #include "scene/gui/text_edit.h"
 #include "scene/gui/texture_rect.h"
+#include "scene/gui/tree.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/style_box_texture.h"
 #include "scene/resources/texture.h"
 #include "scene/resources/theme.h"
 #include "scene/theme/theme_db.h"
@@ -409,6 +419,11 @@ struct Element {
 	bool is_void = false; // No children, no closing tag.
 	bool inner_is_text = false; // Content that is not indented on lines of its own.
 	bool mapped = true;
+	bool has_look = false; // The element draws a theme look (its class is `.<Class>` and the looks sheet has the rules).
+	HtmlSceneLooks::Look look;
+	String before_children; // HTML written before the node's children (a tab bar).
+	String wrap_open; // Around the children.
+	String wrap_close;
 	String handler_on; // "" or "input": the handlers go on the inner <input>.
 };
 
@@ -422,11 +437,9 @@ public:
 	String css;
 	HashSet<String> used_ids;
 	HashMap<String, Vector<SignalWire>> connections;
-	Vector<Ref<Theme>> themes;
-	Ref<Theme> reduced;
-	HashSet<String> used_types; // Theme types the scene uses.
-	HashMap<String, String> variation_base; // Variation name to its base type, for the types the nodes name.
+	HtmlSceneLooks looks;
 	HashMap<String, Vector<String>> stub_methods; // method -> descriptions
+	HashMap<Control *, Size2> measured; // the minimum size of every Control, measured with the scene in the tree (see measure_minimums)
 	Vector<String> stub_order;
 
 	void unsupported(Node *p_node, const String &p_text) {
@@ -444,150 +457,40 @@ public:
 
 	// ---- Theme lookup ----
 
-	static bool is_visual_type(const String &p_class) {
-		static const char *types[] = { "Label", "Button", "LinkButton", "CheckBox", "CheckButton", "LineEdit", "TextEdit", "OptionButton", "HSlider", "VSlider", "ProgressBar", "Panel", "PanelContainer", "RichTextLabel", "HSeparator", "VSeparator", nullptr };
-		for (int i = 0; types[i]; i++) {
-			if (p_class == types[i]) {
+	// A constant the way the engine reads it: the node's override, the themes above it, the project's, the default's.
+	int get_constant(Control *p_control, const String &p_name, int) const {
+		return p_control->get_theme_constant(p_name);
+	}
+
+	// Whether the node has theme overrides of its own (a look of its own, not the plain look of its type).
+	static bool has_overrides(Control *p_control) {
+		List<PropertyInfo> props;
+		p_control->get_property_list(&props);
+		for (const PropertyInfo &pi : props) {
+			if (!pi.name.begins_with("theme_override_")) {
+				continue;
+			}
+			const String name = pi.name.substr(pi.name.find("/") + 1);
+			if (pi.name.begins_with("theme_override_colors/") && p_control->has_theme_color_override(name)) {
+				return true;
+			}
+			if (pi.name.begins_with("theme_override_constants/") && p_control->has_theme_constant_override(name)) {
+				return true;
+			}
+			if (pi.name.begins_with("theme_override_fonts/") && p_control->has_theme_font_override(name)) {
+				return true;
+			}
+			if (pi.name.begins_with("theme_override_font_sizes/") && p_control->has_theme_font_size_override(name)) {
+				return true;
+			}
+			if (pi.name.begins_with("theme_override_icons/") && p_control->has_theme_icon_override(name)) {
+				return true;
+			}
+			if (pi.name.begins_with("theme_override_styles/") && p_control->has_theme_stylebox_override(name)) {
 				return true;
 			}
 		}
 		return false;
-	}
-
-	Vector<String> type_chain(Control *p_control) const {
-		Vector<String> chain;
-		const String variation = p_control->get_theme_type_variation();
-		if (!variation.is_empty()) {
-			chain.push_back(variation);
-		}
-		for (StringName k = p_control->get_class_name(); k != StringName(); k = ClassDB::get_parent_class(k)) {
-			chain.push_back(String(k));
-		}
-		return chain;
-	}
-
-	// An item the theme itself has: Theme::has_theme_item says yes to a font or a font size the theme only has as its default.
-	static bool theme_has_item(const Ref<Theme> &p_theme, Theme::DataType p_kind, const String &p_name, const String &p_type) {
-		if (p_kind == Theme::DATA_TYPE_FONT) {
-			return p_theme->has_font_no_default(p_name, p_type);
-		}
-		if (p_kind == Theme::DATA_TYPE_FONT_SIZE) {
-			return p_theme->has_font_size_no_default(p_name, p_type);
-		}
-		if (!p_theme->has_theme_item(p_kind, p_name, p_type)) {
-			return false;
-		}
-		if (p_kind == Theme::DATA_TYPE_ICON || p_kind == Theme::DATA_TYPE_STYLEBOX) {
-			return p_theme->get_theme_item(p_kind, p_name, p_type).get_type() == Variant::OBJECT && p_theme->get_theme_item(p_kind, p_name, p_type).operator Object *() != nullptr;
-		}
-		return true;
-	}
-
-	Variant lookup_item(Control *p_control, Theme::DataType p_kind, const String &p_name) const {
-		const Vector<String> chain = type_chain(p_control);
-		for (const Ref<Theme> &theme : themes) {
-			for (const String &type : chain) {
-				if (theme_has_item(theme, p_kind, p_name, type)) {
-					return theme->get_theme_item(p_kind, p_name, type);
-				}
-			}
-		}
-		return Variant();
-	}
-
-	int get_constant(Control *p_control, const String &p_name, int p_fallback) const {
-		if (p_control->has_theme_constant_override(p_name)) {
-			return p_control->get_theme_constant(p_name);
-		}
-		const Variant v = lookup_item(p_control, Theme::DATA_TYPE_CONSTANT, p_name);
-		return v.get_type() == Variant::NIL ? p_fallback : (int)v;
-	}
-
-	// The items of the types the scene uses, from the scene's theme, the project's and the default, in the order the engine reads them,
-	// as one Theme of the types themselves.
-	void flatten_type(const String &p_type, const String &p_into) {
-		Vector<String> chain;
-		for (StringName k = p_type; k != StringName(); k = ClassDB::get_parent_class(k)) {
-			chain.push_back(String(k));
-		}
-		for (const Ref<Theme> &theme : themes) {
-			for (const String &type : chain) {
-				for (int kind = 0; kind < Theme::DATA_TYPE_MAX; kind++) {
-					if (kind == Theme::DATA_TYPE_ICON) {
-						continue; // A page draws no theme icon, and saving the default theme's ones as files is no use to it.
-					}
-					List<StringName> names;
-					theme->get_theme_item_list((Theme::DataType)kind, type, &names);
-					for (const StringName &name : names) {
-						if (theme_has_item(theme, (Theme::DataType)kind, name, type) && !reduced->has_theme_item((Theme::DataType)kind, name, p_into)) {
-							reduced->set_theme_item((Theme::DataType)kind, name, p_into, theme->get_theme_item((Theme::DataType)kind, name, type));
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// A node's own theme overrides as a type variation of its type (so the sheet has one rule for them), "" when it has none.
-	String override_variation(Control *p_control, const String &p_id, const String &p_type) {
-		static const struct {
-			const char *prefix;
-			Theme::DataType kind;
-		} kinds[] = {
-			{ "theme_override_colors/", Theme::DATA_TYPE_COLOR },
-			{ "theme_override_constants/", Theme::DATA_TYPE_CONSTANT },
-			{ "theme_override_fonts/", Theme::DATA_TYPE_FONT },
-			{ "theme_override_font_sizes/", Theme::DATA_TYPE_FONT_SIZE },
-			{ "theme_override_styles/", Theme::DATA_TYPE_STYLEBOX },
-		};
-		const String variation = p_id.replace("-", "_") + "_style";
-		bool any = false;
-		List<PropertyInfo> props;
-		p_control->get_property_list(&props);
-		for (const PropertyInfo &pi : props) {
-			for (const auto &k : kinds) {
-				if (!pi.name.begins_with(k.prefix)) {
-					continue;
-				}
-				const String name = pi.name.substr(String(k.prefix).length());
-				bool has = false;
-				switch (k.kind) {
-					case Theme::DATA_TYPE_COLOR:
-						has = p_control->has_theme_color_override(name);
-						break;
-					case Theme::DATA_TYPE_CONSTANT:
-						has = p_control->has_theme_constant_override(name);
-						break;
-					case Theme::DATA_TYPE_FONT:
-						has = p_control->has_theme_font_override(name);
-						break;
-					case Theme::DATA_TYPE_FONT_SIZE:
-						has = p_control->has_theme_font_size_override(name);
-						break;
-					case Theme::DATA_TYPE_ICON:
-						has = p_control->has_theme_icon_override(name);
-						break;
-					case Theme::DATA_TYPE_STYLEBOX:
-						has = p_control->has_theme_stylebox_override(name);
-						break;
-					default:
-						break;
-				}
-				// Layout reads these itself; they are not a look.
-				if (has && k.kind == Theme::DATA_TYPE_CONSTANT && (name == "separation" || name == "h_separation" || name == "v_separation" || name.begins_with("margin_"))) {
-					has = false;
-				}
-				if (!has) {
-					continue;
-				}
-				if (!any) {
-					reduced->set_type_variation(variation, p_type);
-					any = true;
-				}
-				reduced->set_theme_item(k.kind, name, variation, p_control->get(pi.name));
-			}
-		}
-		return any ? variation : String();
 	}
 
 	// ---- Flow ----
@@ -613,6 +516,8 @@ public:
 			f.flow = FLOW_CENTER;
 		} else if (Object::cast_to<ScrollContainer>(p_node)) {
 			f.flow = FLOW_SCROLL;
+		} else if (Object::cast_to<TabContainer>(p_node)) {
+			f.flow = FLOW_STACK;
 		} else if (Object::cast_to<Container>(p_node)) {
 			// A container with no mapping: its children are laid out in a row or a column so that they show.
 			f.flow = FLOW_BOX;
@@ -648,7 +553,29 @@ public:
 		return "start";
 	}
 
-	void absolute_decls(Control *p_control, Vector<String> &r_decls) const {
+	// The size a Control is given at least: its own minimum, which grows with its content (a Label is never narrower than its text). A
+	// Label that wraps takes its width from the parent, so only the custom minimum is known.
+	Size2 effective_minimum(Control *p_control) const {
+		Size2 min_size = p_control->get_custom_minimum_size();
+		if (Object::cast_to<Container>(p_control)) {
+			return min_size;
+		}
+		Label *label = Object::cast_to<Label>(p_control);
+		if (label && label->get_autowrap_mode() != TextServer::AUTOWRAP_OFF) {
+			return min_size;
+		}
+		if (Object::cast_to<RichTextLabel>(p_control)) {
+			return min_size;
+		}
+		return measured_minimum(p_control);
+	}
+
+	Size2 measured_minimum(Control *p_control) const {
+		const HashMap<Control *, Size2>::ConstIterator it = measured.find(p_control);
+		return it ? it->value : p_control->get_combined_minimum_size();
+	}
+
+	void absolute_decls(Control *p_control, Vector<String> &r_decls, const Size2 &p_min) const {
 		const double al = p_control->get_anchor(SIDE_LEFT);
 		const double at = p_control->get_anchor(SIDE_TOP);
 		const double ar = p_control->get_anchor(SIDE_RIGHT);
@@ -658,18 +585,78 @@ public:
 		const double orr = p_control->get_offset(SIDE_RIGHT);
 		const double ob = p_control->get_offset(SIDE_BOTTOM);
 		r_decls.push_back("position: absolute");
-		r_decls.push_back("left: " + share_expr(al, ol));
-		r_decls.push_back("top: " + share_expr(at, ot));
-		r_decls.push_back("width: " + share_expr(ar - al, orr - ol));
-		r_decls.push_back("height: " + share_expr(ab - at, ob - ot));
+		// A box with a fixed size that is smaller than its minimum grows, to the side the grow direction says.
+		double left = ol;
+		double top = ot;
+		double width_px = orr - ol;
+		double height_px = ob - ot;
+		if (Math::abs(ar - al) < 1e-5 && p_min.x > width_px) {
+			const double d = p_min.x - width_px;
+			const Control::GrowDirection g = p_control->get_h_grow_direction();
+			left -= g == Control::GROW_DIRECTION_BEGIN ? d : (g == Control::GROW_DIRECTION_BOTH ? d / 2.0 : 0.0);
+			width_px = p_min.x;
+		}
+		if (Math::abs(ab - at) < 1e-5 && p_min.y > height_px) {
+			const double d = p_min.y - height_px;
+			const Control::GrowDirection g = p_control->get_v_grow_direction();
+			top -= g == Control::GROW_DIRECTION_BEGIN ? d : (g == Control::GROW_DIRECTION_BOTH ? d / 2.0 : 0.0);
+			height_px = p_min.y;
+		}
+		r_decls.push_back("left: " + share_expr(al, left));
+		r_decls.push_back("top: " + share_expr(at, top));
+		r_decls.push_back("width: " + share_expr(ar - al, width_px));
+		r_decls.push_back("height: " + share_expr(ab - at, height_px));
+	}
+
+	// A split container shares the space as a box does and then moves the divider by its offset: the first child is larger by the offset
+	// (the second smaller). A flex basis does that: with the shares r1 and r2 of R = r1 + r2, a basis of offset * R / r2 on the first child
+	// makes its size (free * r1 / R) + offset.
+	void split_offset_decls(Control *p_control, Vector<String> &r_decls) {
+		SplitContainer *split = Object::cast_to<SplitContainer>(p_control->get_parent());
+		if (!split) {
+			return;
+		}
+		Vector<Control *> shown;
+		for (int i = 0; i < split->get_child_count(false); i++) {
+			Control *cc = Object::cast_to<Control>(split->get_child(i, false));
+			if (cc && cc->is_visible()) {
+				shown.push_back(cc);
+			}
+		}
+		const int offset = split->get_split_offset();
+		if (shown.size() != 2 || offset == 0) {
+			return;
+		}
+		const bool vertical = split->is_vertical();
+		const int flags0 = vertical ? shown[0]->get_v_size_flags() : shown[0]->get_h_size_flags();
+		const int flags1 = vertical ? shown[1]->get_v_size_flags() : shown[1]->get_h_size_flags();
+		if (!(flags0 & Control::SIZE_EXPAND) || !(flags1 & Control::SIZE_EXPAND)) {
+			approximate(split, "the split offset is only applied when both children expand");
+			return;
+		}
+		const double r0 = shown[0]->get_stretch_ratio();
+		const double r1 = shown[1]->get_stretch_ratio();
+		const double total = r0 + r1;
+		for (int i = 0; i < r_decls.size(); i++) {
+			if (!r_decls[i].begins_with("flex: ")) {
+				continue;
+			}
+			if (p_control == shown[0] && offset > 0) {
+				r_decls.write[i] = "flex: " + fmt(r0) + " 1 " + px(offset * total / r1);
+			} else if (p_control == shown[1] && offset < 0) {
+				r_decls.write[i] = "flex: " + fmt(r1) + " 1 " + px(-offset * total / r0);
+			}
+		}
 	}
 
 	void child_decls(Control *p_control, const Flowing &p_parent, Vector<String> &r_decls) {
 		const int h = p_control->get_h_size_flags();
 		const int v = p_control->get_v_size_flags();
+		const Size2 min_size = effective_minimum(p_control);
 		switch (p_parent.flow) {
 			case FLOW_ABSOLUTE:
-				absolute_decls(p_control, r_decls);
+				// A box with a fixed size does not grow with its content as a container does in Godot, so it is given the container's size.
+				absolute_decls(p_control, r_decls, Object::cast_to<Container>(p_control) ? Size2(MAX(min_size.x, measured_minimum(p_control).x), MAX(min_size.y, measured_minimum(p_control).y)) : min_size);
 				break;
 			case FLOW_BOX:
 			case FLOW_WRAP: {
@@ -691,31 +678,27 @@ public:
 				if (cross != "stretch") {
 					r_decls.push_back("align-self: " + cross);
 				}
+				split_offset_decls(p_control, r_decls);
 			} break;
 			case FLOW_GRID: {
 				const String a = grid_align(v);
 				const String b = grid_align(h);
-				if (a != "stretch") {
-					r_decls.push_back("align-self: " + a);
-				}
-				if (b != "stretch") {
-					r_decls.push_back("justify-self: " + b);
-				}
+				// Stretch is written out: an input or a select does not stretch by itself in a grid.
+				r_decls.push_back("align-self: " + a);
+				r_decls.push_back("justify-self: " + b);
 			} break;
 			case FLOW_STACK: {
 				r_decls.push_back("grid-area: 1 / 1");
 				const String a = grid_align(v);
 				const String b = grid_align(h);
-				if (a != "stretch") {
-					r_decls.push_back("align-self: " + a);
-				}
-				if (b != "stretch") {
-					r_decls.push_back("justify-self: " + b);
-				}
+				// Stretch is written out: an input or a select does not stretch by itself in a grid.
+				r_decls.push_back("align-self: " + a);
+				r_decls.push_back("justify-self: " + b);
 			} break;
 			case FLOW_CENTER:
 				break;
 			case FLOW_SCROLL:
+				r_decls.push_back("display: block");
 				if (h & Control::SIZE_FILL) {
 					r_decls.push_back("min-width: 100%");
 				}
@@ -724,12 +707,30 @@ public:
 				}
 				break;
 		}
-		const Size2 min_size = p_control->get_custom_minimum_size();
-		if (min_size.x > 0) {
-			r_decls.push_back("min-width: " + px(min_size.x));
+		// A range input has an intrinsic length and does not stretch in a grid or across a box, so it is told to fill.
+		if (Object::cast_to<Slider>(p_control) && (p_parent.flow == FLOW_GRID || p_parent.flow == FLOW_STACK || p_parent.flow == FLOW_BOX)) {
+			const bool vertical = Object::cast_to<VSlider>(p_control) != nullptr;
+			const bool main_axis = p_parent.flow == FLOW_BOX && p_parent.vertical == vertical;
+			if (!main_axis && ((vertical ? v : h) & Control::SIZE_FILL)) {
+				r_decls.push_back(vertical ? "height: 100%" : "width: 100%");
+			}
 		}
-		if (min_size.y > 0) {
-			r_decls.push_back("min-height: " + px(min_size.y));
+		for (int axis = 0; axis < 2; axis++) {
+			const double m = axis == 0 ? min_size.x : min_size.y;
+			if (m <= 0) {
+				continue;
+			}
+			const String prop = axis == 0 ? "min-width" : "min-height";
+			bool merged = false;
+			for (int i = 0; i < r_decls.size(); i++) {
+				if (r_decls[i] == prop + ": 100%") {
+					r_decls.write[i] = prop + ": max(100%, " + px(m) + ")";
+					merged = true;
+				}
+			}
+			if (!merged) {
+				r_decls.push_back(prop + ": " + px(m));
+			}
 		}
 	}
 
@@ -803,7 +804,7 @@ public:
 		} else if (Object::cast_to<CenterContainer>(p_control)) {
 			r_decls.push_back("display: grid");
 			r_decls.push_back("place-items: center");
-		} else if (Object::cast_to<Container>(p_control) && !Object::cast_to<ScrollContainer>(p_control)) {
+		} else if (Object::cast_to<Container>(p_control) && !Object::cast_to<ScrollContainer>(p_control) && !Object::cast_to<TabContainer>(p_control)) {
 			// No mapping of its own: a flex box in the direction the children were given (see flowing_of).
 			const Flowing own = flowing_of(p_control);
 			r_decls.push_back("display: flex");
@@ -956,6 +957,15 @@ public:
 					approximate(p_control, "vertical fill alignment is centred");
 				}
 			}
+			e.look = looks.label_look(p_control);
+			e.has_look = true;
+			if (l->get_autowrap_mode() != TextServer::AUTOWRAP_OFF || l->get_text().contains("\n")) {
+				// Godot adds the line spacing between lines, the page adds it to every line.
+				const Ref<Font> font = HtmlSceneLooks::font_of(p_control);
+				if (font.is_valid()) {
+					r_decls.push_back("line-height: " + px(font->get_height(HtmlSceneLooks::font_size_of(p_control)) + p_control->get_theme_constant("line_spacing")));
+				}
+			}
 			r_decls.push_back(String("white-space: ") + (l->get_autowrap_mode() == TextServer::AUTOWRAP_OFF ? "pre" : "pre-wrap"));
 			if (l->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY) {
 				r_decls.push_back("overflow-wrap: anywhere");
@@ -984,6 +994,8 @@ public:
 			}
 			e.inner_is_text = true;
 			r_decls.push_back("white-space: pre-wrap");
+			e.look = looks.rich_text_look(p_control);
+			e.has_look = true;
 		} else if (k == "Button" || k == "LinkButton" || k == "OptionButton") {
 			if (k == "OptionButton") {
 				OptionButton *o = Object::cast_to<OptionButton>(p_control);
@@ -996,12 +1008,19 @@ public:
 				if (o->is_disabled()) {
 					e.attrs += " disabled";
 				}
+				e.look = looks.option_look(p_control);
+				e.has_look = true;
 			} else if (k == "LinkButton") {
 				LinkButton *l = Object::cast_to<LinkButton>(p_control);
 				e.tag = "a";
 				e.attrs += " href=\"" + attr_escape(l->get_uri().is_empty() ? String("#") : l->get_uri()) + "\"";
 				e.inner = text_escape(l->get_text());
 				e.inner_is_text = true;
+				e.look = looks.link_look(p_control);
+				e.has_look = true;
+				if (l->is_disabled()) {
+					e.attrs += " aria-disabled=\"true\"";
+				}
 			} else {
 				Button *b = Object::cast_to<Button>(p_control);
 				e.tag = "button";
@@ -1016,6 +1035,14 @@ public:
 				const String icon = resource_url(p_control, b->get_button_icon(), "the icon");
 				e.inner = (icon.is_empty() ? String() : "<img src=\"" + attr_escape(icon) + "\" alt=\"\"> ") + text_escape(b->get_text());
 				e.inner_is_text = true;
+				e.look = looks.button_look(p_control, b->is_flat());
+				e.has_look = true;
+				if (!icon.is_empty()) {
+					r_decls.push_back("display: inline-flex");
+					r_decls.push_back("align-items: center");
+					r_decls.push_back("justify-content: center");
+					r_decls.push_back("gap: " + px(MAX(0, p_control->get_theme_constant("h_separation"))));
+				}
 				switch (b->get_text_alignment()) {
 					case HORIZONTAL_ALIGNMENT_LEFT:
 						r_decls.push_back("text-align: left");
@@ -1033,14 +1060,15 @@ public:
 		} else if (k == "CheckBox" || k == "CheckButton") {
 			Button *b = Object::cast_to<Button>(p_control);
 			e.tag = "label";
-			e.inner = "<input type=\"checkbox\" id=\"" + p_id + "_input\"" + String(b->is_pressed() ? " checked" : "") + String(b->is_disabled() ? " disabled" : "") + "> " + text_escape(b->get_text());
+			const bool radio = k == "CheckBox" && b->get_button_group().is_valid();
+			e.inner = "<input type=\"" + String(radio ? "radio" : "checkbox") + "\" id=\"" + p_id + "_input\"" + String(b->is_pressed() ? " checked" : "") + String(b->is_disabled() ? " disabled" : "") + ">" + text_escape(b->get_text());
 			e.inner_is_text = true;
 			e.handler_on = "input";
-			r_decls.push_back("display: flex");
-			r_decls.push_back("align-items: center");
-			if (k == "CheckButton") {
-				approximate(p_control, "a CheckButton is drawn as a check box");
+			if (b->is_disabled()) {
+				e.attrs += " aria-disabled=\"true\"";
 			}
+			e.look = looks.check_look(p_control, radio);
+			e.has_look = true;
 		} else if (k == "LineEdit") {
 			LineEdit *l = Object::cast_to<LineEdit>(p_control);
 			e.tag = "input";
@@ -1063,6 +1091,8 @@ public:
 			} else if (l->get_horizontal_alignment() == HORIZONTAL_ALIGNMENT_RIGHT) {
 				r_decls.push_back("text-align: right");
 			}
+			e.look = looks.line_edit_look(p_control);
+			e.has_look = true;
 		} else if (k == "TextEdit") {
 			TextEdit *t = Object::cast_to<TextEdit>(p_control);
 			e.tag = "textarea";
@@ -1074,17 +1104,21 @@ public:
 			if (!t->is_editable()) {
 				e.attrs += " readonly";
 			}
+			e.look = looks.text_edit_look(p_control);
+			e.has_look = true;
 		} else if (k == "SpinBox") {
-			SpinBox *s = Object::cast_to<SpinBox>(p_control);
-			e.tag = "input";
-			e.is_void = true;
-			e.attrs += " type=\"number\" min=\"" + fmt(s->get_min()) + "\" max=\"" + fmt(s->get_max()) + "\" step=\"" + fmt(s->get_step()) + "\" value=\"" + fmt(s->get_value()) + "\"";
-			if (!s->is_editable()) {
-				e.attrs += " readonly";
-			}
-			if (!s->get_prefix().is_empty() || !s->get_suffix().is_empty()) {
-				unsupported(p_control, "the prefix and suffix are not shown");
-			}
+			SpinBox *sp = Object::cast_to<SpinBox>(p_control);
+			e.tag = "div";
+			String shown = String::num(sp->get_value(), Math::range_step_decimals(sp->get_step()));
+			shown = sp->get_prefix() + (sp->get_prefix().is_empty() ? "" : " ") + shown + (sp->get_suffix().is_empty() ? "" : " ") + sp->get_suffix();
+			LineEdit *inner = sp->get_line_edit();
+			const String field_class = looks.add("LineEdit", "SpinBoxInnerLineEdit", false, looks.line_edit_look(inner));
+			e.inner = "<input class=\"LineEdit " + field_class + "\" type=\"text\" value=\"" + attr_escape(shown) + "\"" + String(sp->is_editable() ? "" : " readonly") + ">";
+			e.inner += "<div class=\"buttons\"><span class=\"up\"></span><span class=\"down\"></span></div>";
+			e.inner_is_text = true;
+			e.look = looks.spin_look(p_control);
+			e.has_look = true;
+			e.attrs += " role=\"spinbutton\" aria-valuemin=\"" + fmt(sp->get_min()) + "\" aria-valuemax=\"" + fmt(sp->get_max()) + "\" aria-valuenow=\"" + fmt(sp->get_value()) + "\"";
 		} else if (k == "HSlider" || k == "VSlider") {
 			Slider *s = Object::cast_to<Slider>(p_control);
 			e.tag = "input";
@@ -1097,16 +1131,57 @@ public:
 			if (!s->is_editable()) {
 				e.attrs += " disabled";
 			}
+			double ratio = s->get_as_ratio();
+			if (Math::is_nan(ratio)) {
+				ratio = 0;
+			}
+			e.attrs += " style=\"--ratio: " + fmt(ratio) + "\"";
+			e.look = looks.slider_look(p_control, k == "VSlider");
+			e.has_look = true;
+			if (s->get_ticks() > 1) {
+				unsupported(p_control, "the tick marks are not drawn");
+			}
 		} else if (k == "ProgressBar") {
 			ProgressBar *p = Object::cast_to<ProgressBar>(p_control);
-			e.tag = "progress";
-			e.attrs += " max=\"" + fmt(p->get_max() - p->get_min()) + "\" value=\"" + fmt(p->get_value() - p->get_min()) + "\"";
-			e.inner_is_text = true;
-			if (p->is_percentage_shown()) {
-				approximate(p_control, "the percentage text is not shown");
+			// A bar of parts (the background, the fill and the percentage), because the engine draws the fill over the whole box and a
+			// <progress> has no place for the percentage text.
+			e.tag = "div";
+			e.attrs += " role=\"progressbar\" aria-valuemin=\"" + fmt(p->get_min()) + "\" aria-valuemax=\"" + fmt(p->get_max()) + "\" aria-valuenow=\"" + fmt(p->get_value()) + "\"";
+			double ratio = p->get_as_ratio();
+			if (Math::is_equal_approx(p->get_max(), p->get_min())) {
+				ratio = 1;
 			}
-			if (p->get_fill_mode() != ProgressBar::FILL_BEGIN_TO_END) {
-				unsupported(p_control, "fill_mode other than left to right");
+			ratio = CLAMP(ratio, 0.0, 1.0);
+			const bool vertical = p->get_fill_mode() == ProgressBar::FILL_TOP_TO_BOTTOM || p->get_fill_mode() == ProgressBar::FILL_BOTTOM_TO_TOP;
+			Ref<StyleBox> fill_box = p_control->get_theme_stylebox("fill");
+			const double mp = fill_box.is_valid() ? (vertical ? fill_box->get_minimum_size().height : fill_box->get_minimum_size().width) : 0;
+			const String size = "calc(" + fmt(ratio * 100.0) + "% + " + fmt((1.0 - ratio) * mp) + "px)";
+			String fill_style;
+			if (ratio > 0) {
+				switch (p->get_fill_mode()) {
+					case ProgressBar::FILL_BEGIN_TO_END:
+						fill_style = "left: 0; top: 0; height: 100%; width: " + size;
+						break;
+					case ProgressBar::FILL_END_TO_BEGIN:
+						fill_style = "right: 0; top: 0; height: 100%; width: " + size;
+						break;
+					case ProgressBar::FILL_TOP_TO_BOTTOM:
+						fill_style = "left: 0; top: 0; width: 100%; height: " + size;
+						break;
+					default:
+						fill_style = "left: 0; bottom: 0; width: 100%; height: " + size;
+						break;
+				}
+			}
+			e.inner = "<div class=\"fill\"" + (fill_style.is_empty() ? String() : " style=\"" + fill_style + "\"") + "></div>";
+			if (p->is_percentage_shown()) {
+				e.inner += "<span class=\"percentage\">" + itos((int)Math::round(ratio * 100.0)) + "%</span>";
+			}
+			e.inner_is_text = true;
+			e.look = looks.progress_look(p_control);
+			e.has_look = true;
+			if (p->is_indeterminate()) {
+				unsupported(p_control, "indeterminate: the bar is drawn as a determinate one");
 			}
 		} else if (k == "TextureRect") {
 			TextureRect *t = Object::cast_to<TextureRect>(p_control);
@@ -1147,7 +1222,151 @@ public:
 		} else if (k == "HSeparator" || k == "VSeparator") {
 			const int sep = get_constant(p_control, "separation", 4);
 			r_decls.push_back(String(k == "HSeparator" ? "min-height: " : "min-width: ") + px(sep));
-		} else if (k == "Control" || k == "Panel" || k == "PanelContainer" || k == "MarginContainer" || k == "CenterContainer" || k == "ScrollContainer" || k == "HBoxContainer" || k == "VBoxContainer" || k == "BoxContainer" || k == "GridContainer" || k == "HFlowContainer" || k == "VFlowContainer" || k == "FlowContainer") {
+			e.look = looks.separator_look(p_control, k == "VSeparator");
+			e.has_look = true;
+		} else if (k == "Panel" || k == "PanelContainer") {
+			e.look = looks.panel_look(p_control, k == "PanelContainer");
+			e.has_look = true;
+		} else if (k == "ScrollContainer") {
+			HtmlSceneLooks::Look look = looks.scroll_look(p_control, true);
+			const HtmlSceneLooks::Look horizontal = looks.scroll_look(p_control, false);
+			for (const HtmlSceneLooks::Rule &r : horizontal) {
+				look.push_back(r);
+			}
+			e.look = look;
+			e.has_look = true;
+		} else if (k == "MenuButton") {
+			Button *b = Object::cast_to<Button>(p_control);
+			e.tag = "button";
+			e.attrs += " type=\"button\"";
+			if (b->is_disabled()) {
+				e.attrs += " disabled";
+			}
+			e.inner = text_escape(b->get_text());
+			e.inner_is_text = true;
+			e.look = looks.menu_look(p_control);
+			e.has_look = true;
+			if (b->is_flat()) {
+				r_extra_attrs += " data-flat";
+			}
+			unsupported(p_control, "the items of the menu (a PopupMenu) are not converted");
+		} else if (k == "ColorPickerButton") {
+			ColorPickerButton *cp = Object::cast_to<ColorPickerButton>(p_control);
+			e.tag = "button";
+			e.attrs += " type=\"button\"";
+			e.inner = "<span class=\"swatch\" style=\"background-color: " + css_color(cp->get_pick_color()) + "\"></span>";
+			e.inner_is_text = true;
+			e.look = looks.color_button_look(p_control);
+			e.has_look = true;
+			if (!cp->get_text().is_empty()) {
+				approximate(p_control, "the button's own text is not drawn over the swatch");
+			}
+		} else if (k == "HSplitContainer" || k == "VSplitContainer") {
+			e.look = looks.split_look(p_control, k == "VSplitContainer");
+			e.has_look = true;
+		} else if (k == "ItemList") {
+			ItemList *il = Object::cast_to<ItemList>(p_control);
+			e.tag = "div";
+			e.attrs += " role=\"listbox\"";
+			for (int i = 0; i < il->get_item_count(); i++) {
+				String icon;
+				if (il->get_item_icon(i).is_valid()) {
+					const String src = resource_url(p_control, il->get_item_icon(i), "an item's icon");
+					if (!src.is_empty()) {
+						const Vector2i fixed = il->get_fixed_icon_size();
+						icon = "<img src=\"" + attr_escape(src) + "\" alt=\"\"" + (fixed.x > 0 && fixed.y > 0 ? " width=\"" + itos(fixed.x) + "\" height=\"" + itos(fixed.y) + "\"" : String()) + ">";
+					}
+				}
+				e.inner += "<div class=\"item\" role=\"option\"" + String(il->is_selected(i) ? " aria-selected=\"true\"" : "") + String(il->is_item_disabled(i) ? " aria-disabled=\"true\"" : "") + ">" + icon + text_escape(il->get_item_text(i)) + "</div>";
+			}
+			e.inner_is_text = true;
+			e.look = looks.item_list_look(p_control);
+			e.has_look = true;
+			if (il->get_max_columns() != 1 || il->get_icon_mode() != ItemList::ICON_MODE_LEFT) {
+				approximate(p_control, "an item list with columns or icons on top is drawn as one column");
+			}
+		} else if (k == "Tree") {
+			e.tag = "div";
+			e.attrs += " role=\"tree\"";
+			e.look = looks.tree_look(p_control);
+			e.has_look = true;
+			unsupported(p_control, "a Tree's items are not part of the scene (a script makes them): the page has the empty tree");
+		} else if (k == "FoldableContainer") {
+			FoldableContainer *fc = Object::cast_to<FoldableContainer>(p_control);
+			e.tag = "div";
+			if (fc->is_folded()) {
+				e.attrs += " data-folded";
+			}
+			e.before_children = "<div class=\"title\"><i></i>" + text_escape(fc->get_title()) + "</div>";
+			e.wrap_open = "<div class=\"content\">";
+			e.wrap_close = "</div>";
+			e.look = looks.foldable_look(p_control);
+			e.has_look = true;
+			if (fc->is_folded()) {
+				approximate(p_control, "a folded container's content is hidden by the page's own rule, the arrow does not toggle it: set it from the script");
+				e.wrap_open = "<div class=\"content\" hidden>";
+			}
+		} else if (k == "NinePatchRect") {
+			NinePatchRect *np = Object::cast_to<NinePatchRect>(p_control);
+			Ref<StyleBoxTexture> box;
+			box.instantiate();
+			box->set_texture(np->get_texture());
+			box->set_texture_margin(SIDE_LEFT, np->get_patch_margin(SIDE_LEFT));
+			box->set_texture_margin(SIDE_TOP, np->get_patch_margin(SIDE_TOP));
+			box->set_texture_margin(SIDE_RIGHT, np->get_patch_margin(SIDE_RIGHT));
+			box->set_texture_margin(SIDE_BOTTOM, np->get_patch_margin(SIDE_BOTTOM));
+			box->set_region_rect(np->get_region_rect());
+			box->set_draw_center(np->is_draw_center_enabled());
+			box->set_h_axis_stretch_mode((StyleBoxTexture::AxisStretchMode)(int)np->get_h_axis_stretch_mode());
+			box->set_v_axis_stretch_mode((StyleBoxTexture::AxisStretchMode)(int)np->get_v_axis_stretch_mode());
+			box->set_modulate(np->get_self_modulate());
+			const String url = looks.resource_url(box, "ninepatch_" + p_id, "tres");
+			if (url.is_empty()) {
+				unsupported(p_control, "the nine-patch could not be saved as a resource");
+			} else {
+				r_decls.push_back("-godot-stylebox: " + url);
+			}
+			for (const String &problem : looks.problems) {
+				approximate(p_control, problem);
+			}
+			looks.problems.clear();
+		} else if (k == "GraphEdit" || k == "GraphNode" || k == "GraphFrame") {
+			e.mapped = false;
+			if (k == "GraphEdit") {
+				e.inner = "<span style=\"position: absolute; left: 6px; top: 4px; color: #aaaaaa; font-size: 12px\">GraphEdit: not converted (a node editor)</span>";
+				e.inner_is_text = true;
+				r_decls.push_back("position: relative");
+				r_decls.push_back("background: #00000040");
+			}
+		} else if (k == "TabContainer" || k == "TabBar") {
+			const bool container = k == "TabContainer";
+			String tabs;
+			int count = 0;
+			int current = 0;
+			if (container) {
+				TabContainer *tc = Object::cast_to<TabContainer>(p_control);
+				count = tc->get_tab_count();
+				current = tc->get_current_tab();
+				for (int i = 0; i < count; i++) {
+					tabs += "<span class=\"tab\" role=\"tab\"" + String(i == current ? " aria-selected=\"true\"" : "") + String(tc->is_tab_disabled(i) ? " aria-disabled=\"true\"" : "") + ">" + text_escape(tc->get_tab_title(i)) + "</span>";
+				}
+				e.before_children = "<div class=\"tabs\" role=\"tablist\">" + tabs + "</div>";
+				e.wrap_open = "<div class=\"tabpanel\">";
+				e.wrap_close = "</div>";
+			} else {
+				TabBar *tb = Object::cast_to<TabBar>(p_control);
+				count = tb->get_tab_count();
+				current = tb->get_current_tab();
+				for (int i = 0; i < count; i++) {
+					tabs += "<span class=\"tab\" role=\"tab\"" + String(i == current ? " aria-selected=\"true\"" : "") + String(tb->is_tab_disabled(i) ? " aria-disabled=\"true\"" : "") + ">" + text_escape(tb->get_tab_title(i)) + "</span>";
+				}
+				e.attrs += " role=\"tablist\"";
+				e.inner = tabs;
+				e.inner_is_text = true;
+			}
+			e.look = looks.tabs_look(p_control, container);
+			e.has_look = true;
+		} else if (k == "Control" || k == "MarginContainer" || k == "CenterContainer" || k == "HBoxContainer" || k == "VBoxContainer" || k == "BoxContainer" || k == "GridContainer" || k == "HFlowContainer" || k == "VFlowContainer" || k == "FlowContainer") {
 			// A box.
 		} else {
 			e.mapped = false;
@@ -1156,6 +1375,31 @@ public:
 	}
 
 	// ---- Emission ----
+
+	// The children of a node; a split container has its divider after the first visible one.
+	void emit_children(Control *p_parent, const Flowing &p_flow, int p_depth, const String &p_indent) {
+		SplitContainer *split = Object::cast_to<SplitContainer>(p_parent);
+		int visible = 0;
+		int total_visible = 0;
+		if (split) {
+			for (int i = 0; i < p_parent->get_child_count(false); i++) {
+				Control *cc = Object::cast_to<Control>(p_parent->get_child(i, false));
+				total_visible += (cc && cc->is_visible()) ? 1 : 0;
+			}
+		}
+		for (int i = 0; i < p_parent->get_child_count(false); i++) {
+			Node *n = p_parent->get_child(i, false);
+			emit(n, p_flow, p_depth);
+			Control *cc = Object::cast_to<Control>(n);
+			if (split && cc && cc->is_visible()) {
+				visible++;
+				if (visible == 1 && total_visible > 1) {
+					const bool hidden = split->get_dragger_visibility() == SplitContainer::DRAGGER_HIDDEN_COLLAPSED;
+					html += p_indent + "<div class=\"grabber\" role=\"separator\" tabindex=\"0\" aria-orientation=\"" + String(split->is_vertical() ? "horizontal" : "vertical") + "\"" + (hidden ? " hidden" : "") + "></div>\n";
+				}
+			}
+		}
+	}
 
 	void emit(Node *p_node, const Flowing &p_parent, int p_depth) {
 		result->node_count++;
@@ -1240,26 +1484,19 @@ public:
 			layout.push_back("display: none");
 		}
 
-		// The theme: a class per type, a class for the type variation and one for the overrides.
+		// The look: the class of its type, and the class of the look it has (the plain one is the type's).
 		String classes = klass;
-		if (is_visual_type(klass)) {
-			used_types.insert(klass);
+		if (el.has_look) {
 			const String variation = c->get_theme_type_variation();
-			if (!variation.is_empty()) {
-				classes += " " + css_ident(variation);
-				variation_base[variation] = klass;
+			const bool overridden = has_overrides(c);
+			const String preferred = !variation.is_empty() ? css_ident(variation) : (overridden ? id + "_style" : String());
+			classes += " " + looks.add(klass, preferred, variation.is_empty() && !overridden, el.look);
+			for (const String &problem : looks.problems) {
+				approximate(p_node, problem);
 			}
-			const String ov = override_variation(c, id, klass);
-			if (!ov.is_empty()) {
-				classes += " " + css_ident(ov);
-			}
+			looks.problems.clear();
 		} else if (c->get_theme_type_variation() != StringName()) {
 			approximate(p_node, "theme_type_variation is only mapped on the nodes that draw a look (label, button, panel, ...)");
-		}
-		// Overrides on a node that has no look of its own (a container's separation, a margin) were read by the layout above.
-
-		if (c->get_theme().is_valid() && p_node != root) {
-			unsupported(p_node, "a Theme set below the scene's root is not applied to this branch");
 		}
 
 		String handler = handler_attrs(p_node, path);
@@ -1282,9 +1519,6 @@ public:
 			}
 			css += "}\n";
 		}
-		if (extra_attrs.contains("data-flat")) {
-			css += "#" + id + "[data-flat]:not(:hover):not(:active) { background: transparent; border-color: transparent; }\n";
-		}
 
 		// HTML.
 		if (!el.mapped) {
@@ -1305,17 +1539,23 @@ public:
 			html += el.inner;
 			if (has_children) {
 				html += "\n";
-				for (int i = 0; i < c->get_child_count(false); i++) {
-					emit(c->get_child(i, false), child_flow, p_depth + 1);
-				}
+				emit_children(c, child_flow, p_depth + 1, indent + "\t");
 				html += indent;
 			}
 			html += "</" + el.tag + ">\n";
 			return;
 		}
 		html += "\n";
-		for (int i = 0; i < c->get_child_count(false); i++) {
-			emit(c->get_child(i, false), child_flow, p_depth + 1);
+		if (!el.before_children.is_empty()) {
+			html += indent + "\t" + el.before_children + "\n";
+		}
+		const bool wrapped = !el.wrap_open.is_empty();
+		if (wrapped) {
+			html += indent + "\t" + el.wrap_open + "\n";
+		}
+		emit_children(c, child_flow, p_depth + (wrapped ? 2 : 1), indent + (wrapped ? "\t\t" : "\t"));
+		if (wrapped) {
+			html += indent + "\t" + el.wrap_close + "\n";
 		}
 		html += indent + "</" + el.tag + ">\n";
 	}
@@ -1323,184 +1563,9 @@ public:
 
 } // namespace
 
-// ---- The theme sheet ----
+// ---- Files ----
 
 namespace {
-
-bool is_ident_char(char32_t p_c) {
-	return (p_c >= 'a' && p_c <= 'z') || (p_c >= 'A' && p_c <= 'Z') || (p_c >= '0' && p_c <= '9') || p_c == '_' || p_c == '-';
-}
-
-// What the exporter writes for a theme type is, per item, either a rule of states (`LineEdit:focus { ... }`) or one rule per item
-// (`Button[item="hover"] { ... }`, the form that always reads back exact). A page has no items, so each item becomes the state of the
-// element's class that the item is drawn in, and the items that are no look of the element (icons, constants, outlines) are left out.
-struct ItemState {
-	const char *item;
-	const char *selector; // Appended to the class; "-" for an item the page has no use for.
-};
-
-const ItemState item_states[] = {
-	{ "normal", "" },
-	{ "panel", "" },
-	{ "background", "" },
-	{ "hover", ":hover" },
-	{ "pressed", ":active" },
-	{ "hover_pressed", ":hover:active" },
-	{ "disabled", ":disabled" },
-	{ "focus", ":focus-visible" },
-	{ "read_only", ":read-only" },
-	{ "font_color", "" },
-	{ "font_hover_color", ":hover" },
-	{ "font_pressed_color", ":active" },
-	{ "font_hover_pressed_color", ":hover:active" },
-	{ "font_disabled_color", ":disabled" },
-	{ "font_focus_color", ":focus-visible" },
-	{ "font_uneditable_color", ":read-only" },
-	{ "font_placeholder_color", "::placeholder" },
-	{ "default_color", "" },
-	{ "font_size", "" },
-	{ "normal_font_size", "" },
-	{ "font", "" },
-	{ nullptr, nullptr }
-};
-
-String strip_decl(const String &p_decl) {
-	return p_decl.strip_edges();
-}
-
-// The declarations of a rule body that a page can use: the custom properties the importer reads (`--x`) go, and a box whose center is
-// not drawn (a focus ring) loses its background.
-Vector<String> page_declarations(const String &p_body) {
-	Vector<String> decls;
-	const Vector<String> parts = p_body.split(";", false);
-	bool no_center = false;
-	for (const String &part : parts) {
-		const String d = strip_decl(part);
-		if (d.begins_with("--godot-draw-center") && d.contains("false")) {
-			no_center = true;
-		}
-	}
-	for (const String &part : parts) {
-		const String d = strip_decl(part);
-		if (d.is_empty() || d.begins_with("--") || d.begins_with("/*")) {
-			continue;
-		}
-		if (no_center && d.begins_with("background")) {
-			continue;
-		}
-		decls.push_back(d);
-	}
-	return decls;
-}
-
-// The Theme sheet the exporter wrote, as rules of a page: `Button[item="hover"]` is `.Button:hover`.
-String theme_sheet_to_page_css(const String &p_css, const HashSet<String> &p_types) {
-	String out;
-	const int n = p_css.length();
-	int i = 0;
-	while (i < n) {
-		// Whitespace and comments between rules go on as they are.
-		if (p_css[i] == ' ' || p_css[i] == '\t' || p_css[i] == '\n' || p_css[i] == '\r') {
-			out += String::chr(p_css[i]);
-			i++;
-			continue;
-		}
-		if (p_css[i] == '/' && i + 1 < n && p_css[i + 1] == '*') {
-			int e = p_css.find("*/", i + 2);
-			e = e == -1 ? n : e + 2;
-			out += p_css.substr(i, e - i);
-			i = e;
-			continue;
-		}
-		// A rule: the prelude up to `{`, the body up to the matching `}`.
-		int open = i;
-		char32_t quote = 0;
-		while (open < n && (quote || p_css[open] != '{')) {
-			if (quote) {
-				if (p_css[open] == quote) {
-					quote = 0;
-				}
-			} else if (p_css[open] == '"' || p_css[open] == '\'') {
-				quote = p_css[open];
-			}
-			open++;
-		}
-		if (open >= n) {
-			out += p_css.substr(i);
-			break;
-		}
-		int close = open + 1;
-		int depth = 1;
-		while (close < n && depth > 0) {
-			if (quote) {
-				if (p_css[close] == quote) {
-					quote = 0;
-				}
-			} else if (p_css[close] == '"' || p_css[close] == '\'') {
-				quote = p_css[close];
-			} else if (p_css[close] == '{') {
-				depth++;
-			} else if (p_css[close] == '}') {
-				depth--;
-			}
-			close++;
-		}
-		const String selector = p_css.substr(i, open - i).strip_edges();
-		const String body = p_css.substr(open + 1, close - open - 2);
-		i = close;
-		if (selector.begins_with("@") || selector.begins_with(":") || selector.contains(",")) {
-			out += selector + " {" + body + "}";
-			continue;
-		}
-		// The type, an optional variation class, then `[item="x"]` or a state.
-		int e = 0;
-		while (e < selector.length() && is_ident_char(selector[e])) {
-			e++;
-		}
-		const String type = selector.substr(0, e);
-		if (e == 0 || !p_types.has(type.to_lower())) {
-			continue; // A type the scene does not use (a base class the exporter wrote on its own).
-		}
-		String variation;
-		if (e < selector.length() && selector[e] == '.') {
-			int v = e + 1;
-			while (v < selector.length() && is_ident_char(selector[v])) {
-				v++;
-			}
-			variation = selector.substr(e, v - e);
-			e = v;
-		}
-		const String rest = selector.substr(e);
-		String suffix = rest;
-		if (rest.begins_with("[item=\"")) {
-			const int q = rest.find("\"]", 7);
-			const String item = rest.substr(7, q == -1 ? 0 : q - 7);
-			bool found = false;
-			for (int k = 0; item_states[k].item; k++) {
-				if (item == item_states[k].item) {
-					suffix = item_states[k].selector;
-					found = true;
-					break;
-				}
-			}
-			if (!found) {
-				continue;
-			}
-		} else if (rest.contains("-godot-")) {
-			continue; // A state a page has no name for.
-		}
-		const Vector<String> decls = page_declarations(body);
-		if (decls.is_empty()) {
-			continue;
-		}
-		out += "." + type + variation + suffix + " {\n";
-		for (const String &d : decls) {
-			out += "\t" + d + ";\n";
-		}
-		out += "}";
-	}
-	return out;
-}
 
 bool write_text(const String &p_path, const String &p_text) {
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
@@ -1517,6 +1582,85 @@ bool write_text(const String &p_path, const String &p_text) {
 
 HtmlSceneConverter::Result HtmlSceneConverter::convert(const String &p_scene, const String &p_folder) {
 	return convert(p_scene, p_folder, Options());
+}
+
+// A Control works out its minimum size once, while the scene is made and before its theme is known, and a node that is not in a tree never
+// works it out again. So the sizes are measured with the scene in the tree, for as long as it takes: scripts are taken off (nothing of the
+// scene runs) and nodes that are not Controls are lifted out (a Timer or a player would start), then everything is put back.
+struct Lifted {
+	Node *node = nullptr;
+	Node *parent = nullptr;
+	int index = 0;
+};
+
+static void strip_scripts(Node *p_node) {
+	if (!p_node->get_script().is_null()) {
+		p_node->set_script(Variant());
+	}
+	for (int i = 0; i < p_node->get_child_count(false); i++) {
+		strip_scripts(p_node->get_child(i, false));
+	}
+}
+
+static void lift_non_controls(Node *p_node, Vector<Lifted> &r_lifted) {
+	for (int i = p_node->get_child_count(false) - 1; i >= 0; i--) {
+		Node *child = p_node->get_child(i, false);
+		if (Object::cast_to<Control>(child)) {
+			lift_non_controls(child, r_lifted);
+		} else {
+			Lifted l;
+			l.node = child;
+			l.parent = p_node;
+			l.index = i;
+			r_lifted.push_back(l);
+			p_node->remove_child(child);
+		}
+	}
+}
+
+static void collect_minimums(Node *p_node, HashMap<Control *, Size2> &r_sizes) {
+	if (Control *c = Object::cast_to<Control>(p_node)) {
+		r_sizes[c] = c->get_combined_minimum_size();
+	}
+	for (int i = 0; i < p_node->get_child_count(false); i++) {
+		collect_minimums(p_node->get_child(i, false), r_sizes);
+	}
+}
+
+static void measure_minimums(Node *p_root, HashMap<Control *, Size2> &r_sizes) {
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!tree || !tree->get_root() || !Object::cast_to<Control>(p_root)) {
+		return;
+	}
+	strip_scripts(p_root);
+	Vector<Lifted> lifted;
+	lift_non_controls(p_root, lifted);
+	tree->get_root()->add_child(p_root);
+	collect_minimums(p_root, r_sizes);
+	tree->get_root()->remove_child(p_root);
+	// Back in the order they were taken out: the last taken has the lowest index among its siblings.
+	for (int i = lifted.size() - 1; i >= 0; i--) {
+		lifted[i].parent->add_child(lifted[i].node);
+		lifted[i].parent->move_child(lifted[i].node, lifted[i].index);
+	}
+}
+
+static void refresh_themes(Node *p_node) {
+	// A SpinBox made its field before it had a parent, and a theme reaches a node only when it is added: add the field again.
+	if (SpinBox *spin = Object::cast_to<SpinBox>(p_node)) {
+		LineEdit *field = spin->get_line_edit();
+		if (field && field->get_parent() == spin) {
+			spin->remove_child(field);
+			spin->add_child(field, false, Node::INTERNAL_MODE_FRONT);
+			field->notification(Control::NOTIFICATION_THEME_CHANGED);
+		}
+	}
+	if (Control *c = Object::cast_to<Control>(p_node)) {
+		c->notification(Control::NOTIFICATION_THEME_CHANGED);
+	}
+	for (int i = 0; i < p_node->get_child_count(false); i++) {
+		refresh_themes(p_node->get_child(i, false));
+	}
 }
 
 HtmlSceneConverter::Result HtmlSceneConverter::convert(const String &p_scene, const String &p_folder, const Options &p_options) {
@@ -1539,25 +1683,20 @@ HtmlSceneConverter::Result HtmlSceneConverter::convert(const String &p_scene, co
 		return r;
 	}
 
+	// The scene was never in a tree, so its controls have not been told which theme they use: tell them, so that the sizes they work out
+	// (a title with a type variation) are those of the look.
+	refresh_themes(root);
+	HashMap<Control *, Size2> measured_sizes;
+	measure_minimums(root, measured_sizes);
+
 	Converter conv;
 	conv.options = p_options;
 	conv.result = &r;
 	conv.root = root;
 	conv.scene_path = p_scene;
-	conv.reduced.instantiate();
+	conv.measured = measured_sizes;
 
-	// Where the theme items come from, nearest first.
-	if (Control *rc = Object::cast_to<Control>(root)) {
-		if (rc->get_theme().is_valid()) {
-			conv.themes.push_back(rc->get_theme());
-		}
-	}
-	if (ThemeDB::get_singleton()->get_project_theme().is_valid()) {
-		conv.themes.push_back(ThemeDB::get_singleton()->get_project_theme());
-	}
-	if (p_options.default_theme && ThemeDB::get_singleton()->get_default_theme().is_valid()) {
-		conv.themes.push_back(ThemeDB::get_singleton()->get_default_theme());
-	}
+	conv.looks.setup(p_folder, stem);
 
 	// Signals.
 	Ref<SceneState> state = scene->get_state();
@@ -1585,63 +1724,35 @@ HtmlSceneConverter::Result HtmlSceneConverter::convert(const String &p_scene, co
 		}
 	}
 
-	// The theme.
+	// The looks.
 	String theme_link;
-	if (p_options.include_theme && !conv.used_types.is_empty()) {
-		for (const String &type : conv.used_types) {
-			conv.flatten_type(type, type);
-		}
-		for (const KeyValue<String, String> &kv : conv.variation_base) {
-			conv.reduced->set_type_variation(kv.key, kv.value);
-			for (const Ref<Theme> &theme : conv.themes) {
-				for (int kind = 0; kind < Theme::DATA_TYPE_MAX; kind++) {
-					if (kind == Theme::DATA_TYPE_ICON) {
-						continue;
-					}
-					List<StringName> names;
-					theme->get_theme_item_list((Theme::DataType)kind, kv.key, &names);
-					for (const StringName &name : names) {
-						if (Converter::theme_has_item(theme, (Theme::DataType)kind, name, kv.key) && !conv.reduced->has_theme_item((Theme::DataType)kind, name, kv.key)) {
-							conv.reduced->set_theme_item((Theme::DataType)kind, name, kv.key, theme->get_theme_item((Theme::DataType)kind, name, kv.key));
-						}
-					}
-				}
-			}
-		}
+	if (p_options.include_theme && conv.looks.has_looks()) {
 		r.theme_path = p_folder.path_join(stem + "_theme.css");
-		const HtmlUI::ThemeToStylesheet::Result theme_result = HtmlUI::ThemeToStylesheet::convert(conv.reduced, r.theme_path);
-		if (theme_result.error != OK) {
+		if (!write_text(r.theme_path, conv.looks.sheet(p_scene))) {
 			Note n;
-			n.text = "the theme sheet could not be written (error " + itos((int)theme_result.error) + ")";
+			n.text = "the theme sheet could not be written";
 			r.unsupported.push_back(n);
 			r.theme_path = String();
 		} else {
-			HashSet<String> lower_types;
-			for (const String &type : conv.used_types) {
-				lower_types.insert(type.to_lower());
-			}
-			String text = theme_sheet_to_page_css(theme_result.css, lower_types);
-			text = "/* The theme of " + p_scene + " for the types the scene uses, as classes: <button class=\"Button\"> is a Button. Made by the scene converter\n   from ThemeToStylesheet's sheet (each item is the state of its type's class), so it is a page's sheet and not a Theme's stylesheet. */\n" + text;
-			write_text(r.theme_path, text);
 			r.files.push_back(r.theme_path);
-			for (const String &f : theme_result.files) {
+			for (const String &f : conv.looks.files) {
 				r.files.push_back(f);
-			}
-			for (const HtmlUI::ThemeToStylesheet::Note &note : theme_result.unsupported) {
-				Note n;
-				n.node = "";
-				n.text = "theme " + note.theme_type + (note.item.is_empty() ? String() : "/" + note.item) + ": " + note.text;
-				r.notes.push_back(n);
 			}
 			theme_link = "\t<link rel=\"stylesheet\" href=\"" + stem + "_theme.css\">\n";
 		}
+	}
+	conv.html = conv.looks.finish_html(conv.html);
+	for (const String &problem : conv.looks.problems) {
+		Note n;
+		n.text = problem;
+		r.notes.push_back(n);
 	}
 
 	// The files.
 	r.html_path = p_folder.path_join(stem + ".html");
 	r.css_path = p_folder.path_join(stem + ".css");
 	r.html = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\t<meta charset=\"utf-8\">\n\t<title>" + text_escape(p_scene.get_file().get_basename()) + "</title>\n" + theme_link + "\t<link rel=\"stylesheet\" href=\"" + stem + ".css\">\n</head>\n<body>\n\t<!-- Made from " + comment_safe(p_scene) + " by the scene converter. -->\n" + conv.html + "</body>\n</html>\n";
-	r.css = "/* " + p_scene.get_file() + " as a page: one rule per node, by its id. Anchors and offsets are calc() of the parent's size, containers are flex and\n   grid (see the scene converter's notes in the HTML UI agent guide). */\nhtml, body { margin: 0; width: 100%; height: 100%; }\nbody { position: relative; overflow: hidden; }\n\n" + conv.css;
+	r.css = "/* " + p_scene.get_file() + " as a page: one rule per node, by its id. Anchors and offsets are calc() of the parent's size, containers are flex and\n   grid (see the scene converter's notes in the HTML UI agent guide). */\n*, *::before, *::after { box-sizing: border-box; }\nhtml, body { margin: 0; width: 100%; height: 100%; }\nbody { position: relative; overflow: hidden; }\n\n" + conv.css;
 	if (!write_text(r.html_path, r.html) || !write_text(r.css_path, r.css)) {
 		memdelete(root);
 		r.error = ERR_FILE_CANT_WRITE;
@@ -1708,9 +1819,6 @@ Dictionary HtmlSceneConverter::_convert_scene_bind(const String &p_scene, const 
 	}
 	if (p_options.has("include_theme")) {
 		o.include_theme = p_options["include_theme"];
-	}
-	if (p_options.has("default_theme")) {
-		o.default_theme = p_options["default_theme"];
 	}
 	if (p_options.has("script_stub")) {
 		o.script_stub = p_options["script_stub"];

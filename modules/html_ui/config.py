@@ -106,6 +106,7 @@ def get_doc_classes():
         "HtmlGoToDialog",
         "HtmlOutlineProvider",
         "HtmlRenameDialog",
+        "HtmlSceneConverter",
         "HtmlUsagesPanel",
         "ThemeVariantPreview",
     ]

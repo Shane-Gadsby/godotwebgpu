@@ -207,7 +207,7 @@ bbcode_enabled = true
 text = "[center][b]Bold[/b] and [color=#ff0000]red[/color][/center]
 [url=https://example.com]a link[/url]"
 
-[node name="Tabs" type="TabContainer" parent="."]
+[node name="Tabs" type="AspectRatioContainer" parent="."]
 layout_mode = 0
 offset_top = 70.0
 offset_right = 200.0
@@ -443,6 +443,60 @@ layout_mode = 2
 
 // ---- Tests ----
 
+static const char *LOOKS = R"([gd_scene format=3]
+
+[sub_resource type="StyleBoxFlat" id="n"]
+bg_color = Color(1, 0, 0, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0, 1, 0, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+content_margin_left = 10.0
+content_margin_right = 10.0
+
+[sub_resource type="StyleBoxFlat" id="h"]
+bg_color = Color(0, 0, 1, 1)
+
+[sub_resource type="Theme" id="t"]
+Button/font_sizes/font_size = 30
+Button/styles/hover = SubResource("h")
+Button/styles/normal = SubResource("n")
+
+[node name="Root" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Branch" type="VBoxContainer" parent="."]
+layout_mode = 0
+theme = SubResource("t")
+
+[node name="Themed" type="Button" parent="Branch"]
+layout_mode = 2
+text = "Go"
+
+[node name="Plain" type="Button" parent="."]
+layout_mode = 0
+offset_top = 200.0
+offset_right = 80.0
+offset_bottom = 230.0
+text = "Plain"
+
+[node name="Log" type="RichTextLabel" parent="."]
+layout_mode = 0
+offset_top = 260.0
+offset_right = 200.0
+offset_bottom = 300.0
+bbcode_enabled = true
+text = "[b]bold[/b] [i]slanted[/i]"
+)";
+
 // Every case that instantiates a scene (the converter instantiates it, and a Control needs the engine's default theme and fallback font) is
 // tagged [SceneTree]. The test runner finalizes ThemeDB after every case that runs, whatever its tags, and rebuilds it only for a [SceneTree] or
 // [Editor] case: an untagged case after any other case finds no default theme, and the first Label (or any Control that reads a theme font)
@@ -460,18 +514,23 @@ TEST_CASE("[HtmlUI][EditorTools][SceneToHtml][SceneTree] a menu scene becomes a 
 	// Elements and their kinds.
 	CHECK(r.html.contains("<button id=\"Start\" class=\"Button\" type=\"button\" on:click=\"_on_start_pressed\">Start</button>"));
 	CHECK(r.html.contains("<button id=\"Quit\" class=\"Button\" type=\"button\" disabled on:click=\"_on_quit_pressed\">Quit</button>"));
-	CHECK(r.html.contains("<span id=\"Title\" class=\"Label Title_style\">Main Menu &amp; &lt;more&gt;</span>"));
+	// Every Label of the scene has one look, so it is the class `.Label`; the overrides of the title are in it.
+	CHECK(r.html.contains("<span id=\"Title\" class=\"Label\">Main Menu &amp; &lt;more&gt;</span>"));
 	CHECK(r.html.contains("placeholder=\"Your name\""));
 	CHECK(r.html.contains("maxlength=\"12\""));
 	CHECK(r.html.contains("on:input=\"_on_name_text_changed\""));
-	CHECK(r.html.contains("<input on:change=\"_on_remember_toggled\" type=\"checkbox\" id=\"Remember_input\" checked> Remember me"));
-	CHECK(r.html.contains("<progress id=\"Volume\" class=\"ProgressBar\" max=\"100\" value=\"40\"></progress>"));
+	CHECK(r.html.contains("<label id=\"Remember\" class=\"CheckBox\"><input on:change=\"_on_remember_toggled\" type=\"checkbox\" id=\"Remember_input\" checked>Remember me</label>"));
+	// A progress bar is a box with a fill and the percentage text, as the control draws it, not the browser's <progress>.
+	CHECK(r.html.contains("<div id=\"Volume\" class=\"ProgressBar\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"40\">"));
+	CHECK(r.html.contains("<div class=\"fill\" style=\"left: 0; top: 0; height: 100%; width: calc(40% + 2.4px)\"></div><span class=\"percentage\">40%</span>"));
 	CHECK(r.html.contains("<link rel=\"stylesheet\" href=\"menu_theme.css\">"));
 	// The theme: the types the scene uses as classes, items as states, a node's overrides as a class of their own.
 	const String theme = FileAccess::get_file_as_string(r.theme_path);
 	CHECK(theme.contains(".Button:hover {"));
 	CHECK(theme.contains(".LineEdit:focus {"));
-	CHECK(theme.contains(".Label.Title_style {\n\tcolor: #ff0000;\n\tfont-size: 24px;\n}"));
+	CHECK(theme.contains(".Label {\n\tfont-family: "));
+	CHECK(theme.contains("\tfont-size: 24px;\n"));
+	CHECK(theme.contains("\tcolor: #ff0000;\n"));
 	CHECK(!theme.contains("Button[item="));
 	CHECK(!theme.contains("--godot-"));
 	// The rules: anchors, containers, size flags.
@@ -504,7 +563,7 @@ TEST_CASE("[HtmlUI][EditorTools][SceneToHtml][SceneTree] a menu scene becomes a 
 TEST_CASE("[HtmlUI][EditorTools][SceneToHtml][SceneTree] what has no mapping is a commented placeholder and a note, never dropped") {
 	const HtmlSceneConverter::Result r = convert("mixed", MIXED, false);
 	// A Control with no mapping: a box with its children inside.
-	CHECK(r.html.contains("<!-- TabContainer \"Tabs\" has no HTML mapping yet -->"));
+	CHECK(r.html.contains("<!-- AspectRatioContainer \"Tabs\" has no HTML mapping yet -->"));
 	CHECK(r.html.contains("id=\"Inside\""));
 	CHECK(has_unsupported(r, "Tabs"));
 	// Nodes that are not Controls, and what is below them.
@@ -525,6 +584,48 @@ TEST_CASE("[HtmlUI][EditorTools][SceneToHtml][SceneTree] what has no mapping is 
 	CHECK(r.css.contains("grid-template-columns: max-content auto"));
 	CHECK(r.html.contains("<span style=\"display: block; text-align: center\"><b>Bold</b> and <span style=\"color: #ff0000\">red</span></span><a href=\"https://example.com\">a link</a>"));
 	CHECK(!FileAccess::exists(out_dir("mixed").path_join("page").path_join("mixed_theme.css")));
+}
+
+// Task 663: a converted page looks like the scene. Every control gets a complete rule set read from the theme the engine would use for it (a theme
+// on a branch of the scene included), not the browser's own styling of a button or a progress bar.
+TEST_CASE("[HtmlUI][EditorTools][SceneToHtml][SceneTree] a control is written with the look of its theme, complete") {
+	const HtmlSceneConverter::Result r = convert("looks", LOOKS);
+	const String theme = FileAccess::get_file_as_string(r.theme_path);
+	// Two Buttons with two looks: the one under the themed branch is `.Button.Themed_style` (or the plain `.Button`), the other the default theme's.
+	CHECK(theme.contains("font-size: 30px"));
+	CHECK(theme.contains("font-size: 16px"));
+	CHECK(theme.contains("background: #ff0000"));
+	CHECK(theme.contains("border-style: solid"));
+	CHECK(theme.contains("border-width: 3px"));
+	CHECK(theme.contains("border-color: #00ff00"));
+	CHECK(theme.contains("border-radius: 6px"));
+	// The padding is the content margin less the border: 10 - 3 on the sides.
+	CHECK(theme.contains("padding: 0 7px"));
+	CHECK(theme.contains(":hover {"));
+	CHECK(theme.contains("background: #0000ff"));
+	// Complete: a button's own rule resets what the browser would add (an outset border, its own font and padding).
+	CHECK(theme.contains("appearance: none"));
+	CHECK(theme.contains("margin: 0"));
+	// The two buttons have different classes.
+	const int themed = r.html.find("id=\"Themed\" class=\"");
+	const int plain = r.html.find("id=\"Plain\" class=\"");
+	REQUIRE(themed >= 0);
+	REQUIRE(plain >= 0);
+	const String themed_class = r.html.substr(themed + 20, r.html.find("\"", themed + 20) - themed - 20);
+	const String plain_class = r.html.substr(plain + 19, r.html.find("\"", plain + 19) - plain - 19);
+	CHECK(themed_class != plain_class);
+	// The default theme's bold and italic fonts are variations of the base font (emboldened, slanted): the page synthesises both, scoped to the label.
+	CHECK(theme.contains(".RichTextLabel :is(b, strong) {"));
+	CHECK(theme.contains("font-weight: 700"));
+	CHECK(theme.contains("-webkit-text-stroke: 0.8px currentColor"));
+	CHECK(theme.contains(".RichTextLabel :is(i, em) {"));
+	CHECK(theme.contains("font-style: italic"));
+	// The variations are of one font file: it is saved once.
+	CHECK(theme.count("@font-face") == 1);
+	// The page takes the sheet without a warning.
+	HtmlView *view = load_page(r, Size2(800, 600));
+	CHECK(view->get_css_warnings().is_empty());
+	memdelete(view);
 }
 
 TEST_CASE("[HtmlUI][EditorTools][SceneToHtml] BBCode becomes HTML") {

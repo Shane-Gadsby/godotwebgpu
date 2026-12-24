@@ -70,8 +70,6 @@ public:
 		String name;
 		// Write the theme sheet (<name>_theme.css) and link it.
 		bool include_theme = true;
-		// Read Godot's default theme for the types the scene uses, when the scene's own theme and the project's do not have an item.
-		bool default_theme = true;
 		// Write <name>.gd.
 		bool script_stub = true;
 	};
