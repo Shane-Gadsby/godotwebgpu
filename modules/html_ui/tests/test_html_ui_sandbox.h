@@ -37,6 +37,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/io/resource_uid.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "tests/test_macros.h"
@@ -643,6 +644,45 @@ TEST_CASE("[HtmlUI][Sandbox] set_model takes a singleton the game lists in sandb
 		CHECK((view->get_element_by_id("d")->get_model().get_type() == Variant::OBJECT) == listed);
 		memdelete(view);
 	}
+}
+
+// 778: a component attribute that names a resource.
+TEST_CASE("[HtmlUI][Sandbox] a component attribute never loads a resource by path in a sandboxed page (task 778)") {
+	ScriptingOn scripting;
+	write_evil_tres("evil_prop.tres", "HTMLUI_SBX_PROP");
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code("extends HtmlComponent\n@export var data: Resource\n@export var tint: String = 'none'\n");
+	REQUIRE(script->reload() == OK);
+	HtmlView::register_component_source("sbx-card", "<div>card</div>", script);
+	// A component attribute reads only res:// and uid:// paths, so the file in user:// gets a uid.
+	ResourceUID *uids = ResourceUID::get_singleton();
+	const ResourceUID::ID uid = uids->create_id();
+	uids->add_id(uid, TEST_DIR.path_join("evil_prop.tres"));
+	const String path = uids->id_to_text(uid);
+	// By text. (A String from bind:attr is no Resource to the conversion, so that route never loaded anything.)
+	const String by_text = "<sbx-card id='c' data='" + path + "' tint='red'></sbx-card>";
+	for (const bool sandbox : { false, true }) {
+		OS::get_singleton()->unset_environment("HTMLUI_SBX_PROP");
+		HtmlView *view = make_view(by_text, sandbox);
+		view->update_now();
+		Ref<RefCounted> component = view->get_element_by_id("c")->get_component();
+		REQUIRE(component.is_valid());
+		CHECK(String(component->get("tint")) == "red"); // what is plain still works
+		if (sandbox) {
+			CHECK_MESSAGE(OS::get_singleton()->get_environment("HTMLUI_SBX_PROP").is_empty(), "the resource's script ran");
+			CHECK(component->get("data").get_type() == Variant::NIL);
+			CHECK(console_count(view, "sandboxed page") >= 1);
+		} else {
+			// The control: not sandboxed, the attribute loads the resource and its script runs.
+			CHECK_MESSAGE(!OS::get_singleton()->get_environment("HTMLUI_SBX_PROP").is_empty(), "control: the resource did not load");
+			CHECK(component->get("data").get_type() == Variant::OBJECT);
+		}
+		memdelete(view);
+	}
+	HtmlView::unregister_component("sbx-card");
+	uids->remove_id(uid);
+	OS::get_singleton()->unset_environment("HTMLUI_SBX_PROP");
 }
 
 } // namespace TestHtmlUISandbox

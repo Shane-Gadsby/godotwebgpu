@@ -71,11 +71,12 @@ public:
 
 	// Attribute text to a value of the variable's type: int, float, bool, String, Color (CSS colours), an enum by name or number, a vector
 	// as "x y", an Array or Dictionary as JSON, a resource as its "res://" path. False with r_what (what is wrong) and r_fix (what to
-	// write instead) when the text cannot be one.
-	static bool from_text(const ComponentExport &p_export, const String &p_text, Variant &r_value, String &r_what, String &r_fix);
+	// write instead) when the text cannot be one. p_sandbox is a sandboxed page's attribute: a Resource is never loaded from text then (a
+	// .tres can carry a script that runs on load, and the path would skip the view's allowed roots), so the game passes it with bind:attr.
+	static bool from_text(const ComponentExport &p_export, const String &p_text, Variant &r_value, String &r_what, String &r_fix, bool p_sandbox = false);
 	// A real value, from a `bind:` attribute, to what the variable takes: the same value when the type fits, a conversion Godot allows
 	// (an int to a float), text parsed as an attribute's would be. False with r_what and r_fix when it cannot.
-	static bool from_value(const ComponentExport &p_export, const Variant &p_value, Variant &r_value, String &r_what, String &r_fix);
+	static bool from_value(const ComponentExport &p_export, const Variant &p_value, Variant &r_value, String &r_what, String &r_fix, bool p_sandbox = false);
 	// The attribute text of a value (the Inspector writes it back to the page). Empty for what text cannot carry (see is_text_type()).
 	static String to_text(const ComponentExport &p_export, const Variant &p_value);
 	// Whether the attribute's text can carry the variable's type (an Object or a Callable cannot, but `bind:` can pass them).
