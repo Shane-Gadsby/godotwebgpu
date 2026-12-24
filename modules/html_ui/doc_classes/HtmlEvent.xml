@@ -125,6 +125,9 @@
 		<member name="old_value" type="Variant" setter="" getter="get_old_value">
 			For [code]statemachineinput[/code] events: the input's value before the change. For the [code]change[/code] of a tab list, a splitter or a menu item: what [member new_value] says about the state it has now (the index of the selected tab, the size in percent, whether it is checked).
 		</member>
+		<member name="player" type="int" setter="" getter="get_player" default="0" experimental="">
+			The player whose input this event came from, or whose focus it is about (see [method HtmlView.set_player_device]): [code]0[/code] for the keyboard, the mouse, touch and any pad nobody else holds, and in a view with one player always.
+		</member>
 		<member name="pointer_id" type="int" setter="" getter="get_pointer_id" default="0">
 			Which pointer: the mouse is 1, a touch is 2 plus its finger index. 0 for a drag moved with the keyboard or a gamepad.
 		</member>
@@ -172,9 +175,6 @@
 		</member>
 		<member name="source" type="HtmlElement" setter="" getter="get_source">
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover that a button with [code]popovertarget[/code] (or [method HtmlElement.show_popover]) opened: that button. [code]null[/code] otherwise.
-		</member>
-		<member name="player" type="int" setter="" getter="get_player" default="0" experimental="">
-			The player whose input this event came from, or whose focus it is about (see [method HtmlView.set_player_device]): [code]0[/code] for the keyboard, the mouse, touch and any pad nobody else holds, and in a view with one player always.
 		</member>
 		<member name="strength" type="float" setter="" getter="get_strength" default="0.0" experimental="">
 			For [code skip-lint]action[/code] events: how far the input is pressed, 0 to 1.
