@@ -9,6 +9,8 @@
 #     Chrome's own spread is 79% to 109%). Before the Compatibility fixes (drivers/gles3/rasterizer_canvas_gles3.cpp, effects/copy_effects.cpp, storage/texture_storage.cpp) it was 35% to 66% from 3 px up; with the back buffer's mip chain (task 749) and its RGBA8 format (task 772, a two-bit alpha cut the blur's tails: 66% at 8 px) and the corrected table (task 749, part three) it is 87% to 104%, judged from 80%.
 #  3. The profile (profile.gd, profile.py, task 749): the blurred bar's edge and a blurred 24 px square of 2 to 32 px, as the standard deviation of their profile and the
 #     10-90% width, within 5% and 6% of the Gaussian of the radius (Chrome 159 on the GPU: 99% to 101%).
+#     And the shape (task 749, part four): two dots and a 45 degree edge, blurred by 4 to 32 px, against the sharp picture blurred by a true
+#     Gaussian: the dots' difference and how round they stay, the edge's difference and what ripples along it (the pattern of the mip grid).
 # Windowed under Xvfb (Vulkan; OpenGL for Compatibility), about 20 s each.
 #
 #   run.sh [<godot editor binary>] [forward_plus|mobile|gl_compatibility ...]

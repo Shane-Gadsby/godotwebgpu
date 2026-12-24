@@ -1,23 +1,28 @@
 {
  "backdrop_blur": {
-  "mean": 1.95,
-  "why": "Mobile blurs the back buffer's mip levels with the engine's 13-tap kernel and the painter's table of their variances is measured (task 749); mean 1.75 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees (2.2 against the headless software shot after the table fix, 2.5 before it)"
+  "mean": 1.0,
+  "why": "frosted panels on Forward Mobile: mean 0.64 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.75 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "blur_edges": {
-  "mean": 2.3,
-  "why": "bars blurred by 1.5 to 20 px: mean 2.07 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees; the engine's mip blur is a 13-tap approximation (Mobile draws 87% to 101% of the radius squared, tests/blur_table/run.sh) and Chrome's loses ink at 8 px and over (see tolerances/blur_edges.json), so the two differ at the wide tails; the software shot was nearer by 0.2 to 0.4 here (1.8 and 1.8)"
+  "mean": 1.75,
+  "why": "bars blurred by 1.5 to 20 px on Forward Mobile: mean 1.48 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 2.07 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "blur_sizes": {
-  "mean": 1.45,
-  "why": "a bar and a card blurred by 4, 8 and 16 px: mean 1.29 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees (1.6 against the headless software shot)"
+  "mean": 0.7,
+  "why": "a bar and a card blurred by 4, 8 and 16 px on Forward Mobile: mean 0.43 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.29 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "filter_blur_clip": {
-  "off": 0.02,
-  "mean": 1.9,
-  "why": "Forward Mobile reads the level that is blurred already (level 1 for a 3 px blur) and blurs the rest with its own taps, so the rounded clip's edge is softened by an estimate and a blur of 8 px and over is a Gaussian of 86% to 109% of the radius squared (cards blurred by 1.5 to 6 px under an overflow:hidden rounded clip: 1.6% of the pixels off, mean 1.7 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees; with the clip left square at level 1 and above, as before board task 782, it was 13.6% and 9.6)"
+  "off": 0.012,
+  "mean": 1.6,
+  "why": "cards blurred by 1.5 to 6 px under a rounded overflow clip on Forward Mobile: mean 1.34 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.70 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "backdrop_shapes": {
-  "mean": 2.7,
-  "why": "backdrop-filter blur() behind shapes: mean 2.47 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees; Mobile's 13-tap mip blur and Chrome's blur of 8 px and over differ at the wide tails (2.2 against the headless software shot)"
+  "mean": 2.0,
+  "why": "backdrop-filter blur() behind shapes on Forward Mobile: mean 1.74 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 2.47 with the wider-spaced taps before, which left the mip grid in the picture"
+ },
+ "blur_shape": {
+  "mean": 1.15,
+  "off": 0.008,
+  "why": "bright dots and 45 degree edges blurred by 4 to 32 px on Forward Mobile: mean 0.92 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.39 with the wider-spaced taps before, which left the mip grid in the picture"
  }
 }

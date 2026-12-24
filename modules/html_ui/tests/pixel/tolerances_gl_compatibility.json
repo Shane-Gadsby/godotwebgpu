@@ -3,12 +3,12 @@
   "image_rendering_nearest": "0.26% of the pixels differ (nearest-neighbour cells at a border); the cause is not found on Compatibility (listed so it is looked at, not hidden)"
  },
  "backdrop_blur": {
-  "mean": 2.05,
-  "why": "Compatibility blurs the back buffer's mip levels with the engine's 13-tap kernel and the painter's table of their variances is measured (task 749); mean 1.87 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees (2.2 against the headless software shot after the table fix, 2.5 before it)"
+  "mean": 1.05,
+  "why": "frosted panels on Compatibility: mean 0.74 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.87 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "blur_edges": {
-  "mean": 2.4,
-  "why": "bars blurred by 1.5 to 20 px: mean 2.22 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees; the engine's mip blur is a 13-tap approximation (Compatibility draws 87% to 101% of the radius squared, tests/blur_table/run.sh) and Chrome's loses ink at 8 px and over (see tolerances/blur_edges.json), so the two differ at the wide tails; the software shot was nearer by 0.2 to 0.4 here (1.8 and 1.8)"
+  "mean": 1.9,
+  "why": "bars blurred by 1.5 to 20 px on Compatibility: mean 1.61 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 2.22 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "tooltip_tail_above": {
   "off": 0.0006,
@@ -86,16 +86,21 @@
   "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "blur_sizes": {
-  "mean": 1.5,
-  "why": "a bar and a card blurred by 4, 8 and 16 px: mean 1.33 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees (1.6 against the headless software shot)"
+  "mean": 0.75,
+  "why": "a bar and a card blurred by 4, 8 and 16 px on Compatibility: mean 0.52 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.33 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "filter_blur_clip": {
-  "off": 0.02,
-  "mean": 1.9,
-  "why": "Compatibility reads the same blurred levels as Forward Mobile (the same 13-tap kernel), so the rounded clip's edge is softened by an estimate and a blur of 8 px and over is a Gaussian of 90% to 110% of the radius squared (cards blurred by 1.5 to 6 px under an overflow:hidden rounded clip: 1.6% of the pixels off, mean 1.73 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees; with the clip left square at level 1 and above, as before board task 782, it was 13.6% and 9.6)"
+  "off": 0.012,
+  "mean": 1.65,
+  "why": "cards blurred by 1.5 to 6 px under a rounded overflow clip on Compatibility: mean 1.38 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.73 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "backdrop_shapes": {
-  "mean": 2.8,
-  "why": "backdrop-filter blur() behind shapes: mean 2.54 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees; Compatibility's 13-tap mip blur and Chrome's blur of 8 px and over differ at the wide tails (2.2 against the headless software shot)"
+  "mean": 2.1,
+  "why": "backdrop-filter blur() behind shapes on Compatibility: mean 1.82 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 2.54 with the wider-spaced taps before, which left the mip grid in the picture"
+ },
+ "blur_shape": {
+  "mean": 1.15,
+  "off": 0.008,
+  "why": "bright dots and 45 degree edges blurred by 4 to 32 px on Compatibility: mean 0.95 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.45 with the wider-spaced taps before, which left the mip grid in the picture"
  }
 }
