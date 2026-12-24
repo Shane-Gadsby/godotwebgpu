@@ -6841,7 +6841,13 @@ class Builder {
 		bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
 		auto merge = [&](const Rect2 &p_r) {
 			if (has_ext) {
-				ext = ext.merge(p_r);
+				// Rect2::merge() by hand: this loop runs once for each child of a box that changed (1,200 times for the grid of a tooltip page), and
+				// the compiler's choice of whether to inline the call went the wrong way in this very large unit (+10 us a hover, task 620).
+				const float x0 = MIN(p_r.position.x, ext.position.x);
+				const float y0 = MIN(p_r.position.y, ext.position.y);
+				const float x1 = MAX(p_r.position.x + p_r.size.x, ext.position.x + ext.size.x);
+				const float y1 = MAX(p_r.position.y + p_r.size.y, ext.position.y + ext.size.y);
+				ext = Rect2(x0, y0, x1 - x0, y1 - y0);
 			} else {
 				ext = p_r;
 				has_ext = true;
