@@ -4299,3 +4299,15 @@ Godot has one focus owner for a viewport; a menu two people share needed a SubVi
 - **State on shared elements**: `STATE_FOCUS`, `STATE_FOCUS_VISIBLE`, `STATE_GAMEPAD` and `STATE_FOCUS_WITHIN` are set per element, so two players' elements are both `:focus` and `:focus-visible`. Leaving an element clears them only if no other player is on it (or inside it, for `:focus-within`). While there is more than one player the view writes `data-focus-player="0 2"` (the players that have the element) and marks the element paint-dirty (the paint cache's focus key knows one node only). The user agent sheet rings players 1 to 7 in a colour of their own, player 0 keeps the one ring.
 - **Panels**: `data-player="1 2"` on an element limits the players that may move their focus into it (`_collect_focusable()` through `_player_allows()`); the nearest such ancestor decides, elements outside any panel are everyone's. `<godot-input player="1">` shows the glyphs of that player's pad (`family_for_joypad()`).
 - **Not per player** (the first player's): the open `<select>` picker and context menu, the virtual cursor, stick scrolling and scroll comfort, drag and drop, text fields' IME and virtual keyboard, the Godot-level focus (`grab_focus()`), `document.activeElement`. A modal dialog is inert for every player, which loses its focus (`_players_sync_scopes()`).
+
+## Design tokens in, and design tools' exports (task 659)
+
+`editor/tokens_import.{h,cpp}` is the converter (pure text: a sheet and token files in, the new sheet and a list of what changed, was added
+and was left out); `editor/tokens_import_dialog.{h,cpp}` is **Project > Tools > Import Design Tokens...**, the Tokens tab's button and the
+command `html_ui/import_design_tokens`. It is a tool rather than an import plugin so that the CSS is a file the project owns, reads and
+edits, with nothing generated behind the user's back. The write is one undo step through `HtmlUIEditor::write_sheet_text()`.
+
+Rules: aliases stay `var()`; `color.accent` sets the sheet's `--ui-accent` (also after dropping a leading `color-`) and keeps its own name as
+an alias of it, because Dev Mode CSS names it that way; `com.figma.codeSyntax.WEB` names the property; a `number` gets `px` only on tokens
+with `com.figma.*` extensions (the format has `dimension` for lengths). Token files are untrusted: a value that could end a declaration or a
+rule is left out. Exports from Figma-to-code tools are held by the parity fixtures `figma_*` and the pixel fixture `figma_effects`.

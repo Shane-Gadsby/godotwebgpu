@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+
+config/name="Matrix test"
+
+[internationalization]
+
+locale/translations=PackedStringArray("res://fr.tres")
+locale/test=""

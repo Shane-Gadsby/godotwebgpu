@@ -1,0 +1,7 @@
+[gd_resource type="Translation" format=3]
+
+[resource]
+messages={
+&"Hello world": &"Bonjour tout le monde entier et encore"
+}
+locale="fr"

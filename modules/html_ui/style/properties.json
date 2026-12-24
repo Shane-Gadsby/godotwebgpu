@@ -372,6 +372,7 @@
 {"name": "scroll-padding-block-end", "inherited": 0, "initial": "auto", "anim": "none", "copy": "custom", "diff": "custom", "serialize": "custom", "apply": "custom"},
 {"name": "overflow-block", "inherited": 0, "initial": "visible", "anim": "none", "copy": "custom", "diff": "custom", "serialize": "custom", "apply": "custom"},
 {"name": "overflow-inline", "inherited": 0, "initial": "visible", "anim": "none", "copy": "custom", "diff": "custom", "serialize": "custom", "apply": "custom"},
+{"name": "all", "shorthand": "*", "kind": "all"},
 {"name": "margin", "shorthand": ["margin-top", "margin-right", "margin-bottom", "margin-left"], "kind": "box4"},
 {"name": "padding", "shorthand": ["padding-top", "padding-right", "padding-bottom", "padding-left"], "kind": "box4"},
 {"name": "inset", "shorthand": ["top", "right", "bottom", "left"], "kind": "box4"},

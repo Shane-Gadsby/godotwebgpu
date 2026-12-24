@@ -95,6 +95,9 @@ Then, in order of cost:
 - **A page in every state** (the editor's **HTML Gallery** dock, `HtmlUIGallery`): each page of a folder alone in rest, hover, focus, pressed,
   disabled and pad focus, in each style sheet of `styles/`, theme variant, colour scheme and text scale, with a golden picture for each cell
   (section 8). A component shows by a `<tag>.sample.html` page next to its template; the page's `html-sample-model` block feeds its bindings.
+- **Every case side by side, live** (the UI screen's **Matrix** button, Ctrl+Alt+X): the open page in up to 12 cells, each an `HtmlView` with
+  its own size, safe area (TV safe zone, notch), theme, contrast, language (project locale, long or right-to-left pseudo-locale), text scale,
+  reduced motion, forced state of the selected element and input prompts. It saves no pictures; the gallery does that.
 - **A running game** (elements, console, pictures): the DevTools listener of a game run from the editor (editor setting
   `network/html_ui_devtools/enable`, port 9333; section 4 lists what it answers) speaks the Chrome DevTools Protocol, so Chrome's own DevTools
   (`chrome://inspect`, configure `localhost:9333`) and any client that opens a page's `/devtools/page/<id>` from `/json/list` work, such as the
@@ -655,13 +658,13 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Hold to confirm: `-godot-hold-duration: 0.8s`, `on:holdcomplete`, and `var(--hold-progress)` from 0 to 1.
 - `text-decoration` also draws on the text of the elements inside, but not on floats, absolutely positioned boxes or inline-blocks. `text-decoration: none` on a child does not remove it.
 - Check boxes and radio buttons are drawn as Chrome draws them: the mark is a share of the box and grows with `width` and `height`, and a box that is not square gets a square of its shorter side, centred. A `<button>` whose height comes from `min-height` centres its text in it. `outline: none` and `outline: 0` draw no focus ring (an unstyled control keeps the default one).
-- Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform, `-godot-outline: 1px #000` for a ring round the glyphs and the raster pictures (section 6, rule 9).
+- Text: `all: unset`, `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform, `-godot-outline: 1px #000` for a ring round the glyphs and the raster pictures (section 6, rule 9).
   A running typewriter or text effect, a find, a touch selection and `mix-blend-mode` repaint only the boxes whose picture changed, so they cost what they cost on a small page. Text an effect moves is never culled on a long page (it can move further than the margin).
   A `-godot-text-effect` declaration is read into one program that every element with the same text shares (not if it uses `em`, `rem`, viewport units or a colour that is not `#hex`, which read the element's own style), so fifty labels with `wave` cost one parse, and an expression's constants are folded and its repeated parts worked out once. An `offset-path` is read and flattened once and kept (the 24 last used): animating `offset-distance` along a `path()`, `polygon()`, `inset()` or an ellipse is a bisection a frame, a `circle()` is a formula, and no outline is made again until the path, its box or the element's place changes.
 - `on_draw`: `queue_draw()` repaints that element's chunk only (nothing else of the page), and costs the callback plus recording its draw calls (every call is a canvas command, so draw only what shows). It makes the chunk a stylebox chunk, which the incremental paths that skip a moving element (a transform-only patch) do not take.
 - Live things on a big page: a `<canvas>` drawn in place every frame (`update_canvas()` after the same-size pixels change) builds no display list, `HtmlElement.set_shader_parameter()` repaints that element's chunk only, and a pointer moving over a shader that reads `html_pointer` or `html_hover` repaints the chunks of those shaders only. A canvas whose image changed size, a shader used as a mask or border image (`has_shader_pictures`) and the rarer events (fonts or images arriving, a new scale, the view becoming visible) still rebuild the page once.
 - Big text: from `html_ui/text/msdf_min_size` (64 px) up, and for scaled text, glyphs come from MSDF atlases (`-godot-text-rendering: auto`); smaller text from hinted bitmaps. MSDF edges are only as good as the font module's field: a pixel level with the tangent of a very sharp serif tip used to read "inside" by rounding noise and drew specks around the letters (task 581, fixed in the text server; a Label with an MSDF font had them too), and past such a tip the extension of its edge drew a faint hairline across empty ground (through the bowl of an 'a', grey dots by its foot; task 589, fixed there too: a pixel whose true distance puts it well outside gets that distance). If a font still shows stray marks at big sizes, `-godot-text-rendering: bitmap` on that text is the fallback; there is no automatic one.
-- First big glyphs on the web: making MSDF glyphs costs tens of milliseconds in the first frame of a page with big text (about 60 ms for the UI kit's main menu). Set `html_ui/text/glyph_cache_dir` to `user://glyph_cache` and a returning visitor gets them from a file, byte for byte the same glyphs (off by default; the first visit is unchanged). To cover first visits too, run the game once from the editor with a `res://` folder and export it with `*.msdfcache` in the preset's non-resource filters.
+- First big glyphs on the web: making MSDF glyphs costs tens of milliseconds in the first frame of a page with big text (about 60 ms for the UI kit's main menu). Set `html_ui/text/glyph_cache_dir` to `user://glyph_cache` and a returning visitor gets them from a file, byte for byte the same glyphs (off by default). The first visit makes them as before and writes the file about 1.5 s after the first draw, a little in each frame so that no frame is held up. To cover first visits too, run the game once from the editor with a `res://` folder and export it with `*.msdfcache` in the preset's non-resource filters.
 - Texture filter: the page samples everything it draws (glyphs, images, gradients) with the view's effective `texture_filter`: its own, else the one it inherits from the controls above it, else the project's (`rendering/textures/canvas_textures/default_texture_filter`). Only `image-rendering: pixelated` images stay Nearest whatever it is. A Label does the same, so in a project that defaults to Nearest, text drawn from MSDF glyphs (64 px and up) is a staircase, and a view of smooth text sets `texture_filter = TEXTURE_FILTER_LINEAR` (the pixel art scenes' roots can set Nearest).
 - Light mask, material, visibility layer: the view's own `light_mask`, `material` and `visibility_layer` reach the page as they reach a Control's drawing (a `Light2D` with a matching `range_item_cull_mask` lights it; a viewport `canvas_cull_mask` without the layer hides it). A `material` on the view (or its parent's, with `use_parent_material`) works as on a `CanvasGroup`: the page is drawn into a picture of its own and the shader draws that picture, which it reads with `uniform sampler2D page : hint_screen_texture; ... texture(page, SCREEN_UV)` (`COLOR` starts white, `TEXTURE` is not the page). It costs an offscreen picture the size of the view plus one pass, and that picture is not lit by 2D lights (the item that shows it is, with the view's light mask). No material, no cost. Pieces the painter draws into a viewport of their own (`mix-blend-mode`, `isolation`, some filters) are not lit by the scene's lights.
 - Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
@@ -721,7 +724,7 @@ option it shows. `width`, `max-width` and padding apply as they do to any box; t
 Does not, and is dropped with a warning:
 
 <!-- check:unsupported -->
-`zoom: 2`, `all: unset`, `overlay: auto`, `text-box-trim: both`,
+`zoom: 2`, `overlay: auto`, `text-box-trim: both`,
 `corner-shape: squircle`, `shape-outside: circle(50%)`, `initial-letter: 2`, `shape-margin: 4px`, `width: if(style(--a: 1): 1px; else: 2px)`,
 `width: random(1px, 2px)`
 
@@ -760,6 +763,14 @@ comes later (a page's `<style>` or `<link>` after the kit's; `add_stylesheet_str
 preset the kit adds with `add_stylesheet_string()`: set them on `body`, or in the token file. A rule heavier than the state (`button.danger:focus`, a theme variation) needs
 the game's selector to be as heavy. The kit's test `test_a_game_sheet_restyles_every_focus_ring_by_tokens_and_by_plain_selectors` shows the checks (computed `box-shadow`, `outline-style`
 and `outline-offset` under a forced focus).
+
+**Exports from Figma** (Dev Mode CSS, Anima, Builder.io, Locofy, FigmaToCode) load as written, apart from what is above and these: nothing on a
+web address is fetched, so Google Fonts links and CDN images draw nothing (save them into the project; `get_css_warnings()` reports a web
+`<link>` or `@import` as `remote-file`); Tailwind class output needs a built stylesheet; `leading-trim`, `text-edge` and
+`text-decoration-skip-ink` are dropped. **Design tokens** (`.tokens.json`: Figma variables, Tokens Studio, W3C Design Tokens) come in with
+**Project > Tools > Import Design Tokens...** (also on the Tokens tab and in the command palette): `color.accent` becomes `--color-accent`, or
+sets `--ui-accent` when the sheet has that and keeps `--color-accent` as its alias; Figma's plain numbers get `px`. Edit the values in the
+token source and import again rather than in the sheet, or the next import puts them back. Code: `editor/tokens_import.h`.
 
 ## 6. Performance: the rules that matter
 

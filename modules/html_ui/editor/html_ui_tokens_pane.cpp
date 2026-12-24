@@ -35,6 +35,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/gui/button.h"
 #include "scene/gui/color_picker.h"
 #include "scene/gui/grid_container.h"
 #include "scene/gui/label.h"
@@ -47,6 +48,7 @@ void HtmlUITokensPane::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("describe"), &HtmlUITokensPane::describe);
 	ClassDB::bind_method(D_METHOD("get_token_count"), &HtmlUITokensPane::get_token_count);
 	ClassDB::bind_method(D_METHOD("test_edit", "selector", "name", "value"), &HtmlUITokensPane::test_edit);
+	ADD_SIGNAL(MethodInfo("import_requested"));
 	ADD_SIGNAL(MethodInfo("token_edited", PropertyInfo(Variant::STRING, "file"), PropertyInfo(Variant::STRING, "selector"), PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::STRING, "value")));
 }
 
@@ -55,6 +57,12 @@ HtmlUITokensPane::HtmlUITokensPane() {
 	summary = memnew(Label);
 	summary->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	add_child(summary);
+	Button *import = memnew(Button);
+	import->set_text(TTR("Import Design Tokens..."));
+	import->set_tooltip_text(TTR("Brings the variables of a Figma, Tokens Studio or other W3C Design Tokens export (.tokens.json) into a style sheet."));
+	import->set_h_size_flags(Control::SIZE_SHRINK_BEGIN);
+	import->connect(SceneStringName(pressed), callable_mp(this, &HtmlUITokensPane::_import_pressed));
+	add_child(import);
 	list = memnew(VBoxContainer);
 	list->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	add_child(list);
@@ -214,6 +222,10 @@ void HtmlUITokensPane::_build(const Vector<Sheet> &p_sheets, const Vector<Vector
 		}
 	}
 	updating = false;
+}
+
+void HtmlUITokensPane::_import_pressed() {
+	emit_signal(SNAME("import_requested"));
 }
 
 void HtmlUITokensPane::_edited(int p_row, const String &p_value) {

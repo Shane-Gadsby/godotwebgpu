@@ -48,6 +48,10 @@ OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--o
 # real drags in a windowed editor under Xvfb (headless gives the editor a 2x2 viewport), see tests/editor_drop/README.md:
 tests/editor_drop/run.sh
 
+# The HTML UI editor's preview matrix (cells, selection across cells, per-cell theme/language/state, saved per project) in a
+# windowed editor under Xvfb, two editor runs:
+modules/html_ui/tests/editor_matrix/run.sh
+
 # GDScript formatter's rider preset (the default) against Rider's own recorded Reformat Code output, 180 files plus a list of
 # known differences (MUTATE=1 proves it fails; record.sh re-records through the Rider plugin's test sandbox, TASKS.md trap 141):
 webgpu_tests/gdscript_rider_format/run.sh
