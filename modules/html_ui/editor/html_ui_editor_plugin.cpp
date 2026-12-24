@@ -59,6 +59,7 @@
 
 #include "core/io/file_access.h"
 #include "core/io/resource.h"
+#include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
@@ -72,6 +73,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
@@ -93,6 +95,7 @@
 #include "scene/gui/text_edit.h"
 #include "scene/gui/tree.h"
 #include "scene/main/timer.h"
+#include "servers/display/display_server.h"
 
 using HtmlUI::CssDeclaration;
 using HtmlUI::CssSourcePatcher;
@@ -688,9 +691,19 @@ const PaletteEntry PALETTE[] = {
 	{ "h3", "<h3>Heading</h3>" },
 	{ "ul > li", "<ul>\n\t<li>Item</li>\n</ul>" },
 	{ "li", "<li>Item</li>" },
+	// The form controls and the rest of what a settings screen or a confirm box is made of (task 648). The dialog comes open, so it can be
+	// designed: take `open` off for one a script shows with show_modal(). The template repeats once per row of the list its bind:for names.
+	{ "check box", "<label><input type=\"checkbox\"> Check box</label>" },
+	{ "slider", "<input type=\"range\" min=\"0\" max=\"100\" value=\"50\">" },
+	{ "select", "<select>\n\t<option>One</option>\n\t<option>Two</option>\n</select>" },
+	{ "textarea", "<textarea rows=\"3\"></textarea>" },
+	{ "label", "<label>Label</label>" },
+	{ "link", "<a href=\"#\">Link</a>" },
+	{ "dialog", "<dialog open aria-label=\"Dialog\">\n\t<p>Message</p>\n\t<button>OK</button>\n</dialog>" },
+	{ "template", "<template bind:for=\"item in items\" bind:key=\"item.id\">\n\t<div>{{ item.name }}</div>\n</template>" },
 	{ "godot-slot", "<godot-slot name=\"slot\"></godot-slot>" },
 };
-const int PALETTE_COUNT = 12;
+const int PALETTE_COUNT = sizeof(PALETTE) / sizeof(PALETTE[0]);
 
 // The pieces of the UI kit (kits/game_ui/ui_kit) the designer's palette adds once the project has the kit. They sit here with the elements
 // so every snippet the palettes drag into a page is in one table (task 743); the designer reads them through get_kit_palette_*().
@@ -819,6 +832,11 @@ void HtmlUIEditor::_build_ui() {
 	file_label->set_custom_minimum_size(Size2(160, 0) * EDSCALE);
 	file_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	bar->add_child(file_label);
+	create_button = memnew(Button);
+	create_button->set_text(TTR("Create HTML Page..."));
+	create_button->set_tooltip_text(TTR("Make a new .html page and its style sheet for the HtmlView selected in the Scene dock (or a page of its own when none is selected), and open it here."));
+	create_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_create_pressed));
+	bar->add_child(create_button);
 	unsaved_label = memnew(Label);
 	unsaved_label->set_text(TTR("Unsaved"));
 	unsaved_label->set_tooltip_text(TTR("The Source view holds typing that is not saved yet. It saves a moment after you stop typing, and at once when you save the project, run it or open another file."));
@@ -2105,6 +2123,7 @@ void HtmlUIEditor::_apply_html_edits(const String &p_action, const Vector<Source
 // ---- Refresh ----
 
 void HtmlUIEditor::_refresh_all() {
+	_update_create_button();
 	_refresh_dom_tree();
 	_reload_preview();
 	_refresh_selection_panels();
@@ -3289,6 +3308,216 @@ void HtmlUIEditor::_palette_insert(bool p_inside) {
 void HtmlUIEditor::_palette_activated(int p_index) {
 	palette->select(p_index);
 	_palette_insert(true);
+}
+
+// ---- The Create button of the empty screen (task 648) ----
+
+bool HtmlUIEditor::is_create_button_visible() const {
+	return create_button && create_button->is_visible();
+}
+
+void HtmlUIEditor::_update_create_button() {
+	if (create_button) {
+		create_button->set_visible(document.is_null());
+	}
+}
+
+::Node *HtmlUIEditor::_selected_html_view() const {
+	if (test_scene_root) {
+		return test_scene_root->is_class("HtmlView") ? test_scene_root : nullptr;
+	}
+	if (!EditorNode::get_singleton() || !EditorNode::get_singleton()->get_editor_selection()) {
+		return nullptr;
+	}
+	const TypedArray<Node> nodes = EditorNode::get_singleton()->get_editor_selection()->get_selected_nodes();
+	if (nodes.size() != 1) {
+		return nullptr;
+	}
+	::Node *node = Object::cast_to<::Node>(nodes[0]);
+	return node && node->is_class("HtmlView") ? node : nullptr;
+}
+
+String HtmlUIEditor::_default_page_path(const ::Node *p_view) const {
+	::Node *root = test_scene_root ? nullptr : (EditorNode::get_singleton() ? EditorNode::get_singleton()->get_edited_scene() : nullptr);
+	String dir = "res://";
+	if (root && !root->get_scene_file_path().is_empty()) {
+		dir = root->get_scene_file_path().get_base_dir().path_join("");
+	}
+	String base_name = p_view ? String(p_view->get_name()).to_snake_case() : String("page");
+	if (base_name.is_empty()) {
+		base_name = "page";
+	}
+	String candidate = dir + base_name + ".html";
+	for (int i = 2; FileAccess::exists(candidate) || FileAccess::exists(candidate.get_basename() + ".css"); i++) {
+		candidate = dir + vformat("%s_%d.html", base_name, i);
+	}
+	return candidate;
+}
+
+void HtmlUIEditor::_create_pressed() {
+	::Node *html_view = _selected_html_view();
+	create_view_id = html_view ? html_view->get_instance_id() : ObjectID();
+	if (create_dialog) {
+		create_dialog->queue_free();
+		create_dialog = nullptr;
+	}
+	{
+		// One for each press, gone when it closes: the screen holds no file dialog of its own between presses.
+		create_dialog = memnew(EditorFileDialog);
+		create_dialog->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
+		create_dialog->set_access(EditorFileDialog::ACCESS_RESOURCES);
+		create_dialog->set_title(TTR("Create HTML Page"));
+		create_dialog->clear_filters();
+		create_dialog->add_filter("*.html", TTR("HTML page"));
+		create_dialog->connect("file_selected", callable_mp(this, &HtmlUIEditor::_create_path_chosen));
+		create_dialog->connect(SceneStringName(visibility_changed), callable_mp(this, &HtmlUIEditor::_create_dialog_visibility));
+		add_child(create_dialog);
+	}
+	create_dialog->set_current_path(_default_page_path(html_view));
+	create_dialog->popup_file_dialog();
+}
+
+void HtmlUIEditor::_create_dialog_visibility() {
+	if (create_dialog && !create_dialog->is_visible()) {
+		create_dialog->queue_free();
+		create_dialog = nullptr;
+	}
+}
+
+void HtmlUIEditor::_create_path_chosen(const String &p_path) {
+	::Node *html_view = create_view_id.is_valid() ? Object::cast_to<::Node>(ObjectDB::get_instance(create_view_id)) : nullptr;
+	String file = p_path;
+	if (!file.has_extension("html")) {
+		file += ".html";
+	}
+	create_page(html_view, file);
+}
+
+Error HtmlUIEditor::create_page(::Node *p_view, const String &p_path) {
+	if (!p_path.begins_with("res://") && !p_path.begins_with("user://")) {
+		_show_status(TTR("A page can only be made inside the project."), true);
+		return ERR_INVALID_PARAMETER;
+	}
+	if (!p_path.has_extension("html")) {
+		_show_status(TTR("The page's name must end in .html."), true);
+		return ERR_INVALID_PARAMETER;
+	}
+	if (FileAccess::exists(p_path)) {
+		_show_status(vformat(TTR("%s is already there. Choose another name, or open it."), p_path.get_file()), true);
+		return ERR_ALREADY_EXISTS;
+	}
+	const String css_path = p_path.get_basename() + ".css";
+	const String page_title = p_view ? String(p_view->get_name()) : p_path.get_file().get_basename().capitalize();
+	const String page = vformat("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\t<meta charset=\"utf-8\">\n\t<title>%s</title>\n\t<link rel=\"stylesheet\" href=\"%s\">\n</head>\n<body>\n\t<h1>%s</h1>\n\t<p>Drag elements here from the Design tab, or type in the Source view.</p>\n</body>\n</html>\n", page_title.xml_escape(), css_path.get_file(), page_title.xml_escape());
+	const String sheet = "body {\n\tmargin: 0;\n\tpadding: 16px;\n\tfont: 16px/1.4 sans-serif;\n\tcolor: #eaf0ff;\n}\n";
+	Error err = OK;
+	{
+		Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
+		if (f.is_null()) {
+			_show_status(vformat(TTR("%s could not be written."), p_path), true);
+			return err == OK ? ERR_CANT_CREATE : err;
+		}
+		f->store_string(page);
+	}
+	if (!FileAccess::exists(css_path)) {
+		Ref<FileAccess> f = FileAccess::open(css_path, FileAccess::WRITE, &err);
+		if (f.is_valid()) {
+			f->store_string(sheet);
+		}
+	}
+	if (EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->update_file(p_path);
+		EditorFileSystem::get_singleton()->update_file(css_path);
+	}
+	Ref<Resource> doc = ResourceLoader::load(p_path, "", ResourceLoader::CACHE_MODE_REPLACE);
+	if (doc.is_null()) {
+		_show_status(vformat(TTR("%s was written but could not be opened."), p_path), true);
+		return ERR_CANT_OPEN;
+	}
+	if (p_view) {
+		const Ref<Resource> before = p_view->get("document");
+		EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+		if (ur) {
+			ur->create_action(TTR("Create HTML Page"), UndoRedo::MERGE_DISABLE, p_view);
+			ur->add_do_property(p_view, "document", doc);
+			ur->add_undo_property(p_view, "document", before);
+			ur->commit_action();
+		} else {
+			p_view->set("document", doc);
+		}
+		set_node_sheets(p_view->get("stylesheets"));
+	}
+	edit_document(doc);
+	_show_status(vformat(TTR("Created %s and %s."), p_path.get_file(), css_path.get_file()));
+	return OK;
+}
+
+// ---- Copy, Cut and Paste of elements (task 648) ----
+
+// The headless display server has no clipboard (it prints an error when asked); the others do.
+static bool _has_system_clipboard() {
+	return DisplayServer::get_singleton() && DisplayServer::get_singleton()->get_name() != "headless";
+}
+
+void HtmlUIEditor::_copy_selected(bool p_cut) {
+	if (selected_node < 0) {
+		return;
+	}
+	Vector<int> nodes = selection;
+	if (!nodes.has(selected_node)) {
+		nodes.push_back(selected_node);
+	}
+	String err;
+	const Vector<String> markups = HtmlUI::DesignerPatch::extract(source, tree, nodes, &err);
+	if (markups.is_empty()) {
+		_show_status(err.is_empty() ? TTR("Nothing was copied.") : err, true);
+		return;
+	}
+	element_clipboard = markups;
+	if (_has_system_clipboard()) {
+		DisplayServer::get_singleton()->clipboard_set(String("\n").join(markups));
+	}
+	if (!p_cut) {
+		_show_status(markups.size() > 1 ? vformat(TTR("Copied %d elements."), markups.size()) : TTR("Copied the element."));
+		return;
+	}
+	const Vector<SourceEdit> edits = HtmlUI::DesignerPatch::remove(source, tree, nodes, &err);
+	_apply_html_edits(markups.size() > 1 ? vformat(TTR("Cut %d elements"), markups.size()) : TTR("Cut element"), edits, err);
+}
+
+// What a paste would put in: the elements Copy kept, unless the system clipboard has been changed since (then its text, when it is HTML).
+String HtmlUIEditor::_why_nothing_to_paste(const HtmlUIEditor *p_editor) {
+	const String page = _why_no_page(p_editor);
+	if (!page.is_empty()) {
+		return page;
+	}
+	String clip;
+	if (_has_system_clipboard()) {
+		clip = DisplayServer::get_singleton()->clipboard_get().strip_edges();
+	}
+	if (!clip.is_empty()) {
+		return clip.begins_with("<") ? String() : TTR("The clipboard holds text that is not HTML. Copy an element first.");
+	}
+	return p_editor->element_clipboard.is_empty() ? TTR("Nothing to paste. Copy or cut an element first.") : String();
+}
+
+void HtmlUIEditor::_paste_elements() {
+	const String why = _why_nothing_to_paste(this);
+	if (!why.is_empty()) {
+		_show_status(why, true);
+		return;
+	}
+	Vector<String> markups = element_clipboard;
+	if (_has_system_clipboard()) {
+		const String clip = DisplayServer::get_singleton()->clipboard_get().strip_edges();
+		if (!clip.is_empty() && clip != String("\n").join(element_clipboard).strip_edges()) {
+			markups.clear();
+			markups.push_back(clip.replace("\r\n", "\n"));
+		}
+	}
+	if (designer) {
+		designer->paste_near_selection(markups, markups.size() > 1 ? vformat(TTR("Paste %d elements"), markups.size()) : TTR("Paste element"));
+	}
 }
 
 // ---- Plugin ----

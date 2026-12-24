@@ -243,6 +243,8 @@ func run_menu_checks(u: Control) -> void:
 	check("Duplicate Element has its key beside it", idx >= 0 and menu.get_item_shortcut(idx) != null and menu.get_item_shortcut(idx).get_as_text().contains("D"))
 	await shot("tree_menu")
 	var before: int = items().size()
+	if OS.get_environment("CMD_DEBUG") != "":
+		log_("menu duplicate: item '%s', selected node %s (%s)" % [item.get_text(0), str(u.get_preview_state()["selected_node"]), str(u.get_preview_state().get("selected_id", ""))])
 	menu.id_pressed.emit(menu.get_item_id(idx))
 	menu.hide()
 	await frames(6)
@@ -455,11 +457,11 @@ func run_dock_checks(u: Control) -> void:
 	await frames(10)
 	check("back on the UI screen the selection is still the dock's", tree.get_selected() != null and u.get_preview_state()["selected_node"] == tree.get_selected().get_metadata(0))
 
-	# Add Element Inside Selection...: one command that asks, in a menu with the twelve elements.
+	# Add Element Inside Selection...: one command that asks, in a menu with the palette's twenty elements (task 648 added eight).
 	u.run_command("html_ui/add_element")
 	await frames(6)
 	var menu: PopupMenu = u.get_context_menu()
-	check("Add Element Inside Selection... asks which element in a menu", menu != null and menu.visible and menu.item_count == 12, "%d items" % (menu.item_count if menu else -1))
+	check("Add Element Inside Selection... asks which element in a menu", menu != null and menu.visible and menu.item_count == 20 and menu.get_item_index(menu.get_item_id(0)) >= 0, "%d items" % (menu.item_count if menu else -1))
 	await shot("add_element_menu")
 	if menu:
 		menu.hide()
@@ -957,9 +959,149 @@ func run_palette_and_settings() -> void:
 	check("Shortcuts has one Add Element command, not one for each element", add_rows == ["Add Element Inside Selection...", "Add Class..."] or add_rows == ["Add Class...", "Add Element Inside Selection..."], str(add_rows))
 	await shot("shortcuts")
 
+# The editor's first hour (task 648). A real drag: starts it on a control, moves over the target and lets go, as a drag from the
+# FileSystem dock does from that point on.
+func drop_on(source: Control, data: Dictionary, at: Vector2) -> void:
+	var viewport: Viewport = source.get_viewport()
+	source.force_drag(data, null)
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	viewport.push_input(motion)
+	await frames(2)
+	if OS.get_environment("CMD_DEBUG") != "":
+		log_("drag over %s" % [viewport.gui_get_hovered_control()])
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = at
+	release.global_position = at
+	viewport.push_input(release)
+	await frames(4)
+
+func files_data(paths: Array) -> Dictionary:
+	return {"type": "files", "files": PackedStringArray(paths), "from": null}
+
+# The empty screen's Create button, with an HtmlView that has no page selected in a scene.
+func run_first_hour_create() -> void:
+	EditorInterface.set_main_screen_editor("UI")
+	await frames(15)
+	var u: Control = ui()
+	var button: Button = null
+	for b in u.find_children("*", "Button", true, false):
+		if b.text == "Create HTML Page...":
+			button = b
+	check("the empty screen has a Create HTML Page button", button != null and button.is_visible_in_tree())
+	if button == null:
+		return
+	var root: Node = ClassDB.instantiate("HtmlView")
+	root.name = "FirstHourHud"
+	var packed := PackedScene.new()
+	packed.pack(root)
+	ResourceSaver.save(packed, "res://first_hour_hud.tscn")
+	root.free()
+	EditorInterface.open_scene_from_path("res://first_hour_hud.tscn")
+	await frames(20)
+	var view: Node = EditorInterface.get_edited_scene_root()
+	check("a scene with an HtmlView and no page is open", view != null and view.get_class() == "HtmlView" and view.get("document") == null)
+	if view == null:
+		return
+	EditorInterface.get_selection().clear()
+	EditorInterface.get_selection().add_node(view)
+	await frames(5)
+	button.pressed.emit()
+	await frames(10)
+	var dialog: Object = null
+	for c in u.get_children():
+		if c.get_class() == "EditorFileDialog":
+			dialog = c
+	check("the button asks where to save, suggesting the scene's folder and the node's name", dialog != null and dialog.get("current_path") == "res://first_hour_hud.html", str(dialog.get("current_path")) if dialog != null else "no dialog")
+	if dialog == null:
+		return
+	dialog.hide()
+	dialog.file_selected.emit("res://first_hour_hud.html")
+	await frames(15)
+	check("Create writes the page and its style sheet", FileAccess.file_exists("res://first_hour_hud.html") and FileAccess.file_exists("res://first_hour_hud.css"))
+	var doc: Resource = view.get("document")
+	check("the HtmlView shows the new page", doc != null and doc.resource_path == "res://first_hour_hud.html", str(doc))
+	check("the screen opened it and the button is gone", not button.is_visible_in_tree() and page_source().contains("<h1>FirstHourHud</h1>"))
+
+# Files dragged onto the page, and Copy, Cut and Paste in the element tree.
+func run_first_hour_edit(u: Control) -> void:
+	var sheet := FileAccess.open("res://css/first_hour.css", FileAccess.WRITE)
+	sheet.store_string("body { margin: 0 }\n")
+	sheet = null
+	await press(KEY_D, true, true)
+	if u.get_designer_state()["active"] == true:
+		await press(KEY_D, true, true) # Design off: the drop must turn it on.
+	var view: Control = u.find_children("*", "HtmlView", true, false)[0]
+	var vr: Rect2 = view.get_global_rect()
+	var at: Vector2 = vr.position + vr.size * Vector2(0.5, 0.4)
+	await drop_on(view, files_data(["res://icon.svg"]), at)
+	check("an image dragged from the FileSystem dock onto the page makes an img", page_source().contains("<img src=\"res://icon.svg\" alt=\"icon\">"))
+	check("the drop turned Design on", u.get_designer_state()["active"] == true)
+	await drop_on(view, files_data(["res://css/first_hour.css"]), at)
+	check("a style sheet dragged onto the page is linked in the head", page_source().contains("<link rel=\"stylesheet\" href=\"../css/first_hour.css\">"))
+	var linked: String = page_source()
+	await drop_on(view, files_data(["res://css/first_hour.css"]), at)
+	check("the same sheet dropped again is linked once", page_source() == linked)
+	await shot("first_hour_drop")
+	await press(KEY_D, true, true) # Design off again.
+	# Copy, Paste, Cut with the keys in the element tree.
+	var tree: Tree = find_dom_tree()
+	var picked: TreeItem = await select_item("button")
+	check("an element is picked for Copy", picked != null)
+	if picked == null:
+		return
+	var before: int = items().size()
+	tree.grab_focus()
+	await frames(2)
+	await press(KEY_C, true)
+	check("Ctrl+C writes nothing", items().size() == before)
+	await press(KEY_V, true)
+	check("Ctrl+V in the element tree pastes a copy", items().size() == before + 1, "%d -> %d" % [before, items().size()])
+	await press(KEY_X, true)
+	check("Ctrl+X cuts the selected element", items().size() == before, "%d -> %d" % [before, items().size()])
+	await press(KEY_V, true)
+	check("Ctrl+V puts the cut element back", items().size() == before + 1, "%d -> %d" % [before, items().size()])
+
+# A .html dragged into the 2D editor makes an HtmlView with that page.
+func run_first_hour_2d() -> void:
+	var page := FileAccess.open("res://first_hour_dropped.html", FileAccess.WRITE)
+	page.store_string("<h1>Dropped</h1>\n")
+	page = null
+	EditorInterface.get_resource_filesystem().update_file("res://first_hour_dropped.html")
+	var root: Node = EditorInterface.get_edited_scene_root()
+	if root == null:
+		check("a scene is open for the 2D drop", false)
+		return
+	EditorInterface.set_main_screen_editor("2D")
+	await frames(15)
+	EditorInterface.get_selection().clear()
+	EditorInterface.get_selection().add_node(root)
+	var viewports: Array = base.find_children("*", "CanvasItemEditorViewport", true, false)
+	check("the 2D editor's viewport is found", viewports.size() > 0)
+	if viewports.is_empty():
+		return
+	var vp: Control = viewports[0]
+	var kids: int = root.get_child_count()
+	var center: Vector2 = vp.get_global_rect().get_center()
+	await drop_on(EditorInterface.get_file_system_dock(), files_data(["res://first_hour_dropped.html"]), center)
+	if OS.get_environment("CMD_DEBUG") != "":
+		log_("2d drop: root %s %d children, viewport rect %s, hovered %s, type %s" % [root.get_class(), root.get_child_count(), vp.get_global_rect(), vp.get_viewport().gui_get_hovered_control(), ResourceLoader.get_resource_type("res://first_hour_dropped.html") if ResourceLoader.has_method("get_resource_type") else "?"])
+	var made: Node = root.get_child(kids) if root.get_child_count() > kids else null
+	check("a .html dropped into the 2D editor makes an HtmlView", made != null and made.get_class() == "HtmlView", str(made))
+	if made != null:
+		var doc: Resource = made.get("document")
+		check("it shows the dropped page", doc != null and doc.resource_path == "res://first_hour_dropped.html", str(doc))
+		check("it is named after the page", made.name == "FirstHourDropped" or made.name == "first_hour_dropped", str(made.name))
+	EditorInterface.set_main_screen_editor("UI")
+	await frames(10)
+
 func _run() -> void:
 	await get_tree().create_timer(4.0).timeout
 	var page: String = OS.get_environment("CMD_PAGE")
+	await run_first_hour_create()
 	EditorInterface.edit_resource(load(page))
 	EditorInterface.set_main_screen_editor("UI")
 	await frames(30)
@@ -971,6 +1113,8 @@ func _run() -> void:
 	await run_inspector_checks(u)
 	await run_styles_checks(u)
 	await run_menu_checks(u)
+	await run_first_hour_edit(u)
+	await run_first_hour_2d()
 	await run_palette_and_settings()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])
 	get_tree().quit(failures)

@@ -51,6 +51,7 @@
 
 class Button;
 class ConfirmationDialog;
+class EditorFileDialog;
 class CheckButton;
 class HBoxContainer;
 class CodeEdit;
@@ -448,6 +449,21 @@ private:
 	void _dom_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from);
 	void _delete_selected();
 	void _duplicate_selected();
+	// Copy, Cut and Paste of elements (task 648): the markup as written, kept here and on the system clipboard.
+	Vector<String> element_clipboard;
+	void _copy_selected(bool p_cut);
+	void _paste_elements();
+	static String _why_nothing_to_paste(const HtmlUIEditor *p_editor);
+	// The Create button of the "No HTML document open" state (task 648): a new page, and its style sheet, for the selected HtmlView.
+	Button *create_button = nullptr;
+	EditorFileDialog *create_dialog = nullptr;
+	ObjectID create_view_id;
+	void _update_create_button();
+	void _create_pressed();
+	void _create_path_chosen(const String &p_path);
+	void _create_dialog_visibility();
+	::Node *_selected_html_view() const;
+	String _default_page_path(const ::Node *p_view) const;
 	void _move_selected(int p_direction);
 
 	// The command list (html_ui_commands.h): what each action does, why it cannot, the right-click menus and the keys.
@@ -580,6 +596,13 @@ public:
 	Dictionary get_external_differences() const;
 	void ask_external_clash_again() { _reopen_external_clash(); }
 	void test_file_changed(const PackedStringArray &p_files) { _file_changed_on_disk(p_files); }
+	// Makes p_path (an .html file) and a style sheet beside it, with a starter page that links the sheet, and opens the page. When p_view is
+	// an HtmlView it shows the page from then on (one undo step). An existing page is never overwritten. The Create button calls this.
+	Error create_page(::Node *p_view, const String &p_path);
+	bool is_create_button_visible() const;
+	// The page the Create button suggests for a view: beside the scene, named after the node, one that is not there yet.
+	String get_default_page_path(const ::Node *p_view) const { return _default_page_path(p_view); }
+	const Vector<String> &get_element_clipboard() const { return element_clipboard; }
 	// The elements the element palette offers: their names and markup, for the designer's palette.
 	static int get_palette_size();
 	static String get_palette_label(int p_index);

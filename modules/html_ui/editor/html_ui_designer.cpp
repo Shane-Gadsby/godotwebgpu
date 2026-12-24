@@ -50,6 +50,7 @@
 #include "scene/gui/spin_box.h"
 #include "scene/gui/tab_container.h"
 #include "scene/gui/tree.h"
+#include "scene/main/viewport.h"
 
 using namespace HtmlUI;
 
@@ -117,6 +118,11 @@ void HtmlUIDesignOverlay::_notification(int p_what) {
 		case NOTIFICATION_DRAW: {
 			designer->draw(this);
 		} break;
+		case NOTIFICATION_DRAG_BEGIN: {
+			if (is_visible_in_tree() && get_viewport()) {
+				designer->drag_begun(get_viewport()->gui_get_drag_data());
+			}
+		} break;
 		case NOTIFICATION_DRAG_END: {
 			designer->drag_ended();
 		} break;
@@ -174,7 +180,7 @@ Control::CursorShape HtmlUIDesignOverlay::get_cursor_shape(const Point2 &p_pos) 
 }
 
 bool HtmlUIDesignOverlay::can_drop_data(const Point2 &p_point, const Variant &p_data) const {
-	return designer->is_active() && designer->can_drop(p_point, p_data);
+	return designer->can_drop(p_point, p_data);
 }
 
 void HtmlUIDesignOverlay::drop_data(const Point2 &p_point, const Variant &p_data) {
@@ -1276,13 +1282,122 @@ void HtmlUIDesigner::test_insert_at(const Point2 &p_point, const String &p_html,
 	_insert_at(DesignerGeometry::drop_target(items, Vector<int>(), p_point), p_html, p_label);
 }
 
+// What each file of a FileSystem dock drag becomes on the page (nothing for a folder or a file the page cannot use). A file that is a
+// component's page becomes the component's element.
+Vector<DesignerFileDrop> HtmlUIDesigner::_file_drops(const Variant &p_data) const {
+	Vector<DesignerFileDrop> out;
+	if (p_data.get_type() != Variant::DICTIONARY) {
+		return out;
+	}
+	const Dictionary d = p_data;
+	const String type = d.get("type", String());
+	if ((type != "files" && type != "files_and_dirs") || !d.has("files")) {
+		return out;
+	}
+	Vector<LangComponentInfo> components;
+	if (EditorHtmlLanguage::get_singleton()) {
+		components = EditorHtmlLanguage::get_singleton()->get_snapshot()->get_components();
+	}
+	const Vector<String> files = d["files"];
+	for (const String &file : files) {
+		String tag;
+		Vector<String> props;
+		for (const LangComponentInfo &c : components) {
+			if (c.html_path == file) {
+				tag = c.tag;
+				props = c.props;
+			}
+		}
+		const DesignerFileDrop drop = DesignerPatch::file_drop(file, editor->path, tag, props);
+		if (drop.kind != DesignerFileDrop::NONE) {
+			out.push_back(drop);
+		}
+	}
+	return out;
+}
+
+void HtmlUIDesigner::drag_begun(const Variant &p_data) {
+	if (active || file_drag_woke_overlay || !overlay || editor->path.is_empty() || _file_drops(p_data).is_empty()) {
+		return;
+	}
+	file_drag_woke_overlay = true;
+	items_valid = false;
+	overlay->set_mouse_filter(Control::MOUSE_FILTER_PASS);
+}
+
+// Images and components land where the pointer is, as a palette element does; a style sheet is linked in the head.
+void HtmlUIDesigner::_drop_files(const DesignerDrop &p_drop, const Vector<DesignerFileDrop> &p_drops) {
+	int parent = p_drop.parent, before = p_drop.before;
+	if (!p_drop.valid || !editor->tree.is_valid_node(parent)) {
+		parent = editor->tree.get_body_container();
+		before = -1;
+	}
+	Vector<String> markups;
+	Vector<String> links;
+	String label;
+	for (const DesignerFileDrop &drop : p_drops) {
+		if (drop.kind == DesignerFileDrop::STYLESHEET) {
+			// Already linked: once is enough.
+			bool linked = false;
+			Vector<int> elements;
+			editor->tree.get_elements(elements);
+			for (int n : elements) {
+				const HtmlSourceNode &node = editor->tree.get(n);
+				const HtmlSourceNode::Attr *href = node.find_attribute("href");
+				if (node.tag == "link" && href && href->value == drop.href) {
+					linked = true;
+				}
+			}
+			if (!linked && !links.has(drop.markup)) {
+				links.push_back(drop.markup);
+			} else {
+				_status(vformat(TTR("%s is already linked in this page."), drop.href), true);
+			}
+		} else {
+			markups.push_back(drop.markup);
+		}
+		label = label.is_empty() ? drop.label : label;
+	}
+	if (markups.is_empty() && links.is_empty()) {
+		return;
+	}
+	String error;
+	Vector<SourceEdit> edits = DesignerPatch::paste(editor->source, editor->tree, markups, parent, before, &error);
+	if (error.is_empty() && !links.is_empty()) {
+		int head = editor->tree.find_element_by_tag("head");
+		int link_parent = head;
+		int link_before = -1;
+		if (head < 0) {
+			link_parent = editor->tree.get_body_container();
+			const Vector<int> &children = editor->tree.get(link_parent).children;
+			link_before = children.is_empty() ? -1 : children[0];
+		}
+		SourceText::append_edits(edits, DesignerPatch::paste(editor->source, editor->tree, links, link_parent, link_before, &error));
+	}
+	const int count = markups.size() + links.size();
+	const String what = count > 1 ? vformat(TTR("Drop %d files"), count) : vformat(TTR("Drop %s"), label);
+	Vector<int> offsets = DesignerPatch::inserted_offsets(edits);
+	const String after = SourceText::apply_edits(editor->source, edits);
+	Vector<int> kept;
+	for (int o : offsets) {
+		if (after.substr(o, 5) != "<link") {
+			kept.push_back(o);
+		}
+	}
+	editor->pending_select_offsets = kept;
+	editor->_apply_html_edits(what, edits, error);
+	editor->pending_select_offsets.clear();
+	editor->pending_select_offset = -1;
+}
+
 bool HtmlUIDesigner::can_drop(const Point2 &p_point, const Variant &p_data) {
 	if (p_data.get_type() != Variant::DICTIONARY) {
 		return false;
 	}
 	const Dictionary d = p_data;
 	const String type = d.get("type", String());
-	if (type != "html_ui_insert" && type != "html_ui_node") {
+	const bool files = type == "files" || type == "files_and_dirs";
+	if (files ? _file_drops(p_data).is_empty() || editor->path.is_empty() : (!active || (type != "html_ui_insert" && type != "html_ui_node"))) {
 		return false;
 	}
 	if (!items_valid) {
@@ -1305,6 +1420,18 @@ void HtmlUIDesigner::drop_payload(const Point2 &p_point, const Variant &p_data) 
 	const String type = d.get("type", String());
 	palette_dragging = false;
 	palette_drop = DesignerDrop();
+	if (type == "files" || type == "files_and_dirs") {
+		const Vector<DesignerFileDrop> drops = _file_drops(p_data);
+		set_active(true); // A drop on the page is the designer's work, as a palette drag is.
+		if (!items_valid) {
+			_read_items();
+		}
+		_drop_files(DesignerGeometry::drop_target(items, Vector<int>(), p_point), drops);
+		if (overlay) {
+			overlay->queue_redraw();
+		}
+		return;
+	}
 	if (!items_valid) {
 		_read_items();
 	}
@@ -1333,6 +1460,12 @@ void HtmlUIDesigner::drop_payload(const Point2 &p_point, const Variant &p_data) 
 void HtmlUIDesigner::drag_ended() {
 	palette_dragging = false;
 	palette_drop = DesignerDrop();
+	if (file_drag_woke_overlay) {
+		file_drag_woke_overlay = false;
+		if (overlay) {
+			overlay->set_mouse_filter(active ? Control::MOUSE_FILTER_PASS : Control::MOUSE_FILTER_IGNORE);
+		}
+	}
 	if (overlay) {
 		overlay->queue_redraw();
 	}
@@ -1564,7 +1697,7 @@ bool HtmlUIDesigner::escape() {
 // Drawing
 
 void HtmlUIDesigner::draw(Control *p_overlay) {
-	if (!active) {
+	if (!active && !palette_dragging) {
 		return;
 	}
 	const float px = _px();
@@ -1987,14 +2120,24 @@ void HtmlUIDesigner::_update_pane() {
 	pane->set_container(container, display, direction, justify, justify_items, align_items, gap);
 }
 
-void HtmlUIDesigner::insert_near_selection(const String &p_html, const String &p_label) {
+// Where something added "near the selection" goes: inside the selected element when it can hold it, else after it. Elements being pasted
+// that include the selected one go after it, not into it: a copy of an element pasted into itself would only nest.
+DesignerDrop HtmlUIDesigner::_target_near_selection(const Vector<String> &p_pasting) const {
 	DesignerDrop d;
 	d.valid = true;
 	d.parent = editor->tree.get_body_container();
 	d.before = -1;
 	const int node = editor->selected_node;
 	if (editor->tree.is_valid_node(node) && !_is_root_element(node)) {
-		if (DesignerPatch::can_contain(editor->tree.get(node).tag)) {
+		bool same = false;
+		if (!p_pasting.is_empty()) {
+			Vector<int> one;
+			one.push_back(node);
+			for (const String &m : DesignerPatch::extract(editor->source, editor->tree, one)) {
+				same = same || p_pasting.has(m);
+			}
+		}
+		if (DesignerPatch::can_contain(editor->tree.get(node).tag) && !same) {
 			d.parent = node;
 		} else {
 			d.parent = editor->tree.get(node).parent;
@@ -2003,7 +2146,30 @@ void HtmlUIDesigner::insert_near_selection(const String &p_html, const String &p
 			d.before = at >= 0 && at + 1 < siblings.size() ? siblings[at + 1] : -1;
 		}
 	}
-	_insert_at(d, p_html, p_label);
+	return d;
+}
+
+void HtmlUIDesigner::insert_near_selection(const String &p_html, const String &p_label) {
+	_insert_at(_target_near_selection(), p_html, p_label);
+}
+
+void HtmlUIDesigner::paste_near_selection(const Vector<String> &p_markups, const String &p_label) {
+	if (p_markups.is_empty()) {
+		return;
+	}
+	const DesignerDrop d = _target_near_selection(p_markups);
+	Vector<String> markups;
+	const String unit = SourceText::detect_indent_unit(editor->source);
+	for (const String &m : p_markups) {
+		markups.push_back(m.replace("\t", unit));
+	}
+	String error;
+	const Vector<SourceEdit> edits = DesignerPatch::paste(editor->source, editor->tree, markups, d.parent, d.before, &error);
+	editor->pending_select_offsets = DesignerPatch::inserted_offsets(edits);
+	editor->_apply_html_edits(p_label, edits, error);
+	editor->pending_select_offsets.clear();
+	editor->pending_select_offset = -1;
+	_show_selection_in_source(p_label);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

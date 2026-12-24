@@ -116,7 +116,7 @@ TEST_CASE("[HtmlUI][EditorTools][Commands] every action has a name, a shortcut, 
 	for (const EditorCommand &c : list) {
 		menu_only += c.menu_only ? 1 : 0;
 	}
-	CHECK(menu_only == HtmlUIEditor::get_palette_size()); // The twelve "Add <tag> Inside Selection" rows, which only a menu has.
+	CHECK(menu_only == HtmlUIEditor::get_palette_size()); // The "Add <tag> Inside Selection" rows, which only a menu has.
 	CHECK(in_palette.size() == list.size() - menu_only);
 	HashSet<String> palette_keys;
 	for (const HtmlUICommands::PaletteEntry &entry : in_palette) {
@@ -335,7 +335,7 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Commands] the page's and the element
 	CHECK(page_menu->get_item_shortcut(item).is_valid());
 	CHECK(page_menu->get_item_shortcut(item)->get_as_text().contains("Delete"));
 
-	// "Add Element Inside Selection..." is the one command that asks which element; its menu is flat and has the same twelve.
+	// "Add Element Inside Selection..." is the one command that asks which element; its menu is flat and has the same entries.
 	const int ask = index_of("html_ui/add_element");
 	CHECK_FALSE(HtmlUICommands::get_shortcut(ask).is_null());
 	PopupMenu *ask_menu = memnew(PopupMenu);
