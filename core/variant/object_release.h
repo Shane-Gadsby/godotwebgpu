@@ -57,6 +57,13 @@ class ObjectRelease {
 		memdelete(static_cast<T *>(p_data));
 	}
 
+	static _NO_INLINE_ void _defer(void *p_data, void (*p_free)(void *)) {
+		if (dead == nullptr) {
+			dead = memnew(LocalVector<Dead>);
+		}
+		dead->push_back({ p_data, p_free });
+	}
+
 	static _NO_INLINE_ void _drain() {
 		// Still at depth 1, so nested releases are bounded and end up on the list.
 		while (!dead->is_empty()) {
@@ -72,19 +79,18 @@ public:
 	// p_data's reference count must have reached zero.
 	template <typename T>
 	static _FORCE_INLINE_ void release(T *p_data) {
-		if (unlikely(depth >= MAX_DEPTH)) {
-			if (dead == nullptr) {
-				dead = memnew(LocalVector<Dead>);
-			}
-			dead->push_back({ p_data, _free<T> });
+		// Read the thread-local once: freeing p_data leaves it as it found it.
+		const uint32_t d = depth;
+		if (unlikely(d >= MAX_DEPTH)) {
+			_defer(p_data, _free<T>);
 			return;
 		}
 
-		depth++;
+		depth = d + 1;
 		memdelete(p_data);
-		if (depth == 1 && unlikely(dead != nullptr)) {
+		if (d == 0 && unlikely(dead != nullptr)) {
 			_drain();
 		}
-		depth--;
+		depth = d;
 	}
 };
