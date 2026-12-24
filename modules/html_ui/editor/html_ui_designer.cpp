@@ -2108,11 +2108,40 @@ void HtmlUIDesigner::layout_preset(int p_preset) {
 			c.kind = LayoutPresetContext::GRID_ITEM;
 		}
 		const Array matched = hv->get_matched_declarations(el);
+		// The longhands and the margin shorthand as the cascade has them: top, right, bottom, left of the margin as a word each.
+		String margin_longhand[4], margin_shorthand;
+		static const char *const MARGINS[4] = { "margin-top", "margin-right", "margin-bottom", "margin-left" };
 		for (int i = 0; i < matched.size(); i++) {
 			const Dictionary d = matched[i];
-			if (String(d.get("property", String())) == "inset" && !bool(d.get("overridden", false)) && String(d.get("kind", String())) != "ua") {
-				c.inset_declared = true;
+			if (bool(d.get("overridden", false)) || bool(d.get("disabled", false)) || bool(d.get("invalid", false))) {
+				continue;
 			}
+			const String property = d.get("property", String());
+			const String value = String(d.get("value", String())).strip_edges();
+			if (property == "inset" && String(d.get("kind", String())) != "ua") {
+				c.inset_declared = true;
+			} else if (property == "width" && c.width == "auto") {
+				c.width = value;
+			} else if (property == "height" && c.height == "auto") {
+				c.height = value;
+			} else if (property == "margin" && margin_shorthand.is_empty()) {
+				margin_shorthand = value;
+			}
+			for (int m = 0; m < 4; m++) {
+				if (property == MARGINS[m] && margin_longhand[m].is_empty()) {
+					margin_longhand[m] = value;
+				}
+			}
+		}
+		const PackedStringArray words = margin_shorthand.split(" ", false);
+		for (int m = 0; m < 4; m++) {
+			String word = margin_longhand[m];
+			if (word.is_empty() && !words.is_empty()) {
+				// One to four values, CSS's order: all; vertical horizontal; top horizontal bottom; top right bottom left.
+				static const int PICK[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+				word = words[PICK[MIN(words.size(), 4) - 1][m]];
+			}
+			c.margin_auto[m] = word == "auto";
 		}
 		const LayoutPresetResult r = DesignerGeometry::layout_preset(p_preset, c);
 		NodeProps np;

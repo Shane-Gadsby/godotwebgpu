@@ -903,11 +903,11 @@ String DesignerGeometry::layout_preset_name(int p_preset) {
 
 namespace {
 
-// One axis of a positioned element: the near and far offsets ("" for none) and the translate that centres it.
+// One axis of a positioned element: the near and far offsets ("" for none). Centring is both at 0 with auto margins and, for a size
+// left auto, fit-content: `left: 50%` with a translate would cap a shrink-to-fit element at half its parent.
 struct PinnedAxis {
 	String near_side;
 	String far_side;
-	String shift = "0";
 };
 
 PinnedAxis pinned_axis(int p_axis) {
@@ -917,8 +917,8 @@ PinnedAxis pinned_axis(int p_axis) {
 			a.near_side = "0";
 		} break;
 		case LA_CENTER: {
-			a.near_side = "50%";
-			a.shift = "-50%";
+			a.near_side = "0";
+			a.far_side = "0";
 		} break;
 		case LA_END: {
 			a.far_side = "0";
@@ -992,12 +992,41 @@ LayoutPresetResult DesignerGeometry::layout_preset(int p_preset, const LayoutPre
 			r.properties.push_back({ SIDES[i], values[i] });
 		}
 	}
-	r.properties.push_back({ "translate", x.shift == "0" && y.shift == "0" ? String() : x.shift + " " + y.shift });
-	if (h == LA_STRETCH) {
-		r.properties.push_back({ "width", "" });
-	}
-	if (v == LA_STRETCH) {
-		r.properties.push_back({ "height", "" });
+	r.properties.push_back({ "translate", "" }); // What an earlier centring wrote.
+	// Margins: auto ones centre on an axis; on any other a margin the cascade has as auto is taken away. Sizes: a stretch takes the
+	// size away, a centre gives an auto size fit-content (an explicit one stays), and any other pin takes a fit-content away.
+	const struct {
+		int axis;
+		const char *margin_near;
+		const char *margin_far;
+		int index_near;
+		int index_far;
+		const char *size;
+		const String &declared;
+	} axes[2] = {
+		{ h, "margin-left", "margin-right", 3, 1, "width", p_context.width },
+		{ v, "margin-top", "margin-bottom", 0, 2, "height", p_context.height },
+	};
+	for (int i = 0; i < 2; i++) {
+		const auto &a = axes[i];
+		const String declared = a.declared.strip_edges();
+		if (a.axis == LA_CENTER) {
+			r.properties.push_back({ a.margin_near, "auto" });
+			r.properties.push_back({ a.margin_far, "auto" });
+			if (declared.is_empty() || declared == "auto" || declared == "fit-content") {
+				r.properties.push_back({ a.size, "fit-content" });
+			}
+			continue;
+		}
+		if (p_context.margin_auto[a.index_near]) {
+			r.properties.push_back({ a.margin_near, "" });
+		}
+		if (p_context.margin_auto[a.index_far]) {
+			r.properties.push_back({ a.margin_far, "" });
+		}
+		if (a.axis == LA_STRETCH || declared == "fit-content") {
+			r.properties.push_back({ a.size, "" });
+		}
 	}
 	return r;
 }

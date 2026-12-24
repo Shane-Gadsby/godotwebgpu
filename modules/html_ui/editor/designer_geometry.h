@@ -79,6 +79,9 @@ struct LayoutPresetContext {
 	bool column = false; // A flex item: the parent's main axis runs down.
 	String position = "static"; // The element's computed position.
 	bool inset_declared = false; // A rule of the element already declares the inset shorthand: write it instead of the four sides.
+	String width = "auto"; // What the cascade declares for width and height ("auto" for none): centring keeps a size the author set and gives an auto one fit-content.
+	String height = "auto";
+	bool margin_auto[4] = { false, false, false, false }; // top, right, bottom, left: a margin the cascade declares auto, which a pin that is not centring on that axis takes away.
 };
 
 struct LayoutPresetResult {

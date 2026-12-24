@@ -1166,7 +1166,7 @@ func run_layout_presets(u: Control) -> void:
 		u.run_command("html_ui/layout_preset_5")
 		await frames(10)
 		var css4: String = all_css.call()
-		check("it gets a class and a rule in the sheet, centred with a translate", page_source().contains("class=\"h2-1\"") and css4.contains(".h2-1") and css4.contains("translate: -50% -50%"), added.call(css4))
+		check("it gets a class and a rule in the sheet, centred with auto margins and fit-content, no translate", page_source().contains("class=\"h2-1\"") and css4.contains(".h2-1") and css4.contains("margin-left: auto") and css4.contains("width: fit-content") and not css4.contains("translate: -50%"), added.call(css4))
 		check("and no style attribute", not page_source().contains("style=\"position"))
 		await shot("layout_named")
 		hist.undo()

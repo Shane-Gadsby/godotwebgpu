@@ -859,7 +859,7 @@ TEST_CASE("[HtmlUI][EditorTools][Designer] the 3 x 3 grid of a container writes 
 
 // ---- Layout presets (task 649) ----
 
-TEST_CASE("[HtmlUI][EditorTools][Designer] layout presets: a positioned element is pinned with position, insets and a translate") {
+TEST_CASE("[HtmlUI][EditorTools][Designer] layout presets: a positioned element is pinned with position, insets and auto margins") {
 	LayoutPresetContext c;
 	CHECK(DesignerGeometry::layout_preset_name(0) == "Top Left");
 	CHECK(DesignerGeometry::layout_preset_name(LP_FILL) == "Fill Parent");
@@ -869,11 +869,32 @@ TEST_CASE("[HtmlUI][EditorTools][Designer] layout presets: a positioned element 
 	r = DesignerGeometry::layout_preset(10, c); // Bottom right.
 	CHECK(props(r.properties) == "position: absolute; top: ; right: 0; bottom: 0; left: ; translate: ");
 	r = DesignerGeometry::layout_preset(5, c); // Centre.
-	CHECK(props(r.properties) == "position: absolute; top: 50%; right: ; bottom: ; left: 50%; translate: -50% -50%");
+	// Centring is both insets at 0 with auto margins, and fit-content for a size left auto: `left: 50%` with a translate would cap a
+	// shrink-to-fit element at half its parent.
+	CHECK(props(r.properties) == "position: absolute; top: 0; right: 0; bottom: 0; left: 0; translate: ; margin-left: auto; margin-right: auto; width: fit-content; margin-top: auto; margin-bottom: auto; height: fit-content");
+	r = DesignerGeometry::layout_preset(1, c); // Top centre: only across.
+	CHECK(props(r.properties) == "position: absolute; top: 0; right: 0; bottom: ; left: 0; translate: ; margin-left: auto; margin-right: auto; width: fit-content");
+	r = DesignerGeometry::layout_preset(4, c); // Centre left: only down.
+	CHECK(props(r.properties) == "position: absolute; top: 0; right: ; bottom: 0; left: 0; translate: ; margin-top: auto; margin-bottom: auto; height: fit-content");
 	r = DesignerGeometry::layout_preset(3, c); // Top wide: the width goes, so the two sides decide it.
 	CHECK(props(r.properties) == "position: absolute; top: 0; right: 0; bottom: ; left: 0; translate: ; width: ");
 	r = DesignerGeometry::layout_preset(LP_FILL, c);
 	CHECK(props(r.properties) == "position: absolute; inset: 0; top: ; right: ; bottom: ; left: ; translate: ; width: ; height: ");
+
+	// A size the author set stays; leaving the centre takes the auto margins and the fit-content it wrote away, and nothing else.
+	c.width = "120px";
+	c.height = "fit-content";
+	r = DesignerGeometry::layout_preset(5, c);
+	CHECK(props(r.properties) == "position: absolute; top: 0; right: 0; bottom: 0; left: 0; translate: ; margin-left: auto; margin-right: auto; margin-top: auto; margin-bottom: auto; height: fit-content");
+	c.margin_auto[1] = c.margin_auto[3] = true;
+	c.width = "auto";
+	c.height = "40px";
+	r = DesignerGeometry::layout_preset(0, c);
+	CHECK(props(r.properties) == "position: absolute; top: 0; right: ; bottom: ; left: 0; translate: ; margin-left: ; margin-right: ");
+	c.width = "fit-content";
+	r = DesignerGeometry::layout_preset(10, c);
+	CHECK(props(r.properties) == "position: absolute; top: ; right: 0; bottom: 0; left: ; translate: ; margin-left: ; margin-right: ; width: ");
+	c = LayoutPresetContext();
 
 	// Already placed: its position stays, and the parent is not asked to be positioned. An element that uses `inset` gets it written whole.
 	c.position = "fixed";

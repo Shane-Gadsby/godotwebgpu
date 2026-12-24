@@ -355,7 +355,7 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   tree, commands `copy_element`, `cut_element`, `paste_element`) keep the elements' text as written (`DesignerPatch::extract`, `paste`: a text patch, never a re-serialisation), here and on the system clipboard; Paste goes into the
   selected element when it can hold children, else after it, and after (not into) an element that is itself what is pasted. Tests: `tests/test_html_ui_first_hour.h`.
 - The designer's presets, components and tokens (task 649; `DESIGN.md` "Designer: layout presets, extract a component, the token editor"). **Layout presets**: the Design
-  tab's "Pin to..." menu and `html_ui/layout_preset_0..15` pin the selection like Control's anchor presets (`DesignerGeometry::layout_preset`): position and insets (and a `translate` to centre)
+  tab's "Pin to..." menu and `html_ui/layout_preset_0..15` pin the selection like Control's anchor presets (`DesignerGeometry::layout_preset`): position and insets (centring is both sides at 0 with auto margins and `fit-content` for an auto size, not a `translate`)
   for an absolute or block-child element (the parent is made `position: relative`), `align-self` and auto margins for a flex item, `justify-self`/`align-self` for a grid item. "Make it a..." and
   `html_ui/container_preset_0..5` make the selection a row, column, centred box or grid. They write through `DesignerPatch::plan_named()`: the element's rule, else a rule for its id or class, and
   an element with neither is given a class `<tag>-<n>` and a rule in the page's sheet, never a pile of style attributes (no sheet: the style attribute). **Extract component**: `html_ui/extract_component`
