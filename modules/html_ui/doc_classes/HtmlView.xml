@@ -971,8 +971,8 @@
 		<member name="max_import_depth" type="int" setter="set_max_import_depth" getter="get_max_import_depth" default="8" experimental="">
 			How many [code]@import[/code] levels deep sheets are followed. [code]0[/code] turns [code]@import[/code] off. A sheet that imports itself, directly or through another, is loaded once.
 		</member>
-		<member name="max_selector_complexity" type="int" setter="set_max_selector_complexity" getter="get_max_selector_complexity" default="64" experimental="">
-			The most simple selectors in one selector, counting those inside [code]:is()[/code], [code]:not()[/code] and the like. A rule with a more complex selector is dropped. Applies to the sheets the view makes ([code]&lt;style&gt;[/code], [method add_stylesheet_string]); a [CssStyleSheet] resource is parsed with the project setting.
+		<member name="max_selector_complexity" type="int" setter="set_max_selector_complexity" getter="get_max_selector_complexity" default="256" experimental="">
+			The most simple selectors in one selector, counting those inside [code]:is()[/code], [code]:not()[/code] and the like, and the whole parent selector each time a nested rule writes [code]&amp;[/code] (so [code]&amp;:not(&amp;:active)[/code] counts its parent twice). A rule with a more complex selector is dropped. Applies to the sheets the view makes ([code]&lt;style&gt;[/code], [method add_stylesheet_string]); a [CssStyleSheet] resource is parsed with the project setting.
 		</member>
 		<member name="max_style_rules" type="int" setter="set_max_style_rules" getter="get_max_style_rules" default="50000" experimental="">
 			The most rules in one stylesheet, rules inside [code]@media[/code] and nested rules included. The rest are dropped and the sheet's errors say so.

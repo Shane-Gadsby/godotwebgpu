@@ -140,4 +140,27 @@ TEST_CASE("[HtmlUI][Frameworks] -webkit-focus-ring-color is Chrome's focus ring 
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Frameworks] daisyUI's `&:not(&:active)` under a four-selector parent is not past the selector complexity limit") {
+	// The expansion of the nesting selector is counted in full each time it is written: this one is about 105 simple selectors, over the old default of 64.
+	// Chrome has no such limit; the menu of daisyUI 5 writes it.
+	HtmlView *view = make_view("<style>.menu :where(li) { & > *:not(ul, menu, .menu-title, details, .btn):active, & > *:not(ul, menu, .menu-title, details, .btn).menu-active, "
+							   "& > *:not(ul, menu, .menu-title, details, .btn):is([aria-current]:not([aria-current=\"false\"], [aria-current=\"\"]) ), & > details > summary:active "
+							   "{ color: rgb(1, 2, 3); &:not(&:active) { box-shadow: 0 2px 3px red; } } }</style>"
+							   "<div class=menu><ul><li><a id=a class=menu-active>a</a></li></ul></div>");
+	CHECK_EQ(count_kind(view, "invalid_selector"), 0);
+	CHECK_EQ(style_of(view, "a", "color"), "rgb(1, 2, 3)");
+	CHECK_NE(style_of(view, "a", "box-shadow"), "none"); // `.menu-active` is not `:active`, so the inner rule matches
+	memdelete(view);
+}
+
+// The index of the first box op painted with this colour, or -1.
+static int box_op_index(const DisplayList &p_list, const Color &p_color) {
+	for (int i = 0; i < p_list.ops.size(); i++) {
+		if (p_list.ops[i].type == PAINT_BOX && p_list.ops[i].color.is_equal_approx(p_color)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 } // namespace TestHtmlUICssFrameworks
