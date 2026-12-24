@@ -493,6 +493,24 @@ private:
 	void _find_square_clips();
 	void _build_specs(const LayoutTree &p_tree, const DisplayList &p_list);
 	void _build_specs_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
+	// _build_specs_chunks() in steps: the state it carries (SpecsFold), and one function for each kind of chunk or op it meets. The ones that
+	// return bool say whether they took the op (the next one is tried when not).
+	struct SpecsFold;
+	struct SpecsKind;
+	int _specs_rounded_clip_id(const SpecsFold &s) const;
+	bool _specs_last_slice_whole(const SpecsFold &s) const;
+	void _specs_flush_run(SpecsFold &s);
+	void _specs_close_span(SpecsFold &s);
+	void _specs_close_group(SpecsFold &s);
+	void _specs_feed_draw_op(SpecsFold &s, int p_i, bool p_nearest, bool p_fill, bool p_simple, uint32_t p_hot_op, bool p_allow_mask_cut, bool p_whole);
+	bool _specs_chunk_bucket(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind);
+	bool _specs_cut_chunk(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind, int p_len);
+	bool _specs_take_old_bucket(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind, int p_len);
+	void _specs_open_bucket(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind, int p_len);
+	bool _specs_wrapped_layer(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind);
+	bool _specs_clip_body(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind);
+	bool _specs_clip_lead(SpecsFold &s, int &i, const ChunkOpRef &ref, const DisplayChunk *c, SpecsKind &r_kind);
+	void _specs_plain_op(SpecsFold &s, int i, const DisplayList &p_list);
 	void _count_replay(PaintReplayReason p_reason);
 	bool _ops_range_is_bucketable(const DisplayChunk *p_c, uint32_t p_begin, uint32_t p_end, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
 	bool _chunk_slice_is_bucketable(const DisplayChunk *p_c, uint32_t p_item_idx, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
