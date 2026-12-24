@@ -92,6 +92,9 @@ Then, in order of cost:
 - **Why does it look like this**: `view.get_matched_declarations(el)` (every rule, with `overridden`), `el.get_computed_style("width")`,
   `el.get_bounding_rect()`, `view.dump_layout()`, `view.get_element_at_point(p)`.
 - **Pictures**: `HtmlUITester.capture()` needs a window: `xvfb-run -a godot --path <project> -s <script>` (no `--headless`).
+- **A page in every state** (the editor's **HTML Gallery** dock, `HtmlUIGallery`): each page of a folder alone in rest, hover, focus, pressed,
+  disabled and pad focus, in each style sheet of `styles/`, theme variant, colour scheme and text scale, with a golden picture for each cell
+  (section 8). A component shows by a `<tag>.sample.html` page next to its template; the page's `html-sample-model` block feeds its bindings.
 - **A running game** (elements, console, pictures): the DevTools listener of a game run from the editor (editor setting
   `network/html_ui_devtools/enable`, port 9333; section 4 lists what it answers) speaks the Chrome DevTools Protocol, so Chrome's own DevTools
   (`chrome://inspect`, configure `localhost:9333`) and any client that opens a page's `/devtools/page/<id>` from `/json/list` work, such as the
@@ -592,7 +595,9 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Device and state: `:-godot-device(gamepad)` as an ancestor (`:-godot-device(touch) .hint`), `:-godot-gamepad` on the focused element,
   `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
 - Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
-  browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do.
+  browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do. Hiding the ring does not stop focus moving; it
+  stops a keyboard or pad player seeing where it is, so keep some focus look. The UI kit's rings are a `box-shadow` that a game restyles or hides from its own sheet
+  (tokens `--ui-focus-ring`, `--ui-focus-ring-inset`, `--ui-focus-ring-danger`, `--dlg-focus-ring`, plain rules of the same weight, an outline over the top): `kits/game_ui/ui_kit/README.md`, "Focus rings".
 - Focus: arrows and D-pad move spatially with no set-up. The one exception is a focused widget of section 7 (a tab, a menu item, a grabbed splitter), which takes the arrows along its own axis; the shoulder buttons scroll a page, except where a tab list is in reach (they change tab). `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
 - Where a direction goes: `nav-up`, `nav-down`, `nav-left`, `nav-right` (`auto` or `#id`, CSS UI 4's draft properties) on an element decide where that
@@ -706,6 +711,20 @@ frameworks; `tests/parity/frameworks_report.mjs` lists what a given sheet drops.
 
 Cascade order, weakest first: the engine's defaults, `HtmlView.stylesheets`, the page's `<link>` and `<style>`, `add_stylesheet_string()`. So
 shared sheets in `stylesheets` lose to the page at equal specificity.
+
+A variation class (`button.primary`) has the specificity of a state (`button:disabled`), so whichever comes later wins, and a hover rule of the
+variation (`button.primary:hover`) beats the state outright: a disabled primary button then keeps its accent. Write the variation for the enabled
+button with a zero-specificity guard, `button.primary:where(:not(:disabled)) { ... }`, as `kits/game_ui/ui_kit/kit.css` does, and the state wins
+whatever the order. A gallery run says `NOTE ... draws the same as rest` for a state a page does not style.
+
+Focus rings in a kit you ship: write the ring's rules so a game's plain rule wins. Name the state and one type or class (`button:focus`,
+`.ui-credits-scroll:focus-visible`), put any container in front in `:where()` (`:where(.dlg) .dlg-choice:focus`), take the ring's colour and shape from custom
+properties (`--ui-focus-ring: none` then hides it) and switch the user agent's outline off with a rule that weighs nothing
+(`:where(.ui-screen) :where(button):focus { outline: none; }`), so the game's `:focus-visible { outline: ... }` shows. A game's rule of the same shape wins when its sheet
+comes later (a page's `<style>` or `<link>` after the kit's; `add_stylesheet_string()` beats both). Custom properties set on `:root` in a page sheet lose to a
+preset the kit adds with `add_stylesheet_string()`: set them on `body`, or in the token file. A rule heavier than the state (`button.danger:focus`, a theme variation) needs
+the game's selector to be as heavy. The kit's test `test_a_game_sheet_restyles_every_focus_ring_by_tokens_and_by_plain_selectors` shows the checks (computed `box-shadow`, `outline-style`
+and `outline-offset` under a forced focus).
 
 ## 6. Performance: the rules that matter
 
@@ -1341,6 +1360,11 @@ func _run() -> void:
 - The tester owns the clock: time moves by `step()`, `advance(seconds)`, `settle()`, `wait_for(condition, timeout)`.
 - A selector that matches nothing prints an outline of the page. `get_outline()` is the cheapest way to see what is on it.
 - `HtmlUITester.from_html(html, size, base_path)` tests a fragment with no scene. `compare_golden()` needs a window and project fonts.
+- **Every page, every state, as pictures**: `HtmlUIGallery` (editor builds) turns a folder into cells (`scan(folder)`, `make_standard_cells()`; a cell is
+  a page in a state, style sheet, theme variant, colour scheme and text scale, its id is its golden's path), draws them (`queue_cells()`, `cell_rendered`) and
+  compares each with its golden (`compare_cell()`); `inspect_cell()` builds one with no window. A state is held on the page's `autofocus` element, else its first
+  button, link or input (`data-gallery-target` picks another). `modules/html_ui/tests/gallery/run.sh` runs it for the kit (`--pictures` draws, `--update-goldens`
+  writes them; look at them first). A component with no `<tag>.sample.html` is a problem, not a page.
 
 ## 9. API index
 
@@ -1362,6 +1386,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlAnimation`: `finished` `play` `pause` `reverse` `finish` `cancel` `commit_styles` `playback_rate` `play_state`
 - `HtmlScreenStack`: `push` `pop` `replace` `back` `clear` `get_top` `get_depth` `stylesheets` `transition_timeout` `allow_pop_root` `screen_pushed` `screen_popped` `screen_removed` `back_requested`
 - `HtmlUITester`: `create` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
+- `HtmlUIGallery` (editor builds): `scan` `make_cells` `make_standard_cells` `apply_cell` `inspect_cell` `queue_cells` `compare_cell` `get_golden_path` `get_entries`
 - `HtmlView3D`: `document` `size` `resolution` `shape` `redraw_mode` `get_view` `request_redraw` `mouse_input`
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
 - `HtmlModel`: `notify_property` `property_changed`

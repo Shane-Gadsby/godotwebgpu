@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlUIGallery" inherits="Node" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Every page of a folder in every state, look, colour scheme and text scale, as pictures: the gallery of the HTML UI screen and its golden tests. Editor only.
+	</brief_description>
+	<description>
+		A Storybook for game UI. [method scan] reads a folder (the UI kit's [code]screens/[/code] and [code]components/[/code], or any folder of [code].html[/code] pages), and [method make_cells] lists the combinations to look at. A [i]cell[/i] is one page in one state ([code]rest[/code], [code]hover[/code], [code]focus[/code], [code]pressed[/code], [code]disabled[/code] or [code]pad_focus[/code]), look (a style sheet of the folder's [code]styles/[/code], a theme variant the page has rules for), colour scheme and text scale. The state is held on the page's first element to use (its [code]autofocus[/code] element, else the first button, link or input; mark another with [code]data-gallery-target[/code]) with [method HtmlView.set_forced_state], so no pointer or keyboard is needed; [code]disabled[/code] sets the attribute on it, and [code]pad_focus[/code] is focus with the input device a gamepad, so the page's [code]&lt;godot-input&gt;[/code] prompts show the pad's glyphs.
+		Pages are drawn as they are: the page's own [code]html-sample-model[/code] block feeds its bindings (as in the editor's preview), and a script that fills a screen is not run. A component is shown by a sample page next to its template, [code]ui-meter.sample.html[/code] for [code]ui-meter.html[/code].
+		The editor's [b]HTML Gallery[/b] dock draws the cells as a grid and marks the ones that differ from their golden. A test does the same with the same class:
+		[codeblock]
+		var gallery := HtmlUIGallery.new()
+		root.add_child(gallery)
+		gallery.scan("res://ui_kit")
+		gallery.cell_rendered.connect(func(cell, image):
+		    assert(gallery.compare_cell(cell, image, "res://tests/gallery/golden"), gallery.get_last_failure()))
+		gallery.queue_cells(gallery.make_standard_cells())
+		await gallery.queue_finished
+		[/codeblock]
+		Drawing needs a window (under [code]xvfb-run[/code] in CI); [method inspect_cell] builds a cell with none. [code]modules/html_ui/tests/gallery/run.sh[/code] runs both for the kit.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="apply_cell">
+			<return type="Dictionary" />
+			<param index="0" name="view" type="HtmlView" />
+			<param index="1" name="cell" type="Dictionary" />
+			<description>
+				Builds [param cell] on [param view]: loads the page (a component of the page is registered first, and the page's [code]html-sample-model[/code] block feeds its bindings), adds the style sheet of the cell's look over the page's own, sets the theme variant, colour scheme and text scale, and holds the state on the element the page offers (see [method get_entries], [code]target[/code]). Returns [code]{state, found, target, device}[/code], or an empty dictionary (and an error) for a cell of a page this gallery does not hold. The input device stays set for the state (a gamepad for [code]pad_focus[/code]) until [method restore_input_device].
+			</description>
+		</method>
+		<method name="clear_queue">
+			<return type="void" />
+			<description>
+				Stops drawing and forgets the cells that are waiting. The input device is given back.
+			</description>
+		</method>
+		<method name="compare_cell">
+			<return type="bool" />
+			<param index="0" name="cell" type="Dictionary" />
+			<param index="1" name="image" type="Image" />
+			<param index="2" name="golden_dir" type="String" />
+			<param index="3" name="tolerance" type="float" default="0.004" />
+			<param index="4" name="update" type="bool" default="false" />
+			<description>
+				Compares [param image] with the golden of [param cell], [code]golden_dir/&lt;cell id&gt;.png[/code], as [method HtmlUITester.compare_golden] does: [param tolerance] is the share of pixels that may differ. With [param update] the picture is written as the golden. A mismatch writes the picture and a diff to [member output_dir]/&lt;page&gt;/ and returns [code]false[/code]; [method get_last_failure] says why.
+			</description>
+		</method>
+		<method name="get_entries" qualifiers="const">
+			<return type="Dictionary[]" />
+			<description>
+				The pages found by [method scan], each as [code]{id, kind, title, path, tag, styles, variants, target, scheme_aware}[/code]. [code]kind[/code] is [code]screen[/code] (a page in a [code]screens[/code] folder), [code]component[/code] (a sample page) or [code]page[/code]. [code]styles[/code] are the sheets of the nearest [code]styles/[/code] folder, [code]variants[/code] the theme variants the page's style sheets have rules for, [code]target[/code] the element the states other than rest act on (empty when the page has nothing to act on), and [code]scheme_aware[/code] says the page has rules for a colour scheme.
+			</description>
+		</method>
+		<method name="get_entry" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="id" type="String" />
+			<description>
+				One of [method get_entries] by its id, or an empty dictionary.
+			</description>
+		</method>
+		<method name="get_golden_path" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="cell" type="Dictionary" />
+			<param index="1" name="golden_dir" type="String" />
+			<description>
+				The path of the golden picture of [param cell]: [code]golden_dir/&lt;cell id&gt;.png[/code].
+			</description>
+		</method>
+		<method name="get_last_failure" qualifiers="const">
+			<return type="String" />
+			<description>
+				What the last [method compare_cell] found wrong, or an empty string.
+			</description>
+		</method>
+		<method name="get_problems" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				What [method scan] could not use: a folder that is not there, a component with no sample page.
+			</description>
+		</method>
+		<method name="get_queue_size" qualifiers="const">
+			<return type="int" />
+			<description>
+				The cells that are waiting or being drawn.
+			</description>
+		</method>
+		<method name="get_root" qualifiers="const">
+			<return type="String" />
+			<description>
+				The folder of the last [method scan].
+			</description>
+		</method>
+		<method name="get_state_names" qualifiers="static">
+			<return type="PackedStringArray" />
+			<description>
+				The states of a cell: [code]rest[/code], [code]hover[/code], [code]focus[/code], [code]pressed[/code], [code]disabled[/code] and [code]pad_focus[/code].
+			</description>
+		</method>
+		<method name="inspect_cell">
+			<return type="Dictionary" />
+			<param index="0" name="cell" type="Dictionary" />
+			<description>
+				Builds [param cell] on a view that is not drawn, so a run with no window can check it, and returns what [method apply_cell] returns with [code]id[/code], [code]forced[/code] (see [method HtmlView.get_forced_state]), [code]theme_variant[/code], [code]text_scale[/code], [code]color_scheme[/code] and [code]disabled_present[/code]. The input device is given back.
+			</description>
+		</method>
+		<method name="is_rendering" qualifiers="const">
+			<return type="bool" />
+			<description>
+				[code]true[/code] while a cell is being drawn.
+			</description>
+		</method>
+		<method name="make_cells" qualifiers="const">
+			<return type="Dictionary[]" />
+			<param index="0" name="options" type="Dictionary" default="{}" />
+			<description>
+				The cells of a combination. [param options] may hold [code]entries[/code] (page ids; all when missing), [code]states[/code] (names; all), [code]styles[/code] ([code]""[/code] is the page's own look, a name is a sheet of the page's [code]styles/[/code] folder, [code]"*"[/code] is the page's own look and every sheet), [code]variants[/code] (the same, for the page's theme variants), [code]schemes[/code] ([code]""[/code], [code]"light"[/code], [code]"dark"[/code]) and [code]scales[/code] (text scales, [code]1.0[/code] by default). A cell is [code]{id, entry, state, style, variant, scheme, scale}[/code]; the id (for example [code]screens/pause_menu/hover--scifi--x1.5[/code]) is also the path of its golden. A state other than rest is left out for a page with nothing to act on.
+			</description>
+		</method>
+		<method name="make_standard_cells" qualifiers="const">
+			<return type="Dictionary[]" />
+			<param index="0" name="entries" type="PackedStringArray" default="PackedStringArray()" />
+			<description>
+				The set the golden tier holds, for the pages in [param entries] (all when empty): each page at rest in its own look, in every style of its [code]styles/[/code] folder, in each of its theme variants other than dark and light, in dark and light when it is [code]scheme_aware[/code], and at 1.5 times the text; and every other state in its own look.
+			</description>
+		</method>
+		<method name="queue_cell">
+			<return type="void" />
+			<param index="0" name="cell" type="Dictionary" />
+			<description>
+				Adds [param cell] to the queue. The gallery must be in the scene tree. Cells are drawn one at a time, each in a [SubViewport] of its own at [member cell_size], and [signal cell_rendered] gives the picture.
+			</description>
+		</method>
+		<method name="queue_cells">
+			<return type="void" />
+			<param index="0" name="cells" type="Dictionary[]" />
+			<description>
+				Adds every cell of [param cells] to the queue.
+			</description>
+		</method>
+		<method name="restore_input_device">
+			<return type="void" />
+			<description>
+				Gives back the input device that [method apply_cell] found.
+			</description>
+		</method>
+		<method name="scan">
+			<return type="int" />
+			<param index="0" name="root" type="String" />
+			<description>
+				Reads the folder [param root] and its sub-folders (not the ones that begin with a dot, [code]addons[/code], [code]tests[/code] or [code]node_modules[/code]) and returns the number of pages. A page is an [code].html[/code] file. A component is a page [code]&lt;tag&gt;.sample.html[/code] next to its template [code]&lt;tag&gt;.html[/code] and script [code]&lt;tag&gt;.gd[/code]; the template stands in the gallery by its sample page, and a template with no sample is listed in [method get_problems].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="cell_size" type="Vector2i" setter="set_cell_size" getter="get_cell_size" default="Vector2i(1280, 720)">
+			The size a page is laid out and drawn at.
+		</member>
+		<member name="image_scale" type="float" setter="set_image_scale" getter="get_image_scale" default="0.5">
+			The picture of a cell is the page at [member cell_size] scaled by this, so the goldens of a kit stay small ([code]0.5[/code] holds a 1280x720 page in 640x360).
+		</member>
+		<member name="output_dir" type="String" setter="set_output_dir" getter="get_output_dir" default="&quot;&quot;">
+			Where [method compare_cell] writes the picture and the diff of a mismatch, in a folder of the page's id. Empty is [code]$HTML_UI_TEST_OUTPUT/gallery[/code], else [code]user://html_ui_gallery_output[/code].
+		</member>
+	</members>
+	<signals>
+		<signal name="cell_failed">
+			<param index="0" name="cell" type="Dictionary" />
+			<param index="1" name="message" type="String" />
+			<description>
+				A cell could not be drawn (a run with no renderer, a page that is gone).
+			</description>
+		</signal>
+		<signal name="cell_rendered">
+			<param index="0" name="cell" type="Dictionary" />
+			<param index="1" name="image" type="Image" />
+			<description>
+				A cell was drawn: [param image] is its picture, scaled by [member image_scale].
+			</description>
+		</signal>
+		<signal name="queue_finished">
+			<param index="0" name="rendered" type="int" />
+			<description>
+				The queue is empty. [param rendered] is the number of cells drawn since it was last empty.
+			</description>
+		</signal>
+	</signals>
+</class>

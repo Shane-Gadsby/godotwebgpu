@@ -91,6 +91,8 @@
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
+#include "editor/html_ui_gallery.h"
+#include "editor/html_ui_gallery_dock.h"
 #include "editor/theme_stylesheet_export.h"
 #include "editor/theme_variant_preview.h"
 #endif
@@ -113,6 +115,7 @@ static void html_ui_editor_init() {
 	export_plugin.instantiate();
 	EditorExport::get_singleton()->add_export_plugin(export_plugin);
 	HtmlCodeEditor::register_with_editor();
+	HtmlUIGalleryDock::install(); // the gallery of the UI screen (task 656), closed until opened
 }
 #endif
 
@@ -171,6 +174,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlScreenStack);
 #ifndef HTML_UI_TESTER_DISABLED
 	GDREGISTER_CLASS(HtmlUITester);
+#endif
+#ifdef TOOLS_ENABLED
+	GDREGISTER_CLASS(HtmlUIGallery); // every page in every state, as pictures: a core class of an editor build, so a test script (-s) can make one (editor/html_ui_gallery.h)
 #endif
 	HtmlUI::html_debugger_initialize();
 	HtmlUI::ThemeStylesheet::install();

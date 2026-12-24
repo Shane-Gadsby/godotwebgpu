@@ -10,7 +10,7 @@
  * theme the screen adds would lose. Put them in a theme, or in a rule for the element (.dlg { --dlg-accent: gold; }).
  *
  * The variables (the list is checked against ../dialogue/CUSTOMISING.md by the kit's tests):
- *   colour    --dlg-bg --dlg-fg --dlg-muted --dlg-accent --dlg-border --dlg-scrim --dlg-name-fg --dlg-focus
+ *   colour    --dlg-bg --dlg-fg --dlg-muted --dlg-accent --dlg-border --dlg-scrim --dlg-name-fg --dlg-focus --dlg-focus-ring --dlg-focus-ring-inset
  *   choices   --dlg-choice-bg --dlg-choice-fg --dlg-choice-hover-bg --dlg-choice-border --dlg-choice-radius --dlg-choice-gap --dlg-locked-opacity
  *   shape     --dlg-radius --dlg-border-width --dlg-shadow --dlg-clip --dlg-pad --dlg-gap --dlg-max-width --dlg-margin
  *   type      --dlg-font --dlg-name-font --dlg-text-size --dlg-name-size --dlg-name-transform --dlg-line-height
@@ -104,7 +104,8 @@
 	cursor: pointer;
 }
 .dlg .dlg-advance:hover { background: transparent; color: var(--dlg-fg, var(--ui-text)); }
-.dlg .dlg-advance:focus { outline: none; background: transparent; box-shadow: 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent); }
+.dlg .dlg-advance:focus { background: transparent; }
+:where(.dlg) .dlg-advance:focus { box-shadow: var(--dlg-focus-ring, 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent)); }
 
 /* ---- Replies: a list of buttons. Each holds .dlg-n (its number), .dlg-choice-text and, when locked, .dlg-reason. ---- */
 .dlg-choices {
@@ -139,20 +140,28 @@
 	cursor: pointer;
 	transition: background-color var(--dlg-speed, 0.14s), border-color var(--dlg-speed, 0.14s), box-shadow var(--dlg-speed, 0.14s), transform var(--dlg-speed, 0.14s);
 }
+/* The focus ring of the dialogue (the box-shadow) weighs a class and the state, and the outline the user agent would draw is removed by a rule
+   that weighs nothing: a rule of yours for `.dlg-choice:focus`, with a box-shadow or an outline, wins when your sheet comes after. The border
+   and the fill a reply takes in focus are the heavier `.dlg .dlg-choice:focus`: write that selector to change them. */
+:where(.dlg .dlg-advance, .dlg .dlg-choice, .dlg .dlg-tool, .dlg .dlg-log):focus { outline: none; }
 .dlg .dlg-choice:hover { background: var(--dlg-choice-hover-bg, var(--ui-surface-hover)); border-color: var(--dlg-accent, var(--ui-accent)); }
 .dlg .dlg-choice:focus {
-	outline: none;
 	background: var(--dlg-choice-hover-bg, var(--ui-surface-hover));
 	border-color: var(--dlg-focus, var(--ui-focus));
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent);
 }
+:where(.dlg) .dlg-choice:focus { box-shadow: var(--dlg-focus-ring, 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent)); }
 .dlg .dlg-choice:active { transform: translateY(1px); }
 .dlg-n { min-width: 1.2rem; color: var(--dlg-accent, var(--ui-accent)); font-weight: var(--ui-weight-bold); }
 .dlg-choice-text { flex: 1 1 auto; }
 .dlg-reason { flex: 1 0 100%; margin-left: 1.9rem; color: var(--dlg-muted, var(--ui-text-muted)); font-size: 0.85em; }
-/* A locked reply stays focusable (aria-disabled, not disabled) so a pad or a screen reader can reach it and read why it is locked. */
-.dlg .dlg-choice.locked { opacity: var(--dlg-locked-opacity, 0.55); cursor: not-allowed; }
-.dlg .dlg-choice.locked:hover { background: var(--dlg-choice-bg, var(--ui-button-background)); border-color: var(--dlg-choice-border, var(--ui-border)); }
+/* A locked reply stays focusable (aria-disabled, not disabled) so a pad or a screen reader can reach it and read why it is locked. A button
+   with the real disabled attribute (the advance prompt, a tool, a reply a game switches off itself) is dimmed the same way. */
+.dlg .dlg-choice.locked,
+.dlg .dlg-choice:disabled,
+.dlg .dlg-advance:disabled,
+.dlg .dlg-tool:disabled { opacity: var(--dlg-locked-opacity, 0.55); cursor: not-allowed; }
+.dlg .dlg-choice.locked:hover,
+.dlg .dlg-choice:disabled:hover { background: var(--dlg-choice-bg, var(--ui-button-background)); border-color: var(--dlg-choice-border, var(--ui-border)); }
 
 /* ---- The time left to answer (a template with a timed choice shows it: the script sets data-timed on the root) ---- */
 .dlg-timer { display: none; height: 0.3rem; margin-top: 0.5rem; overflow: hidden; border-radius: 0.15rem; background: color-mix(in srgb, var(--dlg-muted, var(--ui-text-muted)) 35%, transparent); }
@@ -179,7 +188,10 @@
 	cursor: pointer;
 }
 .dlg .dlg-tool:hover { border-color: var(--dlg-accent, var(--ui-accent)); background: var(--dlg-choice-hover-bg, var(--ui-surface-hover)); }
-.dlg .dlg-tool:focus { outline: none; border-color: var(--dlg-focus, var(--ui-focus)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent); }
+.dlg .dlg-tool:focus { border-color: var(--dlg-focus, var(--ui-focus)); }
+:where(.dlg) .dlg-tool:focus { box-shadow: var(--dlg-focus-ring, 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent)); }
+/* The log is a scroll region that takes the tab stop (a reader steps through the history with the arrows): the ring sits inside its edge, as the window clips an outer one. */
+:where(.dlg) .dlg-log:focus-visible { box-shadow: var(--dlg-focus-ring-inset, inset 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent)); }
 .dlg .dlg-tool[aria-pressed="true"] { background: var(--dlg-accent, var(--ui-accent)); border-color: var(--dlg-accent, var(--ui-accent)); color: var(--ui-text-on-accent); }
 
 /* ---- Reduced motion (the player's setting or the system's): the whole line at once, nothing that slides or fades ---- */
