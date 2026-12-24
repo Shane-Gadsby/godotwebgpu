@@ -644,6 +644,15 @@ other 256 deep, past which the chain is invalid; a value made by `var()` has at 
 `@import`ed by a page load at most 256 sheets; a `bind:for` reads at most `max_dom_nodes` items. An `an+b` number past the int range counts as
 the largest int.
 
+Frameworks run as they are (task 660, `tests/parity/fixtures/frameworks`): the built CSS of Tailwind 4, Open Props, Pico 2 and daisyUI 5 loads with
+`<link rel="stylesheet">`, and their button, card, form, navbar, alert and grid components lay out within 0.5 px of Chrome (24 parity fixtures).
+What is dropped is short: other engines' prefixes (`::-moz-*`, `::-ms-*`, as in Chrome), `::details-content`, `::-webkit-details-marker`, `::part()`,
+`will-change`, `clip`, `text-rendering`, `corner-shape` and `max-block-size: stretch`. `:root, :host` (every Tailwind 4 and Pico sheet starts with it) is valid and
+`:host` matches nothing in a page; `:autofill` never matches; `-webkit-font-smoothing`, `text-size-adjust`, `-webkit-tap-highlight-color` and
+`print-color-adjust` are hints with nothing to change here and are not reported. A framework that sets its font through a system stack (`system-ui`)
+gets this machine's font, not the same one as Chrome: set `font-family` yourself when widths must match. The tables are in the manual's page on
+frameworks; `tests/parity/frameworks_report.mjs` lists what a given sheet drops.
+
 Cascade order, weakest first: the engine's defaults, `HtmlView.stylesheets`, the page's `<link>` and `<style>`, `add_stylesheet_string()`. So
 shared sheets in `stylesheets` lose to the page at equal specificity.
 

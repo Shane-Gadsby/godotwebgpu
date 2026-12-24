@@ -1,0 +1,164 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 166.25,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 166.25,
+   "text": []
+  },
+  {
+   "path": "html>body>main:nth-child(1)",
+   "id": "",
+   "tag": "main",
+   "x": 50,
+   "y": 0,
+   "w": 700,
+   "h": 166.25,
+   "text": [
+    [
+     153.859,
+     35.5,
+     5.063,
+     21
+    ],
+    [
+     288.984,
+     35.5,
+     5.063,
+     21
+    ],
+    [
+     392.203,
+     35.5,
+     5.063,
+     21
+    ],
+    [
+     509.125,
+     35.5,
+     5.063,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>button:nth-child(1)",
+   "id": "",
+   "tag": "button",
+   "x": 50,
+   "y": 18,
+   "w": 103.859,
+   "h": 56,
+   "text": [
+    [
+     69,
+     35.5,
+     65.859,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>button:nth-child(2)",
+   "id": "",
+   "tag": "button",
+   "x": 158.922,
+   "y": 18,
+   "w": 130.063,
+   "h": 56,
+   "text": [
+    [
+     177.922,
+     35.5,
+     92.063,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>button:nth-child(3)",
+   "id": "",
+   "tag": "button",
+   "x": 294.047,
+   "y": 18,
+   "w": 98.156,
+   "h": 56,
+   "text": [
+    [
+     313.047,
+     35.5,
+     60.156,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>button:nth-child(4)",
+   "id": "",
+   "tag": "button",
+   "x": 397.266,
+   "y": 18,
+   "w": 111.859,
+   "h": 56,
+   "text": [
+    [
+     416.266,
+     35.5,
+     73.859,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>a:nth-child(5)",
+   "id": "",
+   "tag": "a",
+   "x": 514.188,
+   "y": 18,
+   "w": 132.813,
+   "h": 56,
+   "text": [
+    [
+     533.188,
+     35.5,
+     94.813,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>main:nth-child(1)>input:nth-child(6)",
+   "id": "",
+   "tag": "input",
+   "x": 50,
+   "y": 74,
+   "w": 700,
+   "h": 56.25,
+   "text": []
+  }
+ ],
+ "fixture": "fw_pico_button",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

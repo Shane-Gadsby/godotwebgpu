@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>fw_tailwind_card</title>
+<link rel="stylesheet" href="frameworks/tailwind.css">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+*,*::before,*::after{font-family:Parity !important}
+</style>
+</head>
+<body>
+<div class="min-h-screen bg-gray-100 p-6">
+<div class="max-w-sm overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5">
+<div class="h-32 bg-linear-to-r from-indigo-500 to-purple-500"></div>
+<div class="p-5">
+<h2 class="text-xl font-bold text-gray-900">Card title</h2>
+<p class="mt-2 text-gray-600">A short paragraph of text that wraps over a couple of lines inside the card body.</p>
+<div class="mt-4 flex items-center justify-between"><span class="text-sm text-gray-500">12 min</span><button class="rounded bg-indigo-600 px-3 py-1.5 text-sm text-white">Read</button></div>
+</div>
+</div>
+</div>
+</body>
+</html>
