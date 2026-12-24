@@ -6,7 +6,7 @@
 #     levels of the table are extrapolated: the picture is not wide enough for a Gaussian of 260 px and the 8 bit buffer cannot show its slope).
 #  2. The radii. blur() and backdrop-filter blur() of 1.5 to 20 px (the pixel harness's blur_edges and backdrop_blur_edges) are drawn and the
 #     variance of each edge is read back: it must be the radius squared as Chrome draws it (edges.py --check: within 70% to 125%, where
-#     Chrome's own spread is 79% to 109%). Before the Compatibility fixes (drivers/gles3/rasterizer_canvas_gles3.cpp, effects/copy_effects.cpp, storage/texture_storage.cpp) it was 35% to 66% from 3 px up; Compatibility is judged from 60% (its 8 px bar blur is 66%, board task 749 left open).
+#     Chrome's own spread is 79% to 109%). Before the Compatibility fixes (drivers/gles3/rasterizer_canvas_gles3.cpp, effects/copy_effects.cpp, storage/texture_storage.cpp) it was 35% to 66% from 3 px up; with the back buffer's mip chain (task 749) and its RGBA8 format (task 772, a two-bit alpha cut the blur's tails: 66% at 8 px) it is 86% to 110%, and Compatibility is judged from 80%, the others from 70% (Compatibility fails that with either fix taken out).
 # Windowed under Xvfb (Vulkan; OpenGL for Compatibility), about 15 s each.
 #
 #   run.sh [<godot editor binary>] [forward_plus|mobile|gl_compatibility ...]
@@ -61,9 +61,9 @@ PY
 	XDG_CONFIG_HOME="$cfg/c" XDG_DATA_HOME="$cfg/d" XDG_CACHE_HOME="$cfg/k" PULSE_SINK=claude_silent \
 		xvfb-run -a -s "-screen 0 800x600x24" timeout 120 "$binary" --path "$root/modules/html_ui/tests/pixel" --rendering-driver "$driver" --rendering-method "$m" \
 		--resolution 400x300 --disable-vsync -s res://shot.gd -- blur_edges backdrop_blur_edges --out "$shots" >/dev/null 2>&1
-	# Compatibility's 8 px bar blur is a little too sharp still (66%, board task 749): it is judged from 60% where the others are from 70%.
+	# Compatibility has the same kernel as Mobile and measures 86% to 110% (a back buffer of RGB10_A2 gave 66% at 8 px, board task 749): from 80%.
 	low=0.7
-	[ "$m" = gl_compatibility ] && low=0.6
+	[ "$m" = gl_compatibility ] && low=0.8
 	python3 -I "$here/edges.py" --check ${MUTATE:+--mutate} --min-share "$low" "$shots" | sed "s/^/$m: /" || status=1
 	rm -rf "$log" "$cfg" "$shots"
 done
