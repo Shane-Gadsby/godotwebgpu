@@ -719,8 +719,11 @@ func _kit_messages() -> Dictionary:
 		for file in DirAccess.get_files_at("res://ui_kit/" + dir):
 			var path := "res://ui_kit/%s/%s" % [dir, file]
 			var text := FileAccess.get_file_as_string(path)
+			if file.ends_with(".sample.html"):
+				continue # the gallery's sample page of a component (modules/html_ui, task 656): shown in the editor, never shipped to a player
 			if file.ends_with(".html"):
 				text = comments.sub(text, "", true)
+				text = RegEx.create_from_string("(?s)<script[^>]*>.*?</script>").sub(text, "", true) # the sample model the editor's preview and the gallery fill the page with
 				for m in attrs.search_all(text):
 					found[m.get_string(1)] = path
 				text = RegEx.create_from_string("(?s)<title>.*?</title>").sub(text, "", true)

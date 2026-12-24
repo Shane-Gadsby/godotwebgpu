@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>ui-meter</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
+	<style>
+		/* The gallery's sample page of the component: every kind and a low one, in a panel as wide as the HUD's. */
+		body { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: var(--ui-bg); }
+		.sample { display: flex; flex-direction: column; gap: 1rem; width: 24rem; padding: 1.5rem; }
+	</style>
+</head>
+<body>
+	<main class="ui-panel sample">
+		<ui-meter label="Health" kind="health" bind:attr.value="meters.health" bind:attr.max="100"></ui-meter>
+		<ui-meter label="Stamina" kind="stamina" bind:attr.value="meters.stamina" bind:attr.max="100"></ui-meter>
+		<ui-meter label="Mana" kind="mana" bind:attr.value="meters.mana" bind:attr.max="100"></ui-meter>
+		<ui-meter label="Low" kind="health" value="12" max="100"></ui-meter>
+		<button autofocus>Sample button</button>
+	</main>
+	<script type="application/json" id="html-sample-model">{"meters": {"health": 80, "stamina": 55, "mana": 30}}</script>
+</body>
+</html>
