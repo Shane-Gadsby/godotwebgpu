@@ -443,6 +443,12 @@ layout_mode = 2
 
 // ---- Tests ----
 
+// Every case that instantiates a scene (the converter instantiates it, and a Control needs the engine's default theme and fallback font) is
+// tagged [SceneTree]. The test runner finalizes ThemeDB after every case that runs, whatever its tags, and rebuilds it only for a [SceneTree] or
+// [Editor] case: an untagged case after any other case finds no default theme, and the first Label (or any Control that reads a theme font)
+// crashes inside PackedScene::instantiate. The first case of a run passes untagged only because ThemeDB is still the one the engine made at
+// start (task 785). A case with no node in it (the BBCode one) needs no tag.
+
 TEST_CASE("[HtmlUI][EditorTools][SceneToHtml][SceneTree] a menu scene becomes a page, a style sheet and a script stub") {
 	const HtmlSceneConverter::Result r = convert("menu", MENU);
 	CHECK(r.node_count == 11);
