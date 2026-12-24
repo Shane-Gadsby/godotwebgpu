@@ -49,7 +49,7 @@ struct Limits {
 	// Style sheets (each one: <style>, <link>, @import, HtmlView.stylesheets, add_stylesheet_string()).
 	int32_t max_stylesheet_bytes = 4 * 1024 * 1024; // The source text of one sheet; a bigger one is not parsed.
 	int32_t max_style_rules = 50000; // Rules in one sheet, nested ones and at-rule bodies included; the rest are dropped.
-	int32_t max_selector_complexity = 64; // Simple selectors in one selector, counting those inside :is(), :not() and the like.
+	int32_t max_selector_complexity = 256; // Simple selectors in one selector, counting those inside :is(), :not() and the like.
 	int32_t max_import_depth = 8; // @import inside @import inside ...
 	// Resources.
 	int32_t max_image_dimension = 8192; // Longest side, in pixels, of an image the page may use.

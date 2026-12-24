@@ -206,6 +206,7 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_FIRST_LETTER, // ::first-letter: the first typographic letter unit; a float makes a drop cap
 	PSEUDO_ELEMENT_SEARCH_TEXT, // ::search-text: a find in page match (background-color and color)
 	PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT, // ::search-text:current: the match find in page is on
+	PSEUDO_ELEMENT_DETAILS_CONTENT, // ::details-content of a <details>: a box around everything but its first <summary> (an empty one when it is closed)
 	PSEUDO_ELEMENT_BACKDROP, // ::backdrop of an element in the top layer
 	PSEUDO_ELEMENT_PART, // Only inside the selector parser: a part of a form control (see Node::internal); becomes a type selector.
 	PSEUDO_ELEMENT_SCROLLBAR, // ::-webkit-scrollbar: the bar itself (its width and height are the bar's thickness)

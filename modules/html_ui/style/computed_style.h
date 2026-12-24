@@ -1190,7 +1190,49 @@ struct NavTargets { // nav-up, nav-down, nav-left, nav-right (index: HtmlView::D
 	bool operator==(const NavTargets &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
 };
 
+enum StretchSize : uint8_t {
+	STRETCH_WIDTH = 1,
+	STRETCH_HEIGHT = 2,
+	STRETCH_MIN_WIDTH = 4,
+	STRETCH_MIN_HEIGHT = 8,
+	STRETCH_MAX_WIDTH = 16,
+	STRETCH_MAX_HEIGHT = 32,
+};
+
+// clip: rect(top, right, bottom, left) of an absolutely positioned box (CSS 2.1 11.1.2), px from the border box's top left corner; an auto edge is the box's own edge.
+// css_style_finalize() turns it into a clip-path (clip_path_synthetic) for the boxes it applies to.
+struct ClipRect {
+	bool set = false;
+	bool auto_edge[4] = { true, true, true, true }; // top, right, bottom, left
+	float px[4] = {};
+	bool operator==(const ClipRect &p_other) const {
+		if (set != p_other.set) {
+			return false;
+		}
+		for (int i = 0; i < 4 && set; i++) {
+			if (auto_edge[i] != p_other.auto_edge[i] || (!auto_edge[i] && px[i] != p_other.px[i])) {
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
+// will-change: what naming a property in it does here (CSS Will Change 1, "if any non-initial value of a property would create a stacking context ...,
+// specifying that property in will-change must create a stacking context", and the same for the containing block of fixed and absolute descendants).
+enum WillChangeFlags : uint8_t {
+	WILL_CHANGE_STACKING = 1, // opacity, transform, filter, mask, clip-path, mix-blend-mode, isolation, ...: the element is a stacking context
+	WILL_CHANGE_CONTAINING_BLOCK = 2, // transform (and translate, rotate, scale, offset-path), filter, backdrop-filter, perspective, contain, position, transform-style: it is the containing block of absolute and fixed descendants
+};
+
 struct RareStyle {
+	// width, height, min-/max-width/height written `stretch` (or -webkit-fill-available): the bits of StretchSize. The Length itself keeps auto/none;
+	// css_style_finalize() turns it into the size that fills the containing block (the box's margin, and an absolute box's insets, taken off).
+	uint8_t stretch_sizes = 0;
+	ClipRect clip_rect; // clip
+	bool clip_path_synthetic = false; // clip_path was made from clip_rect (the box is absolutely positioned): getComputedStyle(clip-path) says none
+	String will_change; // will-change as written, `auto` when empty (the computed value)
+	uint8_t will_change_flags = 0; // WillChangeFlags of the properties it names
 	ScrollPaddingSides scroll_padding;
 	TimelineInset view_timeline_inset;
 	NavTargets nav_target; // nav-up/down/left/right (task 640): rarely set, so it lives here and not in every style
@@ -1444,7 +1486,9 @@ struct ComputedStyle {
 	}
 	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
 	// containing block of its absolute and fixed descendants (and a stacking context).
-	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0; }
+	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || (rare_box.is_valid() && (rare_box->style.will_change_flags & WILL_CHANGE_CONTAINING_BLOCK)); }
+	// will-change names a property that would make the element a stacking context.
+	bool will_change_stacking() const { return rare_box.is_valid() && (rare_box->style.will_change_flags & (WILL_CHANGE_STACKING | WILL_CHANGE_CONTAINING_BLOCK)) != 0; }
 	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
 	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
 	// What hit testing's pruning reads of a box (LayoutTree::hit_test): where it can be hit differs from where its ink is. The style engine moves

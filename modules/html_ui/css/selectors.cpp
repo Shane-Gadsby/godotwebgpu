@@ -494,6 +494,8 @@ class SelectorParser {
 			r_out = PSEUDO_ELEMENT_MARKER;
 		} else if (p_name == "backdrop") {
 			r_out = PSEUDO_ELEMENT_BACKDROP;
+		} else if (p_name == "details-content") {
+			r_out = PSEUDO_ELEMENT_DETAILS_CONTENT;
 		} else if (p_name == "first-line") {
 			r_out = PSEUDO_ELEMENT_FIRST_LINE;
 		} else if (p_name == "first-letter") {
@@ -553,6 +555,9 @@ class SelectorParser {
 			// Parts of Chrome's own look that have no element here (no search decoration is drawn, a date shows its fields): a rule for them is valid, as in
 			// Chrome (Tailwind's preflight and Pico write them), and matches nothing.
 			{ "-webkit-search-decoration", "search-decoration" },
+			// Chrome 159 still parses ::-webkit-details-marker and applies nothing from it (the disclosure triangle is the summary's ::marker): Pico, daisyUI and
+			// Tailwind's `marker:` variant write `summary::-webkit-details-marker { display: none }`, which shows no change there either.
+			{ "-webkit-details-marker", "details-marker" },
 			{ "-webkit-date-and-time-value", "date-and-time-value" },
 			{ "-webkit-datetime-edit", "datetime-edit" },
 			{ "-webkit-datetime-edit-fields-wrapper", "datetime-edit-fields" },
