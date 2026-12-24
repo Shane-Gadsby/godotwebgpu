@@ -174,10 +174,8 @@ await drawn();
 check("a manual link opens its example", (await page.locator("#pg-html").inputValue()).split("\n")[0].trim() === firstHtml.trim(), firstHtml);
 await page.screenshot({path: path.join(outDir, "playground-from-manual.png")});
 
-// Not the playground's: the docs server's missing favicon, and an engine message that the first page with a class selector prints on
-// every build since 23 December ("Unicode parsing error ... Unexpected NUL character", native too; webgpu_notes/pending/662.md). Listed so
-// a fix shows up as a line that no longer appears, and the exclusion can go.
-const known = (p) => p.includes("/favicon.ico") || p.includes("Unexpected NUL character");
+// Not the playground's: the docs server's missing favicon.
+const known = (p) => p.includes("/favicon.ico");
 const unknown = problems.filter((p) => !known(p));
 if (problems.length > unknown.length) {
 	console.log(`NOTE ${problems.length - unknown.length} known console error(s) left out`);
