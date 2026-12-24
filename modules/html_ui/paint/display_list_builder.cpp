@@ -1738,7 +1738,7 @@ class Builder {
 		// The picture is rasterised at the device scale and the scale of the layers it is drawn under.
 		const float scale = MAX(0.01f, ctx.raster_scale) * layer_raster_factor();
 		if (incremental_mode) {
-			incremental_abort = true;
+			abort_incremental(PAINT_REBUILD_SHADER_PICTURE_NEEDED);
 			return Ref<Texture2D>();
 		}
 		cur_chunk->has_shader_pictures = true;
@@ -6841,7 +6841,13 @@ class Builder {
 		bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
 		auto merge = [&](const Rect2 &p_r) {
 			if (has_ext) {
-				ext = ext.merge(p_r);
+				// Rect2::merge() by hand: this loop runs once for each child of a box that changed (1,200 times for the grid of a tooltip page), and
+				// the compiler's choice of whether to inline the call went the wrong way in this very large unit (+10 us a hover, task 620).
+				const float x0 = MIN(p_r.position.x, ext.position.x);
+				const float y0 = MIN(p_r.position.y, ext.position.y);
+				const float x1 = MAX(p_r.position.x + p_r.size.x, ext.position.x + ext.size.x);
+				const float y1 = MAX(p_r.position.y + p_r.size.y, ext.position.y + ext.size.y);
+				ext = Rect2(x0, y0, x1 - x0, y1 - y0);
 			} else {
 				ext = p_r;
 				has_ext = true;
@@ -7166,7 +7172,7 @@ class Builder {
 		}
 		DisplayChunk *ch = out.chunks[p_id];
 		if (chunk_env_stale(ch)) {
-			incremental_abort = true; // its environment is not known (the chunks above it were kept for another): the caller records the whole list
+			abort_incremental(PAINT_REBUILD_ENV_UNKNOWN); // its environment is not known (the chunks above it were kept for another): the caller records the whole list
 			return;
 		}
 		const BoxId parent_id = ch->parent_chunk;
@@ -8016,31 +8022,70 @@ class Builder {
 		pending_patches.clear();
 	}
 
-	bool try_incremental_build() {
+	// ---- The incremental build (task 397), as the steps its comments number. Each step that can give up returns why (PaintRebuildReason,
+	// paint_rebuild.h); try_incremental_build() counts the answer, so every way out of the incremental build is one named reason. ----
+
+	void abort_incremental(PaintRebuildReason p_why) {
+		incremental_abort = true;
+		abort_reason = p_why;
+	}
+
+	// Whether the last list can be patched at all, before anything is looked at: PAINT_REBUILD_NONE, or the reason it cannot.
+	PaintRebuildReason incremental_blocker() const {
 		if (!out.chunks_valid || out.chunks.is_empty() || !out.chunks[0]) {
-			return false;
+			return PAINT_REBUILD_NO_LIST;
 		}
 		if (!pc || !pc->enabled || !dom || tree.boxes.size() < 2) {
-			return false;
+			return PAINT_REBUILD_CACHE_OFF;
 		}
-		if (tree.damage.full || pc->epoch != cache_epoch) {
-			return false;
+		if (tree.damage.full) {
+			return PAINT_REBUILD_FULL_DAMAGE;
+		}
+		if (pc->epoch != cache_epoch) {
+			return PAINT_REBUILD_EPOCH_CHANGED;
 		}
 		if (ctx.font_size_animating && !ctx.font_size_animating->is_empty()) {
-			return false;
+			return PAINT_REBUILD_FONT_SIZE_ANIMATING;
 		}
-		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer() || tree.layer_active != out.prev_layer_active) {
-			return false;
+		if (out.has_shader_pictures) {
+			return PAINT_REBUILD_SHADER_PICTURES;
 		}
-		// A pointer that moved changes what the shaders that read it are given: the chunks they are in are painted again (step 4d), the rest of
-		// the page is kept (task 711).
-		const bool pointer_moved = out.uses_pointer && (ctx.pointer_valid != pc->prev_pointer_valid || ctx.pointer != pc->prev_pointer);
-		const bool want_cull = cull_should_run();
-		if (want_cull != out.prev_cull_on) {
-			return false;
+		if (root_box != out.prev_root_box) {
+			return PAINT_REBUILD_ROOT_CHANGED;
 		}
+		if (!same_top_layer()) {
+			return PAINT_REBUILD_TOP_LAYER_CHANGED;
+		}
+		if (tree.layer_active != out.prev_layer_active) {
+			return PAINT_REBUILD_LAYER_ACTIVE_CHANGED;
+		}
+		if (cull_should_run() != out.prev_cull_on) {
+			return PAINT_REBUILD_CULL_CHANGED;
+		}
+		return PAINT_REBUILD_NONE;
+	}
 
-		// Sync chunks[] and sc_memo[] sizes if incremental layout added boxes.
+	// What the steps below share (they were locals of one function).
+	PaintRebuildReason abort_reason = PAINT_REBUILD_NONE; // why incremental_abort was set
+	bool pointer_moved = false; // the pointer moved under a shader that reads it (step 4d, task 711)
+	bool want_cull = false; // culling is to be on for this build
+	NodeId cur_focus_node = INVALID_NODE;
+	LocalVector<BoxId> touched_boxes;
+	HashSet<BoxId> touched_set;
+	LocalVector<BoxId> moved_candidates; // the elements whose transform alone changed: decided once everything that marks a chunk has
+	struct MovedPatch {
+		BoxId box;
+		Transform2D xform;
+	};
+	LocalVector<MovedPatch> moved_patches;
+	struct WorkItem {
+		BoxId id;
+		uint32_t depth;
+		bool operator<(const WorkItem &p_o) const { return depth < p_o.depth; }
+	};
+
+	// Sync chunks[] and sc_memo[] sizes if incremental layout added boxes.
+	void sync_chunk_tables() {
 		if (out.chunks.size() < tree.boxes.size()) {
 			const uint32_t old_sz = out.chunks.size();
 			out.chunks.resize(tree.boxes.size());
@@ -8065,7 +8110,10 @@ class Builder {
 		} else if (sc_memo.size() > tree.boxes.size()) {
 			sc_memo.resize(tree.boxes.size());
 		}
+	}
 
+	// Nothing is dirty yet.
+	void begin_incremental_pass() {
 		dirty_subtree.clear();
 		dirty_self.clear();
 		follow_up_dirty_self.clear();
@@ -8074,16 +8122,22 @@ class Builder {
 		patch_boxes.clear();
 		patch_scrolls.clear();
 		pending_patches.clear();
-		LocalVector<BoxId> touched_boxes;
-		HashSet<BoxId> touched_set;
-		auto note_touched = [&](BoxId p_b) {
-			if (p_b != INVALID_BOX && p_b < tree.boxes.size() && !touched_set.has(p_b)) {
-				touched_set.insert(p_b);
-				touched_boxes.push_back(p_b);
-				sc_memo[p_b] = 0;
-			}
-		};
+		touched_boxes.clear();
+		touched_set.clear();
+		moved_candidates.clear();
+		moved_patches.clear();
+	}
 
+	void note_touched(BoxId p_b) {
+		if (p_b != INVALID_BOX && p_b < tree.boxes.size() && !touched_set.has(p_b)) {
+			touched_set.insert(p_b);
+			touched_boxes.push_back(p_b);
+			sc_memo[p_b] = 0;
+		}
+	}
+
+	// Step 1: what the layout changed (and what a resize changes).
+	PaintRebuildReason mark_layout_damage() {
 		// The canvas is as big as the viewport, and so is the part that can be seen: the root's own ops (the canvas background) and what the
 		// chunks below read of the visible rectangle (can_reuse_chunk()) are the builds that a resize changes.
 		if (pc->prev_viewport_key != viewport_now() || pc->prev_viewport_key == 0xFFFFFFFF) {
@@ -8099,7 +8153,7 @@ class Builder {
 					continue;
 				}
 				if (b == 0) {
-					return false;
+					return PAINT_REBUILD_ROOT_DAMAGED;
 				}
 				// Reset sc_memo for boxes in this rebuilt subtree (bounded; huge subtrees fall back cleanly).
 				{
@@ -8108,7 +8162,7 @@ class Builder {
 					int limit = 2048;
 					while (!st.is_empty()) {
 						if (--limit <= 0) {
-							return false;
+							return PAINT_REBUILD_DAMAGE_TOO_LARGE;
 						}
 						const BoxId id = st[st.size() - 1];
 						st.resize(st.size() - 1);
@@ -8166,40 +8220,43 @@ class Builder {
 			}
 		}
 
-		// 2. DOM paint-self dirty nodes (skipped when test_ignore_dirty is set, so dirty-bit test checks can fail).
-		auto mark_paint_box = [&](BoxId p_b, bool p_patchable = false) {
-			if (p_b == INVALID_BOX || p_b >= tree.boxes.size()) {
-				return;
-			}
-			note_touched(p_b);
-			if (p_b == root_box || box(p_b).parent == root_box) {
-				dirty_self.insert(0);
-			}
-			const BoxId oc = owning_chunk(p_b);
-			if (oc != INVALID_BOX) {
-				if (p_patchable) {
-					note_box_changed(p_b, oc);
-				} else {
-					dirty_self.insert(oc);
-				}
-			}
-			if (box(p_b).style && box(p_b).style->border_collapse) {
-				BoxId a = box(p_b).parent;
-				for (int step = 0; step < 4 && a != INVALID_BOX; step++, a = box(a).parent) {
-					if (box(a).has_border_override) {
-						const BoxId toc = owning_chunk(a);
-						if (toc != INVALID_BOX) {
-							dirty_self.insert(toc);
-						}
-						break;
-					}
-				}
-			}
-		};
+		return PAINT_REBUILD_NONE;
+	}
 
+	void mark_paint_box(BoxId p_b, bool p_patchable = false) {
+		if (p_b == INVALID_BOX || p_b >= tree.boxes.size()) {
+			return;
+		}
+		note_touched(p_b);
+		if (p_b == root_box || box(p_b).parent == root_box) {
+			dirty_self.insert(0);
+		}
+		const BoxId oc = owning_chunk(p_b);
+		if (oc != INVALID_BOX) {
+			if (p_patchable) {
+				note_box_changed(p_b, oc);
+			} else {
+				dirty_self.insert(oc);
+			}
+		}
+		if (box(p_b).style && box(p_b).style->border_collapse) {
+			BoxId a = box(p_b).parent;
+			for (int step = 0; step < 4 && a != INVALID_BOX; step++, a = box(a).parent) {
+				if (box(a).has_border_override) {
+					const BoxId toc = owning_chunk(a);
+					if (toc != INVALID_BOX) {
+						dirty_self.insert(toc);
+					}
+					break;
+				}
+			}
+		}
+	}
+
+	// Step 2: the DOM's paint-self dirty nodes (skipped when test_ignore_dirty is set, so dirty-bit test checks can fail).
+	void mark_dom_dirty() {
 		// A node whose transform alone changed (Dom::mark_paint_moved()) may need no record of its chunk at all (moved_chunk_patchable()).
 		const bool allow_moved_patch = (!want_cull || !pc->test_old_moved_patch) && !pc->test_ignore_dirty;
-		LocalVector<BoxId> moved_candidates;
 		if (!pc->test_ignore_dirty) {
 			static const StringName svg_tag = StringName("svg");
 			static const StringName select_tag = StringName("select");
@@ -8262,8 +8319,10 @@ class Builder {
 				}
 			}
 		}
+	}
 
-		// 3. Targeted scroll / scrollbar invalidation.
+	// Step 3: targeted scroll / scrollbar invalidation.
+	void mark_scrolled() {
 		if (ctx.scrolled_boxes) {
 			for (BoxId sb : *ctx.scrolled_boxes) {
 				if (sb >= tree.boxes.size()) {
@@ -8279,9 +8338,11 @@ class Builder {
 				}
 			}
 		}
+	}
 
-		// 4. Focus change (only old and new focused chunks).
-		const NodeId cur_focus_node = ctx.focus_key ? (NodeId)((ctx.focus_key & 0xFFFFFFFFULL) - 1) : INVALID_NODE;
+	// Step 4: focus change (only old and new focused chunks).
+	void mark_focus_changed() {
+		cur_focus_node = ctx.focus_key ? (NodeId)((ctx.focus_key & 0xFFFFFFFFULL) - 1) : INVALID_NODE;
 		if (ctx.focus_key != pc->prev_focus_key) {
 			const NodeId focus_nodes[2] = { pc->prev_focus_node, cur_focus_node };
 			for (NodeId fn : focus_nodes) {
@@ -8298,8 +8359,10 @@ class Builder {
 				}
 			}
 		}
+	}
 
-		// 4b. Text boxes whose typewriter, text effects, find or selection changed since the last build (task 622): painted again, alone.
+	// Step 4b: text boxes whose typewriter, text effects, find or selection changed since the last build (task 622): painted again, alone.
+	void mark_text_fx_changed() {
 		pc->fx_boxes_changed = 0;
 		if (!fx_sig.is_empty() || !pc->prev_fx_sig.is_empty()) {
 			for (const KeyValue<BoxId, uint64_t> &kv : fx_sig) {
@@ -8316,8 +8379,10 @@ class Builder {
 				}
 			}
 		}
+	}
 
-		// 4d. A pointer that moved since the last build: the chunks with a shader that reads it (html_pointer, html_hover) are painted again, alone.
+	// Step 4d: a pointer that moved since the last build: the chunks with a shader that reads it (html_pointer, html_hover) are painted again, alone.
+	void mark_pointer_chunks() {
 		pc->pointer_chunks_changed = 0;
 		if (pointer_moved) {
 			uint32_t left = out.chunks_using_pointer;
@@ -8330,7 +8395,10 @@ class Builder {
 				}
 			}
 		}
+	}
 
+	// Step 4c, then what the effects of 4b read is kept for the next build.
+	void mark_isolation_changed() {
 		// 4c. A blend isolates the stacking contexts above it: the boxes whose isolation changed are painted again (task 622). What is
 		// isolated is worked out from the boxes' styles, after what marked boxes above has reset what is known of their stacking contexts.
 		pc->isolation_changed = 0;
@@ -8359,12 +8427,11 @@ class Builder {
 			pc->prev_isolated = now_isolated;
 		}
 		pc->prev_fx_sig = fx_sig;
+	}
 
-		struct MovedPatch {
-			BoxId box;
-			Transform2D xform;
-		};
-		LocalVector<MovedPatch> moved_patches;
+	// A node whose transform alone changed (Dom::mark_paint_moved()) may need no record of its chunk at all (moved_chunk_patchable()): its layer
+	// is set in place by commit_in_place_patches(). The others are marked.
+	void settle_moved_candidates() {
 		for (BoxId cb : moved_candidates) {
 			Transform2D xf;
 			if (!dirty_self.has(cb) && !dirty_subtree.has(cb) && moved_chunk_patchable(cb, xf)) {
@@ -8373,8 +8440,10 @@ class Builder {
 				mark_paint_box(cb);
 			}
 		}
+	}
 
-		// 5. Incremental culling cache update (when culling is active).
+	// Step 5: incremental culling cache update (when culling is active).
+	void update_cull_for_incremental() {
 		cull_on = false;
 		if (want_cull) {
 			if (ctx.cull_cache && cull_cache_was_valid && cull_extent.size() == tree.boxes.size() && cull_plain.size() == tree.boxes.size()) {
@@ -8419,8 +8488,10 @@ class Builder {
 		if (ctx.cull_cache) {
 			ctx.cull_cache->stacking_valid = true;
 		}
+	}
 
-		// 5b. The boxes of a chunk that changed, and the scroll containers that scrolled, are set in place in their chunks where that can be done (task 713).
+	// Step 5b: the boxes of a chunk that changed, and the scroll containers that scrolled, are set in place where that can be done (task 713).
+	PaintRebuildReason evaluate_patch_stage() {
 		{
 			const bool saved_mode = incremental_mode;
 			incremental_mode = true; // (a shader picture is not worked out here: it ends the incremental build, as in a chunk painted again)
@@ -8428,11 +8499,14 @@ class Builder {
 			incremental_mode = saved_mode;
 			if (incremental_abort) {
 				incremental_abort = false;
-				return false;
+				return abort_reason;
 			}
 		}
+		return PAINT_REBUILD_NONE;
+	}
 
-		// 6. Structural classification, 3D context, escaped descendants and ancestor sensitivity propagation.
+	// Step 6: structural classification of the boxes that changed (3D context, fixed, stacking context).
+	PaintRebuildReason classify_touched_boxes() {
 		for (BoxId b : touched_boxes) {
 			const Box &bx = box(b);
 			const ComputedStyle *st = bx.style;
@@ -8448,7 +8522,7 @@ class Builder {
 			DisplayChunk *ch = (b < out.chunks.size() && out.chunks[b] && out.chunks[b]->mounted) ? out.chunks[b] : nullptr;
 			if (now_3d_ctx || now_3d_part || (ch && (ch->was_3d_context || ch->was_3d_participant))) {
 				if (ch && (now_3d_ctx != ch->was_3d_context || now_3d_part != ch->was_3d_participant)) {
-					return false;
+					return PAINT_REBUILD_3D_CONTEXT_CHANGED;
 				}
 				BoxId cr = b;
 				while (cr != INVALID_BOX && transform_is_participant(tree, cr)) {
@@ -8457,12 +8531,12 @@ class Builder {
 				if (cr != INVALID_BOX && cr < out.chunks.size() && out.chunks[cr] && out.chunks[cr]->mounted) {
 					dirty_subtree.insert(cr);
 				} else {
-					return false;
+					return PAINT_REBUILD_3D_CONTEXT_DETACHED;
 				}
 			}
 			if (ch) {
 				if (now_fixed != ch->was_fixed || now_tl != ch->was_top_layer) {
-					return false;
+					return PAINT_REBUILD_FIXED_CHANGED;
 				}
 				if (now_sc != ch->was_sc || now_pos != ch->was_positioned || now_clips != ch->was_clips || now_z != ch->was_z) {
 					if (ch->parent_chunk != INVALID_BOX) {
@@ -8482,7 +8556,7 @@ class Builder {
 				}
 			} else {
 				if (now_fixed || now_tl) {
-					return false;
+					return PAINT_REBUILD_FIXED_APPEARED;
 				}
 				if (now_sc || now_pos || now_clips) {
 					if (bx.parent != INVALID_BOX) {
@@ -8498,8 +8572,11 @@ class Builder {
 				}
 			}
 		}
+		return PAINT_REBUILD_NONE;
+	}
 
-		// Non-SC dirty_subtree chunks that had or gained escaped/fixed descendants must refresh their enclosing SC/clip.
+	// Non-SC dirty_subtree chunks that had or gained escaped/fixed descendants must refresh their enclosing SC/clip.
+	PaintRebuildReason refresh_escaped_chunks() {
 		{
 			LocalVector<BoxId> sub_list;
 			for (BoxId c : dirty_subtree) {
@@ -8512,12 +8589,12 @@ class Builder {
 				}
 				const DisplayChunk *ch = out.chunks[c];
 				if (ch->had_fixed_descendant) {
-					return false;
+					return PAINT_REBUILD_FIXED_DESCENDANT;
 				}
 				if (!ch->was_sc) {
 					const DescendantSpecial sp = scan_non_sc_descendants(c);
 					if (sp == DESC_FIXED) {
-						return false;
+						return PAINT_REBUILD_FIXED_DESCENDANT;
 					}
 					if (ch->had_escaped_children || sp == DESC_ESCAPED) {
 						const BoxId esc = enclosing_sc_or_clip_chunk(c);
@@ -8551,8 +8628,11 @@ class Builder {
 				}
 			}
 		}
+		return PAINT_REBUILD_NONE;
+	}
 
-		// Propagate ancestor sensitivity (opacity<1, filter, mask, material, blend, reflect, rounded clip with backdrop).
+	// Propagate ancestor sensitivity (opacity<1, filter, mask, material, blend, reflect, rounded clip with backdrop).
+	void propagate_ancestor_sensitivity() {
 		{
 			LocalVector<BoxId> all_dirty;
 			for (BoxId c : dirty_subtree) {
@@ -8586,7 +8666,10 @@ class Builder {
 				}
 			}
 		}
+	}
 
+	// 6a and 6b: what a chunk to be built again is built from.
+	void settle_chunk_environments() {
 		// 6a. A scroller that is set in place does not visit the chunks below it, so their environment is not known any more: said before 6b looks.
 		for (const PendingPatch &pp : pending_patches) {
 			if (pp.scroll && !dirty_self.has(pp.chunk) && !dirty_subtree.has(pp.chunk) && out.chunks[pp.chunk]->child_chunk_count > 0) {
@@ -8596,44 +8679,42 @@ class Builder {
 
 		// 6b. A chunk to be built again whose environment is not known is built from the nearest chunk above it that has one (task 712).
 		promote_stale_dirty();
+	}
 
-		// 7. Prune redundant entries covered by a dirty_subtree ancestor, then rebuild top-down by chunk depth.
-		struct WorkItem {
-			BoxId id;
-			uint32_t depth;
-			bool operator<(const WorkItem &p_o) const { return depth < p_o.depth; }
-		};
-		auto collect_sorted = [&](LocalVector<WorkItem> &r_items) {
-			r_items.clear();
-			auto has_dirty_subtree_ancestor = [&](BoxId p_c) {
-				if (p_c == 0 || p_c >= out.chunks.size() || !out.chunks[p_c]) {
-					return false;
-				}
-				for (BoxId a = out.chunks[p_c]->parent_chunk; a != INVALID_BOX;) {
-					if (dirty_subtree.has(a)) {
-						return true;
-					}
-					if (a == 0 || a >= out.chunks.size() || !out.chunks[a]) {
-						break;
-					}
-					a = out.chunks[a]->parent_chunk;
-				}
+	// Step 7: prune redundant entries covered by a dirty_subtree ancestor, sorted by chunk depth.
+	void collect_sorted(LocalVector<WorkItem> &r_items) {
+		r_items.clear();
+		auto has_dirty_subtree_ancestor = [&](BoxId p_c) {
+			if (p_c == 0 || p_c >= out.chunks.size() || !out.chunks[p_c]) {
 				return false;
-			};
-			for (BoxId c : dirty_subtree) {
-				dirty_self.erase(c);
-				if (!has_dirty_subtree_ancestor(c)) {
-					r_items.push_back({ c, chunk_depth(c) });
-				}
 			}
-			for (BoxId c : dirty_self) {
-				if (!has_dirty_subtree_ancestor(c)) {
-					r_items.push_back({ c, chunk_depth(c) });
+			for (BoxId a = out.chunks[p_c]->parent_chunk; a != INVALID_BOX;) {
+				if (dirty_subtree.has(a)) {
+					return true;
 				}
+				if (a == 0 || a >= out.chunks.size() || !out.chunks[a]) {
+					break;
+				}
+				a = out.chunks[a]->parent_chunk;
 			}
-			r_items.sort();
+			return false;
 		};
+		for (BoxId c : dirty_subtree) {
+			dirty_self.erase(c);
+			if (!has_dirty_subtree_ancestor(c)) {
+				r_items.push_back({ c, chunk_depth(c) });
+			}
+		}
+		for (BoxId c : dirty_self) {
+			if (!has_dirty_subtree_ancestor(c)) {
+				r_items.push_back({ c, chunk_depth(c) });
+			}
+		}
+		r_items.sort();
+	}
 
+	// The chunks that are set in place go in, and the moved layers (task 577): nothing of them is recorded.
+	void commit_in_place_patches() {
 		incremental_mode = true;
 		incremental_abort = false;
 		out.structure_changed = false;
@@ -8673,7 +8754,10 @@ class Builder {
 			bubble_ops_and_version(ch->parent_chunk, 0, ver);
 			stats_chunks_patched++;
 		}
+	}
 
+	// 7. The rebuild of what is dirty, top-down, then the rounds of what that dirtied above it.
+	PaintRebuildReason rebuild_dirty_chunks() {
 		LocalVector<WorkItem> work;
 		collect_sorted(work);
 		for (const WorkItem &w : work) {
@@ -8705,23 +8789,17 @@ class Builder {
 				rebuild_chunk_in_place(w.id);
 			}
 		}
-
 		// Chunks still waiting for a follow-up after the last round (a change that kept moving what it reached up the tree) were never
 		// rebuilt: the patched list would be stale. The caller records the whole list again instead of reporting a pass that is not done.
 		if (!follow_up_dirty_self.is_empty() && !UpdateBudget::exceeded()) {
-			incremental_abort = true;
+			abort_incremental(PAINT_REBUILD_FOLLOW_UP_UNSETTLED);
 		}
 		incremental_mode = false;
-		if (incremental_abort) {
-			return false;
-		}
-		check_created_chunks();
-		if (UpdateBudget::exceeded()) {
-			out.clear();
-			pc->invalidate();
-			return true;
-		}
+		return incremental_abort ? abort_reason : PAINT_REBUILD_NONE;
+	}
 
+	// The list is patched: what the next build reads of this one.
+	void finish_incremental_build() {
 		out.total_ops = (out.chunks.size() > 0 && out.chunks[0]) ? out.chunks[0]->subtree_ops : 0;
 		out.uses_time = out.chunks_using_time > 0;
 		out.uses_pointer = out.chunks_using_pointer > 0;
@@ -8748,7 +8826,71 @@ class Builder {
 		pc->reused = pc->chunks_kept;
 		pc->copied_ops = out.total_ops > pc->ops_rebuilt ? out.total_ops - pc->ops_rebuilt : 0;
 		pc->full_rebuild = false;
-		return true;
+	}
+
+	// The incremental build: PAINT_REBUILD_NONE when the last list is patched, or why it was not.
+	PaintRebuildReason incremental_build() {
+		PaintRebuildReason why = incremental_blocker();
+		if (why != PAINT_REBUILD_NONE) {
+			return why;
+		}
+		// A pointer that moved changes what the shaders that read it are given: the chunks they are in are painted again (step 4d), the rest of
+		// the page is kept (task 711).
+		pointer_moved = out.uses_pointer && (ctx.pointer_valid != pc->prev_pointer_valid || ctx.pointer != pc->prev_pointer);
+		want_cull = cull_should_run();
+		abort_reason = PAINT_REBUILD_NONE;
+		sync_chunk_tables();
+		begin_incremental_pass();
+		// The canvas is as big as the viewport, and so is the part that can be seen: the root's own ops (the canvas background) and what the
+		// chunks below read of the visible rectangle (can_reuse_chunk()) are the builds that a resize changes.
+		why = mark_layout_damage();
+		if (why != PAINT_REBUILD_NONE) {
+			return why;
+		}
+		mark_dom_dirty();
+		mark_scrolled();
+		mark_focus_changed();
+		mark_text_fx_changed();
+		mark_pointer_chunks();
+		mark_isolation_changed();
+		settle_moved_candidates();
+		update_cull_for_incremental();
+		why = evaluate_patch_stage();
+		if (why != PAINT_REBUILD_NONE) {
+			return why;
+		}
+		why = classify_touched_boxes();
+		if (why != PAINT_REBUILD_NONE) {
+			return why;
+		}
+		why = refresh_escaped_chunks();
+		if (why != PAINT_REBUILD_NONE) {
+			return why;
+		}
+		propagate_ancestor_sensitivity();
+		settle_chunk_environments();
+		commit_in_place_patches();
+		why = rebuild_dirty_chunks();
+		if (why != PAINT_REBUILD_NONE) {
+			return why;
+		}
+		check_created_chunks();
+		if (UpdateBudget::exceeded()) {
+			out.clear();
+			pc->invalidate();
+			return PAINT_REBUILD_NONE;
+		}
+		finish_incremental_build();
+		return PAINT_REBUILD_NONE;
+	}
+
+	// Patches the last list when it can, and counts the answer (PaintCache::rebuild_counts). False: the caller builds the whole list.
+	bool try_incremental_build() {
+		const PaintRebuildReason why = incremental_build();
+		if (ctx.paint_cache) {
+			ctx.paint_cache->count_rebuild(why);
+		}
+		return why == PAINT_REBUILD_NONE;
 	}
 
 	void build_full_chunks() {
