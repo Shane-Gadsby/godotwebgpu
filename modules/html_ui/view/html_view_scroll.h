@@ -303,6 +303,16 @@ class ViewTimelines : public TimelineProvider {
 	BoxId nearest_scroller(NodeId p_node) const;
 	bool find_named(NodeId p_from, const StringName &p_name, Source &r_source) const;
 	bool resolve(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const;
+	bool resolve_uncached(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const;
+	// The sources found, by the element whose animation asked (task 686, VIEW-21): what a lookup answers changes only with the tree, the
+	// styles of the ancestors or the boxes, and those move the style serial or the layout stamp, which empty this.
+	struct KeptSource {
+		TimelineRef ref;
+		Source source;
+	};
+	mutable HashMap<NodeId, LocalVector<KeptSource>> kept_sources;
+	mutable uint32_t kept_layout_stamp = 0;
+	mutable uint32_t kept_style_serial = 0;
 
 public:
 	void init(::HtmlView *p_view) { view = p_view; }

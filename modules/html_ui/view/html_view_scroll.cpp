@@ -1641,6 +1641,32 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 
 bool ViewTimelines::resolve(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const {
 	timeline_counts.resolves++;
+	if (html_ui_animation_legacy_for_test()) {
+		return resolve_uncached(p_subject, p_ref, r_source);
+	}
+	const uint32_t layout_stamp = view->layout_tree.layout_stamp;
+	const uint32_t style_serial = view->style_engine.get_style_serial();
+	if (layout_stamp != kept_layout_stamp || style_serial != kept_style_serial) {
+		kept_sources.clear();
+		kept_layout_stamp = layout_stamp;
+		kept_style_serial = style_serial;
+	}
+	LocalVector<KeptSource> &mine = kept_sources[p_subject];
+	for (const KeptSource &k : mine) {
+		if (k.ref == p_ref) {
+			r_source = k.source;
+			timeline_counts.cache_hits++;
+			return true;
+		}
+	}
+	if (!resolve_uncached(p_subject, p_ref, r_source)) {
+		return false; // (a timeline that is not there yet is looked up again: it may come with the next frame's boxes)
+	}
+	mine.push_back({ p_ref, r_source });
+	return true;
+}
+
+bool ViewTimelines::resolve_uncached(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const {
 	r_source = Source();
 	switch (p_ref.kind) {
 		case TimelineRef::SCROLL: {
