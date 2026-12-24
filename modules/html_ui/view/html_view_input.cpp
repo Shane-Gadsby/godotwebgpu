@@ -2926,6 +2926,9 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}
+	if (input_tap) {
+		input_tap(this, p_event);
+	}
 	if (rare.is_made() && rare->touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
 		accept_event();
 		return;

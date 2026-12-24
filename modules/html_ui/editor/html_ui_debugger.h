@@ -99,6 +99,7 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	OptionButton *view_option = nullptr;
 	Button *refresh_button = nullptr;
 	Button *pick_button = nullptr;
+	Button *record_button = nullptr;
 	OptionButton *draw_option = nullptr;
 	Label *status_label = nullptr;
 
@@ -170,6 +171,8 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	void _view_selected(int p_index);
 	void _tree_item_selected();
 	void _pick_toggled(bool p_on);
+	void _record_toggled(bool p_on);
+	void _recorded(const Array &p_args);
 	void _draw_selected(int p_index);
 	void _profile_toggled(bool p_on);
 	void _pane_changed(int p_tab);
@@ -217,6 +220,8 @@ public:
 	void stopped();
 	// A message of the "html_ui" capture, without the prefix.
 	void handle_message(const String &p_message, const Array &p_data);
+	// Where a recording of a view named p_view_name is written (res://tests/recordings/<name>_<date>_<time>.gd).
+	static String recording_path(const String &p_view_name);
 
 	// Tests: the tab as if the game had sent this element (HtmlUI::Inspector::serialize_element()), and the last edit it handed the game.
 	void test_set_element(const Dictionary &p_element);

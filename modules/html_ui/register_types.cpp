@@ -60,6 +60,7 @@
 #include "view/html_text_effect.h"
 #include "view/html_ui_resource_format.h"
 #ifndef HTML_UI_TESTER_DISABLED // html_ui_tester=no leaves HtmlUITester out of an export template (task 626)
+#include "view/html_ui_recorder.h"
 #include "view/html_ui_tester.h"
 #endif
 #include "view/html_view.h"
@@ -168,6 +169,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlScreenStack);
 #ifndef HTML_UI_TESTER_DISABLED
 	GDREGISTER_CLASS(HtmlUITester);
+	GDREGISTER_CLASS(HtmlUIRecorder);
 #endif
 	HtmlUI::html_debugger_initialize();
 	HtmlUI::ThemeStylesheet::install();

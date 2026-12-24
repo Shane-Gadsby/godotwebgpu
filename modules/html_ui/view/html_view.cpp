@@ -75,6 +75,8 @@ static const StringName &tag_slot() {
 	return s;
 }
 
+HtmlView::InputTap HtmlView::input_tap = nullptr;
+
 HtmlView::HtmlView() {
 	if (ProjectSettings::get_singleton()) {
 		text_rendering = (TextRendering)CLAMP((int)GLOBAL_GET("html_ui/text/rendering"), 0, 2);

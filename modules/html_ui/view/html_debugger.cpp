@@ -34,6 +34,9 @@
 
 #include "html_inspector.h"
 #include "html_view.h"
+#ifndef HTML_UI_TESTER_DISABLED
+#include "html_ui_recorder.h"
+#endif
 
 #ifdef TOOLS_ENABLED
 #include "../editor/cdp/cdp_output.h"
@@ -200,6 +203,55 @@ HtmlUIDebugHelper *ensure_helper() {
 	return h;
 }
 
+#ifndef HTML_UI_TESTER_DISABLED
+// The recording the editor started (the Record button of the HTML UI tab): a script of what the player did to a view.
+Ref<HtmlUIRecorder> recorder;
+
+void record_start(int64_t p_view_id) {
+	HtmlView *view = Inspector::find_view((uint64_t)p_view_id);
+	if (!view && !HtmlView::get_live_views().is_empty()) {
+		view = HtmlView::get_live_views()[0];
+	}
+	if (recorder.is_valid()) {
+		[[maybe_unused]] const String ignored = recorder->stop();
+		recorder.unref();
+	}
+	Array reply;
+	if (view) {
+		recorder = HtmlUIRecorder::create(view);
+	}
+	const bool ok = recorder.is_valid() && recorder->start();
+	reply.push_back(ok);
+	if (!ok) {
+		reply.push_back("no view");
+		recorder.unref();
+	}
+	send("recording", reply);
+}
+
+void record_stop() {
+	Array reply;
+	if (recorder.is_valid()) {
+		const String script = recorder->stop();
+		reply.push_back(script);
+		reply.push_back(recorder->get_steps().size());
+		::Node *target = Object::cast_to<::Node>(ObjectDB::get_instance(recorder->get_target_id()));
+		reply.push_back(target ? String(target->get_name()) : String("recording"));
+		Array warnings;
+		for (const String &w : recorder->get_warnings()) {
+			warnings.push_back(w);
+		}
+		reply.push_back(warnings);
+		recorder.unref();
+	} else {
+		reply.push_back(String());
+		reply.push_back(0);
+		reply.push_back(String());
+	}
+	send("recorded", reply);
+}
+#endif
+
 Error capture(void *p_user, const String &p_message, const Array &p_args, bool &r_captured) {
 	r_captured = true;
 #ifdef TOOLS_ENABLED
@@ -221,6 +273,16 @@ Error capture(void *p_user, const String &p_message, const Array &p_args, bool &
 		}
 		return OK;
 	}
+#ifndef HTML_UI_TESTER_DISABLED
+	if (p_message == "record_start") {
+		record_start(p_args.size() > 0 ? int64_t(p_args[0]) : 0);
+		return OK;
+	}
+	if (p_message == "record_stop") {
+		record_stop();
+		return OK;
+	}
+#endif
 	if (p_message == "list_views" && helper) {
 		helper->resend_views();
 	}
@@ -250,6 +312,9 @@ void html_debugger_initialize() {
 }
 
 void html_debugger_deinitialize() {
+#ifndef HTML_UI_TESTER_DISABLED
+	recorder.unref();
+#endif
 #ifdef TOOLS_ENABLED
 	cdp_output_uninstall();
 #endif

@@ -1252,6 +1252,26 @@ func _run() -> void:
 - The tester owns the clock: time moves by `step()`, `advance(seconds)`, `settle()`, `wait_for(condition, timeout)`.
 - A selector that matches nothing prints an outline of the page. `get_outline()` is the cheapest way to see what is on it.
 - `HtmlUITester.from_html(html, size, base_path)` tests a fragment with no scene. `compare_golden()` needs a window and project fonts.
+- A target is a selector, an `HtmlElement` or `{"role": "button", "name": "Buy"}` (the accessibility tree's role and name: it survives a change of markup). A game with a stack of screens tests with `HtmlUITester.create_for_stack(stack)`: it drives whichever screen is on top, `wait_for_screen("res://ui/options.html")` waits for the next one, and `press_action("ui_cancel")` goes through the stack as a pad button does.
+
+### Recording a session into a test
+
+Play once, get the test. `HtmlUIRecorder` listens to the input that reaches a view or a stack and writes an `HtmlUITester` script that names elements by what a test would (`#id`, `[data-test="x"]`, role and name, tag and class, and only last their place in the page, marked `# fragile` and listed in `get_warnings()`), never by coordinates:
+
+```gdscript
+var rec := HtmlUIRecorder.create(shop)  # an HtmlView or an HtmlScreenStack
+rec.start()
+# ... play, or let a script drive the view ...
+rec.stop()
+rec.save("res://tests/recordings/shop_flow.gd")
+# In a test (the script is `static func run(t: HtmlUITester) -> bool`; false means a step failed, t.get_failures() says which):
+var ok: bool = load("res://tests/recordings/shop_flow.gd").run(HtmlUITester.create(shop))
+```
+
+- Steps: `click` (also `double_click`, button 2 and 3), `drag`, `scroll`, `type_text` (one step for a run of typed text), `press_key`, `press_action`. A click lands on the element's center when played back, so a slider is not clicked where the player chose.
+- Waits come with it: `wait_for(target)` before a step aimed at something that was not on the page when the step before began (a dialog, a filled list), `wait_for("#go:not(:disabled)")` for something that was disabled then, and for a stack `wait_for_screen(...)` before a step on another screen and at the end. Give the elements an `id` or `data-test` first, or the script is built from fragile paths.
+- A screen of a stack is recorded with its stack, and the script plays with `create_for_stack`. In the editor the HTML UI tab of the debugger has a Record button for the running game: stop writes `res://tests/recordings/<view>_<date>_<time>.gd` and opens it.
+- Check the written script into the repository and run it in CI: when the page changes so a step cannot find its element, `run()` returns false with the selector in `get_failures()`. Not in an export template built with `html_ui_tester=no`.
 
 ## 9. API index
 
@@ -1272,7 +1292,8 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlEvent`: `type` `target` `current_target` `related_target` `position` `button` `key` `code` `keycode` `shift_key` `ctrl_key` `delta` `data_transfer` `action` `progress` `direction` `prevent_default` `stop_propagation` `create`
 - `HtmlAnimation`: `finished` `play` `pause` `reverse` `finish` `cancel` `commit_styles` `playback_rate` `play_state`
 - `HtmlScreenStack`: `push` `pop` `replace` `back` `clear` `get_top` `get_depth` `stylesheets` `transition_timeout` `allow_pop_root` `screen_pushed` `screen_popped` `screen_removed` `back_requested`
-- `HtmlUITester`: `create` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
+- `HtmlUIRecorder`: `create` `start` `stop` `save` `get_steps` `get_warnings` `get_gdscript` `steps_to_script` `step_recorded`
+- `HtmlUITester`: `create` `create_for_stack` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `wait_for_screen` `assert_screen` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
 - `HtmlView3D`: `document` `size` `resolution` `shape` `redraw_mode` `get_view` `request_redraw` `mouse_input`
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
 - `HtmlModel`: `notify_property` `property_changed`

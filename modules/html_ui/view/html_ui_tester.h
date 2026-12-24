@@ -36,6 +36,8 @@
 #include "core/io/image.h"
 #include "core/object/ref_counted.h"
 
+class HtmlScreenStack;
+
 // Drives an HtmlView the way a player does, for the game's own tests (GUT, GdUnit, a plain script): finds elements by CSS
 // selector, clicks, types, presses actions, drags, waits on a clock the test owns, asserts on the page, and compares pictures
 // with goldens. The calls return true or false and keep a list of failures with what was looked for and what the page held, so
@@ -44,6 +46,7 @@ class HtmlUITester : public RefCounted {
 	GDCLASS(HtmlUITester, RefCounted);
 
 	ObjectID view_id;
+	ObjectID stack_id; // create_for_stack(): the tester drives whichever screen is on top
 	bool owns_view = false; // from_html() made the view: freed with the tester
 	double frame_time = 1.0 / 60.0;
 	double clock = 0.0; // virtual seconds the tester has advanced the view by
@@ -66,6 +69,11 @@ class HtmlUITester : public RefCounted {
 	HtmlView *_view() const;
 	bool _fail(const String &p_message);
 	HtmlUI::NodeId _resolve(const Variant &p_target, const char *p_what, bool p_report = true);
+	// {"role": "button", "name": "Buy"}: the first element the accessibility tree gives that role and that name (the name as a whole, or just
+	// a part of it when "contains" is true); INVALID_NODE when none.
+	HtmlUI::NodeId _find_by_role(const Dictionary &p_target) const;
+	// A tester made for a stack follows its top screen: called before anything that reads the view.
+	void _sync_stack();
 	bool _center_of(HtmlUI::NodeId p_node, Vector2 &r_point, const char *p_what);
 	void _send_motion(const Vector2 &p_pos, MouseButtonMask p_mask);
 	void _send_button(const Vector2 &p_pos, MouseButton p_button, bool p_pressed, bool p_double = false);
@@ -83,7 +91,11 @@ public:
 	static Ref<HtmlUITester> create(HtmlView *p_view);
 	// A view of its own (not in a scene tree, so no pixels) holding p_html: for layout, style and DOM tests that need no window.
 	static Ref<HtmlUITester> from_html(const String &p_html, const Vector2 &p_size = Vector2(800, 600), const String &p_base_path = "");
+	// A tester for a whole HtmlScreenStack: it drives whichever screen is on top, and a script that opens and closes screens goes on
+	// with the next one (wait_for_screen() waits for it).
+	static Ref<HtmlUITester> create_for_stack(HtmlScreenStack *p_stack);
 	void set_view(HtmlView *p_view);
+	HtmlScreenStack *get_stack() const;
 	HtmlView *get_view() const { return _view(); }
 
 	// ---- Finding ----
@@ -121,6 +133,11 @@ public:
 	bool wait_for(const Variant &p_condition, double p_timeout = 5.0);
 	bool wait_until_gone(const String &p_selector, double p_timeout = 5.0);
 	bool wait_for_text(const String &p_selector, const String &p_text, double p_timeout = 5.0);
+	// A stack's top screen is p_document (the end of its document path, or its node name when it has no document) and has finished entering.
+	bool wait_for_screen(const String &p_document, double p_timeout = 5.0);
+	// What a screen is called to wait_for_screen(): its document path, or its node name when it has none.
+	static String screen_name_of(HtmlView *p_view);
+	String get_screen() const; // the document path (or name) of the top screen of a stack tester, else of the view
 
 	// ---- Asserting ----
 	bool assert_exists(const String &p_selector, int p_count = -1);
@@ -133,6 +150,7 @@ public:
 	bool assert_attribute(const Variant &p_target, const String &p_name, const String &p_expected);
 	bool assert_value(const Variant &p_target, const String &p_expected);
 	bool assert_focused(const Variant &p_target);
+	bool assert_screen(const String &p_document);
 	bool assert_rect(const Variant &p_target, const Rect2 &p_expected, float p_tolerance = 0.5f);
 
 	// ---- Failures ----

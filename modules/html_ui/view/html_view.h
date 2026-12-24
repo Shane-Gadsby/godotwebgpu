@@ -1329,6 +1329,10 @@ public:
 	void set_inert(bool p_inert);
 	bool is_inert() const { return view_inert; }
 	void set_external_action_routing(bool p_enabled) { external_action_routing = p_enabled; }
+	// What the input recorder (HtmlUIRecorder, view/html_ui_recorder.cpp) listens with: told first of every event that reaches a view that
+	// takes input, or an HtmlScreenStack (p_source), before the page sees it. Null, and so one test per event, while nothing records.
+	typedef void (*InputTap)(::Node *p_source, const Ref<InputEvent> &p_event);
+	static InputTap input_tap;
 	void set_haptics_enabled(bool p_enabled) { haptics_enabled = p_enabled; }
 	bool get_haptics_enabled() const { return haptics_enabled; }
 	// UI sounds: HtmlSoundTheme, the bus and play_ui_sound (view/html_view_sound.cpp).

@@ -95,6 +95,30 @@ Ref<HtmlUITester> HtmlUITester::from_html(const String &p_html, const Vector2 &p
 	return t;
 }
 
+Ref<HtmlUITester> HtmlUITester::create_for_stack(HtmlScreenStack *p_stack) {
+	ERR_FAIL_NULL_V_MSG(p_stack, Ref<HtmlUITester>(), "HtmlUITester.create_for_stack() needs an HtmlScreenStack.");
+	Ref<HtmlUITester> t;
+	t.instantiate();
+	t->stack_id = p_stack->get_instance_id();
+	t->_sync_stack();
+	return t;
+}
+
+HtmlScreenStack *HtmlUITester::get_stack() const {
+	return ObjectDB::get_instance<HtmlScreenStack>(stack_id);
+}
+
+void HtmlUITester::_sync_stack() {
+	HtmlScreenStack *stack = get_stack();
+	if (!stack) {
+		return;
+	}
+	HtmlView *top = stack->get_top();
+	if (top && top->get_instance_id() != view_id) {
+		set_view(top);
+	}
+}
+
 void HtmlUITester::set_view(HtmlView *p_view) {
 	view_id = p_view ? p_view->get_instance_id() : ObjectID();
 	if (p_view) {
@@ -145,6 +169,10 @@ String HtmlUITester::_target_text(const Variant &p_target) const {
 	if (p_target.get_type() == Variant::STRING || p_target.get_type() == Variant::STRING_NAME) {
 		return "'" + String(p_target) + "'";
 	}
+	if (p_target.get_type() == Variant::DICTIONARY) {
+		const Dictionary d = p_target;
+		return vformat("role '%s' and name \"%s\"", String(d.get("role", String())), String(d.get("name", String())));
+	}
 	if (p_target.get_type() == Variant::OBJECT) {
 		Ref<HtmlElement> el = Object::cast_to<HtmlElement>(p_target.operator Object *());
 		if (el.is_valid() && el->is_valid()) {
@@ -155,7 +183,33 @@ String HtmlUITester::_target_text(const Variant &p_target) const {
 	return "nothing";
 }
 
+NodeId HtmlUITester::_find_by_role(const Dictionary &p_target) const {
+	HtmlView *v = _view();
+	if (!v) {
+		return INVALID_NODE;
+	}
+	const String role = String(p_target.get("role", String())).to_lower();
+	const String name = p_target.get("name", String());
+	const bool has_name = p_target.has("name");
+	const bool contains = p_target.get("contains", false);
+	const A11yTree &tree = v->get_accessibility().get_tree();
+	for (const A11yNode &a : tree.nodes) {
+		if (a.is_text || a.is_pseudo || a.node == INVALID_NODE || !v->get_dom().is_alive(a.node) || v->get_dom().get(a.node).type != NODE_ELEMENT) {
+			continue;
+		}
+		if (!role.is_empty() && String(a.aria_role).to_lower() != role) {
+			continue;
+		}
+		if (has_name && !(contains ? a.name.contains(name) : a.name.strip_edges() == name.strip_edges())) {
+			continue;
+		}
+		return a.node;
+	}
+	return INVALID_NODE;
+}
+
 NodeId HtmlUITester::_resolve(const Variant &p_target, const char *p_what, bool p_report) {
+	_sync_stack();
 	HtmlView *v = _view();
 	if (!v) {
 		_fail(String(p_what) + ": the view is gone.");
@@ -174,6 +228,13 @@ NodeId HtmlUITester::_resolve(const Variant &p_target, const char *p_what, bool 
 			}
 			return el->get_node();
 		}
+		case Variant::DICTIONARY: {
+			const NodeId n = _find_by_role(p_target);
+			if (n == INVALID_NODE && p_report) {
+				_fail(vformat("%s: no element has %s.", p_what, _target_text(p_target)));
+			}
+			return n;
+		}
 		case Variant::OBJECT: {
 			Ref<HtmlElement> el = Object::cast_to<HtmlElement>(p_target.operator Object *());
 			if (el.is_null() || !el->is_valid()) {
@@ -186,7 +247,7 @@ NodeId HtmlUITester::_resolve(const Variant &p_target, const char *p_what, bool 
 		}
 		default:
 			if (p_report) {
-				_fail(vformat("%s: the target must be a selector or an HtmlElement.", p_what));
+				_fail(vformat("%s: the target must be a selector, an HtmlElement or a {\"role\": ..., \"name\": ...} Dictionary.", p_what));
 			}
 			return INVALID_NODE;
 	}
@@ -487,8 +548,36 @@ bool HtmlUITester::press_key(Key p_key, bool p_shift, bool p_ctrl, bool p_alt) {
 }
 
 bool HtmlUITester::press_action(const StringName &p_action, double p_hold_seconds) {
+	_sync_stack();
 	HtmlView *v = _view();
 	ERR_FAIL_NULL_V(v, false);
+	if (HtmlScreenStack *stack = get_stack()) {
+		// A screen of a stack takes no actions of its own: the stack routes them (top screen first, then down, and a cancel goes back).
+		// A recorder is told of the press as it would be of a player's.
+		Ref<InputEventAction> down;
+		Ref<InputEventAction> up;
+		if (HtmlView::input_tap) {
+			down.instantiate();
+			down->set_action(p_action);
+			down->set_pressed(true);
+			down->set_strength(1.0f);
+			up.instantiate();
+			up->set_action(p_action);
+			up->set_pressed(false);
+			HtmlView::input_tap(stack, down);
+		}
+		const bool handled = stack->route_action(p_action, true);
+		step();
+		if (p_hold_seconds > 0.0) {
+			advance(p_hold_seconds);
+		}
+		if (up.is_valid()) {
+			HtmlView::input_tap(stack, up);
+		}
+		stack->route_action(p_action, false);
+		step();
+		return handled;
+	}
 	if (!InputMap::get_singleton()) {
 		// A run with no InputMap (the unit test runner): the action events and the page's own handlers, which is all routing needs.
 		const bool handled = v->route_action(p_action, true);
@@ -652,9 +741,15 @@ bool HtmlUITester::cancel() {
 // The clock
 
 void HtmlUITester::step(double p_delta) {
+	_sync_stack();
 	HtmlView *v = _view();
-	ERR_FAIL_NULL(v);
 	const double dt = p_delta < 0.0 ? frame_time : p_delta;
+	if (!v && get_stack()) {
+		clock += dt; // a stack with no screen: time still passes (the next screen may be on its way)
+		get_stack()->step_states_for_test();
+		return;
+	}
+	ERR_FAIL_NULL(v);
 	clock += dt;
 	// A screen of a stack enters over two frames of the stack's own (its enter class, so the transform and opacity of the entering style
 	// hold until then): the tester's frames count for the stack too, or a screen opened by a click stays shifted and invisible to it.
@@ -697,11 +792,14 @@ bool HtmlUITester::settle(double p_max_seconds) {
 }
 
 bool HtmlUITester::wait_for(const Variant &p_condition, double p_timeout) {
-	HtmlView *v = _view();
-	ERR_FAIL_NULL_V(v, false);
+	_sync_stack();
 	const bool is_callable = p_condition.get_type() == Variant::CALLABLE;
-	if (!is_callable && p_condition.get_type() != Variant::STRING && p_condition.get_type() != Variant::STRING_NAME) {
-		return _fail("wait_for: the condition must be a selector or a Callable that returns a bool.");
+	const bool is_role = p_condition.get_type() == Variant::DICTIONARY;
+	if (!is_callable && !is_role && p_condition.get_type() != Variant::STRING && p_condition.get_type() != Variant::STRING_NAME) {
+		return _fail("wait_for: the condition must be a selector, a {\"role\": ..., \"name\": ...} Dictionary or a Callable that returns a bool.");
+	}
+	if (!_view() && !get_stack()) {
+		ERR_FAIL_V_MSG(false, "HtmlUITester: the view is gone.");
 	}
 	const double start = clock;
 	while (true) {
@@ -716,17 +814,67 @@ bool HtmlUITester::wait_for(const Variant &p_condition, double p_timeout) {
 			}
 			met = ret.get_type() == Variant::BOOL ? (bool)ret : ret.booleanize();
 		} else {
-			Ref<HtmlElement> el = v->query_selector(String(p_condition));
-			met = el.is_valid() && _is_visible(el->get_node());
+			_sync_stack();
+			HtmlView *v = _view();
+			if (is_role) {
+				const NodeId n = _find_by_role(p_condition);
+				met = n != INVALID_NODE && _is_visible(n);
+			} else if (v) {
+				Ref<HtmlElement> el = v->query_selector(String(p_condition));
+				met = el.is_valid() && _is_visible(el->get_node());
+			}
 		}
 		if (met) {
 			return true;
 		}
 		if (clock - start >= p_timeout) {
-			return _fail(vformat("wait_for: %s was not met in %s s.", is_callable ? String("the condition") : "'" + String(p_condition) + "' visible", rtos(p_timeout)));
+			return _fail(vformat("wait_for: %s was not met in %s s.", is_callable ? String("the condition") : (is_role ? _target_text(p_condition) : "'" + String(p_condition) + "'") + " visible", rtos(p_timeout)));
 		}
 		step();
 	}
+}
+
+String HtmlUITester::screen_name_of(HtmlView *p_view) {
+	if (!p_view) {
+		return String();
+	}
+	const String path = p_view->get_base_path();
+	return path.is_empty() ? String(p_view->get_name()) : path;
+}
+
+String HtmlUITester::get_screen() const {
+	HtmlScreenStack *stack = get_stack();
+	return screen_name_of(stack ? stack->get_top() : _view());
+}
+
+bool HtmlUITester::wait_for_screen(const String &p_document, double p_timeout) {
+	HtmlScreenStack *stack = get_stack();
+	if (!stack) {
+		return _fail("wait_for_screen: this tester was not made with create_for_stack().");
+	}
+	const double start = clock;
+	while (true) {
+		HtmlView *top = stack->get_top();
+		if (top) {
+			const String name = screen_name_of(top);
+			if ((name == p_document || name.ends_with("/" + p_document) || String(top->get_name()) == p_document) && stack->get_screen_state(top) == HtmlScreenStack::STATE_ACTIVE) {
+				_sync_stack();
+				return true;
+			}
+		}
+		if (clock - start >= p_timeout) {
+			return _fail(vformat("wait_for_screen: '%s' was not the active screen in %s s (the top screen is '%s').", p_document, rtos(p_timeout), top ? screen_name_of(top) : String("<none>")));
+		}
+		step();
+	}
+}
+
+bool HtmlUITester::assert_screen(const String &p_document) {
+	const String name = get_screen();
+	if (name == p_document || name.ends_with("/" + p_document)) {
+		return true;
+	}
+	return _fail(vformat("assert_screen: the screen is '%s', expected '%s'.", name, p_document));
 }
 
 bool HtmlUITester::wait_until_gone(const String &p_selector, double p_timeout) {
@@ -1126,6 +1274,7 @@ bool HtmlUITester::compare_golden(const String &p_golden_path, double p_toleranc
 void HtmlUITester::_bind_methods() {
 	ClassDB::bind_static_method("HtmlUITester", D_METHOD("create", "view"), &HtmlUITester::create);
 	ClassDB::bind_static_method("HtmlUITester", D_METHOD("from_html", "html", "size", "base_path"), &HtmlUITester::from_html, DEFVAL(Vector2(800, 600)), DEFVAL(""));
+	ClassDB::bind_static_method("HtmlUITester", D_METHOD("create_for_stack", "stack"), &HtmlUITester::create_for_stack);
 	ClassDB::bind_method(D_METHOD("set_view", "view"), &HtmlUITester::set_view);
 	ClassDB::bind_method(D_METHOD("get_view"), &HtmlUITester::get_view);
 
@@ -1161,6 +1310,9 @@ void HtmlUITester::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("wait_for", "condition", "timeout"), &HtmlUITester::wait_for, DEFVAL(5.0));
 	ClassDB::bind_method(D_METHOD("wait_until_gone", "selector", "timeout"), &HtmlUITester::wait_until_gone, DEFVAL(5.0));
 	ClassDB::bind_method(D_METHOD("wait_for_text", "selector", "text", "timeout"), &HtmlUITester::wait_for_text, DEFVAL(5.0));
+	ClassDB::bind_method(D_METHOD("wait_for_screen", "document", "timeout"), &HtmlUITester::wait_for_screen, DEFVAL(5.0));
+	ClassDB::bind_method(D_METHOD("get_screen"), &HtmlUITester::get_screen);
+	ClassDB::bind_method(D_METHOD("assert_screen", "document"), &HtmlUITester::assert_screen);
 
 	ClassDB::bind_method(D_METHOD("assert_exists", "selector", "count"), &HtmlUITester::assert_exists, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("assert_missing", "selector"), &HtmlUITester::assert_missing);
