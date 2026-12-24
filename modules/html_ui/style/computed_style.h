@@ -1182,9 +1182,6 @@ public:
 	Ref<TextDecorationList> made_from; // the list of the style above, when this one is what css_decorations_for_children() made of it (and the line of the style last in items)
 };
 
-// What almost no element sets, in one record behind a reference (about 3 KB, half of what a ComputedStyle was): clip-path, the mask border,
-// -webkit-box-reflect, border-image, list-style-image, the gradient of a list marker's box, scroll-padding and view-timeline-inset. A style that has none of them keeps no
-// record at all (ComputedStyle::rare_box is null), and copies of a style share the record until one of them writes (rare_mut()).
 struct ScrollPaddingSides { // scroll-padding: top, right, bottom, left
 	Length v[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) };
 	bool operator==(const ScrollPaddingSides &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
@@ -1395,7 +1392,7 @@ struct ScrollAnchorStyle {
 	uint8_t scroll_snap_axis = 0; // scroll-snap-type: 0 none, 1 x, 2 y, 3 block, 4 inline, 5 both
 	uint8_t scroll_snap_strict = 0; // scroll-snap-type: 0 proximity, 1 mandatory
 	uint8_t scroll_snap_stop = 0; // 0 normal, 1 always
-	// scroll-padding (top, right, bottom, left) and view-timeline-inset are in rare().
+	// scroll-padding (top, right, bottom, left) and view-timeline-inset are in scroll_anchor().
 	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
 	uint8_t overflow_anchor = 0; // overflow-anchor: 0 auto, 1 none (scroll anchoring: view/html_view_scroll_follow.cpp)
 	uint8_t scroll_follow = 0; // -godot-scroll-follow: 0 none, 1 end (a scroll container that stays at its end as content grows)
@@ -1434,7 +1431,7 @@ struct ClipStyle {
 // Masks, mask borders and reflections.
 struct MaskStyle {
 	// CSS Masking 1: the mask-* lists (the layer count is mask_image's; the others cycle over it). clip-path, the mask border and
-	// -webkit-box-reflect are in rare().
+	// -webkit-box-reflect are in mask().
 	Vector<BackgroundLayer> mask_image; // image_kind NONE is a layer that masks nothing out
 	Vector<MaskPosition> mask_position;
 	Vector<MaskSize> mask_size;
@@ -1515,7 +1512,7 @@ const R &style_record_initial() {
 	return initial;
 }
 
-// Whether a value is the one a style with no RareStyle reads: writing it into such a style makes no record. A layer or a shape with
+// Whether a value is the one a style with no record reads: writing it into such a style makes no record. A layer or a shape with
 // nothing in it is initial whatever else it holds (nothing reads the rest).
 inline bool rare_value_initial(const BackgroundLayer &p_value, const BackgroundLayer &) {
 	return p_value.image_kind == BackgroundLayer::IMAGE_NONE;
@@ -1700,7 +1697,7 @@ struct ComputedStyle : ComputedStyleTypes {
 	const MotionStyle &motion() const;
 	// For writing: a box of its own (copied when copies of this style still share it), the initial MotionStyle in it when there was none.
 	MotionStyle &motion_mut();
-	// The members few styles set, in records of the ones that are set together (RareStyle split, task 683). Reading never makes a
+	// The members few styles set, in records of the ones that are set together (task 683). Reading never makes a
 	// record: a style without one reads the initial values. Writing goes through the _mut() accessor, which gives the style a record
 	// of its own (copied when copies of this style still share it), or through set_rare().
 #define HTML_STYLE_RECORD_MEMBER(m_type, m_name) \
