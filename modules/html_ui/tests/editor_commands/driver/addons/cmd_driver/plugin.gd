@@ -1102,6 +1102,221 @@ func run_first_hour_2d() -> void:
 	EditorInterface.set_main_screen_editor("UI")
 	await frames(10)
 
+# Layout presets (task 649): one click pins the selection like Control's anchor presets, written as CSS a person would write.
+func run_layout_presets(u: Control) -> void:
+	if u.get_designer_state()["active"] != true:
+		await press(KEY_D, true, true)
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var all_css := func() -> String:
+		return the_file_text("res://css/theme.css") + "\n" + the_file_text("res://screens/options.css")
+	var css0: String = all_css.call()
+	var added := func(now: String) -> String:
+		var out := ""
+		for line in now.split("\n"):
+			if not css0.contains(line):
+				out += line + " | "
+		return out
+	var page0: String = page_source()
+	var v0: int = hist.get_version()
+	# A flex item that has a class: its class's rule gets the margin and align-self, the page is untouched.
+	var picked: TreeItem = await select_item("div.label")
+	check("a flex item is picked for a layout preset", picked != null)
+	if picked == null:
+		return
+	var why: Variant = u.get_command_unavailable("html_ui/layout_preset_2")
+	check("the preset commands are there and enabled with an element selected", str(why) == "", str(why))
+	check("Pin to Top Right runs", u.run_command("html_ui/layout_preset_2"))
+	await frames(10)
+	var css1: String = all_css.call()
+	check("a flex item is pinned with auto margin and align-self in the rule of its class", css1.contains(".label") and css1.contains("margin-left: auto") and css1.contains("align-self: flex-start"), added.call(css1))
+	check("the page text is untouched (no style attribute, no new class)", page_source() == page0)
+	check("one undo step with a name that says what it did", hist.get_version() == v0 + 1 and hist.get_current_action_name().begins_with("Layout: Top Right"), "%d -> %d '%s'" % [v0, hist.get_version(), hist.get_current_action_name()])
+	await shot("layout_flex_item")
+	hist.undo()
+	await frames(8)
+	check("undo takes it back byte for byte", all_css.call() == css0 and page_source() == page0)
+	# A block child: pinned with position and insets in the rule of its class, and its parent is made the thing it pins to.
+	var note: TreeItem = await select_item("p.muted")
+	check("a block child is picked", note != null)
+	var fill_ok: bool = u.run_command("html_ui/layout_preset_15")
+	await frames(10)
+	var css2: String = all_css.call()
+	check("Fill Parent writes position and inset 0 to the rule of the element's class", fill_ok and css2.contains(".muted") and css2.contains("position: absolute") and css2.contains("inset: 0"), added.call(css2))
+	check("its parent is made position: relative, so it pins to the parent and not the page", css2.contains("position: relative"), added.call(css2))
+	await shot("layout_fill")
+	hist.undo()
+	await frames(8)
+	check("undo takes Fill Parent back", all_css.call() == css0 and page_source() == page0)
+	# Container presets on the row.
+	var row: TreeItem = await select_item("div.row")
+	check("a container is picked", row != null)
+	check("Make It a Grid of 3 Columns runs", u.run_command("html_ui/container_preset_4"))
+	await frames(10)
+	var css3: String = all_css.call()
+	check("a grid of three is display: grid and repeat(3, 1fr)", css3.contains("display: grid") and css3.contains("repeat(3, 1fr)"), added.call(css3))
+	await shot("layout_grid")
+	hist.undo()
+	await frames(8)
+	check("undo takes the grid back", all_css.call() == css0)
+	# An element with no id and no class: it is given a class and the rule goes in the sheet, not a style attribute.
+	var bare: TreeItem = await select_item("h2")
+	check("an element with no name is picked", bare != null)
+	if bare != null:
+		u.run_command("html_ui/layout_preset_5")
+		await frames(10)
+		var css4: String = all_css.call()
+		check("it gets a class and a rule in the sheet, centred with auto margins and fit-content, no translate", page_source().contains("class=\"h2-1\"") and css4.contains(".h2-1") and css4.contains("margin-left: auto") and css4.contains("width: fit-content") and not css4.contains("translate: -50%"), added.call(css4))
+		check("and no style attribute", not page_source().contains("style=\"position"))
+		await shot("layout_named")
+		hist.undo()
+		await frames(8)
+	check("the page and the sheets are as they were at the end", all_css.call() == css0 and page_source() == page0)
+
+# Extract a component from the selection (task 649): files, page, sheets and the registry as one undo step.
+func run_extract_component(u: Control) -> void:
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var theme0: String = the_file_text("res://css/theme.css")
+	var options0: String = the_file_text("res://screens/options.css")
+	var page0: String = page_source()
+	var v0: int = hist.get_version()
+	var head: TreeItem = await select_item("header.screen-head")
+	check("an element is picked to extract", head != null)
+	if head == null:
+		return
+	check("the name suggested is made from its class", u.get_extract_suggestion() == "my-screen-head", u.get_extract_suggestion())
+	check("two words of a name, no hyphen: refused with a reason", u.extract_component("screenhead") != OK and not FileAccess.file_exists("res://components/screenhead.html"))
+	var err: int = u.extract_component("my-screen-head")
+	await frames(12)
+	check("Extract Component runs", err == OK, str(err))
+	check("it writes the template, the sheet and the script into the component folder", FileAccess.file_exists("res://components/my-screen-head.html") and FileAccess.file_exists("res://components/my-screen-head.css") and FileAccess.file_exists("res://components/my-screen-head.gd"))
+	var template: String = the_file_text("res://components/my-screen-head.html")
+	check("the template links its sheet and holds the markup as written", template.begins_with("<link rel=\"stylesheet\" href=\"my-screen-head.css\">") and template.contains("<header class=\"screen-head\">") and template.contains("_on_back"), template.substr(0, 120))
+	check("the sheet has the rules only the element uses", the_file_text("res://components/my-screen-head.css").contains(".screen-head"))
+	check("the stub is a component script with the handler", the_file_text("res://components/my-screen-head.gd").begins_with("extends HtmlComponent") and the_file_text("res://components/my-screen-head.gd").contains("func _on_back("))
+	check("the page has the tag where the element was", page_source().contains("<my-screen-head></my-screen-head>") and not page_source().contains("<header class=\"screen-head\">"))
+	check("the theme sheet other pages link is left as it was", the_file_text("res://css/theme.css") == theme0)
+	check("it is one undo step", hist.get_version() == v0 + 1 and hist.get_current_action_name() == "Extract Component", "%d -> %d '%s'" % [v0, hist.get_version(), hist.get_current_action_name()])
+	check("the tag is a registered component and the page draws it", HtmlView.get_registered_components().has("my-screen-head"))
+	await shot("extract_component")
+	hist.undo()
+	await frames(10)
+	check("undo puts the page and the sheets back and takes the files away", page_source() == page0 and the_file_text("res://screens/options.css") == options0 and not FileAccess.file_exists("res://components/my-screen-head.html") and not FileAccess.file_exists("res://components/my-screen-head.css") and not FileAccess.file_exists("res://components/my-screen-head.gd"))
+	hist.redo()
+	await frames(10)
+	check("redo makes them again", page_source().contains("<my-screen-head></my-screen-head>") and FileAccess.file_exists("res://components/my-screen-head.html"))
+	hist.undo()
+	await frames(10)
+	check("and undo again leaves the project as it was", page_source() == page0 and not FileAccess.file_exists("res://components/my-screen-head.gd"))
+
+# The token editor (task 649).
+func run_tokens(u: Control) -> void:
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var theme0: String = the_file_text("res://css/theme.css")
+	var pane: Control = u.get_tokens_pane()
+	check("the Tokens tab is there", pane != null and find_tabs().get_tab_title(find_tabs().get_tab_count() - 1) == "Tokens")
+	if pane == null:
+		return
+	u.run_command("html_ui/show_tokens")
+	await frames(8)
+	var rows: Array = pane.describe()
+	var by_name := {}
+	for r in rows:
+		by_name[r["selector"] + " " + r["name"]] = r
+	check("the :root tokens of the linked sheet are listed", rows.size() >= 8 and by_name.has(":root --ink") and by_name.has(":root --radius"), str(rows.size()))
+	check("a colour has a colour picker, a size a number field", by_name[":root --ink"]["editor"] == "ColorPickerButton" and by_name[":root --ink"]["kind"] == "Colours" and by_name[":root --radius"]["editor"] == "SpinBox" and by_name[":root --radius"]["kind"] == "Sizes and numbers", str(by_name.get(":root --radius")))
+	await shot("tokens_pane")
+	var view: Control = u.find_children("*", "HtmlView", true, false)[0]
+	var title_color := func() -> String:
+		return view.get_element_by_id("title").get_computed_style("color")
+	var color_before: String = title_color.call()
+	var v0: int = hist.get_version()
+	check("a colour pick is written into the sheet as a patch of the value", pane.test_edit(":root", "--ink", Color("#ff8800")))
+	await frames(10)
+	var theme1: String = the_file_text("res://css/theme.css")
+	check("only that value changed in the file", theme1 == theme0.replace("--ink: #eaf0ff;", "--ink: #ff8800;") and theme1 != theme0, "%d bytes vs %d" % [theme1.length(), theme0.length()])
+	check("one undo step, named for the token", hist.get_version() == v0 + 1 and hist.get_current_action_name() == "Set --ink", hist.get_current_action_name())
+	check("the page drew it: the title is orange now", title_color.call() != color_before and title_color.call().contains("255"), title_color.call())
+	check("a number is written with its unit", pane.test_edit(":root", "--radius", 1.25))
+	await frames(10)
+	check("--radius is 1.25rem", the_file_text("res://css/theme.css").contains("--radius: 1.25rem;"), the_file_text("res://css/theme.css").substr(the_file_text("res://css/theme.css").find("--radius"), 30))
+	await shot("tokens_edited")
+	hist.undo()
+	await frames(6)
+	hist.undo()
+	await frames(8)
+	check("undo puts the sheet back", the_file_text("res://css/theme.css") == theme0)
+	check("and the page's colour", title_color.call() == color_before)
+
+# The looks of task 649, with LOOK=1: the three parts on a tall bottom panel, for the hand-off.
+func tall_panel(on: bool) -> void:
+	for p in base.find_children("*", "EditorBottomPanel", true, false):
+		p.custom_minimum_size = Vector2(0, 520) if on else Vector2.ZERO
+	await frames(6)
+
+func menu_button(u: Control, text: String) -> MenuButton:
+	for b in u.get_styles_dock().find_children("*", "MenuButton", true, false):
+		if b.text == text:
+			return b
+	return null
+
+func run_looks_649(u: Control) -> void:
+	if OS.get_environment("CMD_LOOK") == "":
+		return
+	await tall_panel(true)
+	if u.get_designer_state()["active"] != true:
+		await press(KEY_D, true, true)
+	u.run_command("html_ui/show_design")
+	await frames(6)
+	await select_item("button.toggle")
+	await shot("look_layout_before")
+	var pin: MenuButton = menu_button(u, "Pin to...")
+	if pin != null:
+		pin.get_popup().popup(Rect2i(Vector2i(pin.get_screen_position()) + Vector2i(0, 28), Vector2i(180, 0)))
+		await frames(6)
+		await shot("look_layout_menu")
+		pin.get_popup().hide()
+	u.run_command("html_ui/layout_preset_5")
+	await frames(10)
+	await shot("look_layout_centred")
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	hist.undo()
+	await frames(6)
+	await select_item("div.choices")
+	u.run_command("html_ui/container_preset_3")
+	await frames(10)
+	await shot("look_layout_grid")
+	hist.undo()
+	await frames(6)
+	# Extract: the question, then the result.
+	await select_item("header.screen-head")
+	u.run_command("html_ui/extract_component")
+	await frames(10)
+	await shot("look_extract_dialog")
+	for d in u.find_children("*", "ConfirmationDialog", true, false):
+		d.hide()
+	u.extract_component("my-screen-head")
+	await frames(14)
+	await shot("look_extract_done")
+	hist.undo()
+	await frames(8)
+	# Tokens.
+	u.run_command("html_ui/show_tokens")
+	await frames(8)
+	await shot("look_tokens")
+	u.get_tokens_pane().test_edit(":root", "--accent", Color("#4ade80"))
+	u.get_tokens_pane().test_edit(":root", "--radius", 1.5)
+	await frames(12)
+	await shot("look_tokens_edited")
+	hist.undo()
+	await frames(6)
+	hist.undo()
+	await frames(6)
+	await tall_panel(false)
+
 func _run() -> void:
 	await get_tree().create_timer(4.0).timeout
 	var page: String = OS.get_environment("CMD_PAGE")
@@ -1118,6 +1333,10 @@ func _run() -> void:
 	await run_styles_checks(u)
 	await run_menu_checks(u)
 	await run_first_hour_edit(u)
+	await run_layout_presets(u)
+	await run_extract_component(u)
+	await run_tokens(u)
+	await run_looks_649(u)
 	await run_first_hour_2d()
 	await run_palette_and_settings()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])

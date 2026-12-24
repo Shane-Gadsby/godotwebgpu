@@ -1766,6 +1766,50 @@ Each gesture is one `EditorUndoRedoManager` action; the status line and the tab 
 `tests/html_ui_designer/run.sh` drives real drags (select, marquee, resize, Shift and Alt, move, snap guide, padding and margin grips, gap bar, align, container grid, reorder, copy,
 palette insert) and checks the bytes on disk after each and after undo.
 
+## Designer: layout presets, extract a component, the token editor (task 649)
+
+**Layout presets.** The Design tab's "Pin to..." menu and the commands `html_ui/layout_preset_0..15` ("Pin to Top Left" ... "Fill Parent") are Control's 16
+anchor presets for a page: a corner, an edge, the centre, a band along an edge or the whole parent (`DesignerGeometry::layout_preset(index, context)`, index =
+vertical * 4 + horizontal, each axis start, centre, end or stretch). What an element gets depends on where it sits: an **absolute or fixed element** (or a
+block child, which is made `position: absolute`, and its parent `position: relative` when that is `static`, so it pins to the parent and not the page)
+gets the sides it is pinned to (`top`/`right`/`bottom`/`left`, the others taken away; `inset` when the preset fills the parent or the element already
+declares `inset`); **centring** on an axis is both of its sides at 0 with `margin: auto` on that axis and `width`/`height: fit-content` for a size the author left
+auto (an explicit size stays), never `left: 50%` with a `translate`, which caps a shrink-to-fit element at half its parent; a stretch takes `width` or `height` away,
+and a pin that is not centring takes away the auto margins and the `fit-content` an earlier centring wrote; a **flex item** gets `align-self` across and auto
+margins along the main axis (`flex-grow: 1` to stretch); a **grid item** gets `justify-self` and `align-self`. The "Make it a..." menu (commands
+`html_ui/container_preset_0..5`) turns the selected element into a row, a column, a centred box or a grid of 2, 3 or 4 columns
+(`DesignerGeometry::container_preset`). Both write through `DesignerPatch::plan_named()`: the same placement as every designer edit (the rule that wins the
+cascade, else a rule for the element's id or class in the page's sheet), and an element with **no id and no class**, which `plan()` would give a style attribute,
+is first given a class `<tag>-<n>` (the lowest not used in the page or its sheets) and the rule goes in the sheet; with no sheet to write to it keeps the style
+attribute. One undo step ("Layout: Top Right (align-self and auto margins)"), selection kept.
+
+**Extract component.** `html_ui/extract_component` (Element menus, the page's and the tree's right-click menus; no key) asks for a name and makes a
+component of the selected element: `ComponentExtract::make()` (pure, `editor/component_extract.*`) returns `<tag>.html` (a `<link>` to `<tag>.css`, then the
+selection's markup as written), `<tag>.css` (the rules of the sheets the page links that only the selection uses), `<tag>.gd` (`extends HtmlComponent`,
+`_ready`, an empty method for each `on:` handler the markup names) and the page with the element replaced by `<tag></tag>`. A rule is the selection's when
+each of its selectors names a class or id (outside any `:not()`) and none of the names is on an element outside the selection (`bind:class.x` counts as a
+use); a tag-only rule, one inside an at-rule or with nested rules stays. A sheet that **another page also links** is not changed: its rules are *copied*
+into the component's sheet (`ComponentSheet::shared`, found by `HtmlUIEditor`'s scan of the project's pages), so that page loses nothing; from a sheet only
+this page links they are *moved*. The files go to the project's component folder (`html_ui/components/folder`, default `res://components/`, so the registry's
+own scan finds the tag; `HtmlView.rescan_components()` runs after the write). `HtmlUIEditor::_commit_step()` takes the new files as a fourth argument, so the page,
+the sheets and the files are one undo step and undo takes the files away. The name needs a hyphen and lower case (`ComponentExtract::check_tag`), and a file
+in the folder that is there is never overwritten. Bindings in the markup still read the page's model; the status says how many. One element at a time (wrap
+several in a box first).
+
+**Token editor.** The Tokens tab of the Styles dock (`HtmlUITokensPane`, `editor/html_ui_tokens_pane.*`, reading `editor/design_tokens.*`) lists the custom
+properties that `:root`, `html`, `body` and theme variants (`[data-theme=...]`, `.dark`, `.light`, `.theme-*`) of the sheets the page links declare, grouped as
+Colours, Sizes and numbers, Fonts and Other, each with a colour picker, a number field with its unit, or a text field. An edit is
+`DesignTokens::set_value()`, a patch of that declaration's value (`!important` and spacing kept), committed as one undo step ("Set --ink"), so the page redraws
+at once. A `var(--other)` value is shown under the kind of what it names and edited as text, so an alias stays an alias. Rules inside an at-rule (a media query's
+`:root`) are not listed.
+
+**Token editor.** The Tokens tab of the Styles dock (`HtmlUITokensPane`, `editor/html_ui_tokens_pane.*`, reading `editor/design_tokens.*`) lists the custom
+properties that `:root`, `html`, `body` and theme variants (`[data-theme=...]`, `.dark`, `.light`, `.theme-*`) of the sheets the page links declare, grouped as
+Colours, Sizes and numbers, Fonts and Other, each with a colour picker, a number field with its unit, or a text field. An edit is
+`DesignTokens::set_value()`, a patch of that declaration's value (`!important` and spacing kept), committed as one undo step ("Set --ink"), so the page redraws
+at once. A `var(--other)` value is shown under the kind of what it names and edited as text, so an alias stays an alias. Rules inside an at-rule (a media query's
+`:root`) are not listed.
+
 ## Designer leftovers: group resize, arrow keys in the flow, Alt-copy of offset elements (task 384)
 
 Three gestures of the visual page designer (`editor/html_ui_designer.*`) that task 294 left out. Each is one text patch and one undo step.

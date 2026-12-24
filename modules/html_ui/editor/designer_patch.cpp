@@ -453,6 +453,123 @@ DesignerPlan DesignerPatch::plan(const DesignerPage &p_page, const Vector<Design
 	return plan;
 }
 
+namespace {
+
+// The page's text with some edits applied, over the caller's source: the plan reads the page through it.
+class PageOverride : public StyleTextSource {
+	const StyleTextSource &base;
+	String page_file;
+	String page_text;
+
+public:
+	virtual String get_text(const String &p_file) const override {
+		return p_file == page_file ? page_text : base.get_text(p_file);
+	}
+
+	PageOverride(const StyleTextSource &p_base, const String &p_file, const String &p_text) :
+			base(p_base), page_file(p_file), page_text(p_text) {}
+};
+
+} // namespace
+
+DesignerPlan DesignerPatch::plan_named(const DesignerPage &p_page, const Vector<DesignerEdit> &p_edits, const StyleTextSource &p_text, Vector<String> *r_classes) {
+	const DesignerPlan first = plan(p_page, p_edits, p_text);
+	if (!first.error.is_empty() || p_page.html_file.is_empty()) {
+		return first;
+	}
+	// Which elements have nothing to hang a rule on and would be written inline.
+	Vector<int> unnamed;
+	for (int i = 0; i < p_edits.size(); i++) {
+		const DesignerElement &e = p_edits[i].element;
+		if (!e.id.is_empty() || !e.classes.is_empty()) {
+			continue;
+		}
+		for (const StyleProperty &p : p_edits[i].properties) {
+			if (!p.value.is_empty() && preview_placement(p_page, e, p.name, p_text).where == DesignerPlacement::WHERE_INLINE) {
+				unnamed.push_back(i);
+				break;
+			}
+		}
+	}
+	if (unnamed.is_empty()) {
+		return first;
+	}
+	const String original = p_text.get_text(p_page.html_file);
+	String known = original;
+	for (int i = 0; i < p_page.sheets.size(); i++) {
+		const String file = Dictionary(p_page.sheets[i]).get("file", String());
+		if (!file.is_empty() && file != p_page.html_file) {
+			known += "\n" + p_text.get_text(file);
+		}
+	}
+	const HtmlSourceTree tree = HtmlSourceTree::scan(original);
+	Vector<int> elements;
+	tree.get_elements(elements);
+	Vector<SourceEdit> edits;
+	Vector<DesignerEdit> named = p_edits;
+	Vector<String> added;
+	for (int i : unnamed) {
+		const int ordinal = p_edits[i].element.ordinal;
+		if (ordinal < 0 || ordinal >= elements.size()) {
+			return first;
+		}
+		const String tag = p_edits[i].element.tag.is_empty() ? String("box") : p_edits[i].element.tag;
+		int n = 1;
+		while (known.contains(vformat("%s-%d", tag, n))) {
+			n++;
+		}
+		const String name = vformat("%s-%d", tag, n);
+		known += "\n" + name;
+		String error;
+		const Vector<SourceEdit> patch = HtmlSourcePatcher::set_attribute(original, tree, elements[ordinal], "class", name, &error);
+		if (!error.is_empty() || patch.is_empty()) {
+			return first;
+		}
+		for (const SourceEdit &e : patch) {
+			edits.push_back(e);
+		}
+		named.write[i].element.classes.push_back(name);
+		added.push_back(vformat("%d:%s", ordinal, name));
+	}
+	const String patched = HtmlSourcePatcher::apply_edits(original, edits);
+	const PageOverride text(p_text, p_page.html_file, patched);
+	DesignerPlan second = plan(p_page, named, text);
+	if (!second.error.is_empty()) {
+		return first;
+	}
+	for (const DesignerPlacement &pl : second.placements) {
+		if (pl.where == DesignerPlacement::WHERE_INLINE) {
+			// Some had no sheet to write into after all: the plain plan is as good.
+			bool any_new_rule = false;
+			for (const DesignerPlacement &q : second.placements) {
+				any_new_rule = any_new_rule || q.where != DesignerPlacement::WHERE_INLINE;
+			}
+			if (!any_new_rule) {
+				return first;
+			}
+		}
+	}
+	// The page's write is from the text as the user has it, with the class attributes in it.
+	bool page_written = false;
+	for (DesignerWrite &w : second.writes) {
+		if (w.file == p_page.html_file) {
+			w.old_text = original;
+			page_written = true;
+		}
+	}
+	if (!page_written) {
+		DesignerWrite w;
+		w.file = p_page.html_file;
+		w.old_text = original;
+		w.new_text = patched;
+		second.writes.insert(0, w);
+	}
+	if (r_classes) {
+		*r_classes = added;
+	}
+	return second;
+}
+
 // ---- Structure ----
 
 bool DesignerPatch::can_contain(const String &p_tag) {

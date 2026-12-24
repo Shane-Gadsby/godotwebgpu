@@ -58,6 +58,44 @@ struct SnapGuide {
 	float to = 0;
 };
 
+// The layout presets of the Design tab (task 649): the 16 places Control's anchor presets have, v * 4 + h with each axis one of
+// start, centre, end or stretch.
+enum LayoutAxis {
+	LA_START,
+	LA_CENTER,
+	LA_END,
+	LA_STRETCH,
+};
+enum { LP_COUNT = 16,
+	LP_FILL = 15 };
+
+struct LayoutPresetContext {
+	enum Kind {
+		POSITIONED, // Pinned with position and insets inside the parent.
+		FLEX_ITEM,
+		GRID_ITEM,
+	};
+	Kind kind = POSITIONED;
+	bool column = false; // A flex item: the parent's main axis runs down.
+	String position = "static"; // The element's computed position.
+	bool inset_declared = false; // A rule of the element already declares the inset shorthand: write it instead of the four sides.
+	String width = "auto"; // What the cascade declares for width and height ("auto" for none): centring keeps a size the author set and gives an auto one fit-content.
+	String height = "auto";
+	bool margin_auto[4] = { false, false, false, false }; // top, right, bottom, left: a margin the cascade declares auto, which a pin that is not centring on that axis takes away.
+};
+
+struct LayoutPresetResult {
+	Vector<StyleProperty> properties;
+	bool needs_positioned_parent = false; // POSITIONED from the flow: the parent must be position: relative to be what it pins to.
+};
+
+enum ContainerPreset {
+	CP_ROW,
+	CP_COLUMN,
+	CP_CENTRED,
+	CP_GRID,
+};
+
 // One element of the page as the designer sees it: its border box and the few computed values the arithmetic needs.
 struct DesignerItem {
 	int node = -1; // The source tree's node index.
@@ -226,6 +264,17 @@ public:
 	// The cell a flex or grid container's computed justify-content / align-items (justify-items for a grid) say, (-1, -1) when they
 	// are not one of the nine places.
 	static Vector2i container_cell(bool p_grid, bool p_column_flow, const String &p_justify, const String &p_align);
+
+	// ---- Layout presets (task 649) ----
+	// What a preset (index v * 4 + h, like Control's anchor presets: a corner, an edge, the centre, a band or the whole parent) writes
+	// on an element, as the CSS a person would write. LP_COUNT presets; the name is "Top Left", "Fill Parent" and so on.
+	static String layout_preset_name(int p_preset);
+	// The properties (value "" takes the declaration away) that pin the element. A positioned element gets position, the insets (the
+	// `inset` shorthand when the element already uses it or the preset fills the parent) and a translate to centre; a flex item gets
+	// align-self and auto margins (flex-grow to stretch along the row or column); a grid item gets justify-self and align-self.
+	static LayoutPresetResult layout_preset(int p_preset, const LayoutPresetContext &p_context);
+	// The container presets: row, column, centred, grid of p_columns. The properties of the container itself.
+	static Vector<StyleProperty> container_preset(ContainerPreset p_preset, int p_columns, bool p_was_grid, bool p_was_column);
 };
 
 } // namespace HtmlUI
