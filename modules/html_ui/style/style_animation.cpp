@@ -179,23 +179,32 @@ Shadow zero_shadow(bool p_inset, const Color &p_like) {
 	return s;
 }
 
+// The lists below (shadows, filters, transforms) are made in one block of the size of the longer, each function where it stays, from references
+// to the two they mix: before task 686 (VAL-9) the list grew by a function at a time, and both functions were copied by value first.
 bool lerp_shadows(const Vector<Shadow> &a, const Vector<Shadow> &b, double t, Vector<Shadow> &r_out) {
-	int n = MAX(a.size(), b.size());
-	r_out.clear();
+	const int n = MAX(a.size(), b.size());
+	r_out.resize(n);
+	Shadow *out = r_out.ptrw();
+	Shadow pad_a, pad_b; // the pair of a function the shorter list lacks
 	for (int i = 0; i < n; i++) {
-		Shadow sa = i < a.size() ? a[i] : zero_shadow(b[i].inset, b[i].color);
-		Shadow sb = i < b.size() ? b[i] : zero_shadow(a[i].inset, a[i].color);
+		if (i >= a.size()) {
+			pad_a = zero_shadow(b[i].inset, b[i].color);
+		}
+		if (i >= b.size()) {
+			pad_b = zero_shadow(a[i].inset, a[i].color);
+		}
+		const Shadow &sa = i < a.size() ? a[i] : pad_a;
+		const Shadow &sb = i < b.size() ? b[i] : pad_b;
 		if (sa.inset != sb.inset) {
 			return false;
 		}
-		Shadow s;
+		Shadow &s = out[i];
 		s.inset = sa.inset;
 		s.color = lerp_color(sa.color, sb.color, t);
 		s.offset_x = lerp_value(sa.offset_x, sb.offset_x, t);
 		s.offset_y = lerp_value(sa.offset_y, sb.offset_y, t);
 		s.blur = MAX(0.0f, lerp_value(sa.blur, sb.blur, t));
 		s.spread = lerp_value(sa.spread, sb.spread, t);
-		r_out.push_back(s);
 	}
 	return true;
 }
@@ -211,14 +220,22 @@ FilterFunction neutral_filter_like(const FilterFunction &f) {
 
 bool lerp_filters(const Vector<FilterFunction> &a, const Vector<FilterFunction> &b, double t, Vector<FilterFunction> &r_out) {
 	const int n = MAX(a.size(), b.size());
-	r_out.clear();
+	r_out.resize(n);
+	FilterFunction *out = r_out.ptrw();
+	FilterFunction pad_a, pad_b;
 	for (int i = 0; i < n; i++) {
-		FilterFunction fa = i < a.size() ? a[i] : neutral_filter_like(b[i]);
-		FilterFunction fb = i < b.size() ? b[i] : neutral_filter_like(a[i]);
+		if (i >= a.size()) {
+			pad_a = neutral_filter_like(b[i]);
+		}
+		if (i >= b.size()) {
+			pad_b = neutral_filter_like(a[i]);
+		}
+		const FilterFunction &fa = i < a.size() ? a[i] : pad_a;
+		const FilterFunction &fb = i < b.size() ? b[i] : pad_b;
 		if (fa.kind != fb.kind || fa.kind == FilterFunction::URL || fa.kind == FilterFunction::SHADER) {
 			return false;
 		}
-		FilterFunction f;
+		FilterFunction &f = out[i];
 		f.kind = fa.kind;
 		f.amount = lerp_value(fa.amount, fb.amount, t);
 		if (f.kind == FilterFunction::BLUR) {
@@ -229,7 +246,6 @@ bool lerp_filters(const Vector<FilterFunction> &a, const Vector<FilterFunction> 
 			f.offset_y = lerp_value(fa.offset_y, fb.offset_y, t);
 			f.color = lerp_color(fa.color, fb.color, t);
 		}
-		r_out.push_back(f);
 	}
 	return true;
 }
@@ -338,10 +354,19 @@ bool lerp_transforms(const Vector<TransformFunction> &a, const Vector<TransformF
 		r_out.push_back(f);
 		return true;
 	}
+	r_out.resize(n);
+	TransformFunction *out = r_out.ptrw();
+	TransformFunction pad_a, pad_b; // the pair of a function the shorter list lacks
 	for (int i = 0; i < n; i++) {
-		TransformFunction fa = i < a.size() ? a[i] : identity_like(b[i]);
-		TransformFunction fb = i < b.size() ? b[i] : identity_like(a[i]);
-		TransformFunction f;
+		if (i >= a.size()) {
+			pad_a = identity_like(b[i]);
+		}
+		if (i >= b.size()) {
+			pad_b = identity_like(a[i]);
+		}
+		const TransformFunction &fa = i < a.size() ? a[i] : pad_a;
+		const TransformFunction &fb = i < b.size() ? b[i] : pad_b;
+		TransformFunction &f = out[i];
 		switch (family(fa.kind)) {
 			case 0:
 				f.kind = TransformFunction::TRANSLATE;
@@ -380,16 +405,15 @@ bool lerp_transforms(const Vector<TransformFunction> &a, const Vector<TransformF
 				break;
 			}
 			default: {
-				Matrix4 out;
-				if (!css_interpolate_matrices(Matrix4::from_floats(fa.matrix), Matrix4::from_floats(fb.matrix), t, out)) {
+				Matrix4 out_matrix;
+				if (!css_interpolate_matrices(Matrix4::from_floats(fa.matrix), Matrix4::from_floats(fb.matrix), t, out_matrix)) {
 					return false;
 				}
 				f.kind = TransformFunction::MATRIX3D;
-				out.to_floats(f.matrix);
+				out_matrix.to_floats(f.matrix);
 				break;
 			}
 		}
-		r_out.push_back(f);
 	}
 	return true;
 }
