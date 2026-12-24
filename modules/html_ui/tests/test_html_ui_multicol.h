@@ -1040,4 +1040,32 @@ TEST_CASE("[HtmlUI][Multicol] the part of a box above a column-span: all ends wi
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Multicol] a container whose only content is empty inline boxes has no lines to move: it lays out where Chrome puts the boxes (task 796)") {
+	// `<i></i>` makes an inline formatting context with no line box. The columns used to look up the first line's shift and
+	// stopped with "Index p_index = 0 out of bounds". The keyword children are the page the crash was reported with.
+	const String style = "<!DOCTYPE html><style>body{margin:0}.mc{padding:5px;width:600px}</style>";
+	const char *pages[] = {
+		"<div class='mc' id='a' style='column-count:2'><i id='i'></i></div>",
+		"<div class='mc' id='a' style='column-count:2'><i id='i' style='column-count:inherit'></i><u style='column-count:initial'></u><b style='column-count:unset'></b><s></s></div>",
+		"<div class='mc' id='a' style='column-width:150px'><i id='i' style='column-width:inherit'><u></u></i></div>",
+		"<div class='mc' id='a' style='columns:3 10px'><i id='i' style='columns:unset'></i><u style='columns:initial'></u></div>",
+		"<div class='mc' id='a' style='column-count:2;column-fill:auto;height:80px'><i id='i'></i></div>",
+		"<div style='column-count:2'><div class='mc' id='a' style='column-count:2'><i id='i'></i></div></div>",
+	};
+	for (const char *page : pages) {
+		HtmlView *view = make_view(style + page);
+		const Box &a = box_of(view, "a");
+		const Box &i = box_of(view, "i");
+		// Chrome 159: an empty inline box sits at the content origin and has no size (parity fixture multicol_empty_inline).
+		CHECK(i.border_rect.position.x == a.border_rect.position.x + 5.0f);
+		CHECK(i.border_rect.position.y == a.border_rect.position.y + 5.0f);
+		CHECK(i.border_rect.size == Size2());
+		// And it lays out the same again after an edit.
+		view->get_element_by_id("a")->set_style("width", "500px");
+		view->update_now();
+		CHECK(box_of(view, "i").border_rect.size == Size2());
+		memdelete(view);
+	}
+}
+
 } // namespace TestHtmlUIMulticol
