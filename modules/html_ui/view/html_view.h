@@ -364,6 +364,7 @@ private:
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
 	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
 	bool update_queued = false;
+	bool queued_by_dom_only = false; // everything that queued the pending update was a write to the DOM (note_node_changed())
 	bool updating = false;
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
@@ -1012,6 +1013,7 @@ private:
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
 	void _update_if_pending();
 	bool _is_settled(bool p_measure_only) const;
+	bool _sync_inputs_moved() const;
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
@@ -1655,6 +1657,7 @@ public:
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
 	void queue_update();
+	void queue_update_for_dom(); // queue_update() for a write to the DOM (the update that follows has nothing more to find than that)
 	// Whether a mutation made through the API changed anything the sheets depend on.
 	void invalidate_sheets() {
 		sheets_dirty = true;

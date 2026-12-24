@@ -725,7 +725,10 @@ not the numbers.
    that is not a uniform beside it still restyles the element every frame. The lists of an animated `transform`, `filter`, `box-shadow` and
    `text-shadow` are made in one block each tick (10 animated elements: 51 heap allocations a frame, now 41). A scroll-driven animation
    (`animation-timeline: scroll()`, `view()`, a named timeline) finds its scroller once, until the tree, a style or the layout changes
-   (200 rows with a `view()` timeline: 400 ancestors walked each scrolled frame, now 0).
+   (200 rows with a `view()` timeline: 400 ancestors walked each scrolled frame, now 0). A style change that starts no transition or
+   animation is one update, not two: the view no longer runs a second, empty update on the next frame (one `set_style()` and eight frames:
+   2 updates, now 1; a device switch under 20 prompts: 2, now 1). `update_now()` on a page that has not changed still does nothing, and
+   it still sees an input device, a remapped action or a Theme's variant that changed without telling the view.
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to

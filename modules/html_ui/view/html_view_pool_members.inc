@@ -157,6 +157,7 @@ POOL_MEMBER(scrolled_boxes, KEEP, "the page's pipeline: equal to a new view's af
 POOL_MEMBER(find, REFUSED, "find in page is open")
 POOL_MEMBER(script_shader_params, REFUSED, "a script set a shader parameter")
 POOL_MEMBER(update_queued, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
+POOL_MEMBER(queued_by_dom_only, KEEP, "the page's pipeline: says whether only writes to the DOM queued the pending update, so step 0 of a pass may take it; moves with update_queued and is reset at the start of every pass")
 POOL_MEMBER(updating, REFUSED, "the view is inside an update")
 POOL_MEMBER(update_timings, COUNTER, "a count of work done, over the view's whole life")
 POOL_MEMBER(update_serial, RESET, "FIRST_USE: the count of updates starts at 0 for each use")

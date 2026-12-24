@@ -632,6 +632,7 @@ static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
 }
 
 void HtmlView::queue_update() {
+	queued_by_dom_only = false;
 	update_queued = true; // (what is under the pointer is where the last update left it until the next one: the hit memo stays)
 }
 
@@ -655,7 +656,16 @@ void HtmlView::note_node_changed(NodeId p_node) {
 			}
 		}
 	}
-	queue_update();
+	queue_update_for_dom();
+}
+
+// A write to the DOM asks for an update that nothing else is needed for: when it is all that asked, the writes a pass makes in its step 0
+// (the view's own: glyph labels, data-theme, the device's state) are taken by that pass and queue nothing for the next frame.
+void HtmlView::queue_update_for_dom() {
+	if (!update_queued) {
+		update_queued = true;
+		queued_by_dom_only = true;
+	}
 }
 
 // The text that uses one of these families (lower case) is measured and drawn again: its elements are marked for layout and paint,
@@ -888,7 +898,15 @@ void HtmlView::_update(bool p_force, bool p_measure_only) {
 // waiting (pictures, fonts, an update that gave up, the size, an animation a script changed). A script that reads a rectangle or a
 // computed style every frame (a marker that follows an element) asks for one each time; it is the same page, so it costs nothing.
 bool HtmlView::_is_settled(bool p_measure_only) const {
-	return !p_measure_only && update_serial != 0 && !update_suspended && !anim_dirty && image_waits.is_empty() && !font_display.is_loading() && laid_out_size == _layout_size();
+	return !p_measure_only && update_serial != 0 && !update_suspended && !anim_dirty && image_waits.is_empty() && !font_display.is_loading() && laid_out_size == _layout_size() && !_sync_inputs_moved();
+}
+
+// Whether something the step-0 writers read has moved without telling the view: the input device (or a pad's family), a remapped action or
+// another glyph set under a prompt, the theme variant a Theme above the page carries (a Control's theme change reaches the page at the end of
+// the frame). A frame notices these itself (_frame() queues an update); a forced update has to look, now that a style change no longer keeps
+// the next frame's pass alive (task 786).
+bool HtmlView::_sync_inputs_moved() const {
+	return HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale() || _get_effective_theme_variant() != seen_theme_variant;
 }
 
 void HtmlView::_update_once(bool p_force, bool p_measure_only) {
@@ -914,6 +932,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	}
 	updating = true;
 	update_queued = false;
+	queued_by_dom_only = false;
 	_use_font_faces();
 	// A frame's update does not wait for pictures; a forced one (update_now()) is the synchronous update and decodes them in place.
 	HtmlUI::ImageDecodeScope image_scope(async_image_decode && !p_force, &image_waits);
@@ -933,6 +952,13 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	_sync_device();
 	_sync_prompts();
 	_sync_cursor_element();
+	// What these wrote to the DOM (a glyph label, data-theme, the device's state) queued an update, as every write does; the style pass below
+	// reads it all, so this pass is the one it asked for and the next frame has nothing to do for it. Anything else that asked (a handler of
+	// a toggle event changing a model), and every write from here on (a placed popup, a handler of an event the layout fires), still queues
+	// the next frame's pass (task 786).
+	if (queued_by_dom_only) {
+		update_queued = false;
+	}
 	// A scroll moves what anchored boxes are positioned against, and may flip them to another side: tell their @container anchored()
 	// conditions before style runs. (A layout run reports it again at its end, below.)
 	if (layout_tree.has_anchored && style_engine.has_container_queries()) {
@@ -995,7 +1021,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			cull_cache.invalidate(); // at once: an update that gives up before painting must not leave the next one a stale answer
 		}
 		style_full = false;
-		if (changed || style_engine.has_active_animations()) {
+		if (style_engine.has_active_animations()) {
 			animating = true; // transitions may have started (a new one shows its old value, so it changes nothing yet)
 		}
 		// The sheets were handed over again, but the @font-face rules say what they did (src, descriptors, the file they are relative to)
@@ -1033,7 +1059,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			if (!font_display.is_loading() && _restyle_font_readers(Vector<String>(), true)) {
 				changed = style_engine.update(dom, style_result, false) || changed;
 				cull_cache.invalidate();
-				animating = animating || changed;
+				animating = animating || style_engine.has_active_animations();
 			}
 		}
 	}
@@ -1101,7 +1127,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 					break;
 				}
 				if (style_engine.update(dom, style_result, false)) {
-					animating = true;
+					animating = animating || style_engine.has_active_animations();
 				}
 				_layout_main(size);
 			}
@@ -1119,7 +1145,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 				break;
 			}
 			if (style_engine.update(dom, style_result, false)) {
-				animating = true;
+				animating = animating || style_engine.has_active_animations();
 			}
 			_layout_main(size);
 		}
@@ -1134,7 +1160,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 					break;
 				}
 				if (style_engine.update(dom, style_result, false)) {
-					animating = true;
+					animating = animating || style_engine.has_active_animations();
 				}
 				_layout_main(size);
 				_apply_scroll_offsets();
