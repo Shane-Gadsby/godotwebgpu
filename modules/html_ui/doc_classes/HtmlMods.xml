@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlMods" inherits="Object" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Finds and loads mods for [HtmlView] pages, and holds the developer's policy for the scripts mods ship.
+	</brief_description>
+	<description>
+		A mod is a folder with a [code]mod.json[/code] manifest, usually under [code]user://mods[/code] (the project setting [code]html_ui/mods/folder[/code]). It can hold pages, style sheets, components and the scripts of both. See [HtmlMod] for the manifest.
+		[b]The developer decides what a mod's scripts may do, never the mod.[/b] A mod's manifest only says what it asks for. The policy is one of [enum ScriptPolicy]: [constant SCRIPTS_NONE] (the default: scripts are not loaded at all), [constant SCRIPTS_SANDBOXED] (confined scripts, not built yet: it runs no script, and never falls back to full), and [constant SCRIPTS_FULL] (scripts run as the game's own code, with engine access: for mods you wrote or reviewed). A policy is set for a mod id, for a [i]source[/i] (every mod under a folder), or for all mods; the id wins over the source, the longest source folder wins over a shorter one, and the default is the project setting [code]html_ui/mods/default_script_policy[/code].
+		[codeblock]
+		HtmlMods.set_source_policy("res://official_mods", HtmlMods.SCRIPTS_FULL)
+		HtmlMods.set_source_policy("user://mods/workshop", HtmlMods.SCRIPTS_NONE)
+		for mod in HtmlMods.scan():
+		    if mod.is_valid():
+		        print(mod.get_name(), " ", mod.get_version())
+		var mod := HtmlMods.load_mod("user://mods/dark-shop")
+		mod.load_page($HtmlView, "shop")
+		[/codeblock]
+		The pages of a mod are always sandboxed views (see [member HtmlView.sandbox]), whatever the script policy: a page's own expressions are not scripts. On a web export [constant SCRIPTS_FULL] is refused unless the project setting [code]html_ui/mods/allow_full_on_web[/code] is on, because a full script there can reach [code skip-lint]JavaScriptBridge.eval()[/code], which runs any JavaScript in the game's page.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clear_policies" qualifiers="static">
+			<return type="void" />
+			<description>
+				Forgets every policy set in code: the mod ids, the sources and the default set by [method set_default_script_policy]. The project setting applies again.
+			</description>
+		</method>
+		<method name="get_default_script_policy" qualifiers="static">
+			<return type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				The policy for a mod that no id and no source names: the one set with [method set_default_script_policy], else the project setting [code]html_ui/mods/default_script_policy[/code] ([constant SCRIPTS_NONE] unless changed).
+			</description>
+		</method>
+		<method name="get_mods_folder" qualifiers="static">
+			<return type="String" />
+			<description>
+				The folder [method scan] looks in without an argument: the project setting [code]html_ui/mods/folder[/code], [code]user://mods[/code] by default.
+			</description>
+		</method>
+		<method name="get_script_policy" qualifiers="static">
+			<return type="int" enum="HtmlMods.ScriptPolicy" />
+			<param index="0" name="id" type="String" />
+			<param index="1" name="folder" type="String" default="&quot;&quot;" />
+			<description>
+				What the developer set for the mod [param id] that lives in [param folder]: its own policy, else the one of the longest source folder that holds [param folder], else the default. This is the configured policy; what a mod really gets is [method HtmlMod.get_policy], after the platform's limits.
+			</description>
+		</method>
+		<method name="load_mod" qualifiers="static">
+			<return type="HtmlMod" />
+			<param index="0" name="folder" type="String" />
+			<description>
+				Reads the manifest in [param folder] and registers the mod's components under the tag [code]id-name[/code]. A component's script is loaded only when the policy allows it. Returns [code]null[/code] when the folder has no [code]mod.json[/code]. A mod with a bad manifest is returned too, with [method HtmlMod.is_valid] false and the reasons in [method HtmlMod.get_messages].
+			</description>
+		</method>
+		<method name="scan" qualifiers="static">
+			<return type="HtmlMod[]" />
+			<param index="0" name="folder" type="String" default="&quot;&quot;" />
+			<description>
+				Reads the manifest of every mod folder in [param folder] (default [method get_mods_folder]), sorted by folder name. Nothing is registered and no script is loaded, so it is safe to run on mods the player has just installed, to list them.
+			</description>
+		</method>
+		<method name="set_default_script_policy" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				Sets the policy for every mod that no id and no source names.
+			</description>
+		</method>
+		<method name="set_mod_policy" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="id" type="String" />
+			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				Sets the policy of the mod with this id. It wins over the policy of the mod's source folder. Use it to pin one reviewed mod to [constant SCRIPTS_FULL] in a folder otherwise given less.
+			</description>
+		</method>
+		<method name="set_source_policy" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="folder" type="String" />
+			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				Sets the policy of every mod whose folder is inside [param folder] (the game's own mods, a workshop folder). A longer source folder wins over a shorter one.
+			</description>
+		</method>
+	</methods>
+	<constants>
+		<constant name="SCRIPTS_NONE" value="0" enum="ScriptPolicy">
+			Scripts are not loaded at all, not even compiled (a script's [code]static var[/code] initialisers run when it compiles). The mod's pages, style sheets, files and components without scripts work. The default.
+		</constant>
+		<constant name="SCRIPTS_SANDBOXED" value="1" enum="ScriptPolicy">
+			Scripts run confined to what the game hands them. Not built yet: a mod under this policy runs no script and says so in [method HtmlMod.get_messages]. It never falls back to [constant SCRIPTS_FULL].
+		</constant>
+		<constant name="SCRIPTS_FULL" value="2" enum="ScriptPolicy">
+			Scripts run as the game's own code, with full engine access: [code skip-lint]OS[/code], files, the scene tree. Only for mods you wrote or have reviewed. On a web export it needs the project setting [code]html_ui/mods/allow_full_on_web[/code].
+		</constant>
+		<constant name="MOD_API_VERSION" value="1">
+			The version of the mod format this engine reads. A manifest with a higher [code]"api"[/code] number is refused.
+		</constant>
+	</constants>
+</class>

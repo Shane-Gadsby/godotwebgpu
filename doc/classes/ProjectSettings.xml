@@ -1699,6 +1699,15 @@
 		<member name="html_ui/limits/update_budget_ms" type="int" setter="" getter="" default="1000">
 			How long one update (style, layout, and display list) of a page can take, in milliseconds. When an update runs over, it stops and the page stays on screen as it was last drawn, without being interactive, until the document, a stylesheet, or the size changes. [code]0[/code] is no limit. See [member HtmlView.update_budget_ms].
 		</member>
+		<member name="html_ui/mods/allow_full_on_web" type="bool" setter="" getter="" default="false">
+			Whether a web export may run the scripts of a mod under the policy [constant HtmlMods.SCRIPTS_FULL]. Off by default: a full script on the web can reach [code skip-lint]JavaScriptBridge.eval()[/code], which runs any JavaScript in the game's page, so the mod's scripts are not loaded. Other platforms are not affected.
+		</member>
+		<member name="html_ui/mods/default_script_policy" type="int" setter="" getter="" default="0">
+			What the scripts of a mod may do when [method HtmlMods.set_mod_policy], [method HtmlMods.set_source_policy] and [method HtmlMods.set_default_script_policy] have not said: [code]0[/code] None (scripts are not loaded), [code]1[/code] Sandboxed (not built yet: runs no script), [code]2[/code] Full (the game's own code, with engine access). A mod never sets its own policy.
+		</member>
+		<member name="html_ui/mods/folder" type="String" setter="" getter="" default="&quot;user://mods&quot;">
+			The folder [method HtmlMods.scan] looks in without an argument: one folder per mod, each with a [code]mod.json[/code].
+		</member>
 		<member name="html_ui/scrollbars/style" type="int" setter="" getter="" default="0">
 			Whether scrollbars take room beside the content or float over it: [code]0[/code] is Overlay (a slim thumb and nothing else), [code]1[/code] Classic (a track and a thumb). A view's [member HtmlView.scrollbar_style] takes precedence.
 		</member>
