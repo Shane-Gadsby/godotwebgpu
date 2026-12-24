@@ -1684,7 +1684,7 @@
 		<member name="html_ui/limits/max_import_depth" type="int" setter="" getter="" default="8">
 			How many levels of [code]@import[/code] are followed. [code]0[/code] turns [code]@import[/code] off. See [member HtmlView.max_import_depth].
 		</member>
-		<member name="html_ui/limits/max_selector_complexity" type="int" setter="" getter="" default="64">
+		<member name="html_ui/limits/max_selector_complexity" type="int" setter="" getter="" default="256">
 			The most simple selectors in one selector. A rule with a more complex selector is dropped. [code]0[/code] is no limit. See [member HtmlView.max_selector_complexity].
 		</member>
 		<member name="html_ui/limits/max_style_rules" type="int" setter="" getter="" default="50000">

@@ -582,7 +582,7 @@ const PseudoLists &pseudo_lists() {
 		return lists;
 	}
 	done = true;
-	for (const char *name_text : { "before", "after", "first-line", "first-letter", "marker", "placeholder", "selection", "backdrop", "file-selector-button", "cue", "grammar-error", "spelling-error", "target-text", "highlight(x)", "part(x)", "slotted(a)" }) {
+	for (const char *name_text : { "before", "after", "first-line", "first-letter", "marker", "placeholder", "selection", "backdrop", "details-content", "file-selector-button", "cue", "grammar-error", "spelling-error", "target-text", "highlight(x)", "part(x)", "slotted(a)" }) {
 		const String n = name_text;
 		const String name = n.get_slicec('(', 0);
 		if (selector_parses("a::" + n)) {

@@ -695,4 +695,173 @@ TEST_CASE("[HtmlUI][Counters][Partial] nested counters, and a list on a page wit
 	memdelete(v);
 }
 
+// ---- A row that counts itself (task 630) ----
+
+static const char *OWN_CSS = "#list { counter-reset: n } .row { height: 24px; counter-increment: n } .row::before { content: counter(n) '. ' }";
+
+static Ref<HtmlElement> own_row(HtmlView *p_view, const String &p_text) {
+	Ref<HtmlElement> row = p_view->create_element("div");
+	row->set_attribute("class", "row");
+	row->set_text_content(p_text);
+	return row;
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][OwnOps] a row that holds the counter itself is laid out alone when it changes size or comes at the end") {
+	for (const int rows : { 60, 600 }) {
+		HtmlView *v = make_view(OWN_CSS, rows_page(rows, "<p id=after>after</p>"));
+		CHECK(v->get_layout_tree().counters_author);
+		CHECK(generated(v).begins_with("b:1. |b:2. |b:3. "));
+		// Its size changes (a selected row, a row that grows): the page was laid out in full of its rows before.
+		for (int i = 0; i < 3; i++) {
+			EDIT_OF(v, v->get_element_by_id("r5")->set_style("height", vformat("%dpx", 30 + i)), size);
+			CHECK_MESSAGE(size.partial, "a size change, ", rows, " rows");
+			CHECK_MESSAGE(size.blocks < 12, "a size change laid out ", size.blocks, " blocks, ", rows, " rows");
+			CHECK(fresh_difference(v, OWN_CSS).is_empty());
+		}
+		for (int i = 0; i < 3; i++) {
+			EDIT_OF(v, v->get_element_by_id("r7")->set_style("padding", vformat("%dpx", 2 + i)), padding);
+			CHECK_MESSAGE(padding.partial, "a padding change, ", rows, " rows");
+			CHECK_MESSAGE(padding.blocks < 12, "a padding change laid out ", padding.blocks, " blocks, ", rows, " rows");
+			CHECK(fresh_difference(v, OWN_CSS).is_empty());
+		}
+		// A row at the end: nothing after it reads the counter.
+		for (int i = 0; i < 3; i++) {
+			EDIT_OF(v, v->get_element_by_id("list")->append_child(own_row(v, "added")), added);
+			CHECK_MESSAGE(added.partial, "an appended row, ", rows, " rows");
+			CHECK_MESSAGE(added.blocks < 12, "an appended row laid out ", added.blocks, " blocks, ", rows, " rows");
+			CHECK(fresh_difference(v, OWN_CSS).is_empty());
+		}
+		CHECK(generated(v).contains(vformat("b:%d. ", rows + 3)));
+		memdelete(v);
+	}
+}
+
+TEST_CASE("[HtmlUI][Counters][Partial][OwnOps] a row that holds the counter itself and numbers what is after it is laid out as a fresh page is") {
+	HtmlView *v = make_view(OWN_CSS, rows_page(40, "<p id=after>after</p>"));
+	{
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "middle"), v->get_element_by_id("r10")), middle);
+		CHECK(generated(v).contains("b:11. "));
+		CHECK(generated(v).contains("b:41. "));
+		CHECK(fresh_difference(v, OWN_CSS).is_empty());
+	}
+	{
+		EDIT_OF(v, v->get_element_by_id("r20")->set_style("counter-increment", "n 5"), step);
+		CHECK(fresh_difference(v, OWN_CSS).is_empty());
+	}
+	{
+		EDIT_OF(v, v->get_element_by_id("r30")->set_style("display", "none"), gone);
+		CHECK(fresh_difference(v, OWN_CSS).is_empty());
+		EDIT_OF(v, v->get_element_by_id("r30")->set_style("display", "block"), back);
+		CHECK(fresh_difference(v, OWN_CSS).is_empty());
+		EDIT_OF(v, v->get_element_by_id("r39")->set_style("display", "none"), last_gone);
+		CHECK(fresh_difference(v, OWN_CSS).is_empty());
+		EDIT_OF(v, v->get_element_by_id("r39")->set_style("display", "block"), last_back);
+		CHECK(fresh_difference(v, OWN_CSS).is_empty());
+	}
+	// A row that makes a counter of its own, in a list that counts: it nests a scope the rows around it do not see.
+	{
+		EDIT_OF(v, v->get_element_by_id("r15")->set_style("counter-reset", "n 100"), reset);
+		CHECK(fresh_difference(v, OWN_CSS).is_empty());
+	}
+	// Two rows at once at the end.
+	{
+		EDIT_OF(v, {
+			v->get_element_by_id("list")->append_child(own_row(v, "one"));
+			v->get_element_by_id("list")->append_child(own_row(v, "two")); }, two);
+		CHECK(fresh_difference(v, OWN_CSS).is_empty());
+	}
+	memdelete(v);
+}
+
+static String list_page(int p_items, const String &p_attrs) {
+	String h = "<body><div id=wrap><ol id=list " + p_attrs + ">";
+	for (int i = 0; i < p_items; i++) {
+		h += vformat("<li id=i%d>item %d</li>", i, i);
+	}
+	return h + "</ol><div id=tag></div></div></body>";
+}
+
+static const char *LIST_CSS = "li { height: 24px } #tag { counter-reset: z } li::marker { content: counter(list-item) '. ' }";
+
+TEST_CASE("[HtmlUI][Counters][Partial][OwnOps] list items of a list on a page with counters are laid out alone, and a list that counts down is not") {
+	for (const int items : { 40, 400 }) {
+		HtmlView *v = make_view(LIST_CSS, list_page(items, ""));
+		CHECK(v->get_layout_tree().counters_author);
+		CHECK(generated(v).begins_with("m:1. |m:2. |m:3. "));
+		for (int i = 0; i < 3; i++) {
+			EDIT_OF(v, v->get_element_by_id("i5")->set_style("height", vformat("%dpx", 30 + i)), size);
+			CHECK_MESSAGE(size.partial, "an item that changes size, ", items, " items");
+			CHECK_MESSAGE(size.blocks < 12, "an item that changes size laid out ", size.blocks, " blocks, ", items, " items");
+			CHECK(fresh_difference(v, LIST_CSS).is_empty());
+		}
+		for (int i = 0; i < 3; i++) {
+			Ref<HtmlElement> li = v->create_element("li");
+			li->set_text_content("added");
+			EDIT_OF(v, v->get_element_by_id("list")->append_child(li), added);
+			CHECK_MESSAGE(added.partial, "an appended item, ", items, " items");
+			CHECK_MESSAGE(added.blocks < 12, "an appended item laid out ", added.blocks, " blocks, ", items, " items");
+			CHECK(fresh_difference(v, LIST_CSS).is_empty());
+		}
+		CHECK(generated(v).contains(vformat("m:%d. ", items + 3)));
+		// An item in the middle numbers the ones after it.
+		{
+			Ref<HtmlElement> li = v->create_element("li");
+			li->set_text_content("middle");
+			EDIT_OF(v, v->get_element_by_id("list")->insert_before(li, v->get_element_by_id("i3")), middle);
+			CHECK(generated(v).contains("m:4. |"));
+			CHECK(fresh_difference(v, LIST_CSS).is_empty());
+		}
+		memdelete(v);
+	}
+	// A list on a page with no counters of its own: an item that changes size keeps its boxes, and so its number.
+	for (const int items : { 40, 400 }) {
+		const String bare = "li { height: 24px }";
+		HtmlView *b = make_view(bare, list_page(items, ""));
+		CHECK_FALSE(b->get_layout_tree().counters_author);
+		for (int i = 0; i < 3; i++) {
+			EDIT_OF(b, b->get_element_by_id("i5")->set_style("height", vformat("%dpx", 30 + i)), size);
+			CHECK_MESSAGE(size.partial, "a bare list, an item that changes size, ", items, " items");
+			CHECK_MESSAGE(size.blocks < 12, "a bare list, an item that changes size laid out ", size.blocks, " blocks, ", items, " items");
+			CHECK(fresh_difference(b, bare).is_empty());
+		}
+		{
+			Ref<HtmlElement> li = b->create_element("li");
+			li->set_text_content("added");
+			EDIT_OF(b, b->get_element_by_id("list")->append_child(li), added);
+			CHECK(fresh_difference(b, bare).is_empty());
+			CHECK(generated(b).contains(vformat("m:%d. ", items + 1)));
+		}
+		{
+			EDIT_OF(b, b->get_element_by_id("i5")->set_style("display", "none"), gone);
+			CHECK(fresh_difference(b, bare).is_empty());
+		}
+		memdelete(b);
+	}
+	// <ol reversed>: the first number is the count of items, so an item that comes changes every number: a fresh page is what it must equal.
+	HtmlView *v = make_view(LIST_CSS, list_page(12, "reversed"));
+	CHECK(generated(v).begins_with("m:12. |m:11. |m:10. "));
+	for (int i = 0; i < 3; i++) {
+		Ref<HtmlElement> li = v->create_element("li");
+		li->set_text_content("added");
+		EDIT_OF(v, v->get_element_by_id("list")->append_child(li), added);
+		CHECK(fresh_difference(v, LIST_CSS).is_empty());
+	}
+	CHECK(generated(v).begins_with("m:15. |m:14. |m:13. "));
+	{
+		EDIT_OF(v, v->get_element_by_id("i5")->set_style("height", "40px"), size);
+		CHECK(fresh_difference(v, LIST_CSS).is_empty());
+	}
+	memdelete(v);
+	// counter-reset: n reversed(n) on a row's list.
+	const String css = "#list { counter-reset: reversed(n) } .row { height: 24px; counter-increment: n -1 } .row::before { content: counter(n) '. ' }";
+	v = make_view(css, rows_page(12, ""));
+	CHECK(generated(v).begins_with("b:12. |b:11. |b:10. "));
+	for (int i = 0; i < 3; i++) {
+		EDIT_OF(v, v->get_element_by_id("list")->append_child(own_row(v, "added")), added);
+		CHECK(fresh_difference(v, css).is_empty());
+	}
+	CHECK(generated(v).begins_with("b:15. |b:14. "));
+	memdelete(v);
+}
+
 } // namespace TestHtmlUIPropertyCounters

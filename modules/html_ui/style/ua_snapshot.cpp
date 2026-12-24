@@ -396,14 +396,19 @@ template <bool W>
 void ser_simple(Ar<W> &ar, SimpleSelector &s) {
 	ar.en(s.type);
 	ar.en(s.attr_op);
-	ar.flag(s.case_insensitive);
+	bool case_insensitive = s.case_insensitive;
+	ar.flag(case_insensitive);
+	s.case_insensitive = case_insensitive;
 	ar.en(s.pseudo);
 	ar.en(s.pseudo_element);
 	ar.name(s.name);
-	ar.str(s.value);
-	ar.i32(s.nth_a);
-	ar.i32(s.nth_b);
-	bool has_argument = W && s.argument;
+	String value = W ? s.value() : String();
+	ar.str(value);
+	int32_t nth_a = W ? s.nth_a() : 0;
+	int32_t nth_b = W ? s.nth_b() : 0;
+	ar.i32(nth_a);
+	ar.i32(nth_b);
+	bool has_argument = W && s.argument();
 	ar.flag(has_argument);
 	if (has_argument) {
 		if (ar.depth >= 16) {
@@ -416,13 +421,22 @@ void ser_simple(Ar<W> &ar, SimpleSelector &s) {
 			~Leave() { depth--; }
 		} leave{ ar.depth };
 		if constexpr (W) {
-			ser_selector_list(ar, const_cast<SelectorList &>(*s.argument));
+			ser_selector_list(ar, const_cast<SelectorList &>(*s.argument()));
 		} else {
 			SelectorList *list = nullptr;
-			s.argument_holder = css_new_selector_list_holder(list);
-			s.argument = list;
+			s.set_extra(css_new_selector_list_holder(list));
 			ser_selector_list(ar, *list);
 		}
+	}
+	if constexpr (!W) {
+		if (!value.is_empty()) {
+			if (s.has_extra) {
+				ar.ok = false; // a value and a selector list in one simple selector: the parser makes none
+				return;
+			}
+			s.set_value(value);
+		}
+		s.set_nth(nth_a, nth_b);
 	}
 }
 
@@ -572,8 +586,8 @@ struct Pointers {
 					simple_ids[&ss] = simples.size();
 				}
 				simples.push_back(&ss);
-				if (ss.argument) {
-					add(*ss.argument);
+				if (ss.argument()) {
+					add(*ss.argument());
 				}
 			}
 		}

@@ -53,6 +53,15 @@ const CssAtRuleFields &css_empty_at_rule() {
 
 CssWorkCounters g_css_work;
 
+void css_build_delimiter_strings(String r_chars[128]) {
+	// Index 0 is not made with String::chr(0): that prints "Unexpected NUL character" (once, on the first page with a delimiter).
+	// A NUL in a style sheet is U+FFFD, as the CSS preprocessing says, which is what _delimiter_string() returns for it.
+	r_chars[0] = String::chr((char32_t)0xFFFD);
+	for (int i = 1; i < 128; i++) {
+		r_chars[i] = String::chr((char32_t)i);
+	}
+}
+
 namespace {
 
 static constexpr int32_t EOF_CP = 0x110000;
@@ -105,11 +114,7 @@ static bool _may_need_lowering(const String &p_s) {
 // allocates nothing.
 struct DelimiterStrings {
 	String chars[128];
-	DelimiterStrings() {
-		for (int i = 0; i < 128; i++) {
-			chars[i] = String::chr((char32_t)i);
-		}
-	}
+	DelimiterStrings() { css_build_delimiter_strings(chars); }
 };
 
 static const DelimiterStrings &_delimiter_strings() {

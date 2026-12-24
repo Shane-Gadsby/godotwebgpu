@@ -393,8 +393,8 @@ static void node_size_count_selectors(const SelectorList &p_list, int64_t &r_sel
 		for (const CompoundSelector &c : sel.compounds) {
 			r_simples += c.simple.size();
 			for (const SimpleSelector &ss : c.simple) {
-				if (ss.argument) {
-					node_size_count_selectors(*ss.argument, r_selectors, r_compounds, r_simples);
+				if (ss.argument()) {
+					node_size_count_selectors(*ss.argument(), r_selectors, r_compounds, r_simples);
 				}
 			}
 		}

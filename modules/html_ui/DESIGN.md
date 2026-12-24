@@ -93,7 +93,11 @@ with author counters (`LayoutTree::counters_author`) keeps the counters in scope
 made by the build when `StyleResult::may_have_counters`): a subtree built again starts from them, and the layout stays in part when what
 it leaves for the rest of the page is what it left before, or changed only where nothing after it reads that counter (the states of the
 elements after it follow); else it is made in full. A list item numbered outside a list (`counters_exotic`), a page with a top layer
-and one past `CounterStates::MAX_INSTANCES` lay out in full; plain lists stay incremental on their own.
+and one past `CounterStates::MAX_INSTANCES` lay out in full; plain lists stay incremental on their own. A child that applies counter
+properties of its own (a row with `counter-increment`, a list item) is built alone like any other when the counters are known and none
+of them counts down (`CounterStates::reversed`, an `<ol reversed>`: their start value counts the list, which the child is one of;
+`FlowCtx::plan_child_rebuild()`), so a size change or a row at the end of a counted list lays out that row, not the list (task 630). On a
+page with no author counters a list item whose geometry alone changed keeps its boxes (the same function).
 
 MSDF text: text is drawn from the text server's bitmap glyph atlas at the rendered size, or from multichannel signed
 distance field glyphs. Layout always measures with the bitmap fonts, so geometry is identical in every mode; only paint
@@ -466,6 +470,13 @@ back the run starts. `compounds[i]`, `compounds.back()` and range-for hand out `
 not to be kept; keep the array or `&simple[0]`). The matcher and the `:has()` walk name a compound by the index of its first simple selector
 (`at_start()`, `prev_start()`, `next_start()`, `subject_start()`). The parser builds `CompoundBuild`s on a per thread stack and `assign()` moves them into
 the one exactly sized block; a compound of more than 32,767 simple selectors is an invalid selector. The snapshot bytes are as they were.
+
+A `SimpleSelector` is 24 bytes (task 783): the small fields (type, operator, pseudo, combinator, run position, `has_extra`), `name`, and one slot that is
+either a `String` (an attribute's value, the text of `:lang()`, `:dir()`, `:-godot-device()`) or a counted reference to a `SelectorExtra` (the An+B of
+`:nth-*()` and the `SelectorList` of `:not()`, `:is()`, `:where()`, `:has()` and `nth-child(of S)`), told apart by `has_extra`. Read them through
+`value()`, `nth_a()`, `nth_b()` and `argument()`; the parser and the snapshot loader write them with `set_value()`, `set_extra()` and `set_nth()`
+(on a simple selector no one else holds yet: an extra is shared by copies and never changed after the parse). A selector with neither has no second
+block. The snapshot bytes are as they were.
 
 `:has()`: a relative `SelectorList` (`compounds[0].combinator` relates the first compound to the anchor), matched forward by
 `_has_match_from`, a leaf of the style-sharing fingerprint, and spending the selector matcher's 50000-step budget. Invalidation is
