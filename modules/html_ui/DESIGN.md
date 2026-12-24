@@ -2831,7 +2831,7 @@ Immutable once built.
   `UaSnapshot::read_standard()` / `read_quirks()` (`style/ua_snapshot.cpp`) read it back, 5 ms to 1.3 ms natively and about 18 ms to
   5 ms on the web (task 556). The engine itself writes the file (`tests/ua_snapshot/regenerate.sh`; one function per structure serves
   both directions), `css_properties_gen.py` embeds it as `ua_snapshot.gen.h` when it carries the SHA-256 of `ua_stylesheet.css`,
-  `ua_media.css` and `properties.json`, and warns and leaves it out when it does not, so a stale file costs the old start-up time and
+  `ua_media.css` (both as embedded, without their comments: `embedded_css()`, task 820; a comment keeps its line breaks, so line numbers match the file) and `properties.json`, and warns and leaves it out when it does not, so a stale file costs the old start-up time and
   never a wrong style. Change the sheets, the quirks text (`ua_sheet_source()`), `properties.json` or what the parser or the indexing
   makes of them, then run `regenerate.sh` and rebuild: `[HtmlUI][UaSnapshot]` fails on a stale file, and compares what is read back
   with a fresh parse field by field (selectors, specificity, order, expanded declarations, buckets, sharing leaves, invalidation

@@ -1586,7 +1586,7 @@
 			If [code]true[/code], the Web-Types file at [member html_ui/editor/web_types/path] is written again every time the project's index of components changes, but only if its text differs.
 		</member>
 		<member name="html_ui/export/bake_shaders" type="int" setter="" getter="" default="0">
-			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module), [code]1[/code] Always, [code]2[/code] Never.
+			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module; a [code]-godot-effect[/code] shader, about 55 KB of compressed download each, only if a [code].html[/code], [code].css[/code], script, scene or resource file that mentions the property names that effect), [code]1[/code] Always (all of them: choose it when the CSS that asks for an effect is loaded from outside the project), [code]2[/code] Never.
 		</member>
 		<member name="html_ui/export/svg_files" type="int" setter="" getter="" default="0">
 			Which [code].svg[/code] files an export holds as source, so [HtmlView] can rasterize them at any size: [code]0[/code] is the ones the exported [code].html[/code] and [code].css[/code] files refer to, [code]1[/code] all of them, [code]2[/code] none.

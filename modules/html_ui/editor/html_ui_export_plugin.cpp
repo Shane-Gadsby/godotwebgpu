@@ -52,19 +52,39 @@ void HtmlUIExportPlugin::get_bakeable_shader_codes(Vector<Pair<String, String>> 
 	HtmlView3D::get_shader_codes(r_spatial);
 }
 
-// Walks the project's files: `canvas` as soon as one shows the module in use, `spatial` when something names HtmlView3D.
-static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, bool &r_spatial) {
-	if (!p_dir || (r_canvas && r_spatial)) {
+// The effects of -godot-effect (paint/css_effects.h) a text may ask for: their shaders are a few tens of KB of download each, so only those
+// a file that mentions the property names are baked. A name in such a file is taken as used (over-baking costs bytes, under-baking a
+// compile the first time the effect is drawn).
+void HtmlUIExportPlugin::find_effect_references(const String &p_text, HashSet<String> &r_effects) {
+	if (!p_text.contains("godot-effect") && !p_text.contains("godotEffect") && !p_text.contains("godot_effect") && !p_text.contains("html-effect:")) {
 		return;
 	}
-	for (int i = 0; i < p_dir->get_file_count() && !(r_canvas && r_spatial); i++) {
+	Vector<Pair<String, String>> effects;
+	HtmlUI::html_ui_effect_shader_codes(effects);
+	for (const Pair<String, String> &effect : effects) {
+		const String name = effect.first.trim_prefix("html_ui_effect_");
+		if (p_text.contains(name)) {
+			r_effects.insert(name);
+		}
+	}
+}
+
+// Walks the project's files: `canvas` as soon as one shows the module in use, `spatial` when something names HtmlView3D, `effects` the
+// -godot-effect names (every file is read for those).
+static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects) {
+	if (!p_dir || (!r_effects && r_canvas && r_spatial)) {
+		return;
+	}
+	for (int i = 0; i < p_dir->get_file_count() && (r_effects || !(r_canvas && r_spatial)); i++) {
 		const String path = p_dir->get_file_path(i);
 		const String ext = path.get_extension().to_lower();
-		if (ext == "html" || ext == "htm" || ext == "css") {
+		const bool document = ext == "html" || ext == "htm" || ext == "css";
+		if (document) {
 			r_canvas = true;
-			continue;
-		}
-		if (ext != "gd" && ext != "gdb" && ext != "cs" && ext != "tscn" && ext != "tres") {
+			if (!r_effects) {
+				continue;
+			}
+		} else if (ext != "gd" && ext != "gdb" && ext != "cs" && ext != "tscn" && ext != "tres") {
 			continue;
 		}
 		Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
@@ -72,6 +92,12 @@ static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, boo
 			continue;
 		}
 		const String text = f->get_as_text();
+		if (r_effects) {
+			HtmlUIExportPlugin::find_effect_references(text, *r_effects);
+		}
+		if (document) {
+			continue;
+		}
 		if (text.contains("HtmlView3D")) {
 			r_canvas = true;
 			r_spatial = true;
@@ -79,16 +105,16 @@ static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, boo
 			r_canvas = true;
 		}
 	}
-	for (int i = 0; i < p_dir->get_subdir_count() && !(r_canvas && r_spatial); i++) {
-		scan_directory(p_dir->get_subdir(i), r_canvas, r_spatial);
+	for (int i = 0; i < p_dir->get_subdir_count() && (r_effects || !(r_canvas && r_spatial)); i++) {
+		scan_directory(p_dir->get_subdir(i), r_canvas, r_spatial, r_effects);
 	}
 }
 
-void HtmlUIExportPlugin::find_module_use(bool &r_canvas, bool &r_spatial) {
+void HtmlUIExportPlugin::find_module_use(bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects) {
 	r_canvas = false;
 	r_spatial = false;
 	if (EditorFileSystem::get_singleton()) {
-		scan_directory(EditorFileSystem::get_singleton()->get_filesystem(), r_canvas, r_spatial);
+		scan_directory(EditorFileSystem::get_singleton()->get_filesystem(), r_canvas, r_spatial, r_effects);
 	}
 }
 
@@ -134,11 +160,20 @@ void HtmlUIExportPlugin::_export_begin(const HashSet<String> &p_features, bool p
 		return;
 	}
 	bool canvas = true, spatial = true;
+	HashSet<String> effects;
 	if (bake == 0) {
-		find_module_use(canvas, spatial);
+		find_module_use(canvas, spatial, &effects);
 	}
 	Vector<Pair<String, String>> canvas_codes, spatial_codes;
 	get_bakeable_shader_codes(canvas_codes, spatial_codes);
+	if (bake == 0) {
+		for (int i = canvas_codes.size() - 1; i >= 0; i--) {
+			const String &name = canvas_codes[i].first;
+			if (name.begins_with("html_ui_effect_") && !effects.has(name.trim_prefix("html_ui_effect_"))) {
+				canvas_codes.remove_at(i);
+			}
+		}
+	}
 	// The canvas shaders' compile results go into the pack too, so the export's first paint does not compile them (task 522).
 	ShaderCompileCache::begin_recording();
 	if (canvas) {
