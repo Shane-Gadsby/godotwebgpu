@@ -1435,7 +1435,7 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 		// A scroll container that can scroll along an axis the input is on, but is at its end, passes the scroll on to the one
 		// outside it unless overscroll-behavior says it does not.
 		const ComputedStyle *os = b == 0 ? _style_of(_root_element()) : box.style;
-		if (os && ((p_delta.y != 0.0f && can_y && os->overscroll_behavior[1] != 0) || (p_delta.x != 0.0f && can_x && os->overscroll_behavior[0] != 0))) {
+		if (os && ((p_delta.y != 0.0f && can_y && os->scroll_anchor().overscroll_behavior[1] != 0) || (p_delta.x != 0.0f && can_x && os->scroll_anchor().overscroll_behavior[0] != 0))) {
 			if (r_contained) {
 				*r_contained = true;
 			}
@@ -2261,7 +2261,7 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 	// `scroll-margin` grows the rectangle that has to be visible.
 	Vector4 margin; // top, right, bottom, left
 	if (const ComputedStyle *st = _style_of(p_node)) {
-		margin = Vector4(st->scroll_margin[0], st->scroll_margin[1], st->scroll_margin[2], st->scroll_margin[3]);
+		margin = Vector4(st->scroll_anchor().scroll_margin[0], st->scroll_anchor().scroll_margin[1], st->scroll_anchor().scroll_margin[2], st->scroll_anchor().scroll_margin[3]);
 	}
 	// Innermost scroll container first, then outwards to the document. After each scroll the target's on-screen rectangle
 	// is read again, because moving an inner container moves the target inside the outer ones too.
@@ -2286,10 +2286,10 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 		const ComputedStyle *container_style = b == 0 ? _style_of(_root_element()) : layout_tree.boxes[b].style;
 		if (container_style) {
 			const float pad[4] = {
-				container_style->rare().scroll_padding.v[0].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[0].resolve(client.size.y),
-				container_style->rare().scroll_padding.v[1].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[1].resolve(client.size.x),
-				container_style->rare().scroll_padding.v[2].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[2].resolve(client.size.y),
-				container_style->rare().scroll_padding.v[3].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[3].resolve(client.size.x),
+				container_style->scroll_anchor().scroll_padding.v[0].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[0].resolve(client.size.y),
+				container_style->scroll_anchor().scroll_padding.v[1].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[1].resolve(client.size.x),
+				container_style->scroll_anchor().scroll_padding.v[2].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[2].resolve(client.size.y),
+				container_style->scroll_anchor().scroll_padding.v[3].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[3].resolve(client.size.x),
 			};
 			client.position += Vector2(pad[3], pad[0]);
 			client.size -= Vector2(pad[3] + pad[1], pad[0] + pad[2]);

@@ -2680,7 +2680,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 
 	// Colours (pseudo-element styles read here: paint has no style result).
 	st.text_color = style->color;
-	st.caret_color = style->caret_auto ? style->color : style->caret_color;
+	st.caret_color = style->inherited_ui().caret_auto ? style->color : style->inherited_ui().caret_color;
 	st.placeholder_color = PLACEHOLDER_DEFAULT;
 	st.selection_bg = style->scheme_dark ? SELECTION_DEFAULT_DARK : SELECTION_DEFAULT;
 	st.selection_fg = Color(1, 1, 1, 1);
@@ -2825,8 +2825,8 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	}
 
 	// text-overflow: ellipsis (Chrome: a field that is being edited clips instead).
-	bool ellipsize = !multiline && style->text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime && !st.lines.is_empty() && st.text_width > content.size.x + 0.01f;
-	if (multiline && style->text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime) {
+	bool ellipsize = !multiline && style->misc().text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime && !st.lines.is_empty() && st.text_width > content.size.x + 0.01f;
+	if (multiline && style->misc().text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime) {
 		for (const Line &l : st.lines) {
 			ellipsize = ellipsize || l.width > content.size.x + 0.01f;
 		}

@@ -219,7 +219,7 @@ inline ContainerSizes resolve_container_sizes(LayoutEngine &e, BoxId p_box, cons
 		if (w < 0.0f) {
 			// The widths the box keeps (task 704): the parent that measured it has asked already, and one question gives both. A subgrid takes the
 			// tracks of its parent, which the kept widths were not made with, and a box of another flow has its widths worked out in its own frame.
-			const bool direct = e.get_tree().has_flows || (p_grid && (s.grid_template_columns.subgrid || s.grid_template_rows.subgrid));
+			const bool direct = e.get_tree().has_flows || (p_grid && (s.grid().grid_template_columns.subgrid || s.grid().grid_template_rows.subgrid));
 			auto min_w = [&]() { return direct ? (p_grid ? e.grid_intrinsic_width(p_box, false) : e.flex_intrinsic_width(p_box, false)) : e.min_content_width(p_box); };
 			auto max_w = [&]() { return direct ? (p_grid ? e.grid_intrinsic_width(p_box, true) : e.flex_intrinsic_width(p_box, true)) : e.max_content_width(p_box); };
 			if (p_space.width_kind == AvailableSpace::MIN_CONTENT) {

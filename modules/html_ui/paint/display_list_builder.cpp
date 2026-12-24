@@ -1081,10 +1081,10 @@ class Builder {
 		if (!st) {
 			return true;
 		}
-		if (st->has_transform_family() || st->perspective > 0.0f || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->has_mask() || st->rare().clip_path.kind != ClipPath::NONE || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || !st->godot_material.is_empty() || !st->rare().box_reflect.none || st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->position == POSITION_FIXED || st->position == POSITION_STICKY || st->is_multicol() || st->text_stroke_width > 0.0f || st->rare().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (st->has_transform_family() || st->transform3d().perspective > 0.0f || !st->effects().filter.is_empty() || !st->effects().backdrop_filter.is_empty() || st->has_mask() || st->clip().clip_path.kind != ClipPath::NONE || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || !st->game().godot_material.is_empty() || !st->mask().box_reflect.none || st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->position == POSITION_FIXED || st->position == POSITION_STICKY || st->is_multicol() || st->text_stroke_width > 0.0f || st->effects().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			return false;
 		}
-		if (st->outline_width + MAX(0.0f, st->outline_offset) > CULL_MAX_INK || st->rare().godot_outline.width > CULL_MAX_INK) {
+		if (st->outline_width + MAX(0.0f, st->outline_offset) > CULL_MAX_INK || st->inherited_ui().godot_outline.width > CULL_MAX_INK) {
 			return false;
 		}
 		for (const Shadow &sh : st->box_shadow) {
@@ -1092,7 +1092,7 @@ class Builder {
 				return false;
 			}
 		}
-		for (const Shadow &sh : st->text_shadow) {
+		for (const Shadow &sh : st->inherited_text().text_shadow) {
 			if (MAX(Math::abs(sh.offset_x), Math::abs(sh.offset_y)) + sh.blur * 2.0f > CULL_MAX_INK) {
 				return false;
 			}
@@ -1227,13 +1227,13 @@ class Builder {
 		if (st->position != POSITION_STATIC && !st->z_index_auto) {
 			return true;
 		}
-		if (st->opacity < 1.0f || st->has_transform_family() || !st->godot_material.is_empty() || st->will_change_stacking()) {
+		if (st->opacity < 1.0f || st->has_transform_family() || !st->game().godot_material.is_empty() || st->will_change_stacking()) {
 			return true; // will-change naming opacity, transform, filter, ...: a stacking context before it changes
 		}
 		if (st->used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) {
 			return true; // layout and paint containment (content-visibility: auto and hidden apply both)
 		}
-		if (st->backface_hidden) {
+		if (st->transform3d().backface_hidden) {
 			// backface-visibility: hidden gives a child of a preserve-3d element a plane of its own (Chrome paints it as a layer).
 			const BoxId lp = transform_logical_parent(tree, p_id);
 			if (lp != INVALID_BOX && box(lp).style && box(lp).style->used_preserve_3d()) {
@@ -1241,11 +1241,11 @@ class Builder {
 			}
 		}
 		// filter, backdrop-filter, mix-blend-mode and isolation: isolate each make a stacking context (Filter Effects 1, Compositing 1).
-		if (!st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate) {
+		if (!st->effects().filter.is_empty() || !st->effects().backdrop_filter.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate) {
 			return true;
 		}
 		// clip-path and mask-image: a stacking context each (CSS Masking 1).
-		if (st->rare().clip_path.kind != ClipPath::NONE || st->has_mask() || !st->rare().box_reflect.none) {
+		if (st->clip().clip_path.kind != ClipPath::NONE || st->has_mask() || !st->mask().box_reflect.none) {
 			return true;
 		}
 		if (!st->z_index_auto && parent_is_flex_or_grid(p_id)) {
@@ -2063,7 +2063,7 @@ class Builder {
 
 	// Loads the border image source. False when the element has none, or it does not load (the border-style then draws instead).
 	bool prepare_border_image(const ComputedStyle &p_style, ResolvedImage &r_img) {
-		const BackgroundLayer &src = p_style.rare().border_image_source;
+		const BackgroundLayer &src = p_style.effects().border_image_source;
 		if (src.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
 			return true;
 		}
@@ -2089,7 +2089,7 @@ class Builder {
 	const SvgFile *bi_svg = nullptr; // the SVG prepare_border_image() found, for the emit_border_image() that follows
 
 	void emit_border_image(const Box &p_box, const ComputedStyle &p_style, const ResolvedImage &p_loaded) {
-		const BackgroundLayer &source = p_style.rare().border_image_source;
+		const BackgroundLayer &source = p_style.effects().border_image_source;
 		ResolvedImage p_img = p_loaded;
 		const float bw[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 		// The border image area: the border box grown by border-image-outset (which never moves the layout).
@@ -2127,7 +2127,7 @@ class Builder {
 		const Vector2 isz = has_pixels ? (p_img.css_size.x > 0.0f ? p_img.css_size : p_img.size) : area.size;
 		const Vector2 px_per_css = has_pixels ? p_img.size / isz : Vector2(1, 1);
 		LocalVector<BorderImagePiece> pieces;
-		border_image_pieces(p_style.rare().border_image_slice, p_style.rare().border_image_width, p_style.rare().border_image_repeat_x, p_style.rare().border_image_repeat_y, bw, area, isz, pieces);
+		border_image_pieces(p_style.effects().border_image_slice, p_style.effects().border_image_width, p_style.effects().border_image_repeat_x, p_style.effects().border_image_repeat_y, bw, area, isz, pieces);
 		const bool nearest = p_style.image_rendering >= 3;
 		for (const BorderImagePiece &piece : pieces) {
 			emit_border_image_piece(source, p_img, isz, piece.dest, Rect2(piece.src.position * px_per_css, piece.src.size * px_per_css), piece.clip, nearest);
@@ -2337,7 +2337,7 @@ class Builder {
 			const Box &fb = *frame_box;
 			RoundedRect border = make_border_shape(fb, *st);
 			// box-decoration-break: clone: every piece is a box of its own, with all its edges and its corners rounded.
-			const bool clone_edges = st->box_decoration_break == 1;
+			const bool clone_edges = st->effects().box_decoration_break == 1;
 			if (!piece_first && !clone_edges) {
 				border.radii[0] = border.radii[1] = Vector2();
 			}
@@ -2385,8 +2385,8 @@ class Builder {
 			}
 			has_border = has_border && !use_bi;
 			Ref<StyleBox> stylebox;
-			if (!st->godot_stylebox.is_empty()) {
-				stylebox = html_ui_load_stylebox(st->godot_stylebox, ctx.base_path, ctx.gate);
+			if (!st->game().godot_stylebox.is_empty()) {
+				stylebox = html_ui_load_stylebox(st->game().godot_stylebox, ctx.base_path, ctx.gate);
 			}
 			// HtmlElement.on_draw() (task 641): the script's drawing goes where a -godot-stylebox does, after it. A box whose element is gone
 			// (the node was freed and its slot reused) is not drawn.
@@ -2536,11 +2536,11 @@ class Builder {
 					fragment_box.border_rect = frag.border_rect;
 					fragment_box.border = b.border;
 					fragment_box.padding = b.padding;
-					if (!frag.first && st->box_decoration_break != 1) {
+					if (!frag.first && st->effects().box_decoration_break != 1) {
 						fragment_box.border.top = 0.0f;
 						fragment_box.padding.top = 0.0f;
 					}
-					if (!frag.last && st->box_decoration_break != 1) {
+					if (!frag.last && st->effects().box_decoration_break != 1) {
 						fragment_box.border.bottom = 0.0f;
 						fragment_box.padding.bottom = 0.0f;
 					}
@@ -2695,7 +2695,7 @@ class Builder {
 	static void fit_object(const ComputedStyle &p_style, const Rect2 &p_c, const Vector2 &p_natural, Vector2 &r_size, Vector2 &r_pos) {
 		float scale_x = 1.0f, scale_y = 1.0f;
 		const Vector2 ts = p_natural;
-		switch (p_style.object_fit) {
+		switch (p_style.transform3d().object_fit) {
 			case 0: // fill
 				scale_x = p_c.size.x / ts.x;
 				scale_y = p_c.size.y / ts.y;
@@ -2713,7 +2713,7 @@ class Builder {
 				break;
 		}
 		r_size = Vector2(ts.x * scale_x, ts.y * scale_y);
-		r_pos = p_c.position + Vector2(resolve_pos(p_style.object_position[0], p_c.size.x - r_size.x), resolve_pos(p_style.object_position[1], p_c.size.y - r_size.y));
+		r_pos = p_c.position + Vector2(resolve_pos(p_style.transform3d().object_position[0], p_c.size.x - r_size.x), resolve_pos(p_style.transform3d().object_position[1], p_c.size.y - r_size.y));
 	}
 
 	// Draws the texture of p_img, taken to be p_natural big (an <img>'s own pixels, a canvas's width and height), in the content box
@@ -2750,7 +2750,7 @@ class Builder {
 		// -godot-outline (task 661): the picture again in the outline's colour, moved to points on a ring round its place, under the picture.
 		// No group and no shader: the copies batch with the picture's own draw, whatever the scale, the blur, the opacity or the colours
 		// the drop-shadow chain's special case (plan_img_shadows()) needs to hold.
-		const GodotOutline &outline = p_style.rare().godot_outline;
+		const GodotOutline &outline = p_style.inherited_ui().godot_outline;
 		const Color outline_color = outline.resolved(p_style.color);
 		if (!outline.is_none() && outline_color.a > 0.0f) {
 			const float w = outline.width;
@@ -2847,7 +2847,7 @@ class Builder {
 			if (cb.type != BOX_TEXT || !cs || cb.marker_shape != 0 || cb.pseudo != PSEUDO_ELEMENT_NONE) {
 				return false;
 			}
-			if (cs->visibility != VISIBILITY_VISIBLE || (cs->fill_color().a < 1.0f && img_shadow_mode() != 2) || !cs->text_shadow.is_empty() || cs->text_decoration_line != 0 || cs->decorations_above.is_valid() || cs->text_stroke_width > 0.0f || !cs->rare().godot_outline.is_none() || cs->text_emphasis_shape != 0 || !cs->text_emphasis_string.is_empty() || FontResolver::is_first_family_blocked(*cs)) {
+			if (cs->visibility != VISIBILITY_VISIBLE || (cs->fill_color().a < 1.0f && img_shadow_mode() != 2) || !cs->inherited_text().text_shadow.is_empty() || cs->text_decoration_line != 0 || cs->decorations_above.is_valid() || cs->text_stroke_width > 0.0f || !cs->inherited_ui().godot_outline.is_none() || cs->inherited_text().text_emphasis_shape != 0 || !cs->inherited_text().text_emphasis_string.is_empty() || FontResolver::is_first_family_blocked(*cs)) {
 				return false;
 			}
 			for (const TextFragment &f : cb.text_fragments) {
@@ -2876,19 +2876,19 @@ class Builder {
 		// Only where the picture is moved by a translation: under a scale or a rotation the group's picture is read back at fractions of a
 		// device pixel in the layer's own space, and the shortcut resamples the texture across the shifts, measurably further from Chrome.
 		const Transform2D t = layer_transform * p_xf;
-		if (mode == 0 || p_style.filter.is_empty() || !Math::is_equal_approx(t.columns[0].x, (real_t)1.0, (real_t)0.0001) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, (real_t)1.0, (real_t)0.0001)) {
+		if (mode == 0 || p_style.effects().filter.is_empty() || !Math::is_equal_approx(t.columns[0].x, (real_t)1.0, (real_t)0.0001) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, (real_t)1.0, (real_t)0.0001)) {
 			return false;
 		}
 		const bool text_box = p_box.type == BOX_BLOCK_CONTAINER;
 		// A leading brightness(0), exactly, turns the picture into a black silhouette of itself before the shadows are taken from it (an <img>
 		// only, task 567); any other colour function, or one later in the chain, keeps the group.
-		const bool black = !text_box && p_style.filter[0].kind == FilterFunction::BRIGHTNESS && p_style.filter[0].amount == 0.0f;
+		const bool black = !text_box && p_style.effects().filter[0].kind == FilterFunction::BRIGHTNESS && p_style.effects().filter[0].amount == 0.0f;
 		const int first = black ? 1 : 0;
-		if (p_style.filter.size() - first > FilterSpec::MAX_SHADOWS) {
+		if (p_style.effects().filter.size() - first > FilterSpec::MAX_SHADOWS) {
 			return false;
 		}
-		for (int k = first; k < p_style.filter.size(); k++) {
-			const FilterFunction &f = p_style.filter[k];
+		for (int k = first; k < p_style.effects().filter.size(); k++) {
+			const FilterFunction &f = p_style.effects().filter[k];
 			if (f.kind != FilterFunction::DROP_SHADOW || (f.amount > 0.0f && mode != 2)) {
 				return false;
 			}
@@ -2903,13 +2903,13 @@ class Builder {
 			return false;
 		}
 		const ComputedStyle &st = p_style;
-		if ((st.opacity < 1.0f && mode != 2) || st.has_mask() || st.rare().clip_path.kind != ClipPath::NONE || !st.godot_material.is_empty() || st.mix_blend_mode != BLEND_NORMAL || st.isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]) || !st.backdrop_filter.is_empty() || !st.rare().box_reflect.none) {
+		if ((st.opacity < 1.0f && mode != 2) || st.has_mask() || st.clip().clip_path.kind != ClipPath::NONE || !st.game().godot_material.is_empty() || st.mix_blend_mode != BLEND_NORMAL || st.isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]) || !st.effects().backdrop_filter.is_empty() || !st.mask().box_reflect.none) {
 			return false;
 		}
-		if (st.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || !st.box_shadow.is_empty() || st.background_color.a > 0.0f || !st.background_layers.is_empty() || st.edge_color.a > 0.0f || !st.generated_image_url.is_empty() || st.rare().generated_gradient.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (st.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || !st.box_shadow.is_empty() || st.background_color.a > 0.0f || !st.background_layers.is_empty() || st.edge_color.a > 0.0f || !st.generated_image_url.is_empty() || st.misc().generated_gradient.image_kind != BackgroundLayer::IMAGE_NONE) {
 			return false;
 		}
-		if (p_box.border.top > 0.0f || p_box.border.right > 0.0f || p_box.border.bottom > 0.0f || p_box.border.left > 0.0f || st.rare().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE || (st.outline_style != BORDER_NONE && st.outline_width > 0.0f)) {
+		if (p_box.border.top > 0.0f || p_box.border.right > 0.0f || p_box.border.bottom > 0.0f || p_box.border.left > 0.0f || st.effects().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE || (st.outline_style != BORDER_NONE && st.outline_width > 0.0f)) {
 			return false;
 		}
 		if (make_border_shape(p_box, st).is_rounded()) { // (an <img>'s own overflow clips nothing but what it contains)
@@ -2941,8 +2941,8 @@ class Builder {
 		Vector<Layer> picture; // C(k-1)
 		picture.push_back({ Vector2(), 1.0f });
 		Vector<Vector<Layer>> shadows;
-		for (int k = first; k < p_style.filter.size(); k++) {
-			const FilterFunction &f = p_style.filter[k];
+		for (int k = first; k < p_style.effects().filter.size(); k++) {
+			const FilterFunction &f = p_style.effects().filter[k];
 			if (k > first && f.color.a < 1.0f && mode != 2) {
 				return false;
 			}
@@ -2957,7 +2957,7 @@ class Builder {
 		}
 		r_layers.clear();
 		for (int k = shadows.size() - 1; k >= 0; k--) {
-			const Color &c = p_style.filter[first + k].color;
+			const Color &c = p_style.effects().filter[first + k].color;
 			for (const Layer &l : shadows[k]) {
 				if (l.weight > 0.0f) {
 					r_layers.push_back({ l.shift, Color(c.r, c.g, c.b, l.weight) });
@@ -3028,8 +3028,8 @@ class Builder {
 
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
-		if (b.type == BOX_REPLACED && b.style && (b.style->rare().generated_gradient.image_kind == BackgroundLayer::IMAGE_GRADIENT || b.style->rare().generated_gradient.image_kind == BackgroundLayer::IMAGE_SHADER)) {
-			emit_content_gradient(b.style->rare().generated_gradient, p_content, b.style);
+		if (b.type == BOX_REPLACED && b.style && (b.style->misc().generated_gradient.image_kind == BackgroundLayer::IMAGE_GRADIENT || b.style->misc().generated_gradient.image_kind == BackgroundLayer::IMAGE_SHADER)) {
+			emit_content_gradient(b.style->misc().generated_gradient, p_content, b.style);
 			return;
 		}
 		if (b.content_image && b.style) {
@@ -3314,10 +3314,10 @@ class Builder {
 				op.xw().stroke_width = fs->text_stroke_width;
 				op.xw().stroke_color = fs->stroke_color();
 				op.stroke_first = fs->paints_stroke_first();
-			} else if (!fs->rare().godot_outline.is_none() && fs->rare().godot_outline.resolved(fs->color).a > 0.0f) {
+			} else if (!fs->inherited_ui().godot_outline.is_none() && fs->inherited_ui().godot_outline.resolved(fs->color).a > 0.0f) {
 				// -godot-outline: the text stroke, as wide as twice the ring (a stroke is centred on the glyph's edge), under the fill.
-				op.xw().stroke_width = fs->rare().godot_outline.width * 2.0f;
-				op.xw().stroke_color = fs->rare().godot_outline.resolved(fs->color);
+				op.xw().stroke_width = fs->inherited_ui().godot_outline.width * 2.0f;
+				op.xw().stroke_color = fs->inherited_ui().godot_outline.resolved(fs->color);
 				op.stroke_first = true;
 			}
 			TextRenderingFacts facts;
@@ -3358,7 +3358,7 @@ class Builder {
 				// different glyphs blend over each other, as Chrome's do. (Per-glyph effects move glyphs: those keep the one group.)
 				Vector<int> starts;
 				if (op.x().fx_count == 0) {
-					text_stroke_glyph_runs(b.text_fragments[i].shaped, op.x().stroke_width, fs->letter_spacing, fs->word_spacing, starts);
+					text_stroke_glyph_runs(b.text_fragments[i].shaped, op.x().stroke_width, fs->letter_spacing, fs->inherited_text().word_spacing, starts);
 				} else {
 					starts.push_back(0);
 				}
@@ -3421,7 +3421,7 @@ class Builder {
 
 	// border-image-outset resolved against the border widths (top, right, bottom, left): how far the image reaches past the border box.
 	static void border_image_outsets(const ComputedStyle &p_style, const EdgeSizes &p_border, float r_outset[4]) {
-		edge_outsets(p_style.rare().border_image_outset, p_border, r_outset);
+		edge_outsets(p_style.effects().border_image_outset, p_border, r_outset);
 	}
 	static void edge_outsets(const BorderImageEdges &p_outset, const EdgeSizes &p_border, float r_outset[4]) {
 		const float bw[4] = { p_border.top, p_border.right, p_border.bottom, p_border.left };
@@ -3473,7 +3473,7 @@ class Builder {
 		if (!has_bg && !has_border && !use_bi && !has_layers && !has_outer && !has_inset) {
 			return;
 		}
-		const bool clone = st->box_decoration_break == 1;
+		const bool clone = st->effects().box_decoration_break == 1;
 		const bool rtl = st->direction == DIRECTION_RTL;
 		// Blink snaps each piece of the box to whole pixels before it paints it: the pieces' backgrounds then start and end on pixels.
 		LocalVector<InlineFragment> fragments;
@@ -4059,18 +4059,18 @@ class Builder {
 	// .gdshader; a lone `url()` or `shader()` in `filter` is the same thing (fork extension: filter: url(res://shaders/glow.gdshader)).
 	// Returns the index into DisplayList::materials, or -1 when the element has none that loads.
 	int add_material(const Box &p_box, const ComputedStyle &p_style, const Transform2D &p_inner = Transform2D(), bool p_pointer = true, const FilterFunction *p_function = nullptr, const Matrix4 *p_projection = nullptr) {
-		String url = p_style.godot_material;
+		String url = p_style.game().godot_material;
 		const Vector<ShaderParam> *function_args = nullptr;
 		if (p_function) {
 			url = p_function->url; // one step of a filter list that mixes shaders and CSS functions
 			function_args = &p_function->shader_args;
 		}
-		if (url.is_empty() && p_style.filter.size() == 1 && (p_style.filter[0].kind == FilterFunction::URL || p_style.filter[0].kind == FilterFunction::SHADER)) {
-			url = p_style.filter[0].url;
-			function_args = &p_style.filter[0].shader_args;
+		if (url.is_empty() && p_style.effects().filter.size() == 1 && (p_style.effects().filter[0].kind == FilterFunction::URL || p_style.effects().filter[0].kind == FilterFunction::SHADER)) {
+			url = p_style.effects().filter[0].url;
+			function_args = &p_style.effects().filter[0].shader_args;
 		}
 		if (url.is_empty()) {
-			for (const FilterFunction &f : p_style.filter) {
+			for (const FilterFunction &f : p_style.effects().filter) {
 				if ((f.kind == FilterFunction::URL || f.kind == FilterFunction::SHADER) && ctx.gate) {
 					// A shader takes the element's one layer: the other functions of the list cannot run beside it.
 					ctx.gate->warn_once("filter_shader_list", "HtmlView: a shader in `filter` must be the only function of the list; the filter is ignored.");
@@ -4084,7 +4084,7 @@ class Builder {
 		}
 		MaterialSpec spec;
 		spec.material = css_shader->material;
-		Vector<ShaderParam> over = p_style.godot_shader_params;
+		Vector<ShaderParam> over = p_style.game().godot_shader_params;
 		if (function_args) {
 			for (const ShaderParam &sp : *function_args) {
 				bool replaced = false;
@@ -4118,7 +4118,7 @@ class Builder {
 				}
 			}
 		}
-		const float margin = MAX(p_style.godot_material_margin, 0.0f);
+		const float margin = MAX(p_style.game().godot_material_margin, 0.0f);
 		CssShaderImplicit implicit;
 		implicit.size = p_box.border_rect.size + Vector2(margin, margin) * 2.0f;
 		implicit.box = Rect2(Vector2(margin, margin), p_box.border_rect.size);
@@ -4178,7 +4178,7 @@ class Builder {
 				PaintCache::scan_box_visits++;
 			}
 			const Box &bx = box(id);
-			if (id != p_id && bx.style && !bx.anonymous && bx.type != BOX_TEXT && !bx.style->backdrop_filter.is_empty()) {
+			if (id != p_id && bx.style && !bx.anonymous && bx.type != BOX_TEXT && !bx.style->effects().backdrop_filter.is_empty()) {
 				return true;
 			}
 			for (BoxId c = bx.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
@@ -4197,7 +4197,7 @@ class Builder {
 			return nullptr;
 		}
 		const Box &b = box(p_id);
-		if (!b.style || b.anonymous || b.type == BOX_TEXT || b.style->perspective > 0.0f) {
+		if (!b.style || b.anonymous || b.type == BOX_TEXT || b.style->transform3d().perspective > 0.0f) {
 			return nullptr;
 		}
 		SubtreeScan *&kept = out.chunks[p_id]->scan;
@@ -4355,7 +4355,7 @@ class Builder {
 					cacheable = false;
 					continue; // a plane of the same 3D rendering context has a picture of its own
 				}
-				if (st->has_transform() || st->has_transform_family() || st->perspective > 0.0f || st->backface_hidden || parent_has_perspective(id)) {
+				if (st->has_transform() || st->has_transform_family() || st->transform3d().perspective > 0.0f || st->transform3d().backface_hidden || parent_has_perspective(id)) {
 					cacheable = false;
 				}
 				if (st->has_transform() || parent_has_perspective(id)) {
@@ -4442,28 +4442,28 @@ class Builder {
 		}
 		if (st && !bx.anonymous) {
 			if (id != p_id) {
-				if (!st->filter.is_empty()) {
+				if (!st->effects().filter.is_empty()) {
 					s.cacheable = false; // plan_img_shadows() reads the layers around the box, which are no part of what is kept
 				}
 				if (st->has_transform_family() || parent_has_perspective(id)) {
 					s.res.overlap = true; // the boxes' rectangles are not where they are drawn
 				}
-				if (!st->backdrop_filter.is_empty()) {
+				if (!st->effects().backdrop_filter.is_empty()) {
 					// a backdrop-filter reads what is painted behind it inside the nearest group (Chrome: the backdrop root), so it needs
 					// a picture of its own to read, and fading things that overlap is what that group is for
 					s.res.nesting = true;
 					s.res.overlap = true;
 				}
 				Vector<ImgShadowLayer> shadow_layers;
-				if (!st->filter.is_empty() && plan_img_shadows(id, bx, *st, shadow_layers, Transform2D())) {
+				if (!st->effects().filter.is_empty() && plan_img_shadows(id, bx, *st, shadow_layers, Transform2D())) {
 					s.res.overlap = true; // an <img> drawn as its shadows and itself: they overlap, so a fade over it is one group's (task 548)
-				} else if (!st->filter.is_empty() || st->has_mask() || st->rare().clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
+				} else if (!st->effects().filter.is_empty() || st->has_mask() || st->clip().clip_path.kind != ClipPath::NONE || !st->game().godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
 					s.res.nesting = true;
 				} else if (st->opacity < 1.0f && p_depth < 4 && scan_opacity(id, p_depth + 1).overlap) {
 					s.res.nesting = true;
 				}
 			}
-			if ((st->rare().clip_path.kind != ClipPath::NONE && (id != p_id || p_own_clip_nests)) || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
+			if ((st->clip().clip_path.kind != ClipPath::NONE && (id != p_id || p_own_clip_nests)) || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
 				s.res.nesting = true; // (a filter's own rounded clip is the shader's, so it does not count for a filter)
 			}
 			if (st->visibility == VISIBILITY_VISIBLE) {
@@ -4599,7 +4599,7 @@ class Builder {
 		bool shader = false;
 		bool css = false;
 		int blurred_shadows = 0;
-		for (const FilterFunction &f : p_style.filter) {
+		for (const FilterFunction &f : p_style.effects().filter) {
 			if (f.kind == FilterFunction::URL || f.kind == FilterFunction::SHADER) {
 				shader = true;
 			} else {
@@ -4616,10 +4616,10 @@ class Builder {
 	Vector<ViewportStage> build_filter_chain(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, const Transform2D &p_xf) {
 		Vector<ViewportStage> stages;
 		Rect2 rect = ink_rect(p_id);
-		const int n = p_style.filter.size();
+		const int n = p_style.effects().filter.size();
 		int i = 0;
 		while (i < n) {
-			const FilterFunction &f = p_style.filter[i];
+			const FilterFunction &f = p_style.effects().filter[i];
 			ViewportStage stage;
 			if (f.kind == FilterFunction::URL || f.kind == FilterFunction::SHADER) {
 				const int m = add_material(p_box, p_style, p_xf, true, &f);
@@ -4629,12 +4629,12 @@ class Builder {
 				}
 				stage.material = m;
 				stage.hash = cur_materials()[m].params_hash;
-				stage.rect = p_box.border_rect.grow(MAX(p_style.godot_material_margin, 0.0f));
+				stage.rect = p_box.border_rect.grow(MAX(p_style.game().godot_material_margin, 0.0f));
 			} else {
 				Vector<FilterFunction> run;
 				bool blurred_shadow = false; // a step holds at most one drop-shadow with a blur
-				while (i < n && p_style.filter[i].kind != FilterFunction::URL && p_style.filter[i].kind != FilterFunction::SHADER) {
-					const FilterFunction &g = p_style.filter[i];
+				while (i < n && p_style.effects().filter[i].kind != FilterFunction::URL && p_style.effects().filter[i].kind != FilterFunction::SHADER) {
+					const FilterFunction &g = p_style.effects().filter[i];
 					if (g.kind == FilterFunction::DROP_SHADOW && g.amount > 0.0f) {
 						if (blurred_shadow) {
 							break;
@@ -4669,7 +4669,7 @@ class Builder {
 	int add_filter(BoxId p_id, const ComputedStyle &p_style, const RoundedRect *p_clip = nullptr) {
 		FilterSpec spec;
 		float margin[4] = {};
-		if (!html_ui_compile_filters(p_style.filter, spec, margin)) {
+		if (!html_ui_compile_filters(p_style.effects().filter, spec, margin)) {
 			return -1;
 		}
 		const Rect2 ink = ink_rect(p_id);
@@ -5051,21 +5051,21 @@ class Builder {
 		MaskSpec spec;
 		Rect2 reach;
 		bool have_reach = false;
-		const int count = MIN((int)p_style.mask_image.size(), MaskSpec::MAX_LAYERS);
+		const int count = MIN((int)p_style.mask().mask_image.size(), MaskSpec::MAX_LAYERS);
 		const Rect2 ink = ink_rect(p_id);
 		HashMap<uint64_t, Ref<Texture2D>> mask_sources; // the textures of the image layers, by RID, for pack_mask_images()
 		bool ignore_mask_image = false; // an external reference to a mask its file does not have
 		auto at = [](const auto &p_list, int p_index, const auto &p_default) { return p_list.is_empty() ? p_default : p_list[p_index % p_list.size()]; };
 		for (int i = 0; i < count; i++) {
-			const BackgroundLayer &src = p_style.mask_image[i];
+			const BackgroundLayer &src = p_style.mask().mask_image[i];
 			MaskLayerSpec ml;
-			const MaskPosition position = at(p_style.mask_position, i, MaskPosition());
-			const MaskSize size = at(p_style.mask_size, i, MaskSize());
-			const MaskRepeat repeat = at(p_style.mask_repeat, i, MaskRepeat());
-			const uint8_t origin_kind = at(p_style.mask_origin, i, (uint8_t)0);
-			const uint8_t clip_kind = at(p_style.mask_clip, i, (uint8_t)0);
-			ml.composite = at(p_style.mask_composite, i, (uint8_t)0);
-			ml.luminance = at(p_style.mask_mode, i, (uint8_t)0) == 2;
+			const MaskPosition position = at(p_style.mask().mask_position, i, MaskPosition());
+			const MaskSize size = at(p_style.mask().mask_size, i, MaskSize());
+			const MaskRepeat repeat = at(p_style.mask().mask_repeat, i, MaskRepeat());
+			const uint8_t origin_kind = at(p_style.mask().mask_origin, i, (uint8_t)0);
+			const uint8_t clip_kind = at(p_style.mask().mask_clip, i, (uint8_t)0);
+			ml.composite = at(p_style.mask().mask_composite, i, (uint8_t)0);
+			ml.luminance = at(p_style.mask().mask_mode, i, (uint8_t)0) == 2;
 			const RoundedRect origin_shape = html_ui_geometry_box_shape(bx, p_style, MIN((int)origin_kind, 3));
 			if (clip_kind == 4) {
 				ml.clip.rect = ink;
@@ -5197,22 +5197,22 @@ class Builder {
 			reach = have_reach ? reach.merge(ml.clip.rect) : ml.clip.rect;
 			have_reach = true;
 		}
-		if (ignore_mask_image && !p_clip && !p_clip_ref && p_style.rare().mask_border_source.image_kind == BackgroundLayer::IMAGE_NONE) {
+		if (ignore_mask_image && !p_clip && !p_clip_ref && p_style.mask().mask_border_source.image_kind == BackgroundLayer::IMAGE_NONE) {
 			return -1;
 		}
-		pack_mask_images(spec, mask_sources, (p_style.rare().mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE ? 1 : 0) + (p_clip_ref ? 1 : 0));
+		pack_mask_images(spec, mask_sources, (p_style.mask().mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE ? 1 : 0) + (p_clip_ref ? 1 : 0));
 		// A layer that is not `none` but has nothing to show (an image that does not load, a size of 0) is transparent black: it masks
 		// everything out. Only `none` throughout is no mask.
 		bool any_source = false;
 		for (int i = 0; i < count; i++) {
-			any_source = any_source || p_style.mask_image[i].image_kind != BackgroundLayer::IMAGE_NONE;
+			any_source = any_source || p_style.mask().mask_image[i].image_kind != BackgroundLayer::IMAGE_NONE;
 		}
 		// mask-border: a layer over the border image area, added to the others (the top of the stack, composite add).
-		if (p_style.rare().mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (p_style.mask().mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			MaskLayerSpec bl;
 			bl.composite = 0;
-			bl.luminance = p_style.rare().mask_border_mode == 1;
-			if (box_image_mask_layer(p_style.rare().mask_border_source, p_style.rare().mask_border, bx, bl)) {
+			bl.luminance = p_style.mask().mask_border_mode == 1;
+			if (box_image_mask_layer(p_style.mask().mask_border_source, p_style.mask().mask_border, bx, bl)) {
 				spec.layers.insert(0, bl);
 				reach = have_reach ? reach.merge(bl.clip.rect) : bl.clip.rect;
 				have_reach = true;
@@ -5384,7 +5384,7 @@ class Builder {
 	// -webkit-box-reflect: the element painted a second time, mirrored beside itself (below, above, left or right, p_offset px away) and
 	// faded by the reflection's mask. The mask is laid over the element as it is, then both are mirrored.
 	void paint_reflection(BoxId p_id, const Box &p_box, const ComputedStyle &p_style) {
-		const BoxReflect &reflect = p_style.rare().box_reflect;
+		const BoxReflect &reflect = p_style.mask().box_reflect;
 		const Rect2 r = p_box.border_rect;
 		const float d = reflect.offset.resolve(reflect.direction == BoxReflect::LEFT || reflect.direction == BoxReflect::RIGHT ? r.size.x : r.size.y);
 		Transform2D flip;
@@ -5604,7 +5604,7 @@ class Builder {
 	int add_backdrop_filter(const Box &p_box, const ComputedStyle &p_style, const RoundedRect &p_shape) {
 		FilterSpec spec;
 		float margin[4] = {};
-		if (!html_ui_compile_filters(p_style.backdrop_filter, spec, margin)) {
+		if (!html_ui_compile_filters(p_style.effects().backdrop_filter, spec, margin)) {
 			return -1;
 		}
 		spec.shadow_count = 0; // a drop shadow of the backdrop would be cast outside the panel, which is not drawn
@@ -5622,7 +5622,7 @@ class Builder {
 	// Whether the logical parent gives its children a perspective (the element's matrix then is not the identity whatever it has itself).
 	bool parent_has_perspective(BoxId p_id) const {
 		const BoxId lp = transform_logical_parent(tree, p_id);
-		return lp != INVALID_BOX && box(lp).style && box(lp).style->perspective > 0.0f;
+		return lp != INVALID_BOX && box(lp).style && box(lp).style->transform3d().perspective > 0.0f;
 	}
 
 	// The members of a 3D rendering context (CSS Transforms 2) painted back to front, each as a plane of its own with the matrix of
@@ -6357,7 +6357,7 @@ class Builder {
 		Transform2D xf2d;
 		bool has_xf2d = false;
 		if (has_xf) {
-			if (st->backface_hidden && transform_plane_is_backface(xf)) {
+			if (st->transform3d().backface_hidden && transform_plane_is_backface(xf)) {
 				return; // backface-visibility: hidden, turned away
 			}
 			if (xf.is_affine_2d()) {
@@ -6380,7 +6380,7 @@ class Builder {
 				return; // content-visibility: auto, and nowhere near the part that can be seen: nothing of it is painted.
 			}
 		}
-		if (st && !st->rare().box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
+		if (st && !st->mask().box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
 			if (cur_chunk) {
 				cur_chunk->sensitive_to_desc_geometry = true;
 			}
@@ -6392,11 +6392,11 @@ class Builder {
 		// is a group that holds a viewport (`outer_mask`, `outer_material`), and the rest of the element is drawn inside that.
 		ResolvedClip path_clip;
 		bool has_path_clip = false;
-		if (st && b.type != BOX_TEXT && !b.anonymous && st->rare().clip_path.kind != ClipPath::NONE) {
+		if (st && b.type != BOX_TEXT && !b.anonymous && st->clip().clip_path.kind != ClipPath::NONE) {
 			has_path_clip = html_ui_resolve_clip_path(b, *st, path_clip);
 		}
 		// clip-path: url(#id): the clip of an SVG <clipPath> is a mask layer (a raster of it), which an element that also has a mask folds in.
-		const bool clip_ref = st && b.type != BOX_TEXT && !b.anonymous && st->rare().clip_path.kind == ClipPath::URL && st->rare().clip_path.url.begins_with("#");
+		const bool clip_ref = st && b.type != BOX_TEXT && !b.anonymous && st->clip().clip_path.kind == ClipPath::URL && st->clip().clip_path.url.begins_with("#");
 		const bool wants_mask = st && (st->has_mask() || clip_ref);
 		const bool plain_box = st && !projected && p_id != root_box && b.type != BOX_TEXT && !b.anonymous;
 		const bool path_group = has_path_clip && (path_clip.kind == ResolvedClip::POLYGON || path_clip.shape.is_rounded());
@@ -6405,23 +6405,23 @@ class Builder {
 		Vector<ImgShadowLayer> shadow_plan;
 		bool shadow_text = false;
 		bool shadow_black = false;
-		const bool img_shadow = plain_box && !wants_mask && !has_path_clip && !st->filter.is_empty() && plan_img_shadows(p_id, b, *st, shadow_plan, has_xf2d ? xf2d : Transform2D(), &shadow_text, &shadow_black);
-		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || (!st->filter.is_empty() && !img_shadow) || !st->godot_material.is_empty());
+		const bool img_shadow = plain_box && !wants_mask && !has_path_clip && !st->effects().filter.is_empty() && plan_img_shadows(p_id, b, *st, shadow_plan, has_xf2d ? xf2d : Transform2D(), &shadow_text, &shadow_black);
+		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || (!st->effects().filter.is_empty() && !img_shadow) || !st->game().godot_material.is_empty());
 		const bool eff0 = real_depth == 0 || wrap;
 		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
 		Vector<ViewportStage> chain_stages;
-		if (plain_box && eff0 && st->godot_material.is_empty() && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]) && filter_is_mixed(*st)) {
+		if (plain_box && eff0 && st->game().godot_material.is_empty() && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]) && filter_is_mixed(*st)) {
 			chain_stages = build_filter_chain(p_id, b, *st, has_xf2d ? xf2d : Transform2D());
 		}
 		const bool chain = !chain_stages.is_empty();
 		int material = (st && !chain) ? add_material(b, *st, has_xf2d ? xf2d : Transform2D(), true, nullptr, projected ? &xf : nullptr) : -1;
 		RoundedRect own_clip;
-		if (clip && st && !st->filter.is_empty()) {
+		if (clip && st && !st->effects().filter.is_empty()) {
 			own_clip = inset_shape(make_border_shape(b, *st), b.border);
 		}
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
-		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty() && !img_shadow) ? add_filter(p_id, *st, &own_clip) : -1;
-		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && wants_mask && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr, clip_ref ? &st->rare().clip_path.url : nullptr) : -1;
+		const int filter_index = (st && !chain && material < 0 && !st->effects().filter.is_empty() && !img_shadow) ? add_filter(p_id, *st, &own_clip) : -1;
+		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && wants_mask && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr, clip_ref ? &st->clip().clip_path.url : nullptr) : -1;
 		const bool mask_folds_clip = has_path_clip && mask_index >= 0;
 		int outer_mask = -1;
 		int outer_material = -1;
@@ -6438,7 +6438,7 @@ class Builder {
 			const int vi = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, has_xf2d ? xf2d : Transform2D());
 			if (vi >= 0) {
 				if (material >= 0 || outer_material >= 0) {
-					merge_viewport_rect(vi, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)));
+					merge_viewport_rect(vi, b.border_rect.grow(MAX(st->game().godot_material_margin, 0.0f)));
 				}
 				push_layer(p_id, 1.0f, Transform2D(), -1, cur_viewports()[vi].rect, -1, vi);
 				early_layers++;
@@ -6447,7 +6447,7 @@ class Builder {
 			}
 		}
 		if (outer_mask >= 0 || outer_material >= 0) {
-			const Rect2 material_rect = b.border_rect.grow(MAX(st->godot_material_margin, 0.0f));
+			const Rect2 material_rect = b.border_rect.grow(MAX(st->game().godot_material_margin, 0.0f));
 			push_layer(p_id, taken ? 1.0f : st->opacity, (has_xf2d && !taken) ? xf2d : Transform2D(), outer_material, material_rect, -1, -1, outer_mask);
 			early_layers++;
 			taken = true;
@@ -6554,7 +6554,7 @@ class Builder {
 		// outside its group when it has one (a group has no back buffer to read).
 		int backdrop_index = -1;
 		RoundedRect border_shape;
-		if (st && !st->backdrop_filter.is_empty() && b.type != BOX_TEXT && !b.anonymous) {
+		if (st && !st->effects().backdrop_filter.is_empty() && b.type != BOX_TEXT && !b.anonymous) {
 			if (cur_chunk) {
 				cur_chunk->had_backdrop_desc = true;
 			}
@@ -6599,7 +6599,7 @@ class Builder {
 			}
 		}
 		if (layer) {
-			push_layer(p_id, inner_opacity, inner_transform ? layer_xform : Transform2D(), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)), inner_filter, -1, mask_index, opacity_group);
+			push_layer(p_id, inner_opacity, inner_transform ? layer_xform : Transform2D(), material, b.border_rect.grow(MAX(st->game().godot_material_margin, 0.0f)), inner_filter, -1, mask_index, opacity_group);
 		}
 		if (backdrop_index >= 0 && !layer_is_group && !viewport_layer) {
 			emit_backdrop();
@@ -7382,7 +7382,7 @@ class Builder {
 		if (ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
 			return false;
 		}
-		if (st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->opacity != 1.0f || !st->backdrop_filter.is_empty() || !st->has_transform()) {
+		if (st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->opacity != 1.0f || !st->effects().backdrop_filter.is_empty() || !st->has_transform()) {
 			return false;
 		}
 		if (ch->ops.size() < 2 || ch->ops[0].type != PAINT_PUSH_LAYER || ch->ops[ch->ops.size() - 1].type != PAINT_POP_LAYER) {
@@ -7429,14 +7429,14 @@ class Builder {
 		}
 		bool has_xf = false;
 		const Matrix4 xf = transform_box_matrix(tree, p_id, &has_xf);
-		if (!has_xf || (st->backface_hidden && transform_plane_is_backface(xf)) || !xf.is_affine_2d()) {
+		if (!has_xf || (st->transform3d().backface_hidden && transform_plane_is_backface(xf)) || !xf.is_affine_2d()) {
 			return false;
 		}
 		const Transform2D xf2d = xf.to_transform_2d();
 		if (xf2d == Transform2D()) {
 			return false; // the layer goes
 		}
-		if (!st->filter.is_empty()) {
+		if (!st->effects().filter.is_empty()) {
 			// A `filter` that came out as no layer of its own is a chain of drop-shadows of an <img>, drawn as shifted silhouettes of its picture
 			// (plan_img_shadows(), task 548). That plan holds only under a pure translation, so the new matrix must be one as well; any other
 			// filter in a layer is not in this chunk (an op with a filter, mask, viewport or material is refused above).
@@ -8684,7 +8684,7 @@ class Builder {
 					continue;
 				}
 				const DisplayChunk *ch = out.chunks[c];
-				const bool has_bd = ch->had_backdrop_desc || (c < tree.boxes.size() && box(c).style && !box(c).style->backdrop_filter.is_empty());
+				const bool has_bd = ch->had_backdrop_desc || (c < tree.boxes.size() && box(c).style && !box(c).style->effects().backdrop_filter.is_empty());
 				for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
 					if (a >= out.chunks.size() || !out.chunks[a]) {
 						break;

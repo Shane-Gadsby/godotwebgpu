@@ -241,20 +241,24 @@ bool css_composite_property(CssProp p_prop, const ComputedStyle &p_under, const 
 		}
 		case CSS_ANIM_FILTER: {
 			const bool backdrop = p_prop == CSS_PROP_BACKDROP_FILTER;
-			Vector<FilterFunction> list = backdrop ? p_under.backdrop_filter : p_under.filter;
-			for (const FilterFunction &f : (backdrop ? p_value.backdrop_filter : p_value.filter)) {
+			Vector<FilterFunction> list = backdrop ? p_under.effects().backdrop_filter : p_under.effects().filter;
+			for (const FilterFunction &f : (backdrop ? p_value.effects().backdrop_filter : p_value.effects().filter)) {
 				list.push_back(f);
 			}
-			(backdrop ? r_out.backdrop_filter : r_out.filter) = list;
+			r_out.set_rare(backdrop ? &effects_record::backdrop_filter : &effects_record::filter, list);
 			return true;
 		}
 		case CSS_ANIM_SHADOW: {
 			const bool box = p_prop == CSS_PROP_BOX_SHADOW;
-			Vector<Shadow> list = box ? p_under.box_shadow : p_under.text_shadow;
-			for (const Shadow &s : (box ? p_value.box_shadow : p_value.text_shadow)) {
+			Vector<Shadow> list = box ? p_under.box_shadow : p_under.inherited_text().text_shadow;
+			for (const Shadow &s : (box ? p_value.box_shadow : p_value.inherited_text().text_shadow)) {
 				list.push_back(s);
 			}
-			(box ? r_out.box_shadow : r_out.text_shadow) = list;
+			if (box) {
+				r_out.box_shadow = list;
+			} else {
+				r_out.set_rare(&inherited_text_record::text_shadow, list);
+			}
 			return true;
 		}
 		case CSS_ANIM_FONT_WEIGHT:

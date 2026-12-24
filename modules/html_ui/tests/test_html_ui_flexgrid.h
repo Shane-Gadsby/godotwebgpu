@@ -685,7 +685,7 @@ TEST_CASE("[HtmlUI][FlexGrid] out-of-flow child static position") {
 TEST_CASE("[HtmlUI][FlexGrid] grid fixed and fr tracks") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = track_list({ t_px(100), t_fr(1), t_fr(2) });
+	sc.S(g).grid_mut().grid_template_columns = track_list({ t_px(100), t_fr(1), t_fr(2) });
 	BoxId it[3];
 	for (int i = 0; i < 3; i++) {
 		it[i] = sc.item(g, -1, -1, Vector2(0, 20));
@@ -705,7 +705,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid minmax with an fr maximum") {
 	for (int pass = 0; pass < 2; pass++) {
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 3, t_minmax_fr(100, 1));
+		sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 3, t_minmax_fr(100, 1));
 		BoxId it[3];
 		for (int i = 0; i < 3; i++) {
 			it[i] = sc.item(g, -1, -1, Vector2(0, 10));
@@ -723,7 +723,7 @@ TEST_CASE("[HtmlUI][FlexGrid] fr tracks respect the automatic minimum") {
 	{
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = track_list({ t_fr(1), t_fr(1) });
+		sc.S(g).grid_mut().grid_template_columns = track_list({ t_fr(1), t_fr(1) });
 		const BoxId a = sc.item(g, -1, -1, Vector2(200, 10));
 		const BoxId b = sc.item(g, -1, -1, Vector2(0, 10));
 		sc.run(g, 300);
@@ -734,7 +734,7 @@ TEST_CASE("[HtmlUI][FlexGrid] fr tracks respect the automatic minimum") {
 	{
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = track_list({ t_minmax_fr(0, 1), t_minmax_fr(0, 1) });
+		sc.S(g).grid_mut().grid_template_columns = track_list({ t_minmax_fr(0, 1), t_minmax_fr(0, 1) });
 		const BoxId a = sc.item(g, -1, -1, Vector2(200, 10));
 		const BoxId b = sc.item(g, -1, -1, Vector2(0, 10));
 		sc.run(g, 300);
@@ -749,7 +749,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid auto tracks stretch") {
 	for (int pass = 0; pass < 2; pass++) {
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = track_list({ t_auto(), t_auto() });
+		sc.S(g).grid_mut().grid_template_columns = track_list({ t_auto(), t_auto() });
 		if (pass == 1) {
 			sc.S(g).justify_content.value = ALIGN_START;
 		}
@@ -768,7 +768,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid auto tracks stretch") {
 TEST_CASE("[HtmlUI][FlexGrid] spanning items grow the tracks they cross") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = track_list({ t_auto(), t_auto() });
+	sc.S(g).grid_mut().grid_template_columns = track_list({ t_auto(), t_auto() });
 	sc.S(g).justify_content.value = ALIGN_START;
 	const BoxId a = sc.item(g, -1, -1, Vector2(100, 10));
 	const BoxId b = sc.item(g, -1, -1, Vector2(50, 10));
@@ -787,7 +787,7 @@ TEST_CASE("[HtmlUI][FlexGrid] spanning items grow the tracks they cross") {
 TEST_CASE("[HtmlUI][FlexGrid] repeat(auto-fill)") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = repeat_list(GridRepeat::AUTO_FILL, 1, t_px(100));
+	sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::AUTO_FILL, 1, t_px(100));
 	sc.S(g).column_gap = px(10);
 	BoxId it[5];
 	for (int i = 0; i < 5; i++) {
@@ -806,7 +806,7 @@ TEST_CASE("[HtmlUI][FlexGrid] repeat(auto-fill)") {
 TEST_CASE("[HtmlUI][FlexGrid] auto-placement fills a 40 column grid") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 40, t_px(10));
+	sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 40, t_px(10));
 	Vector<BoxId> it;
 	for (int i = 0; i < 100; i++) {
 		it.push_back(sc.item(g, -1, -1, Vector2(0, 20)));
@@ -828,7 +828,7 @@ TEST_CASE("[HtmlUI][FlexGrid] repeat(auto-fit) collapses empty tracks") {
 	for (int pass = 0; pass < 2; pass++) {
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = repeat_list(pass == 0 ? GridRepeat::AUTO_FIT : GridRepeat::AUTO_FILL, 1, t_minmax_fr(100, 1));
+		sc.S(g).grid_mut().grid_template_columns = repeat_list(pass == 0 ? GridRepeat::AUTO_FIT : GridRepeat::AUTO_FILL, 1, t_minmax_fr(100, 1));
 		const BoxId a = sc.item(g, -1, -1, Vector2(0, 10));
 		const BoxId b = sc.item(g, -1, -1, Vector2(0, 10));
 		sc.run(g, 350);
@@ -843,12 +843,12 @@ TEST_CASE("[HtmlUI][FlexGrid] repeat(auto-fit) collapses empty tracks") {
 TEST_CASE("[HtmlUI][FlexGrid] grid-template-areas") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = track_list({ t_px(100), t_fr(1) });
-	sc.S(g).grid_template_rows = track_list({ t_px(50), t_auto() });
-	sc.S(g).grid_template_areas.columns = 2;
-	sc.S(g).grid_template_areas.rows = 2;
+	sc.S(g).grid_mut().grid_template_columns = track_list({ t_px(100), t_fr(1) });
+	sc.S(g).grid_mut().grid_template_rows = track_list({ t_px(50), t_auto() });
+	sc.S(g).grid_mut().grid_template_areas.columns = 2;
+	sc.S(g).grid_mut().grid_template_areas.rows = 2;
 	for (const char *n : { "h", "h", "s", "m" }) {
-		sc.S(g).grid_template_areas.cells.push_back(StringName(n));
+		sc.S(g).grid_mut().grid_template_areas.cells.push_back(StringName(n));
 	}
 	const BoxId h = sc.item(g, -1, -1, Vector2(0, 10));
 	const BoxId s = sc.item(g, -1, -1, Vector2(0, 30));
@@ -868,7 +868,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid-template-areas") {
 TEST_CASE("[HtmlUI][FlexGrid] grid auto-placement") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 3, t_px(100));
+	sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 3, t_px(100));
 	const BoxId a = sc.item(g, -1, -1, Vector2(0, 20));
 	const BoxId b = sc.item(g, -1, -1, Vector2(0, 20));
 	const BoxId c = sc.item(g, -1, -1, Vector2(0, 20));
@@ -887,9 +887,9 @@ TEST_CASE("[HtmlUI][FlexGrid] grid-auto-flow dense backfills holes") {
 	for (int pass = 0; pass < 2; pass++) {
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 3, t_px(100));
+		sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 3, t_px(100));
 		if (pass == 1) {
-			sc.S(g).grid_auto_flow = GRID_AUTO_FLOW_ROW | GRID_AUTO_FLOW_DENSE;
+			sc.S(g).grid_mut().grid_auto_flow = GRID_AUTO_FLOW_ROW | GRID_AUTO_FLOW_DENSE;
 		}
 		const BoxId a = sc.item(g, -1, -1, Vector2(0, 20));
 		const BoxId b = sc.item(g, -1, -1, Vector2(0, 20));
@@ -911,8 +911,8 @@ TEST_CASE("[HtmlUI][FlexGrid] grid line placement: numbers, negatives, names and
 	{
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 4, t_px(100));
-		sc.S(g).grid_template_rows = track_list({ t_px(50), t_px(50) });
+		sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 4, t_px(100));
+		sc.S(g).grid_mut().grid_template_rows = track_list({ t_px(50), t_px(50) });
 		const BoxId a = sc.item(g, -1, -1, Vector2(0, 5));
 		const BoxId b = sc.item(g, -1, -1, Vector2(0, 5));
 		const BoxId c = sc.item(g, -1, -1, Vector2(0, 5));
@@ -927,7 +927,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid line placement: numbers, negatives, names and
 	{
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = track_list({ t_px(100, "a"), t_px(100, "b"), t_px(100, "c") });
+		sc.S(g).grid_mut().grid_template_columns = track_list({ t_px(100, "a"), t_px(100, "b"), t_px(100, "c") });
 		const BoxId a = sc.item(g, -1, -1, Vector2(0, 5));
 		place(sc.S(a), named("b"), line(4), GridLine(), GridLine());
 		sc.run(g, 300);
@@ -941,8 +941,8 @@ TEST_CASE("[HtmlUI][FlexGrid] grid line placement: numbers, negatives, names and
 TEST_CASE("[HtmlUI][FlexGrid] grid gaps") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 2, t_px(100));
-	sc.S(g).grid_template_rows = repeat_list(GridRepeat::COUNT, 2, t_px(30));
+	sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 2, t_px(100));
+	sc.S(g).grid_mut().grid_template_rows = repeat_list(GridRepeat::COUNT, 2, t_px(30));
 	sc.S(g).column_gap = px(10);
 	sc.S(g).row_gap = px(20);
 	BoxId it[4];
@@ -963,11 +963,11 @@ TEST_CASE("[HtmlUI][FlexGrid] implicit tracks and column auto-flow") {
 	{
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = track_list({ t_px(100) });
+		sc.S(g).grid_mut().grid_template_columns = track_list({ t_px(100) });
 		GridTrackSize fifty;
 		fifty.min = px(50);
 		fifty.max = px(50);
-		sc.S(g).grid_auto_rows.push_back(fifty);
+		sc.S(g).grid_mut().grid_auto_rows.push_back(fifty);
 		BoxId it[3];
 		for (int i = 0; i < 3; i++) {
 			it[i] = sc.item(g, -1, -1, Vector2(0, 5));
@@ -980,12 +980,12 @@ TEST_CASE("[HtmlUI][FlexGrid] implicit tracks and column auto-flow") {
 	{
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_auto_flow = GRID_AUTO_FLOW_COLUMN;
-		sc.S(g).grid_template_rows = repeat_list(GridRepeat::COUNT, 2, t_px(30));
+		sc.S(g).grid_mut().grid_auto_flow = GRID_AUTO_FLOW_COLUMN;
+		sc.S(g).grid_mut().grid_template_rows = repeat_list(GridRepeat::COUNT, 2, t_px(30));
 		GridTrackSize eighty;
 		eighty.min = px(80);
 		eighty.max = px(80);
-		sc.S(g).grid_auto_columns.push_back(eighty);
+		sc.S(g).grid_mut().grid_auto_columns.push_back(eighty);
 		BoxId it[3];
 		for (int i = 0; i < 3; i++) {
 			it[i] = sc.item(g, -1, -1, Vector2(0, 5));
@@ -1003,8 +1003,8 @@ TEST_CASE("[HtmlUI][FlexGrid] implicit tracks and column auto-flow") {
 TEST_CASE("[HtmlUI][FlexGrid] grid item alignment") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = track_list({ t_px(200) });
-	sc.S(g).grid_template_rows = track_list({ t_px(100), t_px(100), t_px(100) });
+	sc.S(g).grid_mut().grid_template_columns = track_list({ t_px(200) });
+	sc.S(g).grid_mut().grid_template_rows = track_list({ t_px(100), t_px(100), t_px(100) });
 	sc.S(g).justify_items.value = ALIGN_CENTER;
 	sc.S(g).align_items.value = ALIGN_END;
 	const BoxId a = sc.item(g, 50, 20);
@@ -1039,7 +1039,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid justify-content") {
 	for (const Case &cs : cases) {
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 2, t_px(100));
+		sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 2, t_px(100));
 		sc.S(g).justify_content.value = cs.a;
 		const BoxId a = sc.item(g, -1, -1, Vector2(0, 5));
 		const BoxId b = sc.item(g, -1, -1, Vector2(0, 5));
@@ -1054,7 +1054,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid justify-content") {
 TEST_CASE("[HtmlUI][FlexGrid] row height from the item's content at its column width") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = track_list({ t_auto(), t_px(50) });
+	sc.S(g).grid_mut().grid_template_columns = track_list({ t_auto(), t_px(50) });
 	sc.S(g).justify_content.value = ALIGN_START;
 	const BoxId t = sc.text_leaf(g, "aaaaaaaa bbbbbbbb"); // 48px words, 102px on one line
 	sc.item(g, -1, -1, Vector2(0, 5));
@@ -1070,7 +1070,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid intrinsic widths") {
 	{
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = track_list({ t_px(100), t_auto() });
+		sc.S(g).grid_mut().grid_template_columns = track_list({ t_px(100), t_auto() });
 		sc.item(g, -1, -1, Vector2(10, 5));
 		sc.item(g, -1, -1, Vector2(70, 5));
 		CHECK_NEAR(sc.engine.grid_intrinsic_width(g, true), 170);
@@ -1079,7 +1079,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid intrinsic widths") {
 	{
 		Scene sc;
 		const BoxId g = sc.grid();
-		sc.S(g).grid_template_columns = track_list({ t_fr(1), t_fr(1) });
+		sc.S(g).grid_mut().grid_template_columns = track_list({ t_fr(1), t_fr(1) });
 		sc.item(g, -1, -1, Vector2(50, 5));
 		sc.item(g, -1, -1, Vector2(80, 5));
 		CHECK_NEAR(sc.engine.grid_intrinsic_width(g, true), 160);
@@ -1097,8 +1097,8 @@ TEST_CASE("[HtmlUI][FlexGrid] grid intrinsic widths") {
 TEST_CASE("[HtmlUI][FlexGrid] out-of-flow children in a grid") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 3, t_px(100));
-	sc.S(g).grid_template_rows = repeat_list(GridRepeat::COUNT, 2, t_px(50));
+	sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 3, t_px(100));
+	sc.S(g).grid_mut().grid_template_rows = repeat_list(GridRepeat::COUNT, 2, t_px(50));
 	sc.item(g, -1, -1, Vector2(0, 5));
 	const BoxId placed = sc.item(g, 10, 10);
 	const BoxId free_abs = sc.item(g, 10, 10);
@@ -1120,7 +1120,7 @@ TEST_CASE("[HtmlUI][FlexGrid] out-of-flow children in a grid") {
 TEST_CASE("[HtmlUI][FlexGrid] grid baseline alignment") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = repeat_list(GridRepeat::COUNT, 2, t_px(100));
+	sc.S(g).grid_mut().grid_template_columns = repeat_list(GridRepeat::COUNT, 2, t_px(100));
 	sc.S(g).align_items.value = ALIGN_BASELINE;
 	const BoxId a = sc.item(g, 50, 20);
 	const BoxId b = sc.item(g, 50, 40);
@@ -1137,7 +1137,7 @@ TEST_CASE("[HtmlUI][FlexGrid] grid baseline alignment") {
 TEST_CASE("[HtmlUI][FlexGrid] grid and flex containers honour padding and border") {
 	Scene sc;
 	const BoxId g = sc.grid();
-	sc.S(g).grid_template_columns = track_list({ t_fr(1), t_fr(1) });
+	sc.S(g).grid_mut().grid_template_columns = track_list({ t_fr(1), t_fr(1) });
 	for (int i = 0; i < 4; i++) {
 		sc.S(g).padding[i] = px(10);
 		sc.S(g).border_width[i] = 2;
@@ -1171,8 +1171,8 @@ TEST_CASE("[HtmlUI][FlexGrid] empty containers and repeated layout") {
 	Scene sc;
 	const BoxId f = sc.flex();
 	const BoxId g = sc.grid(f);
-	sc.S(g).grid_template_columns = track_list({ t_px(60), t_fr(1) });
-	sc.S(g).grid_template_rows = track_list({ t_px(10) });
+	sc.S(g).grid_mut().grid_template_columns = track_list({ t_px(60), t_fr(1) });
+	sc.S(g).grid_mut().grid_template_rows = track_list({ t_px(10) });
 	sc.S(g).flex_grow = 1;
 	const BoxId a = sc.item(g, -1, -1, Vector2(0, 5));
 	const BoxId b = sc.item(g, -1, -1, Vector2(0, 5));
@@ -1215,7 +1215,7 @@ TEST_CASE("[HtmlUI][FlexGrid] right-to-left containers") {
 		Scene sc;
 		const BoxId g = sc.grid();
 		sc.S(g).direction = DIRECTION_RTL;
-		sc.S(g).grid_template_columns = track_list({ t_px(100), t_px(50) });
+		sc.S(g).grid_mut().grid_template_columns = track_list({ t_px(100), t_px(50) });
 		const BoxId a = sc.item(g, -1, -1, Vector2(0, 5));
 		const BoxId b = sc.item(g, -1, -1, Vector2(0, 5));
 		sc.run(g, 300);

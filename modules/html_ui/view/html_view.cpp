@@ -1545,7 +1545,7 @@ bool HtmlView::covers_opaquely(const Rect2 &p_area) const {
 	}
 	const ComputedStyle *root_style = _style_of(root);
 	const ComputedStyle *page = style_result.viewport_style(dom); // the colour of the page: html's, or the body's passed up to it
-	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->filter.is_empty() || root_style->has_transform()) {
+	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->effects().filter.is_empty() || root_style->has_transform()) {
 		return false;
 	}
 	const NodeId body = dom.get_body();
@@ -1574,9 +1574,9 @@ void HtmlView::_apply_scroll_offsets() {
 		const ComputedStyle *root_style = root != INVALID_NODE ? _style_of(root) : nullptr;
 		const NodeId body = dom.get_body();
 		const ComputedStyle *body_style = body != INVALID_NODE ? _style_of(body) : nullptr;
-		const bool follow = (root_style && root_style->scroll_follow != 0) || (body_style && body_style->scroll_follow != 0);
+		const bool follow = (root_style && root_style->scroll_anchor().scroll_follow != 0) || (body_style && body_style->scroll_anchor().scroll_follow != 0);
 		const ComputedStyle *viewport_st = style_result.viewport_style(dom);
-		const bool anchor = !viewport_st || viewport_st->overflow_anchor == 0;
+		const bool anchor = !viewport_st || viewport_st->scroll_anchor().overflow_anchor == 0;
 		Vector2 kept = document_scroll.clamp(Vector2(), max_doc);
 		if ((follow || anchor || !scroll_anchors.is_empty()) && root != INVALID_NODE && _scroll_keep(0, dom.get_document(), follow, anchor, kept) && kept.clamp(Vector2(), max_doc) != document_scroll.clamp(Vector2(), max_doc)) {
 			document_scroll = kept;
@@ -1602,8 +1602,8 @@ void HtmlView::_apply_scroll_offsets() {
 		}
 		const Vector2 prev = b.scroll_offset;
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
-		const bool follow = b.style->scroll_follow != 0;
-		const bool anchor = b.style->overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
+		const bool follow = b.style->scroll_anchor().scroll_follow != 0;
+		const bool anchor = b.style->scroll_anchor().overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
 		bool kept_moved = false;
 		if (follow || (anchor && !scroll_anchors.is_empty())) {
 			// Pinned to the end, or kept where its anchor is (view/html_view_scroll_keep.cpp).
