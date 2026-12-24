@@ -91,6 +91,9 @@ after an intended change, in the same commit.
 | click: handler | from injecting a press and a release at the target to the screen's handler running |
 | click: change drawn | to the end of the frame that draws the change |
 
+The click rows read `n/a` for a version of a screen with no click target (the Control side of `dialogue` and `deep_nesting`): no
+clicks are sent to it (`has_click_target()` in `screens/base.gd`).
+
 Input is pushed into the viewport in local coordinates, the same for both sides. The Control side scripts what a developer
 would: `Tween`, signals and one shared tooltip panel, `ScrollContainer`, `GridContainer`, `VBoxContainer`. The HtmlView side
 uses the DOM API the same way (`text_content`, `set_style`, `add_class`) and CSS for what CSS does (transitions, `:hover`).
