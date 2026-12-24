@@ -2875,9 +2875,41 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			for (uint32_t c = 0; c < plan.children.size() && counter_mode; c++) {
 				child_at[plan.children[c]] = (int)c;
 			}
+			uint32_t owner_children = 0; // (counted when the first follower comes)
+			bool owner_is_most = false; // the owner holds most of the page's boxes
 			auto take_followers = [&](int p_k) {
+				if (ctx.counters_followers.is_empty()) {
+					return;
+				}
 				LocalVector<NodeId> followers(ctx.counters_followers);
 				ctx.counters_followers.clear();
+				if (owner_children == 0) {
+					for (BoxId c = r_tree.boxes[ob].first_child; c != INVALID_BOX; c = r_tree.boxes[c].next_sibling) {
+						owner_children++;
+					}
+					// The boxes of the owner against the boxes of the page (a walk of a few nanoseconds a box, against a layout of microseconds).
+					auto count = [&](BoxId p_root) {
+						uint32_t n = 0;
+						LocalVector<BoxId> todo;
+						todo.push_back(p_root);
+						while (!todo.is_empty()) {
+							const BoxId at = todo[todo.size() - 1];
+							todo.resize(todo.size() - 1);
+							n++;
+							for (BoxId c = r_tree.boxes[at].first_child; c != INVALID_BOX; c = r_tree.boxes[c].next_sibling) {
+								todo.push_back(c);
+							}
+						}
+						return n;
+					};
+					owner_is_most = count(ob) * 2 > count(0);
+				}
+				// Most of the owner to be built again, and the owner most of the page (a row put in near the top of a long list): the walk, the plan and the
+				// rebuild of each cost more than the full layout, which does the same for everything. A small list on a big page is built alone (task 789).
+				if (owner_is_most && owner_children >= 16 && (plan.children.size() + followers.size()) * 2 > owner_children) {
+					ctx.counters_failed = true;
+					return;
+				}
 				for (const NodeId f : followers) {
 					const int *found = child_at.getptr(f);
 					if (found) {

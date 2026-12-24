@@ -880,11 +880,14 @@ static void renumber_rows_case(const char *p_css, int p_rows) {
 		CHECK(generated(v).contains(vformat("b:%d. ", p_rows + 1)));
 		CHECK(fresh_difference(v, css).is_empty());
 	}
-	// ... in the middle and near the top: the same, with more rows after it.
-	for (const int at : { p_rows / 2, 3 }) {
+	// ... a quarter of the list from the end: laid out alone with the rows after it. In the middle and near the top most of the list shows another number,
+	// and is laid out in full (the same page as a fresh one in all three).
+	for (const int at : { p_rows * 3 / 4, p_rows / 2, 3 }) {
 		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "middle"), v->get_element_by_id(vformat("r%d", at))), middle);
-		CHECK_MESSAGE(middle.partial, "a row put in at ", at, ", ", p_rows, " rows, ", p_css);
-		CHECK_MESSAGE(middle.blocks < 2 * (p_rows - at) + 30, "a row put in at ", at, " laid out ", middle.blocks, " blocks, ", p_rows, " rows, ", p_css);
+		if (at == p_rows * 3 / 4) {
+			CHECK_MESSAGE(middle.partial, "a row put in at ", at, ", ", p_rows, " rows, ", p_css);
+			CHECK_MESSAGE(middle.blocks < 2 * (p_rows - at) + 30, "a row put in at ", at, " laid out ", middle.blocks, " blocks, ", p_rows, " rows, ", p_css);
+		}
 		CHECK(fresh_difference(v, css).is_empty());
 	}
 	// A row hidden, shown again, and taken out of the document, near the end.
@@ -920,7 +923,7 @@ static void renumber_rows_case(const char *p_css, int p_rows) {
 	}
 	// A row's own increment changes, and a row after it holds a reset or a set (the rest cannot follow: laid out in full, and equal to a fresh page).
 	{
-		EDIT_OF(v, v->get_element_by_id(vformat("r%d", p_rows - 20))->set_style("counter-increment", "n 3"), step);
+		EDIT_OF(v, v->get_element_by_id(vformat("r%d", p_rows - 10))->set_style("counter-increment", "n 3"), step);
 		CHECK_MESSAGE(step.partial, "a changed increment, ", p_rows, " rows, ", p_css);
 		CHECK(fresh_difference(v, css).is_empty());
 		EDIT_OF(v, v->get_element_by_id(vformat("r%d", p_rows - 3))->set_style("counter-set", "n 50"), set);
@@ -942,17 +945,17 @@ TEST_CASE("[HtmlUI][Counters][Partial][Renumber] the rows after a row put in sho
 	HtmlView *v = make_view(OWN_CSS, rows_page(100, ""));
 	// (A first edit, so that what is shaped for the new row's text is out of the way: the rest are the ones that have another number.)
 	{
-		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "warm"), v->get_element_by_id("r20")), warm);
+		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "warm"), v->get_element_by_id("r85")), warm);
 		CHECK(warm.partial);
 	}
 	const TextWorkStats start = text_work();
-	EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "middle"), v->get_element_by_id("r10")), middle);
+	EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "middle"), v->get_element_by_id("r88")), middle);
 	const int64_t shaped = text_work().paragraphs_shaped - start.paragraphs_shaped;
 	const int64_t copies = text_work().digit_objects_made - start.digit_objects_made;
-	MESSAGE("a row put in at the top of 100: ", middle.blocks, " blocks, ", copies, " texts shown by other digits, ", shaped, " shaped");
+	MESSAGE("a row put in near the end of 100: ", middle.blocks, " blocks, ", copies, " texts shown by other digits, ", shaped, " shaped");
 	CHECK(middle.partial);
-	CHECK_MESSAGE(copies >= 40, "texts shown by other digits: ", copies);
-	CHECK_MESSAGE(shaped <= 30, "paragraphs shaped: ", shaped);
+	CHECK_MESSAGE(copies >= 8, "texts shown by other digits: ", copies);
+	CHECK_MESSAGE(shaped <= 3, "paragraphs shaped: ", shaped);
 	CHECK(fresh_difference(v, OWN_CSS).is_empty());
 	memdelete(v);
 }
@@ -1011,8 +1014,8 @@ TEST_CASE("[HtmlUI][Counters][Partial][Renumber] list items on a page with count
 			EDIT_OF(v, v->get_element_by_id(vformat("i%d", items - 9))->remove(), removed);
 			CHECK_MESSAGE(removed.partial, "an item taken out near the end, ", items, " items");
 			CHECK(fresh_difference(v, LIST_CSS).is_empty());
-			EDIT_OF(v, v->get_element_by_id("list")->insert_before(item("top"), v->get_element_by_id("i2")), top);
-			CHECK_MESSAGE(top.partial, "an item put in near the top, ", items, " items");
+			EDIT_OF(v, v->get_element_by_id("list")->insert_before(item("top"), v->get_element_by_id(vformat("i%d", items - 10))), top);
+			CHECK_MESSAGE(top.partial, "an item put in near the end, ", items, " items");
 			CHECK(fresh_difference(v, LIST_CSS).is_empty());
 		}
 		memdelete(v);
@@ -1073,8 +1076,8 @@ TEST_CASE("[HtmlUI][Counters][Partial][Renumber] a bare list: an item added, hid
 			EDIT_OF(v, v->get_element_by_id(vformat("i%d", items - 9))->remove(), removed);
 			CHECK_MESSAGE(removed.partial, "a bare list, an item taken out near the end, ", items, " items");
 			CHECK(fresh_difference(v, bare).is_empty());
-			EDIT_OF(v, v->get_element_by_id("list")->insert_before(item("top"), v->get_element_by_id("i2")), top);
-			CHECK_MESSAGE(top.partial, "a bare list, an item put in near the top, ", items, " items");
+			EDIT_OF(v, v->get_element_by_id("list")->insert_before(item("top"), v->get_element_by_id(vformat("i%d", items - 10))), top);
+			CHECK_MESSAGE(top.partial, "a bare list, an item put in near the end, ", items, " items");
 			CHECK(fresh_difference(v, bare).is_empty());
 		}
 		memdelete(v);
