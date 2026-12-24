@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>display_details_content</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+details{margin:6px;width:300px}summary{padding:2px}
+#d1::details-content{padding:10px;border:3px solid red;margin:4px 0}
+#d2::details-content{padding:10px;border:3px solid red;margin:4px 0}
+#d3::details-content{display:flex;gap:7px}
+#d4::details-content{background:#00f}
+#d5::details-content{display:none}
+#d6::details-content{padding:5px 0 5px 20px}
+#d7{display:flex;flex-direction:column}
+#d7::details-content{margin:3px}
+</style>
+</head>
+<body>
+<details id="d1" open><summary id="s1">Padded content</summary><p id="p1">first para</p>loose text<p id="p1b">second para</p></details>
+<details id="d2"><summary id="s2">Closed, still padded</summary></details>
+<details id="d3" open><summary id="s3">Flex content</summary><span id="a3">aa</span><span id="b3">bb</span></details>
+<details id="d4" open><summary id="s4">Background only</summary><p id="p4">para</p></details>
+<details id="d5" open><summary id="s5">Hidden content</summary>hidden by display none</details>
+<details id="d6" open><summary id="s6">Indented</summary><div id="q6">block</div><div id="r6">block two</div></details>
+<details id="d7" open><summary id="s7">In a flex details</summary><div id="q7">item</div></details>
+<details id="d8" open><summary id="s8">No rule at all</summary><p id="p8">para</p></details>
+</body>
+</html>

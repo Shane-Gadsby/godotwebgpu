@@ -1,0 +1,39 @@
+/* Components written the way Open Props is meant to be used: the site's own CSS reading its custom properties.
+   Not part of Open Props. Written for this fixture set (MIT, like the rest of this folder's own files). */
+body{margin:0}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--size-3);padding:var(--size-6)}
+.pill{border-radius:var(--radius-round)}
+.big{font-size:var(--font-size-3);padding-block:var(--size-3);padding-inline:var(--size-6)}
+.chip{display:inline-flex;align-items:center;padding:var(--size-1) var(--size-3);border-radius:var(--radius-round);background:var(--indigo-2);color:var(--indigo-9);text-decoration:none;font-size:var(--font-size-0)}
+.stage{padding:var(--size-6);background:var(--surface-2);min-block-size:100vh}
+.card{max-inline-size:var(--size-content-1);overflow:hidden;border-radius:var(--radius-3);background:var(--surface-1);box-shadow:var(--shadow-3)}
+.card .media{block-size:var(--size-10);background:var(--gradient-5)}
+.card .body{padding:var(--size-4)}
+.card h2{margin:0;font-size:var(--font-size-3);font-weight:var(--font-weight-7)}
+.card p{margin-block:var(--size-2) 0;color:var(--text-2);max-inline-size:none}
+.card footer{display:flex;align-items:center;justify-content:space-between;margin-block-start:var(--size-4)}
+.muted{color:var(--text-2);font-size:var(--font-size-0)}
+.stack{display:grid;gap:var(--size-4);max-inline-size:var(--size-content-2);margin-inline:auto;padding:var(--size-6)}
+.stack label{display:grid;gap:var(--size-1);font-size:var(--font-size-1)}
+.stack .two{display:grid;grid-template-columns:1fr 1fr;gap:var(--size-4)}
+.stack .check{display:flex;align-items:center;gap:var(--size-2)}
+.stack .actions{display:flex;justify-content:flex-end;gap:var(--size-3)}
+.bar{display:flex;align-items:center;justify-content:space-between;padding:var(--size-3) var(--size-6);background:var(--gray-9);color:var(--gray-0)}
+.bar ul{display:flex;gap:var(--size-5);list-style:none;margin:0;padding:0;font-size:var(--font-size-1)}
+.bar a{color:inherit;text-decoration:none}
+.bar a[aria-current=page]{color:var(--cyan-3)}
+.bar .brand{font-weight:var(--font-weight-7);font-size:var(--font-size-3)}
+.badge{padding:var(--size-1) var(--size-2);border-radius:var(--radius-round);background:var(--red-7);font-size:var(--font-size-0);font-weight:var(--font-weight-6)}
+.list{list-style:none;margin:0;padding:var(--size-6);font-size:var(--font-size-1)}
+.list li{padding-block:var(--size-2);border-block-end:var(--border-size-1) solid var(--gray-3)}
+.pad{padding:var(--size-6)}
+.alert{display:flex;gap:var(--size-3);padding:var(--size-4);border-radius:var(--radius-2);border:var(--border-size-1) solid;max-inline-size:none}
+.alert p{margin:var(--size-1) 0 0;font-size:var(--font-size-1);max-inline-size:none}
+.alert .dot{flex-shrink:0;inline-size:var(--size-4);block-size:var(--size-4);border-radius:var(--radius-round);margin-block-start:var(--size-1);background:currentColor}
+.alert.danger{background:var(--red-1);border-color:var(--red-3);color:var(--red-9)}
+.alert.ok{background:var(--green-1);border-color:var(--green-3);color:var(--green-9)}
+.auto-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--size-12)),1fr));gap:var(--size-4)}
+.auto-grid>div{padding:var(--size-4);border-radius:var(--radius-2);background:var(--blue-2)}
+.holy{display:grid;grid-template-columns:var(--size-11) 1fr var(--size-11);gap:var(--size-3);margin-block-start:var(--size-6)}
+.holy>*{padding:var(--size-3);background:var(--gray-2);border-radius:var(--radius-2)}
+.holy section{aspect-ratio:var(--ratio-widescreen)}

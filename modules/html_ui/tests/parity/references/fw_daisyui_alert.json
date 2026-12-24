@@ -1,0 +1,152 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 254,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 254,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 254,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 24,
+   "w": 752,
+   "h": 46,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 41,
+   "y": 37,
+   "w": 357.344,
+   "h": 20,
+   "text": [
+    [
+     41,
+     38,
+     357.344,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 86,
+   "w": 752,
+   "h": 46,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 41,
+   "y": 99,
+   "w": 195.313,
+   "h": 20,
+   "text": [
+    [
+     41,
+     100,
+     195.313,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 148,
+   "w": 752,
+   "h": 58,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 41,
+   "y": 167,
+   "w": 210.172,
+   "h": 20,
+   "text": [
+    [
+     41,
+     168,
+     210.172,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>button:nth-child(2)",
+   "id": "",
+   "tag": "button",
+   "x": 686.703,
+   "y": 161,
+   "w": 72.297,
+   "h": 32,
+   "text": [
+    [
+     699.703,
+     169,
+     46.297,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>progress:nth-child(4)",
+   "id": "",
+   "tag": "progress",
+   "x": 24,
+   "y": 222,
+   "w": 224,
+   "h": 8,
+   "text": []
+  }
+ ],
+ "fixture": "fw_daisyui_alert",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

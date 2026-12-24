@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlModel" inherits="RefCounted" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A model that tells the [HtmlView] pages that read it when one of its properties changes.
+	</brief_description>
+	<description>
+		Extend it, mark the variables a page shows with [annotation @GDScript.@observable] (or put [annotation @GDScript.@observable] before [code]extends[/code] to mark them all), and writing one updates the bindings that read it: no [method HtmlView.notify_changed] call.
+		[codeblock]
+		@observable
+		extends HtmlModel
+
+		var gold := 0
+		var items: Array = []
+
+		func earn(amount: int):
+		    gold += amount # {{ gold }} on the page updates
+
+		func pick_up(item):
+		    items.append(item)
+		    notify_property(&amp;"items") # a change made in place is announced by hand
+		[/codeblock]
+		The setter the compiler makes for an [annotation @GDScript.@observable] variable stores the value and calls [method notify_property] with the variable's name. Only the bindings that read that property are evaluated again, as with a narrow [method HtmlView.notify_changed]. A binding that reads a derived value (a property with a getter) or calls a method on the model is evaluated again on every announcement from that model, because it may read anything.
+		Rows are models too: when the items of a [code]bind:for[/code] list extend [HtmlModel], [code]items[3].count += 1[/code] updates row 3 only.
+		An [Array] or [Dictionary] changed in place cannot announce itself: assign a new one, or call [method notify_property] with the variable's name after the change.
+		Any [Object] with a [code]property_changed(name)[/code] signal that is emitted with the property's name as its first argument works the same way, with or without this class. An object whose signal passes something else there is evaluated against every binding that reads it, as a [code]changed[/code] signal is.
+		[b]Note:[/b] In a debug build, [HtmlView] also evaluates a few bindings each frame and warns once, naming the page's line, when a value changed with nothing announced (the project setting [member ProjectSettings.html_ui/debug/warn_unnotified_changes]).
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="notify_property">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Tells every page that reads this model that the property [param name] changed: the bindings that read it are evaluated again. It emits [signal property_changed]. The setters made by [annotation @GDScript.@observable] call it.
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="property_changed">
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Emitted by [method notify_property]. An [HtmlView] that has a binding reading this model connects to it.
+			</description>
+		</signal>
+	</signals>
+</class>

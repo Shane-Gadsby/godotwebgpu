@@ -1553,10 +1553,23 @@ bool ScrollController::bar_motion(HtmlView &p_view, const Ref<InputEventMouseMot
 // ---------------------------------------------------------------------------------------------------------------------
 // Scroll-driven animations
 
+namespace HtmlUI {
+static TimelineCounts timeline_counts;
+
+TimelineCounts html_ui_timeline_counts() {
+	return timeline_counts;
+}
+
+void html_ui_reset_timeline_counts() {
+	timeline_counts = TimelineCounts();
+}
+} // namespace HtmlUI
+
 // The scroll container whose scrolling moves p_node: the nearest ancestor that scrolls, else the document.
 BoxId ViewTimelines::nearest_scroller(NodeId p_node) const {
 	const Dom &dom = view->dom;
 	for (NodeId n = p_node == INVALID_NODE ? INVALID_NODE : dom.get(p_node).parent; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		timeline_counts.ancestor_steps++;
 		const ComputedStyle *st = view->_style_of(n);
 		if (st && st->is_scroll_container() && n != view->_root_element()) {
 			NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(n);
@@ -1599,6 +1612,7 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 		return false;
 	};
 	for (NodeId n = p_from; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		timeline_counts.ancestor_steps++;
 		if (const ComputedStyle *st = view->_style_of(n)) {
 			if (define(n, *st)) {
 				return true;
@@ -1606,6 +1620,7 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 		}
 	}
 	for (NodeId scope = p_from; scope != INVALID_NODE && dom.is_alive(scope) && dom.get(scope).type == NODE_ELEMENT; scope = dom.get(scope).parent) {
+		timeline_counts.ancestor_steps++;
 		const ComputedStyle *ss = view->_style_of(scope);
 		if (!ss || ss->timeline_scope.is_empty() || !(ss->timeline_scope.has(p_name) || ss->timeline_scope.has(SNAME("all")))) {
 			continue;
@@ -1625,6 +1640,33 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 }
 
 bool ViewTimelines::resolve(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const {
+	timeline_counts.resolves++;
+	if (html_ui_animation_legacy_for_test()) {
+		return resolve_uncached(p_subject, p_ref, r_source);
+	}
+	const uint32_t layout_stamp = view->layout_tree.layout_stamp;
+	const uint32_t style_serial = view->style_engine.get_style_serial();
+	if (layout_stamp != kept_layout_stamp || style_serial != kept_style_serial) {
+		kept_sources.clear();
+		kept_layout_stamp = layout_stamp;
+		kept_style_serial = style_serial;
+	}
+	LocalVector<KeptSource> &mine = kept_sources[p_subject];
+	for (const KeptSource &k : mine) {
+		if (k.ref == p_ref) {
+			r_source = k.source;
+			timeline_counts.cache_hits++;
+			return true;
+		}
+	}
+	if (!resolve_uncached(p_subject, p_ref, r_source)) {
+		return false; // (a timeline that is not there yet is looked up again: it may come with the next frame's boxes)
+	}
+	mine.push_back({ p_ref, r_source });
+	return true;
+}
+
+bool ViewTimelines::resolve_uncached(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const {
 	r_source = Source();
 	switch (p_ref.kind) {
 		case TimelineRef::SCROLL: {

@@ -381,6 +381,21 @@ public:
 	const void *identity() const { return block; }
 };
 
+// How a pair of values of a custom property mixes, worked out once (task 686, VAL-4): `lerp` holds the matched pair, null when the pair
+// switches halfway. Made again when the registered properties change (`epoch`).
+struct CustomLerpCache {
+	bool ready = false;
+	uint32_t epoch = 0;
+	Ref<CssSyntaxLerp> lerp;
+};
+
+// Which custom properties a declaration or an element reads, as a small bloom: one bit of fifteen for a name, and the sixteenth for "any".
+static constexpr uint16_t CUSTOMS_ANY = 0x8000;
+
+static inline uint16_t custom_name_bit(const String &p_name) {
+	return uint16_t(1u << (p_name.hash() % 15u));
+}
+
 // Running transitions and animations of one element (style_animation.cpp).
 struct RunningTransition {
 	uint32_t uid = 0; // The handle script holds (StyleEngine::get_animations()).
@@ -391,6 +406,7 @@ struct RunningTransition {
 	CssTokenList custom_to;
 	bool custom_has_from = false;
 	bool custom_has_to = false;
+	CustomLerpCache lerp; // how custom_from and custom_to mix
 	TransitionStyle from; // the styles the property runs between: not for a custom property (custom_from and custom_to)
 	TransitionStyle to;
 	float duration = 0.0f;
@@ -434,9 +450,18 @@ struct RunningAnimation {
 		LocalVector<TrackSegment> segments;
 	};
 	LocalVector<PropertyTrack> tracks;
+	// The same for an animated custom property (task 686, VAL-4): its segments, and for each interval between two keyframes how the two values
+	// mix (a segment without a keyframe is the underlying value, which changes, so its interval keeps nothing).
+	struct CustomTrack {
+		StringName name;
+		LocalVector<TrackSegment> segments;
+		LocalVector<CustomLerpCache> lerps; // one for each interval, segments.size() - 1
+	};
+	LocalVector<CustomTrack> custom_tracks;
 	bool tracks_valid = false;
 	void forget_tracks() {
 		tracks.clear();
+		custom_tracks.clear();
 		tracks_valid = false;
 	}
 	// Whether the keyframes were built from declarations that read nothing of the element's style (task 686, VAL-6): plain numbers,
@@ -524,6 +549,11 @@ struct ElementAnim {
 	HashMap<StringName, CssTokenList> custom_values; // What the animations give now.
 	HashMap<StringName, CssTokenList> custom_applied; // What the element's style was last computed with.
 	bool custom_restyle = false; // The next style change is only the animated custom properties moving: no transition starts from it.
+	// Task 686 (VAL-4): the custom properties the element's own declarations read through var() (a bloom, as uses_customs is), as of its last
+	// cascade while a custom property animated on it. An animated `--shader-*` that none of them reads, on an element with nothing below it,
+	// is read by the painter alone: its tick writes the value into the style and repaints.
+	uint16_t custom_var_reads = 0;
+	bool custom_var_reads_valid = false;
 	Vector<RunningTransition> transitions;
 	Vector<RunningAnimation> animations;
 	// The longhands the last anim_apply_overlay() may have written (every property of a live animation or transition, applying or
@@ -894,6 +924,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	uint32_t keyframes_epoch = 1; // changes whenever the set of @keyframes rules does (RunningAnimation::epoch)
+	uint32_t registered_epoch = 1; // changes whenever the registered custom properties do (CustomLerpCache::epoch)
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
 	CounterStyles counter_styles; // The author's @counter-style rules (the predefined styles sit behind them).
 	Vector<const CssRule *> font_faces;
@@ -1300,6 +1331,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	// One tick of an element whose animations all animate in place: only the animated fields of its style are written and compared.
 	// False, with nothing done, when the element has to take the whole-style path.
 	bool anim_update_in_place(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, int32_t p_slot);
+	bool anim_custom_paint_only(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_style);
 	void anim_note_settled(ElementAnim &r_ea, bool p_running);
 	void anim_build_keyframe(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
 	// p_in_place: r_out is the displayed style of an element that animates in place, so what a script animation needs of the style under
@@ -1314,7 +1346,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	void script_cleanup(NodeId p_node, ElementAnim &r_anim);
 	uint32_t next_uid = 1;
 	uint64_t next_script_order = 1;
-	bool anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out);
+	bool anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out, CustomLerpCache *p_cache = nullptr);
 	void anim_custom_transitions(ElementAnim &r_anim, bool p_existed, const ComputedStyle &p_new_base, const ComputedStyle *p_old_displayed);
 	// After anim_style_changed(): when the animated custom properties moved since the style was computed, computes it again with them.
 	void anim_drop_transition(ElementAnim &r_ea, int p_index, NodeId p_node = INVALID_NODE);

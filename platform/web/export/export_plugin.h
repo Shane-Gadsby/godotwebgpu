@@ -126,6 +126,14 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	Error _stop_server();
 
 public:
+	// WebGPU fork: the text that says the shader baker cannot find wgsl_convert_cli in p_search_dir (the folder of the editor
+	// executable, the only place it looks), or an empty string when it can, or when this editor has no baker at all (it
+	// was built without webgpu=yes). The export dialog and the export log both show it.
+	static String get_wgsl_converter_problem(const String &p_search_dir);
+	// The same for the running editor.
+	static String get_wgsl_converter_problem();
+
+	virtual String get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const override;
 	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;
 
 	virtual void get_export_options(List<ExportOption> *r_options) const override;

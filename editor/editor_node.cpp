@@ -8807,6 +8807,12 @@ EditorNode::EditorNode() {
 	DEV_ASSERT(!singleton);
 	singleton = this;
 
+	// Before the editor makes a shader version of its own (its 3D gizmos, grid and previews): the shader baker keeps
+	// what the engine has made by now apart from them.
+#ifdef RD_ENABLED
+	ShaderBakerExportPlugin::snapshot_engine_startup_versions();
+#endif
+
 	// Detecting headless mode, that means the editor is running in command line.
 	cmdline_mode = (DisplayServer::get_singleton()->get_name() == "headless");
 

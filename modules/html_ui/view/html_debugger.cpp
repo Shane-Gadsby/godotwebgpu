@@ -32,10 +32,14 @@
 
 #ifdef DEBUG_ENABLED
 
+#include "html_devtools_pairing.h"
 #include "html_inspector.h"
 #include "html_view.h"
 
-#ifdef TOOLS_ENABLED
+// The game's half of Chrome DevTools (editor/cdp/game_devtools.h): in the binary Run Project starts, and in a debug export template built with
+// html_ui_device_devtools (SCsub; the default). A release template has neither the debugger nor this.
+#if defined(TOOLS_ENABLED) || defined(HTML_UI_DEVICE_DEVTOOLS)
+#define HTML_UI_GAME_DEVTOOLS
 #include "../editor/cdp/cdp_output.h"
 #include "../editor/cdp/game_devtools.h"
 #endif
@@ -202,7 +206,7 @@ HtmlUIDebugHelper *ensure_helper() {
 
 Error capture(void *p_user, const String &p_message, const Array &p_args, bool &r_captured) {
 	r_captured = true;
-#ifdef TOOLS_ENABLED
+#ifdef HTML_UI_GAME_DEVTOOLS
 	if (p_message.begins_with("cdp_")) {
 		HtmlUI::GameDevTools::capture(p_message, p_args); // Chrome DevTools, carried here by the editor.
 		return OK;
@@ -238,19 +242,27 @@ namespace HtmlUI {
 
 void html_debugger_initialize() {
 	GDREGISTER_INTERNAL_CLASS(HtmlUIDebugHelper);
-#ifdef TOOLS_ENABLED
+#ifdef HTML_UI_GAME_DEVTOOLS
 	GDREGISTER_INTERNAL_CLASS(GameDevTools);
 #endif
 	EngineDebugger::register_message_capture("html_ui", EngineDebugger::Capture(nullptr, &capture));
-#ifdef TOOLS_ENABLED
+#ifdef HTML_UI_GAME_DEVTOOLS
 	if (EngineDebugger::is_active()) {
+		// The token the editor that runs the game put in its environment, or the one an export carries (view/html_devtools_pairing.h).
+		DevToolsPairing::get_singleton().load();
+#ifdef TOOLS_ENABLED
 		cdp_output_install(); // A game run from the editor keeps what it prints, for DevTools' console to show.
+#else
+		if (DevToolsPairing::get_singleton().is_enabled()) {
+			cdp_output_install(); // An export keeps it when DevTools was turned on for it, and only then.
+		}
+#endif
 	}
 #endif
 }
 
 void html_debugger_deinitialize() {
-#ifdef TOOLS_ENABLED
+#ifdef HTML_UI_GAME_DEVTOOLS
 	cdp_output_uninstall();
 #endif
 	EngineDebugger::unregister_message_capture("html_ui");

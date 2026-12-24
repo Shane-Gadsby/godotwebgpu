@@ -109,6 +109,9 @@ void lint_declaration(const String &p_source, const CssDeclaration &p_decl, cons
 	w.value = slice(p_source, p_decl.value_span);
 	w.offset = p_decl.span.begin;
 	if (!css_is_supported_property(p_decl.name)) {
+		if (css_is_ignored_hint_property(p_decl.name)) {
+			return; // A hint with nothing to change here (`-webkit-font-smoothing`, `text-size-adjust`): every reset writes it, so it is no finding.
+		}
 		w.kind = CssWarning::UNKNOWN_PROPERTY;
 		w.range_begin = p_decl.span.begin;
 		w.range_end = p_decl.span.begin + name.length();

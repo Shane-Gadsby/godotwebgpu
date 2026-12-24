@@ -144,7 +144,7 @@ class FlexLayout {
 	float container_cross_clamp(float p_inner) {
 		// Clamps a content-box cross size of the container by its own min/max cross size.
 		if (row) {
-			return e.clamp_height(id, p_inner + cs.pbv, -1.0f) - cs.pbv;
+			return e.clamp_height(id, p_inner + cs.pbv, cs.cb_h) - cs.pbv;
 		}
 		return e.clamp_width(id, p_inner + cs.pbh, -1.0f) - cs.pbh;
 	}
@@ -357,7 +357,7 @@ void FlexLayout::compute_min_auto(FlexItem &p_it) {
 void FlexLayout::collect_lines() {
 	float avail = inner_main;
 	if (avail < 0.0f) {
-		const float mx = e.clamp_height(id, 1e9f, -1.0f);
+		const float mx = e.clamp_height(id, 1e9f, cs.cb_h);
 		avail = mx < 1e8f ? MAX(0.0f, mx - cs.pbv) : INFINITY;
 	}
 	FlexLine line;

@@ -33,6 +33,7 @@
 #include "../layout/layout_frame.h"
 #include "../style/css_values.h"
 #include "display_list_builder.h"
+#include "element_draw.h"
 #include "filter_effects.h"
 #include "paint_debug.h"
 #include "projection_layer.h"
@@ -1055,12 +1056,27 @@ enum SharedShader {
 	PS_FILTER_BACKDROP, // ... the backdrop one
 	PS_FULL_AMBIENT, // PS_FULL with the clip and colour matrix of the layer or clip it is under (task 717)
 	PS_SIMPLE_AMBIENT, // PS_SIMPLE with the same; a run of plain rectangles takes this one too
+	PS_PAGE_PICTURE, // the picture of a page that has the view's material (task 643): PS_PICTURE that takes the modulate's colour too
 	PS_MAX
 };
 
 static const char *const SHARED_SHADER_NAMES[PS_MAX] = {
-	"painter_full", "painter_simple", "painter_mask", "painter_mask_layer", "blend", "picture", "projection", "projection_blend", "filter", "filter_backdrop", "painter_full_ambient", "painter_simple_ambient"
+	"painter_full", "painter_simple", "painter_mask", "painter_mask_layer", "blend", "picture", "projection", "projection_blend", "filter", "filter_backdrop", "painter_full_ambient", "painter_simple_ambient", "page_picture"
 };
+
+// The page's picture drawn into the canvas group of the view's material. The page layers' own picture shader (PICTURE_SHADER) fades by the
+// alpha of what is above it; this one also takes the colour of the view's modulate, which a Control has on everything it draws.
+static const char *PAGE_PICTURE_SHADER = R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+
+uniform sampler2D picture : filter_linear, repeat_disable;
+
+void fragment() {
+	vec4 t = texture(picture, UV);
+	COLOR = vec4(t.rgb * COLOR.rgb, t.a) * COLOR.a;
+}
+)";
 
 static String shared_shader_code(SharedShader p_kind) {
 	switch (p_kind) {
@@ -1080,6 +1096,8 @@ static String shared_shader_code(SharedShader p_kind) {
 			return html_ui_blend_shader_code();
 		case PS_PICTURE:
 			return html_ui_picture_shader_code();
+		case PS_PAGE_PICTURE:
+			return String(PAGE_PICTURE_SHADER);
 		case PS_PROJECTION:
 			return html_ui_projection_shader_code(false);
 		case PS_PROJECTION_BLEND:
@@ -1111,6 +1129,10 @@ static RID get_blend_shader() {
 
 static RID get_picture_shader() {
 	return get_shared_shader_rid(PS_PICTURE);
+}
+
+static RID get_page_picture_shader() {
+	return get_shared_shader_rid(PS_PAGE_PICTURE);
 }
 
 static RID get_projection_shader(bool p_blend = false) {
@@ -1283,6 +1305,7 @@ void CanvasPainter::_clear_tree() {
 	if (root) {
 		_free_node(root);
 		root = nullptr;
+		root_group = false;
 	}
 	ambients.clear();
 	for (uint32_t i = 0; i < row_used.size(); i++) {
@@ -1310,7 +1333,137 @@ RID CanvasPainter::_new_item(RID p_parent) {
 	if (default_filter != 0) {
 		rs->canvas_item_set_default_texture_filter(item, (RSE::CanvasItemTextureFilter)default_filter);
 	}
+	if (light_mask != 1) {
+		rs->canvas_item_set_light_mask(item, light_mask);
+	}
 	return item;
+}
+
+void CanvasPainter::set_light_mask(int p_mask) {
+	if (light_mask == p_mask) {
+		return;
+	}
+	light_mask = p_mask;
+	if (root) {
+		_apply_light_mask(root);
+	}
+}
+
+// Gives the items of a node and of everything below it the view's light mask (a canvas item's light mask is its own, not its parent's).
+void CanvasPainter::_apply_light_mask(Node *p_node) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	p_node->light_mask = light_mask;
+	if (p_node->item.is_valid()) {
+		rs->canvas_item_set_light_mask(p_node->item, light_mask);
+	}
+	if (p_node->extra_item.is_valid()) {
+		rs->canvas_item_set_light_mask(p_node->extra_item, light_mask);
+	}
+	if (p_node->anchor.is_valid()) {
+		rs->canvas_item_set_light_mask(p_node->anchor, light_mask);
+	}
+	for (Node *child : p_node->children) {
+		_apply_light_mask(child);
+	}
+	for (Node *step : p_node->chain) {
+		_apply_light_mask(step);
+	}
+}
+
+int CanvasPainter::_count_stale_light_masks(const Node *p_node) const {
+	int stale = p_node->light_mask != light_mask ? 1 : 0;
+	for (const Node *child : p_node->children) {
+		stale += _count_stale_light_masks(child);
+	}
+	for (const Node *step : p_node->chain) {
+		stale += _count_stale_light_masks(step);
+	}
+	return stale;
+}
+
+int CanvasPainter::count_stale_light_masks() const {
+	return root ? _count_stale_light_masks(root) : 0;
+}
+
+bool CanvasPainter::set_page_material(RID p_material) {
+	if (page_material == p_material) {
+		return false;
+	}
+	const bool had = page_material.is_valid();
+	page_material = p_material;
+	if (!root) {
+		return false;
+	}
+	if (had && p_material.is_valid()) {
+		RenderingServer::get_singleton()->canvas_item_set_material(root->extra_item, p_material); // another material: the page stays as it is
+		return false;
+	}
+	// The page becomes (or stops being) the picture of a viewport of its own, so the tree is made again from the display list.
+	clear();
+	return true;
+}
+
+void CanvasPainter::set_page_size(const Size2 &p_size) {
+	if (page_size == p_size) {
+		return;
+	}
+	page_size = p_size;
+	if (root && root->viewport.is_valid()) {
+		_apply_page_viewport();
+	}
+}
+
+// While the view has a material the page is drawn into a viewport of its own (root->viewport, its canvas root->canvas, the root item in it),
+// and the picture is drawn into a canvas group that has the material: what CanvasGroup does, with the group holding only the one item
+// that draws the picture (root->anchor), so that what the page needs groups for (rounded clips, filters, masks) is not nested in a group,
+// as the layers of the page do. The group is root->extra_item and sits where the root item sits without a material.
+void CanvasPainter::_setup_page_viewport(RID p_parent) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	root->viewport = rs->viewport_create();
+	root->canvas = rs->canvas_create();
+	rs->viewport_attach_canvas(root->viewport, root->canvas);
+	rs->viewport_set_transparent_background(root->viewport, true);
+	rs->viewport_set_keep_back_buffer_alpha(root->viewport, true); // a blend or a backdrop filter inside reads real alpha
+	rs->viewport_set_update_mode(root->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+	rs->viewport_set_clear_mode(root->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+	rs->viewport_set_disable_3d(root->viewport, true);
+	rs->viewport_set_active(root->viewport, true);
+	if (parent_viewport.is_valid()) {
+		rs->viewport_set_parent_viewport(root->viewport, parent_viewport);
+	}
+	root->item = _new_item(root->canvas);
+	root->extra_item = _new_item(p_parent);
+	root->anchor = _new_item(root->extra_item);
+	rs->canvas_item_set_canvas_group_mode(root->extra_item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 10.0f, true, 0.0f, false);
+	rs->canvas_item_set_material(root->extra_item, page_material);
+	root->extra_material = rs->material_create();
+	rs->material_set_shader(root->extra_material, get_page_picture_shader());
+	rs->canvas_item_set_material(root->anchor, root->extra_material);
+	rs->material_set_param(root->extra_material, "picture", rs->viewport_get_texture(root->viewport));
+	root->in_viewport = true;
+	root->is_group = true;
+	page_applied_scale = 0.0f;
+	_apply_page_viewport();
+	root_group = true;
+	stats.created += 2;
+}
+
+void CanvasPainter::_apply_page_viewport() {
+	const float scale = MAX(render_scale, 0.1f);
+	if (page_applied_size == page_size && page_applied_scale == scale) {
+		return;
+	}
+	page_applied_size = page_size;
+	page_applied_scale = scale;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->viewport_set_size(root->viewport, MAX(1, (int)Math::ceil(page_size.x * scale)), MAX(1, (int)Math::ceil(page_size.y * scale)));
+	rs->canvas_item_set_transform(root->item, Transform2D(Vector2(scale, 0), Vector2(0, scale), Vector2())); // page coordinates to pixels
+	rs->canvas_item_clear(root->anchor);
+	rs->canvas_item_add_rect(root->anchor, Rect2(Vector2(), page_size), Color(1, 1, 1, 1));
+}
+
+RID CanvasPainter::_viewport_parent() const {
+	return root && root->viewport.is_valid() ? root->viewport : parent_viewport; // a picture the page draws is rendered before the page
 }
 
 void CanvasPainter::set_texture_filter(int p_filter) {
@@ -2320,13 +2473,20 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 	}
 }
 
+// HtmlElement.on_draw()'s box is a StyleBox whose script may draw something else each time: queue_draw() raises its serial, which the hash
+// of the op and the digest of what it drew take in. 0 for any other StyleBox.
+static uint64_t _element_draw_serial(const StyleBox *p_box) {
+	const HtmlElementDraw *draw = Object::cast_to<HtmlElementDraw>(p_box);
+	return draw ? draw->get_serial() : 0;
+}
+
 void CanvasPainter::_draw_stylebox(const PaintOp &p_op) {
 	if (!list || p_op.resource_index < 0 || p_op.resource_index >= _styleboxes().size() || _styleboxes()[p_op.resource_index].is_null()) {
 		return;
 	}
 	_styleboxes()[p_op.resource_index]->draw(_run(), p_op.shape.rect);
 	if (record_digest) {
-		cur_digest = hbytes(hmix(hmix(cur_digest, (uint64_t)_styleboxes()[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial()), &p_op.shape.rect, sizeof(Rect2));
+		cur_digest = hbytes(hmix(hmix(cur_digest, (uint64_t)_styleboxes()[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial() + _element_draw_serial(_styleboxes()[p_op.resource_index].ptr())), &p_op.shape.rect, sizeof(Rect2));
 	}
 }
 
@@ -2839,7 +2999,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		const Vector2 centre = p_frag.rect.get_center() + p_offset;
 		const float baseline = centre.y + ((float)TS->shaped_text_get_ascent(p_frag.shaped) - (float)TS->shaped_text_get_descent(p_frag.shaped)) / 2.0f;
 		Transform2D t;
-		t.columns[0].x = p_frag.combine_scale;
+		t.columns[0].x = p_frag.combine_scale();
 		t.columns[2] = Vector2(centre.x, baseline);
 		rs->canvas_item_add_set_transform(p_canvas, t);
 		_draw_glyphs(p_frag.shaped, p_canvas, Vector2(-natural / 2.0f, 0), p_color, p_msdf);
@@ -2895,9 +3055,9 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		turned.columns[0] = Vector2(0, 1);
 		turned.columns[1] = Vector2(-1, 0);
 	}
-	turned.columns[2] = Vector2(p_frag.alpha_baseline, y0) + p_offset;
+	turned.columns[2] = Vector2(p_frag.alpha_baseline(), y0) + p_offset;
 	bool is_turned = false;
-	float u = p_frag.inset;
+	float u = p_frag.inset();
 	RID last_from, last_to;
 	bool has_fx_t = false;
 	HashMap<uint64_t, float> face_shifts; // (font, size) -> how far its upright glyphs stand off the line's central baseline
@@ -2966,7 +3126,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 					// face's ascent and descent, which is not the line's: Chrome sets it that much to the right of the line's (the difference of
 					// the two halves of ascent minus descent, from the rounded metrics of each).
 					float face_shift = 0.0f;
-					if (p_frag.central && p_frag.alpha_baseline != p_frag.baseline) {
+					if (p_frag.central && p_frag.alpha_baseline() != p_frag.baseline) {
 						const uint64_t face_key = (g.font_rid.get_id() << 8) ^ (uint64_t)g.font_size;
 						if (const float *known = face_shifts.getptr(face_key)) {
 							face_shift = *known;
@@ -2974,7 +3134,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 							const float size_k = (float)g.font_size / 1000.0f;
 							const float face_asc = Math::round((float)TS->font_get_ascent(g.font_rid, 1000) * size_k);
 							const float face_desc = Math::round((float)TS->font_get_descent(g.font_rid, 1000) * size_k);
-							face_shift = (face_asc - face_desc) * 0.5f - Math::abs(p_frag.alpha_baseline - p_frag.baseline);
+							face_shift = (face_asc - face_desc) * 0.5f - Math::abs(p_frag.alpha_baseline() - p_frag.baseline);
 							face_shifts[face_key] = face_shift;
 						}
 					}
@@ -3051,9 +3211,9 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 					x += on_right ? offset : -offset;
 				} else {
 					const float sign = on_right ? 1.0f : -1.0f;
-					x = p_frag.alpha_baseline + sign * underline_position - thickness * 0.5f;
+					x = p_frag.alpha_baseline() + sign * underline_position - thickness * 0.5f;
 					if (deco.underline_offset.kind == Length::FIXED) {
-						x = p_frag.alpha_baseline + (on_right ? offset : -offset - thickness);
+						x = p_frag.alpha_baseline() + (on_right ? offset : -offset - thickness);
 					}
 				}
 				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
@@ -3063,12 +3223,12 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 				if (p_frag.central) {
 					x = slr ? p_frag.rect.position.x - 1.5f - thickness : p_frag.rect.get_end().x + 1.5f - thickness;
 				} else {
-					x = p_frag.alpha_baseline - under_sign * ascent - (slr ? 0.0f : thickness);
+					x = p_frag.alpha_baseline() - under_sign * ascent - (slr ? 0.0f : thickness);
 				}
 				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 			}
 			if (deco.line & TEXT_DECORATION_LINE_THROUGH) {
-				const float x = (p_frag.central ? p_frag.baseline : p_frag.alpha_baseline - under_sign * ascent * 0.32f) - thickness * 0.5f;
+				const float x = (p_frag.central ? p_frag.baseline : p_frag.alpha_baseline() - under_sign * ascent * 0.32f) - thickness * 0.5f;
 				rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 			}
 		}
@@ -3100,7 +3260,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 		across = p_style->text_emphasis_under ? p_frag.rect.get_end().y + reach : p_frag.rect.position.y - reach;
 	}
 	float along = vertical ? (slr ? p_frag.rect.get_end().y : p_frag.rect.position.y) : p_frag.rect.position.x;
-	along += p_frag.inset * (slr ? -1.0f : 1.0f);
+	along += p_frag.inset() * (slr ? -1.0f : 1.0f);
 	const float dir = slr ? -1.0f : 1.0f;
 	auto ring = [&](const Vector2 &p_c, float p_r, int p_n, float p_w) {
 		Vector<Vector2> pts;
@@ -3238,7 +3398,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	if (!frag.shaped.is_valid()) {
 		return;
 	}
-	const ComputedStyle *style = frag.style ? frag.style : box.style; // the first line of a block with ::first-line has its own
+	const ComputedStyle *style = frag.style() ? frag.style() : box.style; // the first line of a block with ::first-line has its own
 	RID run = _run();
 	// A typewriter or text effects: the state of each glyph of the fragment (paint/text_fx_frame.h).
 	const GlyphFx *fx_states = nullptr;
@@ -3269,7 +3429,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		return;
 	}
 	// A drop-shadow of a filtered text box (PaintOp::text_part 3, task 560) is the glyphs again, moved.
-	const Vector2 origin = Vector2(frag.rect.position.x + frag.inset, frag.baseline) + (p_op.text_part == 3 ? p_op.x().text_shift : Vector2());
+	const Vector2 origin = Vector2(frag.rect.position.x + frag.inset(), frag.baseline) + (p_op.text_part == 3 ? p_op.x().text_shift : Vector2());
 	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
 		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
 		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
@@ -3570,7 +3730,7 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 		case PAINT_STYLEBOX:
 			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
 			if (list && p_op.resource_index >= 0 && p_op.resource_index < _styleboxes().size() && _styleboxes()[p_op.resource_index].is_valid()) {
-				h = hmix(hmix(h, (uint64_t)_styleboxes()[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial());
+				h = hmix(hmix(h, (uint64_t)_styleboxes()[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial() + _element_draw_serial(_styleboxes()[p_op.resource_index].ptr()));
 			}
 			break;
 		case PAINT_TEXT: {
@@ -3608,11 +3768,11 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
 			h = hbytes(h, &frag.rect, sizeof(Rect2));
 			h = hfloat(h, frag.baseline);
-			h = hfloat(h, frag.inset);
+			h = hfloat(h, frag.inset());
 			h = hmix(h, frag.ellipsis ? 1 : 0);
 			if (frag.flow != 0) {
 				h = hmix(h, (uint64_t)frag.flow | (frag.central ? 0x100 : 0) | (frag.baseline_x ? 0x200 : 0) | ((uint64_t)frag.orientation << 12));
-				h = hfloat(h, frag.alpha_baseline);
+				h = hfloat(h, frag.alpha_baseline());
 			}
 			// The glyphs themselves, not the shaped text's RID: a layout from scratch makes every RID new and draws the same.
 			if (frag.shaped.is_valid()) {
@@ -3627,7 +3787,7 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 					h = hfloat(hfloat(hfloat(h, gl.advance), gl.x_off), gl.y_off);
 				}
 			}
-			if (const ComputedStyle *style = frag.style ? frag.style : box.style) {
+			if (const ComputedStyle *style = frag.style() ? frag.style() : box.style) {
 				h = hfloat(h, style->letter_spacing);
 				h = hfloat(h, style->word_spacing);
 				for (const Shadow &sh : style->text_shadow) {
@@ -4104,7 +4264,7 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 				return false;
 			}
 			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
-			const ComputedStyle *style = frag.style ? frag.style : box.style;
+			const ComputedStyle *style = frag.style() ? frag.style() : box.style;
 			if (frag.flow != FRAME_H || !style || !style->text_shadow.is_empty()) {
 				return false;
 			}
@@ -4184,7 +4344,7 @@ bool CanvasPainter::_plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink
 				return false;
 			}
 			r_key = hmix(hmix(0x7E87000ULL, glyphs[0].font_rid.get_id()), (uint64_t)glyphs[0].font_size | (p_op.text_msdf ? (1ULL << 40) : 0));
-			const ComputedStyle *style = frag.style ? frag.style : box.style;
+			const ComputedStyle *style = frag.style() ? frag.style() : box.style;
 			if (p_op.x().stroke_width > 0.0f || p_op.x().fx_count != 0 || frag.flow != FRAME_H || !style) {
 				r_bounded = false;
 				return true;
@@ -4814,8 +4974,8 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	rs->viewport_set_clear_mode(p_node->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
 	rs->viewport_set_disable_3d(p_node->viewport, true);
 	rs->viewport_set_active(p_node->viewport, true);
-	if (parent_viewport.is_valid()) {
-		rs->viewport_set_parent_viewport(p_node->viewport, parent_viewport);
+	if (_viewport_parent().is_valid()) {
+		rs->viewport_set_parent_viewport(p_node->viewport, _viewport_parent());
 	}
 	p_node->anchor = _new_item(p_node->canvas);
 	stats.created++;
@@ -4915,11 +5075,12 @@ void CanvasPainter::_record_stages(Node *p_node, const ViewportSpec &p_spec) {
 			rs->viewport_set_clear_mode(g->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
 			rs->viewport_set_disable_3d(g->viewport, true);
 			rs->viewport_set_active(g->viewport, true);
-			if (parent_viewport.is_valid()) {
-				rs->viewport_set_parent_viewport(g->viewport, parent_viewport);
+			if (_viewport_parent().is_valid()) {
+				rs->viewport_set_parent_viewport(g->viewport, _viewport_parent());
 			}
 			g->anchor = _new_item(g->canvas);
 			g->item = _new_item(g->anchor);
+			g->light_mask = light_mask;
 			stats.created += 2;
 			p_node->chain.push_back(g);
 		}
@@ -5138,6 +5299,9 @@ void CanvasPainter::set_environment(RID p_parent_viewport, float p_scale) {
 	}
 	parent_viewport = p_parent_viewport;
 	render_scale = p_scale;
+	if (root && root->viewport.is_valid()) {
+		_apply_page_viewport(); // the page's own picture is as fine as the screen
+	}
 }
 
 CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
@@ -5164,6 +5328,7 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 		}
 	}
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
+	node->light_mask = light_mask;
 	stats.created++;
 	if (spec.kind == Node::RUN) {
 		_setup_run(node, spec);
@@ -5952,7 +6117,7 @@ void CanvasPainter::_find_square_clips() {
 					ok = op.text_fragment >= 0 && op.text_fragment < box.text_fragments.size();
 					if (ok) {
 						const TextFragment &frag = box.text_fragments[op.text_fragment];
-						const ComputedStyle *style = frag.style ? frag.style : box.style;
+						const ComputedStyle *style = frag.style() ? frag.style() : box.style;
 						ok = frag.flow == FRAME_H && style && style->text_shadow.is_empty();
 						if (ok) {
 							add(frag.rect.grow(2.0f + MAX(Math::abs(op.x().text_shift.x), Math::abs(op.x().text_shift.y)))); // a glyph can reach a little past its line box
@@ -7826,10 +7991,15 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		_ensure_capacity(rows + rows / 4 + 16);
 		root = memnew(Node);
 		root->kind = Node::ROOT;
-		root->item = _new_item(p_parent);
+		if (page_material.is_valid()) {
+			_setup_page_viewport(p_parent);
+		} else {
+			root->item = _new_item(p_parent);
+		}
+		root->light_mask = light_mask;
 		// Sibling canvas items sort by draw index, and a child Control of the view has its child index (0 for the first):
 		// the page must sort below all of them, or the Control at index 0 ties with it and draws under the page.
-		RenderingServer::get_singleton()->canvas_item_set_draw_index(root->item, -1);
+		RenderingServer::get_singleton()->canvas_item_set_draw_index(root_group ? root->extra_item : root->item, -1);
 		if (brightness != 1.0f) {
 			RenderingServer::get_singleton()->canvas_item_set_modulate(root->item, Color(brightness, brightness, brightness, 1.0f));
 		}

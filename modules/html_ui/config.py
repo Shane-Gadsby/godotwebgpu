@@ -51,6 +51,13 @@ def get_opts(platform):
             "ignore this)",
             True,
         ),
+        BoolVariable(
+            "html_ui_device_devtools",
+            "Build the game's half of Chrome DevTools into the debug export template (template_debug only, never a release template): a debug "
+            "export made with the export option html_ui/devtools/enable lets the editor of the project open DevTools on its pages from a desktop "
+            "and write the HTML and CSS files from what is changed there. Off, a debug template has none of it (the editor build always does)",
+            True,
+        ),
         (
             "html_ui_emoji_font",
             "Build a colour emoji face into HtmlView's fallback fonts (about 10 MB, so off by default): yes (Noto Color Emoji, the bitmap build a distribution installs), a path to one, or no. html_ui/text/emoji_font and HtmlView.set_emoji_font() still win",
@@ -71,10 +78,12 @@ def get_doc_classes():
         "HtmlCss",
         "HtmlDataTransfer",
         "HtmlDocument",
+        "HtmlDrawContext",
         "HtmlElement",
         "HtmlEvent",
         "HtmlGlyphFx",
         "HtmlInputGlyphs",
+        "HtmlModel",
         "HtmlPointer3D",
         "HtmlScreenStack",
         "HtmlSoundTheme",

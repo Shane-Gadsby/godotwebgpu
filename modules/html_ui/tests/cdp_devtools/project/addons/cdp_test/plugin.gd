@@ -25,6 +25,7 @@ extends EditorPlugin
 #                                           script error, "freed": its object was freed) to the element and clicks it; "again" only clicks
 #   {"cmd": "add_listener", "selector": "#buy", "type": "click", "capture": false}  adds a listener of the plugin's own to the element
 #   {"cmd": "debug_draw"}                 the preview's debug drawing mode (HtmlView.DebugDraw) and its update statistics
+#   {"cmd": "play_scene", "path": "res://empty.tscn"}  another scene is run (the editor's debugger server listens while it does: device_test.mjs)
 #   {"cmd": "play"} / {"cmd": "stop"}     the game (game.tscn) is run, in a window of its own, and the stop button
 #   {"cmd": "godot_breakpoint", "path": "res://hero.gd", "line": 12, "on": true}   a click in the gutter of Godot's own script editor (1-based line)
 #   {"cmd": "godot_gutter", "path": "res://hero.gd"}   the lines (1-based) the gutter of Godot's script editor shows as breakpoints for that script
@@ -173,6 +174,10 @@ func _do(cmd: Dictionary) -> Dictionary:
 		"play":
 			EditorInterface.get_editor_settings().set_setting("run/window_placement/game_embed_mode", -1)
 			EditorInterface.play_custom_scene("res://game.tscn")
+			return {}
+		"play_scene":
+			EditorInterface.get_editor_settings().set_setting("run/window_placement/game_embed_mode", -1)
+			EditorInterface.play_custom_scene(str(cmd.path))
 			return {}
 		"stop":
 			EditorInterface.stop_playing_scene()

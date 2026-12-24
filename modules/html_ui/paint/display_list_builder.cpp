@@ -41,6 +41,7 @@
 #include "canvas_painter.h"
 #include "clip_geometry.h"
 #include "css_shader.h"
+#include "element_draw.h"
 #include "filter_effects.h"
 #include "image_atlas.h"
 #include "image_decode.h"
@@ -1226,8 +1227,8 @@ class Builder {
 		if (st->position != POSITION_STATIC && !st->z_index_auto) {
 			return true;
 		}
-		if (st->opacity < 1.0f || st->has_transform_family() || !st->godot_material.is_empty()) {
-			return true;
+		if (st->opacity < 1.0f || st->has_transform_family() || !st->godot_material.is_empty() || st->will_change_stacking()) {
+			return true; // will-change naming opacity, transform, filter, ...: a stacking context before it changes
 		}
 		if (st->used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) {
 			return true; // layout and paint containment (content-visibility: auto and hidden apply both)
@@ -1259,6 +1260,33 @@ class Builder {
 			return st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE;
 		}
 		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && st->clips_contents(); // overflow, paint containment (content-visibility: auto and hidden apply it)
+	}
+	// What a script draws in the element of this box (HtmlElement.on_draw(), task 641): null when there is none, the element is gone (the node
+	// was freed and its slot reused) or the box is not the element's own (a pseudo-element's).
+	Ref<StyleBox> element_draw_of(const Box &p_box) const {
+		if (!ctx.element_draws || !dom || p_box.node == INVALID_NODE || p_box.pseudo != PSEUDO_ELEMENT_NONE) {
+			return Ref<StyleBox>();
+		}
+		const Ref<HtmlElementDraw> *found = ctx.element_draws->getptr(p_box.node);
+		if (found && found->is_valid() && dom->is_alive(p_box.node, (*found)->node_generation)) {
+			return *found;
+		}
+		return Ref<StyleBox>();
+	}
+	// An element that clips its content (overflow, content-visibility) clips its drawing too, as a Control with clip_contents does: the drawing is
+	// emitted inside its clip, before the children, and not in the box's own paint.
+	void emit_element_draw_in_clip(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, const RoundedRect &p_border) {
+		const Ref<StyleBox> draw = element_draw_of(p_box);
+		if (draw.is_null()) {
+			return;
+		}
+		PaintOp op;
+		op.type = PAINT_STYLEBOX;
+		op.box = p_id;
+		op.shape.rect = p_border.rect;
+		op.resource_index = cur_styleboxes().size();
+		cur_styleboxes().push_back(draw);
+		emit(op);
 	}
 	bool is_atomic(BoxId p_id) const {
 		const Box &b = box(p_id);
@@ -2360,8 +2388,11 @@ class Builder {
 			if (!st->godot_stylebox.is_empty()) {
 				stylebox = html_ui_load_stylebox(st->godot_stylebox, ctx.base_path, ctx.gate);
 			}
+			// HtmlElement.on_draw() (task 641): the script's drawing goes where a -godot-stylebox does, after it. A box whose element is gone
+			// (the node was freed and its slot reused) is not drawn.
+			Ref<StyleBox> element_draw = clips(p_id) ? Ref<StyleBox>() : element_draw_of(b); // (a clipping box draws it inside its clip)
 
-			if (!legend_gap && !has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
+			if (!legend_gap && !has_layers && !has_inset && stylebox.is_null() && element_draw.is_null() && (has_bg_color || has_border)) {
 				// The common case in one op: background and borders of the same SDF.
 				PaintOp op = make_box_op(fb, *st, border, has_bg_color, !use_bi);
 				emit(op);
@@ -2442,6 +2473,15 @@ class Builder {
 					op.shape.rect = border.rect;
 					op.resource_index = cur_styleboxes().size();
 					cur_styleboxes().push_back(stylebox);
+					emit(op);
+				}
+				if (element_draw.is_valid()) {
+					PaintOp op;
+					op.type = PAINT_STYLEBOX;
+					op.box = p_id;
+					op.shape.rect = border.rect;
+					op.resource_index = cur_styleboxes().size();
+					cur_styleboxes().push_back(element_draw);
 					emit(op);
 				}
 				if (has_inset) {
@@ -2780,7 +2820,7 @@ class Builder {
 				return false;
 			}
 			for (const TextFragment &f : cb.text_fragments) {
-				if (f.flow != FRAME_H || f.ellipsis || f.clamped || f.style || !f.shaped.is_valid()) {
+				if (f.flow != FRAME_H || f.ellipsis || f.clamped || f.style() || !f.shaped.is_valid()) {
 					return false;
 				}
 				any = true;
@@ -3181,7 +3221,7 @@ class Builder {
 		}
 		if (b.marker_shape != 0) {
 			for (int i = 0; i < b.text_fragments.size(); i++) {
-				emit_marker_shape(p_id, b, b.text_fragments[i], b.text_fragments[i].style ? *b.text_fragments[i].style : *st);
+				emit_marker_shape(p_id, b, b.text_fragments[i], b.text_fragments[i].style() ? *b.text_fragments[i].style() : *st);
 			}
 			return;
 		}
@@ -3233,7 +3273,7 @@ class Builder {
 			if (b.text_fragments[i].clamped) {
 				continue; // past -webkit-line-clamp
 			}
-			const ComputedStyle *fs = b.text_fragments[i].style ? b.text_fragments[i].style : st; // a first line's own style
+			const ComputedStyle *fs = b.text_fragments[i].style() ? b.text_fragments[i].style() : st; // a first line's own style
 			PaintOp op;
 			op.type = PAINT_TEXT;
 			op.box = p_id;
@@ -4497,7 +4537,12 @@ class Builder {
 				if (kept && walked.cacheable) {
 					kept->op_overlap = walked.res.overlap;
 					kept->op_nesting = walked.res.nesting;
-					kept->units = walked.res.overlap ? LocalVector<ScanUnit>() : walked.units;
+					// Not `cond ? LocalVector() : walked.units`: Emscripten's clang finds no common type (the copy constructor is explicit).
+					if (walked.res.overlap) {
+						kept->units.clear();
+					} else {
+						kept->units = walked.units;
+					}
 					kept->have |= SubtreeScan::HAVE_OPACITY;
 				}
 			}
@@ -6586,6 +6631,7 @@ class Builder {
 				}
 			}
 			capture_inner(p_id); // (task 713)
+			emit_element_draw_in_clip(p_id, b, *st, make_border_shape(b, *st));
 			if (st->is_scroll_container() && b.scroll_position() != Vector2()) {
 				if (cur_chunk && cur_chunk->box == p_id) {
 					ensure_patch(cur_chunk).scroll_op = (int)cur_chunk->ops.size();

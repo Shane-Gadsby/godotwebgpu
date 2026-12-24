@@ -34,7 +34,10 @@
 #include "../../style/style_engine.h"
 #include "../../view/html_view.h"
 #include "../html_source_tree.h"
-#include "../html_ui_layout_pane.h"
+#ifdef TOOLS_ENABLED
+#include "../html_ui_layout_pane.h" // The layout overlays are the editor's drawing: an export draws none (a client's request for them is accepted and shows nothing).
+#endif
+#include "../../view/html_devtools_pairing.h"
 #include "../style_model.h"
 #include "cdp_css_model.h"
 #include "cdp_domains.h"
@@ -1022,6 +1025,7 @@ void GamePage::clear_overlays(uint32_t p_connection) {
 
 // The overlays are drawn over the whole window, on a layer of their own, so the game's scene has no node it did not make.
 void GamePage::_update_overlays(bool p_force) {
+#ifdef TOOLS_ENABLED
 	bool any = false;
 	for (const ClientOverlays &c : overlays) {
 		any = any || !c.grids.is_empty() || !c.flexes.is_empty();
@@ -1109,11 +1113,89 @@ void GamePage::_update_overlays(bool p_force) {
 	control->set_overlays(grids, flexes);
 	const uint64_t end = OS::get_singleton()->get_ticks_usec();
 	next_overlay_usec = end + MAX<uint64_t>(50000, (end - now) * 20);
+#else
+	(void)p_force;
+#endif
 }
 
 // ---- The node in the game ----
 
 ObjectID GameDevTools::singleton;
+GameDevTools::EditorSink GameDevTools::editor_sink = nullptr;
+
+void GameDevTools::set_editor_sink(EditorSink p_sink) {
+	editor_sink = p_sink;
+}
+
+void GameDevTools::_send_to_editor(const String &p_message, const Array &p_args) {
+	if (editor_sink) {
+		editor_sink(p_message, p_args);
+	} else if (EngineDebugger::get_singleton()) {
+		EngineDebugger::get_singleton()->send_message("html_ui:" + p_message, p_args);
+	}
+}
+
+bool GameDevTools::_admit(const String &p_message, const Array &p_args) {
+	DevToolsPairing &pairing = DevToolsPairing::get_singleton();
+	if (p_message == "cdp_hello") {
+		_drop_clients();
+		const String nonce = pairing.begin_challenge();
+		Array reply;
+		if (nonce.is_empty()) {
+			reply.push_back(pairing.is_enabled() ? "DevTools is locked in this game: too many wrong proofs. Start the game again." : "DevTools is not turned on for this game: it holds no pairing token (the export option html_ui/devtools/enable, on a debug export, puts one in).");
+			_send_to_editor("cdp_unavailable", reply);
+		} else {
+			reply.push_back(pairing.get_key_id());
+			reply.push_back(nonce);
+			_send_to_editor("cdp_challenge", reply);
+		}
+		return false;
+	}
+	if (p_message == "cdp_pair") {
+		const DevToolsPairing::Result result = pairing.answer(p_args.is_empty() ? String() : String(p_args[0]));
+		Array reply;
+		reply.push_back(result == DevToolsPairing::RESULT_PAIRED);
+		switch (result) {
+			case DevToolsPairing::RESULT_PAIRED: {
+				reply.push_back(pairing.get_game_proof());
+#ifndef TOOLS_ENABLED
+				cdp_output_install(); // What the game prints from here on is what DevTools' console shows.
+#endif
+			} break;
+			case DevToolsPairing::RESULT_LOCKED:
+				reply.push_back("locked: too many wrong proofs");
+				break;
+			case DevToolsPairing::RESULT_NO_CHALLENGE:
+				reply.push_back("no challenge is open");
+				break;
+			case DevToolsPairing::RESULT_NOT_ENABLED:
+				reply.push_back("DevTools is not turned on for this game");
+				break;
+			default:
+				reply.push_back("the proof is wrong");
+				break;
+		}
+		_send_to_editor("cdp_paired", reply);
+		return false;
+	}
+	return pairing.is_paired();
+}
+
+void GameDevTools::_drop_clients() {
+	GameDevTools *self = ObjectDB::get_instance<GameDevTools>(singleton);
+	if (!self) {
+		return;
+	}
+	LocalVector<uint32_t> gone;
+	for (const KeyValue<uint32_t, String> &kv : self->connections) {
+		gone.push_back(kv.key);
+	}
+	for (uint32_t connection : gone) {
+		self->_queue(connection, String(), GamePage::OUT_CLOSE);
+		self->_close(connection);
+	}
+	self->_flush();
+}
 
 GameDevTools::~GameDevTools() {
 	for (const KeyValue<String, GamePage *> &kv : pages) {
@@ -1166,9 +1248,7 @@ void GameDevTools::_flush() {
 	args.push_back(queue);
 	queue = Array();
 	queued_characters = 0;
-	if (EngineDebugger::get_singleton()) {
-		EngineDebugger::get_singleton()->send_message("html_ui:cdp_out", args);
-	}
+	_send_to_editor("cdp_out", args);
 }
 
 void GameDevTools::message(uint32_t p_connection, const String &p_text) {
@@ -1180,16 +1260,13 @@ void GameDevTools::message(uint32_t p_connection, const String &p_text) {
 }
 
 void GameDevTools::write_file(uint32_t p_connection, const String &p_file, const String &p_old_text, const String &p_new_text, const String &p_action) {
-	if (!EngineDebugger::get_singleton()) {
-		return;
-	}
 	Array args;
 	args.push_back((int64_t)p_connection);
 	args.push_back(p_file);
 	args.push_back(p_old_text);
 	args.push_back(p_new_text);
 	args.push_back(p_action);
-	EngineDebugger::get_singleton()->send_message("html_ui:cdp_write", args);
+	_send_to_editor("cdp_write", args);
 }
 
 void GameDevTools::_notification(int p_what) {
@@ -1265,6 +1342,9 @@ void GameDevTools::input(const Ref<InputEvent> &p_event) {
 }
 
 void GameDevTools::capture(const String &p_message, const Array &p_args) {
+	if (!_admit(p_message, p_args)) {
+		return; // The pairing, or a message of an editor that has not proved who it is.
+	}
 	if (p_message == "cdp_breakpoints") {
 		// The conditions of the editor's breakpoints (cdp_evaluate.h), for a game with or without a page open.
 		if (!p_args.is_empty() && p_args[0].get_type() == Variant::ARRAY) {
@@ -1288,6 +1368,17 @@ void GameDevTools::capture(const String &p_message, const Array &p_args) {
 	const uint32_t connection = (uint32_t)(int64_t)p_args[0];
 	if (p_message == "cdp_open" && p_args.size() >= 3) {
 		self->_close(connection);
+		// An export holds one client at a time: a phone's game is not a place to be shared.
+#ifdef TOOLS_ENABLED
+		const bool single_client = DevToolsPairing::get_singleton().get_source() == DevToolsPairing::SOURCE_PACK;
+#else
+		const bool single_client = true;
+#endif
+		if (single_client && !self->connections.is_empty()) {
+			self->_queue(connection, String(), GamePage::OUT_CLOSE);
+			self->_flush();
+			return;
+		}
 		const String path = p_args[2];
 		if (!self->pages.has(path)) {
 			self->pages[path] = memnew(GamePage(path, p_args[1], self));

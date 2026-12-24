@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/string/print_string.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/css/css_types.h"
@@ -1292,7 +1293,7 @@ TEST_CASE("[HtmlUI][Parse] Selectors: parsing and rejecting") {
 	}
 	// :is() and :where() skip what they cannot parse; :not() does not.
 	CHECK(css_parse_selector_list(":is(a, :bogus, b)", list));
-	CHECK(list.selectors[0].compounds[0].simple[0].argument->selectors.size() == 2);
+	CHECK(list.selectors[0].compounds[0].simple[0].argument()->selectors.size() == 2);
 	CHECK(css_parse_selector_list(":where(:bogus)", list));
 	CHECK_FALSE(css_parse_selector_list(":not(a, :bogus)", list));
 }
@@ -1332,9 +1333,9 @@ TEST_CASE("[HtmlUI][Parse] Selectors: An+B micro syntax") {
 		const bool ok = css_parse_selector_list(c.selector, list);
 		CHECK_MESSAGE(ok, c.selector);
 		if (ok) {
-			const SimpleSelector &s = list.selectors[0].compounds[0].simple[0];
-			CHECK_MESSAGE(s.nth_a == c.a, c.selector);
-			CHECK_MESSAGE(s.nth_b == c.b, c.selector);
+			const SimpleSelector s = list.selectors[0].compounds[0].simple[0];
+			CHECK_MESSAGE(s.nth_a() == c.a, c.selector);
+			CHECK_MESSAGE(s.nth_b() == c.b, c.selector);
 		}
 	}
 }
@@ -1568,6 +1569,43 @@ TEST_CASE("[HtmlUI][Parse] Selectors: a chain of compounds keeps its combinators
 	CHECK(second.compounds[1].combinator == COMBINATOR_NEXT_SIBLING);
 	CHECK(second.compounds[2].combinator == COMBINATOR_DESCENDANT);
 	CHECK(list.selectors[2].compounds.size() == 1);
+}
+
+// Task 787: the table of one-character delimiter Strings was made with String::chr(0), which prints "Unexpected NUL character" once, on the
+// first page in the process with a delimiter (a class selector's dot). The table is a function-local static, so the test builds one
+// of its own with an error handler on.
+struct DelimiterErrorCount {
+	int errors = 0;
+	PrintHandlerList handler;
+	DelimiterErrorCount() {
+		handler.printfunc = _handle;
+		handler.userdata = this;
+		add_print_handler(&handler);
+	}
+	~DelimiterErrorCount() { remove_print_handler(&handler); }
+	// String::print_unicode_error() goes through print_error(), a print handler with p_error set, not an error handler.
+	static void _handle(void *p_self, const String &p_string, bool p_error, bool p_rich) {
+		if (p_error) {
+			((DelimiterErrorCount *)p_self)->errors++;
+		}
+	}
+};
+
+TEST_CASE("[HtmlUI][Parse] CSS: building the delimiter strings prints no error") {
+	String chars[128];
+	DelimiterErrorCount count;
+	css_build_delimiter_strings(chars);
+	CHECK_EQ(count.errors, 0);
+	CHECK_EQ(chars[0], String::chr(0xFFFD));
+	CHECK_EQ(chars['.'], String("."));
+	CHECK_EQ(chars[127], String::chr(127));
+}
+
+TEST_CASE("[HtmlUI][Parse] CSS: a class selector tokenises with no error message") {
+	DelimiterErrorCount count;
+	CssTokenList tokens;
+	css_tokenize(".abcdefg{color:red}", tokens);
+	CHECK_EQ(count.errors, 0);
 }
 
 } // namespace TestHtmlUIParse

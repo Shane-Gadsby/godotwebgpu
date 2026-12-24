@@ -192,11 +192,13 @@ struct ContainerSizes {
 	float content_h = -1.0f;
 	float pbh = 0.0f;
 	float pbv = 0.0f;
+	float cb_h = -1.0f; // the containing block's height the box's own percentage min-height and max-height resolve against (-1 = indefinite)
 };
 
 inline ContainerSizes resolve_container_sizes(LayoutEngine &e, BoxId p_box, const AvailableSpace &p_space, float p_cb_w, float p_cb_h, bool p_grid) {
 	e.resolve_box_edges(p_box, p_cb_w);
 	ContainerSizes r;
+	r.cb_h = p_cb_h;
 	{
 		const Box &b = e.box(p_box);
 		r.pbh = pb_horizontal(b);

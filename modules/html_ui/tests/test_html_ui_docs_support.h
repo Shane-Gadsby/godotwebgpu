@@ -72,7 +72,9 @@ static void check_row(const String &p_kind, const String &p_name, LangSupport p_
 	const bool ignored = engine_ignores(p_css);
 	INFO(p_kind, " ", p_name, ": ", p_css);
 	if (p_support == LANG_SUPPORT_UNSUPPORTED) {
-		CHECK_MESSAGE(ignored, "the row says the engine ignores it, but the engine takes it");
+		// A hint property (`-webkit-font-smoothing`, `text-size-adjust`) is ignored too, but without a lint finding: a reset that writes it is no finding (task 660).
+		const bool hint = p_kind == "property" && css_is_ignored_hint_property(StringName(p_name));
+		CHECK_MESSAGE((ignored || hint), "the row says the engine ignores it, but the engine takes it");
 	} else {
 		CHECK_MESSAGE(!ignored, "the row says the engine takes it, but the engine ignores it");
 	}
@@ -279,18 +281,19 @@ TEST_CASE("[HtmlUI][EditorTools][Hover][Support] every media feature row is a fe
 	CHECK(engine_ignores("@media (video-dynamic-range: high) { p { color: red } }"));
 }
 
-TEST_CASE("[HtmlUI][EditorTools][Hover][Support] the page says the same: image-set() is taken, will-change is ignored") {
+TEST_CASE("[HtmlUI][EditorTools][Hover][Support] the page says the same: image-set() is taken, reading-flow is ignored") {
 	HtmlView *view = memnew(HtmlView);
 	view->set_content_minimum_size(false);
 	view->set_size(Size2(200, 100));
-	view->load_html_string("<style>p { background-image: image-set(\"a.png\" 1x, \"b.png\" 2x); will-change: transform; quotes: \"<\" \">\"; }</style><div style=\"display: none\"><p>x</p></div>", "res://support.html");
+	view->load_html_string("<style>p { background-image: image-set(\"a.png\" 1x, \"b.png\" 2x); reading-flow: normal; quotes: \"<\" \">\"; }</style><div style=\"display: none\"><p>x</p></div>", "res://support.html");
 	view->update_now();
 	const Array warnings = view->get_css_warnings();
 	REQUIRE_EQ(warnings.size(), 1);
-	CHECK_EQ(String(Dictionary(warnings[0])["property"]), String("will-change"));
+	CHECK_EQ(String(Dictionary(warnings[0])["property"]), String("reading-flow"));
 	CHECK_NE(LangDocs::get_function("image-set").support, LANG_SUPPORT_UNSUPPORTED);
 	CHECK_NE(LangDocs::get_property("quotes").support, LANG_SUPPORT_UNSUPPORTED);
-	CHECK_EQ(LangDocs::get_property("will-change").support, LANG_SUPPORT_UNSUPPORTED);
+	CHECK_EQ(LangDocs::get_property("reading-flow").support, LANG_SUPPORT_UNSUPPORTED);
+	CHECK_EQ(LangDocs::get_property("will-change").support, LANG_SUPPORT_PARTIAL);
 	memdelete(view);
 }
 

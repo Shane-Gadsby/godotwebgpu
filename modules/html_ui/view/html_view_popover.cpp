@@ -173,6 +173,7 @@ void HtmlView::_popover_finish_hide(int p_index, bool p_focus_previous, bool p_f
 	t.source = entry.invoker;
 	t.opened = false;
 	pending_toggles.push_back(t);
+	queue_update(); // the toggle event goes out at the start of the next update, which nothing else may ask for (task 786)
 }
 
 // Hides every auto and hint popover above p_endpoint (all of them for no endpoint); manual popovers stay.
@@ -267,6 +268,7 @@ bool HtmlView::popover_show(NodeId p_popover, NodeId p_invoker) {
 	t.source = entry.invoker;
 	t.opened = true;
 	pending_toggles.push_back(t);
+	queue_update(); // the toggle event goes out at the start of the next update, which nothing else may ask for (task 786)
 	return true;
 }
 
