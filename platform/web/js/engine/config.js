@@ -68,9 +68,10 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		shaderPack: null,
 		/**
 		 * Baked shaders the export deferred out of the startup set (``<name>.shaders_extra.bin``):
-		 * shader groups nothing in the project was found to use. Fetched at low priority once
-		 * everything startup needs has been downloaded, so it never delays the first frame; a
-		 * shader the game needs before it arrives compiles from source as in an unbaked export.
+		 * shader groups nothing in the project was found to use. Never fetched at start: the engine
+		 * asks for the file (at low priority) the first time a shader in it is needed, so a game that
+		 * never draws one does not download it. Shaders asked for before it arrives compile from
+		 * source as in an unbaked export; later ones are read from it.
 		 *
 		 * @memberof EngineConfig
 		 * @default

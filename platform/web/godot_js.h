@@ -69,6 +69,11 @@ extern void godot_js_os_startup_mark(const char *p_name, double p_duration_ms);
 // which are not faults -- need a channel of their own. See `WebLogger` in `os_web.cpp`.
 extern void godot_js_os_print_warning(const char *p_text);
 
+// Asks the page to fetch the export's shader cache extras (`<name>.shaders_extra.bin`) now: a shader in
+// them was asked for. Asynchronous and called at most once per run; the page writes the file to
+// /godot_shader_cache_extras.bin when it has arrived. See `ShaderRD::_open_from_extras()`.
+extern void godot_js_shader_extras_request();
+
 extern int godot_js_pwa_cb(void (*p_callback)());
 extern int godot_js_pwa_update();
 

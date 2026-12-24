@@ -20,7 +20,12 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The bake key check's pack reader.
-pack_entries = runpy.run_path(os.path.join(HERE, "..", "bake_key", "compare.py"))["pack_entries"]
+_pack_entries = runpy.run_path(os.path.join(HERE, "..", "bake_key", "compare.py"))["pack_entries"]
+
+
+def pack_entries(path):
+    # Not a baked shader: the listing of what the deferred extras hold (task 800), which differs with the bake.
+    return {n: h for n, h in _pack_entries(path).items() if not n.endswith("/extras_index.bin")}
 
 
 def main():

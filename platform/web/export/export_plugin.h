@@ -107,8 +107,14 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	// (shader_baker/separate_pack) to p_path. r_written says whether a pack was
 	// produced; none is when the preset keeps shaders in the main pack or the
 	// bake produced nothing.
-	Error _save_shader_pack(const Ref<EditorExportPreset> &p_preset, const String &p_path, bool &r_written);
-	Error _save_shader_extras(const String &p_path, bool &r_written);
+	// p_extras is what _take_shader_extras() returned: its listing goes into the pack as the shader cache's
+	// extras_index.bin, so the engine knows which shaders the extras hold without fetching them.
+	typedef Vector<Pair<String, Vector<uint8_t>>> ShaderExtrasEntries;
+	Error _save_shader_pack(const Ref<EditorExportPreset> &p_preset, const String &p_path, const ShaderExtrasEntries &p_extras, bool &r_written);
+	// The shader groups the baker deferred, keyed by path in the shader cache and sorted. Takes them from the
+	// baker, so call it once per export, before _save_shader_pack().
+	ShaderExtrasEntries _take_shader_extras();
+	Error _save_shader_extras(const String &p_path, const ShaderExtrasEntries &p_extras, bool &r_written);
 	// vram_texture_compression/separate_packs: the main pack's save function
 	// diverts imported textures of each compression family here, and
 	// _save_texture_packs() writes one pack per family.

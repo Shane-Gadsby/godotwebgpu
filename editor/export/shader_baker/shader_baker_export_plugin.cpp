@@ -918,13 +918,13 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	const bool lazy_extras = active_platform->uses_lazy_shader_extras(p_preset);
 	if (lazy_extras && scan.uses_3d_reason.is_empty()) {
 		defer_swept_scene_versions = true;
-		print_line("Shader baker: the project shows no sign of 3D (no Node3D or other class ending in 3D, no 3D asset, no spatial shader, no GDExtension), so the scene shaders the editor made for itself and Forward+'s advanced variants go to the shader extras, which load in the background after the game starts.");
+		print_line("Shader baker: the project shows no sign of 3D (no Node3D or other class ending in 3D, no 3D asset, no spatial shader, no GDExtension), so the scene shaders the editor made for itself and Forward+'s advanced variants go to the shader extras, which the page fetches only when a shader in them is first needed.");
 	}
 
 	if (advanced_reason.is_empty()) {
 		if (lazy_extras) {
 			deferred_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED;
-			print_line("Shader baker: the project uses none of TAA, FSR 2, LightmapGI, VoxelGI, SDFGI, subsurface scattering, camera motion blur, rolling shutter or motion-vector compositor effects, so Forward+'s advanced shader variants go to the shader extras, which load in the background after the game starts.");
+			print_line("Shader baker: the project uses none of TAA, FSR 2, LightmapGI, VoxelGI, SDFGI, subsurface scattering, camera motion blur, rolling shutter or motion-vector compositor effects, so Forward+'s advanced shader variants go to the shader extras, which the page fetches only when a shader in them is first needed.");
 		} else {
 			unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED;
 			print_line("Shader baker: the project uses none of TAA, FSR 2, LightmapGI, VoxelGI, SDFGI, subsurface scattering, camera motion blur, rolling shutter or motion-vector compositor effects, so Forward+'s advanced shader variants are not baked. If the game turns one of them on in a way the export cannot see (GDExtension code, say), they compile when first used; set shader_baker/variant_pruning to Disabled to bake them.");

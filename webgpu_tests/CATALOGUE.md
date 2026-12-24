@@ -268,6 +268,11 @@ webgpu_tests/bake_isolation/run.sh
 # refresh it (WRITE_REFERENCE=1) in that commit (~1 min, editor built from this tree):
 webgpu_tests/bake_key/run.sh
 
+# Deferred shader extras (board task 800): a web export of a game the baker takes for 2D never fetches index.shaders_extra.bin; one that
+# builds a 3D scene at run time and turns TAA on (names built from pieces, so the scan misses them) fetches it, draws the picture and has no
+# console error. Real-GPU Chrome under Xvfb, ~1 min; MUTATE=1 makes the page fetch the extras at start and the check must then fail:
+webgpu_tests/web_shader_extras/run.sh
+
 # NaN containment: one NaN pixel through every bokeh DOF mode, glow, SSR and auto exposure, natively on Forward+ and
 # Mobile (needs a display or xvfb-run; ONLY=dof,glow,ssr,exposure narrows it); the matrix's *_nan arms are the web side:
 webgpu_tests/dof_nan/run.sh
