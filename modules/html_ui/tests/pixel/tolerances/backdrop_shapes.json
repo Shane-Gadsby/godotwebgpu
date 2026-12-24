@@ -1,5 +1,6 @@
 {
  "channel": 48,
  "off": 0.02,
- "mean": 2.5
+ "mean": 2.2,
+ "why": "backdrop-filter blur() behind shapes: mean 2.01 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees; it was 1.78 against the headless software shot; Mobile and Compatibility have their own numbers"
 }

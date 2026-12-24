@@ -3,95 +3,104 @@
   "image_rendering_nearest": "0.26% of the pixels differ (nearest-neighbour cells at a border); the cause is not found on Compatibility (listed so it is looked at, not hidden)"
  },
  "backdrop_blur": {
-  "mean": 2.5,
-  "why": "Compatibility blurs the back buffer's mip levels with the same 13-tap kernel as Forward Mobile (tests/blur_table/run.sh measures both at 2.5, 11.5, 47.6 and 190 px^2 for levels 1 to 4), so the painter reads a higher level and blurs the rest with its own taps, and a blur of 8 px and over is a Gaussian of 90% to 110% of the radius squared where Chrome's own is 79% to 109%; the same on a backdrop-filter (board task 749: the 66% at 8 px it had was the back buffer's two-bit alpha and short mip chain, fixed)"
+  "mean": 1.05,
+  "why": "frosted panels on Compatibility: mean 0.74 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.87 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "blur_edges": {
-  "mean": 2.2,
-  "why": "Compatibility blurs the back buffer's mip levels with the same 13-tap kernel as Forward Mobile (tests/blur_table/run.sh measures both at 2.5, 11.5, 47.6 and 190 px^2 for levels 1 to 4), so the painter reads a higher level and blurs the rest with its own taps, and a blur of 8 px and over is a Gaussian of 90% to 110% of the radius squared where Chrome's own is 79% to 109%; bars blurred by 1.5 to 20 px (board task 749: the 66% at 8 px it had was the back buffer's two-bit alpha and short mip chain, fixed)"
+  "mean": 1.9,
+  "why": "bars blurred by 1.5 to 20 px on Compatibility: mean 1.61 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 2.22 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "tooltip_tail_above": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_below": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_beside_left": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_beside_right": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_shifted_below": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_shifted_beside": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_shifted_left": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_shifted_right": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_corner_bottom_left": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_corner_near_x": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_corner_near_y": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_corner_tie": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_vertical_corner": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_vertical_flipped": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "tooltip_tail_vertical_right": {
-  "off": 0.0012,
-  "mean": 0.17,
-  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.06 to 0.15 where Forward+ has 0.02 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
+  "off": 0.0006,
+  "mean": 0.11,
+  "why": "the tooltip's shadow is a blur and Compatibility's is the 13-tap mip approximation as Mobile's: the mean is 0.05 to 0.09 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees where Forward+ has 0.03 to 0.05, and the halo it had before the mip fixes (a rectangle round the shadow) is gone"
  },
  "blur_sizes": {
-  "mean": 2.8,
-  "why": "the same 13-tap mip blur as the other renderer of its kind (a bar and a card blurred by 4, 8 and 16 px: the mean is 1.3 on Forward+, 2.5 on Mobile and Compatibility, where it was 7.4 on Compatibility before the back buffer's RGBA8 format and six-level mip chain, board task 749)"
+  "mean": 0.75,
+  "why": "a bar and a card blurred by 4, 8 and 16 px on Compatibility: mean 0.52 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.33 with the wider-spaced taps before, which left the mip grid in the picture"
  },
  "filter_blur_clip": {
-  "off": 0.03,
-  "mean": 2.3,
-  "why": "Compatibility reads the same blurred levels as Forward Mobile (the same 13-tap kernel), so the rounded clip's edge is softened by an estimate and a blur of 8 px and over is a Gaussian of 90% to 110% of the radius squared (cards blurred by 1.5 to 6 px under an overflow:hidden rounded clip: 2.2% of the pixels off, mean 2.0; with the clip left square at level 1 and above, as before board task 782, it was 13.6% and 9.6)"
+  "off": 0.012,
+  "mean": 1.65,
+  "why": "cards blurred by 1.5 to 6 px under a rounded overflow clip on Compatibility: mean 1.38 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.73 with the wider-spaced taps before, which left the mip grid in the picture"
+ },
+ "backdrop_shapes": {
+  "mean": 2.1,
+  "why": "backdrop-filter blur() behind shapes on Compatibility: mean 1.82 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 2.54 with the wider-spaced taps before, which left the mip grid in the picture"
+ },
+ "blur_shape": {
+  "mean": 1.15,
+  "off": 0.008,
+  "why": "bright dots and 45 degree edges blurred by 4 to 32 px on Compatibility: mean 0.95 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.45 with the wider-spaced taps before, which left the mip grid in the picture"
  }
 }

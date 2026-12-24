@@ -31,6 +31,7 @@
 #include "../style/css_values.h"
 #include "font_line_gap.h"
 #include "font_stats.h"
+#include "glyph_cache.h"
 #include "layout_internal.h"
 #include "layout_tree.h"
 #include "paragraph_cache.h"
@@ -663,6 +664,7 @@ void FontResolver::clear_font_faces(bool p_release_twins) {
 		s.key_stale = true;
 	}
 	if (p_release_twins) {
+		GlyphCache::release_all(); // (writes the glyphs the twins made that the cache files do not have yet, while they are alive)
 		s.twins.clear();
 	} else {
 		// A twin owns the glyph pages (textures) that canvas items already drawn from it name by RID, and the views that drew them do not
@@ -1335,6 +1337,14 @@ static void pair_twin_rids(const Ref<Font> &p_bitmap, const Ref<Font> &p_msdf) {
 	State &s = state();
 	TypedArray<RID> a = p_bitmap->get_rids();
 	TypedArray<RID> b = p_msdf->get_rids();
+	// The MSDF glyphs an earlier run made are put back before the chain draws (task 799); a count compare when nothing is new.
+	if (GlyphCache::is_enabled()) {
+		for (const KeyValue<uint64_t, Ref<Font>> &kv : s.twins) {
+			if (Ref<FontFile> ff = kv.value; ff.is_valid()) {
+				GlyphCache::attach(ff);
+			}
+		}
+	}
 	if (a.size() != b.size()) {
 		return;
 	}

@@ -5,7 +5,10 @@ Compares what `HtmlView` draws with what Chrome draws, pixel by pixel, for 2D CS
 and anything later that has a Chrome equivalent and a picture.
 
 Fixtures are 400x300 pages with no text (so no font can differ), `body{margin:0}`, art from `art/` (made by `make_art.py`,
-committed). Chrome is headless (a raster of 2D CSS; no GPU is involved, `pb proc browser-headless`), Godot is a real window
+committed). Chrome is headless (a raster of 2D CSS; no GPU is involved, `pb proc browser-headless`) except for the fixtures listed in
+`chrome_gpu.txt`, the ones with a blur: headless Chrome's software blur is 4% to 6% narrower than the GPU's, so those are shot by headed Chrome
+on the card (`pb proc browser-gpu`; `run.sh` gives it a hidden display, and `chrome_shot.mjs` stops with exit status 2 if the adapter is a
+software one). `PIXEL_CHROME_GPU=0 run.sh` shoots them headless again. Godot is a real window
 under Xvfb on Vulkan Forward+ on the card (`pb proc godot-native-window`; run `pb proc gpu-preflight` first, and
 `pb proc black-frame-check` when a Godot shot is blank).
 
@@ -25,7 +28,8 @@ the folder is git-ignored. Exit status 1 when a fixture is outside its tolerance
 The pieces:
 
 - `chrome_shot.mjs`: Playwright with the system Chrome (else its chromium), 400x300, device scale factor 1, serves this folder over
-  http. Finds an existing Playwright install like `../parity/chrome_dump.mjs` does (`PLAYWRIGHT_DIR=<node_modules>`).
+  http. A fixture named in `chrome_gpu.txt` (a name, or a prefix ending in `*`; `_2x` and `sb_` ones stay headless) is shot by a headed Chrome on
+  the real card instead. Finds an existing Playwright install like `../parity/chrome_dump.mjs` does (`PLAYWRIGHT_DIR=<node_modules>`).
 - `shot.gd` and `project.godot`: a `SceneTree` script and its own project. One `HtmlView` per fixture (`load_html_string(text, path)`,
   so `url(../art/x.png)` resolves against `res://fixtures`), saves the window's picture.
 - `compare.py`: a pixel is off when a channel differs by more than `channel`; a fixture passes when the share of off pixels is at

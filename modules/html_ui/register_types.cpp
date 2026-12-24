@@ -261,6 +261,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/text/system_fonts", true);
 	GLOBAL_DEF(PropertyInfo(Variant::DICTIONARY, "html_ui/text/hyphenation_dictionaries"), Dictionary());
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/text/msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), 64.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/text/glyph_cache_dir"), String());
 	// Drag and drop and gestures (view/html_view_drag.cpp, view/html_view_gestures.cpp).
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/threshold", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 5.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_edge", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 48.0f);

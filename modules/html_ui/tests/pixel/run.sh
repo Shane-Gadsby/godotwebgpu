@@ -45,7 +45,9 @@ esac
 [ "$renderer" != forward_plus ] && cmp_args=(--godot "$godot_out" --diff "$godot_out-diff" --renderer "$renderer")
 mkdir -p "$godot_out"
 if [ "$chrome" = 1 ]; then
-	node "$here/chrome_shot.mjs" "${fixtures[@]}"
+	# The fixtures of chrome_gpu.txt are shot by a headed Chrome on the card (task 801), which needs a display; the rest stay headless.
+	# PIXEL_CHROME_GPU=0 shoots all of them headless, as before.
+	xvfb-run -a -s "-screen 0 1920x1080x24" node "$here/chrome_shot.mjs" "${fixtures[@]}"
 fi
 if [ "$godot" = 1 ]; then
 	[ -x "$binary" ] || { echo "Godot binary not found or not executable: $binary" >&2; exit 66; }

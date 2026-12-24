@@ -30,11 +30,13 @@
 
 #include "text_server_adv.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/error/error_macros.h"
 #include "core/io/file_access.h"
 #include "core/math/math_funcs_binary.h"
 #include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "core/string/translation_server.h"
@@ -3940,6 +3942,321 @@ void TextServerAdvanced::_font_set_glyph_texture_idx(const RID &p_font_rid, cons
 	fgl.texture_idx = p_texture_idx;
 	fgl.found = true;
 }
+
+/*************************************************************************/
+/*  MSDF glyphs kept between runs (html_ui, task 799)                    */
+/*************************************************************************/
+
+void TextServerAdvanced::_bind_methods() {
+#ifdef MODULE_MSDFGEN_ENABLED
+	ClassDB::bind_method(D_METHOD("msdf_cache_key", "font_rid"), &TextServerAdvanced::msdf_cache_key);
+	ClassDB::bind_method(D_METHOD("msdf_cache_glyph_count", "font_rid"), &TextServerAdvanced::msdf_cache_glyph_count);
+	ClassDB::bind_method(D_METHOD("msdf_cache_export", "font_rid"), &TextServerAdvanced::msdf_cache_export);
+	ClassDB::bind_method(D_METHOD("msdf_cache_import", "font_rid", "data"), &TextServerAdvanced::msdf_cache_import);
+#endif
+}
+
+#ifdef MODULE_MSDFGEN_ENABLED
+namespace {
+
+// The bytes of a font file in one pass of two independent 64 bit chains.
+String msdf_cache_hash_bytes(const uint8_t *p_data, size_t p_size) {
+	uint64_t h1 = 0x9E3779B97F4A7C15ull ^ p_size;
+	uint64_t h2 = 0xC2B2AE3D27D4EB4Full + p_size;
+	size_t i = 0;
+	for (; i + 16 <= p_size; i += 16) {
+		uint64_t a, b;
+		memcpy(&a, p_data + i, 8);
+		memcpy(&b, p_data + i + 8, 8);
+		h1 = (h1 ^ a) * 0xFF51AFD7ED558CCDull;
+		h1 ^= h1 >> 32;
+		h2 = (h2 ^ b) * 0xC4CEB9FE1A85EC53ull;
+		h2 ^= h2 >> 29;
+	}
+	for (; i < p_size; i++) {
+		h1 = (h1 ^ p_data[i]) * 0x100000001B3ull;
+		h2 = (h2 + p_data[i]) * 0x9E3779B97F4A7C15ull;
+	}
+	h1 ^= h1 >> 33;
+	h1 *= 0xFF51AFD7ED558CCDull;
+	h1 ^= h1 >> 33;
+	h2 ^= h2 >> 31;
+	h2 *= 0xC4CEB9FE1A85EC53ull;
+	h2 ^= h2 >> 31;
+	return String::num_uint64(h1, 16) + "-" + String::num_uint64(h2, 16);
+}
+
+constexpr uint32_t MSDF_CACHE_MAGIC = 0x4D534447; // "MSDG"
+constexpr uint32_t MSDF_CACHE_VERSION = 1;
+
+struct MsdfCacheWriter {
+	Vector<uint8_t> out;
+	template <typename T>
+	void put(const T &p_value) {
+		const int64_t at = out.size();
+		out.resize(at + sizeof(T));
+		memcpy(out.ptrw() + at, &p_value, sizeof(T));
+	}
+	void put_bytes(const uint8_t *p_data, size_t p_size) {
+		const int64_t at = out.size();
+		out.resize(at + p_size);
+		memcpy(out.ptrw() + at, p_data, p_size);
+	}
+};
+
+struct MsdfCacheReader {
+	const uint8_t *data;
+	size_t size;
+	size_t at = 0;
+	bool ok = true;
+	template <typename T>
+	T get() {
+		T v = T();
+		if (!ok || size - at < sizeof(T)) {
+			ok = false;
+			return v;
+		}
+		memcpy(&v, data + at, sizeof(T));
+		at += sizeof(T);
+		return v;
+	}
+	const uint8_t *get_bytes(size_t p_size) {
+		if (!ok || size - at < p_size) {
+			ok = false;
+			return nullptr;
+		}
+		const uint8_t *p = data + at;
+		at += p_size;
+		return p;
+	}
+};
+
+} // namespace
+
+String TextServerAdvanced::msdf_cache_key(const RID &p_font_rid) const {
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL_V(fd, String());
+	MutexLock lock(fd->mutex);
+	if (!fd->msdf || fd->data_ptr == nullptr || fd->data_size == 0) {
+		return String(); // Not an MSDF font made from a font file's bytes: nothing to key a file on.
+	}
+	// Everything the glyph outlines and the atlas pages depend on. The engine build stands for FreeType, msdfgen and this file's code.
+	String key = "msdf-glyphs-v" + itos(MSDF_CACHE_VERSION);
+	const Dictionary version = Engine::get_singleton()->get_version_info();
+	key += "|" + String(version.get("hash", String())) + "|" + String(version.get("string", String()));
+	key += "|" + msdf_cache_hash_bytes(fd->data_ptr, fd->data_size) + "|" + itos((int64_t)fd->data_size);
+	key += "|face" + itos(fd->face_index) + "|hint" + itos(fd->hinting) + "|auto" + itos(fd->force_autohinter) + "|aa" + itos(fd->antialiasing);
+	key += "|bitmaps" + itos(fd->disable_embedded_bitmaps) + "|range" + itos(fd->msdf_range) + "|size" + itos(fd->msdf_source_size);
+	key += "|bold" + String::num(fd->embolden, 9);
+	key += "|xf";
+	for (int i = 0; i < 3; i++) {
+		key += " " + String::num(fd->transform[i].x, 9) + "," + String::num(fd->transform[i].y, 9);
+	}
+	if (fd->antialiasing == FONT_ANTIALIASING_LCD) {
+		key += "|lcd" + itos(lcd_subpixel_layout.get());
+	}
+	// The variation axes, sorted by tag so the order they were set in does not matter.
+	Vector<String> axes;
+	const Array axis_tags = fd->variation_coordinates.keys();
+	for (int i = 0; i < axis_tags.size(); i++) {
+		axes.push_back(String(axis_tags[i]) + "=" + String::num((double)fd->variation_coordinates[axis_tags[i]], 9));
+	}
+	axes.sort();
+	key += "|var";
+	for (const String &a : axes) {
+		key += " " + a;
+	}
+	return key;
+}
+
+int64_t TextServerAdvanced::msdf_cache_glyph_count(const RID &p_font_rid) const {
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL_V(fd, 0);
+	MutexLock lock(fd->mutex);
+	if (!fd->msdf) {
+		return 0;
+	}
+	HashMap<Vector2i, FontForSizeAdvanced *>::ConstIterator E = fd->cache.find(Vector2i(fd->msdf_source_size * 64, 0));
+	if (!E) {
+		return 0;
+	}
+	int64_t n = 0;
+	for (const KeyValue<int32_t, FontGlyph> &g : E->value->glyph_map) {
+		if (g.value.found) {
+			n++;
+		}
+	}
+	return n;
+}
+
+PackedByteArray TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) const {
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL_V(fd, PackedByteArray());
+	MutexLock lock(fd->mutex);
+	if (!fd->msdf) {
+		return PackedByteArray();
+	}
+	HashMap<Vector2i, FontForSizeAdvanced *>::ConstIterator E = fd->cache.find(Vector2i(fd->msdf_source_size * 64, 0));
+	if (!E) {
+		return PackedByteArray();
+	}
+	const FontForSizeAdvanced *ffsd = E->value;
+	// The glyphs by their key, so the same glyphs always make the same bytes.
+	Vector<int32_t> keys;
+	for (const KeyValue<int32_t, FontGlyph> &g : ffsd->glyph_map) {
+		if (g.value.found) {
+			if (g.value.texture_idx >= ffsd->textures.size() || (g.value.texture_idx >= 0 && ffsd->textures[g.value.texture_idx].image.is_null())) {
+				return PackedByteArray(); // Pages that are not what the glyphs name: keep nothing.
+			}
+			keys.push_back(g.key);
+		}
+	}
+	if (keys.is_empty()) {
+		return PackedByteArray();
+	}
+	keys.sort();
+
+	MsdfCacheWriter w;
+	w.put<uint32_t>(MSDF_CACHE_MAGIC);
+	w.put<uint32_t>(MSDF_CACHE_VERSION);
+	w.put<uint32_t>((uint32_t)ffsd->textures.size());
+	for (const ShelfPackTexture &tex : ffsd->textures) {
+		if (tex.image.is_null()) {
+			w.put<int32_t>(0);
+			w.put<int32_t>(0);
+			w.put<int32_t>(0);
+			w.put<uint32_t>(0);
+		} else {
+			w.put<int32_t>(tex.image->get_width());
+			w.put<int32_t>(tex.image->get_height());
+			w.put<int32_t>((int32_t)tex.image->get_format());
+			w.put<uint32_t>((uint32_t)tex.image->get_data_size());
+			w.put_bytes(tex.image->ptr(), (size_t)tex.image->get_data_size());
+		}
+		w.put<int32_t>(tex.texture_w);
+		w.put<int32_t>(tex.texture_h);
+		w.put<uint32_t>((uint32_t)tex.shelves.size());
+		for (const Shelf &sh : tex.shelves) {
+			w.put<int32_t>(sh.x);
+			w.put<int32_t>(sh.y);
+			w.put<int32_t>(sh.w);
+			w.put<int32_t>(sh.h);
+		}
+	}
+	w.put<uint32_t>((uint32_t)keys.size());
+	for (int32_t k : keys) {
+		const FontGlyph &g = ffsd->glyph_map[k];
+		w.put<int32_t>(k);
+		w.put<int32_t>(g.texture_idx);
+		w.put<Rect2>(g.rect);
+		w.put<Rect2>(g.uv_rect);
+		w.put<Vector2>(g.advance);
+		w.put<uint8_t>((g.color_glyph ? 1 : 0) | (g.fix_edge ? 2 : 0));
+	}
+	PackedByteArray ret;
+	ret.resize(w.out.size());
+	memcpy(ret.ptrw(), w.out.ptr(), w.out.size());
+	return ret;
+}
+
+int64_t TextServerAdvanced::msdf_cache_import(const RID &p_font_rid, const PackedByteArray &p_data) {
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL_V(fd, -1);
+	MutexLock lock(fd->mutex);
+	if (!fd->msdf || p_data.is_empty()) {
+		return -1;
+	}
+	// All of it is read and checked before anything of the font changes.
+	MsdfCacheReader r = { p_data.ptr(), (size_t)p_data.size() };
+	if (r.get<uint32_t>() != MSDF_CACHE_MAGIC || r.get<uint32_t>() != MSDF_CACHE_VERSION) {
+		return -1;
+	}
+	const uint32_t page_count = r.get<uint32_t>();
+	if (!r.ok || page_count > 64) {
+		return -1;
+	}
+	Vector<ShelfPackTexture> pages;
+	pages.resize(page_count);
+	for (uint32_t i = 0; i < page_count; i++) {
+		ShelfPackTexture &tex = pages.write[i];
+		const int32_t iw = r.get<int32_t>();
+		const int32_t ih = r.get<int32_t>();
+		const int32_t fmt = r.get<int32_t>();
+		const uint32_t bytes = r.get<uint32_t>();
+		if (!r.ok || iw < 0 || ih < 0 || iw > 4096 || ih > 4096 || fmt < 0 || fmt >= Image::FORMAT_MAX) {
+			return -1;
+		}
+		if (bytes > 0) {
+			const uint8_t *src = r.get_bytes(bytes);
+			if (!r.ok || iw == 0 || ih == 0) {
+				return -1;
+			}
+			Vector<uint8_t> px;
+			px.resize(bytes);
+			memcpy(px.ptrw(), src, bytes);
+			if (Image::get_image_data_size(iw, ih, (Image::Format)fmt, false) != (int)bytes) {
+				return -1;
+			}
+			tex.image = Image::create_from_data(iw, ih, false, (Image::Format)fmt, px);
+			if (tex.image.is_null()) {
+				return -1;
+			}
+		}
+		tex.texture_w = r.get<int32_t>();
+		tex.texture_h = r.get<int32_t>();
+		const uint32_t shelves = r.get<uint32_t>();
+		if (!r.ok || tex.texture_w < 0 || tex.texture_h < 0 || shelves > 65536) {
+			return -1;
+		}
+		for (uint32_t j = 0; j < shelves; j++) {
+			const int32_t x = r.get<int32_t>();
+			const int32_t y = r.get<int32_t>();
+			const int32_t sw = r.get<int32_t>();
+			const int32_t sh = r.get<int32_t>();
+			if (!r.ok) {
+				return -1;
+			}
+			tex.shelves.push_back(Shelf(x, y, sw, sh));
+		}
+		tex.dirty = true; // The texture is made, and the page uploaded, by the first draw of one of its glyphs, as for a page just made.
+	}
+	const uint32_t glyph_count = r.get<uint32_t>();
+	if (!r.ok || glyph_count > 1000000) {
+		return -1;
+	}
+	Vector<Pair<int32_t, FontGlyph>> glyphs;
+	for (uint32_t i = 0; i < glyph_count; i++) {
+		const int32_t key = r.get<int32_t>();
+		FontGlyph g;
+		g.texture_idx = r.get<int32_t>();
+		g.rect = r.get<Rect2>();
+		g.uv_rect = r.get<Rect2>();
+		g.advance = r.get<Vector2>();
+		const uint8_t flags = r.get<uint8_t>();
+		g.found = true;
+		g.color_glyph = (flags & 1) != 0;
+		g.fix_edge = (flags & 2) != 0;
+		if (!r.ok || g.texture_idx < -1 || g.texture_idx >= (int32_t)page_count || (g.texture_idx >= 0 && pages[g.texture_idx].image.is_null())) {
+			return -1;
+		}
+		glyphs.push_back(Pair<int32_t, FontGlyph>(key, g));
+	}
+	if (r.at != r.size) {
+		return -1;
+	}
+
+	FontForSizeAdvanced *ffsd = nullptr;
+	ERR_FAIL_COND_V(!_ensure_cache_for_size(fd, Vector2i(fd->msdf_source_size * 64, 0), ffsd), -1);
+	if (!ffsd->glyph_map.is_empty() || !ffsd->textures.is_empty()) {
+		return -1; // The font has made glyphs of its own: the file's pages would clash with them.
+	}
+	ffsd->textures = pages;
+	for (const Pair<int32_t, FontGlyph> &g : glyphs) {
+		ffsd->glyph_map[g.first] = g.second;
+	}
+	return (int64_t)glyphs.size();
+}
+#endif
 
 /*************************************************************************/
 /*  Glyph atlas uploads                                                  */
