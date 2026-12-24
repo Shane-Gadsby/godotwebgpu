@@ -1593,7 +1593,14 @@ String ResourceFormatSaverTextInstance::_write_resource(const Ref<Resource> &res
 	}
 }
 
-void ResourceFormatSaverTextInstance::_find_resources(const Variant &p_variant, bool p_main) {
+void ResourceFormatSaverTextInstance::_find_resources(const Variant &p_variant, bool p_main, int p_depth) {
+	if (unlikely(p_depth > ResourceSaver::MAX_NESTING_DEPTH)) {
+		too_deep = true;
+	}
+	if (unlikely(too_deep)) {
+		return; // Unwind at once: an array that holds itself twice would never finish.
+	}
+
 	switch (p_variant.get_type()) {
 		case Variant::OBJECT: {
 			Ref<Resource> res = p_variant;
@@ -1645,10 +1652,10 @@ void ResourceFormatSaverTextInstance::_find_resources(const Variant &p_variant, 
 							resource_set.insert(sres);
 							saved_resources.push_back(sres);
 						} else {
-							_find_resources(v);
+							_find_resources(v, false, p_depth + 1);
 						}
 					} else {
-						_find_resources(v);
+						_find_resources(v, false, p_depth + 1);
 					}
 				}
 
@@ -1660,21 +1667,21 @@ void ResourceFormatSaverTextInstance::_find_resources(const Variant &p_variant, 
 		} break;
 		case Variant::ARRAY: {
 			Array varray = p_variant;
-			_find_resources(varray.get_typed_script());
+			_find_resources(varray.get_typed_script(), false, p_depth + 1);
 			for (const Variant &var : varray) {
-				_find_resources(var);
+				_find_resources(var, false, p_depth + 1);
 			}
 
 		} break;
 		case Variant::DICTIONARY: {
 			Dictionary d = p_variant;
-			_find_resources(d.get_typed_key_script());
-			_find_resources(d.get_typed_value_script());
+			_find_resources(d.get_typed_key_script(), false, p_depth + 1);
+			_find_resources(d.get_typed_value_script(), false, p_depth + 1);
 			for (const KeyValue<Variant, Variant> &kv : d) {
 				// Of course keys should also be cached, after all we can't prevent users from using resources as keys, right?
 				// See also ResourceFormatSaverBinaryInstance::_find_resources (when p_variant is of type Variant::DICTIONARY)
-				_find_resources(kv.key);
-				_find_resources(kv.value);
+				_find_resources(kv.key, false, p_depth + 1);
+				_find_resources(kv.value, false, p_depth + 1);
 			}
 		} break;
 		case Variant::PACKED_BYTE_ARRAY: {
@@ -1707,11 +1714,6 @@ Error ResourceFormatSaverTextInstance::save(const String &p_path, const Ref<Reso
 		packed_scene = p_resource;
 	}
 
-	Error err;
-	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
-	ERR_FAIL_COND_V_MSG(err, ERR_CANT_OPEN, "Cannot save file '" + p_path + "'.");
-	Ref<FileAccess> _fref(f);
-
 	local_path = ProjectSettings::get_singleton()->localize_path(p_path);
 
 	relative_paths = p_flags & ResourceSaver::FLAG_RELATIVE_PATHS;
@@ -1725,6 +1727,12 @@ Error ResourceFormatSaverTextInstance::save(const String &p_path, const Ref<Reso
 	// Save resources.
 	use_compat = true; // _find_resources() changes this.
 	_find_resources(p_resource, true);
+	ERR_FAIL_COND_V_MSG(too_deep, ERR_INVALID_DATA, vformat("Cannot save '%s': its arrays, dictionaries and subresources are nested more than %d levels deep.", p_path, ResourceSaver::MAX_NESTING_DEPTH));
+
+	Error err;
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
+	ERR_FAIL_COND_V_MSG(err, ERR_CANT_OPEN, "Cannot save file '" + p_path + "'.");
+	Ref<FileAccess> _fref(f);
 
 	if (packed_scene.is_valid()) {
 		// Add instances to external resources if saving a packed scene.
