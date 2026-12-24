@@ -36,13 +36,19 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, String);
 
 #include "core/templates/hash_map.h"
 #include "core/templates/safe_refcount.h"
+#include "core/variant/container_release.h"
 #include "core/variant/container_type_validate.h"
 #include "core/variant/variant.h"
 #include "core/variant/variant_internal.h"
 
 struct DictionaryPrivate {
+	static constexpr ContainerRelease::Kind RELEASE_KIND = ContainerRelease::KIND_DICTIONARY;
+
 	SafeRefCount refcount;
-	Variant *read_only = nullptr; // If enabled, a pointer is used to a temporary value that is used to return read-only values.
+	union {
+		Variant *read_only = nullptr; // If enabled, a pointer is used to a temporary value that is used to return read-only values.
+		DictionaryPrivate *release_next; // Takes its place once the dictionary is being freed, see ContainerRelease.
+	};
 	HashMap<Variant, Variant, HashMapHasherDefault, StringLikeVariantComparator> variant_map;
 	ContainerTypeValidate typed_key;
 	ContainerTypeValidate typed_value;
@@ -372,7 +378,7 @@ void Dictionary::_unref() const {
 	if (_p->refcount.unref()) {
 		memdelete(_p->read_only);
 		memdelete(_p->typed_fallback);
-		memdelete(_p);
+		ContainerRelease::release(_p);
 	}
 	_p = nullptr;
 }

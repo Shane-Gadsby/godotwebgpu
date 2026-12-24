@@ -42,6 +42,11 @@ func step(_impl: String, _frame: int, _delta: float) -> void:
 func is_static() -> bool:
 	return false
 
+# Some screens have a click target in one version only: the harness skips the clicks of the other. Without this check
+# click_position() calls a method on null, which a release template does not catch: it crashes.
+func has_click_target(p_impl: String) -> bool:
+	return click_control != null if p_impl == "control" else click_element != null
+
 func click_position(p_impl: String) -> Vector2:
 	if p_impl == "control":
 		return click_control.get_global_rect().get_center()

@@ -39,13 +39,19 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, String);
 #include "core/templates/hashfuncs.h"
 #include "core/templates/vector.h"
 #include "core/variant/callable.h"
+#include "core/variant/container_release.h"
 #include "core/variant/container_type_validate.h"
 #include "core/variant/dictionary.h"
 
 struct ArrayPrivate {
+	static constexpr ContainerRelease::Kind RELEASE_KIND = ContainerRelease::KIND_ARRAY;
+
 	SafeRefCount refcount;
 	Vector<Variant> array;
-	Variant *read_only = nullptr; // If enabled, a pointer is used to a temporary value that is used to return read-only values.
+	union {
+		Variant *read_only = nullptr; // If enabled, a pointer is used to a temporary value that is used to return read-only values.
+		ArrayPrivate *release_next; // Takes its place once the array is being freed, see ContainerRelease.
+	};
 	ContainerTypeValidate typed;
 
 	ArrayPrivate() {}
@@ -78,7 +84,7 @@ void Array::_unref() const {
 
 	if (_p->refcount.unref()) {
 		memdelete(_p->read_only);
-		memdelete(_p);
+		ContainerRelease::release(_p);
 	}
 	_p = nullptr;
 }

@@ -301,7 +301,7 @@ func _measure_clicks(p_scr, p_impl: String) -> Dictionary:
 	var handler: Array = []
 	var visible: Array = []
 	var misses := 0
-	for k in cfg.clicks:
+	for k in cfg.clicks if p_scr.has_click_target(p_impl) else 0:
 		await _frames(3)
 		var pos: Vector2 = p_scr.click_position(p_impl)
 		Base.inject_motion(pos)
@@ -387,7 +387,9 @@ func _aggregate(p_rounds: Array) -> Dictionary:
 		for r in p_rounds:
 			if r.click[k].n > 0:
 				meds.append(r.click[k].median)
-		click[k] = {"median": _stats(meds).median, "round_medians": meds}
+		click[k] = {"round_medians": meds}
+		if not meds.is_empty(): # No median at all, not 0 ms, for a version with no click target.
+			click[k]["median"] = _stats(meds).median
 	var misses := 0
 	for r in p_rounds:
 		misses += r.click.misses
