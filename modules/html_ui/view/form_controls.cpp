@@ -542,11 +542,7 @@ String FormControls::get_value(HtmlView &p_view, NodeId p_node) {
 			return files.is_empty() ? String() : "C:\\fakepath\\" + files[0].get_file();
 		}
 		case KIND_COLOR: {
-			const String v = attr_of(dom, p_node, names().value).strip_edges().to_lower();
-			if (v.length() == 7 && v[0] == '#' && v.substr(1).is_valid_hex_number(false)) {
-				return v;
-			}
-			return "#000000";
+			return color_value(dom, p_node); // sanitised: #rrggbb, #rrggbbaa with `alpha`, black when it is none
 		}
 		case KIND_CHECKBOX:
 		case KIND_RADIO: {
@@ -1732,7 +1728,7 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT) || !dom.is_alive(color_drag_node)) {
 			color_drag_node = INVALID_NODE;
 		} else {
-			_color_pointer(p_view, color_drag_node, color_drag_hue, p_event->get_position());
+			_color_pointer(p_view, color_drag_node, color_drag_part, p_event->get_position());
 		}
 	}
 	// Events fired below run script, which may add states: walk a copy of the keys.

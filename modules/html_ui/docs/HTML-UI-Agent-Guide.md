@@ -963,6 +963,12 @@ game closes the popups. An ancestor `Control` that clips (a `ScrollContainer`) s
 (an `HtmlView3D`'s too) has that for its viewport. The accessibility tree holds the popup as before, with bounds past the view's edge. Moving the view or resizing the viewport
 while a popup is open lays the popup out again, a full layout of the page: leave the view still while it is open when the page is big.
 
+**Colour with opacity.** `<input type="color" alpha value="#ff000080">` adds an opacity slider (a chequerboard under it) to the colour
+picker, and its value is `#rrggbbaa` (a plain `<input type="color">` stays `#rrggbb`, and a value of the wrong length is black). Home and End step the opacity by a
+twentieth while the picker is open. `colorspace="display-p3"` writes the value as `color(display-p3 r g b)` (with ` / a` when `alpha` is there) and paints the
+swatch in that space; the picker's area and hue bar are still drawn in sRGB. The picker has no eyedropper: the engine has no screen read cheap enough to ask a
+page for one.
+
 **Tabs, split panes and menus: write the roles, write no script.** The engine gives them the keyboard, pad and pointer rules of the ARIA authoring
 practices and keeps the attributes in step; a page restyles them with the attribute selectors it already has (`[aria-selected=true]`,
 `[aria-checked=true]`, `[role=separator]:focus-visible`).

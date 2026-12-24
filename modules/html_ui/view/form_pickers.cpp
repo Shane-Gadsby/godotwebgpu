@@ -35,6 +35,7 @@
 #include "form_controls.h"
 #include "html_view.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
@@ -713,12 +714,88 @@ String hex_of(const Color &p_c) {
 	return "#" + p_c.to_html(false);
 }
 
-bool parse_hex_color(const String &p_value, Color &r_c) {
-	if (p_value.length() != 7 || p_value[0] != '#' || !p_value.substr(1).is_valid_hex_number(false)) {
+// `<input type=color alpha>` (task 644): the value carries the opacity as #rrggbbaa; `colorspace="display-p3"` writes it as
+// color(display-p3 r g b / a), the components being the colour's own channels in that space.
+bool color_has_alpha(const Dom &p_dom, NodeId p_node) {
+	return p_dom.has_attribute(p_node, SNAME("alpha"));
+}
+
+bool color_is_p3(const Dom &p_dom, NodeId p_node) {
+	const String *cs = p_dom.get_attribute(p_node, SNAME("colorspace"));
+	return cs && cs->strip_edges().to_lower() == "display-p3";
+}
+
+String component_text(float p_v) {
+	String t = String::num(CLAMP(p_v, 0.0f, 1.0f), 4);
+	if (t.contains(".")) {
+		t = t.rstrip("0").rstrip(".");
+	}
+	return t;
+}
+
+// The value the colour is written as, for the element's alpha and colorspace attributes.
+String color_text(const Dom &p_dom, NodeId p_node, const Color &p_c) {
+	const bool alpha = color_has_alpha(p_dom, p_node);
+	if (color_is_p3(p_dom, p_node)) {
+		String t = "color(display-p3 " + component_text(p_c.r) + " " + component_text(p_c.g) + " " + component_text(p_c.b);
+		if (alpha) {
+			t += " / " + component_text(p_c.a);
+		}
+		return t + ")";
+	}
+	Color c = p_c;
+	if (!alpha) {
+		c.a = 1.0f;
+	}
+	return "#" + c.to_html(alpha);
+}
+
+bool parse_hex_color(const String &p_value, Color &r_c, bool p_alpha = false) {
+	const int len = p_value.length();
+	if (!(len == 7 || (p_alpha && len == 9)) || p_value[0] != '#' || !p_value.substr(1).is_valid_hex_number(false)) {
 		return false;
 	}
 	r_c = Color::html(p_value);
 	return true;
+}
+
+// The element's value as a colour (opaque black when it is none), for its alpha and colorspace attributes.
+Color color_of_value(const Dom &p_dom, NodeId p_node, const String &p_value) {
+	const bool alpha = color_has_alpha(p_dom, p_node);
+	const String v = p_value.strip_edges().to_lower();
+	Color c(0, 0, 0, 1);
+	if (color_is_p3(p_dom, p_node) && v.begins_with("color(display-p3 ") && v.ends_with(")")) {
+		String body = v.substr(17, v.length() - 18);
+		float a = 1.0f;
+		const int slash = body.find("/");
+		if (slash >= 0) {
+			a = body.substr(slash + 1).strip_edges().to_float();
+			body = body.substr(0, slash);
+		}
+		const Vector<String> parts = body.strip_edges().split(" ", false);
+		if (parts.size() == 3) {
+			return Color(CLAMP(parts[0].to_float(), 0.0f, 1.0f), CLAMP(parts[1].to_float(), 0.0f, 1.0f), CLAMP(parts[2].to_float(), 0.0f, 1.0f), alpha ? CLAMP(a, 0.0f, 1.0f) : 1.0f);
+		}
+		return c;
+	}
+	if (!parse_hex_color(v, c, alpha)) {
+		return Color(0, 0, 0, 1);
+	}
+	return c;
+}
+
+// The paint of a swatch or preview in `style`: a plain colour, or over a chequerboard when the colour can be see-through.
+String color_paint_style(const Dom &p_dom, NodeId p_node, const Color &p_c) {
+	String css;
+	if (color_is_p3(p_dom, p_node)) {
+		css = "color(display-p3 " + component_text(p_c.r) + " " + component_text(p_c.g) + " " + component_text(p_c.b) + " / " + component_text(p_c.a) + ")";
+	} else {
+		css = "#" + p_c.to_html(true);
+	}
+	if (!color_has_alpha(p_dom, p_node)) {
+		return "background-color:" + hex_of(p_c);
+	}
+	return "background-image:linear-gradient(" + css + "," + css + "),repeating-conic-gradient(#cccccc 0% 25%,#ffffff 0% 50%);background-size:100% 100%,8px 8px;background-color:transparent";
 }
 
 const char *PALETTE[] = { "#ff0000", "#ff8800", "#ffee00", "#22bb33", "#0099ff", "#3344dd", "#aa33cc", "#ffffff", "#888888", "#000000" };
@@ -850,18 +927,20 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 	set_picker_open(dom, pk, open);
 }
 
+String FormControls::color_value(const Dom &p_dom, NodeId p_node) {
+	return color_text(p_dom, p_node, color_of_value(p_dom, p_node, dom_text(p_dom, p_node, "value")));
+}
+
 void FormControls::_sync_color(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
 	static const PartSpec specs[] = { { "color-swatch-wrapper", -1 }, { "color-swatch", 0 }, { "picker", -1 } };
 	LocalVector<NodeId> ids;
 	_ensure_parts(p_view, p_node, specs, 3, ids);
-	Color c(0, 0, 0, 1);
-	if (!parse_hex_color(dom_text(dom, p_node, "value").strip_edges().to_lower(), c)) {
-		c = Color(0, 0, 0, 1);
-	}
-	_set_part_style(p_view, ids[1], "background-color:" + hex_of(c));
+	const Color c = color_of_value(dom, p_node, dom_text(dom, p_node, "value"));
+	_set_part_style(p_view, ids[1], color_paint_style(dom, p_node, c));
 	State &st = _state(dom, p_node);
 	if (!(popup_node == p_node)) {
+		st.col_a = c.a;
 		// The picker's hue, saturation and value follow the value while it is closed.
 		float h, s, v;
 		h = c.get_h();
@@ -1205,8 +1284,8 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 		cur.set_hsv(st.col_h, st.col_s, st.col_v);
 		const NodeId row = make(picker, "color-row");
 		const NodeId preview = make(row, "color-preview");
-		dom.set_attribute(preview, SNAME("style"), "background-color:" + hex_of(cur));
-		make(row, "color-hex", hex_of(cur));
+		dom.set_attribute(preview, SNAME("style"), color_paint_style(dom, p_node, cur));
+		make(row, "color-hex", color_text(dom, p_node, cur));
 		const NodeId palette = make(picker, "color-palette");
 		for (const char *c : PALETTE) {
 			const NodeId sw = make(palette, "color-palette-swatch", String(), String("color:") + c);
@@ -1224,6 +1303,16 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 		const int i = field_index(fields, k);
 		return i >= 0 && i < st.dt_fields.size() ? st.dt_fields[i] : -1;
 	};
+		const bool alpha = color_has_alpha(dom, p_node);
+		cur.a = alpha ? st.col_a : 1.0f;
+		if (alpha) {
+			// From see-through to the colour, over the chequerboard.
+			const String opaque = "#" + cur.to_html(false);
+			const NodeId alpha_bar = make(picker, "color-alpha", String(), "alpha");
+			dom.set_attribute(alpha_bar, SNAME("style"), "background-image:linear-gradient(to right," + opaque + "00," + opaque + "),repeating-conic-gradient(#cccccc 0% 25%,#ffffff 0% 50%);background-size:100% 100%,8px 8px");
+			const NodeId alpha_handle = make(alpha_bar, "color-alpha-handle");
+			dom.set_attribute(alpha_handle, SNAME("style"), vformat("left:%s%%", String::num(st.col_a * 100.0f, 2)));
+		}
 	if (type == "month" || (has_date && st.pk_months)) {
 		// The year's twelve months: a month input's own picker, and what the date picker's month drop-down opens.
 		const bool pick_for_date = type != "month";
@@ -1343,14 +1432,7 @@ bool FormControls::_picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p
 	if (kind == KIND_COLOR) {
 		st.col_s = CLAMP(st.col_s + p_dx * 0.03f, 0.0f, 1.0f);
 		st.col_v = CLAMP(st.col_v - p_dy * 0.03f, 0.0f, 1.0f);
-		Color c;
-		c.set_hsv(st.col_h, st.col_s, st.col_v);
-		if (dom_text(dom, p_node, "value") != hex_of(c)) {
-			dom.set_attribute(p_node, SNAME("value"), hex_of(c));
-			_touch(p_view, p_node);
-			p_view._fire("input", p_node, true, false);
-		}
-		_rebuild_picker(p_view, p_node);
+		_color_commit(p_view, p_node, false);
 		return true;
 	}
 	const String type = input_type_of(dom, p_node);
@@ -1517,6 +1599,14 @@ bool FormControls::_color_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	}
 	return false;
 }
+			if (kind == KIND_COLOR) {
+				// Home makes the colour more see-through and End less (an element with `alpha`).
+				if (color_has_alpha(dom, p_node)) {
+					st.col_a = CLAMP(st.col_a + (kc == Key::END ? 0.05f : -0.05f), 0.0f, 1.0f);
+					_color_commit(p_view, p_node, false);
+				}
+				return true;
+			}
 
 // A press on the field, the indicator or something in the open picker.
 bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Vector2 &p_pos) {
@@ -1538,20 +1628,16 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 	if (popup_node == p_node && !action.is_empty()) {
 		const String type = kind == KIND_DATETIME ? input_type_of(dom, p_node) : String();
 		if (kind == KIND_COLOR) {
-			if (action == "area" || action == "hue") {
+			if (action == "area" || action == "hue" || action == "alpha") {
 				color_drag_node = p_node;
-				color_drag_hue = action == "hue";
-				_color_pointer(p_view, p_node, color_drag_hue, p_pos);
+				color_drag_part = action == "hue" ? 1 : (action == "alpha" ? 2 : 0);
+				_color_pointer(p_view, p_node, color_drag_part, p_pos);
 			} else if (action.begins_with("color:")) {
-				Color c = Color::html(action.substr(6));
+				const Color c = Color::html(action.substr(6));
 				st.col_h = c.get_h();
 				st.col_s = c.get_s();
 				st.col_v = c.get_v();
-				dom.set_attribute(p_node, SNAME("value"), hex_of(c));
-				_touch(p_view, p_node);
-				p_view._fire("input", p_node, true, false);
-				p_view._fire("change", p_node, true, false);
-				_rebuild_picker(p_view, p_node);
+				_color_commit(p_view, p_node, true);
 			}
 			return true;
 		}
@@ -1735,10 +1821,32 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 	return false;
 }
 
-void FormControls::_color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, const Vector2 &p_pos) {
+// The colour the picker's channels make, written to the value (with input, and change when p_change), and the picker drawn again.
+void FormControls::_color_commit(HtmlView &p_view, NodeId p_node, bool p_change) {
 	Dom &dom = p_view.dom;
 	State &st = _state(dom, p_node);
-	const NodeId part = _find_part(dom, p_node, p_hue ? HTML_FORM_PART("color-hue") : HTML_FORM_PART("color-area"));
+	Color c;
+	c.set_hsv(st.col_h, st.col_s, st.col_v);
+	c.a = color_has_alpha(dom, p_node) ? st.col_a : 1.0f;
+	const String text = color_text(dom, p_node, c);
+	const bool changed = dom_text(dom, p_node, "value") != text;
+	if (changed) {
+		dom.set_attribute(p_node, SNAME("value"), text);
+		_touch(p_view, p_node);
+	}
+	if (changed || p_change) {
+		p_view._fire("input", p_node, true, false);
+	}
+	if (p_change) {
+		p_view._fire("change", p_node, true, false);
+	}
+	_rebuild_picker(p_view, p_node);
+}
+
+void FormControls::_color_pointer(HtmlView &p_view, NodeId p_node, int p_part, const Vector2 &p_pos) {
+	Dom &dom = p_view.dom;
+	State &st = _state(dom, p_node);
+	const NodeId part = _find_part(dom, p_node, p_part == 1 ? HTML_FORM_PART("color-hue") : (p_part == 2 ? HTML_FORM_PART("color-alpha") : HTML_FORM_PART("color-area")));
 	if (part == INVALID_NODE) {
 		return;
 	}
@@ -1753,20 +1861,13 @@ void FormControls::_color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, c
 	// The pointer is in view space; the box in layout space under a fixed ancestor, which does not scroll.
 	const float x = CLAMP((p_pos.x - r.position.x) / r.size.x, 0.0f, 1.0f);
 	const float y = CLAMP((p_pos.y - r.position.y) / r.size.y, 0.0f, 1.0f);
-	if (p_hue) {
+	if (p_part == 1) {
 		st.col_h = x;
 	} else {
 		st.col_s = x;
 		st.col_v = 1.0f - y;
 	}
-	Color c;
-	c.set_hsv(st.col_h, st.col_s, st.col_v);
-	if (dom_text(dom, p_node, "value") != hex_of(c)) {
-		dom.set_attribute(p_node, SNAME("value"), hex_of(c));
-		_touch(p_view, p_node);
-		p_view._fire("input", p_node, true, false);
-	}
-	_rebuild_picker(p_view, p_node);
+	_color_commit(p_view, p_node, false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1776,6 +1877,8 @@ Vector<String> FormControls::get_files(NodeId p_node) const {
 	const State *st = states.getptr(p_node);
 	return st ? st->files : Vector<String>();
 }
+	} else if (p_part == 2) {
+		st.col_a = x;
 
 void FormControls::set_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths, bool p_fire) {
 	Dom &dom = p_view.dom;

@@ -170,7 +170,7 @@ private:
 		// The picker: the date its cursor is on, the month it shows, the time column the keys are in, the colour, the files.
 		int pk_year = 2000, pk_month = 1, pk_day = 1, pk_hour = 12, pk_minute = 0, pk_column = 0;
 		bool pk_months = false; // the date picker shows the year's months (the month drop-down of Chrome's calendar) instead of the days
-		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f;
+		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f, col_a = 1.0f; // the colour picker's hue, saturation, value and opacity
 		Vector<String> files;
 		bool edited_since_focus = false; // `input` fired while it had the focus
 		bool interacted = false; // The user changed it (or tried to submit): :user-invalid and :user-valid apply.
@@ -414,7 +414,8 @@ private:
 	bool _picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p_dy);
 	bool _picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Vector2 &p_pos);
 	void _set_datetime_value(HtmlView &p_view, NodeId p_node, const String &p_value);
-	void _color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, const Vector2 &p_pos);
+	void _color_pointer(HtmlView &p_view, NodeId p_node, int p_part, const Vector2 &p_pos); // p_part: 0 area, 1 hue, 2 opacity
+	void _color_commit(HtmlView &p_view, NodeId p_node, bool p_change);
 	void _open_file_dialog(HtmlView &p_view, NodeId p_node);
 	NodeId color_drag_node = INVALID_NODE;
 	// textarea resize: the drag in progress (view/form_parts.cpp).
@@ -455,7 +456,7 @@ private:
 	bool _dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEventKey> &p_event);
 	void _dl_choose(HtmlView &p_view, NodeId p_field, NodeId p_row);
 	NodeId _dl_row_of(const Dom &p_dom, NodeId p_node) const;
-	bool color_drag_hue = false;
+	int color_drag_part = 0; // 0 area, 1 hue, 2 opacity
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
 	void _select_range(HtmlView &p_view, NodeId p_select, const LocalVector<NodeId> &p_options, NodeId p_from, NodeId p_to);
@@ -598,6 +599,8 @@ public:
 	Vector<String> get_files(NodeId p_node) const;
 	// The file dialog answered (a callback of the display server).
 	// Files dropped with the pointer over p_node: they go to the file input there, and true says one took them.
+	// The value of a colour input as the page reads it: the attribute made valid for its `alpha` and `colorspace` (view/form_pickers.cpp).
+	static String color_value(const Dom &p_dom, NodeId p_node);
 	bool drop_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths);
 	void files_chosen(ObjectID p_view, NodeId p_node, uint32_t p_generation, const Vector<String> &p_paths);
 	void set_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths, bool p_fire);
